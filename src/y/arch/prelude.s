@@ -3018,6 +3018,8 @@ y_arr_insert:
     push %r15
     mov 40(%rbp), %rbx
     mov 32(%rbp), %r12
+    cmp (%rbx), %r12
+    ja y_oob
     mov 24(%rbp), %r13
     mov 16(%rbp), %r9
     push %rbx

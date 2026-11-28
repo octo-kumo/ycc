@@ -124,9 +124,10 @@ the use of `x` in `print(x)` was rewritten to the same `x$1`. This is what lets
 later passes work without carrying lexical scopes around. `print` is not
 renamed because it is a builtin, not a program binding.
 
-In a real program you would also see package names normalized by `strip_ns`
-(for example, a module-qualified name becomes one internal name) and calls to
-functions with default arguments filled in.
+In a program with imports, `strip_ns` normalizes legacy path qualifiers in type
+annotations. The renamer resolves value member accesses in lexical scope,
+fills in default arguments, and infers omitted parameter types from calls to
+each resolved declaration.
 
 Entry points: [`strip_ns`](../../src/y/native.y#L1999) and
 [`rename.rename_program_x`](../../src/y/rename.y#L809).
@@ -414,8 +415,8 @@ page or Node launcher supplies the host functions through
 | source | text + origin map | resolver / meta pass | `--emit=source` |
 | tokens | `[Tok]` | `lexer.tokenize` | `--dump=tokens` |
 | syntax | `Block` of `Node` | `parser.parse_program` | `--dump=ast` |
-| resolved names | `Block` with qualified names | `strip_ns` | `--dump=renamed` |
-| unique names | `Block` with `$N` bindings | `rename.rename_program_x` | `--dump=renamed` |
+| type qualifiers | `Block` with normalized type annotations | `strip_ns` | `--dump=renamed` |
+| resolved names | `Block` with `$N` bindings and parameter hints | `rename.rename_program_x` | `--dump=renamed` |
 | checked program | diagnostics + binding table | `types.check_program` | `--dump=types` |
 | machine IR | `[long]`, eight words/item | `emit_one_fn` + `gen_go` | `--dump=ir` |
 | optimized IR | the same packed stream | `optim.optimize` at link | `--dump=ir-opt` |

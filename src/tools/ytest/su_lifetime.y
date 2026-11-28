@@ -26,7 +26,30 @@ def probe(cc: str, name: str, src: str, flags: [str], want: str, accepted: bool)
     fs.remove_all(d);
 };
 
+def stream(cc: str) -> void {
+    let dir = yt.tmp_dir("stream");
+    let source = yc.ROOT + "/examples/toolkit-cli/count_bytes.y";
+    let input = dir + "/data";
+    yt.write(input, "x".repeat(20000));
+    foreach (mode in ["never", "auto"]) {
+        let bin = dir + "/count";
+        let c = yt.raw_cmd([cc, "--no-raw", "--gc=" + mode, source, "-o", bin]);
+        c.merge = true;
+        let built = yt.run(c);
+        if (built.code != 0) {
+            yt.fail("stream builds under --gc=" + mode, built.out);
+        } else {
+            let run = yc.run_bin(bin, [input], "", 10);
+            yt.check("stream reports the same count under --gc=" + mode, run.code == 0 && run.out == "20000\n", run.out);
+            let missing = yc.run_bin(bin, [dir + "/missing"], "", 10);
+            yt.check("stream reports an open failure under --gc=" + mode, missing.code == 1 && missing.out.contains("cannot open"), missing.out);
+        };
+    };
+    fs.remove_all(dir);
+};
+
 def one(cc: str) -> void {
+    stream(cc);
     let stub = yt.raw_cmd([cc, "--gc=never", "--emit=asm", yc.ROOT + "/src/y/packstub.y"]);
     stub.merge = true;
     let launcher = yt.run(stub);

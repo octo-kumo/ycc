@@ -32,17 +32,13 @@ The main native path is:
         v
   Block of Node                                      parser.y, ast_schema.y
         |
-        |  infer_params.infer_program
-        v
-  Block (missing parameter types filled)             infer_params.y
-        |
         |  native.y strip_ns
         v
-  Block (module-qualified names)                      native.y
+  Block (legacy path-import types normalized)        native.y
         |
-        |  rename.rename_program_x
+        |  rename.rename_program_x and inf.infer_program
         v
-  Block (unique $N names, aliases resolved)           rename.y
+  Block (bindings, aliases and parameter hints)      rename.y, infer_params.y
         |
         |  types.check_program
         v
@@ -149,43 +145,21 @@ Read: [`parser.y`](../../src/y/parser.y), the node table in
 
 ### 2b. Parameter type inference
 
-**Input:** the syntax `Block`. **Output:** the same tree with missing
-`Func.ptypes` filled where the source implies them.
-
-A def may omit a parameter annotation:
-
-```y
-def add(a, b) -> long { a + b };
-print(add(2, 3));
-```
-
-[`infer_params.infer_program`](../../src/y/infer_params.y) is the post-parse
-pass that fills those types. A missing type can come from a literal at a call
-site or from a body expression whose other operand is a literal (`a + 1` implies
-`long`). Body hints are applied first, call-site hints in source order, and a
-type is never overwritten. A `=>` arrow is the exception: its parameters are
-typed by the call context, not by hints in its body (`Func.arrow` records the
-distinction). The parser calls this once at the end of
-`parse_program`, so the tree handed to the next phase is already inferred; the
-pass is still separate code with its own tests.
-
-Read: [`infer_params.y`](../../src/y/infer_params.y) and
-[`literal_type.y`](../../src/y/literal_type.y). The parser's former
-parameter-inference globals and helpers no longer exist.
+The parser retains an omitted annotation in `Func.ptypes`. Literal defaults
+supply their types immediately. After name resolution,
+[`infer_program`](../../src/y/infer_params.y) uses body hints first and then
+combines literal arguments at calls to the same resolved declaration. A
+`long` and a `float` call imply `float` in either order. Incompatible hints
+require an annotation. Arrow parameters are checked in the callback context.
 
 ### 3. Namespace normalization (`strip_ns`)
 
-**Input:** parsed `Block`. **Output:** `Block` with package references rewritten
-into the compiler's internal qualified names.
+**Input:** parsed `Block`. **Output:** `Block` with legacy path-import
+qualifiers normalized in type annotations.
 
-[`strip_ns`](../../src/y/native.y#L1999) is not name resolution yet. It makes
-module references unambiguous (`json.parse` stays qualified as one internal
-name), strips type names out of the namespace too, and leaves the tree otherwise
-alone. It is in `native.y` because that is where the import set and the target
-are known.
-
-Read: [`strip_ns`](../../src/y/native.y#L1999), then
-`./ycc --dump=renamed file.y` to see the combined effect with the next pass.
+[`strip_ns`](../../src/y/native.y) leaves value member access for the
+renamer, which checks the lexical binding before resolving a module
+member. `./ycc --dump=renamed file.y` displays the result.
 
 ### 4. Name resolution and uniquification (`rename`)
 
@@ -356,7 +330,7 @@ If you have never written a compiler, read in this order:
 2. [`src/y/lexer.y`](../../src/y/lexer.y) — characters to a token list.
 3. [`src/y/ast_schema.y`](../../src/y/ast_schema.y) — what a node can be.
 4. [`src/y/parser.y`](../../src/y/parser.y) — tokens to those nodes.
-5. [`src/y/infer_params.y`](../../src/y/infer_params.y) — post-parse
+5. [`src/y/infer_params.y`](../../src/y/infer_params.y) — post-resolution
    parameter type hints.
 6. [`src/y/rename.y`](../../src/y/rename.y) — one scope, unique names.
 7. [`src/y/types.y`](../../src/y/types.y) — what the checker proves.

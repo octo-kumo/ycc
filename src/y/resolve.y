@@ -9,6 +9,7 @@ import ktgt from "./target.y";
 import meta from "./meta.y";
 import tov from "./target_overlay.y";
 import lexer from "./lexer.y";
+import source_diag from "./source_diag.y";
 import fs;
 
 let res_pkgs: [str] = [];
@@ -88,8 +89,8 @@ def resolve_unit(src: str, base_dir: str, depth: long, root: str) -> Resolved {
         if (ob != "") {
             let bs = source_read(ob);
             if (bs == none) {
-                puts("overlay " + root + " has no base " + ob + "\n");
-                exit(1);
+                let msg = "overlay " + root + " has no base " + ob;
+                diagnostic_fatal("Y106", msg, msg, root, 1, 1);
             };
             tov_root_ov = src;
             tov_root_ov_path = self_path;
@@ -186,19 +187,25 @@ def origin_file(o: Origin, ln: long) -> long {
 // just "line" in the program's own file when `bare` (error positions keep
 // the plain `line:col` form there). A line past the end of the map (the
 // end of the input) counts on from the last line it holds.
-def origin_at(o: Origin, ln: long, bare: bool) -> str {
+def origin_position(o: Origin, ln: long) -> { file: str, line: long, fid: long } {
     let f = o.file;
     let l = o.line;
     let n = len(f);
     if (ln < 1 || n == 0) {
-        tostring(ln)
+        { file: if (len(o.files) > 0) { o.files[0] } else { "" }, line: ln, fid: 0 }
     } else {
         let k = ln;
         if (k > n) { k = n; }
         let fid = f[k - 1];
-        let at = tostring(l[k - 1] + ln - k);
-        if (fid == 0 && bare) { at } else { o.files[fid] + ":" + at }
+        { file: o.files[fid], line: l[k - 1] + ln - k, fid: fid }
     }
+};
+
+def origin_at(o: Origin, ln: long, bare: bool) -> str {
+    if (ln < 1 || len(o.file) == 0) { return tostring(ln); };
+    let p = origin_position(o, ln);
+    let at = tostring(p.line);
+    if (p.fid == 0 && bare) { at } else { p.file + ":" + at }
 };
 
 def prelude_names() -> [str] {

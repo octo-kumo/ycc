@@ -276,10 +276,14 @@ corpus-diff: ytest $(BASE) $(NEW_DEP)
 
 ## bench       timings of BASE against NEW (ROUNDS pairs, default 5)
 ## bench-ir    exact instruction counts of the compiles
+## bench-project  cold/warm project build time, peak RSS and output size
 bench: ytest $(BASE) $(NEW_DEP)
 	./ytest bench $(BASE) $(NEW) $(or $(ROUNDS),5)
 bench-ir: ytest $(BASE) $(NEW_DEP)
 	./ytest bench-ir $(BASE) $(NEW)
+.PHONY: bench-project
+bench-project: ytest $(NEW_DEP)
+	./ytest bench-project $(NEW) $(or $(ROUNDS),5)
 
 ## web-browser the browser tests in headless Chromium and Firefox (by hand,
 ##             like pe-test: a browser cannot run under the address-space cap)
@@ -302,6 +306,11 @@ test-all: ycc ytest refs/ycc.ref
 	YPORT_SELF=0 ./ytest -j $(JOBS) all
 test-fast: cycc ytest
 	./ytest -j $(JOBS) $(SUITES)
+
+## semantic-oracle   compare seeded valid programs with an independent Python model
+.PHONY: semantic-oracle
+semantic-oracle: ynew
+	python3 tools/semantic-oracle.py ./ynew
 
 ## test-compile  compile and run one example with both compilers
 test-compile: cycc ycc

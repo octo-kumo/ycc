@@ -715,7 +715,11 @@ static Yv *read_stream(FILE *f) {
         }
         size_t rd = fread(buf + len, 1, cap - len, f);
         len += rd;
-        if (rd == 0) break; /* eof, or a read error: both end the stream */
+        if (ferror(f)) {
+            free(buf);
+            return yv_none();
+        }
+        if (rd == 0) break;
     }
     buf[len] = '\0';
     return ys_own(buf, len);
@@ -740,14 +744,17 @@ Yv *read_file(const Yv *path) {
     ylong sz = 0;
     if (fseek(f, 0, SEEK_END) != 0 || (sz = ftell(f)) < 0) {
         Yv *v = read_stream(f);
-        fclose(f);
-        return v;
+        return fclose(f) == 0 ? v : yv_none();
     }
-    fseek(f, 0, SEEK_SET);
+    if (fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return yv_none();
+    }
     char *buf = yalloc_bytes((size_t)sz + 1);
     size_t rd = fread(buf, 1, (size_t)sz, f);
+    int failed = ferror(f);
+    if (fclose(f) != 0 || failed) return yv_none();
     buf[rd] = '\0';
-    fclose(f);
     return ys_n(buf, rd);
 }
 
@@ -833,10 +840,19 @@ static const char *y_path(const Yv *p) {
     return (p && yv_tag(p) == Y_STR) ? p->u.s.p : NULL;
 }
 
+static int host_mkdir(const char *path, ylong mode) {
+#ifdef _WIN32
+    (void)mode;
+    return _mkdir(path);
+#else
+    return mkdir(path, (mode_t)mode);
+#endif
+}
+
 Yv *fs_make_dir(const Yv *p, ylong mode) {
     const char *path = y_path(p);
     if (!path) return yv_bool(0);
-    return yv_bool(mkdir(path, (mode_t)mode) == 0);
+    return yv_bool(host_mkdir(path, mode) == 0);
 }
 
 /* mkdir -p: every component, ignoring "already there". */
@@ -852,7 +868,10 @@ Yv *fs_make_dirs(const Yv *p) {
         if (buf[i] == '/' || buf[i] == 0) {
             char save = buf[i];
             buf[i] = 0;
-            if (mkdir(buf, 0755) != 0 && errno != EEXIST) ok = 0;
+            if (host_mkdir(buf, 0755) != 0) {
+                struct stat st;
+                ok = errno == EEXIST && stat(buf, &st) == 0 && S_ISDIR(st.st_mode);
+            }
             buf[i] = save;
             if (!ok) break;
         }
@@ -865,6 +884,21 @@ Yv *fs_is_dir(const Yv *p) {
     const char *path = y_path(p);
     struct stat st;
     return yv_bool(path && stat(path, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
+ylong fs_path_mode_itself(const Yv *p) {
+    const char *path = y_path(p);
+    if (!path) return -1;
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) return -1;
+    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) return 0120777;
+    if (attrs & FILE_ATTRIBUTE_DIRECTORY) return 0040755;
+    return (attrs & FILE_ATTRIBUTE_READONLY) ? 0100444 : 0100644;
+#else
+    struct stat st;
+    return lstat(path, &st) == 0 ? (ylong)st.st_mode : -1;
+#endif
 }
 
 Yv *fs_is_file(const Yv *p) {
@@ -881,14 +915,31 @@ Yv *fs_remove_dir(const Yv *p) {
 Yv *fs_open_file(const Yv *p, const Yv *how) {
     const char *path = y_path(p);
     const char *m = (how && yv_tag(how) == Y_STR) ? how->u.s.p : "r";
-    if (!path) return yv_long(-1);
+    if (!path || !m[0] || (m[1] && (m[1] != '+' || m[2]))) return yv_long(-1);
+    int rw = m[1] == '+' ? O_RDWR : O_WRONLY;
     int flags;
-    if (strchr(m, 'w')) flags = O_WRONLY | O_CREAT | O_TRUNC;
-    else if (strchr(m, 'a')) flags = O_WRONLY | O_CREAT | O_APPEND;
-    else if (strchr(m, '+')) flags = O_RDWR;
-    else flags = O_RDONLY;
+    switch (m[0]) {
+    case 'r': flags = m[1] == '+' ? O_RDWR : O_RDONLY; break;
+    case 'w': flags = rw | O_CREAT | O_TRUNC; break;
+    case 'a': flags = rw | O_CREAT | O_APPEND; break;
+    case 'x': flags = rw | O_CREAT | O_EXCL; break;
+    default: return yv_long(-1);
+    }
+#ifdef _WIN32
+    flags |= O_BINARY;
+#endif
     int fd = open(path, flags, 0644);
     return yv_long(fd < 0 ? -1 : fd);
+}
+
+Yv *fs_rename(const Yv *p, const Yv *q) {
+    const char *from = y_path(p), *to = y_path(q);
+    if (!from || !to) return yv_bool(0);
+#ifdef _WIN32
+    return yv_bool(MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0);
+#else
+    return yv_bool(rename(from, to) == 0);
+#endif
 }
 
 Yv *fs_read_some(ylong fd, ylong cap) {
@@ -901,6 +952,24 @@ Yv *fs_read_some(ylong fd, ylong cap) {
     Yv *s = ys_n(buf, (size_t)n);
     free(buf);
     return bytes_of(s);
+}
+
+ylong fs_read_into(ylong fd, Yv *a, ylong offset, ylong count) {
+    if (yv_tag(a) != Y_ARR || offset < 0 || count < 0 ||
+        (uint64_t)offset > a->u.a.len || (uint64_t)count > a->u.a.len - offset)
+        return -EINVAL;
+    if (count == 0) return 0;
+    if (count > 65536) count = 65536;
+    unsigned char boxed[65536];
+    int packed = a->u.a.bytewise == 2;
+    unsigned char *dst = packed ? (unsigned char *)a->u.a.items + offset : boxed;
+    ssize_t n;
+    do { n = read((int)fd, dst, (size_t)count); } while (n < 0 && errno == EINTR);
+    if (n < 0) return -errno;
+    if (!packed) {
+        for (ssize_t i = 0; i < n; i++) ya_set(a, offset + i, yv_long(boxed[i]));
+    }
+    return (ylong)n;
 }
 
 Yv *fs_close_file(ylong fd) {
@@ -917,18 +986,30 @@ Yv *fs_read_bytes(const Yv *p) {
     return b;
 }
 
+static int by_dir_name(const void *left, const void *right) {
+    const Yv *a = *(Yv *const *)left, *b = *(Yv *const *)right;
+    return strcmp(a->u.s.p, b->u.s.p);
+}
+
 Yv *fs_list_dir(const Yv *p) {
     const char *path = y_path(p);
     if (!path) return yv_none();
     DIR *d = opendir(path);
     if (!d) return yv_none();
     Yv *a = ya_rep(yv_none(), 0);
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
+    for (;;) {
+        errno = 0;
+        struct dirent *e = readdir(d);
+        if (!e) {
+            if (errno != 0) a = yv_none();
+            break;
+        }
         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
         ya_push(a, ys_cstr(e->d_name));
     }
     closedir(d);
+    if (!yv_is_none(a) && a->u.a.len > 1)
+        qsort(a->u.a.items, a->u.a.len, sizeof(*a->u.a.items), by_dir_name);
     return a;
 }
 

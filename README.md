@@ -45,12 +45,12 @@ arrays, options, pointers, closures, unions with `match`, threads, and
 compile-time code generation with `#{ … }#` meta blocks.
 
 ```y
-// arrays: + copies, += and *= mutate in place, = aliases
+// Array methods mutate the array. + builds a new array.
 let xs = [1, 2, 3];
-xs += 4;              // push:               [1, 2, 3, 4]
-xs *= 0;              // prepend:            [0, 1, 2, 3, 4]
-xs += [9, 10];        // append elements:    [0, 1, 2, 3, 4, 9, 10]
-let ys = xs + [11];   // a NEW array; xs untouched
+xs.push(4);
+xs.unshift(0);
+for x in [9, 10] { xs.push(x); };
+let ys = xs + [11];
 
 // the target of an assignment is evaluated exactly once
 let grid = [[1, 2], [3, 4]];
@@ -61,6 +61,10 @@ grid[f()] += 1;       // f() runs ONE time
 let r = { nums: [1, 2] };
 let s = r;
 s.nums += 3;          // r.nums sees it
+
+// Map lookup returns an option that is empty if the key is absent.
+let counts = {"apples": 3};
+print(counts["pears"]);
 
 // there is no null: `none` is the empty option, `x!` unwraps
 let a: long? = none;
@@ -107,6 +111,7 @@ AST/type/IR/dispatch references live in
 ```text
 ycc [OPTIONS] FILE
 ycc run [OPTIONS] FILE [-- ARG...]
+ycc check [OPTIONS] FILE
 ycc build [OPTIONS] [DIR]
 ycc vendor [DIR]
 ```
@@ -119,7 +124,7 @@ ycc vendor [DIR]
 | `--target=linux\|win\|kernel\|web` | the OS to build for (default `linux`) |
 | `--arch=x64\|aarch64` | the instruction set (default: the host's; Linux only) |
 | `--emit=asm\|source\|wasm\|wat` | assembly, expanded source, the wasm module, or a wasm listing (default: the executable; a site on web) |
-| `--dump=tokens\|ast\|renamed\|types\|ir\|ir-opt` | print a compiler stage to stdout (writes no executable) |
+| `--dump=tokens\|ast\|renamed\|types\|lifetime\|ir\|ir-opt` | print a compiler stage to stdout (writes no executable) |
 | `-O speed\|size` / `--optimize=` | the one optimization goal (speed by default) |
 | `-g` / `--debug` | symbols, DWARF line tables and section headers for gdb, perf and valgrind |
 | `-W`, `--warnings=none\|default\|extra\|all\|fix` | diagnostics, and safe lint fixes applied in place |
@@ -150,11 +155,41 @@ source, the compiler, or an interface it depends on changes. Git dependencies
 are pinned in `y.lock`; `ycc vendor` copies them into `vendor/`.
 `ycc build --target=web` writes a deployable site.
 
+Run `ycc check FILE` to get the compiler's type, lifetime and lint diagnostics
+without an executable. Add `--diagnostics=json` for JSON Lines on stderr with
+diagnostic codes and source positions. `--dump=lifetime` shows allocation
+effects at their calls and the regions that enclose them. `--no-meta` rejects
+compile-time generators.
+`--no-raw` also rejects direct raw-memory operations and assembly declarations
+in project source. The standard library supplies the target-specific operations
+behind checked APIs such as `fs.read_into`.
+
+`ycc build --locked` requires a commit and source tree digest in `y.lock` for
+every Git dependency. `--offline` uses verified local sources and disables
+fetching. Both options leave `y.lock` untouched. Run `ycc build` online to
+upgrade older commit-only locks. Add `--build-plan` to see the resolved source
+paths, library and package interfaces, and object cache decisions.
+
+Use `import std.fs;` to load the standard `fs` module when a local `fs.y`
+shadows it. Use the module as `fs` in expressions and types.
+
 ## Examples
 
 `examples/` holds larger programs written in Y. They predate the checked
 lifetime default, so build them with the collector:
 `./ycc --gc=auto examples/NAME/NAME.y -o NAME`.
+
+The toolkit CLI has a manifest that selects `gc = "auto"` and bounds file and
+stdin input at 16 MiB. The byte-count example uses one reusable buffer and
+builds with either memory mode. The configuration example reads at most
+one MiB, reports file and JSON errors on stderr, and validates a named field.
+
+```console
+$ ./ycc build examples/toolkit-cli
+$ examples/toolkit-cli/build/toolkit --help
+$ examples/toolkit-cli/build/read-config examples/toolkit-cli/data/config.json
+$ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
+```
 
 | example | what it is |
 |---|---|
@@ -197,6 +232,8 @@ $ make test             # the 15 fast suites
 $ make test-slow        # the 16 slow suites
 $ make test-all         # all 31
 $ ./ytest list          # the suite names; ./ytest port native runs a subset
+$ make semantic-oracle  # independent native and web semantic checks
+$ make bench-project    # cold and warm package build measurements
 ```
 
 The first test run blesses the `./ycc` you built as the reference compiler
@@ -207,6 +244,10 @@ real Windows machine (`make pe-test`, configured by `pe-vm.conf.example`).
 
 Every build and test runs under a 4 GB address-space cap
 (`test/sh/capped.sh`).
+
+The project benchmark uses GNU `time` to measure wall time, peak RSS,
+and executable size for a local two-dependency build. Each round starts
+with an empty package object cache and repeats with both objects cached.
 
 ## Contributing
 

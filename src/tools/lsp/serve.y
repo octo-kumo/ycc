@@ -168,6 +168,7 @@ def diag_json(d: Finding, text: str) -> json.Val {
     o["range"] = json.jobj(rng);
     // DiagnosticSeverity: 1 = Error, 2 = Warning. Finding.kind is the same pair.
     o["severity"] = json.num(d.kind);
+    o["code"] = json.str(d.code);
     o["message"] = json.str(d.msg);
     // source is what an editor shows as the origin, and it is how a user tells
     // the checker's word from the linter's.

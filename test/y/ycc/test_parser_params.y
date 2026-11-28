@@ -1,5 +1,6 @@
 import lexer from "../../../src/y/lexer.y";
 import parser from "../../../src/y/parser.y";
+import ren from "../../../src/y/rename.y";
 import tags from "../../../src/y/tags.y";
 
 let src = "def f(a: long) { a };";
@@ -11,10 +12,9 @@ let ast = parser.parse_program(toks);
 print("parsed, kind = " + ast.k);
 print("stmts = " + tostring(len(ast.stmts)));
 
-// Parameter type inference is a post-parse phase now. These checks are at the
-// tree level: the parser's result must already have the inferred ptypes.
+// Parsing leaves omitted parameters for inference after name resolution.
 def first_func(src: str) -> Func {
-    let a = parser.parse_program(lexer.tokenize(src));
+    let a = ren.rename_program(parser.parse_program(lexer.tokenize(src)));
     let stmts = a.stmts;
     let d: Decl = stmts[0];
     let f: Func = d.v;
@@ -39,12 +39,12 @@ if (annotated.ptypes[0].k != K.tbyte) {
 
 // A `=>` arrow is typed by its call context, not by body hints; that is the
 // pre-separation behaviour, and the difference shows up in code generation.
-let aa = parser.parse_program(lexer.tokenize("let f = x => x + 1;"));
+let aa = ren.rename_program(parser.parse_program(lexer.tokenize("let f = x => x + 1;")));
 let astmts = aa.stmts;
 let ad: Decl = astmts[0];
 let af: Func = ad.v;
 if (!af.arrow || af.ptypes[0].k != K.tnone) {
-    print("FAIL: an arrow's parameter should stay untyped at parse");
+    print("FAIL: an arrow's parameter should stay untyped before checking");
     exit(1);
 };
 print("PARAM INFERENCE CHECKS PASSED");

@@ -25,3 +25,8 @@ let cs = utf8.codes("a\xc2\xa9\xe2\x96\x88");
 print(len(cs), cs[1], cs[2]);
 let bad = utf8.codes("a\xffb");
 print(len(bad), bad[1], bad[2]);
+print(len(utf8.chr(0xd800)), utf8.len_of(0xdfff));
+print(utf8.invalid_at("x\xe2\x96\x88"), utf8.invalid_at("x\xed\xa0\x80"));
+print(utf8.invalid_at("\xc0\x80"), utf8.invalid_at("\xf4\x90\x80\x80"), utf8.invalid_at("\xe2\x82"));
+print(utf8.codes_strict("\x80") == none, utf8.codes_strict("")!.length);
+print(utf8.codes("\xe0\x80\x80"));

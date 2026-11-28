@@ -103,7 +103,7 @@ def exporter_source():
              'let ext = nativelib.unit_externs(units, nr.std, [], nr.pkgs);',
              'nativelib.unit_prep(ext);',
              'let stripped: Block = nativelib.strip_ns(parsed, nr.imports);',
-             'let tree = resolver.rename_program_x(stripped, ext.dfl, nr.origin.file, nr.origin.mods);',
+             'let tree = resolver.rename_program_x(stripped, ext.dfl, nr.origin.file, nr.origin.mods, nr.imports, ext.pkgs);',
              'checked.heap_index_on();',
              'let errors = checked.check_program(tree, ext.ext);',
              'if (len(errors) > 0) { foreach (e in errors) { eputs(e.msg); }; exit(1); };',
@@ -115,11 +115,59 @@ def exporter_source():
 
 
 def dump_ast(compiler, source, scratch):
-    helper = scratch / 'dump.y'
-    helper.write_text(exporter_source())
-    subprocess.run([str(compiler), '--gc=auto', '-o', str(scratch / 'dump'), str(helper)],
-                   stdin=subprocess.DEVNULL, check=True, timeout=120)
-    output = subprocess.run([str(scratch / 'dump'), str(source.resolve()), str(source.resolve().parent)],
+    executable = scratch / 'dump'
+    if not executable.exists():
+        helper = scratch / 'dump.y'
+        helper.write_text(exporter_source())
+        subprocess.run([str(compiler), '--gc=auto', '-o', str(executable), str(helper)],
+                       stdin=subprocess.DEVNULL, check=True, timeout=120)
+    output = subprocess.run([str(executable), str(source.resolve()), str(source.resolve().parent)],
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             check=True, timeout=120).stdout
     return json.loads(output.decode('utf-8','surrogateescape'))
+
+
+def walk_ast(node):
+    if isinstance(node, dict):
+        yield node
+        for child in node.values():
+            yield from walk_ast(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from walk_ast(child)
+
+
+def link_crypto(compiler, tree, scratch):
+    """Include the Y SHA-256 and hex implementations used by the package driver."""
+    exports = {'crypto.sha256', 'crypto.hex'}
+    used = {node['v'] for node in walk_ast(tree)
+            if node.get('tag') == 'id' and node['v'] in exports}
+    if not used:
+        return
+    library = dump_ast(compiler, ROOT / 'src/y/std/crypto.y', scratch)
+    definitions = {node['name']: node for node in library['stmts'] if node['tag'] == 'decl'}
+    external = {'crypto.' + name.split('$')[0]: name for name in definitions}
+    exported = {external[name]: name for name in used}
+    selected = set(exported)
+    pending = list(selected)
+    while pending:
+        for node in walk_ast(definitions[pending.pop()]):
+            if node.get('tag') == 'id' and node['v'] in definitions and node['v'] not in selected:
+                pending.append(node['v'])
+                selected.add(node['v'])
+
+    def own_name(name):
+        # Lexical names have a numeric suffix. Preserve internal calls such as
+        # heap$ and region$, which the C emitter recognizes by their spelling.
+        return exported.get(name, 'crypto$' + name) if name.rpartition('$')[2].isdigit() else name
+
+    linked = [node for name, node in definitions.items() if name in selected]
+    for node in walk_ast(linked):
+        tag = node.get('tag')
+        if tag == 'id':
+            node['v'] = own_name(node['v'])
+        elif tag in {'decl', 'assign', 'forrange', 'foreach'}:
+            node['name'] = own_name(node['name'])
+        elif tag == 'func':
+            node['params'] = [own_name(name) for name in node['params']]
+    tree['stmts'][:0] = linked

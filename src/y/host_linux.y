@@ -8,8 +8,8 @@ def name() -> str { "linux" };
 def arch() -> str { if (is_arm()) { "aarch64" } else { "x64" } };
 
 // The compiler's small set of Linux calls, named by their shared IR identities.
-let host_numbers = [0, 1, 3, 8, 22, 33, 39, 57, 61, 72, 79, 257, 319, 322, 59];
-let arm_numbers = [63, 64, 57, 62, 59, 24, 172, 220, 260, 25, 17, 56, 279, 281, 221];
+let host_numbers = [0, 1, 3, 8, 22, 33, 39, 57, 61, 62, 72, 79, 109, 257, 271, 302, 319, 322, 59];
+let arm_numbers = [63, 64, 57, 62, 59, 24, 172, 220, 260, 129, 25, 17, 154, 56, 73, 261, 279, 281, 221];
 
 def nr(n: long) -> long {
     if (!is_arm()) { return n; };

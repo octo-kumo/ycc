@@ -406,6 +406,22 @@ def p_uescape(p: P, out: [byte]) -> long {
     0
 }
 
+// Validate a raw multibyte scalar before copying its unchanged UTF-8 bytes.
+def p_utf8_width(s: str, i: long, first: long) -> long {
+    let width = if (first >= 194 && first < 224) { 2 }
+        else if (first >= 224 && first < 240) { 3 }
+        else if (first >= 240 && first <= 244) { 4 } else { 0 };
+    if (width == 0 || width > len(s) - i) { return 0; };
+    let second = byte_at(s, i + 1);
+    if ((first == 224 && second < 160) || (first == 237 && second >= 160) ||
+        (first == 240 && second < 144) || (first == 244 && second >= 144)) { return 0; };
+    for j in 1..width {
+        let c = byte_at(s, i + j);
+        if (c < 128 || c >= 192) { return 0; };
+    };
+    width
+};
+
 // A string body, opening quote already consumed. Returns the decoded bytes.
 def p_string(p: P) -> str? {
     let out: [byte] = [];
@@ -445,9 +461,14 @@ def p_string(p: P) -> str? {
                 // a raw control character is not allowed in a JSON string
                 bad = true;
                 go = false;
+            } else if (c < 128) {
+                out += c;
+                p.i++;
             } else {
-                out += bytes(chr(c));
-                p.i = p.i + 1;
+                let width = p_utf8_width(p.s, p.i, c);
+                if (width == 0) { return none; };
+                for j in 0..width { out += byte_at(p.s, p.i + j); };
+                p.i += width;
             }
         }
     };
@@ -662,9 +683,31 @@ def p_show(s: str, i: long) -> str {
     return "byte " + tostring(c)
 }
 
+type Document = { value: Val };
+type ParseFailure = { message: str, start: long, end: long };
+type InputLimit = { max_bytes: long };
+type DocumentResult = Document | ParseFailure | InputLimit;
+
+/** Parse any JSON value within a nonnegative byte budget. Error ranges use
+zero-based byte offsets with an exclusive end. At EOF the range is empty. */
+def parse_bounded(s: str, max_bytes: long) -> DocumentResult {
+    if (max_bytes < 0 || len(s) > max_bytes) {
+        let limit: InputLimit = { max_bytes: max_bytes };
+        return limit;
+    };
+    let parsed = parse_err(s);
+    if (parsed.ok) {
+        let value: Document = { value: parsed.value ! };
+        return value;
+    };
+    let stop = if (parsed.at < len(s)) { parsed.at + 1 } else { parsed.at };
+    let err: ParseFailure = { message: parsed.err, start: parsed.at, end: stop };
+    err
+};
+
 export {
     P, hexval, at, lit,
-    parse, parse_val, parse_err, p_show
+    parse, parse_val, parse_err, p_show, Document, ParseFailure, InputLimit, DocumentResult, parse_bounded
 };
 
 //

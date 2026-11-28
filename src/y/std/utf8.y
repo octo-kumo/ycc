@@ -10,13 +10,13 @@
 // array, so a frame of text could not be built as a `str` at all). This is
 // the sibling that builds the string.
 
-// The UTF-8 bytes of `cp`, as a str: one to four, by the width table, and the
-// empty string for a value that cannot be encoded (negative, or past U+10FFFF). A
-// surrogate is encoded rather than rejected: a caller that has a codepoint has
-// already decided what it means, and the same three-or-four cases cost less
-// than a validation rule nobody asked for.
+def scalar(cp: long) -> bool {
+    cp >= 0 && cp < 1114112 && (cp < 55296 || cp > 57343)
+};
+
+/** Encode a Unicode scalar as UTF-8. Invalid values return an empty string. */
 def chr(cp: long) -> str {
-    if (cp < 0) {
+    if (!scalar(cp)) {
         ""
     } else if (cp < 128) {
         let b: [byte; 1] = [0; 1];
@@ -49,7 +49,7 @@ def chr(cp: long) -> str {
 // rather than measured so a caller can size a buffer without building the
 // string.
 def len_of(cp: long) -> long {
-    if (cp < 0) { 0 }
+    if (!scalar(cp)) { 0 }
     else if (cp < 128) { 1 }
     else if (cp < 2048) { 2 }
     else if (cp < 65536) { 3 }
@@ -57,43 +57,75 @@ def len_of(cp: long) -> long {
     else { 0 }
 };
 
-// The codepoints of `s`, decoding the UTF-8: an invalid byte becomes U+FFFD
-// and is consumed one byte at a time, so a caller gets one codepoint per
-// position and never a trap (the same rule `strings`/`sed` use).
+// A decoded scalar in the high bits and its width in the low three bits.
+// Return zero for an invalid leading byte or an incomplete sequence.
+def decode_scalar(s: str, i: long) -> long {
+    let first = byte_at(s, i);
+    if (first < 128) { return first * 8 + 1; };
+    let cp = 0;
+    let width = 0;
+    let minimum = 0;
+    if (first >= 194 && first < 224) {
+        cp = first - 192; width = 2; minimum = 128;
+    } else if (first >= 224 && first < 240) {
+        cp = first - 224; width = 3; minimum = 2048;
+    } else if (first >= 240 && first <= 244) {
+        cp = first - 240; width = 4; minimum = 65536;
+    } else { return 0; };
+    if (width > len(s) - i) { return 0; };
+    for j in 1..width {
+        let next = byte_at(s, i + j);
+        if (next < 128 || next >= 192) { return 0; };
+        cp = cp * 64 + next - 128;
+    };
+    if (cp < minimum || !scalar(cp)) { 0 } else { cp * 8 + width }
+};
+
+/** Width in bytes of the scalar beginning at offset, or zero for an out-of-range
+offset or an invalid sequence. */
+def scalar_width(s: str, offset: long) -> long {
+    if (offset < 0 || offset >= len(s)) { 0 } else { decode_scalar(s, offset) & 7 }
+};
+
+/** The byte offset of the first invalid UTF-8 sequence, or -1. */
+def invalid_at(s: str) -> long {
+    let i = 0;
+    while (i < len(s)) {
+        let decoded = decode_scalar(s, i);
+        if (decoded == 0) { return i; };
+        i += decoded & 7;
+    };
+    -1
+};
+
+/** Decode UTF-8, consuming one byte for each U+FFFD on malformed input. */
 def codes(s: str) -> [long] {
     let out: [long] = [];
-    let n = len(s);
     let i = 0;
-    while (i < n) {
-        let b0 = byte_at(s, i);
-        if (b0 < 128) {
-            out += b0;
-            i = i + 1;
-        } else if (b0 < 224) {
-            if (i + 1 < n && byte_at(s, i + 1) >= 128 && byte_at(s, i + 1) < 192) {
-                out += (b0 - 192) * 64 + (byte_at(s, i + 1) - 128);
-                i = i + 2;
-            } else { out += 65533; i = i + 1; };
-        } else if (b0 < 240) {
-            if (i + 2 < n && byte_at(s, i + 1) >= 128 && byte_at(s, i + 1) < 192
-                && byte_at(s, i + 2) >= 128 && byte_at(s, i + 2) < 192) {
-                out += (b0 - 224) * 4096 + (byte_at(s, i + 1) - 128) * 64 + (byte_at(s, i + 2) - 128);
-                i = i + 3;
-            } else { out += 65533; i = i + 1; };
-        } else if (b0 < 248) {
-            if (i + 3 < n && byte_at(s, i + 1) >= 128 && byte_at(s, i + 1) < 192
-                && byte_at(s, i + 2) >= 128 && byte_at(s, i + 2) < 192
-                && byte_at(s, i + 3) >= 128 && byte_at(s, i + 3) < 192) {
-                out += (b0 - 240) * 262144 + (byte_at(s, i + 1) - 128) * 4096
-                + (byte_at(s, i + 2) - 128) * 64 + (byte_at(s, i + 3) - 128);
-                i = i + 4;
-            } else { out += 65533; i = i + 1; };
-        } else {
+    while (i < len(s)) {
+        let decoded = decode_scalar(s, i);
+        if (decoded == 0) {
             out += 65533;
-            i = i + 1;
+            i += 1;
+        } else {
+            out += decoded >> 3;
+            i += decoded & 7;
         };
     };
     out
+};
+
+/** Decode valid UTF-8, returning none on the first malformed sequence. */
+def codes_strict(s: str) -> [long]? {
+    let out: [long] = [];
+    let i = 0;
+    while (i < len(s)) {
+        let decoded = decode_scalar(s, i);
+        if (decoded == 0) { return none; };
+        out += decoded >> 3;
+        i += decoded & 7;
+    };
+    some(out)
 };
 
 // ── a string builder ────────────────────────────────────────────────────
@@ -118,7 +150,7 @@ def push_byte(sb: Builder, n: long) -> long {
 // Appends the UTF-8 of `cp` (chr's width table); a value that cannot be
 // encoded appends nothing.
 def push_cp(sb: Builder, cp: long) -> long {
-    if (cp < 0) {
+    if (!scalar(cp)) {
     } else if (cp < 128) {
         sb.buf += cp;
     } else if (cp < 2048) {

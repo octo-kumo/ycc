@@ -143,7 +143,7 @@ let main_text = join(MAIN, "\n");
 let nr = native_resolve_x(main_text, WS, 0, WS + "/main.y");
 let ast = parse_program(tokenize(scan.repair(nr.src).text));
 let ast2: Block = strip_ns(ast, nr.imports);
-let ast3: Block = rename_program_x(ast2, [], nr.origin.file, nr.origin.mods);
+let ast3: Block = rename_program_x(ast2, [], nr.origin.file, nr.origin.mods, nr.imports, nr.pkgs);
 let x = xref.tops_of(ast3);
 
 print("-- what the spliced program's top level actually holds");

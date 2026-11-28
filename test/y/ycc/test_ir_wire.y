@@ -84,7 +84,7 @@ let call_blob = chr(wir.F_CALL_L) + samples[0].tail;
 let unit_blob = "1:13:f.y" + iface + "4:init1:1" + tostring(len(call_blob)) + ":" + call_blob +
     "1:11:01:13:foo1:11:21:L1:71:14:cell1:15:Alias1:11:x";
 require(wiretest.pack_unit_fields(u) == unit_blob, "unit wire order");
-require(wiretest.unit_iface(u) == iface, "unit interface");
+require(wiretest.unit_iface(u) == iface + "1:11:x", "unit interface includes effects");
 let cur: Cursor = { s: unit_blob, p: 0 };
 let decoded = wiretest.unit_read(cur, "probe", true);
 require(cur.p == len(unit_blob), "unit cursor");

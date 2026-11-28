@@ -100,6 +100,21 @@ Keep serialized form IDs stable. Run the self-compilation gate and corpus
 comparison after changing encodings. Windows execution checks run on the real
 machine configured by `.pe-vm.conf`, through `make pe-test`.
 
+## Runtime capabilities
+
+| Capability | Linux x86-64 and AArch64 | Windows x86-64 | Web | Freestanding kernel |
+|---|---|---|---|---|
+| Files and paths | Host filesystem | Host filesystem | Virtual filesystem, with host-specific mounts | Kernel services and Y-OS filesystem |
+| Processes and threads | Native processes and threads | Native threads and process creation, with a fork runtime | Host-scheduled threads | Kernel scheduler and user-process services in Y-OS |
+| Network | Host sockets | Winsock | Page requests through `web` | Y-OS local IPC |
+| Terminal and GUI | Terminal and X11 or headless GUI | Console and Win32 or headless GUI | Browser console and canvas | Serial console and Y-OS display services |
+| Audio | Host audio backend | waveOut | Browser AudioContext or Node WAV sink | Y-OS AC97 |
+
+Linux and Windows expose target I/O status codes through the checked file
+reader. Web uses the host's virtual descriptor status. Kernel applications
+use the kernel services documented in the manual. Tests for each target are
+listed in the contributor guide. [Test suites](../AGENTS.md#tests)
+
 ## Web (`--target=web`)
 
 `web` is a wasm32 target: linear memory is 32-bit, values are 64-bit, and the

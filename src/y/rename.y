@@ -11,6 +11,7 @@
 import tags from "./tags.y";
 import parser from "./parser.y";
 import rnshapes from "./rn_shapes.y";
+import inf from "./infer_params.y";
 
 // The renamer's state: the scopes, innermost last, each binding names
 // to their unique names; n, the counter behind the `$N` suffixes; tys,
@@ -40,9 +41,12 @@ type RnStmts = { st: RnSt, stmts: [Node] };
 let rn_ofile: [long] = [];
 let rn_fmods: [str] = [];
 let rn_mods: [str] = [];
+let rn_flat_imports: [str] = [];
+let rn_package_imports: [str] = [];
 // The aliases modules declare at their top level, as `m.T` (rn_top).
 let rn_mod_types: [str] = [];
 let rn_mod = "";
+let rn_top_files: NameIx = parser.nameix_new(8);
 
 def rn_fresh(st: RnSt, orig: str) -> { st: RnSt, name: str } {
     { st: ({ scopes: st.scopes, n: st.n + 1, tys: st.tys, dfl: st.dfl }), name: (orig + "$" + tostring(st.n)) }
@@ -148,6 +152,9 @@ def rn_bind(st: RnSt, orig: str, line: long, col: long) -> { st: RnSt, uniq: str
     let r = rn_fresh(st, orig);
     st = rn_define(r.st, orig, r.name);
     if (rn_want_defs) { rn_note_def(r.name, line, col); };
+    if (len(st.scopes) == 2) {
+        parser.nameix_put(rn_top_files, r.name, rn_source_file(line));
+    };
     { st: st, uniq: r.name }
 };
 
@@ -689,21 +696,29 @@ def rn_dot(node: Dot, st: RnSt) -> RnRes {
     }
 };
 
-// `m.key` naming a module's top-level binding: "m.key" when obj is the
-// name of a module imported by name and no binding of that name is in
-// scope, "" otherwise.
-def rn_qualified(st: RnSt, obj: Node, key: str) -> str {
-    if (obj.k == K.id && len(rn_mods) > 0) {
-        let id: Leaf = obj;
-        let m: str = id.v;
-        if ((m in rn_mods) && rn_lookup(st, m) == "") { m + "." + key } else { "" }
-    } else { "" }
+// Local bindings and globals declared in the same file shadow imports.
+// Globals introduced by another file's legacy path splice do not.
+def rn_shadows_import(st: RnSt, name: str, line: long) -> bool {
+    if (rn_lookup_to(st, name, 2) != "") { return true; };
+    let top = rn_lookup(st, name);
+    top != "" && parser.nameix_get(rn_top_files, top) == rn_source_file(line)
 };
 
-
+def rn_qualified(st: RnSt, obj: Node, key: str, read: bool = true) -> str {
+    if (obj.k == K.id) {
+        let id: Leaf = obj;
+        let m: str = id.v;
+        if (read && m in rn_flat_imports) {
+            if (!rn_shadows_import(st, m, id.line)) { return key; };
+        } else if (m in rn_package_imports || m in rn_mods) {
+            if (!rn_shadows_import(st, m, id.line)) { return m + "." + key; };
+        };
+    };
+    ""
+};
 
 def rn_dotassign(node: DotAssign, st: RnSt) -> RnRes {
-    let q = rn_qualified(st, node.obj, node.key);
+    let q = rn_qualified(st, node.obj, node.key, false);
     if (q != "") {
         return rn_assign({k: K.assign, name: q, v: node.v, line: node.line, col: node.col}, st);
     } else {
@@ -798,7 +813,7 @@ def rename_program(ast: Block) -> Block {
     let none: [Dfl] = [];
     let nofile: [long] = [];
     let nomods: [str] = [];
-    rename_program_x(ast, none, nofile, nomods)
+    rename_program_x(ast, none, nofile, nomods, nomods, nomods)
 };
 
 // Compiler role: the public name-resolution entry. It seeds the alias and
@@ -806,7 +821,7 @@ def rename_program(ast: Block) -> Block {
 //
 // Implementation note: the walk returns a new tree; the only shared state is
 // the alias table and the default-value table the caller reads after it.
-def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str]) -> Block {
+def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> Block {
     let noids: [long] = [];
     let nonodes: [TRef] = [];
     rn_tref_ids = noids;
@@ -814,6 +829,9 @@ def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str]) -> Blo
     rn_reach_n = -1;
     rn_ofile = ofile;
     rn_fmods = fmods;
+    rn_flat_imports = imports;
+    rn_package_imports = packages;
+    rn_top_files = parser.nameix_new(64);
     let mods: [str] = [];
     foreach (m in fmods) {
         if (m != "" && !(m in mods)) { mods += m; }
@@ -822,7 +840,11 @@ def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str]) -> Blo
     rn_mod = "";
     let nomt: [str] = [];
     rn_mod_types = nomt;
-    rename_program_go(ast.stmts, ast.line, ast.col, dfl)
+    inf.infer_program(rename_program_go(ast.stmts, ast.line, ast.col, dfl))
+};
+
+def rn_source_file(line: long) -> long {
+    if (line >= 1 && line <= len(rn_ofile)) { rn_ofile[line - 1] } else { 0 }
 };
 
 // The module top-level statement s belongs to ("" for none).
@@ -925,10 +947,10 @@ def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block
     { k: K.block, stmts: top.stmts, line: line, col: col }
 };
 
-def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str]) -> { ast: Block, defs: NameIx } {
+def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> { ast: Block, defs: NameIx } {
     rn_defs = parser.nameix_new(1024);
     rn_want_defs = true;
-    let block = rename_program_x(ast, dfl, ofile, fmods);
+    let block = rename_program_x(ast, dfl, ofile, fmods, imports, packages);
     rn_want_defs = false;
     { ast: block, defs: rn_defs }
 };

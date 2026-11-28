@@ -1,0 +1,7 @@
+[package]
+name = "toolkit"
+gc = "auto"
+
+[bin]
+toolkit = "toolkit_cli.y"
+read-config = "read_config.y"

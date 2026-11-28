@@ -296,8 +296,8 @@ identity: \ic{all} is true, \ic{some} is false, \ic{find} is \ic{none},
 \ic{[0, len)}. \ic{remove(i, n)} requires \ic{i} in \ic{[0, len]},
 \ic{n >= 0}, and \ic{n <= len - i}; a zero count removes nothing,
 including at the end of an empty array. Invalid removals trap before changing
-the array. \ic{insert} still requires the caller to check its index in
-\ic{[0, len]}: an invalid index can corrupt the array.
+the array. \ic{insert(i, x)} accepts \ic{i} in \ic{[0, len]}, including the
+end of an empty array. An out-of-range index traps before changing the array.
 
 \paragraph{Constants and fixed arrays.} Calling a method that mutates a
 \ic{const} array is the usual \ic{cannot modify 'a': it is a constant}.

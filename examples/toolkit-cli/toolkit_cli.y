@@ -62,10 +62,10 @@ def data_err(msg: str) { die(1, msg) };
 // emit(s: str) -- write s to stdout EXACTLY: no newline added, none
 // removed. `print` would append one and `.trim()` would strip the trailing
 // one, which matters because a CSV record's separator and a base64 line's
-// newline are part of the output. One write(2) for the whole body also
-// keeps a large document to a single syscall.
+// newline are part of the output.
 def emit(s: str) {
-    if (len(s) > 0) { syscall(1, 1, s, len(s)) }
+    let status = fs.write_all(1, bytes(s));
+    if (status < 0) { data_err("cannot write stdout (OS error " + tostring(status) + ")"); };
 };
 
 // ── the option spec ───────────────────────────────────────────────────────
@@ -89,34 +89,29 @@ const OPTS: [args.Opt] = [
 
 // ── input ─────────────────────────────────────────────────────────────────
 
-// read_all_stdin() -> str -- everything on fd 0. A fixed buffer, reused,
-// because nothing is ever freed and an allocation per read is a leak.
-// `syscall(1, 1, s, 0)` writes nothing, so the length is computed here
-// rather than trusted.
+const INPUT_LIMIT = 16 * 1024 * 1024;
+
 def read_all_stdin() -> str {
-    let buf: [byte; 65536] = [0; 65536];
+    let buf: [byte] = [0; 65536];
     let out: [byte] = [];
-    let go = true;
-    while (go) {
-        let n = syscall(0, 0, &buf[0], 65536);
-        if (n > 0) {
-            let k = 0;
-            while (k < n) { out += buf[k]; k = k + 1; };
-        } else { go = false; }
+    while (true) {
+        let n = fs.read_into(0, buf, 0, len(buf));
+        if (n < 0) { data_err("cannot read stdin (" + tostring(n) + ")"); };
+        if (n == 0) { break; };
+        if (n > INPUT_LIMIT - len(out)) { data_err("stdin exceeds 16 MiB"); };
+        out += buf[:n];
     };
     from_bytes(out)
 };
 
-// read_input(path: str) -> str -- the file, or stdin for "" and "-".
 def read_input(path: str) -> str {
-    let r = "";
-    if (path == "" || path == "-") {
-        r = read_all_stdin()
-    } else {
-        let got = fs.read_file(path);
-        if (is_some(got)) { r = unwrap(got); } else { die(1, "cannot read " + path) };
+    if (path == "" || path == "-") { return read_all_stdin(); };
+    match fs.read_text(path, INPUT_LIMIT) {
+        fs.FileText value => { return value.text; },
+        fs.IoError err => data_err("cannot " + err.operation + " " + path + " (" + tostring(err.code) + ")"),
+        fs.FileLimit limit => data_err(path + " exceeds " + tostring(limit.max_bytes) + " bytes")
     };
-    r
+    ""
 };
 
 // ── shared flag checks ────────────────────────────────────────────────────
@@ -301,9 +296,6 @@ def cmd_b64(path: str) {
     if (op == "decode") {
         let got = b64.decode(src, args.has("lenient"));
         if (b64.dec_err != "") { data_err("not base64: " + b64.dec_err) };
-        // The bytes go out as a str: a [byte] is not a valid syscall
-        // argument (only long, bool, str and *T), and from_bytes is the
-        // one conversion between them.
         out = from_bytes(got)
     } else if (op == "sum") {
         let b = bytes(src);

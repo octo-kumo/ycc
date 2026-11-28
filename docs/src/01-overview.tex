@@ -27,6 +27,23 @@ integer wraparound and trap conditions.
 
 \ic{ycc [OPTIONS] FILE}, \ic{ycc run [OPTIONS] FILE [-- ARG...]}, and
 \ic{ycc build [OPTIONS] [DIR]} share their code-generation options.
+\ic{ycc check FILE} runs name resolution, type checking, lifetime checks
+and lint without emitting an executable. \ic{ycc check --diagnostics=json FILE}
+emits one JSON object per source diagnostic on stderr, with a code, severity,
+message, file, and one-based line and byte column when a position is available.
+\ic{--no-meta} rejects compile-time
+generators in the file and its imports. \ic{--no-raw} also rejects direct
+pointer access, pointer conversion, system calls, native declarations and
+reserved runtime overrides in user source.
+
+A project's \ic{[package]} table can set \ic{gc = "auto"} for hosted builds.
+An explicit \ic{--gc=MODE} takes precedence. \ic{ycc build --locked} requires a
+matching commit and tree digest in \ic{y.lock} for each Git dependency.
+\ic{--offline} requires verified sources in a local checkout cache or
+\ic{vendor/} and disables fetching. Both options leave the lockfile untouched.
+\ic{ycc build --build-plan} prints the compiler identity, target, define names,
+resolved source and interface inputs, and object-cache decisions.
+
 \ic{--optimize=speed} (the default) and \ic{--optimize=size} select mutually
 exclusive goals; there are no numeric optimization levels. Optimizations that
 improve both code size and execution speed run in both modes. These include
@@ -40,9 +57,10 @@ units and cached packages. Neither mode changes language semantics.
 module, or a wasm listing (the executable, or the site on web, is the default). \ic{--output=PATH} (or \ic{-o PATH})
 chooses an executable or assembly path; assembly and the wasm listing default
 to stdout, and expanded source goes to stdout.
-\ic{--dump=tokens|ast|renamed|types|ir|ir-opt} prints one compiler stage to
+\ic{--dump=tokens|ast|renamed|types|lifetime|ir|ir-opt} prints one compiler stage to
 stdout and writes no executable; it is the learning and debugging view, separate
-from \ic{--emit}. \ic{--target=linux|win|kernel|web}
+from \ic{--emit}. The lifetime stage shows source positions, call effects,
+and the regions around them. \ic{--target=linux|win|kernel|web}
 names the OS and \ic{--arch=x64|aarch64} the instruction set (Linux only; the
 default arch is the host's). \ic{--debug} (or \ic{-g}) includes symbols and
 source lines.

@@ -21,7 +21,7 @@ import xref from "./xref.y";
 // else the program imports, so `type Diag` here would shadow `types.Diag` and
 // break the checker's own err_at. (By-name std imports keep their namespace;
 // path imports are flattened. That asymmetry is worth knowing.)
-type Finding = { msg: str, line: long, col: long, kind: long, file: str };
+type Finding = { msg: str, line: long, col: long, kind: long, file: str, code: str };
 
 const SEV_ERROR = 1;
 const SEV_WARNING = 2;
@@ -36,43 +36,9 @@ def externs_for(su: [Unit], snames: [str]) -> [Sym] {
     unit_externs(su, snames, [], []).ext
 }
 
-// Which file a spliced line came from, as a path. native.origin_file would do
-// this and is not exported; origin_at renders "path:line" and the line is
-// already known, so the path is everything up to the last colon.
-def file_of(o: Origin, ln: long) -> str {
-    let at = origin_at(o, ln, false);
-    // ":" and LAST, not first: origin_at renders `path:line`, and a Windows path
-    // has a colon of its own (`C:\src\asm.y:12`), so the first one is the drive.
-    let cut = last_index_of(at, ":");
-    if (cut < 0) { at } else { at[0:cut] }
-}
+def file_of(o: Origin, ln: long) -> str { origin_position(o, ln).file };
 
-// The line a SPLICED line has IN THE FILE IT CAME FROM, which is not the spliced
-// line and never was.
-//
-// `origin_at` already computes exactly this -- it renders "path:line" and every
-// caller wanted only the path -- and `file_of` threw the line away. So a finding
-// carried a spliced line and published it against the buffer's URI, and every
-// diagnostic in a file with imports landed past the end of it: `src/y/asm.y` is
-// 1888 lines, its six imports splice to 6426, and every error the user saw was on
-// line 3356 and up. The editor cannot show a squiggle there, so the finding was
-// invisible AND the message looked wrong, which together read as "the errors are
-// nonsense".
-//
-// The arithmetic is origin_at's own, done directly rather than by rendering a
-// string and taking it apart again: `o.line[k-1]` is where this file's first
-// contribution sat in the splice, and `ln - k` is how far into the run we are.
-def line_in_file(o: Origin, ln: long) -> long {
-    let f = o.file;
-    let l = o.line;
-    let n = len(f);
-    if (ln < 1 || n == 0) {
-        return ln;
-    };
-    let k = ln;
-    if (k > n) { k = n; };
-    l[k - 1] + ln - k
-}
+def line_in_file(o: Origin, ln: long) -> long { origin_position(o, ln).line };
 
 // One `import` the buffer asks for, found without parsing: the tolerant
 // scanner already classifies `import` as a keyword and the module path as a
@@ -132,7 +98,7 @@ def missing_imports(text: str, dir: str, path: str) -> [Finding] {
             if (cut >= 0) { found = fs.exists(path[0:cut] + "/" + im.path); }
         }
         if (!found) {
-            out += { msg: "cannot open import '" + im.path + "'", line: im.line, col: im.col, kind: SEV_ERROR, file: path };
+            out += { msg: "cannot open import '" + im.path + "'", line: im.line, col: im.col, kind: SEV_ERROR, file: path, code: "Y106" };
         }
     }
     out
@@ -216,7 +182,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
     let src = rp.text;
     foreach (b in rp.bad) {
         let why = "unterminated " + scan.kind_name(b.kind);
-        out += { msg: why, line: b.line, col: b.col, kind: SEV_ERROR, file: path };
+        out += { msg: why, line: b.line, col: b.col, kind: SEV_ERROR, file: path, code: "Y100" };
     }
 
     // Meta syntax is checked before expansion, including an unfinished block
@@ -225,7 +191,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
     let ms = metapass.meta_scan(src, 0, dir);
     metapass.mg_set(false);
     if (!ms.ok) {
-        return out + [{ msg: ms.err, line: ms.eline, col: ms.ecol, kind: SEV_ERROR, file: path }];
+        return out + [{ msg: ms.err, line: ms.eline, col: ms.ecol, kind: SEV_ERROR, file: path, code: "Y107" }];
     };
 
     let gone = missing_imports(src, dir, path);
@@ -244,9 +210,9 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
 
     let nr = document_resolve(src, dir, path, pack);
     let su = std_units(nr.std, pack);
-    // The compiler's front half, as compile_unit runs it: unit_prep sets what
-    // strip_ns keeps qualified (the library units, nr.pkgs) and seeds the type
-    // aliases those units declare (json.Val), and rename gets their defaults.
+    // Prepare library type aliases for strip_ns. The lexical resolver also
+    // receives the package names and the default arguments declared by
+    // those libraries.
     let xt = unit_externs(su, nr.std, [], nr.pkgs);
     unit_prep(xt);
 
@@ -264,7 +230,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
     // strip_ns + rename are the two passes compile_unit runs before the
     // checker; both are exported, so the pipeline can be driven directly.
     let ast2: Block = strip_ns(ast, nr.imports);
-    let ast3 = rename.rename_program_x(ast2, xt.dfl, nr.origin.file, nr.origin.mods);
+    let ast3 = rename.rename_program_x(ast2, xt.dfl, nr.origin.file, nr.origin.mods, nr.imports, xt.pkgs);
 
     let errors = types.check_program(ast3, xt.ext);
     // Generated lines use the same lint policy as a command-line compile.
@@ -274,10 +240,12 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
     // line in the file it names. See line_in_file.
     let o = nr.origin;
     foreach (e in errors) {
-        out += { msg: e.msg, line: line_in_file(o, e.line), col: e.col, kind: SEV_ERROR, file: file_of(o, e.line) };
+        let pos = origin_position(o, e.line);
+        out += { msg: e.msg, line: pos.line, col: e.col, kind: SEV_ERROR, file: pos.file, code: e.code };
     }
     foreach (w in warnings) {
-        out += { msg: w.msg, line: line_in_file(o, w.line), col: w.col, kind: SEV_WARNING, file: file_of(o, w.line) };
+        let pos = origin_position(o, w.line);
+        out += { msg: w.msg, line: pos.line, col: w.col, kind: SEV_WARNING, file: pos.file, code: w.code };
     }
     out
 }
@@ -289,7 +257,7 @@ const FINDING_FRAME = "\nYLSFINDINGS1\n";
 def finding_text(findings: [Finding]) -> str {
     let rows: [json.Val] = [];
     foreach (f in findings) {
-        rows += json.jarr([json.str(f.msg), json.num(f.line), json.num(f.col), json.num(f.kind), json.str(f.file)]);
+        rows += json.jarr([json.str(f.msg), json.num(f.line), json.num(f.col), json.num(f.kind), json.str(f.file), json.str(f.code)]);
     };
     json.stringify_val(json.jarr(rows), 0)
 };
@@ -297,7 +265,7 @@ def finding_text(findings: [Finding]) -> str {
 def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Finding] {
     let pf: [long; 1] = [0];
     if (syscall(22, &pf[0]) != 0) {
-        return [{ msg: "cannot create diagnostic pipe", line: 1, col: 1, kind: SEV_ERROR, file: path }];
+        return [{ msg: "cannot create diagnostic pipe", line: 1, col: 1, kind: SEV_ERROR, file: path, code: "Y108" }];
     };
     let rfd = pf[0] & 0xffffffff;
     let wfd = pf[0] >>> 32;
@@ -322,14 +290,14 @@ def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Findin
             foreach (row in json.as_arr(value!)!) {
                 let fields = json.as_arr(row)!;
                 findings += { msg: json.as_str(fields[0])!, line: json.as_long(fields[1])!,
-                    col: json.as_long(fields[2])!, kind: json.as_long(fields[3])!, file: json.as_str(fields[4])! };
+                    col: json.as_long(fields[2])!, kind: json.as_long(fields[3])!, file: json.as_str(fields[4])!, code: json.as_str(fields[5])! };
             };
             return findings;
         };
     };
     let msg = trim(output);
     if (msg == "") { msg = "diagnostic analysis failed (status " + tostring(status) + ")"; };
-    [{ msg: msg, line: 1, col: 1, kind: SEV_ERROR, file: path }]
+    [{ msg: msg, line: 1, col: 1, kind: SEV_ERROR, file: path, code: "Y108" }]
 };
 
 // ── cross-file navigation (LSP.md 11.4) ──────────────────────────────────
@@ -418,7 +386,7 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
             // its declaration's SIGNATURE and doc comment, which a position does
             // not carry, so a column the server already had is all the map would
             // save. Binding it to a name would only have made the compiler warn.
-            let ast3: Block = rename.rename_program_x2(ast2, xt.dfl, nr.origin.file, nr.origin.mods).ast;
+            let ast3: Block = rename.rename_program_x2(ast2, xt.dfl, nr.origin.file, nr.origin.mods, nr.imports, xt.pkgs).ast;
             let x = xref.tops_of(ast3);
             // From the origin map, not from a line count: a header comment before
             // the imports made the old shift wrong for every line after them.

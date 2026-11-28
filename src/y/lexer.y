@@ -835,12 +835,9 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                 };
                 if (!closed) { i = n; };
                 if (!closed && !lsp) {
-                    // ran off the end with the comment still open: fatal,
-                    // like an unterminated string (the rest of the file
-                    // was silently swallowed). The server never exits on a
-                    // buffer being edited -- it paints it.
-                    puts("error: unterminated block comment\n");
-                    exit(1);
+                    // Keep the opening position so a diagnostic can map the
+                    // error through imports and overlays.
+                    toks += mktok(K.ferr, "unterminated block comment", cline, ccol, cstart, i);
                 };
                 // An unterminated block comment is an ERROR to the server: it
                 // has no end, so nothing can be painted or formatted around it.

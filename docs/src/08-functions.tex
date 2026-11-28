@@ -8,7 +8,7 @@ inferred or checked. Write recursion with \ic{self} --- that is the
 portable spelling, and it is what a function \emph{literal} (which has no
 name) has to use. A \emph{named} \ic{def}'s own name is also in scope
 inside its body, so \ic{count(n - 1, acc + 1)} and \ic{self(n - 1, ...)}
-are the same call:
+are the same call. The compiler repository uses \ic{self} in both forms.
 
 \begin{lstlisting}
 def fact(n: long) -> long {
@@ -20,6 +20,11 @@ def fact(n: long) -> long {
 (\ic{let f = g;}), stored in arrays and records, passed to other
 functions, and called through any of those (\ic{f(1)}, \ic{fs[0](1)},
 \ic{r.handler(1)}). Calling a non-function is a compile error.
+
+An omitted parameter type may come from a literal default, a literal in
+a body expression, or literal arguments at calls to the resolved named
+function. Body hints take precedence. Compatible numeric call hints widen
+in either order. If the inferred type is ambiguous, write an annotation.
 
 Function types include both parameter and return types. A function may also
 be passed where the same parameters and a \ic{void} result are expected: the

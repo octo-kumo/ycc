@@ -1,5 +1,6 @@
 // Unit fields in wire order: name:type | writer | reader | empty value.
-// Empty writers are derived fields; exports/defaults also form the interface.
+// Empty writers are derived fields. The interface also includes the effects
+// checked by importers, including the initializer bits carried in fx.
 #{
     let fields = [
         "name:str||name|name",
@@ -22,6 +23,7 @@
     let empty = "";
     let read = "def unit_read(cur: Cursor, name: str, bound: bool) -> Unit {\n";
     let write = "def pack_unit_fields(u: Unit) -> str { let out: [str] = [];\n";
+    let check = "def check_unit_fields(cur: Cursor, end: long) -> bool {\n";
     let iface = "def pack_iface(out: [str], u: Unit) -> [str] {\n";
     foreach (row in fields) {
         let parts = row.split("|");
@@ -32,10 +34,19 @@
         values += name + ": " + name;
         empty += name + ": " + parts[3];
         if (name != "name") { read += "let " + name + ": " + field[1] + " = " + parts[2] + ";\n"; };
-        if (parts[1] != "") { write += "out = " + parts[1] + ";\n"; };
-        if (name == "exports" || name == "dfl") { iface += "out = " + parts[1] + ";\n"; };
+        if (parts[1] != "") {
+            let put = parts[1];
+            write += "out = " + put + ";\n";
+            let verify = if (put.starts_with("pack_exports(")) { "obj_list(cur, end, 3)" }
+                else if (put.starts_with("pack_defaults(")) { "obj_lists(cur, end, true)" }
+                else if (put.starts_with("pack_strss(")) { "obj_lists(cur, end, false)" }
+                else if (put.starts_with("pack_strs(")) { "obj_list(cur, end, 1)" }
+                else { "obj_fields(cur, end, 1)" };
+            check += "if (!" + verify + ") { return false; };\n";
+        };
+        if (name == "exports" || name == "dfl" || name == "fx") { iface += "out = " + parts[1] + ";\n"; };
     };
     "type Unit = {" + decl + "};\n" +
         "def unit_empty(name: str) -> Unit { {" + empty + "} };\n" +
-        read + "{" + values + "} };\n" + write + "join(out, \"\") };\n" + iface + "out };\n"
+        read + "{" + values + "} };\n" + write + "join(out, \"\") };\n" + iface + "out };\n" + check + "true };\n"
 }#

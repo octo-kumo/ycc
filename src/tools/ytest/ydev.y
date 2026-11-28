@@ -9,6 +9,7 @@
 //   ytest corpus-diff BASE NEW [F...] what a compiler change changes, per program
 //   ytest bench BASE NEW [ROUNDS]   paired timings, sizes and the SCORE
 //   ytest bench-run YCC [ROUNDS]    one build's numbers, one metric a line
+//   ytest bench-project YCC [ROUNDS] cold/warm local package builds and peak RSS
 //   ytest bench-ir BASE NEW         exact instruction counts of the compiles
 //   ytest profile BASE NEW          instructions per function, running each benchmark
 //   ytest fuzz [ITER] [SEED]        mutated programs against both compilers
@@ -349,6 +350,61 @@ def main_bench_run(av: [str]) -> long {
         };
     };
     fs.remove_all(t);
+    0
+};
+
+def main_bench_project(av: [str]) -> long {
+    let rounds = if (av.length == 2) { yt.num(av[1], 0) } else { 5 };
+    if (av.length < 1 || av.length > 2 || rounds < 1) {
+        eputs("usage: ytest bench-project YCC [ROUNDS]");
+        return 2;
+    };
+    let compiler = yc.abs_path(av[0]);
+    let source = yc.ROOT + "/test/meta/app";
+    let elapsed: [[long]] = [[], []];
+    let rss: [[long]] = [[], []];
+    let sizes: [long] = [];
+    for round in 0..rounds {
+        let work = yt.tmp_dir("project-bench");
+        let project = work + "/app";
+        let copied = yt.exe2(["cp", "-r", source, project]);
+        if (copied.code != 0) { eputs(copied.out); return 1; };
+        fs.remove_all(project + "/build");
+        let prior: [byte] = [];
+        let stages = ["built by worker", "hit"];
+        for phase in 0..len(stages) {
+            let memory = work + "/rss";
+            let c = yt.raw_cmd(["/usr/bin/time", "-f", "%M", "-o", memory, compiler,
+                "build", "--offline", "--build-plan", project]);
+            c.merge = true;
+            let build = yt.run(c);
+            let marker = " cache " + stages[phase] + " ";
+            let peak = yt.num(yt.read(memory).trim(), 0);
+            let executable = yt.bytes_of(project + "/build/app");
+            if (build.code != 0 || !build.out.contains("plan liba" + marker) ||
+                !build.out.contains("plan libb" + marker) || peak <= 0 || len(executable) == 0 ||
+                (phase == 1 && executable != prior)) {
+                eputs("project benchmark failed in round " + tostring(round + 1) + ": " + build.out);
+                return 1;
+            };
+            elapsed[phase] += build.us;
+            rss[phase] += peak;
+            prior = executable;
+        };
+        let run = yc.run_bin(project + "/build/app", [], "", 10);
+        if (run.code != 0 || run.out != "1\nyes\n1\n") {
+            eputs("project benchmark program failed: " + run.out);
+            return 1;
+        };
+        sizes += len(prior);
+        fs.remove_all(work);
+    };
+    print("project\tphase\twall_us\tpeak_rss_kib\tbinary_bytes");
+    let phases = ["cold", "warm"];
+    for phase in 0..len(phases) {
+        print("meta-app\t" + phases[phase] + "\t" + tostring(median(elapsed[phase])) + "\t" +
+            tostring(median(rss[phase])) + "\t" + tostring(median(sizes)));
+    };
     0
 };
 
@@ -958,5 +1014,5 @@ def main_mem(av: [str]) -> long {
     0
 };
 
-export { main_check, main_corpus_diff, main_bench, main_bench_run, main_bench_ir, main_profile, main_fuzz, main_fmt,
+export { main_check, main_corpus_diff, main_bench, main_bench_run, main_bench_project, main_bench_ir, main_profile, main_fuzz, main_fmt,
     main_fmt_check, main_run_parity, main_meta_identity, main_mem };

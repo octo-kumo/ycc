@@ -134,6 +134,12 @@ block --- it runs in a forked child, so it would be almost always a mistake ---
 and neither can a name the pass injects (\ic{ycc\_meta\_expr},
 \ic{ycc\_meta\_stmt}, \ic{ycc\_meta\_emit}).
 
+A generator execution round has a five-second wall-clock deadline, a
+five-second CPU limit, a 3.5 GiB address-space ceiling and a 32 MiB limit
+on emitted source. The generator runs with the compiler user's filesystem
+permissions. Use \ic{--no-meta} when checking sources whose generators you
+do not trust.
+
 \paragraph{Three limits, measured.} A name fragment needs a character of the
 name beside it: \ic{def \#\{nm\}\#()} is not mid-token (nothing ends a token
 there), a call cannot go in a header, and dropping its bytes would leave

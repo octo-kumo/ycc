@@ -71,8 +71,8 @@ def pack_method_ok(m: str) -> bool {
 // --dump: a human-readable compiler stage, printed to stdout. This is the
 // learning/debugging view; --emit writes the actual compiler output.
 def pick_dump_stage(mode: str, selected: str) -> str {
-    if (!(mode in ["tokens", "ast", "renamed", "types", "ir", "ir-opt"])) {
-        puts("ycc: --dump wants tokens, ast, renamed, types, ir or ir-opt, got '" + mode + "'\n");
+    if (!(mode in ["tokens", "ast", "renamed", "types", "lifetime", "ir", "ir-opt"])) {
+        puts("ycc: --dump wants tokens, ast, renamed, types, lifetime, ir or ir-opt, got '" + mode + "'\n");
         exit(1);
     };
     if (selected != "" && selected != mode) {
@@ -137,8 +137,15 @@ def usage() -> void {
     puts("      --emit=KIND          asm, source, wasm or wat (default: the executable;\n");
     puts("                           the site on web)\n");
     puts("      --dump=STAGE         print a compiler stage: tokens, ast, renamed,\n");
-    puts("                           types, ir or ir-opt\n");
+    puts("                           types, lifetime, ir or ir-opt\n");
     puts("  -W, --warnings=LEVEL     none, default, extra, all or fix\n");
+    puts("      ycc check FILE       check types, lifetimes and warnings without an executable\n");
+    puts("      --diagnostics=json   emit source diagnostics as JSON lines on stderr\n");
+    puts("      --no-meta            reject compile-time generators\n");
+    puts("      --no-raw             reject raw pointer access, syscalls, ndefs and meta\n");
+    puts("      --locked             require matching Git pins in y.lock (build/vendor)\n");
+    puts("      --offline            use local pinned dependencies without fetching\n");
+    puts("      --build-plan         print resolved build inputs and object-cache decisions\n");
     puts("      --gc=MODE            never (default, checked), auto, always or stress\n");
     puts("      --std=pack|source    bundled std units (default) or compile sources\n");
     puts("  -D, --define NAME[=VALUE]  define a build input a meta block reads\n");
@@ -225,6 +232,32 @@ def parse_define(v: str, on: bool, flag: str) -> Define {
         exit(1);
     };
     { name: nm, value: val, on: on }
+};
+
+let cli_gc_set = false;
+let package_locked = false;
+let package_offline = false;
+let package_plan = false;
+let allow_meta_flag = true;
+let allow_raw_flag = true;
+
+def pick_gc(mode: str) -> void {
+    if (mode != "auto" && mode != "always" && mode != "never" && mode != "stress") {
+        puts("ycc: --gc wants never, auto, always or stress, got '" + mode + "'\n");
+        exit(1);
+    };
+    nativelib.set_gc_stress(mode == "stress");
+    nativelib.set_gc_mode(if (mode == "auto") { 0 } else if (mode == "always") { 1 } else { 2 });
+};
+
+def manifest_gc(mode: str) -> void {
+    if (mode != "" && !cli_gc_set) {
+        if (target_is_kernel() && mode != "never") {
+            puts("error: y.toml: kernel builds need gc = \"never\"\n");
+            exit(1);
+        };
+        pick_gc(mode);
+    };
 };
 
 def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
@@ -381,23 +414,24 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             if (!pack_method_ok(m)) { puts("ycc: --pack wants dynamic, store, fixed or lz, got '" + m + "'\n"); exit(1); };
             pack = true;
             pack_method = m;
-        } else if (a[0:5] == "--gc=") {
-            // Whether the collector is linked: auto or always link it, never
-            // (the default, checked) does not, and stress runs a cycle at every
-            // allocating slow path.
-            let m: str = a[5:];
-            if (m == "stress") {
-                nativelib.set_gc_stress(true);
-                nativelib.set_gc_mode(2);
-            } else if (m == "auto" || m == "always" || m == "never") {
-                nativelib.set_gc_stress(false);
-                if (m == "auto") { nativelib.set_gc_mode(0) }
-                else if (m == "always") { nativelib.set_gc_mode(1) }
-                else { nativelib.set_gc_mode(2) };
-            } else {
-                puts("ycc: --gc wants never, auto, always or stress, got '" + m + "'\n");
-                exit(1);
+        } else if (a.starts_with("--gc=")) {
+            cli_gc_set = true;
+            pick_gc(a[5:]);
+        } else if (a == "--diagnostics=json") {
+            diagnostic_json = true;
+        } else if (a == "--no-meta" || a == "--no-raw") {
+            allow_meta_flag = false;
+            nativelib.set_allow_meta(false);
+            if (a == "--no-raw") {
+                allow_raw_flag = false;
+                nativelib.set_allow_raw(false);
             };
+        } else if (project && a == "--locked") {
+            package_locked = true;
+        } else if (project && a == "--offline") {
+            package_offline = true;
+        } else if (project && a == "--build-plan") {
+            package_plan = true;
         } else if (a[0:9] == "--target=") {
             let name = a[9:];
             if (target_set && res_target != name) {
@@ -976,7 +1010,10 @@ def print_native_errors(all: [Diag], origin: Origin, bare: bool) -> void {
         let at = nativelib.origin_at(origin, e.line, bare) + ":" + tostring(e.col);
         if (parser.nameix_get(seen, at) < 0) {
             parser.nameix_put(seen, at, 1);
-            puts(at + ": error: " + e.msg + "\n");
+            if (diagnostic_json) {
+                let pos = origin_position(origin, e.line);
+                diagnostic_json_line(e.code, "error", e.msg, pos.file, pos.line, e.col);
+            } else { puts(at + ": error: " + e.msg + "\n"); }
         }
     });
 };
@@ -992,6 +1029,13 @@ def warning_text(warnings: [Diag], origin: Origin, bare: bool) -> str {
 };
 
 def print_native_warnings(warnings: [Diag], origin: Origin, bare: bool) -> void {
+    if (diagnostic_json) {
+        foreach (w in warnings) {
+            let pos = origin_position(origin, w.line);
+            diagnostic_json_line(w.code, "warning", w.msg, pos.file, pos.line, w.col);
+        };
+        return;
+    };
     eputs(warning_text(warnings, origin, bare));
 };
 
@@ -1074,6 +1118,7 @@ def validate_obf(debug: bool, pack: bool, asm_only: bool, dump: bool,
 
 def build_args(cl: [str]) -> { dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bool, one: str, defines: [Define] } {
     let args = parse_cli_args([cl[0]] + cl[2:], true);
+    if (diagnostic_json) { puts("ycc: --diagnostics=json requires ycc check\n"); exit(1); };
     validate_obf(args.debug, args.pack, args.asm_only, args.dump, args.fix,
         args.std_pack);
     nasm.asm_map_enable(len(obf_map_path) > 0);
@@ -1085,6 +1130,9 @@ def build_args(cl: [str]) -> { dir: str, debug: bool, nowarn: bool, wlevel: long
     };
     if (len(args.files) > 1) {
         puts("error: ycc " + cl[1] + " takes one project directory\n"); exit(1);
+    };
+    if (package_plan && (cl[1] != "build" || args.one != "")) {
+        puts("error: --build-plan requires a full project build\n"); exit(1);
     };
     let dir = if (len(args.files) == 0) { "." } else { args.files[0] };
     { dir: dir, debug: args.debug, nowarn: args.nowarn, wlevel: args.wlevel,
@@ -1149,6 +1197,7 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
     pkg.pk_hash_str(h, wintgt.target_arch());
     pkg.pk_hash_str(h, tostring(nativelib.gc_mode));
     pkg.pk_hash_str(h, tostring(nativelib.gc_stress));
+    pkg.pk_hash_str(h, tostring(allow_raw_flag));
     // The build's inputs are part of the key: a define or a meta argument
     // that changes must recompile even when the source text is the same.
     ds.names.foreach((n) => {
@@ -1176,6 +1225,20 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
         if (pkg.pk_has(ps, u.name)) { pkg.pk_hash_str(h, nativelib.unit_iface(u)); }
     });
     pkg.pk_hash_text(h)
+};
+
+def plan_input(name: str, nr: Resolved, units: [Unit], deps: [str]) -> void {
+    let origin = nr.origin;
+    foreach (f in origin.files) { eputs("plan " + name + " source " + f + "\n"); };
+    let std = nr.std;
+    eputs("plan " + name + " std " + join(std, ",") + "\n");
+    foreach (u in units) {
+        if (pkg.pk_has(deps, u.name)) {
+            let hash = pkg.pk_hash_new();
+            pkg.pk_hash_str(hash, nativelib.unit_iface(u));
+            eputs("plan " + name + " interface " + u.name + " " + pkg.pk_hash_text(hash) + "\n");
+        };
+    };
 };
 
 // Which of the packages `pkgs` (each after its dependencies) a unit
@@ -1229,6 +1292,10 @@ def build_child_flags(debug: bool, nowarn: bool, wlevel: long, defines: [Define]
         else if (nativelib.gc_mode == 0) { "auto" }
         else if (nativelib.gc_mode == 1) { "always" } else { "never" };
     out += " --gc=" + gcm;
+    if (package_locked) { out += " --locked"; };
+    if (package_offline) { out += " --offline"; };
+    if (!allow_raw_flag) { out += " --no-raw"; }
+    else if (!allow_meta_flag) { out += " --no-meta"; };
     if (res_target != "linux") { out += " --target=" + res_target; };
     if (res_target == "linux" && res_arch != hostos.arch()) { out += " --arch=" + res_arch; };
     // A child re-reads the manifest; the command line's --web (a stack
@@ -1270,7 +1337,8 @@ def build_dir(dir: str) -> str {
 };
 
 def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_src: bool, defines: [Define]) -> void {
-    let g = pkg.pk_load(dir);
+    let g = pkg.pk_load(dir, package_locked, package_offline);
+    manifest_gc(g.gc);
     if (g.subsystem == "gui") { res_subsystem = 2; };
     heap { web_cfg = pkg.pk_web_merge(g.web, web_kv_list); };
     if (target_is_web()) { web_apply_stack(web_cfg); };
@@ -1316,9 +1384,9 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
         print_native_errors(r.errors, nr.origin, false);
         exit(1);
     };
-    if (!fs.write_file((warn_path(odir, p.name, key)), warning_text(r.warnings, nr.origin, false))) { exit(1); };
+    if (!pkg.pk_publish(warn_path(odir, p.name, key), warning_text(r.warnings, nr.origin, false))) { exit(1); };
     let op = odir + "/" + p.name + ".yo";
-    if (!fs.write_file(op, nativelib.unit_obj(r.unit, key))) {
+    if (!pkg.pk_publish(op, nativelib.unit_obj(r.unit, key))) {
         puts("error: writing '" + op + "' failed\n");
         exit(1);
     };
@@ -1360,7 +1428,8 @@ def build_dispatch_level(dir: str, pkgs: [PkNode], odir: str, lo: long, hi: long
     n
 };
 def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bool, defines: [Define]) -> void {
-    let g = pkg.pk_load(dir);
+    let g = pkg.pk_load(dir, package_locked, package_offline);
+    manifest_gc(g.gc);
     heap { web_cfg = pkg.pk_web_merge(g.web, web_kv_list); };
     if (target_is_web()) { web_apply_stack(web_cfg); };
     let ds = defs_resolve(web_manifest_defines(g.defines, web_cfg), defines);
@@ -1431,6 +1500,12 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     if (!std_src) { pack = self_pack(); }
     let su = nativelib.std_units(std_order(needs), pack);
     let cid = pkg.pk_self_id();
+    if (package_plan) {
+        eputs("plan compiler " + cid + "\n");
+        eputs("plan target " + wintgt.target_os() + "/" + wintgt.target_arch() + "\n");
+        let names = ds.names;
+        eputs("plan meta defines " + join(names, ",") + "\n");
+    };
     let units: [Unit] = [];
     k = 0;
     while (k < len(pkgs)) {
@@ -1450,6 +1525,11 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             };
             if (ready) { hi = hi + 1; } else { scanning = false; };
         };
+        let existing: [bool] = [];
+        let wave_start = k;
+        if (package_plan) {
+            for i in k..hi { existing += fs.exists(odir + "/" + pkgs[i].name + ".yo"); };
+        };
         build_dispatch_level(dir, pkgs, odir, k, hi, debug, nowarn, wlevel, std_src, defines);
         while (k < hi) {
             let p = pkgs[k];
@@ -1462,6 +1542,15 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             if (ot != none) {
                 let uo = nativelib.unit_unobj(unwrap(ot), key);
                 if (uo.ok) { units += uo.unit; hit = true; };
+            };
+            if (package_plan) {
+                let deps = nr.pkgs;
+                plan_input(p.name, nr, units, deps);
+                let pin = p.pin;
+                if (pin.tree != "") { eputs("plan " + p.name + " git " + pin.commit + " " + pin.tree + "\n"); };
+                let decision = if (hit) { if (existing[k - wave_start]) { "hit" } else { "built by worker" } }
+                    else if (ot == none) { "miss (no object)" } else { "miss (incompatible or invalid object)" };
+                eputs("plan " + p.name + " cache " + decision + " " + key + "\n");
             };
             if (hit) {
                 // a dispatched child's warnings, in package order like the rest
@@ -1481,7 +1570,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                 if (!nowarn) {
                     print_native_warnings(r.warnings, nr.origin, false);
                 };
-                if (!fs.write_file(opath, nativelib.unit_obj(r.unit, key))) {
+                if (!pkg.pk_publish(opath, nativelib.unit_obj(r.unit, key))) {
                     puts("error: writing '" + opath + "' failed\n");
                     exit(1);
                 };
@@ -1507,6 +1596,12 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             k++;
         };
         let lstd = std_order(lneeds);
+        if (package_plan) {
+            let deps: [str] = [];
+            foreach (u in linked) { deps += u.name; };
+            plan_input(bn.name, nr, linked, deps);
+            eputs("plan " + bn.name + " link std " + join(lstd, ",") + "\n");
+        };
         let bstd: [Unit] = [];
         k = 0;
         while (k < len(su)) {
@@ -2287,11 +2382,18 @@ def main(cmdline: [str]) -> long {
         } else if (cmdline[1] == "build") {
             build_one(ba.dir, ba.one, ba.debug, ba.nowarn, ba.wlevel, ba.std_src, ba.defines);
         } else {
-            pkg.pk_vendor(ba.dir);
+            pkg.pk_vendor(ba.dir, package_locked, package_offline);
         };
         exit(0);
     }
-    let args = parse_cli_args(cmdline);
+    let check_only = len(cmdline) > 1 && cmdline[1] == "check";
+    let args = parse_cli_args(if (check_only) { [cmdline[0]] + cmdline[2:] } else { cmdline });
+    if (diagnostic_json && !check_only) { puts("ycc: --diagnostics=json requires ycc check\n"); exit(1); };
+    if (check_only && (args.out != "" || args.run || args.emit != "" || args.dump_stage != ""
+        || args.pack || args.std_pack != "" || args.fix || args.timing || args.debug || obf.mode() != "off")) {
+        puts("ycc: check accepts source checking options only (see ycc --help)\n");
+        exit(1);
+    };
     // A single-file web compile's page config is its --web list; a build
     // merges the manifest in build_project/build_one instead.
     if (target_is_web()) { heap { web_cfg = web_kv_list; }; web_apply_stack(web_cfg); };
@@ -2432,7 +2534,7 @@ def main(cmdline: [str]) -> long {
             ph = nativelib.phase_end(dt, "std", t0, h0);
             dt = ph.times; t0 = ph.t; h0 = ph.h;
             if (len(args.dump_stage) > 0) { nativelib.set_dump_stage(args.dump_stage); };
-            let r = nativelib.emit_program(ast, nr, args.debug, args.wlevel, su, []);
+            let r = nativelib.emit_program(ast, nr, args.debug, args.wlevel, su, [], check_only);
             // emit_program reports its own sub-phases (strip_ns, rename,
             // typecheck, lint, emit_fns, emit_start, asm_text); splice them in.
             r.times.foreach((se) => {
@@ -2457,6 +2559,10 @@ def main(cmdline: [str]) -> long {
                     };
                 };
                 exit(0);
+            };
+            if (check_only) {
+                if (!r.ok) { print_native_errors(r.errors, nrorigin, true); };
+                exit(if (r.ok) { 0 } else { 1 });
             };
             print_obf_report();
             t0 = clock_us();
@@ -2596,8 +2702,8 @@ def main(cmdline: [str]) -> long {
 
         } else {
 
-            puts("error: cannot read file '" + file + "'\n");
-            exit(1);
+            let msg = "cannot read file '" + file + "'";
+            diagnostic_fatal("Y106", msg, "error: " + msg, file);
             1
 
         }

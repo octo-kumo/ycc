@@ -2,7 +2,7 @@
 //
 //   ytest [-j N] [SUITE...]   run the suites (fast by default), N cases at once
 //   ytest list                the suite names
-//   ytest check|corpus-diff|bench|bench-run|bench-ir|profile|fuzz|fmt|fmt-check|
+//   ytest check|corpus-diff|bench|bench-run|bench-project|bench-ir|profile|fuzz|fmt|fmt-check|
 //         run-parity|meta-identity|mem     the development loop's tools (ydev.y)
 //   ytest gcov [FILE...]      gcov coverage of the C seed and runtime (cov.y)
 //   ytest deadcode [-v] F.s   unreachable instructions in a listing (deadcode.y)
@@ -333,7 +333,7 @@ suites' tools:  deadcode pack-stats pack-bench pty-test check-refs check-names l
 math:           math-gen math-fit math-table math-exact math-float math-edges math-pairs math-repeats math-thresholds math-coverage math-unroll
 windows:        pe-gate pe-packinv pe-fixtures cycc-win w-sysno
 browser:        web-browser (make web-browser)
-development:    check corpus-diff bench bench-run bench-ir profile fuzz fmt fmt-check
+development:    check corpus-diff bench bench-run bench-project bench-ir profile fuzz fmt fmt-check
                 run-parity meta-identity mem gcov oom install-vscode
 environment:    CYCC YREF YCC (the compilers), YJOBS, YQUIET, YMEM_KB, YTIMEOUT_SCALE, NO_COLOR
 ";
@@ -402,6 +402,8 @@ def main(av: [str]) -> long {
             return ydev.main_bench(av[i + 1:]);
         } else if (a == "bench-run") {
             return ydev.main_bench_run(av[i + 1:]);
+        } else if (a == "bench-project") {
+            return ydev.main_bench_project(av[i + 1:]);
         } else if (a == "bench-ir") {
             return ydev.main_bench_ir(av[i + 1:]);
         } else if (a == "profile") {

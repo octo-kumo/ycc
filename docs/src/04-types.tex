@@ -435,6 +435,11 @@ A union value converts to one of its members (a cast checked when the
 program runs, Section~\ref{sec:type-unions}). Apart from these, nothing
 converts: there is no cast syntax.
 
+The \ic{math} module provides \ic{byte\_checked} and \ic{float\_exact} for
+conversion that preserves the input value, \ic{byte\_wrapping} for the low
+eight bits, and \ic{bigint\_trunc} for explicit truncation of finite floats.
+The checked conversions return an option.
+
 A value converts where it is stored under a known type: an annotated
 \ic{let}; an assignment to a variable, element, field, map entry or
 pointee; an argument; a \ic{return} or trailing value under the

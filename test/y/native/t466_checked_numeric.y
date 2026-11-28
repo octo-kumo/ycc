@@ -1,0 +1,13 @@
+import math;
+print(math.byte_checked(255)!, " ", math.byte_checked(256) == none, " ", math.byte_checked(-1) == none);
+print(math.byte_wrapping(258), " ", math.byte_wrapping(-1));
+print(math.float_exact(9007199254740992) != none, " ", math.float_exact(9007199254740993) == none);
+print(math.float_exact(9223372036854775807) == none, " ", math.float_exact(-9223372036854775808) != none);
+print(math.bigint_trunc(-2.9)!, " ", math.bigint_trunc(1.0 / 0.0) == none);
+const top = 9223372036854775807;
+const bottom = -9223372036854775808;
+print(math.add_checked(top, 1) == none, " ", math.sub_checked(bottom, 1) == none, " ", math.mul_checked(-1, bottom) == none);
+print(math.mul_checked(bottom, -1) == none, " ", math.mul_checked(bottom, 0)!, " ", math.mul_checked(-13, 5)!);
+print(math.add_wrapping(top, 1) == bottom, " ", math.sub_wrapping(bottom, 1) == top, " ", math.mul_wrapping(top, 2));
+print(math.add_saturating(bottom, -1) == bottom, " ", math.sub_saturating(top, -1) == top);
+print(math.mul_saturating(bottom, 3) == bottom, " ", math.mul_saturating(bottom, -1) == top);

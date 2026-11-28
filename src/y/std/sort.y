@@ -98,12 +98,46 @@ def sort_str_by(xs: [str], less: (str, str) -> bool) -> [str] {
     }
 };
 
+def sort_str_order(xs: [str], descending: bool) -> [str] {
+    let n = len(xs);
+    if (n < 2) { return xs; };
+    let src = xs[:];
+    let dst = xs[:];
+    let width = 1;
+    while (width < n) {
+        let lo = 0;
+        while (lo < n) {
+            let mid = lo + width;
+            if (mid > n) { mid = n; };
+            let hi = mid + width;
+            if (hi > n) { hi = n; };
+            let left = lo;
+            let right = mid;
+            for i in lo..hi {
+                if (right == hi || (left < mid && !(descending ? src[left] < src[right] : src[right] < src[left]))) {
+                    dst[i] = src[left];
+                    left++;
+                } else {
+                    dst[i] = src[right];
+                    right++;
+                };
+            };
+            lo = hi;
+        };
+        let swap = src;
+        src = dst;
+        dst = swap;
+        width *= 2;
+    };
+    src
+};
+
 def sort_str(xs: [str]) -> [str] {
-    sort_str_by(xs, def (a: str, b: str) -> bool { a < b })
+    sort_str_order(xs, false)
 };
 
 def sort_str_desc(xs: [str]) -> [str] {
-    sort_str_by(xs, def (a: str, b: str) -> bool { b < a })
+    sort_str_order(xs, true)
 };
 
 // Floats: `less` is `<`, so a NaN compares false both ways and keeps its place

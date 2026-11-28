@@ -20,6 +20,11 @@ zero (C semantics) and are subject to:
   \ic{0}. Implementations must special-case these two.
 \end{itemize}
 
+The \ic{math} module provides \ic{add\_checked}, \ic{sub\_checked}, and
+\ic{mul\_checked}, which return \ic{none} on overflow. The corresponding
+\ic{\_saturating} functions clamp the result to the signed range, and
+\ic{\_wrapping} functions keep the low 64 bits.
+
 \ic{float} arithmetic is IEEE-754 binary64. Mixed long/float operands
 widen the long side. Unary minus on a \ic{float} flips the sign, so
 \ic{-0.0} is a negative zero (\ic{1.0 / -0.0} is $-\infty$) and

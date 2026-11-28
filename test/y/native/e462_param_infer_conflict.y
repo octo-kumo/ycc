@@ -1,5 +1,9 @@
-// The first call-site type wins; a later call must use it.
-// expect-error: 5:8: error: 'f' arg 0: expected long, got str
+// Conflicting literal hints require an annotation in either call order.
+// expect-error: parameter 'a' has no type (annotate it)
+// expect-error: parameter 'b' has no type (annotate it)
 def f(a) -> long { a };
 print(f(1));
 print(f("x"));
+def g(b) -> long { b };
+print(g("x"));
+print(g(1));

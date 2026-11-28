@@ -362,9 +362,9 @@ Turn each finding into a hostile-input case in the decoder's `t*` fixture. A sho
 
 ## Pipeline
 
-Splice imports and pick the std units (`resolve.y`) → infer parameter hints
-(`infer_params.y`) → per unit: strip namespaces (`strip_ns`, `strip_type`) →
-rename → typecheck → escape (escape.y: region errors, region
+Splice imports and pick the std units (`resolve.y`) → per unit: normalize
+legacy type qualifiers (`strip_ns`) → resolve names and infer parameter hints
+(`rename.y`, `infer_params.y`) → typecheck → escape (escape.y: region errors, region
 summaries, automatic regions) → lint (warnings to stderr; the program's unit
 and its packages, never a std unit) → hoist → emit bodies → link and tree-shake
 the units into one `.s` → `asm.y` assembles → `elf.y` writes the ELF (`-g`:
@@ -439,7 +439,7 @@ under its bare name because generated code calls it by label, and a program's ow
 
 - `src/y/` — the compiler: `ycc.y` (driver), `pkg.y` (`ycc build`),
   `resolve.y` (imports, overlays and origin maps), `lexer.y`, `parser.y`,
-  `infer_params.y` (post-parse parameter hints), `rename.y`, `types.y`
+  `infer_params.y` (parameter hints after name resolution), `rename.y`, `types.y`
   (checker), `escape.y` (what may outlive a region; automatic regions),
   `lint.y` (warnings and `--warnings=fix`), `native.y` (backend; the section
   map is at the top), `meta.y`, `ir.y` (the instruction IR), `labels.y`,
@@ -455,8 +455,8 @@ under its bare name because generated code calls it by label, and a program's ow
   drivers, and two measurement programs, `scope-coverage.y` and
   `request-cost.y`). Syntax highlighting is the **TextMate grammar** the extension
   ships; the server does diagnostics, hover, definition, completion and
-  formatting. `ytest check-names` also tests each module's basename, because
-  `strip_ns` rewrites any `name.field` program-wide as a module reference.
+  formatting. `ytest check-names` checks for declarations that collide after
+  source splicing. Lexical value bindings shadow imports.
   `src/y/.ycontext` makes editor analysis of compiler modules use `ycc.y` as the
   entry point, with the open document's unsaved text overlaid during resolution.
 - `os/` — Y-OS: the kernel modules (`os/kernel`), the shell and its programs

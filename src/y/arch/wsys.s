@@ -504,7 +504,8 @@ y_gc_unmap:
 # assembler's number reader is decimal-only (parse_num in asm.y), and a hex
 # literal here is "bad operand" with a diagnostic naming the instruction.
 
-# y_os_read(fd, buf, len) -> bytes read, or a negative errno. read(2) on the
+# y_os_read(fd, buf, len) -> bytes read, 0 at EOF, or a negative NT status.
+# read(2) on the
 # other side. NtReadFile has NtWriteFile's nine-argument shape and the same
 # four-registers-then-40(%rsp) split, so the frame reserves 128 bytes and the
 # byte count comes back in the IO_STATUS_BLOCK's Information field at
@@ -513,6 +514,8 @@ y_gc_unmap:
 # blocks rather than returning STATUS_PENDING for a console or a pipe, so no
 # event and no APC routine are needed -- a caller that wanted overlapped I/O
 # would have to pass both, and none of them does.
+# STATUS_END_OF_FILE (0xC0000011) and STATUS_PIPE_BROKEN (0xC000014B)
+# report EOF. Other failures retain their signed status.
 # The descriptor is a handle, so it goes through y_os_handle like y_os_write's.
 #=== replace: y_os_read ===
 y_os_read:
@@ -543,7 +546,15 @@ y_os_read:
     call y_w_sysleave
     test %eax, %eax
     jns yor_ok
-    mov $-1, %rax
+    cmp $-1073741807, %eax
+    je yor_eof
+    cmp $-1073741493, %eax
+    je yor_eof
+    shl $32, %rax
+    sar $32, %rax
+    jmp yor_out
+yor_eof:
+    xor %eax, %eax
     jmp yor_out
 yor_ok:
     mov -40(%rbp), %rax

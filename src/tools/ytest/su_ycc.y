@@ -347,6 +347,11 @@ def dump_stages() {
         yt.check("--dump=" + row[0], r.code == 0 && r.out.contains(row[1]) && !fs.exists(d + "/a.out"),
             "exit=" + tostring(r.code) + ", missing '" + row[1] + "', output: " + yt.clip(r.out, 300));
     };
+    yt.write(d + "/life.y", "def make() -> str { chr(65) };\nregion { puts(make()); };\n");
+    let life = in_dir(d, [yc.YCC, "--dump=lifetime", "life.y"], 10);
+    yt.check("--dump=lifetime reports a mapped call and its region", life.code == 0 &&
+        life.out.contains("life.y:2:") && life.out.contains("the call to 'make': allocation [region]") &&
+        !fs.exists(d + "/a.out"), yt.clip(life.out, 550));
     fs.remove_all(d);
 };
 
@@ -358,7 +363,7 @@ def dump_cli_errors() {
     let d = yt.tmp_dir("dump-cli");
     let t01 = yc.ROOT + "/test/y/native/t01_arith.y";
     let rows: [DumpCli] = [
-        { name: "unknown stage", want: "ycc: --dump wants tokens, ast, renamed, types, ir or ir-opt, got 'nope'", args: ["--dump=nope", t01] },
+        { name: "unknown stage", want: "ycc: --dump wants tokens, ast, renamed, types, lifetime, ir or ir-opt, got 'nope'", args: ["--dump=nope", t01] },
         { name: "two stages", want: "ycc: choose one --dump stage, got 'ast' and 'tokens'", args: ["--dump=ast", "--dump=tokens", t01] },
         { name: "dump and emit", want: "ycc: choose --dump or --emit, not both", args: ["--dump=ast", "--emit=asm", t01] },
         { name: "dump and -o", want: "ycc: --dump writes to stdout; -o does not apply", args: ["--dump=ast", "-o", d + "/out", t01] },
@@ -444,6 +449,54 @@ def meta_cli_errors() -> void {
         yt.check("meta CLI error " + e[0], r.code == 1 && found,
             "exit=" + tostring(r.code) + ", expected '" + e[1] + "', got: " + yt.clip(r.out, 300));
     };
+};
+
+def meta_execution_limit() -> void {
+    let d = yt.tmp_dir("meta-timeout");
+    yt.write(d + "/timeout.y", "#{ sleep(30000); \"\" }#\n");
+    let r = in_dir(d, [yc.YCC, "--emit=source", "timeout.y"], 12);
+    yt.check("meta execution deadline", r.code == 1 && r.out.contains("the meta generator exceeded its 5-second execution limit"),
+        "exit=" + tostring(r.code) + " " + yt.clip(r.out, 300));
+    fs.remove_all(d);
+};
+
+def explicit_std_import() -> void {
+    let d = yt.tmp_dir("explicit-std");
+    yt.write(d + "/fs.y", "def path_basename(path: str) -> str { \"local\" };\n");
+    yt.write(d + "/t.y", "import std.fs;\nprint(fs.path_basename(\"a/b\"));\n");
+    let r = in_dir(d, [yc.YCC, "run", "t.y"], 10);
+    yt.check("import std.fs bypasses a local fs.y", r.code == 0 && r.out == "b\n", yt.clip(r.out, 300));
+    yt.write(d + "/t.y", "import std.unknown;\n");
+    let bad = in_dir(d, [yc.YCC, "check", "t.y"], 10);
+    yt.check("import std rejects an unknown module", bad.code == 1 &&
+        bad.out.contains("unknown standard module 'unknown'"), yt.clip(bad.out, 300));
+    fs.remove_all(d);
+};
+
+def json_diagnostics() -> void {
+    let d = yt.tmp_dir("check-json");
+    let misuse = "ycc: --diagnostics=json requires ycc check";
+    foreach (args in [["--diagnostics=json", "t.y"], ["build", "--diagnostics=json"]]) {
+        let bad = in_dir(d, [yc.YCC] + args, 10);
+        yt.check("JSON diagnostics rejected for " + args[0], bad.code == 1 && bad.out.contains(misuse), yt.clip(bad.out, 500));
+    };
+    let plan = in_dir(d, [yc.YCC, "vendor", "--build-plan"], 10);
+    yt.check("build plan rejected for vendor", plan.code == 1 &&
+        plan.out.contains("error: --build-plan requires a full project build"), yt.clip(plan.out, 500));
+    yt.write(d + "/h.y", "def good() -> long { 1 };\n");
+    yt.write(d + "/t.y", "import h from \"./h.y\";\nlet n: long = \"wrong\";\nprint(h.good() + n);\n");
+    let r = in_dir(d, [yc.YCC, "check", "--diagnostics=json", "t.y"], 10);
+    yt.check("JSON checker diagnostic maps through imports", r.code == 1 && r.out.starts_with("{\"code\":\"Y101\"") &&
+        r.out.contains("\"file\":\"t.y\",\"line\":2,"), yt.clip(r.out, 500));
+    yt.write(d + "/t.y", "/* unterminated\n");
+    let syntax = in_dir(d, [yc.YCC, "check", "--diagnostics=json", "t.y"], 10);
+    yt.check("JSON diagnostic for an unterminated comment", syntax.code == 1 &&
+        syntax.out.contains("\"code\":\"Y100\"") && syntax.out.contains("unterminated block comment"), yt.clip(syntax.out, 500));
+    yt.write(d + "/t.y", "import x from \"./missing.y\";\n");
+    let missing = in_dir(d, [yc.YCC, "check", "--diagnostics=json", "t.y"], 10);
+    yt.check("JSON diagnostic for a missing import", missing.code == 1 &&
+        missing.out.contains("\"code\":\"Y106\"") && missing.out.contains("\"file\":\"t.y\",\"line\":1,"), yt.clip(missing.out, 500));
+    fs.remove_all(d);
 };
 
 // The injected names may be called from a block, never defined. One case per
@@ -692,6 +745,67 @@ def optimization_modes() -> void {
     fs.remove_all(d);
 };
 
+def check_command(cc: str) -> void {
+    let dir = yt.tmp_dir("check");
+    yt.write(dir + "/main.y", "import fs;\nlet data = fs.read_file(\"x\");\nprint(data == none);\n");
+    let good = in_dir(dir, [cc, "check", "main.y"], 15);
+    yt.check("check succeeds without writing an executable (" + base(cc) + ")",
+        good.code == 0 && !fs.exists(dir + "/a.out"), good.out);
+    let conflict = in_dir(dir, [cc, "check", "-o", "result", "main.y"], 15);
+    yt.check("check refuses an output path (" + base(cc) + ")", conflict.code != 0 &&
+        conflict.out.contains("check accepts source checking options only (see ycc --help)"), conflict.out);
+    yt.write(dir + "/main.y", "print(missing);\n");
+    let bad = in_dir(dir, [cc, "check", "main.y"], 15);
+    let compile = in_dir(dir, [cc, "main.y"], 15);
+    yt.check("check and compile report the same type errors (" + base(cc) + ")",
+        bad.code != 0 && bad.code == compile.code && bad.out == compile.out, bad.out);
+    yt.write(dir + "/main.y", "import gen from \"./gen.y\";\n");
+    yt.write(dir + "/gen.y", "#{ puts(\"meta ran\"); \"\" }#\n");
+    let disabled = in_dir(dir, [cc, "check", "--no-meta", "main.y"], 15);
+    yt.check("no-meta rejects imported generators before execution (" + base(cc) + ")",
+        disabled.code != 0 && disabled.out.contains("meta blocks are disabled by --no-meta") &&
+        !disabled.out.contains("meta ran"), disabled.out);
+    yt.write(dir + "/main.y", "let x = 1;\nlet p = &x;\nprint(*p);\nsyscall(39);\n");
+    let raw = in_dir(dir, [cc, "check", "--no-raw", "main.y"], 15);
+    yt.check("no-raw identifies pointer access and syscalls (" + base(cc) + ")",
+        raw.code != 0 && raw.out.contains("raw pointer access is forbidden by --no-raw") &&
+        raw.out.contains("'syscall' is forbidden by --no-raw"), raw.out);
+    fs.remove_all(dir);
+};
+
+def hosted_config() -> void {
+    let dir = yt.tmp_dir("hosted-config");
+    let source = yc.ROOT + "/examples/toolkit-cli";
+    yt.sh("cp -r " + yt.q(source) + " " + yt.q(dir + "/app"));
+    let cmd = yt.raw_cmd([yc.YCC, "build", dir + "/app"]);
+    cmd.timeout = 30 * yt.SCALE;
+    cmd.merge = true;
+    let build = yt.run(cmd);
+    let bin = dir + "/app/build/read-config";
+    yt.check("hosted template builds the configuration reader", build.code == 0 && fs.is_file(bin), yt.clip(build.out, 500));
+    if (build.code == 0 && fs.is_file(bin)) {
+        let output_failure = yt.raw_cmd([dir + "/app/build/toolkit", "json", dir + "/app/data/config.json"]);
+        output_failure.out = "/dev/full";
+        let blocked = yt.run(output_failure);
+        yt.check("toolkit reports a failed stdout write", blocked.code == 1 && blocked.err.contains("cannot write stdout"),
+            "exit=" + tostring(blocked.code) + " " + blocked.err);
+        let good = yt.run(yt.raw_cmd([bin, dir + "/app/data/config.json"]));
+        yt.check("configuration reader prints the validated field", good.code == 0 && good.out == "Ada\n" && good.err == "", good.out + good.err);
+        let input = dir + "/config.json";
+        let missing = yt.run(yt.raw_cmd([bin, input]));
+        yt.check("configuration reader sends file errors to stderr", missing.code == 1 && missing.out == "" &&
+            missing.err.contains("cannot open"), missing.out + missing.err);
+        foreach (example in [["{", "invalid JSON at byte"], ["{\"name\":true}", "$.name must be a string"],
+            [" ".repeat(1048577), "input exceeds 1048576 bytes"]]) {
+            yt.write(input, example[0]);
+            let bad = yt.run(yt.raw_cmd([bin, input]));
+            yt.check("configuration reader reports " + example[1], bad.code == 1 && bad.out == "" &&
+                bad.err.contains(example[1]), bad.out + bad.err);
+        };
+    };
+    fs.remove_all(dir);
+};
+
 def cases() -> [yt.Case] {
     let s = "ycc";
     let cs: [yt.Case] = [];
@@ -699,8 +813,10 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "ysh", ysh);
     cs += yt.case_of(s, "lint fix safety", lint_fix_safety);
     cs += yt.case_of(s, "optimization modes", optimization_modes);
+    cs += yt.case_of(s, "hosted configuration example", hosted_config);
     foreach (cc in [yc.YCC, yc.CYCC]) {
         cs += yt.case_of(s, "warnings", () => warnings(cc));
+        cs += yt.case_of(s, "check command", () => check_command(cc));
         cs += yt.case_of(s, "PATH", () => via_path(cc));
     };
     foreach (e in cli_errors()) { cs += yt.case_of(s, e[0], () => cli_error(e[0], e[1], e[2:])); };
@@ -720,6 +836,9 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "meta targets", meta_targets);
     cs += yt.case_of(s, "meta inputs", meta_inputs);
     cs += yt.case_of(s, "meta CLI", meta_cli_errors);
+    cs += yt.case_of(s, "meta execution deadline", meta_execution_limit);
+    cs += yt.case_of(s, "explicit std import", explicit_std_import);
+    cs += yt.case_of(s, "JSON diagnostics", json_diagnostics);
     cs += yt.case_of(s, "meta reserved", meta_reserved);
     cs += yt.case_of(s, "meta build", meta_project);
     cs += yt.case_of(s, "overlays", overlays);

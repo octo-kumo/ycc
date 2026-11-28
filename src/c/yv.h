@@ -113,10 +113,13 @@ Yv *fs_getenv(const Yv *name);        /* fs.getenv: str value or none */
 Yv *fs_make_dir(const Yv *p, ylong mode);
 Yv *fs_make_dirs(const Yv *p);
 Yv *fs_is_dir(const Yv *p);
+ylong fs_path_mode_itself(const Yv *p);
 Yv *fs_is_file(const Yv *p);
 Yv *fs_remove_dir(const Yv *p);
 Yv *fs_open_file(const Yv *p, const Yv *how);
+Yv *fs_rename(const Yv *p, const Yv *q);
 Yv *fs_read_some(ylong fd, ylong cap);
+ylong fs_read_into(ylong fd, Yv *a, ylong offset, ylong count);
 Yv *fs_close_file(ylong fd);
 Yv *fs_read_bytes(const Yv *p);
 Yv *fs_list_dir(const Yv *p);

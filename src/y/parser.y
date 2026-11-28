@@ -1,9 +1,7 @@
 // parser.y — parse a token list into an AST of nested records.
 //
 // Compiler role: tokens -> syntax only. It does not resolve names or check
-// types. Parameter types that the source implies are filled by
-// infer_params.y, which parse_program calls once after the syntax tree is
-// complete. A malformed construct becomes an Err node so the parser can keep
+// types. A malformed construct becomes an Err node so the parser can keep
 // going and report at the offending token.
 //
 // The reader's route is docs/compiler/README.md; the AST shapes are generated
@@ -14,7 +12,6 @@ import tags from "./tags.y";
 import ktgt from "./target.y";
 import lexer from "./lexer.y";
 import litt from "./literal_type.y";
-import inf from "./infer_params.y";
 
 // ── loop labels ─────────────────────────────────────────
 let ploop_names: [str] = [];
@@ -2201,7 +2198,7 @@ def parse_foreach(toks: [Tok], p: long) -> Parsed {
 };
 
 def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
-    // for i in a..b { body }   OR   for (init; cond; step) { body }
+    // Range, collection, or C-style loop.
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
     if (is_kw(toks, p + 2, "in")) {
@@ -2211,9 +2208,11 @@ def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
         let name = tv(toks, p + 1);
         let lo = parse_expr(toks, p + 3);
         if (!is_op(toks, lo.pos, "..")) {
-            return res({ k: K.err,
-                msg: "'for ... in' walks an integer range (for x in lo..hi); to walk an array, a str or keys(m), use 'foreach (x in expr)'",
-                line: tline(toks, lo.pos), col: tcol(toks, lo.pos) }, sync_stmt(toks, p + 1));
+            if (lo.node.k == K.err) { return lo; };
+            loop_push(name);
+            let body = parse_block(toks, lo.pos);
+            loop_pop();
+            return res({ k: K.kw_foreach, name: name, iter: lo.node, body: body.node, line: ln, col: cl }, body.pos);
         };
         let hi = parse_expr(toks, lo.pos + 1);
         loop_push(name);
@@ -2527,9 +2526,7 @@ def parse_value_pattern(toks: [Tok], node: Node, pos: long, tmp: str, ln: long, 
 
 // ── top level: a program is a block of statements (no surrounding braces) ─
 
-// Compiler role: tokens -> syntax tree. Parameter hints are filled by
-// infer_params.y after the tree is complete, so this function does not decide
-// any type.
+// Compiler role: tokens -> syntax tree.
 //
 // Implementation note: statements are parsed until eof, with `stmt_end` as the
 // sync point that keeps a malformed statement from consuming the next one.
@@ -2573,8 +2570,7 @@ def parse_program(toks: [Tok]) -> Block {
     let all: [Node] = [];
     all += clash;
     all += stmts;
-    let program: Block = { k: K.block, stmts: all, line: 1, col: 1 };
-    inf.infer_program(program)
+    { k: K.block, stmts: all, line: 1, col: 1 }
 };
 
 export { parse_program, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get };

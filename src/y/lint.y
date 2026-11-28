@@ -229,7 +229,7 @@ def lint_def_body(st: LintSt, name: str, v: Node) -> void {
 };
 
 def lint_warn(st: LintSt, msg: str, line: long, col: long) -> void {
-    st.warns += { msg: msg, line: line, col: col };
+    st.warns += err_at(msg, line, col, "Y200");
 };
 
 // ── the renamed tree ────────────────────────────────────────────────────

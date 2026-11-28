@@ -448,6 +448,87 @@ def to_int(x: float) -> long {
     }
 };
 
+/** Convert an integer in 0..255 to a byte. */
+def byte_checked(value: long) -> byte? {
+    if (value < 0 || value > 255) { return none; };
+    let narrowed: byte = value;
+    some(narrowed)
+};
+
+/** Keep the low eight bits of an integer. */
+def byte_wrapping(value: long) -> byte { value & 255 };
+
+/** Convert an integer to float if its value is represented exactly. */
+def float_exact(value: long) -> float? {
+    let converted: float = value;
+    if (converted >= two63 || raw_to_int(converted) != value) { none }
+    else { some(converted) }
+};
+
+/** Truncate a finite float toward zero. NaN and infinity return none. */
+def bigint_trunc(value: float) -> bigint? {
+    if (is_nan(value) || is_inf(value)) { return none; };
+    let integer: bigint = value;
+    some(integer)
+};
+
+const LONG_MIN = -9223372036854775808;
+const LONG_MAX = 9223372036854775807;
+
+def add_overflow(a: long, b: long, value: long) -> bool {
+    ((a ^ value) & (b ^ value)) < 0
+};
+
+def sub_overflow(a: long, b: long, value: long) -> bool {
+    ((a ^ b) & (a ^ value)) < 0
+};
+
+def mul_overflow(a: long, b: long, value: long) -> bool {
+    (a == -1 && b == LONG_MIN) || (a != 0 && value / a != b)
+};
+
+/** Return the signed sum, or none on overflow. */
+def add_checked(a: long, b: long) -> long? {
+    let value = a + b;
+    if (add_overflow(a, b, value)) { none } else { some(value) }
+};
+
+/** Return the signed difference, or none on overflow. */
+def sub_checked(a: long, b: long) -> long? {
+    let value = a - b;
+    if (sub_overflow(a, b, value)) { none } else { some(value) }
+};
+
+/** Return the signed product, or none on overflow. */
+def mul_checked(a: long, b: long) -> long? {
+    let value = a * b;
+    if (mul_overflow(a, b, value)) { none } else { some(value) }
+};
+
+def add_wrapping(a: long, b: long) -> long { a + b };
+def sub_wrapping(a: long, b: long) -> long { a - b };
+def mul_wrapping(a: long, b: long) -> long { a * b };
+
+def sat_limit(negative: bool) -> long { if (negative) { LONG_MIN } else { LONG_MAX } };
+
+/** Clamp the signed sum to the long range. */
+def add_saturating(a: long, b: long) -> long {
+    let value = a + b;
+    if (add_overflow(a, b, value)) { sat_limit(a < 0) } else { value }
+};
+
+/** Clamp the signed difference to the long range. */
+def sub_saturating(a: long, b: long) -> long {
+    let value = a - b;
+    if (sub_overflow(a, b, value)) { sat_limit(a < 0) } else { value }
+};
+
+/** Clamp the signed product to the long range. */
+def mul_saturating(a: long, b: long) -> long {
+    let value = a * b;
+    if (mul_overflow(a, b, value)) { sat_limit((a ^ b) < 0) } else { value }
+};
+
 // A CHECKED integer parse, written when the builtin
 // guessed (tolong("12abc") was 12, "" was 0, " 12 " was 0, "0x10" was 0 and a
 // 21-digit number wrapped). tolong answers an option of its own now, so this is

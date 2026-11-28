@@ -1,5 +1,5 @@
 // std/fs.y -- the file system: whole files, directories, paths and file
-// descriptors, over raw Linux x86_64 syscalls (no libc). `import fs;` and
+// descriptors, through the target runtime. `import fs;` and
 // call through the namespace: `fs.read_file("a.txt")`.
 //
 // Whole files read and write as a str (text) or a [byte] (anything); a
@@ -50,19 +50,47 @@ def open_flags(how: str) -> long {
 
 // ── fds ──────────────────────────────────────────────────────────────────
 
+def open_status(path: str, how: str, mode: long) -> long {
+    let fl = open_flags(how);
+    if (fl < 0) { return -22; };
+    let permissions = if (mode < 0) { 0o644 } else { mode };
+    os_call("y_os_openat", fs_at_cwd(), path, len(path), fl + 524288, permissions)
+};
+
 // Open `path` as `how` says (see the top); a file it creates gets `mode`.
 // The fd, or -1.
 def open_file(path: str, how: str, mode: long = 0o644) -> long {
-    let fl = open_flags(how);
-    let m = mode;
-    if (m < 0) { m = 0o644; }
-    if (fl < 0) { -1 } else {
-        let fd = os_call("y_os_openat", fs_at_cwd(), path, len(path), fl + 524288, m);
-        if (fd < 0) { -1 } else { fd }
-    }
+    let fd = open_status(path, how, mode);
+    if (fd < 0) { -1 } else { fd }
 };
 
 def close_file(fd: long) -> bool { os_call("y_os_close", fd) == 0 };
+
+/** Run visit with an open descriptor and close it when visit returns.
+The callback borrows the descriptor. The result reports open and close success. */
+def with_file(path: str, how: str, visit: (long) -> void, mode: long = 0o644) -> bool {
+    let fd = open_file(path, how, mode);
+    if (fd < 0) { return false; };
+    visit(fd);
+    close_file(fd)
+};
+
+def read_fd(fd: long, dst: *byte, count: long) -> long {
+    let got = os_call("y_os_read", fd, dst, count);
+    while (got == -4) { got = os_call("y_os_read", fd, dst, count); };
+    got
+};
+
+/** Read into the specified range of an existing buffer. A positive count
+can be short. Zero means EOF or a zero-length request. A negative result
+reports a target I/O error, or -22 for a range outside the buffer. */
+def read_into(fd: long, buf: [byte], offset: long, count: long) -> long {
+    if (offset < 0 || count < 0 || offset > len(buf) || count > len(buf) - offset) { return -22; };
+    if (count == 0) { return 0; };
+    // The Windows runtime takes a 32-bit count. Larger requests can use a
+    // short read, the same as callers already do for pipes and terminals.
+    read_fd(fd, &buf[offset], if (count > 65536) { 65536 } else { count })
+};
 
 // Up to n bytes from fd, at most 65536 in one call ([] at the end, or on
 // an error).
@@ -72,36 +100,56 @@ def read_some(fd: long, n: long) -> [byte] {
     if (m > 65536) { m = 65536; }
     if (m > 0) {
         let buf: [byte; 65536] = [0; 65536];
-        let k = os_call("y_os_read", fd, &buf[0], m);
+        let k = read_fd(fd, &buf[0], m);
         if (k > 0) { out = buf[0:k]; }
     }
     out
 };
 
-// Everything left in fd.
-def read_all_bytes(fd: long) -> [byte] {
-    let out: [byte] = [];
+const FS_READ_LIMIT = -4096;
+
+def read_to_end(fd: long, out: [byte], max_bytes: long) -> long {
     let chunk: [byte; 65536] = [0; 65536];
     while (true) {
-        let k = os_call("y_os_read", fd, &chunk[0], 65536);
-        if (k <= 0) { break; } else { out += chunk[0:k]; };
+        let count = len(chunk);
+        if (max_bytes >= 0 && max_bytes - len(out) < count) {
+            // Read one extra byte to distinguish an exact fit from overflow.
+            count = max_bytes - len(out) + 1;
+        };
+        let got = read_fd(fd, &chunk[0], count);
+        if (got <= 0) { return got; };
+        if (max_bytes >= 0 && got > max_bytes - len(out)) { return FS_READ_LIMIT; };
+        out += chunk[0:got];
     };
+    0
+};
+
+// Everything left in fd, preserving the legacy partial-read behavior.
+def read_all_bytes(fd: long) -> [byte] {
+    let out: [byte] = [];
+    read_to_end(fd, out, -1);
     out
 };
 
 def read_all(fd: long) -> str { from_bytes(read_all_bytes(fd)) };
 
-// All of b to fd (true when every byte went).
-def write_data(fd: long, b: [byte]) -> bool {
-    let total = len(b);
-    let off = 0;
-    let ok = true;
-    while (ok && off < total) {
-        let w = os_call("y_os_write", fd, &b[off], total - off);
-        if (w <= 0) { ok = false; } else { off += w; };
+/** Write every byte. Return the byte count on success or a negative target
+status on error. A zero-progress write for nonempty data returns -5. */
+def write_all(fd: long, data: [byte]) -> long {
+    let total = len(data);
+    let offset = 0;
+    while (offset < total) {
+        let wrote = os_call("y_os_write", fd, &data[offset], total - offset);
+        if (wrote == -4) { continue; };
+        if (wrote < 0) { return wrote; };
+        if (wrote == 0) { return -5; };
+        offset += wrote;
     };
-    ok
+    total
 };
+
+// Boolean convenience for callers that only need success or failure.
+def write_data(fd: long, b: [byte]) -> bool { write_all(fd, b) >= 0 };
 
 // All of s to fd: straight from the string, the rest (after a short
 // write) through write_data.
@@ -120,19 +168,67 @@ def seek(fd: long, off: long, whence: long) -> long {
 
 // ── whole files ──────────────────────────────────────────────────────────
 
-def read_bytes(path: str) -> [byte]? {
-    // A directory opens for reading, and read(2) refuses one with EISDIR --
-    // which a read loop sees only as end-of-file. So read_file("some/dir")
-    // answered some(""), and `ycc <a dir>` compiled that nothing into an
-    // empty executable. is_dir is one stat of the same path (newfstatat).
-    if (is_dir(path)) { none } else {
-        let fd = open_file(path, "r");
-        if (fd < 0) { none } else {
-            let b = read_all_bytes(fd);
-            close_file(fd);
-            some(b)
+type FileBytes = { data: [byte] };
+type FileText = { text: str };
+type IoError = { operation: str, code: long };
+type FileLimit = { max_bytes: long };
+type BytesResult = FileBytes | IoError | FileLimit;
+type TextResult = FileText | IoError | FileLimit;
+
+def io_error(operation: str, code: long) -> IoError {
+    { operation: operation, code: code }
+};
+
+def read_path(path: str, out: [byte], max_bytes: long) -> IoError? {
+    if (is_dir(path)) { return some(io_error("open", -21)); };
+    let fd = open_status(path, "r", -1);
+    if (fd < 0) { return some(io_error("open", fd)); };
+    let got = read_to_end(fd, out, max_bytes);
+    let closed = os_call("y_os_close", fd);
+    if (got < 0) { return some(io_error("read", got)); };
+    if (closed < 0) { return some(io_error("close", closed)); };
+    none
+};
+
+/** Read a whole file within a nonnegative byte limit. EOF returns the data,
+including an empty array for an empty file. Errors identify the operation
+and carry a negative target status. An oversized file returns FileLimit. */
+def read_bytes_checked(path: str, max_bytes: long) -> BytesResult {
+    if (max_bytes < 0) { return io_error("limit", -22); };
+    let out: [byte] = [];
+    if let some(err) = read_path(path, out, max_bytes) {
+        if (err.code == FS_READ_LIMIT) {
+            let limit: FileLimit = { max_bytes: max_bytes };
+            return limit;
+        };
+        return err;
+    };
+    let result: FileBytes = { data: out };
+    result
+};
+
+/** The checked whole-file reader with the bytes returned as a Y string. */
+def read_text(path: str, max_bytes: long) -> TextResult {
+    match read_bytes_checked(path, max_bytes) {
+        FileBytes result => {
+            let value: FileText = { text: from_bytes(result.data) };
+            let text: TextResult = value;
+            text
+        },
+        IoError err => {
+            let result: TextResult = err;
+            result
+        },
+        FileLimit limit => {
+            let result: TextResult = limit;
+            result
         }
     }
+};
+
+def read_bytes(path: str) -> [byte]? {
+    let out: [byte] = [];
+    if (read_path(path, out, -1) == none) { some(out) } else { none }
 };
 
 def read_file(path: str) -> str? {
@@ -285,6 +381,7 @@ def list_dir(path: str) -> [str]? {
         while (go) {
             let k = os_call("y_os_list", fd, &buf[0], 32760, first);
             first = 0;
+            if (k < 0) { close_file(fd); return none; };
             if (k <= 0) { go = false; } else {
                 // NUL-separated names, whatever the kernel's own record shape
                 // is -- that is y_os_list's contract on both targets.
@@ -298,8 +395,6 @@ def list_dir(path: str) -> [str]? {
             };
         };
         close_file(fd);
-        // list_dir sorts its names, and std/sort.y is where that sort lives now
-        // (it had one copy here of its own).
         some(sort.sort_str(names))
     }
 };
@@ -402,4 +497,4 @@ def path_join(a: str, b: str) -> str {
     else { a + "/" + b }
 };
 
-export { open_file, close_file, read_some, read_all, read_all_bytes, write_text, write_data, seek, read_file, read_bytes, read_lines, write_file, write_bytes, append_file, append_bytes, copy_file, set_mode, exists, is_file, is_dir, file_size, rename, remove_file, remove_dir, remove_all, make_dir, make_dirs, list_dir, cwd, getenv, chdir, path_dirname, path_basename, path_extension, path_stem, path_join };
+export { open_file, close_file, with_file, read_into, read_bytes_checked, read_text, read_some, read_all, read_all_bytes, write_text, write_data, write_all, seek, read_file, read_bytes, read_lines, write_file, write_bytes, append_file, append_bytes, copy_file, set_mode, exists, is_file, is_dir, file_size, rename, remove_file, remove_dir, remove_all, make_dir, make_dirs, list_dir, cwd, getenv, chdir, path_dirname, path_basename, path_extension, path_stem, path_join };

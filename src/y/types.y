@@ -17,14 +17,14 @@ import builtins from "./builtin_shapes.y";
 import methgen from "./method_shapes.y";
 
 // A diagnostic: the checker's errors, lint.y's warnings.
-type Diag = { msg: str, line: long, col: long };
+type Diag = { msg: str, line: long, col: long, code: str };
 // A top-level function or global as other code sees it: its name, asm
 // label and type (a unit's exports, the externs check_program binds,
 // native.y's functions).
 type Sym = { name: str, label: str, typ: Type };
 
-def err_at(msg: str, line: long, col: long) -> Diag {
-    { msg: msg, line: line, col: col }
+def err_at(msg: str, line: long, col: long, code: str = "Y101") -> Diag {
+    { msg: msg, line: line, col: col, code: code }
 };
 
 // ── types ────────────────────────────────────────────────────────────────
@@ -1660,7 +1660,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         // Planted by the parser where the token stream stopped making
         // sense (parser.y has no error channel of its own).
         let err: Err = node;
-        st = fail(st, err.msg, err.line, err.col);
+        st.errors += err_at(err.msg, err.line, err.col, "Y100");
         tc_res(t_unk(), st)
     } else if (k == K.bool) {
         tc_res(type_node({ k: K.tbool }), st)

@@ -969,10 +969,10 @@ def poke_va8(addr: long, v: long) -> void {
 // write(fd, buf, len): there are no file descriptors yet, so 1 and 2 are the
 // serial console -- what the kernel suite's transcripts read.  The buffer is
 // a user address, so every byte goes through the validation above.
-def sys_write(fd: long, buf: long, len: long) -> long {
-    if (fd >= 3) { return fd.fd_write(fd, buf, len); };
+def sys_write(desc: long, buf: long, len: long) -> long {
+    if (desc >= 3) { return fd.fd_write(desc, buf, len); };
     if (!user_ok(buf, len)) { return E_FAULT; };
-    if (fd != 1 && fd != 2) { return E_FAULT; };
+    if (desc != 1 && desc != 2) { return E_FAULT; };
     if (len > 0) { y_serial_write(buf, len); };
     len
 };
@@ -1593,8 +1593,8 @@ def vm_free_dir(dir: long) -> void {
 // so far (possibly 0), so a program polls rather than spins inside the kernel:
 // the scheduler only runs at kernel exit, and a read that blocked here would
 // hold the CPU until the interrupt arrived.
-def sys_read(fd: long, buf: long, len: long) -> long {
-    if (fd != 0) { return fd.fd_read(fd, buf, len); };
+def sys_read(desc: long, buf: long, len: long) -> long {
+    if (desc != 0) { return fd.fd_read(desc, buf, len); };
     if (buf == 0 || len <= 0) { return 0; };
     let i = 0;
     while (i < len) {

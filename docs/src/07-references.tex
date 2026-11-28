@@ -322,6 +322,17 @@ can require \ic{--gc=auto} even if a particular execution would not allocate.
 Old unit packs without lifetime summaries must be rebuilt or used with GC.
 Raw OS resources retain their explicit resource-management API.
 
+\paragraph{Hosted code and systems interfaces.} Bounds checks, option checks
+and the lifetime analysis protect their respective operations. Ordinary
+hosted programs can use \ic{--no-raw} and access files through checked
+library operations such as \ic{fs.read\_into}, \ic{fs.write\_all} and
+\ic{fs.read\_text}. \ic{fs.with\_file} lends its descriptor for the duration
+of a callback and closes it on ordinary return. Raw pointers, descriptor
+ownership and synchronization of shared mutable values are separate
+responsibilities. The lifetime checker proves reclamation for Y allocations.
+Code running through the platform API can also access external resources
+with lifetimes governed by that API.
+
 \paragraph{Threads.} Regions are one-thread only: \ic{spawn} inside a
 region is an error, and a region in a program that has already started a
 thread stops it with \ic{runtime error: regions are one-thread only}. An

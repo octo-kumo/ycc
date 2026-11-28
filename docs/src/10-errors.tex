@@ -1,6 +1,16 @@
 \section{Errors and diagnostics}
 \label{sec:errors}
 
+\paragraph{Source diagnostic codes.}
+\ic{ycc check --diagnostics=json} reports one JSON object per source
+diagnostic on standard error. The codes identify diagnostic classes.
+\ic{Y100} is a syntax error, \ic{Y101} a static semantic error,
+\ic{Y102} a region escape, \ic{Y103} an allocation lifetime error,
+\ic{Y104} a duplicate definition, \ic{Y105} a forbidden raw operation,
+\ic{Y106} a source resolution error, \ic{Y107} a generator error, and
+\ic{Y200} a lint warning. The language server uses these codes for the
+diagnostics it shares with the compiler.
+
 \subsection{Compile time}
 
 Static checking is fatal: a rejected program compiles to nothing.

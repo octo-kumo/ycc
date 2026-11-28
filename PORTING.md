@@ -8,7 +8,7 @@ by hand; regenerate it with `make bootstrap-update`.
 | path | contents |
 |---|---|
 | `bootstrap/ycc.c` | the generated compiler (the "C seed") |
-| `bootstrap/sources.json` | the top-level Y modules the snapshot was generated from |
+| `bootstrap/sources.json` | the Y modules the snapshot was generated from |
 | `src/c/` | the seed's boxed value runtime (`yv.c`, `yv.h`, `ylong.h`) and host shim (`host.c`, `host.h`) |
 | `tools/bootstrap/` | the generator (`cgen.py`, `yast.py`), closures and syscall buffers (`runtime.h`), the collector glue (`gc.h`) and its fixtures |
 
@@ -56,6 +56,10 @@ literals share constant key arrays, and field accesses cache an index that is
 validated against the record. `[byte]` buffers are packed, raw string and byte
 allocations use Boehm's atomic allocator, and `y_copy_fwd` keeps overlapping
 forward-copy semantics, so the seed decodes the same std pack as native Y.
+
+The package driver uses the Y standard library's SHA-256 and hex routines.
+The generator includes their referenced definitions in the C seed so both
+compiler builds compute the same lockfile tree digest.
 
 A plain `cycc` has no std pack attached and reads `src/y/std` and
 `src/y/arch` from disk, so it sees edits to them immediately.

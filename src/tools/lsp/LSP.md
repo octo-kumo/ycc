@@ -281,13 +281,10 @@ src/tools/lsp/diag.y          diagnostics: errors and warnings    R1
 src/tools/lsp/dispatch.y      the parent/child split              §4.2
 src/tools/lsp/serve.y         the server: methods, pipeline       §7
 
-# `scope.y` was `index.y` until M4. An `import` binds the module's BASENAME as
-# a name in the shared namespace, and native.strip_ns rewrites every `name.field`
-# in the WHOLE program as a qualified module reference -- so a module called
-# `index` turned the compiler's own 42 `index.idx` / `index.arr` reads in
-# src/y/types.y into module-qualified names that do not exist, and every one came
-# back as "undefined variable" from inside types.y with nothing pointing at the
-# server. `ytest check-names` now tests each module's basename for this.
+# `scope.y` was `index.y` until M4, when namespace rewriting made the
+# name collide with member reads in types.y. The renamer now resolves lexical
+# values before import aliases. `ytest check-names` checks declarations that
+# can collide when path imports share a splice.
 
 src/tools/lsp/vscode-y-lang/  the VS Code extension (existing)
 

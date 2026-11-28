@@ -250,7 +250,7 @@ def es_fail(es: ESt, msg: str, node: Node) -> void {
         if (es.explicit) {
             let n = len(es.errs);
             if (n == 0 || es.errs[n - 1].line != node.line || es.errs[n - 1].col != node.col) {
-                es.errs += { msg: msg, line: node.line, col: node.col };
+                es.errs += err_at(msg, node.line, node.col, "Y102");
             };
         };
     };

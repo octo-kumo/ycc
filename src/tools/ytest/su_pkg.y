@@ -191,6 +191,11 @@ def diamond() {
     fs.write_bytes(app + "/build/obj/c.yo", cyo[0:30]);
     yt.write(app + "/build/obj/a.yo", "garbage\n");
     same_text("a damaged object is rebuilt", "compiling c\ncompiling a\nbuilt build/app\nbuilt build/tool", yb(ycc_bin(), app, []).out);
+    let object_text = yt.read(app + "/build/obj/c.yo");
+    let version_end = object_text.index_of("\n") + 1;
+    yt.write(app + "/build/obj/c.yo", object_text[:version_end] + "99999999999999999999999999999:" + object_text[version_end:]);
+    same_text("an overflowing cache field length is a miss", "compiling c\nbuilt build/app\nbuilt build/tool",
+        yb(ycc_bin(), app, []).out);
     // Cut right after a complete field (the key's), wherever that falls: the
     // reader once indexed the byte after it, and whether a fixed cut landed
     // there depended on the key's length.
@@ -577,6 +582,8 @@ def git() {
     yt.exe2(["git", "-C", r, "init", "--quiet"]);
     yt.write(r + "/y.toml", "[package]\nname = \"gl\"\nlib = \"gl.y\"\n");
     yt.write(r + "/gl.y", "def v() -> long { 1 };\n");
+    let payload = "A".repeat(65536) + "\0Z";
+    mk(r + "/data/payload.bin", payload);
     gitc(r, ["add", "-A"]);
     gitc(r, ["commit", "--quiet", "-m", "one"]);
     gitc(r, ["tag", "v1"]);
@@ -586,6 +593,12 @@ def git() {
     mk(w + "/y.toml", "[package]\nname = \"gp\"\n[bin]\ngp = \"main.y\"\n[dependencies]\ngl = { git = \"" + r + "\" }\n");
     mk(w + "/main.y", "import gl;\nputs(tostring(gl.v()) + \"\\n\");\n");
     let fetched = "fetching gl (" + r + ")\ncompiling gl\nbuilt build/gp";
+    fails("locked: require a pin before fetching", "error: Git dependency 'gl' has no matching pin in y.lock", w, ["--locked"]);
+    yt.check("locked: a missing pin leaves the lockfile absent", !fs.exists(w + "/y.lock"), "");
+    fs.make_dir(w + "/build");
+    yt.write(w + "/build/git", "");
+    fails("git: the checkout directory must be usable", "error: cannot create 'build/git'", w, []);
+    fs.remove_file(w + "/build/git");
     let b = yb(ycc_bin(), w, []);
     if (b.code == 0) {
         same_text("git: fetched, then compiled", fetched, b.out);
@@ -593,13 +606,42 @@ def git() {
     } else {
         yt.fail("git: a git dependency builds", yt.clip(b.out, 300));
     };
+    let plan = yb(ycc_bin(), w, ["--build-plan", "--locked", "--offline"]);
+    yt.check("build plan reports verified inputs and a warm object hit", plan.code == 0 &&
+        plan.out.contains("plan target linux/") && plan.out.contains("plan compiler ") &&
+        plan.out.contains("plan gl git ") && plan.out.contains("plan gl cache hit ") &&
+        plan.out.contains("plan gp interface gl "), yt.clip(plan.out, 1100));
     let lock = yt.read(w + "/y.lock");
-    yt.check("git: y.lock pins the commit", yt.has_line(lock, "commit = \"" + c2 + "\"") && yt.has_line(lock, "rev = \"\""),
+    yt.check("git: y.lock pins the commit and source tree", yt.has_line(lock, "commit = \"" + c2 + "\"") &&
+        yt.has_line(lock, "rev = \"\"") && lock.contains("tree = \"sha256-v1:"),
         yt.clip(lock, 300));
     yt.write(r + "/gl.y", "def v() -> long { 3 };\n");
     gitc(r, ["commit", "--quiet", "-am", "three"]);
     same_text("git: a pinned dependency is not fetched again", "built build/gp", yb(ycc_bin(), w, []).out);
     runs("git: ... and stays at its commit", "2", w + "/build/gp", []);
+    let local = yb(ycc_bin(), w, ["--locked", "--offline"]);
+    yt.check("offline: an existing pinned checkout builds", local.code == 0 && !local.out.contains("fetching")
+        && yt.read(w + "/y.lock") == lock, local.out);
+    let checkout = "build/git/gl-" + c2;
+    yt.write(w + "/" + checkout + "/gl.y", "def v() -> long { 99 };\n");
+    fails("locked: reject a modified checkout even with cached objects",
+        "error: Git dependency 'gl' does not match its locked tree at '" + checkout + "'", w, ["--locked", "--offline"]);
+    yt.write(w + "/" + checkout + "/gl.y", "def v() -> long { 2 };\n");
+    yt.write(w + "/" + checkout + "/data/payload.bin", payload[:len(payload) - 1]);
+    fails("locked: verify binary bytes after the first digest chunk",
+        "error: Git dependency 'gl' does not match its locked tree at '" + checkout + "'", w, ["--locked", "--offline"]);
+    yt.write(w + "/" + checkout + "/data/payload.bin", payload);
+    let tree_at = index_of(lock, "tree = ");
+    if (tree_at >= 0) {
+        yt.write(w + "/y.lock", lock[:tree_at] + "tree = \"invalid\"\n");
+        fails("locked: reject a malformed tree identity",
+            "error: Git dependency 'gl' has an invalid tree identity in y.lock", w, ["--locked"]);
+        yt.write(w + "/y.lock", lock[:tree_at]);
+        fails("offline: old locks cannot authenticate local files",
+            "error: Git dependency 'gl' has no tree identity in y.lock; run ycc build online to refresh it", w, ["--offline"]);
+        let upgraded = yb(ycc_bin(), w, []);
+        yt.check("build: upgrade a legacy lock from its pinned commit", upgraded.code == 0 && yt.read(w + "/y.lock") == lock, upgraded.out);
+    };
     fs.remove_file(w + "/y.lock");
     same_text("git: without y.lock it moves to the branch's head", fetched, yb(ycc_bin(), w, []).out);
     runs("git: ... the new commit", "3", w + "/build/gp", []);
@@ -614,8 +656,20 @@ def git() {
     fs.remove_all(w + "/build");
     same_text("vendor: a vendored dependency is not fetched", "compiling gl\nbuilt build/gp", yb(ycc_bin(), w, []).out);
     runs("vendor: ... and is the one built", "1", w + "/build/gp", []);
+    let vendored = yb(ycc_bin(), w, ["--locked", "--offline"]);
+    yt.check("offline: a vendored pinned dependency builds", vendored.code == 0 &&
+        !vendored.out.contains("fetching"), vendored.out);
     agree("a vendored dependency", w, []);
+    mk(w + "/vendor/gl/extra.y", "def v() -> long { 99 };\n");
+    fails("offline: reject an added vendor file", "error: Git dependency 'gl' does not match its locked tree at 'vendor/gl'", w, ["--offline"]);
+    fs.remove_file(w + "/vendor/gl/extra.y");
+    fs.remove_file(w + "/vendor/gl/gl.y");
+    yt.write(w + "/original.y", "def v() -> long { 1 };\n");
+    yt.exe2(["ln", "-s", "../../original.y", w + "/vendor/gl/gl.y"]);
+    fails("offline: reject a vendor symlink even if the target has identical bytes",
+        "error: Git dependency 'gl' does not match its locked tree at 'vendor/gl'", w, ["--locked", "--offline"]);
     fs.remove_all(w + "/vendor");
+    fails("offline: missing pinned sources are an error", "error: Git dependency 'gl' is unavailable offline", w, ["--offline"]);
     yt.write(w + "/vendor", "");
     fails_cmd("vendor", "vendor: a copy that fails", "error: vendoring 'gl' failed", w, []);
     fs.remove_file(w + "/vendor");
@@ -675,6 +729,57 @@ def project_obfuscation() -> void {
     fails("obf manifest refuses a map without a mode", "error: y.toml: obfuscate_map needs obfuscate", app, []);
 };
 
+def lifetime_cache() -> void {
+    let root = D + "/effects";
+    let app = root + "/app";
+    let leaf = root + "/leaf/lib.y";
+    mk(root + "/leaf/y.toml", "[package]\nname = \"leaf\"\nlib = \"lib.y\"\n");
+    mk(leaf, "def text(s: str) -> str { \"one\" };\n");
+    mk(root + "/middle/y.toml", "[package]\nname = \"middle\"\nlib = \"lib.y\"\n[dependencies]\nleaf = { path = \"../leaf\" }\n");
+    mk(root + "/middle/lib.y", "import leaf;\ndef text(s: str) -> str { leaf.text(s) };\n");
+    mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\nmiddle = { path = \"../middle\" }\n");
+    mk(app + "/main.y", "import middle;\nlet kept: [str] = [];\nfor i in 0..3 { kept += middle.text(\"value\"); };\nprint(kept[0]);\n");
+    let flags = ["--gc=never"];
+    let first = yb(ycc_bin(), app, flags);
+    yt.check("the initial allocation-free package chain builds", first.code == 0, first.out);
+    mk(leaf, "def text(s: str) -> str { \"two\" };\n");
+    let unchanged = yb(ycc_bin(), app, flags);
+    yt.check("a body edit with the same effects preserves the importer's cache hit",
+        unchanged.code == 0 && unchanged.out.contains("compiling leaf") &&
+        !unchanged.out.contains("compiling middle"), unchanged.out);
+    mk(leaf, "def text(s: str) -> str { s + \"!\" };\n");
+    let incremental = yb(ycc_bin(), app, flags);
+    fs.remove_all(app + "/build");
+    let clean = yb(ycc_bin(), app, flags);
+    yt.check("an effect-only change invalidates the intermediate package",
+        incremental.out.contains("compiling middle"), incremental.out);
+    yt.check("clean and incremental allocation checks agree",
+        incremental.code != 0 && clean.code == incremental.code &&
+        clean.out.contains("lifetime: cannot prove reclamation") &&
+        built_lines(clean.out) == built_lines(incremental.out), incremental.out + clean.out);
+};
+
+def project_gc() -> void {
+    let app = D + "/gc";
+    mk(app + "/y.toml", "[package]\nname = \"app\"\ngc = \"auto\"\n[bin]\napp = \"main.y\"\n");
+    mk(app + "/main.y", "let a: [str] = [];\nfor i in 0..3 { a += tostring(i); };\nprint(a[2]);\n");
+    let plain = yt.raw_cmd([ycc_bin(), "build"]);
+    plain.cwd = app;
+    plain.merge = true;
+    let hosted = yt.run(plain);
+    yt.check("a project can select automatic collection", hosted.code == 0, hosted.out);
+    runs("the hosted project runs", "2", app + "/build/app", []);
+    let checked = yb(ycc_bin(), app, ["--gc=never"]);
+    yt.check("the CLI overrides the project memory mode", checked.code != 0 &&
+        checked.out.contains("lifetime: cannot prove reclamation"), checked.out);
+    plain.argv = [ycc_bin(), "build", "--target=kernel"];
+    let kernel = yt.run(plain);
+    yt.check("a kernel manifest rejects the collector", kernel.code != 0 &&
+        kernel.out.contains("y.toml: kernel builds need gc = \"never\""), kernel.out);
+    edit(app + "/y.toml", "gc = \"auto\"", "gc = \"unknown\"");
+    fails("an invalid manifest memory mode", "error: y.toml:3: gc must be \"never\", \"auto\", \"always\" or \"stress\"", app, []);
+};
+
 def in_work(body: () -> void) -> () -> void {
     () => {
         D = yt.tmp_dir("pkg");
@@ -690,7 +795,8 @@ def cases() -> [yt.Case] {
      yt.case_of(s, "wide", in_work(wide)), yt.case_of(s, "manifest", in_work(manifests)),
      yt.case_of(s, "windows", in_work(windows_build)), yt.case_of(s, "optimization", in_work(optimization_goals)),
      yt.case_of(s, "graph", in_work(graph)), yt.case_of(s, "y_ names", in_work(y_names)),
-     yt.case_of(s, "git", in_work(git)), yt.case_of(s, "obfuscation", in_work(project_obfuscation))]
+     yt.case_of(s, "git", in_work(git)), yt.case_of(s, "lifetime cache", in_work(lifetime_cache)),
+     yt.case_of(s, "manifest memory mode", in_work(project_gc)), yt.case_of(s, "obfuscation", in_work(project_obfuscation))]
 };
 
 export { cases };

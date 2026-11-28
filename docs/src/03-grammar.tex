@@ -177,6 +177,9 @@ any file: \ic{import json;} in a project depending on \ic{json} is the
 package even next to a \ic{json.y}; otherwise it looks next to the
 importing file, then in the \ic{src} roots of the importing file's
 project, then in the standard library.
+Use \ic{import std.json;} to choose the standard module even when a local
+\ic{json.y} exists. The qualifier remains \ic{json}. A package dependency
+with the same name currently conflicts with the explicit standard import.
 
 The packages of one step --- those that depend only on what is already
 compiled --- are compiled in parallel, several at a time; what each one
@@ -194,8 +197,8 @@ packages (they are the runtime's override hooks).
 
 \ic{build/obj} keeps each package's compiled object. A package compiles
 again only when its text, the paths it was read from, the compiler, or
-the interface of a package it imports (the names, types and defaults it
-exports) changed; a change elsewhere in a dependency leaves its
+the interface of a package it imports (names, types, defaults, escape and
+lifetime effects and initializer summaries) changed. A change elsewhere in a dependency leaves its
 importers' objects as they are. \ic{ycc build -g} links the same
 objects with line information. A package's warnings
 (Section~\ref{sec:warnings}) print when it compiles, and \ic{--warnings=none} drops
@@ -203,10 +206,13 @@ them.
 
 A git dependency is cloned into \ic{build/git} --- its \ic{rev} (a tag,
 branch or commit), or the default branch without one --- and pinned in
-\ic{y.lock} to the commit it resolved to; later builds use that commit
-until its \ic{y.lock} entry is deleted. \ic{ycc vendor [DIR]} copies the
-project's git dependencies into \ic{vendor/}, which then wins over the
-network. Git runs through \ic{/bin/sh} with the compiler's environment.
+\ic{y.lock} to the commit and a digest of its source tree. Later builds verify
+the contents of cached and vendored dependencies before using them.
+\ic{ycc vendor [DIR]} publishes a verified copy under \ic{vendor/}.
+The digest covers relative names, exact file bytes, directory structure, and
+the owner-executable bit. Dependency trees permit regular files and directories.
+An online build upgrades older commit-only locks from their pinned Git commits.
+Git runs through \ic{/bin/sh} with the compiler's environment.
 
 \subsection{Declarations}
 \label{sec:declarations}
@@ -390,6 +396,7 @@ def area(s: Shape) -> float { ... };
   |~& \ic{while}~\ic{(}~\ty{expr}~\ic{)}~\ty{block} \\
   |~& \ic{for}~\ic{(}~[\ty{stmt}]~\ic{;}~[\ty{expr}]~\ic{;}~[\ty{stmt}]~\ic{)}~\ty{block} \\
   |~& \ic{for}~\ty{name}~\ic{in}~\ty{expr}~\ic{..}~\ty{expr}~\ty{block} \\
+  |~& \ic{for}~\ty{name}~\ic{in}~\ty{expr}~\ty{block} \\
   |~& \ic{foreach}~\ic{(}~\ty{name}~\ic{in}~\ic{expr}~\ic{)}~\ty{block}
        && \text{(array, map, string)}
 \end{align*}
@@ -414,16 +421,18 @@ this 'if', which has no value: add a ';' after it to make it a statement}. State
 left out only after a statement that ends in \ic{\}} (an \ic{if},
 loop, \ic{def} or block) or before the \ic{\}} closing the block:
 \ic{f() g()} is an error, and so is any token the grammar does not
-expect --- nothing is skipped silently. \ic{foreach} iterates
-the elements of an array, the \emph{keys} of a map and the \emph{bytes}
-of a string --- so \ic{foreach (c in s) \{ print(c); \}} walks \ty{s}
-without copying it; the \ic{for} range form iterates \ic{lo..hi}
-with the low bound inclusive and the high bound exclusive. A C-style
+expect --- nothing is skipped silently. \ic{for x in values} iterates
+array elements, map keys in insertion order, or string bytes. The loop
+evaluates the collection once and reads it directly on each turn. A growing
+collection can extend the loop, and removing an item can shift an item
+past the current position. The spelling \ic{foreach (x in values)} has
+the same behavior. The range form iterates \ic{lo..hi} with the low bound
+inclusive and the high bound exclusive. A C-style
 \ic{for} without a condition loops until a \ic{return} leaves it, as in
 C. A C-style \ic{for} binds its head like a \ic{let}, so the names it
 declares are still visible after the loop, holding the value the loop
-last gave them. A \ic{for x in a..b} or \ic{foreach (x in a)} variable
-belongs to its loop and is gone after it --- reading it there is
+last gave them. Range and collection variables
+are local to their loops --- reading one afterward is
 \ic{undefined variable 'i'}.
 
 \noindent \ic{break} leaves the innermost enclosing loop and
@@ -471,6 +480,7 @@ match. The binding is in scope in the block only.
        ~[\ic{else}~(\ty{block} \mid \ty{statement})] \\
   |~& \ic{while}~\ic{(}~\ty{expr}~\ic{)}~\ty{block}
        \mid \ic{for}~\ic{(}\,\ty{head}\,\ic{)}~\ty{block} \\
+  |~& \ic{for}~\ty{name}~\ic{in}~\ty{expr}~[\ic{..}~\ty{expr}]~\ty{block} \\
   |~& \ic{foreach}~\ic{(}~\ty{name}~\ic{in}~\ty{expr}~\ic{)}~\ty{block} \\
   |~& \ic{match}~\ty{expr}~\ty{\{}~\ty{arms}~\ic{\}} \\
   |~& (\ic{spawn} \mid \ic{fork})~\ty{block}

@@ -22,7 +22,13 @@ const MIX2: long = 0x94D049BB133111EB;
 // rejection probability for any n this example uses is below 1e-13.
 const TOP62: long = 0x3FFFFFFFFFFFFFFF;
 
-let st: long = 1;
+type Rng = { value: long };
+
+let global_rng: Rng = { value: 1 };
+
+/** Create a seeded stream with its own state. Create a separate stream for
+each thread or task that needs independent, repeatable draws. */
+def seeded(v: long) -> Rng { { value: v + GOLDEN } };
 
 // rng_seed(v) -> void -- restart the stream at v.
 //
@@ -31,7 +37,7 @@ let st: long = 1;
 // seed 0 is a legal value on this command line (`--seed=0`), and a stream
 // seeded straight at 0 has visibly weaker early bits.
 def seed(v: long) -> void {
-    st = v + GOLDEN
+    global_rng.value = v + GOLDEN
 };
 
 // rng_next() -> long -- the next 64 bits of the stream.
@@ -41,13 +47,15 @@ def seed(v: long) -> void {
 // shift would carry the sign bit down and produce a different (weaker) mixer.
 // Spelling them out here is the difference between "splitmix64" and "something
 // that is not".
-def next() -> long {
-    st = st + GOLDEN;
-    let z = st;
+def next_in(rng: Rng) -> long {
+    rng.value = rng.value + GOLDEN;
+    let z = rng.value;
     z = (z ^ (z >>> 30)) * MIX1;
     z = (z ^ (z >>> 27)) * MIX2;
     z ^ (z >>> 31)
 };
+
+def next() -> long { next_in(global_rng) };
 
 // rng_below(n) -> long -- a uniform integer in 0..n-1, for n >= 1.
 //
@@ -68,7 +76,7 @@ def next() -> long {
 //
 // That leaves 2^62 exactly, which works because lim == span and the accept test
 // `v >= lim` is then false for every v the mask can produce.
-def below(n: long) -> long {
+def below_in(rng: Rng, n: long) -> long {
     let span = TOP62 + 1;                   // 2^62 draws
     if (n < 1 || n > span) { return 0; };
     let lim = (span / n) * n;               // the largest whole multiple of n in [0, span)
@@ -77,9 +85,11 @@ def below(n: long) -> long {
     // because `%` in Y is C's truncated remainder, so `-1 % n` is -1 and NOT
     // the last index.  A sentinel that leans on the modulus being non-negative
     // would hand the caller -1 from inside what looks like a generator.
-    while (v < 0 || v >= lim) { v = next() & TOP62; };
+    while (v < 0 || v >= lim) { v = next_in(rng) & TOP62; };
     v % n
 };
+
+def below(n: long) -> long { below_in(global_rng, n) };
 
 // range(lo, hi) -> long -- a uniform integer in lo..hi inclusive.
 //
@@ -91,7 +101,7 @@ def below(n: long) -> long {
 // below's n < 1 arm by a different route. So the width is computed so it cannot
 // wrap, and a span too wide to draw from answers lo, which is one of the values
 // in the range and therefore an answer this function may give.
-def range(lo: long, hi: long) -> long {
+def range_in(rng: Rng, lo: long, hi: long) -> long {
     if (hi < lo) { return lo };
     // (hi - lo) + 1 without the wrap: if hi - lo is LONG_MAX the +1 would be
     // 2^63, which is not a long. LONG_MIN / 2 is the other bound -- lo + the
@@ -100,8 +110,10 @@ def range(lo: long, hi: long) -> long {
     if (w == 9223372036854775807 || w < -9223372036854775807 - 1 + 1) { return lo };
     let n = w + 1;
     if (n < 1 || n > 4611686018427387904) { return lo };
-    lo + below(n)
+    lo + below_in(rng, n)
 };
+
+def range(lo: long, hi: long) -> long { range_in(global_rng, lo, hi) };
 
 // chance(pct) -> bool -- true with probability pct/100.
 def chance(pct: long) -> bool {
@@ -117,8 +129,8 @@ def chance(pct: long) -> bool {
 // replayed", and then can only seed from the START of a stream.  A game server
 // wants rnd_state/rnd_set_state because its bugs reproduce from the exact
 // point of divergence, not from tick 0 of a 3000-tick session.  One long.
-def state() -> long { st };
+def state() -> long { global_rng.value };
 
-def set_state(v: long) -> void { st = v };
+def set_state(v: long) -> void { global_rng.value = v };
 
-export { seed, next, below, range, chance, state, set_state };
+export { Rng, seeded, next_in, below_in, range_in, seed, next, below, range, chance, state, set_state };

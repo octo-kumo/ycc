@@ -6,6 +6,7 @@ import parser from "./parser.y";
 import types from "./types.y";
 import lint from "./lint.y";
 import escape from "./escape.y";
+import resolve from "./resolve.y";
 
 const L_ALLOC = 1;
 const L_HEAP = 2;
@@ -347,19 +348,24 @@ def life_decode(s: str) -> long {
     if (len(p) >= 9 && p[6] == "L5") { life_num(p[7]) } else { L_UNKNOWN }
 };
 
+def life_decode_init(s: str) -> long {
+    let parts = split(s, "\t");
+    if (len(parts) >= 9 && parts[6] == "L5") { life_num(parts[8]) } else { L_UNKNOWN }
+};
+
 def life_num(s: str) -> long {
     let n = tolong(s);
     if (n == none) { L_UNKNOWN } else { unwrap(n) }
 };
 
-def life_analyze(stmts: [Node], names: [str], fx: [str], checked: bool, overrides: bool, closed: bool = false) -> [Diag] {
+def life_analyze(stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
     let st: LifeSt = { fns: [{ name: "", bits: 0, body: false, params: [] }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
     life_init = 0;
+    foreach (summary in import_inits) { life_init = life_init | life_decode_init(summary); };
     for i in 0..len(names) {
         parser.nameix_put(st.ix, names[i], len(st.fns));
         st.fns += { name: names[i], bits: life_decode(fx[i]), body: false, params: [] };
-        let p = split(fx[i], "\t");
-        life_init = life_init | (if (len(p) >= 9 && p[6] == "L5") { life_num(p[8]) } else { L_UNKNOWN });
+        life_init = life_init | life_decode_init(fx[i]);
     };
     life_list(st, stmts);
     if (len(stmts) > 0) { life_bind_callbacks(st, stmts[0]); };
@@ -420,13 +426,13 @@ def life_analyze(stmts: [Node], names: [str], fx: [str], checked: bool, override
             let t = if (len(u.name) > 0) { parser.nameix_get(st.ix, u.name) } else { -1 };
             let bits = if (t >= 0) { st.fns[t].bits } else if (len(u.name) > 0) { L_UNKNOWN } else { u.bits };
             if ((life_map(bits, u, false) & L_BAD) != 0) {
-                errors += { msg: "lifetime: cannot prove reclamation for " + u.what + "; use a region for temporary allocations or opt in with --gc=auto", line: u.line, col: u.col };
+                errors += err_at("lifetime: cannot prove reclamation for " + u.what + "; use a region for temporary allocations or opt in with --gc=auto", u.line, u.col, "Y103");
             };
         };
     };
     if (checked) {
         if ((life_init & L_BAD) != 0) {
-            errors += { msg: "lifetime: cannot prove reclamation for an imported initializer (rebuild old packs); opt in with --gc=auto", line: 1, col: 1 };
+            errors += err_at("lifetime: cannot prove reclamation for an imported initializer (rebuild old packs); opt in with --gc=auto", 1, 1, "Y103");
         };
     };
     life_init = life_init | st.fns[0].bits;
@@ -445,4 +451,31 @@ def life_scratch() -> [str] {
     names
 };
 
-export { life_analyze, life_export, life_scratch };
+def life_effects(bits: long) -> str {
+    let names: [str] = [];
+    if ((bits & L_ALLOC) != 0) { names += "allocation"; };
+    if ((bits & L_HEAP) != 0) { names += "heap allocation"; };
+    if ((bits & L_REPEAT) != 0) { names += "repeated allocation"; };
+    if ((bits & L_HREPEAT) != 0) { names += "repeated heap allocation"; };
+    if ((bits & L_THREAD) != 0) { names += "thread escape"; };
+    if ((bits & L_UNKNOWN) != 0) { names += "unknown effect"; };
+    if ((bits & L_LOOP) != 0) { names += "allocating loop"; };
+    join(names, ", ")
+};
+
+def life_dump(origin: Origin) -> void {
+    let st = life_state;
+    foreach (u in st.uses) {
+        region {
+            let caller = if (u.from == 0) { "<top level>" } else { life_disp(st.fns[u.from].name) };
+            let t = if (u.name == "") { -1 } else { parser.nameix_get(st.ix, u.name) };
+            let bits = if (t >= 0) { st.fns[t].bits } else if (u.name != "") { L_UNKNOWN } else { u.bits };
+            if (bits != 0) {
+                let scope = if (u.process) { " [process region]" } else if (u.region) { " [region]" } else if (u.heap) { " [heap]" } else { "" };
+                puts(origin_at(origin, u.line, false) + ":" + tostring(u.col) + ": " + caller + ": " + u.what + ": " + life_effects(bits) + scope + "\n");
+            };
+        }
+    };
+};
+
+export { life_analyze, life_export, life_scratch, life_dump };

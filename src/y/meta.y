@@ -7,6 +7,7 @@
 // import native.y (native.y imports this file -- see the driver note).
 import hostos from "./host_linux.y";
 import lexer from "./lexer.y";
+import source_diag from "./source_diag.y";
 
 def leading_long(s: str) -> long {
     let n = len(s);
@@ -97,6 +98,7 @@ let mg_bkids: [bool] = [];
 // The emitted-text size cap (R8 is not negotiable). The piece table is read
 // into memory, so this is what bounds it.
 const MG_MAX = 33554432;
+const MG_TIMEOUT_US = 5000000;
 const MG_NEST = 8;
 // How many rounds meta_prepare will do before it calls the round logic broken.
 // One round per level of nesting plus one for a program that has none, so a
@@ -268,6 +270,10 @@ const SYS_FCNTL = 72;
 const F_DUPFD = 0;
 const SYS_MEMFD = 319;
 const SYS_WAIT4 = 61;
+const SYS_KILL = 62;
+const SYS_SETPGID = 109;
+const SYS_PPOLL = 271;
+const SYS_PRLIMIT = 302;
 const GUEST_FD = 3;
 
 def run_fail(e: str) -> RunRes {
@@ -325,6 +331,22 @@ def image_fd(b: [byte]) -> long {
     fd
 };
 
+def generator_limit(resource: long, ceiling: long) -> bool {
+    let limits: [long; 2] = [0; 2];
+    if (syscall(hostos.nr(SYS_PRLIMIT), 0, resource, 0, &limits[0]) != 0) { return false; };
+    // Lower both limits so the child cannot restore the inherited soft limit.
+    for i in 0..2 {
+        if (limits[i] < 0 || limits[i] > ceiling) { limits[i] = ceiling; };
+    };
+    syscall(hostos.nr(SYS_PRLIMIT), 0, resource, &limits[0], 0) == 0
+};
+
+def generator_poll(fd: long, remaining: long) -> long {
+    let event: [long; 1] = [(fd & 4294967295) | (1 << 32)];
+    let delay: [long; 2] = [remaining / 1000000, (remaining % 1000000) * 1000];
+    syscall(hostos.nr(SYS_PPOLL), &event[0], if (fd >= 0) { 1 } else { 0 }, &delay[0], 0, 0)
+};
+
 // Execute the anonymous ELF through the kernel. This avoids manufacturing a
 // stack and entering machine code on a foreign frame, so a hosted C bootstrap
 // can use the same runner. Only the child redirects fd 3.
@@ -341,6 +363,8 @@ def run_image_exec(b: [byte], av: [str], want_out: bool) -> RunRes {
     if (pid == 0) {
         if (pp.rfd >= 0) {
             syscall(hostos.nr(SYS_CLOSE), pp.rfd);
+            if (syscall(hostos.nr(SYS_SETPGID), 0, 0) != 0 ||
+                !generator_limit(0, 5) || !generator_limit(9, 3758096384)) { exit(126); };
             syscall(hostos.nr(SYS_DUP2), pp.wfd, GUEST_FD, 0);
             syscall(hostos.nr(SYS_CLOSE), pp.wfd);
         };
@@ -368,19 +392,49 @@ def run_image_exec(b: [byte], av: [str], want_out: bool) -> RunRes {
         return run_fail("cannot fork the generator");
     };
     let out: [byte] = [];
+    let err = "";
+    let deadline = clock_us() + MG_TIMEOUT_US;
     if (pp.rfd >= 0) {
+        syscall(hostos.nr(SYS_SETPGID), pid, pid);
         let buf: [byte; 65536] = [0; 65536];
         let at = ptr_addr(&buf[0]);
-        let more = true;
-        while (more) {
+        while (err == "") {
+            let remaining = deadline - clock_us();
+            let ready = if (remaining > 0) { generator_poll(pp.rfd, remaining) } else { 0 };
+            if (ready == -4) { continue; };
+            if (ready == 0) { err = "the meta generator exceeded its 5-second execution limit"; break; };
+            if (ready < 0) { err = "polling generator output failed"; break; };
             let count = syscall(hostos.nr(SYS_READ), pp.rfd, at, 65536);
-            if (count <= 0) { more = false; }
-            else if (len(out) <= MG_MAX) { out += buf[0:count]; };
+            if (count == -4) { continue; };
+            if (count == 0) { break; };
+            if (count < 0) { err = "reading generator output failed"; break; };
+            if (count > MG_MAX - len(out)) {
+                err = "the meta generator emitted more than " + tostring(MG_MAX) + " bytes";
+                break;
+            };
+            out += buf[0:count];
         };
         syscall(hostos.nr(SYS_CLOSE), pp.rfd);
     };
     let ws: [byte; 8] = [0; 8];
-    syscall(hostos.nr(SYS_WAIT4), pid, &ws[0], 0, 0, 0);
+    if (pp.rfd >= 0) {
+        while (err == "") {
+            let waited = syscall(hostos.nr(SYS_WAIT4), pid, &ws[0], 1, 0, 0);
+            if (waited == pid) { break; };
+            if (waited < 0 && waited != -4) { err = "waiting for the meta generator failed"; break; };
+            let remaining = deadline - clock_us();
+            if (remaining <= 0) { err = "the meta generator exceeded its 5-second execution limit"; break; };
+            generator_poll(-1, if (remaining < 1000) { remaining } else { 1000 });
+        };
+        if (err != "") {
+            syscall(hostos.nr(SYS_KILL), -pid, 9);
+            syscall(hostos.nr(SYS_KILL), pid, 9);
+        };
+    };
+    if (pp.rfd < 0 || err != "") {
+        while (syscall(hostos.nr(SYS_WAIT4), pid, &ws[0], 0, 0, 0) == -4) { };
+    };
+    if (err != "") { return run_fail(err); };
     let status = rd32(ws[0:8], 0);
     let low = status % 128;
     { ok: true, status: (low == 0 ? (status / 256) % 256 : 0),
@@ -1650,8 +1704,7 @@ def mg_set(on: bool) -> void {
 // these, never a hand-off to the lexer (see the spec's invariant 1): whatever
 // `#{` the scanner was meant to catch is caught here, with its line.
 def mg_report(msg: str) -> void {
-    puts("error: " + msg + "\n");
-    exit(1);
+    diagnostic_fatal("Y107", msg, "error: " + msg);
 };
 
 // ── the build a generator sees (YCC) ────────────────────────────────────

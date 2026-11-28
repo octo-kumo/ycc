@@ -8,10 +8,7 @@
 //              FLATTENS into one namespace, so a shared name is a duplicate
 //              definition reported against the wrong file or, worse, one
 //              definition silently shadowing the other (`type Tok` once
-//              shadowed lexer.y's and made 60 errors inside the compiler). And
-//              no module BASENAME is dot-accessed in the compiler: strip_ns
-//              rewrites every `x.field` as a module reference (`index.y` once
-//              broke 42 reads in types.y).
+//              shadowed lexer.y's and made 60 errors inside the compiler).
 //   fixtures   tNNN_*.y, compiled by both compilers without a warning, run, and
 //              compared with its .expected (minus yserve's own lifecycle lines).
 //   format     the formatter is idempotent over every .y in the tree, and how
@@ -302,43 +299,10 @@ def names(ok: [bool]) -> str {
             foreach (d in ds) { out += "  lsp  " + d.kind + " " + d.file + ":" + tostring(d.line); };
         };
     };
-    // a module basename dot-accessed in the compiler (`base.` after a non-word)
-    let bases: [str] = [];
-    foreach (f in lsp_files) { bases += fs.path_stem(f); };
-    let hazards = 0;
-    foreach (f in compiler) {
-        let ln = 0;
-        foreach (t in yt.read(f).split("\n")) {
-            ln += 1;
-            let st = t.trim_start();
-            if (!(st.starts_with("//") || st.starts_with("*") || st.starts_with("/*"))) {
-                foreach (b in bases) {
-                    let i = t.index_of(b);
-                    while (i >= 0) {
-                        let j = i + b.length;
-                        while (j < t.length && (t[j] == 32 || t[j] == 9)) { j += 1; };
-                        if ((i == 0 || !is_word(t[i - 1])) && (i + b.length >= t.length || !is_word(t[i + b.length]))
-                            && j < t.length && t[j] == 46) {
-                            hazards += 1;
-                            out += "\nBASENAME HAZARD  `" + b + ".` in " + f + ":" + tostring(ln);
-                            out += "  the module " + b + ".y binds `" + b + "`, and strip_ns rewrites every `" + b
-                                + ".something` as a qualified module reference: rename the module.";
-                            i = -1;
-                        } else {
-                            i = t.index_of(b, i + 1);
-                        };
-                    };
-                };
-            };
-        };
-    };
-    out += "\nmodule basenames: " + tostring(bases.length) + " checked, " + tostring(hazards) + " dot-accessed by the compiler";
-    bad += hazards;
     if (bad > 0) {
         out += "\n" + tostring(bad) + " collision(s). A path import flattens, so rename one of each (LSP.md section 5).";
     } else {
-        out += "\nno collisions: every LSP name is unique among the LSPs and the compiler,";
-        out += "and no module basename is dot-accessed by the compiler";
+        out += "\nno collisions among LSP and compiler declarations";
     };
     ok[0] = bad == 0;
     join(out, "\n")

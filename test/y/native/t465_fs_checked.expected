@@ -1,0 +1,9 @@
+text 3:abc
+limit 2
+text 0:
+open true
+open true
+limit true
+3 abc
+0
+true true true

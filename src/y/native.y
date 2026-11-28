@@ -83,10 +83,6 @@ let dbg_lines = false;
 let dbg_file: [long] = [];
 let dbg_line: [long] = [];
 
-// The packages the unit being compiled imports (compile_unit): strip_ns
-// turns `json.parse` into the QUALIFIED name `json.parse` -- an id no Y
-// source can spell, bound to the package's export -- not into `parse`.
-let pkg_ns: [str] = [];
 // tcode's and tdecode's recursive aliases (trefs) being spelled out and
 // read back, and the count behind the unit ids tdecode gives them.
 let tcode_refs: [str] = [];
@@ -124,6 +120,10 @@ let rg_offs: [long] = [];
 let rg_loops: [long] = [];
 
 // ── the meta pass ──────────────────────────────────────────────────────
+let allow_meta = true;
+
+def set_allow_meta(on: bool) -> void { allow_meta = on; };
+
 def meta_prepare(src: str, base_dir: str, depth: long, root: str, self_path: str) -> SrcLines {
     if (!meta.mg_on) {
         return native_resolve_seen(src, base_dir, depth, [], [], 0, self_path, self_path);
@@ -136,6 +136,7 @@ def meta_prepare(src: str, base_dir: str, depth: long, root: str, self_path: str
         // is byte for byte what the pass-off path returns
         first
     } else {
+        if (!allow_meta) { meta.mg_report("meta blocks are disabled by --no-meta"); };
         meta_resolve(src, base_dir, depth, root, first, self_path)
     }
 };
@@ -182,7 +183,6 @@ def meta_run_generator(src: str, base_dir: str, root: str,
     let sdl = dbg_lines;
     let sdf: [long] = dbg_file;
     let sdn: [long] = dbg_line;
-    let sns = pkg_ns;
     let mf: [str] = [root];
     mf += first.seen;
     meta.mg_setup(root, mf, base_dir, spk, sro);
@@ -193,7 +193,7 @@ def meta_run_generator(src: str, base_dir: str, root: str,
     // compiler's own build under its memory cap as the source grows.
     let rr = mgw_run(av);
     if (!rr.ok) {
-        meta.mg_report("cannot run the meta generator: " + rr.err);
+        meta.mg_report(rr.err);
     };
     meta.mg_take_pieces(rr.status, rr.sig, rr.out);
     res_pkgs = spk;
@@ -202,7 +202,6 @@ def meta_run_generator(src: str, base_dir: str, root: str,
     dbg_lines = sdl;
     dbg_file = sdf;
     dbg_line = sdn;
-    pkg_ns = sns;
     0
 };
 
@@ -342,7 +341,10 @@ def meta_compile_gen() -> [byte] {
             let at = origin_at(go, e.line, false) + ":" + tostring(e.col);
             if (!dup_at(seen, at)) {
                 seen += at;
-                puts(at + ": error: " + e.msg + "\n");
+                if (diagnostic_json) {
+                    let pos = origin_position(go, e.line);
+                    diagnostic_json_line(e.code, "error", e.msg, pos.file, pos.line, e.col);
+                } else { puts(at + ": error: " + e.msg + "\n"); };
             };
         };
         meta.mg_set(true);
@@ -523,8 +525,8 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
     if (depth > 32) {
         // Fatal, like a missing module: carrying on compiled the program
         // without the rest of the chain and exited 0.
-        puts("error: native import depth exceeded (cycle?)\n");
-        exit(1);
+        let msg = "native import depth exceeded (cycle?)";
+        diagnostic_fatal("Y106", msg, "error: " + msg, fpath);
         { lines: [], imports: [], seen: seen, smods: smods, ofile: [], oline: [], ogen: [] }
     } else {
         if (depth == 0 && !res_in_std) { res_unused = []; };
@@ -535,8 +537,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             // exited 0.
             let where = tostring(sc.eline) + ":" + tostring(sc.ecol);
             if (fid > 0 && fid - 1 < len(seen)) { where = seen[fid - 1] + ":" + where; };
-            puts(where + ": error: " + sc.err + "\n");
-            exit(1);
+            diagnostic_fatal("Y107", sc.err, where + ": error: " + sc.err, fpath, sc.eline, sc.ecol);
         };
         // The scan's OWN origins, read by input line number (a block's piece
         // may add lines, so they are not the output's).
@@ -573,8 +574,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             let osc = meta_meta_scan(unwrap(ovtext), base_dir, ovfid);
             if (!osc.ok) {
                 let where = tostring(osc.eline) + ":" + tostring(osc.ecol);
-                puts(ovp + ":" + where + ": error: " + osc.err + "\n");
-                exit(1);
+                diagnostic_fatal("Y107", osc.err, ovp + ":" + where + ": error: " + osc.err, ovp, osc.eline, osc.ecol);
             };
             let blines: [TovLine] = [];
             let bi = 0;
@@ -598,8 +598,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             };
             let mo = tov.tov_merge(blines, olines, fpath, ovp);
             if (!mo.ok) {
-                puts(mo.err + "\n");
-                exit(1);
+                diagnostic_fatal("Y106", mo.err, mo.err, ovp);
             };
             lines = [];
             mfid = [];
@@ -627,6 +626,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             if (i < len(mline)) { ln = mline[i]; };
             let trimmed = trim(line);
             if (trimmed[:7] == "import ") {
+                let from_file = if (lf > 0 && lf <= len(seen)) { seen[lf - 1] } else { fpath };
                 let rest = trimmed[7:];
                 let from_idx = index_of(rest, " from ");
                 let name = "";
@@ -657,22 +657,34 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                     let semi = index_of(rest, ";");
                     name = trim(rest);
                     if (semi >= 0) { name = trim(rest[:semi]); };
+                    let explicit_std = name.starts_with("std.");
+                    if (explicit_std) {
+                        name = name[4:];
+                        if (std_lib_index(name) < 0) {
+                            let msg = "unknown standard module '" + name + "'";
+                            diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
+                        };
+                        if (name_in(res_pkgs, name)) {
+                            let msg = "standard module '" + name + "' conflicts with a package dependency of the same name";
+                            diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
+                        };
+                    };
                     path = name;
-                    let is_lib = !name_in(res_pkgs, name) && std_lib_index(name) >= 0 && !res_local_mod(name, base_dir);
+                    let is_lib = explicit_std || (!name_in(res_pkgs, name) && std_lib_index(name) >= 0 && !res_local_mod(name, base_dir));
                     if (name_in(res_pkgs, name) || is_lib) {
                         is_pkg = true;
                         // a hosted compile refuses std/kernel: `ndef`s into
                         // assembly that only a kernel image has
                         if (is_lib && name == "kernel" && !target_is_kernel()) {
-                            puts("error: std/kernel is only available in kernel mode (ycc --target=kernel)\n");
-                            exit(1);
+                        let msg = "std/kernel is only available in kernel mode (ycc --target=kernel)";
+                        diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
                         };
                         // kernel mode refuses a std library unit that is a
                         // Linux syscall away from working (the same rule
                         // as for a spliced std source, below)
                         if (is_lib && target_is_kernel() && name_in(kernel_std_denied(), name)) {
-                            puts("error: std/" + name + " is not available in kernel mode: " + kernel_std_why(name) + "\n");
-                            exit(1);
+                            let msg = "std/" + name + " is not available in kernel mode: " + kernel_std_why(name);
+                            diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
                         };
                         if (!name_in(res_used, name)) { res_used += name; }
                         if (is_lib && !name_in(res_std_lib, name)) {
@@ -683,12 +695,12 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                         if (kernel_is_std_path(full, name)) {
                             if (target_is_kernel()) {
                                 if (name_in(kernel_std_denied(), name)) {
-                                    puts("error: std/" + name + " is not available in kernel mode: " + kernel_std_why(name) + "\n");
-                                    exit(1);
+                                    let msg = "std/" + name + " is not available in kernel mode: " + kernel_std_why(name);
+                                    diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
                                 };
                             } else if (name == "kernel") {
-                                puts("error: std/kernel is only available in kernel mode (ycc --target=kernel)\n");
-                                exit(1);
+                                let msg = "std/kernel is only available in kernel mode (ycc --target=kernel)";
+                                diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
                             };
                         };
                     };
@@ -702,13 +714,13 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                 } else if (len(full) == 0) {
                     // Fatal: carrying on only reported the module's names as
                     // undefined further down, after this message scrolled by.
-                    puts("error: cannot find module '" + name + "' (import name; looks next to the importer and in std/)\n");
-                    exit(1);
+                    let msg = "cannot find module '" + name + "' (import name; looks next to the importer and in std/)";
+                    diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
                 } else {
                     let mod_src = source_read(full);
                     if (mod_src == none) {
-                        puts("error: cannot open import '" + path + "' (resolved to '" + full + "')\n");
-                        exit(1);
+                        let msg = "cannot open import '" + path + "' (resolved to '" + full + "')";
+                        diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
                     } else if (seen_has(seen, full) || (self_path != "" && full == self_path)) {
                         let smod = "";
                         if (full != self_path) { smod = smods[seen_index(seen, full)]; };
@@ -750,7 +762,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                     oline += ln;
                     ogen += gen_at(mgen, i);
                     if (!import_used(lines, i, name)) {
-                        res_unused += { msg: "unused import '" + name + "'", line: len(out_lines), col: 1 };
+                        res_unused += err_at("unused import '" + name + "'", len(out_lines), 1, "Y200");
                     };
                 };
             } else if (is_embed_decl(trimmed)) {
@@ -1952,13 +1964,11 @@ def normnode(anode: Node) -> Node { anode };
 // Type constructors flow through their separate type-node union.
 def normtype(ty: Type) -> Type { ty };
 
-// strip_namespaces: dot(NAME, key) with NAME an import namespace -> id(key).
-// Full AST rebuild (only dot nodes change, but uniform rebuild is simplest).
+// Normalize type annotations for legacy path imports before the renamer
+// resolves aliases and value bindings.
 
 // `m.T` -> `T`, when `m` names a path import. Anything else unchanged: a
-// primitive name, a bare name, or a PACKAGE-qualified one, which `strip_ns`'s
-// own Dot arm keeps on purpose (pkg_ns) because a package is linked as a unit of
-// its own and its names stay qualified.
+// primitive name, a bare name, or a package-qualified one.
 def strip_ns_name(q: str, imports: [str]) -> str {
     let out = q;
     let dot = index_of(q, ".");
@@ -1998,26 +2008,7 @@ def strip_list(nodes: [Node], imports: [str]) -> [Node] {
 
 def strip_ns(node: Node, imports: [str]) -> Node {
     let k = node.k;
-    if (k == K.dot) {
-        let dot: Dot = node;
-        let obj = strip_ns(dot.obj, imports);
-        let okey = dot.key;
-        let oline = dot.line;
-        let ocol = dot.col;
-        if (obj.k == K.id) {
-            let id: Leaf = obj;
-            let ov = id.v;
-            if (is_ns(ov, imports)) {
-                normnode({ k: K.id, v: okey, line: oline, col: ocol })
-            } else if (is_ns(ov, pkg_ns)) {
-                normnode({ k: K.id, v: ov + "." + okey, line: oline, col: ocol })
-            } else {
-                normnode({ k: K.dot, obj: obj, key: okey, line: oline, col: ocol, nline: oline, ncol: ocol })
-            }
-        } else {
-            normnode({ k: K.dot, obj: obj, key: okey, line: oline, col: ocol, nline: oline, ncol: ocol })
-        }
-    } else if (k == K.decl) {
+    if (k == K.decl) {
         let decl: Decl = node;
         strip_decl(decl, imports)
     } else if (k == K.func) {
@@ -2025,21 +2016,6 @@ def strip_ns(node: Node, imports: [str]) -> Node {
         // `ppos` through: stripping a namespace rewrites names and types, never
         // positions, and a parameter's position is where an editor points at it.
         normnode({ k: K.func, params: func.params, ptypes: strip_type_list(func.ptypes, imports), ret: strip_type(func.ret, imports), body: strip_ns(func.body, imports), line: func.line, col: func.col, defs: func.defs, label: func.label, ppos: func.ppos, arrow: func.arrow })
-    } else if (k == K.dotassign) {
-        let assign: DotAssign = node;
-        let dao = assign.obj;
-        if (dao.k == K.id) {
-            let id: Leaf = dao;
-            if (is_ns(id.v, pkg_ns)) {
-                // `json.limit = v`: a package's global, which is read-only
-                // (the checker says so of the qualified name)
-                normnode({ k: K.assign, name: id.v + "." + assign.key, v: strip_ns(assign.v, imports), line: assign.line, col: assign.col })
-            } else {
-                normnode({ k: K.dotassign, obj: strip_ns(dao, imports), key: assign.key, v: strip_ns(assign.v, imports), line: assign.line, col: assign.col, nline: assign.nline, ncol: assign.ncol })
-            }
-        } else {
-            normnode({ k: K.dotassign, obj: strip_ns(dao, imports), key: assign.key, v: strip_ns(assign.v, imports), line: assign.line, col: assign.col, nline: assign.nline, ncol: assign.ncol })
-        }
     } else if (k == K.rectest || k == K.narrow || k == K.matchend) {
         node
     } else {
@@ -9438,7 +9414,7 @@ def find_dup(stmts: [Node], origin: Origin) -> [Diag] {
             q = pnext[q];
         };
         if (other >= 0) {
-            errs += { msg: "duplicate definition '" + nj + "': " + origin_at(origin, lines[other], false) + " defines it too (imported files share one namespace; rename one)", line: lines[j], col: cols[j] };
+            errs += err_at("duplicate definition '" + nj + "': " + origin_at(origin, lines[other], false) + " defines it too (imported files share one namespace; rename one)", lines[j], cols[j], "Y104");
         };
         pfile += fj;
         ppos += j;
@@ -9640,7 +9616,7 @@ def phase_end(times: [Timing], name: str, t0: long, h0: long) -> { times: [Timin
 
 // ── compilation units ──────────────────────────────────────────────────
 type DflCode = { name: str, vals: [str] };
-type Externs = { ext: [Sym], dfl: [Dfl], pkgs: [str], inits: [str], argv: bool, tys: [str], fx: [str] };
+type Externs = { ext: [Sym], dfl: [Dfl], pkgs: [str], inits: [str], argv: bool, tys: [str], fx: [str], init_fx: [str] };
 
 // No externs at all (a std unit compiled on its own).
 def externs_none() -> Externs {
@@ -9648,7 +9624,7 @@ def externs_none() -> Externs {
     let ds: [Dfl] = [];
     let ps: [str] = [];
     let ins: [str] = [];
-    { ext: xs, dfl: ds, pkgs: ps, inits: ins, argv: false, tys: [], fx: [] }
+    { ext: xs, dfl: ds, pkgs: ps, inits: ins, argv: false, tys: [], fx: [], init_fx: [] }
 };
 
 // A std unit's source, from disk (std_lib_src): only a ycc without the unit
@@ -10015,7 +9991,6 @@ def unit_exports(stmts: [Node], hdefs: [FnDef], fns: [Sym]) -> [Sym] {
 type UnitRes = { ok: bool, errors: [Diag], warnings: [Diag], times: [Timing], unit: Unit };
 
 def unit_prep(xt: Externs) {
-    pkg_ns = xt.pkgs;
     if (len(xt.tys) > 0) {
         let seeds: [Field] = [];
         let si = 0;
@@ -10036,6 +10011,35 @@ const strict_heap: bool = true;
 // Loop bodies are made regions where escape.y proves they can be.
 const auto_regions: bool = true;
 
+let allow_raw = true;
+
+def set_allow_raw(on: bool) -> void { allow_raw = on; };
+
+def raw_operation(node: Node) -> str {
+    if (node.k == K.addr || node.k == K.deref || node.k == K.store) { return "raw pointer access"; };
+    if (node.k == K.decl) {
+        let decl: Decl = node;
+        if (decl.kind == "native") { return "assembly declarations"; };
+        if (runtime_base(decl.name) != "") { return "runtime label overrides"; };
+    };
+    if (node.k == K.call) {
+        let call: Call = node;
+        if (call.callee.k == K.id) {
+            let id: Leaf = call.callee;
+            if (id.v in ["syscall", "os_call", "ptr_from", "ptr_addr", "jmp_at"]) { return "'" + id.v + "'"; };
+        };
+    };
+    ""
+};
+
+def check_raw(node: Node, errors: [Diag]) -> void {
+    let operation = raw_operation(node);
+    if (operation != "") {
+        errors += err_at(operation + " is forbidden by --no-raw", node.line, node.col, "Y105");
+    };
+    node_each_child(node, (child: Node) => check_raw(child, errors));
+};
+
 // Compile one unit through the front end and emitter.
 //
 // Compiler role: this is the native pipeline's per-unit spine. It owns the
@@ -10044,7 +10048,7 @@ const auto_regions: bool = true;
 //
 // Input: syntax AST, the unit's imports, its origin map, and externs.
 // Output: UnitRes (errors/warnings/times, or a Unit).
-def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel: long, name: str, base: long, xt: Externs, ogen: [bool]) -> UnitRes {
+def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel: long, name: str, base: long, xt: Externs, ogen: [bool], check_only: bool = false) -> UnitRes {
     tyset_reset();
     dbg_lines = debug;
     dbg_file = origin.file;
@@ -10060,7 +10064,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     times = pr.times; pt = pr.t; ph = pr.h;
     // Static name resolution: every binding gets a unique name, so neither
     // the checker nor the emitter deals with scopes or shadowing.
-    let ast3: Block = rename.rename_program_x(ast2, xt.dfl, origin.file, origin.mods);
+    let ast3: Block = rename.rename_program_x(ast2, xt.dfl, origin.file, origin.mods, imports, xt.pkgs);
     if (dump_stage == "renamed" && len(name) == 0) {
         dumper.dump_renamed(ast3);
         exit(0);
@@ -10087,9 +10091,13 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let heap = strict_heap && wlevel > 0 && (len(name) == 0 || pkg_base(base));
     let process_region = false;
     foreach (n in ast3.stmts) { if (escape.esc_process_region(n, false)) { process_region = true; }; };
-    let lifetimes = len(name) > 0 || process_region || (gc_mode == 2 && !gc_stress && !target_is_kernel());
+    let lifetime_dump = dump_stage == "lifetime" && len(name) == 0;
+    let lifetimes = lifetime_dump || len(name) > 0 || process_region || (gc_mode == 2 && !gc_stress && !target_is_kernel());
     if (heap || lifetimes) { types.heap_index_on(); };
     let errors = types.check_program(ast3, ext);
+    if (!allow_raw && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
+        check_raw(ast3, errors);
+    };
     if (heap || lifetimes) { types.heap_index_off(); };
     if (dump_stage == "types" && len(name) == 0 && len(errors) == 0) {
         dumper.dump_types(ast3);
@@ -10120,12 +10128,16 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                 && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
                 // A whole-call arena must not conceal an unplaced allocating
                 // loop inside the callee. Prove those effects before wrapping.
-                lifetime.life_analyze(ast3.stmts, xnames, xfx, false, false, len(name) == 0);
+                lifetime.life_analyze(ast3.stmts, xnames, xfx, xt.init_fx, false, false, len(name) == 0);
                 escape.esc_functions(lifetime.life_scratch());
             };
-            errors = lifetime.life_analyze(ast3.stmts, xnames, xfx, gc_mode == 2 && !gc_stress && !target_is_kernel()
+            errors = lifetime.life_analyze(ast3.stmts, xnames, xfx, xt.init_fx, gc_mode == 2 && !gc_stress && !target_is_kernel()
                 && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base)),
                 len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base), len(name) == 0);
+            if (lifetime_dump) {
+                lifetime.life_dump(origin);
+                if (len(errors) == 0) { exit(0); };
+            };
         };
         pr = phase_end(times, "escape", pt, ph);
         times = pr.times; pt = pr.t; ph = pr.h;
@@ -10139,6 +10151,9 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             warnings = lint.lint_unit(ast, ast3, origin.file, origin.mods, wlevel, ogen, res_unused, heap);
             pr = phase_end(times, "lint", pt, ph);
             times = pr.times; pt = pr.t; ph = pr.h;
+        };
+        if (check_only) {
+            return { ok: true, errors: errors, warnings: warnings, times: times, unit: unit_empty(name) };
         };
         fold_consts(ast3.stmts);
         let gdecls = global_decls(ast3.stmts);
@@ -10340,7 +10355,14 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         });
         // what an importer's region check reads; nothing imports the program
         let ufx: [str] = [];
-        if (len(name) > 0) { ufx = unit_fx(ast3.stmts, st.fns.syms, exports); };
+        if (len(name) > 0) {
+            ufx = unit_fx(ast3.stmts, st.fns.syms, exports);
+            if (len(exports) == 0 && pkg_base(base) && std_unit_base(name) != base) {
+                // An initializer can affect the program even if the unit
+                // publishes no names to carry its lifetime summary.
+                ufx += escape.fx_encode(escape.fx_decode("")) + lifetime.life_export("");
+            };
+        };
         let unit: Unit = { name: name, files: origin.files, exports: exports,
             init: init, bodies: ubodies, btext: ubtext, blob: [],
             labels: blabels, refs: brefs, rodata: st.rodata, globals: glabels,
@@ -12772,38 +12794,92 @@ def unit_obj(u: Unit, key: str) -> str {
     join(out, "")
 };
 
-def unit_unobj(text: str, key: str) -> { ok: bool, unit: Unit } {
-    let ver = obj_version();
-    let ok = false;
-    let u = unit_empty("");
-    if (text[:len(ver)] == ver) {
-        let cur = { s: text, p: len(ver) };
-        if (pack_get(cur) == key) {
-            let body_at = cur.p;   // the name field starts here, and the
-            let nm = pack_get(cur);  // checksum covers it and the fields
-            let ul = pack_len(cur);
-            let body_end = cur.p + ul;   // where unit_read starts, once the
-            // checksum has been checked
-            // the checksum field must be there (one byte at least), so an
-            // object written before this one is rebuilt rather than read at a
-            // byte past its end
-            if (body_end < len(text)) {
-                let sum = asm.hash_str(text[body_at:body_end]);
-                cur.p = body_end;
-                if (pack_num(cur) == sum && cur.p == len(text)) {
-                    cur.p = body_end - ul;
-                    u = unit_read(cur, nm, true);
-                    ok = cur.p == body_end;
-                }
-            }
-        }
-    }
-    { ok: ok, unit: u }
+// Read a cache field length without overflow and within its enclosing frame.
+def obj_len(cur: Cursor, end: long) -> long {
+    let at = cur.p;
+    let i = at;
+    let size = 0;
+    while (i < end && cur.s[i] != 58) {
+        let digit = cur.s[i] - 48;
+        if (digit < 0 || digit > 9 || size > (end - digit) / 10) { return -1; };
+        size = size * 10 + digit;
+        i++;
+    };
+    if (i == at || i >= end || size > end - i - 1) { return -1; };
+    cur.p = i + 1;
+    size
 };
 
-// What a unit importing `u` is compiled against: its exports (labels and
-// types) and their parameter defaults. A change elsewhere in `u` leaves
-// its importers' objects as they are.
+def obj_fields(cur: Cursor, end: long, count: long) -> bool {
+    for i in 0..count {
+        let size = obj_len(cur, end);
+        if (size < 0) { return false; };
+        cur.p += size;
+    };
+    true
+};
+
+def obj_count(cur: Cursor, end: long) -> long {
+    let size = obj_len(cur, end);
+    if (size <= 0) { return -1; };
+    let from = cur.p;
+    cur.p += size;
+    let count = 0;
+    let max = (end - cur.p) / 2;
+    for i in from..cur.p {
+        let digit = cur.s[i] - 48;
+        if (digit < 0 || digit > 9 || digit > max || count > (max - digit) / 10) { return -1; };
+        count = count * 10 + digit;
+    };
+    count
+};
+
+def obj_list(cur: Cursor, end: long, fields: long) -> bool {
+    let count = obj_count(cur, end);
+    count >= 0 && count <= (end - cur.p) / 2 / fields && obj_fields(cur, end, count * fields)
+};
+
+def obj_lists(cur: Cursor, end: long, named: bool) -> bool {
+    let count = obj_count(cur, end);
+    if (count < 0) { return false; };
+    for i in 0..count {
+        if (named && !obj_fields(cur, end, 1)) { return false; };
+        if (!obj_list(cur, end, 1)) { return false; };
+    };
+    true
+};
+
+def unit_unobj(text: str, key: str) -> { ok: bool, unit: Unit } {
+    let miss = { ok: false, unit: unit_empty("") };
+    let ver = obj_version();
+    if (text[:len(ver)] != ver) { return miss; };
+    let cur = { s: text, p: len(ver) };
+    let end = len(text);
+    let key_len = obj_len(cur, end);
+    if (key_len != len(key) || text[cur.p:cur.p + key_len] != key) { return miss; };
+    cur.p += key_len;
+    let body_at = cur.p;
+    let name_len = obj_len(cur, end);
+    if (name_len <= 0) { return miss; };
+    let name = text[cur.p:cur.p + name_len];
+    cur.p += name_len;
+    let size = obj_len(cur, end);
+    if (size <= 0) { return miss; };
+    let body = cur.p;
+    let body_end = body + size;
+    cur.p = body_end;
+    let checksum_len = obj_len(cur, end);
+    if (checksum_len <= 0 || cur.p + checksum_len != end) { return miss; };
+    if (text[cur.p:] != tostring(asm.hash_str(text[body_at:body_end]))) { return miss; };
+    cur.p = body;
+    if (!check_unit_fields(cur, body_end) || cur.p != body_end) { return miss; };
+    cur.p = body;
+    let unit = unit_read(cur, name, true);
+    { ok: cur.p == body_end, unit: unit }
+};
+
+// What a unit importing `u` is compiled against: exports, parameter defaults
+// and the escape and lifetime effects checked across that boundary.
 def unit_iface(u: Unit) -> str {
     let out: [str] = [];
     out = pack_iface(out, u);
@@ -12837,8 +12913,7 @@ def unit_externs(std: [Unit], snames: [str], deps: [Unit], pkgs: [str]) -> Exter
                 fx += ufx;
             } else {
                 // a library unit is referenced through its namespace, exactly
-                // as a package is (see pkg_ns): math.pi, and strip_ns keeps the
-                // dot because the name is in xt.pkgs
+                // as a package is: math.pi, qualified by the renamer
                 let xs = u.exports;
                 let j = 0;
                 while (j < len(xs)) {
@@ -12867,6 +12942,9 @@ def unit_externs(std: [Unit], snames: [str], deps: [Unit], pkgs: [str]) -> Exter
     while (i < len(deps)) {
         let u = deps[i];
         if (name_in(pkgs, u.name)) {
+            if (len(u.exports) == 0 && len(u.init) > 0) {
+                xt.init_fx += if (len(u.fx) > 0) { u.fx[0] } else { "" };
+            };
             let ufx = unit_fx_of(u);
             let xs = u.exports;
             let j = 0;
@@ -12911,7 +12989,7 @@ def compile_package(ast: Block, nr: Resolved, name: str, base: long, wlevel: lon
 // and the packages `deps` (`ycc build`: every package it links, each
 // after those it imports) and linked with them. `nr` is the program's
 // resolution: the std units it binds itself, the packages it imports.
-def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit]) -> { ok: bool, asm: [LinkPart], errors: [Diag], warnings: [Diag], times: [Timing], seal: long } {
+def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool = false) -> { ok: bool, asm: [LinkPart], errors: [Diag], warnings: [Diag], times: [Timing], seal: long } {
     let seal_key = obf.begin(nr.src);
     let xt = unit_externs(std, nr.std, deps, nr.pkgs);
     let inits: [str] = [];
@@ -12923,6 +13001,11 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
         let u = units[i];
         if (len(u.init) > 0) { inits += u.init; }
         i++;
+    };
+    foreach (u in deps) {
+        if (!name_in(nr.pkgs, u.name) && len(u.init) > 0) {
+            xt.init_fx += if (len(u.fx) > 0) { u.fx[0] } else { "" };
+        };
     };
     xt.inits = inits;
     // a package reading argv() needs `_start` to materialize it
@@ -12938,8 +13021,11 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
         i++;
     };
     xt.argv = wargv;
-    let r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen);
+    let r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only);
     let times = r.times;
+    if (check_only) {
+        return { ok: r.ok, asm: [], errors: r.errors, warnings: r.warnings, times: times, seal: 0 };
+    };
     if (r.ok) {
         dup_y_label(deps, r.unit);
         let pt = clock_us();
@@ -12958,7 +13044,7 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
 // needs to KNOW whether a word is a builtin, and the list it keeps of them is
 // the one this predicate tests. Inert like the rest of the names here -- the
 // splicer deletes the export line, so nothing reaches codegen (LSP.md 9.1).
-export { emit_program, zero_bytes, compile_package, set_meta_pack, set_source_overlay, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names, std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic, unit_obj, unit_unobj, unit_iface, native_resolve, native_resolve_x, native_resolve_pk, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text, is_intrinsic_name, intrinsic_names, set_dump_stage };
+export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_package, set_meta_pack, set_source_overlay, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names, std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic, unit_obj, unit_unobj, unit_iface, native_resolve, native_resolve_x, native_resolve_pk, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text, is_intrinsic_name, intrinsic_names, set_dump_stage };
 
 // ── maps: dynamic {K => V} ────────────────────────────────────────────
 
