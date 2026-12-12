@@ -115,6 +115,67 @@ reader. Web uses the host's virtual descriptor status. Kernel applications
 use the kernel services documented in the manual. Tests for each target are
 listed in the contributor guide. [Test suites](../AGENTS.md#tests)
 
+## Windows (`--target=win`)
+
+How and when the PE gates run is in the contributor guide
+([Build](../AGENTS.md#build)); this is the runtime behind them.
+
+**The kernel boundary.** Nothing in a std unit reaches the kernel except through
+`os_call("y_os_…")` (a raw `syscall` in a packed unit would bake the HOST's
+argument convention; a user program's own `syscall` is the host OS's numbering,
+NT on a PE). The Windows half of every name is in `src/y/arch/wsys.s` (NT direct
+syscalls), `wproc.s` (fork, spawn, wait, pipe), `wnet.s` (Winsock), `wcon.s`
+(console, waveOut), `wgui.s` (a call into user32/gdi32 and the window procedure,
+below) and `wthreads.s` (the thread runtime). DLL functions beyond the two the
+PE imports (`LoadLibraryA`, `GetProcAddress`) are looked up on first use
+(`y_w_api`, cells of `yw_apis`), so a program that opens no socket never loads
+ws2_32. A PE runs the NT syscall self-test at startup (`arch/wselftest.s`), so a
+drifted `w_sysno` fails loudly instead of calling the wrong Nt function; the
+numbers that move between Windows builds are not pinned
+(`NtQueryFullAttributesFile` is read out of the running ntdll, `y_w_sn_attrs`;
+the system time comes from KUSER_SHARED_DATA).
+
+**What a real kernel enforces and wine does not:** 8-byte alignment of every
+pointer argument of an Nt call (a frame slot for a handle, an
+`OBJECT_ATTRIBUTES` or an out-buffer at an offset that is not a multiple of 8
+fails with STATUS_DATATYPE_MISALIGNMENT), a 16-byte aligned stack at a call into
+a DLL, and an IAT that starts non-zero (the loader measures it by walking to the
+zero terminator, so the `.bss` head that holds it is file-backed and prefilled
+with the hint/name RVAs: `pe_bss_raw`, `pe_iat_image`).
+
+**What differs from Linux, by design:** a socket handle is the descriptor; there
+is no `fork` in Windows, so `fork` starts a copy of the executable and copies the
+heap into it at the same addresses (`wproc.s`), and the child inherits only
+inheritable handles; the shell is `cmd.exe /d /s /c`; file modes are the
+READONLY attribute; `tui` needs a console (virtual-terminal input and output are
+switched on) and has no watchdog child; `snd` plays through waveOut; a refused
+loopback connect takes about 2 s.
+
+**The GUI.** `std/gui.y` is a window on a desktop (one API, no `#ifdef`:
+`gui.open` answers a Win32 window on Windows, an X11 one under an X server,
+`open_headless` a buffer): `gui.pixels` are the client area (B G R A), `gui.cell`
+rasterises a text cell from a baked bitmap font (`gui.font`, from
+`src/tools/guifont/mkfont.py`, an `embed` of the unit that `std_embeds` expands
+when the unit is compiled, and a `STD_SRCS` entry so a re-baked font rebuilds
+the pack; box drawing, blocks and braille are drawn from rules), `gui.poll`
+returns key, char, mouse, resize, focus and close events. The Win32 half is Y
+over three names (`y_os_gui_sym`, `y_os_gui_call`, `y_os_gui_wndproc`: a symbol
+lookup, a call with a block of arguments, the address of the window procedure);
+the window procedure is asm (`wgui.s`) that only queues `(hwnd, message, wparam,
+lparam)` into a ring Y owns and tail-calls `DefWindowProcA`, because it runs on a
+foreign frame the collector scans (WM_CLOSE, WM_ERASEBKGND and a menu key are
+answered there). X11 is the wire protocol over `ipc` (no libX11). A GUI program
+sets `subsystem = "gui"` in the `[package]` table of `y.toml`: no console, so
+stderr goes to a file (`gui.redirect_stderr`). `ycc build --target=win` writes
+`build/win/NAME.exe`.
+
+**A window's DC is not readable from an ssh logon** (session 0 has no visible
+desktop): `verify_present` blits into a memory bitmap and reads that back, which
+any session can do; to see or drive a real window run the program in the
+logged-in desktop (a scheduled task with `/it`) and use PowerShell for keys, the
+mouse and a screenshot. `StretchDIBits` of a top-down bitmap counts source rows
+from the bottom: `w32_blit` hands it the bits from row `y0` and a source y of 0.
+
 ## Web (`--target=web`)
 
 `web` is a wasm32 target: linear memory is 32-bit, values are 64-bit, and the

@@ -450,6 +450,11 @@ def ev_node(es: ESt, node: Node) -> long {
         let tk = types.unfold(ety(node)).k;
         if (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" || op == "&&" || op == "||" || op == "in") {
             ev0()
+        } else if (tk == K.tptr && (op == "+" || op == "-")) {
+            // Offsetting an address preserves its owner without allocating.
+            l | r
+        } else if (op == "-" && types.unfold(ety(b.l)).k == K.tptr) {
+            ev0()
         } else if (tk != K.tstr && tk != K.tarr && (evs(l) | evc(l) | evs(r) | evc(r)) == 0 && b.l.k != K.str && b.r.k != K.str) {
             ev0()
         } else if (tk == K.tstr) {
@@ -650,6 +655,11 @@ def ev_opassign(es: ESt, node: OpAssign) -> void {
     let tgt = node.tgt;
     let v = ev(es, node.v);
     let t = ety(tgt);
+    if (types.unfold(t).k == K.tptr) {
+        // += and -= move the address within the same storage.
+        ev(es, tgt);
+        return;
+    };
     if (tgt.k == K.id) {
         let leaf: Leaf = tgt;
         let n = leaf.v;

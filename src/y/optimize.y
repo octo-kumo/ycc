@@ -229,16 +229,52 @@ def fuse(body: [long]) -> [long] {
     body
 };
 
+// A leaf returning a constant (or an empty unit initializer) needs
+// neither the four-byte frame setup nor the four-byte teardown. Match
+// only a straight-line body with no stack operands, calls or raw text.
+def trivial_frame(body: [long], tail: long) -> long {
+    let w = insn.IR_W;
+    let start = 0;
+    while (start < tail && (body[start] == insn.IR_LABEL || body[start] == insn.IR_LOC)) { start += w; };
+    if (start + 2 * w > tail || body[start] != insn.F_PUSH_R
+        || body[start + 1] != insn.R_RBP || body[start + 2] != 64
+        || body[start + w] != insn.F_MOV_R_R || body[start + w + 1] != insn.R_RSP
+        || body[start + w + 2] != 64 || body[start + w + 3] != insn.R_RBP
+        || body[start + w + 4] != 64) { return -1; };
+    let at = start + 2 * w;
+    while (at < tail) {
+        let f = body[at];
+        if (f != insn.IR_LABEL && f != insn.IR_LOC
+            && !(f == insn.F_MOV_I_R && body[at + 2] == insn.R_RAX)) { return -1; };
+        at += w;
+    };
+    start
+};
+
 def optimize(body: [long], mode: str) -> [long] {
     // One private buffer for both compactions; units keep their original IR.
     let clean = cleanup(cleanup(body[:]));
     clean = fuse(clean);
     let tail = return_tail(clean);
+    let frame = if (mode == "size") { trivial_frame(clean, tail) } else { -1 };
     let out: [long] = [];
     let at = 0;
     while (at < len(clean)) {
         let f = clean[at];
         let p = next_code(clean, at + insn.IR_W);
+        if (frame >= 0 && (at == frame || at == tail)) {
+            at += 2 * insn.IR_W;
+            continue;
+        };
+        if (mode == "size" && f == insn.F_MOV_R_R && p < len(clean)
+            && clean[p] == insn.F_MOV_R_R && clean[at + 2] == 64 && clean[at + 4] == 64
+            && clean[p + 2] == 64 && clean[p + 4] == 64
+            && clean[at + 1] == clean[p + 3] && clean[at + 3] == clean[p + 1]) {
+            // mov a,b followed by mov b,a. Keep the first and any .loc.
+            for i in at..p { out += clean[i]; };
+            at = p + insn.IR_W;
+            continue;
+        };
         if (f == insn.F_MOV_I_R && clean[at + 1] == 0 && clean[at + 3] == 64
             && p < len(clean) && kills_flags(clean[p])) {
             let r = clean[at + 2];

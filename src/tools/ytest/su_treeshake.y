@@ -78,6 +78,75 @@ def matching(s: str, pats: [str]) -> [str] {
     r
 };
 
+// Linux runtime errors go to stdout and terminate with status 1.
+def size_edges(cc: str, flag: str, tag: str, w: str) {
+    let pair = "let a: [long; 2] = [1; 2]; ";
+    let zero = "runtime error: division by zero\n";
+    let bounds = "runtime error: index out of bounds\n";
+    let cases = [
+        ["variable divisor", "let x = syscall(39); print(1 / (x - x));", zero],
+        ["zero remainder", "print(5 % 0);", zero],
+        ["negative index", pair + "print(a[-1]);", bounds],
+        ["upper bound", pair + "let p = &a[2]; print(*p);", bounds],
+        ["empty", "let a: [byte; 0] = [0; 0]; print(a[0]);", bounds],
+        ["aliased counter", pair + "for i in 0..2 { let p = &i; *p = 2; print(a[i]); };", bounds],
+        ["assigned counter", pair + "for i in 0..2 { i += 2; a[i] = 3; };", bounds],
+        ["cast", yt.read(yc.ROOT + "/test/y/native/t153_union_cast.y"), yt.read(yc.ROOT + "/test/y/native/t153_union_cast.expected")],
+        ["overflow", "let n = 0; def f() -> long { n++; 0x8000000000000000 }; print(f() / -1); print(f() % -1); print(n);",
+            "-9223372036854775808\n0\n2\n"]
+    ];
+    foreach (row in cases) {
+        let what = tag + " " + flag + " " + row[0];
+        yt.write(w + "/edge.y", row[1]);
+        let build = yt.run(yt.raw_cmd([cc, flag, w + "/edge.y", "-o", w + "/edge"]));
+        if (build.code != 0) { yt.fail(what, build.err); continue; };
+        let r = yt.run(yt.raw_cmd([w + "/edge"]));
+        yt.check(what, r.code == (row[0] == "overflow" ? 0 : 1) && r.err == "" && r.out == row[2],
+            tostring(r.code) + " " + r.out + r.err);
+    };
+};
+
+// Use the public default for the size probes. The PID probes return the
+// child's own pid (or a function of it), truncated by Linux to eight bits.
+def size_probes(cc: str, tag: str, w: str) {
+    let dir = TS + "/size/";
+    let bin = w + "/probe";
+    foreach (mode in ["speed", "size"]) {
+        let flag = "-O" + mode;
+        size_edges(cc, flag, tag, w);
+        let total = 0;
+        foreach (line in yt.lines(yt.read(dir + "limits.txt"))) {
+            if (line.starts_with("#") || line == "") { continue; };
+            let row = yt.words(line);
+            let name = row[0];
+            let src = dir + name + ".y";
+            let what = tag + " " + flag + " " + name;
+            let build = yt.run(yt.raw_cmd([cc, flag, src, "-o", bin]));
+            if (!yt.check(what + " builds", build.code == 0, build.err)) { continue; };
+            let n = yt.size(bin);
+            total += n;
+            ratchet(what, n, yt.num(row[if (mode == "speed") { 1 } else { 2 }], 0), " bytes", "size/limits.txt");
+            let asm = yt.run(yt.raw_cmd([cc, flag, "--emit=asm", src]));
+            let kept = matching(asm.out, ["y_div_zero:", "y_oob:", "ystr_cast:", "y_region_auto_enter:", "y_alloc:"]);
+            let local = name == "local";
+            yt.check(what + " helpers", asm.code == 0 && kept.length == (local ? 2 : 0)
+                && (!local || ("y_alloc:" in kept && "y_region_auto_enter:" in kept)), asm.err + join(kept, " "));
+            let proc = yt.start(yt.raw_cmd([bin]));
+            let run = yt.wait(proc);
+            let code = 42;
+            if (name == "input") { code = proc.pid; }
+            else if (name == "div") { code = proc.pid / 10; }
+            else if (name == "mod") { code = proc.pid % 10; }
+            else if (name == "exit" || name == "buffer") { code = 0; };
+            let output = "";
+            if (name == "buffer") { for i in 0..300 { output += chr(0); }; };
+            yt.check(what + " result", run.code == (code & 255) && run.out == output && run.err == "",
+                "exit " + tostring(run.code) + ", stdout bytes " + tostring(len(run.out)) + " " + run.err);
+        };
+        yt.say(tag + " " + flag + " total " + tostring(total) + " bytes");
+    };
+};
+
 def one(cc: str) {
     let tag = "treeshake [" + fs.path_basename(cc) + "]";
     let w = yt.tmp_dir("ts");
@@ -164,6 +233,7 @@ def one(cc: str) {
         let d = deadcode.scan(listing(cc, TS + "/" + row[0], []), false);
         ratchet(tag + " " + row[0], d.n, yt.num(row[1], 0), " unreachable instructions", "deadcode.txt");
     };
+    size_probes(cc, tag, w);
     // 6. size ratchet
     foreach (row in table("shapes.txt")) {
         let src = TS + "/" + row[0];
@@ -194,9 +264,31 @@ def insns(s: str) -> long {
     n
 };
 
+// Compile identical sources with each goal. Report absolute sizes so
+// additions to the compiler itself are visible without freezing its size.
+def compiler_size() {
+    let w = yt.tmp_dir("ts-self");
+    let sizes: [long] = [];
+    foreach (mode in ["speed", "size"]) {
+        let bin = w + "/" + mode;
+        let build = yt.run(yt.raw_cmd([yc.YREF, "-O" + mode, yc.ROOT + "/src/y/ycc.y", "-o", bin]));
+        if (!yt.check(mode + " compiler builds", build.code == 0, build.err)) { break; };
+        sizes += yt.size(bin);
+        let run = yt.run(yt.raw_cmd([bin, TS + "/size/div.y", "-o", bin + ".out"]));
+        if (!yt.check(mode + " compiler runs", run.code == 0 && run.out == "" && run.err == "", run.err)) { break; };
+    };
+    if (sizes.length == 2) {
+        yt.check("compiler speed " + tostring(sizes[0]) + " bytes, size " + tostring(sizes[1]) + " bytes",
+            sizes[1] <= sizes[0], "size build grew past speed build");
+        yt.check("both compilers emit identical code", yt.same_file(w + "/speed.out", w + "/size.out"), "");
+    };
+    fs.remove_all(w);
+};
+
 def cases() -> [yt.Case] {
     TS = yc.ROOT + "/test/treeshake";
-    [yt.case_of("treeshake", "cycc", () => one(yc.CYCC)), yt.case_of("treeshake", "ref", () => one(yc.YREF))]
+    [yt.case_of("treeshake", "cycc", () => one(yc.CYCC)), yt.case_of("treeshake", "ref", () => one(yc.YREF)),
+        yt.case_of("treeshake", "compiler", () => compiler_size())]
 };
 
 export { cases };

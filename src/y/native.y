@@ -104,6 +104,11 @@ let ush_nodes: [Type] = [];
 let ush_vals: [[str]] = [];
 let brk_label: long = 0 - 1;
 let cont_label: long = 0 - 1;
+// Only the innermost literal range. Renamed bindings are unique and
+// the scan includes nested closures and indirect writes through &i.
+let bounded_name = "";
+let bounded_limit = 0;
+
 // One entry per enclosing loop while a body is emitted: the loop variable's
 // name ("" for `while`/C-style `for`), and the jump targets `break` and
 // `continue` name. A labelled break searches this from the innermost outward;
@@ -1432,7 +1437,15 @@ def shake_refs(text: str, root_refs: [str]) -> str {
             let hi = n;
             if (k + 1 < nb) { hi = starts[k + 1]; }
             refs += [refs_range(text, b, lo, hi, [], true)];
-            if (block_falls_b(text, b, lo, hi)) {
+            // A message and its length label form one data block. An
+            // empty end label must never pull in the next diagnostic.
+            if (names[k].starts_with("ystr_") && names[k].ends_with("_end")) {
+                falls += false;
+                if (k > 0 && names[k] == names[k - 1] + "_end") {
+                    refs[k - 1] += names[k];
+                    refs[k] += names[k - 1];
+                };
+            } else if (block_falls_b(text, b, lo, hi)) {
                 if (is_data_line_b(text, b, lo, hi)) {
                     falls += false;
                 } else {
@@ -2928,6 +2941,7 @@ const SCAN_DEFS = 0;
 const SCAN_READS = 1;
 const SCAN_BINDS = 2;
 const SCAN_APPENDS = 3;
+const SCAN_WRITES = 4;
 let fv_note = false;
 let fv_funcs: [Node] = [];
 
@@ -2949,6 +2963,11 @@ def native_scan(node: Node, names: [str], defs: [FnDef], mode: long, deep: bool)
         else if (k == K.func) { let func: Func = node; fv_bind_params(func.params, names); }
         else if (k == K.kw_foreach) { let loop: Foreach = node; names += loop.name; }
         else if (k == K.forrange) { let loop: ForRange = node; names += loop.name; };
+    } else if (mode == SCAN_WRITES) {
+        if (k == K.assign) { let a: Assign = node; names += a.name; }
+        else if (k == K.incdec) { let a: IncDec = node; note_write(a.tgt, names); }
+        else if (k == K.opassign) { let a: OpAssign = node; note_write(a.tgt, names); }
+        else if (k == K.addr) { let a: Wrap = node; note_write(a.e, names); };
     } else if (mode == SCAN_APPENDS) {
         if (k == K.func && !deep) { return; };
         if (k == K.opassign) {
@@ -3953,6 +3972,29 @@ def gen_addr(st: EmitSt, node: Wrap) -> EmitSt {
     }
 };
 
+// The index has already run and is in rcx. A fixed length is part
+// of the type, even if an alias changes an element during evaluation.
+def check_index(st: EmitSt, bt: Type, idx: Node, base: long) -> EmitSt {
+    if (bt.k == K.tarrfix) {
+        let a: TFix = bt;
+        let i = imm_lit(idx);
+        if (i >= 0 && i < a.n) { return st; };
+        if (idx.k == K.id && bounded_name != "" && bounded_limit <= a.n) {
+            let id: Leaf = idx;
+            if (id.v == bounded_name) { return st; };
+        };
+    };
+    st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JS_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
+    if (bt.k == K.tarrfix) {
+        let a: TFix = bt;
+        st = emit_insn(st, insn.F_CMP_I_R, a.n, insn.R_RCX, 64, 0, 0, 0, 0);
+    } else {
+        st = emit_insn(st, insn.F_CMP_M_R, base, -1, 1, 0, -1, insn.R_RCX, 64);
+    };
+    emit_insn(st, insn.F_JGE_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0)
+};
+
 // Address of element arr[idx] in %rax (bounds-trapped). Works for both
 // array kinds: fixed (frame SIB) and heap (header load + SIB).
 def gen_elem_addr(st: EmitSt, node: Index) -> EmitSt {
@@ -3967,19 +4009,53 @@ def gen_elem_addr(st: EmitSt, node: Index) -> EmitSt {
     st = gen_push_value(st, earr);
     st = gen(st, node.idx);
     st = emit_pop_left(st);
-    st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_JS_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-    if (bt.k == K.tarrfix) {
-        let arr: TFix = bt;
-        st = emit_insn(st, insn.F_CMP_I_R, arr.n, insn.R_RCX, 64, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_JGE_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-    } else {
-        st = emit_insn(st, insn.F_CMP_M_R, insn.R_RAX, -1, 1, 0, -1, insn.R_RCX, 64);
-        st = emit_insn(st, insn.F_JGE_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-    };
+    st = check_index(st, bt, node.idx, insn.R_RAX);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, 16, -1, insn.R_RAX, 64);
     emit_insn(st, insn.F_LEA_M_R, insn.R_RAX, insn.R_RCX, eascale, 0, -1,
         insn.R_RAX, 64)
+};
+
+// Zero also stands for unknown. Use the same wrapping conversion as gen_lit.
+def literal_divisor(n: Node) -> long {
+    let neg = false;
+    if (n.k == K.un) {
+        let u: Un = n;
+        if (u.op != "-") { return 0; };
+        neg = true;
+        n = u.e;
+    };
+    n = as_num(n);
+    if (n.k != K.num) { return 0; };
+    let lit: Leaf = n;
+    if (lit_is_float(lit.v)) { return 0; };
+    let v = num_i64(norm_num(lit.v));
+    if (neg) { -v } else { v }
+};
+
+// Both operands have run. idiv traps on LONG_MIN / -1, where Y wraps.
+def gen_divrem(st: EmitSt, rhs: Node, rem: bool) -> EmitSt {
+    let d = literal_divisor(rhs);
+    let done = -1;
+    if (d == 0) {
+        st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_JZ_L, lbl_new("y_div_zero"), 0, 0, 0, 0, 0, 0);
+        let divide = next_loc(st);
+        done = next_loc(st);
+        st = emit_insn(st, insn.F_CMP_I_R, -1, insn.R_RCX, 64, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_JNE_L, divide, 0, 0, 0, 0, 0, 0);
+        st = div_minus_one(st, rem);
+        st = emit_insn(st, insn.F_JMP_L, done, 0, 0, 0, 0, 0, 0);
+        st = emit_label(st, divide);
+    } else if (d == -1) { return div_minus_one(st, rem); };
+    st = emit_insn(st, insn.F_CQO, 0, 0, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_IDIV_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
+    if (rem) { st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_RAX, 64, 0, 0, 0); };
+    if (d == 0) { emit_label(st, done) } else { st }
+};
+
+def div_minus_one(st: EmitSt, rem: bool) -> EmitSt {
+    if (rem) { emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0) }
+    else { emit_insn(st, insn.F_NEG_R, insn.R_RAX, 64, 0, 0, 0, 0, 0) }
 };
 
 def gen_bin(st: EmitSt, node: Bin) -> EmitSt {
@@ -4540,38 +4616,8 @@ def gen_bin_rest(st: EmitSt, node: Bin) -> EmitSt {
             emit_insn(st, insn.F_SUB_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0)
         } else if (op == "*") {
             emit_insn(st, insn.F_IMUL_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0)
-        } else if (op == "/") {
-            // idiv raises #DE on LONG_MIN / -1 (the quotient does not fit), so
-            // divisor -1 is handled as a negation instead: neg of LONG_MIN
-            // wraps back to LONG_MIN (the language's rule for the whole long
-            // range, NATIVE.md), and every other value negates exactly.
-            st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
-            st = emit_insn(st, insn.F_JZ_L, lbl_new("y_div_zero"), 0, 0, 0, 0, 0, 0);
-            let d1 = next_loc(st);
-            let d2 = next_loc(st);
-            st = emit_insn(st, insn.F_CMP_I_R, -1, insn.R_RCX, 64, 0, 0, 0, 0);
-            st = emit_insn(st, insn.F_JNE_L, d1, 0, 0, 0, 0, 0, 0);
-            st = emit_insn(st, insn.F_NEG_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-            st = emit_insn(st, insn.F_JMP_L, d2, 0, 0, 0, 0, 0, 0);
-            st = emit_label(st, d1);
-            st = emit_insn(st, insn.F_CQO, 0, 0, 0, 0, 0, 0, 0);
-            st = emit_insn(st, insn.F_IDIV_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-            emit_label(st, d2)
-        } else if (op == "%") {
-            // Same #DE: x % -1 is 0 for every x (see the `/` note).
-            st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
-            st = emit_insn(st, insn.F_JZ_L, lbl_new("y_div_zero"), 0, 0, 0, 0, 0, 0);
-            let m1 = next_loc(st);
-            let m2 = next_loc(st);
-            st = emit_insn(st, insn.F_CMP_I_R, -1, insn.R_RCX, 64, 0, 0, 0, 0);
-            st = emit_insn(st, insn.F_JNE_L, m1, 0, 0, 0, 0, 0, 0);
-            st = emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0);
-            st = emit_insn(st, insn.F_JMP_L, m2, 0, 0, 0, 0, 0, 0);
-            st = emit_label(st, m1);
-            st = emit_insn(st, insn.F_CQO, 0, 0, 0, 0, 0, 0, 0);
-            st = emit_insn(st, insn.F_IDIV_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-            st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_RAX, 64, 0, 0, 0);
-            emit_label(st, m2)
+        } else if (op == "/" || op == "%") {
+            gen_divrem(st, node.r, op == "%")
         } else if (op == "<") {
             st = emit_insn(st, insn.F_CMP_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0);
             st = emit_insn(st, insn.F_SETL_R, insn.R_RAX, 8, 0, 0, 0, 0, 0);
@@ -5719,6 +5765,10 @@ def gen_for(st: EmitSt, node: For) -> EmitSt {
     gen_rg_loop_leave(st, node.body)
 };
 
+def note_write(n: Node, names: [str]) -> void {
+    if (n.k == K.id) { let id: Leaf = n; names += id.v; };
+};
+
 def gen_forrange(st: EmitSt, node: ForRange) -> EmitSt {
     // for (x in lo..hi) body — half-open: lo inclusive, hi exclusive.
     // Slot layout: [var][limit]; the limit is evaluated once.
@@ -5746,7 +5796,18 @@ def gen_forrange(st: EmitSt, node: ForRange) -> EmitSt {
     loop_conts += cont_label;
     st = gen_rg_tick(st, node.body);
     st = box_bound(st, node.name);
+    let saved_name = bounded_name;
+    let saved_limit = bounded_limit;
+    bounded_name = "";
+    bounded_limit = imm_lit(node.hi);
+    if (bounded_limit > 0 && imm_lit(node.lo) >= 0) {
+        let writes: [str] = [];
+        native_scan(node.body, writes, [], SCAN_WRITES, true);
+        if (!name_in(writes, node.name)) { bounded_name = node.name; };
+    };
     st = gen_discard(st, auto_inner(node.body));
+    bounded_name = saved_name;
+    bounded_limit = saved_limit;
     loop_names = loop_names[0:len(loop_names) - 1];
     loop_brks = loop_brks[0:len(loop_brks) - 1];
     loop_conts = loop_conts[0:len(loop_conts) - 1];
@@ -6825,7 +6886,19 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
                 t = infer(st, rep);
             };
             let rsz = arr_elem_bytes(t);
-            st = gen_arrrep_esz(st, rep, rsz, store_elem_type(t, rsz));
+            let ge = env_find(st, node.name);
+            if (ge.kind == SK.global && lname(ge.label).starts_with("yg_buf")) {
+                // Normal header, followed by zero-filled data. Bind the
+                // global only after its initializer has run as usual.
+                let buf = lbl_new("yb_" + lname(ge.label));
+                st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, buf, insn.R_RAX, 64);
+                st = emit_insn(st, insn.F_MOV_I_0, rep.n, insn.R_RAX, -1, 1, -1, -1, 0);
+                st = emit_insn(st, insn.F_MOV_I_D, rep.n, insn.R_RAX, -1, 1, 8, -1, 0);
+                st = emit_insn(st, insn.F_LEA_D_R, insn.R_RAX, -1, 1, arr_header_size(), -1, insn.R_RDX, 64);
+                st = emit_insn(st, insn.F_MOV_R_D, insn.R_RDX, 64, insn.R_RAX, -1, 1, 16, -1);
+            } else {
+                st = gen_arrrep_esz(st, rep, rsz, store_elem_type(t, rsz));
+            };
             if (types.unfold(t).k == K.tunion) {
                 st = gen_convert(st, infer(st, rep), t, true);
             };
@@ -7471,18 +7544,8 @@ def gen_index(st: EmitSt, node: Index) -> EmitSt {
     st = gen_push_value(st, garr);
     st = gen(st, node.idx);
     st = emit_pop_left(st);
-    st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_JS_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-    if (bt.k == K.tarrfix) {
-        let fixed: TFix = bt;
-        st = emit_insn(st, insn.F_CMP_I_R, fixed.n, insn.R_RCX, 64, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_JGE_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-        elem_load(st, ixesz, insn.R_RAX, insn.R_RCX, insn.R_RAX)
-    } else {
-        st = emit_insn(st, insn.F_CMP_M_R, insn.R_RAX, -1, 1, 0, -1, insn.R_RCX, 64);
-        st = emit_insn(st, insn.F_JGE_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-        elem_load(st, ixesz, insn.R_RAX, insn.R_RCX, insn.R_RAX)
-    }
+    st = check_index(st, bt, node.idx, insn.R_RAX);
+    elem_load(st, ixesz, insn.R_RAX, insn.R_RCX, insn.R_RAX)
 };
 
 def gen_sizeof(st: EmitSt, node: Call, name: str) -> EmitSt {
@@ -8011,24 +8074,11 @@ def gen_idxassign(st: EmitSt, node: IdxAssign) -> EmitSt {
     st = gen_as(st, node.v, store_elem_type(bt, iaesz));
     st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
     st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_JS_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-    if (bt.k == K.tarrfix) {
-        let fixed: TFix = bt;
-        st = emit_insn(st, insn.F_CMP_I_R, fixed.n, insn.R_RCX, 64, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_JGE_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_R10, 64, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
-        st = elem_store_rdx(st, iaesz, insn.R_R10, insn.R_RCX);
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_R10, 64, insn.R_RDX, 64, 0, 0, 0);
-    } else {
-        st = emit_insn(st, insn.F_CMP_M_R, insn.R_RDX, -1, 1, 0, -1, insn.R_RCX, 64);
-        st = emit_insn(st, insn.F_JGE_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_R10, 64, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
-        st = elem_store_rdx(st, iaesz, insn.R_R10, insn.R_RCX);
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_R10, 64, insn.R_RDX, 64, 0, 0, 0);
-    };
+    st = check_index(st, bt, node.idx, insn.R_RDX);
+    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_R10, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
+    st = elem_store_rdx(st, iaesz, insn.R_R10, insn.R_RCX);
+    st = emit_insn(st, insn.F_MOV_R_R, insn.R_R10, 64, insn.R_RDX, 64, 0, 0, 0);
     st
 };
 
@@ -9493,6 +9543,17 @@ def global_entries(st: EmitSt, gdecls: [Node], gbase: long) -> [Sym] {
             t = infer(f, decl_value(d));
         }
         let lbl = arch.arch_global_label(gbase + i, gn);
+        // Only the main program (base zero). Standard units travel in
+        // a target-independent pack. Keep the byte count in the
+        // internal symbol so cached units carry their own BSS layout.
+        if (gbase == 0 && res_target == "linux" && !target_is_aarch64() && t.k == K.tarrfix && d.v.k == K.arrrep) {
+            let a: TFix = t;
+            let rep: ArrRep = d.v;
+            if (a.of.k == K.tbyte && a.n > 0 && a.n == rep.n && rep.v.k == K.num && imm_lit(rep.v) == 0) {
+                let space = arr_header_size() + ((arr_alloc_size(1, a.n) + 7) & -8);
+                lbl = "yg_buf" + tostring(space) + "_" + lbl;
+            };
+        };
         out += { name: gn, label: lbl, typ: t };
         f = env_define(f, gn, SK.global, 0, lbl_new(lbl), "", t);
     });

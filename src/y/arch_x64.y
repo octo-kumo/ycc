@@ -143,7 +143,13 @@ def arch_bss() -> str {
 };
 
 def arch_global_cell(label: str) -> str {
-    label + ":\n.zero 8\n"
+    let cell = label + ":\n.zero 8\n";
+    if (label.starts_with("yg_buf")) {
+        let rest = label[6:];
+        let size = rest[0:index_of(rest, "_")];
+        cell += "yb_" + label + ":\n.zero " + size + "\n";
+    };
+    cell
 };
 
 def arch_heap_cells() -> str {

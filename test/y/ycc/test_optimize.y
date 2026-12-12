@@ -54,4 +54,16 @@ let ret_args = [wir.F_RET_I, 24, 0, 0, 0, 0, 0, 0];
 let args_tail = tail[0:16] + ret_args;
 let args_early = early[0:len(early) - 8] + ret_args;
 require(optpass.optimize(args_early, "speed")[0:24] == args_tail, "callee stack cleanup preserved");
+let frame = [wir.F_PUSH_R, wir.R_RBP, 64, 0, 0, 0, 0, 0,
+    wir.F_MOV_R_R, wir.R_RSP, 64, wir.R_RBP, 64, 0, 0, 0];
+require(optpass.optimize(frame + loc + label + args_tail, "size") == loc + label + ret_args,
+    "empty leaf keeps locations and argument cleanup");
+require(optpass.optimize(frame + imm + tail, "size") == small, "constant leaf");
+require(optpass.optimize(frame + raw + tail, "size") == frame + raw + tail, "opaque body keeps frame");
+require(optpass.optimize(frame + tail, "speed") == frame + tail, "speed keeps frame");
+let forward = [wir.F_MOV_R_R, wir.R_RAX, 64, wir.R_RCX, 64, 0, 0, 0];
+let back = [wir.F_MOV_R_R, wir.R_RCX, 64, wir.R_RAX, 64, 0, 0, 0];
+require(optpass.optimize(forward + loc + back + ret, "size") == forward + loc + ret, "redundant copy");
+require(optpass.optimize(forward + label + back + ret, "size") == forward + label + back + ret,
+    "a branch may enter before the second move");
 print("optimizations: OK");
