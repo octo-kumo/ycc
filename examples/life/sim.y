@@ -293,32 +293,16 @@ def names() -> str {
 // every machine and every run.  life.y calls this with an explicit seed, never
 // with a clock or an unseeded generator, so the default path is deterministic.
 //
-// The draw is std's (import random at the top of this file); it was a
-// hand-rolled Lehmer LCG, the classic 48271/2^31-1 multiplier, held in a LOCAL
-// long so the fill allocated nothing.  Only the uniformity mattered -- "about
-// pct% of the cells alive", which is the whole of what a random start wants --
-// and that is what std's generator is for.
-//
-// The local became one module-level state, so the property the local was there
-// to give -- the grid is a function of `seed` and of nothing else -- is now
-// bought with the random.seed() below, which is why the seed is taken HERE
-// rather than left to the caller: two calls with the same seed fill the same
-// grid whatever happened in between, and `r` (reseed with seed+1) cannot see
-// the grid it just replaced.  A negative seed is still a seed: std's seed()
-// takes any long and offsets it, where the old code folded it into [1, 2^31-1).
-//
-// pct is a percentage of cells that start alive.  The draw is
-// `random.chance(pct)`, i.e. `below(100) < pct` -- the same predicate as the
-// old `st % 100 < p`, and chance() already answers false below 0 and true from
-// 100 up, so the local clamp of pct went with the LCG.
+// Each fill owns its stream, so the grid depends only on the seed and
+// percentage. The same seed works for a replay, including negative seeds.
 def random_fill(s: Sim, seed: long, pct: long) -> long {
-    random.seed(seed);
+    let rng = random.seeded(seed);
     let n = 0;
     let k = s.w * s.h;
     let cur = s.cur;
     for i in 0..k {
         let hit = 0;
-        if (random.chance(pct)) { hit = 1; };
+        if (random.chance(rng, pct)) { hit = 1; };
         cur[i] = hit;
         if (hit == 1) { s.age[i] = 1; } else { s.age[i] = 0; };
         n = n + hit

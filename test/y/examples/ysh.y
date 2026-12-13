@@ -1,11 +1,11 @@
 import fs;
+import process;
 const VERSION = { major: 6, minor: 7 };
 // scratch files live in the working directory, which the test harness makes a temp dir
 const SRC_PATH = "_ysh_eval.y";
 const OUT_PATH = "./_ysh_out";
 
-// exec() gives sh no environment (it falls back to its default PATH), so
-// a ysh started by path runs the ycc next to it; otherwise plain `ycc`.
+// A ysh started by path runs the ycc next to it; otherwise plain `ycc`.
 def ycc_beside(argv0: str) -> str {
     let parts = split(argv0, "/");
     if (len(parts) > 1) {
@@ -44,18 +44,31 @@ def has_non_ascii(s: str) -> bool {
     found
 };
 
+def run_command(cmd: process.Command) -> long {
+    let code = 127;
+    region {
+        match process.run(cmd) {
+            process.Exited done => {
+                code = if (done.value.signal == 0) { done.value.code } else { 128 + done.value.signal };
+            },
+            _ => {}
+        };
+    }
+    code
+};
+
 def run_src(src: str) -> long {
     if (has_non_ascii(src)) {
         puts("eval rejected: non-ascii input\n");
         return 1;
     };
-    fs.write_file(SRC_PATH, src);
-    let rc = exec(YCC + " -o " + OUT_PATH + " " + SRC_PATH + " 2>&1");
+    fs.write_text(SRC_PATH, src);
+    let rc = run_command(process.command(YCC, ["-o", OUT_PATH, SRC_PATH]));
     if (rc != 0) {
         puts("compile failed (exit " + tostring(rc) + ")\n");
         return rc;
     };
-    exec(OUT_PATH)
+    run_command(process.command(OUT_PATH, []))
 };
 
 def read_eval_body() -> long {
@@ -65,7 +78,6 @@ def read_eval_body() -> long {
         lines += line!;
         line = readline();
     };
-    clear_eof();
     let src = join(lines, "\n");
     if (len(trim(src)) == 0) {
         return 1;
@@ -276,7 +288,7 @@ def cmd_run_line(line: str) -> long {
     if (HANDLERS[tokens[0]] != none) {
         return dispatch(trimmed);
     };
-    exec(trimmed)
+    run_command(process.shell(trimmed))
 };
 
 let args = argv();

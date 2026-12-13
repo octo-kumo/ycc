@@ -4,13 +4,14 @@
 // sample with the 16-bit PCM make.py computed independently; the WAV encoder
 // round-tripped; operations; hostile input answering none without a trap.
 import fs;
+import io;
 import audio;
 
 def le32(b: [byte], p: long) -> long {
     b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
 };
 
-let blob = fs.read_bytes("test/data/audio/fixtures.bin")!;
+let blob = io.bytes_option(fs.read("test/data/audio/fixtures.bin"))!;
 print("decode");
 let p = 0;
 let files: [[byte]] = [];

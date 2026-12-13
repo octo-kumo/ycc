@@ -1383,6 +1383,10 @@ ygc_clamp_loop:
     test %rdx, %rdx
     jz ygc_clamp_done
     mov 0(%rdx), %rax
+# An exhausted bump block can end at another chunk's base. Clamping
+# that chunk would leave stale marks and skip its children next cycle.
+    cmp 8(%rdx), %rax
+    jae ygc_clamp_next
     cmp %r13, %rax
     jb ygc_clamp_next
     mov (%rsp), %rcx
@@ -1701,7 +1705,7 @@ y_os_exit:
     mov %rbp, %rsp
     pop %rbp
     ret
-# y_os_write(fd, buf, len) -> bytes written, or -1. The named-syscall-layer
+# y_os_write(fd, buf, len) -> bytes written, or a negative errno. The named-syscall-layer
 # entry point rt.y's y_put_hstr reaches (os_write in the checker): write(2)
 # here, NtWriteFile on Windows (src/y/arch/wsys.s). One label, one calling
 # convention, so shared std code does not have to know which target it is
@@ -1720,14 +1724,9 @@ y_os_write:
     mov 8(%rsp), %rdx
     mov $1, %eax
     syscall
-    test %rax, %rax
-    js yosw_fail
-    ret
-yosw_fail:
-    mov $-1, %rax
     ret
 # The named syscall layer: the blocks std code reaches the kernel through, by
-# name, so that rt.y/prelude.y/exec.y compile to the same bytes on every
+# name, so that rt.y/prelude.y/process.y compile to the same bytes on every
 # target and the std pack stays target-independent (types.y os_call_names has
 # the argument for why that is not a simplification).
 #
@@ -1811,7 +1810,7 @@ y_os_wait4:
     xor %edx, %edx
     xor %r10d, %r10d
     mov $61, %eax
-    syscall
+    call y_gc_syscall
     ret
 # y_os_fork() -> 0 in the child, the child's pid in the parent, or a negative
 # errno. fork(2). Only one argument register is live here, so the ABI delta
@@ -1822,7 +1821,7 @@ y_os_fork:
     ret
 # y_os_execve(path, argv, envp) -> does not return on success; a negative errno
 # on failure. execve(2). `path` and `argv` are NUL-terminated C strings and
-# `envp` is an array of them, all made by exec.y.
+# `envp` is an array of them.
 y_os_execve:
     mov 24(%rsp), %rdi
     mov 16(%rsp), %rsi
@@ -1830,20 +1829,28 @@ y_os_execve:
     mov $59, %eax
     syscall
     ret
-# y_os_pipe(buf) -> 0, or a negative errno. pipe(2) writes the two 32-bit
-# descriptors as ONE 8-byte int[2], so the caller passes an 8-byte buffer and
-# splits it: fds[0] arrives as 0x00000004_00000003 for descriptors 3 and 4
-# (low half first on this little-endian machine), and exec.y's popen does the
-# masking. Widening them here would need a 32-bit `mov reg, mem`, which the
-# in-tree assembler does not encode (enc64.y's mov r,mem is 64-bit only), and
-# the one caller that cares is on the one target that has pipe(2) at all.
+# y_os_pipe(child_input, buf) writes a pair of 32-bit descriptors. Make
+# both ends close-on-exec atomically, including across simultaneous spawns.
+# For child stdin use a stream pair: send(MSG_NOSIGNAL) reports EPIPE to
+# the caller without changing signal handling for the entire program.
 y_os_pipe:
     mov 8(%rsp), %rdi
-    mov $22, %eax
+    mov 16(%rsp), %rax
+    test %rax, %rax
+    jnz yop_stream
+    mov $524288, %esi
+    mov $293, %eax
     syscall
     ret
-# y_os_dup2(old, new) -> new, or a negative errno. dup2(2). popen uses it in
-# the child to put the two pipe ends on fds 0 and 1 before execve.
+yop_stream:
+    mov %rdi, %r10
+    mov $1, %edi
+    mov $524289, %esi
+    xor %edx, %edx
+    mov $53, %eax
+    syscall
+    ret
+# y_os_dup2(old, new) -> new, or a negative errno.
 y_os_dup2:
     mov 16(%rsp), %rdi
     mov 8(%rsp), %rsi
@@ -3657,79 +3664,129 @@ y_os_cmdline_ptr:
 y_os_cmdline_len:
     xor %eax, %eax
     ret
-# y_os_spawn(cmd, in, out, close_a, close_b) -> the child's pid, or a negative
-# errno: fork(2), then in the child `in` and `out` (when >= 0) become descriptors
-# 0 and 1, they and the parent's two pipe ends close_a/close_b (when >= 0) are
-# closed, and /bin/sh -c cmd runs (exit 127 if it cannot). `cmd` is a NUL-
-# terminated C string. The arguments, last pushed lowest: close_b 8(%rsp),
-# close_a 16, out 24, in 32, cmd 40 -- the child never returns, so its stack is
-# the parent's copy and the same offsets serve until the argv is built.
+# y_os_spawn(paths, argv, envp, in, out, err) -> pid or negative errno.
+# A close-on-exec pipe distinguishes a failed execve from a program that
+# really exits 127. The child only uses async-signal-safe syscalls.
 y_os_spawn:
+    sub $32, %rsp
+    mov %rsp, %rdi
+    mov $524288, %esi
+    mov $293, %eax
+    syscall
+    test %rax, %rax
+    js ysp_done
     mov $57, %eax
     syscall
     test %rax, %rax
     jz ysp_child
+    mov %rax, 8(%rsp)
+    mov 0(%rsp), %rdi
+    shr $32, %rdi
+    mov $3, %eax
+    syscall
+    mov 8(%rsp), %rax
+    test %rax, %rax
+    js ysp_closed
+ysp_read:
+    mov 0(%rsp), %rdi
+    shl $32, %rdi
+    shr $32, %rdi
+    lea 16(%rsp), %rsi
+    mov $8, %edx
+    xor %eax, %eax
+    call y_gc_syscall
+    cmp $-4, %rax
+    je ysp_read
+    test %rax, %rax
+    jz ysp_closed
+    jns ysp_reap
+    mov %rax, 16(%rsp)
+ysp_reap:
+    mov 8(%rsp), %rdi
+    xor %esi, %esi
+    xor %edx, %edx
+    xor %r10d, %r10d
+    mov $61, %eax
+    syscall
+    cmp $-4, %rax
+    je ysp_reap
+    mov 16(%rsp), %rax
+    mov %rax, 8(%rsp)
+ysp_closed:
+    mov 0(%rsp), %rdi
+    shl $32, %rdi
+    shr $32, %rdi
+    mov $3, %eax
+    syscall
+    mov 8(%rsp), %rax
+ysp_done:
+    add $32, %rsp
     ret
 ysp_child:
-    mov 32(%rsp), %r8
-    mov 24(%rsp), %r9
-    cmp $0, %r8
-    jl ysp_noin
-    mov %r8, %rdi
+    mov 56(%rsp), %rdi
     xor %esi, %esi
-    mov $33, %eax
-    syscall
-ysp_noin:
-    cmp $0, %r9
-    jl ysp_noout
-    mov %r9, %rdi
+    call ysp_stdio
+    mov 48(%rsp), %rdi
     mov $1, %esi
-    mov $33, %eax
-    syscall
-ysp_noout:
-    cmp $2, %r8
-    jle ysp_nocin
-    mov %r8, %rdi
-    mov $3, %eax
-    syscall
-ysp_nocin:
-    cmp $2, %r9
-    jle ysp_nocout
-    mov %r9, %rdi
-    mov $3, %eax
-    syscall
-ysp_nocout:
-    mov 16(%rsp), %rdi
-    cmp $0, %rdi
-    jl ysp_noca
-    mov $3, %eax
-    syscall
-ysp_noca:
-    mov 8(%rsp), %rdi
-    cmp $0, %rdi
-    jl ysp_nocb
-    mov $3, %eax
-    syscall
-ysp_nocb:
-    mov 40(%rsp), %rax
-    sub $32, %rsp
-    lea ysp_sh(%rip), %rcx
-    mov %rcx, 0(%rsp)
-    lea ysp_dashc(%rip), %rcx
-    mov %rcx, 8(%rsp)
-    mov %rax, 16(%rsp)
-    xor %ecx, %ecx
-    mov %rcx, 24(%rsp)
-    lea ysp_sh(%rip), %rdi
-    mov %rsp, %rsi
-    xor %edx, %edx
+    call ysp_stdio
+    mov 40(%rsp), %rdi
+    mov $2, %esi
+    call ysp_stdio
+    mov 80(%rsp), %r8
+    mov $-2, %r9
+ysp_next:
+    mov (%r8), %rdi
+    test %rdi, %rdi
+    jz ysp_missing
+    add $8, %r8
+    mov 72(%rsp), %rsi
+    mov 64(%rsp), %rdx
     mov $59, %eax
     syscall
+    cmp $-2, %rax
+    je ysp_next
+    cmp $-20, %rax
+    je ysp_next
+    cmp $-13, %rax
+    jne ysp_error
+    mov %rax, %r9
+    jmp ysp_next
+ysp_missing:
+    mov %r9, %rax
+ysp_error:
+    mov %rax, 16(%rsp)
+ysp_report:
+    mov 0(%rsp), %rdi
+    shr $32, %rdi
+    lea 16(%rsp), %rsi
+    mov $8, %edx
+    mov $1, %eax
+    syscall
+    cmp $-4, %rax
+    je ysp_report
     mov $127, %edi
     mov $231, %eax
     syscall
-ysp_sh: .string "/bin/sh"
-ysp_dashc: .string "-c"
+ysp_stdio:
+    test %rdi, %rdi
+    js ysp_stdio_done
+    cmp %rdi, %rsi
+    je ysp_already
+    mov $33, %eax
+    syscall
+    jmp ysp_check
+ysp_already:
+    mov $2, %esi
+    xor %edx, %edx
+    mov $72, %eax
+    syscall
+ysp_check:
+    test %rax, %rax
+    jns ysp_stdio_done
+    add $8, %rsp
+    jmp ysp_error
+ysp_stdio_done:
+    ret
 # ── sockets: the Linux calls net.y and ipc.y make, one block each (wnet.s is the
 # Windows half). The ones that can block go through y_gc_syscall, as a literal
 # syscall number in the emitter's list does.

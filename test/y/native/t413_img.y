@@ -2,6 +2,7 @@
 // (test/data/img/fixtures.bin, built by make.py), the encoders by decoding
 // their output again here and by ImageMagick, and hostile input answering none.
 import fs;
+import io;
 import img;
 import crypto;
 
@@ -9,7 +10,7 @@ def le32(b: [byte], p: long) -> long {
     b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
 };
 
-let blob = fs.read_bytes("test/data/img/fixtures.bin")!;
+let blob = io.bytes_option(fs.read("test/data/img/fixtures.bin"))!;
 print("decode");
 let p = 0;
 let files: [[byte]] = [];

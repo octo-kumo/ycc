@@ -1,12 +1,7 @@
 // std/tls.y — a TLS 1.3 client (RFC 8446) over std/net, in plain Y.
 //
-//     import tls;
-//     let c = tls.connect("example.com", 443);
-//     if (c.err != "") { print(c.err); exit(1); };
-//     tls.send(c, bytes("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"));
-//     let chunk = tls.recv(c);
-//     while (chunk != none) { puts(from_bytes(chunk!)); chunk = tls.recv(c); };
-//     tls.close(c);
+// A successful connect owns the socket. Read and write through borrowed
+// io.Reader and io.Writer adapters, then release it with tls.close.
 //
 // The handshake offers X25519 and the suites TLS_CHACHA20_POLY1305_SHA256,
 // TLS_AES_128_GCM_SHA256 and TLS_AES_256_GCM_SHA384 (std/crypto). The
@@ -14,8 +9,7 @@
 // (std/x509), its CertificateVerify and Finished must hold. Not done: a
 // HelloRetryRequest (a server that will not take X25519), resumption,
 // 0-RTT, client certificates (a request for one is answered with none).
-// A failure leaves c.err set (and the connection closed); send and recv
-// then do nothing.
+import io;
 import crypto;
 import x509;
 import net;
@@ -27,21 +21,24 @@ import net;
 // check it, so a caller that offered one and needs it tests that flag
 // rather than reading `alpn` itself.
 type Conn = {
-    fd: long, err: str, host: str, suite: long, alpn: str,
+    socket: net.Socket, src: io.Reader, dst: io.Writer, problem: io.Error?,
+    host: str, suite: long, alpn: str,
     alpn_matched: bool, eof: bool,
     wkey: [byte], wiv: [byte], wseq: long, wsecret: [byte],
     rkey: [byte], riv: [byte], rseq: long, rsecret: [byte],
-    inbuf: [byte], hs: [byte]
+    pending: [byte], at: long, hs: [byte]
 };
+type Connected = { value: Conn };
+type ConnResult = Connected | io.Err;
 
-// connect_with's choices: trust anchors as PEM text instead of the
+// Connection options: trust anchors as PEM text instead of the
 // system's, an ALPN protocol to ask for ("http/1.1"), no verification
 // of the server's chain (insecure: its signatures still hold), and the
 // seconds a read or a connect may wait (30).
 type Opts = { anchors?: str, alpn?: str, insecure?: bool, timeout?: long };
 
 // A record: its type and (decrypted) contents; typ -1 at the end or on an
-// error (Conn.err).
+// error (see failure).
 type Rec = { typ: long, body: [byte] };
 
 // A handshake message: its type, contents and its bytes for the
@@ -56,11 +53,11 @@ def suite_hash(s: long) -> crypto.Hash {
 
 def suite_keylen(s: long) -> long { if (s == 0x1301) { 16 } else { 32 } };
 
-def seal(s: long, key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> [byte] {
+def seal(s: long, key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> crypto.BytesResult {
     if (s == 0x1303) { crypto.chacha_seal(key, nonce, aad, plain) } else { crypto.gcm_seal(key, nonce, aad, plain) }
 };
 
-def open_sealed(s: long, key: [byte], nonce: [byte], aad: [byte], sealed: [byte]) -> [byte]? {
+def open_sealed(s: long, key: [byte], nonce: [byte], aad: [byte], sealed: [byte]) -> crypto.BytesResult {
     if (s == 0x1303) { crypto.chacha_open(key, nonce, aad, sealed) } else { crypto.gcm_open(key, nonce, aad, sealed) }
 };
 
@@ -122,23 +119,18 @@ def nonce(iv: [byte], seq: long) -> [byte] {
 
 // ── records ──────────────────────────────────────────────────────────────
 
-def fail(c: Conn, why: str) -> bool {
-    if (c.err == "") { c.err = why; };
-    if (c.fd >= 0) {
-        net.close_fd(c.fd);
-        c.fd = -1;
-    };
+/** First fatal transport or protocol error, retained after the socket closes. */
+def failure(c: Conn) -> io.Error? { c.problem };
+
+def fail(c: Conn, why: str, code: long = -71) -> bool {
+    if (c.problem == none) { c.problem = some({ operation: why, code: code }); };
+    net.close(c.socket);
     false
 };
 
 def write_all(c: Conn, data: [byte]) -> bool {
-    let off = 0;
-    while (off < len(data)) {
-        // Through the named layer: fd 1 is write(2) on Linux and an unrelated
-        // Nt function on Windows, so a raw number here is a target bug.
-        let k = os_call("y_os_write", c.fd, &data[off], len(data) - off);
-        if (k <= 0) { return fail(c, "the connection broke while sending"); };
-        off = off + k;
+    if let io.Err err = io.write_all(c.dst, data) {
+        return fail(c, "TLS send", err.error.code);
     };
     true
 };
@@ -153,66 +145,63 @@ def write_plain(c: Conn, typ: long, payload: [byte], legacy: long) -> bool {
     write_all(c, r)
 };
 
-// data of content type typ, sealed under the write keys, in records of at
-// most 16 KiB.
-def write_sealed(c: Conn, typ: long, data: [byte]) -> bool {
-    let off = 0;
-    let ok = c.err == "";
-    while (ok && (off < len(data) || off == 0)) {
-        let n = len(data) - off;
-        if (n > 16384) { n = 16384; };
-        let inner: [byte] = [];
-        inner += data[off:off + n];
-        inner += typ;
-        let aad: [byte] = [23, 3, 3];
-        aad += crypto.be_bytes(len(inner) + 16, 2);
-        let rec: [byte] = [];
-        rec += aad;
-        rec += seal(c.suite, c.wkey, nonce(c.wiv, c.wseq), aad, inner);
-        c.wseq = c.wseq + 1;
-        ok = write_all(c, rec);
-        off = off + n;
-        if (n == 0) { off = 1; };
-    };
-    ok
+// Seal one record, never retaining the sender's buffer.
+def write_record(c: Conn, typ: long, data: [byte], offset: long, n: long) -> bool {
+    let inner = data[offset:offset + n];
+    inner += typ;
+    let aad: [byte] = [23, 3, 3];
+    aad += crypto.be_bytes(len(inner) + 16, 2);
+    let sealed = seal(c.suite, c.wkey, nonce(c.wiv, c.wseq), aad, inner);
+    if let crypto.Failure err = sealed { return fail(c, err.error.message, err.error.code); };
+    let ciphertext: crypto.Bytes = sealed;
+    aad += ciphertext.value;
+    c.wseq += 1;
+    write_all(c, aad)
 };
 
-// The next record, decrypted when the read keys are set.
+// KeyUpdate, Finished, empty Certificate and close_notify each fit one record.
+def write_sealed(c: Conn, typ: long, data: [byte]) -> bool {
+    write_record(c, typ, data, 0, len(data))
+};
+
+// Read exactly the header, validate the length, then read the body. TCP
+// EOF without an authenticated close_notify is truncation, not TLS EOF.
 def read_record(c: Conn) -> Rec {
     let none_r: Rec = { typ: -1, body: [] };
-    if (c.err != "" || c.eof) { return none_r; };
-    let buf: [byte; 16384] = [0; 16384];
-    let need = 5;
-    let have = false;
-    while (!have) {
-        if (len(c.inbuf) >= 5) { need = 5 + c.inbuf[3] * 256 + c.inbuf[4]; };
-        if (len(c.inbuf) >= need) {
-            have = true;
-        } else {
-            let k = os_call("y_os_read", c.fd, &buf[0], 16384);
-            if (k <= 0) {
-                if (len(c.inbuf) == 0 && k == 0) { c.eof = true; } else { fail(c, "the connection broke"); };
-                return none_r;
-            };
-            c.inbuf += buf[0:k];
-        };
+    if (c.problem != none || c.eof) { return none_r; };
+    let h = io.read_exact(c.src, 5);
+    if let io.Err err = h {
+        fail(c, "TLS record header", err.error.code);
+        return none_r;
     };
-    let typ: long = c.inbuf[0];
-    let body = c.inbuf[5:need];
-    let header = c.inbuf[0:5];
-    c.inbuf = c.inbuf[need:len(c.inbuf)];
-    if (len(body) > 16384 + 256) {
+    let head: io.Bytes = h;
+    let header = head.value;
+    let typ: long = header[0];
+    let size = header[3] * 256 + header[4];
+    if (size > 16384 + 256) {
         fail(c, "record overflow");
+        return none_r;
+    };
+    let payload = io.read_exact(c.src, size);
+    if let io.Err err = payload {
+        fail(c, "TLS record body", err.error.code);
+        return none_r;
+    };
+    let data: io.Bytes = payload;
+    let body = data.value;
+    if (len(c.rkey) > 0 && typ != 23 && typ != 20) {
+        fail(c, "unexpected plaintext TLS record");
         return none_r;
     };
     if (typ == 23 && len(c.rkey) > 0) {
         let plain = open_sealed(c.suite, c.rkey, nonce(c.riv, c.rseq), header, body);
-        if (plain == none) {
-            fail(c, "bad record MAC");
+        if let crypto.Failure err = plain {
+            fail(c, err.error.message, err.error.code);
             return none_r;
         };
-        c.rseq = c.rseq + 1;
-        let p = plain !;
+        c.rseq += 1;
+        let decoded: crypto.Bytes = plain;
+        let p = decoded.value;
         let i = len(p) - 1;
         while (i >= 0 && p[i] == 0) { i = i - 1; };
         if (i < 0) {
@@ -247,7 +236,7 @@ def next_msg(c: Conn) -> Msg {
             fail(c, alert_text(r.body));
             return bad;
         } else {
-            if (c.err == "") { fail(c, "the server closed the connection during the handshake"); };
+            fail(c, "unexpected record during the handshake");
             return bad;
         };
     };
@@ -409,40 +398,41 @@ def verify_content(thash: [byte]) -> [byte] {
     m
 };
 
-def blank(fd: long, host: str) -> Conn {
-    {
-        fd: fd, err: "", host: host, suite: 0, alpn: "", alpn_matched: false, eof: false,
+/** Complete the TLS 1.3 handshake, or close the socket and report why it failed. */
+def connect(host: str, port: long, options?: Opts) -> ConnResult {
+    let o: Opts = {};
+    if (options != none) { o = options!; };
+    let secs = if (o.timeout != none) { o.timeout! } else { 30 };
+    let alpn = if (o.alpn != none) { o.alpn! } else { "" };
+    if (len(alpn) > 255) { return io.error("ALPN protocol", io.INVALID); };
+    let result = net.connect(host, port, secs);
+    if let io.Err err = result { return err; };
+    let opened: net.Connected = result;
+    let s = opened.value;
+    let c: Conn = {
+        socket: s, src: net.reader(s), dst: net.writer(s), problem: none,
+        host: host, suite: 0, alpn: "", alpn_matched: false, eof: false,
         wkey: [], wiv: [], wseq: 0, wsecret: [], rkey: [], riv: [], rseq: 0, rsecret: [],
-        inbuf: [], hs: []
-    }
-};
-
-// connect_with the defaults: the system's trust anchors.
-def connect(host: str, port: long) -> Conn { connect_with(host, port, {}) };
-
-// A TLS 1.3 connection to host:port, its handshake done; c.err says why
-// when it could not be made.
-def connect_with(host: str, port: long, o: Opts) -> Conn {
-    let fd = net.connect_tcp(host, port);
-    let c = blank(fd, host);
-    if (fd < 0) {
-        c.err = "cannot connect to " + host + ":" + tostring(port) + " (" + tostring(-fd) + ")";
-        return c;
+        pending: [], at: 0, hs: []
     };
-    let secs = 30;
-    if (o.timeout != none) { secs = o.timeout !; };
-    net.set_timeouts(fd, secs);
-    let alpn = "";
-    if (o.alpn != none) { alpn = o.alpn !; };
-    handshake(c, o, alpn);
-    c
+    if (!handshake(c, o, alpn)) {
+        let err: io.Err = { error: c.problem! };
+        return err;
+    };
+    let ok: Connected = { value: c };
+    ok
 };
 
 def handshake(c: Conn, o: Opts, alpn: str) -> bool {
-    let priv = crypto.random_bytes(32);
-    let pub = crypto.x25519_base(priv);
-    let sid = crypto.random_bytes(32);
-    let ch = client_hello(c.host, crypto.random_bytes(32), sid, pub, alpn);
+    let random = crypto.random_bytes(96);
+    if let crypto.Failure err = random { return fail(c, err.error.message, err.error.code); };
+    let entropy: crypto.Bytes = random;
+    let priv = entropy.value[0:32];
+    let key = crypto.x25519_base(priv);
+    if let crypto.Failure err = key { return fail(c, err.error.message, err.error.code); };
+    let pub: crypto.Bytes = key;
+    let sid = entropy.value[32:64];
+    let ch = client_hello(c.host, entropy.value[64:96], sid, pub.value, alpn);
     let tr: [byte] = [];
     tr += ch;
     if (!write_plain(c, 22, ch, 0x0301)) { return false; };
@@ -452,10 +442,12 @@ def handshake(c: Conn, o: Opts, alpn: str) -> bool {
     if (len(spub) == 0) { return false; };
     tr += sh.raw;
     let h = suite_hash(c.suite);
-    let shared = crypto.x25519(priv, spub);
+    let exchange = crypto.x25519(priv, spub);
+    if let crypto.Failure err = exchange { return fail(c, err.error.message, err.error.code); };
+    let shared: crypto.Bytes = exchange;
     let early = crypto.hkdf_extract(h, [], zeros(h.size));
     let empty: [byte] = [];
-    let hsec = crypto.hkdf_extract(h, derive(h, early, "derived", empty), shared);
+    let hsec = crypto.hkdf_extract(h, derive(h, early, "derived", empty), shared.value);
     let chs = derive(h, hsec, "c hs traffic", tr);
     let shs = derive(h, hsec, "s hs traffic", tr);
     set_read(c, shs);
@@ -470,13 +462,9 @@ def handshake(c: Conn, o: Opts, alpn: str) -> bool {
         if (m.typ < 0) { return false; };
         if (m.typ == 8) {
             c.alpn = ee_alpn(m.body);
-            // RFC 7301 3.2: the client must check that the server chose a
-            // protocol it offered, and abort if it did not. `alpn` is what
-            // came back -- the value is reported either way, so a caller can
-            // see what a server answered -- and `alpn_matched` says whether
-            // that was the one asked for. An offer of none leaves it false
-            // whatever the server sends.
-            c.alpn_matched = (alpn != "" && c.alpn == alpn);
+            // A peer may omit ALPN, but must not select an unoffered protocol.
+            if (c.alpn != "" && c.alpn != alpn) { return fail(c, "unexpected ALPN protocol"); };
+            c.alpn_matched = alpn != "" && c.alpn == alpn;
         } else if (m.typ == 13) {
             asked = true;
         } else if (m.typ == 11) {
@@ -550,31 +538,57 @@ def ee_alpn(b: [byte]) -> str {
 
 // ── application data ─────────────────────────────────────────────────────
 
-// Send data; false (and c.err) when the connection cannot take it.
-def send(c: Conn, data: [byte]) -> bool {
-    if (c.err != "") { return false; };
-    if (len(data) == 0) { return true; };
-    write_sealed(c, 23, data)
+/** Write up to one record. Use io.write_all for a complete message. */
+def write(c: Conn, data: [byte], offset: long, count: long) -> long {
+    if (!io.valid_range(data, offset, count)) { return io.INVALID; };
+    if (count == 0) { return 0; };
+    if (c.problem != none) { return c.problem!.code; };
+    if (c.socket.handle < 0) { return io.CLOSED; };
+    let n = if (count > 16384) { 16384 } else { count };
+    if (!write_record(c, 23, data, offset, n)) { return c.problem!.code; };
+    n
 };
 
-// The next data the server sent; none at its end (close_notify, or the
-// connection closing) or on an error (c.err).
-def recv(c: Conn) -> [byte]? {
-    while (true) {
+/** Deliver decrypted bytes once, preserving record tails across short reads. */
+def read(c: Conn, buf: [byte], offset: long, count: long) -> long {
+    if (!io.valid_range(buf, offset, count)) { return io.INVALID; };
+    if (count == 0) { return 0; };
+    if (c.problem != none) { return c.problem!.code; };
+    if (c.socket.handle < 0) { return io.CLOSED; };
+    if (c.eof) { return 0; };
+    while (c.at == len(c.pending)) {
         let r = read_record(c);
         if (r.typ == 23) {
-            if (len(r.body) > 0) { return some(r.body); };
+            c.pending = r.body;
+            c.at = 0;
         } else if (r.typ == 22) {
             c.hs += r.body;
-            if (!post_handshake(c)) { return none; };
+            if (!post_handshake(c)) { return c.problem!.code; };
         } else if (r.typ == 21) {
-            if (len(r.body) >= 2 && r.body[1] == 0) { c.eof = true; } else { fail(c, alert_text(r.body)); };
-            return none;
+            if (len(r.body) == 2 && r.body[1] == 0) {
+                c.eof = true;
+                return 0;
+            };
+            fail(c, alert_text(r.body));
+            return c.problem!.code;
         } else {
-            return none;
+            fail(c, "unexpected TLS application record");
+            return c.problem!.code;
         };
     };
-    none
+    let n = len(c.pending) - c.at;
+    if (n > count) { n = count; };
+    for i in 0..n { buf[offset + i] = c.pending[c.at + i]; };
+    c.at += n;
+    n
+};
+
+def reader(c: Conn) -> io.Reader {
+    { read: def (buf: [byte], offset: long, count: long) -> long { read(c, buf, offset, count) } }
+};
+
+def writer(c: Conn) -> io.Writer {
+    { write: def (buf: [byte], offset: long, count: long) -> long { write(c, buf, offset, count) } }
 };
 
 // Handshake messages after the handshake: NewSessionTicket (ignored),
@@ -600,16 +614,12 @@ def post_handshake(c: Conn) -> bool {
     true
 };
 
-// Close: a close_notify alert, then the socket.
-def close(c: Conn) {
-    if (c.err == "" && c.fd >= 0) {
-        let alert: [byte] = [1, 0];
-        write_sealed(c, 21, alert);
-    };
-    if (c.fd >= 0) {
-        net.close_fd(c.fd);
-        c.fd = -1;
-    };
+/** Send close_notify once, then release the socket even if the alert failed. */
+def close(c: Conn) -> io.Error? {
+    if (c.socket.handle < 0) { return none; };
+    let alert: [byte] = [1, 0];
+    if (!write_sealed(c, 21, alert)) { return c.problem; };
+    net.close(c.socket)
 };
 
-export { connect, connect_with, send, recv, close };
+export { Conn, Connected, ConnResult, Opts, connect, read, write, reader, writer, failure, close };

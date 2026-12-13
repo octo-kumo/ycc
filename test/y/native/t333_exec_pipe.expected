@@ -1,14 +1,17 @@
-capture one line: [hello
+3/0 [R:line
+] [problem]
+0/0 [] []
+127/0 [] []
+-1/15 [] []
+spawn -2 reaped=false
+0/0 [<a b><><$HOME; echo not-a-command>] []
+spawn -22 reaped=false
+0/0 [abc] []
+read stdout -4096 reaped=true
+3
+[got:hi
 ]
-capture fed input: [R:line
-]
-empty input, no output: []
-a session is three longs: 3
-pwrite bytes: 3
-read back: [got:hi
-]
-status: 0
-status 3 comes back: 3
-empty command still forks: 3
-its status: 0
-capture of an exit: []
+true true
+true
+0 1572864 524288 true
+write stdin -32 reaped=true

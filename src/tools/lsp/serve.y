@@ -1,6 +1,7 @@
 // Document state and LSP handlers; compiler work runs in a request child.
 import json;
 import fs;
+import io;
 
 import rpc from "./rpc.y";
 import diag from "./diag.y";
@@ -57,7 +58,7 @@ def result_msg(id: json.Val, result: json.Val) -> str {
     m["jsonrpc"] = json.str("2.0");
     m["id"] = id;
     m["result"] = result;
-    json.stringify(m)
+    json.stringify(json.object(m))
 }
 
 def error_msg(id: json.Val, code: long, message: str) -> str {
@@ -67,8 +68,8 @@ def error_msg(id: json.Val, code: long, message: str) -> str {
     let m = json.obj();
     m["jsonrpc"] = json.str("2.0");
     m["id"] = id;
-    m["error"] = json.jobj(e);
-    json.stringify(m)
+    m["error"] = json.object(e);
+    json.stringify(json.object(m))
 }
 
 // A notification carries no id and gets no reply.
@@ -77,7 +78,7 @@ def notify_msg(method: str, params: json.Val) -> str {
     m["jsonrpc"] = json.str("2.0");
     m["method"] = json.str(method);
     m["params"] = params;
-    json.stringify(m)
+    json.stringify(json.object(m))
 }
 
 // ── the document table ──────────────────────────────────────────────────
@@ -110,6 +111,13 @@ def doc_drop(st: State, uri: str) {
     st.docs = m
 }
 
+def uri_hex(c: long) -> long {
+    if (c >= 48 && c <= 57) { return c - 48; };
+    if (c >= 65 && c <= 70) { return c - 55; };
+    if (c >= 97 && c <= 102) { return c - 87; };
+    -1
+};
+
 // file:///abs/path -> /abs/path, and %XX -> that byte. The editor sends URIs;
 // the compiler wants a path. Percent-escaping is the only encoding in play
 // (LSP.md §7.1) and decoding it is a few lines.
@@ -121,8 +129,8 @@ def uri_path(uri: str) -> str {
     while (i < len(s)) {
         let c = byte_at(s, i);
         if (c == 37 && i + 2 < len(s)) {          // '%'
-            let h = json.hexval(s[i + 1]);
-            let l = json.hexval(s[i + 2]);
+            let h = uri_hex(s[i + 1]);
+            let l = uri_hex(s[i + 2]);
             if (h >= 0 && l >= 0) {
                 out += bytes(chr(h * 16 + l));
                 i = i + 3;
@@ -161,11 +169,11 @@ def diag_json(d: Finding, text: str) -> json.Val {
     le["line"] = json.num(p.line);
     le["character"] = json.num(p.character + 1);
     let rng = json.obj();
-    rng["start"] = json.jobj(lp);
-    rng["end"] = json.jobj(le);
+    rng["start"] = json.object(lp);
+    rng["end"] = json.object(le);
 
     let o = json.obj();
-    o["range"] = json.jobj(rng);
+    o["range"] = json.object(rng);
     // DiagnosticSeverity: 1 = Error, 2 = Warning. Finding.kind is the same pair.
     o["severity"] = json.num(d.kind);
     o["code"] = json.str(d.code);
@@ -180,9 +188,9 @@ def diag_json(d: Finding, text: str) -> json.Val {
         // code that works, which is what a tag is for.
         let tg = json.obj();
         tg["value"] = json.num(1);
-        o["tags"] = json.jarr([json.jobj(tg)]);
+        o["tags"] = json.array([json.object(tg)]);
     }
-    json.jobj(o)
+    json.object(o)
 }
 
 // One publishDiagnostics params value: the diagnostics, under `uri`.
@@ -198,8 +206,8 @@ def publish_params(uri: str, version: long, items: [json.Val]) -> json.Val {
     let di = json.obj();
     di["uri"] = json.str(uri);
     if (version >= 0) { di["version"] = json.num(version); }
-    di["diagnostics"] = json.jarr(items);
-    json.jobj(di)
+    di["diagnostics"] = json.array(items);
+    json.object(di)
 }
 
 // The notifications for one document -- ONE PER FILE, which the protocol
@@ -274,7 +282,7 @@ def other_text(st: State, f: str) -> str {
         let got = doc_get(st, u);
         if is_some(got) { out = got !.text; }
     } else {
-        let read = fs.read_file(f);
+        let read = io.text_option(fs.read_text(f));
         if is_some(read) { out = read !; }
     }
     out
@@ -468,7 +476,7 @@ def do_initialize(st: State, id: json.Val) -> str {
     // Formatting on demand. Not a range formatter: fmt.fmt is whole-file, and a
     // range format would have to survive the client's own indentation.
     let caps = json.obj();
-    caps["textDocumentSync"] = json.jobj(sync);
+    caps["textDocumentSync"] = json.object(sync);
     caps["documentFormattingProvider"] = json.boolean(true);
 
     // The outline. documentSymbolProvider with `true` means "hierarchical", which
@@ -491,8 +499,8 @@ def do_initialize(st: State, id: json.Val) -> str {
     let trg: [json.Val] = [];
     trg += json.str(".");
     trg += json.str("_");
-    cp["triggerCharacters"] = json.jarr(trg);
-    caps["completionProvider"] = json.jobj(cp);
+    cp["triggerCharacters"] = json.array(trg);
+    caps["completionProvider"] = json.object(cp);
 
     // NOTE: no `diagnosticProvider` here, on purpose.
     //
@@ -512,12 +520,12 @@ def do_initialize(st: State, id: json.Val) -> str {
     // discard a stale one instead of showing it. Until then, do not claim it.
 
     let r = json.obj();
-    r["capabilities"] = json.jobj(caps);
+    r["capabilities"] = json.object(caps);
     let info = json.obj();
     info["name"] = json.str("yserve");
     info["version"] = json.str("1");
-    r["serverInfo"] = json.jobj(info);
-    result_msg(id, json.jobj(r))
+    r["serverInfo"] = json.object(info);
+    result_msg(id, json.object(r))
 }
 
 // shutdown: say nothing, and wait for exit. A server that answers shutdown and
@@ -549,18 +557,18 @@ def do_formatting(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 e0["line"] = json.num(0);
                 e0["character"] = json.num(0);
                 let rng = json.obj();
-                rng["start"] = json.jobj(e0);
+                rng["start"] = json.object(e0);
                 rng["end"] = end_position(d.text);
                 let ed = json.obj();
-                ed["range"] = json.jobj(rng);
+                ed["range"] = json.object(rng);
                 ed["newText"] = json.str(text2);
-                edits += json.jobj(ed);
+                edits += json.object(ed);
             }
         }
     }
     let r = json.obj();
-    r["edits"] = json.jarr(edits);
-    result_msg(id, json.jobj(r))
+    r["edits"] = json.array(edits);
+    result_msg(id, json.object(r))
 }
 
 // textDocument/documentSymbol: the outline, hierarchical.
@@ -573,8 +581,8 @@ def do_document_symbols(st: State, id: json.Val, p: { str => json.Val }) -> str 
         items = symbols_json(sym.symbols(pos.doc_of(d.text)));
     }
     let r = json.obj();
-    r["documentSymbol"] = json.jarr(items);
-    result_msg(id, json.jobj(r))
+    r["documentSymbol"] = json.array(items);
+    result_msg(id, json.object(r))
 }
 
 // ── navigation (M4) ──────────────────────────────────────────────────────
@@ -643,7 +651,7 @@ def lsp_pos(line: long, character: long) -> json.Val {
     let o = json.obj();
     o["line"] = json.num(line);
     o["character"] = json.num(character);
-    json.jobj(o)
+    json.object(o)
 }
 
 // textDocument/definition: where the name under the cursor is declared.
@@ -682,8 +690,8 @@ def do_definition(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 // matches. A file that is not this document is a real path on
                 // disk, so it gets a file:// URI built here.
                 loc["uri"] = json.str(if (wh.cross) { file_uri(wh.path) } else { d.uri });
-                loc["range"] = json.jobj(r);
-                answer = json.jobj(loc);
+                loc["range"] = json.object(r);
+                answer = json.object(loc);
             };
         };
     };
@@ -866,7 +874,7 @@ def resolve_name(st: State, d: Doc, name: str, member: bool, line: long, ch: lon
             if is_some(ln) {
                 let tg = pr.files[key];
                 let target = tg !;
-                let got = fs.read_file(target);
+                let got = io.text_option(fs.read_text(target));
                 if is_some(got) {
                     let ttext = got !;
                     let tidx = scope.index_src(ttext, target);
@@ -888,7 +896,7 @@ def resolve_name(st: State, d: Doc, name: str, member: bool, line: long, ch: lon
     if (!is_some(out) && member && mod_of != "" && name_in_list(std_unit_names(), mod_of)) {
         let target = std_lib_path(mod_of);
         if (target != "") {
-            let got = fs.read_file(target);
+            let got = io.text_option(fs.read_text(target));
             if is_some(got) {
                 let ttext = got !;
                 let tidx = scope.index_src(ttext, target);
@@ -928,12 +936,12 @@ def hover_msg(id: json.Val, w: Hit, md: str) -> str {
     contents["kind"] = json.str("markdown");
     contents["value"] = json.str(md);
     let r = json.obj();
-    r["contents"] = json.jobj(contents);
+    r["contents"] = json.object(contents);
     let wr = json.obj();
     wr["start"] = lsp_pos(w.line, w.ch);
     wr["end"] = lsp_pos(w.line, w.ch + len(w.name));
-    r["range"] = json.jobj(wr);
-    result_msg(id, json.jobj(r))
+    r["range"] = json.object(wr);
+    result_msg(id, json.object(r))
 }
 
 // Is `off` (a byte offset) sitting just after a `.`?
@@ -1000,8 +1008,8 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 c0["kind"] = json.str("markdown");
                 c0["value"] = json.str("```y\n" + ty0 + "\n```");
                 let r0 = json.obj();
-                r0["contents"] = json.jobj(c0);
-                return result_msg(id, json.jobj(r0));
+                r0["contents"] = json.object(c0);
+                return result_msg(id, json.object(r0));
             };
         };
         return result_msg(id, json.nul());
@@ -1057,7 +1065,7 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
             contents["kind"] = json.str("markdown");
             contents["value"] = json.str(body);
             let r = json.obj();
-            r["contents"] = json.jobj(contents);
+            r["contents"] = json.object(contents);
             // The range of the WORD, not of the declaration it resolves to: the
             // client underlines what the mouse is on. The end is the name's
             // length in UTF-16 units, which for an identifier is its byte
@@ -1066,8 +1074,8 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
             let wr = json.obj();
             wr["start"] = lsp_pos(w.line, w.ch);
             wr["end"] = lsp_pos(w.line, w.ch + len(w.name));
-            r["range"] = json.jobj(wr);
-            answer = json.jobj(r);
+            r["range"] = json.object(wr);
+            answer = json.object(r);
         };
     };
     result_msg(id, answer)
@@ -1229,8 +1237,8 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
     };
     let r = json.obj();
     r["isIncomplete"] = json.boolean(true);
-    r["items"] = json.jarr(items);
-    result_msg(id, json.jobj(r))
+    r["items"] = json.array(items);
+    result_msg(id, json.object(r))
 }
 
 // The type of the object of a member access, by the object NAME.
@@ -1482,8 +1490,8 @@ def module_item(name: str, detail: str) -> json.Val {
     if (detail != "") { o["detail"] = json.str(detail); };
     let te = json.obj();
     te["newText"] = json.str(name);
-    o["textEdit"] = json.jobj(te);
-    json.jobj(o)
+    o["textEdit"] = json.object(te);
+    json.object(o)
 }
 
 // The 0-based character column at which the object of a member access begins, or
@@ -1589,8 +1597,8 @@ def field_item(name: str, detail: str) -> json.Val {
     o["detail"] = json.str(detail);
     let te = json.obj();
     te["newText"] = json.str(name);
-    o["textEdit"] = json.jobj(te);
-    json.jobj(o)
+    o["textEdit"] = json.object(te);
+    json.object(o)
 }
 
 // A declared name as a completion item.
@@ -1604,15 +1612,15 @@ def completion_item(dcl: IdxDecl) -> json.Val {
         let dm = json.obj();
         dm["kind"] = json.str("markdown");
         dm["value"] = json.str(dcl.doc);
-        o["documentation"] = json.jobj(dm);
+        o["documentation"] = json.object(dm);
     };
     // The text to insert is the name alone: Y has no argument completion, so
     // inserting a signature would put a `(` in the buffer at a position the
     // user did not ask for one.
     let te = json.obj();
     te["newText"] = json.str(dcl.name);
-    o["textEdit"] = json.jobj(te);
-    json.jobj(o)
+    o["textEdit"] = json.object(te);
+    json.object(o)
 }
 
 // A string method as a completion item: kind 2, Method, which is what an editor
@@ -1631,8 +1639,8 @@ def str_method_item(name: str) -> json.Val {
     o["detail"] = json.str(strm.sig(name));
     let te = json.obj();
     te["newText"] = json.str(name);
-    o["textEdit"] = json.jobj(te);
-    json.jobj(o)
+    o["textEdit"] = json.object(te);
+    json.object(o)
 }
 
 // A builtin as a completion item. No detail: Stage A does not know a builtin's
@@ -1645,8 +1653,8 @@ def builtin_item(name: str) -> json.Val {
     o["kind"] = json.num(1);
     let te = json.obj();
     te["newText"] = json.str(name);
-    o["textEdit"] = json.jobj(te);
-    json.jobj(o)
+    o["textEdit"] = json.object(te);
+    json.object(o)
 }
 
 // LSP CompletionItemKind for each kind of declaration index.y records. The
@@ -1690,9 +1698,9 @@ def symbols_json(xs: [SymEntry]) -> [json.Val] {
         let b = json.obj();
         b["line"] = json.num(x.end_line);
         b["character"] = json.num(x.end_ch);
-        rg["start"] = json.jobj(a);
-        rg["end"] = json.jobj(b);
-        o["range"] = json.jobj(rg);
+        rg["start"] = json.object(a);
+        rg["end"] = json.object(b);
+        o["range"] = json.object(rg);
         let sr = json.obj();
         let sa = json.obj();
         sa["line"] = json.num(x.sel_line);
@@ -1700,11 +1708,11 @@ def symbols_json(xs: [SymEntry]) -> [json.Val] {
         let sb = json.obj();
         sb["line"] = json.num(x.sel_line);
         sb["character"] = json.num(x.sel_ch + len(x.name));
-        sr["start"] = json.jobj(sa);
-        sr["end"] = json.jobj(sb);
-        o["selectionRange"] = json.jobj(sr);
-        o["children"] = json.jarr(symbols_json(x.children));
-        out += json.jobj(o);
+        sr["start"] = json.object(sa);
+        sr["end"] = json.object(sb);
+        o["selectionRange"] = json.object(sr);
+        o["children"] = json.array(symbols_json(x.children));
+        out += json.object(o);
     }
     out
 }
@@ -1716,7 +1724,7 @@ def end_position(text: str) -> json.Val {
     let e = json.obj();
     e["line"] = json.num(lines - 1);
     e["character"] = json.num(pos.u16_len(lbp, len(lbp)));
-    json.jobj(e)
+    json.object(e)
 }
 
 def count_lines(text: str) -> long {
@@ -1745,12 +1753,8 @@ def field_of(m: { str => json.Val }, k: str) -> json.Val {
 
 // The members of a value that is an object, or an empty map.
 def members_of(v: json.Val) -> { str => json.Val } {
-    let m: { str => json.Val } = {};
-    if let json.JObj j = v {
-        let got = j.members;
-        m = got;
-    };
-    m
+    if let json.Object j = v { return j.members; };
+    json.obj()
 }
 
 def str_field(v: json.Val, k: str) -> str {

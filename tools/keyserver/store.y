@@ -1,6 +1,7 @@
 // tools/keyserver/store.y -- the deployment state files: users, the pinned
 // server key, and the persistent client-nonce store.
 import fs;
+import io;
 import crypto;
 
 type User = { name: str, secret: [byte], license: str };
@@ -9,7 +10,7 @@ def is_space(c: long) -> bool { c == 32 || c == 9 || c == 10 || c == 13 };
 
 // All the bytes of a file that is not empty, or none.
 def read_or_none(path: str) -> [byte]? {
-    let b = fs.read_bytes(path);
+    let b = io.bytes_option(fs.read(path));
     if (b == none || len(b!) == 0) { none } else { b }
 };
 
@@ -41,7 +42,7 @@ def key_material(path: str, need: long) -> [byte]? {
 // comment and blank lines are ignored. Duplicate or malformed rows are errors,
 // never silently skipped (a typo must not disable a customer's check).
 def load_users(path: str) -> { ok: bool, err: str, users: [User] } {
-    let t = fs.read_file(path);
+    let t = io.text_option(fs.read_text(path));
     if (t == none) { return { ok: false, err: "cannot read users file", users: [] }; };
     let out: [User] = [];
     let bad = "";
@@ -73,7 +74,7 @@ def find_user(users: [User], name: str) -> User? {
 // allowed): the modulus and the private exponent. The public pin file is the
 // modulus, optionally followed by a public exponent (default 65537).
 def hex_lines(path: str) -> { ok: bool, lines: [str] } {
-    let t = fs.read_file(path);
+    let t = io.text_option(fs.read_text(path));
     if (t == none) { return { ok: false, lines: [] }; };
     let out: [str] = [];
     foreach (line in split(t!, "\n")) {
@@ -150,7 +151,7 @@ def load_nonces(path: str, cap: long) -> { seen: [str], err: str } {
         let keep = seen[len(seen) - cap:len(seen)];
         let text = "";
         foreach (s in keep) { text += s + "\n"; };
-        if (!fs.write_file(path, text)) { return { seen: keep, err: "cannot prune the nonce file" }; };
+        if (!io.succeeded(fs.write_text(path, text))) { return { seen: keep, err: "cannot prune the nonce file" }; };
         return { seen: keep, err: "" };
     };
     { seen: seen, err: "" }
@@ -162,13 +163,13 @@ def nonce_has(seen: [str], id: str) -> bool {
 };
 
 def nonce_add(path: str, seen: [str], id: str, cap: long) -> bool {
-    if (!fs.append_file(path, id + "\n")) { return false; };
+    if (!io.succeeded(fs.append_text(path, id + "\n"))) { return false; };
     seen += id;
     if (len(seen) > cap * 2) {
         let keep = seen[len(seen) - cap:len(seen)];
         let text = "";
         foreach (s in keep) { text += s + "\n"; };
-        return fs.write_file(path, text);
+        return io.succeeded(fs.write_text(path, text));
     };
     true
 };

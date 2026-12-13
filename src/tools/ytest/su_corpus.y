@@ -10,13 +10,14 @@
 // native-examples: the examples built by ./ycc print what the reference's build
 //   prints.
 import fs;
+import path;
 import yt;
 import yc;
 
 def examples() -> [yt.Case] {
     let cs: [yt.Case] = [];
     foreach (f in yt.files(yc.ROOT + "/test/y/examples", "", ".y")) {
-        let name = fs.path_basename(f);
+        let name = path.basename(f);
         cs += yt.case_of("examples", name, () => yc.parity_case(name, f, 200));
     };
     cs
@@ -44,7 +45,7 @@ def audit_reject(name: str, f: str) {
 def audit() -> [yt.Case] {
     let cs: [yt.Case] = [];
     foreach (f in yt.files(yc.ROOT + "/test/y/audit", "t", ".y")) {
-        let name = fs.path_basename(f);
+        let name = path.basename(f);
         let rej = false;
         foreach (x in REJECT) {
             if (x == name) { rej = true; };
@@ -102,7 +103,7 @@ def unit(name: str, f: str) {
 def ycc_units() -> [yt.Case] {
     let cs: [yt.Case] = [];
     foreach (f in yt.files(yc.ROOT + "/test/y/ycc", "test_", ".y")) {
-        let name = fs.path_basename(f);
+        let name = path.basename(f);
         cs += yt.case_of("ycc-units", name, () => unit(name, f));
     };
     cs
@@ -129,7 +130,7 @@ def native_example(name: str, f: str) {
 def native_examples() -> [yt.Case] {
     let cs: [yt.Case] = [];
     foreach (f in yt.files(yc.ROOT + "/test/y/examples", "", ".y")) {
-        let name = fs.path_basename(f);
+        let name = path.basename(f);
         cs += yt.case_of("native-examples", name, () => native_example(name, f));
     };
     cs

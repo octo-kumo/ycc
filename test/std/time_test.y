@@ -1,10 +1,7 @@
 import tui;
 // time_test.y -- the self-test for std tui's pacer and fps meter.
 //
-// Run it the way it is meant to be run, from examples/_toolkit/:
-//
-//     (ulimit -S -v 3670016; \
-//      ../../refs/ycc.ref time_test.y -o /tmp/tim && /tmp/tim) </dev/null
+// ./ynew --gc=auto run test/std/time_test.y
 //
 // Unlike term_test.y this one needs no pty: the pacer is a clock and a deadline,
 // not a terminal. It does need real time -- the sustained-rate check below

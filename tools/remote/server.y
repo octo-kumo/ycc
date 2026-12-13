@@ -5,8 +5,10 @@
 // (optionally persisted across restarts).
 import net;
 import fs;
+import io;
 import crypto;
 import proto from "../keyserver/proto.y";
+import process;
 import store from "../keyserver/store.y";
 
 let MAX_IN = 61440;
@@ -23,7 +25,7 @@ def shell_quote(s: str) -> str {
     out + "'"
 };
 
-def reply(fd: long, code: long, flags: long, out: [byte]) -> void {
+def reply(fd: net.Socket, code: long, flags: long, out: [byte]) -> void {
     let r: [byte] = [];
     r += proto.be32(code);
     r += proto.be32(flags);
@@ -31,9 +33,8 @@ def reply(fd: long, code: long, flags: long, out: [byte]) -> void {
     proto.send_msg(fd, r);
 };
 
-def serve(fd: long, cmd: str, tokens: [[byte]], nonce_path: str,
+def serve(fd: net.Socket, cmd: str, tokens: [[byte]], nonce_path: str,
         seen: [str]) -> long {
-    net.set_timeouts(fd, 20);
     let req = proto.recv_msg(fd);
     if (req == none) { return 0; };
     let r = req!;
@@ -78,7 +79,7 @@ def serve(fd: long, cmd: str, tokens: [[byte]], nonce_path: str,
     let tag = tostring(syscall(39)) + "-" + tostring(clock_us());
     let ip = "/tmp/yremote-" + tag + ".in";
     let op = "/tmp/yremote-" + tag + ".out";
-    if (!fs.write_bytes(ip, input)) { reply(fd, 127, 0, bytes("remote: server storage\n")); return 0; };
+    if (!io.succeeded(fs.write(ip, input))) { reply(fd, 127, 0, bytes("remote: server storage\n")); return 0; };
     let argstr = "";
     foreach (a in argv) { argstr += " " + shell_quote(a); };
     // 10 s CPU, 256 MiB of address space, 4 MiB files, 15 s wall clock. The
@@ -86,8 +87,11 @@ def serve(fd: long, cmd: str, tokens: [[byte]], nonce_path: str,
     // timeout and the caps below.
     let line = "ulimit -t 10 2>/dev/null; ulimit -v 262144 2>/dev/null; ulimit -f 4096 2>/dev/null; "
         + "exec timeout 15 " + cmd + argstr + " < " + ip + " > " + op + " 2>&1";
-    let code = exec(line);
-    let raw = fs.read_bytes(op);
+    let code = match process.run(process.shell(line)) {
+        process.Exited done => done.value.code,
+        _ => 127
+    };
+    let raw = io.bytes_option(fs.read(op));
     fs.remove_file(ip);
     fs.remove_file(op);
     let out: [byte] = [];
@@ -120,9 +124,12 @@ def main() -> long {
     };
     eputs("remote: listening on " + tostring(port!) + " with "
         + tostring(len(tokens)) + " token(s)\n");
-    net.listen_tcp(port!, def (fd: long) -> long {
-        serve(fd, a[2], tokens, nonce_path, seen)
-    })
+    let problem = net.serve(port!, def (peer: net.Socket) -> bool {
+        serve(peer, a[2], tokens, nonce_path, seen);
+        true
+    }, 20);
+    if (problem != none) { eputs(problem!.operation + ": " + tostring(problem!.code) + "\n"); return 1; };
+    0
 };
 
 let r = main();

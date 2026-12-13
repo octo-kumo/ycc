@@ -8,13 +8,14 @@ def in_new() -> In { { buf: [], pos: 0, eof: false } }
 // Pull more bytes. Returns how many arrived; 0 means end of input.
 def in_fill(r: In, fd: long) -> long {
     if (r.pos > 0) { r.buf = r.buf[r.pos:]; r.pos = 0; };
-    let got = fs.read_some(fd, 65536);
-    if (len(got) == 0) {
+    let buf: [byte] = [0; 65536];
+    let got = fs.read_into(fs.from_fd(fd), buf, 0, len(buf));
+    if (got <= 0) {
         r.eof = true;
         return 0;
     }
-    r.buf += got;
-    len(got)
+    r.buf += buf[:got];
+    got
 }
 
 // The next body, or none at EOF. A truncated body is returned for JSON validation.
@@ -100,7 +101,7 @@ def header_value(line: str, name: str) -> str {
 // not the same as its length in characters.
 def write_frame(fd: long, body: str) -> long {
     let n = len(body);
-    fs.write_text(fd, "Content-Length: " + tostring(n) + "\r\n\r\n" + body);
+    fs.write_all(fs.from_fd(fd), bytes("Content-Length: " + tostring(n) + "\r\n\r\n" + body));
     n
 }
 

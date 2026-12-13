@@ -834,35 +834,32 @@ def run_live(s: sim.Sim, f: Filled, pat_arg: str, seed: long, density: long,
 // -- main --------------------------------------------------------------------
 
 def main() {
-    args.init("life",
-              "Conway's Game of Life (B3/S23) on a torus: a live view, or a headless summary",
-              OPTS);
-
-    // args's own convention is exit 2 for a usage error; this program's
-    // contract is 1 for every diagnostic it raises, and it is a one-line
-    // difference.  The message is already on stderr.
-    let st = args.parse(argv());
-    if (st == args.HELP) {
-        puts(args.usage());
-        exit(0)
+    let parser = args.parser("life",
+        "Conway's Game of Life (B3/S23) on a torus: a live view, or a headless summary", OPTS);
+    let result = args.parse(parser, argv());
+    match result {
+        args.Help h => { puts(h.text); exit(0); },
+        args.Failure f => { eputs("life: " + f.error.message + "\n"); exit(1); },
+        _ => {}
     };
-    if (st == args.USAGE) { exit(1); };
+    let parsed: args.Success = result;
+    let cli = parsed.value;
 
-    let operands = args.positional();
+    let operands = cli.positional;
     if (len(operands) > 0) {
         exit(die("unexpected operand '" + operands[0] + "'; everything is an option -- try --help"))
     };
 
-    let rle_text = args.get_str("rle", "");
-    let rle_given = args.has("rle");
-    let pat_arg = args.get_str("pattern", "");
-    let seed = args.get_long("seed", 1);
-    let density = args.get_long("density", 30);
-    let frames = args.get_long("frames", 0 - 1);
-    let dump = args.get_long("dump", 0);
-    let fps = args.get_long("fps", 30);
-    let want_stats = args.has("stats");
-    let cname = args.get_str("color", "mono");
+    let rle_text = args.get_str(cli, "rle", "");
+    let rle_given = args.has(cli, "rle");
+    let pat_arg = args.get_str(cli, "pattern", "");
+    let seed = args.get_long(cli, "seed", 1);
+    let density = args.get_long(cli, "density", 30);
+    let frames = args.get_long(cli, "frames", 0 - 1);
+    let dump = args.get_long(cli, "dump", 0);
+    let fps = args.get_long(cli, "fps", 30);
+    let want_stats = args.has(cli, "stats");
+    let cname = args.get_str(cli, "color", "mono");
 
     if (rle_given && len(rle_text) == 0) {
         // `--rle=""` is a mistake, not a request for the default pattern: it is
@@ -892,7 +889,7 @@ def main() {
     };
 
     // --size, or the terminal's own size
-    let sz_arg = args.get_str("size", "");
+    let sz_arg = args.get_str(cli, "size", "");
     let sz: Size = if (len(sz_arg) > 0) { parse_size(sz_arg) } else { default_size() };
     if (!sz.ok) { exit(die(sz.msg)); };
 

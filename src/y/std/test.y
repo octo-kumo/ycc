@@ -22,10 +22,6 @@
 //   ck_bytes(name, got, want)
 //   group(name)   checks()   failures()   report()
 //
-// `ck_str` and `ck_bytes` are separate functions rather than one generic
-// `ck_eq` because there are no generics: a `[byte]` is not a `long`, so one
-// signature cannot cover both.
-//
 // EVERY assertion prints a DETAIL line on both outcomes, not just on failure.
 // That is what audio/check.y does and it is why its failures were diagnosable
 // without a rerun: a FAIL states what was measured and what was wanted.

@@ -6,7 +6,6 @@ self-compiles read that source directly and use the compiler's own meta pass.
 """
 import argparse
 import pathlib
-import resource
 import shutil
 import subprocess
 import tempfile
@@ -19,10 +18,14 @@ def main():
     args = parser.parse_args()
     compiler = args.compiler.resolve()
     output = args.output.resolve()
-    resource.setrlimit(resource.RLIMIT_AS, (3670016 * 1024,) * 2)
     with tempfile.TemporaryDirectory(prefix="ycc-bootstrap-") as scratch:
         source = pathlib.Path(scratch) / "src" / "y"
         shutil.copytree("src/y", source)
+        # Older seeds know neither the split I/O modules nor the new
+        # dependencies of fs. Compile this group together as local modules
+        # in generation one; generation two uses the native unit catalog.
+        for module in ("io", "path", "fs", "env", "process"):
+            shutil.copyfile(source / "std" / (module + ".y"), source / (module + ".y"))
         # The seed predates process-ending regions. Generation one uses its
         # collector; subsequent generations check and emit the real entrypoint.
         entry = source / "ycc.y"

@@ -11,7 +11,7 @@ def make_input(path: str, n: long) -> long {
         parts += "line " + tostring(i) + " the quick brown fox jumps over the lazy dog";
         i = i + 1;
     };
-    fs.write_file(path, join(parts, "\n") + "\n");
+    fs.write_text(path, join(parts, "\n") + "\n");
     let pb = bytes(path);
     pb += 0;
     let fd = syscall(2, &pb[0], 0);

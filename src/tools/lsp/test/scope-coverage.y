@@ -21,6 +21,7 @@
 // scope.y. The builtin list is copied for the same reason, so treat the
 // builtin/non-builtin split as approximate; the totals are not.
 import fs;
+import io;
 import scan from "../scan.y";
 import scope from "../scope.y";
 import nav from "../nav.y";
@@ -33,7 +34,7 @@ const BUILTINS: [str] = ["print", "syscall", "len", "push", "some", "is_some", "
     "mutex", "sem", "lock", "try_lock", "post", "wait", "exit", "argv", "range",
     "typeof", "bytes", "from_bytes", "ptr_addr", "self", "none", "#fmt"];
 
-let files = fs.list_dir("src/y")!;
+let files = io.strings_option(fs.list_dir("src/y"))!;
 let total = 0;
 let hit = 0;
 let miss_builtin = 0;
@@ -45,7 +46,7 @@ let i = 0;
 while (i < len(files)) {
     let f = files[i];
     if (f.ends_with(".y")) {
-        let src = fs.read_file("src/y/" + f)!;
+        let src = io.text_option(fs.read_text("src/y/" + f))!;
         let idx = scope.index_src(src, f);
         let sps = scan.scan_full(src).spans;
         let k = 0;
@@ -85,7 +86,7 @@ let j2 = 0;
 while (j2 < len(files)) {
     let f2 = files[j2];
     if (f2.ends_with(".y")) {
-        let src2 = fs.read_file("src/y/" + f2)!;
+        let src2 = io.text_option(fs.read_text("src/y/" + f2))!;
         let idx2 = scope.index_src(src2, f2);
         let q = 0;
         while (q < len(idx2.decls)) {

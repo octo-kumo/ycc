@@ -30,7 +30,7 @@ def run_target(bin: str, work: str, target: str, iter: long, seed: long, out: st
     if (r.code == 0) { return true; };
     fs.make_dirs(out);
     let f = out + "/data-" + target + "-" + tostring(seed);
-    fs.copy_file(cur, f + ".bin");
+    fs.copy(cur, f + ".bin");
     let why = if (r.timed_out) { "timeout" } else { yt.first_line(r.out) };
     yt.write(f + ".txt", "ytest fuzz --data " + tostring(iter) + " " + tostring(seed) + " (" + target + ") rc="
         + tostring(r.code) + "\n" + yt.clip(r.out, 1000) + "\n");

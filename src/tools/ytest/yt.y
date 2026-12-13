@@ -9,6 +9,8 @@
 // Linux only, over raw syscalls: the suites drive compilers and the static
 // ELFs they write, which is a Linux job.
 import fs;
+import io;
+import path;
 
 // ── scratch space ───────────────────────────────────────────────────────
 
@@ -97,7 +99,7 @@ def which(prog: str, path: str) -> str {
     if (prog.contains("/")) { return prog; };
     foreach (d in path.split(":")) {
         let p = (if (d == "") { "." } else { d }) + "/" + prog;
-        if (fs.is_file(p) && (fs.path_mode(p) & 0o111) != 0) { return p; };
+        if (fs.is_file(p) && (io.count_option(fs.mode(p))! & 0o111) != 0) { return p; };
     };
     ""
 };
@@ -123,9 +125,8 @@ type Cmd = {
 /** How it went: the exit code (128 + signal; 124 on a timeout), the output. */
 type Res = { code: long, out: str, err: str, timed_out: bool, ms: long, us: long };
 
-// YMEM_KB caps every command (the machine goes down past 4 GB); a sanitized
-// compiler reserves terabytes, so YTIMEOUT_SCALE > 1 drops the cap.
-let MEM_KB = 3670016;
+// Zero inherits the caller's limits.
+let MEM_KB = 0;
 let SCALE = 1;
 // The existing language/runtime corpus exercises GC programs too. Its
 // compiler invocations opt in explicitly; lifetime tests use raw_cmd to pin
@@ -189,7 +190,7 @@ def start(c: Cmd) -> Proc {
     if (inp == "") {
         if (c.input != "") {
             inp = tmp("i");
-            fs.write_file(inp, c.input);
+            fs.write_text(inp, c.input);
         } else {
             inp = "/dev/null";
         };
@@ -313,37 +314,37 @@ def q(s: str) -> str { "'" + s.replace("'", "'\\''") + "'" };
 // ── files ───────────────────────────────────────────────────────────────
 
 def read(path: str) -> str {
-    let s = fs.read_file(path);
+    let s = io.text_option(fs.read_text(path));
     if (s == none) { "" } else { s! }
 };
 
-def write(path: str, s: str) { fs.write_file(path, s); };
+def write(path: str, s: str) { fs.write_text(path, s); };
 
 /** `out` = the files of `parts`, end to end (cat); false when one cannot be read. */
 def concat(out: str, parts: [str]) -> bool {
     let all: [byte] = [];
     foreach (p in parts) {
-        let b = fs.read_bytes(p);
+        let b = io.bytes_option(fs.read(p));
         if (b == none) { return false; };
         all += b!;
     };
-    fs.write_bytes(out, all)
+    io.succeeded(fs.write(out, all))
 };
 
 def same_file(a: str, b: str) -> bool {
-    let x = fs.read_bytes(a);
-    let y = fs.read_bytes(b);
+    let x = io.bytes_option(fs.read(a));
+    let y = io.bytes_option(fs.read(b));
     x != none && y != none && x! == y!
 };
 
 def size(path: str) -> long {
-    let n = fs.file_size(path);
+    let n = io.count_option(fs.size(path));
     if (n == none) { -1 } else { n! }
 };
 
 /** The names in `dir`, sorted ([] when it cannot be read). */
 def ls(dir: str) -> [str] {
-    let r = fs.list_dir(dir);
+    let r = io.strings_option(fs.list_dir(dir));
     if (r == none) { [] } else { r! }
 };
 
@@ -359,7 +360,7 @@ def files(dir: str, pre: str, suf: str) -> [str] {
 /** True for a target overlay source, NAME.TARGET.y: a unit's
  *  base file, not a program of its own. */
 def is_variant(p: str) -> bool {
-    let b = fs.path_basename(p);
+    let b = path.basename(p);
     if (!b.ends_with(".y")) { return false; };
     let stem = b[:len(b) - 2];
     index_of(stem, ".") >= 0
@@ -370,7 +371,7 @@ def tree(dir: str, suf: str) -> [str] {
     let r: [str] = [];
     foreach (n in ls(dir)) {
         let p = dir + "/" + n;
-        if (fs.is_dir_itself(p)) {
+        if (fs.is_dir(p, false)) {
             r += self(p, suf);
         } else if (n.ends_with(suf)) {
             r += p;
@@ -405,7 +406,7 @@ def le(b: [byte], off: long, n: long) -> long {
 
 /** The bytes of a file ([] when it cannot be read). */
 def bytes_of(path: str) -> [byte] {
-    let b = fs.read_bytes(path);
+    let b = io.bytes_option(fs.read(path));
     if (b == none) { [] } else { b! }
 };
 
@@ -554,12 +555,12 @@ def run_case(c: Case, path: str) {
     TIMES = "";
     LAST_US = clock_us();
     c.body();
-    fs.write_file(path + ".t", TIMES);
-    fs.write_file(path, tostring(N_PASS) + " " + tostring(N_FAIL) + " " + tostring(N_SKIP) + "\n" + REPORT);
+    fs.write_text(path + ".t", TIMES);
+    fs.write_text(path, tostring(N_PASS) + " " + tostring(N_FAIL) + " " + tostring(N_SKIP) + "\n" + REPORT);
 };
 
 def read_done(c: Case, path: str, code: long) -> Done {
-    let s = fs.read_file(path);
+    let s = io.text_option(fs.read_text(path));
     let err = read(path + ".err");
     fs.remove_file(path + ".err");
     if (s == none) {
@@ -647,7 +648,7 @@ def par_map(n: long, jobs: long, f: (long) -> str) -> [str] {
 /** Set the knobs from the environment: YQUIET, YMEM_KB, YTIMEOUT_SCALE, colors. */
 def init() {
     QUIET = env("YQUIET", "") != "";
-    MEM_KB = num(env("YMEM_KB", "3670016"), 3670016);
+    MEM_KB = num(env("YMEM_KB", "0"), 0);
     SCALE = num(env("YTIMEOUT_SCALE", "1"), 1);
     let tio: [long; 8] = [0; 8];
     COLOR = syscall(16, 1, 21505, &tio[0]) == 0 && env("NO_COLOR", "") == "";

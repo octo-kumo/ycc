@@ -12,6 +12,8 @@ import tags from "./tags.y";
 import parser from "./parser.y";
 import rnshapes from "./rn_shapes.y";
 import inf from "./infer_params.y";
+import codecs from "./json_codec.y";
+import types from "./types.y";
 
 // The renamer's state: the scopes, innermost last, each binding names
 // to their unique names; n, the counter behind the `$N` suffixes; tys,
@@ -24,8 +26,18 @@ type RnSt = { scopes: [[RnBind]], n: long, tys: [Field], dfl: [Dfl] };
 let rn_types_seed: [Field] = [];
 let rn_types_out: [Field] = [];
 
-def rn_types_seed_set(xs: [Field]) {
+let rn_ext: [Sym] = [];
+let rn_json: JsonSites = { value: { k: K.tnone }, keys: parser.nameix_new(8), shapes: [] };
+let rn_json_used = false;
+
+def rn_types_seed_set(xs: [Field], ext: [Sym]) {
     rn_types_seed = xs;
+    rn_ext = ext;
+};
+
+def rn_json_site(n: Node) -> long {
+    if (len(rn_json.shapes) == 0) { return -1; };
+    parser.nameix_get(rn_json.keys, tostring(n.line) + ":" + tostring(n.col) + ":" + tostring(n.k))
 };
 
 def rn_types_out_get() -> [Field] {
@@ -318,6 +330,7 @@ def rn_types(st: RnSt, ts: [Type]) -> [Type] {
 def rn_type_go(st: RnSt, t: Type, depth: long) -> Type {
     if (t.k == K.tname) {
         let name: TName = t;
+        if (name.name == "json.Val") { rn_json_used = true; };
         return rn_type_name(st, name.name, t, depth);
     };
     if (t.k == K.tref || t.k == K.tinfer) { return t; };
@@ -627,6 +640,24 @@ def rn_block(stmts: [Node], st: RnSt) -> RnStmts {
 def rn_node(node: Node, st: RnSt) -> RnRes {
     nest++;
     if (nest > MAX_NEST) { too_deep("an expression", node.line, node.col); };
+    if (len(rn_json.shapes) > 0 && (node.k == K.dot || node.k == K.index)) {
+        let site = rn_json_site(node);
+        if (site >= 0) {
+            let args: [Node] = [];
+            if (node.k == K.dot) {
+                let dot: Dot = node;
+                args += dot.obj;
+                args += { k: K.str, v: dot.key, line: node.line, col: node.col };
+            } else {
+                let ix: Index = node;
+                args += ix.arr;
+                args += ix.idx;
+            };
+            let name = if (rn_json.shapes[site].k == K.tstr) { "json.field" } else { "json.index" };
+            let callee: Node = { k: K.id, v: name, line: node.line, col: node.col };
+            node = { k: K.call, callee: callee, args: args, line: node.line, col: node.col };
+        };
+    };
     let r = rn_node_go(node, st);
     nest--;
     r
@@ -651,7 +682,33 @@ def rn_matchend(node: MatchEnd, st: RnSt) -> RnRes {
 };
 
 def rn_call(node: Call, st: RnSt) -> RnRes {
+    if (node.callee.k == K.id) {
+        let id: Leaf = node.callee;
+        if (id.v == "#json.encode" || id.v == "#json.decode") {
+            let arg: Narrow = node.args[0];
+            let un = rn_unknown_type(st, arg.typ);
+            if (un != "") { return { st: st, node: rn_unknown_err(un, node.line, node.col) }; };
+            let expanded = codecs.codec_call(rn_type(st, arg.typ), arg.e, id.v == "#json.decode", node.line, node.col);
+            return rn_node(expanded, st);
+        };
+    };
     let c = rn_node(node.callee, st);
+    if (c.node.k == K.id && len(node.args) == 1) {
+        let id: Leaf = c.node;
+        if (id.v in ["json.encode", "json.stringify", "json.checked_stringify"]) {
+            let site = rn_json_site(node);
+            if (site >= 0) {
+                let shape = rn_json.shapes[site];
+                let value = node.args[0];
+                if (!types.teq(shape, rn_json.value)) {
+                    value = codecs.codec_call(shape, value, false, node.line, node.col);
+                };
+                let arg = rn_node(value, c.st);
+                if (id.v == "json.encode") { return arg; };
+                return { st: arg.st, node: { k: K.call, callee: c.node, args: [arg.node], line: node.line, col: node.col } };
+            };
+        };
+    };
     let a = rn_list(node.args, c.st);
     let cn = c.node;
     let args = a.nodes;
@@ -687,6 +744,7 @@ def rn_assign(node: Assign, st: RnSt) -> RnRes {
 def rn_dot(node: Dot, st: RnSt) -> RnRes {
     let q = rn_qualified(st, node.obj, node.key);
     if (q != "") {
+        if (q.starts_with("json.") && q != "json.escape") { rn_json_used = true; };
         rn_id(st, q, node.line, node.col)
     } else {
         let o = rn_node(node.obj, st);
@@ -822,6 +880,27 @@ def rename_program(ast: Block) -> Block {
 // Implementation note: the walk returns a new tree; the only shared state is
 // the alias table and the default-value table the caller reads after it.
 def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> Block {
+    let seeds = rn_types_seed;
+    rn_json_used = false;
+    let result = rn_program_pass(ast, dfl, ofile, fmods, imports, packages);
+    if (rn_json_used && "json" in packages) {
+        foreach (seed in seeds) {
+            if (seed.name == "json.Val") {
+                rn_json = types.json_infer(result, rn_ext, seed.typ);
+                if (len(rn_json.shapes) > 0) {
+                    rn_types_seed = seeds;
+                    result = rn_program_pass(ast, dfl, ofile, fmods, imports, packages);
+                };
+                rn_json = { value: { k: K.tnone }, keys: parser.nameix_new(8), shapes: [] };
+                break;
+            };
+        };
+    };
+    rn_ext = [];
+    result
+};
+
+def rn_program_pass(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> Block {
     let noids: [long] = [];
     let nonodes: [TRef] = [];
     rn_tref_ids = noids;

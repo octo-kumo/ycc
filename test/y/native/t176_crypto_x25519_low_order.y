@@ -2,7 +2,7 @@
 // all-zero shared secret and said nothing; RFC 8446 7.4.2 requires the
 // handshake to abort, since a key exchange that lands on zero decides
 // nothing and everything sent under it is read by whoever offered the
-// point. Seven such u-coordinates, one child process each, plus the
+// point. Seven such u-coordinates in one process, plus the
 // lengths the function takes (a longer point would be used truncated)
 // and RFC 7748's own key exchange, which must still agree.
 import crypto;
@@ -20,16 +20,22 @@ let low = ["0000000000000000000000000000000000000000000000000000000000000000",
 let alice = u("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
 let bob = u("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
 // RFC 7748 6.1: the two public keys and the one secret both sides reach
-show("alice_public", crypto.x25519_base(alice));
-show("bob_public", crypto.x25519_base(bob));
-show("shared", crypto.x25519(alice, crypto.x25519_base(bob)));
-show("shared_back", crypto.x25519(bob, crypto.x25519_base(alice)));
-foreach (pt in low) {
-    let pid = fork { crypto.x25519(alice, u(pt)); print("low order not reached") };
-    print("u = ", pt[0:8], "... -> ", wait_pid(pid));
+let alice_key: crypto.Bytes = crypto.x25519_base(alice);
+let bob_key: crypto.Bytes = crypto.x25519_base(bob);
+show("alice_public", alice_key.value);
+show("bob_public", bob_key.value);
+let shared: crypto.Bytes = crypto.x25519(alice, bob_key.value);
+let other: crypto.Bytes = crypto.x25519(bob, alice_key.value);
+show("shared", shared.value);
+show("shared_back", other.value);
+def reject(what: str, result: crypto.BytesResult) {
+    match result {
+        crypto.Bytes b => show("unexpected shared secret", b.value),
+        crypto.Failure f => print(what, ": ", f.error.message)
+    };
 };
-// the scalar and the point are 32 bytes each
-let pid2 = fork { crypto.x25519(alice[0:31], crypto.x25519_base(bob)); print("short scalar not reached") };
-print("31-byte scalar -> ", wait_pid(pid2));
-let pid3 = fork { crypto.x25519(alice, crypto.x25519_base(bob) + [0]); print("long point not reached") };
-print("33-byte point -> ", wait_pid(pid3));
+foreach (pt in low) {
+    reject("u = " + pt[0:8], crypto.x25519(alice, u(pt)));
+};
+reject("31-byte scalar", crypto.x25519(alice[0:31], bob_key.value));
+reject("33-byte point", crypto.x25519(alice, bob_key.value + [0]));

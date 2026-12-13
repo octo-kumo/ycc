@@ -5,8 +5,10 @@
 // AGENTS.md (--ob) for the threat model.
 import net;
 import fs;
+import io;
 import crypto;
 import proto;
+import process;
 import store;
 
 def die(s: str) -> long { eputs("keyserver: " + s + "\n"); 1 };
@@ -35,7 +37,7 @@ def note_failure() -> void {
     nap_ms(nap);
 };
 
-def refuse(fd: long, why: str) -> long {
+def refuse(fd: net.Socket, why: str) -> long {
     eputs("keyserver: refused: " + why + "\n");
     let e: [byte] = bytes("ERR refused");
     proto.send_msg(fd, e);
@@ -72,12 +74,11 @@ def main() -> long {
     let pcrfile = if (tpm) { a[9] } else { "" };
     let expected_pcr: [byte] = [];
     if (tpm) {
-        let pb = fs.read_bytes(pcrfile);
+        let pb = io.bytes_option(fs.read(pcrfile));
         if (pb == none) { return die("cannot read expected PCR file"); };
         expected_pcr = pb!;
     };
-    let serve = def (fd: long) -> long {
-        net.set_timeouts(fd, 30);
+    let serve = def (fd: net.Socket) -> long {
         if (clock_us() < blocked_until) {
             let e: [byte] = bytes("ERR busy");
             proto.send_msg(fd, e);
@@ -118,21 +119,29 @@ def main() -> long {
             let mp = "/tmp/yquote-" + tag + ".msg";
             let sp = "/tmp/yquote-" + tag + ".sig";
             let pp = "/tmp/yquote-" + tag + ".pcr";
-            fs.write_bytes(mp, qm.b);
-            fs.write_bytes(sp, qs.b);
-            fs.write_bytes(pp, qp.b);
-            let qcmd = "env -u TPM2TOOLS_TCTI tpm2_checkquote -u " + akpub
-                + " -m " + mp + " -s " + sp + " -f " + pp + " -g sha256"
-                + " -q " + crypto.hex(cnonce) + " >/dev/null";
-            let qcode = exec(qcmd);
+            fs.write(mp, qm.b);
+            fs.write(sp, qs.b);
+            fs.write(pp, qp.b);
+            let check = process.command("env", ["-u", "TPM2TOOLS_TCTI", "tpm2_checkquote", "-u", akpub,
+                "-m", mp, "-s", sp, "-f", pp, "-g", "sha256", "-q", crypto.hex(cnonce)]);
+            let verified = match process.capture(check, []) {
+                process.Captured ok => ok.value.status.code == 0,
+                process.CaptureFailed => false
+            };
             fs.remove_file(mp);
             fs.remove_file(sp);
             fs.remove_file(pp);
-            if (qcode != 0) { return refuse(fd, "TPM quote"); };
+            if (!verified) { return refuse(fd, "TPM quote"); };
         };
-        let priv = crypto.random_bytes(32);
-        let spub = crypto.x25519_base(priv);
-        let snonce = crypto.random_bytes(32);
+        let random = crypto.random_bytes(76);
+        if let crypto.Failure err = random { return refuse(fd, err.error.message); };
+        let entropy: crypto.Bytes = random;
+        let priv = entropy.value[0:32];
+        let public = crypto.x25519_base(priv);
+        if let crypto.Failure err = public { return refuse(fd, err.error.message); };
+        let pub: crypto.Bytes = public;
+        let spub = pub.value;
+        let snonce = entropy.value[32:64];
         let th = proto.transcript(user, release, cpub, spub, cnonce, snonce, hash);
         let sig = crypto.rsa_sign_pkcs1(sign_n, sign_d, crypto.sha256(th));
         let ch: [byte] = [];
@@ -140,7 +149,10 @@ def main() -> long {
         ch = proto.put_bytes(ch, snonce);
         ch = proto.put_bytes(ch, sig);
         if (!proto.send_msg(fd, ch)) { return 0; };
-        let shared = crypto.x25519(priv, cpub);
+        let exchange = crypto.x25519(priv, cpub);
+        if let crypto.Failure err = exchange { return refuse(fd, err.error.message); };
+        let computed: crypto.Bytes = exchange;
+        let shared = computed.value;
         let k_c2s = proto.direction_key(shared, th, "yseal-c2s");
         let k_s2c = proto.direction_key(shared, th, "yseal-s2c");
         let authb = proto.recv_msg(fd);
@@ -156,11 +168,12 @@ def main() -> long {
         let anonce = ab[0:12];
         let aplain = crypto.chacha_open(k_c2s, anonce,
             proto.aad(th, "client-auth"), ab[12:]);
-        if (aplain == none) {
+        if let crypto.Failure _ = aplain {
             store.wipe(shared); store.wipe(k_c2s); store.wipe(k_s2c);
             return refuse(fd, "auth decrypt");
         };
-        let ap = aplain!;
+        let auth: crypto.Bytes = aplain;
+        let ap = auth.value;
         let ar = proto.get_str(ap, 0);
         if (ar.next > len(ap) || len(ap) < ar.next + 32) {
             store.wipe(shared); store.wipe(k_c2s); store.wipe(k_s2c);
@@ -182,22 +195,23 @@ def main() -> long {
             store.wipe(shared); store.wipe(k_c2s); store.wipe(k_s2c);
             return refuse(fd, "cannot persist the nonce");
         };
-        let nonce = crypto.random_bytes(12);
+        let nonce = entropy.value[64:76];
         let sealed = crypto.chacha_seal(k_s2c, nonce,
             proto.aad(th, "server-key"), key);
-        let out: [byte] = [];
-        out += nonce;
-        out += sealed;
-        let ok = proto.send_msg(fd, out);
         store.wipe(shared);
         store.wipe(k_c2s);
         store.wipe(k_s2c);
+        if let crypto.Failure err = sealed { return refuse(fd, err.error.message); };
+        let encrypted: crypto.Bytes = sealed;
+        let ok = proto.send_msg(fd, nonce + encrypted.value);
         fails = 0;
         if (!ok) { eputs("keyserver: short key reply\n"); };
         0
     };
     eputs("keyserver: listening on " + tostring(port!) + "\n");
-    net.listen_tcp(port!, serve)
+    let problem = net.serve(port!, def (peer: net.Socket) -> bool { serve(peer); true });
+    if (problem != none) { return die(problem!.operation + ": " + tostring(problem!.code)); };
+    0
 };
 
 let r = main();

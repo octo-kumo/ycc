@@ -1,17 +1,33 @@
-// `fs.list_dir` reads into one buffer the module owns. The property that makes that safe is here: the answer
-// does not depend on what the PREVIOUS call left in the buffer, and calling it
-// twice gives the same list -- the second call reuses a dirty buffer, which is
-// exactly where a missing reset would show.
+// scratch
+// Each directory listing is independent. Later calls must not modify
+// earlier results, even if one fails.
 import fs;
-let a = fs.list_dir(".");
-let b = fs.list_dir(".");
+import io;
+let a = io.strings_option(fs.list_dir("."));
+let b = io.strings_option(fs.list_dir("."));
 let same = a == b;
 print(same);
-let c = fs.list_dir(".");
+let c = io.strings_option(fs.list_dir("."));
 print(a == c);
-// A directory that does not exist is none: no stale names leak out of the
-// shared buffer that way either. (No path that depends on the working
-// directory: this fixture runs under both targets, wine included.)
-print(fs.list_dir("no such directory here") == none);
-let d = fs.list_dir(".");
+// A failed directory open does not affect the next successful listing.
+print(io.strings_option(fs.list_dir("no such directory here")) == none);
+let d = io.strings_option(fs.list_dir("."));
 print(d != none);
+
+// Inspect the contents rather than just counting entries. Threads reading
+// different directories must never see each other's names.
+def check_names(dir: str, expected: [str]) -> long {
+    for i in 0..16 {
+        let got = io.strings_option(fs.list_dir(dir));
+        if (got == none || got! != expected) { return 0; };
+    };
+    1
+};
+fs.make_dir("first");
+fs.make_dir("second");
+fs.write_text("first/alpha", "");
+fs.write_text("second/beta", "");
+fs.write_text("second/gamma", "");
+let left = spawn { check_names("first", ["alpha"]) };
+let right = spawn { check_names("second", ["beta", "gamma"]) };
+print(join left, " ", join right);

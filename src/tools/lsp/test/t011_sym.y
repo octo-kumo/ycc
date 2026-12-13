@@ -157,13 +157,14 @@ print("unclosed def: " + tostring(len(sym.symbols(pos.doc_of("def open() -> long
 // A file of compiler source with an empty outline would mean the pass is
 // looking for something the language does not do.
 import fs;
-let files = fs.list_dir("src/y")!;
+import io;
+let files = io.strings_option(fs.list_dir("src/y"))!;
 let checked = 0;
 let empty = 0;
 let biggest = 0;
 foreach (f in files) {
     if (f.ends_with(".y")) {
-        let got = fs.read_file("src/y/" + f);
+        let got = io.text_option(fs.read_text("src/y/" + f));
         if is_some(got) {
             let s = sym.symbols(pos.doc_of(got!));
             checked = checked + 1;

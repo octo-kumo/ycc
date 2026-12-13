@@ -1,5 +1,5 @@
 // A std unit's RECURSIVE type alias, named by an importer: json.Val is
-// `Num | Str | Bool | Null | Arr | JObj`, and Arr/JObj hold Vals again.
+// `Num | Str | Bool | Null | Arr | Object`, and Arr/Object hold Vals again.
 //
 // When json became a unit of the std pack, its aliases were published as their
 // bodies as written, so json.Val travelled as a union of the BARE names Num,
@@ -13,9 +13,9 @@ import json;
 def wrap(v: json.Val) -> str {
     let m = json.obj();
     m["x"] = v;
-    json.stringify(m)
+    json.stringify(json.object(m))
 }
 
 print(wrap(json.num(3)));
 let a: [json.Val] = [json.num(1), json.str("two")];
-print(wrap(json.jarr(a)));
+print(wrap(json.array(a)));

@@ -13,8 +13,8 @@ that `./ycc` self-compiles to the same bytes. `make pack-bench` reports what
 `--pack` costs.
 
 **No std source is embedded in the compiler.** Every `src/y/std/*.y` is a unit
-compiled into the std pack attached to `ycc`: the four core units and the
-twenty-nine library modules alike (`kmem`, `yfs`, `fd` and `kernel` among them:
+compiled into the std pack attached to `ycc`: core units and library modules
+alike (`kmem`, `yfs`, `fd` and `kernel` among them:
 `ycc --target=kernel` needs no checkout either). `STD_SRCS` in the Makefile makes
 an edit rebuild every packed binary. Edit them directly; there is no generator,
 and `str.y` holds no string literals. A source is read from disk (`src/y/std/`,
@@ -35,10 +35,9 @@ compiler, so the same rebuild rule as for `std/` applies (`ARCH_SRCS`).
 Whole-line `#` comments are dropped before the in-tree assembler sees them;
 `make asm-check` checks the files with GNU `as`.
 
-**A built `ycc` is self-contained.** All thirty-four std units (33 plus
-`gui@web`) travel precompiled in the std pack attached to the binary (pack 11:
-each unit stored and compressed on its own with its decoded length, so a compile
-decodes only the units it links, each in one pass), so a copy in an empty
+**A built `ycc` is self-contained.** Pack 13 stores compiled units, target
+variants and tokenized generic templates. Each entry is compressed separately
+so a compile decodes only the units it needs. A copy in an empty
 directory compiles `import fs`/`net`/`args`-style programs with no source
 anywhere. A lone `ycc --std=source` has nothing to compile from and says so.
 
@@ -72,8 +71,10 @@ ends; `heap { .. }` allocates outside every open region (what must outlive it: a
 std unit's cache, a kept copy). Parsed as the internal calls `region$`/`heap$`
 (contextual words: only at a statement's start before `{`); runtime in
 arch/regions.s (an arena with regions as marks, the record in the frame; `heap`
-goes through hooks the first region installs); one thread only. A
-`break`/`continue`/`return` out of one releases it (native.y `gen_rg_leave_to`).
+goes through hooks the first region installs); one thread only.
+`break`, `continue`, `return` and a failed `try` release each block they
+leave. Deferred actions run in reverse order before the enclosing block
+releases its memory.
 escape.y checks that nothing made in a region outlives it (per-def summaries,
 std's in the pack: `Unit.fx`) and wraps every loop body that passes in
 `region$auto`; with GC enabled an automatic arena past 32 MiB is handed to the

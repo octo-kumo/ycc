@@ -22,9 +22,9 @@ const BG0 = -1;   // "terminal default background"
 // `which` selects the call because Y has no closures and so no function value to
 // pass; what each index means is spelled out at the assertions that use it.
 def ctl(which: long, path: str) -> str {
-    let w = fs.open_file(path, "w");
-    if (w < 0) { return "<no scratch file>" };
-    tui.set_fd(w);
+    let w = fs.file_option(fs.create(path));
+    if (w == none) { return "<no scratch file>" };
+    tui.set_fd(w!.fd);
     if (which == 0) { tui.clear_screen() };
     if (which == 1) { tui.home() };
     if (which == 2) { tui.cursor_to(3, 5) };
@@ -36,12 +36,12 @@ def ctl(which: long, path: str) -> str {
     if (which == 8) { tui.leave_screen() };
     if (which == 9) { tui.clear_screen(); tui.hide_cursor() };
     tui.set_fd(1);
-    fs.close_file(w);
-    let r = fs.open_file(path, "r");
-    if (r < 0) { return "<unreadable>" };
+    fs.close(w!);
+    let r = fs.file_option(fs.open(path));
+    if (r == none) { return "<unreadable>" };
     let buf: [byte] = [0; 256];
-    let n = os_call("y_os_read", r, &buf[0], 256);
-    fs.close_file(r);
+    let n = fs.read_into(r!, buf, 0, len(buf));
+    fs.close(r!);
     if (n <= 0) { return "" };
     let out = "";
     let i = 0;
@@ -463,11 +463,11 @@ def main() -> long {
     // pointing the descriptor at a file and reading it back.
     test.group("the sgr_* forms write to the descriptor");
     let path = "t199_sgr.txt";
-    let wfd = fs.open_file(path, "w");
-    if (wfd < 0) {
-        test.ck("could open a scratch file for the sgr_* check", false,
-            "openat " + path + " failed: " + tostring(wfd));
+    let output = fs.file_option(fs.create(path));
+    if (output == none) {
+        test.ck("could open a scratch file for the sgr_* check", false, "cannot create " + path);
     } else {
+        let wfd = output!.fd;
         test.ck("set_fd moved the descriptor", {
             tui.set_fd(wfd);
             tui.fd() == wfd
@@ -515,7 +515,7 @@ def main() -> long {
         test.ck_eq("and each left the buffer empty", tui.buf_len(), 0);
 
         tui.set_fd(1);
-        fs.close_file(wfd);
+        fs.close(output!);
     }
 
     test.ck_eq("set_fd(1) is the default", tui.fd(), 1);
@@ -661,11 +661,11 @@ def main() -> long {
     // exists to avoid.
     test.group("the screen and cursor controls, by the bytes they write");
     let ctl_path = "t199_ctl.txt";
-    let cfd = fs.open_file(ctl_path, "w");
-    if (cfd < 0) {
-        test.ck("could open a scratch file for the control sequences", false,
-            "openat " + ctl_path + " failed: " + tostring(cfd));
+    let ctl_file = fs.file_option(fs.create(ctl_path));
+    if (ctl_file == none) {
+        test.ck("could open a scratch file for the control sequences", false, "cannot create " + ctl_path);
     } else {
+        let cfd = ctl_file!.fd;
         tui.set_fd(cfd);
         test.ck("set_fd redirects the output", tui.fd() == cfd, "the descriptor read back is the one set");
         test.ck("and it was fd 1 before", true, "so the redirection is a real change");
@@ -705,7 +705,7 @@ def main() -> long {
             tui.out_flush();
             tui.buf_len() == 0
         }, "a second flush writes nothing");
-
+        fs.close(ctl_file!);
     }
 
     // ─────────────────────────────────────────── raw mode, which is a refusal here

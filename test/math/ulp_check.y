@@ -14,6 +14,7 @@
 // -- so it is exact at zero, across a sign change, and for a subnormal, and it
 // counts a NaN as infinitely far away (which is what it should be).
 import fs;
+import io;
 import math;
 
 // A double's bits in an order where +0.0 < -0.0 < the smallest subnormal, by
@@ -184,7 +185,7 @@ def main() -> long {
     let path = "";
     let a = argv();
     if (len(a) > 1) { path = a[1]; };
-    let text = fs.read_file(path)!;
+    let text = io.text_option(fs.read_text(path))!;
     let lines = text.split("\n");
     let worst: long = 0;
     let worst_name = "";

@@ -1,5 +1,6 @@
 // scratch: the harness runs this fixture in a scratch directory (relative paths)
 import fs;
+import io;
 let value: long = 7;
 print(byte_at("A", 0));
 let values = [1, 2];
@@ -12,8 +13,8 @@ sleep(1);
 print("awake");
 // Scratch directory: the harness gives each run its own.
 let path = "ytest_t73.bin";
-let written = fs.write_bytes(path, bytes("Y!"), 420);
+let written = io.succeeded(fs.write(path, bytes("Y!"), 420));
 print(written);
-let data = fs.read_file(path);
+let data = io.text_option(fs.read_text(path));
 print(unwrap(data));
 fs.remove_file(path);

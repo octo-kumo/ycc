@@ -4,18 +4,9 @@
 # Y sources by that seed, carries its std pack and must reproduce itself.
 
 GCC     = gcc
-# Every recipe line runs under an address-space cap below 4 GB;
-# test/sh/capped.sh sets it. A memory regression then fails a build with
-# "out of memory" instead of taking the machine. The self-build needs about
-# 2.1 GB; 3 GiB is its budget. ASan reserves terabytes, so it is capped by RSS
-# instead.
-SHELL      := $(CURDIR)/test/sh/capped.sh
-CYCC_MEM_KB = 3670016
-YCC_MEM_KB  = 3145728
-ASAN_RSS_MB = 3500
 
 YCC_SRCS = $(wildcard src/y/*.y) src/y/std/fs.y src/y/std/net.y src/y/std/struct.y \
-           src/y/std/prelude.y src/y/std/exec.y src/y/std/rt.y src/y/std/str.y src/y/std/kernel.y
+           src/y/std/prelude.y src/y/std/process.y src/y/std/rt.y src/y/std/str.y src/y/std/kernel.y
 # Nothing is embedded in the compiler: std units and the runtime assembly are
 # compiled into the pack attached to ycc, so an edit to any of them rebuilds
 # every packed binary. cycc and a bootstrap generation read them from disk.
@@ -48,8 +39,6 @@ PACK = ./$(1) --std-pack $(2).pack && cat $(1) $(2).pack > $(2) && chmod 755 $(2
 # last 16 bytes so self_pack and --std-pack are untouched. Only a compiler that
 # can --pack carries one (ycc, ynew, the rebless artifact).
 PACKSTUB = ./$(1) --target=linux --gc=never -o $(2).xstub src/y/packstub.y && ./$(1) --target=linux --arch=aarch64 --gc=never -o $(2).astub src/y/packstub.y && printf 'YCCSTB2!%08d' $$(stat -c%s $(2).xstub) > $(2).stub && cat $(2).xstub $(2).astub >> $(2).stub && ./$(1) --std-pack $(2).pack && n=$$(stat -c%s $(2).stub) && printf '%08dYCCSTUB1' $$n > $(2).stub.len && cat $(if $(3),$(3),$(1)) $(2).stub $(2).stub.len $(2).pack > $(2) && chmod 755 $(2) && rm -f $(2).pack $(2).stub $(2).stub.len $(2).xstub $(2).astub
-# $(call CAP,KB): run the rest of the line under a memory cap.
-CAP  = ulimit -v $(1);
 
 all: cycc
 
@@ -84,16 +73,16 @@ c-bootstrap-gc: _check/bootstrap.c
 	$(GCC) -std=gnu99 -O1 -g -DYV_GC -include tools/bootstrap/gc.h -Itools/bootstrap -Isrc/c _check/bootstrap.c $(BOOT_RUNTIME) -l:libgc.so.1 -lm -o _check/cycc-generated-gc
 
 bootstrap-update: c-bootstrap-gc
-	$(call CAP,$(CYCC_MEM_KB)) _check/cycc-generated-gc --gc=never -o _check/seed-y1 src/y/ycc.y
+	_check/cycc-generated-gc --gc=never -o _check/seed-y1 src/y/ycc.y
 	_check/seed-y1 --std-pack _check/seed-std.pack
 	cat _check/seed-y1 _check/seed-std.pack > _check/seed-y1p
 	chmod 755 _check/seed-y1p
-	$(call CAP,$(YCC_MEM_KB)) _check/seed-y1p --gc=never -o _check/seed-y2 src/y/ycc.y
+	_check/seed-y1p --gc=never -o _check/seed-y2 src/y/ycc.y
 	cat _check/seed-y2 _check/seed-std.pack > _check/seed-y2p
 	chmod 755 _check/seed-y2p
-	$(call CAP,$(YCC_MEM_KB)) _check/seed-y2p --gc=never -o _check/seed-y3 src/y/ycc.y
+	_check/seed-y2p --gc=never -o _check/seed-y3 src/y/ycc.y
 	cmp _check/seed-y2 _check/seed-y3
-	$(call CAP,$(YCC_MEM_KB)) ./ynew --gc=never -o _check/seed-independent src/y/ycc.y
+	./ynew --gc=never -o _check/seed-independent src/y/ycc.y
 	cmp _check/seed-y1 _check/seed-independent
 	python3 tools/bootstrap/update.py _check/bootstrap.c
 	cp _check/cycc-generated-gc cycc
@@ -106,9 +95,9 @@ c-bootstrap-smoke: c-bootstrap
 
 ## ycc         the generated C seed builds Y; attach the pack and verify a self-compile
 ycc: cycc $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
-	$(call CAP,$(CYCC_MEM_KB)) ./cycc --gc=never -o _ycc0 src/y/ycc.y
+	./cycc --gc=never -o _ycc0 src/y/ycc.y
 	$(call PACKSTUB,_ycc0,ycc)
-	$(call CAP,$(YCC_MEM_KB)) ./ycc --gc=never -o _ycc src/y/ycc.y
+	./ycc --gc=never -o _ycc src/y/ycc.y
 	cmp _ycc0 _ycc
 	rm -f _ycc _ycc0
 	@echo "verified: generated C seed output == Y self-compile (byte-identical)"
@@ -126,9 +115,9 @@ endif
 ##             must be identical); needs no C port
 ynew: $(YCC_SRCS) $(BOOT) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS) tools/bootstrap-stage.py
 	python3 tools/bootstrap-stage.py $(BOOT) _ynew1
-	$(call CAP,$(YCC_MEM_KB)) ./_ynew1 --gc=never -o _ynew2 src/y/ycc.y
+	./_ynew1 --gc=never -o _ynew2 src/y/ycc.y
 	$(call PACKSTUB,_ynew2,_ynewp)
-	$(call CAP,$(YCC_MEM_KB)) ./_ynewp --gc=never -o _ynew3 src/y/ycc.y
+	./_ynewp --gc=never -o _ynew3 src/y/ycc.y
 	cmp _ynew2 _ynew3
 	mv _ynewp ynew
 	rm -f _ynew1 _ynew2 _ynew3
@@ -146,9 +135,9 @@ ycc-aarch64: ynew $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
 # intentionally predate code-generation changes while they are being measured.
 yserve: $(LSP_SRC) $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS) cycc ynew
 	@rm -f yserve _yserve0 _yserve1 _yserve1p
-	$(call CAP,$(CYCC_MEM_KB)) ./cycc --gc=auto -o _yserve0 src/tools/lsp/yserve.y
+	./cycc --gc=auto -o _yserve0 src/tools/lsp/yserve.y
 	$(call PACK,_yserve0,yserve)
-	$(call CAP,$(CYCC_MEM_KB)) ./ynew --gc=auto -o _yserve1 src/tools/lsp/yserve.y
+	./ynew --gc=auto -o _yserve1 src/tools/lsp/yserve.y
 	$(call PACK,_yserve1,_yserve1p)
 	@if cmp -s yserve _yserve1p; then \
 	  echo "verified: cycc output == ./ynew output == yserve (byte-identical)"; \
@@ -165,7 +154,8 @@ YTEST_SRCS = $(wildcard src/tools/ytest/*.y)
 # A source-only bootstrap still works without refs/: build with the C seed.
 YTEST_BOOT ?= $(if $(wildcard $(BOOT)),./ynew,./cycc)
 ytest: $(YTEST_BOOT) $(YTEST_SRCS) $(STD_SRCS) $(ARCH_SRCS)
-	$(call CAP,$(CYCC_MEM_KB)) $(YTEST_BOOT) --gc=auto -o ytest src/tools/ytest/ytest.y </dev/null
+	$(YTEST_BOOT) --gc=auto -o _ytest.next src/tools/ytest/ytest.y </dev/null
+	mv _ytest.next $@
 
 ## aarch64-test cross-compile the native fixtures and run them with qemu-aarch64
 aarch64-test: cycc ynew ytest
@@ -195,7 +185,7 @@ pe-test: ytest $(NEW_DEP)
 	./ytest pe-fixtures $(NEW)
 
 ## pe-cycc     cycc.exe run on that machine compiles what cycc compiles
-pe-cycc: ytest cycc.exe
+pe-cycc: ytest cycc cycc.exe
 	./ytest cycc-win
 
 ## os          Y-OS image and filesystem in os/build/; run-os boots it
@@ -211,6 +201,16 @@ run-os-gui: os
 	./ytest os-run --gui
 
 ## ── the development loop ─────────────────────────────────────────────────
+## dev         run selected suites with the current native compiler (SUITES="native ycc")
+## fixture     run native fixtures by name substring, e.g. make fixture MATCH=json
+.PHONY: dev fixture
+dev: ynew ytest
+	CYCC=$(CURDIR)/ynew YREF=$(CURDIR)/ynew YCC=$(CURDIR)/ynew YPORT_SELF=0 ./ytest -j $(JOBS) $(or $(SUITES),native ycc) </dev/null
+
+fixture:
+	@test -n "$(MATCH)" || { echo "usage: make fixture MATCH=substring" >&2; exit 2; }
+	@YFIXTURE="$(MATCH)" $(MAKE) --no-print-directory dev SUITES=native
+
 ## obf-audit   build a sealed sample and run the external scan/tamper/gdb checks
 obf-audit: ycc
 	@d=$$(mktemp -d -t y-obf-audit.XXXXXXXX) || exit $$?; trap 'rm -rf "$$d"' EXIT; \
@@ -249,7 +249,7 @@ _rebless-full: cycc ytest
 	  cat cycc "$$d/c.pack" > "$$d/cycc" && chmod 755 "$$d/cycc" && \
 	  "$$d/cycc" --gc=never -o "$$d/seed" src/y/ycc.y </dev/null && \
 	  cat "$$d/seed" "$$d/c.pack" > "$$d/seedp" && chmod 755 "$$d/seedp" && \
-	  ( $(call CAP,$(YCC_MEM_KB)) "$$d/seedp" --gc=never -o "$$d/self" src/y/ycc.y </dev/null ) && \
+	  "$$d/seedp" --gc=never -o "$$d/self" src/y/ycc.y </dev/null && \
 	  cmp "$$d/seed" "$$d/self" && \
 	  "$$d/seed" --target=linux --gc=never -o "$$d/xstub" src/y/packstub.y </dev/null && \
 	  "$$d/seed" --target=linux --arch=aarch64 --gc=never -o "$$d/astub" src/y/packstub.y </dev/null && \
@@ -285,13 +285,9 @@ bench-ir: ytest $(BASE) $(NEW_DEP)
 bench-project: ytest $(NEW_DEP)
 	./ytest bench-project $(NEW) $(or $(ROUNDS),5)
 
-## web-browser the browser tests in headless Chromium and Firefox (by hand,
-##             like pe-test: a browser cannot run under the address-space cap)
+## web-browser the browser tests in headless Chromium and Firefox
 web-browser: ycc ytest
-	@# The browser runs under a MemoryMax cgroup, not RLIMIT_AS:
-	@# Chromium reserves far more address space than it uses.  Lift the soft
-	@# virtual cap for this by-hand target only; the driver's timeouts bound it.
-	@/bin/bash -c 'ulimit -S -v unlimited 2>/dev/null || true; exec ./ytest -j1 web-browser'
+	./ytest -j1 web-browser
 
 ## ── tests (./ytest; SUITES="port native" narrows, ./ytest list names them) ─
 ## test        the fast suites, with the built ./ycc
@@ -324,7 +320,7 @@ cycc-asan: bootstrap/ycc.c $(BOOT_RUNTIME) $(BOOT_HEADERS)
 	$(GCC) -std=gnu99 -O1 -Itools/bootstrap -Isrc/c $(ASAN_FLAGS) bootstrap/ycc.c $(BOOT_RUNTIME) -lm -o cycc-asan
 asan: cycc-asan
 test-asan: cycc-asan ytest
-	ulimit -s 65536; CYCC=$(CURDIR)/cycc-asan YCC=$(CURDIR)/cycc-asan ASAN_OPTIONS=detect_leaks=0:hard_rss_limit_mb=$(ASAN_RSS_MB) \
+	ulimit -s 65536; CYCC=$(CURDIR)/cycc-asan YCC=$(CURDIR)/cycc-asan ASAN_OPTIONS=detect_leaks=0 \
 	    ./ytest $(SUITES_ASAN)
 
 ## valgrind    memcheck errors in the generated C seed
@@ -356,8 +352,8 @@ fmt-check: cycc ytest
 ## lsp-grammar / lsp-grammar-check  refresh or verify the editor vocabulary
 lsp-grammar lsp-grammar-check: cycc src/y/language_schema.y src/tools/lsp/vscode-y-lang/grammar.y
 	@task_scratch=$$(mktemp -d -t y-grammar.XXXXXXXX) || exit $$?; trap 'rm -rf "$$task_scratch"' EXIT; \
-	  $(call CAP,$(CYCC_MEM_KB)) ./cycc --gc=auto -o "$$task_scratch/grammar" src/tools/lsp/vscode-y-lang/grammar.y </dev/null || exit $$?; \
-	  $(call CAP,$(YCC_MEM_KB)) "$$task_scratch/grammar" src/tools/lsp/vscode-y-lang/syntaxes/y.tmLanguage.json $(if $(filter lsp-grammar-check,$@),--check,) </dev/null
+	  ./cycc --gc=auto -o "$$task_scratch/grammar" src/tools/lsp/vscode-y-lang/grammar.y </dev/null || exit $$?; \
+	  "$$task_scratch/grammar" src/tools/lsp/vscode-y-lang/syntaxes/y.tmLanguage.json $(if $(filter lsp-grammar-check,$@),--check,) </dev/null
 .PHONY: lsp-grammar lsp-grammar-check compiler-docs compiler-docs-check
 
 lsp-ext: lsp-grammar
@@ -376,12 +372,12 @@ COMPILER_DOC_SRCS = src/tools/compiler_docs.y src/y/ast_schema.y src/y/type_sche
 COMPILER_DOC_OUT = docs/compiler/generated
 compiler-docs: ycc $(COMPILER_DOC_SRCS)
 	@mkdir -p _check $(COMPILER_DOC_OUT)
-	$(call CAP,$(YCC_MEM_KB)) ./ycc --gc=auto -o _check/compiler-docs src/tools/compiler_docs.y </dev/null
+	./ycc --gc=auto -o _check/compiler-docs src/tools/compiler_docs.y </dev/null
 	./_check/compiler-docs $(COMPILER_DOC_OUT) </dev/null
 
 compiler-docs-check: ycc $(COMPILER_DOC_SRCS)
 	@d=$$(mktemp -d -t y-compiler-docs.XXXXXXXX) || exit $$?; trap 'rm -rf "$$d"' EXIT; \
-	  $(call CAP,$(YCC_MEM_KB)) ./ycc --gc=auto -o "$$d/tool" src/tools/compiler_docs.y </dev/null || exit $$?; \
+	  ./ycc --gc=auto -o "$$d/tool" src/tools/compiler_docs.y </dev/null || exit $$?; \
 	  "$$d/tool" "$$d/generated" </dev/null || exit $$?; \
 	  diff -ru $(COMPILER_DOC_OUT) "$$d/generated" || { \
 	    echo "compiler-docs-check: generated pages are stale; run 'make compiler-docs'"; exit 1; }

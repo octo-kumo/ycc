@@ -9,6 +9,8 @@
 //   `// expect-error: ...` line. They compile from test/y/native itself, so a
 //   message naming an imported file reads the same on every machine.
 import fs;
+import io;
+import path;
 import yt;
 import yc;
 
@@ -77,6 +79,7 @@ def positive_for(file: str, base: str, target_flags: [str], runner: [str]) -> vo
     let src = yt.read(file);
     let flags: [str] = [];
     let scratch = false;
+    let memory = yc.PROG_MEM_KB;
     foreach (line in src.split("\n")) {
         if (line.starts_with("// flags: ") && flags.length == 0) {
             foreach (f in line[10:].split(" ")) {
@@ -84,6 +87,7 @@ def positive_for(file: str, base: str, target_flags: [str], runner: [str]) -> vo
             };
         };
         if (line.starts_with("// scratch")) { scratch = true; };
+        if (line.starts_with("// memory-kb: ")) { memory = yt.num(line[14:], memory); };
     };
     let bin = yt.tmp("bin");
     let r = yc.compile(yc.YCC, target_flags + flags, file, bin, 120);
@@ -126,17 +130,17 @@ def positive_for(file: str, base: str, target_flags: [str], runner: [str]) -> vo
     c.stdin = if (fs.is_file(stdin)) { stdin } else { "" };
     c.merge = true;
     c.timeout = if (runner.length > 0) { 30 } else { 10 };
-    c.mem_kb = yc.PROG_MEM_KB;
+    c.mem_kb = memory;
     let rundir = if (scratch) { yt.tmp_dir("run") } else { "" };
     c.cwd = rundir;
     let o = yt.run(c);
     fs.remove_file(bin);
     let want_ec = yt.num(yt.read(DIR + "/" + base + ".exit").trim(), 0);
-    let want = fs.read_file(DIR + "/" + base + ".expected");
+    let want = io.text_option(fs.read_text(DIR + "/" + base + ".expected"));
     // A cross arch has its own answer when the program prints YCC.arch.
     if (target_flags.length >= 2 && target_flags[0] == "--target=linux"
         && target_flags[1] == "--arch=aarch64") {
-        let wa = fs.read_file(DIR + "/" + base + ".expected.aarch64");
+        let wa = io.text_option(fs.read_text(DIR + "/" + base + ".expected.aarch64"));
         if (wa != none) { want = wa; };
     };
     if (base == "t10_filewrite") {
@@ -159,14 +163,20 @@ def positive_for(file: str, base: str, target_flags: [str], runner: [str]) -> vo
 
 def cases() -> [yt.Case] {
     DIR = yc.ROOT + "/test/y/native";
+    let filter = yt.env("YFIXTURE", "");
     let cs: [yt.Case] = [];
     foreach (f in yt.files(DIR, "t", ".y") + yt.files(DIR, "e", ".y")) {
-        let base = fs.path_stem(f);
+        if (filter != "" && !f[DIR.length + 1:].contains(filter)) { continue; };
+        let base = path.stem(f);
         if (base.starts_with("e")) {
             cs += yt.case_of("native", base, () => negative(f, base));
         } else {
             cs += yt.case_of("native", base, () => positive(f, base));
         };
+    };
+    if (filter != "" && cs.length == 0) {
+        eputs("no native fixtures match '" + filter + "'");
+        exit(2);
     };
     cs
 };

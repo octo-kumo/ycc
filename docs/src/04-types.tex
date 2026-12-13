@@ -5,6 +5,47 @@ Checking is static and \emph{fatal}: a type error is a compile error.
 The type system is small --- scalars, arrays, records, maps, options,
 pointers, functions and \ic{void} --- and mostly structural.
 
+\subsection{Generic declarations and results}
+\label{sec:generics}
+
+A top-level \ic{type} or \ic{def} may bind a nonempty list of distinct
+type parameters. Write all the type arguments at each use, including
+when taking a function as a value. Arguments can themselves be record,
+array, function or generic types. In nested arguments \ic{>>} closes
+two lists; the shift operator in an expression is unchanged.
+
+\begin{lstlisting}
+type Box<T> = { item: T };
+def box<T>(x: T) -> Box<T> { { item: x } };
+let wrap: (str) -> Box<str> = box<str>;
+let nested: Box<Box<str>> = box<Box<str>>(wrap("hello"));
+print(nested.item.item);
+\end{lstlisting}
+
+A use specializes the declaration for its arguments. Each specialization
+is checked just like an ordinary declaration: for example, a body using
+\ic{x < y} requires operands that support that comparison. A parameter
+denotes a type, never a value or a field name. Recursive uses must reach
+a finite set of specializations. As with other aliases, the resulting
+types are structural. A generic declaration is available in its source
+unit, including source modules imported into that unit.
+
+\ic{Result<T, E>} is the union of \ic{Ok<T>} (the record
+\ic{\{ value: T \}}) and \ic{Err<E>} (the record \ic{\{ error: E \}}).
+No import is needed. Use an option for ordinary absence and a result
+when the caller needs to know why an operation failed.
+
+\begin{lstlisting}
+def first<T>(xs: [T]) -> Result<T, str> {
+    if (len(xs) == 0) { return { error: "empty" }; };
+    { value: xs[0] }
+};
+match first<long>([42]) {
+    Ok<long> x => print(x.value),
+    Err<str> e => print(e.error)
+};
+\end{lstlisting}
+
 \subsection{Scalar types}
 
 \begin{center}

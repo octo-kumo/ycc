@@ -18,7 +18,7 @@
 // tests. `w.pixels` is the client area, 4 bytes a pixel, B G R A in memory (the
 // u32 0xAARRGGBB), rows top to bottom, `w.width * 4` bytes apart; whatever the app
 // writes there is on screen after `present`. A program that wants the platform
-// reaches it through `w.win32?.hwnd` or `w.x11?.fd`: exactly one of the two is set.
+// reaches it through `w.win32?.hwnd` or `w.x11?.socket`: exactly one of the two is set.
 //
 // Events are polled, never called back: key (the key's code, Windows' virtual-key
 // numbers on every system), char (a code point, after the keyboard layout), mouse
@@ -35,7 +35,10 @@
 //
 // Everything runs on one thread (the one that opened the window).
 import fs;
+import env;
+import io;
 import ipc;
+import net;
 
 embed GUI_FONT from "gui.font";
 
@@ -112,7 +115,7 @@ type Win32Info = { hwnd: long, hdc: long, hinst: long };
 
 /** The X connection of a window: the socket, the window id and the server's facts. */
 type X11Info = {
-    fd: long, win: long, gc: long, root: long, depth: long,
+    socket: net.Socket, win: long, gc: long, root: long, depth: long,
     atom_protocols: long, atom_delete: long,
     kmin: long, kmax: long, kpk: long, syms: [long],
     rx: [byte], rxn: long, pos: long,      // bytes received; those from `pos` on are not yet used
@@ -1005,7 +1008,7 @@ def w32_pump(w: Window) -> void {
 // map, GetImage) are read through the same receive buffer, with any event that
 // arrives first handled on the way.
 
-let TXB: [byte; 262144] = [0; 262144];
+let TXB: [byte] = [0; 262144];
 let TXP = 0;
 
 def t8(v: long) -> void { TXB[TXP] = v & 255; TXP += 1; };
@@ -1036,11 +1039,9 @@ def tstr(s: str) -> void {
 
 def x_send(x: X11Info, n: long) -> bool {
     let off = 0;
-    let base = ptr_addr(&TXB[0]);
     while (off < n) {
-        let k = os_call("y_os_send", x.fd, base + off, n - off, 16384);
-        if (k == -4) { continue; };
-        if (k <= 0) { x.down = true; return false; };
+        let k = net.write(x.socket, TXB, off, n - off);
+        if (k <= 0) { x.down = true; net.close(x.socket); return false; };
         off += k;
     };
     true
@@ -1092,11 +1093,11 @@ def x_more(x: X11Info, ms: long) -> bool {
             x.rx = x.rx + zeros(x.rx.length);
         };
     };
-    if (!x_readable(x.fd, ms)) { return true; };
-    let n = os_call("y_os_recv", x.fd, ptr_addr(&x.rx[0]) + x.rxn, x.rx.length - x.rxn);
-    if (n == -4) { return true; };
+    if (!x_readable(x.socket.handle, ms)) { return true; };
+    let n = net.read(x.socket, x.rx, x.rxn, x.rx.length - x.rxn);
     if (n <= 0) {
         x.down = true;
+        net.close(x.socket);
         return false;
     };
     x.rxn += n;
@@ -1343,14 +1344,14 @@ def x_title(w: Window, xi: X11Info, title: str) -> void {
 def x_cookie(num: long) -> [byte] {
     let none_b: [byte] = [];
     let path = "";
-    let e = fs.getenv("XAUTHORITY");
+    let e = env.get("XAUTHORITY");
     if (e != none) { path = e!; }
     else {
-        let h = fs.getenv("HOME");
+        let h = env.get("HOME");
         if (h != none) { path = h! + "/.Xauthority"; };
     };
     if (path == "") { return none_b; };
-    let f = fs.read_bytes(path);
+    let f = io.bytes_option(fs.read(path));
     if (f == none) { return none_b; };
     let d = f!;
     let want = tostring(num);
@@ -1380,7 +1381,7 @@ def x_cookie(num: long) -> [byte] {
 };
 
 def x_open(title: str, cw: long, ch: long) -> Window? {
-    let disp = fs.getenv("DISPLAY");
+    let disp = env.get("DISPLAY");
     if (disp == none) { return none; };
     let d = disp!;
     let colon = index_of(d, ":");
@@ -1393,11 +1394,12 @@ def x_open(title: str, cw: long, ch: long) -> Window? {
         i += 1;
     };
     if (i == 0) { return none; };
-    let fd = ipc.connect_unix("/tmp/.X11-unix/X" + tostring(num));
-    if (fd < 0) { return none; };
+    let result = ipc.connect("/tmp/.X11-unix/X" + tostring(num));
+    if let io.Err _ = result { return none; };
+    let opened: net.Connected = result;
     let w = new_window(X11, title, cw, ch);
     let xi: X11Info = {
-        fd: fd, win: 0, gc: 0, root: 0, depth: 24, atom_protocols: 0, atom_delete: 0,
+        socket: opened.value, win: 0, gc: 0, root: 0, depth: 24, atom_protocols: 0, atom_delete: 0,
         kmin: 8, kmax: 255, kpk: 0, syms: [], rx: zeros(XRX_CAP), rxn: 0, pos: 0, maxreq: 65535, down: false
     };
     // the connection setup, with the cookie when there is one
@@ -1416,23 +1418,23 @@ def x_open(title: str, cw: long, ch: long) -> Window? {
         while (k < cookie.length) { TXB[TXP] = cookie[k]; TXP += 1; k += 1; };
         tpad();
     };
-    if (!x_send(xi, TXP)) { ipc.close(fd); return none; };
+    if (!x_send(xi, TXP)) { net.close(xi.socket); return none; };
     // the answer: 8 bytes, then 4 * the length at its end
     let waited = 0;
     while (xi.rxn < 8 && waited < 5000 && !xi.down) {
         x_more(xi, 100);
         waited += 100;
     };
-    if (xi.rxn < 8 || xi.rx[0] != 1) { ipc.close(fd); return none; };
+    if (xi.rxn < 8 || xi.rx[0] != 1) { net.close(xi.socket); return none; };
     let total = 8 + 4 * r16(xi.rx, 6);
     while (xi.rxn < total && waited < 5000 && !xi.down) {
         x_more(xi, 100);
         waited += 100;
     };
-    if (xi.rxn < total) { ipc.close(fd); return none; };
+    if (xi.rxn < total) { net.close(xi.socket); return none; };
     let s = xi.rx[0:total];
     xi.pos = total;
-    if (s[30] != 0) { ipc.close(fd); return none; };         // only little-endian servers
+    if (s[30] != 0) { net.close(xi.socket); return none; };         // only little-endian servers
     let base = r32(s, 12);
     let vlen = r16(s, 24);
     xi.maxreq = r16(s, 26);
@@ -1452,7 +1454,7 @@ def x_open(title: str, cw: long, ch: long) -> Window? {
         if (s[o] == xi.depth && s[o + 1] == 32) { good = true; };
         f += 1;
     };
-    if (!good) { ipc.close(fd); return none; };
+    if (!good) { net.close(xi.socket); return none; };
     xi.win = base | 1;
     xi.gc = base | 2;
     w.x11 = some(xi);
@@ -1472,7 +1474,7 @@ def x_open(title: str, cw: long, ch: long) -> Window? {
     t32(rootvis);
     t32(0x800);                   // CWEventMask
     t32(1 | 2 | 4 | 8 | 64 | 32768 | 131072 | 2097152);
-    if (!x_send(xi, TXP)) { ipc.close(fd); return none; };
+    if (!x_send(xi, TXP)) { net.close(xi.socket); return none; };
     // CreateGC on the window
     TXP = 0;
     t8(55);
@@ -1879,7 +1881,7 @@ def close(w: Window) -> void {
             t16(2);
             t32(x!.win);
             x_send(x!, TXP);
-            ipc.close(x!.fd);
+            net.close(x!.socket);
             x!.down = true;
         };
     };
@@ -1917,11 +1919,11 @@ def redirect_stderr(path: str) -> bool {
         gcall(30, 4);
         return true;
     };
-    let fd = fs.open_file(path, "w");
-    if (fd < 0) { return false; };
-    os_call("y_os_dup2", fd, 2);
-    os_call("y_os_close", fd);
-    true
+    let file = fs.file_option(fs.create(path));
+    if (file == none) { return false; };
+    if (file!.fd == 2) { return true; };
+    let status = os_call("y_os_dup2", file!.fd, 2);
+    fs.close(file!) == none && status >= 0
 };
 
 /** Save the window's pixels as a binary PPM (P6) file: what a frame looks like, for a person. */
@@ -1935,5 +1937,5 @@ def write_ppm(w: Window, path: str) -> bool {
         o += w.pixels[i * 4];
         i += 1;
     };
-    fs.write_bytes(path, o)
+    io.succeeded(fs.write(path, o))
 };

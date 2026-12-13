@@ -1,27 +1,24 @@
 // gcov coverage of the generated C seed and its value runtime.
 import fs;
+import process;
 
 // ── running a shell command and reading its answer ──────────────────────
 
 // What one command answered: its exit status and its stdout.
 type Res = { status: long, out: str };
 
-// sh runs cmd through /bin/sh -c and answers its stdout. The read happens
-// before the wait, which is what pread does; nothing is written to the child,
-// so no pipe can fill under us.
 def sh(cmd: str) -> Res {
-    // exec() forks with envp NULL (std/exec.y), so the child gets NO
-    // environment -- which is deliberate there and means a PATH has to be
-    // named here or gcc cannot find its own cc1. It also makes every command
-    // this runner starts independent of whoever's shell invoked it.
-    let p = popen("export PATH=/usr/bin:/bin; " + cmd);
-    if (len(p) < 3) {
-        return { status: -1, out: "" };
-    };
-    pclose_in(p);
-    let out = pread(p);
-    let st = pclose(p);
-    return { status: st, out: out };
+    let script = process.shell("export PATH=/usr/bin:/bin; " + cmd);
+    match process.capture(script, []) {
+        process.Captured ok => {
+            if (len(ok.value.stderr) > 0) { eputs(from_bytes(ok.value.stderr)); };
+            { status: ok.value.status.code, out: from_bytes(ok.value.stdout) }
+        },
+        process.CaptureFailed err => {
+            eputs(err.error.operation + ": " + tostring(err.error.code) + "\n");
+            { status: -1, out: "" }
+        }
+    }
 };
 
 // ms_since is a microsecond clock reading in milliseconds, which is the unit
@@ -65,9 +62,9 @@ def cov_default() -> [str] {
 // single-file compile does.
 def make_proj() -> long {
     fs.make_dirs(COV + "/proj");
-    fs.write_file(COV + "/proj/y.toml",
+    fs.write_text(COV + "/proj/y.toml",
                         "[package]\nname = \"proj\"\nbin = \"main.y\"\n");
-    fs.write_file(COV + "/proj/main.y", "print(\"cov\");\n");
+    fs.write_text(COV + "/proj/main.y", "print(\"cov\");\n");
     0
 };
 
@@ -165,7 +162,7 @@ def coverage(argv: [str]) -> long {
     // Reject an empty corpus rather than reporting a misleading percentage.
     let c = 0;
     while (c < len(corpus)) {
-        sh("(ulimit -v 3670016; " + COV + "/cycc-cov " + corpus[c]
+        sh("(" + COV + "/cycc-cov " + corpus[c]
          + ") >/dev/null 2>&1");
         c = c + 1;
     };

@@ -36,7 +36,7 @@ def did_open(uri: str, text: str, version: long) -> { str => json.Val } {
     td["version"] = json.num(version);
     td["text"] = json.str(text);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
+    p["textDocument"] = json.object(td);
     p
 }
 
@@ -47,9 +47,9 @@ def at(line: long, character: long) -> json.Val {
     let td = json.obj();
     td["uri"] = json.str(URI);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
-    p["position"] = json.jobj(posn);
-    json.jobj(p)
+    p["textDocument"] = json.object(td);
+    p["position"] = json.object(posn);
+    json.object(p)
 }
 
 // A JSON null. json.Val is a union, so `if let json.Null _ = v` is the whole
@@ -75,7 +75,7 @@ def ask(st: State, id: long, method: str, p: json.Val) -> json.Val {
     let raw = dispatch.doc_request(st, json.num(id), method, serve.params_of(p));
     let got = json.parse(raw);
     let out = json.nul();
-    if is_some(got) { out = json.jobj(got!); };
+    if let json.Document doc = got { out = doc.value; };
     field(out, "result")
 }
 

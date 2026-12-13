@@ -7,14 +7,10 @@
 //   ... httpc.get(port, "/api/stats") ...
 //   let code = srv.stop(srv.pid);            // 143 = 128 + SIGTERM
 //
-// ── why it is not net.listen_http ─────────────────────────────────────
+// ── why it is not http_server.serve ───────────────────────────────────
 //
-// `net.listen_http` is one line and it works, but two things about it
-// decide the shape of this module:
-//
-//   * It **never returns** and there is no shutdown path, so a program that joins it hangs for ever. The answer is
-//     fork + `syscall(62, pid, 15)`, and that is what srv.start does.
-//     stop() is the kill, and the child's 143 is what comes back.
+//   * The dashboard needs to stop from another process, independently of
+//     request counts. srv.start forks; srv.stop signals the child.
 //
 //   * Its handler is `(str) -> str`, so every request allocates: the head
 //     is a fresh string, the response is another one, and the arena never

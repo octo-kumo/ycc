@@ -5,6 +5,7 @@
 // comes from t412_zlib.ref.py, which builds the same inputs independently and
 // checks with Python's own zlib that each corrupt stream is refused there too.
 import fs;
+import io;
 import zlib;
 import crypto;
 
@@ -69,7 +70,7 @@ def le32(b: [byte], p: long) -> long {
 };
 
 let ins = inputs();
-let blob = fs.read_bytes("test/data/zlib/fixtures.bin")!;
+let blob = io.bytes_option(fs.read("test/data/zlib/fixtures.bin"))!;
 
 print("decode");
 let p = 0;

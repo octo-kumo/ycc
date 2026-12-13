@@ -39,15 +39,14 @@ import serve from "./serve.y";
 // be written here, in the parent, before the child is created.
 //
 // It is safe here because nothing in this function can exit: json.parse is
-// tolerant (it returns none rather than raising), and the rest is field reads
+// tolerant (it returns a failure rather than raising), and the rest is field reads
 // and map assignments. That is the property that makes fork-per-request work at
 // all -- the parent must be unkillable, and this is the only code it runs.
 //
 // Returns true when the client has sent `exit` and the loop should stop.
 def apply_state(st: State, raw: str) -> bool {
-    let parsed = json.parse(raw);
-    if (!is_some(parsed)) { return false; }
-    let msg = json.jobj(parsed !);
+    let msg = json.nul();
+    if let json.Document doc = json.parse(raw) { msg = doc.value; } else { return false; };
     let method = msg_method(msg);
     let p = msg_params(msg);
     if (method == "initialize") {
@@ -88,40 +87,18 @@ def apply_state(st: State, raw: str) -> bool {
 // is how a client sends a notification-shaped thing that expects no answer --
 // so a null id counts as absent, which is the safe reading.
 def msg_id(msg: json.Val) -> json.Val? {
-    let out: json.Val? = none;
-    if let json.JObj j = msg {
-        let m = j.members;
-        let got = m["id"];
-        if is_some(got) {
-            let v = got !;
-            if (!json.is_null(v)) { out = some(v); }
-        }
-    };
-    out
+    let id = json.field(msg, "id");
+    if (id != none && json.is_null(id!)) { return none; };
+    id
 }
 
 def msg_method(msg: json.Val) -> str {
-    let name = "";
-    if let json.JObj j = msg {
-        let m = j.members;
-        let got = m["method"];
-        if is_some(got) {
-            let v = got !;
-            let t = json.as_str(v);
-            if is_some(t) { name = t !; }
-        }
-    };
-    name
+    json.get_str(msg, "method", "")
 }
 
 def msg_params(msg: json.Val) -> { str => json.Val } {
-    let out: { str => json.Val } = {};
-    if let json.JObj j = msg {
-        let m = j.members;
-        let got = m["params"];
-        if is_some(got) { out = serve.members_of(got !); }
-    };
-    out
+    if let some(p) = json.field(msg, "params") { return serve.members_of(p); };
+    json.obj()
 }
 
 // ── notifications ───────────────────────────────────────────────────────

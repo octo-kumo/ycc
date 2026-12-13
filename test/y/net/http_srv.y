@@ -9,13 +9,19 @@
 // (Connection: close), /quit (the server ends). It prints "ready" once
 // it listens.
 import net;
+import io;
 
 let port = tolong(argv()[1])!;
 let conns = 0;
 let quit = false;
+let drops = 0;
 
-def reply(fd: long, status: str, extra: str, body: str) -> long {
-    net.send_str(fd, "HTTP/1.1 " + status + "\r\n" + extra + "Content-Length: " + tostring(len(body)) + "\r\n\r\n" + body)
+def send(fd: net.Socket, text: str) -> bool {
+    io.succeeded(io.write_all(net.writer(fd), bytes(text)))
+};
+
+def reply(fd: net.Socket, status: str, extra: str, body: str) -> bool {
+    send(fd, "HTTP/1.1 " + status + "\r\n" + extra + "Content-Length: " + tostring(len(body)) + "\r\n\r\n" + body)
 };
 
 // The value of header `name` in a request head ("" when absent).
@@ -29,14 +35,16 @@ def header_of(head: str, name: str) -> str {
 };
 
 // Serve one connection until the client closes it (or asks to).
-def serve(fd: long) {
-    conns = conns + 1;
+def serve(fd: net.Socket) {
+    conns++;
+    let requests = 0;
+    let chunk: [byte] = [0; 4096];
     let buf = "";
     let go = true;
     while (go && !quit) {
         while (index_of(buf, "\r\n\r\n") < 0 && go) {
-            let more = net.recv_str(fd, 4096);
-            if (more == none) { go = false; } else { buf = buf + more!; };
+            let n = net.read(fd, chunk, 0, len(chunk));
+            if (n <= 0) { go = false; } else { buf += from_bytes(chunk[0:n]); };
         };
         if (go) {
             let end = index_of(buf, "\r\n\r\n");
@@ -48,16 +56,51 @@ def serve(fd: long) {
             let nv = tolong(header_of(head, "content-length"));
             if (nv != none) { n = nv!; };
             while (len(buf) < n && go) {
-                let more = net.recv_str(fd, 4096);
-                if (more == none) { go = false; } else { buf = buf + more!; };
+                let got = net.read(fd, chunk, 0, len(chunk));
+                if (got <= 0) { go = false; } else { buf += from_bytes(chunk[0:got]); };
             };
+            if (!go) { break; };
+            requests++;
             let body = buf[0:n];
             buf = buf[n:len(buf)];
             let path = head.split(" ")[1];
             if (path == "/hello") { reply(fd, "200 OK", "", "hello world"); }
             else if (path == "/chunked") {
-                net.send_str(fd, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n4;ext=1\r\ndefg\r\n1\r\nh\r\n0\r\nX-Trailer: t\r\n\r\n");
+                send(fd, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n4;ext=1\r\ndefg\r\n1\r\nh\r\n0\r\nX-Trailer: t\r\n\r\n");
             }
+            else if (path == "/large") {
+                reply(fd, "200 OK", "", "abc".repeat(32768));
+            }
+            else if (path == "/short") {
+                send(fd, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc");
+                go = false;
+            }
+            else if (path == "/bad-length") {
+                send(fd, "HTTP/1.1 200 OK\r\nContent-Length: 9223372036854775808\r\n\r\n");
+                go = false;
+            }
+            else if (path == "/bad-size") {
+                send(fd, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0oops\r\n\r\n");
+                go = false;
+            }
+            else if (path == "/bad-end") {
+                send(fd, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcd\r\n0\r\n\r\n");
+                go = false;
+            }
+            else if (path == "/short-trailer") {
+                send(fd, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nTrailer: cut\r\n");
+                go = false;
+            }
+            else if (path == "/retry") {
+                if (requests > 1) { go = false; }
+                else { reply(fd, "200 OK", "", "recovered"); };
+            }
+            else if (path == "/drop" || path == "/partial-head") {
+                drops++;
+                if (path == "/partial-head") { send(fd, "HTTP/1.1 20"); };
+                go = false;
+            }
+            else if (path == "/drops") { reply(fd, "200 OK", "", tostring(drops)); }
             else if (path == "/redirect") { reply(fd, "302 Found", "Location: /hello\r\n", ""); }
             else if (path == "/sredirect") {
                 reply(fd, "302 Found", "Location: /hdrs\r\n", "");
@@ -98,14 +141,15 @@ def serve(fd: long) {
             if (header_of(head, "connection").lower() == "close") { go = false; };
         };
     };
-    net.close_fd(fd);
+    net.close(fd);
 };
 
-let lfd = net.socket_tcp();
-if (net.bind_tcp(lfd, port) != 0) { exit(2); };
-net.listen_fd(lfd, 8);
+let listener = net.listen(port, 8);
+if let io.Err err = listener { print(err.error); exit(2); };
+let lfd: net.Connected = listener;
 puts("ready\n");
 while (!quit) {
-    let c = net.accept_tcp(lfd);
-    if (c >= 0) { serve(c); };
+    let conn: net.Connected = net.accept(lfd.value);
+    serve(conn.value);
 };
+net.close(lfd.value);

@@ -1,13 +1,7 @@
 import tui;
 // term_test.y -- the self-test for std tui's terminal half.
 //
-// Run it the way it is meant to be run, from examples/_toolkit/:
-//
-//     (ulimit -S -v 3670016; \
-//      ../../refs/ycc.ref term_test.y -o /tmp/tt && \
-//      `ytest pty-test` /tmp/tt 31 97) </dev/null
-//
-// `ytest pty-test` forks a pty, sets a 31x97 window on it, runs /tmp/tt on
+// `ytest pty-test` forks a pty, sets a 31x97 window on it, runs this on
 // the slave, and feeds it keystrokes on the master in response to the
 // `<<FEED ..>>` markers this program prints. ioctl(TCGETS) returns ENOTTY on
 // a pipe, so there is no honest way to test a terminal module outside a pty;

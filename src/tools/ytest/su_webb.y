@@ -5,10 +5,6 @@
 // DevTools and checks ?ytest=1, stdin, IndexedDB persistence, pause_hidden,
 // the start overlay, files.bin and the feature check.
 //
-// The browser cannot run under ytest's 3.5 GiB address-space cap (Chromium
-// reserves far more virtual memory than it uses) unless a systemd-run --user
-// memory scope is available.  When it is not, each case is
-// skipped with that reason; make web-browser is a by-hand target.
 import fs;
 import yt;
 import yc;
@@ -54,8 +50,7 @@ def init() {
         c.cwd = yc.ROOT;
         c.merge = true;
         c.timeout = 60 * yt.SCALE;
-        // A browser reserves far more ADDRESS SPACE than it uses; it runs
-        // it under a MemoryMax cgroup, not RLIMIT_AS.  No virtual cap here.
+        // Chromium reserves a large virtual address space.
         c.mem_kb = 0;
         let r = yt.run(c);
         fs.remove_all(ud);

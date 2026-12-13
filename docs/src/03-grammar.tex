@@ -10,7 +10,7 @@ namespace alias:
 
 \begin{lstlisting}
 import util from "./util.y";   // util.f(...) addresses defs of util.y
-import fs;                     // a module by name: fs.read_file(...)
+import fs;                     // a module by name: fs.read_text(...)
 \end{lstlisting}
 
 \noindent An \ic{export \{ a, b \}} clause, when present, lists what a
@@ -32,9 +32,9 @@ the module, and anything after it on that line is dropped --- a second
 statement written there never runs, so do not put one there.
 
 A module imported by name keeps its own scope. Its top-level \ic{def}s
-and \ic{let}s are reached as \ic{fs.read\_file}, never bare, so they
+and \ic{let}s are reached as \ic{fs.read\_text}, never bare, so they
 cannot collide with the program's names: a program may define its own
-\ic{exists}, or \ic{let cwd = fs.cwd();}. Inside the module its own
+\ic{exists}, or \ic{let found = fs.exists(".");}. Inside the module its own
 names are bare, and they come before the program's. A binding named
 like the module hides it where it is in scope: after
 \ic{let fs = \{st: 1\};}, \ic{fs.st} is that record's field. Its type
@@ -220,9 +220,11 @@ Git runs through \ic{/bin/sh} with the compiler's environment.
 \begin{align*}
 \ty{declaration} ::={}& \ic{let}~\ty{name}~[\ic{:}~\ty{type}]~\ic{=}~\ty{expr}~\ic{;} \\
   |~& \ic{const}~\ty{name}~[\ic{:}~\ty{type}]~\ic{=}~\ty{expr}~\ic{;} \\
-  |~& \ic{def}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~[\ic{->}~\ty{type}]~\ty{block} \\
+  |~& \ic{def}~\ty{name}~[\ty{typeParams}]~\ic{(}~\ty{params}~\ic{)}~[\ic{->}~\ty{type}]~\ty{block} \\
   |~& \ic{ndef}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~\ic{->}~\ty{type}~[\ic{=}~\ic{label}]~\ic{;} \\
-  |~& \ic{type}~\ty{name}~\ic{=}~\ty{type}~\ic{;}                && \text{(alias)}
+  |~& \ic{type}~\ty{name}~[\ty{typeParams}]~\ic{=}~\ty{type}~\ic{;} && \text{(alias)}\\
+\ty{typeParams} ::={}& \ic{<}~\ty{name}~\{,\ty{name}\}~\ic{>}\\
+\ty{typeArgs} ::={}& \ic{<}~\ty{type}~\{,\ty{type}\}~\ic{>}
 \end{align*}
 
 \ty{params} is a comma-separated list of \ty{name}~\ic{:}~\ty{type},
@@ -329,6 +331,7 @@ print(hash2("abc", "abd") < 0);
 \ty{type} ::={}& \ic{long} \mid \ic{int} \mid \ic{byte} \mid \ic{bool}
               \mid \ic{float} \mid \ic{str} \mid \ic{bigint} \mid \ic{void} \\
   |~& \ic{mutex} \mid \ic{sem}                   && \text{(Section~\ref{sec:builtin-threads})}\\
+  |~& [\ty{name}~\ic{.}]~\ty{name}~[\ty{typeArgs}] && \text{(alias)}\\
   |~& \ic{[}~\ty{type}~\ic{]}                    && \text{(heap array)}\\
   |~& \ic{[}~\ty{type}~\ic{;}~\ty{nat}~\ic{]}   && \text{(fixed array)}\\
   |~& \ty{type}~\ic{?}                           && \text{(option)}\\
@@ -387,8 +390,9 @@ def area(s: Shape) -> float { ... };
   |~& \ty{expr}~\ic{;} \\
   |~& \ty{assignment}~\ic{;} \\
   |~& \ic{return}~[\ty{expr}]~\ic{;} \\
-  |~& \ic{break}~\ic{;} \\
-  |~& \ic{continue}~\ic{;} \\
+  |~& \ic{defer}~(\ty{call}~\ic{;} \mid \ty{block}) \\
+  |~& \ic{break}~[\ty{name}]~\ic{;} \\
+  |~& \ic{continue}~[\ty{name}]~\ic{;} \\
   |~& \ty{block} \\
   |~& \ic{if}~\ic{(}~\ty{expr}~\ic{)}~\ty{block}~[\ic{else}~(\ty{block} \mid \ty{statement})] \\
   |~& \ic{if}~\ic{let}~\ty{pattern}~\ic{=}~\ty{expr}~\ty{block}
@@ -438,13 +442,39 @@ are local to their loops --- reading one afterward is
 \noindent \ic{break} leaves the innermost enclosing loop and
 \ic{continue} starts its next turn: \ic{continue} in a C-style
 \ic{for} runs the step first, and in a \ic{foreach} or a
-\ic{for x in a..b} it takes the next element. A loop nested inside
-another is left alone, so \ic{break} never leaves more than one. Either
+\ic{for x in a..b} it takes the next element. To target an enclosing
+range or collection loop, name its variable: \ic{break x} or
+\ic{continue x}. Either
 word outside a loop is the error \ic{'break' outside of a loop}, and
 either inside a \ic{def} nested in a loop is \ic{'break' cannot cross
 a function boundary} --- a closure is a function of its own, so there is
 no loop in it to leave. The \ic{;} may be left out before the
 \ic{\{\}} closing a block, as after \ic{return}.
+
+\paragraph{Lexical cleanup.}
+\ic{defer close(file);} registers a call for the end of the current block.
+Use \ic{defer \{ ... \}} for several statements. Names bind at the
+\ic{defer}; the whole action, including argument evaluation, runs at
+exit and sees subsequent changes to those bindings. The action's value
+is discarded. A top-level action runs at the end of that unit's execution.
+
+Only actions reached on the current path run, most recent first. The
+block value or return expression is evaluated before cleanup. A
+\ic{return}, a failed \ic{try}, \ic{break} or \ic{continue} runs the
+actions of every block it leaves; a loop body gets a fresh set on each
+turn. An action may have its own loops and functions, but cannot jump
+out of itself or propagate an error. A process exit or trap does not
+unwind blocks.
+
+\begin{lstlisting}
+def example() -> long {
+    let n = 1;
+    defer print(n);      // prints 3
+    defer { n += 1; }
+    n = 2;
+    return n;            // returns 2
+}
+\end{lstlisting}
 
 \noindent \ic{if let}~\ty{pattern}~\ic{=}~\ty{expr}~\ty{block} is the
 pattern form of \ic{if} (Section~\ref{sec:type-unions}): the block runs when
@@ -466,7 +496,7 @@ match. The binding is in scope in the block only.
 
 \begin{align*}
 \ty{primary} ::={}& \ty{long} \mid \ty{float} \mid \ty{string}
-     \mid \ic{true} \mid \ic{false} \mid \ty{name} \\
+     \mid \ic{true} \mid \ic{false} \mid \ty{name}~[\ty{typeArgs}] \\
   |~& \ic{(}~\ty{expr}~\ic{)} \mid \ic{(}~\ic{)} \mid \ty{block}
        \mid \ic{(}~\ty{expr}~\ic{,}~\ty{expr}~\{,\ty{expr}\}~\ic{)} \\
   |~& \ic{[}~[\ty{expr}~\{,\ty{expr}\}]~\ic{]}
@@ -510,13 +540,34 @@ fixed array of \ty{n} elements --- a \ic{[T; N]}, not a \ic{[T]}
 \begin{align*}
 \ty{postfix} ::={}& \ty{primary}
    ~\{~\ic{(}~[\ty{args}]~\ic{)} \mid \ic{[}~\ty{expr}~\ic{]}
-   \mid \ic{[}~\ty{expr}\,?\ic{:}\,\ty{expr}\,?~\ic{]} \mid \ic{.}~\ty{name} \\
+   \mid \ic{[}~\ty{expr}\,?\ic{:}\,\ty{expr}\,?~\ic{]} \mid \ic{.}~\ty{name}~[\ty{typeArgs}] \\
  &\quad \mid \ic{?.}~\ty{name} \\
  &\quad \mid \ic{?.}~\ic{[}~\ty{expr}\,?\ic{:}~\ty{expr}\,?~\ic{]}
    \mid \ic{!} \mid \ic{++} \mid \ic{--}~\} \\
 \ty{unary} ::={}& [\ic{!} \mid \ic{-} \mid \ic{\textasciitilde{}} \mid \ic{*} \mid \ic{\&}
-   \mid \ic{++} \mid \ic{--}]~\ty{postfix}
+   \mid \ic{++} \mid \ic{--} \mid \ic{try}]~\ty{postfix}
 \end{align*}
+
+\paragraph{Error propagation.}
+In a function declared to return \ic{Result<U, E>}, \ic{try e} evaluates
+a \ic{Result<T, E>} once. On success it yields the \ic{value} of type
+\ic{T}; on failure it immediately returns the \ic{error} variant,
+running pending cleanups. The two success types can differ. The error
+types must agree. The check is structural: the union of
+\ic{\{ value: T \}} and \ic{\{ error: E \}} also works. Postfix
+operators bind more tightly, so write \ic{(try load()).name} to access
+a field of the success value.
+
+\begin{lstlisting}
+def positive(n: long) -> Result<long, str> {
+    if (n <= 0) { return { error: "not positive" }; }
+    { value: n }
+}
+def describe(n: long) -> Result<str, str> {
+    let value = try positive(n);
+    { value: tostring(value) }
+}
+\end{lstlisting}
 
 \noindent Postfix \ic{e!} unwraps an option: it is exactly
 \ic{unwrap(e)} (Section~\ref{sec:builtin-option}) and, like every
@@ -553,15 +604,38 @@ parenthesising one expression, \ic{(e)}, is still just \ic{e}.
 sigil is the word \ic{json} immediately followed by \ic{\{} or \ic{[} on
 the same line, with no space between. Inside, a bare \ic{\{} is always an
 object and a bare \ic{[} always an array (not a Y block or an index), an
-object key is a string literal, the scalars are a string, a number (with
-an optional leading \ic{-}), \ic{true}, \ic{false} and \ic{null}, and
-\ic{json\{} and \ic{json[} may nest. The literal desugars to the
-constructors of \ic{std/json.y}: a top-level \ic{json\{} is the bare
-\ic{\{str => Val\}} map \ic{json.stringify} takes, an object nested in
-another value is wrapped with \ic{json.jobj}, an array is always
-\ic{json.jarr}, and the scalars are \ic{json.str}, \ic{json.numtext}
-(which keeps the literal's own text), \ic{json.boolean} and \ic{json.nul}
-(Section~\ref{sec:builtin-json}).
+object key is a string literal or an identifier, and scalars are strings,
+numbers, \ic{true}, \ic{false} and \ic{null}. Nested objects and arrays
+need no further sigil. A variable or parenthesized Y expression in a value
+position is encoded automatically. The result is always a \ic{json.Val},
+including a top-level object (Section~\ref{sec:builtin-json}).
+On such a value, \ic{doc.name}, \ic{doc["name"]} and \ic{doc[0]} return
+\ic{json.Val?}. Missing keys and invalid indices give \ic{none}; JSON null
+is a present value.
+
+\paragraph{Typed JSON conversion.} With \ic{import json;},
+\ic{json.encode(x)} converts a Y value to \ic{json.Val}; use
+\ic{json.encode<T>(x)} to specify the type. \ic{json.stringify(x)}
+accepts the same values and returns text.
+\ic{json.decode<T>(v)} checks a JSON value and returns either
+\ic{\{value: T\}} or \ic{\{error: json.DecodeError\}}. The error identifies
+the path and expected type. Record keys are matched by name; extra keys are
+ignored, missing optional fields become \ic{none}, and a missing required
+field fails. Options encode as their payload or JSON null. Supported shapes
+are records, variable-length arrays, string-keyed maps, options, strings,
+booleans, bytes, longs and floats. A byte outside 0--255 is an error, not
+a truncation. Recursive shapes and unsupported types are compile-time errors.
+\begin{verbatim}
+import json;
+type User = { name: str, active?: bool };
+type Decoded = { value: User };
+type Failed = { error: json.DecodeError };
+let doc = json{name: "Ada", id: 42};
+match json.decode<User>(doc) {
+    Decoded {value} => print(json.stringify(json.encode<User>(value))),
+    Failed {error} => eputs(error.path + ": expected " + error.expected)
+};
+\end{verbatim}
 
 \subsection*{Operator precedence}
 

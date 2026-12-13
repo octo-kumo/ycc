@@ -1,5 +1,6 @@
 // tools/keyserver/proto.y -- length-prefixed messages and the transcript.
 import net;
+import io;
 import crypto;
 
 def be32(v: long) -> [byte] { crypto.be_bytes(v, 4) };
@@ -47,38 +48,19 @@ def get_bytes(b: [byte], at: long) -> { b: [byte], next: long } {
     { b: b[at + 4:at + 4 + n], next: at + 4 + n }
 };
 
-def send_msg(fd: long, b: [byte]) -> bool {
-    let wire: [byte] = [];
-    wire += be32(len(b));
+def send_msg(peer: net.Socket, b: [byte]) -> bool {
+    let wire = be32(len(b));
     wire += b;
-    let s = from_bytes(wire);
-    let off = 0;
-    while (off < len(s)) {
-        let n = net.send_str(fd, s[off:]);
-        if (n <= 0) { return false; };
-        off += n;
-    };
-    true
+    io.succeeded(io.write_all(net.writer(peer), wire))
 };
 
-def read_exact(fd: long, n: long) -> [byte]? {
-    let out: [byte] = [];
-    while (len(out) < n) {
-        let s = net.recv_str(fd, n - len(out));
-        if (s == none) { return none; };
-        let b = bytes(s!);
-        if (len(b) == 0) { return none; };
-        out += b;
-    };
-    some(out)
-};
-
-def recv_msg(fd: long) -> [byte]? {
-    let h = read_exact(fd, 4);
+def recv_msg(peer: net.Socket) -> [byte]? {
+    let src = net.reader(peer);
+    let h = io.bytes_option(io.read_exact(src, 4));
     if (h == none) { return none; };
     let n = u32(h!, 0);
     if (n > 65536) { return none; };
-    read_exact(fd, n)
+    io.bytes_option(io.read_exact(src, n))
 };
 
 def transcript(user: str, release: str, cpub: [byte], spub: [byte],

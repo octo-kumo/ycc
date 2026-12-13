@@ -3,10 +3,10 @@
 // types.y, arch_x64.y, asm.y and native.y all call target_is_windows(). ycc.y
 // imports it in the same place, for the same reason -- a path import is
 // flattened, so the binding has to exist before the reader is compiled.
+import io;
 import wintgt from "../../y/target.y";
 import tags from "../../y/tags.y";
 import lexer from "../../y/lexer.y";
-import parser from "../../y/parser.y";
 import types from "../../y/types.y";
 import rename from "../../y/rename.y";
 import lint from "../../y/lint.y";
@@ -14,6 +14,7 @@ import native from "../../y/native.y";
 import metapass from "../../y/meta.y";
 import tov from "../../y/target_overlay.y";
 import json;
+import path;
 import scan from "./scan.y";
 import xref from "./xref.y";
 
@@ -26,12 +27,7 @@ type Finding = { msg: str, line: long, col: long, kind: long, file: str, code: s
 const SEV_ERROR = 1;
 const SEV_WARNING = 2;
 
-// The checker binds a program's externs: the prelude's readline, exec's exec,
-// and every library unit's exports under its namespace (`fs.cwd`, `json.Val`'s
-// functions). native.unit_externs is the compiler's own answer, used as is: a
-// copy here bound only prelude and exec, which was right while library modules
-// were spliced from source, and made every `fs.` name undefined once they
-// became units of the std pack.
+// Use the compiler's own bindings for readline and qualified library names.
 def externs_for(su: [Unit], snames: [str]) -> [Sym] {
     unit_externs(su, snames, [], []).ext
 }
@@ -109,16 +105,16 @@ def missing_imports(text: str, dir: str, path: str) -> [Finding] {
 def context_entry(dir: str) -> str {
     let at = source_path(dir);
     while (true) {
-        let config = fs.read_file(at + "/.ycontext");
+        let config = io.text_option(fs.read_text(at + "/.ycontext"));
         if (config != none) {
             let entry = trim(config!);
             if (entry != "") {
-                let full = source_path(fs.path_join(at, entry));
+                let full = source_path(path.join(at, entry));
                 if (fs.is_file(full)) { return full; };
             };
             return "";
         };
-        let parent = fs.path_dirname(at);
+        let parent = path.dirname(at);
         if (parent == at) { return ""; };
         at = parent;
     };
@@ -133,28 +129,28 @@ def document_file(o: Origin, path: str) -> long {
     -1
 };
 
-def document_resolve(src: str, dir: str, path: str, pack: str) -> Resolved {
+def document_resolve(src: str, dir: str, file: str, pack: str) -> Resolved {
     let entry = context_entry(dir);
     set_meta_pack(pack);
     // An open NAME.TARGET.y is analysed for its own target, with the base
     // merged (the compiler's resolver does the merge; this just says which
     // target). The target is put back before every return.
-    let ovt = tov.tov_overlay_target(path);
+    let ovt = tov.tov_overlay_target(file);
     let saved_target = res_target;
     if (ovt != "") { res_target = ovt; };
-    if (entry != "" && entry != source_path(path)) {
-        set_source_overlay(path, src);
+    if (entry != "" && entry != source_path(file)) {
+        set_source_overlay(file, src);
         metapass.meta_begin();
-        let nr = native_resolve_x(fs.read_file(entry)!, fs.path_dirname(entry), 0, entry);
+        let nr = native_resolve_x(io.text_option(fs.read_text(entry))!, path.dirname(entry), 0, entry);
         metapass.mg_set(false);
         set_source_overlay("", "");
-        if (document_file(nr.origin, path) >= 0) {
+        if (document_file(nr.origin, file) >= 0) {
             res_target = saved_target;
             return nr;
         };
     };
     metapass.meta_begin();
-    let nr = native_resolve_x(src, dir, 0, path);
+    let nr = native_resolve_x(src, dir, 0, file);
     metapass.mg_set(false);
     res_target = saved_target;
     nr
@@ -225,7 +221,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
     // are in the user's buffer, at positions they can see.
     let rp2 = scan.repair(nr.src);
     let toks = lexer.tokenize(rp2.text);
-    let ast = parser.parse_program(toks);
+    let ast = native.parse_resolved(toks, nr);
 
     // strip_ns + rename are the two passes compile_unit runs before the
     // checker; both are exported, so the pipeline can be driven directly.
@@ -257,9 +253,9 @@ const FINDING_FRAME = "\nYLSFINDINGS1\n";
 def finding_text(findings: [Finding]) -> str {
     let rows: [json.Val] = [];
     foreach (f in findings) {
-        rows += json.jarr([json.str(f.msg), json.num(f.line), json.num(f.col), json.num(f.kind), json.str(f.file), json.str(f.code)]);
+        rows += json.array([json.str(f.msg), json.num(f.line), json.num(f.col), json.num(f.kind), json.str(f.file), json.str(f.code)]);
     };
-    json.stringify_val(json.jarr(rows), 0)
+    json.stringify(json.array(rows))
 };
 
 def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Finding] {
@@ -271,23 +267,24 @@ def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Findin
     let wfd = pf[0] >>> 32;
     let pid = syscall(57);
     if (pid == 0) {
-        fs.close_file(rfd);
+        fs.close(fs.from_fd(rfd));
         syscall(33, wfd, 1);
-        if (wfd != 1) { fs.close_file(wfd); };
+        if (wfd != 1) { fs.close(fs.from_fd(wfd)); };
         let findings = diagnose_raw(text, dir, path, pack, wlevel);
-        fs.write_text(1, FINDING_FRAME + finding_text(findings));
+        fs.write_all(fs.from_fd(1), bytes(FINDING_FRAME + finding_text(findings)));
         syscall(231, 0);
     };
-    fs.close_file(wfd);
-    let output = fs.read_all(rfd);
-    fs.close_file(rfd);
+    fs.close(fs.from_fd(wfd));
+    let input = fs.from_fd(rfd);
+    let frame = io.bytes_option(fs.read_all(input));
+    fs.close(input);
+    let output = if (frame == none) { "" } else { from_bytes(frame!) };
     let status = if (pid < 0) { -1 } else { wait_pid(pid) };
     let start = last_index_of(output, FINDING_FRAME);
     if (status == 0 && start >= 0) {
-        let value = json.parse_val(output[start + len(FINDING_FRAME):]);
-        if (value != none) {
+        if let json.Document doc = json.parse(output[start + len(FINDING_FRAME):]) {
             let findings: [Finding] = [];
-            foreach (row in json.as_arr(value!)!) {
+            foreach (row in json.as_arr(doc.value)!) {
                 let fields = json.as_arr(row)!;
                 findings += { msg: json.as_str(fields[0])!, line: json.as_long(fields[1])!,
                     col: json.as_long(fields[2])!, kind: json.as_long(fields[3])!, file: json.as_str(fields[4])!, code: json.as_str(fields[5])! };
@@ -372,7 +369,7 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
             // whichever module's lines happen to sit at that number. That is what
             // the first version of this did, and it produced exactly one name,
             // attributed to the wrong file.
-            let ast = parser.parse_program(lexer.tokenize(nr.src));
+            let ast = native.parse_resolved(lexer.tokenize(nr.src), nr);
             // the units first, and the front half as diagnose runs it
             let units = std_units(nr.std, pack);
             let xt = unit_externs(units, nr.std, [], nr.pkgs);

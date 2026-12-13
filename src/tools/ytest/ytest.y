@@ -245,7 +245,7 @@ def timing_report(t0: long) {
         };
     };
     fs.make_dirs(yc.ROOT + "/_check");
-    fs.write_file(yc.ROOT + "/_check/ytest-times.txt", join(out, "\n") + "\n");
+    fs.write_text(yc.ROOT + "/_check/ytest-times.txt", join(out, "\n") + "\n");
     print("  (every case and check: _check/ytest-times.txt)");
 };
 

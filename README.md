@@ -228,6 +228,8 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 
 ```console
 $ make help             # every target
+$ make fixture MATCH=json  # matching native fixtures, using current sources
+$ make dev SUITES=net   # selected suites using the native compiler
 $ make test             # the 15 fast suites
 $ make test-slow        # the 16 slow suites
 $ make test-all         # all 31
@@ -240,10 +242,9 @@ The first test run blesses the `./ycc` you built as the reference compiler
 (`refs/ycc.ref`), which later builds are compared against. Some suites need
 extra tools (qemu for `kernel`/`os`/`aarch64`, Node for `web`, an X server or
 Xvfb for `gui`) and skip without them. Windows executables are tested on a
-real Windows machine (`make pe-test`, configured by `pe-vm.conf.example`).
+real Windows machine ([PE gates and VM startup](docs/TARGETS.md#running-the-pe-gates-on-the-device-lab-vm)).
 
-Every build and test runs under a 4 GB address-space cap
-(`test/sh/capped.sh`).
+Set `YMEM_KB` to opt into a per-command address-space limit in `ytest`.
 
 The project benchmark uses GNU `time` to measure wall time, peak RSS,
 and executable size for a local two-dependency build. Each round starts

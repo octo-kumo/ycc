@@ -23,6 +23,7 @@
 // 973 and 5,499 ms, and the heap column 0.5, 43, 584 and 2,541 MB. So the fix is
 // worth 275x on the largest file -- not because 20 ms is fast, but because 5.5 s
 // is the difference between a feature and a hang.
+import io;
 import scan from "../scan.y";
 import scope from "../scope.y";
 import nav from "../nav.y";
@@ -31,7 +32,7 @@ import nav from "../nav.y";
 import serve from "../serve.y";
 
 foreach (f in ["src/y/tags.y", "src/y/lint.y", "src/y/types.y", "src/y/native.y"]) {
-    let src = serve.fs.read_file(f)!;
+    let src = serve.io.text_option(fs.read_text(f))!;
     let bytes = len(src);
     let h0 = heap_used();
     let t0 = clock_us();

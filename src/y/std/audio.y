@@ -14,6 +14,8 @@
 // do not read, and never trap on hostile input.
 import math;
 import fs;
+import io;
+import path;
 
 export {
     Sound, MAX_BYTES, format, decode, load, save, encode_wav, new_sound, tone,
@@ -596,12 +598,12 @@ def decode(d: [byte]) -> Sound? {
 
 /** Reads and decodes the sound file at `path`. */
 def load(path: str) -> Sound? {
-    let b = fs.read_bytes(path);
+    let b = io.bytes_option(fs.read(path));
     if (b == none) { none } else { decode(b!) }
 };
 
 /** Writes `s` to `path` as a WAV file (the only format it writes); false for
 another extension or a failed write. */
 def save(path: str, s: Sound) -> bool {
-    if (path.lower().ends_with(".wav")) { fs.write_bytes(path, encode_wav(s)) } else { false }
+    if (path.lower().ends_with(".wav")) { io.succeeded(fs.write(path, encode_wav(s))) } else { false }
 };

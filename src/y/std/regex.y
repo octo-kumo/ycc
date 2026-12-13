@@ -2101,5 +2101,5 @@ def start(m: Match, n: long) -> long { m.caps[2 * n] };
 // Group n's end offset, -1 when it took no part.
 def end(m: Match, n: long) -> long { m.caps[2 * n + 1] };
 
-export { compile, check, escape, match, match_at, full, search, search_at, is_match,
+export { Re, Match, compile, check, escape, match, match_at, full, search, search_at, is_match,
     find, split, replace, replace_with, group, named, start, end };

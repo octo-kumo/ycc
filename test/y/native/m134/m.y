@@ -3,7 +3,7 @@
 export { eof_state, get, lf };
 
 let count = 1;
-def clear_eof() -> long { 7 };
-def eof_state() -> long { clear_eof() };
+def y_stdin_sync() -> long { 7 };
+def eof_state() -> long { y_stdin_sync() };
 def get() -> long { count };
 def lf(x: long) -> long { x + 1 };

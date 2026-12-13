@@ -21,9 +21,9 @@ print("wrong header: [" + rpc.header_value("Content-Lengthy: 4", "content-length
 let fd = syscall(319, "lsp-framing", 1);
 if (fd < 0) { eputs("memfd failed"); exit(1); };
 let body = "x".repeat(150000);
-fs.write_text(fd, "Content-Length: " + tostring(len(body)) + "\r\n\r\n" + body);
+fs.write_all(fs.from_fd(fd), bytes("Content-Length: " + tostring(len(body)) + "\r\n\r\n" + body));
 syscall(8, fd, 0, 0);
 let stream = rpc.in_new();
 print("large body exact: " + tostring(rpc.read_frame(stream, fd)! == body));
 print("buffer bounded: " + tostring(len(stream.buf) <= 65536));
-fs.close_file(fd);
+fs.close(fs.from_fd(fd));

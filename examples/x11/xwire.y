@@ -30,18 +30,14 @@
 // no trap anywhere on this path: a runtime trap prints to STDOUT and would corrupt the byte-for-byte diff the gate does.
 
 import fs;
+import env;
+import io;
 import net;
+import ipc;
 import gfx;
 import scene;
 
 // ─────────────────────────────────────────────────────────── constants ──
-// The socket calls are the named OS layer's (os_call), not Linux system calls: the
-// same program talks to the X server on Linux and, over TCP, on Windows.
-let AF_UNIX = 1;
-let SOCK_STREAM = 1;
-let SOL_SOCKET = 1;
-let SO_RCVTIMEO = 20;
-let MSG_NOSIGNAL = 16384;
 
 let X_TCP_PORT = 6000;              // display :N is TCP 6000+N, and the Unix
                                     // socket is /tmp/.X11-unix/XN
@@ -64,11 +60,9 @@ let BAND_ROWS = 64;
 // ───────────────────────────────────────────────────── module storage ──
 // One arena, allocated once.
 
-let sa: [byte; 110] = [0; 110];        // sockaddr_un: 2 + up to 108
-let ob: [byte; 131072] = [0; 131072];  // request assembly / image upload
-let ib: [byte; 131072] = [0; 131072];  // reply assembly / image download
+let ob: [byte] = [0; 131072];         // request assembly / image upload
+let ib: [byte] = [0; 131072];         // reply assembly / image download
 let authb: [byte; 4096] = [0; 4096];   // the Xauthority file
-let pathb: [byte; 128] = [0; 128];     // the socket path
 
 // ─────────────────────────────────────────────────────── diagnostics ──
 // `why` says which step failed and what the server said.  A bare "failed" is
@@ -106,9 +100,9 @@ def w32(v: long) -> long {
 
 // ─────────────────────────────────────────────────────────── byte input ──
 
-def r8(b: [byte; 131072], off: long) -> long { b[off] };
-def r16(b: [byte; 131072], off: long) -> long { b[off] + (b[off + 1] * 256) };
-def r32(b: [byte; 131072], off: long) -> long {
+def r8(b: [byte], off: long) -> long { b[off] };
+def r16(b: [byte], off: long) -> long { b[off] + (b[off + 1] * 256) };
+def r32(b: [byte], off: long) -> long {
     b[off] + (b[off + 1] * 256) + (b[off + 2] * 65536) + (b[off + 3] * 16777216)
 };
 
@@ -116,22 +110,10 @@ def r32(b: [byte; 131072], off: long) -> long {
 
 // env_get(key): the value of `key` from this process's own environment, or "".
 def env_get(key: str) -> str {
-    let v = fs.getenv(key);
+    let v = env.get(key);
     if (v == none) { "" } else { v! }
 };
 
-// str bytes into `pathb`, NUL-terminated.  Returns the length.
-let pb_len: long = 0;
-def pput(s: str) -> long {
-    let i = 0;
-    while (i < len(s)) {
-        pathb[pb_len] = s[i];
-        pb_len = pb_len + 1;
-        i = i + 1
-    };
-    pathb[pb_len] = 0;
-    pb_len
-};
 
 // ────────────────────────────────────────────────────────── the cookie ──
 //
@@ -160,7 +142,7 @@ let cookie_n: long = 0;
 def read_cookie() -> long {
     let path = env_get("XAUTHORITY");
     if (path == "") { return fail("XAUTHORITY", "XAUTHORITY is not set") };
-    let auth = fs.read_bytes(path);
+    let auth = io.bytes_option(fs.read(path));
     if (auth == none) { return fail("XAUTHORITY", "cannot read " + path) };
     let got = len(auth!);
     if (got > 4096) { got = 4096 };
@@ -198,9 +180,8 @@ def read_cookie() -> long {
 
 // ──────────────────────────────────────────────────────────── the socket ──
 
-let fd: long = 0 - 1;
+let peer: net.Socket? = none;
 
-// Connect to the display's Unix socket.  Returns the fd or -1, with `why` set.
 let disp_num: long = 0;
 let disp_host: str = "";
 def display_number() -> long {
@@ -229,48 +210,29 @@ def connect_x() -> long {
     if (e < 0) { return e };
     // A host in front of the colon is a TCP display: port 6000 + N (what an X
     // server on Windows listens on).  A bare ":N" is the server's Unix socket.
-    if (disp_host != "") {
-        let ts = net.connect_tcp(disp_host, X_TCP_PORT + disp_num);
-        if (ts < 0) { return fail("connect", "connect to " + disp_host + ":"
-                                  + tostring(X_TCP_PORT + disp_num) + " failed, errno "
-                                  + tostring(0 - ts)) };
-        net.set_timeouts(ts, 3);
-        fd = ts;
-        return 0
+    let result = if (disp_host != "") {
+        net.connect(disp_host, X_TCP_PORT + disp_num, 3)
+    } else {
+        ipc.connect("/tmp/.X11-unix/X" + tostring(disp_num))
     };
-    pb_len = 0;
-    pput("/tmp/.X11-unix/X" + tostring(disp_num));
-
-    let s = os_call("y_os_socket", AF_UNIX, SOCK_STREAM, 0);
-    if (s < 0) { return fail("socket", "socket(AF_UNIX) failed, errno "
-                             + tostring(0 - s)) };
-
-    // A receive timeout, so a server that accepts the connection and then says
-    // nothing cannot hang the program.  3 s in {sec, usec}.
-    let tv: [byte; 16] = [0; 16];
-    tv[0] = 3; tv[1] = 0; tv[2] = 0; tv[3] = 0;
-    tv[4] = 0; tv[5] = 0; tv[6] = 0; tv[7] = 0;
-    os_call("y_os_setsockopt", s, SOL_SOCKET, SO_RCVTIMEO, &tv[0], 16);
-
-    // sockaddr_un: family as a 16-bit host-order value, then the path as a
-    // NUL-terminated string.  The length is the header plus the path plus its
-    // NUL -- passing 110 would be a different (and wrong) request.
-    sa[0] = AF_UNIX & 255;
-    sa[1] = 0;
-    let k = 0;
-    while (k <= pb_len) { sa[2 + k] = pathb[k]; k = k + 1 };
-    let slen = 2 + pb_len + 1;
-    let c = os_call("y_os_connect", s, &sa[0], slen);
-    if (c < 0) {
-        os_call("y_os_closesocket", s);
-        return fail("connect", "connect to /tmp/.X11-unix/X"
-                    + tostring(disp_num) + " failed, errno " + tostring(0 - c))
+    if let io.Err err = result {
+        return fail("connect", err.error.operation + " failed, errno " + tostring(0 - err.error.code))
     };
-    fd = s;
+    let c: net.Connected = result;
+    if (disp_host == "") {
+        if let some(err) = net.set_timeout(c.value, 3) {
+            net.close(c.value);
+            return fail("connect", err.operation + " failed, errno " + tostring(0 - err.code))
+        };
+    };
+    peer = some(c.value);
     0
 };
 
-def xclose() -> long { if (fd >= 0) { os_call("y_os_closesocket", fd); fd = 0 - 1 }; 0 };
+def xclose() -> long {
+    if (peer != none) { net.close(peer!); peer = none; };
+    0
+};
 
 // ──────────────────────────────────────────────────── send and receive ──
 
@@ -290,7 +252,7 @@ def send_all(n: long) -> long {
     let off = 0;
     let left = n;
     while (left > 0) {
-        let w = os_call("y_os_send", fd, &ob[off], left, MSG_NOSIGNAL);
+        let w = net.write(peer!, ob, off, left);
         if (w < 0) {
             return fail("send", "sendto failed after " + tostring(off)
                         + " of " + tostring(n) + " bytes, errno "
@@ -311,7 +273,7 @@ def send_all(n: long) -> long {
 def read_exact(n: long) -> long {
     let got = 0;
     while (got < n) {
-        let r = os_call("y_os_recv", fd, &ib[got], n - got);
+        let r = net.read(peer!, ib, got, n - got);
         if (r < 0) {
             return fail("recv", "read failed after " + tostring(got) + " of "
                         + tostring(n) + " bytes, errno " + tostring(0 - r))

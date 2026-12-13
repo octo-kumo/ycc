@@ -18,6 +18,7 @@
 
 import args;
 import http;
+import io;
 import json;
 import httpc;
 import srv;
@@ -120,52 +121,20 @@ def put_frame(k: long) {
 
 // ── reading the server ─────────────────────────────────────────────────
 //
-// The parser is std's now. This folder used to carry its own json.y: an
-// extractive, offset-returning reader over httpc's fixed [byte; 65536]
-// buffer that allocated nothing (validate/get/int_at/alen/elem). It is
-// gone -- `import json;` resolves to std/json.y, which builds a json.Val
-// instead, and these three lines are all the adaptation that needs:
-// parse_bytes over the same bytes, then the accessors.
-//
-// Two things the old module did that std does not, kept here deliberately:
-//
-//   * `int_at` REFUSED a fraction or an exponent ("not an integer")
-//     rather than truncating it. std's json.as_long truncates -- as_long on
-//     1.5 is 1, on 1e3 is 1 -- so `doc_int` below re-implements the
-//     refusal on the number's literal text, bounds and all. Reading 1 for
-//     3.5 is the mistake int_at existed to prevent.
-//   * `json.err` and `json.at` named the offending byte. std's parse_err
-//     does too, and better: a reason, the byte, and a position relative to
-//     the BODY rather than to a 64 KiB buffer the reader cannot see.
-
-// the last response, parsed once by pull(). none when it would not parse.
+// Parse once per response. Keep the sample's 13-digit bound in addition
+// to JSON's integer grammar and signed-long range.
 let doc: json.Val? = none;
-let num_err = "";            // why doc_int refused, "" when it did not
+let num_err = "";
 
-// The integer payload of a json number, 0 with `num_err` naming the
-// problem. json.as_long alone would NOT do: it truncates, so 3.5 would come
-// back as 3 and 1e3 as 1. The old json.int_at refused both, and refused a
-// value past 13 digits rather than let it wrap -- a bound kept here so a
-// server reporting something enormous is an error, not a wrapped lie.
 def doc_int(v: json.Val) -> long {
     num_err = "";
-    let out = 0;
-    if let json.Num n = v {
-        let t = n.num;
-        let ndig = 0;
-        let clean = true;
-        let i = 0;
-        while (i < len(t)) {
-            let c = byte_at(t, i);
-            if (c >= 48 && c <= 57) { ndig = ndig + 1 }
-            else if (!(c == 45 && i == 0)) { clean = false };
-            i = i + 1
-        };
-        if (ndig > 13) { num_err = "integer too large" }
-        else if (!clean || ndig == 0) { num_err = "not an integer" }
-        else { out = tolong(t)! }
-    } else { num_err = "not a number" };
-    out
+    if let some(n) = json.as_long(v) {
+        if (n >= -9999999999999 && n <= 9999999999999) { return n; };
+        num_err = "integer too large";
+    } else {
+        num_err = "not an integer";
+    };
+    0
 };
 
 // one integer field of the object that was just fetched, into the return
@@ -210,20 +179,15 @@ def pull(port: long, path: str) -> long {
     let off = httpc.body_off;
     let end = off + httpc.body_len;
     let body = from_bytes(httpc.buf[off:end]);
-    let pe = json.parse_err(body);
-    if (!pe.ok) {
-        // parse_err names trailing bytes separately; the old validate(),
-        // and the stop != end test that went with it, gave them their own
-        // sentence, and that sentence is what `why` reads.
-        if (len(pe.err) >= 8 && pe.err[0:8] == "trailing") {
-            why = path + ": trailing bytes after the JSON value";
-        } else {
-            why = path + ": " + pe.err + " at byte " + tostring(pe.at);
-        };
-        doc = none;
-        return 0;
+    match json.parse(body) {
+        json.Document parsed => { doc = some(parsed.value); },
+        json.Failure failure => {
+            let err = failure.error;
+            why = path + ": " + err.message + " at byte " + tostring(err.start);
+            doc = none;
+            return 0;
+        }
     };
-    doc = pe.value;
     let w = json.get_arr(doc!, "window");
     let nw = 0;
     if (w != none) { nw = w!.length };
@@ -579,26 +543,34 @@ def selftest(port: long, seed: long) -> long {
     // and the std client, for the record: it agrees, and it is expensive
     let url = "http://127.0.0.1:" + tostring(port) + "/api/stats";
     let hs0 = heap_used();
-    let r = http.get(url);
     let mine = 0;
-    let same_status = 0;
-    let same_len = 0;
     let mine_code = pull(port, "/api/stats");
     if (mine_code == 200) { mine = httpc.body_len; };
-    let rb = r.read(0);            // read the body ONCE: a second text() is empty
-    if (r.status == 200) { same_status = 1; };
-    if (r.size == len(rb)) { same_len = 1; };
-    ok(same_status == 1 && same_len == 1 && mine > 0,
-       "std http.get agrees with this client",
-       "status " + tostring(r.status) + ", Content-Length " + tostring(r.size) +
-       " = " + tostring(len(rb)) + " bytes read; this client got " + tostring(mine) + " bytes");
+    match http.get(url) {
+        io.Err err => { ok(false, "std http.get", err.error.operation); },
+        http.Received got => {
+            let r = got.value;
+            match http.read(r, 1048576) {
+                io.Err err => { ok(false, "std http.read", err.error.operation); },
+                io.Bytes rb => {
+                    let same_len = r.size != none && r.size ! == len(rb.value);
+                    ok(r.status == 200 && same_len && mine > 0,
+                       "std http.get agrees with this client",
+                       "status " + tostring(r.status) + ", Content-Length " + tostring(r.size) +
+                       " = " + tostring(len(rb.value)) + " bytes read; this client got " + tostring(mine) + " bytes");
+                }
+            };
+        }
+    };
     // what it costs: the same request twenty times through the std client
     let m = 1;
     let empties = 0;
     while (m < 20) {
-        let r2 = http.get(url);
-        let bb = r2.read(0);
-        if (len(bb) == 0) { empties = empties + 1; };
+        let result = http.get(url);
+        if let http.Received got = result {
+            let bb = io.bytes_option(http.read(got.value, 1048576));
+            if (bb == none || len(bb !) == 0) { empties++; };
+        } else { empties++; };
         m = m + 1;
     };
     let hs1 = heap_used();
@@ -816,15 +788,22 @@ def live(port: long, poll_ms: long) -> long {
 // ── main ───────────────────────────────────────────────────────────────
 
 def main() -> void {
-    args.init("httpsrv", "an HTTP server with a live dashboard, on loopback", OPTS, "");
-    args.parse_or_exit(argv());
-    let port_wanted = args.get_long("port", 0);
-    let samples = args.get_long("samples", 6);
-    let seed = args.get_long("seed", srv.DEFAULT_SEED);
-    let poll_ms = args.get_long("poll-ms", 100);
-    let self_test = args.has("self-test");
-    let live_mode = args.has("live");
-    let serve_only = args.has("serve");
+    let parser = args.parser("httpsrv", "an HTTP server with a live dashboard, on loopback", OPTS);
+    let result = args.parse(parser, argv());
+    match result {
+        args.Help h => { puts(h.text); exit(0); },
+        args.Failure f => { eputs("httpsrv: " + f.error.message + "\n"); exit(2); },
+        _ => {}
+    };
+    let parsed: args.Success = result;
+    let cli = parsed.value;
+    let port_wanted = args.get_long(cli, "port", 0);
+    let samples = args.get_long(cli, "samples", 6);
+    let seed = args.get_long(cli, "seed", srv.DEFAULT_SEED);
+    let poll_ms = args.get_long(cli, "poll-ms", 100);
+    let self_test = args.has(cli, "self-test");
+    let live_mode = args.has(cli, "live");
+    let serve_only = args.has(cli, "serve");
     if (port_wanted < 0 || port_wanted > 65535) {
         eputs("httpsrv: --port must be 0 (any free port) or 1..65535\n");
         exit(2);

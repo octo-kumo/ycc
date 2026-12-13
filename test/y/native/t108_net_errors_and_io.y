@@ -1,84 +1,65 @@
 import net;
+import io;
+import ipc;
 
-print(is_some(net.recv_str(-1, 8)));
-print(net.send_str(-1, "x"));
-print(net.close_fd(-1));
+// Port and path validation must not silently wrap, truncate or reach DNS.
+let invalid: io.Err = net.connect("127.0.0.1", 65536);
+let bad_path: io.Err = ipc.connect("x".pad_left(108, "x"));
+print(invalid.error.code, " ", bad_path.error.code);
+let busy: net.Connected = net.listen(0);
+let port: io.Count = net.local_port(busy.value);
+let duplicate: io.Err = net.listen(port.value);
+print(port.value > 0, " ", duplicate.error.code);
+net.close(busy.value);
+let stale: io.Err = net.accept(busy.value);
+let bad_port: io.Err = net.local_port(busy.value);
+print(stale.error.code, " ", bad_port.error.code);
 
-let not_listening = net.socket_tcp();
-print(not_listening >= 0);
-print(net.accept_tcp(not_listening));
-print(net.close_fd(not_listening));
-
-let busy = net.socket_tcp();
-print(net.bind_tcp(busy, 0));
-let port = net.local_port(busy);
-print(port > 0);
-print(net.listen_fd(busy, 1));
-let duplicate = net.socket_tcp();
-print(net.bind_tcp(duplicate, port));
-print(net.close_fd(duplicate));
-print(net.close_fd(busy));
-
+// Keep a socket bound but never listening for a deterministic refusal.
+let refuser: net.Socket = { handle: os_call("y_os_socket", 2, 1, 0) };
 let addr: [byte; 16] = [0; 16];
-print(net.addr_set(addr, "localhost", 8080));
-print([
-    addr[0], addr[1], addr[2], addr[3],
-    addr[4], addr[5], addr[6], addr[7]
-]);
-
-// A port that refuses: bound but never listening. Holding it keeps anyone
-// else off it, so the refusal does not depend on what the machine runs.
-let refuser = net.socket_tcp();
-net.bind_tcp(refuser, 0);
-let refused_port = net.local_port(refuser);
-print(net.connect_tcp("127.0.0.1", refused_port));
-let baseline = net.socket_tcp();
-net.close_fd(baseline);
+addr[0] = 2;
+print(os_call("y_os_bind", refuser.handle, &addr[0], 16));
+let refused_port: io.Count = net.local_port(refuser);
+let refused: io.Err = net.connect("127.0.0.1", refused_port.value);
+print(refused.error.operation, " ", refused.error.code);
+let baseline: net.Connected = net.listen(0);
+let available = baseline.value.handle;
+net.close(baseline.value);
 let all_refused = true;
-let attempts = 0;
-while (attempts < 2000) {
-    let failed = net.connect_tcp("127.0.0.1", refused_port);
-    if (failed != -111) {
-        all_refused = false;
-        if (failed >= 0) { net.close_fd(failed); } else { 0; };
-    } else { 0; };
-    attempts = attempts + 1;
+for i in 0..2000 {
+    match net.connect("127.0.0.1", refused_port.value) {
+        net.Connected ok => { all_refused = false; net.close(ok.value); },
+        io.Err err => { if (err.error.code != -111) { all_refused = false; }; }
+    };
 };
-let after = net.socket_tcp();
-print(after == baseline);
-print(all_refused);
-print(attempts);
-print(net.close_fd(after));
-net.close_fd(refuser);
+let listener: net.Connected = net.listen(0);
+print(all_refused, " ", listener.value.handle == available);
+net.close(refuser);
 
-let listener = net.socket_tcp();
-net.bind_tcp(listener, 0);
-let local = net.local_port(listener);
-net.listen_fd(listener, 1);
-let client = net.connect_tcp("127.0.0.1", local);
-let server = net.accept_tcp(listener);
-print(client >= 0 && server >= 0);
-print(net.send_str(client, "from client"));
-let from_client = net.recv_str(server, 64);
-print(is_some(from_client) && unwrap(from_client) == "from client");
-print(net.send_str(server, "from server"));
-let from_server = net.recv_str(client, 64);
-print(is_some(from_server) && unwrap(from_server) == "from server");
-
-let bytes: [byte] = [];
-let i = 0;
-while (i < 5000) {
-    bytes += 120;
-    i = i + 1;
-};
-let payload = from_bytes(bytes);
-print(net.send_str(server, payload));
-let capped = net.recv_str(client, 5000);
-print(is_some(capped));
-print(len(unwrap(capped)));
-print(unwrap(capped)[:4] == "xxxx");
-print(is_some(net.recv_str(client, 0)));
-print(is_some(net.recv_str(client, -2)));
-print(net.close_fd(client));
-print(net.close_fd(server));
-print(net.close_fd(listener));
+let local: io.Count = net.local_port(listener.value);
+let client: net.Connected = net.connect("127.0.0.1", local.value);
+let server: net.Connected = net.accept(listener.value);
+let src = net.reader(client.value);
+let dst = net.writer(client.value);
+let buf: [byte] = [0; 20];
+print(src.read(buf, 0, 0), " ", src.read(buf, 0, -2), " ", dst.write(buf, 19, 2));
+let sent: io.Count = io.write_all(dst, bytes("from client"));
+let received: io.Bytes = io.read_exact(net.reader(server.value), sent.value);
+print(from_bytes(received.value));
+let payload = bytes("x".pad_left(5000, "x"));
+let reply: io.Count = io.write_all(net.writer(server.value), payload);
+let whole: io.Bytes = io.read_exact(src, reply.value);
+print(len(whole.value), " ", whole.value == payload);
+print(net.close(server.value) == none);
+// Zero at EOF, a distinct truncation for exact reads, and no recycled fd
+// through a borrowed adapter after a local close.
+let ended = src.read(buf, 1, 1);
+let truncated: io.Err = io.read_exact(src, 1);
+print(ended, " ", truncated.error.code == io.TRUNCATED);
+net.close(client.value);
+let other: net.Connected = net.listen(0);
+print(src.read(buf, 0, 8), " ", dst.write(buf, 1, 1), " ", net.close(client.value) == none);
+print(io.succeeded(net.local_port(other.value)));
+net.close(other.value);
+net.close(listener.value);

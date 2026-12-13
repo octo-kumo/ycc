@@ -1,0 +1,28 @@
+late
+inner 3
+after 2 3
+outer 13
+normal 3
+inner 3
+outer 13
+early 2
+return 0
+return 1
+return 2
+42
+pair 0 0
+turn 0
+pair 1 0
+pair 1 1
+body 1
+turn 1
+pair 2 0
+turn 2
+heap 4
+region 9
+outside
+13
+local
+7 0 0
+nested
+last

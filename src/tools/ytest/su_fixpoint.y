@@ -3,23 +3,20 @@
 // miscompiles itself can still be bit-stable, so generation 3 is checked too).
 // The compiler's source and std's files compile without a single warning.
 //
-// Every compile is capped (FP_MEM_KB, 3 GiB, like the Makefile's build budget):
-// the no-GC self-build uses ~2.1 GiB with the web backend and once needed ~32 GB
-// while every run still "passed". YSELF names another self-hosted build to check
-// instead of ./ycc (`make check`: ./ynew).
+// YSELF selects a different self-hosted build (`make check`: ./ynew).
 import fs;
+import path;
 import yt;
 import yc;
 
 def ycc_bin() -> str { yc.abs_path(yt.env("YSELF", yc.YCC)) };
 
-def mem() -> long { yt.num(yt.env("FP_MEM_KB", "3145728"), 3145728) };
 
 def capped(argv: [str], secs: long) -> yt.Res {
     let c = yt.cmd([argv[0], "--gc=auto"] + argv[1:]);
     c.merge = true;
     c.timeout = secs * yt.SCALE;
-    c.mem_kb = mem();
+    c.mem_kb = yt.num(yt.env("FP_MEM_KB", ""), yt.MEM_KB);
     yt.run(c)
 };
 
@@ -69,7 +66,7 @@ def std_clean() {
     let bad = "";
     foreach (f in [d + "/std.y"] + yt.files(yc.ROOT + "/src/y/std", "", ".y")) {
         if (yt.is_variant(f)) { } else {
-        let b = fs.path_basename(f);
+        let b = path.basename(f);
         if (b != "kernel.y" && b != "kmem.y" && b != "yfs.y" && b != "fd.y") {
             let r = capped([ycc_bin(), "-o", d + "/std_bin", f], 120);
             if (r.code != 0 || r.out != "") { bad += " " + b + ": " + yt.clip(r.out, 200); };

@@ -40,7 +40,9 @@
 
 import buf;
 import fs;
+import io;
 import modes;
+import process;
 import random;
 import screen;
 
@@ -398,15 +400,15 @@ def p_undo() -> long {
     // undo and not about the bound.  The bound gets its own assertion below,
     // because "the stack is capped" is a property worth holding too.
     reset("fuzz me\nplease\nnow");
-    random.seed(1);
+    let rng = random.seeded(1);
     let steps = 100;
     let i2 = 0;
     while (i2 < steps) {
         let n1 = md_lines();
-        let ln = random.below(n1);
+        let ln = random.below(rng, n1);
         let c1 = buf.line_at(ln);
-        let col = random.below(len(c1) + 1);
-        let op = random.below(8);
+        let col = random.below(rng, len(c1) + 1);
+        let op = random.below(rng, 8);
         if (op == 0) { do_insert(ln, col, "x") }
         else if (op == 1) {
             let nx = buf.adv(c1, col);
@@ -414,11 +416,11 @@ def p_undo() -> long {
         } else if (op == 2) { do_split(ln, col) }
         else if (op == 3 && n1 > 1) { do_join(ln) }
         else if (op == 4 && n1 > 1) {
-            let a = random.below(n1);
-            let b = a + random.below(n1 - a);
+            let a = random.below(rng, n1);
+            let b = a + random.below(rng, n1 - a);
             do_del_lines(a, b)
         } else if (op == 5) { do_insert(ln, col, "ab") }
-        else if (op == 6 && len(c1) > 0) { do_sub(ln, "a", "Z", random.below(2) == 0) }
+        else if (op == 6 && len(c1) > 0) { do_sub(ln, "a", "Z", random.below(rng, 2) == 0) }
         else { do_insert(ln, col, " ") };
         eq_str(buf.text(), md_get(), "fuzz step " + tostring(i2) + " (op " + tostring(op) + ")");
         i2 = i2 + 1
@@ -435,11 +437,11 @@ def p_undo() -> long {
 
     // --- and the bound itself -------------------------------------------
     reset("bound\nit");
-    random.seed(7);
+    rng = random.seeded(7);
     let many = 0;
     while (many < 400) {
-        let ln3 = random.below(md_lines());
-        do_insert(ln3, random.below(len(buf.line_at(ln3)) + 1), "Q");
+        let ln3 = random.below(rng, md_lines());
+        do_insert(ln3, random.below(rng, len(buf.line_at(ln3)) + 1), "Q");
         many = many + 1
     };
     eq_long(buf.undo_depth(), buf.undo_max(), "400 edits leave exactly the capped number of undo entries");
@@ -858,40 +860,40 @@ def p_model() -> long {
     reset("alpha\nbeta\ngamma\ndelta\nepsilon");
     buf.viewport(3, 16);
     buf.scroll_fix();
-    random.seed(20261004);
+    let rng = random.seeded(20261004);
     let steps = 500;
     let i = 0;
     let mismatches = 0;
     while (i < steps) {
         let n1 = md_lines();
-        let ln = random.below(n1);
+        let ln = random.below(rng, n1);
         let s = buf.line_at(ln);
-        let col = random.below(len(s) + 1);
-        let op = random.below(11);
+        let col = random.below(rng, len(s) + 1);
+        let op = random.below(rng, 11);
         if (op == 0) { do_insert(ln, col, "w") }
         else if (op == 1) {
             let nx = buf.adv(s, col);
             if (nx > col) { do_delete(ln, col, ln, nx) } else { do_insert(ln, col, "v") }
         } else if (op == 2) {
-            let l2 = random.below(n1);
+            let l2 = random.below(rng, n1);
             if (l2 < ln) {
                 do_delete(l2, 0, ln, col)
             } else {
-                let c2 = random.below(len(buf.line_at(l2)) + 1);
+                let c2 = random.below(rng, len(buf.line_at(l2)) + 1);
                 do_delete(ln, col, l2, c2)
             }
         } else if (op == 3) { do_split(ln, col) }
         else if (op == 4 && n1 > 1) { do_join(ln) }
         else if (op == 5 && n1 > 1) {
-            let a = random.below(n1);
-            do_del_lines(a, a + random.below(n1 - a))
+            let a = random.below(rng, n1);
+            do_del_lines(a, a + random.below(rng, n1 - a))
         } else if (op == 6) { do_insert(ln, col, "qrs") }
         else if (op == 7) { do_sub(ln, "a", "A", false) }
         else if (op == 8) { do_sub(ln, "a", "A", true) }
         else if (op == 9) { do_insert(ln, col, " ") }
         else { do_delete(ln, col, ln, col) };
-        let cl = random.below(md_lines());
-        let cc2 = random.below(len(buf.line_at(cl)) + 1);
+        let cl = random.below(rng, md_lines());
+        let cc2 = random.below(rng, len(buf.line_at(cl)) + 1);
         buf.goto(cl, cc2, false);
         invariants("model fuzz step " + tostring(i) + " (op " + tostring(op) + ")");
         if (buf.text() != md_get()) { mismatches = mismatches + 1 };
@@ -1122,7 +1124,6 @@ def p_utf8() -> long {
 //    does NOT claim the whole script. That is the "96 of 96" line again, in
 //    the only shape where it can be observed from the outside.
 
-const TDIR = "/tmp/editor_selfcheck";
 let SELF = "";                            // ./editor, from argv()[0]
 
 // The two key scripts. Neither writes: the check must not touch golden/ or
@@ -1132,30 +1133,14 @@ let SELF = "";                            // ./editor, from argv()[0]
 const KS_FULL = "gg0ciwone<Esc>:q!<CR>";          // 14 keys, all of them run
 const KS_SHORT = KS_FULL + "x9x9x9";              // 20 decoded, 14 run
 
-def slurp(p: str) -> str {
-    let r = fs.read_file(p);
-    if (is_some(r)) { return unwrap(r) };
-    ""
-};
-
-// Run the built binary on `path` with the key script `ks`, capturing stdout and
-// stderr SEPARATELY and its exit status in a file.  `> f 2> g` and not `2>&1`
-// first: the point of these assertions is which stream a message came out of,
-// so the two cannot be merged.  Returns the shell's own status, which is 0
-// whenever the redirection and the `echo` worked -- it says nothing about the
-// editor, whose status lands in rc.txt.
-def run_editor(ks: str, path: str) -> long {
-    exec(SELF + " --no-tty --keys '" + ks + "' --rows 10 --cols 44 " + path +
-         " > " + TDIR + "/out.txt 2> " + TDIR + "/err.txt; echo $? > " + TDIR + "/rc.txt")
-};
-
-// The child's exit status, or 0 -1 if it was never captured -- which the caller
-// treats as a failure rather than as a pass, so a broken harness cannot make
-// these assertions vacuous.
-def child_rc() -> long {
-    let s = slurp(TDIR + "/rc.txt");
-    if (len(s) < 1) { return 0 - 1 };
-    tolong(s)!
+// Keep stdout and stderr separate: a diagnostic in a dump corrupts it.
+def run_editor(ks: str, path: str) -> process.Output? {
+    let cmd = process.command(SELF, ["--no-tty", "--keys", ks, "--rows", "10", "--cols", "44", path]);
+    match process.capture(cmd, []) {
+        process.Captured result => { return some(result.value); },
+        process.CaptureFailed err => { note(err.error.operation + ": " + tostring(err.error.code)); }
+    };
+    none
 };
 
 def p_missing() -> long {
@@ -1166,18 +1151,16 @@ def p_missing() -> long {
     // The control comes FIRST.  A `false` from buf.load is only evidence if a
     // `true` is reachable from the same call on a file that exists, or "the
     // load always fails" would satisfy the rest of this group.
-    let here = fs.read_file("data/demo.txt");
+    let here = io.text_option(fs.read_text("data/demo.txt"));
     ok(is_some(here), "the demo file is where the gate runs it");
     ok(buf.load("data/demo.txt"), "a file that IS there loads");
     ok(buf.nlines() > 1, "... and it brought its lines with it: " + tostring(buf.nlines()));
     eq_str(buf.line_at(0), "the quick brown fox jumps over the lazy dog",
            "... the first one is the file's own first line");
     // And the missing one: a bool, an empty buffer, and no trap.  The name is
-    // under a directory this check never creates, and it is removed first, so
-    // a leftover from an earlier run cannot make this pass vacuously.
-    let gone = TDIR + "/absent/demo.txt";
-    exec("rm -f " + gone);
-    ok(fs.read_file(gone) == none, "the path under test really is not there");
+    // below a regular file, so it cannot exist.
+    let gone = "data/demo.txt/absent";
+    ok(io.text_option(fs.read_text(gone)) == none, "the path under test really is not there");
     ok(!buf.load(gone), "a file that is NOT there does not load");
     eq_long(buf.nlines(), 1, "... and leaves one empty line to draw rather than garbage");
     eq_str(buf.line_at(0), "", "... which really is empty");
@@ -1189,17 +1172,13 @@ def p_missing() -> long {
         ok(false, "the path of this program is known, so it can be run");
         return CHECKS - m0
     };
-    if (!fs.make_dirs(TDIR)) {
-        ok(fs.is_dir(TDIR), "the scratch directory " + TDIR + " is usable");
-        return CHECKS - m0
-    };
-    exec("rm -f " + TDIR + "/out.txt " + TDIR + "/err.txt " + TDIR + "/rc.txt");
-
     // 1. the missing file, the whole case this group is for
-    ok(run_editor(KS_FULL, gone) == 0, "the harness itself ran");
-    let rc = child_rc();
-    let out = slurp(TDIR + "/out.txt");
-    let err = slurp(TDIR + "/err.txt");
+    let missing = run_editor(KS_FULL, gone);
+    ok(missing != none, "the harness itself ran");
+    if (missing == none) { return CHECKS - m0; };
+    let rc = missing!.status.code;
+    let out = from_bytes(missing!.stdout);
+    let err = from_bytes(missing!.stderr);
     ok(rc > 0, "a named input file that cannot be read exits NON-ZERO, got " + tostring(rc));
     ok(len(err) > 0, "... and says so: [" + trim(err) + "]");
     ok(err.index_of(gone) >= 0, "... naming the file it could not read");
@@ -1215,9 +1194,11 @@ def p_missing() -> long {
     // the assertions above mean nothing: it must succeed, and it must report
     // text that came out of the file -- so "empty stdout" above is a decision
     // about a missing file, not about a program that never reads one.
-    ok(run_editor(KS_FULL, "data/demo.txt") == 0, "the harness itself ran with the file present");
-    let rc2 = child_rc();
-    let out2 = slurp(TDIR + "/out.txt");
+    let present = run_editor(KS_FULL, "data/demo.txt");
+    ok(present != none, "the harness itself ran with the file present");
+    if (present == none) { return CHECKS - m0; };
+    let rc2 = present!.status.code;
+    let out2 = from_bytes(present!.stdout);
     ok(rc2 == 0, "with the file present the same script exits 0, got " + tostring(rc2));
     ok(out2.index_of("the quick brown fox jumps over the lazy dog") >= 0,
        "... and the dump carries the file's own text, so the empty stdout above was a decision");
@@ -1227,9 +1208,11 @@ def p_missing() -> long {
     // 3. a script a command cuts short.  This is the "96 of 96" line, in the
     // one shape where it can be observed: the trailing x9x9x9 is never reached,
     // so a count that reported the script's length would say 20 of 20.
-    ok(run_editor(KS_SHORT, "data/demo.txt") == 0, "the harness itself ran on the cut-short script");
-    let rc3 = child_rc();
-    let out3 = slurp(TDIR + "/out.txt");
+    let short = run_editor(KS_SHORT, "data/demo.txt");
+    ok(short != none, "the harness itself ran on the cut-short script");
+    if (short == none) { return CHECKS - m0; };
+    let rc3 = short!.status.code;
+    let out3 = from_bytes(short!.stdout);
     ok(rc3 == 0, "a script that quits early still exits 0, got " + tostring(rc3));
     ok(out3.index_of("--- keys 14 of 20 ---") >= 0,
        "... and reports the keys it actually applied, not the keys it was handed");

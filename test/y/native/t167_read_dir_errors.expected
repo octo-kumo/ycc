@@ -1,6 +1,6 @@
 is_dir true exists true is_file false
-read_file none true
-read_bytes none true
+read_text none true
+read none true
 read_lines none true
 missing none true
 list_dir true
@@ -9,6 +9,7 @@ read one
 two
 
 lines 2
+nul true true false
 empty true true
 make_dir true
 read the new dir none true

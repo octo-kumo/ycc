@@ -12,6 +12,7 @@
 import lexer from "../../../y/lexer.y";
 import scan from "../scan.y";
 import fs;
+import io;
 
 // Byte offset of a token from its 1-based line and byte column. Not the
 // token's own `off`: an f-string's desugared tokens carry none (0), while their
@@ -132,7 +133,7 @@ let repair_bad = 0;
 let ai = 1;                       // argv[0] is this program
 while (ai < len(files)) {
     let path = files[ai];
-    let got = fs.read_file(path);
+    let got = io.text_option(fs.read_text(path));
     let src = "";
     if (got != none) { src = got!; };
     if (src != "") {

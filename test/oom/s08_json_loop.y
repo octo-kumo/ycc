@@ -17,8 +17,7 @@ def main() {
     let acc = 0;
     let i = 0;
     while (i < n) {
-        let v = json.parse(txt);
-        if (v != none) { acc += len(keys(v!)); };
+        if let json.Document doc = json.parse(txt) { acc += len(json.as_obj(doc.value)!); };
         i++;
     };
     let d = heap_used() - h0;

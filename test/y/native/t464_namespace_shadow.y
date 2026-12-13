@@ -7,7 +7,7 @@ def local(json: { name: str }) -> str {
 };
 print(local({ name: "record" }));
 print(tools.imported_label());
-print(json.as_long(json.parse_val("42")!)!);
+if let json.Document doc = json.parse("42") { print(json.as_long(doc.value)!); };
 let json = { name: "global" };
 json.name = "changed";
 print(json.name);

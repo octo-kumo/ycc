@@ -46,7 +46,7 @@ call parks the thread and the scheduler resumes the next one, and
 \ic{pause\_hidden} freezes a hidden page's clock and scheduler.  A raw Linux
 syscall is answered by the VFS when it has a plausible answer and refused
 with the errno the program would get from a kernel that does not have the
-feature; \ic{fork}, \ic{exec}, sockets and \ic{obfuscate} are refused by
+feature; \ic{fork}, child processes, sockets and \ic{obfuscate} are refused by
 design, each with its reason in \ic{test/y/native/*.skip.web}.
 
 \paragraph{The host API.} \ic{y\_os\_host\_sym(name, len)} returns a
@@ -104,7 +104,7 @@ eval'd).
 
 \paragraph{What runs.} The whole \ic{test/y/native} corpus runs through the
 Node host, and the fixtures that need a system the web does not have skip
-with a reason: \ic{fork}, sockets, \ic{exec}, and obfuscation.  Threads,
+with a reason: \ic{fork}, sockets, child processes, and obfuscation.  Threads,
 sleep order, preemption, the collector, NaN and division flags, the token
 burst, big bodies, traps, checked builds, stdin, the page API, gui and sound
 all have web fixtures.
@@ -112,7 +112,7 @@ Performance and size are measured, not guessed: the wasm module is several
 times a native build's work but a browser runs it inside a frame, and the
 network cost is the module's gzip size.
 
-\paragraph{Limits.} A web build has no \ic{fork}, \ic{exec}, \ic{popen},
+\paragraph{Limits.} A web build has no \ic{fork}, child processes,
 sockets, \ic{/proc/self/mem} or \ic{ptrace}; a program that needs a real
 kernel stays native.  \ic{--pack}, \ic{--ob}, \ic{--target=kernel} and
 \ic{-g} either refuse the target or are not part of it.  The host is not a

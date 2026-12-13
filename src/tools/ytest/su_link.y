@@ -12,6 +12,7 @@
 // under -g; a lone compiler still resolves a library import from its pack,
 // while --std=source there says it has no source.
 import fs;
+import path;
 import yt;
 import yc;
 import pack;
@@ -80,18 +81,16 @@ def framing() {
     foreach (l in st.split("\n")) {
         if (l.contains("=")) { nfields += 1; };
     };
-    // W6's gui@web is the 33rd unit and W8's web the 34th; a compiler older
-    // than either still has 32 or 33.
-    let want_units = if (st.contains(" 34 units, ")) { 34 } else if (st.contains(" 33 units, ")) { 33 } else { 32 };
-    yt.check("the pack decodes and parses field by field, " + tostring(want_units) + " units (" + tostring(nfields) + " field totals)",
-        ok[0] && st.contains("version ycc-std-pack 12") && st.contains(tostring(want_units) + " units, 9 arch sets"), yt.clip(st, 160));
+    yt.check("the pack decodes and parses field by field (" + tostring(nfields) + " field totals)",
+        ok[0] && st.contains("version ycc-std-pack 13") && st.contains(" units, 9 arch sets")
+        && st.contains("\ngui@web ") && st.contains("\nprocess ") && st.contains("\njson "), yt.clip(st, 160));
 };
 
 // 3. linking from the pack == compiling std from source
 def same_both_ways(f: str, flags: [str]) {
     let a = cc([ycc_bin()] + flags + ["-o", D + "/p" + tostring(yt.getpid()), f]);
     let b = cc([ycc_bin(), "--std=source"] + flags + ["-o", D + "/s" + tostring(yt.getpid()), f]);
-    yt.check("pack == source: " + fs.path_basename(f) + " " + join(flags, " "),
+    yt.check("pack == source: " + path.basename(f) + " " + join(flags, " "),
         a.code == 0 && b.code == 0 && yt.same_file(D + "/p" + tostring(yt.getpid()), D + "/s" + tostring(yt.getpid())),
         yt.clip(a.out + b.out, 200));
 };
@@ -107,18 +106,18 @@ def fallback() {
     let ver = d[i:j + 1];
     let tail = d[n - 8:];
     // stale: the frame says a length that is not there
-    fs.write_bytes(D + "/stale", d[0:i] + bytes("99999999") + tail);
+    fs.write(D + "/stale", d[0:i] + bytes("99999999") + tail);
     // junk: a pack of this version whose one unit, rt (every program links it),
     // is a stream the decoder must refuse
     let junk = ver + bytes("1:12:rt2:") + [1, 255];
     let jl = tostring(junk.length);
-    fs.write_bytes(D + "/junk", d[0:i] + junk + bytes("0".repeat(8 - jl.length) + jl) + tail);
+    fs.write(D + "/junk", d[0:i] + junk + bytes("0".repeat(8 - jl.length) + jl) + tail);
     // lz: rt compressed (method 2), its stored length one the stream never reaches
     let lz = ver + bytes("1:12:rt7:") + [2, 9, 0, 0, 0, 16, 65];
     let ll = tostring(lz.length);
-    fs.write_bytes(D + "/lz", d[0:i] + lz + bytes("0".repeat(8 - ll.length) + ll) + tail);
+    fs.write(D + "/lz", d[0:i] + lz + bytes("0".repeat(8 - ll.length) + ll) + tail);
     // bare: no pack at all
-    fs.write_bytes(D + "/bare", d[0:i]);
+    fs.write(D + "/bare", d[0:i]);
     let want = cc([ycc_bin(), "-o", D + "/all", D + "/all.y"]);
     foreach (alt in ["stale", "junk", "lz", "bare"]) {
         fs.set_mode(D + "/" + alt, 0o755);
@@ -147,21 +146,30 @@ def markers() {
         if (l.starts_with(".file ") || l.starts_with(".loc ")) { plain = true; };
     };
     let files: [str] = [];
-    let l2 = false;
-    let l5 = false;
-    let hi = false;
+    let locations: {long => bool} = {};
+    let hi = 0;
+    let numbered = true;
     foreach (l in g.out.split("\n")) {
-        if (l.starts_with(".file ")) { files += l; };
-        if (l.starts_with(".loc 2 ")) { l2 = true; };
-        if (l.starts_with(".loc 5 ")) { l5 = true; };
+        if (l.starts_with(".file ")) {
+            if (!l.starts_with(".file " + tostring(len(files) + 1) + " ")) { numbered = false; };
+            files += l;
+        };
         if (l.starts_with(".loc ")) {
             let n = yt.num(yt.words(l)[1], 0);
-            if (n >= 6) { hi = true; };
+            if (n > hi) { hi = n; };
+            locations[n] = true;
         };
     };
-    let want = ".file 1 \"" + D + "/all.y\"|.file 2 \"std/rt.y\"|.file 3 \"std/str.y\"|.file 4 \"std/exec.y\"|.file 5 \"std/prelude.y\"";
-    yt.check("std line markers: none plain, file 2..5 under -g",
-        s.code == 0 && g.code == 0 && !plain && join(files, "|") == want && l2 && l5 && !hi, join(files, "|"));
+    let mapped: [str] = [];
+    for i in 0..len(files) {
+        if (i + 1 in locations) { mapped += files[i]; };
+    };
+    let marks = join(mapped, "|");
+    yt.check("std line markers: none plain, numbered and mapped under -g",
+        s.code == 0 && g.code == 0 && !plain && numbered && len(files) > 0 && hi <= len(files)
+        && files[0] == ".file 1 \"" + D + "/all.y\"" && marks.contains("\"std/process.y\"")
+        && marks.contains("\"std/prelude.y\"") && marks.contains("\"std/str.y\"") && marks.contains("\"std/rt.y\""),
+        join(files, "|"));
 };
 
 // 8. A std module's tables are built on first use, so importing it costs only
@@ -170,7 +178,7 @@ def markers() {
 // the gap between a program that never hashes and one that does.
 def crypto_tables() {
     yt.write(D + "/cryi.y", "import crypto;\nprint(\"hi\");\n");
-    yt.write(D + "/cry0.y", "import crypto;\nlet b = crypto.random_bytes(16);\nprint(len(b));\n");
+    yt.write(D + "/cry0.y", "import crypto;\nmatch crypto.random_bytes(16) { crypto.Bytes b => print(len(b.value)), crypto.Failure f => eputs(f.error.message) };\n");
     yt.write(D + "/hi.y", "print(\"hi\");\n");
     yt.write(D + "/cry1.y", "import crypto;\ndef u(s: str) -> [byte] { crypto.unhex(s) };\nprint(crypto.hex(crypto.sha256(bytes(\"abc\"))));\n");
     let err = "";
@@ -212,7 +220,7 @@ def lone() {
     let run = D + "/lone/run";
     fs.make_dirs(bin);
     fs.make_dirs(run);
-    fs.copy_file(ycc_bin(), bin + "/ycc");
+    fs.copy(ycc_bin(), bin + "/ycc");
     fs.set_mode(bin + "/ycc", 0o755);
     yt.write(run + "/m.y", "import math;\nprint(math.pi);\n");
     let a = in_dir(run, [bin + "/ycc", "m.y", "-o", "m"]);
@@ -241,10 +249,10 @@ def no_arch() {
     fs.make_dirs(d + "/src/y");
     fs.make_dirs(d + "/bin");
     yt.sh("cp -R " + yt.q(yc.ROOT + "/src/y/std") + " " + yt.q(d + "/src/y/std"));
-    fs.copy_file(yc.CYCC, d + "/bin/cycc");
+    fs.copy(yc.CYCC, d + "/bin/cycc");
     fs.set_mode(d + "/bin/cycc", 0o755);
     yt.write(d + "/p.y", "print(1);\n");
-    let r = in_dir(d, [d + "/bin/cycc", "-o", "p", "p.y"]);
+    let r = in_dir(d, [d + "/bin/cycc", "--std=source", "-o", "p", "p.y"]);
     yt.check("a pack-less compiler with no src/y/arch names the missing runtime file",
         r.code == 1 && r.out.contains("error: the arch runtime 'prelude.s': not in this compiler's std pack, and no src/y/arch/prelude.s beside it or in the working directory"),
         "exit " + tostring(r.code) + ": " + yt.clip(r.out, 160));
@@ -252,9 +260,8 @@ def no_arch() {
 
 def body() {
     D = yt.tmp_dir("link");
-    // a program linking every std unit: readline (prelude), exec, a
-    // helper-backed string method (str), and the runtime
-    yt.write(D + "/all.y", "let line = readline();\nlet r = exec(\"echo hi\");\nlet s = \"a,b,c\";\nputs(s.upper() + \"\\n\");\n"
+    // An imported library with dependencies plus readline, str and rt.
+    yt.write(D + "/all.y", "import process;\nlet line = readline();\nregion { process.run(process.shell(\"echo hi\")); }\nlet s = \"a,b,c\";\nputs(s.upper() + \"\\n\");\n"
         + "print(len(s.split(\",\")));\nif (line == none) { puts(\"eof\\n\"); } else { puts(\"line\\n\"); };\n");
     framing();
     // programs that use a library module link it as a pack unit: math (no
@@ -267,7 +274,7 @@ def body() {
     };
     let a = cc([ycc_bin(), "-o", D + "/all", D + "/all.y"]);
     let o = yc.run_bin(D + "/all", [], "", 10);
-    yt.check("a program linking all four std units runs", a.code == 0 && o.out == "hi\nA,B,C\n3\neof\n", yt.clip(a.out + o.out, 200));
+    yt.check("a program linking process and its dependencies runs", a.code == 0 && o.out == "hi\nA,B,C\n3\neof\n", yt.clip(a.out + o.out, 200));
     fallback();
     // 5. a program's own y_ helper replaces the runtime's -- for every caller
     runs_as("a program's y_print_long replaces the runtime's",

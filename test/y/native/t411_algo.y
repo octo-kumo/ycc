@@ -4,6 +4,7 @@
 // programming), not by this code. The generator is a 31-bit LCG so both sides
 // draw the same numbers.
 import algo;
+import collections;
 
 let seed = 12345;
 def rnd(m: long) -> long {
@@ -212,50 +213,50 @@ print(algo.knapsack([], [], 10), " ", algo.knapsack([5], [9], 4), " ", algo.knap
 
 // ── a heap ──
 print("heap");
-let h = algo.heap_new();
-print(algo.heap_len(h), " ", algo.heap_peek(h), " ", algo.heap_pop(h));
+let h = collections.queue_new();
+print(collections.queue_len(h), " ", collections.queue_peek(h), " ", collections.queue_pop(h));
 let keys = rnd_arr(40, 30);
 i = 0;
-while (i < keys.length) { algo.heap_push(h, keys[i], i); i = i + 1; };
-print(algo.heap_len(h), " ", algo.heap_peek(h)!.key);
+while (i < keys.length) { collections.queue_push(h, keys[i], i); i = i + 1; };
+print(collections.queue_len(h), " ", collections.queue_peek(h)!.key);
 let popped: [long] = [];
 let valsok = true;
-while (algo.heap_len(h) > 0) {
-    let e = algo.heap_pop(h)!;
+while (collections.queue_len(h) > 0) {
+    let e = collections.queue_pop(h)!;
     popped += e.key;
     if (keys[e.val] != e.key) { valsok = false; };
 };
 print(popped, " ", valsok);
-let h2 = algo.heap_new();
-algo.heap_push(h2, 5, 50);
-algo.heap_push(h2, 2, 20);
-algo.heap_push(h2, 2, 21);
-algo.heap_push(h2, 9, 90);
-print(algo.heap_pop(h2)!.key, algo.heap_pop(h2)!.key, algo.heap_pop(h2)!.key, algo.heap_pop(h2)!.val, " ", algo.heap_len(h2));
+let h2 = collections.queue_new();
+collections.queue_push(h2, 5, 50);
+collections.queue_push(h2, 2, 20);
+collections.queue_push(h2, 2, 21);
+collections.queue_push(h2, 9, 90);
+print(collections.queue_pop(h2)!.key, collections.queue_pop(h2)!.key, collections.queue_pop(h2)!.key, collections.queue_pop(h2)!.val, " ", collections.queue_len(h2));
 
 // ── disjoint sets ──
 print("dsu");
-let d = algo.dsu_new(20);
-print(algo.dsu_sets(d), " ", algo.dsu_size(d, 3), " ", algo.dsu_same(d, 1, 2));
+let d = collections.dsu_new(20);
+print(collections.dsu_sets(d), " ", collections.dsu_size(d, 3), " ", collections.dsu_same(d, 1, 2));
 i = 0;
 while (i < 14) {
     let a = rnd(20);
     let b = rnd(20);
-    print(a, " ", b, " ", algo.dsu_union(d, a, b), " ", algo.dsu_sets(d), " ", algo.dsu_same(d, a, b), " ", algo.dsu_size(d, a));
+    print(a, " ", b, " ", collections.dsu_union(d, a, b), " ", collections.dsu_sets(d), " ", collections.dsu_same(d, a, b), " ", collections.dsu_size(d, a));
     i = i + 1;
 };
 let reps = "";
 i = 0;
-while (i < 20) { reps += tostring(algo.dsu_size(d, i)) + ","; i = i + 1; };
+while (i < 20) { reps += tostring(collections.dsu_size(d, i)) + ","; i = i + 1; };
 print(reps);
 let roots: [long] = [];
 i = 0;
 while (i < 20) {
-    let r = algo.dsu_find(d, i);
+    let r = collections.dsu_find(d, i);
     if (!(r in roots)) { roots += r; };
     i = i + 1;
 };
-print(roots.length, " ", algo.dsu_sets(d), " ", algo.dsu_find(d, 3) == algo.dsu_find(d, algo.dsu_find(d, 3)));
+print(roots.length, " ", collections.dsu_sets(d), " ", collections.dsu_find(d, 3) == collections.dsu_find(d, collections.dsu_find(d, 3)));
 
 // ── graphs ──
 print("graphs");

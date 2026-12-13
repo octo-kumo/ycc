@@ -9,16 +9,17 @@
 // the same bytes; the driver refuses the flag combinations it
 // cannot honour; and the packed size is ratcheted.
 import fs;
+import io;
 import yt;
 import yc;
 import zlib;
 
 // The source every case compiles: argc, argv[0], whether the environment
 // survived, then exit 7.
-let SRC = "import fs;\n" +
+let SRC = "import env;\n" +
     "def main(av: [str]) -> long {\n" +
     "    print(\"argc=\" + tostring(av.length) + \" argv0=\" + av[0]);\n" +
-    "    let e = fs.getenv(\"YTEST_PACK_ENV\");\n" +
+    "    let e = env.get(\"YTEST_PACK_ENV\");\n" +
     "    if (e == none) { print(\" no-env\"); } else { print(\" env=\" + e!); };\n" +
     "    print(\"\\n\");\n" +
     "    exit(7);\n" +
@@ -189,7 +190,7 @@ def errors_case() {
     foreach (header in [[127, 69, 76, 70], [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 40, 0]]) {
         let malformed: [byte] = [];
         foreach (b in header) { malformed += b; };
-        fs.write_bytes(d + "/foreign", malformed);
+        fs.write(d + "/foreign", malformed);
         let foreign = yc.compile(y, ["--pack"], d + "/foreign", d + "/x", 60);
         yt.check("--pack refuses a truncated or foreign ELF",
             foreign.code != 0 && foreign.out.contains("error: --pack needs a Linux x86-64 or AArch64 ELF64 executable"), yt.clip(foreign.out, 200));
@@ -199,7 +200,7 @@ def errors_case() {
 
 // `name number` lines of the size file, comments skipped.
 def ratchet_get(name: str) -> long {
-    let t = fs.read_file(SIZES);
+    let t = io.text_option(fs.read_text(SIZES));
     if (t == none) { return -1; };
     let out = -1;
     foreach (l in yt.lines(unwrap(t))) {
@@ -256,7 +257,7 @@ def encoder_case() {
     };
     let payload: [byte] = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 62, 0];
     payload += p;
-    fs.write_bytes(d + "/s.bin", payload);
+    fs.write(d + "/s.bin", payload);
     foreach (m in ["store", "fixed", "dynamic"]) {
         let r = yc.compile(y, ["--pack=" + m], d + "/s.bin", d + "/s." + m, 180);
         if (r.code != 0) {

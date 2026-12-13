@@ -3,6 +3,7 @@
 // from rules, text from the baked font; the digest at the end is the same on every system
 // (the PE run holds it to the same bytes), and the grid draws only what changed.
 import fs;
+import io;
 import gui;
 
 let FAILS = 0;
@@ -150,5 +151,5 @@ check("closed", !w3.alive);
 check("on_windows answers", gui.on_windows() || !gui.on_windows());
 check("redirect_stderr", gui.redirect_stderr("err.log"));
 eputs("to the file");
-check("the file has it", fs.read_file("err.log") != none);
+check("the file has it", io.text_option(fs.read_text("err.log")) != none);
 if (FAILS == 0) { print("gui headless: ok"); } else { print("gui headless: " + tostring(FAILS) + " failed"); };

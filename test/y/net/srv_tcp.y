@@ -1,16 +1,20 @@
 import net;
+import io;
 
 let args = argv();
 let port = tolong(args[1])!;
-let limit = 2;
-if (len(args) > 2) { limit = tolong(args[2])!; 0 } else { 0; };
+let limit = if (len(args) > 2) { tolong(args[2])! } else { 2 };
 let requests = 0;
 
-def handler(fd: long) -> long {
-    requests = requests + 1;
-    if (requests >= limit) { exit(0); 0 } else { 0; };
-    let request = net.recv_str(fd, 64);
-    net.send_str(fd, "tcp-ok")
+def handler(peer: net.Socket) -> bool {
+    requests += 1;
+    if (requests >= limit) { return false; };
+    if let io.Err _ = io.read_exact(net.reader(peer), 4) { return false; };
+    io.succeeded(io.write_all(net.writer(peer), bytes("tcp-ok")))
 };
 
-net.listen_tcp(port, handler);
+if let some(err) = net.serve(port, handler) {
+    print(err.operation, ": ", err.code);
+    exit(1);
+};
+exit(if (requests == limit) { 0 } else { 1 });

@@ -1,5 +1,5 @@
 // Shared compiler/editor vocabulary. Contextual words remain identifier tokens.
-const RESERVED_WORDS = ["let", "const", "def", "ndef", "if", "else", "while", "for", "foreach", "in", "return", "true", "false", "break", "continue"];
+const RESERVED_WORDS = ["let", "const", "def", "ndef", "if", "else", "while", "for", "foreach", "in", "return", "true", "false", "break", "continue", "defer", "try"];
 const CONTEXTUAL_WORDS = ["match", "type", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits"];
 
 type StringMethodSpec = { names: str, fn: str, params: [str], required: long, result: str, default: str, last: bool };

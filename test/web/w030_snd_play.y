@@ -6,6 +6,7 @@
 // removes the file so a cwd-relative --audio leaves nothing behind.
 import audio;
 import fs;
+import io;
 import snd;
 
 def le16(d: [byte], p: long) -> long { d[p] | (d[p + 1] << 8) };
@@ -36,7 +37,7 @@ print("rate ", s.rate, " channels ", s.channels);
 print("frames ", audio.frames(s), " ms ", audio.frames(s) * 1000 / s.rate);
 print("bytes ", s.pcm.length);
 
-let b = fs.read_bytes(path);
+let b = io.bytes_option(fs.read(path));
 if (b == none) {
     print("wav missing");
 } else {
@@ -48,5 +49,5 @@ if (b == none) {
     print("wav data ", le32(d, 40), " file ", d.length - 44);
     print("wav ms ", le32(d, 40) * 1000 / (le32(d, 24) * le16(d, 22) * 2));
     print("wav nonsilent ", stats.nonzero > 0, " peak ", stats.peak);
-    print("wav remove ", fs.remove_file(path));
+    print("wav remove ", (fs.remove_file(path) == none));
 };

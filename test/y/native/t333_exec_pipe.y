@@ -1,31 +1,63 @@
-// std/exec.y's pipes to a child: popen, pwrite, pclose_in, pread, pclose, and
-// the exec_capture convenience. Every command is a POSIX shell builtin --
-// `read`, `echo`, `true`, `exit` -- so the fixture needs nothing installed
-// beyond the /bin/sh exec() already requires. The `[` `]` around each capture
-// make a trailing newline and an empty answer visibly different.
-print("capture one line: [" + exec_capture("echo hello") + "]");
-print("capture fed input: [" + exec_capture_in("read x; echo R:$x", "line\n") + "]");
-print("empty input, no output: [" + exec_capture("true") + "]");
+import process;
+import io;
 
-// The long way round, which is what a caller that needs the status uses.
-// `read` consumes the fed line; the echoed answer comes back through the
-// second pipe.
-let p = popen("read x; echo got:$x");
-print("a session is three longs: " + tostring(len(p)));
-print("pwrite bytes: " + tostring(pwrite(p, "hi\n")));
-pclose_in(p);
-print("read back: [" + pread(p) + "]");
-print("status: " + tostring(pclose(p)));
+def report(command: process.Command, input: [byte], limit: long = 1048576) -> void {
+    match process.capture(command, input, limit) {
+        process.Captured ok => {
+            let out = ok.value;
+            print(out.status.code, "/", out.status.signal, " [", from_bytes(out.stdout), "] [", from_bytes(out.stderr), "]");
+        },
+        process.CaptureFailed e => {
+            print(e.error.operation, " ", e.error.code, " reaped=", e.error.status != none);
+        }
+    };
+};
 
-// The exit status crosses as exec()'s does (exit_status's decode).
-let q = popen("exit 3");
-pclose_in(q);
-print("status 3 comes back: " + tostring(pclose(q)));
+report(process.shell("read x; echo R:$x; printf problem >&2; exit 3"), bytes("line\n"));
+report(process.shell(""), []);
+report(process.shell("exit 127"), []);
+report(process.shell("kill -TERM $$"), []);
+report(process.command("/no-such-y-command", []), []);
+report(process.command("printf", ["<%s>", "a b", "", "$HOME; echo not-a-command"]), []);
+report(process.command("printf", ["x\x00y"]), []);
+report(process.shell("printf abc"), [], 3);
+report(process.shell("printf abc"), [], 2);
 
-// An empty command still forks a shell and exits 0: a session, not [].
-let e = popen("");
-print("empty command still forks: " + tostring(len(e)));
-print("its status: " + tostring(pclose(e)));
+// A stream borrowed before close cannot write through a recycled descriptor.
+match process.start(process.shell("read x; echo got:$x")) {
+    process.Started started => {
+        let child = started.value;
+        let writer = child.stdin;
+        print(io.count_option(io.write_all(writer, bytes("hi\n")))!);
+        child.close_input();
+        print("[", from_bytes(io.bytes_option(io.read_all(child.stdout))!), "]");
+        print(process.succeeded(process.close(child)), " ", process.succeeded(process.close(child)));
+        print(writer.write(bytes("x"), 0, 1) == io.CLOSED);
+    },
+    io.Err e => print(e.error.operation)
+};
 
-// The convenience drops the status, as documented.
-print("capture of an exit: [" + exec_capture("exit 3") + "]");
+// Each stream exceeds pipe capacity. The child fills both outputs before
+// reading any input; a write-then-read or serial stdout/stderr loop hangs.
+let data = bytes("x".repeat(1048576));
+let flood = process.shell("head -c 524288 /dev/zero; head -c 524288 /dev/zero >&2; cat");
+match process.capture(flood, data) {
+    process.Captured ok => {
+        let out = ok.value;
+        print(out.status.code, " ", len(out.stdout), " ", len(out.stderr), " ", out.stdout[len(out.stdout) - 1] == 'x');
+    },
+    process.CaptureFailed e => print(e.error.operation)
+};
+// Only write after the child confirms it closed fd 0, so this is EPIPE
+// rather than a race with a successful write into an empty socket buffer.
+match process.start(process.shell("exec 0<&-; printf ready")) {
+    process.Started ok => {
+        let child = ok.value;
+        let ready = io.bytes_option(io.read_exact(child.stdout, 5))!;
+        match process.communicate(child, ready) {
+            process.CaptureFailed e => print(e.error.operation, " ", e.error.code, " reaped=", e.error.status != none),
+            process.Captured => print("write succeeded")
+        };
+    },
+    io.Err e => print(e.error.operation)
+};

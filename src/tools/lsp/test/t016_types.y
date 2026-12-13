@@ -67,7 +67,7 @@ def did_open() -> { str => json.Val } {
     td["version"] = json.num(1);
     td["text"] = json.str(SRC);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
+    p["textDocument"] = json.object(td);
     p
 }
 
@@ -78,16 +78,16 @@ def at(line: long, ch: long) -> json.Val {
     let td = json.obj();
     td["uri"] = json.str(URI);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
-    p["position"] = json.jobj(posn);
-    json.jobj(p)
+    p["textDocument"] = json.object(td);
+    p["position"] = json.object(posn);
+    json.object(p)
 }
 
 def ask(st: State, id: long, method: str, p: json.Val) -> json.Val {
     let raw = dispatch.doc_request(st, json.num(id), method, serve.params_of(p));
     let got = json.parse(raw);
     let out = json.nul();
-    if is_some(got) { out = json.jobj(got!); };
+    if let json.Document doc = got { out = doc.value; };
     serve.field_of(serve.members_of(out), "result")
 }
 

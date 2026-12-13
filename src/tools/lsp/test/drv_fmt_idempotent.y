@@ -9,6 +9,7 @@
 
 import fmt from "../fmt.y";
 import fs;
+import io;
 
 let files = argv();
 let checked = 0;
@@ -17,7 +18,7 @@ let not_idempotent = 0;
 
 let i = 1;                       // argv[0] is this program
 while (i < len(files)) {
-    let got = fs.read_file(files[i]);
+    let got = io.text_option(fs.read_text(files[i]));
     if (got != none) {
         let src = got!;
         let once = fmt.fmt(src);

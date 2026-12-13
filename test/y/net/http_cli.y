@@ -1,57 +1,117 @@
-// The http client (std/http.y) against test/y/net/http_srv.y on port
-// argv[1] (src/tools/ytest/su_net.y): one-shot requests, then a session (a base URL,
-// a header for every request, cookies, one kept connection).
-import http;
-
-// With a certificate (argv[2]): GET https://localhost/hello.txt from an
-// `openssl s_server -WWW` on that port instead, trusting the certificate.
+// Run against http_srv.y on argv[1], or openssl s_server with argv[2] as CA.
 import fs;
+import http;
+import io;
+import url;
+
+def expect(result: http.Result) -> http.Response {
+    if let io.Err err = result { print(err.error); exit(1); };
+    let got: http.Received = result;
+    got.value
+};
+
+def body(r: http.Response) -> str {
+    io.text_option(http.text(r, 65536)) !
+};
+
+def body_error(result: http.Result, limit: long) -> long {
+    let err: io.Err = http.read(expect(result), limit);
+    err.error.code
+};
+
+def request_error(result: http.Result) -> io.Error {
+    let err: io.Err = result;
+    err.error
+};
+
 if (len(argv()) > 2) {
-    let pem = fs.read_file(argv()[2])!;
-    let t = http.get("https://localhost:" + argv()[1] + "/hello.txt", { anchors: pem, timeout: 10 });
-    print(t.status, " ", t.text().trim(), " [", t.err, "]");
-    let u = http.get("https://127.0.0.1:" + argv()[1] + "/hello.txt", { anchors: pem, timeout: 10 });
-    print(u.status, " [", u.err, "]");
+    let pem = io.text_option(fs.read_text(argv()[2], 1048576)) !;
+    let t = expect(http.get("https://localhost:" + argv()[1] + "/hello.txt", { anchors: pem, timeout: 10 }));
+    print(t.status, " ", body(t).trim());
+    let e = request_error(http.get("https://127.0.0.1:" + argv()[1] + "/hello.txt", { anchors: pem, timeout: 10 }));
+    print(e.code, " ", e.operation);
     exit(0);
 };
 let base = "http://127.0.0.1:" + argv()[1];
-let r = http.get(base + "/hello");
-print(r.status, " ", r.reason, " ", r.size, " ", r.text());
-let c = http.get(base + "/chunked");
-print(c.status, " ", c.headers["transfer-encoding"], " ", c.read(2), " ", c.text(), " ", c.text().length);
-// the body is a value, not a stream: a read after the body has ended is
-// answered from what came, so text() twice is the same text and read(4)
-// twice is the same four bytes
-let rr = http.get(base + "/hello");
-print("twice ", rr.text(), " ", rr.read(0), " ", len(rr.read(4)), " ", len(rr.read(4)));
-let d = http.get(base + "/redirect");
-print(d.status, " ", d.url == base + "/hello", " ", d.text());
-let e = http.post(base + "/echo", "posted body");
-print(e.status, " ", e.text());
-let h = http.get(base + "/header", { headers: {"X-Custom": "custom value"} });
-// A redirect within one origin keeps the caller's headers; one that leaves
-// the origin drops Authorization and Cookie (RFC 9110 11.6.2) and keeps the
-// rest. /xredirect goes to the same server as `localhost`, not as the
-// address the request came in on.
-let same = http.get(base + "/sredirect", { headers: { "Authorization": "Bearer secret", "X-Probe": "p" } });
-print("same-origin ", same.status, " ", same.text().index_of("authorization") >= 0);
-let cross = http.get(base + "/xredirect", { headers: { "Authorization": "Bearer secret", "X-Probe": "p" } });
-print("cross-origin ", cross.status, " ", cross.text().index_of("authorization"), " ", cross.text().index_of("x-probe"));
-print(h.text());
-let hd = http.head(base + "/hello");
-print(hd.status, " ", hd.size, " [", hd.text(), "]");
-let nf = http.get(base + "/nothing");
-print(nf.status, " ", nf.text());
+let parsed: url.Parsed = url.parse("HTTPS://Example.com:443/a/b?x=1#top");
+let sibling: url.Parsed = url.resolve(parsed.value, "../c?y=2#ignored");
+let query: url.Parsed = url.resolve(parsed.value, "?new");
+print(url.format(sibling.value), " ", url.format(query.value));
+print("invalid ", request_error(http.get(base + "/bad\r\npath")).code == io.INVALID,
+      " ", request_error(http.get(base, { headers: {"Host": "other"} })).code == io.INVALID);
+let r = expect(http.get(base + "/hello"));
+print(r.status, " ", r.reason, " ", r.size !, " ", body(r));
+let c = expect(http.get(base + "/chunked"));
+let buf: [byte] = [0; 4];
+let zero = c.body.read(buf, 0, 0);
+let prefix = io.bytes_option(io.read_exact(c.body, 2)) !;
+let rest = body(c);
+print(c.status, " ", c.headers["transfer-encoding"], " ", zero, " ", prefix, " ", rest, " ", c.body.read(buf, 0, 1));
+let rr = expect(http.get(base + "/hello"));
+let first4 = io.bytes_option(io.read_exact(rr.body, 4)) !;
+let next4 = io.bytes_option(io.read_exact(rr.body, 4)) !;
+print("advance ", first4, " ", next4, " ", io.text_option(http.text(rr, 3)) !, " ", rr.body.read(buf, 0, 1));
+// Larger than both the transport buffer and io.copy's scratch buffer.
+let large = expect(http.get(base + "/large"));
+let seen = 0;
+let check = def (data: [byte], offset: long, count: long) -> long {
+    for i in 0..count {
+        if (data[offset + i] != 'a' + seen % 3) { return io.MALFORMED; };
+        seen++;
+    };
+    count
+};
+let sink: io.Writer = { write: check };
+let copied: io.Count = io.copy(sink, large.body);
+print("copy ", copied.value, " ", seen);
+let d = expect(http.get(base + "/redirect"));
+print(d.status, " ", d.url == base + "/hello", " ", body(d));
+let e = expect(http.post(base + "/echo", "posted body"));
+print(e.status, " ", body(e));
+let same = expect(http.get(base + "/sredirect", { headers: { "Authorization": "Bearer secret", "X-Probe": "p" } }));
+print("same-origin ", same.status, " ", body(same).index_of("authorization") >= 0);
+let cross = expect(http.get(base + "/xredirect", { headers: { "Authorization": "Bearer secret", "X-Probe": "p" } }));
+let names = body(cross);
+print("cross-origin ", cross.status, " ", names.index_of("authorization"), " ", names.index_of("x-probe") >= 0);
+print(body(expect(http.get(base + "/header", { headers: {"X-Custom": "custom value"} }))));
+let hd = expect(http.head(base + "/hello"));
+print(hd.status, " ", hd.size !, " [", body(hd), "]");
+let nf = expect(http.get(base + "/nothing"));
+print(nf.status, " ", body(nf));
+print("framing ", body_error(http.get(base + "/short"), 64) == io.TRUNCATED,
+      " ", body_error(http.get(base + "/bad-size"), 64) == io.MALFORMED,
+      " ", body_error(http.get(base + "/bad-end"), 64) == io.MALFORMED,
+      " ", body_error(http.get(base + "/short-trailer"), 64) == io.TRUNCATED,
+      " ", request_error(http.get(base + "/bad-length")).code == io.MALFORMED);
 let s = http.session({ base: base, headers: {"X-Custom": "from session"} });
-let a = s.get("/conn");
-let first = a.text();
-print("cookies: ", s.get("/whoami").text());
-s.get("/setcookie").read(0);
-print("cookies: ", s.get("/whoami").text());
-print("header: ", s.get("/header").text());
-print("same connection: ", s.get("/conn").text() == first);
-print("put: ", s.put("/echo", "put body").text());
-let bye = s.get("/close");
-print(bye.text(), " then a new one: ", s.get("/conn").text() != first);
+let a = expect(s.get("/conn"));
+let first = body(a);
+print("cookies: ", body(expect(s.get("/whoami"))));
+body(expect(s.get("/setcookie")));
+print("cookies: ", body(expect(s.get("/whoami"))));
+print("header: ", body(expect(s.get("/header"))));
+print("same connection: ", body(expect(s.get("/conn"))) == first);
+print("put: ", body(expect(s.put("/echo", "put body"))));
+let bye = body(expect(s.get("/close")));
+let second = body(expect(s.get("/conn")));
+print(bye, " then a new one: ", second != first);
+let partial = expect(s.get("/hello"));
+a.close();
+let n = partial.body.read(buf, 1, 1);
+partial.close();
+partial.close();
+let third = body(expect(s.get("/conn")));
+print("abort ", n == 1 && buf[1] == 'h', " ", partial.body.read(buf, 0, 1) == io.CLOSED, " ", third != second);
+print("bounded ", body_error(s.get("/chunked"), 3) == io.LIMIT, " ", body(expect(s.get("/conn"))) != third);
+print("stale ", body(expect(s.get("/retry"))));
+let dropped = request_error(s.post("/drop", "do not replay"));
+let fresh = request_error(s.get("/drop"));
+body(expect(s.get("/conn")));
+let started = request_error(s.get("/partial-head"));
+print("no replay ", dropped.code == io.TRUNCATED, " ", fresh.code == io.TRUNCATED, " ", started.code == io.TRUNCATED,
+      " ", body(expect(s.get("/drops"))));
+let pending = expect(s.get("/hello"));
 s.close();
-print("quit: ", http.get(base + "/quit").text());
+s.close();
+print("closed ", pending.body.read(buf, 0, 1) == io.CLOSED, " ", request_error(s.get("/conn")).code == io.CLOSED);
+print("quit: ", body(expect(http.get(base + "/quit"))));

@@ -1,4 +1,5 @@
 import fs;
+import io;
 
 def make_chunk() -> str {
     let bytes: [byte] = [];
@@ -19,49 +20,34 @@ def make_chunk() -> str {
 
 def run() -> long {
     let path = "std_io_bench_" + tostring(syscall(39)) + ".dat";
-    let chunk = make_chunk();
+    let chunk = bytes(make_chunk());
     let size = len(chunk);
     let chunks = 32;
-    let fd = fs.open_file(path, "w");
+    let file = fs.file_option(fs.create(path))!;
     let i = 0;
     let written = 0;
     while (i < chunks) {
-        if (fs.write_text(fd, chunk)) { written = written + size; 0 } else { 0 };
+        if (io.succeeded(fs.write_all(file, chunk))) { written += size; };
         i = i + 1;
     };
-    fs.close_file(fd);
+    if (fs.close(file) != none) { exit(1); };
 
-    let input = fs.open_file(path, "r");
+    let input = fs.file_option(fs.open(path))!;
     let buffer: [long; 8192] = [0; 8192];
     let total = 0;
     let checksum = 0;
-    let reading = true;
-    while (reading) {
-        let n = syscall(0, input, &buffer[0], size);
-        if (n <= 0) {
-            reading = false;
-            0
-        } else {
-            total = total + n;
-            let word = 0;
-            while (word < n / 8) {
-                let value = buffer[word];
-                if (value == 0x4141414141414141) {
-                    checksum = checksum + 520;
-                    0
-                } else {
-                    exit(1);
-                    0
-                };
-                word = word + 1;
-            };
-            0
+    while (true) {
+        let n = syscall(0, input.fd, &buffer[0], size);
+        if (n <= 0) { break; };
+        total += n;
+        for word in 0..n / 8 {
+            if (buffer[word] != 0x4141414141414141) { exit(1); };
+            checksum += 520;
         };
-        0
     };
-    fs.close_file(input);
+    fs.close(input);
     fs.remove_file(path);
-    if (written != chunks * size || total != written) { exit(1); 0 } else { 0; };
+    if (written != chunks * size || total != written) { exit(1); };
     checksum
 };
 

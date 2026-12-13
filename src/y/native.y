@@ -58,6 +58,7 @@ import lifetime from "./lifetime.y";
 import meta from "./meta.y";
 import dumper from "./dump.y";
 import fs;
+import io;
 import resolve from "./resolve.y";
 
 // Collection is opt in; never is checked by lifetime.y.
@@ -116,13 +117,14 @@ let bounded_limit = 0;
 let loop_names: [str] = [];
 let loop_brks: [long] = [];
 let loop_conts: [long] = [];
-// The regions and heap blocks open where a body is emitted (gen_region),
-// innermost last: the kind (0 region, 1 automatic region, 2 heap block), the
-// record's frame offset, and how many loops enclosed the block -- a jump to a
-// loop outside it leaves it first (gen_rg_leave_to).
+// Lexical cleanups, innermost last. For region (0), automatic region (1)
+// and heap (2), the offset locates the frame record. A defer (3) uses the
+// index of its action instead. Only entries inside the jump target unwind.
 let rg_kinds: [long] = [];
 let rg_offs: [long] = [];
 let rg_loops: [long] = [];
+let deferred: [Node] = [];
+let defer_label_delta = 0;
 
 // ── the meta pass ──────────────────────────────────────────────────────
 let allow_meta = true;
@@ -280,19 +282,19 @@ def mgw_run(av: [str]) -> RunRes {
         syscall(hostos.nr(MGW_FCNTL), pp.wfd, MGW_F_SETFD, MGW_FD_CLOEXEC);
         let img = meta_compile_gen();
         let rr = meta.run_image(img, av, true);
-        fs.write_data(pp.wfd, mgw_encode(rr));
+        let sent = io.succeeded(fs.write_all(fs.from_fd(pp.wfd), mgw_encode(rr)));
         syscall(hostos.nr(MGW_CLOSE), pp.wfd);
-        exit(0);
+        exit(if (sent) { 0 } else { 1 });
     };
     syscall(hostos.nr(MGW_CLOSE), pp.wfd);
     if (pid < 0) { meta.mg_report("cannot fork the meta generator"); };
-    let raw = fs.read_all_bytes(pp.rfd);
+    let raw = io.bytes_option(fs.read_all(fs.from_fd(pp.rfd)));
     syscall(hostos.nr(MGW_CLOSE), pp.rfd);
     let st = wait_pid(pid);
-    if (st != 0 || len(raw) < 40) {
+    if (st != 0 || raw == none || len(raw!) < 40) {
         exit(1);
     };
-    mgw_decode(raw)
+    mgw_decode(raw!)
 };
 
 // The pack the driver read from its own binary (ycc.y self_pack), or "" under
@@ -331,7 +333,7 @@ def meta_compile_gen() -> [byte] {
     let su = std_units(nr.std, meta_pack);
     // nr.src, not gt: the hoisted imports were spliced in by the resolve above,
     // and tokenizing gt would hand the parser a literal `import` line
-    let ast = parser.parse_program(lexer.tokenize(nr.src));
+    let ast = parse_resolved(lexer.tokenize(nr.src), nr);
     let saved_target = res_target;
     let saved_arch = res_arch;
     res_target = hostos.name();
@@ -421,10 +423,10 @@ def self_dir() -> str {
 // source root, never a std directory -- shadows the std library unit of that
 // name, as it did when every std module was spliced from source.
 def res_local_mod(name: str, base_dir: str) -> bool {
-    let found = !res_in_std && !(fs.read_file(base_dir + "/" + name + ".y") == none);
+    let found = !res_in_std && !(io.text_option(fs.read_text(base_dir + "/" + name + ".y")) == none);
     let ri = 0;
     while (!found && !res_in_std && ri < len(res_roots)) {
-        found = !(fs.read_file(res_roots[ri] + "/" + name + ".y") == none);
+        found = !(io.text_option(fs.read_text(res_roots[ri] + "/" + name + ".y")) == none);
         ri = ri + 1;
     };
     found
@@ -451,7 +453,7 @@ def std_resolve(name: str, base_dir: str) -> str {
     cands.foreach((e) => {
         if (len(found) == 0) {
             let c: str = e;
-            if (!(fs.read_file(c) == none)) {
+            if (!(io.text_option(fs.read_text(c)) == none)) {
                 found = norm_path(c);
             };
         }
@@ -468,8 +470,8 @@ def kernel_is_std_path(full: str, name: str) -> bool {
 };
 
 def kernel_std_denied() -> [str] {
-    ["fs", "net", "exec", "prelude", "crypto", "x509", "tls", "http", "tui",
-        "args", "random", "test", "img", "audio", "ipc", "snd", "gui"]
+    ["fs", "net", "process", "prelude", "crypto", "x509", "tls", "http", "tui",
+        "args", "random", "test", "img", "audio", "ipc", "snd", "gui", "env", "http_server", "bigint"]
 };
 
 // Why, for the diagnostic.  One line each, because "not available in kernel
@@ -478,7 +480,7 @@ def kernel_std_denied() -> [str] {
 def kernel_std_why(name: str) -> str {
     if (name == "fs") { "it is openat/read/write/stat on a Linux descriptor" }
     else if (name == "net") { "it is raw socket syscalls" }
-    else if (name == "exec") { "it is fork/execve/pipe/dup2" }
+    else if (name == "process") { "it needs host processes and pipes" }
     else if (name == "prelude") { "it is readline and the stdin sync" }
     else if (name == "crypto") { "it takes its randomness from getrandom" }
     else if (name == "random") { "it takes its randomness from getrandom" }
@@ -510,6 +512,7 @@ def import_used(lines: [str], skip: long, name: str) -> bool {
             let t = trim(lines[j]);
             if (t[:2] != "//" && t[:7] != "import ") {
                 let ln = lines[j];
+                if (name == "json" && (ln.contains("json{") || ln.contains("json["))) { return true; };
                 let at = index_of(ln, pat);
                 let off = 0;
                 while (at >= 0) {
@@ -825,7 +828,7 @@ def embed_decl(trimmed: str, base_dir: str) -> str {
     let path = path_part[1:len(path_part) - 1];
     let full = norm_path(base_dir + "/" + path);
     if (path[:1] == "/") { full = norm_path(path); }
-    let data = fs.read_file(full);
+    let data = io.text_option(fs.read_text(full));
     if (data == none) {
         puts("error: cannot embed '" + path + "' (resolved to '" + full + "')\n");
         exit(1);
@@ -1791,7 +1794,7 @@ def arch_src(name: str) -> str {
     let found = false;
     let i = 0;
     while (!found && i < len(cands)) {
-        let t = fs.read_file(cands[i]);
+        let t = io.text_option(fs.read_text(cands[i]));
         if (!(t == none)) {
             out = unwrap(t);
             found = true;
@@ -2627,6 +2630,8 @@ def infer_go(st: EmitSt, node: Node) -> Type {
             let ut = infer(st, un.e);
             if (ut.k == K.tbyte) { normtype({ k: K.tlong }) } else { ut }
         } else if (un.op == "~") { normtype({ k: K.tlong }) }
+        else if (un.op == "try") { types.try_parts(infer(st, un.e)).ok }
+        else if (un.op == "defer") { normtype({ k: K.tvoid }) }
         else { normtype({ k: K.tbool }) }
     } else if (k == K.bin) {
         let bin: Bin = node;
@@ -2814,8 +2819,13 @@ def infer_go(st: EmitSt, node: Node) -> Type {
     } else if (k == K.kw_break || k == K.kw_continue) {
         normtype({ k: K.tvoid })
     } else if (k == K.ret) {
-        let ret: Wrap = node;
-        infer(st, ret.e)
+        // As in the checker, a return arm has the enclosing result type
+        // after conversion, even if its literal names just one variant.
+        let rt = cur_fn_ret(st);
+        if (rt.k == K.tnone || rt.k == K.tunk) {
+            let ret: Wrap = node;
+            infer(st, ret.e)
+        } else { rt }
     } else {
         normtype({ k: K.tunk })
     }
@@ -2899,9 +2909,11 @@ def infer_block(st: EmitSt, node: Block) -> Type {
         stmts.foreach((s) => {
             if (s.k == K.decl) {
                 let d: Decl = s;
-                if (d.kind == "let" && env_find(st, d.name).kind == SK.none) {
+                if ((d.kind == "let" || d.kind == "const") && env_find(st, d.name).kind == SK.none) {
                     if (len(st.env) == 0) { st.env = env_open(st.env); };
-                    st.env += { name: d.name, kind: SK.temp, off: 0, label: -1, mark: "", typ: infer(st, d.v) };
+                    // A member literal can initialize a union. The block
+                    // sees the declared union, not that one member's type.
+                    st.env += { name: d.name, kind: SK.temp, off: 0, label: -1, mark: "", typ: infer_decl(st, d) };
                     env_index_add(st.env);
                 };
             };
@@ -3288,7 +3300,7 @@ def gen_special_node(st: EmitSt, node: Node) -> EmitSt {
             // The parser resolved the label to a loop depth (outermost is 0)
             // before rename.y could change the variable's name. A malformed
             // label only reaches here in a program the checker rejects.
-            let depth = tolong(label) !;
+            let depth = tolong(label)! + defer_label_delta;
             if (depth >= 0 && depth < len(loop_brks)) {
                 if (k == K.kw_break) { target = loop_brks[depth]; }
                 else { target = loop_conts[depth]; };
@@ -3652,21 +3664,50 @@ def gen_rg_leave(st: EmitSt, kind: long, off: long) -> EmitSt {
     }
 };
 
-// A jump to the loop at depth `depth` (an index into loop_brks; -1 for a
-// `return`) leaves every region and heap block opened inside that loop's body,
-// innermost first. %rax is kept: it holds a `return`'s value.
-def gen_rg_leave_to(st: EmitSt, depth: long) -> EmitSt {
-    let i = len(rg_kinds) - 1;
-    let saved = false;
-    while (i >= 0 && rg_loops[i] > depth) {
-        if (!saved) {
-            st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-            saved = true;
-        };
-        st = gen_rg_leave(st, rg_kinds[i], rg_offs[i]);
+// Emit an exit path without changing the lexical stack: the next branch
+// still sees the same active scopes. Preserve the block or return value.
+def gen_unwind(st: EmitSt, mark: long) -> EmitSt {
+    let i = len(rg_kinds);
+    if (i == mark) { return st; };
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    while (i > mark) {
         i--;
+        if (rg_kinds[i] == 3) {
+            // An exit inside a deeper loop can emit this action. A label
+            // inside the action still counts from its declaration site.
+            let saved = defer_label_delta;
+            defer_label_delta += len(loop_brks) - rg_loops[i];
+            let temp = st.temp;
+            let action = deferred[rg_offs[i]];
+            st = gen_loc_stmt(st, action);
+            st = gen_discard(st, action);
+            st = st_temp(st, temp);
+            defer_label_delta = saved;
+        } else {
+            st = gen_rg_leave(st, rg_kinds[i], rg_offs[i]);
+        };
     };
-    if (saved) { st = emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0); };
+    emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0)
+};
+
+// A jump to loop `depth` (-1 for a function exit) crosses every entry
+// opened inside that loop's body, in reverse registration order.
+def gen_rg_leave_to(st: EmitSt, depth: long) -> EmitSt {
+    let mark = len(rg_kinds);
+    while (mark > 0 && rg_loops[mark - 1] > depth) { mark--; };
+    gen_unwind(st, mark)
+};
+
+// Region entries pop at their own braces; only defers registered directly
+// in this block remain here. A direct jump has already emitted its cleanup.
+def gen_scope_end(st: EmitSt, mark: long, last: Node) -> EmitSt {
+    if (last.k != K.ret && last.k != K.kw_break && last.k != K.kw_continue) {
+        st = gen_unwind(st, mark);
+    };
+    deferred = deferred[0:rg_offs[mark]];
+    rg_kinds = rg_kinds[0:mark];
+    rg_offs = rg_offs[0:mark];
+    rg_loops = rg_loops[0:mark];
     st
 };
 
@@ -3927,7 +3968,31 @@ def gen_indirect(st: EmitSt, node: Call, callee: Node) -> EmitSt {
     emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RSP, 64, 0, 0, 0, 0)
 };
 
+// Both Result variants have a single slot and no common fields. The Err
+// descriptor and layout are unchanged even when the outer Ok type differs.
+def gen_try(st: EmitSt) -> EmitSt {
+    let ok = next_loc(st);
+    let dr = ty_desc(st, types.try_parts(cur_fn_ret(st)).err);
+    st = dr.st;
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, -8, -1, insn.R_RCX, 64);
+    st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
+    st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JNE_L, ok, 0, 0, 0, 0, 0, 0);
+    st = gen_rg_leave_to(st, -1);
+    st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
+    st = emit_label(st, ok);
+    gen_slot_move(st, 0, false)
+};
+
 def gen_un(st: EmitSt, node: Un) -> EmitSt {
+    if (node.op == "defer") {
+        rg_kinds += 3;
+        rg_offs += len(deferred);
+        rg_loops += len(loop_brks);
+        deferred += node.e;
+        return st;
+    };
+    if (node.op == "try") { return gen_try(gen(st, node.e)); };
     let ut = infer(st, node.e);
     st = gen(st, node.e);
     if (node.op == "-") {
@@ -4238,7 +4303,7 @@ def leaf_expr(n: Node) -> bool {
         as_num(n).k == K.num
     } else if (n.k == K.un) {
         let un: Un = n;
-        leaf_expr(un.e)
+        un.op != "try" && leaf_expr(un.e)
     } else {
         false
     }
@@ -5618,7 +5683,7 @@ def rcx_free_leaf(st: EmitSt, n: Node) -> bool {
         e.kind != SK.capture && e.kind != SK.func
     } else if (n.k == K.un) {
         let un: Un = n;
-        rcx_free_leaf(st, un.e)
+        un.op != "try" && rcx_free_leaf(st, un.e)
     } else {
         leaf_expr(n)
     }
@@ -5959,7 +6024,12 @@ def gen_tail_call(st: EmitSt, node: Call) -> EmitSt {
 
 def gen_tail(st: EmitSt, node: Node) -> EmitSt {
     let k = node.k;
-    if (k == K.ret) {
+    // Pending cleanups make a call non-tail: this frame must survive it.
+    if (len(rg_kinds) > 0 && k == K.ret) {
+        gen(st, node)
+    } else if (len(rg_kinds) > 0 && k == K.call) {
+        gen_as(st, node, cur_fn_ret(st))
+    } else if (k == K.ret) {
         let ret: Wrap = node;
         let e: Node = ret.e;
         if (e.k == K.call) {
@@ -5984,6 +6054,7 @@ def gen_tail(st: EmitSt, node: Node) -> EmitSt {
     } else if (k == K.block) {
         let block: Block = node;
         let tl: [Node] = block.stmts;
+        let mark = len(rg_kinds);
         let m = len(tl);
         // a trailing `;` (void) leaves the statement before it in tail
         // position: the block's value is void either way
@@ -5998,6 +6069,7 @@ def gen_tail(st: EmitSt, node: Node) -> EmitSt {
             let lastn = tl[m - 1];
             st = gen_loc_stmt(st, lastn);
             st = gen_tail(st, lastn);
+            if (len(rg_kinds) > mark) { st = gen_scope_end(st, mark, lastn); };
         }
         st
     } else if (k == K.kw_if) {
@@ -6047,6 +6119,7 @@ def gen_block_as(st: EmitSt, node: Block, dropped: bool) -> EmitSt {    // No sc
     } else {
         let depth = st.slots;
         let tdepth = st.temp;
+        let mark = len(rg_kinds);
         let m = len(stmts);
         if (m > 1 && is_void_node(stmts[m - 1])) { m = m - 1; }
         for i in 0..m {
@@ -6056,6 +6129,7 @@ def gen_block_as(st: EmitSt, node: Block, dropped: bool) -> EmitSt {    // No sc
             // statement this block sits in are not, hence the depth and not 0.
             st = st_temp(st, tdepth);
         };
+        if (len(rg_kinds) > mark) { st = gen_scope_end(st, mark, stmts[m - 1]); };
         st_slots(st, depth)
     }
 };
@@ -9229,6 +9303,8 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
     loop_names = no_names;
     loop_brks = no_brks;
     loop_conts = no_conts;
+    let prev_delta = defer_label_delta;
+    defer_label_delta = 0;
     let prev_rg_kinds = rg_kinds;
     let prev_rg_offs = rg_offs;
     let prev_rg_loops = rg_loops;
@@ -9313,6 +9389,7 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
     loop_names = prev_loop_names;
     loop_brks = prev_loop_brks;
     loop_conts = prev_loop_conts;
+    defer_label_delta = prev_delta;
     rg_kinds = prev_rg_kinds;
     rg_offs = prev_rg_offs;
     rg_loops = prev_rg_loops;
@@ -9703,7 +9780,7 @@ def std_unit_src(name: str) -> str {
 // drops them before the lexer sees the text, see the splice); a unit compiled
 // straight from the same text has no splicer in the way. They are blanked, not
 // removed, so every line number below -- and so every `.loc` marker -- stays.
-def std_drop_exports(src: str) -> str {
+def std_drop_exports(src: str, public: [str]) -> str {
     let out: [str] = [];
     let n = len(src);
     let i = 0;
@@ -9713,6 +9790,17 @@ def std_drop_exports(src: str) -> str {
         if (i == n || src[i] == '\n') {
             let line = src[start:i];
             let t = trim(line);
+            if (dropping || t.starts_with("export ")) {
+                let comment = index_of(t, "//");
+                if (comment >= 0) { t = t[:comment]; };
+                let start_name = if (dropping) { 0 } else { index_of(t, "{") + 1 };
+                let end_name = index_of(t, "}");
+                if (end_name < 0) { end_name = len(t); };
+                foreach (part in split(t[start_name:end_name], ",")) {
+                    let nm = trim(part);
+                    if (nm != "") { public += nm; };
+                };
+            };
             if (dropping) {
                 out += "";
                 if (index_of(line, "}") >= 0) { dropping = false; };
@@ -9745,25 +9833,33 @@ def std_lib_index(name: str) -> long {
 
 def std_lib_deps(name: str) -> [str] {
     if (name == "fs") {
-        ["sort"]
+        ["sort", "io", "path"]
+    } else if (name == "env" || name == "net") {
+        ["fs", "io"]
+    } else if (name == "process") {
+        ["io", "env", "fs"]
+    } else if (name == "algo") {
+        ["collections"]
+    } else if (name == "bigint") {
+        ["crypto"]
     } else if (name == "json") {
         ["sort"]
     } else if (name == "img") {
-        ["zlib", "fs"]
+        ["zlib", "fs", "io", "path"]
     } else if (name == "audio") {
-        ["math", "fs"]
+        ["math", "fs", "io", "path"]
     } else if (name == "snd") {
-        ["fs", "ipc", "math", "audio"]
+        ["fs", "ipc", "math", "audio", "io", "net", "env"]
     } else if (name == "gui") {
-        ["fs", "ipc"]
-    } else if (name == "net") {
-        ["fs"]
+        ["fs", "ipc", "io", "net", "env"]
+    } else if (name == "ipc" || name == "http_server") {
+        ["net", "io"]
     } else if (name == "x509") {
-        ["crypto", "fs", "struct"]
+        ["crypto", "fs", "struct", "io"]
     } else if (name == "tls") {
-        ["crypto", "x509", "net"]
+        ["crypto", "x509", "net", "io"]
     } else if (name == "http") {
-        ["net", "tls"]
+        ["net", "tls", "io", "url"]
     } else if (name == "yfs") {
         ["kmem"]
     } else if (name == "fd") {
@@ -9784,11 +9880,9 @@ def std_lib_names() -> [str] {
     // fs and json after sort, net after fs, x509 after crypto/fs/struct, tls
     // after crypto/x509/net, http after net/tls.
     //
-    // W8's web is APPENDED after gui, never inserted: the index into this list
-    // is part of every unit's uid and global base (std_unit_base), so an entry
-    // added in the middle would move every pack entry after it. web imports
-    // no unit, so its position costs nothing.
-    ["math", "sort", "algo", "zlib", "fs", "json", "img", "audio", "ipc", "snd", "struct", "crypto", "x509", "net", "tls",
+    // The order is also the pack's unit-number assignment.
+    ["math", "sort", "collections", "algo", "zlib", "io", "path", "fs", "env", "process",
+     "json", "img", "audio", "net", "ipc", "snd", "struct", "crypto", "bigint", "x509", "tls", "url", "http_server",
      "http", "regex", "random", "utf8", "args", "test", "tui", "kmem", "yfs",
      "fd", "kernel", "memstat", "gui", "web"]
 };
@@ -9821,14 +9915,14 @@ def std_lib_src(name: str) -> str {
     let path = std_lib_path(name);
     let out = "";
     if (len(path) > 0) {
-        let t = fs.read_file(path);
+        let t = io.text_option(fs.read_text(path));
         if (!(t == none)) {
             let text = std_text(unwrap(t));
             // A std unit's target overlay (gui -> gui.web.y) is merged here:
             // a std unit compiled from disk has no splicer in the way.
             let ovp = tov.tov_path(path, res_target);
             if (ovp != "") {
-                let ot = fs.read_file(ovp);
+                let ot = io.text_option(fs.read_text(ovp));
                 if (!(ot == none)) { text = tov.tov_merge_text(text, unwrap(ot), path, ovp); };
             };
             out = std_embeds(text, dir_of(path));
@@ -9866,7 +9960,7 @@ def std_lib_path(name: str) -> str {
     let out = "";
     let i = 0;
     while (len(out) == 0 && i < len(cands)) {
-        if (!(fs.read_file(cands[i]) == none)) { out = cands[i]; };
+        if (!(io.text_option(fs.read_text(cands[i])) == none)) { out = cands[i]; };
         i = i + 1;
     };
     out
@@ -9878,8 +9972,6 @@ def std_lib_path(name: str) -> str {
 def std_unit_base(name: str) -> long {
     if (name == "prelude") {
         1000000000
-    } else if (name == "exec") {
-        2000000000
     } else if (name == "str") {
         3000000000
     } else if (name == "rt") {
@@ -9892,14 +9984,13 @@ def std_unit_base(name: str) -> long {
 
 // A library unit: the program sees its exports (see the section note).
 def std_unit_bound(name: str) -> bool {
-    // the two units a program calls by bare name, and every library unit: those
-    // are referenced qualified (math.pi), see unit_externs
-    name == "prelude" || name == "exec" || std_lib_index(name) >= 0
+    // The prelude is unqualified; library units use e.g. math.pi.
+    name == "prelude" || std_lib_index(name) >= 0
 };
 
 // Every std unit, in link order (see native_resolve_x).
 def std_unit_names() -> [str] {
-    let out = ["prelude", "exec", "str", "rt"];
+    let out = ["prelude", "str", "rt"];
     std_lib_names().foreach((n) => {
         out += n;
     });
@@ -9908,8 +9999,6 @@ def std_unit_names() -> [str] {
 
 // The std units `names` (link order, see native_resolve_x): from `pack`
 // (std_pack) when it has them, else compiled from their sources on disk.
-// exec calls into the prelude (y_stdin_sync), so it sees the prelude's
-// exports -- linked, and so compiled, before it.
 def std_units(names: [str], pack: str) -> [Unit] {
     let out: [Unit] = [];
     if (len(pack) > 0) {
@@ -9928,22 +10017,12 @@ def std_units(names: [str], pack: str) -> [Unit] {
     if (len(out) == 0) {
         names.foreach((el) => {
             let nm: str = el;
-            let ext: [Sym] = [];
-            let exfx: [str] = [];
-            if (nm == "exec") {
-                out.foreach((u) => {
-                    if (u.name == "prelude") {
-                        ext += u.exports;
-                        exfx += unit_fx_of(u);
-                    }
-                });
-            }
             // A source-built std unit must match the one in the attached pack:
             // the pack is built with the pass suspended, so compiling these
             // bodies with it active would bake extra literal touches (and a
             // different image) into a pack-less compiler.
             obf.suspend();
-            out += std_compile(nm, ext, exfx, out);
+            out += std_compile(nm, out);
             obf.resume();
         });
     }
@@ -9954,9 +10033,10 @@ def std_units(names: [str], pack: str) -> [Unit] {
 // markers (link_units strips them unless -g), so it compiles the same
 // for every program. A failure here is the compiler's own bug: reported
 // as one, and the run ends.
-def std_compile(name: str, ext: [Sym], exfx: [str], prev: [Unit]) -> Unit {
+def std_compile(name: str, prev: [Unit]) -> Unit {
     let path = "std/" + name + ".y";
-    let raw = std_drop_exports(std_text(std_unit_src(name)));
+    let public: [str] = [];
+    let raw = std_drop_exports(std_text(std_unit_src(name)), public);
     if (meta.mg_on && index_of(raw, "#{") >= 0) {
         puts("error: " + path + ": a meta block cannot appear in a std source: std units are compiled from their own text after the program's own pass, so a block there has no generator to run in\n");
         exit(1);
@@ -9980,15 +10060,6 @@ def std_compile(name: str, ext: [Sym], exfx: [str], prev: [Unit]) -> Unit {
     let ast = parser.parse_program(lexer.tokenize(ssrc));
     let xt = externs_none();
     if (len(sstd) > 0) { xt = unit_externs(prev, sstd, [], pkgs); };
-    // The caller's `ext` (exec sees the prelude's exports) ADDS to what the
-    // imports bound -- an assignment here would wipe them, which is what made
-    // every `sort.` call in fs undefined while the ext list looked right.
-    let ei = 0;
-    while (ei < len(ext)) {
-        xt.ext += ext[ei];
-        xt.fx += exfx[ei];
-        ei = ei + 1;
-    };
     let mods: [str] = [""];
     if (std_lib_index(name) >= 0) { mods = [name]; };
     let r = compile_unit(ast, imports, { files: [path], nuser: 1, file: nolines, line: nolines, mods: mods }, true, 0, name, std_unit_base(name), xt, ogen);
@@ -9998,7 +10069,30 @@ def std_compile(name: str, ext: [Sym], exfx: [str], prev: [Unit]) -> Unit {
         });
         exit(1);
     }
-    r.unit
+    let u = r.unit;
+    if (len(public) > 0) {
+        // Effects are positional: keep them paired with each published name.
+        let visible: [Sym] = [];
+        let effects: [str] = [];
+        for i in 0..len(u.exports) {
+            let sym = u.exports[i];
+            let key = sym.name;
+            if (key.ends_with("#o")) { key = key[:len(key) - 2]; };
+            if (key in public) { visible += sym; effects += u.fx[i]; };
+        };
+        let defaults: [DflCode] = [];
+        foreach (d in u.dfl) { if (d.name in public) { defaults += d; }; };
+        let aliases: [str] = [];
+        foreach (a in u.tys) {
+            let key = a[len(name) + 1:index_of(a, "\n")];
+            if (key in public) { aliases += a; };
+        };
+        u.exports = visible;
+        u.fx = effects;
+        u.dfl = defaults;
+        u.tys = aliases;
+    };
+    u
 };
 
 // The name a renamed top-level def was written with, or "" for one a
@@ -10061,7 +10155,7 @@ def unit_prep(xt: Externs) {
             seeds += { name: item[:nl], opt: false, typ: tdecode(item[nl + 1:]) };
             si = si + 1;
         };
-        rename.rn_types_seed_set(seeds);
+        rename.rn_types_seed_set(seeds, xt.ext);
     };
 };
 
@@ -11338,7 +11432,7 @@ def link_text(parts: [LinkPart]) -> str {
 // ── the std pack and package objects ──────────────────────────────────
 
 def pack_version() -> str {
-    "ycc-std-pack 12\n"
+    "ycc-std-pack 13\n"
 };
 
 def pack_put(out: [str], s: str) -> [str] {
@@ -12600,7 +12694,7 @@ def std_pack_variants(units: [Unit]) -> [Unit] {
             let saved = res_target;
             res_target = t;
             obf.suspend();
-            let u = std_compile(nm, [], [], all);
+            let u = std_compile(nm, all);
             obf.resume();
             res_target = saved;
             u.name = nm + "@" + t;
@@ -12610,16 +12704,77 @@ def std_pack_variants(units: [Unit]) -> [Unit] {
     all
 };
 
+// A polymorphic std definition is compiled in the consuming unit. Store
+// its lexical tokens, not source text or a fixed list of instantiations.
+def std_generic_names() -> [str] { ["sort", "collections"] };
+
+def std_generic_pack(name: str) -> str {
+    let ts = lexer.tokenize(std_unit_src(name + ".generic"));
+    let out: [str] = [];
+    out = pack_put(out, tostring(len(ts)));
+    foreach (t in ts) {
+        out = pack_put(out, tostring(t.t));
+        out = pack_put(out, t.v);
+    };
+    join(out, "")
+};
+
+def std_generic_tokens(name: str) -> [Tok] {
+    let ver = pack_version();
+    if (meta_pack.starts_with(ver)) {
+        let cur = { s: meta_pack, p: len(ver) };
+        let n = pack_num(cur);
+        for i in 0..n {
+            let nm = pack_get(cur);
+            let size = pack_len(cur);
+            if (nm == "generic." + name) {
+                let c = { s: pack_plain(meta_pack[cur.p:cur.p + size]), p: 0 };
+                let count = pack_num(c);
+                let ts: [Tok] = [];
+                for j in 0..count {
+                    let kind = pack_num(c);
+                    let v = pack_get(c);
+                    ts += { t: kind, v: v, line: 1, col: 1, off: 0, end: 0 };
+                };
+                return ts;
+            };
+            cur.p += size;
+        };
+    };
+    lexer.tokenize(std_unit_src(name + ".generic"))
+};
+
+def parse_resolved(toks: [Tok], nr: Resolved) -> Block {
+    let libs: [GenLibrary] = [];
+    foreach (name in std_generic_names()) {
+        if (!(name in nr.pkgs) || !(name in nr.std)) { continue; };
+        for i in 3..len(toks) {
+            if (toks[i].t == K.op && toks[i].v == "<" && toks[i - 1].t == K.id
+                && toks[i - 2].v == "." && toks[i - 3].v == name) {
+                libs += { name: name, tokens: std_generic_tokens(name) };
+                break;
+            };
+        };
+    };
+    let env: GenericEnv = { files: nr.origin.file, mods: nr.origin.mods, flat: nr.imports, libs: libs };
+    parser.parse_program(toks, env)
+};
+
 def std_pack(units: [Unit]) -> str {
     let out: [str] = [];
     out += pack_version();
     let sets = arch_set_names();
     let us = std_pack_variants(units);
-    out = pack_put(out, tostring(len(us) + len(sets)));
+    let templates = std_generic_names();
+    out = pack_put(out, tostring(len(us) + len(templates) + len(sets)));
     us.foreach((u) => {
         out = pack_put(out, u.name);
         out = pack_put(out, pack_store(pack_unit_fields(u)));
     });
+    foreach (name in templates) {
+        out = pack_put(out, "generic." + name);
+        out = pack_put(out, pack_store(std_generic_pack(name)));
+    };
     let linux = arch_blocks(arch_lines_of("linux"));
     let none: [PBlk] = [];
     sets.foreach((w) => {
@@ -13105,7 +13260,7 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
 // needs to KNOW whether a word is a builtin, and the list it keeps of them is
 // the one this predicate tests. Inert like the rest of the names here -- the
 // splicer deletes the export line, so nothing reaches codegen (LSP.md 9.1).
-export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_package, set_meta_pack, set_source_overlay, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names, std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic, unit_obj, unit_unobj, unit_iface, native_resolve, native_resolve_x, native_resolve_pk, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text, is_intrinsic_name, intrinsic_names, set_dump_stage };
+export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_package, set_meta_pack, set_source_overlay, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names, std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic, unit_obj, unit_unobj, unit_iface, native_resolve, native_resolve_x, native_resolve_pk, parse_resolved, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text, is_intrinsic_name, intrinsic_names, set_dump_stage };
 
 // ── maps: dynamic {K => V} ────────────────────────────────────────────
 

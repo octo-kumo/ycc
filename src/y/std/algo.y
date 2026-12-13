@@ -1,30 +1,11 @@
-// std/algo.y -- algorithms and the small data structures they want.
-//
-//     import algo;
-//     print(algo.gcd(84, 36));                              // 12
-//     print(algo.is_prime(1000000007));                     // true
-//     print(algo.lower_bound([1, 3, 3, 7], 3));             // 1
-//     let h = algo.heap_new();
-//     algo.heap_push(h, 5, 50); algo.heap_push(h, 2, 20);
-//     print(algo.heap_pop(h)!.val);                         // 20
-//
-// Y has no generics, so what is about numbers takes a `[long]`, what is about
-// text takes a `str`, and what is about positions in any array takes a size
-// and a question about an index (`partition_point`). Everything here is
-// plain Y over the language's own arrays and records: no system calls, no
-// state between calls, nothing that cares which target it runs on.
-//
-// `long` arithmetic wraps on overflow (two's complement), as everywhere in Y.
-// The number-theory functions below are written so that no intermediate value
-// overflows for any argument they accept; where an answer cannot fit, the
-// function says so (`choose` answers `none`).
+// Number theory, search, sequences, strings and graphs.
+// Indexed graph storage is provided by the collections module.
+import collections;
 export {
     gcd, lcm, mulmod, powmod, isqrt, is_prime, primes, factorize, choose,
     partition_point, lower_bound, upper_bound, bsearch, lower_bound_str,
     dedup, rotate, prefix_sums, next_permutation, permutations, combinations,
     kth_smallest, lis, lcs, edit_distance, kmp, z_function, knapsack,
-    Heap, Entry, heap_new, heap_push, heap_pop, heap_peek, heap_len,
-    DSU, dsu_new, dsu_find, dsu_union, dsu_same, dsu_size, dsu_sets,
     bfs, dfs, toposort, dijkstra, shortest_path, components, kruskal
 };
 
@@ -635,135 +616,6 @@ def knapsack(weights: [long], values: [long], cap: long) -> long {
     best[cap]
 };
 
-// ── a heap ──────────────────────────────────────────────────────────────
-
-/** A binary min-heap of `(key, val)` pairs, smallest key first: the priority
-queue under Dijkstra's algorithm. `keys` and `vals` are parallel arrays kept in
-heap order; make one with `heap_new` and use only the `heap_` functions on it.
-Pairs with equal keys come out in no particular order. */
-type Heap = { keys: [long], vals: [long] };
-
-/** A pair a heap returns: the smallest key and the value stored with it. */
-type Entry = { key: long, val: long };
-
-/** An empty heap. */
-def heap_new() -> Heap {
-    let h: Heap = { keys: [], vals: [] };
-    h
-};
-
-/** How many pairs the heap holds. */
-def heap_len(h: Heap) -> long { h.keys.length };
-
-def heap_swap(h: Heap, i: long, j: long) -> long {
-    let k = h.keys[i];
-    h.keys[i] = h.keys[j];
-    h.keys[j] = k;
-    let v = h.vals[i];
-    h.vals[i] = h.vals[j];
-    h.vals[j] = v;
-    0
-};
-
-/** Adds the pair `(key, val)`. O(log n). */
-def heap_push(h: Heap, key: long, val: long) -> void {
-    h.keys += key;
-    h.vals += val;
-    let i = h.keys.length - 1;
-    while (i > 0) {
-        let p = (i - 1) / 2;
-        if (h.keys[p] <= h.keys[i]) { break; };
-        heap_swap(h, p, i);
-        i = p;
-    };
-};
-
-/** The pair with the smallest key, left in the heap; `none` if it is empty. */
-def heap_peek(h: Heap) -> Entry? {
-    if (h.keys.length == 0) { return none; };
-    some({ key: h.keys[0], val: h.vals[0] })
-};
-
-/** Removes and returns the pair with the smallest key; `none` if the heap is
-empty. O(log n). */
-def heap_pop(h: Heap) -> Entry? {
-    let n = h.keys.length;
-    if (n == 0) { return none; };
-    let top = { key: h.keys[0], val: h.vals[0] };
-    heap_swap(h, 0, n - 1);
-    h.keys.pop();
-    h.vals.pop();
-    n = n - 1;
-    let i = 0;
-    while (true) {
-        let l = 2 * i + 1;
-        let r = l + 1;
-        let m = i;
-        if (l < n && h.keys[l] < h.keys[m]) { m = l; };
-        if (r < n && h.keys[r] < h.keys[m]) { m = r; };
-        if (m == i) { break; };
-        heap_swap(h, i, m);
-        i = m;
-    };
-    some(top)
-};
-
-// ── disjoint sets ───────────────────────────────────────────────────────
-
-/** Disjoint sets over `0 .. n - 1` (union-find), with path halving and union
-by size, so both operations are effectively constant time. Make one with
-`dsu_new`; every element starts alone. */
-type DSU = { parent: [long], size: [long], sets: long };
-
-/** `n` singleton sets. */
-def dsu_new(n: long) -> DSU {
-    let d: DSU = { parent: [], size: [], sets: n };
-    let i = 0;
-    while (i < n) {
-        d.parent += i;
-        d.size += 1;
-        i = i + 1;
-    };
-    d
-};
-
-/** The representative of the set holding `x`: two elements are in one set
-exactly when their representatives are equal. */
-def dsu_find(d: DSU, x: long) -> long {
-    let v = x;
-    while (d.parent[v] != v) {
-        d.parent[v] = d.parent[d.parent[v]];
-        v = d.parent[v];
-    };
-    v
-};
-
-/** Merges the sets of `a` and `b`; true if they were different, false if they
-were already one. */
-def dsu_union(d: DSU, a: long, b: long) -> bool {
-    let x = dsu_find(d, a);
-    let y = dsu_find(d, b);
-    if (x == y) { return false; };
-    if (d.size[x] < d.size[y]) {
-        let t = x;
-        x = y;
-        y = t;
-    };
-    d.parent[y] = x;
-    d.size[x] = d.size[x] + d.size[y];
-    d.sets = d.sets - 1;
-    true
-};
-
-/** Whether `a` and `b` are in the same set. */
-def dsu_same(d: DSU, a: long, b: long) -> bool { dsu_find(d, a) == dsu_find(d, b) };
-
-/** How many elements are in the set holding `x`. */
-def dsu_size(d: DSU, x: long) -> long { d.size[dsu_find(d, x)] };
-
-/** How many separate sets there are. */
-def dsu_sets(d: DSU) -> long { d.sets };
-
 // ── graphs ──────────────────────────────────────────────────────────────
 //
 // A graph of `n` nodes numbered `0 .. n - 1` is its adjacency lists: `adj[u]`
@@ -848,11 +700,11 @@ def toposort(adj: [[long]]) -> [long]? {
 def dijkstra_run(adj: [[long]], w: [[long]], s: long, parent: [long]) -> [long] {
     let dist: [long] = filled(adj.length, -1);
     if (s < 0 || s >= adj.length) { return dist; };
-    let h = heap_new();
+    let h = collections.queue_new();
     dist[s] = 0;
-    heap_push(h, 0, s);
-    while (heap_len(h) > 0) {
-        let top = heap_pop(h)!;
+    collections.queue_push(h, 0, s);
+    while (collections.queue_len(h) > 0) {
+        let top = collections.queue_pop(h)!;
         let u = top.val;
         // a stale entry: a shorter way to u was found after this one was pushed
         if (top.key == dist[u]) {
@@ -863,7 +715,7 @@ def dijkstra_run(adj: [[long]], w: [[long]], s: long, parent: [long]) -> [long] 
                 if (dist[v] < 0 || nd < dist[v]) {
                     dist[v] = nd;
                     parent[v] = u;
-                    heap_push(h, nd, v);
+                    collections.queue_push(h, nd, v);
                 };
                 i = i + 1;
             };
@@ -909,17 +761,17 @@ joined by edges (read as undirected); labels are `0, 1, 2 ...` in the order of
 each component's lowest-numbered node. */
 def components(adj: [[long]]) -> [long] {
     let n = adj.length;
-    let d = dsu_new(n);
+    let d = collections.dsu_new(n);
     let u = 0;
     while (u < n) {
-        foreach (v in adj[u]) { dsu_union(d, u, v); };
+        foreach (v in adj[u]) { collections.dsu_union(d, u, v); };
         u = u + 1;
     };
     let label: [long] = filled(n, -1);
     let next = 0;
     u = 0;
     while (u < n) {
-        let r = dsu_find(d, u);
+        let r = collections.dsu_find(d, u);
         if (label[r] < 0) {
             label[r] = next;
             next = next + 1;
@@ -974,10 +826,10 @@ def kruskal(n: long, edges: [[long]]) -> [[long]] {
         i = i + 1;
     };
     let order = sort_by_weight(idx, edges);
-    let d = dsu_new(n);
+    let d = collections.dsu_new(n);
     let out: [[long]] = [];
     foreach (k in order) {
-        if (dsu_union(d, edges[k][0], edges[k][1])) { out += edges[k]; };
+        if (collections.dsu_union(d, edges[k][0], edges[k][1])) { out += edges[k]; };
     };
     out
 };

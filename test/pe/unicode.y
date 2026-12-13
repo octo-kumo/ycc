@@ -4,19 +4,21 @@
 // list, read, chdir, cwd and remove. Its output is the same on a system that is
 // UTF-8 throughout (a PE is compared with unicode.expected, an ELF with the same).
 import fs;
+import std.env;
+import io;
 let dir = "dir_é_日本";
 let name = "𝄞_ü.txt";
-print(fs.make_dir(dir));
-print(fs.write_file(dir + "/" + name, "tune\n"));
-print(fs.list_dir(dir)!);
-print(fs.read_file(dir + "/" + name)!);
-print(fs.exists(dir + "/" + name), " ", fs.is_dir(dir), " ", fs.file_size(dir + "/" + name)!);
-print(fs.chdir(dir));
-print(fs.cwd().ends_with("dir_é_日本"));
-print(fs.read_file(name)!);
-print(fs.chdir(".."));
-print(fs.rename(dir + "/" + name, dir + "/ß.txt"));
-print(fs.list_dir(dir)!);
-print(fs.remove_file(dir + "/ß.txt"));
-print(fs.remove_dir(dir));
+print((fs.make_dir(dir) == none));
+print(io.succeeded(fs.write_text(dir + "/" + name, "tune\n")));
+print(io.strings_option(fs.list_dir(dir))!);
+print(io.text_option(fs.read_text(dir + "/" + name))!);
+print(fs.exists(dir + "/" + name), " ", fs.is_dir(dir), " ", io.count_option(fs.size(dir + "/" + name))!);
+print((env.chdir(dir) == none));
+print(io.text_option(env.cwd())!.ends_with("dir_é_日本"));
+print(io.text_option(fs.read_text(name))!);
+print((env.chdir("..") == none));
+print((fs.rename(dir + "/" + name, dir + "/ß.txt") == none));
+print(io.strings_option(fs.list_dir(dir))!);
+print((fs.remove_file(dir + "/ß.txt") == none));
+print((fs.remove_dir(dir) == none));
 print(fs.exists(dir));

@@ -1,5 +1,7 @@
 // Stdio entry point: update parent state, fork one handler, write frames in order.
 // Compiler exits and diagnostics stay in the child; protocol stdout is isolated.
+import env;
+import io;
 import json;
 
 // native.y reads AND WRITES `res_target` (the one target global) and imports
@@ -64,7 +66,7 @@ def parse_opts(av: [str]) -> YsOpts {
     // No root given: use the directory the server was started in, which is what
     // a single-file editor wants and what a workspace client that omits
     // rootUri effectively asks for.
-    if (root == "") { root = fs.cwd(); }
+    if (root == "") { root = io.text_option(env.cwd())!; }
     let o: YsOpts = { root: root, pack_out: pack_out, use_pack: use_pack, wlevel: wlevel, fmt_file: fmt_file };
     o
 }
@@ -72,12 +74,12 @@ def parse_opts(av: [str]) -> YsOpts {
 // Named for yserve, not `usage`: a path import flattens the compiler's
 // modules into this namespace and std/args.y already defines `usage`.
 def yserve_usage() -> long {
-    fs.write_text(FD_LOG, "yserve -- the Y language server (JSON-RPC 2.0 over stdio)\n\n"
+    fs.write_all(fs.from_fd(FD_LOG), bytes("yserve -- the Y language server (JSON-RPC 2.0 over stdio)\n\n"
         + "  --root DIR      the workspace root imports resolve against (default: cwd)\n"
         + "  --std-pack FILE compile the std units and write them to FILE, then exit\n"
         + "  --std-src       ignore an attached std pack and compile the units from source\n"
         + "  -W              the optional level-1 warnings\n"
-        + "  --fmt FILE      format FILE and write it to stdout, then exit\n");
+        + "  --fmt FILE      format FILE and write it to stdout, then exit\n"));
     0
 }
 
@@ -142,11 +144,11 @@ def ys_write_pack(path: str) -> long {
     let nd = tostring(len(pack));
     while (len(nd) < 8) { nd = "0" + nd; };
     if (len(nd) > 8) {
-        fs.write_text(FD_LOG, "error: the std pack is too large (" + nd + " bytes)\n");
+        fs.write_all(fs.from_fd(FD_LOG), bytes("error: the std pack is too large (" + nd + " bytes)\n"));
         return 1;
     }
-    if (!fs.write_file(path, pack + nd + ys_pack_magic())) {
-        fs.write_text(FD_LOG, "error: writing '" + path + "' failed\n");
+    if (!io.succeeded(fs.write_text(path, pack + nd + ys_pack_magic()))) {
+        fs.write_all(fs.from_fd(FD_LOG), bytes("error: writing '" + path + "' failed\n"));
         return 1;
     }
     0
@@ -162,16 +164,21 @@ def ys_write_pack(path: str) -> long {
 // longer find its place in. It only showed up once one message could produce
 // more than one frame (a buffer whose findings span the file and an import).
 def handle_one(st: State, raw: str) -> [str] {
-    let parsed = json.parse(raw);
     let out: [str] = [];
-    if (!is_some(parsed)) {
+    let msg = json.nul();
+    if let json.Document doc = json.parse(raw) {
+        msg = doc.value;
+    } else {
         // A frame whose body is not JSON gets ParseError and nothing else: there
         // is no id to answer, and a client that sent this has lost sync already.
         // (The parent stays alive; see the fork note at the top.)
         out += serve.error_msg(json.nul(), serve.E_PARSE, "the message body is not JSON");
         return out;
     }
-    let msg = json.jobj(parsed !);
+    if (json.as_obj(msg) == none) {
+        out += serve.error_msg(json.nul(), serve.E_INVALID_REQUEST, "expected a JSON-RPC object");
+        return out;
+    };
     let id = dispatch.msg_id(msg);
     let method = dispatch.msg_method(msg);
     if (method == "") {
@@ -238,7 +245,7 @@ def stamp() -> str {
 // how long it took to be usable, and where the time went. The per-request lines are
 // separate and behind y.lsp.timing.
 def log_line(msg: str) {
-    fs.write_text(FD_LOG, stamp() + "  yserve: " + msg + "\n");
+    fs.write_all(fs.from_fd(FD_LOG), bytes(stamp() + "  yserve: " + msg + "\n"));
 }
 
 // Elapsed since this process started reading its clock, in ms. Used for uptime and
@@ -330,8 +337,8 @@ const TIMING_MIN_US = 30000;
 
 def log_work(method: str, work_us: long) {
     if (method[:2] == "$/" || work_us < TIMING_MIN_US) { return; };
-    fs.write_text(FD_OUT, stamp() + "  yserve  " + method + "  work "
-        + tostring(work_us / 1000) + "ms\n");
+    fs.write_all(fs.from_fd(FD_OUT), bytes(stamp() + "  yserve  " + method + "  work "
+        + tostring(work_us / 1000) + "ms\n"));
 }
 
 // The parent's half, and the number that explains a freeze. This loop runs one
@@ -345,8 +352,8 @@ def log_work(method: str, work_us: long) {
 // the log, which is why log_work can use FD_OUT.
 def log_blocked(us: long) {
     if (us < TIMING_MIN_US) { return; };
-    fs.write_text(FD_LOG, stamp() + "  yserve  [parent] blocked " + tostring(us / 1000)
-        + "ms waiting for a handler\n");
+    fs.write_all(fs.from_fd(FD_LOG), bytes(stamp() + "  yserve  [parent] blocked " + tostring(us / 1000)
+        + "ms waiting for a handler\n"));
 }
 
 // How long the parent sat in read_frame with nothing to do.
@@ -358,8 +365,8 @@ def log_blocked(us: long) {
 // extension host, or the disk. Without this line that is a guess; with it, the log
 // says which side of the socket is behind.
 def log_idle(us: long) {
-    fs.write_text(FD_LOG, stamp() + "  yserve  [parent] idle " + tostring(us / 1000)
-        + "ms waiting for a message\n");
+    fs.write_all(fs.from_fd(FD_LOG), bytes(stamp() + "  yserve  [parent] idle " + tostring(us / 1000)
+        + "ms waiting for a message\n"));
 }
 
 // Claim the reply fd, once, before the first fork so every child inherits it.
@@ -478,17 +485,17 @@ def serve_loop(st: State, fd_in: long) -> long {
 // client. A buffer scan.y cannot lex is refused (R3.4): nothing is written and
 // the exit code says so.
 def ys_fmt_file(path: str) -> long {
-    let got = fs.read_file(path);
+    let got = io.text_option(fs.read_text(path));
     if (got == none) {
-        fs.write_text(FD_LOG, "error: cannot read '" + path + "'\n");
+        fs.write_all(fs.from_fd(FD_LOG), bytes("error: cannot read '" + path + "'\n"));
         return 1;
     };
     let out = fmt.fmt(got !);
     if (out == none) {
-        fs.write_text(FD_LOG, "error: '" + path + "' does not lex; left alone\n");
+        fs.write_all(fs.from_fd(FD_LOG), bytes("error: '" + path + "' does not lex; left alone\n"));
         return 1;
     };
-    fs.write_text(FD_OUT, out !);
+    fs.write_all(fs.from_fd(FD_OUT), bytes(out !));
     0
 }
 

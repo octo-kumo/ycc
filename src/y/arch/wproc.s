@@ -317,7 +317,7 @@ ywfc_go:
     call y_os_exit
 
 # y_os_wait4(pid, status) -> the pid, with the exit status in the wait(2)
-# shape in *status (code in bits 8-15; a crash, an NT exception status, reads as
+# shape in *status (code in bits 8-39; a crash, an NT exception status, reads as
 # signal 11); -10 (ECHILD) when this process started no such child. The wait
 # polls in slices of 10 ms inside y_gc_block_begin/end, so a collector cycle never
 # waits on it.
@@ -362,6 +362,8 @@ yw4_wait:
     mov -48(%rbp), %rax
     cmp $258, %rax
     je yw4_wait
+    test %eax, %eax
+    jnz yw4_failed
     lea yw_apis(%rip), %rcx
     add $72, %rcx
     lea ywn_y_os_wait4_GetExitCodeProcess(%rip), %r8
@@ -371,15 +373,19 @@ yw4_wait:
     mov $0, %r10
     mov %r10, (%rdx)
     call *%rax
+    test %eax, %eax
+    jz yw4_failed
     mov -56(%rbp), %rax
     shl $32, %rax
     shr $32, %rax
     mov $3221225472, %rdx
     cmp %rdx, %rax
     jae yw4_crash
-    and $255, %rax
     shl $8, %rax
     jmp yw4_store
+yw4_failed:
+    mov $-5, %rax
+    jmp yw4_out
 yw4_crash:
     mov $11, %rax
 yw4_store:
@@ -389,8 +395,8 @@ yw4_store:
     syscall
     mov (%rbx), %rax
     xor %ecx, %ecx
-    mov %rcx, (%rbx)
     mov %rcx, 8(%rbx)
+    mov %rcx, (%rbx)
 yw4_out:
     lea -24(%rbp), %rsp
     pop %r13
@@ -487,7 +493,7 @@ ywu_end:
     mov %r8, %rax
     ret
 
-# y_os_pipe(buf) -> 0, or -1. CreatePipe with inheritable ends; the two handles
+# y_os_pipe(child_input, buf) -> 0, or -1. CreatePipe with private ends; the two handles
 # are stored as the Linux call stores its two descriptors, the read end in the
 # low half of the 8 bytes at buf and the write end in the high half.
 #=== replace: y_os_pipe ===
@@ -502,7 +508,6 @@ y_os_pipe:
     mov %rax, -48(%rbp)
     xor %eax, %eax
     mov %rax, -40(%rbp)
-    mov $1, %rax
     mov %rax, -32(%rbp)
     lea yw_apis(%rip), %rcx
     add $80, %rcx
@@ -563,12 +568,9 @@ ywi_none:
     ret
 ywn_y_w_inherit_SetHandleInformation: .string "SetHandleInformation"
 
-# y_os_spawn(cmd, in, out, close_a, close_b) -> the child's id, or -1: run the
-# NUL-terminated command through the system shell (here cmd.exe /d /s /c) as a
-# new process. `in` and `out` are handles for its standard input and output (-1:
-# the parent's own); close_a and close_b are the parent's ends of the pipes
-# the child must not inherit (-1: none). Arguments, last pushed lowest: close_b
-# 16(%rbp), close_a 24, out 32, in 40, cmd 48.
+# y_os_spawn(cmdline, unused, unused, in, out, err). process.y constructs
+# either a quoted argument vector or an explicit cmd.exe command. Only the
+# child's ends of the pipes become inheritable during CreateProcessW.
 #=== replace: y_os_spawn ===
 y_os_spawn:
     push %rbp
@@ -579,7 +581,21 @@ y_os_spawn:
     push %r14
     sub $1600, %rsp
     and $-16, %rsp
-    mov 48(%rbp), %rsi
+# A child must be waitable. Fail before starting it if all slots are taken.
+    lea yw_procs(%rip), %rbx
+    mov $64, %rdx
+yos_slot:
+    mov (%rbx), %rax
+    test %rax, %rax
+    jz yos_room
+    add $16, %rbx
+    sub $1, %rdx
+    jnz yos_slot
+    mov $-24, %rax
+    jmp yos_return
+yos_room:
+    mov %rbx, -176(%rbp)
+    mov 56(%rbp), %rsi
     xor %r12d, %r12d
 yos_len:
     movzbq (%rsi,%r12,1), %rax
@@ -588,25 +604,13 @@ yos_len:
     add $1, %r12
     jmp yos_len
 yos_len_done:
-    lea 24(%r12), %rdi
+    lea 1(%r12), %rdi
     add %rdi, %rdi
     call y_alloc
     mov %rax, %r13
-    lea ywsp_prefix(%rip), %rsi
+    mov 56(%rbp), %rsi
     mov %r13, %rdi
     call y_w_utf16
-    mov %rax, %r14
-    add %r14, %r14
-    mov 48(%rbp), %rsi
-    lea (%r13,%r14,1), %rdi
-    call y_w_utf16
-    add %rax, %rax
-    add %rax, %r14
-    lea (%r13,%r14,1), %rdi
-    movb $34, (%rdi)
-    movb $0, 1(%rdi)
-    movb $0, 2(%rdi)
-    movb $0, 3(%rdi)
     xor %eax, %eax
     lea -144(%rbp), %rdi
     mov $13, %rcx
@@ -624,16 +628,21 @@ yos_zsi:
     mov 32(%rax), %rcx
     mov 40(%rax), %rdx
     mov 48(%rax), %r8
-    mov 40(%rbp), %r9
+    mov 32(%rbp), %r9
     cmp $0, %r9
     jl yos_in_own
     mov %r9, %rcx
 yos_in_own:
-    mov 32(%rbp), %r9
+    mov 24(%rbp), %r9
     cmp $0, %r9
     jl yos_out_own
     mov %r9, %rdx
 yos_out_own:
+    mov 16(%rbp), %r9
+    cmp $0, %r9
+    jl yos_err_own
+    mov %r9, %r8
+yos_err_own:
     mov %rcx, -64(%rbp)
     mov %rdx, -56(%rbp)
     mov %r8, -48(%rbp)
@@ -646,18 +655,11 @@ yos_out_own:
     mov -48(%rbp), %rcx
     mov $1, %rdx
     call y_w_inherit
-    mov 40(%rbp), %rcx
-    mov $1, %rdx
-    call y_w_inherit
-    mov 32(%rbp), %rcx
-    mov $1, %rdx
-    call y_w_inherit
-    mov 24(%rbp), %rcx
-    xor %edx, %edx
-    call y_w_inherit
-    mov 16(%rbp), %rcx
-    xor %edx, %edx
-    call y_w_inherit
+    lea yw_apis(%rip), %rcx
+    add $104, %rcx
+    lea ywn_y_os_spawn_GetLastError(%rip), %r8
+    call y_w_api_k32
+    mov %rax, %r14
     lea yw_apis(%rip), %rcx
     add $8, %rcx
     lea ywn_y_os_spawn_CreateProcessW(%rip), %r8
@@ -679,7 +681,8 @@ yos_out_own:
     call *%rax
     test %eax, %eax
     jnz yos_made
-    mov $-1, %rax
+    call *%r14
+    neg %rax
     jmp yos_out
 yos_made:
     mov -160(%rbp), %r10
@@ -689,25 +692,23 @@ yos_made:
     mov -152(%rbp), %r14
     shl $32, %r14
     shr $32, %r14
-    lea yw_procs(%rip), %rcx
-    mov $64, %rdx
-yos_slot:
-    mov (%rcx), %rax
-    test %rax, %rax
-    jz yos_put
-    add $16, %rcx
-    sub $1, %rdx
-    jnz yos_slot
-    mov %r12, %r10
-    mov $15, %eax
-    syscall
-    jmp yos_pid
-yos_put:
-    mov %r14, (%rcx)
-    mov %r12, 8(%rcx)
-yos_pid:
+    mov -176(%rbp), %rbx
+    mov %r12, 8(%rbx)
+    mov %r14, (%rbx)
     mov %r14, %rax
 yos_out:
+    mov %rax, %r12
+    mov 32(%rbp), %rcx
+    xor %edx, %edx
+    call y_w_inherit
+    mov 24(%rbp), %rcx
+    xor %edx, %edx
+    call y_w_inherit
+    mov 16(%rbp), %rcx
+    xor %edx, %edx
+    call y_w_inherit
+    mov %r12, %rax
+yos_return:
     lea -32(%rbp), %rsp
     pop %r14
     pop %r13
@@ -715,5 +716,5 @@ yos_out:
     pop %rbx
     pop %rbp
     ret
-ywsp_prefix: .string "cmd.exe /d /s /c \""
+ywn_y_os_spawn_GetLastError: .string "GetLastError"
 ywn_y_os_spawn_CreateProcessW: .string "CreateProcessW"

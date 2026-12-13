@@ -3,8 +3,8 @@
 // (t10_filewrite.file). The path is relative: the harness runs this fixture in
 // a scratch directory.
 import fs;
-let fd = fs.open_file("ynative_test.txt", "w");
-print(fd > 2);
-fs.write_text(fd, "hello ");
-fs.write_text(fd, "native\n");
-fs.close_file(fd);
+let file = fs.file_option(fs.create("ynative_test.txt"))!;
+print(file.fd > 2);
+fs.write_all(file, bytes("hello "));
+fs.write_all(file, bytes("native\n"));
+fs.close(file);

@@ -2,7 +2,7 @@
 // std/kernel.y -- the freestanding half of std, for `ycc --target=kernel`.
 //
 // A kernel program imports this and nothing else that reaches a kernel: the
-// user-space units (fs, net, exec, ...) are refused by the compiler in kernel
+// user-space units (fs, net, process, ...) are refused by the compiler in kernel
 // mode (native.y's kernel_std_denied), because every one of them is a Linux
 // syscall away from working.  What is here is the machine's own surface --
 // COM1, the 8259, the IDT -- plus one definition per interrupt line, so a

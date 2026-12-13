@@ -11,6 +11,7 @@
 //   writes OUTDIR/ast.md, types.md, ir.md, dispatch.md.
 
 import fs;
+import io;
 import ast_schema from "../../src/y/ast_schema.y";
 import type_schema from "../../src/y/type_schema.y";
 import ir_schema from "../../src/y/ir_schema.y";
@@ -346,7 +347,7 @@ def dispatch_md() -> str {
 };
 
 def write(path: str, text: str) -> bool {
-    if (!fs.write_file(path, text)) {
+    if (!io.succeeded(fs.write_text(path, text))) {
         eputs("compiler_docs: cannot write '" + path + "'\n");
         false
     } else {
@@ -357,7 +358,7 @@ def write(path: str, text: str) -> bool {
 def main(args: [str]) -> long {
     let out = "docs/compiler/generated";
     if (len(args) > 1) { out = args[1]; };
-    if (!fs.make_dirs(out) && !fs.is_dir(out)) {
+    if ((fs.make_dirs(out) != none) && !fs.is_dir(out)) {
         eputs("compiler_docs: cannot make '" + out + "'\n");
         exit(1);
     };

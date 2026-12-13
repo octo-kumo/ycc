@@ -10,78 +10,78 @@ import test;
 def main() -> long {
     // ─────────────────────────────────────────── seeding and the raw stream
     test.group("the seeded stream");
-    random.seed(1);
-    let a1 = random.next();
-    let a2 = random.next();
+    let rng = random.seeded(1);
+    let a1 = random.next(rng);
+    let a2 = random.next(rng);
     test.ck("two draws from one seed differ", a1 != a2, "a stream, not a constant");
-    random.seed(1);
-    test.ck_eq("and the same seed gives the same first draw", random.next(), a1);
-    test.ck_eq("and the same second", random.next(), a2);
+    rng = random.seeded(1);
+    test.ck_eq("and the same seed gives the same first draw", random.next(rng), a1);
+    test.ck_eq("and the same second", random.next(rng), a2);
 
-    random.seed(2);
+    rng = random.seeded(2);
     test.ck("a different seed gives a different stream",
-        random.next() != a1, "seed 2 against seed 1");
+        random.next(rng) != a1, "seed 2 against seed 1");
 
     // A seed of 0 is legal here (splitmix64 has no zero fixed point), which is
     // worth stating because an LCG does have one and callers have learned to
     // avoid 0.
-    random.seed(0);
-    let z1 = random.next();
-    random.seed(0);
-    test.ck_eq("seed 0 is not a fixed point", random.next(), z1);
-    test.ck("and it still moves", random.next() != z1, "the second draw differs too");
+    rng = random.seeded(0);
+    let z1 = random.next(rng);
+    rng = random.seeded(0);
+    test.ck_eq("seed 0 is not a fixed point", random.next(rng), z1);
+    test.ck("and it still moves", random.next(rng) != z1, "the second draw differs too");
 
     // a negative seed, which a caller reaches by folding a user-supplied value
-    random.seed(0 - 5);
-    let n1 = random.next();
-    random.seed(0 - 5);
-    test.ck_eq("a negative seed is accepted and reproducible", random.next(), n1);
+    rng = random.seeded(0 - 5);
+    let n1 = random.next(rng);
+    rng = random.seeded(0 - 5);
+    test.ck_eq("a negative seed is accepted and reproducible", random.next(rng), n1);
 
     // ─────────────────────────────────────────── below(n): the bound
     test.group("below(n) stays inside its bound");
     // n below 1 answers 0 rather than trapping: a trap prints to stdout, which
     // in a frame loop lands in the middle of a frame.
-    test.ck_eq("below(0) is 0, not a division by zero", random.below(0), 0);
-    test.ck_eq("below(1) is 0", random.below(1), 0);
-    test.ck_eq("below(-5) is 0", random.below(0 - 5), 0);
+    test.ck_eq("below(0) is 0, not a division by zero", random.below(rng, 0), 0);
+    test.ck_eq("below(1) is 0", random.below(rng, 1), 0);
+    test.ck_eq("below(-5) is 0", random.below(rng, 0 - 5), 0);
     // A bound past the 2^62 the loop draws from is the other end of the same
     // rule. It is here because it HUNG: (span / n) is 0 one past 2^62, so lim is
     // 0, so `v >= lim` rejects every draw and the loop never ends. The worst
     // answer a generator can give, and the one no caller can recover from.
     test.ck("below(2^62) is served -- it is the largest bound that is", {
-        random.seed(42);
-        let v = random.below(4611686018427387904);
+        rng = random.seeded(42);
+        let v = random.below(rng, 4611686018427387904);
         v >= 0 && v < 4611686018427387904
     }, "inside its own bound");
     test.ck_eq("below(2^62 + 1) answers 0 rather than hanging",
         {
-            random.seed(42);
-            random.below(4611686018427387905)
+            rng = random.seeded(42);
+            random.below(rng, 4611686018427387905)
         }, 0);
     test.ck_eq("and below(LONG_MAX) too", {
-        random.seed(42);
-        random.below(9223372036854775807)
+        rng = random.seeded(42);
+        random.below(rng, 9223372036854775807)
     }, 0);
     test.ck_eq("below(LONG_MIN) too", {
-        random.seed(42);
-        random.below(0 - 9223372036854775807 - 1)
+        rng = random.seeded(42);
+        random.below(rng, 0 - 9223372036854775807 - 1)
     }, 0);
 
-    random.seed(7);
+    rng = random.seeded(7);
     let bad = 0;
     let i = 0;
     while (i < 2000) {
-        let v = random.below(10);
+        let v = random.below(rng, 10);
         if (v < 0 || v > 9) { bad = bad + 1 };
         i = i + 1
     };
     test.ck_eq("2000 draws from below(10) all land in 0..9", bad, 0);
 
-    random.seed(8);
+    rng = random.seeded(8);
     let big = 0;
     i = 0;
     while (i < 2000) {
-        let v = random.below(1000000);
+        let v = random.below(rng, 1000000);
         if (v < 0 || v > 999999) { big = big + 1 };
         i = i + 1
     };
@@ -91,13 +91,13 @@ def main() -> long {
     // counts over a whole modulus come out even. This is the property `% n`
     // fails, so it is the one worth asserting.
     test.group("below(n) is unbiased, which % n is not");
-    random.seed(11);
+    rng = random.seeded(11);
     let c0 = 0;
     let c1 = 0;
     let c2 = 0;
     i = 0;
     while (i < 3000) {
-        let v = random.below(3);
+        let v = random.below(rng, 3);
         if (v == 0) { c0 = c0 + 1 };
         if (v == 1) { c1 = c1 + 1 };
         if (v == 2) { c2 = c2 + 1 };
@@ -116,13 +116,13 @@ def main() -> long {
     test.group("range(lo, hi) is INCLUSIVE on both ends");
     // The header comment says inclusive and the code is lo + below(hi - lo + 1),
     // so this checks the module against itself rather than against a guess.
-    random.seed(3);
+    rng = random.seeded(3);
     let lo_ok = true;
     let saw_lo = false;
     let saw_hi = false;
     i = 0;
     while (i < 4000) {
-        let v = random.range(5, 7);
+        let v = random.range(rng, 5, 7);
         if (v < 5 || v > 7) { lo_ok = false };
         if (v == 5) { saw_lo = true };
         if (v == 7) { saw_hi = true };
@@ -133,15 +133,15 @@ def main() -> long {
         "so 5 and 7 are IN, not just tolerated");
     test.ck_eq("a one-wide range is that one value",
         {
-            random.seed(4);
-            random.range(9, 9)
+            rng = random.seeded(4);
+            random.range(rng, 9, 9)
         }, 9);
     // hi < lo answers lo rather than trapping or wrapping: the header says
     // `if (hi < lo) { return lo }`, so an inverted range is its own lower bound.
     test.ck_eq("an inverted range answers lo, not a trap",
         {
-            random.seed(4);
-            random.range(9, 2)
+            rng = random.seeded(4);
+            random.range(rng, 9, 2)
         }, 9);
 
     // The width is hi - lo + 1, and that WRAPS for a range spanning most of the
@@ -151,19 +151,19 @@ def main() -> long {
     // lands on 0 and the answer was always lo -- inside the range, so not wrong
     // on its own terms, but for an accident of arithmetic rather than a decision.
     test.ck_eq("range(5, LONG_MAX) answers lo instead of hanging",
-        random.range(5, 9223372036854775807 - 1), 5);
+        random.range(rng, 5, 9223372036854775807 - 1), 5);
     test.ck("and it does return", {
-        let v = random.range(5, 9223372036854775807 - 1);
+        let v = random.range(rng, 5, 9223372036854775807 - 1);
         v >= 5 && v <= 9223372036854775807 - 1
     }, "in the range");
     test.ck("range(LONG_MIN, LONG_MAX) is one of its endpoints", {
-        random.seed(1);
-        let v = random.range(0 - 9223372036854775807 - 1, 9223372036854775807 - 1);
+        rng = random.seeded(1);
+        let v = random.range(rng, 0 - 9223372036854775807 - 1, 9223372036854775807 - 1);
         v == 0 - 9223372036854775807 - 1 || v == 9223372036854775807 - 1
     }, "the width is 2^64 and cannot be drawn");
     test.ck("and it is inside the range", {
-        random.seed(1);
-        let v = random.range(0 - 9223372036854775807 - 1, 9223372036854775807 - 1);
+        rng = random.seeded(1);
+        let v = random.range(rng, 0 - 9223372036854775807 - 1, 9223372036854775807 - 1);
         v >= 0 - 9223372036854775807 - 1 && v <= 9223372036854775807 - 1
     }, "a 2^64 span has no drawable width, so an endpoint");
     // A range whose width is exactly below's 2^62 span is the widest one that
@@ -172,13 +172,13 @@ def main() -> long {
     // property worth asserting is that every answer is inside. A narrower range
     // is where both ends are checkable, which is what the 5..7 case above does.
     test.ck("the widest drawable range stays inside itself", {
-        random.seed(9);
+        rng = random.seeded(9);
         let lo = 0 - 4611686018427387904;
         let hi = 0 - 1;
         let ok = true;
         let i = 0;
         while (i < 500) {
-            let v = random.range(lo, hi);
+            let v = random.range(rng, lo, hi);
             if (v < lo || v > hi) { ok = false };
             i = i + 1
         };
@@ -187,23 +187,23 @@ def main() -> long {
 
     // ─────────────────────────────────────────── chance(pct)
     test.group("chance(pct)");
-    test.ck("chance(0) is never true", !random.chance(0), "0 percent");
-    test.ck("chance(100) is always true", random.chance(100), "100 percent");
-    random.seed(6);
+    test.ck("chance(0) is never true", !random.chance(rng, 0), "0 percent");
+    test.ck("chance(100) is always true", random.chance(rng, 100), "100 percent");
+    rng = random.seeded(6);
     let trues = 0;
     i = 0;
     while (i < 2000) {
-        if (random.chance(50)) { trues = trues + 1 };
+        if (random.chance(rng, 50)) { trues = trues + 1 };
         i = i + 1
     };
     test.ck("2000 draws at 50% are near half", trues > 850 && trues < 1150,
         "loose enough to pass every run, tight enough to catch a stuck stream");
     test.ck("chance is reproducible under a seed", {
-        random.seed(21);
-        let x1 = random.chance(37);
-        let x2 = random.chance(37);
-        random.seed(21);
-        x1 == random.chance(37) && x2 == random.chance(37)
+        rng = random.seeded(21);
+        let x1 = random.chance(rng, 37);
+        let x2 = random.chance(rng, 37);
+        rng = random.seeded(21);
+        x1 == random.chance(rng, 37) && x2 == random.chance(rng, 37)
     }, "the same two answers");
 
     // ─────────────────────────────────────────── state / set_state
@@ -214,53 +214,53 @@ def main() -> long {
     // right after seeding replays the FIRST draw -- captured after one draw it
     // replays the second. Both are checked, because getting this backwards is
     // the easy mistake and it fails silently.
-    random.seed(100);
-    let s_first = random.state();
-    let d1 = random.next();
-    let s_second = random.state();
-    let d2 = random.next();
-    random.set_state(s_first);
+    rng = random.seeded(100);
+    let s_first = random.state(rng);
+    let d1 = random.next(rng);
+    let s_second = random.state(rng);
+    let d2 = random.next(rng);
+    random.set_state(rng, s_first);
     test.ck_eq("a state captured after seeding replays the first draw",
-        random.next(), d1);
-    random.set_state(s_second);
-    test.ck_eq("and one captured after a draw replays the next", random.next(), d2);
+        random.next(rng), d1);
+    random.set_state(rng, s_second);
+    test.ck_eq("and one captured after a draw replays the next", random.next(rng), d2);
     test.ck("the two states are not equal", s_first != s_second,
         "so the distinction is real and not an accident of the values");
 
     // two streams interleaved, by saving and restoring around each draw
-    random.seed(200);
-    let d_a1 = random.next();
-    let sa = random.state();
-    let d_a2 = random.next();
-    random.seed(300);
-    let d_b1 = random.next();
-    let sb = random.state();
-    let d_b2 = random.next();
-    random.set_state(sa);
-    test.ck_eq("stream A resumes at its second draw", random.next(), d_a2);
-    random.set_state(sb);
-    test.ck_eq("stream B resumes at its second draw", random.next(), d_b2);
+    rng = random.seeded(200);
+    let d_a1 = random.next(rng);
+    let sa = random.state(rng);
+    let d_a2 = random.next(rng);
+    rng = random.seeded(300);
+    let d_b1 = random.next(rng);
+    let sb = random.state(rng);
+    let d_b2 = random.next(rng);
+    random.set_state(rng, sa);
+    test.ck_eq("stream A resumes at its second draw", random.next(rng), d_a2);
+    random.set_state(rng, sb);
+    test.ck_eq("stream B resumes at its second draw", random.next(rng), d_b2);
     test.ck("and the two streams are not the same", d_a1 != d_b1,
         "different seeds, different streams");
     // and A is undisturbed by B having run in between
-    random.set_state(sa);
-    test.ck_eq("A did not move while B was being drawn", random.next(), d_a2);
+    random.set_state(rng, sa);
+    test.ck_eq("A did not move while B was being drawn", random.next(rng), d_a2);
 
     // ─────────────────────────────────────────── reproducibility as a whole
     test.group("a whole sequence is reproducible");
     // The property a golden file depends on.
     let seq1: [long] = [];
     let seq2: [long] = [];
-    random.seed(12345);
+    rng = random.seeded(12345);
     i = 0;
     while (i < 50) {
-        seq1 += random.below(1000);
+        seq1 += random.below(rng, 1000);
         i = i + 1
     };
-    random.seed(12345);
+    rng = random.seeded(12345);
     i = 0;
     while (i < 50) {
-        seq2 += random.below(1000);
+        seq2 += random.below(rng, 1000);
         i = i + 1
     };
     let same = true;
@@ -272,11 +272,11 @@ def main() -> long {
     test.ck("50 draws from one seed match exactly", same, "the golden-file property");
     test.ck_eq("and there are 50 of them", seq1.length, 50);
 
-    random.seed(54321);
+    rng = random.seeded(54321);
     let differs = 0;
     i = 0;
     while (i < 50) {
-        if (random.below(1000) != seq1[i]) { differs = differs + 1 };
+        if (random.below(rng, 1000) != seq1[i]) { differs = differs + 1 };
         i = i + 1
     };
     test.ck("a different seed gives a different sequence", differs > 40,
@@ -337,23 +337,23 @@ def main() -> long {
 
     // state() is st itself, so these two pin the offset arithmetic rather than
     // the mixer.
-    random.seed(1);
-    test.ck_eq("state after seed(1) is the offset seed", random.state(),
+    rng = random.seeded(1);
+    test.ck_eq("state after seed(1) is the offset seed", random.state(rng),
         -7046029254386353130);
-    random.next();
+    random.next(rng);
     test.ck_eq("and after one draw it has advanced by the golden ratio",
-        random.state(), 4354685564936845355);
+        random.state(rng), 4354685564936845355);
 
     return test.report();
 };
 
 // n draws from one seed, so a block can be compared as a list.
 def stream_of(v: long, n: long) -> [long] {
-    random.seed(v);
+    let rng = random.seeded(v);
     let out: [long] = [];
     let i = 0;
     while (i < n) {
-        out += random.next();
+        out += random.next(rng);
         i = i + 1
     };
     out
@@ -361,11 +361,11 @@ def stream_of(v: long, n: long) -> [long] {
 
 // n draws of below(k) from one seed.
 def bounded_of(v: long, k: long, n: long) -> [long] {
-    random.seed(v);
+    let rng = random.seeded(v);
     let out: [long] = [];
     let i = 0;
     while (i < n) {
-        out += random.below(k);
+        out += random.below(rng, k);
         i = i + 1
     };
     out

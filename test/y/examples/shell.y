@@ -2,6 +2,8 @@
 // Features: built-in commands, argument parsing, infix→RPN calculator
 // Run: ./compiler --compile examples/shell.y -o ysh && ./ysh
 
+import process;
+
 // ── helpers ──────────────────────────────────────────────────────────────
 
 def banner() {
@@ -237,7 +239,10 @@ def dispatch(line: str) -> long {
             cmd_seq(tokens);
             0
         } else {
-            let code = exec(trimmed);
+            let code = match process.run(process.shell(trimmed)) {
+                process.Exited done => done.value.code,
+                _ => 127
+            };
             if (code != 0) {
                 puts("exit code: " + tostring(code) + "\n");
             };

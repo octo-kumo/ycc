@@ -1,7 +1,5 @@
 // std/prelude.y -- readline() and the stdin buffer behind it, written in
-// Y. It is a unit of the std pack, linked into a program that mentions one
-// of prelude_names() -- readline, clear_eof, y_stdin_sync -- so a program
-// that reads nothing carries none of it.
+// Y. The process module shares this buffer when a child inherits stdin.
 //
 // WHY THIS EXISTS: every builtin used to mean another hand-written block of
 // assembly in arch_x64.y. That does not scale and it is where the bugs
@@ -56,6 +54,7 @@ def readline() -> str? {
                 }
             };
             let n = os_call("y_os_read", 0, &y_rl_buf[0], len(y_rl_buf));
+            if (n == -4) { continue; };
             if (n <= 0) {
                 go = false;
             } else {
@@ -67,14 +66,14 @@ def readline() -> str? {
     if (got) { some(from_bytes(out)) } else { none }
 };
 
-// y_stdin_sync() -- exec() calls this before it forks. A child
+// y_stdin_sync() -- called before inheriting stdin. A child
 // shares fd 0 with us, so whatever readline() buffered but did not
 // return yet would be lost to it. When stdin is seekable (a
 // redirected file) the unread bytes are given back with
 // lseek(0, -unread, SEEK_CUR) and the child starts right after the
 // last line we returned. A pipe cannot seek: those bytes stay ours,
 // the same contract C stdio and Python have.
-def y_stdin_sync() -> long {
+def y_stdin_sync() -> void {
     let unread = y_rl_end - y_rl_pos;
     if (unread > 0) {
         if (os_call("y_os_lseek", 0, 0 - unread, 1) >= 0) {
@@ -82,12 +81,4 @@ def y_stdin_sync() -> long {
             y_rl_end = 0;
         };
     };
-    0
 };
-
-// clear_eof() -- clear the end-of-input condition so a later
-// readline() reads again. Nothing to do here: EOF is never latched
-// (an empty buffer always means a fresh read(2)), so there is no
-// sticky flag to reset. It stays a def so sources written for a
-// stdio-based implementation, which needs clearerr(stdin), compile.
-def clear_eof() -> long { 0 };

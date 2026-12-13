@@ -1,5 +1,9 @@
 [1,2]
-limit 4
+input exceeds 4 bytes 4 5
 unexpected end of input 3 3
 unexpected byte 192 1 2
 "é"
+input exceeds 3 bytes 3 4
+negative byte limit 0 0
+unexpected end of input 3 3
+unexpected 'q' 2 3

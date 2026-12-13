@@ -1,607 +1,26 @@
-// std/http.y — an HTTP/1.1 client over std/net and std/tls, in plain Y.
-//
-//     import http;
-//     let res = http.get("https://example.com/");
-//     print(res.status, " ", res.headers["content-type"]);
-//     print(res.text());
-//
-//     let r = http.post("https://api.example.com/items", "{\"a\": 1}",
-//                       { headers: {"Content-Type": "application/json"} });
-//
-// Many requests that look alike go through a session: a base URL and
-// headers for every request, connections kept open and used again, the
-// cookies the server sets sent back:
-//
-//     let s = http.session({ base: "https://api.example.com",
-//                            headers: {"Authorization": "Bearer t0ken"} });
-//     let users = s.get("/users");
-//     let made = s.post("/users", "{\"name\": \"ann\"}");
-//     s.close();
-//
-// A response is a record: status (0 when none came; err says why), its
-// reason, headers (names in lower case; a repeated one's values joined by
-// ", ", Set-Cookie's by newlines), size (Content-Length, or -1), url (after
-// redirects), and two functions that read the body: read(n) -- up to n
-// bytes, all of it for n <= 0 -- and text(). The body arrives as it is
-// read: by Content-Length, chunked, or up to the close. It is kept, so a
-// read that comes after the body has ended is answered from it: read(n)
-// twice gives the same bytes twice and text() twice the same text, and []
-// is only ever a body that was empty (a 204, a HEAD). Redirects are
-// followed (5 by default: `redirects` in the options); https URLs verify
-// the server (std/tls), `insecure: true` skips the chain.
+// HTTP/1.1 over borrowed byte streams. A successful exchange owns its body
+// until EOF or close; only a clean boundary returns a link to the session.
+import io;
 import net;
 import tls;
+import url;
 
 type Response = {
-    status: long, reason: str, headers: { str => str }, size: long, url: str, err: str,
-    read: (long) -> [byte], text: () -> str
+    status: long, reason: str, headers: { str => str }, size: long?, url: str,
+    body: io.Reader, close: () -> io.Error?
 };
+type Received = { value: Response };
+type Result = Received | io.Err;
 
-// A request's options; every field may be left out.
 type Opts = {
     headers?: { str => str }, body?: str, timeout?: long, redirects?: long,
     insecure?: bool, anchors?: str
 };
 
-// A connection: plain (fd) or TLS (tc), and the bytes read but not used.
-type Link = {
-    key: str, fd: long, tc: tls.Conn?, buf: [byte], err: str, eof: bool, busy: bool
-};
-
-// A body's framing and how far it has come: mode "none", "length" (left
-// bytes to go), "chunked" (left in this chunk; at 0 a size line is next)
-// or "close" (up to the end). `buf` is everything read so far, kept so a
-// read that arrives after the body has ended can be answered from it
-// (see body_replay): the body is a value, and reading it twice must not
-// hand back nothing the second time.
-type Body = { link: Link, mode: str, left: long, done: bool, buf: [byte] };
-
-// A URL taken apart; ok false for one this client cannot reach.
-type Url = { ok: bool, secure: bool, host: str, port: long, path: str };
-
-// ── URLs ────────────────────────────────────────────────────────────────
-
-def parse_url(u: str) -> Url {
-    let bad: Url = { ok: false, secure: false, host: "", port: 0, path: "" };
-    let secure = false;
-    let rest = "";
-    if (u.starts_with("https://")) {
-        secure = true;
-        rest = u[8:len(u)];
-    } else if (u.starts_with("http://")) {
-        rest = u[7:len(u)];
-    } else { return bad; };
-    let slash = index_of(rest, "/");
-    let q = index_of(rest, "?");
-    if (q >= 0 && (slash < 0 || q < slash)) { slash = q; };
-    let hostport = rest;
-    let path = "/";
-    if (slash >= 0) {
-        hostport = rest[0:slash];
-        path = rest[slash:len(rest)];
-        if (path.starts_with("?")) { path = "/" + path; };
-    };
-    let hash = index_of(path, "#");
-    if (hash >= 0) { path = path[0:hash]; };
-    let host = hostport;
-    let port = 80;
-    if (secure) { port = 443; };
-    let colon = last_index_of(hostport, ":");
-    if (colon >= 0) {
-        host = hostport[0:colon];
-        // A port that is not a number is a bad URL, not port 0.
-        let pn = tolong(hostport[colon + 1:len(hostport)]);
-        if (pn == none) { return bad; };
-        port = pn !;
-    };
-    if (len(host) == 0 || port <= 0 || port > 65535) { return bad; };
-    { ok: true, secure: secure, host: host.lower(), port: port, path: path }
-};
-
-// A header that carries the caller's credentials to whoever answers: RFC 9110
-// Â§11.6.2 makes `Authorization` and `Cookie` conditional on the target being
-// the origin they were minted for, and a redirect is exactly the case where
-// the target stops being that.
-def is_credential(name: str) -> bool {
-    let l = name.lower();
-    l == "authorization" || l == "cookie"
-};
-
-def origin(u: Url) -> str {
-    let scheme = "http://";
-    if (u.secure) { scheme = "https://"; };
-    scheme + u.host + ":" + tostring(u.port)
-};
-
-// The URL a reference (a redirect's Location, a session's path) names
-// from base: absolute, scheme-relative, rooted or relative.
-def resolve_ref(base: str, ref: str) -> str {
-    if (ref.starts_with("http://") || ref.starts_with("https://")) { return ref; };
-    let b = parse_url(base);
-    if (!b.ok) { return ref; };
-    let scheme = "http:";
-    if (b.secure) { scheme = "https:"; };
-    if (ref.starts_with("//")) { return scheme + ref; };
-    let root = scheme + "//" + b.host;
-    if ((b.secure && b.port != 443) || (!b.secure && b.port != 80)) { root = root + ":" + tostring(b.port); };
-    if (ref.starts_with("/")) { return root + ref; };
-    let dir = b.path;
-    let q = index_of(dir, "?");
-    if (q >= 0) { dir = dir[0:q]; };
-    dir = dir[0:last_index_of(dir, "/") + 1];
-    root + dir + ref
-};
-
-// ── connections ─────────────────────────────────────────────────────────
-
-def link_open(u: Url, o: Opts) -> Link {
-    let none_tc: tls.Conn? = none;
-    let l: Link = { key: origin(u), fd: -1, tc: none_tc, buf: [], err: "", eof: false, busy: false };
-    let secs = 30;
-    if (o.timeout != none) { secs = o.timeout !; };
-    if (u.secure) {
-        let c = tls.connect_with(u.host, u.port, { anchors: o.anchors, insecure: o.insecure, alpn: "http/1.1", timeout: secs });
-        if (c.err != "") { l.err = c.err; } else { l.tc = some(c); };
-    } else {
-        let fd = net.connect_tcp(u.host, u.port);
-        if (fd < 0) { l.err = "cannot connect to " + u.host + ":" + tostring(u.port); } else {
-            net.set_timeouts(fd, secs);
-            l.fd = fd;
-        };
-    };
-    l
-};
-
-def link_send(l: Link, data: [byte]) -> bool {
-    if (l.err != "") { return false; };
-    if (l.tc != none) {
-        let c = l.tc !;
-        if (!tls.send(c, data)) {
-            l.err = c.err;
-            return false;
-        };
-        return true;
-    };
-    let off = 0;
-    while (off < len(data)) {
-        let k = os_call("y_os_write", l.fd, &data[off], len(data) - off);
-        if (k <= 0) {
-            l.err = "the connection broke while sending";
-            return false;
-        };
-        off = off + k;
-    };
-    true
-};
-
-// More bytes into l.buf; false at the end or on an error.
-def link_fill(l: Link) -> bool {
-    if (l.eof || l.err != "") { return false; };
-    if (l.tc != none) {
-        let c = l.tc !;
-        let got = tls.recv(c);
-        if (got == none) {
-            if (c.err != "") { l.err = c.err; } else { l.eof = true; };
-            return false;
-        };
-        l.buf += got !;
-        return true;
-    };
-    let chunk: [byte; 16384] = [0; 16384];
-    let k = os_call("y_os_read", l.fd, &chunk[0], 16384);
-    if (k == 0) {
-        l.eof = true;
-        return false;
-    };
-    if (k < 0) {
-        l.err = "the connection broke (" + tostring(-k) + ")";
-        return false;
-    };
-    l.buf += chunk[0:k];
-    true
-};
-
-// Up to n bytes from the link (what is buffered, else one read's worth).
-def link_take(l: Link, n: long) -> [byte] {
-    if (len(l.buf) == 0) { link_fill(l); };
-    let k = n;
-    if (k > len(l.buf)) { k = len(l.buf); };
-    let out = l.buf[0:k];
-    l.buf = l.buf[k:len(l.buf)];
-    out
-};
-
-// The next line (without its CRLF), none at the end.
-def link_line(l: Link) -> str? {
-    let at = crlf_at(l.buf);
-    while (at < 0) {
-        if (len(l.buf) > 65536 || !link_fill(l)) { return none; };
-        at = crlf_at(l.buf);
-    };
-    let line = from_bytes(l.buf[0:at]);
-    l.buf = l.buf[at + 2:len(l.buf)];
-    some(line)
-};
-
-def crlf_at(b: [byte]) -> long {
-    let i = 0;
-    while (i + 1 < len(b)) {
-        if (b[i] == 13 && b[i + 1] == 10) { return i; };
-        i = i + 1;
-    };
-    -1
-};
-
-def link_close(l: Link) {
-    if (l.tc != none) { tls.close(l.tc !); };
-    if (l.fd >= 0) { net.close_fd(l.fd); };
-    l.fd = -1;
-    let none_tc: tls.Conn? = none;
-    l.tc = none_tc;
-    l.eof = true;
-};
-
-// ── bodies ──────────────────────────────────────────────────────────────
-
-// Up to want bytes of the body (want <= 0: all of the rest).
-def body_take(b: Body, want: long) -> [byte] {
-    let out: [byte] = [];
-    let all = want <= 0;
-    while (!b.done && (all || len(out) < want)) {
-        let need = want - len(out);
-        if (all) { need = 65536; };
-        if (b.mode == "none") {
-            b.done = true;
-        } else if (b.mode == "close") {
-            let got = link_take(b.link, need);
-            if (len(got) == 0) { b.done = true; } else { out += got; };
-        } else if (b.mode == "length") {
-            if (b.left <= 0) { b.done = true; } else {
-                if (need > b.left) { need = b.left; };
-                let got = link_take(b.link, need);
-                if (len(got) == 0) {
-                    b.done = true;
-                    b.link.err = "the body ended early";
-                } else {
-                    out += got;
-                    b.left = b.left - len(got);
-                };
-            };
-        } else {
-            // chunked: a size line, the chunk, its CRLF; a 0 ends it
-            if (b.left <= 0) {
-                let line = link_line(b.link);
-                if (line == none) {
-                    b.done = true;
-                    b.link.err = "the body ended early";
-                } else {
-                    let size = hex_size(line !);
-                    if (size <= 0) {
-                        // trailers up to an empty line
-                        let t = link_line(b.link);
-                        while (t != none && t ! != "") { t = link_line(b.link); };
-                        b.done = true;
-                    } else { b.left = size; };
-                };
-            } else {
-                if (need > b.left) { need = b.left; };
-                let got = link_take(b.link, need);
-                if (len(got) == 0) {
-                    b.done = true;
-                    b.link.err = "the body ended early";
-                } else {
-                    out += got;
-                    b.left = b.left - len(got);
-                    if (b.left == 0) { link_line(b.link); };
-                };
-            };
-        };
-    };
-    out
-};
-
-// The first n bytes of the body so far, all of it for n <= 0 or an n past
-// its end -- so a read is repeatable: read(n) twice gives the same bytes
-// twice and text() twice the same text.
-def body_replay(buf: [byte], n: long) -> [byte] {
-    if (n <= 0 || n >= len(buf)) {
-        buf
-    } else {
-        let out: [byte] = [];
-        let i = 0;
-        while (i < n) {
-            out += buf[i];
-            i = i + 1;
-        };
-        out
-    }
-};
-
-// A chunk size line's number (hex, before any `;` extension); -1 if none.
-def hex_size(s: str) -> long {
-    let v = 0;
-    let n = 0;
-    let i = 0;
-    while (i < len(s)) {
-        let c = s[i];
-        let d = -1;
-        if (c >= '0' && c <= '9') { d = c - '0'; }
-        else if (c >= 'a' && c <= 'f') { d = c - 'a' + 10; }
-        else if (c >= 'A' && c <= 'F') { d = c - 'A' + 10; };
-        if (d < 0) { i = len(s); } else {
-            v = v * 16 + d;
-            n = n + 1;
-            i = i + 1;
-        };
-    };
-    if (n == 0) { -1 } else { v }
-};
-
-// ── requests ────────────────────────────────────────────────────────────
-
-def no_body() -> Response {
-    let h: { str => str } = {};
-    let read = def (n: long) -> [byte] {
-        let none_b: [byte] = [];
-        none_b
-    };
-    let text = def () -> str { "" };
-    { status: 0, reason: "", headers: h, size: -1, url: "", err: "", read: read, text: text }
-};
-
-def failed(url: str, why: str) -> Response {
-    let r = no_body();
-    r.url = url;
-    r.err = why;
-    r
-};
-
-// The request's bytes: its line, the headers (ours, then the caller's,
-// which replace ours of the same name), the body.
-def request_bytes(method: str, u: Url, hdrs: { str => str }, body: str, keep: bool) -> [byte] {
-    let mine: { str => str } = {};
-    let hostv = u.host;
-    if ((u.secure && u.port != 443) || (!u.secure && u.port != 80)) { hostv = hostv + ":" + tostring(u.port); };
-    mine["host"] = hostv;
-    mine["user-agent"] = "y-http/1";
-    mine["accept"] = "*/*";
-    if (keep) { mine["connection"] = "keep-alive"; } else { mine["connection"] = "close"; };
-    if (len(body) > 0 || method == "POST" || method == "PUT" || method == "PATCH") {
-        mine["content-length"] = tostring(len(body));
-    };
-    let names: { str => str } = {};
-    foreach (k in keys(hdrs)) { names[k.lower()] = k; };
-    let head = method + " " + u.path + " HTTP/1.1\r\n";
-    foreach (k in keys(mine)) {
-        if (names[k] == none) { head = head + k + ": " + mine[k] ! +"\r\n"; };
-    };
-    foreach (k in keys(hdrs)) { head = head + k + ": " + hdrs[k] ! +"\r\n"; };
-    head = head + "\r\n";
-    let out = bytes(head);
-    out += bytes(body);
-    out
-};
-
-// A response's head: its status, reason and headers; ok false (err) when
-// none could be read.
-type Head = { ok: bool, err: str, status: long, reason: str, headers: { str => str } };
-
-def read_head(l: Link) -> Head {
-    let headers: { str => str } = {};
-    let bad: Head = { ok: false, err: "", status: 0, reason: "", headers: headers };
-    let status_line = link_line(l);
-    while (status_line != none && status_line ! == "") { status_line = link_line(l); };
-    if (status_line == none) {
-        bad.err = l.err;
-        if (bad.err == "") { bad.err = "the server closed the connection without a response"; };
-        return bad;
-    };
-    let sl = status_line !;
-    let parts = sl.split(" ");
-    if (len(parts) < 2 || !parts[0].starts_with("HTTP/1.")) {
-        bad.err = "not an HTTP response: " + sl;
-        return bad;
-    };
-    let reason = "";
-    if (len(parts) > 2) { reason = join(parts[2:len(parts)], " "); };
-    let line = link_line(l);
-    while (line != none && line ! != "") {
-        let hl = line !;
-        let colon = index_of(hl, ":");
-        if (colon > 0) {
-            let name = hl[0:colon].trim().lower();
-            let value = hl[colon + 1:len(hl)].trim();
-            if (headers[name] == none) { headers[name] = value; }
-            else if (name == "set-cookie") { headers[name] = headers[name] ! +"\n" + value; }
-            else { headers[name] = headers[name] ! +", " + value; };
-        };
-        line = link_line(l);
-    };
-    if (line == none) {
-        bad.err = "the response head ended early";
-        return bad;
-    };
-    let st = tolong(parts[1]);
-    if (st == none) { return bad; };
-    { ok: true, err: "", status: st !, reason: reason, headers: headers }
-};
-
-// Send the request on l and read the response's head (past any interim
-// 1xx one); the body stays on the link for read() and text().
-def exchange(l: Link, method: str, url: str, u: Url, hdrs: { str => str }, body: str, keep: bool) -> Response {
-    if (!link_send(l, request_bytes(method, u, hdrs, body, keep))) { return failed(url, l.err); };
-    let h = read_head(l);
-    while (h.ok && h.status >= 100 && h.status < 200) { h = read_head(l); };
-    if (!h.ok) { return failed(url, h.err); };
-    let headers = h.headers;
-    let size = -1;
-    if (headers["content-length"] != none) {
-        let cl = tolong(headers["content-length"] !);
-        if (cl != none) { size = cl !; };
-    };
-    let mode = "close";
-    let te = "";
-    if (headers["transfer-encoding"] != none) { te = headers["transfer-encoding"] !.lower(); };
-    if (method == "HEAD" || h.status == 204 || h.status == 304) { mode = "none"; }
-    else if (index_of(te, "chunked") >= 0) { mode = "chunked"; }
-    else if (size >= 0) { mode = "length"; };
-    let b: Body = { link: l, mode: mode, left: size, done: false, buf: [] };
-    if (mode == "chunked") { b.left = 0; };
-    // the server will close after this response: the link is not used again
-    let ends = false;
-    if (headers["connection"] != none && index_of(headers["connection"] !.lower(), "close") >= 0) { ends = true; };
-    if (mode == "none") { b.done = true; } else { l.busy = true; };
-    if (ends && mode == "none") { link_close(l); };
-    // The body is buffered, not a stream: a read is answered from what has
-    // come, and only reaches for the link when it has to. So read(n) twice
-    // gives the same n bytes twice, text() twice the same text, and an
-    // empty read means an empty body -- which is not something a caller can
-    // tell from a body it has already read and thrown away, the way a
-    // drained socket looks.
-    let read = def (n: long) -> [byte] {
-        if (n <= 0) {
-            b.buf += body_take(b, 0);
-        } else if (!b.done && len(b.buf) < n) {
-            b.buf += body_take(b, n - len(b.buf));
-        };
-        if (b.done) {
-            l.busy = false;
-            if (ends) { link_close(l); };
-        };
-        body_replay(b.buf, n)
-    };
-    let text = def () -> str { from_bytes(read(0)) };
-    { status: h.status, reason: h.reason, headers: headers, size: size, url: url, err: "", read: read, text: text }
-};
-
-// One request, its redirects followed: on links from `pool` (a session's
-// open connections, by origin; none for a one-shot request).
-def fetch(method: str, url: str, o: Opts, extra: { str => str }, pool: [Link], keep: bool, jar: { str => str }) -> Response {
-    let base_hdrs: { str => str } = {};
-    foreach (k in keys(extra)) { base_hdrs[k] = extra[k] !; };
-    if (o.headers != none) {
-        let oh = o.headers !;
-        foreach (k in keys(oh)) { base_hdrs[k] = oh[k] !; };
-    };
-    let body = "";
-    if (o.body != none) { body = o.body !; };
-    let hops = 5;
-    if (o.redirects != none) { hops = o.redirects !; };
-    let cur = url;
-    let m = method;
-    // The caller's credentials ride along until a redirect leaves the origin
-    // they were given for. Once stripped they stay stripped, even if a later
-    // hop returns to where the request started: the header has already been
-    // offered to a host it was not for.
-    let fwd = true;
-    while (true) {
-        let u = parse_url(cur);
-        if (!u.ok) { return failed(cur, "not an http or https URL: " + cur); };
-        let hdrs: { str => str } = {};
-        foreach (k in keys(base_hdrs)) {
-            if (fwd || !is_credential(k)) { hdrs[k] = base_hdrs[k] !; };
-        };
-        let ck = cookie_header(jar, u.host);
-        if (ck != "") { hdrs["Cookie"] = ck; };
-        let l = pick_link(pool, u, o, keep);
-        if (l.err != "") { return failed(cur, l.err); };
-        let r = exchange(l, m, cur, u, hdrs, body, keep);
-        if (r.status == 0 && keep) {
-            // a kept connection the server had closed: once more on a new one
-            link_close(l);
-            l = pick_link(pool, u, o, keep);
-            if (l.err != "") { return failed(cur, l.err); };
-            r = exchange(l, m, cur, u, hdrs, body, keep);
-        };
-        if (r.headers["set-cookie"] != none) { take_cookies(jar, u.host, r.headers["set-cookie"] !); };
-        let loc = r.headers["location"];
-        let redirect = (r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308) && loc != none;
-        if (!redirect || hops <= 0) {
-            if (!keep) { r = closing(r, l); };
-            return r;
-        };
-        r.read(0);
-        if (!keep) { link_close(l); };
-        hops = hops - 1;
-        cur = resolve_ref(cur, loc !);
-        let nu = parse_url(cur);
-        if (nu.ok && origin(nu) != origin(u)) { fwd = false; };
-        if (r.status == 303 || ((r.status == 301 || r.status == 302) && m == "POST")) {
-            m = "GET";
-            body = "";
-        };
-    };
-    failed(url, "unreachable")
-};
-
-// r with its link closed once the body has been read to its end.
-def closing(r: Response, l: Link) -> Response {
-    let read0 = r.read;
-    let read = def (n: long) -> [byte] {
-        let got = read0(n);
-        if (!l.busy) { link_close(l); };
-        got
-    };
-    let text = def () -> str { from_bytes(read(0)) };
-    if (!l.busy) { link_close(l); };
-    { status: r.status, reason: r.reason, headers: r.headers, size: r.size, url: r.url, err: r.err, read: read, text: text }
-};
-
-// A connection for u: a free one of the pool to the same origin, else a
-// new one (kept in the pool when keep).
-def pick_link(pool: [Link], u: Url, o: Opts, keep: bool) -> Link {
-    let key = origin(u);
-    if (keep) {
-        foreach (l in pool) {
-            if (l.key == key && !l.busy && !l.eof && l.err == "") { return l; };
-        };
-    };
-    let l = link_open(u, o);
-    if (keep && l.err == "") { pool += l; };
-    l
-};
-
-// ── cookies ─────────────────────────────────────────────────────────────
-// A session's jar maps host + " " + name to the value ("" once a server
-// expires it). Domain and Path are not looked at: a cookie goes back to
-// the host that set it.
-
-def cookie_header(jar: { str => str }, host: str) -> str {
-    let parts: [str] = [];
-    let pre = host + " ";
-    foreach (k in keys(jar)) {
-        if (k.starts_with(pre) && jar[k] ! != "") { parts += k[len(pre):len(k)] + "=" + jar[k] !; };
-    };
-    join(parts, "; ")
-};
-
-def take_cookies(jar: { str => str }, host: str, lines: str) -> void {
-    foreach (line in lines.split("\n")) {
-        let attrs = line.split(";");
-        let nv = attrs[0];
-        let eq = index_of(nv, "=");
-        if (eq > 0) {
-            let name = nv[0:eq].trim();
-            let value = nv[eq + 1:len(nv)].trim();
-            let gone = false;
-            foreach (a in attrs) {
-                let al = a.trim().lower();
-                if (al == "max-age=0" || al.starts_with("max-age=-")) { gone = true; };
-            };
-            if (gone) { value = ""; };
-            jar[host + " " + name] = value;
-        };
-    };
-};
-
-// ── sessions ────────────────────────────────────────────────────────────
-
-// Requests that share a base URL (paths resolve against it), headers,
-// options, open connections (kept alive, by origin) and cookies.
 type Session = {
-    get: (str) -> Response, head: (str) -> Response, delete: (str) -> Response,
-    post: (str, str) -> Response, put: (str, str) -> Response, patch: (str, str) -> Response,
-    request: (str, str, Opts) -> Response, header: (str, str) -> long, close: () -> long
+    get: (str) -> Result, head: (str) -> Result, delete: (str) -> Result,
+    post: (str, str) -> Result, put: (str, str) -> Result, patch: (str, str) -> Result,
+    request: (str, str, Opts) -> Result, header: (str, str) -> void, close: () -> io.Error?
 };
 
 type SessionOpts = {
@@ -609,9 +28,452 @@ type SessionOpts = {
     insecure?: bool, anchors?: str
 };
 
-def session(o?: SessionOpts) -> Session { session_opt(o) };
+/** Consume the remaining body, closing it even on overflow or read failure. */
+def read(res: Response, max_bytes: long) -> io.BytesResult {
+    let result = io.read_all(res.body, max_bytes);
+    res.close();
+    result
+};
 
-def session_opt(o: SessionOpts?) -> Session {
+/** Consume and close the remaining body as text, with an explicit byte limit. */
+def text(res: Response, max_bytes: long) -> io.TextResult {
+    let result = read(res, max_bytes);
+    if let io.Err err = result { return err; };
+    let data: io.Bytes = result;
+    let ok: io.Text = { value: from_bytes(data.value) };
+    ok
+};
+
+// ── transports and framing ─────────────────────────────────────────────
+
+type Link = {
+    origin: str, timeout: long, reader: io.Reader, writer: io.Writer, close: () -> io.Error?,
+    buf: [byte], start: long, end: long, line: [byte; 8192],
+    closed: bool, busy: bool, started: bool
+};
+type Opened = { value: Link };
+type OpenResult = Opened | io.Err;
+
+def opened(key: str, secs: long, reader: io.Reader, writer: io.Writer, close: () -> io.Error?) -> Opened {
+    let buf: [byte] = [0; 16384];
+    let scratch: [byte; 8192] = [0; 8192];
+    let l: Link = {
+        origin: key, timeout: secs, reader: reader, writer: writer, close: close,
+        buf: buf, start: 0, end: 0, line: scratch, closed: false, busy: false, started: false
+    };
+    { value: l }
+};
+
+def connect(u: url.Url, key: str, o: Opts, secs: long) -> OpenResult {
+    if (u.secure) {
+        let opts: tls.Opts = { anchors: o.anchors, insecure: o.insecure, alpn: "http/1.1", timeout: secs };
+        let result = tls.connect(u.host, u.port, opts);
+        if let io.Err err = result { return err; };
+        let c: tls.Connected = result;
+        let conn = c.value;
+        let close = def () -> io.Error? { tls.close(conn) };
+        return opened(key, secs, tls.reader(conn), tls.writer(conn), close);
+    };
+    let result = net.connect(u.host, u.port, secs);
+    if let io.Err err = result { return err; };
+    let c: net.Connected = result;
+    let socket = c.value;
+    let close = def () -> io.Error? { net.close(socket) };
+    opened(key, secs, net.reader(socket), net.writer(socket), close)
+};
+
+def shutdown(l: Link) -> io.Error? {
+    if (l.closed) { return none; };
+    l.closed = true;
+    l.close()
+};
+
+// Read framing into reusable storage, including across transport boundaries.
+// A line without a complete CRLF is never mistaken for a clean EOF.
+def line(l: Link) -> long {
+    let n = 0;
+    let cr = false;
+    while (true) {
+        if (l.start == l.end) {
+            let got = l.reader.read(l.buf, 0, len(l.buf));
+            if (got == -4) { continue; };
+            if (got < 0) { return got; };
+            if (got == 0) { return io.TRUNCATED; };
+            l.started = true;
+            l.start = 0;
+            l.end = got;
+        };
+        let c = l.buf[l.start];
+        l.start++;
+        if (cr) {
+            if (c != 10) { return io.MALFORMED; };
+            return n;
+        };
+        if (c == 13) { cr = true; }
+        else {
+            if ((c < 32 && c != 9) || c == 127) { return io.MALFORMED; };
+            if (n == len(l.line)) { return io.LIMIT; };
+            l.line[n] = c;
+            n++;
+        };
+    };
+    n
+};
+
+def token(s: str) -> bool {
+    if (len(s) == 0) { return false; };
+    for i in 0..len(s) {
+        let c = s[i];
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { continue; };
+        if (c != '!' && c != '#' && c != '$' && c != '%' && c != '&' && c != 39 && c != '*' &&
+            c != '+' && c != '-' && c != '.' && c != '^' && c != '_' && c != '`' && c != '|' && c != '~') { return false; };
+    };
+    true
+};
+
+def decimal(s: str) -> long {
+    if (len(s) == 0) { return -1; };
+    let n = 0;
+    for i in 0..len(s) {
+        let d = s[i] - '0';
+        if (d < 0 || d > 9 || n > (9223372036854775807 - d) / 10) { return -1; };
+        n = 10 * n + d;
+    };
+    n
+};
+
+// Empty lines terminate both response headers and chunk trailers. Reject
+// malformed fields and bound the complete block, not just individual lines.
+def fields(l: Link, headers: { str => str }?) -> long {
+    let left = 65536;
+    let remaining = 256;
+    while (true) {
+        let n = line(l);
+        if (n <= 0) { return n; };
+        left -= n + 2;
+        remaining--;
+        if (left < 0 || remaining < 0) { return io.LIMIT; };
+        let hl = from_bytes(l.line[0:n]);
+        let colon = index_of(hl, ":");
+        if (colon <= 0 || !token(hl[0:colon])) { return io.MALFORMED; };
+        if (headers != none) {
+            let h = headers !;
+            let name = hl[0:colon].lower();
+            let value = hl[colon + 1:len(hl)].trim();
+            if (h[name] == none) { h[name] = value; }
+            else if (name == "set-cookie") { h[name] = h[name] ! + "\n" + value; }
+            else { h[name] = h[name] ! + ", " + value; };
+        };
+    };
+    0
+};
+
+// ── advancing body reader ──────────────────────────────────────────────
+
+// A finished reader drops its link. In particular, reading or closing an
+// old response cannot release a connection lent to a newer response.
+type Body = { link: Link?, mode: str, keep: bool, left: long, after_chunk: bool, code: long };
+
+def finish(b: Body, code: long) -> io.Error? {
+    if (b.link == none) { return none; };
+    let l = b.link !;
+    b.link = none;
+    b.code = code;
+    l.busy = false;
+    if (code != 0 || !b.keep || l.start != l.end) { return shutdown(l); };
+    none
+};
+
+// Count hex digits before a chunk extension. Overflow is not an end marker.
+def chunk_size(l: Link, n: long) -> long {
+    let v = 0;
+    let i = 0;
+    while (i < n) {
+        let c = l.line[i];
+        let d = -1;
+        if (c >= '0' && c <= '9') { d = c - '0'; }
+        else if (c >= 'a' && c <= 'f') { d = c - 'a' + 10; }
+        else if (c >= 'A' && c <= 'F') { d = c - 'A' + 10; }
+        else { break; };
+        if (v > 0x7ffffffffffffff) { return io.MALFORMED; };
+        v = v * 16 + d;
+        i++;
+    };
+    if (i == 0) { return io.MALFORMED; };
+    while (i < n && (l.line[i] == 32 || l.line[i] == 9)) { i++; };
+    if (i < n && (l.line[i] != ';' || i + 1 == n)) { return io.MALFORMED; };
+    v
+};
+
+def next_chunk(l: Link, after_chunk: bool) -> long {
+    if (after_chunk) {
+        let end = line(l);
+        if (end < 0) { return end; };
+        if (end != 0) { return io.MALFORMED; };
+    };
+    let n = line(l);
+    if (n < 0) { return n; };
+    let size = chunk_size(l, n);
+    if (size == 0) { return fields(l, none); };
+    size
+};
+
+def body_read(b: Body, buf: [byte], offset: long, count: long) -> long {
+    if (!io.valid_range(buf, offset, count)) { return io.INVALID; };
+    if (count == 0) { return 0; };
+    if (b.link == none) { return b.code; };
+    let l = b.link !;
+    if (l.closed) { finish(b, io.CLOSED); return io.CLOSED; };
+    if (b.mode == "chunked" && b.left == 0) {
+        let size = next_chunk(l, b.after_chunk);
+        if (size <= 0) { finish(b, size); return size; };
+        b.left = size;
+        b.after_chunk = true;
+    };
+    let n = count;
+    if (b.mode != "close" && n > b.left) { n = b.left; };
+    if (l.start < l.end) {
+        if (n > l.end - l.start) { n = l.end - l.start; };
+        for i in 0..n { buf[offset + i] = l.buf[l.start + i]; };
+        l.start += n;
+    } else {
+        let got = l.reader.read(buf, offset, n);
+        while (got == -4) { got = l.reader.read(buf, offset, n); };
+        if (got == 0 && b.mode != "close") { got = io.TRUNCATED; };
+        if (got <= 0) { finish(b, got); return got; };
+        n = got;
+    };
+    if (b.mode != "close") {
+        b.left -= n;
+        if (b.mode == "length" && b.left == 0) { finish(b, 0); };
+    };
+    n
+};
+
+// ── exchanges ──────────────────────────────────────────────────────────
+
+def response(l: Link, method: str, target: str, keep: bool) -> Result {
+    let status = 0;
+    let reason = "";
+    let headers: { str => str } = {};
+    let reusable = keep;
+    let interim = 0;
+    while (status < 200) {
+        let n = line(l);
+        if (n < 0) { return io.error("http status", n); };
+        let sl = from_bytes(l.line[0:n]);
+        if (n < 12 || (!sl.starts_with("HTTP/1.1 ") && !sl.starts_with("HTTP/1.0 ")) || (n > 12 && sl[12] != 32)) {
+            return io.error("http status", io.MALFORMED);
+        };
+        status = decimal(sl[9:12]);
+        if (status < 100 || status > 599 || status == 101) { return io.error("http status", io.MALFORMED); };
+        if (status < 200) {
+            interim++;
+            if (interim > 8) { return io.error("http interim responses", io.LIMIT); };
+            let code = fields(l, none);
+            if (code < 0) { return io.error("http headers", code); };
+        } else {
+            if (n > 12) { reason = sl[13:n]; };
+            if (sl.starts_with("HTTP/1.0")) { reusable = false; };
+            let code = fields(l, some(headers));
+            if (code < 0) { return io.error("http headers", code); };
+        };
+    };
+    let size: long? = none;
+    let left = 0;
+    if (headers["content-length"] != none) {
+        left = decimal(headers["content-length"] !);
+        if (left < 0) { return io.error("http content-length", io.MALFORMED); };
+        size = some(left);
+    };
+    let mode = "close";
+    if (headers["transfer-encoding"] != none) {
+        if (size != none || headers["transfer-encoding"] !.lower() != "chunked") {
+            return io.error("http transfer-encoding", io.MALFORMED);
+        };
+        mode = "chunked";
+    } else if (size != none) { mode = "length"; };
+    if (method == "HEAD" || status == 204 || status == 304) { mode = "length"; left = 0; };
+    if (mode == "close" || (headers["connection"] != none && index_of(headers["connection"] !.lower(), "close") >= 0)) {
+        reusable = false;
+    };
+    let b: Body = { link: some(l), mode: mode, left: left, keep: reusable, after_chunk: false, code: 0 };
+    l.busy = true;
+    if (mode == "length" && left == 0) { finish(b, 0); };
+    let get_bytes = def (buf: [byte], offset: long, count: long) -> long { body_read(b, buf, offset, count) };
+    let close = def () -> io.Error? { finish(b, io.CLOSED) };
+    let res: Response = {
+        status: status, reason: reason, headers: headers, size: size, url: target,
+        body: { read: get_bytes }, close: close
+    };
+    let ok: Received = { value: res };
+    ok
+};
+
+def valid_header(name: str, value: str) -> bool {
+    if (!token(name) || name == "host" || name == "connection" || name == "content-length" || name == "transfer-encoding") { return false; };
+    for i in 0..len(value) {
+        if ((value[i] < 32 && value[i] != 9) || value[i] == 127) { return false; };
+    };
+    true
+};
+
+def request_bytes(method: str, u: url.Url, headers: { str => str }, body: str, keep: bool) -> [byte] {
+    let head = method + " " + u.path + " HTTP/1.1\r\nhost: " + url.authority(u) + "\r\n";
+    if (headers["user-agent"] == none) { head += "user-agent: y-http/1\r\n"; };
+    if (headers["accept"] == none) { head += "accept: */*\r\n"; };
+    if (keep) { head += "connection: keep-alive\r\n"; } else { head += "connection: close\r\n"; };
+    if (len(body) > 0 || method == "POST" || method == "PUT" || method == "PATCH") {
+        head += "content-length: " + tostring(len(body)) + "\r\n";
+    };
+    foreach (k in keys(headers)) { head += k + ": " + headers[k] ! + "\r\n"; };
+    head += "\r\n";
+    let out = bytes(head);
+    if (body != "") { out += bytes(body); };
+    out
+};
+
+def exchange(l: Link, method: str, target: str, data: [byte], keep: bool) -> Result {
+    l.started = false;
+    if let io.Err err = io.write_all(l.writer, data) { shutdown(l); return err; };
+    let result = response(l, method, target, keep);
+    if let io.Err err = result { shutdown(l); return err; };
+    result
+};
+
+// Only an already-used connection can be stale. Retry at most once, on a
+// fresh link, for safe methods and only before the first response octet.
+def send(pool: [Link], u: url.Url, key: str, o: Opts, method: str, data: [byte], keep: bool) -> Result {
+    let target = key + u.path;
+    let secs = 30;
+    if (o.timeout != none) { secs = o.timeout !; };
+    let i = 0;
+    while (i < len(pool)) {
+        let l = pool[i];
+        if (l.closed) {
+            pool[i] = pool[len(pool) - 1];
+            pool.pop();
+            continue;
+        };
+        if (keep && !l.busy && l.origin == key && l.timeout == secs) {
+            let result = exchange(l, method, target, data, keep);
+            if let io.Err err = result {
+                let code = err.error.code;
+                if (!l.started && (method == "GET" || method == "HEAD") &&
+                    (code == io.TRUNCATED || code == -32 || code == -104 || code == -107)) { break; };
+            };
+            return result;
+        };
+        i++;
+    };
+    let connected = connect(u, key, o, secs);
+    if let io.Err err = connected { return err; };
+    let link: Opened = connected;
+    // Track all outstanding bodies for session.close, but do not accumulate
+    // idle sockets without bound as a session visits different origins.
+    pool += link.value;
+    exchange(link.value, method, target, data, keep && len(pool) <= 16)
+};
+
+// ── redirects and cookies ──────────────────────────────────────────────
+
+// Scope the small session jar to the issuing origin, never a sibling port,
+// a parent domain or a downgrade from HTTPS to HTTP.
+def cookie_header(jar: { str => str }, key: str) -> str {
+    let parts: [str] = [];
+    let pre = key + " ";
+    foreach (k in keys(jar)) {
+        if (k.starts_with(pre) && jar[k] ! != "") { parts += k[len(pre):len(k)] + "=" + jar[k] !; };
+    };
+    join(parts, "; ")
+};
+
+def take_cookies(jar: { str => str }, u: url.Url, lines: str) -> void {
+    let key = url.origin(u);
+    foreach (entry in lines.split("\n")) {
+        let attrs = entry.split(";");
+        let nv = attrs[0];
+        let eq = index_of(nv, "=");
+        if (eq > 0) {
+            let name = nv[0:eq].trim();
+            let value = nv[eq + 1:len(nv)].trim();
+            let accept = token(name);
+            foreach (a in attrs) {
+                let al = a.trim().lower();
+                if (al == "max-age=0" || al.starts_with("max-age=-")) { value = ""; };
+                if (al == "secure" && !u.secure) { accept = false; };
+            };
+            if (accept) { jar[key + " " + name] = value; };
+        };
+    };
+};
+
+def credential(name: str) -> bool {
+    name == "authorization" || name == "cookie" || name == "proxy-authorization"
+};
+
+def fetch(method: str, path: str, base: str, o: Opts, defaults: { str => str }, pool: [Link], keep: bool, jar: { str => str }) -> Result {
+    let m = method.upper();
+    if (!token(m) || m == "CONNECT") { return io.error("http method", io.INVALID); };
+    let headers: { str => str } = {};
+    let base_key = "";
+    let current = url.parse(if (base == "") { path } else { base });
+    if (base != "") {
+        if let url.Err err = current { return io.error(err.error, io.INVALID); };
+        let parsed: url.Parsed = current;
+        base_key = url.origin(parsed.value);
+        current = url.resolve(parsed.value, path);
+    };
+    foreach (k in keys(defaults)) { headers[k.lower()] = defaults[k] !; };
+    if (o.headers != none) {
+        let more = o.headers !;
+        foreach (k in keys(more)) { headers[k.lower()] = more[k] !; };
+    };
+    foreach (k in keys(headers)) {
+        if (!valid_header(k, headers[k] !)) { return io.error("http request header", io.INVALID); };
+    };
+    let body = "";
+    if (o.body != none) { body = o.body !; };
+    let hops = 5;
+    if (o.redirects != none) { hops = o.redirects !; };
+    let forward = true;
+    while (true) {
+        if let url.Err err = current { return io.error(err.error, io.INVALID); };
+        let parsed: url.Parsed = current;
+        let u = parsed.value;
+        let key = url.origin(u);
+        if (base_key != "" && key != base_key) { forward = false; };
+        base_key = key;
+        let hdrs: { str => str } = {};
+        foreach (k in keys(headers)) {
+            if (forward || !credential(k)) { hdrs[k] = headers[k] !; };
+        };
+        let ck = cookie_header(jar, key);
+        if (ck != "" && hdrs["cookie"] == none) { hdrs["cookie"] = ck; };
+        let result = send(pool, u, key, o, m, request_bytes(m, u, hdrs, body, keep), keep);
+        if let io.Err err = result { return err; };
+        let got: Received = result;
+        let r = got.value;
+        if (r.headers["set-cookie"] != none) { take_cookies(jar, u, r.headers["set-cookie"] !); };
+        let loc = r.headers["location"];
+        let redirect = r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308;
+        if (!redirect || hops <= 0 || loc == none) { return result; };
+        // Never drain an unbounded redirect just to reuse a link.
+        r.close();
+        hops--;
+        current = url.resolve(u, loc !);
+        if ((r.status == 303 && m != "HEAD") || ((r.status == 301 || r.status == 302) && m == "POST")) {
+            m = "GET";
+            body = "";
+        };
+    };
+    io.error("http redirect", io.LIMIT)
+};
+
+// ── sessions and one-shot requests ─────────────────────────────────────
+
+/** Create a session. Close it after use, including on early return. */
+def session(o?: SessionOpts) -> Session {
     let so: SessionOpts = {};
     if (o != none) { so = o !; };
     let base = "";
@@ -619,69 +481,68 @@ def session_opt(o: SessionOpts?) -> Session {
     let defaults: { str => str } = {};
     if (so.headers != none) {
         let sh = so.headers !;
-        foreach (k in keys(sh)) { defaults[k] = sh[k] !; };
+        foreach (k in keys(sh)) { defaults[k.lower()] = sh[k] !; };
     };
     let pool: [Link] = [];
     let jar: { str => str } = {};
-    let run = def (method: str, path: str, more: Opts) -> Response {
-        let url = path;
-        if (base != "") { url = resolve_ref(base, path); };
+    let closed = false;
+    let run = def (method: str, path: str, more: Opts) -> Result {
+        if (closed) { return io.error("http session", io.CLOSED); };
         let opts: Opts = {
             headers: more.headers, body: more.body, timeout: so.timeout, redirects: so.redirects,
             insecure: so.insecure, anchors: so.anchors
         };
         if (more.timeout != none) { opts.timeout = more.timeout; };
         if (more.redirects != none) { opts.redirects = more.redirects; };
-        fetch(method.upper(), url, opts, defaults, pool, true, jar)
+        // A request-specific trust policy must not borrow or seed the pool.
+        if (more.insecure != none || more.anchors != none) {
+            if (more.insecure != none) { opts.insecure = more.insecure; };
+            if (more.anchors != none) { opts.anchors = more.anchors; };
+            return fetch(method, path, base, opts, defaults, pool, false, jar);
+        };
+        fetch(method, path, base, opts, defaults, pool, true, jar)
     };
     let plain: Opts = {};
-    let get = def (path: str) -> Response { run("GET", path, plain) };
-    let head = def (path: str) -> Response { run("HEAD", path, plain) };
-    let delete = def (path: str) -> Response { run("DELETE", path, plain) };
-    let post = def (path: str, body: str) -> Response { run("POST", path, { body: body }) };
-    let put = def (path: str, body: str) -> Response { run("PUT", path, { body: body }) };
-    let patch = def (path: str, body: str) -> Response { run("PATCH", path, { body: body }) };
-    let request = def (method: str, path: str, more: Opts) -> Response { run(method, path, more) };
-    let header = def (name: str, value: str) -> long {
-        defaults[name] = value;
-        0
+    let get = def (path: str) -> Result { run("GET", path, plain) };
+    let head = def (path: str) -> Result { run("HEAD", path, plain) };
+    let delete = def (path: str) -> Result { run("DELETE", path, plain) };
+    let post = def (path: str, body: str) -> Result { run("POST", path, { body: body }) };
+    let put = def (path: str, body: str) -> Result { run("PUT", path, { body: body }) };
+    let patch = def (path: str, body: str) -> Result { run("PATCH", path, { body: body }) };
+    let header = def (name: str, value: str) -> void { defaults[name.lower()] = value; };
+    let close = def () -> io.Error? {
+        closed = true;
+        let failure: io.Error? = none;
+        while (len(pool) > 0) {
+            let err = shutdown(pool.pop());
+            if (failure == none) { failure = err; };
+        };
+        failure
     };
-    let close = def () -> long {
-        foreach (l in pool) { link_close(l); };
-        0
-    };
-    { get: get, head: head, delete: delete, post: post, put: put, patch: patch, request: request, header: header, close: close }
+    { get: get, head: head, delete: delete, post: post, put: put, patch: patch, request: run, header: header, close: close }
 };
 
-// ── the one-shot functions ──────────────────────────────────────────────
-
-// request with the options, if any (an optional parameter passes on
-// as an option).
-def request_opt(method: str, url: str, o: Opts?) -> Response {
+def once(method: str, target: str, o: Opts?, body: str?) -> Result {
     let opts: Opts = {};
     if (o != none) { opts = o !; };
-    let none_h: { str => str } = {};
+    if (body != none) {
+        opts = {
+            headers: opts.headers, body: body, timeout: opts.timeout, redirects: opts.redirects,
+            insecure: opts.insecure, anchors: opts.anchors
+        };
+    };
+    let empty: { str => str } = {};
     let pool: [Link] = [];
     let jar: { str => str } = {};
-    fetch(method.upper(), url, opts, none_h, pool, false, jar)
+    fetch(method, target, "", opts, empty, pool, false, jar)
 };
 
-def request(method: str, url: str, o?: Opts) -> Response { request_opt(method, url, o) };
-def get(url: str, o?: Opts) -> Response { request_opt("GET", url, o) };
-def head(url: str, o?: Opts) -> Response { request_opt("HEAD", url, o) };
-def delete(url: str, o?: Opts) -> Response { request_opt("DELETE", url, o) };
+def request(method: str, target: str, o?: Opts) -> Result { once(method, target, o, none) };
+def get(target: str, o?: Opts) -> Result { once("GET", target, o, none) };
+def head(target: str, o?: Opts) -> Result { once("HEAD", target, o, none) };
+def delete(target: str, o?: Opts) -> Result { once("DELETE", target, o, none) };
+def post(target: str, body: str, o?: Opts) -> Result { once("POST", target, o, some(body)) };
+def put(target: str, body: str, o?: Opts) -> Result { once("PUT", target, o, some(body)) };
+def patch(target: str, body: str, o?: Opts) -> Result { once("PATCH", target, o, some(body)) };
 
-def post(url: str, body: str, o?: Opts) -> Response { request_opt("POST", url, some(with_body(o, body))) };
-def put(url: str, body: str, o?: Opts) -> Response { request_opt("PUT", url, some(with_body(o, body))) };
-def patch(url: str, body: str, o?: Opts) -> Response { request_opt("PATCH", url, some(with_body(o, body))) };
-
-def with_body(o: Opts?, body: str) -> Opts {
-    let opts: Opts = {};
-    if (o != none) { opts = o !; };
-    {
-        headers: opts.headers, body: some(body), timeout: opts.timeout, redirects: opts.redirects,
-        insecure: opts.insecure, anchors: opts.anchors
-    }
-};
-
-export { request, get, head, delete, post, put, patch, session, parse_url, resolve_ref };
+export { Response, Received, Result, Opts, Session, SessionOpts, request, get, head, delete, post, put, patch, session, read, text };

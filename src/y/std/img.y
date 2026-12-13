@@ -13,6 +13,8 @@
 // larger than `MAX_PIXELS`, and never trap on hostile input.
 import zlib;
 import fs;
+import io;
+import path;
 
 export {
     Image, MAX_PIXELS, new_image, rgba, pixel, set_pixel, decode, load, save,
@@ -1514,7 +1516,7 @@ def decode(d: [byte]) -> Image? {
 
 /** Reads and decodes the image file at `path`. */
 def load(path: str) -> Image? {
-    let b = fs.read_bytes(path);
+    let b = io.bytes_option(fs.read(path));
     if (b == none) { none } else { decode(b!) }
 };
 
@@ -1522,9 +1524,9 @@ def load(path: str) -> Image? {
 ".ppm"); false for another extension or a failed write. */
 def save(path: str, im: Image) -> bool {
     let p = path.lower();
-    if (p.ends_with(".png")) { fs.write_bytes(path, encode_png(im)) }
-    else if (p.ends_with(".bmp")) { fs.write_bytes(path, encode_bmp(im)) }
-    else if (p.ends_with(".ppm")) { fs.write_bytes(path, encode_ppm(im)) }
+    if (p.ends_with(".png")) { io.succeeded(fs.write(path, encode_png(im))) }
+    else if (p.ends_with(".bmp")) { io.succeeded(fs.write(path, encode_bmp(im))) }
+    else if (p.ends_with(".ppm")) { io.succeeded(fs.write(path, encode_ppm(im))) }
     else { false }
 };
 

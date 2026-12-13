@@ -23,11 +23,11 @@
 // folder stays self-contained.
 embed DEMO_CSV from "data/demo.csv";
 
-import args;
 import b64;
 import crypto;
 import csvio;
-import fs;
+import env;
+import io;
 import jsonval;
 import x509;
 
@@ -67,7 +67,7 @@ def show(s: str) -> str {
         else if (c == 13) { out += "\\r"; }
         else if (c == 9) { out += "\\t"; }
         else if (c < 32 || c == 127) { out += "\\x" + jsonval.hex4(c); }
-        else { out += chr(c) };
+        else { out += chr(c); };
         i = i + 1;
         go = i < n;
     };
@@ -425,7 +425,7 @@ let sub_pid = 0;
 // be defeated by a relative argv[0].
 def self_path() -> str {
     let p = argv()[0];
-    if (!p.starts_with("/")) { p = fs.cwd() + "/" + p; };
+    if (!p.starts_with("/")) { p = io.text_option(env.cwd())! + "/" + p; };
     p
 };
 

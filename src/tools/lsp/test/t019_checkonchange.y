@@ -48,7 +48,7 @@ def m0() -> { str => json.Val } {
 }
 
 // One `{ "<name>": <val> }` map. The idiom is unavoidable and worth a name: the
-// thing under test is a map of `json.Val`, and `json.jobj` wants a map rather
+// thing under test is a map of `json.Val`, and `json.object` wants a map rather
 // than a `Val`, so building the map first is not a convenience.
 def m1(k: str, v: json.Val) -> { str => json.Val } {
     let m: { str => json.Val } = {};
@@ -67,16 +67,16 @@ def td_for(text: str, version: long) -> { str => json.Val } {
 
 def did_open(text: str, version: long) -> { str => json.Val } {
     let p = json.obj();
-    p["textDocument"] = json.jobj(td_for(text, version));
+    p["textDocument"] = json.object(td_for(text, version));
     p
 }
 
 def did_change(text: str, version: long) -> { str => json.Val } {
     let p = json.obj();
-    p["textDocument"] = json.jobj(td_for(text, version));
+    p["textDocument"] = json.object(td_for(text, version));
     let ch = json.obj();
     ch["text"] = json.str(text);
-    let cs = json.jarr([json.jobj(ch)]);
+    let cs = json.array([json.object(ch)]);
     p["contentChanges"] = cs;
     p
 }
@@ -97,13 +97,13 @@ def did_change(text: str, version: long) -> { str => json.Val } {
 def init_with(check: json.Val) -> State {
     let opts: { str => json.Val } = {};
     opts["checkOnChange"] = check;
-    let p = m1("initializationOptions", json.jobj(opts));
+    let p = m1("initializationOptions", json.object(opts));
     let msg = json.obj();
     msg["jsonrpc"] = json.str("2.0");
     msg["id"] = json.num(1);
     msg["method"] = json.str("initialize");
-    msg["params"] = json.jobj(p);
-    let raw = json.stringify(msg) + "\n";
+    msg["params"] = json.object(p);
+    let raw = json.stringify(json.object(msg)) + "\n";
     let st = serve.server_state("/tmp/ylsp", "", 0);
     dispatch.apply_state(st, raw);
     st
@@ -162,10 +162,10 @@ def held_text(st: State) -> str {
 
 print("-- the setting is READ, not ignored");
 print("no options at all means on: " + tostring(serve.read_check_on_change(m0())));
-print("an empty options object means on: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.jobj(m0())))));
-print("null means on: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.jobj(m1("checkOnChange", json.nul()))))));
-print("a string means on: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.jobj(m1("checkOnChange", json.str("no")))))));
-print("false means off: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.jobj(m1("checkOnChange", json.boolean(false)))))));
+print("an empty options object means on: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.object(m0())))));
+print("null means on: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.nul()))))));
+print("a string means on: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.str("no")))))));
+print("false means off: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.boolean(false)))))));
 
 // One notification, the way the server actually delivers one: the PARENT records
 // the state (`serve.note_open` / `serve.note_change`) and the CHILD answers
@@ -218,11 +218,11 @@ print("-- and the other features are not a keystroke behind, which is the half")
 // answer is `void`, because `print` is a builtin -- which also makes this double
 // as a check that the type table is consulted.
 let hreq: { str => json.Val } = {};
-hreq["textDocument"] = json.jobj(td_for(V1, 1));
+hreq["textDocument"] = json.object(td_for(V1, 1));
 let hpos: { str => json.Val } = {};
 hpos["line"] = json.num(1);
 hpos["character"] = json.num(0);
-hreq["position"] = json.jobj(hpos);
+hreq["position"] = json.object(hpos);
 print("  a hover at line 2, which only V2 has: " + tostring(where(dispatch.doc_request(off_st, json.num(9), "textDocument/hover", hreq), "void") >= 0));
 
 print("done");

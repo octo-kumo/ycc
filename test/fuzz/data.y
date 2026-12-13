@@ -5,6 +5,7 @@
 // written to BEFORE each call, so a trap, a timeout or the memory cap leaves
 // the offending input behind. The same SEED always gives the same inputs.
 import fs;
+import io;
 import audio;
 import img;
 import zlib;
@@ -41,7 +42,7 @@ def keep(files: [[byte]], f: [byte]) -> long {
 // fixtures.bin layouts, as the t41x fixtures read them
 def audio_seeds() -> [[byte]] {
     let files: [[byte]] = [];
-    let blob = fs.read_bytes("test/data/audio/fixtures.bin")!;
+    let blob = io.bytes_option(fs.read("test/data/audio/fixtures.bin"))!;
     let p = 0;
     while (p < blob.length) {
         let nl = blob[p];
@@ -56,7 +57,7 @@ def audio_seeds() -> [[byte]] {
 
 def img_seeds() -> [[byte]] {
     let files: [[byte]] = [];
-    let blob = fs.read_bytes("test/data/img/fixtures.bin")!;
+    let blob = io.bytes_option(fs.read("test/data/img/fixtures.bin"))!;
     let p = 0;
     while (p < blob.length) {
         let nl = blob[p];
@@ -76,7 +77,7 @@ def img_seeds() -> [[byte]] {
 
 def zlib_seeds() -> [[byte]] {
     let files: [[byte]] = [];
-    let blob = fs.read_bytes("test/data/zlib/fixtures.bin")!;
+    let blob = io.bytes_option(fs.read("test/data/zlib/fixtures.bin"))!;
     let p = 0;
     while (p < blob.length) {
         let nl = blob[p];
@@ -148,7 +149,7 @@ def feed(target: str, d: [byte]) -> long {
         zlib.inflate(d);
         zlib.gunzip(d);
     } else if (target == "json") {
-        json.parse_val(from_bytes(d));
+        json.parse(from_bytes(d));
     } else if (target == "regex") {
         let re = regex.compile(from_bytes(d));
         if (re != none) { regex.match(re!, "aabcd foo 12 abcabc xxxy"); };
@@ -175,7 +176,7 @@ else { eputs("data: unknown target " + target + "\n"); exit(2); };
 let i = 0;
 while (i < iters) {
     let m = mutate(seeds[rand(seeds.length)], seeds[rand(seeds.length)]);
-    fs.write_bytes(av[4], m);
+    fs.write(av[4], m);
     feed(target, m);
     i = i + 1;
 };

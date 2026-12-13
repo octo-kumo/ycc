@@ -109,7 +109,7 @@ void yv_set_argv(int argc, char **argv); /* the driver feeds argv() */
 Yv *argv_(void);                      /* [str] program arguments */
 ylong clock_us(void);
 ylong heap_used(void);
-Yv *fs_getenv(const Yv *name);        /* fs.getenv: str value or none */
+Yv *fs_getenv(const Yv *name);        /* env.get: str value or none */
 Yv *fs_make_dir(const Yv *p, ylong mode);
 Yv *fs_make_dirs(const Yv *p);
 Yv *fs_is_dir(const Yv *p);
@@ -123,7 +123,7 @@ ylong fs_read_into(ylong fd, Yv *a, ylong offset, ylong count);
 Yv *fs_close_file(ylong fd);
 Yv *fs_read_bytes(const Yv *p);
 Yv *fs_list_dir(const Yv *p);
-Yv *read_all_bytes(ylong fd);         /* every byte of fd -> [byte] */
+Yv *read_all_bytes(ylong fd);         /* all bytes through EOF, or none */
 int write_data(ylong fd, const Yv *a);  /* [byte] or str -> fd, all of it */
 Yv *bytes_of(const Yv *s);            /* bytes(s): str -> [byte] */
 Yv *from_bytes(const Yv *a);          /* from_bytes(b): [byte] -> str */

@@ -1,26 +1,22 @@
-// exec(): runs a command through /bin/sh -c, returns its exit status.
-// NOTE: puts() everywhere, not print() — puts flushes, and the VM's
-// stdout is block-buffered when redirected, so print() output would sort
-// after the (unbuffered) child writes and the interleaving would differ
-// between engines for reasons that have nothing to do with exec.
-puts(tostring(exec("echo hello from exec")) + "\n");
-puts(tostring(exec("exit 3")) + "\n");
-puts(tostring(exec("true")) + "\n");
-puts(tostring(exec("false")) + "\n");
+import process;
+import io;
 
-// the command string is built at run time like any other string
+// Inherited output interleaves with the parent's writes in program order.
+def run_shell(script: str) -> void {
+    region {
+        match process.run(process.shell(script)) {
+            process.Exited done => print(done.value.code),
+            io.Err err => print(err.error.operation)
+        };
+    }
+};
+run_shell("echo hello from exec");
+run_shell("exit 3");
+run_shell("true");
+run_shell("false");
 let word = "world";
-puts(tostring(exec("echo hello " + word)) + "\n");
-
-// the child's output interleaves with ours in program order
+run_shell("echo hello " + word);
 puts("before\n");
-puts(tostring(exec("echo middle")) + "\n");
+run_shell("echo middle");
 puts("after\n");
-
-// a command that does not exist: sh reports it and exits 127
-puts(tostring(exec("definitely-not-a-real-command-xyz 2>/dev/null")) + "\n");
-
-// clear_eof() is available on every engine (a no-op natively: EOF is
-// never latched -- an empty stdin buffer always means a fresh read(2))
-clear_eof();
-puts("cleared\n");
+run_shell("definitely-not-a-real-command-xyz 2>/dev/null");

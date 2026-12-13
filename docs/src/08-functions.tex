@@ -46,7 +46,8 @@ def sum_to(n: long, acc: long) -> long {
 
 \noindent Calls outside tail position (\ic{self(x) + self(y)},
 \ic{let t = self(x)}, inside loops) are ordinary calls and stack as
-usual.
+usual. A call with pending \ic{defer} actions is not a tail call: the
+current frame must remain alive for the cleanup after it returns.
 
 \subsection{Closures}
 \label{sec:closures}

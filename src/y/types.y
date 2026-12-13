@@ -184,6 +184,31 @@ def members(t: Type) -> [Type] {
     out
 };
 
+// Result is structural. The only two alternatives must be single-field
+// records; neither payload is optional, and declaration order is irrelevant.
+type TryParts = { ok: Type, err: Type };
+
+def try_parts(t: Type) -> TryParts {
+    let bad: TryParts = { ok: { k: K.tnone }, err: { k: K.tnone } };
+    let u = unfold(t);
+    if (u.k != K.tunion) { return bad; };
+    let ms = union_parts(u);
+    if (len(ms) != 2) { return bad; };
+    let ok = -1;
+    let err = -1;
+    for i in 0..2 {
+        let m = unfold(ms[i]);
+        if (m.k != K.trec) { return bad; };
+        let rec: TRec = m;
+        if (len(rec.fields) != 1 || rec.fields[0].opt) { return bad; };
+        if (rec.fields[0].name == "value") { ok = i; }
+        else if (rec.fields[0].name == "error") { err = i; };
+    };
+    if (ok < 0 || err < 0) { return bad; };
+    let success: TRec = unfold(ms[ok]);
+    { ok: success.fields[0].typ, err: ms[err] }
+};
+
 // The members of union s, as written, with every field of the record
 // pattern t.
 def pat_members(s: Type, t: Type) -> [Type] {
@@ -1613,6 +1638,35 @@ def expr_type(line: long, col: long) -> Type {
     found
 };
 
+// The JSON inference pass records only expressions that need lowering.
+// The ordinary checker sees the resulting calls, never a dynamic Y type.
+type JsonSites = { value: Type, keys: NameIx, shapes: [Type] };
+let json_sites: JsonSites = { value: { k: K.tnone }, keys: parser.nameix_new(8), shapes: [] };
+
+def json_site(n: Node, shape: Type) -> void {
+    let key = tostring(n.line) + ":" + tostring(n.col) + ":" + tostring(n.k);
+    parser.nameix_put(json_sites.keys, key, len(json_sites.shapes));
+    json_sites.shapes += shape;
+};
+
+def json_receiver(t: Type) -> bool {
+    json_sites.value.k != K.tnone && unfold(t).k == K.tunion && teq(t, json_sites.value)
+};
+
+def json_subscript(st: TcSt, index: Index) -> TcRes {
+    let key = typeof_expr(st, index.idx);
+    json_site(index, key.typ);
+    tc_res(type_node({ k: K.topt, of: json_sites.value }), key.st)
+};
+
+def json_infer(tree: Block, ext: [Sym], value: Type) -> JsonSites {
+    json_sites = { value: value, keys: parser.nameix_new(16), shapes: [] };
+    check_program(tree, ext);
+    let result = json_sites;
+    json_sites = { value: { k: K.tnone }, keys: parser.nameix_new(8), shapes: [] };
+    result
+};
+
 def typeof_expr(st: TcSt, node: Node) -> TcRes {
     nest++;
     if (nest > MAX_NEST) { too_deep("an expression", node.line, node.col); };
@@ -1707,7 +1761,24 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         let un: Un = node;
         let r = typeof_expr(st, un.e);
         st = r.st;
-        if (un.op == "-") {
+        if (un.op == "defer") {
+            tc_res(type_node({ k: K.tvoid }), st)
+        } else if (un.op == "try") {
+            let src = try_parts(r.typ);
+            if (src.err.k == K.tnone) {
+                if (r.typ.k != K.tunk) {
+                    st = fail(st, "'try' needs a Result<T, E> operand, got " + tstr(r.typ), un.line, un.col);
+                };
+                return tc_res(t_unk(), st);
+            };
+            let dst = try_parts(st.ret);
+            if (dst.err.k == K.tnone) {
+                st = fail(st, "'try' needs an enclosing function with a declared Result<T, E> return type", un.line, un.col);
+            } else if (!teq(src.err, dst.err)) {
+                st = fail(st, "'try' cannot propagate " + tstr(src.err) + " as " + tstr(dst.err), un.line, un.col);
+            };
+            tc_res(src.ok, st)
+        } else if (un.op == "-") {
             if (r.typ.k == K.tfloat) {
                 tc_res(type_node({ k: K.tfloat }), st)
             } else if (r.typ.k == K.tbigint) {
@@ -2125,6 +2196,10 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         let dkey = dot.key;
         tc_dotbase = dobj.k == K.id;
         let r = typeof_expr(st, dobj);
+        if (json_receiver(r.typ)) {
+            json_site(node, type_node({ k: K.tstr }));
+            return tc_res(type_node({ k: K.topt, of: json_sites.value }), r.st);
+        };
         typeof_field(r.st, r.typ, dkey, dot.line, dot.col)
     } else if (k == K.func) {
         let func: Func = node;
@@ -2153,6 +2228,8 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             if (got.kind == "") {
                 st = fail(st, "undefined variable '" + id.v + "'", index.line, index.col);
                 tc_res(t_unk(), st)
+            } else if (json_receiver(got.typ)) {
+                json_subscript(st, index)
             } else if (unfold(got.typ).k == K.tarrfix || unfold(got.typ).k == K.tarr) {
                 st = check_visible(st, got, id.v, index.line, index.col);
                 let r = typeof_expr(st, index.idx);
@@ -2190,6 +2267,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             let barr = index.arr;
             let br = typeof_expr(st, barr);
             st = br.st;
+            if (json_receiver(br.typ)) { return json_subscript(st, index); };
             if (unfold(br.typ).k == K.tarrfix || unfold(br.typ).k == K.tarr) {
                 let ri = typeof_expr(st, index.idx);
                 st = ri.st;
@@ -3666,6 +3744,16 @@ def typeof_call_go(st: TcSt, node: Call) -> TcRes {
         let id: Leaf = callee;
         let name = id.v;
         let spec = builtin_spec(name);
+        if (json_sites.value.k != K.tnone && len(cargs) == 1 && name in ["json.encode", "json.stringify", "json.checked_stringify"]) {
+            let arg = typeof_expr(st, cargs[0]);
+            if (name == "json.encode" || !json_receiver(arg.typ)) { json_site(node, arg.typ); };
+            if (name == "json.encode") { return tc_res(json_sites.value, arg.st); };
+            let got = lookup(arg.st.bindings, name);
+            if (got.typ.k == K.tfunc) {
+                let fn: TFunc = got.typ;
+                return tc_res(fn.ret, arg.st);
+            };
+        };
         if (spec.valid) { return typeof_fixed(st, node, spec); };
         if (name == "#fmt") {
             typeof_fmt(st, node)
@@ -4887,4 +4975,4 @@ def def_sig(name: str, func: Func) -> Field {
     { name: name, opt: false, typ: type_node({ k: K.tfunc, args: args, ret: ret }) }
 };
 
-export { binary_result, ptr_math_kind, bind_type, bind_kind, saw_region, pointee_value, pack_of, pack_size, pack_offset, pack_ftype, pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member, unfold, members, union_parts, pat_members, lit_target, lit_elems_take, opt_wraps, t_mutex, t_sem, tcanon, tsig, inferred_ret, str_sorted, rec_names, type_names, member_fields, member_field_type, is_prim_type, is_boxable_type, box_field_name, str_method, fmt_spec, fmt_kind, expr_type, type_index_on, type_index_off, heap_index_on, heap_index_off, heap_type, heap_alloc, output_alloc, alloc_conversion, Sym };
+export { binary_result, ptr_math_kind, bind_type, bind_kind, saw_region, pointee_value, pack_of, pack_size, pack_offset, pack_ftype, pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member, unfold, members, union_parts, try_parts, pat_members, lit_target, lit_elems_take, opt_wraps, t_mutex, t_sem, tcanon, tsig, inferred_ret, str_sorted, rec_names, type_names, member_fields, member_field_type, is_prim_type, is_boxable_type, box_field_name, str_method, fmt_spec, fmt_kind, expr_type, type_index_on, type_index_off, heap_index_on, heap_index_off, heap_type, heap_alloc, output_alloc, alloc_conversion, Sym };

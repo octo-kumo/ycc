@@ -5,6 +5,8 @@
 // here asks the two copies to agree: byte-identical binaries, the same
 // warnings, the same behaviour.
 import fs;
+import env;
+import io;
 import yt;
 
 let ROOT = "";
@@ -13,23 +15,20 @@ let YREF = "";
 let YCC = "";
 // Flags on every compile a comparison drives ("--warnings=extra" for the port gate's
 // second pass).
-let PROG_MEM_KB = 3670016;
+let PROG_MEM_KB = 0;
 
 def abs_path(p: str) -> str {
     if (p.starts_with("/")) { p } else { ROOT + "/" + p }
 };
 
 def init() {
-    ROOT = fs.cwd();
+    ROOT = io.text_option(env.cwd())!;
     CYCC = abs_path(yt.env("CYCC", "cycc"));
     YREF = abs_path(yt.env("YREF", "refs/ycc.ref"));
     YCC = abs_path(yt.env("YCC", "ycc"));
     yt.COMPILERS = [CYCC, YREF, YCC];
-    PROG_MEM_KB = yt.num(yt.env("YPROG_MEM_KB", "3670016"), 3670016);
-    // A sanitized COMPILER runs ~15x slower and reserves terabytes of address
-    // space: its timeouts scale and its cap is ASan's own RSS limit instead
-    // (ASAN_OPTIONS=hard_rss_limit_mb). The programs it emits are plain static
-    // ELFs and keep PROG_MEM_KB.
+    PROG_MEM_KB = yt.num(yt.env("YPROG_MEM_KB", ""), yt.MEM_KB);
+    // Sanitizers reserve terabytes of virtual memory.
     foreach (s in ["asan", "msan", "ubsan"]) {
         if ((CYCC + YREF + YCC).contains(s)) {
             yt.SCALE = yt.num(yt.env("YTIMEOUT_SCALE", "15"), 15);
@@ -172,7 +171,7 @@ def attach_pack(compiler: str, out: str, builder: str = "") -> bool {
     let n = tostring(yt.size(stub));
     while (len(n) < 8) { n = "0" + n; };
     yt.write(out + ".stublen", n + "YCCSTUB1");
-    yt.concat(out, [compiler, stub, out + ".stublen", pk]) && fs.set_mode(out, 0o755)
+    yt.concat(out, [compiler, stub, out + ".stublen", pk]) && (fs.set_mode(out, 0o755) == none)
 };
 
 export { ROOT, CYCC, YREF, YCC, init, have_ycc, rel, abs_path, compile, run_bin, port_check, Par,

@@ -1,23 +1,35 @@
-// exec, popen and the pipes on Windows: the shell is cmd.exe, so the commands are
-// its builtins and sort.exe (the POSIX-shell test of the same module is
-// native/t38_exec.y, t333_exec_pipe.y). Carriage returns are cut from what a
-// child writes, since cmd.exe ends its lines with CR LF.
-def clean(s: str) -> str { s.replace("\r", "") };
+import process;
+import io;
+
+def run_shell(script: str) -> void {
+    match process.run(process.shell(script)) {
+        process.Exited done => print(done.value.code),
+        io.Err err => print(err.error.operation)
+    };
+};
+
+def capture(cmd: process.Command, data: str) -> void {
+    match process.capture(cmd, bytes(data)) {
+        process.Captured ok => print("[", from_bytes(ok.value.stdout).replace("\r", ""), "] ", ok.value.status.code),
+        process.CaptureFailed err => print(err.error.operation)
+    };
+};
 puts("before\n");
-print(exec("echo hello from exec >nul"));
-print(exec("exit 3"));
-print(exec("ver >nul"));
-print(exec("definitely-not-a-real-command-xyz 2>nul"));
+run_shell("echo hello from exec >nul");
+run_shell("exit 3");
+run_shell("ver >nul");
+run_shell("definitely-not-a-real-command-xyz 2>nul");
 puts("after\n");
-print("[" + clean(exec_capture("echo hello")) + "]");
-print("[" + clean(exec_capture_in("sort", "pear\r\napple\r\nfig\r\n")) + "]");
-let p = popen("sort");
-print(len(p));
-print(pwrite(p, "b\r\na\r\n"));
-pclose_in(p);
-print("[" + clean(pread(p)) + "]");
-print(pclose(p));
-let q = popen("exit 5");
-pclose_in(q);
-print(pclose(q));
-print("[" + clean(exec_capture("exit 3")) + "]");
+capture(process.shell("echo hello"), "");
+capture(process.command("sort.exe", []), "pear\r\napple\r\nfig\r\n");
+match process.start(process.command("sort.exe", [])) {
+    process.Started ok => {
+        let child = ok.value;
+        print(io.count_option(io.write_all(child.stdin, bytes("b\r\na\r\n")))!);
+        child.close_input();
+        print("[", from_bytes(io.bytes_option(io.read_all(child.stdout))!).replace("\r", ""), "]");
+        print(process.succeeded(process.close(child)));
+    },
+    io.Err err => print(err.error.operation)
+};
+capture(process.shell("exit 513"), "");

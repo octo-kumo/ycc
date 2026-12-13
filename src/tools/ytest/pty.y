@@ -21,6 +21,8 @@
 // Exit 0 when the program and every driver-side check passed, 1 when one
 // failed, 2 on bad usage.
 import fs;
+import env;
+import io;
 import yt;
 
 let PROBE_SEQS = [
@@ -37,7 +39,6 @@ let PROBE_SEQS = [
     ["\x1b[?1049l", "leave_alt_screen()"],
 ];
 
-let MEM_KB = 3670016;
 
 /** A child on a pty: its pid and the master's fd (pid < 0 when none). */
 type Pty = { pid: long, master: long };
@@ -66,8 +67,8 @@ def spawn(argv: [str], rows: long, cols: long) -> Pty {
     let ws: [long; 1] = [0; 1];
     ws[0] = rows + cols * 65536;
     let rl: [long; 2] = [0; 2];
-    rl[0] = MEM_KB * 1024;
-    rl[1] = MEM_KB * 1024;
+    rl[0] = yt.MEM_KB * 1024;
+    rl[1] = rl[0];
     let pid = syscall(57);
     if (pid == 0) {
         syscall(3, m);
@@ -79,7 +80,7 @@ def spawn(argv: [str], rows: long, cols: long) -> Pty {
         syscall(33, s, 1);
         syscall(33, s, 2);
         if (s > 2) { syscall(3, s); };
-        syscall(160, 9, &rl[0]);
+        if (rl[0] > 0) { syscall(160, 9, &rl[0]); };
         syscall(59, &keep[0][0], ptr_addr(&av[0]), ptr_addr(&ev[0]));
         syscall(231, 127);
     };
@@ -211,7 +212,6 @@ def armed(prog: str, args: [str], rows: long, cols: long) -> Armed {
 
 def no_tty(prog: str, rows: long, cols: long, quiet: bool) -> [str] {
     let c = yt.cmd([prog, "--expect-rows=" + tostring(rows), "--expect-cols=" + tostring(cols)]);
-    c.mem_kb = MEM_KB;
     c.timeout = 120;
     let r = yt.run(c);
     if (!quiet) { puts(r.out); };
@@ -247,7 +247,7 @@ def main(av: [str]) -> long {
         eputs("pty-test: " + prog + " is not an executable file");
         return 2;
     };
-    if (!prog.starts_with("/")) { prog = fs.cwd() + "/" + prog; };
+    if (!prog.starts_with("/")) { prog = io.text_option(env.cwd())! + "/" + prog; };
     let fails: [str] = [];
     if (notty) {
         fails = no_tty(prog, rows, cols, quiet);

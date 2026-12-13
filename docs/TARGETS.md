@@ -117,8 +117,37 @@ listed in the contributor guide. [Test suites](../AGENTS.md#tests)
 
 ## Windows (`--target=win`)
 
-How and when the PE gates run is in the contributor guide
-([Build](../AGENTS.md#build)); this is the runtime behind them.
+### Running the PE gates on the device-lab VM
+
+The Windows 10 KVM guest starts on demand. `ytest` connects over SSH but
+does not boot it. If localhost refuses the connection, start the guest
+before changing SSH settings. Run on the Linux host as `aiagent`, outside
+the sandbox, with access to KVM and the systemd user bus.
+
+Use the git-ignored `.pe-vm.conf` (or `PE_VM_CONF`), based on
+[`pe-vm.conf.example`](../pe-vm.conf.example). The lab's `share_local` is
+`/home/aiagent/Projects/win-shared`; `ytest` maps `\\10.0.2.2\winshare` to
+`Z:` in each SSH session. Keep share credentials out of version control.
+
+```bash
+(
+  set -e
+  trap 'timeout 360s winvm stop' EXIT
+  timeout 360s winvm start  # waits up to 180 seconds for SSH
+  timeout 30s winvm ssh hostname
+  make -j1 pe-test pe-cycc
+)
+systemctl --user is-active winvm.service   # expect inactive
+systemctl --user is-enabled winvm.service  # expect disabled
+```
+
+Keep the service disabled. Bound every `winvm` call with `timeout` because
+a frozen guest can leave SSH hanging. To diagnose share access while the
+guest is up, run `timeout 30s winvm ps --share 'Get-ChildItem Z:\'`.
+Copy back results and clean up manual runs before shutdown. Never force-stop
+without authorization. See `~/.local/share/winvm/README.md` for host setup.
+
+### Windows runtime
 
 **The kernel boundary.** Nothing in a std unit reaches the kernel except through
 `os_call("y_os_…")` (a raw `syscall` in a packed unit would bake the HOST's

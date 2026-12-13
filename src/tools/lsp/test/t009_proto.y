@@ -6,6 +6,8 @@
 // `ytest lsp-e2e`'s job. The split is deliberate: this file pins the answers, that
 // one pins the containment.
 
+import env;
+import io;
 import json;
 import pos from "../pos.y";
 import diag from "../diag.y";
@@ -18,10 +20,8 @@ const HERE = "src/tools/lsp/test";
 // Parse a frame back out, so the assertions are about JSON rather than about
 // the exact byte layout this server happens to emit.
 def parsed(s: str) -> json.Val {
-    let p = json.parse(s);
-    let out = json.nul();
-    if is_some(p) { out = json.jobj(p!); }
-    out
+    if let json.Document doc = json.parse(s) { return doc.value; };
+    json.nul()
 }
 
 def field(v: json.Val, k: str) -> json.Val {
@@ -40,7 +40,7 @@ def bfield(v: json.Val, k: str) -> bool { json.as_bool(field(v, k))! }
 // rather than by concatenating quotes: a document's text is full of newlines and
 // quotes, and hand-escaping it into a message is how a fixture ends up testing
 // its own escaping instead of the server.
-def jlit(s: str) -> str { json.stringify_val(json.str(s), 0) }
+def jlit(s: str) -> str { json.stringify(json.str(s)) }
 
 // didOpen as a real notification. Everything below that opens a document goes
 // through this, so no test has to spell JSON by hand.
@@ -183,7 +183,7 @@ print("second source: " + sfield(items_own(items)[1], "source"));
 // Absolute, and pointing at this fixture's own directory so that "./mod.y"
 // really resolves -- the point of the case is that the finding comes back from
 // an IMPORTED file, which needs an import that works.
-const WS = fs.cwd() + "/src/tools/lsp/test";
+const WS = io.text_option(env.cwd())! + "/src/tools/lsp/test";
 let impst = serve.server_state(WS, "", 0);
 deliver(impst, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":" + jlit("file://" + WS) + "}}");
 let imp_scratch: [str] = [];
@@ -225,7 +225,7 @@ print("no version claimed for the import: " + tostring(!members_has(sv, "version
 // The text is built from bytes rather than written as a literal in this file, so
 // that what is under test is the server's conversion and not this fixture's own
 // encoding of an emoji.
-let smile = from_bytes(json.utf8_put([], 128512));      // U+1F600, 4 bytes
+let smile = "\xf0\x9f\x98\x80";      // U+1F600, 4 bytes
 let uni = "let s = \"" + smile + smile + "\"; let n: str = 1;\n";
 print("line is " + tostring(len(uni)) + " bytes, " + tostring(pos.u16_len(uni, len(uni))) + " utf16 units");
 let ou = deliver(st, did_open("file:///t/c.y", uni, 1));
@@ -313,6 +313,8 @@ let e2 = parsed(deliver(st, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocu
 print("range formatting -> code " + tostring(lfield(field(e2, "error"), "code")));
 let e3 = parsed(deliver(st, "not json"));
 print("bad body -> code " + tostring(lfield(field(e3, "error"), "code")));
+let nonobject = parsed(deliver(st, "[1,2]"));
+print("non-object -> code " + tostring(lfield(field(nonobject, "error"), "code")));
 let e4 = parsed(deliver(st, "{\"jsonrpc\":\"2.0\",\"id\":4}"));
 print("no method -> code " + tostring(lfield(field(e4, "error"), "code")));
 

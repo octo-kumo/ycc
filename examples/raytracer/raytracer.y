@@ -428,10 +428,8 @@ def load_dumps(s: str, last: long) -> void {
 
 // ─────────────────────────────────────────────────────── argument parsing ───
 
-args.init("raytracer", "a reflective raytracer, in a terminal framebuffer.", OPTS);
-let st = args.parse(argv());
-if (st == args.HELP) {
-    puts(args.usage());
+def show_help(text: str) {
+    puts(text);
     puts("\nthe scene: four spheres and two planes.  Sphere 1 is a full mirror,\n");
     puts("sphere 2 reflects 43% and the floor 18%, so a three-bounce frame really\n");
     puts("does three bounces instead of three bounces' worth of nothing.  The\n");
@@ -472,41 +470,46 @@ if (st == args.HELP) {
     puts("  and that the capture checksum changes when one pixel is perturbed.\n");
     exit(0)
 };
-if (st == args.USAGE) {
-    eputs("raytracer: try --help\n");
-    exit(1)
+let parser = args.parser("raytracer", "a reflective raytracer, in a terminal framebuffer.", OPTS);
+let result = args.parse(parser, argv());
+match result {
+    args.Help h => show_help(h.text),
+    args.Failure f => { eputs("raytracer: " + f.error.message + "\nraytracer: try --help\n"); exit(1); },
+    _ => {}
 };
-if (len(args.positional()) > 0) {
-    die("takes no operands; got '" + args.positional()[0] + "'")
+let parsed: args.Success = result;
+let cli = parsed.value;
+if (len(cli.positional) > 0) {
+    die("takes no operands; got '" + cli.positional[0] + "'")
 };
 
-GM = mode_of(args.get_str("glyph", "half"), "--glyph", GLYPH);
-PAL = mode_of(args.get_str("color", "ember"), "--color", PALNAMES);
-FRAMES = args.get_long("frames", 0);
-FPSWANT = args.get_long("fps", 20);
+GM = mode_of(args.get_str(cli, "glyph", "half"), "--glyph", GLYPH);
+PAL = mode_of(args.get_str(cli, "color", "ember"), "--color", PALNAMES);
+FRAMES = args.get_long(cli, "frames", 0);
+FPSWANT = args.get_long(cli, "fps", 20);
 if (FPSWANT < 1) { FPSWANT = 1; };
 if (FPSWANT > 240) { FPSWANT = 240; };
-NOTTY = if (args.has("no-tty")) { 1 } else { 0 };
-SHOWTIME = if (args.has("time")) { 1 } else { 0 };
+NOTTY = if (args.has(cli, "no-tty")) { 1 } else { 0 };
+SHOWTIME = if (args.has(cli, "time")) { 1 } else { 0 };
 
 // --bounces is the depth cap, and 0 is a legal value (no reflection at all:
 // every reflective surface becomes its own diffuse colour).  It is refused
 // outside 0..8 because past 8 the extra levels cost frames and the histogram
 // has 16 slots.
-BNCE = args.get_long("bounces", 3);
+BNCE = args.get_long(cli, "bounces", 3);
 if (BNCE < 0 || BNCE > 8) { die("--bounces wants 0..8") };
 
 // --fov is the horizontal HALF-angle.  It is bounded at 80 rather than 90
 // because the horizon goes to infinity there and fx.tan divides by cos, so 90
 // would be a runtime trap rather than a diagnostic.
-FOVDEG = args.get_long("fov", 32);
+FOVDEG = args.get_long(cli, "fov", 32);
 if (FOVDEG < 5 || FOVDEG > 80) { die("--fov wants 5..80 degrees") };
 
 // --seed is the only stochastic knob and it is off unless asked for: 0 means no
 // jitter at all, which is what makes the documented run byte-identical.  A
 // negative seed is refused rather than clamped, because -1 is a mistake and the
 // message is the useful answer.
-let seedv = args.get_long("seed", 0);
+let seedv = args.get_long(cli, "seed", 0);
 if (seedv < 0 || seedv > 2147483647) { die("--seed wants 0..2147483647") };
 SEED = seedv;
 
@@ -518,18 +521,18 @@ SEED = seedv;
 // optional.  And getting Q30 back to Q16 is a shift of 14, not an fx.mul: an
 // fx.mul second argument is itself a Q30 value, so "multiply by 16384" would
 // mean 16384/2^30 and every angle would come out a quarter of what was asked.
-if (args.has("az")) {
-    let av = args.get_long("az", 0);
+if (args.has(cli, "az")) {
+    let av = args.get_long(cli, "az", 0);
     if (av < 0 - 360 || av > 360) { die("--az wants -360..360 degrees") };
     AZ = fx.to_rad(av << 30) >> 14;
 };
-if (args.has("el")) {
-    let ev = args.get_long("el", 0);
+if (args.has(cli, "el")) {
+    let ev = args.get_long(cli, "el", 0);
     if (ev < 0 - 45 || ev > 45) { die("--el wants -45..45 degrees") };
     EL = fx.to_rad(ev << 30) >> 14;
 };
-if (args.has("dist")) {
-    let dv = args.get_long("dist", 0);
+if (args.has(cli, "dist")) {
+    let dv = args.get_long(cli, "dist", 0);
     if (dv < 1 || dv > 16) { die("--dist wants 1..16 scene units") };
     DDIST = dv * 65536;
 };
@@ -539,7 +542,7 @@ if (args.has("dist")) {
 // --no-tty, because it has to give the same answer in a window of any shape and
 // on a machine with no window at all -- and it renders at its OWN fixed size,
 // so --size does not change what it measures.
-let CHECK = args.get_long("check", 0);
+let CHECK = args.get_long(cli, "check", 0);
 if (CHECK < 0 || CHECK > 2) { die("--check wants 0 (off), 1 or 2 (how much to sweep)") };
 if (CHECK != 0) { NOTTY = 1; };
 
@@ -550,9 +553,9 @@ trows = ws.rows;
 tcols = ws.cols;
 let grow = 0;
 let gcol = 0;
-let HAVE_SIZE = args.has("size");
+let HAVE_SIZE = args.has(cli, "size");
 if (HAVE_SIZE) {
-    let sz = parse_size(args.get_str("size", ""));
+    let sz = parse_size(args.get_str(cli, "size", ""));
     if (sz == 0 - 1) { die("--size wants a positive WxH, e.g. --size 80x24") };
     if (sz == 0) { die("--size wants WxH, e.g. --size 80x24") };
     gcol = sz / 1000000;
@@ -585,7 +588,7 @@ GH = scene.grid_h();
 let SR: long = grow;
 let SC: long = gcol;
 let srf = tui.new(SR, SC);
-load_dumps(args.get_str("dump", ""), FRAMES - 1);
+load_dumps(args.get_str(cli, "dump", ""), FRAMES - 1);
 
 // ═══════════════════════════════════════════════════ the property check ═══
 //
@@ -649,12 +652,12 @@ if (NOTTY != 0) {
     // is written, because that is the one a reader wants; fb's capture buffer
     // is bounded at 256 KiB, so writing all of them would not fit.
     let ansifd = 0 - 1;
-    let want_ansi = args.has("ansi");
+    let want_ansi = args.has(cli, "ansi");
     if (want_ansi) {
         // O_WRONLY|O_CREAT|O_TRUNC = 577 on x86-64
-        ansifd = syscall(257, 0 - 100, args.get_str("ansi", ""), 577, 420, 0, 0);
+        ansifd = syscall(257, 0 - 100, args.get_str(cli, "ansi", ""), 577, 420, 0, 0);
         if (ansifd < 0) {
-            die("cannot open --ansi file '" + args.get_str("ansi", "") + "'")
+            die("cannot open --ansi file '" + args.get_str(cli, "ansi", "") + "'")
         };
     };
 

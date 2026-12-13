@@ -12,8 +12,9 @@
 
 import fmt from "../fmt.y";
 import fs;
+import io;
 
-let got = fs.read_file(argv()[1]);
+let got = io.text_option(fs.read_text(argv()[1]));
 let src = got!;
 let out = fmt.fmt(src);
 
@@ -25,6 +26,6 @@ if (out == none) {
         print("SAME");
     } else {
         print("DIFFERS");
-        fs.write_file(argv()[2], o);
+        fs.write_text(argv()[2], o);
     }
 }

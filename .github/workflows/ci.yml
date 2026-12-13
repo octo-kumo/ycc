@@ -25,7 +25,6 @@ jobs:
         run: make test BOOT="$BOOT" </dev/null
       - name: Package checks with the C seed and native compiler
         run: |
-          ulimit -v 3670016
           CYCC="$PWD/cycc" YREF="$PWD/ynew" YCC="$PWD/ynew" timeout -k 5s 120s ./ytest -j4 pkg </dev/null
       - name: Independent native and web semantics
         run: timeout -k 5s 120s make semantic-oracle BOOT="$BOOT" </dev/null

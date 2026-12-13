@@ -11,13 +11,13 @@ type StringHelp = { name: str, signature: str };
             let typ = spec.params[i];
             let param = typ;
             if (i >= spec.required) {
-                param += " = " + (typ == "str" ? json.stringify_val(json.str(spec.default), 0) : spec.default);
+                param += " = " + (typ == "str" ? json.stringify(json.str(spec.default)) : spec.default);
             };
             params += param;
         };
         foreach (name in spec.names.split(" ")) {
             let signature = name + "(" + helpgen.meta_text_list(params, ", ") + ") -> " + spec.result;
-            out += "{name: " + json.stringify_val(json.str(name), 0) + ", signature: " + json.stringify_val(json.str(signature), 0) + "},\n";
+            out += "{name: " + json.stringify(json.str(name)) + ", signature: " + json.stringify(json.str(signature)) + "},\n";
         };
     };
     out + "];\n"

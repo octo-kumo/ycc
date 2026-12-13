@@ -40,6 +40,7 @@ import b64;
 import crypto;
 import csvio;
 import fs;
+import io;
 import jsonval;
 import selftest;
 
@@ -64,8 +65,10 @@ def data_err(msg: str) { die(1, msg) };
 // one, which matters because a CSV record's separator and a base64 line's
 // newline are part of the output.
 def emit(s: str) {
-    let status = fs.write_all(1, bytes(s));
-    if (status < 0) { data_err("cannot write stdout (OS error " + tostring(status) + ")"); };
+    match fs.write_all(fs.from_fd(1), bytes(s)) {
+        io.Err err => data_err("cannot write stdout (OS error " + tostring(err.error.code) + ")"),
+        io.Count => { }
+    };
 };
 
 // ── the option spec ───────────────────────────────────────────────────────
@@ -92,24 +95,25 @@ const OPTS: [args.Opt] = [
 const INPUT_LIMIT = 16 * 1024 * 1024;
 
 def read_all_stdin() -> str {
-    let buf: [byte] = [0; 65536];
-    let out: [byte] = [];
-    while (true) {
-        let n = fs.read_into(0, buf, 0, len(buf));
-        if (n < 0) { data_err("cannot read stdin (" + tostring(n) + ")"); };
-        if (n == 0) { break; };
-        if (n > INPUT_LIMIT - len(out)) { data_err("stdin exceeds 16 MiB"); };
-        out += buf[:n];
+    match fs.read_all(fs.from_fd(0), INPUT_LIMIT) {
+        io.Bytes input => { return from_bytes(input.value); },
+        io.Err err => {
+            if (err.error.code == io.LIMIT) { data_err("stdin exceeds 16 MiB"); };
+            data_err("cannot read stdin (" + tostring(err.error.code) + ")");
+        }
     };
-    from_bytes(out)
+    ""
 };
 
 def read_input(path: str) -> str {
     if (path == "" || path == "-") { return read_all_stdin(); };
     match fs.read_text(path, INPUT_LIMIT) {
-        fs.FileText value => { return value.text; },
-        fs.IoError err => data_err("cannot " + err.operation + " " + path + " (" + tostring(err.code) + ")"),
-        fs.FileLimit limit => data_err(path + " exceeds " + tostring(limit.max_bytes) + " bytes")
+        io.Text text => { return text.value; },
+        io.Err result => {
+            let err = result.error;
+            if (err.code == io.LIMIT) { data_err(path + " exceeds " + tostring(INPUT_LIMIT) + " bytes"); };
+            data_err("cannot " + err.operation + " " + path + " (" + tostring(err.code) + ")");
+        }
     };
     ""
 };
@@ -136,42 +140,42 @@ def need(op: str, cmd: str, names: [str]) {
 const ALL_FLAGS: [str] = ["indent", "path", "sort-keys", "delim", "line-end", "header",
                           "num", "quote-all", "wrap", "lenient", "checksum", "stats"];
 
-// no_foreign(cmd: str, mine: [str]) -- a flag that belongs to another
+// A flag that belongs to another
 // command is a typo worth reporting, not something to ignore in silence.
 // This is the difference between a CLI that catches your mistake and one
 // that quietly does what it guessed.
-def no_foreign(cmd: str, mine: [str]) {
+def no_foreign(cli: args.Parsed, cmd: str, mine: [str]) {
     let i = 0;
     while (i < len(ALL_FLAGS)) {
         let name = ALL_FLAGS[i];
         let is_mine = false;
         let k = 0;
         while (k < len(mine)) { if (mine[k] == name) { is_mine = true; }; k = k + 1; };
-        if (args.has(name) && !is_mine) {
+        if (args.has(cli, name) && !is_mine) {
             usage_err("--" + name + " is not a " + cmd + " option")
         };
         i = i + 1
     }
 };
 
-// want_indent() -> long -- the indent, bounds-checked. `--indent=-1` is
+// The indent, bounds-checked. `--indent=-1` is
 // accepted by the flag parser (it is a whole number) and refused here,
 // which is where the meaning lives.
-def want_indent() -> long {
-    let n = args.get_long("indent", 2);
+def want_indent(cli: args.Parsed) -> long {
+    let n = args.get_long(cli, "indent", 2);
     if (n < 0 || n > 16) { usage_err("--indent must be 0..16, got " + tostring(n)) };
     n
 };
 
 // ── json ──────────────────────────────────────────────────────────────────
 
-def cmd_json(path: str) {
-    let op = args.get_str("op", "pretty");
+def cmd_json(cli: args.Parsed, path: str) {
+    let op = args.get_str(cli, "op", "pretty");
     need(op, "json", ["pretty", "compact", "validate", "get", "text", "keys"]);
-    no_foreign("json", ["indent", "path", "sort-keys", "stats"]);
-    let ind = want_indent();
-    let sorted = args.has("sort-keys");
-    let want_path = args.get_str("path", "");
+    no_foreign(cli, "json", ["indent", "path", "sort-keys", "stats"]);
+    let ind = want_indent(cli);
+    let sorted = args.has(cli, "sort-keys");
+    let want_path = args.get_str(cli, "path", "");
 
     let src = read_input(path);
     let v = jsonval.parse(src);
@@ -213,7 +217,7 @@ def cmd_json(path: str) {
         // different setting, so they cannot drift apart.
         body = jsonval.render(v, op == "pretty", ind, sorted) + "\n"
     };
-    if (args.has("stats")) {
+    if (args.has(cli, "stats")) {
         eputs(PROG + ": json: " + tostring(jsonval.node_count(v)) + " nodes, depth " +
               tostring(jsonval.max_depth(v)) + ", " + tostring(len(src)) + " bytes in, " +
               tostring(body.length) + " bytes out, heap " + tostring(heap_used()) + " bytes\n")
@@ -223,12 +227,12 @@ def cmd_json(path: str) {
 
 // ── csv ───────────────────────────────────────────────────────────────────
 
-def cmd_csv(path: str) {
-    let op = args.get_str("op", "to-json");
+def cmd_csv(cli: args.Parsed, path: str) {
+    let op = args.get_str(cli, "op", "to-json");
     need(op, "csv", ["to-json", "from-json"]);
-    no_foreign("csv", ["delim", "line-end", "header", "num", "quote-all", "indent", "stats"]);
-    let ind = want_indent();
-    let dname = args.get_str("delim", ",");
+    no_foreign(cli, "csv", ["delim", "line-end", "header", "num", "quote-all", "indent", "stats"]);
+    let ind = want_indent(cli);
+    let dname = args.get_str(cli, "delim", ",");
     let delim = csvio.csv_delim(dname);
     if (delim < 0) {
         usage_err("--delim=" + dname + " is not one character and not one of comma|tab|semi|pipe|colon|space")
@@ -236,12 +240,12 @@ def cmd_csv(path: str) {
     if (delim == 34 || delim == 10 || delim == 13) {
         usage_err("--delim cannot be a quote or a line break")
     };
-    let le = args.get_str("line-end", "crlf");
+    let le = args.get_str(cli, "line-end", "crlf");
     let eol = "\r\n";
     if (le == "lf") { eol = "\n"; } else if (le != "crlf") { usage_err("--line-end is lf or crlf, got " + le) };
-    let header = args.has("header");
-    let numbers = args.has("num");
-    let always = args.has("quote-all");
+    let header = args.has(cli, "header");
+    let numbers = args.has(cli, "num");
+    let always = args.has(cli, "quote-all");
 
     let src = read_input(path);
     let out = "";
@@ -267,7 +271,7 @@ def cmd_csv(path: str) {
         rows = len(recs);
         ncol = if_ncol(recs)
     };
-    if (args.has("stats")) {
+    if (args.has(cli, "stats")) {
         eputs(PROG + ": csv: " + tostring(rows) + " record(s) x " + tostring(ncol) +
               " field(s), delimiter " + csvio.csv_delim_name(delim) + ", " +
               tostring(src.length) + " bytes in, " + tostring(out.length) + " bytes out, heap " +
@@ -284,17 +288,17 @@ def if_ncol(rows: [[str]]) -> long {
 
 // ── base64 ────────────────────────────────────────────────────────────────
 
-def cmd_b64(path: str) {
-    let op = args.get_str("op", "encode");
+def cmd_b64(cli: args.Parsed, path: str) {
+    let op = args.get_str(cli, "op", "encode");
     need(op, "base64", ["encode", "decode", "sum"]);
-    no_foreign("base64", ["wrap", "lenient", "checksum", "stats"]);
-    let wrap = args.get_long("wrap", 0);
+    no_foreign(cli, "base64", ["wrap", "lenient", "checksum", "stats"]);
+    let wrap = args.get_long(cli, "wrap", 0);
     if (wrap < 0 || wrap > 76) { usage_err("--wrap must be 0..76, got " + tostring(wrap)) };
-    let sum = args.get_str("checksum", "sha256");
+    let sum = args.get_str(cli, "checksum", "sha256");
     let src = read_input(path);
     let out = "";
     if (op == "decode") {
-        let got = b64.decode(src, args.has("lenient"));
+        let got = b64.decode(src, args.has(cli, "lenient"));
         if (b64.dec_err != "") { data_err("not base64: " + b64.dec_err) };
         out = from_bytes(got)
     } else if (op == "sum") {
@@ -309,7 +313,7 @@ def cmd_b64(path: str) {
     } else {
         out = b64.encode(bytes(src), wrap)
     };
-    if (args.has("stats")) {
+    if (args.has(cli, "stats")) {
         eputs(PROG + ": base64: " + tostring(src.length) + " bytes in, " +
               tostring(out.length) + " bytes out, heap " + tostring(heap_used()) + " bytes\n")
     };
@@ -390,8 +394,8 @@ const ALL_OPTS: [str] = ["op", "indent", "path", "sort-keys", "delim", "line-end
                          "header", "num", "quote-all", "wrap", "lenient", "checksum",
                          "stats", "version"];
 
-def cmd_help() {
-    emit(args.usage());
+def cmd_help(parser: args.Parser) {
+    emit(args.usage(parser));
     emit(join(HELP_LINES, "\n"))
 };
 
@@ -508,12 +512,19 @@ const VERSION = "toolkit_cli 1.0 (examples/toolkit-cli)\n";
 // ── main ──────────────────────────────────────────────────────────────────
 
 def main() {
-    args.init(PROG, "JSON, CSV and base64 conversion from the shell", OPTS, "<command> [FILE|-]");
-    args.parse_or_exit(argv());
-    let pos = args.positional();
-    if (args.has("version")) { emit(VERSION); exit(0) };
+    let parser = args.parser(PROG, "JSON, CSV and base64 conversion from the shell", OPTS, "<command> [FILE|-]");
+    let result = args.parse(parser, argv());
+    match result {
+        args.Help h => { emit(h.text); exit(0); },
+        args.Failure f => { eputs(PROG + ": " + f.error.message + "\n"); exit(2); },
+        _ => {}
+    };
+    let parsed: args.Success = result;
+    let cli = parsed.value;
+    let pos = cli.positional;
+    if (args.has(cli, "version")) { emit(VERSION); exit(0) };
     if (len(pos) == 0) {
-        eputs(args.usage());
+        eputs(args.usage(parser));
         eputs(join(HELP_LINES, "\n"));
         exit(2)
     };
@@ -532,28 +543,28 @@ def main() {
         usage_err("too many operands: expected at most one FILE, got " + tostring(len(pos) - 1))
     };
     if (cmd == "help") {
-        cmd_help()
+        cmd_help(parser)
     } else if (cmd == "version") {
         emit(VERSION)
     } else if (cmd == "selftest") {
         if (file != "") { usage_err("selftest takes no FILE") };
         let oi = 0;
         while (oi < len(ALL_OPTS)) {
-            if (args.has(ALL_OPTS[oi])) { usage_err("selftest takes no --" + ALL_OPTS[oi]) };
+            if (args.has(cli, ALL_OPTS[oi])) { usage_err("selftest takes no --" + ALL_OPTS[oi]) };
             oi = oi + 1;
         };
         if (selftest.run() != 0) { exit(1) }
     } else if (cmd == "json") {
-        cmd_json(file)
+        cmd_json(cli, file)
     } else if (cmd == "csv") {
-        cmd_csv(file)
+        cmd_csv(cli, file)
     } else if (cmd == "base64") {
-        cmd_b64(file)
+        cmd_b64(cli, file)
     } else if (cmd == "demo") {
         if (file != "") { usage_err("demo takes no FILE") };
         let di = 0;
         while (di < len(ALL_OPTS)) {
-            if (args.has(ALL_OPTS[di])) { usage_err("demo takes no --" + ALL_OPTS[di]) };
+            if (args.has(cli, ALL_OPTS[di])) { usage_err("demo takes no --" + ALL_OPTS[di]) };
             di = di + 1;
         };
         cmd_demo()

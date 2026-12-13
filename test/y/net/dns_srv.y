@@ -5,6 +5,7 @@
 // hold; anything else is NXDOMAIN. It prints "ready" once both sockets
 // are bound, and serves until it is killed.
 import net;
+import io;
 
 let port = tolong(argv()[1])!;
 
@@ -92,33 +93,37 @@ def send_to(fd: long, data: [byte], from: [byte; 16]) -> long {
 };
 
 // The full answer to a truncated query, over one TCP connection.
-def serve_tcp(tfd: long) {
-    let c = net.accept_tcp(tfd);
-    if (c >= 0) {
-        let buf: [byte; 512] = [0; 512];
-        let k = syscall(0, c, &buf[0], 512);
-        if (k > 2) {
-            let q = buf[2:k];
-            let top: [byte] = [192, 12];
-            let addr: [byte] = [10, 7, 8, 9];
-            let full = reply(q, false, 0, 1, rr(top, 1, addr));
-            let msg: [byte] = [];
-            msg += (len(full) >> 8) & 255;
-            msg += len(full) & 255;
-            msg += full;
-            syscall(1, c, &msg[0], len(msg));
+def serve_tcp(listener: net.Socket) {
+    if let net.Connected c = net.accept(listener) {
+        let src = net.reader(c.value);
+        if let io.Bytes prefix = io.read_exact(src, 2) {
+            let size = prefix.value[0] * 256 + prefix.value[1];
+            if let io.Bytes got = io.read_exact(src, size) {
+                let top: [byte] = [192, 12];
+                let addr: [byte] = [10, 7, 8, 9];
+                let full = reply(got.value, false, 0, 1, rr(top, 1, addr));
+                let msg: [byte] = [];
+                msg += (len(full) >> 8) & 255;
+                msg += len(full) & 255;
+                msg += full;
+                io.write_all(net.writer(c.value), msg);
+            };
         };
-        net.close_fd(c);
+        net.close(c.value);
     };
 };
 
 let ufd = syscall(41, 2, 2, 0);
 let a: [byte; 16] = [0; 16];
-net.addr_set(a, "127.0.0.1", port);
+a[0] = 2;
+a[2] = port >> 8;
+a[3] = port & 255;
+a[4] = 127;
+a[7] = 1;
 if (syscall(49, ufd, &a[0], 16) != 0) { exit(2); };
-let tfd = net.socket_tcp();
-if (net.bind_tcp(tfd, port) != 0) { exit(2); };
-net.listen_fd(tfd, 4);
+let opened = net.listen(port, 4);
+if let io.Err _ = opened { exit(2); };
+let listener: net.Connected = opened;
 puts("ready\n");
 while (true) {
     let buf: [byte; 512] = [0; 512];
@@ -132,7 +137,7 @@ while (true) {
             send_to(ufd, reply(q, false, 0, 3, two_body(q)), from);
         } else if (name == "trunc.test") {
             send_to(ufd, reply(q, true, 0, 0, []), from);
-            serve_tcp(tfd);
+            serve_tcp(listener.value);
         } else if (name == "garbage.test") {
             let junk: [byte] = [192, 12, 0, 1, 0, 1, 0, 0];
             send_to(ufd, reply(q, false, 0, 5, junk), from);

@@ -60,6 +60,7 @@
 // The one module import is fs, for read_file / write_file.  buf.y is the only
 // file here that touches the filesystem.
 import fs;
+import io;
 
 // ---- the document --------------------------------------------------------
 let L: [str] = [""];
@@ -1412,7 +1413,7 @@ def load(p: str) -> bool {
 // A one-file indirection so `load` above reads as one idea.  fs.read_file
 // answers str?, and a missing or unreadable file is none -- not an error and
 // not a trap -- so the caller gets an empty buffer and a message.
-def fs_read(p: str) -> str? { fs.read_file(p) };
+def fs_read(p: str) -> str? { io.text_option(fs.read_text(p)) };
 
 // Save.  An empty path means "the file this buffer came from".  The text
 // always ends with a newline, as every text file should.
@@ -1422,7 +1423,7 @@ def save(p: str) -> bool {
     if (len(target) == 0) { return false; };
     let body = text();
     if (len(L) > 0) { body += "\n"; };
-    let ok = fs.write_file(target, body);
+    let ok = io.succeeded(fs.write_text(target, body));
     if (ok) {
         DIRTY = false;
         PATH = target

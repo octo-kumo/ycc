@@ -4,7 +4,8 @@
 // native fixture t462_web_stub.y is the other half: off the web every one of
 // these answers "not available".
 import web;
-import fs;
+import env;
+import io;
 
 def onoff(b: bool) -> str { if (b) { "true" } else { "false" } };
 
@@ -33,7 +34,7 @@ let et = web.eval("throw new Error('no')");
 puts("evalthrow " + (if (et == none) { "none" } else { "some" }) + "\n");
 
 web.log("log line");
-let f = web.fetch("file://" + fs.cwd() + "/test/web/w040_data.txt");
+let f = web.fetch("file://" + io.text_option(env.cwd())! + "/test/web/w040_data.txt");
 puts("file " + (if (f == none) { "none" } else { from_bytes(f!) }));
 let r = web.fetch("test/web/w040_data.txt");
 puts("relative " + (if (r == none) { "none" } else { from_bytes(r!) }));

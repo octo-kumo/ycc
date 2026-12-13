@@ -20,17 +20,17 @@ def main() -> long {
     let nf = dir + "/nonces";
     let raw16: [byte] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     let s1 = crypto.hex(raw16);
-    fs.write_file(users, "# comment\nbob " + s1 + " lic-1\n\n");
+    fs.write_text(users, "# comment\nbob " + s1 + " lic-1\n\n");
     let u = store.load_users(users);
     check("users: one record", u.ok && len(u.users) == 1 && u.users[0].name == "bob"
         && len(u.users[0].secret) == 16 && u.users[0].license == "lic-1");
-    fs.write_file(users, "bob " + s1 + " lic-1\nbob " + s1 + " lic-2\n");
+    fs.write_text(users, "bob " + s1 + " lic-1\nbob " + s1 + " lic-2\n");
     check("users: duplicate is an error", !store.load_users(users).ok);
-    fs.write_file(users, "bob 0011 lic-1\n");
+    fs.write_text(users, "bob 0011 lic-1\n");
     check("users: short secret is an error", !store.load_users(users).ok);
-    fs.write_file(users, "bob " + s1 + "\n");
+    fs.write_text(users, "bob " + s1 + "\n");
     check("users: a missing licence is an error", !store.load_users(users).ok);
-    fs.write_file(users, "bob " + s1 + " lic-1\nalice " + s1 + " lic-2\n");
+    fs.write_text(users, "bob " + s1 + " lic-1\nalice " + s1 + " lic-2\n");
     check("users: lookup", store.find_user(store.load_users(users).users, "alice") != none);
     check("users: unknown lookup", store.find_user(store.load_users(users).users, "carol") == none);
 
@@ -38,21 +38,21 @@ def main() -> long {
     let hex = dir + "/hex";
     let raw32: [byte] = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6,
         7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4];
-    fs.write_bytes(raw, raw32);
-    fs.write_file(hex, s1);
+    fs.write(raw, raw32);
+    fs.write_text(hex, s1);
     check("key: raw", store.key_material(raw, 16) != none);
     check("key: hex", store.key_material(hex, 16) != none);
     check("key: too short", store.key_material(dir + "/missing", 16) == none);
 
     let tokh = "00112233445566778899aabbccddeeff";
     let tokf = dir + "/tokens";
-    fs.write_file(tokf, tokh + "\n" + "ffeeddccbbaa99887766554433221100\n");
+    fs.write_text(tokf, tokh + "\n" + "ffeeddccbbaa99887766554433221100\n");
     let tl = store.load_tokens(tokf);
     check("tokens: hex list", tl.ok && len(tl.tokens) == 2 && len(tl.tokens[0]) == 16);
-    fs.write_bytes(tokf, raw16);
+    fs.write(tokf, raw16);
     let tr = store.load_tokens(tokf);
     check("tokens: one raw token", tr.ok && len(tr.tokens) == 1 && len(tr.tokens[0]) == 16);
-    fs.write_file(tokf, "0011\n");
+    fs.write_text(tokf, "0011\n");
     check("tokens: short file is an error", !store.load_tokens(tokf).ok);
 
     let nhex = "";
@@ -60,14 +60,14 @@ def main() -> long {
     for i in 0..256 { nhex += "ab"; dhex += "cd"; };
     let pubf = dir + "/rsa.pub";
     let privf = dir + "/rsa.key";
-    fs.write_file(pubf, nhex + "\n010001\n");
-    fs.write_file(privf, nhex + "\n" + dhex + "\n");
+    fs.write_text(pubf, nhex + "\n010001\n");
+    fs.write_text(privf, nhex + "\n" + dhex + "\n");
     let pk = store.load_rsa_pub(pubf);
     check("rsa: public pin", pk.ok && len(pk.n) == 256
         && crypto.hex(pk.e) == "010001");
     let sk = store.load_rsa_priv(privf);
     check("rsa: private key", sk.ok && len(sk.n) == 256 && len(sk.d) == 256);
-    fs.write_file(pubf, "abababab\n");
+    fs.write_text(pubf, "abababab\n");
     check("rsa: short pin is an error", !store.load_rsa_pub(pubf).ok);
 
     let n1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

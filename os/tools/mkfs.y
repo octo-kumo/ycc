@@ -13,6 +13,7 @@
 // are twelve direct, one single-indirect and one double-indirect (files up to
 // about 4 GiB); a directory's entries live in as many blocks as they need.
 import fs;
+import io;
 
 const BS = 4096;
 const INODES = 4096;
@@ -281,7 +282,7 @@ if (len(a) < 2) {
             if (i + 2 < len(a)) { add_dev(a[i + 1], num(a[i + 2])); };
             i = i + 1;
         } else {
-            let d: [byte]? = fs.read_bytes(a[i + 1]);
+            let d: [byte]? = io.bytes_option(fs.read(a[i + 1]));
             if (d == none) {
                 eputs("mkfs: cannot read " + a[i + 1] + "\n");
                 failed = true;
@@ -317,6 +318,6 @@ if (len(a) < 2) {
     if (failed) {
         eputs("mkfs: failed\n");
         exit(1);
-    } else if (fs.write_bytes(a[1], img)) { eputs("mkfs: " + a[1] + " written\n"); }
+    } else if (io.succeeded(fs.write(a[1], img))) { eputs("mkfs: " + a[1] + " written\n"); }
     else { eputs("mkfs: cannot write " + a[1] + "\n"); exit(1); };
 };

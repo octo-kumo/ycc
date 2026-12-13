@@ -9,8 +9,12 @@
 // Everything printed here is deterministic except the bytes themselves, which
 // is the point: a source that returns zeros, or the same bytes twice, fails.
 import crypto;
-let a = crypto.random_bytes(16);
-let b = crypto.random_bytes(16);
+def draw(n: long) -> [byte] {
+    let b: crypto.Bytes = crypto.random_bytes(n);
+    b.value
+};
+let a = draw(16);
+let b = draw(16);
 print(len(a));
 let z = 0;
 let i = 0;
@@ -18,4 +22,8 @@ while (i < 16) { z = z | a[i]; i = i + 1; };
 print(z != 0);
 print(crypto.bytes_eq(a, b));
 print(crypto.bytes_eq(a, a));
-print(len(crypto.random_bytes(0)));
+print(len(draw(0)));
+match crypto.random_bytes(-1) {
+    crypto.Failure f => print(f.error.message),
+    crypto.Bytes b => print(len(b.value))
+};

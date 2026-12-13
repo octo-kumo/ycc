@@ -405,6 +405,18 @@ def ev(es: ESt, node: Node) -> long {
     if (types.heap_alloc(node)) { evp(es_alloc(es), evs(v) | evc(v)) } else { v }
 };
 
+// Explicit return and the error branch of try both transfer the original
+// value, including its reachable memory, across every enclosing region.
+def ev_return(es: ESt, node: Node, v: long) -> void {
+    if (es.lit == 0) {
+        if (es.mode == 0) {
+            es.r = es.r | v;
+        } else if (((evs(v) | evc(v)) & E_FRESH) != 0) {
+            es_fail(es, "a reference made in this region is returned out of it", node);
+        };
+    };
+};
+
 def ev_node(es: ESt, node: Node) -> long {
     // a loop body that already failed is no candidate: nothing more to learn
     if (es.esc && !es.explicit) { return 0; };
@@ -466,7 +478,10 @@ def ev_node(es: ESt, node: Node) -> long {
     } else if (k == K.un) {
         let u: Un = node;
         let v = ev(es, u.e);
-        if (u.op == "!" || (evs(v) | evc(v)) == 0) { ev0() } else { evp(es_alloc(es), 0) }
+        if (u.op == "try") {
+            ev_return(es, node, v);
+            if (plain(ety(node))) { ev0() } else { evp(evc(v), evc(v)) }
+        } else if (u.op == "defer" || u.op == "!" || (evs(v) | evc(v)) == 0) { ev0() } else { evp(es_alloc(es), 0) }
     } else if (k == K.addr) {
         let w: Wrap = node;
         let v = ev(es, w.e);
@@ -531,10 +546,29 @@ def ev_node(es: ESt, node: Node) -> long {
     } else if (k == K.block) {
         let b: Block = node;
         let last = ev0();
+        let first = len(b.stmts);
         let i = 0;
         while (i < len(b.stmts)) {
-            last = ev(es, b.stmts[i]);
+            let stmt = b.stmts[i];
+            if (stmt.k == K.un) {
+                let u: Un = stmt;
+                if (u.op == "defer") {
+                    if (i < first) { first = i; };
+                    last = ev0();
+                    i++;
+                    continue;
+                };
+            };
+            last = ev(es, stmt);
             i++;
+        };
+        // Mutable captures can acquire fresh references after registration.
+        while (i > first) {
+            i--;
+            if (b.stmts[i].k == K.un) {
+                let u: Un = b.stmts[i];
+                if (u.op == "defer") { ev(es, u.e); };
+            };
         };
         last
     } else if (k == K.kw_if) {
@@ -634,14 +668,7 @@ def ev_node(es: ESt, node: Node) -> long {
         ev(es, m.e)
     } else if (k == K.ret) {
         let w: Wrap = node;
-        let v = ev(es, w.e);
-        if (es.lit == 0) {
-            if (es.mode == 0) {
-                es.r = es.r | v;
-            } else if (((evs(v) | evc(v)) & E_FRESH) != 0) {
-                es_fail(es, "a reference made in this region is returned out of it", node);
-            };
-        };
+        ev_return(es, node, ev(es, w.e));
         ev0()
     } else {
         ev0()
@@ -1079,6 +1106,7 @@ def is_named(node: Node, n: str) -> bool {
 def esc_process_arg(node: Node) -> bool {
     if (node.k == K.func) { return true; };
     if (node.k == K.ret || node.k == K.kw_break || node.k == K.kw_continue) { return false; };
+    if (node.k == K.un) { let u: Un = node; if (u.op == "try") { return false; }; };
     let safe = true;
     node_each_child(node, (child: Node) => { if (!esc_process_arg(child)) { safe = false; }; });
     safe

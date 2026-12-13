@@ -11,6 +11,7 @@
 //
 //   ytest deadcode [-v] [--max N] FILE.s    exit 1 past N (default 0)
 import fs;
+import io;
 import yt;
 
 def is_start(c: long) -> bool {
@@ -214,7 +215,7 @@ def main(av: [str]) -> long {
         else { file = av[i]; };
         i += 1;
     };
-    let text = fs.read_file(file);
+    let text = io.text_option(fs.read_text(file));
     if (text == none) {
         eputs("deadcode: cannot read " + file);
         return 2;

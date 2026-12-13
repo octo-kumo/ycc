@@ -209,7 +209,7 @@ So the two halves of a message are handled by two processes:
 
 The parent calls `apply_state` **before** the fork, so the child inherits an
 up-to-date view. The split is safe because the parent's half cannot exit:
-`json.parse` is tolerant (it returns `none`, it does not raise) and the rest is
+`json.parse` is tolerant (it returns `json.Failure`, it does not raise) and the rest is
 field reads and map assignments. That property is what makes fork-per-request
 work at all — the parent has to be unkillable, because it is the only process
 that survives.
@@ -468,7 +468,7 @@ reads it turns that check red.)
 
 **R1.9** Unsaved buffer contents are what gets checked. `native_resolve_x`
 takes source text, not a path (`resolve.native_resolve_x`); the `native_resolve_x` call in `ycc.y` is the only
-`fs.read_file` in the pipeline. The document arrives from `didChange`.
+`fs.read_text` in the pipeline. The document arrives from `didChange`.
 
 **R1.10** Non-parsing input is a diagnostic, not a crash. A `ferr` token
 (the lexer's `ferr` sites) becomes a parse error (the parser's `ferr` re-raise) and is reported
@@ -876,12 +876,10 @@ Numbers in JSON-RPC are small integers (`id`, line, character, `newIndex`);
 ### 7.2 Framing
 
 `Content-Length: N\r\n\r\n` then exactly N bytes. Reading is a loop over
-`fs.read_some(0, 65536)` (`std/fs.y`'s `read_some`) into a buffer: one `read(2)` can
-return a partial frame, and the header must be scanned byte-wise for the
-blank line. An empty result is EOF and ends the loop. Writing is one
-`syscall(1, 1, msg, len(msg))` per message — `y_put_hstr` (`std/rt.y`'s `y_put_hstr`)
-already does exactly this, unbuffered, which is the right shape for a framed
-protocol.
+`fs.read_into` into a 64 KiB buffer: one `read(2)` can return a partial
+frame, and the header must be scanned byte-wise for the blank line.
+Zero means EOF; a negative status also ends the loop. `fs.write_all`
+writes the header and body together, retrying short writes.
 
 Nothing is ever written to stdout that is not a frame. The compiler's own
 `puts("error: …")` calls write to **stdout** (the error printer in `ycc.y`), which is why
@@ -1965,7 +1963,7 @@ Each ends green on `make test`.
 
 | | | Acceptance |
 |---|---|---|
-| **M-sugar** | C3 then C5: recursive aliases through `[T]`/`T?`/`{K=>T}`, then `json{ }` / `json[ ]` literal syntax (§16) | **The only milestone not done, and it is a compiler feature rather than LSP work** — nothing in this document is blocked on it, and no requirement above needs it. Literals must parse, typecheck as `json.Val`, and agree with `parse`/`stringify` of themselves; **no existing program may change meaning** (`make corpus-diff`, which measured 503 programs and 0 differences for every change in this document); manual + `COVERAGE.md` + fixtures. C3 first: without it `json` cannot appear inside its own type, so the literal has nothing to be. §16.5 has the cost and §16.6 says why C3 is the separable one. |
+| **M-sugar** | Recursive aliases and `json{ }` / `json[ ]` literal syntax (§16) | Literals have type `json.Val` and agree with parsing and printing the same document (`test/y/native/t358_json_literals.y`). |
 | **M-json** | `src/y/std/json.y` (§15) | **Done.** All four acceptance criteria are met and each is checkable: parses and emits every shape (`test/y/native/t204_std_json.y`, plus `lsp/test/t001_json_shapes.y` and `t002_json_parse.y`), round-trips losslessly (the same fixtures assert `parse(stringify(v)) == v`), compiles warning-free (`src/tools/ytest/su_fixpoint.y` builds every `src/y/std` file), and the manual section (`docs/src/09-builtins.tex`, "JSON (the json module)"), the `COVERAGE.md` row and the fixtures all exist. It blocked M1, which is done — M1 could not have landed without it, because `yserve` needs a parser and an emitter and Y programs at large need the same. **Not extended:** §16's `json{ }` / `json[ ]` sugar is M-sugar's C5, not this. |
 | ~~**M0**~~ | ~~C1: the two exports~~ | **Dropped** — M1 does not need them (§9.1). Nothing was blocked on this, so no reblessing was needed. |
 | **M1** | R1 — errors and warnings | **Done, end to end.** `yserve` answers errors *and* warnings together, live, on an unsaved buffer, for the file **and each import** (one `publishDiagnostics` per file); survives an unterminated literal, a missing import and a 4000-line file; the VS Code extension activates, spawns it and reaches `Running` (`activation-check.js` **26/26**), and the same server is driven by the JSON-RPC library VS Code uses (`client-check.js` **78/78**, and `activation-check.js` **26/26** against a stubbed VS Code). Registered in `make test` as the `lsp` suite. |
@@ -2081,388 +2079,38 @@ extension and `test/`.
 
 ## 15. `std/json.y` — a JSON module for Y
 
-M-json. `yserve` needs a JSON parser and emitter; Y programs at large need the
-same thing, and there is none. So it is a std module, not LSP-private.
-
-### 15.1 Module shape
-
-| | |
-|---|---|
-| Path | `src/y/std/json.y` — resolved from disk by `std_resolve` (`native.std_resolve`), like `fs`, `net`, `struct`. **Not embedded**, so unlike `str.y` it may use string literals freely (all twenty-seven disk-resolved library modules do). |
-| Twin | **none.** A std module stays Y (`PORTING.md`, module map). |
-| Sibling precedent | `struct.y` — a pure encode/decode module over `[byte]`, no I/O, no platform. The closest existing thing. |
-| Also available | `regex.y` (a Pike VM over bytes) is a peer std module and a good model for a self-contained pure module; `fs`, `net`, `struct`, `crypto`, `x509`, `tls`, `http`, `regex` and the rest are the twenty-seven importable library units (thirty-one std units with the core four). Only `fs` matters to `yserve` beyond the embedded four (`rt`, `str`, `prelude`, `exec`). |
-| Warning-free | `src/tools/ytest/su_fixpoint.y` compiles every `src/y/std` file with no warning. Compiled as a program its unit has no name, so `lint_unit` **does** run on it (`compile_unit`'s lint guard). Unused locals are errors here. |
-
-### 15.2 The value type, and why objects are bare maps
-
-The shape is dictated by what a union member can *do*, not by whether it may
-recur. Recursion through a bare map is legal now — `type Json = { str => Json }
-| JN;` compiles — but a union member is still not
-indexable: `o["thing"] = v` on a `Val` would need the object narrowed to its
-map member first, and a JSON object is addressed that way constantly. So
-`Json` is a union of *records*, and the object is kept *outside* the union, as
-a bare map:
-
-```y
-type Num  = { num: str };              // the literal text -- see J6
-type Str  = { s: str };
-type Bool = { b: bool };
-type Null = { nil: long };
-type Arr  = { items: [Val] };
-type JObj = { members: { str => Val } };  // wrapper: for an object STORED in a tree
-type Val  = Num | Str | Bool | Null | Arr | JObj;
-
-// An object is { str => Val } -- a plain map. Index it directly.
-```
-
-**Every member needs its own field name.** This is not a style preference; it is
-what makes `if let` able to tell the members apart. A record type *is* its set
-of fields, so the obvious `Num = { v: str }` and `Str = { v: str }` are one
-type: `if let Str` matches a number, the arms overwrite each other, and
-`stringify` prints `{"a":"1"}` for `{"a":1}`. There is no discriminant on a
-union and no `typeof` that reveals one — distinct shapes are the only mechanism.
-Found by building it; see `src/y/std/json.y`.
-
-Recursion goes through `Arr`'s `[Val]` field and `JObj`'s `{str => Val}` field.
-Both are record fields, as in `parser.y`'s `Node` and `Type` unions; a bare
-`{str => Val}` union member would compile now but could not be indexed. And
-the object you actually hold is a map, so this is the whole API:
-
-```y
-let o = json.obj();
-o["thing"] = json.num(1);          // direct index assignment -- no set()
-o["name"]  = json.str("x");
-o["flag"]  = json.boolean(true);
-o["void"]  = json.nul();
-
-let inner = json.obj();
-inner["deep"] = json.num(42);
-o["sub"] = json.jobj(inner);      // the one wrap (see below)
-
-let a = json.arr();
-a += json.num(1);
-a += json.str("two");
-o["list"] = json.jarr(a);
-
-json.stringify(o);
-// {"thing":1, "name":"x", "flag":true, "void":null, "sub":{"deep":42}, "list":[1, "two"]}
-```
-
-Verified to compile and run as written.
-
-**The one unavoidable wrap.** A map's value type is `{ str => Val }`, and `Val`
-contains the `JObj` wrapper (that is what makes recursion legal), so a nested
-object has to be wrapped by `jobj(map)` on its way into a tree, and `jarr(list)`
-for an array. A **top-level** object needs no wrap at all — `json.stringify(o)`
-takes the bare map directly. This is the irreducible price of the recursion
-rule; there is no encoding that avoids it. §16's C3 would remove it by allowing
-the alias to recurse through the map directly.
-
-**Maps pin their value type, so build with `obj()`, never with a literal.**
-`let m: {str => Val} = {};` then `m["a"] = …` accepts anything (verified), but
-a literal infers from its **first** entry and is then fixed:
-
-```y
-let m = {"a": { n: 1 }};
-m["b"] = { s: "x" };        // error: map value: expected { n: long }, got { s: str }
-```
-
-and the annotation is only *checked against* the literal, never propagated into
-it — `let o: {str => Val} = {"a": {v: 1}, "b": {v: "x"}}` still fails. This is
-the same rule `e25_map_value_type.y` documents (*"map values are homogeneous"*).
-So `obj()` is required, not sugar.
-
-**Keys are ordered.** A map is `{keys: [K], vals: [V]}` — two parallel arrays —
-so insertion order survives: `{}` then `"zebra"`, `"apple"`, `"mango"` gives
-`keys()` of `[zebra, apple, mango]` (verified). `stringify(parse(s))` therefore
-preserves key order, which a hashed map would not.
-
-`JNum` holds the **literal text**, not a number — see J6.
-
-### 15.2.1 Two entry points, not one
-
-`stringify` and `parse` handle the object case, because that is what JSON-RPC
-messages and most configuration files are, and because it is the case that can
-be a bare map:
-
-| | |
-|---|---|
-| `parse(s) -> {str => Val}?` | a top-level **object**; the result indexes directly |
-| `parse_val(s) -> Val?` | any value, including a top-level array or scalar |
-| `stringify(o: {str => Val}) -> str` | an object map |
-| `stringify_val(v: Val) -> str` | a scalar or an array |
-
-One function covering all three shapes is not available: a bare map cannot be a
-union member (that is the rule this whole section is about), so there is no
-single parameter type that accepts an object, an array and a scalar.
-
-### 15.3 Requirements
-
-**J1** `parse(s: str) -> {str => Val}?` — a top-level object, which the caller
-then indexes directly. `parse_val(s: str) -> Val?` for any value. Both return
-`none` on malformed input, never a trap, never a partial value.
-`parse_err(s) -> { ok: bool, value: Val?, err: str, at: long }` carries the
-message and the byte offset for callers that want them.
-
-**J2** `stringify(o: {str => Val}) -> str` and `stringify_val(v: Val) -> str`.
-Escapes `"` `\` and **the whole C0 range** as
-`\n \r \t \b \f \uXXXX`; `\b` and `\f` for 8 and 12. A raw control character in
-a string produces invalid JSON, and compiler diagnostics are multi-line, so this
-is not optional.
-
-**J3** Round-trip: for every input the fixture accepts,
-`stringify(parse(s)) == s` after canonicalisation. Holding the number's literal
-text is what makes this exact for floats.
-
-**J4** Numbers: integers via `tolong`, validated against the grammar first
-(`-?(0|[1-9][0-9]*)`), so `01`, `1.`, `.5`, `+1` and `1e` are rejected rather
-than silently coerced. `as_long(v: Val) -> long?` gives the integer value.
-
-**J5** Strings: `"` and `\` escapes, `\/\b\f\n\r\t`, `\uXXXX` with surrogate
-pairs, and rejection of a raw newline or an unescaped control character, per
-RFC 8259.
-
-**J6** Floats are carried as text, not as `float`. **Y has no string→float
-conversion at all** — `tolong` returns `long` and there is no `tofloat` anywhere
-in the tree. `{"x": 1.5}` therefore yields a `Num` holding `"1.5"`, which
-round-trips exactly and compares by text. `as_float` is **not** provided in v1.
-Producing a real `float` needs either a hand-written mantissa/exponent
-reconstruction (imprecise at the edges, and there is no `pow` to lean on) or a
-new `tofloat` builtin — a compiler change with a C twin and a rebless. That is a
-decision to take on its own merits, not inside M-json. For the LSP nothing is
-lost: JSON-RPC numbers here are small integers.
-
-**J7** `\uXXXX` needs a hand-written UTF-8 encoder, because **`chr` is
-byte-only**. Measured: `chr(v)` emits exactly one byte, `v mod 256` — `chr(256)`
-is `\x00`, `chr(300)` is `,`, `chr(8364)` is `\xac`. There is no codepoint
-semantics, so `chr(0xe9)` yields a Latin-1 byte, not the two-byte UTF-8 `é`.
-`json.y` encodes U+0080–U+07FF, U+0800–U+FFFF and U+10000–U+10FFFF itself, by
-pushing bytes into a `[byte]` and closing with `from_bytes` rather than `chr`.
-A lone surrogate is an error; a valid pair becomes one 4-byte sequence.
-
-**J8** Reads are the language's own: `o["k"]` on a map is `Val?`, and `!` or
-`is_some` take it. No accessor is needed for an object field, and no `set` is
-needed for a write — both are the point of §15.2. For the union members:
-`as_str(v)`, `as_long(v)`, `as_bool(v)`, each `-> T?`, which is what
-distinguishes "absent" from "present and empty"; and defaulted variants
-`get_str(o, k, d)`, `get_long(o, k, d)`, `get_bool(o, k, d)` for the common
-one-line read. Unwrapping a nested object costs one narrowing:
-`if let JObj sub = o["sub"] { sub.v["k"] }`.
-
-**J9** Names avoid `str`, `long`, `bool`, `float`. A def *may* shadow a
-primitive type name (verified — `def str(x: long) -> long` compiles), so this is
-not about the type system: an import splices names **flat**
-(`native.y`'s header), so `json.str` becomes a bare `str` in the user's program
-and then collides with the user's own `def str`, which `find_dup`
-(`native.find_dup`) reports as an error. `as_str` is unambiguous where `str` is
-not. This bit for real: a first draft of `json.y` defined `keys`, which
-shadowed the `keys` **builtin** inside the module itself and produced
-`'json.keys' arg 0: expected Json, got {str => Json}` on every call.
-
-**J10** Builders, kept to the minimum the language forces: `obj() -> {str =>
-Val}`, `arr() -> [Val]`, the two wraps `jobj(map)` / `jarr(list)`, and the
-scalar constructors `num`, `str`, `boolean`, `nul`. `obj()` and `arr()` exist
-because of §15.2's inference trap; `jobj`/`jarr` because of the recursion rule.
-There is deliberately **no `set`** — object writes are `o["k"] = v`.
-
-**J11** A depth limit, defaulting to 200 (`json_depth_max`), honoured by both
-`parse` and `stringify`. Both are recursive, so a document nested a few thousand
-deep would otherwise run either off the stack.
-The parser is recursive, and a deeply nested document is a stack overflow
-otherwise. `stringify_val` is likewise recursive and needs the same bound. This is the
-one place where "malformed input must never take the server down" needs an
-explicit knob rather than trust.
-
-**J12** Duplicate keys: **last wins**, matching how Y itself reports a duplicate
-record field — the warning is templated in `lint.y`: *duplicate `<what>`
-`<key>` in a `<kind>` literal; the last one wins*. Consistency with the language beats cleverness.
-
-**J13** A duplicate key must not silently corrupt the order guarantee: the
-second `o["k"] = v` overwrites the value in place, keeping the key's original
-position.
-
-**J15** `stringify` is **compact** — no space after a colon or a comma. That is
-what every JSON producer emits, and it is what makes `stringify(parse(s))`
-byte-identical to a canonically written `s` (J3). Verified in
-`t002_json_parse.y`.
-
-**J16** A helper that accumulates bytes and can fail must return a status, not
-the accumulator. `p_uescape` returned the byte buffer unchanged on a bad escape
-and the caller read that as success, so every malformed `\u` escape and every
-lone surrogate was silently accepted. Arrays are references and `+=` is in
-place, so the buffer can grow in place while the return value carries the
-success or the failure.
-
-**J14** Obligations, all enforced:
-- a section in `docs/src/09-builtins.tex` beside *The web* and *Cryptography*;
-- a row in `test/COVERAGE.md` — the gate fails on a manual section with no row,
-  and on a row naming a test that does not exist or does not check output;
-- `test/y/native/tNNN_json.y` with a checked `.expected`, covering: every
-  scalar type, nesting, empty containers, key order, each escape, each
-  `\uXXXX` class, surrogate pairs, a lone surrogate, duplicate keys, every
-  rejection case, the depth limit, and a `parse` → mutate → `stringify` round
-  trip that proves `o["k"] = v` needs no `set`.
-
-### 15.4 What this saves the LSP
-
-`json.y` replaces the LSP's own encoder and parser outright. `yserve`'s JSON
-surface is then `parse`, `parse_val`, `parse_err`, `stringify`, `stringify_val`,
-`escape`, `obj`, `arr`, `jobj`, `jarr`, `num`, `str`, `boolean`, `nul`,
-`as_str`, `as_long`, `as_bool` and the `get_*` variants — shared with every
-other Y program, none of them LSP-specific. Object reads and writes are the
-language's own `o["k"]` and `o["k"] = v`, so the LSP payload code reads like
-the JSON it is. The only JSON concern that stays in `yserve` is the extra
-escaping noted in §7.1.
-
-With M-sugar (§16) the surface shrinks again: `num`, `str`, `boolean`, `nul`,
-`jobj` and `jarr` become internal to the desugaring, and `yserve` writes
-`json{ "jsonrpc": "2.0", … }` instead.
-
----
-
-## 16. M-sugar — JSON literal syntax in the compiler
-
-`json.num(1)` and `json.obj()` are the module compensating for the language.
-This milestone removes the compensation by changing the compiler, so JSON is
-written as literals.
-
-### 16.1 Why the module has to compensate: two independent blocks
-
-**Block 1 — recursion may not pass through an array or map. RESOLVED.**
-
-```y
-type Json = { n: long } | { str => Json };   // compiles now
-```
-
-`rename.rn_reaches_go` walked an alias looking for a self-reference, and in
-`bare` mode only a **record field** or a **function type** stopped the walk;
-array, fixed-array, option and map members all continued it, so any of those
-made the alias "recursive on the nose". Those four arms now stop the walk too
-— each is a heap object with a header, so the cycle is closed by a pointer —
-and this block is gone (`test/y/native/t335_recursive_alias.y`).
-
-**Block 2 — a union may not contain a primitive.**
-
-```y
-type V = long | str;
-def f(v: V) -> long { … }
-// error: parameter 'v' has unpassable type long | str
-//        (a void value has no representation, and a type pattern cannot be passed by value)
-```
-
-This one is not about recursion at all. It is the **value model**: a union is
-passed as one of its record members, so a `long` arm has no representation
-besides the value itself, and the void arm has none at all. Putting `long`,
-`str` or `bool` directly in a union needs unions to become a tagged,
-heap-boxed runtime value — a backend change, and a change to `src/c/yv.h`'s
-value model with it.
-
-Block 1 is a rename-layer rule. Block 2 is the language's memory model. They
-are not the same size of work and must not be bundled.
-
-### 16.2 Three tiers, in increasing cost
-
-| | Change | Cost | Buys |
-|---|---|---|---|
-| **C3** | Let a recursive alias pass through an **array, option or map** member. In `rn_reaches_go`, make its `tarr`/`tarrfix`/`topt`/`tmap` arms respect `bare` the way its record and function arms already do. | **Small.** A few lines in `rename.y` plus the 1:1 `src/c/rename.c`. | `type Ids = [Id]` and `type M = {str => M}` become writable. Independent of JSON, and it removes the `jobj` wrap from §15.2 if a union member is ever allowed to be a map. |
-| **C4** | Let a union contain **primitives**. | **Language-scale.** Tag words, boxing, `yv.h`, the emitter, the C twin, `make bench`, fuzz. | `type Json = long \| str \| bool \| [Json] \| {str => Json}` — no wrapper records at all. |
-| **C5** | **JSON literal syntax** in the parser. | **Medium**, and it is the one that actually removes the noise. | `json{ … }` and `json[ … ]`, so `json.num` / `json.str` / `json.boolean` / `json.nul` / `json.jobj` / `json.jarr` all become internal. |
-
-C3 and C5 are independent. **C5 does not need C3 or C4**, which is the point:
-the sugar is syntax, and syntax can desugar to the representation that already
-works.
-
-### 16.3 C5 — the syntax
-
-A **sigil**, not a type-directed feature. That is what keeps it unambiguous:
-`json{ … }` is a JSON object and `{ … }` stays a record literal, with no type
-inference involved and nothing for the checker to disambiguate.
-
-```
-json{ "method": "textDocument/hover", "id": 1, "params": json[1, 2, 3] }
-```
-
-Inside `json{ … }` the nesting needs no repeated sigil — `{ … }` is an object,
-`[ … ]` is an array, and a bare literal is wrapped:
-
-```
-json{ "a": { "b": [1, true, null, 2.5] }, "c": json{} }
-```
-
-The parser desugars all of it, in the same spirit as `x!` → `unwrap(x)` and
-`?:` → an if-chain over synthetic temps (`AGENTS.md`):
-
-```
-json{ "a": 1 }        →   tmp = json_obj();  tmp["a"] = json_num(1);  tmp
-```
-
-so the generated code is ordinary Y that the existing checker, renamer and
-emitter handle with no new cases. `json.num` and friends stay in `json.y` as the
-runtime the desugaring targets — they just stop being something a human writes.
-
-### 16.4 C5 requirements
-
-**S1** `json{ … }` and `json[ … ]`, recognised by the lexer as one token each so
-a nested `{` is never ambiguous with a record literal.
-
-**S2** Inside a `json` literal, a nested `{ … }` is an object, `[ … ]` is an
-array, and `str`, `num`, `bool`, `null` and another `json` literal are the five
-element forms. Nothing else is allowed there, and anything else is a parse error
-at the offending token — never a silent reinterpretation.
-
-**S3** Keys are `str` literals only, as JSON requires. A key that is not a
-literal is an error, not an expression.
-
-**S4** The desugaring targets `json.obj()`, `json.arr()`, `json.num`,
-`json.str`, `json.boolean`, `json.nul`, `json.jobj`, `json.jarr`. If `json` is
-not imported, the sigil is an error naming it — no implicit import.
-
-**S5** The result of a `json` literal has type `json.Val`, so it can be passed
-to `stringify`, stored in an object, and returned. The desugaring is written so
-this holds by construction (each step is an ordinary call returning `Val`).
-
-**S6** Trailing commas are accepted, matching JSON practice and the language's
-own tolerance elsewhere. A missing value (`json{ "a": }`) is an error.
-
-**S7** Round-trip is unaffected: a literal is exactly what `parse` produces, so
-`stringify` of a literal and of its parse are the same bytes.
-
-**S8** Obligations, in full: a `docs/src/02-lexical.tex` and
-`docs/src/03-grammar.tex` section; new entries in the generated tag vocabulary (`tags.y`)
-because this is new syntax; `// expect-error:` fixtures for
-every rejection in S2/S3; a `test/COVERAGE.md` row; and `test/y/native/tNNN_*.y`
-covering every element form, nesting, empty containers, trailing commas, each
-rejection, and agreement between a literal and the equivalent `parse` of its own
-`stringify`.
-
-**S9** No existing program may change meaning. A `json{` that used to be a
-record literal followed by a block would be a syntax error today, so the sigil
-is safe to claim; `make corpus-diff` over `test/y/**.y` and `bench/y/*.y` is
-still the gate.
-
-### 16.5 What it costs, honestly
-
-New syntax is not a small change to the compiler even when the semantics are
-free. It touches the lexer, the parser, `tags.y` and its C twin, the manual,
-and the coverage gates; it needs `make check`, `make bench`, `make bench-ir` and
-`make rebless`; and the fuzzer gains a new syntax family to mutate. The
-desugaring itself is the easy part — the process is the cost.
-
-**M-json does not wait for this.** §15's design stands on its own with the
-explicit constructors, and §15.2's `obj()`-not-a-literal rule and `jobj` wrap
-remain true either way. If C5 lands first, `json.y` gets *smaller* (the
-constructors become internal) and nothing else changes.
-
-### 16.6 C3 and C4 are separable, and C3 is the one worth doing first
-
-C3 is a real language improvement with a small diff: a recursive alias through
-`[T]`, `T?` or `{K => T}` is structurally exactly as sound as one through a
-record field, because arrays and options are heap objects with headers just as
-records are. It needs validating against the type-level code that consumes
-recursive aliases — `teq`'s 64-level unfold limit (`types.teq`),
-`tcanon`, `unfold`, and the emitter's record-type hashing
-(the emitter's record-hashing check) — plus bench and fuzz numbers.
+The server uses the standard JSON module. Its public contract is in
+`docs/src/09-builtins.tex` (“JSON (the json module)”). The protocol adds a
+constraint the parser does not: a message must be an object. `handle_one`
+distinguishes malformed JSON (ParseError) from a valid non-object value
+(InvalidRequest). `apply_state` ignores malformed messages without exiting.
+
+`json.parse` returns a `json.Document` containing a `json.Val` or a
+`json.Failure` carrying a message and a half-open byte range. Use
+`json.field` or `json.index` for optional reads. Missing members are `none`;
+a present `null` is a value, which matters for JSON-RPC IDs. `as_long` rejects
+fractions, exponents and overflow. Numbers keep their original spelling so
+even IDs outside the integer range can be echoed without rounding.
+
+`json.stringify` accepts any `json.Val`. Build a mutable response with
+`json.obj()` and ordinary map writes, then use `json.object(m)` for the
+result, at the root or nested. `json.array(items)` does the same for lists.
+The encoder escapes control characters and quotes; framing measures the
+encoded **byte** length. Objects retain insertion order; a duplicate key
+replaces its first value without moving it.
+
+`test/t001_json_shapes.y` and `test/t002_json_parse.y` cover the wire
+representation, escape sequences, surrogate pairs, invalid inputs, depth
+limits and round trips. `test/t009_proto.y` exercises actual request handling.
+
+## 16. JSON literal syntax in the compiler
+
+`json{"a": 1}` and `json[true, null]` produce the same `json.Val` as a
+successful parse. An object or array nested inside another literal does not
+need a second `json` prefix. The grammar is in `docs/src/03-grammar.tex`;
+`test/y/native/t358_json_literals.y` checks root types, nested values and
+agreement with the standard encoder. The server can continue to build dynamic
+responses using the constructors above.
 
 ### Shared metadata and document ownership
 

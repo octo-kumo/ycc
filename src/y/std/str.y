@@ -3,18 +3,13 @@
 //
 // types.y str_method maps each method of a str to a builtin (`s.split(",")`
 // is split(s, ",")) or to one of the defs here, which the emitter calls by
-// label like any runtime helper (the y_ prefix, see std/rt.y). native.y
-// embeds this file and splices it in front of a program that mentions one
-// of str_names() -- the method names these defs serve -- or has an
-// f-string field with a spec, so other programs neither carry it nor pay
-// to parse it.
+// label like any runtime helper (the y_ prefix, see std/rt.y). This unit
+// is linked for all programs; unused helpers are removed by tree shaking.
 //
 // Rules on top of rt.y's:
 //   - NO STRING LITERALS. A literal's bytes go in .rodata whether or not
 //     its def survives tree shaking (prune_bodies drops code, not data),
-//     and the splice is a textual match: a program with a variable named
-//     `count` gets this file too. Without literals that costs compile time
-//     and nothing in the binary. An empty string is s[0:0].
+//     so even unused literals would cost space. An empty string is s[0:0].
 //   - NO RECORD VALUES, for the same reason: a record type's descriptor
 //     goes in .rodata too (y_fmt_exact/y_fmt_places are two defs, not
 //     one returning { d, f }).

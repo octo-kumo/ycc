@@ -320,44 +320,65 @@ padded):
   function under the name PEM users reach it through.
 \end{description}
 
+\subsection{Generic collections}
+\label{sec:generic-collections}
+
+\ic{import collections;} provides the following generic operations.
+Each takes explicit type arguments (Section~\ref{sec:generics}).
+
+\begin{description}[style=nextline,leftmargin=5.2em]
+\item[\ic{collections.heap\_new<T>(less)}] Returns an empty
+  \ic{collections.Heap<T>}. When the comparator \ic{less} returns true,
+  its first argument has priority. Equal priorities have no fixed order.
+  The heap stores the comparator. Enable \ic{--gc=auto} for calls
+  through a stored function whose lifetime effects cannot be proved.
+\item[\ic{collections.heap\_push<T>(h, x)}, \ic{collections.heap\_pop<T>(h)}]
+  Insert an element or remove the first in $O(\log n)$ time. A pop
+  returns \ic{T?}: \ic{none} if the heap was empty.
+\item[\ic{collections.heap\_peek<T>(h)}, \ic{collections.heap\_len<T>(h)}]
+  The first element as \ic{T?} without removing it, or the element count.
+  Both take constant time.
+\item[\ic{collections.map<T, U>(xs, transform)}] Apply \ic{transform}
+  to each element of \ic{[T]} in order, returning a new \ic{[U]}.
+\item[\ic{collections.filter<T>(xs, keep)}] Return a new \ic{[T]}
+  containing the elements for which \ic{keep} returns true, in order.
+\item[\ic{collections.fold<T, U>(xs, initial, combine)}] Starting with
+  \ic{initial} of type \ic{U}, apply \ic{combine} to the accumulator
+  and each successive element. Its result becomes the next accumulator.
+  Return the last accumulator, or \ic{initial} if \ic{xs} was empty.
+\end{description}
+
 \subsection{Ordering (the sort module)}
 \label{sec:builtin-sort}
 
-\ic{import sort;} sorts arrays. Y has no generics, so each element type has
-its own pair: \ty{long}, \ty{str} and \ty{float}, each with a plain
-\ic{sort} and a \ic{sort\_by} that takes your own comparison. Every one is a
-merge sort --- stable (equal elements keep their order) and O($n \log n$).
+\ic{import sort;} provides a stable merge sort in O($n \log n$) time
+and O($n$) space. Every sort returns a new array, even for a singleton.
+It does not clone the elements. Use \ic{sort.asc<T>(xs)} or
+\ic{sort.desc<T>(xs)} for the natural order of elements supporting
+\ic{<}. Strings compare by bytes. \ic{sort.sort\_str(xs)} is the
+concrete ascending string sort used by the standard library.
 
-\begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{sort.sort(a)}, \ic{sort.sort\_desc(a)}] The elements of a
-  \ic{[long]} in order, and the other way round.
-\item[\ic{sort.sort\_str(a)}, \ic{sort.sort\_str\_desc(a)}] The same for a
-  \ic{[str]}, compared by bytes.
-\item[\ic{sort.sort\_f(a)}] The same for a \ic{[float]}. A NaN compares
-  false both ways, so it keeps its place among its equals rather than sinking
-  to an end --- stable is observable there.
-\item[\ic{sort.sort\_by(a, less)}, \ic{sort.sort\_str\_by(a, less)},
-  \ic{sort.sort\_f\_by(a, less)}] Sorted by \ty{less}, a function of two
-  elements answering whether the first comes before the second. It must be a
-  strict order --- never true of equal elements --- or the merge's choice
-  between two equal runs stops meaning anything:
-  \ic{sort.sort\_by([5, -1, 9], def (a, b) -> bool \{ abs(a) < abs(b) \})}.
-\end{description}
+For records, or to give NaNs an explicit position, use
+\ic{sort.by<T>(xs, less)}. The predicate must define a strict weak order:
+\ic{less} returns true when the first argument precedes the second.
+When neither element precedes the other, the input order is preserved.
 
-\noindent A sort returns a new array; the one you passed is not touched.
-\ic{fs.list\_dir} and \ic{json}'s sorted printer use this module, so their
-output is the order it gives.
+\begin{lstlisting}
+import sort;
+type Job = { priority: long, name: str };
+let jobs: [Job] = [{priority: 2, name: "later"}, {priority: 1, name: "now"}];
+let ordered = sort.by<Job>(jobs,
+    def (a: Job, b: Job) -> bool { a.priority < b.priority });
+print(ordered[0].name);  // now
+\end{lstlisting}
 
 \subsection{Algorithms and data structures (the algo module)}
 \label{sec:builtin-algo}
 
-\ic{import algo;} holds the algorithms a program reaches for and the small
-data structures they want. Y has no generics, so what is about numbers takes
-a \ic{[long]}, what is about text a \ty{str}, and what is about positions in
-any array a size and a question about an index. It is plain Y over arrays and
-records: no system calls, no state kept between calls. \ty{long} arithmetic
-wraps on overflow, as everywhere; the number-theory functions are written so
-that no intermediate value overflows for any argument they accept.
+\ic{import algo;} supplies number theory, search, sequence, text and graph
+algorithms. They keep no state between calls. Import \ic{collections}
+separately for queues and disjoint sets, or \ic{bigint} for
+arbitrary-precision arithmetic.
 
 \paragraph{Numbers.}
 \begin{description}[style=nextline,leftmargin=5.2em]
@@ -418,22 +439,27 @@ that no intermediate value overflows for any argument they accept.
   taken at most once each whose weights fit \ty{cap} (0/1 knapsack).
 \end{description}
 
-\paragraph{Heap and disjoint sets.}
+\paragraph{Priority queues and disjoint sets.}
+\ic{import collections;} supplies the indexed data structures used by
+the graph algorithms below.
 \begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{algo.heap\_new()}, \ic{algo.heap\_len(h)}] A binary min-heap of
-  \ic{(key, val)} pairs (type \ty{algo.Heap}) and how many pairs it holds.
-\item[\ic{algo.heap\_push(h, key, val)}, \ic{algo.heap\_pop(h)},
-  \ic{algo.heap\_peek(h)}] Add a pair; remove and return the pair with the
-  smallest key; return it without removing. The result is an
-  \ty{algo.Entry}\ic{?} --- \ic{none} when the heap is empty --- with fields
-  \ic{key} and \ic{val}. Equal keys come out in no particular order.
-\item[\ic{algo.dsu\_new(n)}, \ic{algo.dsu\_find(d, x)}] Disjoint sets over
-  \ic{0 .. n - 1} (type \ty{algo.DSU}), each element alone, with path halving
-  and union by size; and the representative of \ty{x}'s set.
-\item[\ic{algo.dsu\_union(d, a, b)}, \ic{algo.dsu\_same(d, a, b)},
-  \ic{algo.dsu\_size(d, x)}, \ic{algo.dsu\_sets(d)}] Merge two sets (true if they
-  were different); whether two elements share a set; the size of \ty{x}'s
-  set; and how many sets there are.
+\item[\ic{collections.queue\_new()}, \ic{collections.queue\_len(q)}]
+  An empty min-priority queue of \ic{(key, val)} long pairs
+  (type \ic{collections.Queue}) and how many pairs it holds.
+\item[\ic{collections.queue\_push(q, key, val)}, \ic{collections.queue\_pop(q)},
+  \ic{collections.queue\_peek(q)}] Insert a pair; remove and return the pair
+  with the smallest key; return it without removing. Insertion and removal
+  take O($\log n$), peek takes O(1). Both lookups return
+  \ic{collections.Entry?} with fields \ic{key} and \ic{val}, or \ic{none}
+  for an empty queue. Equal keys have no specified order.
+\item[\ic{collections.dsu\_new(n)}, \ic{collections.dsu\_find(d, x)}]
+  Disjoint sets over \ic{0 .. n - 1} (type \ic{collections.DSU}), each
+  element alone, with path halving and union by size; and the representative
+  of \ty{x}'s set.
+\item[\ic{collections.dsu\_union(d, a, b)}, \ic{collections.dsu\_same(d, a, b)},
+  \ic{collections.dsu\_size(d, x)}, \ic{collections.dsu\_sets(d)}]
+  Merge two sets (true if they were different); whether two elements
+  share a set; the size of \ty{x}'s set; and how many sets there are.
 \end{description}
 
 \paragraph{Graphs.} A graph of \ty{n} nodes numbered \ic{0 .. n - 1} is its
@@ -566,11 +592,10 @@ been played.
   The protocol's own packets, exposed so they can be checked byte for byte.
 \end{description}
 
-\ic{import ipc;} is the plumbing under it: \ic{ipc.connect\_unix(path)} (a file
-descriptor, or a negative errno), \ic{ipc.send(fd, data)} (all of it),
-\ic{ipc.recv\_exact(fd, n)} and \ic{ipc.recv\_some(fd, max)} (\ic{none} at end
-of stream), \ic{ipc.wait\_readable(fd, ms)} (\ic{poll}; a negative time waits
-for ever) and \ic{ipc.close(fd)}.
+\ic{import ipc;} opens a Unix-domain stream with \ic{ipc.connect(path)}.
+The result is a \ic{net.Connected} holding an owned \ic{net.Socket}, or
+an \ic{io.Err}. Use the same \ic{net.reader}, \ic{net.writer},
+\ic{net.wait\_readable} and \ic{net.close} operations as for TCP.
 
 \subsection{Mathematics (the math module)}
 \label{sec:builtin-math}
@@ -1195,14 +1220,10 @@ print(add);      // <function (long, long) -> long>
   written without one run together on a single line.
 \item[\ic{readline()}] One line from stdin without its newline, or
   \ic{none} at end of input (\ic{str?}). Stdin is buffered (16\,KB per
-  \ic{read(2)}); before \ic{exec()} starts a child, the unread part is
+  \ic{read(2)}); before \ic{process.run} starts a child, the unread part is
   given back when stdin is a file, so the child reads on from the next
   line. On a pipe, lines already buffered stay with the program, as with
-  C stdio.
-\item[\ic{clear\_eof()}] No-op: \ic{readline()} reads again whenever
-  its buffer is empty, so end of input is never latched. Present so the
-  same source runs on every compiler. It answers \ic{0} (a \ic{long}),
-  so it may stand where a value is wanted.
+  C stdio. End of input is not latched: another call tries again.
 \item[\ic{argv()}] \ic{[str]} of the program's arguments.
 \item[\ic{exit(code)}] Terminate with an exit code.
 \item[\ic{clock\_us()}] Monotonic microseconds as \ic{long}: for
@@ -1231,20 +1252,51 @@ print(add);      // <function (long, long) -> long>
   follow the NT convention, so a program meant for both uses the modules
   (\ic{fs}, \ic{net}, \ic{ipc}, \ic{tui}, \ic{snd}), which name the
   operation and not the number.
-\item[\ic{exec(cmd)}] Run a shell command, return its exit code, or
-  \ic{-1} when the child could not be started or died on a signal.
-  A program that never names \ic{exec} does not link it.
-\item[\ic{popen(cmd)}] Run \ic{sh -c cmd} with its stdin and stdout on
-  two pipes, and answer a session \ic{[pid, in, out]} (three longs), or
-  the empty array when no child could be started. \ic{pwrite(p, s)} writes
-  \ic{s} to its stdin; \ic{pclose\_in(p)} closes that end so the child
-  sees end-of-file; \ic{pread(p)} reads its stdout to the end; and
-  \ic{pclose(p)} closes both ends, reaps the child and returns its decoded
-  status. \ic{exec\_capture(cmd)} and \ic{exec\_capture\_in(cmd, input)}
-  are the one-call forms that answer only the stdout.
 \end{description}
 
 \noindent Files are the standard module \ic{fs} (below), not builtins.
+
+\paragraph{Running a program.} \ic{import process;} provides
+\ic{process.command(program, args)} for a direct launch. Pass the executable
+name or path and a list of arguments excluding the program name. Spaces,
+quotes and shell metacharacters in arguments are data. To run trusted shell
+source instead, use \ic{process.shell(script)}. Both inherit the environment.
+\ic{process.run(cmd)} inherits all three standard streams and returns
+\ic{process.Exited} with a status in \ic{value}, or \ic{io.Err} with an
+operation and code in \ic{error}. A nonzero exit is a status, not an I/O
+error. Normal termination sets \ic{signal} to zero; on signal termination
+\ic{code} is $-1$. \ic{process.succeeded(result)} tests for a normal zero exit.
+
+\begin{lstlisting}
+import process;
+let cmd = process.command("sort", []);
+match process.capture(cmd, bytes("pear\napple\n")) {
+    process.Captured ok => {
+        puts(from_bytes(ok.value.stdout));
+        eputs(from_bytes(ok.value.stderr));
+        print(ok.value.status.code);
+    },
+    process.CaptureFailed e => print(e.error.operation, " ", e.error.code)
+};
+\end{lstlisting}
+
+\ic{process.capture(cmd, input, max\_bytes)} feeds bytes to stdin while
+draining stdout and stderr concurrently. Its optional limit applies separately
+to each output (default 16\,MiB). A limit or transfer failure reports the
+operation and code, plus the reaped status in \ic{error.status} when available.
+It never disguises failed capture as an empty string.
+
+For streaming, \ic{process.start(cmd)} returns \ic{process.Started} with
+a child in \ic{value}, or \ic{io.Err}. The child owns its \ic{stdin} writer
+and \ic{stdout} and \ic{stderr} readers. Call \ic{child.close\_input()} to
+send EOF. Drain both outputs while feeding large inputs, or hand the child
+to \ic{process.communicate(child, input, max\_bytes)} for the same concurrent
+transfer as capture. \ic{process.close(child)} closes all remaining streams,
+waits and returns the saved status on subsequent calls. Capture and communicate
+close the child themselves. Use \ic{--gc=auto} for process programs. In
+single-threaded checked code a \ic{region} around \ic{process.run} bounds
+its argument and environment storage. Do not use a region with capture,
+which uses worker threads.
 
 \subsection{Threads and processes}
 \label{sec:builtin-threads}
@@ -1326,88 +1378,151 @@ threads are the system's; a \ic{fork} is not a system call there, so it starts
 a copy of the executable and puts a copy of the program's heap into it at the
 same addresses (the child inherits the open handles that are inheritable, and
 the standard ones), after which it behaves as above; \ic{wait\_pid} gives its
-exit code. The shell of \ic{exec} and \ic{popen} is \ic{cmd.exe /d /s /c}.
+exit code. \ic{process.shell} uses \ic{cmd.exe /d /s /c} on Windows
+and \ic{/bin/sh -c} on Linux.
 
 \subsection{Files (the fs module)}
 \label{sec:builtin-fs}
 
-\ic{import fs;} brings the file system: whole files as text (\ic{str})
-or bytes (\ic{[byte]}), paths, directories and file descriptors, all over
-raw syscalls. A read gives \ic{none} and a write \ic{false} when it
-fails; paths are relative to the working directory. A \ty{mode} is the
-octal permission number, written as one (\ic{0o644}, \ic{0o755});
-\ic{-1} leaves a new file at \ic{0o644} minus the umask.
+\ic{import fs;} brings files and directories; \ic{io} defines shared
+streams and results, \ic{path} manipulates names without touching the
+filesystem, and \ic{env} manages process-wide state.
+
+\begin{lstlisting}
+import fs;
+import io;
+
+match fs.read_text("message.txt", 65536) {
+    io.Text text => puts(text.value),
+    io.Err failure => {
+        let e = failure.error;
+        eputs(e.operation + " failed: " + tostring(e.code) + "\n");
+    }
+};
+\end{lstlisting}
+
+A successful result has a \ic{value}; \ic{io.Err} holds an \ic{error}
+with \ic{operation: str} and a negative \ic{code: long}. A failure is not
+an empty file or a short success. For an operation with no value, such as
+\ic{fs.close}, the return is \ic{io.Error?}: \ic{none} means success.
+Use \ic{io.succeeded} on count results if only success matters.
+\ic{io.text\_option}, \ic{io.bytes\_option}, \ic{io.count\_option},
+\ic{io.strings\_option} and \ic{fs.file\_option} explicitly discard the
+error and return an option.
+
+\paragraph{Byte streams.}
+\ic{io.Reader} has a \ic{read} function and \ic{io.Writer} a \ic{write}
+function. Each takes \ic{(buf: [byte], offset: long, count: long)} and
+returns a \ic{long}. Only the selected range is borrowed. A positive
+result is the number transferred, possibly short. Zero is EOF on a
+nonempty read. Zero-length requests do nothing. Negative results are
+errors; an invalid range gives \ic{io.INVALID}. Writers must make progress
+on a nonempty request. Callbacks should not retain the buffer.
 
 \begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{fs.read\_file(path)}] The file as \ic{str?}.
-\item[\ic{fs.read\_bytes(path)}] The file as \ic{[byte]?}.
-\item[\ic{fs.read\_lines(path)}] Its lines, without their newlines, as
-  \ic{[str]?}.
-\item[\ic{fs.write\_file(path, s, mode = -1)}] Create or truncate the file,
-  write \ty{s}, then (\ty{mode} $\geq 0$) set its permissions; \ic{bool}.
-\item[\ic{fs.write\_bytes(path, b, mode = -1)}] The same with a
-  \ic{[byte]}.
-\item[\ic{fs.append\_file(path, s)}] Add \ty{s} at the end (creating the
-  file); \ic{bool}.
-\item[\ic{fs.append\_bytes(path, b)}] The same with a \ic{[byte]}.
-\item[\ic{fs.copy\_file(from, to)}] \ic{bool}.
-\item[\ic{fs.rename(from, to)}] Rename or move; \ic{bool}.
-\item[\ic{fs.remove\_file(path)}] \ic{bool}.
-\item[\ic{fs.exists(path)}] Whether there is such a path.
-\item[\ic{fs.is\_file(path)}] A regular file (following a symlink).
-\item[\ic{fs.is\_dir(path)}] A directory.
-\item[\ic{fs.file\_size(path)}] Its size in bytes, \ic{long?}.
-\item[\ic{fs.set\_mode(path, mode)}] Set the permissions; \ic{bool}.
-  (On Windows there are no permission bits: the only thing the mode can say
-  there is the write bit, which maps to \ic{FILE\_ATTRIBUTE\_READONLY}. A
-  mode with the owner-write bit clears it, one without sets it.)
-\item[\ic{fs.make\_dir(path, mode = 0o755)}] \ic{bool}.
-\item[\ic{fs.make\_dirs(path, mode = 0o755)}] The directory and every one
-  above it that is missing; \ic{true} when it exists already.
-\item[\ic{fs.list\_dir(path)}] The names in a directory, sorted, without
-  \ic{.} and \ic{..}; \ic{[str]?}.
-\item[\ic{fs.remove\_dir(path)}] An empty directory; \ic{bool}.
-\item[\ic{fs.remove\_all(path)}] A file, or a directory and everything in
-  it; \ic{bool}. A symlink is unlinked, never followed: what it names is
-  not this path's to delete, as with \ic{rm -rf}. A trailing slash is a
-  different path, and names what the link names.
-\item[\ic{fs.cwd()}] The working directory.
-\item[\ic{fs.getenv(name)}] The value of an environment variable, or
-  \ic{none} if it is unset; \ic{str?}. It is read from
-  \ic{/proc/self/environ}, so it is the environment the process started with
-  (there is no \ic{setenv}); on Windows it is the process's environment
-  block, and a name with no \ic{/proc} and no such block is \ic{none}.
-\item[\ic{fs.chdir(path)}] Change it; \ic{bool}.
-\item[\ic{fs.open\_file(path, how, mode = 0o644)}] Open with a mode string:
-  \ic{"r"} read, \ic{"w"} write (create, truncate), \ic{"a"} append
-  (create), \ic{"x"} create a file that must not exist; a trailing
-  \ic{+} adds the other direction (\ic{"r+"}, \ic{"w+"}, \ic{"a+"}). The
-  file descriptor, or \ic{-1}.
-\item[\ic{fs.read\_all(fd)}] Everything left, as \ic{str}
-  (\ic{fs.read\_all\_bytes(fd)}: as \ic{[byte]}).
-\item[\ic{fs.read\_some(fd, n)}] Up to \ty{n} bytes (at most 65536);
-  \ic{[]} at the end.
-\item[\ic{fs.write\_text(fd, s)}] \ic{bool} (\ic{fs.write\_data(fd, b)}:
-  a \ic{[byte]}).
-\item[\ic{fs.seek(fd, off, whence)}] Move: from the start (0), the current
-  position (1) or the end (2); the new position, or \ic{-1}.
-\item[\ic{fs.close\_file(fd)}] \ic{bool}.
-\item[\ic{fs.path\_dirname(path)}] The directory part: \ic{"/a/b/c"} is
-  \ic{"/a/b"}, a name with no \ic{/} is \ic{"."}, the root is \ic{"/"}, and
-  a trailing \ic{/} does not count. Pure string work --- no file is
-  touched, and \ic{.} and \ic{..} are left as they are.
-\item[\ic{fs.path\_basename(path)}] The last piece: \ic{"/a/b/c"} is
-  \ic{"c"}, the root is \ic{"/"}, the empty path is \ic{""}.
-\item[\ic{fs.path\_extension(path)}] The base name's last
-  \ic{.name} without the dot, or \ic{""}: \ic{"c.txt"} is \ic{"txt"}, and a
-  leading dot is part of the name, so \ic{".bashrc"} has none.
-\item[\ic{fs.path\_stem(path)}] The base name without that extension:
-  \ic{"a.tar.gz"} is \ic{"a.tar"}.
-\item[\ic{fs.path\_join(a, b)}] Two paths as one: an empty side is the
-  other, an absolute \ty{b} replaces \ty{a} outright, and otherwise exactly
-  one \ic{/} goes between. Joining is not resolving --- what you write is
-  what you get.
+\item[\ic{io.copy(dst, src)}] Stream to EOF through one 64 KiB buffer,
+  returning \ic{io.Count} or \ic{io.Err}. Neither end is closed.
+\item[\ic{io.write\_all(dst, data)}] Write the whole byte array, retrying
+  short writes. The result is a byte count or an error, including
+  \ic{io.NO\_PROGRESS} if the writer stalls. An error does not undo bytes
+  already written.
+\item[\ic{io.read\_all(src, max\_bytes)}] Read through EOF, returning
+  \ic{io.Bytes} or \ic{io.Err}. Omit the limit to read without a bound.
+  A limit must be nonnegative. The reader consumes at most one extra byte
+  to distinguish an exact fit from \ic{io.LIMIT}, even for a zero limit.
+\item[\ic{io.read\_exact(src, n)}] Consume exactly \ty{n} bytes, without
+  probing for EOF. Early EOF gives \ic{io.TRUNCATED}.
+\item[\ic{io.buffer(n)}] A zeroed byte array of the requested size.
 \end{description}
+
+\paragraph{Files.}
+\ic{fs.open(name)} opens for reading. Use \ic{fs.create(name)} to
+truncate or create, \ic{fs.create\_new(name)} to require a new file,
+\ic{fs.open\_append(name)} to append or create, and
+\ic{fs.open\_update(name)} to read and write without truncation.
+The result is \ic{fs.Opened} containing a \ic{fs.File}, or \ic{io.Err}.
+For other combinations \ic{fs.open(name, how, mode = 0o644)} accepts
+\ic{"r"}, \ic{"w"}, \ic{"a"} or \ic{"x"} with a trailing \ic{+} to add
+the other direction. The permission bits apply on creation.
+
+\begin{lstlisting}
+import fs;
+import io;
+
+match fs.open("message.txt") {
+    fs.Opened opened => {
+        let file = opened.value;
+        let sent = io.copy(fs.stdout(), fs.reader(file));
+        let closed = fs.close(file);
+        if (!io.succeeded(sent) || closed != none) { eputs("copy failed\n"); };
+    },
+    io.Err => { eputs("cannot open message.txt\n"); }
+};
+\end{lstlisting}
+
+\ic{fs.reader(file)} and \ic{fs.writer(file)} borrow a file and share
+its position. Close once when done. Repeated closes do nothing and
+nonempty transfers through outstanding borrowers give \ic{io.CLOSED}.
+\ic{fs.seek(file, offset, origin)} returns the new position as an
+\ic{io.Count} or an error. The origin is \ic{fs.START} by default,
+\ic{fs.CURRENT} or \ic{fs.END}. \ic{fs.from\_fd(fd)} takes ownership of
+an existing descriptor. \ic{fs.stdin()}, \ic{fs.stdout()} and
+\ic{fs.stderr()} are unbuffered borrowed streams; do not mix reads from
+\ic{fs.stdin()} and buffered \ic{readline()}.
+
+Callback-based stream calls can require \ic{--gc=auto}. Direct file
+transfers also work with checked lifetimes: \ic{fs.read\_into(file, buf,
+offset, count)} and \ic{fs.write\_from(file, buf, offset, count)} use
+the range contract above. \ic{fs.read\_all(file, max\_bytes)} and
+\ic{fs.write\_all(file, data)} use the same result and limit conventions
+as their stream counterparts.
+
+\begin{description}[style=nextline,leftmargin=5.2em]
+\item[\ic{fs.read(name)}, \ic{fs.read\_text(name)}, \ic{fs.read\_lines(name)}]
+  Whole file as \ic{io.Bytes}, \ic{io.Text} or \ic{io.Strings} (without
+  newlines), or \ic{io.Err}. Each accepts an optional second argument
+  \ic{max\_bytes} with the semantics of \ic{io.read\_all}.
+\item[\ic{fs.write(name, data)}, \ic{fs.write\_text(name, text)}]
+  Create or truncate and return the number of bytes written, or an error.
+  An optional third argument sets the regular file's permissions; the
+  default \ic{-1} leaves a new file at \ic{0o644} minus the umask.
+\item[\ic{fs.append(name, data)}, \ic{fs.append\_text(name, text)}]
+  Append or create, returning a byte count or an error.
+\item[\ic{fs.copy(from, to)}] Read the source before overwriting the
+  destination. Returns a byte count or an error.
+\item[\ic{fs.exists(name)}, \ic{fs.is\_file(name)}, \ic{fs.is\_dir(name)}]
+  Predicates. \ic{fs.size(name)} and \ic{fs.mode(name)} return
+  \ic{io.Count} or \ic{io.Err}. On systems with symlinks, pass
+  \ic{false} as the second argument to \ic{exists}, \ic{is\_dir} or
+  \ic{mode} to examine the link itself.
+\item[\ic{fs.list\_dir(name)}] Sorted names without \ic{.} and \ic{..},
+  as \ic{io.Strings} or \ic{io.Err}. Concurrent listings are independent.
+\item[\ic{fs.make\_dir(name)}, \ic{fs.make\_dirs(name)}] Create one
+  directory or include missing parents. Both accept an optional permission
+  mode, default \ic{0o755}. The latter succeeds for an existing directory.
+\item[\ic{fs.rename(from, to)}, \ic{fs.set\_mode(name, bits)}]
+  Rename or change permissions. On Windows the owner-write bit controls
+  the read-only attribute.
+\item[\ic{fs.remove\_file(name)}, \ic{fs.remove\_dir(name)}, \ic{fs.remove\_all(name)}]
+  Remove a file, an empty directory or an entire tree. A symlink is
+  unlinked, not followed. A trailing slash is a different path: it names
+  the directory the link points at.
+\end{description}
+
+\paragraph{Paths and environment.}
+\ic{path.dirname(p)} and \ic{path.basename(p)} split slash-separated
+names, ignoring trailing slashes except at the root. \ic{path.extension(p)}
+omits the dot and \ic{path.stem(p)} removes the extension. A leading
+dot alone does not introduce an extension. \ic{path.join(a, b)} puts
+one slash between the components; an absolute second component replaces
+the first. These operations do not resolve \ic{.} or \ic{..}.
+
+\ic{env.cwd()} returns \ic{io.Text} or \ic{io.Err};
+\ic{env.chdir(dir)} returns \ic{io.Error?}. \ic{env.get(name)} gives
+\ic{str?}: an empty string is distinct from an absent variable.
+\ic{env.entries()} returns a snapshot as \ic{[str]} of \ic{NAME=value}
+entries. The source is the startup environment from
+\ic{/proc/self/environ} or the Windows environment block.
 
 \subsection{Text and Unicode (the utf8 module)}
 \label{sec:builtin-utf8}
@@ -1448,147 +1563,184 @@ and it builds a \ic{str}, so a frame of text can be assembled with
 \subsection{The web (the http, tls and net modules)}
 \label{sec:builtin-http}
 
-\ic{import http;} is an HTTP/1.1 client, \ic{https} included, in plain Y
-(it brings the modules below with it). One call makes a request; its
-options are an \ic{http.Opts} record whose fields may all be left out
-(Section~\ref{sec:type-records}), so a program that wants to name the
-type can:
+\ic{import http;} is an HTTP/1.1 client, \ic{https} included.
+Every request returns an \ic{http.Result}: \ic{http.Received} with a
+\ic{value} of type \ic{http.Response}, or \ic{io.Err} with an
+\ic{error} describing the failed operation and code. A server's
+\ic{404} or \ic{500} is a response, not a transport error.
 
 \begin{lstlisting}
 import http;
-let res = http.get("https://example.com/");
-print(res.status, " ", res.headers["content-type"]);    // 200 text/html...
-print(res.text());
-let made = http.post("https://api.example.com/items", "{\"a\": 1}",
-                     { headers: {"Content-Type": "application/json"} });
+import io;
+match http.get("https://example.com/") {
+    http.Received ok => {
+        let res = ok.value;
+        print(res.status, " ", res.headers["content-type"]);
+        match http.text(res, 1048576) {
+            io.Text t => print(t.value),
+            io.Err e => print("body: ", e.error)
+        };
+    },
+    io.Err e => print("request: ", e.error)
+};
 \end{lstlisting}
 
-\noindent \ic{get}, \ic{head} and \ic{delete} take the URL, \ic{post},
-\ic{put} and \ic{patch} the URL and a body, \ic{request} a method and
-the URL; each then the options: \ic{headers} (a map; they replace the
-client's own of the same name), \ic{body}, \ic{timeout} (seconds a read
-or a connect may wait, 30), \ic{redirects} (how many to follow, 5),
-\ic{insecure} (do not check an \ic{https} server's chain) and
-\ic{anchors} (PEM certificates to trust instead of the system's).
-A redirect that leaves the origin --- a different scheme, host or port ---
-drops the caller's \ic{Authorization} and \ic{Cookie} headers, as
-RFC~9110 \S11.6.2 has them conditional on the target being the origin
-they were minted for; every other header rides along, and so do the
-cookies the jar holds for the new host. Once dropped they stay dropped,
-even if a later hop returns to where the request started: the header has
-already been offered to a host it was not for. The response is an
-\ic{http.Response}: \ic{status} (0 when none came, and then \ic{err}
-says why), \ic{reason}, \ic{headers} (names in lower case; a repeated
-header's values joined by \ic{", "}, \ic{set-cookie}'s by newlines),
-\ic{size} (the Content-Length, or $-1$), \ic{url} (after redirects), and
-the body, which is kept rather than drained: \ic{res.read(n)} gives the
-first \ty{n} bytes of it (all of it for $n \leq 0$ or an \ty{n} past
-its end), \ic{res.text()} all of it as a \ic{str}. A read after the body
-has ended is answered from what already came, so \ic{read(n)} twice
-gives the same bytes twice and \ic{text()} twice the same text;
-\ic{[]} is only ever a body that was empty (a \ic{204}, a \ic{HEAD}).
+A response has \ic{status}, \ic{reason}, \ic{headers} (lower-case names;
+repeated values joined by \ic{", "}, \ic{set-cookie}'s by newlines),
+\ic{size} (the optional Content-Length), \ic{url} (after redirects),
+\ic{body} (an \ic{io.Reader}) and \ic{close()}. Reads advance, without
+retaining the bytes. A zero-count read does nothing; a positive-count
+read returns zero at end of body. Read to EOF or call \ic{res.close()}
+to abandon a body, even if only the headers were needed. Closing twice
+is safe. \ic{http.read(res, max\_bytes)} and \ic{http.text(res, max\_bytes)}
+consume the remaining body into a reusable byte array or string and close
+the response on success or failure. Exceeding the bound, malformed
+chunk framing, premature EOF and transport failures yield \ic{io.Err},
+not truncated successes.
 
-Many requests that look alike go through a session: a base URL their
-paths resolve against, headers for every request (\ic{s.header(name,
-value)} adds one), connections kept open and used again, and the cookies
-servers set, sent back. \ic{http.session(opts)} answers an \ic{http.Session} --- a
-record of the request methods, each taking a path and answering an
-\ic{http.Response} --- and its argument is an \ic{http.SessionOpts}, the same
-optional fields as \ic{http.Opts} with \ic{base} added:
+\ic{get}, \ic{head} and \ic{delete} take the URL, \ic{post}, \ic{put}
+and \ic{patch} the URL and a body, \ic{request} a method and the URL.
+Each optionally takes an \ic{http.Opts} record: \ic{headers}, \ic{body},
+\ic{timeout} (socket timeout in seconds, default 30), \ic{redirects}
+(how many to follow, default 5), \ic{insecure} (skip certificate chain
+verification) and \ic{anchors} (trusted PEM certificates). The client
+supplies the host, connection and framing headers. Response header and
+trailer blocks are limited to 256 fields and 64~KiB each, with lines of
+at most 8~KiB. A redirect that
+leaves the origin drops caller-supplied credentials; coming back does
+not restore them.
+
+A session shares connections, cookies and default headers. Its
+\ic{http.SessionOpts} accepts a \ic{base} URL and the request options
+except \ic{body}. Use \ic{s.header(name, value)} to set a default, or
+\ic{s.request(method, path, opts)} for per-request options. Only a
+fully consumed, correctly framed body permits reuse. A stale reused
+connection can be retried once for GET or HEAD, never for a POST or
+after a response has started. \ic{s.close()} closes even outstanding
+responses and prevents new requests.
 
 \begin{lstlisting}
 import http;
+import io;
 let s = http.session({ base: "https://api.example.com",
                        headers: {"Authorization": "Bearer t0ken"} });
-let users = s.get("/users");
-let made = s.post("/users", "{\"name\": \"ann\"}");
-let gone = s.request("DELETE", "/users/7", { timeout: 5 });
+match s.post("/users", "{\"name\": \"ann\"}") {
+    http.Received ok => { print(ok.value.status); ok.value.close(); },
+    io.Err e => print(e.error)
+};
 s.close();
 \end{lstlisting}
 
-\ic{import tls;} is the TLS 1.3 client underneath, and
-\ic{tls.connect(host, port)} gives a \ic{tls.Conn} whose
-\ic{err} is \ic{""} when the handshake held. \ic{tls.send(c, bytes)},
-\ic{tls.recv(c)} (the next data, \ic{none} at the end) and
-\ic{tls.close(c)} work on it. \ic{tls.connect\_with(host, port,
-opts)} is the same, with an \ic{tls.Opts} of \ic{anchors}, \ic{alpn}, \ic{insecure} and
-\ic{timeout} to choose instead. \ic{c.alpn} is what the server chose by
-ALPN (\ic{""} when it chose none) and \ic{c.alpn\_matched} whether that is
-the protocol \ic{alpn} asked for --- RFC~7301 \S3.2 has the client check it,
-so a program that offered one and needs it tests that flag. The server's chain must reach a
-trust anchor and name the host; X25519 and three suites are offered;
-there is no TLS 1.2.
+\ic{import tls;} is the TLS 1.3 client underneath.
+\ic{tls.connect(host, port)} or \ic{tls.connect(host, port, opts)} returns
+\ic{tls.Connected} holding a \ic{tls.Conn} or an \ic{io.Err}. The optional
+\ic{tls.Opts} fields are \ic{anchors} (PEM), \ic{alpn}, \ic{insecure}
+(disable chain verification) and \ic{timeout} (seconds). Normally the
+server's certificate must reach a trust anchor and name the host. X25519
+and three suites are offered; there is no TLS 1.2. \ic{c.alpn} is the
+negotiated protocol, \ic{""} if none; \ic{c.alpn\_matched} tells whether
+the server accepted the requested protocol.
+\ic{tls.reader(c)} and \ic{tls.writer(c)} borrow the connection. An
+authenticated \ic{close\_notify} ends the stream; losing the transport
+without it is an error, not EOF. \ic{tls.failure(c)} retains the first
+transport or protocol error. \ic{tls.close(c)} sends the close alert and
+releases the socket.
 
-\ic{import net;} has the sockets. \ic{net.resolve(name)} gives IPv4
-addresses from \ic{/etc/hosts} and DNS; \ic{net.resolve\_with(name,
-server, port)} asks that resolver instead.
+\ic{import net;} has the sockets. \ic{net.resolve(name)} looks up IPv4
+addresses in the hosts file and DNS; \ic{net.resolve\_with(name, server,
+port)} asks one IPv4 resolver. Both return \ic{io.Strings} or \ic{io.Err}.
+An answer with no A records is an empty list; an unknown name or malformed
+response is an error. \ic{net.is\_quad(s)} tests for an IPv4 literal.
 
-\ic{net.connect\_tcp(host, port)}, \ic{net.send\_str(fd, data)}
-and \ic{net.recv\_str(fd, max)} (the next \ic{str}, \ic{none} at the end)
-work on one, as does \ic{net.close\_fd(fd)}. A descriptor that fails is
-negative, never a value to close.
+\ic{net.connect(host, port, timeout)}, \ic{net.listen(port, backlog)}
+and \ic{net.accept(listener)} return \ic{net.Connected} holding an owned
+\ic{net.Socket}, or \ic{io.Err} with the operation and error code.
+The timeout defaults to 30 seconds, the backlog to 16. A listener on port
+0 gets a free port; \ic{net.local\_port(s)} reports it as an
+\ic{io.CountResult}. \ic{net.set\_timeout(s, seconds)} changes both
+receive and send timeouts; zero disables them. \ic{net.wait\_readable(s,
+ms)} returns \ic{net.Ready} (true for data or hangup, false on timeout)
+or \ic{io.Err}. Negative milliseconds wait indefinitely.
 
-Under them are the pieces a server is built from: \ic{net.socket\_tcp()},
-\ic{net.bind\_tcp(fd, port)},
-\ic{net.listen\_fd(fd, backlog)} and \ic{net.accept\_tcp(fd)} take and
-give them, and \ic{net.set\_timeouts(fd, secs)} sets the timeouts.
-\ic{net.addr\_set(addr, host, port)} names one, and \ic{net.is\_quad(addr)}
-is whether that address is four decimal octets --- which is what \ic{resolve}
-reads \ic{/etc/hosts} and a resolver's answers for. \ic{net.local\_port(fd)}
-is the port a socket took, which is how port 0 is used.
+Use \ic{net.reader(s)} and \ic{net.writer(s)} with \ic{io.read\_exact},
+\ic{io.read\_all}, \ic{io.write\_all} or \ic{io.copy}. A nonempty read
+returns 0 only at EOF; a negative count is a failure. \ic{net.close(s)}
+invalidates every borrower and returns an optional \ic{io.Error}.
+A second close is harmless.
 
-Two accept loops sit on that. \ic{net.listen\_tcp(port, handler)} calls
-\ic{handler} --- a \ic{(long) -> long} --- with each connection's
-descriptor until an accept fails. \ic{net.listen\_http(port, handler)} is
-a small blocking HTTP server whose \ic{handler} is a \ic{(str) -> str}
-given the request head and answering the body, usually through
-\ic{net.http\_response(code, body)};
-\ic{net.http\_read\_head(fd)} reads one request head by hand and
-\ic{net.http\_serve\_one(fd, handler)} serves a single connection
-already accepted. Both loops check the bind and listen results, and a port
-that could not be taken is reported on standard output and stops the
-program (\ic{net: cannot listen on port 34567: errno -98 (address in
-use)}) rather than leaving \ic{accept} to wait on a socket bound to
-nothing. The socket itself is not checked --- it fails only when the
-process is out of descriptors.
+\begin{lstlisting}
+import net;
+import io;
 
-Two URL helpers stand apart from the requests, since a redirect or a
-\ic{<base>} path is often already split: \ic{http.parse\_url(s)} gives
-the parts of a URL as an \ic{http.Url} --- \ic{ok}, \ic{secure}, \ic{host},
-\ic{port}, \ic{path} --- and \ic{http.resolve\_ref(base, ref)} resolves a
-reference against a base URL the way a browser would.
+def echo(peer: net.Socket) -> bool {
+    if let io.Err err = io.copy(net.writer(peer), net.reader(peer)) {
+        print(err.error.operation, ": ", err.error.code);
+    };
+    true
+};
+if let some(err) = net.serve(8080, echo) {
+    print(err.operation, ": ", err.code);
+};
+\end{lstlisting}
+
+\ic{net.serve(port, handler)} lends each connection to the handler
+and closes it on return. Return false to stop. Listener failures, including
+an occupied port, return to the caller without printing or exiting.
+
+\ic{import http\_server;} adds a small blocking HTTP/1.1 server.
+\ic{http\_server.serve(port, handler, max\_requests)} serves one request
+per connection; the optional limit defaults to zero (unlimited).
+The handler maps a complete request head to a full response, usually
+\ic{http\_server.response(status, body)}. To handle peer errors separately,
+call \ic{http\_server.handle(peer, handler)} in a \ic{net.serve} callback.
+For lower-level framing, \ic{http\_server.read\_head(reader, max\_bytes)}
+returns a head including its terminating blank line and a separate
+\ic{remainder} of already-read body bytes, or an \ic{io.Err} on failure,
+early EOF or an oversized head. The default limit is 64 KiB.
+
+\ic{import url;} handles HTTP(S) URLs independently of network I/O.
+\ic{url.parse(s)} and \ic{url.resolve(base, ref)} (where \ic{base} is a
+parsed URL) return \ic{url.Parsed} with a \ic{url.Url} value, or
+\ic{url.Err} with an error string. The parts are \ic{secure}, \ic{host}
+(DNS name or IPv4), \ic{port} and \ic{path} (query included, fragment
+excluded). \ic{url.authority}, \ic{url.origin} and \ic{url.format}
+render the host and port, origin and entire URL respectively.
 
 \subsection{Cryptography (the crypto and x509 modules)}
 \label{sec:builtin-crypto}
 
-\ic{import crypto;} has what TLS uses, in plain Y over \ic{[byte]}:
-\ic{sha256}, \ic{sha384}, \ic{sha512}, and \ic{hmac}.
-The hashes are \ic{crypto.sha256}, \ic{crypto.sha384}
-and \ic{crypto.sha512}, and \ic{crypto.hash\_sha256()} /
-\ic{crypto.hash\_sha384()} are the two constructors that build the
-\ic{crypto.Hash} naming a digest to use. (There is no
-\ic{crypto.hash\_sha512()}.) \ic{crypto.hmac} takes one, and so do \ic{crypto.hkdf\_extract},
-\ic{crypto.hkdf\_expand} and \ic{crypto.rsa\_verify\_pss}; the last two
-together are the key derivation TLS 1.3 asks for;
+\ic{import crypto;} operates on \ic{[byte]}. The hashes are \ic{sha256},
+\ic{sha384} and \ic{sha512}. The constructors \ic{hash\_sha256()} and
+\ic{hash\_sha384()} supply a \ic{crypto.Hash} to \ic{hmac},
+\ic{hkdf\_extract}, \ic{hkdf\_expand} and \ic{rsa\_verify\_pss}.
+
+\ic{crypto.random\_bytes(n)} obtains exactly \ty{n} bytes of OS randomness
+or returns a failure, never partial data. This and the cipher and key
+agreement calls below return \ic{crypto.BytesResult}: match
+\ic{crypto.Bytes} for the byte array in \ic{value}, or \ic{crypto.Failure}
+for an \ic{error} with \ic{code} and \ic{message}. Invalid input
+(\ic{crypto.INVALID}) does not terminate the caller.
+
 \ic{chacha\_seal}/\ic{chacha\_open} (ChaCha20-Poly1305) and
-\ic{gcm\_seal}/\ic{gcm\_open} (AES-GCM), each \ic{(key, nonce, aad,
-data)}, an open giving \ic{none} for a forged message; the AES key is 16,
-24 or 32 bytes, the ChaCha20 key 32, and the nonce 12 bytes either way ---
-any other length stops the program saying so, since sealing under the
-wrong length would give two different nonces the same ciphertext and the
-same tag (SP 800-38D's rule for a longer GCM nonce, a GHASH of it, is not
-implemented); \ic{x25519} and \ic{x25519\_base}, each a 32-byte scalar
-and a 32-byte point, where a peer point of low order --- one that would
-make the shared secret all zeros --- stops the program, as RFC 8446
-\S7.4.2 requires; \ic{rsa\_verify\_pkcs1} and \ic{rsa\_verify\_pss}, which
-take an RSA modulus and exponent as \ic{[byte]}, and \ic{ecdsa\_verify},
-whose first argument is the \ic{crypto.Curve} that
-\ic{crypto.p256()} and \ic{crypto.p384()} each answer;
-\ic{random\_bytes(n)}, \ic{hex} and \ic{unhex}. The primitives those
-use are exported too, for building something the above does not cover:
-\ic{bytes\_eq} (a constant-time compare of two \ic{[byte]}), the
-endianness helpers \ic{be\_bytes}/\ic{le\_bytes}, \ic{poly1305}, and the
-raw ciphers \ic{chacha20} and \ic{aes\_encrypt} under \ic{aes\_key}.
+\ic{gcm\_seal}/\ic{gcm\_open} (AES-GCM) each take
+\ic{(key, nonce, aad, data)}. The AES key is 16, 24 or 32 bytes,
+the ChaCha20 key 32, and the nonce 12 bytes either way. A seal appends
+the authentication tag to the ciphertext. An open returns
+\ic{crypto.AUTH\_FAILED} for a truncated or forged message and releases
+no plaintext. The lower-level operations \ic{chacha20}, \ic{poly1305}
+and \ic{aes\_encrypt} also return \ic{crypto.BytesResult}. For the latter,
+first match \ic{crypto.aes\_key(raw)} for a \ic{crypto.ExpandedKey} or a
+\ic{crypto.Failure}, then pass the \ic{crypto.AesKey} in \ic{value} and
+one 16-byte block.
+
+\ic{x25519\_base(scalar)} computes a public key. \ic{x25519(scalar, point)}
+requires a 32-byte scalar and a 32-byte peer point. A low-order point
+returns an error: the caller must abort the handshake rather than use an
+all-zero shared secret (RFC 8446 \S7.4.2).
+\ic{rsa\_verify\_pkcs1} and \ic{rsa\_verify\_pss} take an RSA modulus and
+exponent as \ic{[byte]}; \ic{ecdsa\_verify} takes the \ic{crypto.Curve}
+from \ic{crypto.p256()} or \ic{crypto.p384()}. Other byte helpers are
+\ic{hex}, \ic{unhex}, \ic{bytes\_eq}, \ic{be\_bytes} and \ic{le\_bytes}.
 
 \ic{import x509;} reads certificates: \ic{x509.verify\_chain(chain,
 host, now)} is \ic{""} when the DER certificates \ty{chain} (the
@@ -1608,24 +1760,27 @@ how one is read out of its DER.
 \ic{x509.verify\_chain} uses. \ic{x509.b64\_decode} is the Base64 decoder it
 needs to read a PEM file.
 
-\paragraph{Big integers.} \ic{crypto} also carries the number theory a
-prime needs, over the \ic{bigint} of Section~\ref{sec:type-bigint} --- where
-\ic{math}'s integer helpers stop at 64 bits, these do not.
-\ic{crypto.is\_prime(n)} is a Miller-Rabin test with 16 random bases after
-the small primes are divided out, so it is deterministic for small \ic{n} and
-has a negligible error probability past them: it is not a proof.
-\ic{random\_prime\_bytes} answers a random prime of \ic{k} bytes as a
-\ic{[byte]}, and \ic{random\_bigint} answers \ic{k} random bytes as a
-non-negative bigint;
-\ic{bigint\_from\_bytes\_be} and \ic{bigint\_to\_bytes\_be} convert
-between a big-endian byte string and a bigint, and \ic{bigint\_byte\_len}
-is the shortest byte length that holds one. \ic{crypto.bigint\_mod\_pow(b, e, m)} is
-$b^e \bmod m$ by square and multiply, \ic{crypto.bigint\_gcd(a, b)} the
-greatest common divisor, and \ic{crypto.bigint\_inv\_mod(a, m)} the inverse
-of \ic{a} modulo \ic{m} --- \ic{0n} when there is none, which is an answer
-rather than a trap, so a caller has to test it. The shorter names
-\ic{gcd}, \ic{inv\_mod}, \ic{pow\_mod} and \ic{mod\_pow} are the same
-functions, and \ic{math.isnan(x)} is the C spelling of \ic{math.is\_nan}.
+\paragraph{Big integers.} \ic{import bigint;} supplies algorithms for the
+\ic{bigint} type of Section~\ref{sec:type-bigint}. \ic{bigint.from\_bytes\_be(b)}
+reads an unsigned big-endian value. \ic{bigint.to\_bytes\_be(x, n)} takes
+the low \ty{n} bytes of the magnitude, padding with zeros on the left.
+\ic{bigint.byte\_len(x)} gives the minimum byte count, zero for zero.
+\ic{bigint.gcd(a, b)} returns the greatest common divisor;
+\ic{bigint.inv\_mod(a, m)} returns an optional inverse, \ic{none} when
+there is none.
+
+\ic{bigint.pow\_mod(b, e, m)} computes $b^e \bmod m$ for a nonnegative
+exponent and positive modulus. Match \ic{bigint.Integer} for the result in
+\ic{value}, or \ic{bigint.Failure} for \ic{error.operation},
+\ic{error.code} and \ic{error.message}.
+The same result type is used by \ic{bigint.random(n)} (a nonnegative
+integer from \ty{n} OS random bytes), \ic{bigint.next\_prime(n)} (strictly
+greater than \ty{n}), \ic{bigint.random\_prime(n)} (exactly \ty{n} bytes)
+and \ic{bigint.random\_prime\_bits(k)} (exactly \ty{k} significant bits).
+Primes are probable primes: \ic{bigint.is\_prime(n)} uses Miller--Rabin
+with 16 random bases after trial division by small primes. Its success
+variant is \ic{bigint.Primality} with a boolean \ic{value}. Random-source
+failures are reported separately from composite numbers.
 
 \subsection{The terminal (the tui module)}
 \label{sec:builtin-tui}
@@ -1798,43 +1953,52 @@ frame clock and the frame meter.
 \subsection{Command lines (the args module)}
 \label{sec:builtin-args}
 
-\ic{import args;} parses \ic{argv} against a table you declare, so a program does
-not hand-roll \ic{index\_of} loops over \ic{--} and \ic{=}, and need not
-invent an exit-code convention: \ic{args.parse\_or\_exit(toks)} leaves on the
-usage error itself. The table is \ic{[args.Opt]}, one entry per flag, and each
-\ic{Opt}'s \ic{kind} is \ic{args.BOOL}, \ic{args.STR} or \ic{args.NUM} --- a flag
-with no value, a flag taking one of any shape, or a flag whose value must parse
-as a whole number.
+\ic{args.parser(program, description, options, tail)} describes one
+command. The optional \ic{tail} is the operand summary, for instance
+\ic{"[file...]"}. Each \ic{args.Opt} supplies a long name, an optional
+short spelling (\ic{""} if absent), a kind and help text. The kinds are
+\ic{args.BOOL}, \ic{args.STR} and \ic{args.NUM}. Leave the shared option
+table unchanged. \ic{args.usage(parser)} generates the help text.
 
-\begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{args.init(name, blurb, opts, tail)}] Declare the program and its flags.
-  \ic{name} is what usage calls it, \ic{blurb} the line under it, \ic{opts} the
-  table, and \ic{tail} the argument summary after the flags --- \ic{"[file...]"},
-  say. Any \ic{Opt} with a non-empty \ic{help} makes \ic{--help} an ordinary flag
-  rather than a special case.
-\item[\ic{args.parse(toks)}] Read \ic{toks}, normally \ic{argv()}: \ic{args.OK} when
-  every flag was understood, \ic{args.HELP} for \ic{--help}, and \ic{args.USAGE}
-  for a usage error --- after which \ic{args.errmsg()} says what was wrong and
-  \ic{args.print\_usage()} writes the usage text. Entry 0 is the program
-  name and is skipped.
-\item[\ic{args.parse\_or\_exit(toks)}] The same, but it prints the
-  diagnostic and exits \textbf{2} itself. A program wanting a different exit code calls
-  \ic{args.parse(toks)} and decides --- which is why one example exits 1 on an
-  unknown flag rather than \ic{args}' own 2.
-\item[\ic{args.nopts()}] How many entries the table has, and
-  \ic{args.positional()} the arguments that were not flags, as \ic{[str]}.
-\item[\ic{args.has(long)}] \ty{bool}, \ic{args.get\_str(long, default)} a
-  string, \ic{args.get\_long(long, default)} a number. \ic{get\_long} on a value
-  that is not a number is a \ic{USAGE} error, not a silent zero --- which is why
-  \ic{args.num\_ok(s)} exists to check before asking.
-\item[\ic{args.usage()}] The usage text as a \ic{str}, for a program that wants to
-  print it somewhere other than stderr.
-\end{description}
+\ic{args.parse(parser, tokens)} skips the program name at index 0 and
+returns an independent result. It never prints or exits. Match
+\ic{args.Success} for the parsed arguments, \ic{args.Help} for generated
+help, or \ic{args.Failure} for a usage error containing the program name,
+the offending option's token index and a message.
 
-Accepted spellings are \ic{--long}, \ic{--long=value} and \ic{--long value} for a
-flag that takes one, \ic{-s} and \ic{-svalue} for a short one, and \ic{--} to end
-the flags. A flag not in the table is an error naming it. An \ic{Opt} whose
-\ic{short} is empty simply has no short spelling.
+\begin{lstlisting}
+import args;
+let p = args.parser("demo", "list files", [
+    { long: "limit", short: "n", kind: args.NUM, help: "maximum count" }
+], "[file...]");
+match args.parse(p, argv()) {
+    args.Success ok => {
+        print(args.get_long(ok.value, "limit", 10));
+        print(ok.value.positional);
+    },
+    args.Help h => puts(h.text),
+    args.Failure f => {
+        eputs(f.error.program + ": " + f.error.message + "\n");
+        exit(2);
+    }
+};
+\end{lstlisting}
+
+Use \ic{args.has(a, name)} to test whether a value was supplied or a
+boolean flag is on. \ic{args.get\_str(a, name, default)} and
+\ic{args.get\_long(a, name, default)} read a string or number from the
+same \ic{args.Parsed} value. Numbers are decimal with at most 18 digits
+and an optional minus sign; \ic{args.num\_ok(s)} checks this grammar.
+
+Accepted spellings include \ic{--long}, \ic{--long=value},
+\ic{--long value}, \ic{-s}, \ic{-svalue} and short clusters. Attach a
+negative number with \ic{=} to avoid treating it as a flag. An empty
+attached string counts as supplied. A repeated option keeps its last
+value. \ic{--no-name} clears a boolean flag; explicit boolean values are
+\ic{true}, \ic{yes}, \ic{on}, \ic{1} or the empty string for true, and
+\ic{false}, \ic{no}, \ic{off} or \ic{0} for false. \ic{--} ends the
+flags. The built-in \ic{--help} and \ic{-h} are available unless the
+table declares those spellings itself.
 
 \subsection{Assertions (the test module)}
 \label{sec:builtin-test}
@@ -1868,35 +2032,24 @@ teardown. A self-test needing either is a program, not a check list.
 \subsection{Randomness (the random module)}
 \label{sec:builtin-random}
 
-\ic{import random;} is one stream, and it is deliberately \emph{not}
-thread-local: \ic{random.state()} and \ic{random.set\_state(v)} are there so a caller needing a
-private stream can make one.
+\ic{let rng = random.seeded(seed);} creates an independent SplitMix64
+stream. All \ty{long} seeds are valid, including zero. Each draw advances
+only the stream passed to it. Use separate streams per task, or synchronize
+access to a shared one. This is not a cryptographic generator; use
+\ic{crypto.random\_bytes(n)} for OS randomness.
 
 \begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{random.seed(v)}] Start the stream at \ic{v}.
-\item[\ic{random.next()}] The next 64 bits of splitmix64. The shifts are
-  \ic{>>>} and not \ic{>>}, because the reference algorithm shifts a bit pattern
-  and an arithmetic shift on a signed long carries the sign down, mixing in a
-  weaker mixer.
-\item[\ic{random.below(n)}] A uniform integer in \ic{0..n-1}, by rejection
-  sampling --- not \ic{\% n}, which is measurably biased for an \ic{n} that does
-  not divide the range. An \ic{n} below 1 answers 0 rather than trapping: a
-  caller dividing by an empty frontier has already lost, and a trap prints to
-  stdout. So does an \ic{n} above $2^{62}$, which is the largest bound that can
-  be served, and which used to \emph{hang}: the draws come from $[0, 2^{62})$
-  and are rejected at or above the largest whole multiple of \ic{n} in that
-  range, and one past $2^{62}$ there is no such multiple --- the quotient is 0,
-  the limit is 0, and every draw is rejected. A range that spans more than the
-  stream has granularity for is answered \ic{lo} instead, by the same rule.
-\item[\ic{random.range(lo, hi)}] Uniform in \ic{lo..hi} --- \emph{both} ends
-  inclusive, so a one-wide range is that one value and an inverted range
-  answers \ic{lo} rather than trapping --- and
-  \ic{random.chance(pct)} a \ty{bool} true \ic{pct} times in 100. The width is
-  computed so it cannot wrap: \ic{hi - lo + 1} overflows for a range spanning
-  most of the word, and such a range answers an endpoint rather than reaching
-  \ic{below} with a width that is no longer a width.
-\item[\ic{random.state()}, \ic{random.set\_state(v)}] Read and write the state,
-  for a save file or for a second independent stream.
+\item[\ic{random.next(rng)}] The next 64 bits.
+\item[\ic{random.below(rng, n)}] A uniform integer in \ic{0..n-1} by
+  rejection sampling. Outside $1 \le n \le 2^{62}$ this returns 0 without
+  advancing the stream.
+\item[\ic{random.range(rng, lo, hi)}] Uniform in \ic{lo..hi}, inclusive.
+  An inverted range or width greater than $2^{62}$ returns \ic{lo}
+  without advancing the stream.
+\item[\ic{random.chance(rng, pct)}] True with probability \ty{pct}/100.
+  Percentages at or below zero or at or above 100 consume no draw.
+\item[\ic{random.state(rng)}, \ic{random.set\_state(rng, v)}] Save and
+  restore the exact position for replay, independently of other streams.
 \end{description}
 
 \subsection{Patterns (the regex module)}
@@ -2025,157 +2178,79 @@ refused with a message from \ic{check}.
 \subsection{JSON (the json module)}
 \label{sec:builtin-json}
 
-\ic{import json;} reads and writes JSON. It exists because the language server
-needs it, and because every other reader in the tree turned out to be a worse
-one --- but its shape is not the usual one, and the shape is the point.
-
-A \ic{Val} is one of six shapes and \emph{a number is its literal text}.
-\ic{json.parse} of a document holding \ic{3.14} gives a \ic{json.Num} carrying
-\ic{"3.14"}, not a float, and it prints back byte for byte. That is deliberate:
-the text is the value, so a number survives a round trip through the parser and
-the printer unchanged, while converting through a \ic{float} would round it and
-\ic{tofloat} reads no exponent at all.
-
-\begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{json.Num}, \ic{json.Str}, \ic{json.Bool}, \ic{json.Null},
-  \ic{json.Arr}, \ic{json.JObj}] The six shapes, each a one-field record, and
-  \ic{json.Val} their union. Every member has its own field name because a
-  record type is exactly its set of fields: two shapes sharing \ic{v: str} would
-  be one type, and a \ic{match} could not tell them apart.
-\item[\ic{json.obj()}, \ic{json.arr()}] An empty \ic{{ str => Val }} to assign
-  into, and an empty \ic{[Val]} to \ic{+=}. Build the object with this, not with
-  a map literal: a literal pins its value type from its first entry and then
-  rejects every other member's shape.
-\item[\ic{json.jobj(o)}, \ic{json.jarr(a)}] The two wraps. A \emph{nested}
-  object and a nested array are values, so they need one --- and only those do.
-  A top-level object does not, and that asymmetry is worth remembering: it
-  indexes directly, while every member below it goes through \ic{json.field} or
-  a plain index.
-\item[\ic{json.num(n)}, \ic{json.numtext(t)}, \ic{json.str(s)},
-  \ic{json.boolean(b)}, \ic{json.nul()}] The constructors. \ic{num} takes a
-  \ic{long}, so a float goes in as \ic{json.numtext("1.5e-3")}. And
-  \ic{numtext} checks nothing at all:
-  text that is not a number comes back out as text that is not a number.
-\item[\ic{json.parse(s)}] A whole document that must be an object, returned as
-  an option holding the bare map, so \ic{json.parse(s)!} indexes directly. A perfectly good array, number, string,
-  boolean or null document is \ic{none} here rather than an error ---
-  \ic{json.parse\_val(s)} is the one that takes those.
-\item[\ic{json.parse\_val(s)}] A whole document as any value.
-\item[\ic{json.parse\_err(s)}] The same, plus what went wrong and where:
-  \ic{ok}, \ic{value}, \ic{err} and \ic{at}, the byte offset. There are three
-  messages --- \ic{"empty document"}, \ic{"unexpected "} and \ic{"trailing "},
-  each followed by \ic{json.p\_show}'s rendering of the byte. This is the entry
-  to reach for when a document is refused and the question is why.
-\item[\ic{json.parse\_bytes(b, len)}] \ic{parse\_val} over the first \ic{len}
-  bytes of \ic{b}. It still copies into a string, so it is not the cheaper path.
-\item[\ic{json.field(o, k)}, \ic{json.index(a, i)}] One member, or one element,
-  as an option: \ic{none} for an absent key, for an index past the end, and for
-  the wrong shape entirely. An array read is otherwise total, so this is where
-  the bounds test lives.
-\item[\ic{json.as\_str(v)}, \ic{json.as\_long(v)}, \ic{json.as\_bool(v)},
-  \ic{json.as\_arr(v)}, \ic{json.as\_obj(v)}, \ic{json.is\_null(v)}] The shape
-  asked for, or \ic{none} if \ic{v} is another one. \ic{as\_long} is
-  \ic{tolong} over the literal text and is emphatically \emph{not} a numeric
-  conversion: a number with a fraction or an exponent is \ic{none}
-  (\ic{"3.9"}, \ic{"1e10"}) rather than a truncation, and so is one past 64
-  bits. \ic{get\_long} below keeps the caller's default for all of those.
-\item[\ic{json.get\_long(o, k, d)}, \ic{json.get\_str(o, k, d)},
-  \ic{json.get\_arr(o, k)}] That member as a number, a string or an array, or
-  the default. \ic{get\_long} takes the default for a missing key, a null and a
-  non-number alike. There is no \ic{get\_bool}, because a default for a bool is
-  a choice rather than a convenience.
-\item[\ic{json.keys\_of(o)}] The keys, in insertion order --- which is the order
-  the printer uses.
-\item[\ic{json.stringify(o)}] The compact form of a top-level object: no space
-  after \ic{:} or \ic{,}, members in insertion order, never sorted.
-\item[\ic{json.stringify\_val(v, d)}, \ic{json.stringify\_obj(o, d)}] The same
-  for a value, and for an object at a given depth. \ic{d} is the caller's own
-  recursion depth: pass \ic{0}.
-\item[\ic{json.pretty(v, indent, sorted)}] The multi-line form:
-  \ic{indent} spaces per level, a space after each \ic{:}, and empty containers
-  kept inline. This is also the only way to get sorted output, through
-  \ic{sorted} or \ic{json.sort\_keys(ks)}.
-\item[\ic{json.pretty\_val(v, d, w, s)}] What \ic{pretty} calls.
-\item[\ic{json.same(a, b)}] Structural equality, order-insensitive for members
-  --- but numbers compare as \emph{text}, so \ic{1.5} and \ic{1.50} are not the
-  same value. Two documents any other library would call equal can compare
-  unequal here.
-\item[\ic{json.node\_count(v)}, \ic{json.max\_depth(v)}] How many nodes a tree
-  holds, containers included, and how deep it is; a scalar is depth 1.
-\item[\ic{json.sort\_keys(ks)}] A new key list in byte order. A thin wrapper
-  over \ic{sort.sort\_str}, so it is a stable O($n \log n$) merge sort, not
-  the insertion sort it once was.
-\item[\ic{json.escape(s)}] A string \emph{body} without its quotes: \ic{"} and a
-  backslash escaped, the C0 controls as their two-letter forms, everything else
-  raw.
-\item[\ic{json.utf8\_put(b, cp)}, \ic{json.hex2(c)}] Append one code point to a
-  \ic{[byte]} as UTF-8 --- the two-, three- and four-byte forms are built here,
-  because \ic{chr} gives one byte --- and two lowercase hex digits of a byte
-  value.
-\item[\ic{json.p\_show(s, i)}, \ic{json.hexval(c)}] The fragment the
-  diagnostics quote and one hex digit. The parser's own cursor type,
-  \ic{json.P}, is a two-field record (\ic{s}, \ic{i}), so a program can also
-  reach \ic{json.at(p)} and \ic{json.lit(p, t)} by building one:
-  \ic{json.at(\{ s: text, i: 0 \})} is a legal call. There is no named
-  \ic{json.P} constructor, but a record literal of the same shape is enough.
-\item[\ic{json.json\_depth\_max}, \ic{json.json\_depth\_error}] The nesting
-  limit, \textbf{200}, and the text that stands in for a subtree past it.
-\end{description}
-
-Four edges, all of which a reader would otherwise get wrong.
-
-\emph{Trailing data is an error}, for all three parsers, so \ic{parse\_val} of two
-objects in a row is \ic{none}. An empty document is \ic{none} too, not an empty
-object --- while an empty \emph{object} is a value, with no members.
-
-\emph{Duplicate keys are resolved silently}: the last one wins and it keeps the
-first one's position, so \ic{{"a": 1, "b": 2, "a": 3}} gives two members,
-\ic{a} and \ic{b}, in that order. Nothing is rejected and nothing is warned.
-
-\emph{\ic{null} is a value, not an absence.} A missing key is \ic{none}; a
-present null is a \ic{json.Null}, which is why \ic{get\_long} answers its
-default for one.
-
-\emph{The depth limit truncates on the way out.} Past \ic{json\_depth\_max} the
-parser refuses, so \ic{parse} and \ic{parse\_err} report it; the printer instead
-puts the literal \ic{<json: too deep>} where the subtree was and still emits the
-brackets around it. So printing a deep enough tree produces a document that is
-\textbf{not valid JSON}, and the sign that it happened is that string rather
-than an error.
+\ic{import json;} provides one value type for a complete document and every
+node inside it. Object and array literals produce \ic{json.Val}, as does the
+success arm of the parser. You can inspect an unknown document without
+asserting that its root is an object:
 
 \begin{lstlisting}
 import json;
 
-// A document is built, not parsed: obj() gives the map the top level wants,
-// and only a NESTED object or array needs a wrap.
-let o = json.obj();
-o["name"] = json.str("widget");
-o["count"] = json.num(3);
-o["ratio"] = json.numtext("1.50");      // a long cannot hold 1.50, and this
-                                        // is the only way a float gets in
-let tags = json.arr();
-tags += json.str("a");
-tags += json.str("b");
-o["tags"] = json.jarr(tags);
-print(json.stringify(o));
-// {"name":"widget","count":3,"ratio":1.50,"tags":["a","b"]}
-print(json.pretty(json.jobj(o), 2, true));   // the same, one member per line
+let request = json{"method": "hover", "params": [3, null]};
+print(json.stringify(request));
 
-// show(s) parses, and pays for a diagnostic only when it has to.
 def show(s: str) {
-    let doc = json.parse(s);
-    if (doc != none) {
-        print(json.get_long(json.jobj(doc!), "id", -1));
-    } else {
-        let r = json.parse_err(s);
-        print("refused at " + tostring(r.at) + ": " + r.err);
-    }
+    match json.parse(s, 4096) {
+        json.Document doc => print(json.pretty(doc.value, 2, true)),
+        json.Failure f => print(f.error.start, ": ", f.error.message)
+    };
 };
-
-show("{\"id\": 7}");      // 7
-show("{\"id\": }");       // refused at 7: unexpected '}'
-show("{\"id\": 1} x");    // refused at 10: trailing 'x'
+show("[1, true, null]");
+show("{\"id\": }");       // 7: unexpected '}'
 \end{lstlisting}
+
+\begin{description}[style=nextline,leftmargin=5.2em]
+\item[\ic{json.parse(s, max\_bytes)}] Read exactly one value, with an optional
+  nonnegative byte budget checked before parsing. Returns \ic{json.Document}
+  with \ic{value: json.Val} or \ic{json.Failure} with \ic{error: json.Error}.
+  The error has a \ic{message} and zero-based byte offsets \ic{start} (inclusive)
+  and \ic{end} (exclusive). At end of input the range is empty. An over-budget
+  range covers the excess bytes. For a byte buffer use \ic{from\_bytes} first.
+  The parser validates UTF-8 and Unicode surrogate pairs, rejects trailing
+  data and accepts at most 200 nested containers. Duplicate keys retain their
+  first position and take the last value.
+\item[\ic{json.stringify(v)}] Compact JSON in insertion order. Numbers retain
+  their spelling: \ic{1.50e2} prints exactly as read. For manually built trees,
+  invalid numbers (including nonfinite floats) and subtrees beyond the nesting
+  limit become \ic{null}; malformed UTF-8 bytes become U+FFFD.
+\item[\ic{json.checked\_stringify(v)}] Reject those substitutions instead.
+  Returns \ic{json.Text} with a string \ic{value}, or \ic{json.Failure}.
+  Error ranges refer to the offending number or string; for excessive nesting
+  the range is empty.
+\item[\ic{json.pretty(v, indent, sorted)}] Multi-line JSON with the given
+  number of spaces per level and optional lexical key ordering. Sorting does
+  not change the object.
+\item[\ic{json.field(v, key)}, \ic{json.index(v, i)}] A member or element as
+  \ic{json.Val?}. A missing key, invalid index or wrong container gives
+  \ic{none}. A present null is a value; test it with \ic{json.is\_null(v)}.
+\item[\ic{json.as\_str(v)}, \ic{json.as\_bool(v)}, \ic{json.as\_arr(v)},
+  \ic{json.as\_obj(v)}] Obtain the corresponding string, boolean, array or
+  map as an option. The containers are shared: mutating a returned map or
+  array changes the document.
+\item[\ic{json.as\_long(v)}, \ic{json.as\_float(v)}] Numeric conversions,
+  not string coercions. Integer conversion requires an integer spelling
+  (no fraction or exponent) within signed 64-bit range. Float conversion
+  accepts exponents and rounds to nearest, ties to even. Overflow and nonzero
+  values rounding to zero give \ic{none}.
+\item[\ic{json.get\_long(v, k, d)}, \ic{json.get\_str(v, k, d)},
+  \ic{json.get\_arr(v, k)}] Read a typed member. The first two use the default
+  \ic{d} for missing or mistyped members. The last returns an optional array.
+\item[\ic{json.object(m)}, \ic{json.array(a)}] Turn a map or array into a JSON
+  value. For incremental construction, \ic{json.obj()} creates empty
+  \ic{\{str => json.Val\}} storage and \ic{json.arr()} creates an empty
+  \ic{[json.Val]}.
+\item[\ic{json.num(n)}, \ic{json.real(x)}, \ic{json.numtext(t)},
+  \ic{json.str(s)}, \ic{json.boolean(b)}, \ic{json.nul()}] Construct scalar
+  values. Use \ic{num} for integers, \ic{real} for floats and \ic{numtext}
+  for a known JSON number spelling. For untrusted text use the parser.
+\item[\ic{json.escape(s)}] Escape quotes, backslashes and control bytes
+  without adding quotes. This low-level operation leaves all other bytes alone.
+\item[\ic{json.same(a, b)}] Structural comparison ignoring object member order.
+  Number spellings are significant: \ic{1.5} and \ic{1.50} differ.
+\item[\ic{json.node\_count(v)}, \ic{json.max\_depth(v)}] Count nodes including
+  containers, or find the maximum depth. A scalar has depth one.
+\end{description}
+
 \subsection{Memory statistics (the memstat module)}
 \label{sec:builtin-memstat}
 
@@ -2216,7 +2291,7 @@ Windows; the X server's socket on Linux, the wire protocol spoken in Y, so a
 static ELF needs no \ic{libX11}) and \ic{none} when there is no display;
 \ic{gui.open\_headless(w, h)} is a window that is only a buffer. A program that
 wants the platform reaches it through \ic{win.win32?.hwnd} or
-\ic{win.x11?.fd}: exactly one of the two is set. All calls come from the thread
+\ic{win.x11?.socket}: exactly one of the two is set. All calls come from the thread
 that opened the window.
 
 \begin{description}[style=nextline,leftmargin=5.2em]

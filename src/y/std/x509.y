@@ -15,6 +15,7 @@
 // Not checked: revocation, name constraints, policies, key usage.
 import crypto;
 import fs;
+import io;
 import struct;
 
 // ── DER (X.690) ──────────────────────────────────────────────────────────
@@ -327,7 +328,7 @@ def system_roots() -> [Cert] {
             "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"];
         foreach (p in paths) {
             if (len(roots) == 0) {
-                let text = fs.read_file(p);
+                let text = io.text_option(fs.read_text(p));
                 // kept for the process: outside any open region
                 if (text != none) { heap { roots = anchors_pem(text !); } };
             };

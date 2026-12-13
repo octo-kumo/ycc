@@ -75,19 +75,19 @@ def at(line: long, ch: long) -> json.Val {
     let td = json.obj();
     td["uri"] = json.str(URI);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
+    p["textDocument"] = json.object(td);
     let posn = json.obj();
     posn["line"] = json.num(line);
     posn["character"] = json.num(ch);
-    p["position"] = json.jobj(posn);
-    json.jobj(p)
+    p["position"] = json.object(posn);
+    json.object(p)
 }
 
 def ask(st: State, id: long, method: str, p: json.Val) -> json.Val {
     let raw = dispatch.doc_request(st, json.num(id), method, serve.params_of(p));
     let got = json.parse(raw);
     let out = json.nul();
-    if is_some(got) { out = json.jobj(got!); };
+    if let json.Document doc = got { out = doc.value; };
     serve.field_of(serve.members_of(out), "result")
 }
 
@@ -172,7 +172,7 @@ print("a name on line 9: " + tostring(past(9, "local +")));
 // hand, so the fixture passed on the machine where it already did and failed on
 // a fresh one. t021 makes its own for the same reason.
 fs.make_dirs(WS);
-fs.write_file(WS + "/helper.y", "def thing(n: long) -> long { n }\nlet CONST: long = 3;\n");
+fs.write_text(WS + "/helper.y", "def thing(n: long) -> long { n }\nlet CONST: long = 3;\n");
 
 let st = serve.server_state(WS, "", 0);
 let td = json.obj();
@@ -181,7 +181,7 @@ td["languageId"] = json.str("y");
 td["version"] = json.num(1);
 td["text"] = json.str(SRC);
 let dop = json.obj();
-dop["textDocument"] = json.jobj(td);
+dop["textDocument"] = json.object(td);
 serve.note_open(st, dop);
 
 print("-- every item kind carries sortText, and it is the label");

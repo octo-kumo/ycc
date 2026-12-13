@@ -50,7 +50,7 @@ def did_open(uri: str, text: str, version: long) -> { str => json.Val } {
     td["version"] = json.num(version);
     td["text"] = json.str(text);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
+    p["textDocument"] = json.object(td);
     p
 }
 
@@ -64,12 +64,12 @@ def at_uri(uri: str, line: long, character: long) -> { str => json.Val } {
     let td = json.obj();
     td["uri"] = json.str(uri);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
-    p["position"] = json.jobj(posn);
+    p["textDocument"] = json.object(td);
+    p["position"] = json.object(posn);
     p
 }
 
-def at(line: long, character: long) -> json.Val { json.jobj(at_uri(URI, line, character)) }
+def at(line: long, character: long) -> json.Val { json.object(at_uri(URI, line, character)) }
 
 // `initialize` goes through dispatch.lifecycle, not doc_request: it is a
 // lifecycle request and is answered before any document exists.
@@ -78,7 +78,7 @@ def init_caps() -> json.Val {
     let out = json.nul();
     if is_some(raw) {
         let got = json.parse(raw!);
-        if is_some(got) { out = json.jobj(got!); };
+        if let json.Document doc = got { out = doc.value; };
     };
     field(field(out, "result"), "capabilities")
 }
@@ -93,7 +93,7 @@ def ask(st: State, id: long, method: str, p: json.Val) -> json.Val {
     let raw = dispatch.doc_request(st, json.num(id), method, serve.params_of(p));
     let got = json.parse(raw);
     let out = json.nul();
-    if is_some(got) { out = json.jobj(got!); };
+    if let json.Document doc = got { out = doc.value; };
     field(out, "result")
 }
 
@@ -204,7 +204,7 @@ print("on a line past the end: " + tostring(is_null(ask(st, 7, "textDocument/def
 // A different uri: the server must not answer about a document nobody opened,
 // and must NOT go and read that path off disk (R1.1).
 let d4 = ask(st, 8, "textDocument/definition",
-             json.jobj(at_uri("file:///tmp/ylsp/not-open.y", 1, 5)));
+             json.object(at_uri("file:///tmp/ylsp/not-open.y", 1, 5)));
 print("a document that is not open: " + tostring(is_null(d4)));
 
 // ── hover ──

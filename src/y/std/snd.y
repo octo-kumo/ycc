@@ -20,7 +20,10 @@
 // stream goes to the system's own output (waveOut), one block a `write`, which
 // returns once the block has been played.
 import ipc;
+import io;
+import net;
 import fs;
+import env;
 import audio;
 
 export {
@@ -28,7 +31,10 @@ export {
     auth_packet, create_packet, name_packet
 };
 
-type Stream = { fd: long, chan: long, avail: long, tag: long, ok: bool, rate: long, channels: long };
+type Stream = {
+    socket: net.Socket?, device: long, chan: long, avail: long,
+    tag: long, ok: bool, rate: long, channels: long
+};
 
 def be32(d: [byte], p: long) -> long {
     (d[p] << 24) | (d[p + 1] << 16) | (d[p + 2] << 8) | d[p + 3]
@@ -142,13 +148,13 @@ def create_packet(tag: long, rate: long, channels: long, name: str) -> [byte] {
 
 /** The server's socket path, or "" if none is configured. */
 def server_path() -> str {
-    let s = fs.getenv("PULSE_SERVER");
+    let s = env.get("PULSE_SERVER");
     if (s != none && s! != "") {
         let v = s!;
         if (v.starts_with("unix:")) { return v[5:v.length]; };
         if (v.starts_with("/")) { return v; };
     };
-    let r = fs.getenv("XDG_RUNTIME_DIR");
+    let r = env.get("XDG_RUNTIME_DIR");
     let path = "";
     if (r != none && r! != "") { path = r! + "/pulse/native"; }
     else { path = "/run/user/" + tostring(os_call("y_os_getuid")) + "/pulse/native"; };
@@ -161,15 +167,15 @@ def available() -> bool { os_call("y_os_audio_devs") > 0 || server_path() != "" 
 
 def cookie() -> [byte] {
     let paths: [str] = [];
-    let c = fs.getenv("PULSE_COOKIE");
+    let c = env.get("PULSE_COOKIE");
     if (c != none) { paths += c!; };
-    let h = fs.getenv("HOME");
+    let h = env.get("HOME");
     if (h != none) {
         paths += h! + "/.config/pulse/cookie";
         paths += h! + "/.pulse-cookie";
     };
     foreach (p in paths) {
-        let b = fs.read_bytes(p);
+        let b = io.bytes_option(fs.read(p));
         if (b != none && b!.length >= 256) { return b![0:256]; };
     };
     let z: [byte] = [];
@@ -179,18 +185,15 @@ def cookie() -> [byte] {
 };
 
 /** Reads one packet: (channel, payload), or none if the connection is gone. */
-def read_packet(fd: long) -> { chan: long, body: [byte] }? {
-    let h = ipc.recv_exact(fd, 20);
+def read_packet(socket: net.Socket) -> { chan: long, body: [byte] }? {
+    let src = net.reader(socket);
+    let h = io.bytes_option(io.read_exact(src, 20));
     if (h == none) { return none; };
     let n = be32(h!, 0);
     if (n > 67108864) { return none; };
-    let body: [byte] = [];
-    if (n > 0) {
-        let b = ipc.recv_exact(fd, n);
-        if (b == none) { return none; };
-        body = b!;
-    };
-    some({ chan: be32(h!, 4), body: body })
+    let body = io.bytes_option(io.read_exact(src, n));
+    if (body == none) { return none; };
+    some({ chan: be32(h!, 4), body: body! })
 };
 
 /** Handles a command the server sent on its own; returns the reply's tag
@@ -215,9 +218,9 @@ def handle(s: Stream, body: [byte]) -> long {
 
 /** Sends `pkt` and waits for the reply to `tag`; the reply body or none. */
 def call(s: Stream, pkt: [byte], tag: long) -> [byte]? {
-    if (!ipc.send(s.fd, pkt)) { return none; };
+    if (!io.succeeded(io.write_all(net.writer(s.socket!), pkt))) { return none; };
     while (true) {
-        let r = read_packet(s.fd);
+        let r = read_packet(s.socket!);
         if (r == none) { return none; };
         if (r!.chan != 4294967295) { continue; };
         let got = handle(s, r!.body);
@@ -233,27 +236,27 @@ def call(s: Stream, pkt: [byte], tag: long) -> [byte]? {
 `channels` (1, 2 or 6), shown to the user as `name`. None if there is no audio
 server or it refuses. */
 def open(rate: long, channels: long, name: str = "y") -> Stream? {
-    // Windows: the system's output (waveOut), the stream's `fd` being the
-    // device handle and its `chan` -1; a write returns once it has been played
+    // Windows: waveOut uses a device handle, not a socket.
     if (os_call("y_os_audio_devs") > 0) {
         if (channels != 1 && channels != 2 && channels != 6) { return none; };
         let h = os_call("y_os_audio_open", rate, channels);
         if (h <= 0) { return none; };
-        return some({ fd: h, chan: -1, avail: 0, tag: 0, ok: true, rate: rate, channels: channels });
+        return some({ socket: none, device: h, chan: -1, avail: 0, tag: 0, ok: true, rate: rate, channels: channels });
     };
     let path = server_path();
     if (path == "") { return none; };
-    let fd = ipc.connect_unix(path);
-    if (fd < 0) { return none; };
-    let s: Stream = { fd: fd, chan: 0, avail: 0, tag: 1, ok: true, rate: rate, channels: channels };
+    let result = ipc.connect(path);
+    if let io.Err _ = result { return none; };
+    let c: net.Connected = result;
+    let s: Stream = { socket: some(c.value), device: 0, chan: 0, avail: 0, tag: 1, ok: true, rate: rate, channels: channels };
     let cp = create_packet(2, rate, channels, name);
     if (cp.length == 0 || call(s, auth_packet(cookie()), 0) == none || call(s, name_packet(1, name), 1) == none) {
-        ipc.close(fd);
+        net.close(c.value);
         return none;
     };
     let r = call(s, cp, 2);
     if (r == none || r!.length < 15) {
-        ipc.close(fd);
+        net.close(c.value);
         return none;
     };
     s.chan = be32(r!, 11);
@@ -270,7 +273,7 @@ def write(s: Stream, pcm: [byte]) -> bool {
     if (s.chan == -1) {
         if (!s.ok) { return false; };
         if (pcm.length == 0) { return true; };
-        let n = os_call("y_os_audio_write", s.fd, &pcm[0], pcm.length);
+        let n = os_call("y_os_audio_write", s.device, &pcm[0], pcm.length);
         if (n != pcm.length) { s.ok = false; return false; };
         return true;
     };
@@ -279,7 +282,7 @@ def write(s: Stream, pcm: [byte]) -> bool {
     while (off < pcm.length) {
         if (!s.ok) { return false; };
         if (s.avail <= 0) {
-            let r = read_packet(s.fd);
+            let r = read_packet(s.socket!);
             if (r == none) { s.ok = false; return false; };
             if (r!.chan == 4294967295) { handle(s, r!.body); };
             continue;
@@ -296,7 +299,7 @@ def write(s: Stream, pcm: [byte]) -> bool {
         u32(o, 0);
         u32(o, 0);
         o += pcm[off:off + n];
-        if (!ipc.send(s.fd, o)) { s.ok = false; return false; };
+        if (!io.succeeded(io.write_all(net.writer(s.socket!), o))) { s.ok = false; return false; };
         s.avail = s.avail - n;
         off = off + n;
     };
@@ -319,8 +322,9 @@ def drain(s: Stream) -> bool {
 /** Ends the stream and the connection. */
 def close(s: Stream) -> long {
     s.ok = false;
-    if (s.chan == -1) { return os_call("y_os_audio_close", s.fd); };
-    ipc.close(s.fd)
+    if (s.chan == -1) { return os_call("y_os_audio_close", s.device); };
+    let err = net.close(s.socket!);
+    if (err != none) { err!.code } else { 0 }
 };
 
 /** Plays `snd` to the end; false if there is no audio server or the sound has a

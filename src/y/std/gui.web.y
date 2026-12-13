@@ -401,7 +401,7 @@ def close(w: Window) -> void {
             t16(2);
             t32(x!.win);
             x_send(x!, TXP);
-            ipc.close(x!.fd);
+            net.close(x!.socket);
             x!.down = true;
         };
     };

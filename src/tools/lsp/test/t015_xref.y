@@ -76,7 +76,7 @@ def did_open(uri: str, text: str, version: long) -> { str => json.Val } {
     td["version"] = json.num(version);
     td["text"] = json.str(text);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
+    p["textDocument"] = json.object(td);
     p
 }
 
@@ -87,9 +87,9 @@ def at(uri: str, line: long, character: long) -> json.Val {
     let td = json.obj();
     td["uri"] = json.str(uri);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
-    p["position"] = json.jobj(posn);
-    json.jobj(p)
+    p["textDocument"] = json.object(td);
+    p["position"] = json.object(posn);
+    json.object(p)
 }
 
 def is_null(v: json.Val) -> bool {
@@ -104,7 +104,7 @@ def ask(st: State, id: long, method: str, p: json.Val) -> json.Val {
     let raw = dispatch.doc_request(st, json.num(id), method, serve.params_of(p));
     let got = json.parse(raw);
     let out = json.nul();
-    if is_some(got) { out = json.jobj(got!); };
+    if let json.Document doc = got { out = doc.value; };
     field(out, "result")
 }
 
@@ -134,7 +134,7 @@ def str_of(v: json.Val) -> str {
 // This is diag.diagnose's own first three steps, kept so the assertions below
 // are about the compiler's output and not about the server's request handling.
 fs.make_dirs(WS);
-fs.write_file(WS + "/mod.y", join(MOD, "\n"));
+fs.write_text(WS + "/mod.y", join(MOD, "\n"));
 
 // The by-name import's own buffer. Opened as a SECOND document so what is under
 // test is the shape of the NAME, not the index cache.

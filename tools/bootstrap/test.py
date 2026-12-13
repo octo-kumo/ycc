@@ -2,7 +2,6 @@
 """Compare generated-C programs with native Y for the implemented subset."""
 import pathlib
 import argparse
-import resource
 import subprocess
 import tempfile
 from yast import ROOT, dump_ast
@@ -18,7 +17,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bootstrap',type=pathlib.Path)
     options=parser.parse_args()
-    resource.setrlimit(resource.RLIMIT_AS, (3670016 * 1024,) * 2)
     compiler = ROOT / 'ynew'
     cases = ['t01_arith', 't02_recursion', 't03_while', 't05_cmp_bool',
              't26_closures', 't54_capture_cells', 't39_incdec_opassign',

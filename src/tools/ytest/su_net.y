@@ -1,6 +1,6 @@
 // su_net.y -- the net, http and tls modules over loopback.
 //
-// The blocking listeners (listen_http, listen_tcp): the first connection is
+// The blocking listeners (http_server.serve, net.serve): the first connection is
 // the readiness probe, the next one makes each handler exit cleanly, and one
 // serves 100 connections under `ulimit -n 32` (an fd leak per accept fails
 // it). Then the resolver against a fake DNS server (test/y/net/dns_srv.y), the
@@ -8,7 +8,9 @@
 // `openssl s_server` when the machine has openssl. Every program is built by
 // both copies, which must agree byte for byte.
 import fs;
+import path;
 import net;
+import io;
 import yt;
 import yc;
 
@@ -55,37 +57,36 @@ def stop(p: yt.Proc) {
 // Connect to 127.0.0.1:port, send `req`, read to EOF within 3 s: the reply,
 // or none when there was no connection or no clean end.
 def request(port: long, req: str, read: bool) -> str? {
-    let fd = net.connect_tcp("127.0.0.1", port);
-    if (fd < 0) { return none; };
-    if (req != "" && syscall(1, fd, req, req.length) != req.length) {
-        syscall(3, fd);
+    let connection = net.connect("127.0.0.1", port, 3);
+    if let io.Err _ = connection { return none; };
+    let c: net.Connected = connection;
+    if (req != "" && !io.succeeded(io.write_all(net.writer(c.value), bytes(req)))) {
+        net.close(c.value);
         return none;
     };
     if (!read) {
-        syscall(3, fd);
+        net.close(c.value);
         return some("");
     };
     let out: [byte] = [];
-    let buf: [byte; 4096] = [0; 4096];
+    let buf: [byte] = [0; 4096];
     let deadline = clock_us() + 3000000;
-    let pfd: [long; 1] = [0; 1];
-    let go = true;
-    while (go) {
-        pfd[0] = fd + 4294967296;
+    let src = net.reader(c.value);
+    let reply: str? = none;
+    while (true) {
         let left = (deadline - clock_us()) / 1000;
-        if (left <= 0 || syscall(7, &pfd[0], 1, left) <= 0) {
-            syscall(3, fd);
-            return none;
-        };
-        let k = syscall(0, fd, &buf[0], 4096);
-        if (k < 0) {
-            syscall(3, fd);
-            return none;
-        };
-        if (k == 0) { go = false; } else { out += buf[0:k]; };
+        if (left <= 0) { break; };
+        let poll = net.wait_readable(c.value, left);
+        if let io.Err _ = poll { break; };
+        let ready: net.Ready = poll;
+        if (!ready.value) { break; };
+        let k = src.read(buf, 0, len(buf));
+        if (k < 0) { break; };
+        if (k == 0) { reply = some(from_bytes(out)); break; };
+        out += buf[0:k];
     };
-    syscall(3, fd);
-    some(from_bytes(out))
+    net.close(c.value);
+    reply
 };
 
 // Start a listener and probe it until it answers `want` (20 ports, 5 s each):
@@ -122,16 +123,17 @@ def http_listener(bin: str, label: str) {
     let p = listener(bin, 2, 0, "GET /x HTTP/1.0\r\n\r\n", HTTP_OK, why);
     let port = yt.num(why[0], 0);
     if (port == 0) {
-        yt.fail(label + " listen_http", why[0]);
+        yt.fail(label + " http_server.serve", why[0]);
         return;
     };
-    if (request(port, "GET /stop HTTP/1.0\r\n\r\n", false) == none) {
-        yt.fail(label + " listen_http", "could not send the handler's final request");
+    let reply = request(port, "GET /stop HTTP/1.0\r\n\r\n", true);
+    if (reply == none || reply! != HTTP_OK) {
+        yt.fail(label + " http_server.serve", "did not receive the handler's final response");
         stop(p);
         return;
     };
     let r = yt.wait(p);
-    yt.check(label + " listen_http response and exit", r.code == 0, "server did not exit successfully");
+    yt.check(label + " http_server.serve response and exit", r.code == 0, "server did not exit successfully");
 };
 
 def tcp_listener(bin: str, label: str) {
@@ -139,15 +141,15 @@ def tcp_listener(bin: str, label: str) {
     let p = listener(bin, 2, 0, "ping", "tcp-ok", why);
     let port = yt.num(why[0], 0);
     if (port == 0) {
-        yt.fail(label + " listen_tcp", why[0]);
+        yt.fail(label + " net.serve", why[0]);
         return;
     };
     if (request(port, "", false) == none) {
-        yt.fail(label + " listen_tcp", "could not open the handler's final connection");
+        yt.fail(label + " net.serve", "could not open the handler's final connection");
         stop(p);
         return;
     };
-    yt.check(label + " listen_tcp response and exit", yt.wait(p).code == 0, "server did not exit successfully");
+    yt.check(label + " net.serve response and exit", yt.wait(p).code == 0, "server did not exit successfully");
 };
 
 def tcp_leak(bin: str, label: str) {
@@ -167,7 +169,7 @@ def tcp_leak(bin: str, label: str) {
         i += 1;
     };
     if (detail == "" && request(port, "", false) != none) {
-        yt.check(label + " listen_tcp serves 100 connections under ulimit -n 32", yt.wait(p).code == 0,
+        yt.check(label + " net.serve serves 100 connections under ulimit -n 32", yt.wait(p).code == 0,
             "server did not exit successfully");
     } else {
         yt.fail(label + " accept-loop fd limit", if (detail == "") { "could not open final shutdown connection" } else { detail });
@@ -201,7 +203,7 @@ def client(bin: str, args: [str]) -> str { yc.run_bin(bin, args, "", 30).out };
 // port: a CNAME and two A records, a truncated answer retried over TCP,
 // NXDOMAIN, a malformed answer, an unaskable name; then names that need none.
 def dns() {
-    let want = "[10.1.2.3, 10.4.5.6]\n[10.7.8.9]\n[]\n[]\n[]\n[10.0.0.1] [127.0.0.1]\n";
+    let want = "[10.1.2.3, 10.4.5.6]\n[10.7.8.9]\nerror -2\nerror -74\nerror -22\n[10.0.0.1] [127.0.0.1]\n";
     if (!(pair("dns_srv") && pair("dns_cli"))) { return; };
     foreach (side in [["copy", "C copy"], ["ref", "reference"]]) {
         let port = [0];
@@ -221,10 +223,13 @@ def dns() {
 // The http client (std/http.y) against http_srv.y: one-shot requests and a
 // session (cookies, a default header, one kept connection, Connection: close).
 def http_client() {
-    let want = "200 OK 11 hello world\n200 chunked b'ab' abcdefgh 8\ntwice hello world b'hello world' 4 4\n"
-        + "200 true hello world\n200 POST posted body\nsame-origin 200 true\ncross-origin 200 -1 34\n"
-        + "custom value\n200 11 []\n404 no /nothing\ncookies: anon\ncookies: sid=abc123; theme=dark\n"
-        + "header: from session\nsame connection: true\nput: PUT put body\nbye then a new one: true\nquit: quit\n";
+    let want = "https://example.com/c?y=2 https://example.com/a/b?new\ninvalid true true\n"
+        + "200 OK 11 hello world\n200 chunked 0 b'ab' cdefgh 0\nadvance b'hell' b'o wo' rld 0\n"
+        + "copy 98304 98304\n200 true hello world\n200 POST posted body\nsame-origin 200 true\ncross-origin 200 -1 true\n"
+        + "custom value\n200 11 []\n404 no /nothing\nframing true true true true true\n"
+        + "cookies: anon\ncookies: sid=abc123; theme=dark\nheader: from session\nsame connection: true\n"
+        + "put: PUT put body\nbye then a new one: true\nabort true true true\nbounded true true\n"
+        + "stale recovered\nno replay true true true 3\nclosed true true\nquit: quit\n";
     if (!(pair("http_srv") && pair("http_cli"))) { return; };
     foreach (c in ["http_cli.copy", "http_cli.ref"]) {
         let port = [0];
@@ -279,7 +284,7 @@ def tls_case(suite: str, cert: str, key: str, host: str, want: str, extra: [str]
     };
     foreach (c in ["tls_cli.copy", "tls_cli.ref"]) {
         let got = client(W + "/" + c, [tostring(port), cert, host]);
-        yt.check("TLS " + suite + " " + fs.path_basename(cert) + " " + host + ": " + c, got == want + "\n", "got: " + got);
+        yt.check("TLS " + suite + " " + path.basename(cert) + " " + host + ": " + c, got == want + "\n", "got: " + got);
     };
     stop(p);
 };
@@ -330,7 +335,7 @@ def tls() {
         };
         foreach (c in ["http_cli.copy", "http_cli.ref"]) {
             let got = client(W + "/" + c, [tostring(pt), W + "/ec.pem"]);
-            yt.check("https client: " + c, got == "200 hello over tls []\n0 [certificate is not valid for 127.0.0.1]\n", "got: " + got);
+            yt.check("https client: " + c, got == "200 hello over tls\n-71 certificate is not valid for 127.0.0.1\n", "got: " + got);
         };
         stop(p);
     };

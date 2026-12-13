@@ -131,7 +131,7 @@ yosh_in:
 yosh_out:
     mov 40(%rax), %rax
     ret
-# y_os_write(fd, buf, len) -> bytes written, or -1. This REPLACES the
+# y_os_write(fd, buf, len) -> bytes written, or signed NTSTATUS. This REPLACES the
 # prelude's write(2) version rather than adding a second one, because it is the
 # same entry point: rt.y's y_put_hstr reaches it through the os_write
 # intrinsic, so shared std code names one label and the arch module decides
@@ -197,7 +197,8 @@ y_os_write:
 yow_done:
     test %eax, %eax
     jns yow_ok
-    mov $-1, %rax
+    shl $32, %rax
+    sar $32, %rax
     jmp yow_out
 yow_pending:
 # STATUS_PENDING: the handle is asynchronous (a pipe from sshd, say) and the kernel completes the
@@ -1709,7 +1710,7 @@ y_os_rename:
     mov $85, %eax
     syscall
     test %eax, %eax
-    jne yorn_openfail
+    jne yorn_fail
     mov -4640(%rbp), %r10
     lea -4760(%rbp), %rdx
     lea -4600(%rbp), %r8
@@ -1727,27 +1728,9 @@ y_os_rename:
     test %eax, %eax
     je yorn_ok
     cmp $259, %eax
-    jne yorn_setfail
+    jne yorn_fail
 yorn_ok:
     xor %eax, %eax
-    mov %rbp, %rsp
-    pop %rbp
-    ret
-yorn_openfail:
-    mov %rax, -4776(%rbp)
-    mov -4640(%rbp), %r10
-    mov $15, %eax
-    syscall
-    mov -4776(%rbp), %rax
-    shl $32, %rax
-    shr $32, %rax
-    mov %rbp, %rsp
-    pop %rbp
-    ret
-yorn_setfail:
-    shl $32, %rax
-    shr $32, %rax
-    mov %r11, %r11
     mov %rbp, %rsp
     pop %rbp
     ret

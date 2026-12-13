@@ -317,31 +317,8 @@ def chan(k: long, v: long) -> long {
     q
 };
 
-// ─────────────────────────────────────────────────────── the seed and rng ───
-//
-// The randomness is std's (import random at the top of this file): this was a
-// 31-bit LCG, s' = (s*1103515245 + 12345) mod 2^31, in a module-level
-// `rng_state`, drawn as `s >>> 1`.  What the two consumers here need is
-// "a uniform number in [0, 1)", for a cosine palette's amplitude and for a
-// random view centre -- nothing more -- and `random.below(fx.ONE)` is that.
-// fx.ONE is a power of two, so below()'s rejection loop cannot reject.
-//
-// rnd_unit() stays because "a Q30 value in [0, 1)" is this file's own unit and
-// both call sites want that name, not a bare modulus; it is one line now.  The
-// old `rnd_seed()` normalisation is gone with the generator: it existed to fold
-// a seed into [0, 2^31) and to keep 0 off a fixed point, and mandelbrot.y
-// already normalises --seed into [0, 2^31) before it reaches here (see the note
-// there), which is where the printed-header agreement lives.
-//
-// Both consumers run on the MAIN thread -- set_palette() at start-up before any
-// worker exists, and the random view centre in build_view() -- so the one
-// module-level state std keeps is touched by one thread, exactly as rng_state
-// was.  A thread shares the address space and the module-level lets with its
-// spawner (NATIVE.md, "Threads and processes"), so this is worth saying rather
-// than leaving to be rediscovered.
-
 // A Q30 value in [0, fx.ONE).
-def rnd_unit() -> long { random.below(fx.ONE) };
+def rnd_unit(rng: random.Rng) -> long { random.below(rng, fx.ONE) };
 
 // ─────────────────────────────────────────────────────────── named places ───
 //
@@ -497,11 +474,8 @@ def md_palette_at(i: long) -> long { PAL[i] };
 // CALLED ONCE, at start-up, from the main thread -- before any worker exists.
 def set_palette(kind: long, seed: long) -> void {
     if (kind == P_RANDOM) {
-        // Two streams off one seed so the two flags that ask for randomness
-        // do not march in step: the palette and a random start point.  Both
-        // RE-SEED before drawing, which is what keeps them apart now that they
-        // share std's one module-level state.
-        random.seed(seed + 7919);
+        // The palette and the starting point use independent streams.
+        let rng = random.seeded(seed + 7919);
         let k: long = 0;
         while (k < 12) {
             // Amplitude and frequency stay in a range that makes a ramp worth
@@ -514,7 +488,7 @@ def set_palette(kind: long, seed: long) -> void {
             if (pick == 2) { lo = 0; hi = 250; };
             if (pick == 3) { lo = 0; hi = 99; };
             let width = hi - lo;
-            CUR[k] = lo + (rnd_unit() * width) / fx.ONE;
+            CUR[k] = lo + (rnd_unit(rng) * width) / fx.ONE;
             k = k + 1;
         }
     } else {

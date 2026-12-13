@@ -2,7 +2,8 @@
 // public pin. Needs `openssl` in PATH. Writes PREFIX.key (modulus and private
 // exponent) and PREFIX.pub (modulus and public exponent), both hex lines.
 import fs;
-import exec;
+import io;
+import process;
 import crypto;
 
 def field(lines: [str], name: str) -> str {
@@ -24,13 +25,24 @@ def main() -> long {
     let a = argv();
     if (len(a) < 2) { eputs("usage: keygen PREFIX [BITS]\n"); return 1; };
     let bits = if (len(a) >= 3) { a[2] } else { "2048" };
-    let tag = tostring(syscall(39)) + "-" + tostring(clock_us());
-    let pem = "/tmp/ks-key-" + tag + ".pem";
-    if (exec("openssl genrsa -out " + pem + " " + bits + " >/dev/null 2>&1") != 0) {
-        eputs("keygen: openssl genrsa failed\n"); return 1;
+    // Stream the private key between tools rather than writing a temporary
+    // PEM. The argument vector is not interpreted by a shell.
+    let pem: [byte] = [];
+    match process.capture(process.command("openssl", ["genrsa", bits]), []) {
+        process.Captured ok => {
+            if (ok.value.status.code != 0) { eputs("keygen: openssl genrsa failed\n"); return 1; };
+            pem = ok.value.stdout;
+        },
+        process.CaptureFailed err => { eputs("keygen: " + err.error.operation + " failed\n"); return 1; }
     };
-    let txt = exec_capture("openssl rsa -in " + pem + " -noout -text 2>/dev/null");
-    fs.remove_file(pem);
+    let txt = "";
+    match process.capture(process.command("openssl", ["rsa", "-noout", "-text"]), pem) {
+        process.Captured ok => {
+            if (ok.value.status.code != 0) { eputs("keygen: openssl rsa failed\n"); return 1; };
+            txt = from_bytes(ok.value.stdout);
+        },
+        process.CaptureFailed err => { eputs("keygen: " + err.error.operation + " failed\n"); return 1; }
+    };
     let lines = split(txt, "\n");
     let n = field(lines, "modulus");
     let d = field(lines, "privateExponent");
@@ -48,8 +60,8 @@ def main() -> long {
     if (len(n) < 512 || len(d) < 512 || len(e) == 0) {
         eputs("keygen: could not parse the RSA key\n"); return 1;
     };
-    if (!fs.write_file(a[1] + ".key", n + "\n" + d + "\n")
-        || !fs.write_file(a[1] + ".pub", n + "\n" + e + "\n")) {
+    if (!io.succeeded(fs.write_text(a[1] + ".key", n + "\n" + d + "\n"))
+        || !io.succeeded(fs.write_text(a[1] + ".pub", n + "\n" + e + "\n"))) {
         eputs("keygen: cannot write the key files\n"); return 1;
     };
     print("wrote " + a[1] + ".key and " + a[1] + ".pub");

@@ -31,6 +31,8 @@
 // this one, or is this one (backend = local, on a Windows host). Everything the
 // run needs is written under <share_local>/ytest-pe-N and run by test/pe/vm/*.ps1.
 import fs;
+import io;
+import path;
 import yt;
 import yc;
 
@@ -149,7 +151,7 @@ def gate(av: [str]) -> long {
         return bad("a sealed PE's .text is not CNT_CODE|MEM_EXECUTE|MEM_READ|MEM_WRITE");
     };
     if (v.entry < v.trva || v.entry >= v.trva + v.tvsz) { return bad("the sealed entry is outside .text"); };
-    let sbytes = fs.read_bytes(out + "/seal.exe");
+    let sbytes = io.bytes_option(fs.read(out + "/seal.exe"));
     if (sbytes == none || has_bytes(sbytes!, "PE SEAL OK")) { return bad("a sealed PE still holds its literal"); };
     let seal2 = pe_compile(ycc, ["--ob", "--ob-seed=9"], seal_src, out + "/seal2.exe");
     let seal3 = pe_compile(ycc, ["--ob", "--ob-seed=10"], seal_src, out + "/seal3.exe");
@@ -170,7 +172,7 @@ def pe_u32(b: [byte], o: long) -> long {
     b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)
 };
 def pe_view(path: str) -> PeView {
-    let b = fs.read_bytes(path);
+    let b = io.bytes_option(fs.read(path));
     if (b == none || len(b!) < 512) { return { ok: false, entry: 0, trva: 0, tvsz: 0, chars: 0 }; };
     let x = b!;
     let pe = pe_u32(x, 60);
@@ -304,7 +306,7 @@ def vm_run(vm: Vm, d: str, script: str, args: str) -> yt.Res {
         c.timeout = 7200;
         return yt.run(c);
     };
-    let share = vm.drive + ":\\" + fs.path_basename(d);
+    let share = vm.drive + ":\\" + path.basename(d);
     let line = "net use " + vm.drive + ": /delete /y >nul 2>&1 & net use " + vm.drive + ": " + vm.share_remote;
     if (vm.user != "") { line += " /user:" + vm.user + " " + vm.pass; };
     line += " >nul & powershell -NoProfile -ExecutionPolicy Bypass -File " + share + "\\" + script + " -Share " + share + " " + args;
@@ -319,8 +321,8 @@ def copy_tree(from: str, to: str) {
     fs.make_dirs(to);
     foreach (n in yt.ls(from)) {
         let p = from + "/" + n;
-        if (fs.is_dir_itself(p)) { copy_tree(p, to + "/" + n); }
-        else { fs.copy_file(p, to + "/" + n); };
+        if (fs.is_dir(p, false)) { copy_tree(p, to + "/" + n); }
+        else { fs.copy(p, to + "/" + n); };
     };
 };
 
@@ -351,14 +353,14 @@ def vm_prepare(vm: Vm) -> str {
         if (old.starts_with("ytest-pe-")) { fs.remove_all(vm.share_local + "/" + old); };
     };
     fs.make_dirs(d + "/out");
-    foreach (s in ["run.ps1", "cycc.ps1"]) { fs.copy_file(yc.ROOT + "/test/pe/vm/" + s, d + "/" + s); };
+    foreach (s in ["run.ps1", "cycc.ps1"]) { fs.copy(yc.ROOT + "/test/pe/vm/" + s, d + "/" + s); };
     copy_tree(yc.ROOT + "/test", d + "/root/test");
     fs.make_dirs(d + "/root/src/y");
     copy_tree(yc.ROOT + "/src/y/std", d + "/root/src/y/std");
     copy_tree(yc.ROOT + "/src/y/arch", d + "/root/src/y/arch");
     // the compiler's own modules, which test/y/ycc imports
     foreach (n in yt.ls(yc.ROOT + "/src/y")) {
-        if (n.ends_with(".y")) { fs.copy_file(yc.ROOT + "/src/y/" + n, d + "/root/src/y/" + n); };
+        if (n.ends_with(".y")) { fs.copy(yc.ROOT + "/src/y/" + n, d + "/root/src/y/" + n); };
     };
     d
 };
@@ -396,8 +398,8 @@ def fixtures(av: [str]) -> long {
     let skipped = 0;
     let names: [str] = [];
     foreach (src in files) {
-        let base = fs.path_stem(src);
-        let dir = fs.path_dirname(src);
+        let base = path.stem(src);
+        let dir = path.dirname(src);
         if (fs.is_file(dir + "/" + base + ".skip.win")) {
             skipped += 1;
             print("SKIP " + base.pad_right(34) + " " + yt.first_line(yt.read(dir + "/" + base + ".skip.win")));
@@ -412,7 +414,7 @@ def fixtures(av: [str]) -> long {
         names += src;
         manifest += base + " " + (if (pr.scratch || dir == pdir) { "1" } else { "0" }) + " " + (if (dir == pdir) { "pe" } else { "y/native" });
     };
-    fs.write_file(d + "/manifest.txt", join(manifest, "\n") + "\n");
+    fs.write_text(d + "/manifest.txt", join(manifest, "\n") + "\n");
     say("running " + tostring(names.length) + " fixtures on the Windows machine");
     let run = vm_run(vm, d, "run.ps1", "-Timeout " + tostring(vm.timeout));
     if (!fs.is_file(d + "/res/DONE")) {
@@ -421,8 +423,8 @@ def fixtures(av: [str]) -> long {
     };
     let pass = 0;
     foreach (src in names) {
-        let base = fs.path_stem(src);
-        let dir = fs.path_dirname(src);
+        let base = path.stem(src);
+        let dir = path.dirname(src);
         let ec = yt.num(yt.read(dir + "/" + base + ".exit").trim(), 0);
         let ef = if (fs.is_file(dir + "/" + base + ".expected.win")) { dir + "/" + base + ".expected.win" } else { dir + "/" + base + ".expected" };
         let got_code = yt.read(d + "/res/" + base + ".exit").trim();
@@ -463,7 +465,9 @@ def cycc_win(av: [str]) -> long {
     if (vmo == none) { return 2; };
     let vm = vmo!;
     let files: [str] = [];
-    if (av.length > 0) { files = av; } else {
+    if (av.length > 0) {
+        foreach (f in av) { files += yc.abs_path(f); };
+    } else {
         foreach (dn in ["examples", "audit", "native", "ycc", "net"]) { files += yt.files(yc.ROOT + "/test/y/" + dn, "", ".y"); };
     };
     // The Windows C host shim has no fork; exclude compile-time execution.
@@ -476,12 +480,34 @@ def cycc_win(av: [str]) -> long {
     let sfiles = yt.files(yc.ROOT + "/test/y/examples", "", ".y") + yt.files(yc.ROOT + "/test/y/audit", "t4", ".y");
     if (sfiles.length > 8) { sfiles = sfiles[0:8]; };
     let d = vm_prepare(vm);
-    fs.copy_file(win, d + "/cycc.exe");
+    // Like bootstrap-stage.py, expand isolated generator modules before
+    // handing them to a host without fork. Keep the Linux oracle on the
+    // original tree, including for the assembly examples.
+    let generators = yt.files(yc.ROOT + "/src/y", "", ".y") + sfiles;
+    foreach (p in yt.tree(yc.ROOT + "/test/y/native", ".y")) {
+        if (path.basename(p).starts_with("meta_") || path.dirname(p) != yc.ROOT + "/test/y/native") {
+            generators += p;
+        };
+    };
+    foreach (p in generators) {
+        let src = yt.read(p);
+        if (!src.starts_with("#{") && !src.contains("\n#{")) { continue; };
+        let rel = yc.rel(p);
+        let expand = yt.raw_cmd([lin, "--gc=auto", "--emit=source", rel]);
+        expand.cwd = yc.ROOT;
+        let r = yt.run(expand);
+        if (r.code != 0 || !io.succeeded(fs.write_text(d + "/root/" + rel, r.out))) {
+            eputs("cycc-win: cannot stage " + rel + "\n" + r.out + r.err);
+            fs.remove_all(d);
+            return 1;
+        };
+    };
+    fs.copy(win, d + "/cycc.exe");
     // one line a job: "elf|S", the path relative to the repo root
     let jobs: [str] = [];
     foreach (f in files) { jobs += "elf " + f[len(yc.ROOT) + 1:]; };
     foreach (f in sfiles) { jobs += "S " + f[len(yc.ROOT) + 1:]; };
-    fs.write_file(d + "/jobs.txt", join(jobs, "\n") + "\n");
+    fs.write_text(d + "/jobs.txt", join(jobs, "\n") + "\n");
     say("compiling " + tostring(files.length) + " programs with cycc.exe on the Windows machine");
     let run = vm_run(vm, d, "cycc.ps1", "-Timeout 180");
     if (!fs.is_file(d + "/res/DONE")) {
@@ -493,14 +519,14 @@ def cycc_win(av: [str]) -> long {
     let differ = 0;
     let n = 0;
     foreach (f in files) {
-        let lc = yt.cmd([lin, f[len(yc.ROOT) + 1:], "-o", t + "/lin"]);
+        let lc = yt.raw_cmd([lin, "--gc=auto", f[len(yc.ROOT) + 1:], "-o", t + "/lin"]);
         lc.cwd = yc.ROOT;
         lc.timeout = 120;
         let l = yt.run(lc);
         let wcode = yt.num(yt.read(d + "/res/" + tostring(n) + ".exit").trim(), -999);
         let werr = yt.read(d + "/res/" + tostring(n) + ".err").replace("\r\n", "\n");
         let why = if (l.code != wcode) { "exit " + tostring(l.code) + " vs " + tostring(wcode) }
-            else if (l.err != werr) { "diagnostics differ" }
+            else if (l.err != werr || l.out != yt.read(d + "/res/" + tostring(n) + ".stdout").replace("\r\n", "\n")) { "diagnostics differ" }
             else if (l.code == 0 && !yt.same_file(t + "/lin", d + "/res/" + tostring(n) + ".out")) { "ELF bytes differ" }
             else { "" };
         if (why == "") { same += 1; } else {
@@ -510,11 +536,13 @@ def cycc_win(av: [str]) -> long {
         n += 1;
     };
     foreach (f in sfiles) {
-        let lcs = yt.cmd([lin, "--emit=asm", f[len(yc.ROOT) + 1:]]);
+        let lcs = yt.raw_cmd([lin, "--gc=auto", "--emit=asm", f[len(yc.ROOT) + 1:]]);
         lcs.cwd = yc.ROOT;
         let l = yt.run(lcs);
         let w = yt.read(d + "/res/" + tostring(n) + ".out").replace("\r\n", "\n");
-        if (l.out == w) { same += 1; } else {
+        let code = yt.num(yt.read(d + "/res/" + tostring(n) + ".exit").trim(), -999);
+        let err = yt.read(d + "/res/" + tostring(n) + ".err").replace("\r\n", "\n");
+        if (l.code == code && l.err == err && l.out == w) { same += 1; } else {
             differ += 1;
             print("DIFF  " + f + " (-S listing)");
         };

@@ -1,37 +1,45 @@
-// std/sort.y: sorting arrays, with and without a comparison of your own.
-// Every one of them is a merge sort, so it is stable and O(n log n), and
-// `sort` is `sort_by` with `<`.
+// Stable generic sorting, with natural or caller-supplied order.
 import sort;
 import math;
 
 // the natural order, both directions
-print(sort.sort([3, 1, 2]), " ", sort.sort_desc([3, 1, 2]));
-print(sort.sort_str(["pear", "fig", "apple"]), " ", sort.sort_str_desc(["pear", "fig", "apple"]));
-print(sort.sort_f([1.5, -0.5, 2.25]), " ");
+print(sort.asc<long>([3, 1, 2]), " ", sort.desc<long>([3, 1, 2]));
+print(sort.asc<str>(["pear", "fig", "apple"]), " ", sort.desc<str>(["pear", "fig", "apple"]));
+print(sort.asc<float>([1.5, -0.5, 2.25]), " ");
 
 // empty, one, two, duplicates, already sorted, reverse sorted
-print(sort.sort([]), " ", sort.sort([7]), " ", sort.sort([2, 1]));
-print(sort.sort([2, 2, 1, 1]), " ", sort.sort([1, 2, 3, 4]), " ", sort.sort([4, 3, 2, 1]));
-print(sort.sort_str(["b", "a", "b", "a"]), " ");
+print(sort.asc<long>([]), " ", sort.asc<long>([7]), " ", sort.asc<long>([2, 1]));
+print(sort.asc<long>([2, 2, 1, 1]), " ", sort.asc<long>([1, 2, 3, 4]), " ", sort.asc<long>([4, 3, 2, 1]));
+print(sort.asc<str>(["b", "a", "b", "a"]), " ");
 
 // a comparison of your own: by absolute value
-print(sort.sort_by([5, -1, 9, -3], def (a: long, b: long) -> bool { math.abs(a) < math.abs(b) }));
-print(sort.sort_str_by(["B", "a", "C", "b"],
+print(sort.by<long>([5, -1, 9, -3], def (a: long, b: long) -> bool { math.abs(a) < math.abs(b) }));
+print(sort.by<str>(["B", "a", "C", "b"],
         def (a: str, b: str) -> bool { a.lower() < b.lower() }));
 // and floats, descending
-print(sort.sort_f_by([1.0, 3.0, 2.0], def (a: float, b: float) -> bool { b < a }));
-// a NaN compares false both ways, so it keeps its place among its equals and
-// never sinks to either end -- what makes the sort stable is observable here
-print(sort.sort_f([2.0, math.nan, 1.0]));
-print(sort.sort_f([math.nan, 2.0, math.nan, 1.0]));
+print(sort.by<float>([1.0, 3.0, 2.0], def (a: float, b: float) -> bool { b < a }));
+// NaNs need an explicit comparison to define a strict weak order.
+def nan_last(a: float, b: float) -> bool {
+    !math.is_nan(a) && (math.is_nan(b) || a < b)
+};
+print(sort.by<float>([2.0, math.nan, 1.0], nan_last));
+print(sort.by<float>([math.nan, 2.0, math.nan, 1.0], nan_last));
 
 // stable: with equal keys the order they arrived in is the order they leave
 // in. A sort that is not stable may as well put 11 before 12.
-print(sort.sort_by([12, 11, 21, 22], def (a: long, b: long) -> bool { a / 10 < b / 10 }));
+print(sort.by<long>([12, 11, 21, 22], def (a: long, b: long) -> bool { a / 10 < b / 10 }));
+type Job = { priority: long, name: str };
+let jobs: [Job] = [{priority: 2, name: "last"}, {priority: 1, name: "a"}, {priority: 1, name: "b"}];
+let ordered = sort.by<Job>(jobs, def (a: Job, b: Job) -> bool { a.priority < b.priority });
+print(ordered[0].name, ordered[1].name, ordered[2].name, " ", jobs[0].name);
+let singleton = [3];
+let copied = sort.asc<long>(singleton);
+copied[0] = 8;
+print(singleton[0], " ", copied[0]);
 
 // the caller's array is not touched: sort returns a new one
 let xs = [3, 1, 2];
-let ys = sort.sort(xs);
+let ys = sort.asc<long>(xs);
 print(xs, " ", ys, " ", ys.length);
 
 // and it scales: 1000 elements, checked rather than printed
@@ -39,7 +47,7 @@ let n = 1000;
 let big: [long] = [];
 let i = 0;
 while (i < n) { big += ((i * 7919) % 1009) - 504; i = i + 1; };
-let sorted = sort.sort(big);
+let sorted = sort.asc<long>(big);
 let ok: bool = (len(sorted) == n) && (big != sorted || n < 2);
 let j = 0;
 while (ok && j + 1 < n) {
@@ -56,5 +64,5 @@ print(ok, " ", sum == sum0, " ", sorted[0], " ", sorted[n - 1]);
 
 // strings too, at size, with a checksum that would move if the order did
 let words = ["delta", "alpha", "charlie", "bravo", "echo", "foxtrot", "golf", "hotel"];
-let ws = sort.sort_str(words);
+let ws = sort.asc<str>(words);
 print(ws, " ", ws[0], " ", ws[7]);

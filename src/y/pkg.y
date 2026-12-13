@@ -7,7 +7,9 @@ import lexer from "./lexer.y";
 // For NameIx, the name index the dependency graph looks names up in.
 import parser from "./parser.y";
 import fs;
+import io;
 import crypto;
+import process;
 
 type PkEnt = { tab: str, n: long, key: str, line: long, k: long, s: str, keys: [str], items: [str] };
 type PkDep = { name: str, path: str, git: str, rev: str };
@@ -548,7 +550,7 @@ def pk_want_str(e: PkEnt, at: str) -> str {
 // The manifest in directory `dir`.
 def pk_manifest(dir: str) -> PkMan {
     let file = pk_join(dir, "y.toml");
-    let txt = fs.read_file(file);
+    let txt = io.text_option(fs.read_text(file));
     if (txt == none) { pk_die("cannot read '" + file + "'"); }
     let ents = pk_toml(unwrap(txt), file);
     let bins: [PkBin] = [];
@@ -789,14 +791,14 @@ def pk_git_dir(st: PkSt, d: PkDep) -> PkGit {
         if (pin.tree == "") { pk_die("Git dependency '" + d.name + "' has no tree identity in y.lock; run ycc build online to refresh it"); };
     };
     let vdir = pk_join(st.rdir, "vendor/" + d.name);
-    let have_vendor = fs.path_mode_itself(vdir) >= 0;
+    let have_vendor = fs.exists(vdir, false);
     if (have_vendor && pin.tree != "") {
         pk_verify_tree(d.name, vdir, pin.tree, false);
         return { dir: vdir, pin: pin };
     };
     let base = pk_join(st.rdir, "build/git");
     let cdir = base + "/" + d.name + "-" + pin.commit;
-    if (pin.tree != "" && fs.path_mode_itself(cdir) >= 0) {
+    if (pin.tree != "" && fs.exists(cdir, false)) {
         pk_verify_tree(d.name, cdir, pin.tree, true);
         return { dir: cdir, pin: pin };
     };
@@ -814,58 +816,31 @@ def pk_q(s: str) -> str {
     "'" + join(split(s, "'"), "'\\''") + "'"
 };
 
-// exec() runs sh with no environment at all: git wants this one's (HOME,
-// proxies, credentials), so a command starts by exporting it.
-def pk_env() -> str {
-    if let some(t) = fs.read_file("/proc/self/environ") {
-
-        let s = t;
-        let out: [str] = [];
-        let start = 0;
-        for i in 0..len(s) + 1 {
-            if (i == len(s) || s[i] == 0) {
-                let kv = s[start:i];
-                let eq = index_of(kv, "=");
-                if (eq > 0 && pk_is_ident(kv[:eq])) {
-                    out += "export " + kv[:eq] + "=" + pk_q(kv[eq + 1:]) + "; ";
-                }
-                start = i + 1;
-            }
-        };
-        join(out, "")
-
-    } else {
-
-        ""
-
-    }
-};
-
 def pk_fetch(d: PkDep, base: str, pin: PkPin) -> PkGit {
-    if (!fs.make_dirs(base)) { pk_die("cannot create '" + base + "'"); };
+    if ((fs.make_dirs(base) != none)) { pk_die("cannot create '" + base + "'"); };
     // Keep staging on the destination filesystem so publishing is a rename.
     let tmp = base + "/" + d.name + ".tmp." + pk_temp_suffix();
-    if (!fs.make_dir(tmp, 448)) { pk_die("cannot create '" + tmp + "'"); };
+    if ((fs.make_dir(tmp, 448) != none)) { pk_die("cannot create '" + tmp + "'"); };
     let want = if (pin.commit == "") { d.rev } else { pin.commit };
-    let cmd = pk_env() + "git -c core.autocrlf=false clone --quiet -- " + pk_q(d.git) + " " + pk_q(tmp) + " && cd " + pk_q(tmp);
+    let cmd = "git -c core.autocrlf=false clone --quiet -- " + pk_q(d.git) + " " + pk_q(tmp) + " && cd " + pk_q(tmp);
     if (want != "") {
         cmd += " && git -c core.autocrlf=false -c advice.detachedHead=false checkout --quiet --detach " + pk_q(want);
     };
     cmd += " && git rev-parse HEAD > .git/ycc-commit";
     eputs("fetching " + d.name + " (" + d.git + ")\n");
     let commit = "";
-    if (exec(cmd) == 0) {
-        if let some(text) = fs.read_file(tmp + "/.git/ycc-commit") { commit = trim(text); };
+    if (process.succeeded(process.run(process.shell(cmd)))) {
+        if let some(text) = io.text_option(fs.read_text(tmp + "/.git/ycc-commit")) { commit = trim(text); };
     };
     let tree = "";
     if (pk_commit_ok(commit) && (pin.commit == "" || pin.commit == commit)) { tree = pk_tree(tmp, true); };
     if (tree == "" || (pin.tree != "" && pin.tree != tree)) {
-        exec("rm -rf -- " + pk_q(tmp));
+        process.run(process.shell("rm -rf -- " + pk_q(tmp)));
         pk_die("fetching '" + d.name + "' from " + d.git + " failed");
     };
     let dest = base + "/" + d.name + "-" + commit;
-    if (!fs.rename(tmp, dest)) {
-        exec("rm -rf -- " + pk_q(tmp));
+    if ((fs.rename(tmp, dest) != none)) {
+        process.run(process.shell("rm -rf -- " + pk_q(tmp)));
         pk_verify_tree(d.name, dest, tree, true);
     };
     { dir: dest, pin: { commit: commit, tree: tree } }
@@ -878,11 +853,11 @@ def pk_temp_suffix() -> str {
 // Publish a complete file without exposing a partial lock or object.
 def pk_publish(path: str, data: str) -> bool {
     let temp = path + ".tmp." + pk_temp_suffix();
-    let fd = fs.open_file(temp, "x");
-    if (fd < 0) { return false; };
-    let written = fs.write_text(fd, data);
-    let closed = fs.close_file(fd);
-    if (written && closed && fs.rename(temp, path)) { return true; };
+    let file = fs.file_option(fs.create_new(temp));
+    if (file == none) { return false; };
+    let written = io.succeeded(fs.write_all(file!, bytes(data)));
+    let closed = fs.close(file!) == none;
+    if (written && closed && (fs.rename(temp, path) == none)) { return true; };
     fs.remove_file(temp);
     false
 };
@@ -901,15 +876,15 @@ def pk_tree_frame(state: [byte], tag: str, data: [byte]) -> void {
 };
 
 def pk_tree_file(state: [byte], path: str) -> bool {
-    let fd = fs.open_file(path, "r");
-    if (fd < 0) { return false; };
-    let zeroes: [byte; 65536] = [0; 65536];
-    let buf = zeroes[:];
+    let file = fs.file_option(fs.open(path));
+    if (file == none) { return false; };
+    let fd = file!;
+    let buf: [byte] = [0; 65536];
     let used = 0;
     while (true) {
         let n = fs.read_into(fd, buf, used, len(buf) - used);
         if (n <= 0) {
-            let ok = fs.close_file(fd) && n == 0;
+            let ok = fs.close(fd) == none && n == 0;
             if (ok && used > 0) { region { pk_tree_frame(state, "B", buf[:used]); } };
             return ok;
         };
@@ -924,13 +899,15 @@ def pk_tree_file(state: [byte], path: str) -> bool {
 
 def pk_tree_dir(state: [byte], path: str, checkout: bool) -> bool {
     region {
-        let names = fs.list_dir(path);
+        let names = io.strings_option(fs.list_dir(path));
         if (names == none) { return false; };
         foreach (name in names !) {
             if (checkout && name == ".git") { continue; };
             region {
                 let entry = path + "/" + name;
-                let mode = fs.path_mode_itself(entry);
+                let bits = io.count_option(fs.mode(entry, false));
+                if (bits == none) { return false; };
+                let mode = bits!;
                 let kind = mode & 61440;
                 if (kind == 16384) {
                     pk_tree_frame(state, "D", bytes(name + "\0"));
@@ -950,7 +927,7 @@ def pk_tree_dir(state: [byte], path: str, checkout: bool) -> bool {
 };
 
 def pk_tree(dir: str, checkout: bool) -> str {
-    if (!fs.is_dir_itself(dir)) { return ""; };
+    if (!fs.is_dir(dir, false)) { return ""; };
     let state = crypto.sha256(bytes("ycc package tree v1"));
     if (!pk_tree_dir(state, dir, checkout)) { return ""; };
     "sha256-v1:" + crypto.hex(state)
@@ -961,7 +938,7 @@ def pk_tree(dir: str, checkout: bool) -> str {
 def pk_lock_read(dir: str) -> [PkLock] {
     let out: [PkLock] = [];
     let file = pk_join(dir, "y.lock");
-    let txt = fs.read_file(file);
+    let txt = io.text_option(fs.read_text(file));
     if (txt != none) {
         (pk_toml(unwrap(txt), file)).foreach((e) => {
             if (e.tab == "package" && e.n >= 0) {
@@ -1037,7 +1014,7 @@ def pk_lock_write(dir: str, nodes: [PkNode]) -> void {
     if (any) {
         let text = join(out, "");
         let file = pk_join(dir, "y.lock");
-        let old = fs.read_file(file);
+        let old = io.text_option(fs.read_text(file));
         let same = false;
         if (old != none) { same = unwrap(old) == text; }
         if (!same && !pk_publish(file, text)) { pk_die("writing '" + file + "' failed"); }
@@ -1055,16 +1032,17 @@ def pk_vendor(dir: str, locked: bool, offline: bool) -> void {
             if (p.dir != vd) {
                 let tmp = vd + ".tmp." + pk_temp_suffix();
                 let pin = p.pin;
-                if (!fs.make_dirs(pk_join(dir, "vendor")) || !fs.make_dir(tmp, 448)) {
+                if ((fs.make_dirs(pk_join(dir, "vendor")) != none) || (fs.make_dir(tmp, 448) != none)) {
                     pk_die("vendoring '" + p.name + "' failed");
                 };
-                let copied = exec("cp -pPR " + pk_q(p.dir + "/.") + " " + pk_q(tmp) + " && rm -rf -- " + pk_q(tmp + "/.git")) == 0;
+                let copy = "cp -pPR " + pk_q(p.dir + "/.") + " " + pk_q(tmp) + " && rm -rf -- " + pk_q(tmp + "/.git");
+                let copied = process.succeeded(process.run(process.shell(copy)));
                 if (!copied || pk_tree(tmp, false) != pin.tree) {
-                    exec("rm -rf -- " + pk_q(tmp));
+                    process.run(process.shell("rm -rf -- " + pk_q(tmp)));
                     pk_die("vendoring '" + p.name + "' failed");
                 };
-                if (!fs.rename(tmp, vd)) {
-                    exec("rm -rf -- " + pk_q(tmp));
+                if ((fs.rename(tmp, vd) != none)) {
+                    process.run(process.shell("rm -rf -- " + pk_q(tmp)));
                     pk_verify_tree(p.name, vd, pin.tree, false);
                 };
             }
@@ -1113,7 +1091,7 @@ def pk_hash_text(h: PkHash) -> str {
 // This compiler, as a hash of its own binary: an object another ycc
 // wrote is no hit.
 def pk_self_id() -> str {
-    let t = fs.read_file("/proc/self/exe");
+    let t = io.text_option(fs.read_text("/proc/self/exe"));
     if (t == none) { pk_die("cannot read the compiler's own binary (/proc/self/exe)"); }
     let h = pk_hash_new();
     pk_hash_str(h, unwrap(t));

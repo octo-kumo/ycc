@@ -1,0 +1,18 @@
+turn 0
+turn 1
+leave 0
+negative-1
+turn 0
+turn 1
+leave 1
+10
+4
+compared
+compared
+true -2
+cleanup 2
+end
+negative -3
+context
+context!
+early

@@ -14,7 +14,7 @@ def work(n: long) -> long {
     acc
 };
 let fds: [byte] = [0, 0, 0, 0, 0, 0, 0, 0];
-os_call("y_os_pipe", &fds[0]);
+os_call("y_os_pipe", 0, &fds[0]);
 let rfd = fds[0] + 256 * fds[1];
 let wfd = fds[4] + 256 * fds[5];
 let t = spawn {

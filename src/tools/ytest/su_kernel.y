@@ -12,6 +12,7 @@
 // Without qemu the images, listings and rejections are still checked; only the
 // boots are skipped.
 import fs;
+import path;
 import yt;
 import yc;
 
@@ -160,11 +161,11 @@ def cases() -> [yt.Case] {
     let s = "kernel";
     let cs: [yt.Case] = [];
     foreach (f in yt.files(K, "t", ".y") + yt.files(K, "x", ".y")) {
-        let base = fs.path_stem(f);
+        let base = path.stem(f);
         cs += yt.case_of(s, base, () => booted(f, base));
     };
     foreach (f in yt.files(K, "u", ".user.y")) {
-        let base = fs.path_basename(f).replace(".user.y", "");
+        let base = path.basename(f).replace(".user.y", "");
         cs += yt.case_of(s, base, () => userland(f, base));
     };
     let t1 = K + "/t001_hello.y";
@@ -175,11 +176,11 @@ def cases() -> [yt.Case] {
         driver("unknown target", "unknown target 'os2' (linux, win, kernel, web)", ["--target=os2", t1, "-o", o]);
     });
     foreach (f in yt.files(K, "e", ".y")) {
-        let base = fs.path_stem(f);
+        let base = path.stem(f);
         cs += yt.case_of(s, base, () => reject(f, base, true));
     };
     foreach (f in yt.files(K, "h", ".y")) {
-        let base = fs.path_stem(f);
+        let base = path.stem(f);
         cs += yt.case_of(s, base, () => reject(f, base, false));
     };
     cs

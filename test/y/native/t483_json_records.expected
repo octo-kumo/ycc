@@ -1,0 +1,10 @@
+Ada true true
+Ada
+{"data":[{"name":"Ada","enabled":true}],"note":null,"counts":{"units":255}}
+true
+1
+$.data[0].enabled expected bool
+$.data[0].name expected str
+$.counts.units expected byte
+$.note expected str
+$.counts.units expected byte

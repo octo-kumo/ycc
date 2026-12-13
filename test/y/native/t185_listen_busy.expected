@@ -1,3 +1,6 @@
-first bind: 0
-second bind gives -98
-net: cannot listen on port 18080: errno -98 (address in use)
+true
+bind -98
+bind -98
+bind -98
+true
+true

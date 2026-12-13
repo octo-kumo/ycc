@@ -1,273 +1,315 @@
-// std/net.y — TCP and a minimal HTTP server, over raw Linux sockets.
-//
-// OPTIONAL std module: `import net;` splices this file and every function
-// is called through the `net` namespace:
-//
-//     import net;
-//
-//     def hello(req: str) -> str {
-//         net.http_response(200, "hi there")
-//     };
-//
-//     net.listen_http(8080, hello);      // blocks, serving forever
-//     // net.listen_tcp(22, handler);    // same, raw connections
-//
-// Host names resolve through /etc/hosts and DNS (resolve, resolve_with:
-// UDP, then TCP for a truncated answer), so connect_tcp takes a name.
-//
-// Everything here is ordinary Y over the named OS layer (os_call): the socket
-// API is socket, connect, accept, bind, listen, getsockname, send, recv and
-// closesocket, with Linux's meanings (and errnos) on both targets. A sockaddr_in is a
-// 16-byte buffer built element by element — note that the port is BIG
-// endian (network byte order), while every other field is written a byte
-// at a time, so no host-order surprise.
-//
-// A module imported by name keeps its own scope (rename.y): the importer
-// calls net.close_fd(...), and these names never meet the program's. The
-// socket verbs carry a suffix that says what they do (`socket_tcp`,
-// `listen_fd`, `accept_tcp`); `send_str`/`recv_str`/`close_fd` take an fd.
-
+// std/net.y — IPv4 streams and name resolution. TCP and local sockets
+// share one resource and the same byte streams. A socket is owned by the
+// caller; all adapters borrow it and see it become closed together.
+import io;
 import fs;
 
-// socket(AF_INET=2, SOCK_STREAM=1, 0) -> fd, or a negative errno.
-def socket_tcp() -> long {
-    os_call("y_os_socket", 2, 1, 0)
+export {
+    Socket, Connected, SocketResult, connect, listen, accept, local_port,
+    reader, writer, read, write, set_timeout, Ready, ReadyResult, wait_readable,
+    close, serve, resolve, resolve_with, is_quad
 };
 
-// Fill a sockaddr_in for a dotted-quad host ("127.0.0.1") and port.
-// Returns 0 either way: there is nothing to report here, and a host that
-// does not split into exactly four parts leaves the address at 0.0.0.0.
-def addr_set(a: [byte; 16], host: str, port: long) -> long {
+type Socket = { handle: long };
+type Connected = { value: Socket };
+type SocketResult = Connected | io.Err;
+type Ready = { value: bool };
+type ReadyResult = Ready | io.Err;
+
+/** Release a socket once, invalidating every borrowed reader and writer. */
+def close(s: Socket) -> io.Error? {
+    if (s.handle < 0) { return none; };
+    let fd = s.handle;
+    s.handle = -1;
+    let code = os_call("y_os_closesocket", fd);
+    if (code < 0) { return some({ operation: "close socket", code: code }); };
+    none
+};
+
+/** Receive up to count bytes. A nonempty read returns zero only on EOF. */
+def read(s: Socket, buf: [byte], offset: long, count: long) -> long {
+    if (!io.valid_range(buf, offset, count)) { return io.INVALID; };
+    if (count == 0) { return 0; };
+    if (s.handle < 0) { return io.CLOSED; };
+    let n = if (count > 2147483647) { 2147483647 } else { count };
+    let got = os_call("y_os_recv", s.handle, &buf[offset], n);
+    while (got == -4) { got = os_call("y_os_recv", s.handle, &buf[offset], n); };
+    got
+};
+
+/** One possibly short send. MSG_NOSIGNAL keeps a broken pipe a returned error. */
+def write(s: Socket, buf: [byte], offset: long, count: long) -> long {
+    if (!io.valid_range(buf, offset, count)) { return io.INVALID; };
+    if (count == 0) { return 0; };
+    if (s.handle < 0) { return io.CLOSED; };
+    let n = if (count > 2147483647) { 2147483647 } else { count };
+    let sent = os_call("y_os_send", s.handle, &buf[offset], n, 16384);
+    while (sent == -4) { sent = os_call("y_os_send", s.handle, &buf[offset], n, 16384); };
+    if (sent == 0) { io.NO_PROGRESS } else { sent }
+};
+
+def reader(s: Socket) -> io.Reader {
+    { read: def (buf: [byte], offset: long, count: long) -> long { read(s, buf, offset, count) } }
+};
+
+def writer(s: Socket) -> io.Writer {
+    { write: def (buf: [byte], offset: long, count: long) -> long { write(s, buf, offset, count) } }
+};
+
+/** Wait for bytes or hangup. False means timeout, a negative ms waits indefinitely. */
+def wait_readable(s: Socket, ms: long) -> ReadyResult {
+    if (s.handle < 0) { return io.error("poll", io.CLOSED); };
+    if (ms > 2147483647) { return io.error("poll", io.INVALID); };
+    let p: [long; 1] = [0; 1];
+    p[0] = s.handle | (1 << 32);
+    let n = os_call("y_os_poll", &p[0], 1, if (ms < 0) { -1 } else { ms });
+    if (n < 0) { return io.error("poll", n); };
+    if ((p[0] & (32 << 48)) != 0) { return io.error("poll", io.CLOSED); };
+    let ready: Ready = { value: n > 0 };
+    ready
+};
+
+// SO_RCVTIMEO and SO_SNDTIMEO are unsigned 32-bit milliseconds on Windows.
+const MAX_TIMEOUT = 4294967;
+
+/** Set receive and send timeouts in seconds; zero disables them. */
+def set_timeout(s: Socket, seconds: long) -> io.Error? {
+    if (seconds < 0 || seconds > MAX_TIMEOUT) { return some({ operation: "socket timeout", code: io.INVALID }); };
+    if (s.handle < 0) { return some({ operation: "socket timeout", code: io.CLOSED }); };
+    let tv: [long; 2] = [0; 2];
+    tv[0] = seconds;
+    let r = os_call("y_os_setsockopt", s.handle, 1, 20, &tv[0], 16);
+    if (r < 0) { return some({ operation: "receive timeout", code: r }); };
+    r = os_call("y_os_setsockopt", s.handle, 1, 21, &tv[0], 16);
+    if (r < 0) { return some({ operation: "send timeout", code: r }); };
+    none
+};
+
+// sockaddr_in: the family in host order and the port in network order.
+// Every caller has validated both the dotted quad and the port.
+def address(host: str, port: long) -> [byte; 16] {
+    let a: [byte; 16] = [0; 16];
     a[0] = 2;
-    a[1] = 0;
-    a[2] = port / 256;
-    a[3] = port % 256;
-    a[4] = 0;
-    a[5] = 0;
-    a[6] = 0;
-    a[7] = 0;
-    let d = split(host, ".");
-    if (len(d) == 4) {
-        // One octet at a time, leaving 0 where the part is not a number --
-        // which is the read this had before tolong required a fully valid
-        // input (it stopped at the first non-digit and answered what it had).
-        let o0 = tolong(d[0]);
-        let o1 = tolong(d[1]);
-        let o2 = tolong(d[2]);
-        let o3 = tolong(d[3]);
-        if (o0 != none) { a[4] = o0 !; };
-        if (o1 != none) { a[5] = o1 !; };
-        if (o2 != none) { a[6] = o2 !; };
-        if (o3 != none) { a[7] = o3 !; };
-    }
-    0
-};
-
-// A call that cannot go on, named: `what` says what failed and `errno` the
-// kernel's own answer (syscalls give it negative). The listeners use it
-// instead of carrying on, which is what this module used to do with a bind
-// that failed: the socket was bound to nothing, listen had nothing to listen
-// on, accept answered at once and the server returned 0 -- so a program that
-// asked for a busy port got what looked like a server that had served
-// nothing, and no word about why.
-def net_error(what: str, errno: long) -> long {
-    let name = if (errno == -98) { " (address in use)" } else {
-        if (errno == -13) { " (permission denied)" } else {
-            if (errno == -99) { " (address not available)" } else { "" }
-        }
+    a[2] = port >> 8;
+    a[3] = port & 255;
+    let at = 4;
+    for i in 0..len(host) {
+        if (host[i] == '.') { at += 1; } else { a[at] = a[at] * 10 + host[i] - '0'; };
     };
-    puts("net: " + what + ": errno " + tostring(errno) + name + "\n");
-    exit(1);
-    0
+    a
 };
 
-// bind(fd, port) on 0.0.0.0, answering the syscall's own result: 0 when the
-// socket is bound, negative errno when it could not be (a port already in
-// use is -98). A caller that ignores that answer is listening on a socket
-// bound to nothing -- see listen_tcp. Port 0 lets the kernel pick a free
-// one; read it back with local_port.
-def bind_tcp(fd: long, port: long) -> long {
+def dial(host: str, port: long, kind: long, timeout: long) -> SocketResult {
+    let fd = os_call("y_os_socket", 2, kind | 524288, 0);
+    if (fd < 0) { return io.error("socket", fd); };
+    let s: Socket = { handle: fd };
+    if let some(err) = set_timeout(s, timeout) {
+        close(s);
+        return io.error(err.operation, err.code);
+    };
+    let a = address(host, port);
+    let code = os_call("y_os_connect", fd, &a[0], 16);
+    if (code < 0) {
+        close(s);
+        return io.error("connect", code);
+    };
+    let ok: Connected = { value: s };
+    ok
+};
+
+/** Resolve host and try each IPv4 address. The timeout is in seconds. */
+def connect(host: str, port: long, timeout: long = 30) -> SocketResult {
+    if (port < 1 || port > 65535 || timeout < 0 || timeout > MAX_TIMEOUT) { return io.error("connect", io.INVALID); };
+    if (is_quad(host)) { return dial(host, port, 1, timeout); };
+    let result = resolve_host(host);
+    if let io.Err err = result { return err; };
+    let found: io.Strings = result;
+    if (len(found.value) == 0) { return io.error("resolve", -2); };
+    let last = dial(found.value[0], port, 1, timeout);
+    for i in 1..len(found.value) {
+        if let Connected ok = last { return ok; };
+        last = dial(found.value[i], port, 1, timeout);
+    };
+    last
+};
+
+/** Open a TCP listener on all interfaces. Port zero lets the OS choose. */
+def listen(port: long, backlog: long = 16) -> SocketResult {
+    if (port < 0 || port > 65535 || backlog < 0 || backlog > 2147483647) { return io.error("listen", io.INVALID); };
+    let fd = os_call("y_os_socket", 2, 524289, 0);
+    if (fd < 0) { return io.error("socket", fd); };
+    let s: Socket = { handle: fd };
+    let a = address("0.0.0.0", port);
+    let code = os_call("y_os_bind", fd, &a[0], 16);
+    if (code < 0) {
+        close(s);
+        return io.error("bind", code);
+    };
+    code = os_call("y_os_listen", fd, backlog);
+    if (code < 0) {
+        close(s);
+        return io.error("listen", code);
+    };
+    let ok: Connected = { value: s };
+    ok
+};
+
+/** Accept one connection, retrying only interrupted calls. */
+def accept(listener: Socket) -> SocketResult {
+    if (listener.handle < 0) { return io.error("accept", io.CLOSED); };
+    let fd = os_call("y_os_accept", listener.handle);
+    while (fd == -4) { fd = os_call("y_os_accept", listener.handle); };
+    if (fd < 0) { return io.error("accept", fd); };
+    let ok: Connected = { value: { handle: fd } };
+    ok
+};
+
+def local_port(s: Socket) -> io.CountResult {
+    if (s.handle < 0) { return io.error("local port", io.CLOSED); };
     let a: [byte; 16] = [0; 16];
-    addr_set(a, "0.0.0.0", port);
-    os_call("y_os_bind", fd, &a[0], 16)
+    let size: [long; 1] = [16; 1];
+    let code = os_call("y_os_getsockname", s.handle, &a[0], &size[0]);
+    if (code < 0) { return io.error("local port", code); };
+    let port: io.Count = { value: a[2] * 256 + a[3] };
+    port
 };
 
-def listen_fd(fd: long, backlog: long) -> long {
-    os_call("y_os_listen", fd, backlog)
-};
-
-// accept(fd) -> a connected fd, or a negative errno.
-def accept_tcp(fd: long) -> long {
-    os_call("y_os_accept", fd)
-};
-
-// connect_tcp(host, port) -> a connected fd, or a negative errno. A host
-// name is resolved first (resolve): each of its addresses is tried in
-// turn, and a name with none gives -2 (ENOENT). A failed connect closes the
-// socket before returning the errno: the caller only ever gets a usable fd
-// or an error, never an fd it would have to know to close.
-def connect_tcp(host: str, port: long) -> long {
-    let addrs = resolve(host);
-    let r = -2;
-    foreach (a in addrs) {
-        if (r < 0) { r = connect_addr(a, port); };
+/** Handle borrowed connections sequentially. Return false from the handler
+ to stop normally. The loop closes each connection and the listener. */
+def serve(port: long, handler: (Socket) -> bool, timeout: long = 30) -> io.Error? {
+    if (timeout < 0 || timeout > MAX_TIMEOUT) { return some({ operation: "socket timeout", code: io.INVALID }); };
+    let opened = listen(port);
+    if let io.Err err = opened { return some(err.error); };
+    let listener: Connected = opened;
+    let more = true;
+    let failure: io.Error? = none;
+    while (more && failure == none) {
+        let incoming = accept(listener.value);
+        if let io.Err err = incoming { failure = some(err.error); break; };
+        let peer: Connected = incoming;
+        failure = set_timeout(peer.value, timeout);
+        if (failure == none) { more = handler(peer.value); };
+        let closed = close(peer.value);
+        if (failure == none) { failure = closed; };
     };
-    r
+    let closed = close(listener.value);
+    if (failure != none) { failure } else { closed }
 };
 
-// connect_tcp to one dotted-quad address.
-def connect_addr(host: str, port: long) -> long {
-    let fd = socket_tcp();
-    if (fd < 0) {
-        fd
-    } else {
-        let a: [byte; 16] = [0; 16];
-        addr_set(a, host, port);
-        let r = os_call("y_os_connect", fd, &a[0], 16);
-        if (r < 0) {
-            os_call("y_os_closesocket", fd);
-            r
+// ── names: hosts file, then DNS (RFC 1035) ─────────────────────────────
+
+/** An IPv4 literal consists of four decimal octets. */
+def is_quad(s: str) -> bool {
+    let parts = 1;
+    let digits = 0;
+    let value = 0;
+    for i in 0..len(s) {
+        let c = s[i];
+        if (c == '.') {
+            if (digits == 0 || parts == 4) { return false; };
+            parts += 1;
+            digits = 0;
+            value = 0;
         } else {
-            fd
-        }
-    }
-};
-
-// The port the kernel assigned (for bind_tcp(fd, 0)).
-def local_port(fd: long) -> long {
-    let a: [byte; 16] = [0; 16];
-    let l: [long; 1] = [16; 1];
-    os_call("y_os_getsockname", fd, &a[0], &l[0]);
-    a[2] * 256 + a[3]
-};
-
-// send_str(fd, data) -> bytes written (a str is already its bytes, and
-// len() is its length). One write(2): a short write is the caller's to
-// finish, nothing here retries.
-def send_str(fd: long, data: str) -> long {
-    os_call("y_os_send", fd, data, len(data), 0)
-};
-
-// recv_str(fd, max) -> up to max bytes as a str, none at EOF/error.
-// One read(2), so `max` is clamped to the 4096-byte buffer below and a
-// larger ask silently caps at that: call it again to read more.
-def recv_str(fd: long, max: long) -> str? {
-    let buf: [byte; 4096] = [0; 4096];
-    let n = max;
-    if (n > 4096) {
-        n = 4096;
-    }
-    if (n < 0) {
-        n = 0;
-    }
-    let k = os_call("y_os_recv", fd, &buf[0], n);
-    if (k <= 0) {
-        none
-    } else {
-        let out: [byte] = [];
-        let i = 0;
-        while (i < k) {
-            out += buf[i];
-            i = i + 1;
+            if (c < '0' || c > '9' || digits == 3) { return false; };
+            digits += 1;
+            value = value * 10 + c - '0';
+            if (value > 255) { return false; };
         };
-        some(from_bytes(out))
-    }
-};
-
-def close_fd(fd: long) -> long {
-    os_call("y_os_closesocket", fd)
-};
-
-// ── names: /etc/hosts, then DNS (RFC 1035) ─────────────────────────────
-
-// The last query's ID (resolve_with): each one moves it on.
-let dns_id = 0;
-
-// resolve(name) -> the IPv4 addresses of a host, dotted quads; [] when it
-// has none. A dotted quad is itself. Otherwise /etc/hosts, then an A query
-// to each nameserver of /etc/resolv.conf in turn (127.0.0.1 when it names
-// none) until one answers with addresses: resolve_with. A name without a
-// dot is tried under each `search` domain first, then alone.
-def resolve(name: str) -> [str] {
-    let out: [str] = [];
-    if (is_quad(name)) {
-        out += name;
-        return out;
     };
-    out = hosts_lookup(name);
+    parts == 4 && digits > 0
+};
+
+/** IPv4 addresses from a literal, the hosts file or the system resolvers.
+ A valid answer without A records is empty; a failed lookup is an error. */
+def resolve(name: str) -> io.StringsResult {
+    if (is_quad(name)) {
+        let literal: io.Strings = { value: [name] };
+        return literal;
+    };
+    resolve_host(name)
+};
+
+def resolve_host(name: str) -> io.StringsResult {
+    if (len(name) == 0 || len(name) > 254) { return io.error("resolve", io.INVALID); };
+    let local: io.Strings = { value: hosts_lookup(name) };
+    if (len(local.value) > 0) { return local; };
     let conf = resolv_conf();
     let names: [str] = [];
     if (index_of(name, ".") < 0) {
         foreach (d in conf.search) { names += name + "." + d; };
     };
     names += name;
+    let last: io.StringsResult = local;
     foreach (n in names) {
         foreach (ns in conf.servers) {
-            if (len(out) == 0) { out = resolve_with(n, ns, 53); };
+            last = resolve_with(n, ns, 53);
+            if let io.Strings found = last {
+                if (len(found.value) > 0) { return found; };
+            };
         };
     };
-    out
+    last
 };
 
-// resolve_with(name, server, port) -> the addresses one DNS server gives
-// for name (its A records, CNAMEs followed by the server): a query over
-// UDP, asked twice with 2 s to answer, then over TCP when the answer came
-// back truncated. [] for no answer, an error (NXDOMAIN included) or a
-// malformed packet -- which never stops the program.
-def resolve_with(name: str, server: str, port: long) -> [str] {
-    let out: [str] = [];
-    dns_id = (dns_id + (time_us() & 65535) + 1) & 65535;
-    let q = dns_query(name, dns_id);
-    if (len(q) > 0) {
-        let r = dns_udp(q, server, port);
-        if (len(r) > 3 && (r[2] & 2) != 0) { r = dns_tcp(q, server, port); };
-        out = dns_answers(r, q);
+/** Ask an IPv4 DNS server, retrying truncated UDP answers over TCP.
+ Each call has a fresh socket and a private, randomly generated query ID. */
+def resolve_with(name: str, server: str, port: long) -> io.StringsResult {
+    if (!is_quad(server) || port < 1 || port > 65535) { return io.error("DNS server", io.INVALID); };
+    let q = dns_query(name);
+    if (len(q) == 0) { return io.error("DNS name", io.INVALID); };
+    let got = 0;
+    while (got < 2) {
+        let n = os_call("y_os_random", &q[got], 2 - got);
+        if (n == -4) { continue; };
+        if (n <= 0) { return io.error("DNS query ID", if (n < 0) { n } else { io.NO_PROGRESS }); };
+        got += n;
     };
-    out
+    let reply = query(q, server, port, 2);
+    if let io.Bytes udp = reply {
+        if ((udp.value[2] & 2) != 0) { reply = query(q, server, port, 1); };
+    };
+    if let io.Err err = reply { return err; };
+    let packet: io.Bytes = reply;
+    dns_answers(packet.value, q)
 };
 
-// /etc/resolv.conf (else the system's DNS servers): its nameservers (IPv4; 127.0.0.1 when it names none)
-// and its search domains (`search`, or the older `domain`).
 def resolv_conf() -> { servers: [str], search: [str] } {
     let servers: [str] = [];
     let search: [str] = [];
-    let text = fs.read_file("/etc/resolv.conf");
-    // no resolv.conf: the system's own list, where it has one (Windows)
-    if (text == none) {
+    let text = "";
+    if let io.Text conf = fs.read_text("/etc/resolv.conf") {
+        text = conf.value;
+    } else {
         let buf: [byte; 1024] = [0; 1024];
         let n = os_call("y_os_dns_servers", &buf[0], 1024);
-        if (n > 0) { text = some(from_bytes(buf[0:n])); };
+        if (n > 0) { text = from_bytes(buf[0:n]); };
     };
-    if (text != none) {
-        foreach (line in text !.lines()) {
-            let f = words(line);
-            if (len(f) >= 2 && f[0] == "nameserver" && is_quad(f[1])) { servers += f[1]; };
-            if (len(f) >= 2 && (f[0] == "search" || f[0] == "domain")) { search = f[1:len(f)]; };
-        };
+    foreach (line in text.lines()) {
+        let f = words(line);
+        if (len(f) >= 2 && f[0] == "nameserver" && is_quad(f[1])) { servers += f[1]; };
+        if (len(f) >= 2 && (f[0] == "search" || f[0] == "domain")) { search = f[1:len(f)]; };
     };
     if (len(servers) == 0) { servers += "127.0.0.1"; };
     { servers: servers, search: search }
 };
 
-// The addresses /etc/hosts gives name (IPv4 lines; names compare without
-// regard to case, `#` starts a comment).
 def hosts_lookup(name: str) -> [str] {
     let out: [str] = [];
     let want = name.lower();
-    let text = fs.read_file("/etc/hosts");
-    // the hosts file of a Windows system lives elsewhere
-    if (text == none) { text = fs.read_file("C:/Windows/System32/drivers/etc/hosts"); };
-    if (text != none) {
-        foreach (line in text !.lines()) {
-            let hash = index_of(line, "#");
-            let body = line;
-            if (hash >= 0) { body = line[0:hash]; };
-            let f = words(body);
+    let text = fs.read_text("/etc/hosts");
+    if let io.Err _ = text { text = fs.read_text("C:/Windows/System32/drivers/etc/hosts"); };
+    if let io.Text hosts = text {
+        foreach (line in hosts.value.lines()) {
+            let f = words(line);
             if (len(f) >= 2 && is_quad(f[0])) {
-                let i = 1;
-                while (i < len(f)) {
-                    if (f[i].lower() == want && !has_str(out, f[0])) { out += f[0]; };
-                    i = i + 1;
+                for i in 1..len(f) {
+                    if (f[i].lower() == want) {
+                        let duplicate = false;
+                        foreach (addr in out) { if (addr == f[0]) { duplicate = true; break; }; };
+                        if (!duplicate) { out += f[0]; };
+                        break;
+                    };
                 };
             };
         };
@@ -275,328 +317,130 @@ def hosts_lookup(name: str) -> [str] {
     out
 };
 
-// s is among xs.
-def has_str(xs: [str], s: str) -> bool {
-    let found = false;
-    foreach (x in xs) {
-        if (x == s) { found = true; };
-    };
-    found
-};
-
-// The words of s: its runs of characters other than spaces and tabs.
+// Whitespace-separated fields before a '#' comment.
 def words(s: str) -> [str] {
     let out: [str] = [];
     let start = -1;
     let i = 0;
     while (i <= len(s)) {
-        let blank = i == len(s) || s[i] == ' ' || s[i] == '\t' || s[i] == '\r';
+        let end = i == len(s) || s[i] == '#';
+        let blank = end || s[i] == ' ' || s[i] == '\t' || s[i] == '\r';
         if (blank && start >= 0) {
             out += s[start:i];
             start = -1;
-        } else if (!blank && start < 0) {
-            start = i;
-        };
-        i = i + 1;
+        } else if (!blank && start < 0) { start = i; };
+        if (end) { break; };
+        i += 1;
     };
     out
 };
 
-// s is a dotted quad: four numbers 0..255.
-def is_quad(s: str) -> bool {
-    let d = split(s, ".");
-    let ok = len(d) == 4;
-    foreach (p in d) {
-        if (len(p) == 0 || len(p) > 3) { ok = false; };
-        let i = 0;
-        while (ok && i < len(p)) {
-            if (p[i] < '0' || p[i] > '9') { ok = false; };
-            i = i + 1;
-        };
-        if (ok) {
-            let pn = tolong(p);
-            if (pn == none || pn ! > 255) { ok = false; };
-        };
-    };
-    ok
-};
-
-// A query for the A records of name (recursion desired), id its ID; []
-// for a name no query can carry (a label over 63 bytes, over 253 in all).
-def dns_query(name: str, id: long) -> [byte] {
-    let q: [byte] = [];
-    q += (id >> 8) & 255;
-    q += id & 255;
-    q += 1;
-    q += 0;
-    q += 0;
-    q += 1;
+def dns_query(name: str) -> [byte] {
+    let invalid: [byte] = [];
+    let end = len(name);
+    if (end > 0 && name[end - 1] == '.') { end -= 1; };
+    if (end == 0 || end > 253) { return invalid; };
+    let q: [byte] = [0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+    let start = 0;
     let i = 0;
-    while (i < 6) {
-        q += 0;
-        i = i + 1;
-    };
-    let ok = len(name) > 0 && len(name) <= 253;
-    foreach (label in split(name, ".")) {
-        if (len(label) > 63) { ok = false; };
-        if (len(label) > 0) {
-            q += len(label);
-            q += bytes(label);
+    while (i <= end) {
+        if (i == end || name[i] == '.') {
+            if (i == start || i - start > 63) { return invalid; };
+            q += i - start;
+            while (start < i) { q += name[start]; start += 1; };
+            start += 1;
         };
+        i += 1;
     };
-    q += 0;
-    q += 0;
-    q += 1;
-    q += 0;
-    q += 1;
-    if (!ok) {
-        let none_q: [byte] = [];
-        return none_q;
-    };
+    q += [0, 0, 1, 0, 1];
     q
 };
 
-// SO_RCVTIMEO and SO_SNDTIMEO of fd: secs seconds (a connect waits as
-// long as a send).
-def set_timeouts(fd: long, secs: long) -> long {
-    let tv: [long; 2] = [0; 2];
-    tv[0] = secs;
-    os_call("y_os_setsockopt", fd, 1, 20, &tv[0], 16);
-    os_call("y_os_setsockopt", fd, 1, 21, &tv[0], 16)
+def query(q: [byte], server: str, port: long, kind: long) -> io.BytesResult {
+    let opened = dial(server, port, kind, if (kind == 2) { 2 } else { 3 });
+    if let io.Err err = opened { return err; };
+    let s: Connected = opened;
+    let response = if (kind == 2) { dns_udp(s.value, q) } else { dns_tcp(s.value, q) };
+    close(s.value);
+    response
 };
 
-// Query q over UDP to server:port: the answer with q's ID, or [] when two
-// tries in 2 s each get none.
-def dns_udp(q: [byte], server: str, port: long) -> [byte] {
-    let out: [byte] = [];
-    let fd = os_call("y_os_socket", 2, 2, 0);
-    if (fd < 0) { return out; };
-    set_timeouts(fd, 2);
-    let a: [byte; 16] = [0; 16];
-    addr_set(a, server, port);
-    if (os_call("y_os_connect", fd, &a[0], 16) == 0) {
-        let tries = 0;
-        while (len(out) == 0 && tries < 2) {
-            os_call("y_os_send", fd, &q[0], len(q), 0);
-            let buf: [byte; 4096] = [0; 4096];
-            let k = os_call("y_os_recv", fd, &buf[0], 4096);
-            if (k >= 12 && buf[0] == q[0] && buf[1] == q[1]) { out = buf[0:k]; };
-            tries = tries + 1;
+def dns_udp(s: Socket, q: [byte]) -> io.BytesResult {
+    let buf: [byte] = [0; 4096];
+    let code = io.MALFORMED;
+    for attempt in 0..2 {
+        let sent = write(s, q, 0, len(q));
+        if (sent != len(q)) { return io.error("DNS send", if (sent < 0) { sent } else { io.NO_PROGRESS }); };
+        let n = read(s, buf, 0, len(buf));
+        if (n < 0) {
+            if (n != -11 && n != -110) { return io.error("DNS receive", n); };
+            code = n;
+        } else if (n >= 12 && buf[0] == q[0] && buf[1] == q[1]) {
+            let ok: io.Bytes = { value: buf[0:n] };
+            return ok;
         };
     };
-    os_call("y_os_closesocket", fd);
-    out
+    io.error("DNS receive", code)
 };
 
-// Query q over TCP to server:port (each message after its 2-byte length):
-// the answer, or [] when the connection fails.
-def dns_tcp(q: [byte], server: str, port: long) -> [byte] {
-    let out: [byte] = [];
-    let fd = socket_tcp();
-    if (fd < 0) { return out; };
-    set_timeouts(fd, 3);
-    let a: [byte; 16] = [0; 16];
-    addr_set(a, server, port);
-    if (os_call("y_os_connect", fd, &a[0], 16) == 0) {
-        let msg: [byte] = [];
-        msg += (len(q) >> 8) & 255;
-        msg += len(q) & 255;
-        msg += q;
-        if (os_call("y_os_send", fd, &msg[0], len(msg), 0) == len(msg)) {
-            let got = read_n(fd, 2);
-            if (len(got) == 2) { out = read_n(fd, got[0] * 256 + got[1]); };
-        };
-    };
-    os_call("y_os_closesocket", fd);
-    out
+def dns_tcp(s: Socket, q: [byte]) -> io.BytesResult {
+    let msg: [byte] = [];
+    msg += len(q) >> 8;
+    msg += len(q) & 255;
+    msg += q;
+    if let io.Err err = io.write_all(writer(s), msg) { return err; };
+    let src = reader(s);
+    let size = io.read_exact(src, 2);
+    if let io.Err err = size { return err; };
+    let prefix: io.Bytes = size;
+    io.read_exact(src, prefix.value[0] * 256 + prefix.value[1])
 };
 
-// n bytes from fd, or fewer when it ends or fails first.
-def read_n(fd: long, n: long) -> [byte] {
-    let out: [byte] = [];
-    let buf: [byte; 4096] = [0; 4096];
-    let go = n > 0;
-    while (go) {
-        let want = n - len(out);
-        if (want > 4096) { want = 4096; };
-        let k = os_call("y_os_recv", fd, &buf[0], want);
-        if (k <= 0) { go = false; } else {
-            out += buf[0:k];
-            go = len(out) < n;
-        };
-    };
-    out
-};
-
-// The A records of DNS answer r to query q, as dotted quads: [] for
-// another query's answer, an error or a malformed packet.
-def dns_answers(r: [byte], q: [byte]) -> [str] {
-    let out: [str] = [];
+// Verify the echoed question and parse the complete answer section. Never
+// return a partial address list from a malformed packet.
+def dns_answers(r: [byte], q: [byte]) -> io.StringsResult {
     let n = len(r);
-    if (n < 12 || len(q) < 2 || r[0] != q[0] || r[1] != q[1] || (r[2] & 128) == 0 || (r[3] & 15) != 0) {
-        return out;
+    if (n < len(q) || r[0] != q[0] || r[1] != q[1] || (r[2] & 250) != 128 || r[4] != 0 || r[5] != 1) {
+        return io.error("DNS answer", io.MALFORMED);
     };
-    let qd = r[4] * 256 + r[5];
+    for i in 12..len(q) {
+        if (r[i] != q[i]) { return io.error("DNS question", io.MALFORMED); };
+    };
+    let rcode = r[3] & 15;
+    if (rcode == 3) { return io.error("DNS name not found", -2); };
+    if (rcode != 0) { return io.error("DNS response code " + tostring(rcode), -71); };
     let an = r[6] * 256 + r[7];
-    let p = 12;
-    let i = 0;
-    while (p >= 0 && i < qd) {
+    let p = len(q);
+    let out: [str] = [];
+    for i in 0..an {
         p = dns_skip_name(r, p);
-        if (p >= 0) { p = p + 4; };
-        i = i + 1;
+        if (p < 0 || p + 10 > n) { return io.error("DNS record", io.MALFORMED); };
+        let typ = r[p] * 256 + r[p + 1];
+        let cls = r[p + 2] * 256 + r[p + 3];
+        let size = r[p + 8] * 256 + r[p + 9];
+        p += 10;
+        if (p + size > n) { return io.error("DNS record", io.MALFORMED); };
+        if (typ == 1 && cls == 1) {
+            if (size != 4) { return io.error("DNS A record", io.MALFORMED); };
+            out += tostring(r[p]) + "." + tostring(r[p + 1]) + "." + tostring(r[p + 2]) + "." + tostring(r[p + 3]);
+        };
+        p += size;
     };
-    i = 0;
-    while (p >= 0 && i < an) {
-        p = dns_skip_name(r, p);
-        if (p >= 0 && p + 10 <= n) {
-            let typ = r[p] * 256 + r[p + 1];
-            let cls = r[p + 2] * 256 + r[p + 3];
-            let rdlen = r[p + 8] * 256 + r[p + 9];
-            p = p + 10;
-            if (p + rdlen > n) { p = -1; } else {
-                if (typ == 1 && cls == 1 && rdlen == 4) {
-                    out += tostring(r[p]) + "." + tostring(r[p + 1]) + "." + tostring(r[p + 2]) + "." + tostring(r[p + 3]);
-                };
-                p = p + rdlen;
-            };
-        } else { p = -1; };
-        i = i + 1;
-    };
-    out
+    let ok: io.Strings = { value: out };
+    ok
 };
 
-// The index just past the name at p in packet r -- its labels, ended by
-// a zero byte or a compression pointer -- or -1 when it runs off the end.
 def dns_skip_name(r: [byte], p: long) -> long {
-    let n = len(r);
     let at = p;
-    let done = false;
-    while (!done) {
-        if (at < 0 || at >= n) {
-            at = -1;
-            done = true;
-        } else {
-            let b: long = r[at];
-            if (b == 0) {
-                at = at + 1;
-                done = true;
-            } else if ((b & 192) == 192) {
-                at = at + 2;
-                if (at > n) { at = -1; };
-                done = true;
-            } else if ((b & 192) != 0) {
-                at = -1;
-                done = true;
-            } else {
-                at = at + 1 + b;
-            };
+    while (at < len(r)) {
+        let b = r[at];
+        if (b == 0) { return at + 1; };
+        if ((b & 192) == 192) {
+            if (at + 1 >= len(r) || (b & 63) * 256 + r[at + 1] >= at) { return -1; };
+            return at + 2;
         };
+        if (b > 63) { return -1; };
+        at += 1 + b;
     };
-    at
+    -1
 };
-
-// http_response(status, body) -> a complete HTTP/1.1 response.
-def http_response(status: long, body: str) -> str {
-    let code = "200";
-    let text = "OK";
-    if (status == 404) {
-        code = "404";
-        text = "Not Found";
-    } else if (status == 500) {
-        code = "500";
-        text = "Internal Server Error";
-    } else if (status != 200) {
-        code = tostring(status);
-        text = "Status";
-    }
-    "HTTP/1.1 " + code + " " + text + "\r\nContent-Length: " + tostring(len(body))
-    + "\r\nConnection: close\r\n\r\n" + body
-};
-
-// http_read_head(fd) -> the request head: every chunk read until the blank
-// line that ends it shows up (or the peer goes quiet, or 64 KiB has piled
-// up -- the last two are the safety valves). Bytes of the BODY may already
-// be in the string when a client pipelines them with the head.
-def http_read_head(fd: long) -> str {
-    let out = "";
-    let done = false;
-    while (!done) {
-        let chunk = recv_str(fd, 1024);
-        if (is_some(chunk)) {
-            out = out + unwrap(chunk);
-            if (index_of(out, "\r\n\r\n") >= 0) {
-                done = true;
-            }
-            if (len(out) > 65536) {
-                done = true;
-            }
-        } else {
-            done = true;
-        };
-    };
-    out
-};
-
-// http_serve_one(fd, handler): read one request, answer it, close the
-// connection. `handler` receives the request head and returns the FULL
-// response — build it with http_response.
-def http_serve_one(fd: long, handler: (str) -> str) -> long {
-    let req = http_read_head(fd);
-    let resp = handler(req);
-    send_str(fd, resp);
-    close_fd(fd);
-    0
-};
-
-// listen_tcp(port, handler): bind + listen + accept until an accept fails.
-// `handler` receives each connection fd and the LOOP closes it once the
-// handler returns -- it must not close it itself, or that close hits a
-// recycled fd. As in listen_http, socket/bind/listen results go unchecked.
-def listen_tcp(port: long, handler: (long) -> long) -> long {
-    let fd = socket_tcp();
-    let b = bind_tcp(fd, port);
-    if (b < 0) { net_error("cannot listen on port " + tostring(port), b); };
-    let l = listen_fd(fd, 16);
-    if (l < 0) {
-        close_fd(fd);
-        net_error("cannot listen on port " + tostring(port), l);
-    };
-    let go = true;
-    while (go) {
-        let c = accept_tcp(fd);
-        if (c >= 0) {
-            handler(c);
-            close_fd(c);
-        } else {
-            go = false;
-        };
-    };
-    0
-};
-
-// listen_http(port, handler): a tiny blocking HTTP server. `handler` maps
-// a request head to a response, usually `net.http_response(code, body)`.
-// Same loop as listen_tcp, and the same check: a port that could not be
-// bound is reported, not carried on from.
-def listen_http(port: long, handler: (str) -> str) -> long {
-    let fd = socket_tcp();
-    let b = bind_tcp(fd, port);
-    if (b < 0) { net_error("cannot serve on port " + tostring(port), b); };
-    let l = listen_fd(fd, 16);
-    if (l < 0) {
-        close_fd(fd);
-        net_error("cannot serve on port " + tostring(port), l);
-    };
-    let go = true;
-    while (go) {
-        let c = accept_tcp(fd);
-        if (c >= 0) {
-            http_serve_one(c, handler);
-        } else {
-            go = false;
-        };
-    };
-    0
-};
-
-export { socket_tcp, bind_tcp, listen_fd, accept_tcp, connect_tcp, local_port, send_str, recv_str, close_fd, addr_set, resolve, resolve_with, is_quad, set_timeouts, http_response, http_read_head, http_serve_one, listen_tcp, listen_http };

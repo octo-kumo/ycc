@@ -1145,31 +1145,32 @@ def run_text(nframes: long, fps: long, stats: bool) {
 };
 
 // ── main ──
-args.init("cube", "a rotating cube, wireframe or shaded solid, 30 fps", OPT);
-let ast = args.parse(argv());
-if (ast == args.HELP) { puts(args.usage()); exit(0); };
-if (ast == args.USAGE) {
-    // args has already printed "cube: unknown option '--whatever'" on
-    // stderr; all that is left is the exit code.
-    exit(1)
+let parser = args.parser("cube", "a rotating cube, wireframe or shaded solid, 30 fps", OPT);
+let result = args.parse(parser, argv());
+match result {
+    args.Help h => { puts(h.text); exit(0); },
+    args.Failure f => { eputs("cube: " + f.error.message + "\n"); exit(1); },
+    _ => {}
 };
+let parsed: args.Success = result;
+let cli = parsed.value;
 // This program takes no operands, so an operand is a mistake worth naming
 // rather than a file to be quietly ignored.
-let extra = args.positional();
+let extra = cli.positional;
 if (len(extra) > 0) {
     eputs("cube: unexpected operand '" + extra[0] + "'\n");
     exit(1)
 };
 
-let nframes = clampi(args.get_long("frames", 0), 0, 100000000);
-let stats = args.has("stats");
-NOTTY = args.has("no-tty");
-SOLID = args.has("solid");
-if (args.has("wireframe")) { SOLID = false; };
-FLOOR_ON = args.has("floor");
-let ntest = clampi(args.get_long("selftest", 0), 0, 1000000);
+let nframes = clampi(args.get_long(cli, "frames", 0), 0, 100000000);
+let stats = args.has(cli, "stats");
+NOTTY = args.has(cli, "no-tty");
+SOLID = args.has(cli, "solid");
+if (args.has(cli, "wireframe")) { SOLID = false; };
+FLOOR_ON = args.has(cli, "floor");
+let ntest = clampi(args.get_long(cli, "selftest", 0), 0, 1000000);
 
-let cname = args.get_str("color", "mono");
+let cname = args.get_str(cli, "color", "mono");
 let cm = color_of(cname);
 if (cm < 0) {
     eputs("cube: --color wants mono|gray|green|amber|ice, got '" + cname + "'\n");
@@ -1182,7 +1183,7 @@ CMODE = cm;
 // --size is WIDTH x HEIGHT and fit() is (rows, cols), so the halves swap
 // places on the way in; everything else here -- tui.new(rows, cols),
 // tui.Size{rows, cols} -- is rows first, which is why this call says so.
-let sz = args.get_str("size", "");
+let sz = args.get_str(cli, "size", "");
 if (len(sz) > 0) {
     let at = sz.index_of("x");
     if (at < 0) { at = sz.index_of("X") };
@@ -1218,7 +1219,7 @@ if (len(sz) > 0) {
 
 // The frame rate.  Unpaced in the plain-text path unless it is asked for, and
 // 30 everywhere else.
-let fps = if args.has("fps") { args.get_long("fps", 30) } else { if NOTTY { 0 } else { 30 } };
+let fps = if args.has(cli, "fps") { args.get_long(cli, "fps", 30) } else { if NOTTY { 0 } else { 30 } };
 let pace = clampi(fps, 0, 1000);
 
 // The correctness checks come first and exit: they are a gate, not a mode.

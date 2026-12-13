@@ -810,7 +810,7 @@ const OPTS: [args.Opt] = [
     { long: "threads", short: "t", kind: args.NUM, help: "workers in the pool, 1..16 (default 4; 1 means no spawn)" }
 ];
 
-// args.usage() appends the tail to the "usage:" line, so a tail that should
+// args.usage(parser) appends the tail to the "usage:" line, so a tail that should
 // read as a line of its own has to bring its own newline.
 def usage_tail() -> str {
     "\n  position: --fen \"<FEN>\", or --name startpos|kiwipete|position3|ep-pin,\n  or neither for the built-in suite.  See --positions."
@@ -824,9 +824,16 @@ def usage_tail() -> str {
 // nothing.  `exit(main())` at the bottom of the file is what makes the return
 // value mean anything.
 def main() -> long {
-    args.init("perft", "chess perft: count the leaf nodes of the move tree, threaded", OPTS, usage_tail());
-    args.parse_or_exit(argv());
-    let nthreads = args.get_long("threads", 4);
+    let parser = args.parser("perft", "chess perft: count the leaf nodes of the move tree, threaded", OPTS, usage_tail());
+    let result = args.parse(parser, argv());
+    match result {
+        args.Help h => { puts(h.text); return 0; },
+        args.Failure f => { eputs("perft: " + f.error.message + "\n"); return 2; },
+        _ => {}
+    };
+    let parsed: args.Success = result;
+    let cli = parsed.value;
+    let nthreads = args.get_long(cli, "threads", 4);
     if (nthreads < 1) {
         eputs("perft: --threads " + tostring(nthreads) + " is below 1\n");
         return 2
@@ -837,7 +844,7 @@ def main() -> long {
         nthreads = MAXW
     };
 
-    if (args.has("positions")) {
+    if (args.has(cli, "positions")) {
         print("built-in positions:");
         let i = 0;
         while (i < len(CASES)) {
@@ -850,12 +857,12 @@ def main() -> long {
     // --depth is checked ONCE, here, before any mode runs, so `--depth 0` is a
     // message and exit 2 whichever mode it was given with.  The modes below ask
     // for their own default when the flag is absent.
-    let asked = want_depth(1);
+    let asked = want_depth(cli, 1);
     if (asked < 0) { return 2 };
 
     // A named position has to EXIST before anything searches it, or a typo
     // silently searches the start position instead.
-    let name = args.get_str("name", "");
+    let name = args.get_str(cli, "name", "");
     if (name != "" && fen_of_name(name) == "") {
         eputs("perft: --name " + name + " is not one of the built-in positions\n");
         return 2
@@ -864,20 +871,20 @@ def main() -> long {
     // The pool starts here, ONCE, and lives for the whole program.
     start_pool(nthreads);
 
-    if (args.has("check")) {
+    if (args.has(cli, "check")) {
         return self_test()
     };
-    if (args.has("bench")) {
-        return code(bench(want_fen(), want_depth(4)))
+    if (args.has(cli, "bench")) {
+        return code(bench(want_fen(cli), want_depth(cli, 4)))
     };
-    if (args.has("heap")) {
-        return code(heap_probe(want_fen(), want_depth(5), nthreads > 1))
+    if (args.has(cli, "heap")) {
+        return code(heap_probe(want_fen(cli), want_depth(cli, 5), nthreads > 1))
     };
-    if (args.has("moves")) {
-        return code(move_list(want_fen()))
+    if (args.has(cli, "moves")) {
+        return code(move_list(want_fen(cli)))
     };
-    if (args.has("split")) {
-        return code(split(want_fen(), want_depth(3)))
+    if (args.has(cli, "split")) {
+        return code(split(want_fen(cli), want_depth(cli, 3)))
     };
 
     // The default run.  Deterministic, quick, and no clock anywhere -- this is
@@ -887,12 +894,12 @@ def main() -> long {
     if (name != "") {
         // One position, to its own default depth unless --depth says otherwise.
         print("built-in positions:");
-        return code(perft_table(name, fen_of_name(name), want_depth(depth_of_name(name)), false))
+        return code(perft_table(name, fen_of_name(name), want_depth(cli, depth_of_name(name)), false))
     };
-    let fen = args.get_str("fen", "");
+    let fen = args.get_str(cli, "fen", "");
     if (fen != "") {
         print("custom position:");
-        return code(perft_table("given", fen, want_depth(3), false))
+        return code(perft_table("given", fen, want_depth(cli, 3), false))
     };
     print("built-in positions:");
     let i = 0;
@@ -911,20 +918,19 @@ def code(r: long) -> long {
     if (r < 0) { 1 } else { r }
 }
 
-// want_fen() -> the position the flags ask for: --fen, else --name's, else the
-// start position.
-def want_fen() -> str {
-    let f = args.get_str("fen", "");
+// The position the flags ask for: --fen, else --name's, else the start position.
+def want_fen(cli: args.Parsed) -> str {
+    let f = args.get_str(cli, "fen", "");
     if (f != "") { return f };
-    let n = args.get_str("name", "");
+    let n = args.get_str(cli, "name", "");
     if (n != "") { return fen_of_name(n) };
     START
 }
 
-// want_depth(d) -> --depth, else d.  Checked here as well as in reset_root, so
-// a bad depth is a message and a non-zero exit rather than a count of nothing.
-def want_depth(d: long) -> long {
-    let v = args.get_long("depth", d);
+// --depth, else d. Checked here as well as in reset_root, so a bad depth
+// is a message and a non-zero exit rather than a count of nothing.
+def want_depth(cli: args.Parsed, d: long) -> long {
+    let v = args.get_long(cli, "depth", d);
     if (v < 1) {
         eputs("perft: --depth " + tostring(v) + " is below 1\n");
         return -1

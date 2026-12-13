@@ -46,6 +46,7 @@ unlexable buffer gets no edits: true
 unknown method -> code -32601
 range formatting -> code -32602
 bad body -> code -32700
+non-object -> code -32600
 no method -> code -32600
 before initialize -> -32002 (want -32002)
 after initialize -> true

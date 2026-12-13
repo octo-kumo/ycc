@@ -3,8 +3,7 @@
 // pointer, an array, a fixed array, an option and a map each hold what they
 // hold behind a header (or an address), so the value inside can be smaller
 // than the alias -- which is the whole reason a record field was allowed to
-// reach back. Before, the one-field wrapper record was the price, and
-// std/json.y still carries a `jobj()` that exists only to satisfy the rule.
+// reach back. Before, a one-field wrapper record was required.
 //
 // What does NOT work is the nesting, not the cycle: a value of one of these
 // types can only be built through a store (`t["a"] = kid;`) or a binding

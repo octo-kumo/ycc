@@ -1,7 +1,7 @@
 // bench/y/jsondoc.y — the json module end to end: build a document, print it,
 // parse it back, and walk the result (strings, arrays, maps, the union Val).
 import json;
-def doc(n: long) -> { str => json.Val } {
+def doc(n: long) -> json.Val {
     let o = json.obj();
     let items = json.arr();
     for i in 0..n {
@@ -9,14 +9,15 @@ def doc(n: long) -> { str => json.Val } {
         e["id"] = json.num(i);
         e["name"] = json.str("item" + tostring(i));
         e["ok"] = json.boolean(i % 2 == 0);
-        items += json.jobj(e);
+        items += json.object(e);
     };
-    o["items"] = json.jarr(items);
-    o
+    o["items"] = json.array(items);
+    json.object(o)
 };
 def run() -> long {
     let text = json.stringify(doc(8000));
-    let back = json.parse(text)!;
-    len(text) + json.node_count(json.jobj(back))
+    if let json.Document back = json.parse(text) { return len(text) + json.node_count(back.value); };
+    exit(1);
+    0
 };
 print(run());

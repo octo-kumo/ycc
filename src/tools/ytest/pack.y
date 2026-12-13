@@ -239,7 +239,17 @@ def stats(path: str, ok: [bool]) -> str {
         let st = body.length;
         if (vnum >= 9 && body.length > 0 && body[0] == 1) { body = lz_decode(body[1:]); };
         if (vnum >= 11 && body.length > 4 && body[0] == 2) { body = lz_decode(body[5:]); };
-        if (name.starts_with("arch.")) {
+        if (name.starts_with("generic.")) {
+            P = 0;
+            let count = num(body, "generic tokens");
+            if (count <= 0 || count > body.length / 4) { return "bad pack: invalid token count in " + name; };
+            for i in 0..count {
+                num(body, "token tag");
+                nstr(body);
+            };
+            if (BAD != "" || P != body.length) { return "bad pack: invalid token stream in " + name; };
+            rows += name + " " + tostring(count) + " tokens";
+        } else if (name.starts_with("arch.")) {
             let a = arch_set(body);
             arch += name.pad_right(16) + " stored " + tostring(st).pad_left(7) + "  decoded " + tostring(body.length).pad_left(7)
                 + "  " + a;
@@ -320,7 +330,7 @@ def main(av: [str]) -> long {
         let pack = payload_of(yt.bytes_of(av[1]), stored);
         if (BAD != "") { eputs("bad pack: " + BAD); return 1; };
         let f = yt.tmp("payload");
-        fs.write_bytes(f, pack);
+        fs.write(f, pack);
         let g = yt.num(yt.sh("gzip -9 -c " + yt.q(f) + " | wc -c").out.trim(), 1);
         let x = yt.num(yt.sh("xz -9 -c " + yt.q(f) + " | wc -c").out.trim(), 1);
         print("stored " + tostring(stored[0]));

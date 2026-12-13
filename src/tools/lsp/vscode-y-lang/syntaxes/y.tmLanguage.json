@@ -153,7 +153,7 @@
       "patterns": [
         {
           "name": "keyword.control.flow.y",
-          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|match|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|packed|bits)\\b"
+          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|defer|try|match|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|packed|bits)\\b"
         },
         {
           "name": "keyword.control.region.y",

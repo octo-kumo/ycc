@@ -310,7 +310,7 @@ read-only methods and \ic{sort}, which keeps the length, are fine.
 \noindent \ic{len(a)} is still the builtin whose argument is an array
 \emph{as such}; \ic{join(xs, sep)} also takes an array but of any element
 type (each element is stringified); \ic{bytes} takes a \ic{str} and gives
-its \ic{[byte]}, while \ic{from\_bytes} and \ic{fs.write\_bytes} take a
+its \ic{[byte]}, while \ic{from\_bytes} and \ic{fs.write} take a
 \ic{[byte]}. There is no free \ic{push} or
 \ic{prepend} function: \ic{+=} and \ic{*=} remain the operator spelling
 of the two ends (Section~\ref{sec:builtins}).

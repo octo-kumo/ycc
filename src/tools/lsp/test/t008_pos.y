@@ -1,7 +1,6 @@
 // pos.y -- the conversion, checked against the cases that break a naive one.
 
 import pos from "../pos.y";
-import json from "../../../y/std/json.y";
 
 def show(label: str, v: Pos) -> str {
     label + " -> " + tostring(v.line) + ":" + tostring(v.character)
@@ -30,7 +29,7 @@ print(show("3-byte at 1:14 (after)", pos.to_lsp(c, 1, 14)));
 // A 4-byte character: U+1F600, which is a SURROGATE PAIR in utf16 -- two code
 // units for one codepoint, and the case that makes a byte offset and a
 // character offset diverge hardest.
-let emoji = from_bytes(json.utf8_put([], 128512));   // U+1F600, 4 bytes
+let emoji = "\xf0\x9f\x98\x80";   // U+1F600, 4 bytes
 let d = "let s = \"" + emoji + "\";\nprint(s);\n";
 print(show("4-byte at 1:11 (before)", pos.to_lsp(d, 1, 11)));
 print(show("4-byte at 1:15 (on it)", pos.to_lsp(d, 1, 15)));

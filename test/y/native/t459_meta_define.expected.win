@@ -1,0 +1,9 @@
+level=42
+default=1
+gone=no
+on=yes
+zero=no
+empty=no
+target=win windows x64 pe
+is=n
+quote=a"b\c

@@ -5,13 +5,14 @@
 // which fails on the spot, and the C twin buffers, so it has to read
 // fclose's return. It did not, and `cycc -o /dev/full` exited 0.
 import fs;
+import io;
 
 // the std function itself, both writers
-print(fs.write_file("/dev/full", "hello\n"));
-print(fs.write_bytes("/dev/full", b"hello"));
+print(io.succeeded(fs.write_text("/dev/full", "hello\n")));
+print(io.succeeded(fs.write("/dev/full", b"hello")));
 
 // and the ordinary case, so the check is not simply refusing everything
 let p = "ynative_t206.txt";
-print(fs.write_file(p, "hello\n"), " ", fs.read_file(p)!);
-print(fs.write_bytes(p + ".bin", b"\x00\x01"), " ", fs.read_bytes(p + ".bin")!);
-print(fs.remove_file(p), " ", fs.remove_file(p + ".bin"));
+print(io.succeeded(fs.write_text(p, "hello\n")), " ", io.text_option(fs.read_text(p))!);
+print(io.succeeded(fs.write(p + ".bin", b"\x00\x01")), " ", io.bytes_option(fs.read(p + ".bin"))!);
+print((fs.remove_file(p) == none), " ", (fs.remove_file(p + ".bin") == none));

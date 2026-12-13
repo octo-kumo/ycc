@@ -155,6 +155,10 @@ def life_walk(st: LifeSt, node: Node) -> void {
         if (k == K.array || k == K.arrrep || k == K.rec || k == K.map || k == K.bstr || k == K.bignum || k == K.slice) {
             life_alloc(st, node, "this allocation");
         } else if (k == K.bin || k == K.un || k == K.narrow) {
+            if (k == K.un) {
+                let u: Un = node;
+                if (u.op == "try" || u.op == "defer") { return; };
+            };
             if (life_ref(life_type(node))) { life_alloc(st, node, "this allocating expression"); };
             if (k == K.bin) {
                 let b: Bin = node;

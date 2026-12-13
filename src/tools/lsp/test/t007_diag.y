@@ -107,7 +107,7 @@ print("good import still checks: " + tostring(len(okimp)) + " (" + okimp[0].msg 
 
 // A by-name import (a std module) is never treated as missing, even though
 // there is no such file next to the document.
-let byname = diag.diagnose("import fs;\nprint(fs.cwd().length);\n", HERE, HERE + "/main.y", "", 0);
+let byname = diag.diagnose("import fs;\nprint(fs.exists(\".\"));\n", HERE, HERE + "/main.y", "", 0);
 print("by-name import: " + tostring(len(byname)));
 
 // The prelude's readline must not read as undefined ────────────────────

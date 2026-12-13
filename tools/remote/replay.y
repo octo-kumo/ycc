@@ -3,13 +3,19 @@
 // them, so a server restarted with the same NONCEFILE must refuse it.
 import net;
 import fs;
+import io;
 import crypto;
 import proto from "../keyserver/proto.y";
 import store from "../keyserver/store.y";
 
-def send(fd: long, r: [byte]) -> [byte]? {
-    if (!proto.send_msg(fd, r)) { return none; };
-    proto.recv_msg(fd)
+def send(host: str, port: long, r: [byte]) -> [byte]? {
+    let result = net.connect(host, port);
+    if let io.Err _ = result { return none; };
+    let c: net.Connected = result;
+    if (!proto.send_msg(c.value, r)) { net.close(c.value); return none; };
+    let reply = proto.recv_msg(c.value);
+    net.close(c.value);
+    reply
 };
 
 def main() -> long {
@@ -27,28 +33,24 @@ def main() -> long {
         let body: [byte] = [];
         body += proto.be32(1);
         body = proto.put_str(body, "replay-probe");
-        let nonce = crypto.random_bytes(16);
+        let random = crypto.random_bytes(16);
+        if let crypto.Failure err = random { eputs(err.error.message + "\n"); return 1; };
+        let nonce: crypto.Bytes = random;
         let mac = crypto.hmac(crypto.hash_sha256(), tk.tokens[0], body);
         let req: [byte] = [];
-        req += nonce;
+        req += nonce.value;
         req += mac;
         req += body;
-        let fd = net.connect_tcp(a[2], port!);
-        if (fd < 0) { eputs("connect failed\n"); return 1; };
-        net.set_timeouts(fd, 30);
-        let r = send(fd, req);
+        let r = send(a[2], port!, req);
         if (r == none) { eputs("send failed\n"); return 1; };
-        if (!fs.write_bytes(a[5], req)) { eputs("cannot save the request\n"); return 1; };
+        if (!io.succeeded(fs.write(a[5], req))) { eputs("cannot save the request\n"); return 1; };
         print("saved\n");
         0
     } else if (a[1] == "send") {
         if (len(a) < 5) { eputs("usage: replay send HOST PORT FILE\n"); return 1; };
-        let b = fs.read_bytes(a[4]);
+        let b = io.bytes_option(fs.read(a[4]));
         if (b == none) { eputs("cannot read the request\n"); return 1; };
-        let fd = net.connect_tcp(a[2], port!);
-        if (fd < 0) { eputs("connect failed\n"); return 1; };
-        net.set_timeouts(fd, 30);
-        let r = send(fd, b!);
+        let r = send(a[2], port!, b!);
         if (r == none) { eputs("no reply\n"); return 1; };
         let resp = r!;
         print(from_bytes(resp[8:]));

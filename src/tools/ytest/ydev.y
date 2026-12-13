@@ -18,10 +18,10 @@
 //   ytest run-parity YCC [N]        `ycc run` == compile and execute (native t*.y)
 //   ytest meta-identity YCC [N]     --emit=source is the identity on a file with no block
 //   ytest mem YCC FILE...           peak RSS of a compile, a `ycc run` and the program
-//
-// Every compiler and program runs under the memory cap (yt.MEM_KB).
 import fs;
+import path;
 import math;
+import algo;
 import sort;
 import yt;
 import yc;
@@ -44,8 +44,9 @@ def secs_since(t0: long) -> str {
 
 def median(xs: [long]) -> long {
     if (xs.length == 0) { return 0; };
-    let s = sort.sort(xs);
-    if (s.length % 2 == 1) { s[s.length / 2] } else { (s[s.length / 2 - 1] + s[s.length / 2]) / 2 }
+    let mid = xs.length / 2;
+    let upper = algo.kth_smallest(xs, mid)!;
+    if (xs.length % 2 == 1) { upper } else { (algo.kth_smallest(xs, mid - 1)! + upper) / 2 }
 };
 
 def fmt1(v: float) -> str {
@@ -73,8 +74,8 @@ def pct(base: long, new: long) -> str {
 // them so a program outside the checkout still resolves its imports.
 def stage(base: str, new: str) -> [str] {
     let d = yt.tmp_dir("stage");
-    fs.copy_file(yc.abs_path(base), d + "/ycc_b");
-    fs.copy_file(yc.abs_path(new), d + "/ycc_n");
+    fs.copy(yc.abs_path(base), d + "/ycc_b");
+    fs.copy(yc.abs_path(new), d + "/ycc_n");
     fs.set_mode(d + "/ycc_b", 0o755);
     fs.set_mode(d + "/ycc_n", 0o755);
     yt.COMPILERS += [d + "/ycc_b", d + "/ycc_n"];
@@ -87,7 +88,7 @@ def bench_progs(self_too: bool) -> [str] {
     r
 };
 
-def name_of(src: str) -> str { if (src.ends_with("/src/y/ycc.y")) { "self" } else { fs.path_stem(src) } };
+def name_of(src: str) -> str { if (src.ends_with("/src/y/ycc.y")) { "self" } else { path.stem(src) } };
 
 // ── corpus-diff ─────────────────────────────────────────────────────────
 //
@@ -225,7 +226,7 @@ def pair_row(rounds: long, b: [str], n: [str], cwd: str) -> [long] {
 /** The joined rows "bench:metric base new" and the score. */
 def bench(base: str, new: str, rounds: long, self_too: bool) -> str {
     let st = stage(base, new);
-    let t = fs.path_dirname(st[0]);
+    let t = path.dirname(st[0]);
     let rows: [str] = [];
     let ratios: [float] = [];
     let notes: [str] = [];
@@ -424,7 +425,7 @@ def ir_count(cc: str, src: str) -> long {
     c.merge = true;
     c.timeout = 900;
     let r = yt.run(c);
-    fs.remove_all(fs.path_dirname(out));
+    fs.remove_all(path.dirname(out));
     if (r.code != 0) { return -1; };
     foreach (l in yt.lines(r.out)) {
         let i = l.index_of("I   refs:");
@@ -443,7 +444,7 @@ def bench_ir(base: str, new: str) -> str {
     let st = stage(base, new);
     let progs = [yc.ROOT + "/src/y/ycc.y"] + bench_progs(false);
     let res = yt.par_map(progs.length * 2, jobs(), (i: long) => tostring(ir_count(st[i % 2], progs[i / 2])));
-    fs.remove_all(fs.path_dirname(st[0]));
+    fs.remove_all(path.dirname(st[0]));
     let out = ["program".pad_right(14) + " " + "Ir_base".pad_left(15) + " " + "Ir_new".pad_left(15) + " " + "delta".pad_left(8)];
     let order: [long] = [];
     for i in 1..progs.length { order += i; };
@@ -451,7 +452,7 @@ def bench_ir(base: str, new: str) -> str {
     foreach (i in order) {
         let a = yt.num(res[2 * i], -1);
         let b = yt.num(res[2 * i + 1], -1);
-        let p = fs.path_basename(progs[i]);
+        let p = path.basename(progs[i]);
         out += p.pad_right(14) + " " + (if (a < 0) { "-" } else { tostring(a) }).pad_left(15) + " "
             + (if (b < 0) { "-" } else { tostring(b) }).pad_left(15) + " " + (if (a > 0 && b >= 0) { pct(a, b) } else { "?" }).pad_left(8);
     };
@@ -593,8 +594,8 @@ def main_check(av: [str]) -> long {
     fs.remove_all(log);
     fs.make_dirs(log);
     let st = stage(base_name, new_name);
-    let t = fs.path_dirname(st[0]);
-    fs.copy_file(yc.CYCC, t + "/cycc");
+    let t = path.dirname(st[0]);
+    fs.copy(yc.CYCC, t + "/cycc");
     fs.set_mode(t + "/cycc", 0o755);
     // a pack-less copy finds std/ and arch/ beside itself
     foreach (d in ["std", "arch"]) {
@@ -783,7 +784,7 @@ def main_fuzz(av: [str]) -> long {
                     seen[sig] = true;
                     found += 1;
                     let f = out + "/" + kind + "-" + tostring(seed) + "-" + tostring(i);
-                    fs.copy_file(w + "/in.y", f + ".y");
+                    fs.copy(w + "/in.y", f + ".y");
                     yt.write(f + ".txt", "seed: mutate " + a + " " + b + " " + tostring(rng) + "\nycc rc=" + tostring(y.code) + "\n" + y.out
                         + "\ncycc rc=" + tostring(c.code) + "\n" + c.out + "\n");
                     print(kind + ": " + f + ".y (ycc rc=" + tostring(y.code) + ", cycc rc=" + tostring(c.code) + ") " + yt.clip(key, 100));
@@ -892,7 +893,7 @@ def main_run_parity(av: [str]) -> long {
     let b = yt.tmp("rp");
     foreach (src in yt.files(nat, "t", ".y")) {
         if (limit == 0 || same + differ < limit) {
-            let base = fs.path_stem(src);
+            let base = path.stem(src);
             let inp = if (fs.is_file(nat + "/" + base + ".stdin")) { nat + "/" + base + ".stdin" } else { "" };
             if (yc.compile(ycc, [], src, b, 120).code == 0) {
                 def go(argv: [str]) -> yt.Res {

@@ -1,413 +1,309 @@
-// json.y -- JSON for Y programs: parse, and print back.
-//
-// `import json;` and call through the namespace (`json.parse`, and the types
-// are `json.Val`, `json.Num` and so on). Nothing here is LSP-specific; the
-// language server in src/tools/lsp/ is one caller among others.
-//
-// THE VALUE TYPE. A JSON value is a `Val`: a number, a string, a bool, null,
-// an array, or an object. An OBJECT is a plain map, `{ str => Val }`, not a
-// wrapper -- so you index one directly, with no function call in the way:
-//
-//     let o = json.obj();
-//     o["thing"] = json.num(1);
-//     o["name"] = json.str("x");
-//     json.stringify(o);
-//
-// A map's value type is pinned by its first entry (see e25_map_value_type.y),
-// so an object must be built through `obj()` and never through a map literal;
-// `{"a": 1, "b": "x"}` does not infer. `obj()` returns an empty map whose value
-// type is already `Val`, so every assignment after it is checked against it.
-//
-// WHY THE WRAPPER EXISTS. Not for recursion any more: a type alias may reach
-// itself through a map, an array or an option as well as through a record field
-//, so `type Json = { str => Json }` is legal on its
-// own. It is INDEXABILITY that keeps objects out of the union -- `o["thing"] = v`
-// on a `Val` would need the object narrowed to its map member first, and a JSON
-// object is addressed that way constantly. So `Val` keeps a record member
-// holding a map, `JObj`, for an object *stored inside* another value, which
-// costs one `jobj(map)`; a top-level object costs nothing, and `stringify` takes
-// the bare map.
-//
-// NUMBERS ARE TEXT. A number holds its literal text, not a number, because Y
-// has no string-to-float conversion at all: `tolong` returns a long and there is
-// no `tofloat` anywhere. So `{"x": 1.5}` parses to a `Num` holding "1.5", which
-// prints back byte for byte. `as_long` gives the integer part; `as_float` does
-// not exist yet.
-//
-// See LSP.md §15 for the full design and its obligations.
-
-// How deep a value may nest. The parser and the printer are both recursive, so
-// a document nested a few thousand deep would run either off the stack; past
-// this they fail cleanly instead.
-const json_depth_max = 200;
-const json_depth_error = "<json: too deep>";
-
-// pretty's canonical member order.
+// A document and each of its children have the same type. Numbers keep
+// their original spelling even when no machine number can represent them.
 import sort;
 
-// Every member needs its OWN shape. A record type is its set of fields, so
-// `Num = { v: str }` and `Str = { v: str }` would be one type: `if let Str` would
-// match a number, and the two arms would overwrite each other. Distinct field
-// names are what makes `if let` able to tell the members apart -- there is no
-// discriminant, no tag, and no `typeof` on a union.
 type Num = { num: str };
 type Str = { s: str };
 type Bool = { b: bool };
 type Null = { nil: long };
 type Arr = { items: [Val] };
-type JObj = { members: { str => Val } };
-type Val = Num | Str | Bool | Null | Arr | JObj;
+type Object = { members: { str => Val } };
+type Val = Num | Str | Bool | Null | Arr | Object;
 
-// ── constructors ────────────────────────────────────────────────────────
-// Each builds the union member through an annotated `let`: the VOID law means
-// the expected type does not reach into an `if`'s arms, so a union value can
-// only be produced by a cast into a position that already declares one.
-
-def obj() -> { str => Val } {
-    let m: { str => Val } = {};
-    m
-}
-
-def arr() -> [Val] {
-    let a: [Val] = [];
-    a
-}
-
-def jobj(o: { str => Val }) -> Val {
-    let v: Val = { members: o };
-    v
-}
-
-def jarr(a: [Val]) -> Val {
-    let v: Val = { items: a };
-    v
-}
-
-def num(n: long) -> Val {
-    let v: Val = { num: tostring(n) };
-    v
-}
-
-def numtext(t: str) -> Val {
-    let v: Val = { num: t };
-    v
-}
-
-def str(s: str) -> Val {
-    let v: Val = { s: s };
-    v
-}
-
-def boolean(b: bool) -> Val {
-    let v: Val = { b: b };
-    v
-}
-
-def nul() -> Val {
-    let v: Val = { nil: 0 };
-    v
-}
-
-// ── reading ─────────────────────────────────────────────────────────────
-
-def keys_of(o: { str => Val }) -> [str] {
-    keys(o)
-}
-
-// The value at `k`, or none. A map read is already an option, so this is the
-// map's own `o[k]` with the type spelled out for a caller holding a `Val`.
-def field(o: Val, k: str) -> Val? {
-    let hit: Val? = none;
-    // `j.members[k]`, read in place. This bound the map to a local first, on
-    // the belief that a field of an `if let`-narrowed binding loses its type
-    // (an old bug report). There is no such bug: the shape that
-    // failed is the `[` of the NEXT line being read as an index of the `if`,
-    // because expressions continue across newlines -- `;` after the block is
-    // the whole fix (docs 03-grammar, "Statements are separated by `;`", and
-    // test/y/native/e175_index_valueless_if.y, which names the shape). The
-    // local was never needed; the type is there.
-    if let JObj j = o { hit = j.members[k]; };
-    hit
-}
-
-// Element `i` of an array, or none. An array read is total -- it does not box
-// into an option the way a map read does -- so the bounds test is here and the
-// value is boxed explicitly.
-def index(a: Val, i: long) -> Val? {
-    let hit: Val? = none;
-    if let Arr x = a {
-        let items = x.items;
-        if (i >= 0 && i < len(items)) { hit = some(items[i]); };
-    };
-    hit
-}
-
-def as_str(v: Val) -> str? {
-    let out: str? = none;
-    if let Str t = v { out = some(t.s); };
-    out
-}
-
-def as_long(v: Val) -> long? {
-    let out: long? = none;
-    // tolong answers long?: a JSON number with a fraction or an exponent is
-    // none here rather than silently truncated, which is what as_long means.
-    if let Num n = v { out = tolong(n.num); };
-    out
-}
-
-def as_bool(v: Val) -> bool? {
-    let out: bool? = none;
-    if let Bool x = v { out = some(x.b); };
-    out
-}
-
-def as_arr(v: Val) -> [Val]? {
-    let out: [Val]? = none;
-    if let Arr a = v { out = some(a.items); };
-    out
-}
-
-// The object as a bare map, for indexing. none when `v` is not an object.
-def as_obj(v: Val) -> { str => Val }? {
-    let out: { str => Val }? = none;
-    if let JObj o = v { out = some(o.members); };
-    out
-}
-
-def is_null(v: Val) -> bool {
-    let r = false;
-    if let Null z = v { r = z.nil == 0; };
-    r
-}
-
-// ── strings ─────────────────────────────────────────────────────────────
-
-// Two lowercase hex digits of a byte value.
-def hex2(c: long) -> str {
-    let d = "0123456789abcdef";
-    let s = "";
-    s += chr(d[c / 16]);
-    s += chr(d[c % 16]);
-    s
-}
-
-// Append one codepoint to `b` as UTF-8. Y's `chr` emits a single byte, `v mod
-// 256` (chr(256) is NUL, chr(8364) is 0xac), so the multi-byte forms have to be
-// built here: 110xxxxx 10xxxxxx, 1110xxxx 10xxxxxx 10xxxxxx,
-// 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx.
-def utf8_put(b: [byte], cp: long) -> [byte] {
-    if (cp < 128) {
-        b += bytes(chr(cp));
-    } else if (cp < 2048) {
-        b += bytes(chr(192 + (cp / 64)));
-        b += bytes(chr(128 + (cp % 64)));
-    } else if (cp < 65536) {
-        b += bytes(chr(224 + (cp / 4096)));
-        b += bytes(chr(128 + ((cp / 64) % 64)));
-        b += bytes(chr(128 + (cp % 64)));
-    } else {
-        b += bytes(chr(240 + (cp / 262144)));
-        b += bytes(chr(128 + ((cp / 4096) % 64)));
-        b += bytes(chr(128 + ((cp / 64) % 64)));
-        b += bytes(chr(128 + (cp % 64)));
-    };
-    b
-}
-// The body of a JSON string, without the quotes: " and \ escaped, the C0 range
-// as \b \f \n \r \t or \u00XX, everything else passed through as UTF-8.
-def escape(s: str) -> str {
-    let out = "";
-    let i = 0;
-    let n = len(s);
-    while (i < n) {
-        let c = byte_at(s, i);
-        if (c == 34) { out += "\\\""; }
-        else if (c == 92) { out += "\\\\"; }
-        else if (c == 8) { out += "\\b"; }
-        else if (c == 9) { out += "\\t"; }
-        else if (c == 10) { out += "\\n"; }
-        else if (c == 12) { out += "\\f"; }
-        else if (c == 13) { out += "\\r"; }
-        else if (c < 32) { out += "\\u00" + hex2(c); }
-        else { out += chr(c); };
-        i = i + 1;
-    };
-    out
-}
-
-// ── printing ────────────────────────────────────────────────────────────
-
-// Compact output: no space after a colon or a comma, which is what every JSON
-// producer emits and what makes stringify(parse(s)) byte-identical to a
-// canonically written s.
-//
-// A number prints as the text it was parsed from, so a float survives.
-def stringify_val(v: Val, depth: long) -> str {
-    let out = "null";
-    if let Num n = v { out = n.num; }
-    if let Str t = v { out = "\"" + escape(t.s) + "\""; }
-    if let Bool x = v {
-        if (x.b) { out = "true"; } else { out = "false"; };
-    }
-    if let Arr a = v {
-        if (depth > json_depth_max) {
-            out = json_depth_error;
-        } else {
-            let parts: [str] = [];
-            let i = 0;
-            let items = a.items;
-            while (i < len(items)) {
-                parts += stringify_val(items[i], depth + 1);
-                i = i + 1;
-            };
-            out = "[" + ",".join(parts) + "]";
-        }
-    }
-    if let JObj o = v { out = stringify_obj(o.members, depth); };
-    out
-}
-
-def stringify(o: { str => Val }) -> str {
-    stringify_obj(o, 0)
-}
-
-def stringify_obj(o: { str => Val }, depth: long) -> str {
-    if (depth > json_depth_max) { return json_depth_error; }
-    let parts: [str] = [];
-    let i = 0;
-    let ks = keys(o);
-    while (i < len(ks)) {
-        let k = ks[i];
-        let got = o[k];
-        if let some(v) = got {
-            parts += "\"" + escape(k) + "\":" + stringify_val(v, depth + 1);
-        };
-        i = i + 1;
-    };
-    "{" + ",".join(parts) + "}"
-}
+type Document = { value: Val };
+type Text = { value: str };
+type Error = { message: str, start: long, end: long };
+type Failure = { error: Error };
+type DocumentResult = Document | Failure;
+type TextResult = Text | Failure;
+type DecodeError = { path: str, expected: str };
+const MAX_DEPTH = 200;
 
 export {
-    Val, Num, Str, Bool, Null, Arr, JObj,
-    obj, arr, jobj, jarr, num, numtext, str, boolean, nul,
-    keys_of, field, index,
-    as_str, as_long, as_bool, as_arr, as_obj, is_null,
-    escape, utf8_put, hex2,
-    stringify, stringify_val, stringify_obj,
-    json_depth_max, json_depth_error
+    Val, Num, Str, Bool, Null, Arr, Object,
+    Document, Text, Error, Failure, DocumentResult, TextResult, DecodeError,
+    parse, stringify, checked_stringify, pretty, escape,
+    object, array, num, real, numtext, str, boolean, nul, obj, arr,
+    field, index, as_str, as_long, as_float, as_bool, as_arr, as_obj, is_null,
+    get_long, get_str, get_arr, same, node_count, max_depth
 };
 
-// ── parsing ─────────────────────────────────────────────────────────────
-//
-// A recursive-descent parser over a cursor. `P` is a record and records are
-// references, so `p.i` advances in the caller's copy too -- that is what lets
-// the descent be a set of small functions with no threading through returns.
-//
-// Every `p_*` returns `none` on failure and leaves the cursor wherever it
-// stopped; the caller does not try to recover. `parse` reports none for the
-// whole document, which is all a caller can act on.
-//
-// THE UNION TRAP, once, in one place: the VOID law means the expected type does
-// not reach into an `if`'s arms, so no expression produces a union value. Every
-// value here is therefore built by calling a constructor (`num`, `str`, ...) or
-// through an annotated `let`, never by returning a record literal from two
-// arms.
+// Typed mutable storage for building a value incrementally.
+def obj() -> { str => Val } { let m: { str => Val } = {}; m }
+def arr() -> [Val] { let a: [Val] = []; a }
 
-type P = { s: str, i: long };
+def object(o: { str => Val }) -> Val { let v: Val = { members: o }; v }
+def array(a: [Val]) -> Val { let v: Val = { items: a }; v }
+def numtext(t: str) -> Val { let v: Val = { num: t }; v }
+def num(n: long) -> Val { numtext(tostring(n)) }
+def str(s: str) -> Val { let v: Val = { s: s }; v }
+def boolean(b: bool) -> Val { let v: Val = { b: b }; v }
+def nul() -> Val { let v: Val = { nil: 0 }; v }
 
-// The value of one hex digit, or -1.
-def hexval(c: long) -> long {
-    let d = -1;
-    if (c >= 48 && c <= 57) { d = c - 48; }
-    if (c >= 97 && c <= 102) { d = c - 97 + 10; }
-    if (c >= 65 && c <= 70) { d = c - 65 + 10; }
-    d
-}
-
-// Skip JSON whitespace: space, tab, LF, CR. Nothing else counts.
-def p_ws(p: P) -> long {
-    let go = true;
-    while (go) {
-        if (p.i < len(p.s)) {
-            let c = byte_at(p.s, p.i);
-            if (c == 32 || c == 9 || c == 10 || c == 13) {
-                p.i = p.i + 1;
-            } else { go = false; }
-        } else { go = false; }
+/** Seventeen significant digits round-trip every finite binary64. The
+ordinary tostring(float) has only six places and loses small values. */
+def real(x: float) -> Val {
+    let text = f"{x:.16e}";
+    let e = index_of(text, "e");
+    if (e < 0) { return numtext(text); };  // nonfinite; not a JSON number
+    // For everyday decimals (e.g. 0.1), omit binary rounding noise only
+    // when the shorter decimal still denotes the very same binary64.
+    if (text[e - 1] != 48 || text[e - 2] != 48) {
+        let short = f"{x:.14e}";
+        let back = decimal_float(short);
+        if (back != none && back! == x) {
+            text = short;
+            e = index_of(text, "e");
+        };
     };
-    p.i
-}
+    let exp = tolong(text[e + 1:])!;
+    let end = e;
+    while (text[end - 1] == 48) { end--; };
+    if (text[end - 1] == 46) { end--; };
+    if (exp == 0) { return numtext(text[:end]); };
+    let first = if (text[0] == 45) { 1 } else { 0 };
+    if (exp >= -6 && exp <= 16) {
+        let digits = text[first:first + 1];
+        if (end > first + 1) { digits += text[first + 2:end]; };
+        let sign = text[:first];
+        let point = exp + 1;
+        if (point <= 0) { return numtext(sign + "0." + "0".repeat(-point) + digits); };
+        if (point >= len(digits)) { return numtext(sign + digits + "0".repeat(point - len(digits))); };
+        return numtext(sign + digits[:point] + "." + digits[point:]);
+    };
+    numtext(text[:end] + "e" + tostring(exp))
+};
 
-def at(p: P) -> long {
+/** A missing member is none; an explicit null is some(nul()). */
+def field(o: Val, k: str) -> Val? {
+    if let Object j = o { return j.members[k]; };
+    none
+};
+
+def index(a: Val, i: long) -> Val? {
+    if let Arr x = a {
+        if (i >= 0 && i < len(x.items)) { return some(x.items[i]); };
+    };
+    none
+};
+
+def as_str(v: Val) -> str? {
+    if let Str t = v { return some(t.s); };
+    none
+};
+
+def as_bool(v: Val) -> bool? {
+    if let Bool x = v { return some(x.b); };
+    none
+};
+
+def as_arr(v: Val) -> [Val]? {
+    if let Arr a = v { return some(a.items); };
+    none
+};
+
+def as_obj(v: Val) -> { str => Val }? {
+    if let Object o = v { return some(o.members); };
+    none
+};
+
+def is_null(v: Val) -> bool {
+    if let Null { nil: _ } = v { return true; };
+    false
+};
+
+def get_long(o: Val, key: str, dflt: long) -> long {
+    if let some(v) = field(o, key) {
+        if let some(n) = as_long(v) { return n; };
+    };
+    dflt
+};
+
+def get_str(o: Val, key: str, dflt: str) -> str {
+    if let some(v) = field(o, key) {
+        if let Str s = v { return s.s; };
+    };
+    dflt
+};
+
+def get_arr(o: Val, key: str) -> [Val]? {
+    if let some(v) = field(o, key) { return as_arr(v); };
+    none
+};
+
+// ── Numbers ─────────────────────────────────────────────────────────────
+
+type Cursor = { s: str, i: long, too_deep: bool };
+
+def at(p: Cursor) -> long {
     if (p.i < len(p.s)) { byte_at(p.s, p.i) } else { -1 }
-}
+};
 
-def lit(p: P, t: str) -> bool {
-    let n = len(t);
-    if (p.i + n > len(p.s)) { return false; }
-    let k = 0;
-    while (k < n) {
-        if (byte_at(p.s, p.i + k) != byte_at(t, k)) { return false; }
-        k = k + 1;
+def digit_end(s: str, i: long) -> long {
+    while (i < len(s) && s[i] >= 48 && s[i] <= 57) { i++; };
+    i
+};
+
+// Return the end of a JSON number, or the complement of the first position
+// where a digit was required. No per-number cursor allocation on output.
+def number_end(s: str, i: long) -> long {
+    if (i < len(s) && s[i] == 45) { i++; };
+    if (i < len(s) && s[i] == 48) { i++; }
+    else {
+        let end = digit_end(s, i);
+        if (end == i) { return ~i; };
+        i = end;
     };
-    p.i = p.i + n;
-    true
-}
-
-// Four hex digits, or -1. Advances past them on success.
-def p_hex4(p: P) -> long {
-    let v = 0;
-    let k = 0;
-    let bad = false;
-    while (k < 4) {
-        if (p.i >= len(p.s)) {
-            bad = true;
-        } else {
-            let d = hexval(byte_at(p.s, p.i));
-            if (d < 0) { bad = true; } else { v = v * 16 + d; p.i = p.i + 1; }
-        }
-        k = k + 1;
+    if (i < len(s) && s[i] == 46) {
+        i++;
+        let end = digit_end(s, i);
+        if (end == i) { return ~i; };
+        i = end;
     };
-    if (bad) { -1 } else { v }
-}
+    if (i < len(s) && (s[i] == 101 || s[i] == 69)) {
+        i++;
+        if (i < len(s) && (s[i] == 43 || s[i] == 45)) { i++; };
+        let end = digit_end(s, i);
+        if (end == i) { return ~i; };
+        i = end;
+    };
+    i
+};
 
-// One \uXXXX, with a surrogate pair folded into one codepoint, appended to
-// `out` as UTF-8. Returns 0, or -1 for an escape that is not well formed -- a
-// short one, a non-hex digit, or a surrogate with no partner. `out` grows in
-// place (arrays are references and `+=` is in place), so the bytes written
-// before a failure are simply abandoned with the rest of the string.
-//
-// utf8_put is what writes the codepoint, because `chr` cannot: it emits one
-// byte, `v mod 256`.
-def p_uescape(p: P, out: [byte]) -> long {
-    let cp = p_hex4(p);
-    if (cp < 0) { return -1; }
-    if (cp >= 55296 && cp < 56320) {
-        // a high surrogate: a \uDC00.. low surrogate must follow
-        let paired = false;
-        if (p.i + 1 < len(p.s) && byte_at(p.s, p.i) == 92 && byte_at(p.s, p.i + 1) == 117) {
-            let save = p.i;
-            p.i = p.i + 2;
-            let lo = p_hex4(p);
-            if (lo >= 56320 && lo < 57344) {
-                cp = 65536 + (cp - 55296) * 1024 + (lo - 56320);
-                paired = true;
-            } else {
-                p.i = save;
-            }
-        }
-        if (!paired) { return -1; }
-    } else if (cp >= 56320 && cp < 57344) {
-        // a low surrogate with no high one before it
-        return -1;
-    }
-    out = utf8_put(out, cp);
-    0
-}
+def valid_number(s: str) -> bool { number_end(s, 0) == len(s) };
 
-// Validate a raw multibyte scalar before copying its unchanged UTF-8 bytes.
-def p_utf8_width(s: str, i: long, first: long) -> long {
+/** Only an integer spelling within the signed 64-bit range. */
+def as_long(v: Val) -> long? {
+    if let Num n = v {
+        let s = n.num;
+        if (len(s) <= 20 && valid_number(s)) { return tolong(s); };
+    };
+    none
+};
+
+def power(base: bigint, n: long) -> bigint {
+    let value = 1n;
+    while (n > 0) {
+        if ((n & 1) != 0) { value = value * base; };
+        n >>= 1;
+        if (n > 0) { base = base * base; };
+    };
+    value
+};
+
+// With more than 53 bits of precision, convert the decimal as an exact
+// rational. No binary64 rounding boundary has 800 significant decimal
+// digits (even the smallest step is 2^-1075). Beyond that only whether
+// the tail is nonzero matters. This bounds the cost even for big inputs.
+def rounded_float(s: str, exponent: long) -> float? {
+    let numerator = 0n;
+    let count = 0;
+    let sticky = false;
+    for i in 0..len(s) {
+        let c = s[i];
+        if (c == 69 || c == 101) { break; };
+        if (c >= 48 && c <= 57 && (count > 0 || c != 48)) {
+            if (count < 800) {
+                numerator = numerator * 10n + (c - 48);
+                count++;
+            } else if (c != 48) { sticky = true; break; };
+        };
+    };
+    let denominator = 1n;
+    let exp10 = exponent + 1 - count;
+    if (exp10 > 0) { numerator = numerator * power(10n, exp10); }
+    else if (exp10 < 0) { denominator = power(10n, -exp10); };
+    // A lower bound on the binary exponent, leaving a guard bit, but
+    // never below half a subnormal. The quotient fits in a signed long.
+    let exp2 = exponent * 3322 / 1000 - 55;
+    if (exp2 < -1075) { exp2 = -1075; };
+    if (exp2 > 0) { denominator = denominator * power(2n, exp2); }
+    else if (exp2 < 0) { numerator = numerator * power(2n, -exp2); };
+    let q = tolong(numerator / denominator)!;
+    sticky = sticky || numerator != denominator * q;
+    while (q >= 18014398509481984) {
+        sticky = sticky || (q & 1) != 0;
+        q >>= 1;
+        exp2++;
+    };
+    let up = (q & 1) != 0 && (sticky || (q & 2) != 0);
+    q >>= 1;
+    exp2++;
+    if (up) { q++; };
+    if (q == 0 || exp2 > 971 || (exp2 == 971 && q == 9007199254740992)) { return none; };
+    let value = tofloat(q)!;
+    // Exact power-of-two scaling, including the last subnormal step.
+    while (exp2 < -32) { value /= 4294967296.0; exp2 += 32; };
+    while (exp2 > 32) { value *= 4294967296.0; exp2 -= 32; };
+    if (exp2 < 0) { value /= (1 << -exp2); } else { value *= (1 << exp2); };
+    some(value)
+};
+
+def decimal_float(s: str) -> float? {
+    let neg = s[0] == 45;
+    let i = if (neg) { 1 } else { 0 };
+    let dot = false;
+    let exponent = 0;
+    let count = 0;
+    let mant = 0;
+    while (i < len(s)) {
+        let c = s[i];
+        if (c == 69 || c == 101) { break; };
+        if (c == 46) { dot = true; }
+        else {
+            if (dot) { exponent--; };
+            if (c != 48 || count > 0) {
+                if (count < 16) { mant = mant * 10 + (c - 48); };
+                count++;
+            };
+        };
+        i++;
+    };
+    if (count == 0) {
+        if (neg) { return some(-1.0 * 0.0); };
+        return some(0.0);
+    };
+    if (i < len(s)) {
+        i++;
+        let minus = s[i] == 45;
+        if (minus || s[i] == 43) { i++; };
+        let e = 0;
+        while (i < len(s) && e <= len(s) + 324) { e = e * 10 + (s[i] - 48); i++; };
+        if (minus) { exponent -= e; } else { exponent += e; };
+    };
+    let scientific = exponent + count - 1;
+    if (scientific > 308 || scientific < -324) { return none; };
+    let value = 0.0;
+    // Both operands exactly representable: one floating operation, one rounding.
+    if (count <= 16 && mant <= 9007199254740992 && exponent >= -22 && exponent <= 22) {
+        let scale = 1.0;
+        let steps = if (exponent < 0) { -exponent } else { exponent };
+        for _ in 0..steps { scale *= 10.0; };
+        value = tofloat(mant)!;
+        if (exponent < 0) { value /= scale; } else { value *= scale; };
+    } else {
+        let rounded = rounded_float(s, scientific);
+        if (rounded == none) { return none; };
+        value = rounded!;
+    };
+    if (neg) { value = -value; };
+    some(value)
+};
+
+/** Finite binary64, including exponent notation. Reject overflow and
+nonzero numbers that underflow to zero rather than silently changing them. */
+def as_float(v: Val) -> float? {
+    if let Num n = v {
+        if (valid_number(n.num)) { return decimal_float(n.num); };
+    };
+    none
+};
+
+// ── Strings ─────────────────────────────────────────────────────────────
+
+// Width of a raw UTF-8 scalar, rejecting overlong forms, surrogates and
+// values outside Unicode. Caller has already handled ASCII.
+def utf8_width(s: str, i: long, first: long) -> long {
     let width = if (first >= 194 && first < 224) { 2 }
         else if (first >= 224 && first < 240) { 3 }
         else if (first >= 240 && first <= 244) { 4 } else { 0 };
@@ -422,612 +318,385 @@ def p_utf8_width(s: str, i: long, first: long) -> long {
     width
 };
 
-// A string body, opening quote already consumed. Returns the decoded bytes.
-def p_string(p: P) -> str? {
-    let out: [byte] = [];
-    let bad = false;
-    let go = true;
-    while (go) {
-        if (p.i >= len(p.s)) {
-            bad = true;
-            go = false;
-        } else {
-            let c = byte_at(p.s, p.i);
-            if (c == 34) {
-                p.i = p.i + 1;
-                go = false;
-            } else if (c == 92) {
-                p.i = p.i + 1;
-                if (p.i >= len(p.s)) {
-                    bad = true;
-                    go = false;
-                } else {
-                    let e = byte_at(p.s, p.i);
-                    p.i = p.i + 1;
-                    if (e == 34) { out += bytes(chr(34)); }
-                    else if (e == 92) { out += bytes(chr(92)); }
-                    else if (e == 47) { out += bytes(chr(47)); }
-                    else if (e == 98) { out += bytes(chr(8)); }
-                    else if (e == 102) { out += bytes(chr(12)); }
-                    else if (e == 110) { out += bytes(chr(10)); }
-                    else if (e == 114) { out += bytes(chr(13)); }
-                    else if (e == 116) { out += bytes(chr(9)); }
-                    else if (e == 117) {
-                        if (p_uescape(p, out) != 0) { bad = true; go = false; }
-                    }
-                    else { bad = true; go = false; }
-                }
-            } else if (c < 32) {
-                // a raw control character is not allowed in a JSON string
-                bad = true;
-                go = false;
-            } else if (c < 128) {
-                out += c;
-                p.i++;
-            } else {
-                let width = p_utf8_width(p.s, p.i, c);
-                if (width == 0) { return none; };
-                for j in 0..width { out += byte_at(p.s, p.i + j); };
-                p.i += width;
-            }
-        }
+def hex4(p: Cursor) -> long {
+    let value = 0;
+    for _ in 0..4 {
+        let c = at(p);
+        value *= 16;
+        if (c >= 48 && c <= 57) { value += c - 48; }
+        else if (c >= 97 && c <= 102) { value += c - 87; }
+        else if (c >= 65 && c <= 70) { value += c - 55; }
+        else { return -1; };
+        p.i++;
     };
-    let r: str? = none;
-    if (!bad) { r = some(from_bytes(out)); };
-    r
-}
+    value
+};
 
-// A number's literal text, validated against JSON's grammar:
-// -?(0|[1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?
-// A leading zero, a bare ".5" or a trailing "1." are all rejected.
-def p_number(p: P) -> str? {
+def unicode_escape(p: Cursor, out: [byte]) -> bool {
+    let cp = hex4(p);
+    if (cp < 0) { return false; };
+    if (cp >= 55296 && cp < 56320) {
+        if (at(p) != 92) { return false; };
+        p.i++;
+        if (at(p) != 117) { return false; };
+        p.i++;
+        let low = hex4(p);
+        if (low < 0) { return false; };
+        if (low < 56320 || low >= 57344) { p.i -= 4; return false; };
+        cp = 65536 + (cp - 55296) * 1024 + (low - 56320);
+    } else if (cp >= 56320 && cp < 57344) { p.i -= 4; return false; };
+    if (cp < 128) { out += cp; }
+    else {
+        if (cp < 2048) { out += 192 + (cp / 64); }
+        else {
+            if (cp < 65536) { out += 224 + (cp / 4096); }
+            else {
+                out += 240 + (cp / 262144);
+                out += 128 + ((cp / 4096) % 64);
+            };
+            out += 128 + ((cp / 64) % 64);
+        };
+        out += 128 + (cp % 64);
+    };
+    true
+};
+
+// Most strings are unescaped: scan for validation but build no byte buffer
+// until the first escape. Keep the cursor on the offending byte on failure.
+def read_string(p: Cursor) -> str? {
+    p.i++;
     let start = p.i;
-    if (at(p) == 45) { p.i = p.i + 1; }
-    if (at(p) == 48) {
-        p.i = p.i + 1;
-    } else {
-        let d = -1;
-        if (at(p) >= 0) { d = hexval(at(p)); }
-        if (d < 1 || d > 9) { return none; }
-        while (at(p) >= 48 && at(p) <= 57) { p.i = p.i + 1; }
-    }
-    if (at(p) == 46) {
-        p.i = p.i + 1;
-        if (!(at(p) >= 48 && at(p) <= 57)) { return none; }
-        while (at(p) >= 48 && at(p) <= 57) { p.i = p.i + 1; }
-    }
-    if (at(p) == 101 || at(p) == 69) {
-        p.i = p.i + 1;
-        if (at(p) == 43 || at(p) == 45) { p.i = p.i + 1; }
-        if (!(at(p) >= 48 && at(p) <= 57)) { return none; }
-        while (at(p) >= 48 && at(p) <= 57) { p.i = p.i + 1; }
-    }
-    let r: str? = none;
-    if (p.i > start) { r = some(p.s[start:p.i]); };
-    r
-}
+    let out: [byte]? = none;
+    while (p.i < len(p.s)) {
+        let c = byte_at(p.s, p.i);
+        if (c == 34) {
+            let end = p.i;
+            p.i++;
+            if (out == none) { return some(p.s[start:end]); };
+            let b = out!;
+            for j in start..end { b += byte_at(p.s, j); };
+            return some(from_bytes(b));
+        };
+        if (c < 32) { return none; };
+        if (c == 92) {
+            if (out == none) { let b: [byte] = []; out = some(b); };
+            let b = out!;
+            for j in start..p.i { b += byte_at(p.s, j); };
+            p.i++;
+            let e = at(p);
+            if (e == 34 || e == 92 || e == 47) { b += e; }
+            else if (e == 98) { b += 8; }
+            else if (e == 102) { b += 12; }
+            else if (e == 110) { b += 10; }
+            else if (e == 114) { b += 13; }
+            else if (e == 116) { b += 9; }
+            else if (e != 117) { return none; };
+            p.i++;
+            if (e == 117 && !unicode_escape(p, b)) { return none; };
+            start = p.i;
+        } else if (c >= 128) {
+            let width = utf8_width(p.s, p.i, c);
+            if (width == 0) { return none; };
+            p.i += width;
+        } else { p.i++; };
+    };
+    none
+};
 
-// `[ ... ]`
-def p_array(p: P, depth: long) -> Val? {
-    let r: Val? = none;
-    if (depth > json_depth_max) { return none; }
-    p.i = p.i + 1;
-    let items: [Val] = [];
-    p_ws(p);
-    if (at(p) == 93) {
-        p.i = p.i + 1;
-        r = some(jarr(items));
-    } else {
-        let bad = false;
-        let go = true;
-        while (go) {
-            p_ws(p);
-            let got = p_value(p, depth + 1);
-            if (got == none) {
-                bad = true;
-                go = false;
-            } else {
-                items += got !;
-                p_ws(p);
-                if (at(p) == 44) {
-                    p.i = p.i + 1;
-                } else if (at(p) == 93) {
-                    p.i = p.i + 1;
-                    r = some(jarr(items));
-                    go = false;
-                } else {
-                    bad = true;
-                    go = false;
-                }
-            }
-        }
-        if (bad) { r = none; }
-    }
-    r
-}
+// ── Parsing ─────────────────────────────────────────────────────────────
 
-// `{ ... }`, built through `obj()` because a map literal would pin its value
-// type to the first entry (see e25_map_value_type.y).
-def p_object(p: P, depth: long) -> Val? {
-    let r: Val? = none;
-    if (depth > json_depth_max) { return none; }
-    p.i = p.i + 1;
-    let members = obj();
-    p_ws(p);
-    if (at(p) == 125) {
-        p.i = p.i + 1;
-        r = some(jobj(members));
-    } else {
-        let bad = false;
-        let go = true;
-        while (go) {
-            p_ws(p);
-            if (at(p) != 34) {
-                bad = true;
-                go = false;
-            } else {
-                p.i = p.i + 1;
-                let k = p_string(p);
-                if (k == none) {
-                    bad = true;
-                    go = false;
-                } else {
-                    p_ws(p);
-                    if (at(p) != 58) {
-                        bad = true;
-                        go = false;
-                    } else {
-                        p.i = p.i + 1;
-                        p_ws(p);
-                        let v = p_value(p, depth + 1);
-                        if (v == none) {
-                            bad = true;
-                            go = false;
-                        } else {
-                            members[k !] = v !;
-                            p_ws(p);
-                            if (at(p) == 44) {
-                                p.i = p.i + 1;
-                            } else if (at(p) == 125) {
-                                p.i = p.i + 1;
-                                r = some(jobj(members));
-                                go = false;
-                            } else {
-                                bad = true;
-                                go = false;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (bad) { r = none; }
-    }
-    r
-}
+def ws(p: Cursor) -> void {
+    while (p.i < len(p.s)) {
+        let c = byte_at(p.s, p.i);
+        if (c != 32 && c != 9 && c != 10 && c != 13) { break; };
+        p.i++;
+    };
+};
 
-// Any JSON value.
-def p_value(p: P, depth: long) -> Val? {
-    let r: Val? = none;
+def literal(p: Cursor, t: str) -> bool {
+    for k in 0..len(t) {
+        if (at(p) != byte_at(t, k)) { return false; };
+        p.i++;
+    };
+    true
+};
+
+def read_value(p: Cursor, depth: long) -> Val? {
     let c = at(p);
     if (c == 34) {
-        p.i = p.i + 1;
-        let s = p_string(p);
-        if (s != none) { r = some(str(s !)); }
-    }
-    if (r == none && (c == 123 || c == 91)) {
-        if (c == 123) { r = p_object(p, depth); } else { r = p_array(p, depth); }
-    }
-    if (r == none && c == 116 && lit(p, "true")) { r = some(boolean(true)); }
-    if (r == none && c == 102 && lit(p, "false")) { r = some(boolean(false)); }
-    if (r == none && c == 110 && lit(p, "null")) { r = some(nul()); }
-    if (r == none && (c == 45 || (c >= 48 && c <= 57))) {
-        let n = p_number(p);
-        if (n != none) { r = some(numtext(n !)); }
-    }
-    r
-}
-
-// ── entry points ────────────────────────────────────────────────────────
-
-// A whole document, as any value.
-def parse_val(s: str) -> Val? {
-    let r: Val? = none;
-    let p = { s: s, i: 0 };
-    p_ws(p);
-    if (p.i >= len(s)) { return none; }
-    let got = p_value(p, 0);
-    if (got != none) {
-        p_ws(p);
-        if (p.i >= len(s)) { r = got; }
+        if let some(t) = read_string(p) { return some(str(t)); };
+    } else if (c == 123 || c == 91) {
+        if (depth >= MAX_DEPTH) { p.too_deep = true; return none; };
+        p.i++;
+        ws(p);
+        if (c == 123) {
+            let m = obj();
+            if (at(p) != 125) {
+                while (true) {
+                    if (at(p) != 34) { return none; };
+                    let k = read_string(p);
+                    if (k == none) { return none; };
+                    ws(p);
+                    if (at(p) != 58) { return none; };
+                    p.i++;
+                    ws(p);
+                    let v = self(p, depth + 1);
+                    if (v == none) { return none; };
+                    m[k!] = v!;
+                    ws(p);
+                    if (at(p) == 125) { break; };
+                    if (at(p) != 44) { return none; };
+                    p.i++;
+                    ws(p);
+                };
+            };
+            p.i++;
+            return some(object(m));
+        };
+        let a = arr();
+        if (at(p) != 93) {
+            while (true) {
+                let v = self(p, depth + 1);
+                if (v == none) { return none; };
+                a += v!;
+                ws(p);
+                if (at(p) == 93) { break; };
+                if (at(p) != 44) { return none; };
+                p.i++;
+                ws(p);
+            };
+        };
+        p.i++;
+        return some(array(a));
+    } else if (c == 116 && literal(p, "true")) { return some(boolean(true)); }
+    else if (c == 102 && literal(p, "false")) { return some(boolean(false)); }
+    else if (c == 110 && literal(p, "null")) { return some(nul()); }
+    else if (c == 45 || (c >= 48 && c <= 57)) {
+        let start = p.i;
+        let end = number_end(p.s, start);
+        if (end < 0) { p.i = ~end; return none; };
+        p.i = end;
+        return some(numtext(p.s[start:end]));
     };
-    r
-}
-
-// A document that must be an object, returned as the bare map so it can be
-// indexed directly -- the common case, and the one the LSP wants.
-def parse(s: str) -> { str => Val }? {
-    let r: { str => Val }? = none;
-    let v = parse_val(s);
-    if (v != none) {
-        let got = as_obj(v !);
-        if (got != none) { r = got; }
-    };
-    r
-}
-
-// As parse, but with the message and the byte offset of the failure. A program
-// that wants to point at the problem in a document it did not author needs both.
-def parse_err(s: str) -> { ok: bool, value: Val?, err: str, at: long } {
-    let p = { s: s, i: 0 };
-    p_ws(p);
-    if (p.i >= len(s)) {
-        return { ok: false, value: none, err: "empty document", at: p.i };
-    }
-    let got = p_value(p, 0);
-    if (got == none) {
-        return { ok: false, value: none, err: "unexpected " + p_show(s, p.i), at: p.i };
-    }
-    p_ws(p);
-    if (p.i < len(s)) {
-        return { ok: false, value: none, err: "trailing " + p_show(s, p.i), at: p.i };
-    }
-    { ok: true, value: got, err: "", at: p.i }
-}
-
-// A short description of the byte at `i`, for an error message.
-def p_show(s: str, i: long) -> str {
-    if (i >= len(s)) { return "end of input"; }
-    let c = byte_at(s, i);
-    if (c >= 32 && c < 127) { return "'" + chr(c) + "'"; }
-    return "byte " + tostring(c)
-}
-
-type Document = { value: Val };
-type ParseFailure = { message: str, start: long, end: long };
-type InputLimit = { max_bytes: long };
-type DocumentResult = Document | ParseFailure | InputLimit;
-
-/** Parse any JSON value within a nonnegative byte budget. Error ranges use
-zero-based byte offsets with an exclusive end. At EOF the range is empty. */
-def parse_bounded(s: str, max_bytes: long) -> DocumentResult {
-    if (max_bytes < 0 || len(s) > max_bytes) {
-        let limit: InputLimit = { max_bytes: max_bytes };
-        return limit;
-    };
-    let parsed = parse_err(s);
-    if (parsed.ok) {
-        let value: Document = { value: parsed.value ! };
-        return value;
-    };
-    let stop = if (parsed.at < len(s)) { parsed.at + 1 } else { parsed.at };
-    let err: ParseFailure = { message: parsed.err, start: parsed.at, end: stop };
-    err
+    none
 };
 
-export {
-    P, hexval, at, lit,
-    parse, parse_val, parse_err, p_show, Document, ParseFailure, InputLimit, DocumentResult, parse_bounded
+def failure(message: str, start: long, end: long) -> Failure {
+    { error: { message: message, start: start, end: end } }
 };
 
-//
-// ── vkind ─────────────────────────────────────────────────────────────────
-//
-// Which union member is this?  1 num, 2 str, 3 bool, 4 null, 5 array,
-// 6 object.  Internal.
-//
-// This exists because `else if let` DOES NOT PARSE in this language -- the
-// parser wants a block after `else` and stops at the `if` -- so a chain of six
-// union cases cannot be written the way it reads.  A discriminator turns each
-// case into its own guarded statement, which does parse.
-//
-// It is written on top of as_long/as_str/as_bool/is_null/as_arr rather than on
-// `if let Num x = v` directly, and that is not a style choice: matching a union
-// member BINDS it, and five of the six bindings would be unused, which is a
-// warning per case and this file has to compile with zero.  The accessors
-// already do the matching and use their own bindings.
-// Is v a Num? NOT `as_long(v) != none`: tolong requires a fully valid input
-// now, so a number with a fraction -- still a Num, still printed as its own
-// text by stringify -- answered none, vkind said "none of the above", and
-// pretty() printed an empty string for it. The question vkind is asking is
-// about the SHAPE, so it asks it about the shape.
-def is_num(v: Val) -> bool {
-    let got = false;
-    if let Num { num: _ } = v { got = true; };
-    got
+/** Parse exactly one value. Error offsets are zero-based byte positions;
+end is exclusive. At EOF the range is empty. Limits apply before parsing. */
+def parse(s: str, max_bytes: long = 9223372036854775807) -> DocumentResult {
+    if (max_bytes < 0) { return failure("negative byte limit", 0, 0); };
+    if (len(s) > max_bytes) { return failure("input exceeds " + tostring(max_bytes) + " bytes", max_bytes, len(s)); };
+    let p = { s: s, i: 0, too_deep: false };
+    ws(p);
+    if (p.i == len(s)) { return failure("empty document", p.i, p.i); };
+    let prefix = "unexpected ";
+    if let some(v) = read_value(p, 0) {
+        ws(p);
+        if (p.i == len(s)) { let doc: Document = { value: v }; return doc; };
+        prefix = "trailing ";
+    };
+    if (p.too_deep) { return failure("nesting limit exceeded", p.i, p.i + 1); };
+    if (p.i == len(s)) { return failure(prefix + "end of input", p.i, p.i); };
+    let c = at(p);
+    let description = if (c >= 32 && c < 127) { "'" + chr(c) + "'" } else { "byte " + tostring(c) };
+    failure(prefix + description, p.i, p.i + 1)
 };
 
-def vkind(v: Val) -> long {
-    let k = 0;
-    if (is_num(v)) {
-        k = 1
-    } else {
-        if (as_str(v) != none) {
-            k = 2
-        } else {
-            if (as_bool(v) != none) {
-                k = 3
-            } else {
-                if (is_null(v)) {
-                    k = 4
-                } else {
-                    if (as_arr(v) != none) {
-                        k = 5
-                    } else {
-                        k = 6
-                    }
-                }
-            }
-        }
-    };
-    k
-}
+// ── Encoding ────────────────────────────────────────────────────────────
 
-// fieldv(o, k) -> Val -- the member at `k`, or null when it is absent.
-//
-// `field` answers `Val?`, and an option of a UNION cannot be narrowed with a
-// pattern (the compiler says so: "cannot match a record pattern against
-// Val?").  `!` unwraps one, and unwrapping `none` TRAPS, so the presence test
-// has to come first.  Callers should use the get_* functions below rather than
-// this; it is here because `same` and `pretty_val` need a `Val` to recurse on.
-def fieldv(o: Val, k: str) -> Val {
-    let out = nul();
-    if let JObj j = o {
-        let hit = j.members[k];
-        if (hit != none) { out = hit ! };
-    };
-    out
-}
+// The compiler's AST exporter escapes syntax but carries non-UTF-8 bytes
+// losslessly. A JSON document instead requires valid UTF-8.
+def escape(s: str) -> str { escaped(s, false) };
 
-// ── parse_bytes ──────────────────────────────────────────────────────────
-//
-// NOT ZERO-COPY, and it would be dishonest to call it that: the bytes become a
-// `str` and go to parse_val, so the copy this function was added to avoid still
-// happens.  What it removes is the CALLER's copy -- network clients each wrote
-// that loop themselves.
-//
-// The zero-copy form is a second parser walking the buffer, wanted when the
-// document IS the socket's receive buffer.  Such callers often never need a
-// DOM at all -- one field and a length, or one field and a comparison -- so an
-// extractive parser is the real gap and `get_*` below is half of it.
-def parse_bytes(b: [byte], len: long) -> Val? {
-    let n = len;
-    if (n > b.length) { n = b.length };
-    let s = "";
+def escaped(s: str, replace_invalid: bool) -> str {
+    let out = "";
+    let start = 0;
     let i = 0;
-    while (i < n) { s = s + chr(b[i]); i = i + 1 };
-    parse_val(s)
-}
+    while (i < len(s)) {
+        let c = byte_at(s, i);
+        if (c >= 32 && c != 34 && c != 92) {
+            if (c < 128 || !replace_invalid) { i++; continue; };
+            let width = utf8_width(s, i, c);
+            if (width != 0) { i += width; continue; };
+        };
+        if (start < i) { out += s[start:i]; };
+        if (c == 34) { out += "\\\""; }
+        else if (c == 92) { out += "\\\\"; }
+        else if (c == 8) { out += "\\b"; }
+        else if (c == 9) { out += "\\t"; }
+        else if (c == 10) { out += "\\n"; }
+        else if (c == 12) { out += "\\f"; }
+        else if (c == 13) { out += "\\r"; }
+        else if (c < 32) {
+            let hex = "0123456789abcdef";
+            out += "\\u00" + chr(hex[c / 16]) + chr(hex[c % 16]);
+        } else { out += "\\ufffd"; };
+        i++;
+        start = i;
+    };
+    if (start == 0) { return s; };
+    if (start < i) { out += s[start:i]; };
+    out
+};
 
-// ── accessors with a default ─────────────────────────────────────────────
-//
-// field/as_long answer `none`, which forces every caller to unwrap or trap.
-// Callers wrote int_of/str_of/arr_of themselves because a config lookup wants a
-// value, not a proof of absence: a missing key in a config file is not an
-// error worth three lines at every call site.
-def get_long(o: Val, key: str, dflt: long) -> long {
-    let out = dflt;
-    let f = field(o, key);
-    if (f != none) {
-        // A number that is not a whole one (a fraction, an exponent, junk)
-        // leaves the caller's default: tolong answers none rather than
-        // truncating, and this function's contract is a long, not an option.
-        if let Num n = f ! {
-            let v = tolong(n.num);
-            if (v != none) { out = v !; };
+type Writer = { parts: [str], width: long, sorted: bool, checked: bool };
+
+def line(w: Writer, depth: long) -> void {
+    if (w.width >= 0) {
+        w.parts += "\n";
+        if (w.width != 0 && depth > 0) { w.parts += " ".repeat(depth * w.width); };
+    };
+};
+
+def quoted(w: Writer, s: str) -> Failure? {
+    if (w.checked) {
+        let i = 0;
+        while (i < len(s)) {
+            let c = byte_at(s, i);
+            if (c < 128) { i++; }
+            else {
+                let width = utf8_width(s, i, c);
+                if (width == 0) { return some(failure("invalid UTF-8", i, i + 1)); };
+                i += width;
+            };
         };
     };
-    out
-}
+    w.parts += "\"";
+    w.parts += escaped(s, !w.checked);
+    w.parts += "\"";
+    none
+};
 
-def get_str(o: Val, key: str, dflt: str) -> str {
-    let out = dflt;
-    let f = field(o, key);
-    if (f != none) {
-        if let Str x = f ! { out = x.s };
+// One traversal for both compact and pretty output. Never emit a raw
+// invalid number or an unquoted depth marker into a JSON document.
+def write_value(w: Writer, v: Val, depth: long) -> Failure? {
+    if let Str t = v { return quoted(w, t.s); };
+    if let Num n = v {
+        if (valid_number(n.num)) { w.parts += n.num; }
+        else if (w.checked) { return some(failure("invalid JSON number", 0, len(n.num))); }
+        else { w.parts += "null"; };
+        return none;
     };
-    out
-}
+    if let Bool b = v {
+        if (b.b) { w.parts += "true"; } else { w.parts += "false"; };
+        return none;
+    };
+    if (is_null(v)) { w.parts += "null"; return none; };
+    if (depth >= MAX_DEPTH) {
+        if (w.checked) { return some(failure("nesting limit exceeded", 0, 0)); };
+        w.parts += "null";
+        return none;
+    };
+    if let Arr a = v {
+        w.parts += "[";
+        for i in 0..len(a.items) {
+            if (i > 0) { w.parts += ","; };
+            line(w, depth + 1);
+            let err = self(w, a.items[i], depth + 1);
+            if (err != none) { return err; };
+        };
+        if (len(a.items) > 0) { line(w, depth); };
+        w.parts += "]";
+    };
+    if let Object o = v {
+        w.parts += "{";
+        let ks = keys(o.members);
+        if (w.sorted) { ks = sort.sort_str(ks); };
+        for i in 0..len(ks) {
+            if (i > 0) { w.parts += ","; };
+            line(w, depth + 1);
+            let key_err = quoted(w, ks[i]);
+            if (key_err != none) { return key_err; };
+            if (w.width >= 0) { w.parts += ": "; } else { w.parts += ":"; };
+            let err = self(w, o.members[ks[i]]!, depth + 1);
+            if (err != none) { return err; };
+        };
+        if (len(ks) > 0) { line(w, depth); };
+        w.parts += "}";
+    };
+    none
+};
 
-def get_arr(o: Val, key: str) -> [Val]? {
-    let out: [Val]? = none;
-    let f = field(o, key);
-    if (f != none) {
-        if let Arr a = f ! { out = some(a.items) };
-    };
-    out
-}
-
-// ── structural comparison ────────────────────────────────────────────────
-//
-// A golden file needs to know whether two documents are the SAME document, and
-// "the same text" is not that: member order is insignificant in JSON, so two
-// printers that disagree about order emit different bytes for equal values.
-// `pretty(..., true)` is the other half of that problem.
-//
-// Recursion is bounded the way the parser's is: a document a few thousand deep
-// runs off the stack otherwise.
-def same(a: Val, b: Val) -> bool {
-    let ka = vkind(a);
-    let eq = ka == vkind(b);
-    if (eq && ka == 1) {
-        if let Num x = a { if let Num y = b { eq = x.num == y.num } }
-    };
-    if (eq && ka == 2) {
-        if let Str x = a { if let Str y = b { eq = x.s == y.s } }
-    };
-    if (eq && ka == 3) {
-        if let Bool x = a { if let Bool y = b { eq = x.b == y.b } }
-    };
-    if (eq && ka == 4) {
-        if let Null x = a { if let Null y = b { eq = x.nil == y.nil } }
-    };
-    if (eq && ka == 5) {
-        if let Arr x = a {
-            if let Arr y = b {
-                eq = x.items.length == y.items.length;
-                let i = 0;
-                while (eq && i < x.items.length) {
-                    eq = same(x.items[i], y.items[i]);
-                    i = i + 1
-                }
-            }
-        }
-    };
-    if (eq && ka == 6) {
-        if let JObj x = a {
-            if let JObj y = b {
-                let kx = keys_of(x.members);
-                let ky = keys_of(y.members);
-                eq = kx.length == ky.length;
-                let i = 0;
-                while (eq && i < kx.length) {
-                    eq = same(fieldv(a, kx[i]), fieldv(b, kx[i]));
-                    i = i + 1
-                }
-            }
-        }
-    };
-    eq
-}
-
-// ── size and depth ───────────────────────────────────────────────────────
-def node_count(v: Val) -> long {
-    let n = 1;
-    let k = vkind(v);
-    if (k == 5) {
-        if let Arr a = v {
-            let i = 0;
-            while (i < a.items.length) {
-                n = n + node_count(a.items[i]);
-                i = i + 1
-            }
-        }
-    };
-    if (k == 6) {
-        if let JObj o = v {
-            let ks = keys_of(o.members);
-            let i = 0;
-            while (i < ks.length) {
-                n = n + node_count(fieldv(v, ks[i]));
-                i = i + 1
-            }
-        }
-    };
-    n
-}
-
-def max_depth(v: Val) -> long {
-    let d = 1;
-    let k = vkind(v);
-    if (k == 5) {
-        if let Arr a = v {
-            let i = 0;
-            let m = 0;
-            while (i < a.items.length) {
-                let c = max_depth(a.items[i]);
-                if (c > m) { m = c };
-                i = i + 1
-            };
-            d = m + 1
-        }
-    };
-    if (k == 6) {
-        if let JObj o = v {
-            let ks = keys_of(o.members);
-            let i = 0;
-            let m = 0;
-            while (i < ks.length) {
-                let c = max_depth(fieldv(v, ks[i]));
-                if (c > m) { m = c };
-                i = i + 1
-            };
-            d = m + 1
-        }
-    };
-    d
-}
-
-// ── canonical serialisation ──────────────────────────────────────────────
-//
-// pretty(v, indent, sorted): stringify with newlines and, when `sorted`, the
-// members in a fixed order.  `sorted` is the point -- a golden file needs a
-// canonical form, and JSON member order is not significant, so an unsorted
-// printer's output depends on map iteration order.
-//
-def sort_keys(ks: [str]) -> [str] { sort.sort_str(ks) }
-
-def indent_of(depth: long, width: long) -> str {
-    let s = "";
-    let i = 0;
-    while (i < depth * width) { s = s + " "; i = i + 1 };
-    s
-}
-
-def pretty_val(v: Val, depth: long, width: long, sorted: bool) -> str {
-    let pad = indent_of(depth, width);
-    let pad1 = indent_of(depth + 1, width);
-    let out = "";
-    let k = vkind(v);
-    if (k == 1) {
-        if let Num x = v { out = x.num }
-    };
-    if (k == 2) {
-        if let Str x = v { out = "\"" + escape(x.s) + "\"" }
-    };
-    if (k == 3) {
-        if let Bool x = v { out = if x.b { "true" } else { "false" } }
-    };
-    if (k == 4) {
-        out = "null"
-    };
-    if (k == 5) {
-        if let Arr a = v {
-            if (a.items.length == 0) {
-                out = "[]"
-            } else {
-                out = "[\n";
-                let i = 0;
-                while (i < a.items.length) {
-                    out = out + pad1
-                    + pretty_val(a.items[i], depth + 1, width, sorted);
-                    if (i + 1 < a.items.length) { out = out + "," };
-                    out = out + "\n";
-                    i = i + 1
-                };
-                out = out + pad + "]"
-            }
-        }
-    };
-    if (k == 6) {
-        if let JObj o = v {
-            let ks = keys_of(o.members);
-            if (sorted) { ks = sort_keys(ks) };
-            if (ks.length == 0) {
-                out = "{}"
-            } else {
-                out = "{\n";
-                let i = 0;
-                while (i < ks.length) {
-                    out = out + pad1 + "\"" + escape(ks[i]) + "\": "
-                    + pretty_val(fieldv(v, ks[i]), depth + 1, width, sorted);
-                    if (i + 1 < ks.length) { out = out + "," };
-                    out = out + "\n";
-                    i = i + 1
-                };
-                out = out + pad + "}"
-            }
-        }
-    };
-    out
-}
+/** Compact JSON, preserving object insertion order and number text. Invalid
+numbers and over-depth subtrees become null; malformed UTF-8 becomes U+FFFD.
+Use checked_stringify to reject those programmatically constructed values. */
+def stringify(v: Val) -> str {
+    let w: Writer = { parts: [], width: -1, sorted: false, checked: false };
+    write_value(w, v, 0);
+    "".join(w.parts)
+};
 
 def pretty(v: Val, indent: long, sorted: bool) -> str {
-    pretty_val(v, 0, indent, sorted)
-}
-
-export {
-    parse_bytes, get_long, get_str, get_arr,
-    same, node_count, max_depth,
-    sort_keys, pretty, pretty_val
+    let w: Writer = { parts: [], width: indent, sorted: sorted, checked: false };
+    write_value(w, v, 0);
+    "".join(w.parts)
 };
+
+/** Report malformed values rather than substituting. Ranges refer to the
+invalid number or string; structural errors have no source bytes. */
+def checked_stringify(v: Val) -> TextResult {
+    let w: Writer = { parts: [], width: -1, sorted: false, checked: true };
+    if let some(err) = write_value(w, v, 0) { return err; };
+    let text: Text = { value: "".join(w.parts) };
+    text
+};
+
+// ── Structural operations ───────────────────────────────────────────────
+
+def equal(a: Val, b: Val, depth: long) -> bool {
+    if let Num n = a { if let Num m = b { return n.num == m.num; }; };
+    if let Str s = a { if let Str t = b { return s.s == t.s; }; };
+    if let Bool x = a { if let Bool y = b { return x.b == y.b; }; };
+    if (is_null(a)) { return is_null(b); };
+    if (depth >= MAX_DEPTH) { return false; };
+    if let Arr x = a {
+        if let Arr y = b {
+            if (len(x.items) != len(y.items)) { return false; };
+            for i in 0..len(x.items) {
+                if (!self(x.items[i], y.items[i], depth + 1)) { return false; };
+            };
+            return true;
+        };
+    };
+    if let Object x = a {
+        if let Object y = b {
+            let ks = keys(x.members);
+            if (len(ks) != len(y.members)) { return false; };
+            foreach (k in ks) {
+                let hit = y.members[k];
+                if (hit == none || !self(x.members[k]!, hit!, depth + 1)) { return false; };
+            };
+            return true;
+        };
+    };
+    false
+};
+
+/** Structural comparison; key order is immaterial, number spelling is not. */
+def same(a: Val, b: Val) -> bool { equal(a, b, 0) };
+
+def measure(v: Val, depth: long, count: bool) -> long {
+    let result = 0;
+    if (depth < MAX_DEPTH) {
+        if let Arr a = v {
+            foreach (item in a.items) {
+                let child = self(item, depth + 1, count);
+                if (count) { result += child; } else if (child > result) { result = child; };
+            };
+        };
+        if let Object o = v {
+            foreach (k in keys(o.members)) {
+                let child = self(o.members[k]!, depth + 1, count);
+                if (count) { result += child; } else if (child > result) { result = child; };
+            };
+        };
+    };
+    result + 1
+};
+
+def node_count(v: Val) -> long { measure(v, 0, true) };
+def max_depth(v: Val) -> long { measure(v, 0, false) };

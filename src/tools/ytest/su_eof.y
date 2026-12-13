@@ -45,10 +45,10 @@ def check(name: str, bin: str) {
     // the second write waits for phase a's count: at a fixed delay it once
     // reached a program still starting, and the two writes read as one stream
     let w = fork {
-        fs.write_file(fifo, "one\ntwo\n");
+        fs.write_text(fifo, "one\ntwo\n");
         let t0 = clock_us();
         while (!yt.has_line(yt.read(out), "2") && clock_us() - t0 < 30000000) { yt.sleep_us(50000); };
-        fs.write_file(fifo, "three\n");
+        fs.write_text(fifo, "three\n");
     };
     let c = yt.cmd([bin]);
     c.stdin = fifo;

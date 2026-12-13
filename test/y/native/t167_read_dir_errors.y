@@ -1,30 +1,30 @@
 // scratch: the harness runs this fixture in a scratch directory (relative paths)
 import fs;
+import io;
 
-// A directory is not a file. read(2) refuses one with EISDIR, which a read
-// loop sees only as end-of-file, so every whole-file reader used to answer
-// "an empty file exists here": read_file("<dir>") was some(""), read_bytes and
-// read_lines were some([])/some([]), and `ycc <a dir>` compiled nothing into
-// an empty executable. They now answer none, like a missing path does.
+// A directory is not an empty file. Each whole-file reader should report
+// an error, even if the target permits opening directories as files.
 
 let dir = ".";
 let base = "ytest_t167";
 print("is_dir ", fs.is_dir(dir), " exists ", fs.exists(dir), " is_file ", fs.is_file(dir));
-print("read_file none ", fs.read_file(dir) == none);
-print("read_bytes none ", fs.read_bytes(dir) == none);
-print("read_lines none ", fs.read_lines(dir) == none);
-print("missing none ", fs.read_file("/no/such/path/at/all") == none);
-print("list_dir ", len(fs.list_dir(dir)!) >= 0);
+print("read_text none ", io.text_option(fs.read_text(dir)) == none);
+print("read none ", io.bytes_option(fs.read(dir)) == none);
+print("read_lines none ", io.strings_option(fs.read_lines(dir)) == none);
+print("missing none ", io.text_option(fs.read_text("/no/such/path/at/all")) == none);
+print("list_dir ", io.strings_option(fs.list_dir(dir)) != none);
 
 // A real file still reads, empty or not: the guard is about directories.
 let path = base + ".txt";
-print("write ", fs.write_file(path, "one\ntwo\n"));
-print("read ", fs.read_file(path)!);
-print("lines ", fs.read_lines(path)!.length);
+print("write ", io.succeeded(fs.write_text(path, "one\ntwo\n")));
+print("read ", io.text_option(fs.read_text(path))!);
+print("lines ", io.strings_option(fs.read_lines(path))!.length);
+let invalid = path + "\x00suffix";
+print("nul ", fs.remove_file(invalid) != none, " ", fs.exists(path), " ", fs.exists(invalid));
 let empty = base + "_empty.txt";
-print("empty ", fs.write_file(empty, ""), " ", fs.read_file(empty)! == "");
-print("make_dir ", fs.make_dir(base + "_dir"));
-print("read the new dir none ", fs.read_file(base + "_dir") == none);
-print("rmdir ", fs.remove_dir(base + "_dir"));
-print("remove ", fs.remove_file(path));
-print("remove ", fs.remove_file(empty));
+print("empty ", io.succeeded(fs.write_text(empty, "")), " ", io.text_option(fs.read_text(empty))! == "");
+print("make_dir ", (fs.make_dir(base + "_dir") == none));
+print("read the new dir none ", io.text_option(fs.read_text(base + "_dir")) == none);
+print("rmdir ", (fs.remove_dir(base + "_dir") == none));
+print("remove ", (fs.remove_file(path) == none));
+print("remove ", (fs.remove_file(empty) == none));

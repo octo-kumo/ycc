@@ -7,6 +7,8 @@
 import audio;
 import snd;
 import ipc;
+import io;
+import net;
 import crypto;
 
 let zero: [byte] = [];
@@ -23,7 +25,9 @@ print(c[0] * 16777216 + c[1] * 65536 + c[2] * 256 + c[3] == c.length - 20);
 print(crypto.hex(snd.name_packet(1, "t"))[40:80]);
 print(snd.create_packet(2, 8000, 3, "x").length, " ", snd.create_packet(2, 8000, 1, "x").length > 0, " ", snd.create_packet(2, 8000, 6, "x").length > 0);
 
-print(ipc.connect_unix("/nonexistent/socket") < 0, " ", ipc.connect_unix("x".lower() + "y".lower()) < 0);
+let missing: io.Err = ipc.connect("/nonexistent/socket");
+let relative: io.Err = ipc.connect("x".lower() + "y".lower());
+print(missing.error.code < 0, " ", relative.error.code < 0);
 
 if (snd.available()) {
     let s = audio.new_sound(22050, 1, 3000);
@@ -32,12 +36,16 @@ if (snd.available()) {
     // the socket itself, where there is a server socket (the system's own output,
     // on Windows, is not one)
     if (snd.server_path() != "") {
-        let fd = ipc.connect_unix(snd.server_path());
-        let sent = ipc.send(fd, a);
-        let got = ipc.wait_readable(fd, 3000);
-        let head = ipc.recv_exact(fd, 20)!;
-        let rest = ipc.recv_some(fd, 4096)!;
-        print("ipc: ", fd >= 0, " ", sent, " ", got, " ", head.length, " ", rest.length > 0, " ", head[4] == 255, " ", ipc.close(fd));
+        let c: net.Connected = ipc.connect(snd.server_path());
+        let peer = c.value;
+        let sent = io.succeeded(io.write_all(net.writer(peer), a));
+        let got: net.Ready = net.wait_readable(peer, 3000);
+        let head: io.Bytes = io.read_exact(net.reader(peer), 20);
+        let rest: [byte] = [0; 4096];
+        let n = net.read(peer, rest, 0, len(rest));
+        let opened = peer.handle >= 0;
+        let closed = net.close(peer);
+        print("ipc: ", opened, " ", sent, " ", got.value, " ", head.value.length, " ", n > 0, " ", head.value[4] == 255, " ", if (closed == none) { 0 } else { closed!.code });
     } else {
         print("ipc: true true true 20 true true 0");
     };

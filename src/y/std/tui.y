@@ -1168,7 +1168,7 @@ def arm_watchdog() -> bool {
     // close(wfd) then fails with EBADF so the child's read never sees EOF and
     // the watchdog silently never fires. rd32 cannot be used here because it
     // takes a [byte] and PIPE_BUF is a [byte; 8] -- Y has no `*[T]`.
-    if (os_call("y_os_pipe", &PIPE_BUF[0]) != 0) {   // pipe(2)
+    if (os_call("y_os_pipe", 0, &PIPE_BUF[0]) != 0) {
         return false;
     };
     let rfd = PIPE_BUF[0] | (PIPE_BUF[1] << 8) | (PIPE_BUF[2] << 16) | (PIPE_BUF[3] << 24);
@@ -1980,13 +1980,12 @@ def key_pending() -> long { buf_len() };
 
 export {
     Size, Surface, Pacer, Fps,
-    // The twenty-seven below were NOT in the API the campaign agreed. They are
-    // here because twenty-six of them are called by an example that vendored
-    // term.y or fb.y, and the twenty-seventh (out_flush) is what term.flush()
-    // was: the surface form of flush() won the name and the output-buffer form
-    // needed one of its own. Measured by listing every term.* and fb.* call site
-    // in the corpus and checking each against this export block.
-    buf_reset, buf_len, buf_at, key_pending,
+    DEFAULT, MAX_COLS, MAX_ROWS, TCGETS, TIOCGWINSZ,
+    ECHO, ECHOE, ICANON, ICRNL, IEXTEN, IFLAG_RAW, ISIG, ISTRIP, IXON, LFLAG_RAW,
+    KEY_DELETE, KEY_DOWN, KEY_END, KEY_ESC, KEY_HOME, KEY_INSERT, KEY_LEFT,
+    KEY_NONE, KEY_PGDN, KEY_PGUP, KEY_RIGHT, KEY_UNKNOWN, KEY_UP,
+    KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8,
+    KEY_F9, KEY_F10, KEY_F11, KEY_F12, nap_us, buf_reset, buf_len, buf_at,
     put_byte, put_num, put_str, put_csi,
     esc_fg, esc_bg, esc_rg, esc_reset, esc_clear, esc_home, esc_cursor,
     sgr_fg, sgr_bg, sgr_rg, sgr_reset,

@@ -1,10 +1,11 @@
 // su_ycc.y -- the built compiler as a program: what it prints, where, and with
 // which exit, compared between ./ycc and the C copy wherever both can run.
 import fs;
+import path;
 import yt;
 import yc;
 
-def base(p: str) -> str { fs.path_basename(p) };
+def base(p: str) -> str { path.basename(p) };
 
 // A compile/run in `dir` (`cwd`), stdout and stderr together.
 def in_dir(dir: str, argv: [str], secs: long) -> yt.Res {
@@ -86,7 +87,7 @@ def via_path(cc: str) {
     let d = yt.tmp_dir("path");
     fs.make_dirs(d + "/work");
     yt.write(d + "/work/prog.y", "import fs;\nprint(fs.exists(\"/\"));\n");
-    let bindir = fs.path_dirname(cc);
+    let bindir = path.dirname(cc);
     let path = yt.env("PATH", "/usr/bin:/bin");
     def try_(name: str, dirs: str, what: str) {
         fs.remove_file(d + "/work/out");
@@ -105,7 +106,7 @@ def via_path(cc: str) {
     // (b) an installed copy with std/ (and arch/, for a pack-less cycc) beside it
     let inst = d + "/install";
     fs.make_dirs(inst);
-    fs.copy_file(cc, inst + "/ycc-installed");
+    fs.copy(cc, inst + "/ycc-installed");
     fs.set_mode(inst + "/ycc-installed", 0o755);
     yt.sh("cp -r " + yt.q(yc.ROOT + "/src/y/std") + " " + yt.q(inst + "/std") + " && cp -r "
         + yt.q(yc.ROOT + "/src/y/arch") + " " + yt.q(inst + "/arch"));
@@ -277,7 +278,7 @@ def fifo_asm(cc: str, out: str) -> long {
     let p = yt.cz(d + "/in.y");
     syscall(259, -100, &p[0], 4480, 0);
     let text = yt.read(yc.ROOT + "/test/y/native/t01_arith.y");
-    let w = fork { fs.write_file(d + "/in.y", text); };
+    let w = fork { fs.write_text(d + "/in.y", text); };
     let c = yt.cmd([cc, "--emit=asm", d + "/in.y", "-o", out]);
     c.timeout = 60 * yt.SCALE;
     let r = yt.run(c);
@@ -462,10 +463,10 @@ def meta_execution_limit() -> void {
 
 def explicit_std_import() -> void {
     let d = yt.tmp_dir("explicit-std");
-    yt.write(d + "/fs.y", "def path_basename(path: str) -> str { \"local\" };\n");
-    yt.write(d + "/t.y", "import std.fs;\nprint(fs.path_basename(\"a/b\"));\n");
+    yt.write(d + "/fs.y", "def exists(name: str) -> bool { false };\n");
+    yt.write(d + "/t.y", "import std.fs;\nprint(fs.exists(\"t.y\"));\n");
     let r = in_dir(d, [yc.YCC, "run", "t.y"], 10);
-    yt.check("import std.fs bypasses a local fs.y", r.code == 0 && r.out == "b\n", yt.clip(r.out, 300));
+    yt.check("import std.fs bypasses a local fs.y", r.code == 0 && r.out == "true\n", yt.clip(r.out, 300));
     yt.write(d + "/t.y", "import std.unknown;\n");
     let bad = in_dir(d, [yc.YCC, "check", "t.y"], 10);
     yt.check("import std rejects an unknown module", bad.code == 1 &&
@@ -661,7 +662,7 @@ def heap_paths(cc: str) {
     let b = in_dir(d, ["./p"], 10).out;
     let c = yc.run_bin(d + "/p", [], "", 10).out;
     let long_ = d + "/" + "x".repeat(90);
-    fs.copy_file(d + "/p", long_);
+    fs.copy(d + "/p", long_);
     fs.set_mode(long_, 0o755);
     let l = yc.run_bin(long_, [], "", 10).out;
     yt.check("heap_used -- same number as ./, by absolute path and a 90-char name (" + tag + "): " + a.trim(),
@@ -747,7 +748,7 @@ def optimization_modes() -> void {
 
 def check_command(cc: str) -> void {
     let dir = yt.tmp_dir("check");
-    yt.write(dir + "/main.y", "import fs;\nlet data = fs.read_file(\"x\");\nprint(data == none);\n");
+    yt.write(dir + "/main.y", "import fs;\nimport io;\nlet data = io.text_option(fs.read_text(\"x\"));\nprint(data == none);\n");
     let good = in_dir(dir, [cc, "check", "main.y"], 15);
     yt.check("check succeeds without writing an executable (" + base(cc) + ")",
         good.code == 0 && !fs.exists(dir + "/a.out"), good.out);

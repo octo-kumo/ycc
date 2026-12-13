@@ -146,7 +146,7 @@ def body() {
     let tb = yt.bytes_of(D + "/bare");
     if (len(tb) > 16) {
         tb[len(tb) - 9] = tb[len(tb) - 9] ^ 1;
-        fs.write_bytes(D + "/bare.bad", tb, 493);
+        fs.write(D + "/bare.bad", tb, 493);
         let tbr = run("bare.bad");
         yt.check("--ob: a changed byte is refused",
             tbr.code == 127 && tbr.out == "",
@@ -243,7 +243,7 @@ def body() {
         if (np > 0 && np <= 8192 && mo > 0 && mo + 8 * np <= len(mb)) {
             let k = 0;
             while (k < 8 * np) { mb[mo + k] = 255; k += 1; };
-            fs.write_bytes(D + "/fum.bad", mb, 493);
+            fs.write(D + "/fum.bad", mb, 493);
             let mbr = run("fum.bad");
             yt.check("image: a changed page MAC is refused at first use",
                 mbr.code == 139 && mbr.out == "",

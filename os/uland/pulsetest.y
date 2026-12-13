@@ -6,6 +6,8 @@
 // to the sum of their samples, an unknown command is refused, and EXIT ends the daemon.
 import ulib;
 import ipc;
+import io;
+import net;
 import snd;
 
 def be32(d: [byte], p: long) -> long {
@@ -14,50 +16,40 @@ def be32(d: [byte], p: long) -> long {
 
 def nap(ms: long) -> void { syscall(7, 0, 0, ms); };
 
-/** One packet from `fd`: the control body, skipping data frames; none at EOF. */
-def read_ctl(fd: long) -> [byte]? {
+/** One command reply, skipping data frames and asynchronous requests. */
+def call(socket: net.Socket, pkt: [byte]) -> [byte]? {
+    if (!io.succeeded(io.write_all(net.writer(socket), pkt))) { return none; };
+    let src = net.reader(socket);
     while (true) {
-        let h = ipc.recv_exact(fd, 20);
+        let h = io.bytes_option(io.read_exact(src, 20));
         if (h == none) { return none; };
-        let n = be32(h!, 0);
-        let body: [byte] = [];
-        if (n > 0) {
-            let b = ipc.recv_exact(fd, n);
-            if (b == none) { return none; };
-            body = b!;
-        };
-        if (be32(h!, 4) == 4294967295 && len(body) >= 10 && be32(body, 1) != 61) { return some(body); };
+        let body = io.bytes_option(io.read_exact(src, be32(h!, 0)));
+        if (body == none) { return none; };
+        if (be32(h!, 4) == 4294967295 && len(body!) >= 10 && be32(body!, 1) != 61) { return body; };
     };
     none
 };
 
-def call(fd: long, pkt: [byte]) -> [byte]? {
-    if (!ipc.send(fd, pkt)) { return none; };
-    read_ctl(fd)
-};
-
-def connect(path: str) -> long {
-    let fd = -1;
-    let tries = 0;
-    while (fd < 0 && tries < 300) {
-        fd = ipc.connect_unix(path);
-        if (fd < 0) { nap(20); };
-        tries = tries + 1;
+def connect(path: str) -> net.Socket? {
+    for i in 0..300 {
+        if let net.Connected c = ipc.connect(path) { return some(c.value); };
+        nap(20);
     };
-    fd
+    none
 };
 
 def open_stream(path: str, rate: long, ch: long) -> snd.Stream? {
-    let fd = connect(path);
-    if (fd < 0) { return none; };
+    let peer = connect(path);
+    if (peer == none) { return none; };
+    let fd = peer!;
     let cookie: [byte] = [];
     let i = 0;
     while (i < 256) { cookie += 0; i = i + 1; };
     let a = call(fd, snd.auth_packet(cookie));
     let n = call(fd, snd.name_packet(1, "pulsetest"));
     let r = call(fd, snd.create_packet(2, rate, ch, "pulsetest"));
-    if (a == none || n == none || r == none || be32(r!, 1) != 2 || len(r!) < 25) { return none; };
-    let s: snd.Stream = { fd: fd, chan: be32(r!, 11), avail: be32(r!, 21), tag: 3, ok: true, rate: rate, channels: ch };
+    if (a == none || n == none || r == none || be32(r!, 1) != 2 || len(r!) < 25) { net.close(fd); return none; };
+    let s: snd.Stream = { socket: peer, device: 0, chan: be32(r!, 11), avail: be32(r!, 21), tag: 3, ok: true, rate: rate, channels: ch };
     some(s)
 };
 
@@ -156,12 +148,12 @@ report("mixed sum", mixed_ok);
 if (!mixed_ok) { puts("  sum " + tostring(sum) + " in " + tostring(frames) + " frames\n"); };
 
 // 3. an unknown command is refused; EXIT ends the daemon
-let fd = connect(path);
+let fd = connect(path)!;
 let e = call(fd, command(99, 7));
 report("unknown command refused", e != none && be32(e!, 1) == 0 && be32(e!, 6) == 7);
 let x = call(fd, command(7, 8));
 report("exit acknowledged", x != none && be32(x!, 1) == 2);
-ipc.close(fd);
+net.close(fd);
 let w = ulib.wait_child();
 report("daemon gone", w == pid);
 exit(0);

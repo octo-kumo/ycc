@@ -4,6 +4,11 @@ text 0:
 open true
 open true
 limit true
-3 abc
+3 true abc
 0
 true true true
+3 abc
+true
+true c
+true
+read -123

@@ -10,6 +10,7 @@
 // no allocator, no collector and no string helper, and --gc=auto/always/never
 // keep the collector exactly when they say.
 import fs;
+import path;
 import yt;
 import yc;
 import deadcode;
@@ -148,7 +149,7 @@ def size_probes(cc: str, tag: str, w: str) {
 };
 
 def one(cc: str) {
-    let tag = "treeshake [" + fs.path_basename(cc) + "]";
+    let tag = "treeshake [" + path.basename(cc) + "]";
     let w = yt.tmp_dir("ts");
     let min = TS + "/minimal.y";
     let m = compile(cc, min, w + "/min");
@@ -189,7 +190,7 @@ def one(cc: str) {
         };
         yt.write(w + "/dead_noimp.y", join(noimp, "\n"));
         compile(cc, w + "/dead_noimp.y", w + "/dead_noimp");
-        yt.say("  [" + fs.path_basename(cc) + "] dead.y " + tostring(yt.size(w + "/dead")) + " bytes (+"
+        yt.say("  [" + path.basename(cc) + "] dead.y " + tostring(yt.size(w + "/dead")) + " bytes (+"
             + tostring(yt.size(w + "/dead") - base) + ", of which " + tostring(yt.size(w + "/dead_noimp") - base)
             + " is its OWN dead code)");
     } else {

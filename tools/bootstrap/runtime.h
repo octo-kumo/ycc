@@ -224,28 +224,76 @@ static Yv *cg_un(const char *op, Yv *a) {
 
 #include <unistd.h>
 #include <errno.h>
-#ifdef _WIN32
-static Yv *cg_exec(Yv *command) {
-    return yv_long((ylong)_spawnlp(_P_WAIT,"cmd.exe","cmd.exe","/d","/s","/c",command->u.s.p,NULL));
-}
-#else
+#ifndef _WIN32
 #include <sys/wait.h>
-static Yv *cg_exec(Yv *command) {
+#endif
+#include <sys/stat.h>
+
+static Yv *cg_io_status(const char *op, int ok) {
+    if (ok) return yv_none();
+    int code = errno ? errno : EIO;
+    return yr(2,"operation",ys_cstr(op),"code",yv_long(-code));
+}
+
+static Yv *cg_io_result(const char *op, Yv *value) {
+    if (yv_is_none(value)) return yr(1,"error",cg_io_status(op,0));
+    return yr(1,"value",value);
+}
+
+static Yv *cg_written(int ok, const Yv *data) {
+    return cg_io_result("write",ok ? yv_long(yv_len(data)) : yv_none());
+}
+
+static Yv *cg_open(Yv *name, Yv *how) {
+    Yv *fd = fs_open_file(name,how);
+    return cg_io_result("open",yv_l(fd) < 0 ? yv_none() : yr(1,"fd",fd));
+}
+
+static Yv *cg_close(Yv *file) {
+    ylong fd = yv_l(cg_field(file,"fd"));
+    if (fd < 0) return yv_none();
+    yr_set(file,"fd",yv_long(-1));
+    return cg_io_status("close",yv_truth(fs_close_file(fd)));
+}
+
+static Yv *cg_mode(Yv *path, int follow) {
+    struct stat st;
+    ylong bits = follow ? (stat(path->u.s.p,&st) == 0 ? (ylong)st.st_mode : -1)
+                        : fs_path_mode_itself(path);
+    return cg_io_result("stat",bits < 0 ? yv_none() : yv_long(bits));
+}
+
+static Yv *cg_cwd(void) {
+    char dir[4096];
+    return cg_io_result("cwd",getcwd(dir,sizeof(dir)) ? ys_cstr(dir) : yv_none());
+}
+
+/* The bootstrap compiler uses only the inherited-stdio shell command. */
+static Yv *cg_run_shell(Yv *command) {
+    ylong code = -1, sig = 0;
+    const char *op = "spawn";
+#ifdef _WIN32
+    code = (ylong)_spawnlp(_P_WAIT,"cmd.exe","cmd.exe","/d","/s","/c",command->u.s.p,NULL);
+    if (code < 0) goto failed;
+#else
     pid_t pid = fork();
-    if (pid < 0) return yv_long(-1);
+    if (pid < 0) goto failed;
     if (pid == 0) {
-        char *args[] = {"/bin/sh", "-c", command->u.s.p, NULL};
-        char *environment[] = {NULL};
-        execve(args[0], args, environment);
+        execl("/bin/sh", "/bin/sh", "-c", command->u.s.p, (char *)NULL);
         _exit(127);
     }
     int status;
+    op = "wait";
     while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) return yv_long(-1);
+        if (errno != EINTR) goto failed;
     }
-    return yv_long(WIFEXITED(status) ? WEXITSTATUS(status) : -1);
-}
+    if (WIFEXITED(status)) code = WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) sig = WTERMSIG(status);
 #endif
+    return yr(1,"value",yr(2,"code",yv_long(code),"signal",yv_long(sig)));
+failed:
+    return yr(1,"error",yr(2,"operation",ys_cstr(op),"code",yv_long(-errno)));
+}
 typedef struct CgBuffer { Yv *array; unsigned char *data; size_t n, stride; struct CgBuffer *next; } CgBuffer;
 static CgBuffer *cg_buffers;
 static void cg_buffer_copy(CgBuffer *p, int from_kernel) {

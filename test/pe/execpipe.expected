@@ -5,16 +5,14 @@ before
 1
 after
 [hello
-]
+] 0
 [apple
 fig
 pear
-]
-3
+] 0
 6
 [a
 b
 ]
-0
-5
-[]
+true
+[] 513

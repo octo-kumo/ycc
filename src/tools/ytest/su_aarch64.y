@@ -1,6 +1,8 @@
 // AArch64 cross target: the native corpus, with the same output/exit/warning
 // checks, run by qemu-user. Only fixtures explicitly tied to x86 are skipped.
 import fs;
+import io;
+import path;
 import yt;
 import yc;
 import su_native;
@@ -27,7 +29,7 @@ def driver() {
         yt.check("AArch64 driver accepts target", c.code == 0, yt.clip(c.out, 200));
         let seed = yc.compile(yc.CYCC, flags, src, dir + "/seed", 30);
         yt.check("C and Y emit identical AArch64 images", seed.code == 0 && yt.same_file(bin, dir + "/seed"), yt.clip(seed.out, 200));
-        let b = fs.read_bytes(bin);
+        let b = io.bytes_option(fs.read(bin));
         if (b == none || b!.length < 120) { yt.fail("AArch64 ELF", "missing image"); continue; };
         let image = b!;
         yt.check("ELF64 little-endian EM_AARCH64", image[4] == 2 && image[5] == 1 && image[18] == 183 && image[19] == 0, "wrong ELF header");
@@ -73,7 +75,7 @@ def driver() {
 def packing() {
     let dir = yt.tmp_dir("arm-pack");
     let src = dir + "/probe.y";
-    yt.write(src, "import fs;\nlet a = argv(); print(a[1], \":\", fs.getenv(\"Y_ARM_PACK\")!); exit(7);\n");
+    yt.write(src, "import env;\nlet a = argv(); print(a[1], \":\", env.get(\"Y_ARM_PACK\")!); exit(7);\n");
     let plain = dir + "/plain";
     let c = yc.compile(yc.YCC, ["--target=linux", "--arch=aarch64"], src, plain, 30);
     yt.check("pack payload compiles", c.code == 0, c.out);
@@ -82,7 +84,7 @@ def packing() {
             let bin = dir + "/packed";
             let flags = if (input == src) { ["--target=linux", "--arch=aarch64"] } else { [] };
             let r = yc.compile(yc.YCC, flags + ["--pack=" + method], input, bin, 30);
-            yt.check("pack " + method + " " + fs.path_basename(input), r.code == 0, r.out);
+            yt.check("pack " + method + " " + path.basename(input), r.code == 0, r.out);
             if (r.code == 0 && yt.have(emulator())) {
                 let cmd = yt.cmd([emulator(), bin, "arg"]);
                 cmd.env = ["Y_ARM_PACK=value"];
@@ -190,11 +192,11 @@ def cases() -> [yt.Case] {
         yt.case_of("aarch64", "sealed keys", () => sealed_keys()),
         yt.case_of("aarch64", "hosted", () => hosted())];
     foreach (f in yt.files(ADIR, "t", ".y")) {
-        let base = fs.path_stem(f);
+        let base = path.stem(f);
         cs += yt.case_of("aarch64", base, () => fixture(f, base));
     };
     foreach (f in yt.files(yc.ROOT + "/test/aarch64", "t", ".y")) {
-        let base = fs.path_stem(f);
+        let base = path.stem(f);
         cs += yt.case_of("aarch64", base, () => {
             su_native.DIR = yc.ROOT + "/test/aarch64";
             yc.port_check(f, ["--target=linux", "--arch=aarch64"], "AArch64 C/Y parity", false);

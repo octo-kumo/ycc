@@ -3,7 +3,7 @@
 //   import httpc;
 //
 //   if (httpc.get(port, "/api/stats") != 200) { ... };
-//   let v = json.parse_bytes(httpc.buf()[0:httpc.body_len], httpc.body_len);
+//   let v = json.parse(from_bytes(httpc.buf[httpc.body_off:httpc.body_off + httpc.body_len]));
 //
 // One request per call, one connection, `Connection: close`: the whole
 // response lands in this module's own 64 KiB buffer and the results are
@@ -13,14 +13,10 @@
 //
 // ── why not std `http.get` ───────────────────────────────────────────
 //
-// It works, and --self-test uses it to cross-check this client byte for
-// byte. But it costs **about 42 KiB of heap per request**, measured on the
-// pinned compiler: 200 requests through an http.session() grew heap_used()
-// by 8 352 536 bytes, and 20 through http.get() by 851 200. Nothing is
-// ever freed, so a dashboard polling at 10 fps would exhaust the 3.5 GiB
-// cap in under an hour. Both numbers are reproduced by --self-test, which
-// prints them, and the std client stays the honest, obvious choice for a
-// one-shot request.
+// The std client streams the response, but still builds a request, parsed
+// headers and a response record per poll. This example reuses one fixed
+// buffer even for the headers. --self-test cross-checks the response and
+// measures the heap cost of materializing the std client's body.
 //
 // ── the buffer convention ────────────────────────────────────────────
 //

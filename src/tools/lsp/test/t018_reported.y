@@ -28,6 +28,7 @@
 // methods are offered for whatever happened to be before the dot.
 
 import fs;
+import io;
 import json;
 import serve from "../serve.y";
 import dispatch from "../dispatch.y";
@@ -114,7 +115,7 @@ def did_open() -> { str => json.Val } {
     td["version"] = json.num(1);
     td["text"] = json.str(SRC);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
+    p["textDocument"] = json.object(td);
     p
 }
 
@@ -125,16 +126,16 @@ def at(line: long, ch: long) -> json.Val {
     let td = json.obj();
     td["uri"] = json.str(URI);
     let p = json.obj();
-    p["textDocument"] = json.jobj(td);
-    p["position"] = json.jobj(posn);
-    json.jobj(p)
+    p["textDocument"] = json.object(td);
+    p["position"] = json.object(posn);
+    json.object(p)
 }
 
 def ask(st: State, id: long, method: str, p: json.Val) -> json.Val {
     let raw = dispatch.doc_request(st, json.num(id), method, serve.params_of(p));
     let got = json.parse(raw);
     let out = json.nul();
-    if is_some(got) { out = json.jobj(got!); };
+    if let json.Document doc = got { out = doc.value; };
     serve.field_of(serve.members_of(out), "result")
 }
 
@@ -299,7 +300,7 @@ print("-- 5. the TextMate grammar orders strings before comments");
 // the `//` inside the string literal on line 19 starts before the string's own
 // quote and wins, and half a string is painted as a comment. Asserted on the
 // file's text because the property is the ORDER.
-let gtext = fs.read_file(GRAMMAR);
+let gtext = io.text_option(fs.read_text(GRAMMAR));
 if (is_some(gtext)) {
     let gi = where(gtext!, "\"#strings\"");
     let gc = where(gtext!, "\"#comments\"");

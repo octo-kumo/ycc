@@ -11,11 +11,12 @@
 // recompiles that package only, an interface change its importers too; a
 // damaged object, or one another compiler wrote, is rebuilt; a fresh build
 // gives the same bytes as a cached one, and the C copy the same as ycc; inside
-// a package, std modules, relative imports, its src roots, argv and exec work;
+// a package, std modules, relative imports, its src roots, argv and process work;
 // -g reaches the packages; errors and warnings name their file;
 // every manifest, graph and command-line error; git dependencies are fetched,
 // pinned in y.lock, and vendored. Each numbered section is a case of its own.
 import fs;
+import path;
 import yt;
 import yc;
 
@@ -23,12 +24,12 @@ let D = "";
 
 def ycc_bin() -> str { yc.abs_path(yt.env("YSELF", yc.YCC)) };
 
-def mk(path: str, text: str) {
-    fs.make_dirs(fs.path_dirname(path));
-    yt.write(path, text);
+def mk(file: str, text: str) {
+    fs.make_dirs(path.dirname(file));
+    yt.write(file, text);
 };
 
-def append(path: str, text: str) { fs.append_file(path, text); };
+def append(path: str, text: str) { fs.append_text(path, text); };
 
 def edit(path: str, from: str, to: str) { yt.write(path, yt.read(path).replace(from, to)); };
 
@@ -114,7 +115,7 @@ def agree(name: str, dir: str, args: [str]) {
         if (fs.is_file(save + "/" + f) && !yt.same_file(save + "/" + f, dir + "/build/" + f)) { bad += " " + f + " differs;"; };
     };
     foreach (f in yt.files(save + "/obj", "", ".yo")) {
-        let n = fs.path_basename(f);
+        let n = path.basename(f);
         if (obj_body(f) != obj_body(dir + "/build/obj/" + n)) { bad += " obj/" + n + " differs;"; };
     };
     fs.remove_all(save);
@@ -128,7 +129,7 @@ def fails_cmd(cmd: str, name: str, want: str, dir: str, args: [str]) {
         let r = in_dir(cc, dir, [cmd] + args);
         let lines = yt.lines(r.out);
         let tail3 = join(lines[if (lines.length > 3) { lines.length - 3 } else { 0 }:], "|");
-        yt.check(name + " (" + fs.path_basename(cc) + ")", r.code == 1 && last_line(r.out) == want,
+        yt.check(name + " (" + path.basename(cc) + ")", r.code == 1 && last_line(r.out) == want,
             "exit " + tostring(r.code) + ", want: " + want + "  got: " + tail3);
     };
 };
@@ -188,7 +189,7 @@ def diamond() {
     runs("and the program still runs", APP_OUT, app + "/build/app", []);
     let app2 = yt.bytes_of(app + "/build/app");
     let cyo = yt.bytes_of(app + "/build/obj/c.yo");
-    fs.write_bytes(app + "/build/obj/c.yo", cyo[0:30]);
+    fs.write(app + "/build/obj/c.yo", cyo[0:30]);
     yt.write(app + "/build/obj/a.yo", "garbage\n");
     same_text("a damaged object is rebuilt", "compiling c\ncompiling a\nbuilt build/app\nbuilt build/tool", yb(ycc_bin(), app, []).out);
     let object_text = yt.read(app + "/build/obj/c.yo");
@@ -216,7 +217,7 @@ def diamond() {
     let off = from_bytes(ob).index_of("hello");
     if (off >= 0) {
         ob[off + 1] = 72;
-        fs.write_bytes(yo, ob);
+        fs.write(yo, ob);
         same_text("a flipped byte inside an object is rebuilt", "compiling c\nbuilt build/app\nbuilt build/tool",
             yb(ycc_bin(), app, []).out);
         runs("and the program still prints what it should", APP_OUT, app + "/build/app", []);
@@ -287,13 +288,13 @@ def optional_fields() {
     agree("optional fields", o + "/app", []);
 };
 
-// ── 4. inside a package: std, relative and root imports; argv, exec ─────
+// ── 4. inside a package: std, relative and root imports; argv, process ──
 def inside() {
     let q = D + "/p2";
     mk(q + "/u/y.toml", "[package]\nname = \"u\"\nlib = \"src/u.y\"\nsrc = [\"src\", \"more\"]\ndescription = \"utilities\"\n");
-    mk(q + "/u/src/u.y", "import struct;\nimport helper from \"./helper.y\";\nimport extra;\n"
+    mk(q + "/u/src/u.y", "import struct;\nimport process;\nimport helper from \"./helper.y\";\nimport extra;\n"
         + "def first_arg() -> str { let a = argv(); if (len(a) > 1) { a[1] } else { \"none\" } };\n"
-        + "def run(cmd: str) -> long { exec(cmd) };\ndef h() -> long { helper.hval() + extra.xval() };\n"
+        + "def run(cmd: str) -> void { region { process.run(process.shell(cmd)); } };\ndef h() -> long { helper.hval() + extra.xval() };\n"
         + "def packed() -> long { len(struct.u32be(7)) };\n");
     mk(q + "/u/src/helper.y", "def hval() -> long { 40 };\n");
     mk(q + "/u/more/extra.y", "def xval() -> long { 2 };\n");
@@ -309,7 +310,7 @@ def inside() {
     } else {
         yt.fail("a project with imports inside its packages builds", yt.clip(b.out, 300));
     };
-    runs("std, relative and root imports, argv and exec inside a package", "xyz 42 43 4\nran", app + "/build/app", ["xyz"]);
+    runs("std, relative and root imports, argv and process inside a package", "xyz 42 43 4\nran", app + "/build/app", ["xyz"]);
     agree("imports inside packages", app, []);
     agree("imports inside packages, -g", app, ["-g"]);
     if (yt.have("addr2line") && yt.have("nm")) {

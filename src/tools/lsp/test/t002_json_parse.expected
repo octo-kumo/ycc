@@ -72,21 +72,17 @@ b" -> false
 "{"a": 1} extra" -> false
 "[1, 2] junk" -> false
 "+" -> false
-false
 unexpected '}'
-6
-false
+6:7
 trailing 't'
-9
-false
+9:10
 empty document
-true
-17
+0:0
 {"k":[1,"two"]}
 {"a":1,"b":[1,2],"c":{"d":null},"e":"x","f":true,"g":1.5}
 {"a":1,"b":[1,2],"c":{"d":null},"e":"x","f":true,"g":1.5}
 true
 false
-false
+true
 {"a":3,"b":2}
 [a, b]

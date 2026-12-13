@@ -10,6 +10,7 @@
 // the reader to ignore warnings is how the no-warning rule erodes), and each
 // build passes.
 import fs;
+import path;
 import yt;
 import yc;
 import pty;
@@ -31,11 +32,11 @@ def build(suite: str, cc: str) -> str {
     c.timeout = 600 * yt.SCALE;
     let r = yt.run(c);
     if (r.code != 0 || !fs.is_file(bin)) {
-        yt.fail(suite + ": " + fs.path_basename(cc) + " did not build it", yt.clip(r.out, 300));
+        yt.fail(suite + ": " + path.basename(cc) + " did not build it", yt.clip(r.out, 300));
         return "";
     };
     if (r.out != "") {
-        yt.fail(suite + ": " + fs.path_basename(cc) + " compiled it with a diagnostic", yt.clip(r.out, 300));
+        yt.fail(suite + ": " + path.basename(cc) + " compiled it with a diagnostic", yt.clip(r.out, 300));
         return "";
     };
     bin
@@ -44,7 +45,7 @@ def build(suite: str, cc: str) -> str {
 def tail(s: str, n: long) -> str { yt.clip(if (s.length > n) { s[s.length - n:] } else { s }, n) };
 
 def run_suite(suite: str, cc: str) -> bool {
-    let label = fs.path_basename(cc);
+    let label = path.basename(cc);
     let bin = build(suite, cc);
     if (bin == "") { return false; };
     let c = yt.cmd([bin]);
@@ -91,10 +92,10 @@ def term() {
             c.timeout = 300;
             let r = yt.run(c);
             if (r.code != 0) {
-                yt.fail("term_test: " + fs.path_basename(cc) + " on a pty exited " + tostring(r.code), tail(r.out, 400));
+                yt.fail("term_test: " + path.basename(cc) + " on a pty exited " + tostring(r.code), tail(r.out, 400));
                 ok = false;
             } else if (!r.out.contains(marker("term_test"))) {
-                yt.fail("term_test: " + fs.path_basename(cc) + " on a pty printed no PASS marker", tail(r.out, 400));
+                yt.fail("term_test: " + path.basename(cc) + " on a pty printed no PASS marker", tail(r.out, 400));
                 ok = false;
             };
         };

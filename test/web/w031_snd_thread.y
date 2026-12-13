@@ -5,6 +5,7 @@
 // samples are not silent, then removes it.
 import audio;
 import fs;
+import io;
 import snd;
 
 def sleep_ms(ms: long) -> void {
@@ -47,7 +48,7 @@ print("done ", done);
 print("main ticks > 0 ", ticks > 0);
 print("bytes ", bytes);
 
-let b = fs.read_bytes(path);
+let b = io.bytes_option(fs.read(path));
 if (b == none) {
     print("wav missing");
 } else {
@@ -63,5 +64,5 @@ if (b == none) {
     print("wav complete ", le32(d, 40) == bytes && d.length == 44 + bytes);
     print("wav rate ", le32(d, 24), " channels ", le16(d, 22));
     print("wav nonsilent ", nz > 0);
-    print("wav remove ", fs.remove_file(path));
+    print("wav remove ", (fs.remove_file(path) == none));
 };

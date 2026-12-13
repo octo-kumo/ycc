@@ -11,6 +11,8 @@ import tov from "./target_overlay.y";
 import lexer from "./lexer.y";
 import source_diag from "./source_diag.y";
 import fs;
+import env;
+import io;
 
 let res_pkgs: [str] = [];
 let res_roots: [str] = [];
@@ -35,7 +37,7 @@ let tov_root_ov = "";
 let tov_root_ov_path = "";
 
 def source_path(path: str) -> str {
-    norm_path(if (path[:1] == "/") { path } else { fs.cwd() + "/" + path })
+    norm_path(if (path[:1] == "/") { path } else { io.text_option(env.cwd())! + "/" + path })
 };
 
 def set_source_overlay(path: str, text: str) {
@@ -46,7 +48,7 @@ def set_source_overlay(path: str, text: str) {
 def source_read(path: str) -> str? {
     if (res_overlay_path != "" && source_path(path) == res_overlay_path) {
         some(res_overlay_text)
-    } else { fs.read_file(path) }
+    } else { io.text_option(fs.read_text(path)) }
 };
 // ── native import resolution ───────────────────────────────────────────
 
@@ -73,8 +75,7 @@ def native_resolve_pk(src: str, base_dir: str, root: str, pkgs: [str], roots: [s
     resolve_unit(src, base_dir, 0, root)
 };
 
-// `std` lists the std units the program links, in link order: prelude,
-// exec, str, rt (std_units compiles them).
+// `std` lists the std units the program links, dependency first.
 def resolve_unit(src: str, base_dir: str, depth: long, root: str) -> Resolved {
     res_used = [];
     res_std_lib = [];
@@ -113,27 +114,12 @@ def resolve_unit(src: str, base_dir: str, depth: long, root: str) -> Resolved {
     mods += r.smods;
     let origin = { files: files, nuser: len(files), file: r.ofile, line: r.oline, mods: mods };
     let pn = prelude_names();
-    let xn = exec_names();
-    let seen = words_seen(rsrc, pn + xn + str_names());
-    let px = len(pn) + len(xn);
-    let want_prelude = seen_any(seen, 0, len(pn), 1);
-    let want_exec = false;
-    if (seen_any(seen, len(pn), px, 1)) {
-        want_exec = true;
-        want_prelude = true;
-    }
-    let std: [str] = [];
-    if (!target_is_kernel()) {
-        if (want_prelude) { std += "prelude"; }
-        if (want_exec) { std += "exec"; }
-    };
-    std += "str";
-    // The runtime library (std/rt.y) is linked into EVERY program:
-    // generated code calls into it by fixed label (`call y_print_long`),
-    // so there is no name to test for. Unused helpers cost nothing in the
-    // output -- prune_bodies drops them at link time.
-    std += "rt";
+    let seen = words_seen(rsrc, pn);
     let want: [str] = [];
+    if (seen[len(pn) + 1] != 0 && !("json" in mods)) {
+        want += "json";
+        if (!("json" in res_used)) { res_used += "json"; };
+    };
     let li = 0;
     while (li < len(res_std_lib)) {
         if (index_of(rsrc, res_std_lib[li] + ".") >= 0 && !name_in(want, res_std_lib[li])) {
@@ -155,6 +141,14 @@ def resolve_unit(src: str, base_dir: str, depth: long, root: str) -> Resolved {
         };
         wi = wi + 1;
     };
+    // Inherited stdin shares readline's file position. process synchronizes
+    // that buffer before starting a child, including in a pack-built unit.
+    let std: [str] = [];
+    if (!target_is_kernel() && (seen_any(seen, 0, len(pn), 1) || "process" in want)) {
+        std += "prelude";
+    };
+    std += "str";
+    std += "rt";
     let libs = std_lib_names();
     let lj = 0;
     while (lj < len(libs)) {
@@ -209,21 +203,7 @@ def origin_at(o: Origin, ln: long, bare: bool) -> str {
 };
 
 def prelude_names() -> [str] {
-    ["readline", "clear_eof", "y_stdin_sync"]
-};
-
-def exec_names() -> [str] {
-    ["exec", "popen", "pwrite", "pread", "pclose", "pclose_in", "exec_capture", "exec_capture_in"]
-};
-
-// The string methods std/str.y implements (types.y str_method maps each
-// to its y_str_* helper). They count only in method-call form, `s.name(`
-// (words_seen). The builtin-backed ones (split, trim, ...) need no splice,
-// so they are not here.
-def str_names() -> [str] {
-    ["trim_start", "trim_end", "lstrip", "rstrip", "pad_left", "pad_right",
-        "center", "starts_with", "ends_with", "contains", "count", "replace",
-        "upper", "lower", "repeat", "lines"]
+    ["readline", "y_stdin_sync"]
 };
 
 // A std source, newline-terminated (as every source file the
@@ -237,7 +217,8 @@ const WORD_BUCKETS = 512;
 
 def words_seen(code: str, names: [str]) -> [long] {
     let seen: [long] = [];
-    for k in 0..len(names) + 1 {
+    // The last two slots track format specs and JSON literals.
+    for k in 0..len(names) + 2 {
         seen += 0;
     };
     // the names by hash of their bytes (word_hash), so a word of the code is
@@ -321,6 +302,9 @@ def words_scan(code: str, lo: long, n: long, names: [str], tab: [[long]], seen: 
                     };
                     i = w.end;
                 } else {
+                    if (j - i == 4 && j < n && (code[j] == '{' || code[j] == '[') && word_at(code, i, "json")) {
+                        seen[len(names) + 1] = 1;
+                    };
                     let bucket = tab[word_hash(code, i, j)];
                     for b in 0..len(bucket) {
                         let m = bucket[b];

@@ -451,9 +451,9 @@ def build_view() -> void {
         // picture on every machine and every run.  std/random.y's stream,
         // seeded with an offset from the flag's own value so it does not march
         // in step with --palette random's twelve draws (see mandel.set_palette).
-        random.seed(SEED * 31 + 17);
-        cx = mandel.rnd_unit() / 3 - 1;
-        cy = mandel.rnd_unit() / 3 - 1;
+        let rng = random.seeded(SEED * 31 + 17);
+        cx = mandel.rnd_unit(rng) / 3 - 1;
+        cy = mandel.rnd_unit(rng) / 3 - 1;
         sp = mandel.place_span(last);
     } else {
         cx = mandel.place_cx(PLACE);
@@ -476,12 +476,8 @@ def rezoom() -> void {
     mandel.md_set(mandel.md_cx(), mandel.md_cy(), halve(sp, ZOOM), MAXIT)
 };
 
-args.init("mandelbrot",
-          "a threaded Mandelbrot explorer: smooth colouring in Q30 fixed point.",
-          OPTS);
-let st = args.parse(argv());
-if (st == args.HELP) {
-    puts(args.usage());
+def show_help(text: str) {
+    puts(text);
     puts("\nnamed views (--at NAME, or the 0..6 keys in the explorer):\n");
     puts("  full      the whole set, span 3.6 -- what --at defaults to\n");
     puts("  seahorse  the classic spiral valley on the cardioid's flank\n");
@@ -503,18 +499,24 @@ if (st == args.HELP) {
     puts("text.  --threads does not change a single byte of that output.\n");
     exit(0)
 };
-if (st == args.USAGE) {
-    eputs("mandelbrot: try --help\n");
-    exit(1)
+let parser = args.parser("mandelbrot",
+    "a threaded Mandelbrot explorer: smooth colouring in Q30 fixed point.", OPTS);
+let result = args.parse(parser, argv());
+match result {
+    args.Help h => show_help(h.text),
+    args.Failure f => { eputs("mandelbrot: " + f.error.message + "\nmandelbrot: try --help\n"); exit(1); },
+    _ => {}
 };
+let parsed: args.Success = result;
+let cli = parsed.value;
 
-if (len(args.positional()) > 0) {
-    die("takes no operands; got '" + args.positional()[0] + "'")
+if (len(cli.positional) > 0) {
+    die("takes no operands; got '" + cli.positional[0] + "'")
 };
 
 // --maxit.  0 is legal and means "every pixel is inside the set": a blank
 // frame and a report of inside = cells.  Not an error, and not a trap.
-MAXIT = args.get_long("maxit", 240);
+MAXIT = args.get_long(cli, "maxit", 240);
 if (MAXIT < 0) { MAXIT = 0; };
 if (MAXIT > 1000000) { MAXIT = 1000000; };
 
@@ -526,19 +528,19 @@ if (MAXIT > 1000000) { MAXIT = 1000000; };
 //
 // The 0 -> 1 nudge is now only about the printed value, not about the stream:
 // it used to keep 0 off a fixed point of the LCG this file carried (mandel.y's
-// old `rnd_seed` said so too), and std/random.y has no such trap -- its seed()
+// old `rnd_seed` said so too), and std/random.y has no such trap -- seeded()
 // offsets the state before the first draw -- but --seed 0 still prints as 1.
-let RAW_SEED = args.get_long("seed", 1);
+let RAW_SEED = args.get_long(cli, "seed", 1);
 SEED = RAW_SEED % 2147483648;
 if (SEED < 0) { SEED = SEED + 2147483648; };
 if (SEED == 0) { SEED = 1; };
 
-let SH = args.get_str("shade", "iter");
+let SH = args.get_str(cli, "shade", "iter");
 let shk = index_of(SH, SHADES);
 if (shk < 0) { die("--shade wants iter or lum; got '" + SH + "'") };
 SHD = shk;
 
-let PK = args.get_str("palette", "blue");
+let PK = args.get_str(cli, "palette", "blue");
 PALKIND = index_of(PK, mandel.PNAMES);
 if (PALKIND < 0) {
     die("--palette wants blue, ember, ice, mono, grass or random; got '" + PK + "'")
@@ -549,28 +551,28 @@ if (mandel.places_ok == 0) {
     die("internal: the named-view table did not parse")
 };
 
-let AT = args.get_str("at", "full");
+let AT = args.get_str(cli, "at", "full");
 PLACE = index_of(AT, mandel.PLACES);
 if (PLACE < 0) {
     die("--at wants one of: full seahorse elephant double spiral needles random")
 };
 
-HAS_CTR = if (args.has("center")) { 1 } else { 0 };
+HAS_CTR = if (args.has(cli, "center")) { 1 } else { 0 };
 if (HAS_CTR != 0) {
-    if (parse_center(args.get_str("center", "")) == 0) {
+    if (parse_center(args.get_str(cli, "center", "")) == 0) {
         die("--center wants X,Y in decimal, e.g. --center=-0.743643887,0.131825904")
     }
 };
 
-ZOOM = args.get_long("zoom", 0);
+ZOOM = args.get_long(cli, "zoom", 0);
 if (ZOOM < 0) { ZOOM = 0; };
 if (ZOOM > 48) { ZOOM = 48; };
 
-FRAMES = args.get_long("frames", 0);
+FRAMES = args.get_long(cli, "frames", 0);
 if (FRAMES < 0) { FRAMES = 0; };
-NOTTY = if (args.has("no-tty")) { 1 } else { 0 };
-SHOWTIME = if (args.has("time")) { 1 } else { 0 };
-CHARS = if (args.has("chars")) { 1 } else { 0 };
+NOTTY = if (args.has(cli, "no-tty")) { 1 } else { 0 };
+SHOWTIME = if (args.has(cli, "time")) { 1 } else { 0 };
+CHARS = if (args.has(cli, "chars")) { 1 } else { 0 };
 
 build_view();
 mandel.set_palette(PALKIND, SEED);
@@ -579,7 +581,7 @@ mandel.set_palette(PALKIND, SEED);
 //
 // The size is decided BEFORE anything is built: the surface and the pool must
 // agree on it, so both come from these two numbers.
-let WANT_THREADS = args.get_long("threads", 0);
+let WANT_THREADS = args.get_long(cli, "threads", 0);
 if (WANT_THREADS == 0) {
     // The default: this machine's CPUs, capped at 8.  Capped because the
     // spawn cost is real and a 64-core box does not get a better picture out
@@ -589,9 +591,9 @@ if (WANT_THREADS == 0) {
     WANT_THREADS = ncpu
 };
 
-let HAVE_SIZE = args.has("size");
+let HAVE_SIZE = args.has(cli, "size");
 if (HAVE_SIZE) {
-    let sz = parse_size(args.get_str("size", ""));
+    let sz = parse_size(args.get_str(cli, "size", ""));
     if (sz == 0) { die("--size wants WxH cells, e.g. --size 72x36") };
     GRID_COLS = sz / 1000000;
     GRID_ROWS = sz % 1000000;
@@ -666,7 +668,7 @@ if (NOTTY != 0) {
     // the end is a weak determinism test: if the frames were identical the
     // test could not see per-frame state at all.  Past 8 frames the output
     // would be more picture than anyone diffs, so it falls back to the last.
-    let dump_s = args.get_str("dump", "");
+    let dump_s = args.get_str(cli, "dump", "");
     if (dump_s == "") {
         let lo: long = 0;
         let hi = FRAMES;
@@ -846,9 +848,9 @@ while (quit == false) {
             // Back to the view the command line asked for, re-derived from the
             // same flags -- not a hard-coded constant, so `r` means the same
             // thing in every invocation.
-            PLACE = index_of(args.get_str("at", "full"), mandel.PLACES);
+            PLACE = index_of(args.get_str(cli, "at", "full"), mandel.PLACES);
             if (PLACE < 0) { PLACE = 0; };
-            HAS_CTR = if (args.has("center")) { 1 } else { 0 };
+            HAS_CTR = if (args.has(cli, "center")) { 1 } else { 0 };
             build_view();
             dirty = 1;
         } else if (k >= ord("0") && k <= ord("6")) {

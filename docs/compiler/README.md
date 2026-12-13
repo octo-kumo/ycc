@@ -430,8 +430,7 @@ They are run by the `ycc-units` suite, so they stay honest while you read them.
 | the JS host | [`src/web/yhost.js`](../../src/web/yhost.js) |
 
 Before changing compiler behavior, read [`AGENTS.md`](../../AGENTS.md): it has
-the build/test loop, the 4 GB cap, the bootstrap rules and the verification
-targets.
+the build/test loop, bootstrap rules and verification targets.
 
 ## A note on generated code
 

@@ -10,5 +10,5 @@ print(len(m));
 print(len(mk()));
 let o = json.obj();
 o["a"] = json.num(1);
-o["meta"] = json.jobj({});
-print(json.stringify(o));
+o["meta"] = json.object({});
+print(json.stringify(json.object(o)));

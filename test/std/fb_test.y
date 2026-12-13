@@ -11,7 +11,7 @@ import tui;
 // byte-identical twice". That is check 1 below, and it is the reason
 // the file exists.
 //
-//   (ulimit -S -v 3670016; ../refs/ycc.ref fb_test.y -o /tmp/fbt && /tmp/fbt) </dev/null
+//   ./ynew --gc=auto run test/std/fb_test.y
 //
 // Raw stream bytes are read with capture_byte(), never by searching
 // capture_str(): capture_str() returns a *lossless printable* form in

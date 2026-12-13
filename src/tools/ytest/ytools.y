@@ -1,12 +1,12 @@
 // ytools.y -- two developer commands that are not tests.
 //
 //   ytest oom [PROG [N]]               test/oom's programs, each built with ./ycc
-//                                      and run under the 3.5 GiB cap (AGENTS.md),
-//                                      printing the line each reports
+//                                      with a bounded heap for the stress run
 //   ytest install-vscode [--dry-run] [--force]
 //                                      build yserve and the VS Code extension,
 //                                      install the .vsix, put yserve beside it
 import fs;
+import path;
 import yt;
 import yc;
 
@@ -16,6 +16,8 @@ def main_oom(av: [str]) -> long {
     let prog = if (av.length > 0) { av[0] } else { "" };
     let n = if (av.length > 1) { av[1] } else { "" };
     let dir = yc.ROOT + "/test/oom";
+    // Only these stress inputs intentionally exhaust the address space.
+    if (yc.PROG_MEM_KB == 0) { yc.PROG_MEM_KB = 3670016; };
     let d = yt.tmp_dir("oom");
     foreach (f in yt.ls(dir)) {
         let name = if (f.ends_with(".y")) { f[:f.length - 2] } else { "" };
@@ -55,7 +57,7 @@ def main_oom(av: [str]) -> long {
 //
 // Not under an address-space cap: the `code` CLI is Electron, which reserves far
 // more virtual address space than it uses and dies under one with a trap that
-// reads as "the install failed". (The make recipes cap their own compiles.)
+// reads as "the install failed".
 
 let DRY = false;
 
@@ -93,7 +95,7 @@ def field(doc: str, key: str) -> str {
 def argv0(cmdline: str) -> str {
     let i = 0;
     while (i < cmdline.length && cmdline.byte_at(i) != 0) { i += 1; };
-    fs.path_basename(cmdline[:i])
+    path.basename(cmdline[:i])
 };
 
 // a file's modification time, seconds (stat(2): st_mtime at offset 88)

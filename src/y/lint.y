@@ -292,13 +292,19 @@ def lint_note_top(st: LintSt, node: Decl) -> void {
     let name = node.name;
     let d = lint_disp(name);
     if (d != "" && d[0] != 95) {
-        let first = lint_top_first(st, d, lint_file_of(node.line));
+        // Compare declaration names, not display names. A specialization
+        // `box$g1$N` and `box$g2$M` are distinct; only the final rename
+        // suffix and an ordinary duplicate's `$shadowI` are incidental.
+        let key = d;
+        let end = last_index_of(name, "$");
+        if (end > len(d) && index_of(name, "$shadow") < 0) { key = name[:end]; };
+        let first = lint_top_first(st, key, lint_file_of(node.line));
         if (first > 0) {
             lint_warn(st, "'" + d + "' is declared more than once; the last declaration counts (the earlier one at line " + tostring(first) + ")", node.line, node.col);
         };
         // recorded either way: the map holds where each name was declared
         // LAST, so a third declaration names the second
-        parser.nameix_put(st.tops, d, node.line);
+        parser.nameix_put(st.tops, key, node.line);
         if (first == 0) {
             st.vars += { name: d, kind: node.kind, num: lint_num(name), line: node.line, col: node.col, scal: lint_scal(node.typ, node.v), fresh: lint_fresh(node.v), strf: lint_strheld(node.typ, node.v), top: true, vec: lint_vec(node.typ, node.v), untyped: node.typ.k == K.tnone };
         };
@@ -715,6 +721,7 @@ def lint_id(st: LintSt, node: Leaf, used: bool) -> long {
 def lint_un(st: LintSt, node: Un, used: bool) -> long {
     let e = node.e;
     lint_node(st, e, true);
+    if (node.op == "defer" || node.op == "try") { return 0; };
     if (st.voidfn && st.tailflow) { return 0; };
     if (!used && e.k != K.num) {
         lint_warn_at(st, "the result of '" + node.op + "' is not used", node);

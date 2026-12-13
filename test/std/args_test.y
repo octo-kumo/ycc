@@ -15,10 +15,8 @@
 //   ./args_test > out.1 2>/dev/null && ./args_test > out.2 2>/dev/null
 //   cmp out.1 out.2
 //
-// stderr also carries the "at: unknown option ..." lines of the in-process
-// error checks, which is the point of them: the diagnostics really do go to
-// stderr.  The forked children (5e..6d) have their own stdout and stderr on
-// a pipe, so nothing they print reaches this process's.
+// Parsing is silent. The forked children (5e..6d) choose how to report
+// errors and help, with stdout and stderr redirected to a pipe.
 //
 // Exit status: 0 when every check passed, 1 otherwise.
 
@@ -76,33 +74,38 @@ const DECLARES_HELP: [args.Opt] = [
 // line must produce the same line: that is the determinism check, and it
 // covers the parse, the lookups and the diagnostics together.
 def report(toks: [str]) -> str {
-    args.init("at", "the args self-test", TEST_OPTS, "[file...]");
-    let st = args.parse(toks);
-    let err = args.errmsg();
-    let fps = args.get_long("fps", 30);
-    let seed = args.get_long("seed", 1);
-    let color = args.get_str("color", "mono");
-    let expr = args.get_str("expr", "none");
-    let stats = args.has("stats");
-    let pos = args.positional();
+    let parser = args.parser("at", "the args self-test", TEST_OPTS, "[file...]");
+    let result = args.parse(parser, toks);
+    match result {
+        args.Failure f => { return "st=2 err=" + f.error.message + "\n"; },
+        args.Help h => { return "st=1 " + h.text; },
+        _ => {}
+    };
+    let parsed: args.Success = result;
+    let cli = parsed.value;
+    let fps = args.get_long(cli, "fps", 30);
+    let seed = args.get_long(cli, "seed", 1);
+    let color = args.get_str(cli, "color", "mono");
+    let expr = args.get_str(cli, "expr", "none");
+    let stats = args.has(cli, "stats");
+    let pos = cli.positional;
     let joined = ",".join(pos);
-    f"st={st} err={err} fps={fps} seed={seed} color={color} expr={expr} stats={stats} pos={joined}\n"
+    f"st=0 err= fps={fps} seed={seed} color={color} expr={expr} stats={stats} pos={joined}\n"
 };
 
 // A DECLARED-`help` variant of report(), for checks 6f/6g. Same shape, the
 // second spec, and it prints the flag so a test can see it was stored.
 def report_declared(toks: [str]) -> str {
-    args.init("at", "the args self-test", DECLARES_HELP, "[file...]");
-    let st = args.parse(toks);
-    let err = args.errmsg();
-    let h = args.has("help");
-    f"st={st} err={err} help={h}\n"
+    let parser = args.parser("at", "the args self-test", DECLARES_HELP, "[file...]");
+    let parsed: args.Success = args.parse(parser, toks);
+    let h = args.has(parsed.value, "help");
+    f"help={h}\n"
 };
 
 // ── the forked child: a real program, a real exit code ───────────────────
 //
 // `rest` is the command line a program would have been given, without its
-// argv[0].  The child parses it with parse_or_exit() exactly as an example
+// argv[0].  The child parses it and selects exit codes exactly as an example
 // would, with both fd 1 and fd 2 pointed at a pipe, so what the parent reads
 // back is what a shell would have seen on the terminal.  Three attempts at
 // this shape showed the two traps, both worth writing down here:
@@ -127,8 +130,12 @@ def run_child_spec(rest: [str], spec: [args.Opt]) -> Res {
     let pid = fork {
         syscall(33, wfd, 1);
         syscall(33, wfd, 2);
-        args.init("at", "the args self-test", spec, "[file...]");
-        args.parse_or_exit([argv()[0]] + rest);
+        let parser = args.parser("at", "the args self-test", spec, "[file...]");
+        match args.parse(parser, [argv()[0]] + rest) {
+            args.Help h => puts(h.text),
+            args.Failure f => { eputs(f.error.program + ": " + f.error.message + "\n"); exit(2); },
+            _ => {}
+        };
         exit(0);
     };
     let code = wait_pid(pid);
@@ -182,12 +189,14 @@ def test_args() {
         ok_contains(d, "fps=30") && ok_contains(d, "seed=1")
         && ok_contains(d, "color=mono") && ok_contains(d, "expr=none")
         && ok_contains(d, "stats=false"));
+    let parser = args.parser("at", "", TEST_OPTS);
+    let empty: args.Success = args.parse(parser, ["at"]);
     ck("3b an undeclared name gives the default rather than trapping",
-        args.nopts() == 5 && args.get_long("nosuch", -1) == 0 - 1
-        && args.get_str("nosuch", "dflt") == "dflt" && !args.has("nosuch"));
+        args.get_long(empty.value, "nosuch", -1) == 0 - 1
+        && args.get_str(empty.value, "nosuch", "dflt") == "dflt" && !args.has(empty.value, "nosuch"));
 
     // 4. the operands, in order, and the -- that ends the options
-    ck("4  positional() keeps the operands in order",
+    ck("4  positional keeps the operands in order",
         report(["at", "a", "b", "c"]) == "st=0 err= fps=30 seed=1 color=mono expr=none stats=false pos=a,b,c\n");
     ck("4b options and operands mix, in either order",
         ok_contains(report(["at", "x", "--fps", "9", "y"]), "fps=9")
@@ -229,18 +238,7 @@ def test_args() {
         && ok_contains(h.text, "the args self-test"));
     ck("6d -h means --help too", ok_contains(report(["at", "-h"]), "st=1"));
 
-    // 6e. THE OTHER SPELLING. Every `--help` test above uses a spec with NO
-    // `help` option, so all of them exercise only the undeclared path. When
-    // the spec DOES declare `help`, parse() finds the name, takes the
-    // ordinary BOOL path and stores it -- so `--help` is NOT a help request,
-    // nothing is printed, and the program runs on. That is documented in
-    // std args' header, and it is pinned here so it cannot change silently
-    // in either direction.
-    //
-    // It matters because the failure it enables is invisible: `mud`
-    // declared `help`, never read `args.has("help")`, and its own error
-    // message told the user to run `mud --help` -- so `mud --help` started
-    // a game, and the gate could not see it.
+    // A declared --help takes precedence over generated help.
     let dh = run_child_spec(["--help"], DECLARES_HELP);
     note(f"declared help: exit {dh.code}, {len(dh.text)} bytes");
     ck("6e a DECLARED `help` makes --help an ordinary flag: no usage printed",

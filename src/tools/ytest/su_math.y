@@ -19,6 +19,7 @@
 // hypot and atan2 are within 1 ulp of an independent reference over YPAIRS
 // pairs (mpairs.y, under the built compiler).
 import fs;
+import path;
 import yt;
 import yc;
 import mstatic;
@@ -62,7 +63,7 @@ def ulp() {
 };
 
 def t328(cc: str) {
-    let name = fs.path_basename(cc);
+    let name = path.basename(cc);
     let b = yt.tmp("t328");
     let c = yc.compile(cc, [], yc.ROOT + "/test/y/native/t328_split_unrolled.y", b, 600);
     let o = if (c.code == 0) { yc.run_bin(b, [], "", 300).out } else { c.out };

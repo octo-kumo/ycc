@@ -828,7 +828,7 @@ Yv *bytes_of(const Yv *s) {
     return v;
 }
 
-/* fs.getenv(name): the value, or none. The name is a Y string (NUL-terminated
+/* env.get(name): the value, or none. The name is a Y string (NUL-terminated
  * by ys_n), so getenv can take it directly. */
 Yv *fs_getenv(const Yv *name) {
     if (!name || yv_tag(name) != Y_STR) return yv_none();
@@ -982,8 +982,7 @@ Yv *fs_read_bytes(const Yv *p) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) return yv_none();
     Yv *b = read_all_bytes((ylong)fd);
-    close(fd);
-    return b;
+    return close(fd) == 0 ? b : yv_none();
 }
 
 static int by_dir_name(const void *left, const void *right) {
@@ -1007,7 +1006,7 @@ Yv *fs_list_dir(const Yv *p) {
         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
         ya_push(a, ys_cstr(e->d_name));
     }
-    closedir(d);
+    if (closedir(d) != 0) return yv_none();
     if (!yv_is_none(a) && a->u.a.len > 1)
         qsort(a->u.a.items, a->u.a.len, sizeof(*a->u.a.items), by_dir_name);
     return a;
@@ -1028,7 +1027,8 @@ Yv *read_all_bytes(ylong fd) {
         }
         ssize_t k = read((int)fd, buf + n, cap - n);
         if (k < 0 && errno == EINTR) continue;
-        if (k <= 0) break;
+        if (k < 0) { free(buf); return yv_none(); }
+        if (k == 0) break;
         n += (size_t)k;
     }
     Yv *s = ys_n(n ? buf : "", n);

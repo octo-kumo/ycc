@@ -215,10 +215,11 @@ to reclaim what nothing reaches any more. A region reclaims at a moment the
 program chooses:
 
 \begin{verbatim}
-for (line in lines) {
+foreach (line in lines) {
     region {
-        let rec = json.parse(line);
-        total += rec.count;
+        if let json.Document doc = json.parse(line) {
+            total += json.get_long(doc.value, "count", 0);
+        };
     }
 }
 \end{verbatim}
@@ -260,8 +261,10 @@ region and may be stored anywhere. It is the way to keep something:
 
 \begin{verbatim}
 region {
-    let rec = json.parse(line);
-    heap { names += rec.name + ""; }   // a copy the collector owns
+    if let json.Document doc = json.parse(line) {
+        let name = json.get_str(doc.value, "name", "");
+        heap { names += name + ""; }   // a copy the collector owns
+    };
 }
 \end{verbatim}
 
@@ -270,9 +273,11 @@ standard library's crypto tables, \ic{readline}'s buffer): a function whose
 cache is filled in a \ic{heap} block can be called from a region. A
 \ic{heap} block outside any region changes nothing.
 
-\paragraph{Jumps.} A \ic{break}, \ic{continue} (labelled or not) or
-\ic{return} that leaves a region or a heap block closes it on the way, the
-innermost first, exactly as falling off its end does.
+\paragraph{Jumps.} A \ic{break}, \ic{continue} (labelled or not),
+\ic{return} or failed \ic{try} that leaves a region or heap block closes
+it on the way, innermost first. Deferred actions inside the block run
+before it closes; those outside run afterwards. A propagated error must
+outlive every region it leaves, just like an explicit return.
 
 \paragraph{Automatic regions.} A loop that allocates, and from which
 nothing a turn makes can be reached once the turn is over, gets a region from
@@ -326,8 +331,9 @@ Raw OS resources retain their explicit resource-management API.
 and the lifetime analysis protect their respective operations. Ordinary
 hosted programs can use \ic{--no-raw} and access files through checked
 library operations such as \ic{fs.read\_into}, \ic{fs.write\_all} and
-\ic{fs.read\_text}. \ic{fs.with\_file} lends its descriptor for the duration
-of a callback and closes it on ordinary return. Raw pointers, descriptor
+\ic{fs.read\_text}. A successful \ic{fs.open} transfers ownership of a
+file to the caller. Its reader and writer borrow it until \ic{fs.close};
+closing it invalidates both. Raw pointers, descriptor
 ownership and synchronization of shared mutable values are separate
 responsibilities. The lifetime checker proves reclamation for Y allocations.
 Code running through the platform API can also access external resources

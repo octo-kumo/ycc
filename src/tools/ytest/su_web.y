@@ -1,5 +1,8 @@
 // su_web.y -- suite web-smoke: the W3 web skeleton under Node.
 import fs;
+import env;
+import io;
+import path;
 import yt;
 import yc;
 
@@ -446,17 +449,17 @@ def census_case() {
         i += 1;
         if (c.code != 0 || c.out.contains("unsupported instruction")
             || c.out.contains("kernel/AArch64")) {
-            bad += " " + fs.path_basename(f) + ": " + yt.clip(c.out, 300);
+            bad += " " + path.basename(f) + ": " + yt.clip(c.out, 300);
         } else {
             let v = validate(wasm);
-            if (v.code != 0) { bad += " validate " + fs.path_basename(f) + ": " + yt.clip(v.out, 200); };
+            if (v.code != 0) { bad += " validate " + path.basename(f) + ": " + yt.clip(v.out, 200); };
         };
     };
     // ... and every std unit on its own, so a unit the linked program does not
     // reach is still lowered (the kernel's units compile only under --target=kernel).
     foreach (f in yt.files(yc.ROOT + "/src/y/std", "", ".y")) {
         if (yt.is_variant(f)) { continue; };
-        let b = fs.path_basename(f);
+        let b = path.basename(f);
         if (b == "kernel.y" || b == "kmem.y" || b == "yfs.y" || b == "fd.y") { continue; };
         let c = compile(["--gc=auto"], f, d + "/u.wasm");
         if (c.code != 0 || c.out.contains("unsupported instruction")
@@ -518,8 +521,8 @@ def nfixture(file: str, base: str) -> void {
     if (scratch) { fs.remove_all(r.cwd); };
     fs.remove_file(wasm);
     let want_ec = yt.num(yt.read(NDIR + "/" + base + ".exit").trim(), 0);
-    let wf = fs.read_file(NDIR + "/" + base + ".expected.web");
-    if (wf == none) { wf = fs.read_file(NDIR + "/" + base + ".expected"); };
+    let wf = io.text_option(fs.read_text(NDIR + "/" + base + ".expected.web"));
+    if (wf == none) { wf = io.text_option(fs.read_text(NDIR + "/" + base + ".expected")); };
     let want = if (wf == none) { "" } else { wf! };
     if (o.code == want_ec && o.out == want) {
         yt.pass(base);
@@ -627,7 +630,7 @@ def web_cases() -> [yt.Case] {
     NDIR = yc.ROOT + "/test/y/native";
     let cs: [yt.Case] = [];
     foreach (f in yt.files(NDIR, "t", ".y") + yt.files(NDIR, "e", ".y")) {
-        let base = fs.path_stem(f);
+        let base = path.stem(f);
         if (base.starts_with("e")) {
             cs += yt.case_of("web", base, () => nreject(f, base));
         } else {
@@ -690,7 +693,7 @@ def web_fixture_cases() -> [yt.Case] {
     init();
     let cs: [yt.Case] = [];
     foreach (f in yt.files(DIR, "w", ".y")) {
-        let base = fs.path_stem(f);
+        let base = path.stem(f);
         if (base == "w001_hello" || base == "w002_args_env" || base == "w003_exit") { continue; };
         // the browser fixtures are assertions of ?ytest=1, not Node stdout: the
         // web-browser suite owns them (su_webb.y)

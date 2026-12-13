@@ -1,10 +1,8 @@
-// JSON literals desugar to the ordinary std/json.y constructors: an object
-// is a map (or json.jobj nested), an array is json.jarr, and the scalar arms
-// preserve their literal text.
-import json from "../../../src/y/std/json.y";
+// All literals are values, at the root and in a nested position.
+import json;
 
 def main() -> long {
-    let req = json{
+    let req: json.Val = json{
         "jsonrpc": "2.0",
         "id": 1,
         "method": "textDocument/hover",
@@ -13,9 +11,11 @@ def main() -> long {
     print(json.stringify(req));
 
     let arr = json[1, true, null, 2.5, { "x": "y" }, [1, 2, 3], json{}];
-    let text = json.stringify_val(arr, 0);
+    let text = json.stringify(arr);
     print(text);
-    print(json.stringify_val(json.parse_val(text)!, 0));
+    if let json.Document doc = json.parse(text) { print(json.stringify(doc.value)); };
+    print(json.as_str(json.field(req, "method")!)!);
+    print(json.stringify(json[json{}, json[], {"a": [null]}]));
     0
 };
 

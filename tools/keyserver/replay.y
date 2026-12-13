@@ -2,6 +2,7 @@
 // server has already accepted and print its reply. Used to check that the
 // nonce store survives a server restart.
 import net;
+import io;
 import crypto;
 import proto;
 
@@ -14,20 +15,24 @@ def main() -> long {
     let port = tolong(a[2])!;
     let nonce = crypto.unhex(a[6]);
     let hash = crypto.unhex(a[5]);
-    let fd = net.connect_tcp(a[1], port);
-    if (fd < 0) { return 2; };
-    net.set_timeouts(fd, 20);
+    let random = crypto.random_bytes(32);
+    if let crypto.Failure err = random { eputs(err.error.message + "\n"); return 2; };
+    let entropy: crypto.Bytes = random;
     let hello: [byte] = [];
     hello = proto.put_str(hello, a[3]);
     hello = proto.put_str(hello, a[4]);
-    hello = proto.put_bytes(hello, crypto.random_bytes(32));
+    hello = proto.put_bytes(hello, entropy.value);
     hello = proto.put_bytes(hello, nonce);
     hello = proto.put_bytes(hello, hash);
     hello = proto.put_blob(hello, []);
     hello = proto.put_blob(hello, []);
     hello = proto.put_blob(hello, []);
-    if (!proto.send_msg(fd, hello)) { return 3; };
-    let r = proto.recv_msg(fd);
+    let result = net.connect(a[1], port, 20);
+    if let io.Err _ = result { return 2; };
+    let c: net.Connected = result;
+    if (!proto.send_msg(c.value, hello)) { net.close(c.value); return 3; };
+    let r = proto.recv_msg(c.value);
+    net.close(c.value);
     if (r == none) { print("NO REPLY\n"); return 4; };
     print(from_bytes(r!) + "\n");
     0

@@ -21,9 +21,12 @@
 // each scripted session in test/os (NAME.cmds, one line per command, the last
 // one halting) matches NAME.expected.
 import fs;
+import io;
+import path;
 import yt;
 import yc;
 import ipc;
+import net;
 import crypto;
 
 def qemu() -> str { yt.env("QEMU", "qemu-system-x86_64") };
@@ -283,15 +286,16 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
         "-monitor", "unix:" + sock + ",server,nowait"] + gui_devices(kind) + machine(""));
     let out: [byte] = [];
     let got: [str] = [];
-    let buf: [byte; 4096] = [0; 4096];
+    let buf: [byte] = [0; 4096];
     let pfd: [long; 1] = [0; 1];
     let tries = 0;
     while (!fs.exists(sock) && tries < 100) {
         syscall(7, &pfd[0], 0, 50);
         tries += 1;
     };
-    let mon = ipc.connect_unix(sock);
-    let good = mon >= 0;
+    let mon: net.Socket? = none;
+    if let net.Connected connected = ipc.connect(sock) { mon = some(connected.value); };
+    let good = mon != none;
     // read the serial console for `ms` milliseconds
     def pump(ms: long) {
         let end = clock_us() + ms * 1000;
@@ -305,10 +309,14 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
         };
     };
     def hmp(c: str) {
-        ipc.send(mon, bytes(c + "\n"));
+        if (!io.succeeded(io.write_all(net.writer(mon!), bytes(c + "\n")))) { good = false; return; };
         pump(120);
-        while (ipc.wait_readable(mon, 0)) {
-            if (ipc.recv_some(mon, 4096) == none) { break; };
+        while (true) {
+            let poll = net.wait_readable(mon!, 0);
+            if let io.Err _ = poll { good = false; break; };
+            let ready: net.Ready = poll;
+            if (!ready.value) { break; };
+            if (net.read(mon!, buf, 0, len(buf)) <= 0) { good = false; break; };
         };
     };
     def seen(t: str) -> bool { from_bytes(out).contains(t) };
@@ -341,16 +349,16 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
         else if (verb == "shot") {
             hmp("screendump " + dir + "/" + arg + ".ppm");
             pump(400);
-            let b = fs.read_bytes(dir + "/" + arg + ".ppm");
+            let b = io.bytes_option(fs.read(dir + "/" + arg + ".ppm"));
             if (b == none) { good = false; } else { got += arg + " " + crypto.hex(crypto.sha256(b!)); };
         };
         i += 1;
     };
     // YOSLOG=FILE: what the serial console said, for a display session that went wrong
-    if (yt.env("YOSLOG", "") != "") { fs.write_bytes(yt.env("YOSLOG", ""), out); };
-    if (mon >= 0) {
-        ipc.send(mon, bytes("quit\n"));
-        ipc.close(mon);
+    if (yt.env("YOSLOG", "") != "") { fs.write(yt.env("YOSLOG", ""), out); };
+    if (mon != none) {
+        io.write_all(net.writer(mon!), bytes("quit\n"));
+        net.close(mon!);
     };
     syscall(62, p[0], 9);
     let st: [long; 1] = [0; 1];
@@ -442,7 +450,7 @@ def suite() {
             "os.img or os.fs differ between the engines");
     };
     foreach (f in yt.files(yc.ROOT + "/test/os", "", ".cmds")) {
-        let name = fs.path_stem(f);
+        let name = path.stem(f);
         let ok = [false];
         // a sibling NAME.wav marks a session that must make sound: qemu records it
         let wav = "";
@@ -458,7 +466,7 @@ def suite() {
         };
     };
     foreach (f in yt.files(yc.ROOT + "/test/os/display", "", ".steps")) {
-        let name = fs.path_stem(f);
+        let name = path.stem(f);
         // YDISPLAY=name runs one display fixture
         if (yt.env("YDISPLAY", "") != "" && yt.env("YDISPLAY", "") != name) { continue; };
         let ok = [false];
@@ -483,7 +491,7 @@ def suite() {
                 fs.make_dirs(yc.ROOT + "/_check/os-display");
                 foreach (g in got) {
                     let nm = g[0:g.index_of(" ")];
-                    fs.write_bytes(yc.ROOT + "/_check/os-display/" + name + "-" + nm + ".ppm", fs.read_bytes(dd + "/" + nm + ".ppm")!);
+                    fs.write(yc.ROOT + "/_check/os-display/" + name + "-" + nm + ".ppm", io.bytes_option(fs.read(dd + "/" + nm + ".ppm"))!);
                 };
             };
             yt.check("display " + name + ": the screenshots match", same, "differs from " + exp + "; the pictures are in _check/os-display: " + yt.clip(join(got, " | "), 600));
@@ -494,7 +502,7 @@ def suite() {
 
 /** Does the 16-bit PCM after the 44-byte header of `path` hold a non-zero sample? */
 def wav_has_sound(path: str) -> bool {
-    let b = fs.read_bytes(path);
+    let b = io.bytes_option(fs.read(path));
     if (b == none) { return false; };
     let d = b!;
     let i = 44;

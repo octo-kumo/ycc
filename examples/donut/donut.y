@@ -313,11 +313,8 @@ def load_dumps(s: str, last: long) -> void {
 
 // ─────────────────────────────────────────────────────────────── the run ───
 
-args.init("donut", "Andy Sloane's spinning torus, in a terminal, at 30 fps.",
-          OPTS);
-let st = args.parse(argv());
-if (st == args.HELP) {
-    puts(args.usage());
+def show_help(text: str) {
+    puts(text);
     puts("\ncolor modes (as in examples/badapple):\n");
     puts("  mono   classic white-on-black, shape carried by the glyph ramp (default)\n");
     puts("  gray   the same luminance fit on neutral grey, so edges read soft\n");
@@ -330,25 +327,30 @@ if (st == args.HELP) {
     puts("\nkeys, interactive:  q or Escape quit, +/- spin speed, space pause, r reset\n");
     exit(0)
 };
-if (st == args.USAGE) {
-    eputs("donut: try --help\n");
-    exit(1)
+let parser = args.parser("donut", "Andy Sloane's spinning torus, in a terminal, at 30 fps.", OPTS);
+let result = args.parse(parser, argv());
+match result {
+    args.Help h => show_help(h.text),
+    args.Failure f => { eputs("donut: " + f.error.message + "\ndonut: try --help\n"); exit(1); },
+    _ => {}
+};
+let parsed: args.Success = result;
+let cli = parsed.value;
+
+if (len(cli.positional) > 0) {
+    die("takes no operands; got '" + cli.positional[0] + "'")
 };
 
-if (len(args.positional()) > 0) {
-    die("takes no operands; got '" + args.positional()[0] + "'")
-};
-
-cm = mode_of(args.get_str("color", "mono"), "--color", NAMES);
-gm = mode_of(args.get_str("glyph", "ascii"), "--glyph", GLYPHS);
-FRAMES = args.get_long("frames", 0);
-FPSWANT = args.get_long("fps", 30);
+cm = mode_of(args.get_str(cli, "color", "mono"), "--color", NAMES);
+gm = mode_of(args.get_str(cli, "glyph", "ascii"), "--glyph", GLYPHS);
+FRAMES = args.get_long(cli, "frames", 0);
+FPSWANT = args.get_long(cli, "fps", 30);
 if (FPSWANT < 1) { FPSWANT = 1; };
 if (FPSWANT > 240) { FPSWANT = 240; };
-NOTTY = if (args.has("no-tty")) { 1 } else { 0 };
-SHOWTIME = if (args.has("time")) { 1 } else { 0 };
-let SZ = args.get_str("size", "");
-let HAVE_SIZE = args.has("size");
+NOTTY = if (args.has(cli, "no-tty")) { 1 } else { 0 };
+SHOWTIME = if (args.has(cli, "time")) { 1 } else { 0 };
+let SZ = args.get_str(cli, "size", "");
+let HAVE_SIZE = args.has(cli, "size");
 
 // The size, decided before anything is built: the geometry and the surface must
 // agree, so both come from the same two numbers.
@@ -378,7 +380,7 @@ if (NOTTY != 0) {
     if (gcol < 4) { gcol = 4; };
     if (gcol > torus.COLS_MAX) { gcol = torus.COLS_MAX; };
 };
-load_dumps(args.get_str("dump", ""), FRAMES - 1);
+load_dumps(args.get_str(cli, "dump", ""), FRAMES - 1);
 
 torus.torus_palette(PAL_LO[cm], PAL_HI[cm], PAL_BG[cm],
                     PAL_FLAT[cm], PAL_MONO[cm]);

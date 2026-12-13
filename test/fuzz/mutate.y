@@ -7,6 +7,7 @@
 // output, so a finding is reproducible from its seed alone.
 
 import fs;
+import io;
 
 const TOKENS = ["def", "let", "const", "if", "else", "while", "for",
     "foreach", "in", "return", "match", "import", "export", "type", "self",
@@ -85,7 +86,7 @@ def mutate_once(s: str, other: str) -> str {
 };
 
 def read_or_empty(path: str) -> str {
-    let s = fs.read_file(path);
+    let s = io.text_option(fs.read_text(path));
     if (s == none) { "" } else { s! }
 };
 
@@ -100,7 +101,7 @@ let other = read_or_empty(args[2]);
 foreach (m in range(1 + rand(4))) {
     s = mutate_once(s, other);
 };
-if (!fs.write_file(args[4], s)) {
+if (!io.succeeded(fs.write_text(args[4], s))) {
     eputs("mutate: cannot write " + args[4] + "\n");
     exit(1);
 };

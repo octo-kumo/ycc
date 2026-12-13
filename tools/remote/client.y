@@ -1,5 +1,6 @@
 // tools/remote/client.y -- sends an authenticated argv/stdin to the executor.
 import net;
+import io;
 import fs;
 import crypto;
 import proto from "../keyserver/proto.y";
@@ -16,8 +17,15 @@ def main() -> long {
     let tk = store.load_tokens(a[3]);
     if (!tk.ok) { eputs("remote: " + tk.err + "\n"); return 1; };
     let token = tk.tokens[0];
-    let input = fs.read_all_bytes(0);
-    if (len(input) > MAX_IN) { eputs("remote: stdin too large\n"); return 1; };
+    let input: [byte] = [];
+    match io.read_all(fs.stdin(), MAX_IN) {
+        io.Bytes data => { input = data.value; },
+        io.Err err => {
+            if (err.error.code == io.LIMIT) { eputs("remote: stdin too large\n"); }
+            else { eputs("remote: cannot read stdin\n"); };
+            return 1;
+        }
+    };
     let args: [str] = [];
     let i = 4;
     while (i < len(a)) { args += a[i]; i += 1; };
@@ -25,17 +33,20 @@ def main() -> long {
     body += proto.be32(len(args));
     foreach (x in args) { body = proto.put_str(body, x); };
     body += input;
-    let nonce = crypto.random_bytes(16);
+    let random = crypto.random_bytes(16);
+    if let crypto.Failure err = random { eputs(err.error.message + "\n"); return 1; };
+    let nonce: crypto.Bytes = random;
     let mac = crypto.hmac(crypto.hash_sha256(), token, body);
     let req: [byte] = [];
-    req += nonce;
+    req += nonce.value;
     req += mac;
     req += body;
-    let fd = net.connect_tcp(host, port!);
-    if (fd < 0) { eputs("connect failed\n"); return 1; };
-    net.set_timeouts(fd, 30);
-    if (!proto.send_msg(fd, req)) { eputs("send failed\n"); return 1; };
-    let resp = proto.recv_msg(fd);
+    let result = net.connect(host, port!);
+    if let io.Err err = result { eputs(err.error.operation + ": " + tostring(err.error.code) + "\n"); return 1; };
+    let c: net.Connected = result;
+    if (!proto.send_msg(c.value, req)) { net.close(c.value); eputs("send failed\n"); return 1; };
+    let resp = proto.recv_msg(c.value);
+    net.close(c.value);
     if (resp == none || len(resp!) < 8) { eputs("bad reply\n"); return 1; };
     let r = resp!;
     let code = proto.u32(r, 0);

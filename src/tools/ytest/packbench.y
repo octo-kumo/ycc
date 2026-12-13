@@ -105,7 +105,7 @@ def main(av: [str]) -> long {
         let n = body_len(b);
         let payload = b[b.length - 16 - n + 5:b.length - 16];
         let pf = d + "/payload.bin";
-        fs.write_bytes(pf, payload);
+        fs.write(pf, payload);
         print("\nexternal compressors on the same " + tostring(payload.length) +
             " B payload (no in-tree decoder: the floor, not an option)\n");
         foreach (e in EXTERNALS) {

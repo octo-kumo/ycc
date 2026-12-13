@@ -57,9 +57,7 @@ import check;
 import tui;
 
 // ---- the option spec -----------------------------------------------------
-// A module-level literal, not one inside main(): a record or array literal in
-// a function body allocates, and args.init()
-// stores its own copy besides.
+// The parser shares this table across calls.
 const OPTS: [args.Opt] = [
     { long: "check",    short: "",   kind: args.BOOL, help: "run the property checks and exit (no reference file involved)" },
     { long: "no-tty",   short: "n",  kind: args.BOOL, help: "scripted mode: no terminal at all, dump the buffer and the screen" },
@@ -328,27 +326,34 @@ def run_bench(rows: long, cols: long, frames: long) -> long {
 def usage_exit() -> void { exit(2) };
 
 def main() -> long {
-    args.init("editor", "a Vi-style modal terminal editor, in Y", OPTS, "[file]");
-    args.parse_or_exit(argv());
-    if (args.has("version")) {
+    let parser = args.parser("editor", "a Vi-style modal terminal editor, in Y", OPTS, "[file]");
+    let result = args.parse(parser, argv());
+    match result {
+        args.Help h => { puts(h.text); return 0; },
+        args.Failure f => { eputs("editor: " + f.error.message + "\n"); return 2; },
+        _ => {}
+    };
+    let parsed: args.Success = result;
+    let cli = parsed.value;
+    if (args.has(cli, "version")) {
         puts(VERSION + "\n");
         return 0
     };
-    if (args.has("check")) {
+    if (args.has(cli, "check")) {
         // argv()[0] goes down because group (g) has to run THIS binary to see an
         // exit code and a stream separation; in process it could only see
         // buf.load's answer, which is not the claim being made.
-        return check.run(args.get_long("seed", 1), argv()[0])
+        return check.run(args.get_long(cli, "seed", 1), argv()[0])
     };
 
-    let no_tty = args.has("no-tty");
-    let ops = args.positional();
+    let no_tty = args.has(cli, "no-tty");
+    let ops = cli.positional;
 
     // --- argument validation, all of it before anything is touched --------
     let rows = 12;
     let cols = 44;
-    if (args.has("rows")) { rows = args.get_long("rows", 12) };
-    if (args.has("cols")) { cols = args.get_long("cols", 44) };
+    if (args.has(cli, "rows")) { rows = args.get_long(cli, "rows", 12) };
+    if (args.has(cli, "cols")) { cols = args.get_long(cli, "cols", 44) };
     if (rows < 4 || rows > screen.MAXR) {
         eputs("editor: --rows wants 4.." + tostring(screen.MAXR) + ", got " + tostring(rows) + "\n");
         return 2
@@ -358,18 +363,18 @@ def main() -> long {
         return 2
     };
     let script_err = 0;
-    if (args.has("keys")) {
-        script_err = modes.script_decode(args.get_str("keys", ""))
+    if (args.has(cli, "keys")) {
+        script_err = modes.script_decode(args.get_str(cli, "keys", ""))
     };
     if (script_err != 0) {
         eputs("editor: --keys: " + modes.SCRIPT_ERR + "\n");
         return 2
     };
-    if (args.has("keys") && !no_tty) {
+    if (args.has(cli, "keys") && !no_tty) {
         eputs("editor: --keys needs --no-tty; there is no way to type a script into a real terminal\n");
         return 2
     };
-    if (no_tty && !args.has("keys")) {
+    if (no_tty && !args.has(cli, "keys")) {
         // With no script there is nothing to drive the editor with.  Rather than
         // sit in a loop reading </dev/null forever, say so.
         eputs("editor: --no-tty needs --keys \"...\"\n");
@@ -382,7 +387,7 @@ def main() -> long {
     // args's has() cannot tell "not given" from "given as false", so a BOOL
     // option cannot express "on unless you turn it off".  A STR option with an
     // explicit value can, which is why the gutter is spelled --numbers on|off.
-    let nums = args.get_str("numbers", "on");
+    let nums = args.get_str(cli, "numbers", "on");
     if (nums == "off" || nums == "no" || nums == "0" || nums == "false") { buf.numbers_on(false) };
 
     // --- load -------------------------------------------------------------
@@ -421,8 +426,8 @@ def main() -> long {
     };
 
     // --- bench ------------------------------------------------------------
-    if (args.has("bench")) {
-        let frames = args.get_long("bench", 2000);
+    if (args.has(cli, "bench")) {
+        let frames = args.get_long(cli, "bench", 2000);
         if (frames < 1 || frames > 1000000) {
             eputs("editor: --bench wants 1..1000000, got " + tostring(frames) + "\n");
             return 2

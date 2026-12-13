@@ -16,6 +16,7 @@
 //
 //   ytest check-refs [-v]    ytest check-names    run one of the two by hand
 import fs;
+import path;
 import yt;
 import yc;
 
@@ -258,7 +259,7 @@ def collect(files: [str]) -> {str => [Def]} {
                     let j = i;
                     while (j < l.length && is_word(l[j])) { j += 1; };
                     if (j > i && !(l[i] >= 48 && l[i] <= 57)) {
-                        let d: Def = { name: l[i:j], kind: k, file: fs.path_basename(f), line: ln };
+                        let d: Def = { name: l[i:j], kind: k, file: path.basename(f), line: ln };
                         if (l[i:j] in found) { found[l[i:j]] = found[l[i:j]]! + [d]; } else { found[l[i:j]] = [d]; };
                     };
                 };
@@ -322,8 +323,8 @@ def lifecycle(l: str) -> bool {
 };
 
 def fixture(src: str, cc: str) {
-    let base = fs.path_stem(src);
-    let tag = base + " [" + fs.path_basename(cc) + "]";
+    let base = path.stem(src);
+    let tag = base + " [" + path.basename(cc) + "]";
     let bin = yt.tmp("lsp");
     let r = yc.compile(cc, [], src, bin, 600);
     if (r.code != 0) {
@@ -461,23 +462,23 @@ def schema_evolution() {
             text = text.replace("trim strip", "trim strip schema_trim");
             text = text.replace("[\"let\",", "[\"schema_word\", \"let\",");
         };
-        fs.write_file(dir + "/src/y/" + name + ".y", text);
+        fs.write_text(dir + "/src/y/" + name + ".y", text);
     };
     foreach (name in ["strm", "string_help", "scan"]) {
-        fs.write_file(dir + "/src/tools/lsp/" + name + ".y", yt.read(LSP + "/" + name + ".y"));
+        fs.write_text(dir + "/src/tools/lsp/" + name + ".y", yt.read(LSP + "/" + name + ".y"));
     };
     let probe = dir + "/src/tools/lsp/test/probe.y";
-    fs.write_file(probe, "import scan from \"../scan.y\";\nimport strm from \"../strm.y\";\n"
+    fs.write_text(probe, "import scan from \"../scan.y\";\nimport strm from \"../strm.y\";\n"
         + "print(scan.scan(\"schema_word\")[0].kind == scan.K_keyword);\n"
         + "print(strm.sig(\"schema_trim\"));\n");
     foreach (cc in [yc.CYCC, yc.YREF]) {
         let bin = dir + "/probe";
         let built = yc.compile(cc, [], probe, bin, 120);
-        if (built.code != 0) { yt.fail("schema evolution [" + fs.path_basename(cc) + "]", built.out); }
+        if (built.code != 0) { yt.fail("schema evolution [" + path.basename(cc) + "]", built.out); }
         else {
             let c = yt.cmd([bin]);
             let result = yt.run(c);
-            yt.check("schema evolution [" + fs.path_basename(cc) + "]", result.code == 0 && result.out == "true\nschema_trim() -> str\n", result.out);
+            yt.check("schema evolution [" + path.basename(cc) + "]", result.code == 0 && result.out == "true\nschema_trim() -> str\n", result.out);
         };
     };
 };
@@ -496,7 +497,7 @@ def cases() -> [yt.Case] {
                   yt.check("no name collisions among the path-imported modules", ok[0], r);
               })];
     foreach (f in yt.files(LSP + "/test", "t", ".y")) {
-        let base = fs.path_stem(f);
+        let base = path.stem(f);
         if (base.length > 4 && base[1] >= 48 && base[1] <= 57 && base[4] == 95) {
             foreach (cc in [yc.CYCC, yc.YREF]) {
                 cs += yt.case_of(s, base, () => fixture(f, cc));

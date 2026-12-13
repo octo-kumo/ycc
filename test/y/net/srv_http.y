@@ -1,15 +1,12 @@
-import net;
+import http_server;
 
 let args = argv();
 let port = tolong(args[1])!;
-let limit = 2;
-if (len(args) > 2) { limit = tolong(args[2])!; 0 } else { 0; };
-let requests = 0;
+let limit = if (len(args) > 2) { tolong(args[2])! } else { 2 };
 
-def handler(req: str) -> str {
-    requests = requests + 1;
-    if (requests >= limit) { exit(0); 0 } else { 0; };
-    net.http_response(200, "http-ok")
+def handler(req: str) -> str { http_server.response(200, "http-ok") };
+
+if let some(err) = http_server.serve(port, handler, limit) {
+    print(err.operation, ": ", err.code);
+    exit(1);
 };
-
-net.listen_http(port, handler);

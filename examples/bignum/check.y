@@ -29,7 +29,8 @@
 //     broken output and still match byte for byte.
 
 import bn;
-import fs;
+import env;
+import io;
 
 // ── harness ────────────────────────────────────────────────────────────────
 
@@ -809,7 +810,7 @@ def self_path() -> str {
   // first and reading the length off the binding is the workaround.
   let av = argv();
   let p = av[0];
-  if (!p.starts_with("/")) { p = fs.cwd() + "/" + p; };
+  if (!p.starts_with("/")) { p = io.text_option(env.cwd())! + "/" + p; };
   p
 }
 

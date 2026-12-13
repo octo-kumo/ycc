@@ -21,6 +21,7 @@
 //   ytest coverage-list    every diagnostic site and its status (tested,
 //                          excused, untested, dynamic, stale)
 import fs;
+import path;
 import yt;
 import yc;
 import vocabulary from "../../y/language_schema.y";
@@ -472,7 +473,7 @@ def check_keywords() {
 def sections() -> [[str]] {
     let r: [[str]] = [];
     foreach (t in yt.files(yc.ROOT + "/docs/src", "", ".tex")) {
-        let doc = fs.path_stem(t);
+        let doc = path.stem(t);
         if (doc[0] >= 48 && doc[0] <= 57) {
             foreach (l in yt.read(t).split("\n")) {
                 let s = "";
@@ -508,7 +509,7 @@ def checked_ref(ref: str) -> bool {
     };
     // the node drivers run under ytest lsp-e2e, against the built server
     if (ref.starts_with("lsp/test/") && ref.ends_with("-check.js")) {
-        return fs.is_file(root + "/src/tools/" + ref) && yt.read(root + "/src/tools/ytest/lsp_e2e.y").contains(fs.path_basename(ref));
+        return fs.is_file(root + "/src/tools/" + ref) && yt.read(root + "/src/tools/ytest/lsp_e2e.y").contains(path.basename(ref));
     };
     false
 };

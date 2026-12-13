@@ -41,7 +41,7 @@ def exporter_source():
             f'import resolver from "{ROOT}/src/y/rename.y";',
             f'import nativelib from "{ROOT}/src/y/native.y";',
             f'import meta from "{ROOT}/src/y/meta.y";',
-            f'import checked from "{ROOT}/src/y/types.y";', 'import json;', 'import fs;',
+            f'import checked from "{ROOT}/src/y/types.y";', 'import json;', 'import fs;', 'import io;',
             'def quoted(s: str) -> str { "\\\"" + json.escape(s) + "\\\"" };']
 
     def encode(expr, typ):
@@ -95,10 +95,10 @@ def exporter_source():
             foreach (v in xs) {{ out += sep + {encode('v', typ)}; sep = ","; }};
             out + "]"
         }};''')
-    code += ['let args = argv();', 'let text = unwrap(fs.read_file(args[1]));',
+    code += ['let args = argv();', 'let text = unwrap(io.text_option(fs.read_text(args[1])));',
              'meta.meta_begin();',
              'let nr = nativelib.native_resolve_x(text, args[2], 0, args[1]);',
-             'let parsed = parser.parse_program(lexer.tokenize(nr.src));',
+             'let parsed = nativelib.parse_resolved(lexer.tokenize(nr.src), nr);',
              'let units = nativelib.std_units(nr.std, "");',
              'let ext = nativelib.unit_externs(units, nr.std, [], nr.pkgs);',
              'nativelib.unit_prep(ext);',
@@ -137,16 +137,21 @@ def walk_ast(node):
             yield from walk_ast(child)
 
 
-def link_crypto(compiler, tree, scratch):
-    """Include the Y SHA-256 and hex implementations used by the package driver."""
-    exports = {'crypto.sha256', 'crypto.hex'}
+def link_std(compiler, tree, scratch):
+    """Link just the Y helpers called by the package driver and diagnostics."""
+    for module, names in [('crypto', ('sha256', 'hex')), ('json', ('escape',))]:
+        link_module(compiler, tree, scratch, module, names)
+
+
+def link_module(compiler, tree, scratch, module, names):
+    exports = {f'{module}.{name}' for name in names}
     used = {node['v'] for node in walk_ast(tree)
             if node.get('tag') == 'id' and node['v'] in exports}
     if not used:
         return
-    library = dump_ast(compiler, ROOT / 'src/y/std/crypto.y', scratch)
+    library = dump_ast(compiler, ROOT / f'src/y/std/{module}.y', scratch)
     definitions = {node['name']: node for node in library['stmts'] if node['tag'] == 'decl'}
-    external = {'crypto.' + name.split('$')[0]: name for name in definitions}
+    external = {module + '.' + name.split('$')[0]: name for name in definitions}
     exported = {external[name]: name for name in used}
     selected = set(exported)
     pending = list(selected)
@@ -159,7 +164,7 @@ def link_crypto(compiler, tree, scratch):
     def own_name(name):
         # Lexical names have a numeric suffix. Preserve internal calls such as
         # heap$ and region$, which the C emitter recognizes by their spelling.
-        return exported.get(name, 'crypto$' + name) if name.rpartition('$')[2].isdigit() else name
+        return exported.get(name, module + '$' + name) if name.rpartition('$')[2].isdigit() else name
 
     linked = [node for name, node in definitions.items() if name in selected]
     for node in walk_ast(linked):
