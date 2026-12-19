@@ -35,7 +35,7 @@ let bb: [long] = [];
 let bok = true;
 for i in 0..3000 {
     let v = i % 251;
-    if (rnd(2) == 0) { b += v; bb += v; } else { b *= v; bf += v; };
+    if (rnd(2) == 0) { b += v as byte; bb += v; } else { b *= v as byte; bf += v; };
 };
 let wide: [long] = [];
 foreach (x in b) { wide += x; };

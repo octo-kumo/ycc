@@ -12,7 +12,7 @@ while (go) {
         let s = unwrap(line);
         n = n + 1;
         total = total + len(s);
-        print(tostring(n) + ": [" + s + "] len=" + tostring(len(s)), "\n");
+        print(n as str + ": [" + s + "] len=" + len(s) as str, "\n");
     };
 };
-print("lines=" + tostring(n) + " bytes=" + tostring(total), "\n");
+print("lines=" + n as str + " bytes=" + total as str, "\n");

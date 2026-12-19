@@ -9,7 +9,7 @@ print(b! + 1);
 print(unwrap(b) == b!);
 print(typeof(none));
 print(typeof(b));
-print(tostring(a));
+print(a as str);
 
 // ! is postfix: it binds tighter than unary !
 let f: bool? = some(false);

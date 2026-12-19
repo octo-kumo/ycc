@@ -19,7 +19,7 @@ def lit(s: str) -> str {
 };
 def three(n: long) -> str {
     let out = "";
-    for i in 0..n { out += "print(" + tostring(i) + ");\n"; };
+    for i in 0..n { out += "print(" + i as str + ");\n"; };
     out
 };
 def outer(k: long) -> str {

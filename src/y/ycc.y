@@ -179,7 +179,7 @@ def usage() -> void {
 };
 
 def parse_seed(v: str) -> long {
-    let r = tolong(v);
+    let r = v to long;
     if (r == none) {
         puts("ycc: --ob-seed wants a decimal number, got '" + v + "'\n");
         exit(1);
@@ -316,7 +316,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         } else if (a == "--ob-report") {
             obf_report_flag = true;
         } else if (a.starts_with("--ob-key-fd=")) {
-            let fd = tolong(a[12:]);
+            let fd = a[12:] to long;
             if (fd == none || fd! < 0) {
                 puts("ycc: --ob-key-fd wants a non-negative descriptor\n");
                 exit(1);
@@ -720,7 +720,7 @@ def self_pack_read() -> str {
             syscall(hostos.nr(8), fd, size - 16, 0);
             if ((syscall(hostos.nr(0), fd, &buf[0], 16)) == 16) {
                 let tail = from_bytes(buf[0:16]);
-                let nopt = tolong(tail[:8]);
+                let nopt = tail[:8] to long;
                 if (nopt != none && tail[8:] == pack_magic() && nopt ! > 0 && nopt ! <= size - 16) {
                     let n = nopt !;
                     syscall(hostos.nr(8), fd, size - 16 - n, 0);
@@ -745,7 +745,7 @@ def self_pack_read() -> str {
 // attaching (see self_pack).
 def write_std_pack(path: str) -> void {
     let pack = nativelib.std_pack(nativelib.std_units(nativelib.std_unit_names(), ""));
-    let nd = tostring(len(pack));
+    let nd = len(pack) as str;
     while (len(nd) < 8) { nd = "0" + nd; };
     if (len(nd) > 8) {
         puts("error: the std pack is too large (" + nd + " bytes)\n");
@@ -769,7 +769,7 @@ def stub_magic() -> str {
 
 // n as eight decimal digits, zero padded (the pack trailer's shape).
 def pad8(n: long) -> str {
-    let s = tostring(n);
+    let s = n as str;
     while (len(s) < 8) { s = "0" + s; };
     s
 };
@@ -810,7 +810,7 @@ def self_stub_read() -> str {
             syscall(hostos.nr(8), fd, size - 16, 0);
             if ((syscall(hostos.nr(0), fd, &buf[0], 16)) == 16) {
                 let tail = from_bytes(buf[0:16]);
-                let nopt = tolong(tail[:8]);
+                let nopt = tail[:8] to long;
                 if (nopt != none && tail[8:] == pack_magic() && nopt ! > 0 && nopt ! <= size - 32) {
                     // the std pack's start; the stub's frame ends just before it
                     let ps = size - 16 - nopt !;
@@ -818,7 +818,7 @@ def self_stub_read() -> str {
                     syscall(hostos.nr(8), fd, ps - 16, 0);
                     if ((syscall(hostos.nr(0), fd, &sb[0], 16)) == 16) {
                         let st = from_bytes(sb[0:16]);
-                        let mopt = tolong(st[:8]);
+                        let mopt = st[:8] to long;
                         if (mopt != none && st[8:] == stub_magic() && mopt ! > 0 && mopt ! <= ps - 16) {
                             let m = mopt !;
                             syscall(hostos.nr(8), fd, ps - 16 - m, 0);
@@ -894,7 +894,7 @@ def compile_stub(path: str) -> [byte] {
 def pack_stub() -> [byte] {
     let s = self_stub();
     if (s[:8] == "YCCSTB2!") {
-        let n = tolong(s[8:16]);
+        let n = s[8:16] to long;
         if (n != none && n! > 0 && n! <= len(s) - 16) {
             s = if (target_is_aarch64()) { s[16 + n!:] } else { s[16:16 + n!] };
         } else { s = ""; };
@@ -909,7 +909,7 @@ def pack_plain_if_ycc(payload: str) -> str {
     if (len(payload) < 16) { return payload; };
     let tail = payload[len(payload) - 16:len(payload)];
     if (tail[8:] != pack_magic()) { return payload; };
-    let nopt = tolong(tail[:8]);
+    let nopt = tail[:8] to long;
     if (nopt == none || nopt ! <= 0 || nopt ! > len(payload) - 16) { return payload; };
     let n = nopt !;
     let at = len(payload) - 16 - n;
@@ -986,13 +986,13 @@ def padl(s: str, w: long) -> str {
 
 def fmt_ms(us: long) -> str {
     let ms = us / 1000;
-    let fs = tostring((us % 1000));
+    let fs = (us % 1000) as str;
     while (len(fs) < 3) { fs = "0" + fs; };
-    tostring(ms) + "." + fs
+    ms as str + "." + fs
 };
 
 def fmt_kb(b: long) -> str {
-    tostring(b / 1024)
+    (b / 1024) as str
 };
 
 def print_phase_rows(all: [Timing]) -> void {
@@ -1002,7 +1002,7 @@ def print_phase_rows(all: [Timing]) -> void {
 };
 
 def print_counter(name: str, v: long) -> void {
-    eputs("  " + padr(name, 12) + padl(tostring(v), 12) + "\n");
+    eputs("  " + padr(name, 12) + padl(v as str, 12) + "\n");
 };
 
 // ── main ─────────────────────────────────────────────────────────────────
@@ -1010,7 +1010,7 @@ def print_counter(name: str, v: long) -> void {
 def print_native_errors(all: [Diag], origin: Origin, bare: bool) -> void {
     let seen = parser.nameix_new(64);
     all.foreach((e) => {
-        let at = nativelib.origin_at(origin, e.line, bare) + ":" + tostring(e.col);
+        let at = nativelib.origin_at(origin, e.line, bare) + ":" + e.col as str;
         if (parser.nameix_get(seen, at) < 0) {
             parser.nameix_put(seen, at, 1);
             if (diagnostic_json) {
@@ -1026,7 +1026,7 @@ def warning_text(warnings: [Diag], origin: Origin, bare: bool) -> str {
     // which the strict-heap report's thousands make quadratic.
     let out = "";
     foreach (w in warnings) {
-        out += nativelib.origin_at(origin, w.line, bare) + ":" + tostring(w.col) + ": warning: " + w.msg + "\n";
+        out += nativelib.origin_at(origin, w.line, bare) + ":" + w.col as str + ": warning: " + w.msg + "\n";
     };
     out
 };
@@ -1186,21 +1186,34 @@ def std_order(names: [str]) -> [str] {
 def longs_text(xs: [long]) -> str {
     let out: [str] = [];
     xs.foreach((e) => {
-        out += tostring(e);
+        out += e as str;
     });
     join(out, ",")
 };
 
-def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: Defs) -> str {
+// A dependency's factory can expose a type defined one or more levels
+// below it. Follow the dependency-first graph backwards before loading
+// objects in link order, including in a parallel worker.
+def build_dependencies(direct: [str], pkgs: [PkNode]) -> [str] {
+    let want = direct[:];
+    let k = len(pkgs);
+    while (k > 0) {
+        k--;
+        if (pkg.pk_has(want, pkgs[k].name)) { want += pkgs[k].deps; };
+    };
+    want
+};
+
+def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: Defs, pkgs: [PkNode]) -> str {
     let h = pkg.pk_hash_new();
     pkg.pk_hash_str(h, cid);
     pkg.pk_hash_str(h, name);
-    pkg.pk_hash_str(h, tostring(base));
+    pkg.pk_hash_str(h, base as str);
     pkg.pk_hash_str(h, wintgt.target_os());
     pkg.pk_hash_str(h, wintgt.target_arch());
-    pkg.pk_hash_str(h, tostring(nativelib.gc_mode));
-    pkg.pk_hash_str(h, tostring(nativelib.gc_stress));
-    pkg.pk_hash_str(h, tostring(allow_raw_flag));
+    pkg.pk_hash_str(h, nativelib.gc_mode as str);
+    pkg.pk_hash_str(h, nativelib.gc_stress as str);
+    pkg.pk_hash_str(h, allow_raw_flag as str);
     // The build's inputs are part of the key: a define or a meta argument
     // that changes must recompile even when the source text is the same.
     ds.names.foreach((n) => {
@@ -1212,21 +1225,35 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
     // The web stack changes the module's layout; the [web] files and defines
     // change what the bundle carries.
     if (target_is_web()) {
-        pkg.pk_hash_str(h, "web-stack=" + tostring(web_stack_bytes));
+        pkg.pk_hash_str(h, "web-stack=" + web_stack_bytes as str);
         pkg.pk_hash_str(h, "web-files=" + web_get(web_cfg, "files", ""));
         pkg.pk_hash_str(h, "web-defines=" + web_get(web_cfg, "defines", ""));
     };
     pkg.pk_hash_str(h, nr.src);
     let o = nr.origin;
     pkg.pk_hash_str(h, join(o.files, "\n"));
+    // Import directives disappear from the spliced text, but changing a
+    // selection, alias or export list can change the resulting interface.
+    pkg.pk_hash_str(h, join(o.mods, "\n"));
+    foreach (b in o.scope.bindings) {
+        pkg.pk_hash_str(h, b.owner as str + ":" + b.target as str + ":" + b.module + ":" + b.member + ":" + b.local);
+    };
+    foreach (names in o.scope.public) { pkg.pk_hash_str(h, len(names) as str + ":" + join(names, ",")); };
+    foreach (issue in o.scope.issues) { pkg.pk_hash_str(h, issue.msg); };
     pkg.pk_hash_str(h, longs_text(o.file));
     pkg.pk_hash_str(h, longs_text(o.line));
     pkg.pk_hash_str(h, join(nr.std, ","));
     let ps = nr.pkgs;
     pkg.pk_hash_str(h, join(ps, ","));
-    units.foreach((u) => {
-        if (pkg.pk_has(ps, u.name)) { pkg.pk_hash_str(h, nativelib.unit_iface(u)); }
-    });
+    let reach: [str] = [];
+    foreach (u in units) {
+        if (!pkg.pk_has(ps, u.name)) {
+            if (len(ps) == 0 || !u.exports.some((x) => parser.method_key(x.name) != "")) { continue; };
+            if (len(reach) == 0) { reach = build_dependencies(ps, pkgs); };
+            if (!pkg.pk_has(reach, u.name)) { continue; };
+        };
+        pkg.pk_hash_str(h, nativelib.unit_iface(u));
+    };
     pkg.pk_hash_text(h)
 };
 
@@ -1357,13 +1384,15 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
     let cid = pkg.pk_self_id();
     let pack = "";
     if (!std_src) { pack = self_pack(); };
-    let want: [str] = [];
-    want += pkgs[target].deps;
+    let want = build_dependencies(pkgs[target].deps, pkgs);
+    let needs: [str] = [];
     let units: [Unit] = [];
     for k in 0..target {
         let p = pkgs[k];
         if (pkg.pk_has(want, p.name)) {
-            let key = build_key(cid, p.name, (5000000000 + k * 1000000000), (build_resolve(p.lib, p.deps, p.roots)), units, ds);
+            let dep = build_resolve(p.lib, p.deps, p.roots);
+            needs += dep.std;
+            let key = build_key(cid, p.name, (5000000000 + k * 1000000000), dep, units, ds, pkgs);
             let ot = io.text_option(fs.read_text(odir + "/" + p.name + ".yo"));
             if (ot == none) {
                 puts("error: package '" + p.name + "' was not compiled first\n");
@@ -1375,14 +1404,14 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
                 exit(1);
             };
             units += uo.unit;
-            want += p.deps;
         };
     };
     let p = pkgs[target];
     let nr = build_resolve(p.lib, p.deps, p.roots);
     let base = 5000000000 + target * 1000000000;
-    let key = build_key(cid, p.name, base, nr, units, ds);
-    let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, (nativelib.std_units(std_order(nr.std), pack)), units);
+    needs += nr.std;
+    let key = build_key(cid, p.name, base, nr, units, ds, pkgs);
+    let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, (nativelib.std_units(std_order(needs), pack)), units);
     if (!r.ok) {
         print_native_errors(r.errors, nr.origin, false);
         exit(1);
@@ -1448,7 +1477,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         };
         pick_obf_mode(g.obf);
         if (len(g.obf_seed) > 0 && !obf.seed_set()) {
-            let sv = tolong(g.obf_seed);
+            let sv = g.obf_seed to long;
             if (sv == none) {
                 puts("error: y.toml: obfuscate_seed '" + g.obf_seed + "' is not a number\n");
                 exit(1);
@@ -1538,7 +1567,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             let p = pkgs[k];
             let nr = nrs[k];
             let base = 5000000000 + k * 1000000000;
-            let key = build_key(cid, p.name, base, nr, units, ds);
+            let key = build_key(cid, p.name, base, nr, units, ds, pkgs);
             let opath = odir + "/" + p.name + ".yo";
             let hit = false;
             let ot = io.text_option(fs.read_text(opath));
@@ -1671,9 +1700,9 @@ def dump_source(src: str, origin: Origin) -> void {
 def write_obf_map() -> void {
     if (len(obf_map_path) == 0) { return; };
     let h = "# ycc obfuscation map\n" +
-        "build=" + tostring(obf.build_id()) + "\n" +
+        "build=" + obf.build_id() as str + "\n" +
         "mode=" + obf.mode() + "\n" +
-        "seed=" + tostring(obf.seed_value()) + "\n" +
+        "seed=" + obf.seed_value() as str + "\n" +
         nasm.asm_map_text();
     if (!io.succeeded(fs.write_text(obf_map_path, h))) {
         puts("error: writing '" + obf_map_path + "' failed\n");
@@ -1788,7 +1817,7 @@ def run_web_module(module: [byte], prog: [str]) -> long {
     let te = env.get("TMPDIR");
     if (te != none) { if (len(unwrap(te)) > 0) { tmp = unwrap(te); }; };
     let pid = syscall(hostos.nr(39));
-    let dir = tmp + "/yccweb-" + tostring(pid);
+    let dir = tmp + "/yccweb-" + pid as str;
     if ((fs.make_dir(dir, 448) != none)) {
         puts("ycc: cannot make a temporary directory for the web run ('" + dir + "')\n");
         return 1;
@@ -1925,7 +1954,7 @@ def web_config_json(cfg: [str], name: str, id: str, module_url: str, files_bin: 
         + ",\"args\":" + web_json_arr(args)
         + ",\"url_args\":" + web_json_str(web_get(cfg, "url_args", "true"))
         + ",\"env\":" + web_json_obj(envs)
-        + ",\"stack\":" + web_json_str(web_get(cfg, "stack", tostring(web_stack_bytes)))
+        + ",\"stack\":" + web_json_str(web_get(cfg, "stack", web_stack_bytes as str))
         + ",\"pause_hidden\":" + web_json_str(web_get(cfg, "pause_hidden", "true"))
         + ",\"single\":" + web_json_str(web_get(cfg, "single", "false"))
         + ",\"template\":" + web_json_str(web_get(cfg, "template", ""))
@@ -2086,13 +2115,13 @@ def web_collect_files(cfg: [str], base: str) -> [str] {
 
 def web_put_u32(b: [byte], v: long) -> [byte] {
     let out = b;
-    for i in 0..4 { out += (v >> (i * 8)) & 255; };
+    for i in 0..4 { out += ((v >> (i * 8)) & 255) as byte; };
     out
 };
 
 def web_put_u64(b: [byte], v: long) -> [byte] {
     let out = b;
-    for i in 0..8 { out += (v >> (i * 8)) & 255; };
+    for i in 0..8 { out += ((v >> (i * 8)) & 255) as byte; };
     out
 };
 

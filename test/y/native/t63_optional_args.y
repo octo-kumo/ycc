@@ -1,7 +1,7 @@
 // Optional parameters `b?: T`: the body sees a T?; a call may leave the
 // argument out (none) or pass a plain T (some), and they mix with defaults.
 def show(a: long, b?: long) -> str {
-    if (is_some(b)) { tostring(a) + "+" + tostring(unwrap(b)) } else { tostring(a) }
+    if (is_some(b)) { a as str + "+" + unwrap(b) as str } else { a as str }
 };
 print(show(1));
 print(show(1, 2));

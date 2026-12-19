@@ -203,7 +203,7 @@ def y_str_case(s: str, lo: long, hi: long, d: long) -> str {
     let i = 0;
     while (i < n) {
         let c = b[i];
-        if (c >= lo && c <= hi) { b[i] = c + d; };
+        if (c >= lo && c <= hi) { b[i] = (c + d) as byte; };
         i = i + 1;
     };
     from_bytes(b)
@@ -530,10 +530,10 @@ def y_fmt_limbs(limbs: [long]) -> str {
     let top = len(limbs) - 1;
     while (top > 0 && limbs[top] == 0) { top = top - 1; };
     let parts: [str] = [];
-    parts += tostring(limbs[top]);
+    parts += limbs[top] as str;
     let i = top - 1;
     while (i >= 0) {
-        parts += y_str_pad_left(tostring(limbs[i]), 9, chr(48));
+        parts += y_str_pad_left(limbs[i] as str, 9, chr(48));
         i = i - 1;
     };
     join(parts, chr(48)[0:0])
@@ -562,7 +562,7 @@ def y_fmt_round(d: str, keep: long) -> str {
                 i = i - 1;
             };
             if (i >= 0) {
-                b[i] = b[i] + 1;
+                b[i] = (b[i] + 1) as byte;
                 from_bytes(b)
             } else {
                 chr(49) + from_bytes(b)
@@ -598,7 +598,7 @@ def y_fmt_sci(sign: str, d: str, f: long, code: long, width: long, prec: long, a
     if (up) { ex = chr(69); }
     if (x < 0) { ex = ex + chr(45); x = 0 - x; } else { ex = ex + chr(43); };
     if (x < 10) { ex = ex + chr(48); }
-    ex = ex + tostring(x);
+    ex = ex + x as str;
     let rest = ex;
     if (prec > 0 || alt) { rest = chr(46) + r[1:len(r)] + ex; }
     y_fmt_num(sign, r[0:1], rest, code, width, 3)

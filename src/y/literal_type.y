@@ -13,7 +13,7 @@ import lexer from "./lexer.y";
 def lit_type(node: Node) -> Type {
     let k: long = node.k;
     if (k == K.num) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         num_lit_type(leaf.v)
     }
     else if (k == K.bignum) { let ty: Type = { k: K.tbigint }; ty }
@@ -21,7 +21,7 @@ def lit_type(node: Node) -> Type {
     else if (k == K.bool) { let ty: Type = { k: K.tbool }; ty }
     else if (k == K.char) { let ty: Type = { k: K.tbyte }; ty }
     else if (k == K.un) {
-        let un: Un = node;
+        let un = node as Un;
         lit_type_neg(un)
     }
     else { let ty: Type = { k: K.tnone }; ty }
@@ -30,7 +30,7 @@ def lit_type(node: Node) -> Type {
 def lit_type_neg(node: Un) -> Type {
     let e = node.e;
     if (node.op == "-" && e.k == K.num) {
-        let leaf: Leaf = e;
+        let leaf = e as Leaf;
         num_lit_type(leaf.v)
     } else { let ty: Type = { k: K.tnone }; ty }
 };

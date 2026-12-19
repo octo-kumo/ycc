@@ -44,5 +44,5 @@ data += 97; data += 98; data += 99; data += 100;
 let w = yfs.yfs_append(made, ptr_addr(&data[0]), 4);
 let found = yfs.yfs_lookup_path("/new");
 let n = yfs.yfs_read(found, 0, out, 4);
-print("create ok=" + tostring(ok) + " made=" + tostring(made) + " w=" + tostring(w) + " found=" + tostring(found) + " n=" + tostring(n) + " text=" + tostring(kernel.peek_va8(out)) + tostring(kernel.peek_va8(out + 1)) + tostring(kernel.peek_va8(out + 2)) + tostring(kernel.peek_va8(out + 3)) + "\n");
+print("create ok=" + ok as str + " made=" + made as str + " w=" + w as str + " found=" + found as str + " n=" + n as str + " text=" + kernel.peek_va8(out) as str + kernel.peek_va8(out + 1) as str + kernel.peek_va8(out + 2) as str + kernel.peek_va8(out + 3) as str + "\n");
 kernel.kexit(9);

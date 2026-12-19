@@ -16,4 +16,4 @@ def go(r: Rec, xs: [long]) -> long {
 };
 let r: Rec = { a: 5, b: "x" };
 let xs: [long] = [3, 4, 5];
-print(tostring(go(r, xs)), " ", r.a, xs[0]);
+print(go(r, xs) as str, " ", r.a, xs[0]);

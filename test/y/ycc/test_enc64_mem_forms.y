@@ -120,11 +120,11 @@ let ripbuf = enc64.scratch();
 let rip = enc64.enc_insn(ripbuf, 0, "add", [imm(1), rip_mem("yref")], false);
 check("add $1, yref(%rip)", hex_of(ripbuf[0:rip.at]), "48 83 05 00 00 00 00 01");
 if (len(rip.fix) != 1) {
-    print("MISMATCH: add $1, yref(%rip) wants one fixup, got " + tostring(len(rip.fix)));
+    print("MISMATCH: add $1, yref(%rip) wants one fixup, got " + len(rip.fix) as str);
     exit(1);
 };
 let f = rip.fix[0];
-check("the rip fixup's offset", tostring(f.off), "3");
+check("the rip fixup's offset", f.off as str, "3");
 check("the rip fixup's kind", f.kind, "rip32");
 check("the rip fixup's label", f.lbl, "yref");
 

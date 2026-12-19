@@ -48,7 +48,7 @@ def csv_delim(s: str) -> long {
 
 // csv_delim_name(d: long) -> str -- for a diagnostic and for --help.
 def csv_delim_name(d: long) -> str {
-    let s = "byte " + tostring(d);
+    let s = "byte " + d as str;
     if (d == 44) { s = "','"; }
     else if (d == 9) { s = "TAB"; }
     else if (d == 59) { s = "';'"; }
@@ -83,8 +83,7 @@ def crlf_step(s: str, i: long, c: long) -> long {
 // csv_parse(s: str, delim: long) -> [[str]]
 //
 // One loop, three states -- plain text, inside a quoted field, and just
-// after a closing quote -- written in the positive-condition style because
-// Y has no `continue` and no `break`. A CR or LF
+// after a closing quote. A CR or LF
 // INSIDE quotes is data, which is the whole reason a scanner is needed.
 def csv_parse(s: str, delim: long) -> [[str]] {
     csv_err = "";
@@ -109,7 +108,7 @@ def csv_parse(s: str, delim: long) -> [[str]] {
             if (in_q) {
                 // RFC 4180 has no way to spell a record that stops inside a
                 // quoted field, so this is an error, not a guess.
-                fail_c("record " + tostring(csv_rec) + " field " + tostring(csv_col) +
+                fail_c("record " + csv_rec as str + " field " + csv_col as str +
                        ": a quoted field is never closed before the end of the input");
                 go = false;
             } else {
@@ -158,13 +157,13 @@ def csv_parse(s: str, delim: long) -> [[str]] {
             } else if (c == 32 || c == 9) {
                 i = i + 1;      // space after a closing quote is not data
             } else {
-                fail_c("record " + tostring(csv_rec) + " field " + tostring(csv_col) +
+                fail_c("record " + csv_rec as str + " field " + csv_col as str +
                        ": " + b64.t_byte(c) + " after the closing quote");
                 go = false;
             };
         } else if (c == 34) {
             if (cur != "") {
-                fail_c("record " + tostring(csv_rec) + " field " + tostring(csv_col) +
+                fail_c("record " + csv_rec as str + " field " + csv_col as str +
                        ": a quote may only open a field, not appear inside one");
                 go = false;
             } else {
@@ -252,9 +251,7 @@ def isdig(c: long) -> bool { c >= 48 && c <= 57 };
 
 // num_token(s: str) -> bool -- is s EXACTLY a JSON number token? Used by
 // --num to decide whether a CSV field is a number or a string. Written out
-// against the JSON grammar because Y has no regex and no float -> long
-// conversion to lean on, and because "007" and "1,5" and "" must NOT
-// count.
+// against the JSON grammar because "007", "1,5" and "" must NOT count.
 def num_token(s: str) -> bool {
     let n = len(s);
     let i = 0;
@@ -326,7 +323,7 @@ def csv_to_json(rows: [[str]], header: bool, numbers: bool) -> JVal? {
             while (b < ncol) {
                 if (names[a] == names[b]) {
                     csv_err = "the header has the name " + jsonval.p_quote(names[a]) +
-                              " twice (columns " + tostring(a + 1) + " and " + tostring(b + 1) + ")";
+                              " twice (columns " + (a + 1) as str + " and " + (b + 1) as str + ")";
                 };
                 b = b + 1;
             };
@@ -341,8 +338,8 @@ def csv_to_json(rows: [[str]], header: bool, numbers: bool) -> JVal? {
         let item = jsonval.j_arr();
         if (header) {
             if (len(row) != ncol) {
-                csv_err = "record " + tostring(r + 1) + " has " + tostring(len(row)) +
-                          " field(s) but the header has " + tostring(ncol);
+                csv_err = "record " + (r + 1) as str + " has " + len(row) as str +
+                          " field(s) but the header has " + ncol as str;
             } else {
                 item = jsonval.j_obj();
                 let c = 0;
@@ -365,7 +362,7 @@ def field_json(s: str, numbers: bool) -> JVal {
     if (numbers && num_token(s)) {
         let iv = 0;
         if (s.index_of(".") < 0 && s.index_of("e") < 0 && s.index_of("E") < 0 && len(s) <= 18) {
-            iv = tolong(s)!
+            iv = (s to long)!
         };
         v = jsonval.j_num(s, iv)
     };
@@ -429,18 +426,18 @@ def json_to_csv(doc: JVal, header: bool) -> [[str]] {
         let row: [str] = [];
         if (header && hdr_obj) {
             if (it.kind != 5) {
-                csv_err = "record " + tostring(r + 1) + " must be an object, not " +
+                csv_err = "record " + (r + 1) as str + " must be an object, not " +
                           jsonval.kind_name(it.kind);
             } else if (len(it.fields) != ncol) {
-                csv_err = "record " + tostring(r + 1) + " has " + tostring(len(it.fields)) +
-                          " key(s) but the header has " + tostring(ncol);
+                csv_err = "record " + (r + 1) as str + " has " + len(it.fields) as str +
+                          " key(s) but the header has " + ncol as str;
             } else {
                 let c = 0;
                 while (c < ncol && csv_err == "") { row += field_text(it.fields[c].v, r, c); c = c + 1 }
             };
         } else {
             if (it.kind != 4) {
-                csv_err = "record " + tostring(r + 1) + " must be an array of fields, not " +
+                csv_err = "record " + (r + 1) as str + " must be an array of fields, not " +
                           jsonval.kind_name(it.kind);
             } else {
                 let c = 0;
@@ -456,13 +453,13 @@ def json_to_csv(doc: JVal, header: bool) -> [[str]] {
 
 // field_text(v: JVal, r: long, c: long) -> str -- a JSON scalar as CSV
 // text. null becomes the empty string because CSV has no null; a number
-// becomes its exact token, never tostring of a float.
+// becomes its exact token, never as str of a float.
 def field_text(v: JVal, r: long, c: long) -> str {
     let s = "";
     if (v.kind == 0) {
         s = "";
     } else if (v.kind == 4 || v.kind == 5) {
-        csv_err = "record " + tostring(r + 1) + " field " + tostring(c + 1) + " is " +
+        csv_err = "record " + (r + 1) as str + " field " + (c + 1) as str + " is " +
                   jsonval.kind_name(v.kind) + "; CSV has one dimension, so it needs a column of its own";
     } else {
         s = jsonval.scalar_text(v)

@@ -5,9 +5,9 @@ import kernel;
 
 kernel.init();
 
-print("gdtr limit: " + tostring(55));
-print("tr selector: " + tostring(kernel.tr_get()));
-print("tr is the TSS: " + tostring(kernel.tr_get() == kernel.SEL_TSS));
-print("tss descriptor is present: " + tostring(kernel.tss_desc_lo(4096, 103) != 0));
-print("kernel stack top: " + tostring(kernel.kernel_stack_top() > 0));
+print("gdtr limit: " + 55 as str);
+print("tr selector: " + kernel.tr_get() as str);
+print("tr is the TSS: " + (kernel.tr_get() == kernel.SEL_TSS) as str);
+print("tss descriptor is present: " + (kernel.tss_desc_lo(4096, 103) != 0) as str);
+print("kernel stack top: " + (kernel.kernel_stack_top() > 0) as str);
 kernel.kexit(0);

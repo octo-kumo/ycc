@@ -21,5 +21,5 @@ def seen(n: long) -> long {
     prog.VALUE() * 10 + n
 }
 
-print("the module alone: side = " + tostring(side()) + ", seen = " + tostring(seen(prog.VALUE())));
+print("the module alone: side = " + side() as str + ", seen = " + seen(prog.VALUE()) as str);
 export { side, seen };

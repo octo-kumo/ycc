@@ -80,6 +80,7 @@ def ident_at(sps: [Span], src: str, off: long) -> Hit? {
 //   (that is what makes mutual recursion work), so a def may be used before it
 //   is written and must be offered there.
 def in_scope(idx: FileIdx, d: IdxDecl, line: long, ch: long) -> bool {
+    if (d.kind == scope.D_METHOD) { return d.line == line && d.ch == ch; };
     let here = scope.pos_key(line, ch);
     let there = scope.pos_key(d.line, d.ch);
     let opened = true;
@@ -235,7 +236,7 @@ def find_decl_named(idx: FileIdx, name: str) -> IdxDecl? {
     let i = 0;
     while (i < len(idx.decls)) {
         let d = idx.decls[i];
-        if (d.name == name && d.kind != D_PARAM) {
+        if (d.name == name && d.kind != D_PARAM && d.kind != scope.D_METHOD) {
             if (best == none) {
                 best = some(d);
             } else {

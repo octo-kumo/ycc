@@ -50,7 +50,7 @@
             };
             if (j == 0) { first = v; };
             if (lit != "") { lit += ", "; };
-            lit += tostring(v);
+            lit += v as str;
         };
         let imc = 0;
         if (imm == "u32") { imc = 1; }
@@ -64,11 +64,11 @@
         else if (imm == "call_indirect") { imc = 9; }
         else if (imm == "local") { imc = 10; }
         else if (imm == "global") { imc = 11; };
-        out += "const WOP_" + up + " = " + tostring(first) + ";\n";
+        out += "const WOP_" + up + " = " + first as str + ";\n";
         if (i > 0) { names += ", "; codes += ", "; };
         names += "\"" + nm + "\"";
         codes += "[" + lit + "]";
-        imms += "    if (n == \"" + nm + "\") { return " + tostring(imc) + "; };\n";
+        imms += "    if (n == \"" + nm + "\") { return " + imc as str + "; };\n";
         i++;
     };
     names += "];\n";
@@ -92,25 +92,25 @@
     let sl = "const WOP_HASH: [long] = [";
     for k in 0..hslots {
         if (k > 0) { sl += ", "; };
-        sl += tostring(slots[k]);
+        sl += slots[k] as str;
     };
     sl += "];\n";
     let hashfn = "def wop_hash(s: str) -> long {\n    let h = 2166136261;\n"
         + "    for i in 0..len(s) { h = ((h ^ s[i]) * 16777619) & 4294967295; };\n"
         + "    h\n};\n";
     let lookup = "def wop_code(n: str) -> [long] {\n"
-        + "    let h = wop_hash(n) & " + tostring(hslots - 1) + ";\n"
+        + "    let h = wop_hash(n) & " + (hslots - 1) as str + ";\n"
         + "    let step = 0;\n"
-        + "    while (step < " + tostring(hslots) + ") {\n"
+        + "    while (step < " + hslots as str + ") {\n"
         + "        let e = WOP_HASH[h];\n"
         + "        if (e == 0) { return WOP_NONE; };\n"
         + "        if (WOP_NAMES[e - 1] == n) { return WOP_CODES[e - 1]; };\n"
-        + "        h = (h + 1) & " + tostring(hslots - 1) + ";\n"
+        + "        h = (h + 1) & " + (hslots - 1) as str + ";\n"
         + "        step++;\n"
         + "    };\n"
         + "    WOP_NONE\n};\n";
     out + names + codes + sl + "const WOP_NONE: [long] = [];\n" + hashfn + lookup +
         imms + "    0\n};\n" +
         "def wop_known(n: str) -> bool { len(wop_code(n)) > 0 };\n" +
-        "def wop_count() -> long { " + tostring(n) + " };\n"
+        "def wop_count() -> long { " + n as str + " };\n"
 }#

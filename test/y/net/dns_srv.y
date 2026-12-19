@@ -7,7 +7,7 @@
 import net;
 import io;
 
-let port = tolong(argv()[1])!;
+let port = (argv()[1] to long)!;
 
 // The name a query asks for (its first question), labels joined by dots.
 def qname(q: [byte]) -> str {
@@ -32,7 +32,7 @@ def question(q: [byte]) -> [byte] {
 def labels(name: str) -> [byte] {
     let out: [byte] = [];
     foreach (l in name.split(".")) {
-        out += len(l);
+        out += len(l) as byte;
         out += bytes(l);
     };
     out += 0;
@@ -44,12 +44,12 @@ def rr(owner: [byte], typ: long, rdata: [byte]) -> [byte] {
     let out: [byte] = [];
     out += owner;
     out += 0;
-    out += typ;
+    out += typ as byte;
     out += 0;
     out += 1;
     out += [0, 0, 0, 60];
-    out += (len(rdata) >> 8) & 255;
-    out += len(rdata) & 255;
+    out += ((len(rdata) >> 8) & 255) as byte;
+    out += (len(rdata) & 255) as byte;
     out += rdata;
     out
 };
@@ -62,9 +62,9 @@ def reply(q: [byte], tc: bool, rcode: long, count: long, body: [byte]) -> [byte]
     out += q[1];
     let f1 = 128 | 4 | (q[2] & 1);
     if (tc) { f1 = f1 | 2; };
-    out += f1;
-    out += 128 | rcode;
-    out += [0, 1, 0, count, 0, 0, 0, 0];
+    out += f1 as byte;
+    out += (128 | rcode) as byte;
+    out += [0, 1, 0, count as byte, 0, 0, 0, 0];
     out += question(q);
     out += body;
     out
@@ -79,8 +79,8 @@ def two_body(q: [byte]) -> [byte] {
     let body = rr(top, 5, target);
     let at = 12 + qlen + 12;
     let owner: [byte] = [];
-    owner += 192 | (at >> 8);
-    owner += at & 255;
+    owner += (192 | (at >> 8)) as byte;
+    owner += at as byte;
     let a1: [byte] = [10, 1, 2, 3];
     let a2: [byte] = [10, 4, 5, 6];
     body += rr(owner, 1, a1);
@@ -103,8 +103,8 @@ def serve_tcp(listener: net.Socket) {
                 let addr: [byte] = [10, 7, 8, 9];
                 let full = reply(got.value, false, 0, 1, rr(top, 1, addr));
                 let msg: [byte] = [];
-                msg += (len(full) >> 8) & 255;
-                msg += len(full) & 255;
+                msg += ((len(full) >> 8) & 255) as byte;
+                msg += (len(full) & 255) as byte;
                 msg += full;
                 io.write_all(net.writer(c.value), msg);
             };
@@ -116,14 +116,14 @@ def serve_tcp(listener: net.Socket) {
 let ufd = syscall(41, 2, 2, 0);
 let a: [byte; 16] = [0; 16];
 a[0] = 2;
-a[2] = port >> 8;
-a[3] = port & 255;
+a[2] = (port >> 8) as byte;
+a[3] = port as byte;
 a[4] = 127;
 a[7] = 1;
 if (syscall(49, ufd, &a[0], 16) != 0) { exit(2); };
 let opened = net.listen(port, 4);
 if let io.Err _ = opened { exit(2); };
-let listener: net.Connected = opened;
+let listener = opened as net.Connected;
 puts("ready\n");
 while (true) {
     let buf: [byte; 512] = [0; 512];

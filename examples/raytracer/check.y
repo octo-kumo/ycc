@@ -49,7 +49,7 @@
 //
 // Every one of these has had a mutation injected against it.
 
-import fx;
+import { isqrt } from std.math;
 import sink;
 import scene;
 import tui;
@@ -116,10 +116,6 @@ def snum(v: long) -> void {
     }
 };
 
-// absi -- there is no abs() in Y (2.4b), and fx.abs is Q30 so it would answer
-// nonsense for a Q16 or Q32 argument.
-def absi(v: long) -> long { if (v < 0) { 0 - v } else { v } };
-
 // ───────────────────────────────────────────── A: the ray/sphere oracle ─────
 //
 // The closed form, for a ray o + t d against a sphere of radius r at c:
@@ -163,7 +159,7 @@ def case(name: str, ox: long, oy: long, oz: long,
     need(scene.RS_HIT == e_hit, name + ": hit flag differs from the closed form");
     if (e_hit != 0) {
         // The root is a truncating division, so a couple of units of Q16.
-        need(absi(scene.RS_T - e_t) <= 2, name + ": root differs from the closed form");
+        need(abs(scene.RS_T - e_t) <= 2, name + ": root differs from the closed form");
     }
 };
 
@@ -395,7 +391,7 @@ def block_d() -> void {
     need(scene.TT == 4 * Q, "D: the centre ray's distance is not the hand-computed 4.0");
     // And the hit point it recorded has to BE on that sphere, which is the
     // defining equation and not the one that was solved: (0,0,1), |p| = 1.
-    need(absi(scene.HZ - Q) <= 2, "D: the centre ray's hit point is not (0,0,1)");
+    need(abs(scene.HZ - Q) <= 2, "D: the centre ray's hit point is not (0,0,1)");
     need(scene.HX == 0 && scene.HY == 0, "D: the centre ray's hit point is off the axis");
     // The scene's other primitives must not be in the way of that answer.
     need(scene.TOBJ == 0, "D: another object is nearer the centre ray than the origin sphere");
@@ -471,11 +467,11 @@ def block_e() -> void {
         let d2 = refl_len2(DX[k], DY[k], DZ[k]);
         scene.reflect(DX[k], DY[k], DZ[k], NX[k], NY[k], NZ[k]);
         let r2 = refl_len2(scene.RFX, scene.RFY, scene.RFZ);
-        let d = absi(r2 - d2);
+        let d = abs(r2 - d2);
         // The derived bound, per pair.  A perpendicular incidence -- d.n = 0 --
         // is EXACT, and is asserted as such below, which is the strongest
         // statement available and costs nothing.
-        let bound_e = RTOL + 2 * (absi(DX[k]) + absi(DY[k]) + absi(DZ[k]));
+        let bound_e = RTOL + 2 * (abs(DX[k]) + abs(DY[k]) + abs(DZ[k]));
         let perp = ((DX[k] * NX[k] + DY[k] * NY[k] + DZ[k] * NZ[k]) >> 16) == 0;
         if (perp == true) { ok(d == 0); exact = exact + 1; };
         ok(d <= bound_e);
@@ -713,16 +709,16 @@ def band(obj: long, tt: long) -> long {
     // The first version of this used |oc|^2 for |b|, which inflated the bound by
     // a factor of |oc| and drove every sample onto the floor: a derived bound
     // that has silently become a constant is the one thing it exists not to be.
-    let bb = fx.isqrt(u2 << 16);
+    let bb = isqrt(u2 << 16);
     let cc = u2 - ((scene.SCR[obj] * scene.SCR[obj]) >> 16);
     let disc = bb * bb - 65536 * cc;
     if (disc < 0) { disc = 0; };
-    let sq = fx.isqrt(disc);
+    let sq = isqrt(disc);
     let b = 8 + ((tt * 8) / 65536);
     if (sq >= 64) {
         // Four times the single-truncation estimate of 2|b| + |cc| + 2a, because
         // THREE separate truncations feed the discriminant (a, b and cc).
-        b = b + (8 * bb + 4 * absi(cc) + 262160) / (2 * sq);
+        b = b + (8 * bb + 4 * abs(cc) + 262160) / (2 * sq);
     } else {
         b = b + GGAZE;
         grazing_band = grazing_band + 1;
@@ -770,7 +766,7 @@ def block_g() -> void {
             let ez = pz - scene.eye_z();
             let want = tt * tt;
             let got = ex * ex + ey * ey + ez * ez;
-            let ad = absi(got - want);
+            let ad = abs(got - want);
             // One Q16 of truncation in p and one in t, so |p|^2 can differ from
             // t^2 by about 2*t*2^-16; the band is scaled by the distance rather
             // than fixed, which is what makes it tight near the eye and honest
@@ -795,7 +791,7 @@ def block_g() -> void {
                 let ux = px - scene.SCX[o];
                 let uy = py - scene.SCY[o];
                 let uz = pz - scene.SCZ[o];
-                res = absi(absi(fx.isqrt(ux * ux + uy * uy + uz * uz)) - scene.SCR[o]);
+                res = abs(isqrt(ux * ux + uy * uy + uz * uz) - scene.SCR[o]);
             } else if (o == scene.OBJ_FLOOR || o == scene.OBJ_WALL) {
                 // The plane equation n.p = d, EVALUATED HERE from the scene's own
                 // declaration of the plane rather than asked of plane_t -- the
@@ -810,7 +806,7 @@ def block_g() -> void {
                 // expectation is a number I typed catches even my own careless
                 // edits to the scene, which a golden file would have blessed.
                 let pk = o - scene.NSPH;
-                res = absi(scene.PLD[pk] - ((scene.PNLX[pk] * px + scene.PNY[pk] * py
+                res = abs(scene.PLD[pk] - ((scene.PNLX[pk] * px + scene.PNY[pk] * py
                                           + scene.PNLZ[pk] * pz) >> 16));
             } else {
                 // An object id nobody here knows about: that is a failure of the
@@ -937,7 +933,7 @@ def block_h() -> void {
     sink.out_str(" pixels   (round means the two pixel counts agree)\n");
     // Roundness in PIXEL space: a cell is two pixels tall, so the silhouette has
     // to be twice as many rows as columns to be a circle on screen.
-    let e = absi(2 * hr - wc);
+    let e = abs(2 * hr - wc);
     sink.out_str("     |2*rows - cols| = ");
     num(e);
     sink.out_str(" cells (must be <= ");
@@ -954,7 +950,7 @@ def block_h() -> void {
     let dz = scene.eye_z() - scene.SCZ[0];
     let d2 = dx * dx + dy * dy + dz * dz;                 // Q32
     let rr = scene.SCR[0] * scene.SCR[0];                // Q32
-    let root = fx.isqrt(d2 - rr);                        // sqrt(D^2-r^2), Q16
+    let root = isqrt(d2 - rr);                        // sqrt(D^2-r^2), Q16
     let tanq = (scene.SCR[0] * 65536) / root;            // Q16: r / sqrt(D^2-r^2)
     let pred = (2 * tanq * gw) / (2 * scene.fovx());     // samples across
     sink.out_str("     D^2-r^2 = ");
@@ -967,7 +963,7 @@ def block_h() -> void {
     num(wc);
     sink.out_str("\n");
     ok(tanq > 0);
-    ok(absi(wc - pred) <= HTOL);
+    ok(abs(wc - pred) <= HTOL);
     // And the direction the silhouette SHRINKS, which is a sphere's most
     // basic property and one a broken projection gets backwards: from a fixed
     // centre, twice the distance is less than half the width.

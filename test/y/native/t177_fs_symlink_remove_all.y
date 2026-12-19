@@ -12,7 +12,7 @@ import io;
 // symlinkat is 266, and its target comes FIRST -- unlike every other *at
 // syscall here, where the dirfd leads.
 def link_to(target: str, link: str) -> bool { syscall(266, target, -100, link) == 0 };
-let base = io.text_option(env.cwd())! + "/ytest_t177_" + tostring(syscall(39));
+let base = io.text_option(env.cwd())! + "/ytest_t177_" + syscall(39) as str;
 fs.remove_all(base);
 print("tree ", (fs.make_dirs(base + "/target/deep") == none), " ",
       io.succeeded(fs.write_text(base + "/target/keep.txt", "keep\n")), " ",

@@ -11,6 +11,7 @@
 // takes the overlay's origins with it.
 
 import lexer from "./lexer.y";
+import decl_scan from "./decl_scan.y";
 import tags from "./tags.y";
 
 // One line of merged source, with where it came from.  fid is the origin
@@ -99,61 +100,12 @@ def tov_is_op(t: Tok, v: str) -> bool {
     t.t == K.op && t.v == v
 };
 
-// The index of the token that ends a declaration starting at start.  A
-// def ends at its body's closing brace (and a ";" right after it), every
-// other declaration at its ";"; an unterminated one ends with the last token.
+// An overlay replaces whole lines, including an explicit terminator, but
+// never the next declaration when the author omitted the separator.
 def tov_end(toks: [Tok], start: long, kind: str) -> long {
-    let n = len(toks);
-    let i = start;
-    let pd = 0;
-    let bd = 0;
-    let cd = 0;
-    let stop = -1;
-    while (i < n && stop < 0) {
-        let t = toks[i];
-        if (t.t == K.punct) {
-            let v = t.v;
-            if (v == "(") {
-                pd++;
-            } else if (v == ")") {
-                pd--;
-            } else if (v == "[") {
-                bd++;
-            } else if (v == "]") {
-                bd--;
-            } else if (v == "{") {
-                if ((kind == "def" || kind == "export") && pd == 0 && bd == 0 && cd == 0) {
-                    let d = 0;
-                    let j = i;
-                    let done = false;
-                    while (j < n && !done) {
-                        let u = toks[j];
-                        if (tov_punct(u, "{")) {
-                            d++;
-                        } else if (tov_punct(u, "}")) {
-                            d--;
-                            if (d == 0) { done = true; };
-                        };
-                        if (!done) { j++; };
-                    };
-                    if (done) { stop = j; } else { stop = n - 1; };
-                    i = j;
-                } else {
-                    cd++;
-                };
-            } else if (v == "}") {
-                cd--;
-            } else if (v == ";" && kind != "def" && kind != "export") {
-                if (pd == 0 && bd == 0 && cd == 0) { stop = i; };
-            };
-        };
-        i++;
-    };
-    if (stop < 0) { stop = n - 1; };
-    if ((kind == "def" || kind == "export") && stop + 1 < n && tov_punct(toks[stop + 1], ";")) {
-        stop = stop + 1;
-    };
-    stop
+    let end = decl_scan.scan_decl_end(toks, start, kind);
+    if (end < 0) { return len(toks) - 1; };
+    if (tov_punct(toks[end], ";")) { end } else { end - 1 }
 };
 
 // The first line of a declaration, counted back over its leading comments.
@@ -203,16 +155,31 @@ def tov_decls(lines: [TovLine]) -> [TovDecl] {
     let depth = 0;
     while (i < n) {
         let t = toks[i];
+        let eq = -1;
+        if (depth == 0 && t.t == K.id && t.v == "convert") { eq = decl_scan.scan_conversion_eq(toks, i); };
         if (t.t == K.punct) {
             if (t.v == "(" || t.v == "[" || t.v == "{") { depth++; }
             else if (t.v == ")" || t.v == "]" || t.v == "}") { depth--; };
             i++;
-        } else if (depth == 0 && tov_decl_kind(t) != "" &&
+        } else if (depth == 0 && (eq >= 0 || tov_decl_kind(t) != "") &&
             (tov_decl_kind(t) != "type" || (i + 2 < n && toks[i + 1].t == K.id && tov_is_op(toks[i + 2], "=")))) {
-            let kind = tov_decl_kind(t);
+            let kind = if (eq >= 0) { "convert" } else { tov_decl_kind(t) };
             let last = tov_end(toks, i, kind);
             let name = "";
             if (i + 1 < n && toks[i + 1].t == K.id) { name = toks[i + 1].v; };
+            // A target can replace the implementing def, not the directed pair.
+            if (eq >= 0) { name = "convert " + tov_tok_run(toks, i + 1, eq - 1); };
+            // Receiver methods are distinct both from free functions and
+            // from methods with the same name on another receiver.
+            if (kind == "def" && i + 6 <= last && tov_punct(toks[i + 1], "(")) {
+                let close = i + 5;
+                if (tov_is_op(toks[close], ".")) { close += 2; };
+                if (close < last && tov_punct(toks[close], ")") && toks[close + 1].t == K.id) {
+                    name = toks[i + 4].v;
+                    if (close == i + 7) { name += "." + toks[i + 6].v; };
+                    name += "." + toks[close + 1].v;
+                };
+            };
             let fl = t.line;
             let el = toks[last].line;
             out += { kind: kind, name: name, first: tov_comment_start(lines, fl), last: el,
@@ -233,34 +200,14 @@ def tov_decls(lines: [TovLine]) -> [TovDecl] {
 // ── signatures and types ────────────────────────────────────────────────
 
 def tov_tok_text(t: Tok) -> str {
-    tostring(t.t) + ":" + t.v
+    t.t as str + ":" + t.v
 };
 
 // A def's header as tokens from its def keyword to the body's opening brace
-// (or an ndef's ";"), with parameter names replaced by nothing.  Comparing
-// these sequences is the token-for-token signature test.
+// (or an ndef's ";"). Parameter names are part of the calling API, too.
 def tov_sig_keys(toks: [Tok], start: long, end: long) -> [str] {
     let out: [str] = [];
-    let pd = 0;
-    let bd = 0;
-    let prev = "";
-    let i = start;
-    while (i <= end) {
-        let t = toks[i];
-        let skip = false;
-        if (t.t == K.id && pd == 1 && bd == 0 && (prev == "(" || prev == ",")) {
-            skip = true;
-        };
-        if (!skip) { out += tov_tok_text(t); };
-        if (t.t == K.punct) {
-            if (t.v == "(") { pd++; }
-            else if (t.v == ")") { pd--; }
-            else if (t.v == "[") { bd++; }
-            else if (t.v == "]") { bd--; };
-        };
-        prev = t.v;
-        i++;
-    };
+    for i in start..end + 1 { out += tov_tok_text(toks[i]); };
     out
 };
 
@@ -280,28 +227,15 @@ def tov_same_toks(a: [str], b: [str]) -> bool {
 // header.
 def tov_head_end(toks: [Tok], d: TovDecl) -> long {
     if (d.kind != "def") { return d.tok1; };
-    let pd = 0;
-    let bd = 0;
-    let i = d.tok0;
-    while (i <= d.tok1) {
-        let t = toks[i];
-        if (t.t == K.punct) {
-            if (t.v == "(") { pd++; }
-            else if (t.v == ")") { pd--; }
-            else if (t.v == "[") { bd++; }
-            else if (t.v == "]") { bd--; }
-            else if (t.v == "{" && pd == 0 && bd == 0) { return i; };
-        };
-        i++;
-    };
-    d.tok1
+    let head = decl_scan.scan_decl_end(toks, d.tok0, d.kind, true);
+    if (head < 0) { d.tok1 } else { head }
 };
 
 def tov_tok_run(toks: [Tok], a: long, b: long) -> str {
     let parts: [str] = [];
     let i = a;
     while (i <= b) {
-        parts += tostring(toks[i].t) + ":" + toks[i].v;
+        parts += toks[i].t as str + ":" + toks[i].v;
         i++;
     };
     join(parts, ".")
@@ -520,7 +454,7 @@ def tov_merge(base: [TovLine], ov: [TovLine], base_name: str, ov_name: str) -> T
                 imports += tov_line_at(ov, i);
                 covered[i - 1] = true;
             } else {
-                return tov_err("overlay " + ov_name + ":" + tostring(i) + ": an overlay holds only declarations");
+                return tov_err("overlay " + ov_name + ":" + i as str + ": an overlay holds only declarations");
             };
         };
         i++;
@@ -533,14 +467,14 @@ def tov_merge(base: [TovLine], ov: [TovLine], base_name: str, ov_name: str) -> T
             if (bi >= 0) {
                 bd.foreach((b, j) => {
                     if (refusal == "" && j != bi && tov_overlap(b, bd[bi])) {
-                        refusal = "overlay: " + base_name + ":" + tostring(b.line) +
+                        refusal = "overlay: " + base_name + ":" + b.line as str +
                             " declares more than one name on a line; split it to replace '" + d.name + "'";
                     };
                 });
                 let oi = 0;
                 while (oi < len(od) && refusal == "") {
                     if (oi != k && od[oi].kind != "export" && tov_overlap(od[oi], d)) {
-                        refusal = "overlay: " + ov_name + ":" + tostring(od[oi].line) +
+                        refusal = "overlay: " + ov_name + ":" + od[oi].line as str +
                             " declares more than one name on a line; split it to replace '" + d.name + "'";
                     };
                     oi++;
@@ -586,40 +520,40 @@ def tov_merge(base: [TovLine], ov: [TovLine], base_name: str, ov_name: str) -> T
             let b = bdecls[bi];
             if (d.kind == "def" || d.kind == "ndef") {
                 if (!(b.kind == "def" || b.kind == "ndef")) {
-                    refusal = "overlay " + ov_name + ":" + tostring(d.line) + ": '" + d.name +
-                        "' changes the signature of " + base_name + ":" + tostring(b.line);
+                    refusal = "overlay " + ov_name + ":" + d.line as str + ": '" + d.name +
+                        "' changes the signature of " + base_name + ":" + b.line as str;
                 } else if (!tov_same_toks(tov_sig_keys(toks, b.tok0, tov_head_end(toks, b)),
                     tov_sig_keys(otoks, d.tok0, tov_head_end(otoks, d)))) {
-                    refusal = "overlay " + ov_name + ":" + tostring(d.line) + ": '" + d.name +
-                        "' changes the signature of " + base_name + ":" + tostring(b.line);
+                    refusal = "overlay " + ov_name + ":" + d.line as str + ": '" + d.name +
+                        "' changes the signature of " + base_name + ":" + b.line as str;
                 };
             } else if (d.kind == "let" || d.kind == "const") {
                 if (!(b.kind == "let" || b.kind == "const")) {
-                    refusal = "overlay " + ov_name + ":" + tostring(d.line) + ": '" + d.name +
-                        "' changes the signature of " + base_name + ":" + tostring(b.line);
+                    refusal = "overlay " + ov_name + ":" + d.line as str + ": '" + d.name +
+                        "' changes the signature of " + base_name + ":" + b.line as str;
                 };
             } else if (d.kind == "type") {
                 let bt = tov_type_info(toks, b);
                 let dt = tov_type_info(otoks, d);
                 if (b.kind != "type") {
-                    refusal = "overlay " + ov_name + ":" + tostring(d.line) + ": '" + d.name +
-                        "' changes the signature of " + base_name + ":" + tostring(b.line);
+                    refusal = "overlay " + ov_name + ":" + d.line as str + ": '" + d.name +
+                        "' changes the signature of " + base_name + ":" + b.line as str;
                 } else if (bt.is_union) {
-                    refusal = "overlay " + ov_name + ":" + tostring(d.line) + ": a union type cannot be replaced";
+                    refusal = "overlay " + ov_name + ":" + d.line as str + ": a union type cannot be replaced";
                 } else if (!bt.ok || !bt.rec || !dt.ok || !dt.rec || dt.is_union ||
                     !tov_superset(bt, dt)) {
-                    refusal = "overlay " + ov_name + ":" + tostring(d.line) + ": type '" + d.name +
+                    refusal = "overlay " + ov_name + ":" + d.line as str + ": type '" + d.name +
                         "' must keep every field of " + base_name + "'s (it may add fields)";
                 };
             } else if (d.kind == "embed") {
                 if (b.kind != "embed" || !tov_same_toks(tov_sig_keys(toks, b.tok0, tov_head_end(toks, b)),
                     tov_sig_keys(otoks, d.tok0, tov_head_end(otoks, d)))) {
-                    refusal = "overlay " + ov_name + ":" + tostring(d.line) + ": '" + d.name +
-                        "' changes the signature of " + base_name + ":" + tostring(b.line);
+                    refusal = "overlay " + ov_name + ":" + d.line as str + ": '" + d.name +
+                        "' changes the signature of " + base_name + ":" + b.line as str;
                 };
-            } else {
-                refusal = "overlay " + ov_name + ":" + tostring(d.line) + ": '" + d.name +
-                    "' changes the signature of " + base_name + ":" + tostring(b.line);
+            } else if (d.kind != "convert") {
+                refusal = "overlay " + ov_name + ":" + d.line as str + ": '" + d.name +
+                    "' changes the signature of " + base_name + ":" + b.line as str;
             };
             if (refusal == "") {
                 replaces[b.first] = 0;
@@ -701,7 +635,7 @@ def tov_merge(base: [TovLine], ov: [TovLine], base_name: str, ov_name: str) -> T
             appended.foreach((d) => {
                 if (d.first == dup) { dname = d.name; };
             });
-            return tov_err("overlay: " + ov_name + ":" + tostring(dup) +
+            return tov_err("overlay: " + ov_name + ":" + dup as str +
                 " declares more than one name on a line; split it to replace '" + dname + "'");
         };
     };

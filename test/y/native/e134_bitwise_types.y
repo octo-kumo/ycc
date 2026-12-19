@@ -1,11 +1,11 @@
-// expect-error: 11:13: error: '&' left operand: expected long, got float
+// expect-error: 11:9: error: '&' left operand: expected long, got float
 // expect-error: 12:11: error: '<<' right operand: expected long, got str
 // expect-error: 13:9: error: unary '~': expected long, got bool
 // expect-error: 14:14: error: '^' left operand: expected long, got bool
 // expect-error: 15:13: error: '>>' left operand: expected long, got [long]
-// expect-error: 16:11: error: '>>>' right operand: expected long, got float
+// expect-error: 16:15: error: '>>>' right operand: expected long, got float
 // expect-error: 18:3: error: '&=' needs an integer target, got float
-// expect-error: 20:3: error: '|=' value: expected long, got float
+// expect-error: 20:6: error: '|=' value: expected long, got float
 // expect-error: 22:3: error: '>>>=' needs an integer target, got str
 // expect-error: 24:6: error: '<<=' value: expected long, got str
 let a = 1.5 & 1;

@@ -88,7 +88,7 @@ def tops_of(ast: Block) -> XRef {
             // `type Pair = { ... }` is a typedef node, not a Decl -- it has no
             // body and no value -- so it is missed by the Decl arm entirely, and
             // a program that names its own type gets no navigation to it.
-            let td: TypeDef = n;
+            let td = n as TypeDef;
             let orig = strip_uniq(td.name);
             if (orig != "" && !in_list(ambiguous, orig)) {
                 if is_some(tops[orig]) { ambiguous += orig; }
@@ -96,7 +96,7 @@ def tops_of(ast: Block) -> XRef {
             };
         };
         if (n.k == K.decl) {
-            let d: Decl = n;
+            let d = n as Decl;
             // An `import` binds a module basename and has no body to jump into;
             // `ndef` is a declaration with no body at all, and both are
             // still things a program can name, so neither is filtered here.
@@ -161,7 +161,7 @@ def tops_pairs(x: XRef) -> [str] {
         if (is_some(got)) {
             let t: Top = got !;
             if (!is_ambiguous(x, t.orig) && !in_list(out, t.orig)) {
-                out += t.orig + "\t" + tostring(t.line);
+                out += t.orig + "\t" + t.line as str;
             };
         };
     };

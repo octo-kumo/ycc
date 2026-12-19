@@ -38,12 +38,11 @@ that never closes, and an unterminated string literal; each names its line.
 
 The block's body is ordinary \textsf{Y}, compiled and run while the compiler
 runs; what lands in the program's source is the \emph{rendering} of the body's
-value --- what \ic{tostring} makes of it --- so the value need not be a \ty{str}
+value --- as with \ic{value as str} --- so the value need not be a \ty{str}
 itself. A \ty{str} is its own rendering, so a value that is \emph{source text}
 still has to be spelled as a literal before it lands: \ic{\#\{ quoted(name) \}\#},
 not \ic{\#\{ name \}\#}, or the program sees a bare name where it expected code.
-A body whose value is \ic{void} is an ordinary type error, because \ic{tostring}
-has no case for it.
+A \ic{void} body is a type error: there is no value to format.
 
 \paragraph{Where a block may sit.} A block may be at the top level or inside
 another block. It may \emph{not} be in a \ic{def} or \ic{type} \emph{body}: in a
@@ -346,8 +345,8 @@ spells the same type.
 \paragraph{Character literals.} \ic{'a'} is a \emph{character literal}:
 exactly one byte, of type \ty{byte}, read with the string escapes above
 (\ic{'\bs n'} is 10, \ic{'\\'} is 92). It compares against a \ty{long}
-directly --- a \ty{byte} widens --- so a keypress test is \ic{k == 'q'},
-and it needs an annotation to become a number: \ic{let q: long = 'q';}.
+directly --- a \ty{byte} widens --- so a keypress test is \ic{k == 'q'}.
+Both \ic{let q: long = 'q';} and \ic{let q = 'q' as long;} bind a \ty{long}.
 A run that is not exactly one byte is an error there and then
 (\ic{character literal must be exactly one byte}). This used to be spelled
 \ic{c'a'}; that prefix is gone, and writing it still says so rather than
@@ -367,9 +366,10 @@ integer literal makes it a \ty{byte} instead of a \ty{long}:
 \noindent The value must be 0--255: \ic{256b} is \ic{byte literal '256b'
 does not fit in a byte}, and a float is refused (\ic{3.14b}, \ic{1e3b}).
 A \emph{hex} literal cannot take the suffix, because \ic{b} is a hex
-digit: \ic{0x1Fb} is the hex number 507, not a byte. A byte from hex is
-written where its type is known, which narrows it: \ic{let c: byte =
-0x1F;}. Grouping with \ic{\_} works as it does everywhere else
+digit: \ic{0x1Fb} is the hex number 507, not a byte. A hex constant
+that fits can be used directly: \ic{let c: byte = 0x1F;}. To keep just
+the low eight bits, write \ic{0x1Fb as byte}.
+Grouping with \ic{\_} works as it does everywhere else
 (\ic{1\_0b}).
 
 \paragraph{Multiline strings.} A string delimited by three quotes,
@@ -395,12 +395,12 @@ multiline literal:
 \begin{center}
 \ic{f"\{name\} is \{age\} (\{share:.1\%\})"}
 \end{center}
-\noindent A field \ic{\{e\}} becomes \ic{tostring(e)}, and
+\noindent A field \ic{\{e\}} becomes \ic{(e) as str}, and
 \ic{\{e:spec\}} becomes \ic{e} formatted as \ty{spec} says
 (Section~\ref{sec:format-spec}). The text around the fields takes the
 string escapes, and \ic{\{\{} and \ic{\}\}} (or \ic{\bs\{} and
 \ic{\bs\}}) are literal braces. An f-string is sugar for concatenation:
-\ic{f"a\{x\}b"} means \ic{"a" + tostring(x)} \ic{+ "b"}, a \ty{str} like
+\ic{f"a\{x\}b"} means \ic{"a" + (x as str) + "b"}, a \ty{str} like
 any other.
 
 A field holds one expression --- calls, string literals, record literals
@@ -469,10 +469,14 @@ program may bind a name like any of them and keep it:
 \item \ic{match} is the match-expression keyword only when an expression
   and \ic{\{} follow it, and \ic{type} starts a type alias only when
   followed by \ic{name =};
-\item the type names \ic{long}, \ic{byte}, \ic{bool}, \ic{float},
-  \ic{str}, \ic{bigint}, \ic{int}, \ic{void}, \ic{mutex} and \ic{sem} are
-  names in a type position only --- in an expression they are ordinary
-  variables;
+\item \ic{as} and \ic{to} are conversion operators between an expression
+  and a type (Section~\ref{sec:expr-grammar}); \ic{let to = 1;} and
+  \ic{to as byte} can therefore use the same name;
+\item \ic{convert} starts a checked conversion declaration
+  (Section~\ref{sec:conversions}); a function can still be called \ic{convert};
+\item type names such as \ic{long}, \ic{byte}, \ic{u32}, \ic{float},
+  \ic{str} and \ic{bigint} name types only in type positions --- in an
+  expression they are ordinary variables;
 \item the thread and process words \ic{spawn}, \ic{fork}, \ic{lock},
   \ic{try\_lock}, \ic{join}, \ic{post} and \ic{wait} begin their form only
   before a block or an operand (Section~\ref{sec:expr-grammar}), so

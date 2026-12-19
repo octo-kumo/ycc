@@ -85,7 +85,7 @@ def driver_case(name: str, wants: [str]) -> yt.Case {
             if (!r.out.contains("ok - " + w)) { bad += w; };
         };
         yt.check(name, r.code == 0 && bad.length == 0,
-            "exit=" + tostring(r.code) + " missing: " + join(bad, "; ") + " " + yt.clip(r.out, 500));
+            "exit=" + r.code as str + " missing: " + join(bad, "; ") + " " + yt.clip(r.out, 500));
     })
 };
 
@@ -104,7 +104,7 @@ def emit_case() {
     c1.cwd = yc.ROOT; c1.merge = true; c1.timeout = 180 * yt.SCALE; c1.mem_kb = yc.PROG_MEM_KB;
     let r1 = yt.run(c1);
     let ok = r1.code == 0;
-    let why = "page exit=" + tostring(r1.code) + " " + yt.clip(r1.out, 300);
+    let why = "page exit=" + r1.code as str + " " + yt.clip(r1.out, 300);
     if (ok) {
         foreach (f in ["index.html", "w100_console.wasm"]) {
             if (!fs.is_file(site + "/" + f)) { ok = false; why = "missing " + f; };
@@ -127,7 +127,7 @@ def emit_case() {
     c2.cwd = yc.ROOT; c2.merge = true; c2.timeout = 180 * yt.SCALE; c2.mem_kb = yc.PROG_MEM_KB;
     let r2 = yt.run(c2);
     let ok2 = r2.code == 0 && fs.is_file(one);
-    let why2 = "html exit=" + tostring(r2.code) + " " + yt.clip(r2.out, 300);
+    let why2 = "html exit=" + r2.code as str + " " + yt.clip(r2.out, 300);
     if (ok2) {
         let h = yt.read(one);
         if (!h.contains("\"module_base64\":\"")) { ok2 = false; why2 = "no module_base64"; };
@@ -160,7 +160,7 @@ def build_case() {
     let r = yt.run(c);
     let site = p + "/build/web/w150";
     let ok = r.code == 0;
-    let why = "exit=" + tostring(r.code) + " " + yt.clip(r.out, 400);
+    let why = "exit=" + r.code as str + " " + yt.clip(r.out, 400);
     if (ok) {
         foreach (f in ["index.html", "w150.wasm", "files.bin"]) {
             if (!fs.is_file(site + "/" + f)) { ok = false; why = "missing " + f; };
@@ -181,7 +181,7 @@ def build_case() {
         let viewed = yt.run(lr);
         if (viewed.code != 0 || viewed.out != "project\n") {
             ok = false;
-            why = "launcher exit=" + tostring(viewed.code) + " out='" + yt.clip(viewed.out, 120) + "'";
+            why = "launcher exit=" + viewed.code as str + " out='" + yt.clip(viewed.out, 120) + "'";
         };
     };
     if (ok) {
@@ -193,7 +193,7 @@ def build_case() {
         else if (len(b) < 10) { ok = false; why = "files.bin short"; }
         else {
             let n = b[6] | (b[7] << 8) | (b[8] << 16) | (b[9] << 24);
-            if (n != 2) { ok = false; why = "files.bin count " + tostring(n); }
+            if (n != 2) { ok = false; why = "files.bin count " + n as str; }
             else {
                 let names: [str] = [];
                 let at = 10;
@@ -236,27 +236,27 @@ def manifest_case() {
     c1.cwd = yc.ROOT; c1.merge = true; c1.timeout = 120 * yt.SCALE; c1.mem_kb = yc.PROG_MEM_KB;
     let r1 = yt.run(c1);
     yt.check("[web] bad value names its line", r1.code != 0 && r1.out.contains("y.toml:6: 'start' wants"),
-        "exit=" + tostring(r1.code) + " " + yt.clip(r1.out, 300));
+        "exit=" + r1.code as str + " " + yt.clip(r1.out, 300));
 
     yt.write(p + "/y.toml", "[package]\nname = \"bad\"\n[bin]\nbad = \"main.y\"\n[web]\nnope = \"x\"\n");
     let c2 = yt.cmd([webcc(), "build", "--target=web", p]);
     c2.cwd = yc.ROOT; c2.merge = true; c2.timeout = 120 * yt.SCALE; c2.mem_kb = yc.PROG_MEM_KB;
     let r2 = yt.run(c2);
     yt.check("[web] unknown key names its line", r2.code != 0 && r2.out.contains("y.toml:6: unknown key 'nope' in [web]"),
-        "exit=" + tostring(r2.code) + " " + yt.clip(r2.out, 300));
+        "exit=" + r2.code as str + " " + yt.clip(r2.out, 300));
 
     let src = DIR + "/w100_console.y";
     let c3 = yt.cmd([webcc(), "--target=web", "--web=start=maybe", "-o", d + "/x.wasm", src]);
     c3.cwd = yc.ROOT; c3.merge = true; c3.timeout = 120 * yt.SCALE; c3.mem_kb = yc.PROG_MEM_KB;
     let r3 = yt.run(c3);
     yt.check("--web bad value is refused", r3.code != 0 && r3.out.contains("ycc: --web: 'start' wants"),
-        "exit=" + tostring(r3.code) + " " + yt.clip(r3.out, 300));
+        "exit=" + r3.code as str + " " + yt.clip(r3.out, 300));
 
     let c4 = yt.cmd([webcc(), "--target=web", "--web=nope=1", "-o", d + "/x.wasm", src]);
     c4.cwd = yc.ROOT; c4.merge = true; c4.timeout = 120 * yt.SCALE; c4.mem_kb = yc.PROG_MEM_KB;
     let r4 = yt.run(c4);
     yt.check("--web unknown key is refused", r4.code != 0 && r4.out.contains("ycc: --web: unknown key 'nope'"),
-        "exit=" + tostring(r4.code) + " " + yt.clip(r4.out, 300));
+        "exit=" + r4.code as str + " " + yt.clip(r4.out, 300));
 
     if (fs.is_file(yc.ROOT + "/src/web/page.html")) {
         let site = d + "/site";
@@ -267,7 +267,7 @@ def manifest_case() {
         let h = if (fs.is_file(site + "/index.html")) { yt.read(site + "/index.html") } else { "" };
         yt.check("--web overrides the page config",
             r5.code == 0 && h.contains("Override") && h.contains("\"stack\":\"1M\""),
-            "exit=" + tostring(r5.code) + " " + yt.clip(r5.out + h, 300));
+            "exit=" + r5.code as str + " " + yt.clip(r5.out + h, 300));
     } else {
         yt.skip("--web overrides the page config", "src/web/page.html is missing");
     };
@@ -367,7 +367,7 @@ def cases() -> [yt.Case] {
         driver_case("w103_pause_hidden", ["pause_hidden: CLOCK_MONOTONIC excludes the hidden 700 ms", "pause_hidden: the page really was paused for most of a second"]),
         driver_case("w110_canvas", ["w110_canvas: the canvas matches the program's read_back checksum", "w110_canvas: every presented pixel is opaque", "w110_canvas: red, green and blue reach the right channels", "w110_canvas: the program reports verify_present", "w110_canvas: fixed zoom scales the CSS size", "w110_canvas: fit mode sizes the canvas from the stage"]),
         driver_case("w111_input", ["w111_input: the program opened its canvas window", "w111_input: synthetic events match the native golden", "w111_input: the preventDefault list and the context menu"]),
-        driver_case("w112_resize", ["w112_resize: fit mode delivers EV_RESIZE"]),
+        driver_case("w112_resize", ["w112_resize: fit mode delivers Resize"]),
         driver_case("w112_audio", ["w112_audio: the browser sink is available and the program wrote to it", "w112_audio: the AudioContext reaches running", "w112_audio: consumed-frame reports arrive", "w112_audio: the page audio is non-silent", "w112_audio: the first gesture hook runs and resumes", "w112_audio: the page can mute the gain"]),
         driver_case("w113_fetch", ["w113_fetch: fetch of a sibling file crosses the page", "w113_fetch: param, eval and open_url"])
     ]

@@ -67,9 +67,9 @@
                 nodes += quote.mq_loop(quote.mq_bin("<", i, quote.mq_call(quote.mq_leaf("id", "len"), [a])),
                     [quote.mq_decl("el", "q.elem", quote.mq_index(a, i))] + method.body + [quote.mq_op("+", i, one)]);
                 nodes += method.result;
-                let name = "array_lower_" + method.name + tostring(n);
+                let name = "array_lower_" + method.name + n as str;
                 out += "def " + name + "(q: ArrayLowerCtx) -> Node { " + quote.mq_block(nodes) + " };\n";
-                dispatch += "if (key == \"" + method.name + "\"" + (method.name in ["flat", "index"] ? "" : (n == 2 ? " && nargs >= " : " && nargs == ") + tostring(n)) + ") { return " + name + "(q); };\n";
+                dispatch += "if (key == \"" + method.name + "\"" + (method.name in ["flat", "index"] ? "" : (n == 2 ? " && nargs >= " : " && nargs == ") + n as str) + ") { return " + name + "(q); };\n";
             };
         };
     };
@@ -81,7 +81,7 @@
             let comparator_args: [str] = [];
             if (n >= 1) { comparator_args += value; };
             if (n >= 2) { comparator_args += keyval; };
-            let name = "array_lower_" + key + tostring(n);
+            let name = "array_lower_" + key + n as str;
             let obj = key == "sort" ? "q.obj" : quote.mq_node("slice", ", arr: q.obj, lo: " + quote.mq_node("void") + ", hi: " + quote.mq_node("void"));
             let nodes = [quote.mq_decl("arr", "q.arr", obj), quote.mq_decl("fn", "q.ft", quote.mq_block(["q.args[0]"])), quote.mq_decl("i", no_type, one),
                 quote.mq_loop(quote.mq_bin("<", i, quote.mq_call(quote.mq_leaf("id", "len"), [a])), [
@@ -91,7 +91,7 @@
                         quote.mq_put(a, quote.mq_bin("+", j, one), value), quote.mq_op("-", j, one)]),
                     quote.mq_put(a, quote.mq_bin("+", j, one), keyval), quote.mq_op("+", i, one)]), a];
             out += "def " + name + "(q: ArrayLowerCtx) -> Node { " + quote.mq_block(nodes) + " };\n";
-            dispatch += "if (key == \"" + key + "\"" + (n == 2 ? " && nargs >= " : " && nargs == ") + tostring(n) + ") { return " + name + "(q); };\n";
+            dispatch += "if (key == \"" + key + "\"" + (n == 2 ? " && nargs >= " : " && nargs == ") + n as str + ") { return " + name + "(q); };\n";
         };
     };
     let header = "normtype({ k: K.tptr, to: normtype({ k: K.tlong }) })";
@@ -119,9 +119,9 @@
             nodes += quote.mq_decl("header", header, quote.mq_node("narrow", ", e: " + a + ", typ: " + header));
             nodes += quote.mq_node("store", ", p: " + quote.mq_var("header") + ", v: " + end);
             nodes += result;
-            let name = "array_lower_" + key + tostring(n);
+            let name = "array_lower_" + key + n as str;
             out += "def " + name + "(q: ArrayLowerCtx) -> Node { " + quote.mq_block(nodes) + " };\n";
-            dispatch += "if (key == \"" + key + "\"" + (key == "remove" ? " && len(q.args) == " + tostring(n) : "") + ") { return " + name + "(q); };\n";
+            dispatch += "if (key == \"" + key + "\"" + (key == "remove" ? " && len(q.args) == " + n as str : "") + ") { return " + name + "(q); };\n";
         };
     };
     foreach (key in ["push", "unshift"]) {

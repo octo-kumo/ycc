@@ -60,7 +60,7 @@ def kf(d: long, s: long) {
             else { *model = p + ((65536 - p) >> 5); };
             let pixel = b ^ sv;
             let dst: *byte = ptr_from(d);
-            *dst = pixel;
+            *dst = pixel as byte;
             context = (pixel << 1) | sv;
             d ++;
             s ++;
@@ -75,18 +75,12 @@ def now_us() -> long {
     *sec * 1000000 + ((*ns * 274877907) >> 38)
 };
 
-def clamp(i: long, last: long) {
-    if (i < 0) { return 0; };
-    if (i > last) { return last; };
-    i
-};
-
 def paint_frame(glyphs: str, cur: long, next: long, threshold: long) -> void {
     let dst = F;
     for y in -1..16 {
-        let row = clamp(y, 14) * 20;
+        let row = clamp(y, 0, 14) * 20;
         for x in -1..21 {
-            let i = row + clamp(x, 19);
+            let i = row + clamp(x, 0, 19);
             let src: *byte = ptr_from((if ((i * 2654435761) & 4294967295) < threshold {
                 next
             } else { cur }) + i);
@@ -112,7 +106,7 @@ def paint_frame(glyphs: str, cur: long, next: long, threshold: long) -> void {
                 let head: *long = ptr_from(o);
                 let tail: *u16 = ptr_from(o + 8);
                 *head = 0x343b37333b305b1b - (f * (7 << 40));
-                *tail = 0x6d30 + f * 7;
+                *tail = (0x6d30 + f * 7) as u16;
                 o += 10;
                 lasto = f;
             };
@@ -124,13 +118,13 @@ def paint_frame(glyphs: str, cur: long, next: long, threshold: long) -> void {
             } else {
                 let rest: *u16 = ptr_from(o + 1);
                 *out = 226;
-                *rest = 128 | g | (byte_at(glyphs, index + 1) << 8);
+                *rest = (128 | g | (byte_at(glyphs, index + 1) << 8)) as u16;
                 o += 3;
             };
         };
         let digits: *u16 = ptr_from(obuf + 2);
         let tens = (y * 103) >> 10;
-        *digits = 0x3030 + tens + ((y - tens * 10) << 8);
+        *digits = (0x3030 + tens + ((y - tens * 10) << 8)) as u16;
         os_call("y_os_write", 1, obuf, o - obuf);
     };
 };

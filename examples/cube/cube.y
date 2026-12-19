@@ -11,9 +11,8 @@
 // reproducible from its number alone and the whole animation is a pure
 // function of `--frames`.
 //
-// Every number in this file is a `long`.  Y has no `float` -> `long` and no
-// cast syntax at all, so the geometry is integer from
-// end to end and the trigonometry is Q30 fixed point from fx.y: `1.0` is
+// Geometry is integer from end to end for reproducible frames.
+// The trigonometry is Q30 fixed point from fx.y: `1.0` is
 // `fx.ONE` = 1073741824, and an ANGLE is a Q30 value in radians, which means
 // fx.sin/fx.cos want `fx.to_rad(fx.from_int(degrees))` and NOT
 // fx.to_rad(degrees) -- the latter multiplies a *whole* 6 by 18740330 and then
@@ -38,8 +37,7 @@ import tui;
 
 // ════════════════════════════════════════════════════════════════════ scene ══
 //
-// Q30 literals.  There is no float -> long, so a constant that would be a
-// decimal in C is written out in full here and named.
+// Q30 literals in units of 2^-30.
 const ONE: long = 1073741824;      // 1.0
 const CAM_DIST: long = 6442450944; // 6.0 -- the eye sits on +z, looking -z
 
@@ -260,19 +258,8 @@ let ON = 0;
 
 // ═══════════════════════════════════════════════════════════════════ utils ══
 
-def clampi(v: long, lo: long, hi: long) -> long {
-    if (v < lo) { return lo; };
-    if (v > hi) { return hi; };
-    v
-};
-
-def iabs(v: long) -> long {
-    if (v < 0) { return 0 - v; };
-    v
-};
-
 def putc(b: long) {
-    if (ON < 4096) { OB[ON] = b; ON = ON + 1; }
+    if (ON < 4096) { OB[ON] = b as byte; ON = ON + 1; }
 };
 
 // putn(v) -- v in decimal, no leading zeros, "-" for a negative.
@@ -357,7 +344,7 @@ def shade_of(v: long) -> long { tint(v * 42 / 100) };
 // nothing ever goes to the emptiest glyph.
 def lum_to_v(q: long) -> long {
     let lo = AMBIENT_PCT * ONE / 100;
-    let c = fx.clamp(q, lo, ONE);
+    let c = clamp(q, lo, ONE);
     AMBIENT_V + fx.to_int(fx.mul(c, fx.from_int(255 - AMBIENT_V)))
 };
 
@@ -444,8 +431,7 @@ def seg(u: long, v: long, gh: long, gv: long, fg: long, bg: long) {
     } else {
         // The diagonal case.  `steps` is the divisor and is guarded by
         // `if (steps > 0)`, which also makes a degenerate point draw once.
-        let steps = iabs(dx);
-        if (iabs(dy) > steps) { steps = iabs(dy); };
+        let steps = max(abs(dx), abs(dy));
         let i = 0;
         while (i <= steps) {
             let x = x0;
@@ -454,7 +440,7 @@ def seg(u: long, v: long, gh: long, gv: long, fg: long, bg: long) {
                 x = x0 + dx * i / steps;
                 y = y0 + dy * i / steps
             };
-            tui.put(SURF, y, x, if iabs(dx) >= iabs(dy) { gh } else { gv }, fg, bg);
+            tui.put(SURF, y, x, if abs(dx) >= abs(dy) { gh } else { gv }, fg, bg);
             i = i + 1
         }
     };
@@ -482,8 +468,7 @@ def fput(y: long, x: long, cp: long, fg: long, bg: long) {
 def dline(x0: long, y0: long, x1: long, y1: long, cp: long, fg: long, bg: long) {
     let dx = x1 - x0;
     let dy = y1 - y0;
-    let steps = iabs(dx);
-    if (iabs(dy) > steps) { steps = iabs(dy); };
+    let steps = max(abs(dx), abs(dy));
     let i = 0;
     while (i <= steps) {
         let x = x0;
@@ -524,7 +509,7 @@ def draw_floor() {
     let lasty = 0 - 1000;
     while (z <= FLOOR_Z1) {
         let y = floor_y(z);
-        if (iabs(y - lasty) >= FLOOR_GAP) {
+        if (abs(y - lasty) >= FLOOR_GAP) {
             dline(floor_x(0 - FLOOR_X, z), y, floor_x(FLOOR_X, z), y, cp, fg, bg);
             lasty = y
         };
@@ -537,7 +522,7 @@ def draw_floor() {
     let lastx = 0 - 1000;
     while (x <= FLOOR_X) {
         let sx = floor_x(x, FLOOR_Z0);
-        if (iabs(sx - lastx) >= FLOOR_GAP) {
+        if (abs(sx - lastx) >= FLOOR_GAP) {
             dline(sx, floor_y(FLOOR_Z0), floor_x(x, FLOOR_Z1), floor_y(FLOOR_Z1), cp, fg, bg);
             lastx = sx
         };
@@ -780,8 +765,7 @@ def on_edge(r: long, c: long) -> bool {
             let y0 = SY[a];
             let x1 = SX[b];
             let y1 = SY[b];
-            let steps = iabs(x1 - x0);
-            if (iabs(y1 - y0) > steps) { steps = iabs(y1 - y0); };
+            let steps = max(abs(x1 - x0), abs(y1 - y0));
             let i = 0;
             while (i <= steps && !hit) {
                 let px = x0;
@@ -790,7 +774,7 @@ def on_edge(r: long, c: long) -> bool {
                     px = x0 + (x1 - x0) * i / steps;
                     py = y0 + (y1 - y0) * i / steps
                 };
-                if (iabs(px - c) <= 1 && iabs(py - r) <= 1) { hit = true; };
+                if (abs(px - c) <= 1 && abs(py - r) <= 1) { hit = true; };
                 i = i + 1
             }
         }
@@ -846,8 +830,7 @@ def quad_over(r: long, c: long) -> long {
                     if (in_quad(FORD[k], r + dr, c + dc)) { hitq = true; };
                 };
                 if (hitq) {
-                    let d = iabs(dr);
-                    if (iabs(dc) < d) { d = iabs(dc) };
+                    let d = min(abs(dr), abs(dc));
                     if (d < best) { best = d; };
                 }
             }
@@ -894,8 +877,8 @@ def selftest(n: long) -> long {
             // the summary, rather than burying the summary.
             if (shown < 10) {
                 shown = shown + 1;
-                puts("T1 FAIL frame " + tostring(fno) + ": " + tostring(off) + " of "
-                     + tostring(drawn) + " drawn cells are not on a projected edge\n")
+                puts("T1 FAIL frame " + fno as str + ": " + off as str + " of "
+                     + drawn as str + " drawn cells are not on a projected edge\n")
             }
         };
 
@@ -921,9 +904,9 @@ def selftest(n: long) -> long {
             fails = fails + 1;
             if (shown < 10) {
                 shown = shown + 1;
-                puts("T2 FAIL frame " + tostring(fno) + ": " + tostring(out)
-                     + " filled cells are more than " + tostring(T2_TOL) + " cells outside every front"
-                     + " face's projected quad (worst " + tostring(over) + ")\n")
+                puts("T2 FAIL frame " + fno as str + ": " + out as str
+                     + " filled cells are more than " + T2_TOL as str + " cells outside every front"
+                     + " face's projected quad (worst " + over as str + ")\n")
             }
         };
 
@@ -933,13 +916,13 @@ def selftest(n: long) -> long {
     SOLID = save_solid;
     FLOOR_ON = save_floor;
     OUTLINE = save_outline;
-    puts("selftest: " + tostring(n) + " frames at " + tostring(ROWS) + "x"
-         + tostring(COLS) + "\n");
-    puts("  T1 wireframe: most cells drawn in one frame " + tostring(worst_draw)
-         + ", most cells off a projected edge " + tostring(worst_off) + "\n");
+    puts("selftest: " + n as str + " frames at " + ROWS as str + "x"
+         + COLS as str + "\n");
+    puts("  T1 wireframe: most cells drawn in one frame " + worst_draw as str
+         + ", most cells off a projected edge " + worst_off as str + "\n");
     puts("  T2 solid:     most cells outside a front face's quad, in cells "
-         + tostring(worst_fill) + " (a bounding-box fill measures 9; must be <= "
-         + tostring(T2_TOL) + ")\n");
+         + worst_fill as str + " (a bounding-box fill measures 9; must be <= "
+         + T2_TOL as str + ")\n");
     puts("  RESULT " + (if fails == 0 { "PASS" } else { "FAIL" }) + "\n");
     if (fails == 0) { 0 } else { 1 }
 };
@@ -1066,8 +1049,8 @@ def run_tty(nframes: long, fps: long, stats: bool) {
 // fit(rows, cols) -- adopt a geometry, clamped to what tui.Surface holds.  No
 // allocation: tui.resize() only rewrites two fields and resets the shadow.
 def fit(rows: long, cols: long) -> void {
-    ROWS = clampi(rows, 1, tui.MAX_ROWS);
-    COLS = clampi(cols, 1, tui.MAX_COLS);
+    ROWS = clamp(rows, 1, tui.MAX_ROWS);
+    COLS = clamp(cols, 1, tui.MAX_COLS);
     // The focal length, in PIXELS per world unit at unit depth, and the single
     // number that decides how big the cube looks.
     //
@@ -1101,21 +1084,21 @@ def report(want: long, got: long, h0: long, t0: long, meter: tui.Fps) -> void {
     // and a divide by it would be the one trap left in this file, so the
     // per-frame figure is guarded here and nowhere else it is needed.
     let per = if got > 0 { DRAW_US / got } else { 0 };
-    eputs("cube: " + tostring(got) + " frames at " + tostring(ROWS) + "x"
-          + tostring(COLS) + ", " + (if SOLID { "solid" } else { "wireframe" })
+    eputs("cube: " + got as str + " frames at " + ROWS as str + "x"
+          + COLS as str + ", " + (if SOLID { "solid" } else { "wireframe" })
           + ", " + color_name() + "\n");
-    eputs("cube: " + tostring(el / 1000) + " ms wall, "
-          + tostring(x100 / 100) + "." + two_digits(x100 % 100) + " fps average"
-          + ", " + tostring(per) + " us of work a frame (a 30 fps frame is 33333 us)\n");
-    eputs("cube: heap_used() " + tostring(h0) + " -> " + tostring(h1)
+    eputs("cube: " + (el / 1000) as str + " ms wall, "
+          + (x100 / 100) as str + "." + two_digits(x100 % 100) + " fps average"
+          + ", " + per as str + " us of work a frame (a 30 fps frame is 33333 us)\n");
+    eputs("cube: heap_used() " + h0 as str + " -> " + h1 as str
           + ", delta " + (if h1 >= h0 { "+" } else { "" })
-          + tostring(h1 - h0) + " bytes over the frame loop\n");
-    if (want > 0) { eputs("cube: " + tostring(want) + " frames requested\n") }
+          + (h1 - h0) as str + " bytes over the frame loop\n");
+    if (want > 0) { eputs("cube: " + want as str + " frames requested\n") }
 };
 
 def two_digits(v: long) -> str {
-    if (v < 10) { return "0" + tostring(v) };
-    tostring(v)
+    if (v < 10) { return "0" + v as str };
+    v as str
 };
 
 // The plain-text path.  No pacing by default: the output is a file, not an
@@ -1152,7 +1135,7 @@ match result {
     args.Failure f => { eputs("cube: " + f.error.message + "\n"); exit(1); },
     _ => {}
 };
-let parsed: args.Success = result;
+let parsed = result as args.Success;
 let cli = parsed.value;
 // This program takes no operands, so an operand is a mistake worth naming
 // rather than a file to be quietly ignored.
@@ -1162,13 +1145,13 @@ if (len(extra) > 0) {
     exit(1)
 };
 
-let nframes = clampi(args.get_long(cli, "frames", 0), 0, 100000000);
+let nframes = clamp(args.get_long(cli, "frames", 0), 0, 100000000);
 let stats = args.has(cli, "stats");
 NOTTY = args.has(cli, "no-tty");
 SOLID = args.has(cli, "solid");
 if (args.has(cli, "wireframe")) { SOLID = false; };
 FLOOR_ON = args.has(cli, "floor");
-let ntest = clampi(args.get_long(cli, "selftest", 0), 0, 1000000);
+let ntest = clamp(args.get_long(cli, "selftest", 0), 0, 1000000);
 
 let cname = args.get_str(cli, "color", "mono");
 let cm = color_of(cname);
@@ -1194,8 +1177,8 @@ if (len(sz) > 0) {
         let a = sz[0:at];
         let b = sz[at + 1:];
         if (args.num_ok(a) && args.num_ok(b)) {
-            sr = tolong(a)!;
-            sc = tolong(b)!;
+            sr = (a to long)!;
+            sc = (b to long)!;
         } else {
             ok = false
         }
@@ -1220,7 +1203,7 @@ if (len(sz) > 0) {
 // The frame rate.  Unpaced in the plain-text path unless it is asked for, and
 // 30 everywhere else.
 let fps = if args.has(cli, "fps") { args.get_long(cli, "fps", 30) } else { if NOTTY { 0 } else { 30 } };
-let pace = clampi(fps, 0, 1000);
+let pace = clamp(fps, 0, 1000);
 
 // The correctness checks come first and exit: they are a gate, not a mode.
 // They draw into the surface and read it back, so they need no terminal and

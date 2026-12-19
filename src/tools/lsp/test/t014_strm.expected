@@ -8,7 +8,7 @@ rec.k: long
 rec.k is a type, not a method: true
 a local of the same name, no dot: ```y|long|```||```y|split|```
 -- completion after a dot
-after `csv.`: 27 items
+after `csv.`: 25 items
 has split: true
 has pad_left: true
 has alias lstrip: true
@@ -19,15 +19,15 @@ after `csv.sp`: split
 no `print` after a dot: true
 no `csv` after a dot: true
 -- completion without a dot is still the names
-at an empty prefix: 51
+numeric helpers at an empty prefix: true
 has print: true
 has csv (declared after this position): false
 no upper in the name list: true
 no pad_left in the name list: true
-has split (a local of that name): true
+has split (a builtin too): true
 prefix `csv`: csv
 -- generated metadata agrees with the checker
-methods 27, mismatches 0
+methods 25, mismatches 0
 -- the set, so a change is visible
   split
   join
@@ -52,8 +52,6 @@ methods 27, mismatches 0
   repeat
   lines
   bytes
-  tolong
-  tofloat
   ord
   byte_at
 -- the signatures

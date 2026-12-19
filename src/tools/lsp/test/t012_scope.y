@@ -57,7 +57,7 @@ def at(name: str, line: long, ch: long) -> str {
     let got = nav.find_decl(IDX, name, line, ch);
     if (got == none) { "none" } else {
         let d: IdxDecl = got!;
-        tostring(d.line) + ":" + tostring(d.ch)
+        d.line as str + ":" + d.ch as str
     }
 }
 
@@ -135,7 +135,7 @@ def repr_at(ds: [IdxDecl], name: str) -> str {
     let i = 0;
     while (i < len(ds)) {
         if (ds[i].name == name) {
-            out = tostring(ds[i].line) + ":" + tostring(ds[i].ch);
+            out = ds[i].line as str + ":" + ds[i].ch as str;
         };
         i = i + 1;
     };
@@ -158,6 +158,11 @@ foreach (d in here) {
         if (g.line != d.line || g.ch != d.ch) { bad = bad + 1; print("  MISMATCH " + d.name); };
     };
 };
-print("round trip: " + tostring(bad) + " mismatches");
+print("round trip: " + bad as str + " mismatches");
+
+let imports = scope.index_src("import std.math as M;\nimport { gcd as common, isqrt } from std.math;\n", "names.y");
+let offered: [str] = [];
+foreach (item in nav.visible(imports, 2, 0)) { offered += item.name; };
+print("import bindings: " + ", ".join(offered));
 
 print("done");

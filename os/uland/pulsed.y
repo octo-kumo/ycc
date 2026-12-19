@@ -102,10 +102,10 @@ def be32(d: [byte], p: long) -> long {
 };
 
 def u32(o: [byte], v: long) -> void {
-    o += (v >> 24) & 255;
-    o += (v >> 16) & 255;
-    o += (v >> 8) & 255;
-    o += v & 255;
+    o += ((v >> 24) & 255) as byte;
+    o += ((v >> 16) & 255) as byte;
+    o += ((v >> 8) & 255) as byte;
+    o += v as byte;
 };
 
 def t_u32(o: [byte], v: long) -> void { o += 76; u32(o, v); };
@@ -113,7 +113,7 @@ def t_bool(o: [byte], b: bool) -> void { o += (if (b) { 49 } else { 48 }); };
 def t_str(o: [byte], s: str) -> void {
     o += 116;
     let i = 0;
-    while (i < len(s)) { o += s[i] & 255; i = i + 1; };
+    while (i < len(s)) { o += s[i] as byte; i = i + 1; };
     o += 0;
 };
 
@@ -297,7 +297,7 @@ def create_stream(ci: long, tag: long, d: [byte]) -> void {
     p += 109;
     p += ch;
     let k = 0;
-    while (k < ch) { p += (if (ch == 1) { 0 } else if (k == 0) { 1 } else if (k == 1) { 2 } else { k + 1 }); k = k + 1; };
+    while (k < ch) { p += (if (ch == 1) { 0 } else if (k == 0) { 1 } else if (k == 1) { 2 } else { k + 1 }) as byte; k = k + 1; };
     t_u32(p, 0);
     t_str(p, "yunix");
     t_bool(p, false);
@@ -472,8 +472,8 @@ def mix() -> bool {
         if (v > 32767) { v = 32767; };
         if (v < -32768) { v = -32768; };
         if (v < 0) { v = v + 65536; };
-        pending += v & 255;
-        pending += v >> 8;
+        pending += v as byte;
+        pending += (v >> 8) as byte;
         k = k + 1;
     };
     true
@@ -533,11 +533,11 @@ def mkdir(path: str) -> void {
 };
 
 def set_pfd(pf: [byte; 160], i: long, fd: long, ev: long) -> void {
-    pf[i * 8] = fd & 255;
-    pf[i * 8 + 1] = (fd >> 8) & 255;
-    pf[i * 8 + 2] = (fd >> 16) & 255;
-    pf[i * 8 + 3] = (fd >> 24) & 255;
-    pf[i * 8 + 4] = ev;
+    pf[i * 8] = fd as byte;
+    pf[i * 8 + 1] = ((fd >> 8) & 255) as byte;
+    pf[i * 8 + 2] = ((fd >> 16) & 255) as byte;
+    pf[i * 8 + 3] = ((fd >> 24) & 255) as byte;
+    pf[i * 8 + 4] = ev as byte;
     pf[i * 8 + 5] = 0;
     pf[i * 8 + 6] = 0;
     pf[i * 8 + 7] = 0;
@@ -548,7 +548,7 @@ def revents(pf: [byte; 160], i: long) -> long { pf[i * 8 + 6] | (pf[i * 8 + 7] <
 def sockaddr(path: str) -> [byte] {
     let a: [byte] = [1, 0];
     let i = 0;
-    while (i < len(path)) { a += path[i] & 255; i = i + 1; };
+    while (i < len(path)) { a += path[i] as byte; i = i + 1; };
     a += 0;
     a
 };

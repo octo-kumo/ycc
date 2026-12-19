@@ -46,5 +46,5 @@ print(bitsf(9218868437227405312));           // +inf
 print(fbits(bitsf(4613937818241073152)));    // 2.0, through both casts
 
 // a float is 8 bytes like every other value, so this works now
-print(sqrt(to_int(16.0)));
+print(sqrt(to_int(16.0) as float));
 print(f"{bitsf(fbits(1.0)):.1f}");

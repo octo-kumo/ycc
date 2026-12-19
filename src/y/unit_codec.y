@@ -44,7 +44,7 @@
                 else { "obj_fields(cur, end, 1)" };
             check += "if (!" + verify + ") { return false; };\n";
         };
-        if (name == "exports" || name == "dfl" || name == "fx") { iface += "out = " + parts[1] + ";\n"; };
+        if (name == "exports" || name == "dfl" || name == "fx" || name == "tys") { iface += "out = " + parts[1] + ";\n"; };
     };
     "type Unit = {" + decl + "};\n" +
         "def unit_empty(name: str) -> Unit { {" + empty + "} };\n" +

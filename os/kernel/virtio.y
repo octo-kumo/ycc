@@ -44,7 +44,7 @@ def rd8(va: long) -> long {
 
 def wr8(va: long, v: long) -> void {
     let p: *i8 = ptr_from(va);
-    *p = v;
+    *p = v as i8;
 };
 
 def rd16(va: long) -> long {
@@ -54,7 +54,7 @@ def rd16(va: long) -> long {
 
 def wr16(va: long, v: long) -> void {
     let p: *u16 = ptr_from(va);
-    *p = v;
+    *p = v as u16;
 };
 
 def rd32(va: long) -> long {
@@ -64,7 +64,7 @@ def rd32(va: long) -> long {
 
 def wr32(va: long, v: long) -> void {
     let p: *u32 = ptr_from(va);
-    *p = v;
+    *p = v as u32;
 };
 
 def wr64(va: long, v: long) -> void {

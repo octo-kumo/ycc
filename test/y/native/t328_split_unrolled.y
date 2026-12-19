@@ -69,7 +69,7 @@ while (i <= n) {
     // (pi/4)^2 -- the widest domain any of the eight is called with, from
     // sin_cos_k. Everything else is asked over the same spread, which covers
     // each one's own domain and goes past it.
-    let w = 0.61685 * t;
+    let w = 0.61685 * t as float;
     let m = 0.0 - w;
 
     probe(math.exp_k, math.exp_kl, w, math.poly_exp(w));

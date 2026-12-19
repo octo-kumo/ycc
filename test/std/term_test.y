@@ -68,13 +68,13 @@ def check_long(got: long, want: long, name: str) {
     };
     puts(name);
     puts(": got ");
-    puts(tostring(got));
+    puts(got as str);
     if (good) {
         puts(" (want ");
     } else {
         puts(", want ");
     };
-    puts(tostring(want));
+    puts(want as str);
     puts(")\n");
 };
 
@@ -161,7 +161,7 @@ def starts(s: str, p: str) -> bool {
 def opt_rows(s: str) -> long {
     let v = -1;
     if (starts(s, "--expect-rows=")) {
-        v = tolong(s[14:len(s)])!;
+        v = (s[14:len(s)] to long)!;
     };
     v
 };
@@ -169,7 +169,7 @@ def opt_rows(s: str) -> long {
 def opt_cols(s: str) -> long {
     let v = -1;
     if (starts(s, "--expect-cols=")) {
-        v = tolong(s[14:len(s)])!;
+        v = (s[14:len(s)] to long)!;
     };
     v
 };
@@ -194,7 +194,7 @@ let exit_code = -1;
 for i in 1..len(ARGS) {
     if (ARGS[i] == "--wd-crash") { wd_crash = true; };
     if (ARGS[i] == "--wd-crash-nowatch") { wd_nowatch = true; };
-    if (starts(ARGS[i], "--exit=")) { exit_code = tolong(ARGS[i][7:len(ARGS[i])])!; };
+    if (starts(ARGS[i], "--exit=")) { exit_code = (ARGS[i][7:len(ARGS[i])] to long)!; };
 };
 
 if (wd_crash || wd_nowatch) {
@@ -234,9 +234,9 @@ puts("term_test -- std tui (terminal half)\n");
 // The tty status is reported as information, not as a check: when it is
 // false this program has nothing to test and takes the graceful path below.
 puts("stdin  is a tty: ");
-puts(tostring(tui.is_tty(0)));
+puts(tui.is_tty(0) as str);
 puts("\nstdout is a tty: ");
-puts(tostring(tui.is_tty(1)));
+puts(tui.is_tty(1) as str);
 puts("\n");
 
 if (!tui.is_tty(0) || !tui.is_tty(1)) {

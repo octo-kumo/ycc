@@ -1,15 +1,15 @@
 let src = "let x = \"hi\\n\";";
 print("src = " + src);
-print("len = " + tostring(len(src)));
+print("len = " + len(src) as str);
 let i = 8;
 let n = len(src);
-print("starting at i=" + tostring(i) + " char=" + src[i:i + 1]);
+print("starting at i=" + i as str + " char=" + src[i:i + 1]);
 i = i + 1;
 let buf = "";
 let open = true;
 while (open && i < n) {
     let ch = src[i:i + 1];
-    print("i=" + tostring(i) + " ch=" + ch);
+    print("i=" + i as str + " ch=" + ch);
     if (ch == "\\") {
         let esc = src[i + 1:i + 2];
         print("  escape: " + esc);

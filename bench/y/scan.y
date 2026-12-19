@@ -5,7 +5,7 @@ def tokenize(lines: long) -> long {
 let src = "";
 let i = 0;
 while (i < lines) {
-    src = src + "let x" + tostring(i) + " = " + tostring(i * 3) + " + 1;\n";
+    src = src + "let x" + i as str + " = " + (i * 3) as str + " + 1;\n";
     i = i + 1;
     0
 };

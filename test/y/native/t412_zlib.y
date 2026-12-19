@@ -16,7 +16,7 @@ def rnd(m: long) -> long {
 };
 def rbyte() -> byte {
     state = (state * 1103515245 + 12345) & 2147483647;
-    (state >> 16) & 255
+    (state >> 16) as byte
 };
 def rand_bytes(n: long) -> [byte] {
     let b: [byte] = [];
@@ -50,17 +50,17 @@ def inputs() -> [[byte]] {
     i = 0;
     while (i < 2000) {
         let v = i * 3 + rnd(4);
-        st += v & 255;
-        st += (v >> 8) & 255;
-        st += (v >> 16) & 255;
-        st += (v >> 24) & 255;
+        st += v as byte;
+        st += ((v >> 8) & 255) as byte;
+        st += ((v >> 16) & 255) as byte;
+        st += ((v >> 24) & 255) as byte;
         i = i + 1;
     };
     all += st;
     all += repeat(rand_bytes(2000), 3);
     let seq: [byte] = [];
     i = 0;
-    while (i < 256) { seq += i; i = i + 1; };
+    while (i < 256) { seq += i as byte; i = i + 1; };
     all += repeat(seq, 12);
     all
 };
@@ -81,7 +81,7 @@ while (p < blob.length) {
     let n = le32(blob, p + 2 + nl);
     let stream = blob[p + 6 + nl:p + 6 + nl + n];
     p = p + 6 + nl + n;
-    let which = tolong(name[1:name.index_of("_")])!;
+    let which = (name[1:name.index_of("_")] to long)!;
     let out = if (kind == 0) { zlib.decompress(stream) } else if (kind == 1) { zlib.inflate(stream) } else { zlib.gunzip(stream) };
     if (out == none) {
         print(name, " ", kind, " ", n, " none");
@@ -111,16 +111,16 @@ let rawd = zlib.deflate(text);
 print(zlib.decompress(good) != none, " ", zlib.inflate(rawd) != none, " ", zlib.gunzip(gz) != none);
 print(zlib.decompress(good[0:good.length / 2]), " ", zlib.inflate(rawd[0:rawd.length / 2]) == none);
 let bad = repeat(good, 1);
-bad[bad.length - 1] = bad[bad.length - 1] ^ 1;
+bad[bad.length - 1] = (bad[bad.length - 1] ^ 1) as byte;
 print(zlib.decompress(bad));
 bad = repeat(good, 1);
 bad[0] = 121;
 print(zlib.decompress(bad));
 bad = repeat(good, 1);
-bad[1] = bad[1] | 32;
+bad[1] = (bad[1] | 32) as byte;
 print(zlib.decompress(bad));
 bad = repeat(gz, 1);
-bad[bad.length - 6] = bad[bad.length - 6] ^ 1;
+bad[bad.length - 6] = (bad[bad.length - 6] ^ 1) as byte;
 print(zlib.gunzip(bad));
 print(zlib.gunzip(good), " ", zlib.decompress(gz), " ", zlib.decompress(empty), " ", zlib.gunzip(hdr));
 print(zlib.decompress(good, text.length - 1), " ", zlib.decompress(good, text.length) != none, " ", zlib.inflate(zlib.deflate(ins[2]), 99999), " ", zlib.inflate(zlib.deflate(ins[2]), 100000) != none);

@@ -75,7 +75,7 @@ def w_num(p: long, v: long) -> long {
     if (neg) { x = 0 - x; };
     if (x == 0) { digits[0] = 48; n = 1; };
     while (x > 0) {
-        digits[n] = 48 + (x % 10);
+        digits[n] = (48 + (x % 10)) as byte;
         n = n + 1;
         x = x / 10;
     };
@@ -209,8 +209,8 @@ def request(port: long, method: str, path: str) -> long {
     if (fd < 0) { err = fd; return 0; };
     sa[0] = 2;
     sa[1] = 0;
-    sa[2] = port / 256;                     // the port is big endian: the
-    sa[3] = port % 256;                     // one place it surprises people
+    sa[2] = (port / 256) as byte;                     // the port is big endian: the
+    sa[3] = (port % 256) as byte;                     // one place it surprises people
     sa[4] = 127;
     sa[5] = 0;
     sa[6] = 0;

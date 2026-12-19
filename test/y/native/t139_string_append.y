@@ -16,7 +16,7 @@ def build(n: long) -> str {
     let out = "";
     let i = 0;
     while (i < n) {
-        out += tostring(i);
+        out += i as str;
         out += ",";
         i = i + 1;
     };
@@ -50,7 +50,7 @@ def keep() -> [str] {
     let w = "w";
     let saved: [str] = [];
     for k in 0..3 {
-        w += tostring(k);
+        w += k as str;
         saved += w;
     };
     saved
@@ -95,7 +95,7 @@ g += bump();
 g += "2";
 print(g);
 def glen() -> long { len(g) };
-g += tostring(glen());
+g += glen() as str;
 print(g);
 
 // the statement's value, when used, is the new string
@@ -113,7 +113,7 @@ let z = "";
 let zi = 0;
 while (zi < 3) { zi = zi + 1; z += "z" };
 z += "";
-print(z + " " + tostring(len(z)));
+print(z + " " + len(z) as str);
 
 // a captured or address-taken string still appends (by copying)
 def capt() -> str {

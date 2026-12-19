@@ -4,9 +4,9 @@
 let s = "/msg";
 let p: [byte] = [];
 let i = 0;
-while (i < len(s)) { p += s[i] & 255; i = i + 1; };
+while (i < len(s)) { p += s[i] as byte; i = i + 1; };
 p += 0;
 let f = syscall(257, -100, ptr_addr(&p[0]), 0);
 let un = syscall(263, -100, ptr_addr(&p[0]), 0);
 let g = syscall(257, -100, ptr_addr(&p[0]), 0);
-print("rm first=" + tostring(f) + " unlink=" + tostring(un) + " again=" + tostring(g) + "\n");
+print("rm first=" + f as str + " unlink=" + un as str + " again=" + g as str + "\n");

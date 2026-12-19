@@ -39,12 +39,12 @@ let SRC = "def fact(n: long) -> long {\n" +
     "    let xs = [1, 2, 3];\n" +
     "    xs += 4;\n" +
     "    let s = \"\";\n" +
-    "    for i in 0..3 { s += tostring(xs[i]); };\n" +
-    "    print(mark() + \" \" + tostring(fact(6)) + \" \" + s);\n" +
+    "    for i in 0..3 { s += xs[i] as str; };\n" +
+    "    print(mark() + \" \" + fact(6) as str + \" \" + s);\n" +
     "    let m: { str => long } = { \"a\": 1 };\n" +
-    "    print(tostring(m[\"a\"]!));\n" +
+    "    print(m[\"a\"]! as str);\n" +
     "    let c = def (x: long) -> long { x * 2 };\n" +
-    "    print(tostring(c(21)));\n" +
+    "    print(c(21) as str);\n" +
     "    0\n" +
     "};\n" +
     "let r = main();\n";
@@ -54,14 +54,14 @@ let WANT = "OBF_MARKER_Z9 720 123\n1\n42\n";
 let VM_SRC = "def add(a: long, b: long) -> long { a + b };\n" +
     "def sq(n: long) -> long { n * n };\n" +
     "def choose(n: long) -> long { if (n > 3) { n - 1 } else { n + 1 } };\n" +
-    "def main() -> long { print(tostring(add(2, 3)) + \" \" + tostring(sq(4)) + \" \" + tostring(choose(9))); 0 };\n" +
+    "def main() -> long { print(add(2, 3) as str + \" \" + sq(4) as str + \" \" + choose(9) as str); 0 };\n" +
     "let r = main();\n";
 let VM_WANT = "5 16 8\n";
 
 let FLOAT_SRC = "def mixf(a: float, b: float) -> float { a * b + a / b - 1.25 };\n" +
     "def quot(a: long, b: long) -> long { a / b };\n" +
     "def conv(a: long, f: float) -> float { let x: float = a; x + f };\n" +
-    "def main() -> long { print(tostring(mixf(1.5, 2.5)) + \" \" + tostring(quot(17, 5)) + \" \" + tostring(conv(3, 0.5))); 0 };\n" +
+    "def main() -> long { print(mixf(1.5, 2.5) as str + \" \" + quot(17, 5) as str + \" \" + conv(3, 0.5) as str); 0 };\n" +
     "let r = main();\n";
 let FLOAT_WANT = "3.100000 3 3.500000\n";
 
@@ -100,7 +100,7 @@ def has_bytes(hay: [byte], needle: str) -> bool {
 def refused(flags: [str], text: str, what: str) {
     let r = build(flags, "bad");
     yt.check("refuses " + what, r.code != 0 && r.out.contains(text),
-        "exit " + tostring(r.code) + ": " + yt.clip(r.out, 300));
+        "exit " + r.code as str + ": " + yt.clip(r.out, 300));
     fs.remove_file(D + "/bad");
 };
 
@@ -145,12 +145,12 @@ def body() {
         "the full file still holds the fixed magic");
     let tb = yt.bytes_of(D + "/bare");
     if (len(tb) > 16) {
-        tb[len(tb) - 9] = tb[len(tb) - 9] ^ 1;
+        tb[len(tb) - 9] = (tb[len(tb) - 9] ^ 1) as byte;
         fs.write(D + "/bare.bad", tb, 493);
         let tbr = run("bare.bad");
         yt.check("--ob: a changed byte is refused",
             tbr.code == 127 && tbr.out == "",
-            "tampered copy exit " + tostring(tbr.code) + ": " + yt.clip(tbr.out, 200));
+            "tampered copy exit " + tbr.code as str + ": " + yt.clip(tbr.out, 200));
     } else {
         yt.fail("--ob: a changed byte is refused", "image too short to flip");
     };
@@ -215,7 +215,7 @@ def body() {
     foreach (ln in split(mtext, "\n")) {
         let sp = index_of(ln, " ");
         if (sp > 0) {
-            let a = tolong(ln[:sp]);
+            let a = ln[:sp] to long;
             let nm = ln[sp + 1:];
             if (a != none) {
                 if (nm == "y_obf_clear_end") { clear_a = a!; };
@@ -230,8 +230,8 @@ def body() {
         clear_a >= 0 && code_a >= 0 && data_a >= 0
             && clear_a % 4096 == 0 && code_a % 4096 == 0 && data_a % 4096 == 0
             && data_a >= code_a,
-        "clear=" + tostring(clear_a) + " code=" + tostring(code_a)
-            + " data=" + tostring(data_a));
+        "clear=" + clear_a as str + " code=" + code_a as str
+            + " data=" + data_a as str);
 
     // The per-page MAC table lives in the plaintext loader area, outside the
     // image hash. Corrupting every entry makes the first decrypted page fail
@@ -247,7 +247,7 @@ def body() {
             let mbr = run("fum.bad");
             yt.check("image: a changed page MAC is refused at first use",
                 mbr.code == 139 && mbr.out == "",
-                "tampered table exit " + tostring(mbr.code) + ": " + yt.clip(mbr.out, 200));
+                "tampered table exit " + mbr.code as str + ": " + yt.clip(mbr.out, 200));
         } else {
             yt.fail("image: a changed page MAC is refused at first use", "bad table bounds");
         };

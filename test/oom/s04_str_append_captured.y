@@ -5,7 +5,7 @@
 def arg_n(dflt: long) -> long {
     let a = argv();
     if (a.length > 1) {
-        let v = a[1].tolong();
+        let v = (a[1] to long);
         if (v != none) { v! } else { dflt }
     } else { dflt }
 };
@@ -17,7 +17,7 @@ def main() {
     let i = 0;
     while (i < n) { s += "a"; i++; };
     let d = heap_used() - h0;
-    print("s04_str_append_captured n=" + tostring(n) + " len=" + tostring(s.length) +
-        " size=" + tostring(size()) + " heap=" + tostring(d) + " per_iter=" + tostring(d / n));
+    print("s04_str_append_captured n=" + n as str + " len=" + s.length as str +
+        " size=" + size() as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

@@ -6,4 +6,4 @@ def use(n: long) -> long { return n };
 let h: H = { lock: 1, join: 2, spawn: 3 };
 let lock = 4;
 let s = use(h.lock + lock);
-#{ "print(\"" + tostring(s) + " ok\\n\");\n" }#
+#{ "print(\"" + s as str + " ok\\n\");\n" }#

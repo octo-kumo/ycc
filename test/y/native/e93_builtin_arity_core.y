@@ -7,8 +7,8 @@
 // expect-error: 18:4: error: ord takes exactly 1 argument
 // expect-error: 19:8: error: byte_at takes exactly 2 arguments
 // expect-error: 20:4: error: chr takes exactly 1 argument
-// expect-error: 21:7: error: tolong takes exactly 1 argument
-// expect-error: 22:8: error: tofloat takes exactly 1 argument
+// expect-error: undefined function 'tolong'
+// expect-error: undefined function 'tofloat'
 print();
 len();
 some();

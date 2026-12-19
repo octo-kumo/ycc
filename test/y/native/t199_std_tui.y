@@ -115,7 +115,7 @@ def main() -> long {
     tui.text(bad2, 0, 0, "\xE4\xB8", tui.grey(2), BG0);
     test.ck("a truncated three-byte sequence does not trap either",
         tui.get(bad2, 0, 0) == 65533 || tui.get(bad2, 0, 0) == 32,
-        "got U+" + tostring(tui.get(bad2, 0, 0)));
+        "got U+" + tui.get(bad2, 0, 0) as str);
 
     // ─────────────────────────────────────────── colour is one integer
     test.group("colour is one integer");
@@ -206,7 +206,7 @@ def main() -> long {
     test.ck_eq("and the top of the ramp is U+2588", tui.shade_blocks(255, 255), 0x2588);
     test.ck_eq("shade_ascii at the bottom", tui.shade_ascii(0, 255), 32);
     test.ck("shade_ascii at the top is not a space",
-        tui.shade_ascii(255, 255) != 32, "got " + tostring(tui.shade_ascii(255, 255)));
+        tui.shade_ascii(255, 255) != 32, "got " + tui.shade_ascii(255, 255) as str);
     test.ck("the four ramps differ at mid luminance",
         tui.shade_blocks(128, 255) != tui.shade_half(128, 255)
             && tui.shade_half(128, 255) != tui.shade_braille(128, 255),
@@ -269,7 +269,7 @@ def main() -> long {
     tui.braille_put(br, 0, 0, col0, 128, tui.grey(9), BG0);
     test.ck("braille_put wrote a non-empty pattern",
         tui.get(br, 0, 0) != 32 && tui.get(br, 0, 0) != 0x2800,
-        "got U+" + tostring(tui.get(br, 0, 0)));
+        "got U+" + tui.get(br, 0, 0) as str);
     test.ck("the all-below-threshold column leaves the cell clear",
         {
             let dark: [long] = [0; 8];
@@ -319,7 +319,7 @@ def main() -> long {
     tui.flush(f);
     tui.end_frame(f);
     test.ck("the capture saw the draw", tui.capture_len() > 0,
-        tostring(tui.capture_len()) + " bytes");
+        tui.capture_len() as str + " bytes");
     test.ck("and they are escape sequences", tui.capture_byte(0) == 27, "ESC first");
     test.ck_eq("capture_checksum is stable across two reads",
         tui.capture_checksum(), tui.capture_checksum());
@@ -600,7 +600,7 @@ def main() -> long {
     test.ck("pacer_new(60) has a period", tui.pacer_period_us(p) > 0, "about 16666us");
     test.ck("near 1e6/fps",
         tui.pacer_period_us(p) >= 16000 && tui.pacer_period_us(p) <= 17000,
-        "got " + tostring(tui.pacer_period_us(p)));
+        "got " + tui.pacer_period_us(p) as str);
     test.ck("a rate below 1 is clamped, not a division by zero",
         tui.pacer_period_us(tui.pacer_new(0)) > 0, "clamped to 1 fps");
     test.ck("a rate above a million is clamped too",
@@ -639,9 +639,9 @@ def main() -> long {
 
     tui.pacer_start(p);
     test.ck("pacer_start re-bases the schedule", tui.pacer_frames(p) >= 0,
-        "frames " + tostring(tui.pacer_frames(p)));
+        "frames " + tui.pacer_frames(p) as str);
     test.ck("pacer_lag_us is a number", tui.pacer_lag_us(p) > -1000000,
-        "may be negative when late, got " + tostring(tui.pacer_lag_us(p)));
+        "may be negative when late, got " + tui.pacer_lag_us(p) as str);
 
     let fm = tui.fps_new(500000);
     test.ck_eq("a new meter has no frames", tui.fps_frames(fm), 0);
@@ -739,7 +739,7 @@ def main() -> long {
     let sz = tui.size();
     test.ck("size() answers a Size with non-negative fields",
         sz.rows >= 0 && sz.cols >= 0,
-        "rows " + tostring(sz.rows) + " cols " + tostring(sz.cols));
+        "rows " + sz.rows as str + " cols " + sz.cols as str);
     test.ck("key_pending is answerable", {
         tui.key_pending();
         true

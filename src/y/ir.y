@@ -60,7 +60,7 @@ def ir_push(ir: [long], f: long, a: long, b: long, c: long, d: long, e: long, g:
 // reg_num/reg_size are the inverse).
 def ir_reg(n: long, size: long) -> str {
     if (size == 128) {
-        "%xmm" + tostring(n)
+        "%xmm" + n as str
     } else if (size == 32) {
         ir_reg32(n)
     } else if (size == 8) {
@@ -98,13 +98,13 @@ def ir_render_mem(ir: [long], at: long, nodisp: bool) -> str {
         let idx = ir[at + 1];
         let head = "";
         if (!nodisp) {
-            if (idx < 0 || disp != 0) { head = tostring(disp); };
+            if (idx < 0 || disp != 0) { head = disp as str; };
         };
         if (idx < 0) {
             head + "(" + ir_reg(ir[at], 64) + ")"
         } else {
             head + "(" + ir_reg(ir[at], 64) + "," + ir_reg(idx, 64) + "," +
-            tostring(ir[at + 2]) + ")"
+            ir[at + 2] as str + ")"
         }
     }
 };
@@ -116,7 +116,7 @@ def ir_render_op(k: long, ir: [long], at: long) -> str {
     } else if (k == O_IND) {
         "*" + ir_reg(ir[at], ir[at + 1])
     } else if (k == O_IMM) {
-        "$" + tostring(ir[at])
+        "$" + ir[at] as str
     } else if (k == O_LBL) {
         lname(ir[at])
     } else if (k == O_DIFF) {
@@ -126,7 +126,7 @@ def ir_render_op(k: long, ir: [long], at: long) -> str {
     } else if (k == O_MEM0) {
         ir_render_mem(ir, at, true)
     } else {
-        "%fs:" + tostring(ir[at])
+        "%fs:" + ir[at] as str
     }
 };
 
@@ -140,7 +140,7 @@ def ir_render(ir: [long], txt: [str], at: long, fno: long) -> str {
         // the file number the unit's own table numbers from 1, moved by the
         // part's offset -- what asm_ir_loc does with it, so a `-g -S` listing
         // is the text the assembler consumed
-        ".loc " + tostring(ir[at + 1] + fno) + " " + tostring(ir[at + 2])
+        ".loc " + (ir[at + 1] + fno) as str + " " + ir[at + 2] as str
     } else if (f == IR_TEXT) {
         let i = ir[at + 1];
         if (i >= 0 && i < len(txt)) { txt[i] } else { "# INTERNAL: bad text item" }

@@ -35,13 +35,13 @@ def arr() -> [Val] { let a: [Val] = []; a }
 def object(o: { str => Val }) -> Val { let v: Val = { members: o }; v }
 def array(a: [Val]) -> Val { let v: Val = { items: a }; v }
 def numtext(t: str) -> Val { let v: Val = { num: t }; v }
-def num(n: long) -> Val { numtext(tostring(n)) }
+def num(n: long) -> Val { numtext(n as str) }
 def str(s: str) -> Val { let v: Val = { s: s }; v }
 def boolean(b: bool) -> Val { let v: Val = { b: b }; v }
 def nul() -> Val { let v: Val = { nil: 0 }; v }
 
 /** Seventeen significant digits round-trip every finite binary64. The
-ordinary tostring(float) has only six places and loses small values. */
+ordinary `as str` has only six places and loses small values. */
 def real(x: float) -> Val {
     let text = f"{x:.16e}";
     let e = index_of(text, "e");
@@ -56,7 +56,7 @@ def real(x: float) -> Val {
             e = index_of(text, "e");
         };
     };
-    let exp = tolong(text[e + 1:])!;
+    let exp = (text[e + 1:] to long)!;
     let end = e;
     while (text[end - 1] == 48) { end--; };
     if (text[end - 1] == 46) { end--; };
@@ -71,7 +71,7 @@ def real(x: float) -> Val {
         if (point >= len(digits)) { return numtext(sign + digits + "0".repeat(point - len(digits))); };
         return numtext(sign + digits[:point] + "." + digits[point:]);
     };
-    numtext(text[:end] + "e" + tostring(exp))
+    numtext(text[:end] + "e" + exp as str)
 };
 
 /** A missing member is none; an explicit null is some(nul()). */
@@ -176,7 +176,7 @@ def valid_number(s: str) -> bool { number_end(s, 0) == len(s) };
 def as_long(v: Val) -> long? {
     if let Num n = v {
         let s = n.num;
-        if (len(s) <= 20 && valid_number(s)) { return tolong(s); };
+        if (len(s) <= 20 && valid_number(s)) { return s to long; };
     };
     none
 };
@@ -219,7 +219,7 @@ def rounded_float(s: str, exponent: long) -> float? {
     if (exp2 < -1075) { exp2 = -1075; };
     if (exp2 > 0) { denominator = denominator * power(2n, exp2); }
     else if (exp2 < 0) { numerator = numerator * power(2n, -exp2); };
-    let q = tolong(numerator / denominator)!;
+    let q = ((numerator / denominator) to long)!;
     sticky = sticky || numerator != denominator * q;
     while (q >= 18014398509481984) {
         sticky = sticky || (q & 1) != 0;
@@ -231,11 +231,11 @@ def rounded_float(s: str, exponent: long) -> float? {
     exp2++;
     if (up) { q++; };
     if (q == 0 || exp2 > 971 || (exp2 == 971 && q == 9007199254740992)) { return none; };
-    let value = tofloat(q)!;
+    let value = q as float;
     // Exact power-of-two scaling, including the last subnormal step.
     while (exp2 < -32) { value /= 4294967296.0; exp2 += 32; };
     while (exp2 > 32) { value *= 4294967296.0; exp2 -= 32; };
-    if (exp2 < 0) { value /= (1 << -exp2); } else { value *= (1 << exp2); };
+    if (exp2 < 0) { value /= (1 << -exp2) as float; } else { value *= (1 << exp2) as float; };
     some(value)
 };
 
@@ -279,7 +279,7 @@ def decimal_float(s: str) -> float? {
         let scale = 1.0;
         let steps = if (exponent < 0) { -exponent } else { exponent };
         for _ in 0..steps { scale *= 10.0; };
-        value = tofloat(mant)!;
+        value = mant as float;
         if (exponent < 0) { value /= scale; } else { value *= scale; };
     } else {
         let rounded = rounded_float(s, scientific);
@@ -345,18 +345,18 @@ def unicode_escape(p: Cursor, out: [byte]) -> bool {
         if (low < 56320 || low >= 57344) { p.i -= 4; return false; };
         cp = 65536 + (cp - 55296) * 1024 + (low - 56320);
     } else if (cp >= 56320 && cp < 57344) { p.i -= 4; return false; };
-    if (cp < 128) { out += cp; }
+    if (cp < 128) { out += cp as byte; }
     else {
-        if (cp < 2048) { out += 192 + (cp / 64); }
+        if (cp < 2048) { out += (192 + (cp / 64)) as byte; }
         else {
-            if (cp < 65536) { out += 224 + (cp / 4096); }
+            if (cp < 65536) { out += (224 + (cp / 4096)) as byte; }
             else {
-                out += 240 + (cp / 262144);
-                out += 128 + ((cp / 4096) % 64);
+                out += (240 + (cp / 262144)) as byte;
+                out += (128 + ((cp / 4096) % 64)) as byte;
             };
-            out += 128 + ((cp / 64) % 64);
+            out += (128 + ((cp / 64) % 64)) as byte;
         };
-        out += 128 + (cp % 64);
+        out += (128 + (cp % 64)) as byte;
     };
     true
 };
@@ -374,17 +374,17 @@ def read_string(p: Cursor) -> str? {
             p.i++;
             if (out == none) { return some(p.s[start:end]); };
             let b = out!;
-            for j in start..end { b += byte_at(p.s, j); };
+            for j in start..end { b += byte_at(p.s, j) as byte; };
             return some(from_bytes(b));
         };
         if (c < 32) { return none; };
         if (c == 92) {
             if (out == none) { let b: [byte] = []; out = some(b); };
             let b = out!;
-            for j in start..p.i { b += byte_at(p.s, j); };
+            for j in start..p.i { b += byte_at(p.s, j) as byte; };
             p.i++;
             let e = at(p);
-            if (e == 34 || e == 92 || e == 47) { b += e; }
+            if (e == 34 || e == 92 || e == 47) { b += e as byte; }
             else if (e == 98) { b += 8; }
             else if (e == 102) { b += 12; }
             else if (e == 110) { b += 10; }
@@ -489,7 +489,7 @@ def failure(message: str, start: long, end: long) -> Failure {
 end is exclusive. At EOF the range is empty. Limits apply before parsing. */
 def parse(s: str, max_bytes: long = 9223372036854775807) -> DocumentResult {
     if (max_bytes < 0) { return failure("negative byte limit", 0, 0); };
-    if (len(s) > max_bytes) { return failure("input exceeds " + tostring(max_bytes) + " bytes", max_bytes, len(s)); };
+    if (len(s) > max_bytes) { return failure("input exceeds " + max_bytes as str + " bytes", max_bytes, len(s)); };
     let p = { s: s, i: 0, too_deep: false };
     ws(p);
     if (p.i == len(s)) { return failure("empty document", p.i, p.i); };
@@ -502,7 +502,7 @@ def parse(s: str, max_bytes: long = 9223372036854775807) -> DocumentResult {
     if (p.too_deep) { return failure("nesting limit exceeded", p.i, p.i + 1); };
     if (p.i == len(s)) { return failure(prefix + "end of input", p.i, p.i); };
     let c = at(p);
-    let description = if (c >= 32 && c < 127) { "'" + chr(c) + "'" } else { "byte " + tostring(c) };
+    let description = if (c >= 32 && c < 127) { "'" + chr(c) + "'" } else { "byte " + c as str };
     failure(prefix + description, p.i, p.i + 1)
 };
 

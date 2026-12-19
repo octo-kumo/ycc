@@ -46,7 +46,7 @@ def is_sub(s: str, t: str) -> bool {
 def rnd_str(n: long, alphabet: long) -> str {
     let b: [byte] = [];
     let i = 0;
-    while (i < n) { b += 97 + rnd(alphabet); i = i + 1; };
+    while (i < n) { b += (97 + rnd(alphabet)) as byte; i = i + 1; };
     from_bytes(b)
 };
 
@@ -159,7 +159,7 @@ print(count, " ", np);
 let p3 = [1, 2, 3];
 let chain = "";
 let more = true;
-while (more) { chain += tostring(p3) + ";"; more = algo.next_permutation(p3); };
+while (more) { chain += p3 as str + ";"; more = algo.next_permutation(p3); };
 print(chain);
 print(algo.permutations([3, 1, 2]));
 print(algo.permutations([]).length, " ", algo.permutations([7]));
@@ -247,7 +247,7 @@ while (i < 14) {
 };
 let reps = "";
 i = 0;
-while (i < 20) { reps += tostring(collections.dsu_size(d, i)) + ","; i = i + 1; };
+while (i < 20) { reps += collections.dsu_size(d, i) as str + ","; i = i + 1; };
 print(reps);
 let roots: [long] = [];
 i = 0;

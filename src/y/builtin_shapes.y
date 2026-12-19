@@ -34,16 +34,16 @@
             };
         };
         let n = len(args);
-        let arity = n == 0 ? " takes no arguments" : " takes exactly " + tostring(n) + (n == 1 ? " argument" : " arguments");
+        let arity = n == 0 ? " takes no arguments" : " takes exactly " + n as str + (n == 1 ? " argument" : " arguments");
         let quoted: [str] = [];
         foreach (context in contexts) { quoted += "\"" + context + "\""; };
         entries += "{valid: true, ret: " + codegen.meta_builtin_type(parts[1]) + ", bad: " + codegen.meta_builtin_type(parts[2]) +
-            ", args: [" + comma(args) + "], contexts: [" + comma(quoted) + "], arity: \"" + name + arity + note + "\", deferred: " + tostring(deferred) + "},\n";
-        dispatch += "if (name == \"" + name + "\") { return builtin_specs[" + tostring(index) + "]; };\n";
+            ", args: [" + comma(args) + "], contexts: [" + comma(quoted) + "], arity: \"" + name + arity + note + "\", deferred: " + deferred as str + "},\n";
+        dispatch += "if (name == \"" + name + "\") { return builtin_specs[" + index as str + "]; };\n";
         index++;
     };
     entries += "{valid: false, ret: t_unk(), bad: t_unk(), args: [], contexts: [], arity: \"\", deferred: false}";
     out + "let builtin_specs: [BuiltinSpec] = [];\ndef builtin_spec(name: str) -> BuiltinSpec {\n" +
         "if (len(builtin_specs) == 0) { builtin_specs = [" + entries + "]; };\n" + dispatch +
-        "builtin_specs[" + tostring(index) + "] };\n"
+        "builtin_specs[" + index as str + "] };\n"
 }#

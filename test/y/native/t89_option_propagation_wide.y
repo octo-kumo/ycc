@@ -41,7 +41,7 @@ for k in 0..unwrap(items?.length) {
 };
 print(for_sum, "|", is_some(items?.[1]), "|", items?.[1]);
 let fe_sum = 0;
-foreach (e in [some(1), none, some(3)]) { fe_sum = fe_sum + len(tostring(e)) };
+foreach (e in [some(1), none, some(3)]) { fe_sum = fe_sum + len(e as str) };
 print(fe_sum);
 let no_items: [long?]? = none;
 print(no_items?.[0], "|", no_items?.length);

@@ -9,6 +9,7 @@ import ktgt from "./target.y";
 import meta from "./meta.y";
 import tov from "./target_overlay.y";
 import lexer from "./lexer.y";
+import imscope from "./import_scope.y";
 import source_diag from "./source_diag.y";
 import fs;
 import env;
@@ -52,7 +53,8 @@ def source_read(path: str) -> str? {
 };
 // ── native import resolution ───────────────────────────────────────────
 
-type Origin = { files: [str], nuser: long, file: [long], line: [long], mods: [str] };
+let res_imports = import_empty();
+type Origin = { files: [str], nuser: long, file: [long], line: [long], mods: [str], scope: ImportInfo };
 type Resolved = { src: str, imports: [str], origin: Origin, std: [str], pkgs: [str], ogen: [bool] };
 
 def native_resolve(src: str, base_dir: str, depth: long) -> Resolved {
@@ -107,12 +109,28 @@ def resolve_unit(src: str, base_dir: str, depth: long, root: str) -> Resolved {
     tov_root_ov = "";
     tov_root_ov_path = "";
     let rsrc = join(r.lines, "\n");
-    let rimports = r.imports;
+    let rimports: [str] = [];
     let files: [str] = [root];
     files += r.seen;
     let mods: [str] = [""];
     mods += r.smods;
-    let origin = { files: files, nuser: len(files), file: r.ofile, line: r.oline, mods: mods };
+    // Resolve edges only after seeing every spelling of each path. A
+    // traditional path splice requests the flat scope even if a selective
+    // import was the first edge to reach that file.
+    for i in 1..len(mods) {
+        let owner = res_imports.owners[i];
+        if (owner != i) { mods[i] = mods[owner]; }
+        else if (mods[i] != "" && mods[i] in res_used) { mods[i] = "0file" + i as str; };
+    };
+    for i in 0..len(res_imports.bindings) {
+        let b = res_imports.bindings[i];
+        if (b.line == 0) { b.line = len(r.ofile) + 2 + i; };
+        if (b.target >= 0) {
+            b.module = mods[b.target];
+            if (b.module == "" && b.member == "" && !(b.local in rimports)) { rimports += b.local; };
+        };
+    };
+    let origin = { files: files, nuser: len(files), file: r.ofile, line: r.oline, mods: mods, scope: res_imports };
     let pn = prelude_names();
     let seen = words_seen(rsrc, pn);
     let want: [str] = [];
@@ -120,12 +138,16 @@ def resolve_unit(src: str, base_dir: str, depth: long, root: str) -> Resolved {
         want += "json";
         if (!("json" in res_used)) { res_used += "json"; };
     };
-    let li = 0;
-    while (li < len(res_std_lib)) {
-        if (index_of(rsrc, res_std_lib[li] + ".") >= 0 && !name_in(want, res_std_lib[li])) {
-            want += res_std_lib[li];
+    // A selector can name a module alias or an extension on a value.
+    // With no selector or conversion at all, retain the old fast path:
+    // unused library imports must not pull initializers into the image.
+    let selectors = seen[len(pn) + 2] != 0;
+    foreach (lib in res_std_lib) {
+        if (lib in want) { continue; };
+        if (selectors) { want += lib; continue; };
+        foreach (b in res_imports.bindings) {
+            if (b.target < 0 && b.module == lib && b.member != "") { want += lib; break; };
         };
-        li = li + 1;
     };
     // ...and the units those import (std_lib_deps), all in std_lib_names order,
     // dependency first: every caller of std_units -- ycc, the language server's
@@ -174,7 +196,9 @@ def resolve_unit(src: str, base_dir: str, depth: long, root: str) -> Resolved {
 // itself, when the map does not cover it).
 def origin_file(o: Origin, ln: long) -> long {
     let f = o.file;
-    if (ln >= 1 && ln <= len(f)) { f[ln - 1] } else { 0 }
+    if (ln >= 1 && ln <= len(f)) { return f[ln - 1]; };
+    let site = import_site(o.scope, len(f), ln);
+    if (site == none) { 0 } else { site!.file }
 };
 
 // Line `ln` of the spliced program as its file shows it: "path:line", or
@@ -185,6 +209,13 @@ def origin_position(o: Origin, ln: long) -> { file: str, line: long, fid: long }
     let f = o.file;
     let l = o.line;
     let n = len(f);
+    if (ln > n + 1) {
+        let site = import_site(o.scope, n, ln);
+        if (site != none) {
+            let b = site!;
+            return { file: o.files[b.file], line: b.source_line, fid: b.file };
+        };
+    };
     if (ln < 1 || n == 0) {
         { file: if (len(o.files) > 0) { o.files[0] } else { "" }, line: ln, fid: 0 }
     } else {
@@ -196,9 +227,9 @@ def origin_position(o: Origin, ln: long) -> { file: str, line: long, fid: long }
 };
 
 def origin_at(o: Origin, ln: long, bare: bool) -> str {
-    if (ln < 1 || len(o.file) == 0) { return tostring(ln); };
+    if (ln < 1) { return ln as str; };
     let p = origin_position(o, ln);
-    let at = tostring(p.line);
+    let at = p.line as str;
     if (p.fid == 0 && bare) { at } else { p.file + ":" + at }
 };
 
@@ -217,8 +248,9 @@ const WORD_BUCKETS = 512;
 
 def words_seen(code: str, names: [str]) -> [long] {
     let seen: [long] = [];
-    // The last two slots track format specs and JSON literals.
-    for k in 0..len(names) + 2 {
+    // The final slots track format specs, JSON literals and possible
+    // extension uses (member selectors and conversion expressions).
+    for k in 0..len(names) + 3 {
         seen += 0;
     };
     // the names by hash of their bytes (word_hash), so a word of the code is
@@ -305,6 +337,9 @@ def words_scan(code: str, lo: long, n: long, names: [str], tab: [[long]], seen: 
                     if (j - i == 4 && j < n && (code[j] == '{' || code[j] == '[') && word_at(code, i, "json")) {
                         seen[len(names) + 1] = 1;
                     };
+                    if (j - i == 2 && word_at(code, i, "to")) {
+                        seen[len(names) + 2] = 1;
+                    };
                     let bucket = tab[word_hash(code, i, j)];
                     for b in 0..len(bucket) {
                         let m = bucket[b];
@@ -317,6 +352,9 @@ def words_scan(code: str, lo: long, n: long, names: [str], tab: [[long]], seen: 
                     i = j;
                 };
             } else {
+                // A trailing dot in an unfinished editor buffer also needs
+                // the module's interface for completion.
+                if (c == '.') { seen[len(names) + 2] = 1; };
                 i = i + 1;
             };
             prev = c;
@@ -327,12 +365,12 @@ def words_scan(code: str, lo: long, n: long, names: [str], tab: [[long]], seen: 
 // A byte of an identifier-shaped word (the lexer's is_ident_continue:
 // letters, digits, `_`).
 def word_byte(c: long) -> bool {
-    is_ident_continue(c)
+    is_ident_continue(c as byte)
 };
 
 // A blank as the lexer skips it (its is_blank_byte: space, tab, LF, CR).
 def blank_byte(c: long) -> bool {
-    is_blank_byte(c)
+    is_blank_byte(c as byte)
 };
 
 // Whether code[i:i + len(nm)] is nm (the caller checked the length).

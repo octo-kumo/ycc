@@ -10,7 +10,7 @@ def meta_tag_dispatch(signature: str, rows: [str], otherwise: str) -> str {
             cond += "k == K." + kind;
         };
         out += "if (" + cond + ") {";
-        if (parts[1] != "") { out += "let " + parts[1] + " = node;"; };
+        if (parts[1] != "") { out += "let " + parts[1] + " = node as " + parts[1].split(": ")[1] + ";"; };
         out += parts[2] + "} else ";
     };
     out + "{" + otherwise + "} };\n"

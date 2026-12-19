@@ -10,12 +10,12 @@ type Square = { bbb: long, id: long, tag: long };
 def arg_n(dflt: long) -> long {
     let a = argv();
     if (a.length > 1) {
-        let v = a[1].tolong();
+        let v = (a[1] to long);
         if (v != none) { v! } else { dflt }
     } else { dflt }
 };
 def rate(tag: str, n: long, d: long) {
-    print(tag + " n=" + tostring(n) + " heap=" + tostring(d) + " per_iter=" + tostring(d / n));
+    print(tag + " n=" + n as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 def main() {
     let n = arg_n(1000000);
@@ -32,6 +32,6 @@ def main() {
     h0 = heap_used();
     while (i < n) { acc += match s { Circle { aaa: v } => v, Square { bbb: w } => w }; i++; };
     rate("s11b_destructure", n, heap_used() - h0);
-    print("acc=" + tostring(acc));
+    print("acc=" + acc as str);
 };
 main();

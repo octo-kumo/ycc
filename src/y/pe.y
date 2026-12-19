@@ -141,10 +141,10 @@ def pe_imports() -> [WImport] { arch.w_imports() };
 
 // Four little-endian bytes of `v` at `at`, in place.
 def pe_put32(b: [byte], at: long, v: long) -> void {
-    b[at] = v % 256;
-    b[at + 1] = v / 256 % 256;
-    b[at + 2] = v / 65536 % 256;
-    b[at + 3] = v / 16777216 % 256;
+    b[at] = (v % 256) as byte;
+    b[at + 1] = (v / 256 % 256) as byte;
+    b[at + 2] = (v / 65536 % 256) as byte;
+    b[at + 3] = (v / 16777216 % 256) as byte;
 };
 
 // Eight, the low half first: every value here is an RVA, so the high half is
@@ -333,10 +333,10 @@ def pe_text_rva(secs: [PeSecHdr]) -> long {
 // Four little-endian bytes of a 32-bit value.
 def pe_le32(v: long) -> [byte] {
     let out: [byte] = [];
-    out += v % 256;
-    out += v / 256 % 256;
-    out += v / 65536 % 256;
-    out += v / 16777216 % 256;
+    out += (v % 256) as byte;
+    out += (v / 256 % 256) as byte;
+    out += (v / 65536 % 256) as byte;
+    out += (v / 16777216 % 256) as byte;
     out
 };
 

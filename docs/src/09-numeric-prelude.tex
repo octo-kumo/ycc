@@ -1,0 +1,42 @@
+\subsection{Numeric helpers}
+\label{sec:numeric-prelude}
+
+No import is needed for \ic{min(a, b)}, \ic{max(a, b)}, \ic{abs(x)} or
+\ic{clamp(x, lo, hi)}. They take positional arguments, evaluated once
+from left to right. The first two select the smaller or larger value;
+\ic{abs} gives the absolute value. \ic{clamp} returns \ic{lo} if
+\ic{x < lo}, then \ic{hi} if \ic{x > hi}, otherwise \ic{x}. It does not
+sort reversed bounds.
+
+As in arithmetic, the argument types determine one comparison and result
+type, independent of their order and of the destination:
+\begin{itemize}
+\item With a \ty{bigint}, all arguments must be integers and the result is
+  a \ty{bigint}. For example, \ic{max(-1, 2n)} returns \ic{2n}.
+\item Otherwise, with a \ty{float}, the result is a \ty{float}. Integers
+  through 32 bits widen exactly, as do exactly representable \ty{long}
+  constants. Thus \ic{clamp(0.5, 0, 1)} works, but \ic{min(n, 1.5)}
+  with a \ty{long} variable requires an explicit conversion. Use
+  \ic{n to float} to check for precision loss, or \ic{n as float} to
+  accept rounding.
+\item Otherwise, with a \ty{u64}, the result is \ty{u64}. Smaller unsigned
+  integers and nonnegative \ty{long} constants are accepted. To compare
+  arbitrary signed and unsigned words exactly, convert one to \ty{bigint}.
+\item All other integer arguments promote to \ty{long}. For example,
+  \ic{abs(-128 as i8)} returns \ic{128} as a \ty{long}. As with
+  \ic{math.abs}, the most negative \ty{long} wraps back to itself.
+\end{itemize}
+
+Floating-point \ic{min} and \ic{max} ignore a single NaN; two NaNs give
+NaN. On a tie between the two zeros, \ic{min} selects negative zero and
+\ic{max} selects positive zero. \ic{abs} turns either zero into positive
+zero and passes NaNs through. The ordered comparisons in \ic{clamp}
+preserve an in-range zero's sign, pass a NaN input through and ignore a
+NaN bound.
+
+These are call forms, not overloaded function values. A visible declaration
+or explicit import takes precedence, even if its arguments do not match.
+For example, \ic{import \{ min \} from std.math;} selects the fixed
+\ty{long} function, which can also be passed as a callback. Import it as
+another name to retain the prelude call. Other functions and constants,
+such as \ic{sqrt}, \ic{isqrt}, \ic{sin} and \ic{pi}, stay in \ic{math}.

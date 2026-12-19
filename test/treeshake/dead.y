@@ -12,7 +12,7 @@ type DeadOther = { q: float };
 type DeadUnion = Dead | DeadOther;
 
 def unused_helper(x: long) -> long { x * 2 + DEAD_TABLE[0] };
-def unused_deep(a: Dead) -> str { "unused " + tostring(a.a) + a.b };
+def unused_deep(a: Dead) -> str { "unused " + a.a as str + a.b };
 def unused_union(u: DeadUnion) -> long {
     match (u) { Dead d => d.a, DeadOther o => 1 }
 };

@@ -6,13 +6,13 @@
     let widths = "def ir_kind_words(k: long) -> long {\n";
     for id in 0..len(forms.IR_OPERANDS) {
         let op = forms.IR_OPERANDS[id];
-        out += "const O_" + op.name + " = " + tostring(id + 1) + ";\n";
-        widths += "if (k == O_" + op.name + ") { return " + tostring(len(op.wire)) + "; };\n";
+        out += "const O_" + op.name + " = " + (id + 1) as str + ";\n";
+        widths += "if (k == O_" + op.name + ") { return " + len(op.wire) as str + "; };\n";
     };
     for id in 0..len(forms.IR_FORMS) {
         let row = forms.IR_FORMS[id];
         let parts = row.split(" ");
-        out += "const F_" + parts[0] + " = " + tostring(id) + ";\n";
+        out += "const F_" + parts[0] + " = " + id as str + ";\n";
         let kinds = "";
         let wire = "";
         for i in 2..len(parts) {
@@ -25,7 +25,7 @@
             if (!found) { eputs("unknown operand kind in IR form: " + row); exit(1); };
         };
         if (len(wire) > 7) { eputs("IR form exceeds seven operand fields: " + row); exit(1); };
-        entries += "{id: " + tostring(id) + ", mn: \"" + parts[1] + "\", kinds: [" + kinds +
+        entries += "{id: " + id as str + ", mn: \"" + parts[1] + "\", kinds: [" + kinds +
             "], wire: \"" + wire + "\"},\n";
     };
     out + widths + "1 };\n" +

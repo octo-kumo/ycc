@@ -212,7 +212,7 @@ def input_mouse_report(b: long, press: bool) -> void {
     if (vt.vt_mouse_sgr()) {
         let end = "M";
         if (!press) { end = "m"; };
-        input_type_str(chr(27) + "[<" + tostring(b) + ";" + tostring(col) + ";" + tostring(row) + end);
+        input_type_str(chr(27) + "[<" + b as str + ";" + col as str + ";" + row as str + end);
     } else {
         if (!press) { b = (b & 60) + 3; };
         if (col > 223) { col = 223; };

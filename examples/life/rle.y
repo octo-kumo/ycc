@@ -136,7 +136,7 @@ def parse(src: str) -> Rle {
                         e.msg = "the header key '" + key + "' wants a number";
                         return e
                     };
-                    let v = tolong(src[d0:i])!;
+                    let v = (src[d0:i] to long)!;
                     if (key == "x") { rw = v; };
                     if (key == "y") { rh = v; }
                 } else if (key == "rule") {
@@ -181,7 +181,7 @@ def parse(src: str) -> Rle {
                     // and then from indexing somewhere impossible.
                     if (cnt > MAXRUN) {
                         let e = blank();
-                        e.msg = "a run count over " + tostring(MAXRUN) + " cells";
+                        e.msg = "a run count over " + MAXRUN as str + " cells";
                         return e
                     }
                 }
@@ -212,7 +212,7 @@ def parse(src: str) -> Rle {
                 let got = "end of string";
                 if (ch >= 32 && ch < 127) { got = "'" + chr(ch) + "'"; };
                 e.msg = "expected 'b', 'o', '$' or '!' at offset "
-                      + tostring(i) + ", got " + got;
+                      + i as str + ", got " + got;
                 return e
             }
         }
@@ -229,7 +229,7 @@ def parse(src: str) -> Rle {
     while (i < n && ws(at(src, i))) { i = i + 1; };
     if (i < n) {
         let e = blank();
-        e.msg = "unexpected text after '!' at offset " + tostring(i);
+        e.msg = "unexpected text after '!' at offset " + i as str;
         return e
     };
     if (len(cells) == 0) {
@@ -246,7 +246,7 @@ def parse(src: str) -> Rle {
 // string carried no x/y header.
 def extent(r: Rle) -> str {
     if (r.w <= 0 || r.h <= 0) { return "unheadered"; };
-    tostring(r.w) + " x " + tostring(r.h)
+    r.w as str + " x " + r.h as str
 };
 
 export { Cell, Rle, MAXRUN, parse, extent };

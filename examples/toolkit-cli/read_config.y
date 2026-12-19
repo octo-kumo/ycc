@@ -18,12 +18,12 @@ def main(command: [str]) -> long {
         io.Text input => { text = input.value; },
         io.Err f => {
             let err = f.error;
-            if (err.code == io.LIMIT) { return fail(path, "input exceeds " + tostring(MAX_BYTES) + " bytes"); };
-            return fail(path, "cannot " + err.operation + " (OS error " + tostring(err.code) + ")");
+            if (err.code == io.LIMIT) { return fail(path, "input exceeds " + MAX_BYTES as str + " bytes"); };
+            return fail(path, "cannot " + err.operation + " (OS error " + err.code as str + ")");
         }
     };
     match json.parse(text) {
-        json.Failure f => fail(path, "invalid JSON at byte " + tostring(f.error.start) + ": " + f.error.message),
+        json.Failure f => fail(path, "invalid JSON at byte " + f.error.start as str + ": " + f.error.message),
         json.Document doc => {
             match json.decode<Config>(doc.value) {
                 Ok<Config> config => { print(config.value.name); 0 },

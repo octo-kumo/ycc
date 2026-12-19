@@ -103,7 +103,7 @@ def check(src: str) -> { spans: long, toks: long, mismatch: long, first: str } {
                             mismatch = mismatch + 1;
                             if (first == "") {
                                 first = "kind " + ktag(ty) + " vs " + scan.kind_name(kinds[si]) +
-                                        " at " + tostring(off);
+                                        " at " + off as str;
                             }
                         }
                         found = true;
@@ -113,7 +113,7 @@ def check(src: str) -> { spans: long, toks: long, mismatch: long, first: str } {
             }
             if (!found) {
                 mismatch = mismatch + 1;
-                if (first == "") { first = "no span for " + ktag(ty) + " at " + tostring(off); }
+                if (first == "") { first = "no span for " + ktag(ty) + " at " + off as str; }
             }
         }
         ti = ti + 1;
@@ -144,7 +144,7 @@ while (ai < len(files)) {
             total_toks = total_toks + r.toks;
             if (r.mismatch > 0) {
                 bad = bad + 1;
-                print("MISMATCH " + path + ": " + tostring(r.mismatch) + " -- " + r.first);
+                print("MISMATCH " + path + ": " + r.mismatch as str + " -- " + r.first);
             }
         } else {
             // scan flagged a literal the lexer cannot survive. The property
@@ -157,7 +157,7 @@ while (ai < len(files)) {
             if (len(left.bad) > len(rp.bad)) {
                 repair_bad = repair_bad + 1;
                 print("REPAIR-FAILED " + path + ": bad " +
-                      tostring(len(rp.bad)) + " -> " + tostring(len(left.bad)));
+                      len(rp.bad) as str + " -> " + len(left.bad) as str);
             } else {
                 repaired = repaired + 1;
             }
@@ -168,10 +168,10 @@ while (ai < len(files)) {
     ai = ai + 1;
 }
 
-print("compared " + tostring(total_files) +
-      " spans " + tostring(total_spans) +
-      " tokens " + tostring(total_toks) +
-      " mismatched " + tostring(bad));
-print("unlexable " + tostring(skipped) +
-      " repaired-ok " + tostring(repaired) +
-      " repair-failed " + tostring(repair_bad));
+print("compared " + total_files as str +
+      " spans " + total_spans as str +
+      " tokens " + total_toks as str +
+      " mismatched " + bad as str);
+print("unlexable " + skipped as str +
+      " repaired-ok " + repaired as str +
+      " repair-failed " + repair_bad as str);

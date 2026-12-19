@@ -11,10 +11,10 @@ def get() -> void { syscall(16, 0, 21505, ptr_addr(&tm[0])); };
 def set() -> void { syscall(16, 0, 21506, ptr_addr(&tm[0])); };
 
 def dump(n: long) -> void {
-    let s = "[" + tostring(n) + "]";
+    let s = "[" + n as str + "]";
     let i = 0;
     while (i < n) {
-        s += " " + tostring(buf[i]);
+        s += " " + buf[i] as str;
         i = i + 1;
     };
     puts(s + "\n");
@@ -28,7 +28,7 @@ while (oi < 40) { orig[oi] = tm[oi]; oi = oi + 1; };
 if (mode == "canon") {
     tm[12] = 59;
     tm[13] = 138;
-    tm[1] = tm[1] | 1;
+    tm[1] = (tm[1] | 1) as byte;
     tm[17 + 6] = 1;
     set();
     // two canonical lines, then ^D at the start of a line
@@ -52,8 +52,8 @@ if (mode == "canon") {
     dump(n);
 } else if (mode == "raw") {
     // raw, VMIN=1: bytes as typed
-    tm[12] = tm[12] & 244;
-    tm[1] = tm[1] & 254;
+    tm[12] = (tm[12] & 244) as byte;
+    tm[1] = (tm[1] & 254) as byte;
     tm[17 + 6] = 4;
     tm[17 + 5] = 0;
     set();
@@ -62,7 +62,7 @@ if (mode == "canon") {
     dump(n);
 } else if (mode == "poll0") {
     // VMIN=0: returns at once, nothing there
-    tm[12] = tm[12] & 244;
+    tm[12] = (tm[12] & 244) as byte;
     tm[17 + 6] = 0;
     tm[17 + 5] = 0;
     set();
@@ -74,19 +74,19 @@ if (mode == "canon") {
     n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
 } else if (mode == "fionread") {
-    tm[12] = tm[12] & 244;
+    tm[12] = (tm[12] & 244) as byte;
     tm[17 + 6] = 1;
     set();
     puts("$ ");
     let n = syscall(0, 0, ptr_addr(&buf[0]), 1);
     let k: [long; 1] = [0 - 1; 1];
     syscall(16, 0, 21531, ptr_addr(&k[0]));
-    puts("nread " + tostring(k[0] & 4294967295) + "\n");
+    puts("nread " + (k[0] & 4294967295) as str + "\n");
     n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
 } else if (mode == "isig") {
     // ^C is a byte with ISIG off
-    tm[12] = tm[12] & 244;
+    tm[12] = (tm[12] & 244) as byte;
     tm[17 + 6] = 2;
     set();
     puts("$ ");
@@ -95,11 +95,11 @@ if (mode == "canon") {
 } else if (mode == "pgrp") {
     let g: [long; 1] = [0; 1];
     let r = syscall(16, 0, 21519, ptr_addr(&g[0]));
-    puts("tiocgpgrp " + tostring(r) + " " + tostring(g[0] & 4294967295 > 0) + "\n");
+    puts("tiocgpgrp " + r as str + " " + (g[0] & 4294967295 > 0) as str + "\n");
     g[0] = 77;
     r = syscall(16, 0, 21520, ptr_addr(&g[0]));
     g[0] = 0;
     syscall(16, 0, 21519, ptr_addr(&g[0]));
-    puts("tiocspgrp " + tostring(r) + " " + tostring(g[0] & 4294967295) + "\n");
+    puts("tiocspgrp " + r as str + " " + (g[0] & 4294967295) as str + "\n");
 };
 syscall(16, 0, 21506, ptr_addr(&orig[0]));

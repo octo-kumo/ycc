@@ -14,7 +14,7 @@ type HeadResult = Received | io.Err;
 def response(status: long, body: str) -> str {
     let text = if (status == 200) { "OK" } else if (status == 404) { "Not Found" }
         else if (status == 500) { "Internal Server Error" } else { "Status" };
-    "HTTP/1.1 " + tostring(status) + " " + text + "\r\nContent-Length: " + tostring(len(body))
+    "HTTP/1.1 " + status as str + " " + text + "\r\nContent-Length: " + len(body) as str
         + "\r\nConnection: close\r\n\r\n" + body
 };
 
@@ -51,7 +51,7 @@ def read_head(src: io.Reader, max_bytes: long = 65536) -> HeadResult {
 def handle(peer: net.Socket, handler: (str) -> str) -> io.Error? {
     let req = read_head(net.reader(peer));
     if let io.Err err = req { return some(err.error); };
-    let ok: Received = req;
+    let ok = req as Received;
     let reply = bytes(handler(ok.value.head));
     if let io.Err err = io.write_all(net.writer(peer), reply) { return some(err.error); };
     none

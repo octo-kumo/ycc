@@ -11,7 +11,7 @@ def invalid(message: str) -> Result {
 
 def authority(u: Url) -> str {
     if ((u.secure && u.port == 443) || (!u.secure && u.port == 80)) { return u.host; };
-    u.host + ":" + tostring(u.port)
+    u.host + ":" + u.port as str
 };
 
 def origin(u: Url) -> str {

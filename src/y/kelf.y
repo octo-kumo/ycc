@@ -47,21 +47,21 @@ def kelf_bss_vaddr(code_len: long, ro_len: long) -> long {
 
 // ── little-endian field writers (the file has no libc and no buffer API) ──
 def kput16(out: [byte], v: long) -> [byte] {
-    out += enc.byte_of(v, 0);
-    out += enc.byte_of(v, 1);
+    out += enc.byte_of(v, 0) as byte;
+    out += enc.byte_of(v, 1) as byte;
     out
 };
 
 def kput32(out: [byte], v: long) -> [byte] {
-    out += enc.byte_of(v, 0);
-    out += enc.byte_of(v, 1);
-    out += enc.byte_of(v, 2);
-    out += enc.byte_of(v, 3);
+    out += enc.byte_of(v, 0) as byte;
+    out += enc.byte_of(v, 1) as byte;
+    out += enc.byte_of(v, 2) as byte;
+    out += enc.byte_of(v, 3) as byte;
     out
 };
 
 def kput8(out: [byte], v: long) -> [byte] {
-    out += enc.byte_of(v, 0);
+    out += enc.byte_of(v, 0) as byte;
     out
 };
 
@@ -124,7 +124,7 @@ def kelf_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long) -> 
     out = kput32(out, 6);
     out = kput32(out, 4096);
     if (len(out) != code_off) {
-        puts("error: kelf: header is " + tostring(len(out)) + " bytes, not " + tostring(code_off) + "\n");
+        puts("error: kelf: header is " + len(out) as str + " bytes, not " + code_off as str + "\n");
         exit(1);
     };
     // The code and the rodata, then the trailer: the loader supplies the rest

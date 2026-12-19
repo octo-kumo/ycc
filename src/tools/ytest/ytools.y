@@ -33,7 +33,7 @@ def main_oom(av: [str]) -> long {
                 };
                 let r = yc.run_bin(d + "/" + name, if (n != "") { [n] } else { [] }, "", 120);
                 foreach (l in yt.lines(r.out)) { if (l != "") { print(name + ": " + l); }; };
-                if (r.code != 0) { print(name + ": exit " + tostring(r.code) + " (heap cap " + tostring(yc.PROG_MEM_KB) + " KB)"); };
+                if (r.code != 0) { print(name + ": exit " + r.code as str + " (heap cap " + yc.PROG_MEM_KB as str + " KB)"); };
             };
         };
     };

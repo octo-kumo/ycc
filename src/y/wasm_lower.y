@@ -154,7 +154,7 @@ def wl_lab_index(ctx: WCtx, name: str) -> long {
 def wl_lab_split(name: str) -> { nm: str, extra: long } {
     let plus = index_of(name, "+");
     if (plus > 0) {
-        let o = tolong(name[plus + 1:]);
+        let o = name[plus + 1:] to long;
         if (o != none) { { nm: name[0:plus], extra: o! } }
         else { { nm: name, extra: 0 } }
     } else {
@@ -559,7 +559,7 @@ def wl_analyze(ctx: WCtx, ch: WChunk, items: [WItem], tail: long) -> void {
         if (k < len(ctx.ext)) { ex = ctx.ext[k]; };
         if (wl_live_in[k] != 0) {
             if (ex != 0) {
-                let nm = "case " + tostring(k);
+                let nm = "case " + k as str;
                 if (k < len(ch.labels) && len(ch.labels[k]) > 0) { nm = ch.labels[k][0]; };
                 wl_fail("web: flags are live into " + nm + " across a call or jump (not supported on --target=web)");
                 return;
@@ -926,8 +926,8 @@ def wl_fuel_entry(ctx: WCtx) -> void {
 
 def wl_br_case(ctx: WCtx, j: long, cond: bool) -> void {
     if (j > ctx.kase) {
-        if (cond) { wb_br_if("b" + tostring(j)); }
-        else { wb_br("b" + tostring(j)); };
+        if (cond) { wb_br_if("b" + j as str); }
+        else { wb_br("b" + j as str); };
     } else {
         let fl = false;
         if (j < len(wl_live_in)) { fl = (wl_live_in[j] & FL_ANY) != 0; };
@@ -2138,12 +2138,12 @@ def wl_chunk_body(ctx: WCtx, ch: WChunk, items: [WItem], next_chunk: long) -> [b
     let n = ctx.ncases;
     let j = n - 1;
     while (j >= 0) {
-        wb_block("b" + tostring(j));
+        wb_block("b" + j as str);
         j--;
     };
     wb_local_get(L_S);
     let bnames: [str] = [];
-    for k in 0..n { bnames += "b" + tostring(k); };
+    for k in 0..n { bnames += "b" + k as str; };
     wb_br_table(bnames, "trap");
     let k = 0;
     while (k < n && wl_err == "") {

@@ -3,12 +3,12 @@
 import crypto;
 
 def show(name: str, result: crypto.BytesResult) {
-    let ok: crypto.Bytes = result;
+    let ok = result as crypto.Bytes;
     print(name, " ", crypto.hex(ok.value));
 };
 
 def reject(result: crypto.BytesResult) {
-    let failed: crypto.Failure = result;
+    let failed = result as crypto.Failure;
     print(failed.error.message);
 };
 
@@ -24,8 +24,8 @@ let pt = crypto.unhex("23f397f2c68ee01ab359");
 let block = crypto.unhex("00112233445566778899aabbccddeeff");
 let aes = crypto.unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
 foreach (sz in [16, 24, 32]) {
-    let key: crypto.ExpandedKey = crypto.aes_key(aes[:sz]);
-    show("aes" + tostring(8 * sz), crypto.aes_encrypt(key.value, block));
+    let key = crypto.aes_key(aes[:sz]) as crypto.ExpandedKey;
+    show("aes" + (8 * sz) as str, crypto.aes_encrypt(key.value, block));
 };
 show("chacha", crypto.chacha_seal(k, n, aad, pt));
 foreach (sz in [16, 31, 40, 64]) {
@@ -35,14 +35,14 @@ foreach (sz in [0, 4, 8, 13, 16]) {
     reject(crypto.chacha_seal(k, pad(n, sz), aad, pt));
 };
 foreach (sz in [0, 8, 15, 20, 31, 33, 64]) {
-    let failed: crypto.Failure = crypto.aes_key(pad(k, sz));
+    let failed = crypto.aes_key(pad(k, sz)) as crypto.Failure;
     print(failed.error.message);
 };
 reject(crypto.gcm_seal(pad(k, 15), n, aad, pt));
 reject(crypto.chacha20(pad(k, 40), 1, n, pt));
 reject(crypto.chacha20(k, 1, n[:8], []));
 reject(crypto.poly1305(k[:31], pt));
-let expanded: crypto.ExpandedKey = crypto.aes_key(aes);
+let expanded = crypto.aes_key(aes) as crypto.ExpandedKey;
 reject(crypto.aes_encrypt(expanded.value, block[:15]));
 reject(crypto.chacha_open(k, n, aad, []));
 reject(crypto.gcm_open(k, n, aad, pt));

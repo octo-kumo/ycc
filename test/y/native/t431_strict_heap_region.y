@@ -6,8 +6,8 @@ let cache: [str] = [];
 for i in 0..3 {
     region {
         let row = scratch(i) + [i];
-        let s = tostring(row.length) + "x";
-        heap { cache += "c" + tostring(i); } // expect-warning: heap: this string concatenation repeats in a loop // expect-warning: heap: the call to 'tostring' repeats in a loop
+        let s = row.length as str + "x";
+        heap { cache += "c" + i as str; } // expect-warning: heap: this string concatenation repeats in a loop // expect-warning: heap: this conversion repeats in a loop
         print(s);
     }
 }

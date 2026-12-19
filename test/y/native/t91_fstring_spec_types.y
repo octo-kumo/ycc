@@ -2,7 +2,7 @@
 // hold: the integers, the float, the string, a bool, the bytes, an array,
 // a record, a map, an option and a union -- with the specs each of them
 // takes, and none at all. A field that holds an aggregate is formatted by
-// its tostring text whatever the spec says, and a `?.` chain or an
+// its as str text whatever the spec says, and a `?.` chain or an
 // `if let` inside a field gives the same answer as a plain variable.
 type Rect = { w: long, h: long };
 type Named = { label: str, w: long };
@@ -21,7 +21,7 @@ let opt: long? = some(7);
 let none_opt: long? = none;
 let sh: Shape = { label: "sq", w: 4 };
 
-// no spec: the tostring text of each
+// no spec: the as str text of each
 print(f"{num}", " ", f"{neg}", " ", f"{ratio}", " ", f"{txt}", " ", f"{flag}");
 print(f"{raw}", " ", f"{arr}", " ", f"{rec}", " ", f"{mp}", " ", f"{opt}", " ", f"{none_opt}", " ", f"{sh}");
 

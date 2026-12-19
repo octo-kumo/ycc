@@ -56,8 +56,8 @@ def read_frame(r: In, fd: long) -> str? {
             let v = header_value(line, "content-length");
             if (v != "") {
                 // A Content-Length that is not a number is a bad header, not a
-                // length: tolong answers none rather than reading what it can.
-                let wv = tolong(v);
+                // length: to long answers none rather than reading what it can.
+                let wv = v to long;
                 if (wv != none) { want = wv !; started = true; };
             }
         }
@@ -101,7 +101,7 @@ def header_value(line: str, name: str) -> str {
 // not the same as its length in characters.
 def write_frame(fd: long, body: str) -> long {
     let n = len(body);
-    fs.write_all(fs.from_fd(fd), bytes("Content-Length: " + tostring(n) + "\r\n\r\n" + body));
+    fs.write_all(fs.from_fd(fd), bytes("Content-Length: " + n as str + "\r\n\r\n" + body));
     n
 }
 

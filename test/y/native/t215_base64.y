@@ -15,7 +15,7 @@ let n = 0;
 while (n < 9) {
     let b: [byte] = [];
     let i = 0;
-    while (i < n) { b += (i * 37 + 11) % 256; i = i + 1; };
+    while (i < n) { b += ((i * 37 + 11) % 256) as byte; i = i + 1; };
     let text = struct.b64_encode(b);
     let back = struct.b64_decode(text);
     let same = (len(back) == n);

@@ -20,7 +20,7 @@ by hand; regenerate it with `make bootstrap-update`.
   before Y's own nesting guard runs.
 - `make ycc` — the seed compiles current Y, attaches the pack stub and the std
   pack, and checks that the result reproduces itself byte for byte.
-- `make ynew` — the blessed compiler (`BOOT`, default `refs/ycc.ref`) builds
+- `make ynew` — a compiler supporting the current syntax (`BOOT`, default `./cycc`) builds
   `src/y`, then the result builds itself twice; generations 2 and 3 must match.
   Self-hosted generations use checked `--gc=never`: a process arena owns
   compiler state until exit, with inner scratch regions.

@@ -38,15 +38,15 @@ let failed = false;
 const DATA_START = 65;       // 1 superblock block + 64 inode table blocks
 
 def put32(b: [byte], off: long, v: long) -> void {
-    b[off] = v & 255;
-    b[off + 1] = (v >> 8) & 255;
-    b[off + 2] = (v >> 16) & 255;
-    b[off + 3] = (v >> 24) & 255;
+    b[off] = v as byte;
+    b[off + 1] = ((v >> 8) & 255) as byte;
+    b[off + 2] = ((v >> 16) & 255) as byte;
+    b[off + 3] = ((v >> 24) & 255) as byte;
 };
 
 def put16(b: [byte], off: long, v: long) -> void {
-    b[off] = v & 255;
-    b[off + 1] = (v >> 8) & 255;
+    b[off] = v as byte;
+    b[off + 1] = ((v >> 8) & 255) as byte;
 };
 
 def get32(b: [byte], off: long) -> long {
@@ -299,7 +299,7 @@ if (len(a) < 2) {
     add_dev("dev/dsp", 4);
     add_dev("dev/fb0", 5);
     add_dev("dev/input", 6);
-    if (next_ino > INODES) { eputs("mkfs: more than " + tostring(INODES) + " inodes\n"); failed = true; };
+    if (next_ino > INODES) { eputs("mkfs: more than " + INODES as str + " inodes\n"); failed = true; };
     let total = DATA_START + len(data) / BS + SPARE;
     let img: [byte] = [];
     let sb = zero_block + [];

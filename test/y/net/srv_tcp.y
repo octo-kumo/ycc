@@ -2,8 +2,8 @@ import net;
 import io;
 
 let args = argv();
-let port = tolong(args[1])!;
-let limit = if (len(args) > 2) { tolong(args[2])! } else { 2 };
+let port = (args[1] to long)!;
+let limit = if (len(args) > 2) { (args[2] to long)! } else { 2 };
 let requests = 0;
 
 def handler(peer: net.Socket) -> bool {

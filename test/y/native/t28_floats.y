@@ -20,7 +20,7 @@ print(c * 3.0);
 // stringification
 print("a = " + a);
 print("pi = " + 3.14159265);
-print(tostring(0.5));
+print(0.5 as str);
 
 // float-returning function
 def half(x: float) -> float {

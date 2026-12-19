@@ -10,12 +10,12 @@ def cleanup_jump(n: Node, base: long, loops: long) -> Node {
     let word = "";
     if (k == K.ret) { word = "return"; }
     else if (k == K.un) {
-        let u: Un = n;
+        let u = n as Un;
         if (u.op == "defer") { return n; }; // checked at its own site
         if (u.op == "try") { word = "try"; };
     } else if (k == K.kw_break || k == K.kw_continue) {
-        let jump: Leaf = n;
-        if (loops == 0 || (jump.v != "" && tolong(jump.v)! < base)) {
+        let jump = n as Leaf;
+        if (loops == 0 || (jump.v != "" && (jump.v to long)! < base)) {
             word = k == K.kw_break ? "break" : "continue";
         };
     };
@@ -23,10 +23,10 @@ def cleanup_jump(n: Node, base: long, loops: long) -> Node {
         return { k: K.err, msg: "'" + word + "' cannot leave a deferred action", line: n.line, col: n.col };
     };
     let body = n;
-    if (k == K.kw_while) { let w: While = n; body = w.body; }
-    else if (k == K.kw_for) { let f: For = n; body = f.body; }
-    else if (k == K.kw_foreach) { let f: Foreach = n; body = f.body; }
-    else if (k == K.forrange) { let f: ForRange = n; body = f.body; };
+    if (k == K.kw_while) { let w = n as While; body = w.body; }
+    else if (k == K.kw_for) { let f = n as For; body = f.body; }
+    else if (k == K.kw_foreach) { let f = n as Foreach; body = f.body; }
+    else if (k == K.forrange) { let f = n as ForRange; body = f.body; };
     let found = n;
     nest++;
     if (nest > MAX_NEST) { too_deep("a deferred action", n.line, n.col); };

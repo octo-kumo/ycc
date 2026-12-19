@@ -80,8 +80,8 @@ def dollar(line: str, i: long) -> str {
     dollar_end = i + 1;
     if (i + 1 >= n) { return "$"; };
     let c = line[i + 1];
-    if (c == 63) { dollar_end = i + 2; return tostring(status); };
-    if (c == 36) { dollar_end = i + 2; return tostring(ulib.getpid()); };
+    if (c == 63) { dollar_end = i + 2; return status as str; };
+    if (c == 36) { dollar_end = i + 2; return ulib.getpid() as str; };
     if (c == 123) {
         let j = i + 2;
         while (j < n && line[j] != 125) { j = j + 1; };
@@ -231,7 +231,7 @@ def builtin(args: [str]) -> long {
         return 0;
     };
     if (name == "exit") {
-        exit_status = if (len(args) > 1) { let v = tolong(args[1]); if (v == none) { 2 } else { v! } } else { status };
+        exit_status = if (len(args) > 1) { let v = args[1] to long; if (v == none) { 2 } else { v! } } else { status };
         running = false;
         return exit_status;
     };
@@ -359,7 +359,7 @@ def run_pipeline(cmds: [Cmd], bg: bool) -> long {
     if (len(pids) == 0) { return 1; };
     if (bg) {
         jobs = jobs + 1;
-        puts("[" + tostring(jobs) + "]\n");
+        puts("[" + jobs as str + "]\n");
         return 0;
     };
     if (interactive) { ulib.set_foreground(0, pg); };
@@ -536,7 +536,7 @@ def common_prefix(a: str, b: str) -> str {
 def ed_refresh(pr: str) -> void {
     let back = len(ed_buf) - ed_pos;
     let tail = "";
-    if (back > 0) { tail = chr(27) + "[" + tostring(back) + "D"; };
+    if (back > 0) { tail = chr(27) + "[" + back as str + "D"; };
     puts("\r" + pr + ed_buf + chr(27) + "[K" + tail);
 };
 
@@ -685,10 +685,10 @@ def edit_line() -> str? {
     };
     // no ISIG ICANON ECHO* IEXTEN; one byte at a time, no timer
     let lf = ulib.le(rawt, 12, 4) & ~(1 | 2 | 8 | 16 | 32 | 64 | 512 | 2048 | 32768);
-    rawt[12] = lf & 255;
-    rawt[13] = (lf >> 8) & 255;
-    rawt[14] = (lf >> 16) & 255;
-    rawt[15] = (lf >> 24) & 255;
+    rawt[12] = lf as byte;
+    rawt[13] = ((lf >> 8) & 255) as byte;
+    rawt[14] = ((lf >> 16) & 255) as byte;
+    rawt[15] = ((lf >> 24) & 255) as byte;
     rawt[17 + 5] = 0;
     rawt[17 + 6] = 1;
     ulib.tty_set(0, rawt);

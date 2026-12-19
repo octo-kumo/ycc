@@ -148,7 +148,7 @@ def get_str(a: Parsed, name: str, dflt: str) -> str {
 def get_long(a: Parsed, name: str, dflt: long) -> long {
     let k = find_long(a.options, name);
     if (k >= 0 && a.options[k].kind == NUM && is_some(a.values[k])) {
-        tolong(a.values[k]!)!
+        (a.values[k]! to long)!
     } else { dflt }
 };
 

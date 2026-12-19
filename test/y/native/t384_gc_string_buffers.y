@@ -4,7 +4,7 @@
 let keep: [str] = [];
 let i = 0;
 while (i < 2000) {
-    keep += "abcdefghij" + tostring(i);
+    keep += "abcdefghij" + i as str;
     if (len(keep) > 3) { keep = keep[len(keep) - 3:len(keep)]; };
     i++;
 };

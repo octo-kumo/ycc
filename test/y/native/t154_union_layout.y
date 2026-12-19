@@ -41,9 +41,9 @@ xs += m;
 foreach (x in xs) { print(x.id, " ", x.tag, " ", eval(x)); };
 
 // out of the union: a checked cast
-let back: Add = xs[0];
+let back = xs[0] as Add;
 print(back.a.id, " ", back.b.id, " ", back.id, " ", back.tag);
-let mb: Mul = xs[3];
+let mb = xs[3] as Mul;
 print(mb.scale, " ", mb.tag);
 
 // one union into another: Bin shares a, b, id and tag
@@ -53,9 +53,9 @@ bins += m;
 foreach (b in bins) { print(b.a.id, " ", b.b.id, " ", b.id, " ", b.tag); };
 let wide: Expr = bins[1];
 print(wide.tag, " ", eval(wide));
-let narrow: Bin = xs[3];
+let narrow = xs[3] as Bin;
 print(narrow.a.id, " ", narrow.tag);
-let mm: Mul = narrow;
+let mm = narrow as Mul;
 print(mm.scale);
 
 // arguments, returns, fields, element stores, literals, options

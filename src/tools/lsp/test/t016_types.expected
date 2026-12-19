@@ -10,6 +10,7 @@ a needle the buffer does not have: -1
 p, where it is READ: ```y|{ a: long, b: str }|```||```y|p: P = mk(1, "x"|```
 p, where it is BOUND: ```y|{ a: long, b: str }|```||```y|p: P = mk(1, "x"|```
 mk: ```y|mk(a: long, b: str) -> P|```
+named argument b: ```y|b: str|```
 -- an expression that is not a name still has a type
 the 1 of 1 + 2: ```y|long|```
 -- a record's own fields, which are types and are NOT bindings
@@ -23,7 +24,9 @@ past the end: true
 -- completion after a `.` is the object's OWN members
 p. with `a` typed offers: a
 p. with `b` typed offers: b
-a str offers the methods: split,join,trim,strip,trim_start,lstrip,trim_end,rstrip,pad_left,pad_right,center,starts_with,ends_with,contains,index_of,last_index_of,count,replace,upper,lower,repeat,lines,bytes,tolong,tofloat,ord,byte_at
+a str offers the methods: split,join,trim,strip,trim_start,lstrip,trim_end,rstrip,pad_left,pad_right,center,starts_with,ends_with,contains,index_of,last_index_of,count,replace,upper,lower,repeat,lines,bytes,ord,byte_at
 an array offers not the string methods: 
-the string methods would have been: split,join,trim,strip,trim_start,lstrip,trim_end,rstrip,pad_left,pad_right,center,starts_with,ends_with,contains,index_of,last_index_of,count,replace,upper,lower,repeat,lines,bytes,tolong,tofloat,ord,byte_at
+the string methods would have been: split,join,trim,strip,trim_start,lstrip,trim_end,rstrip,pad_left,pad_right,center,starts_with,ends_with,contains,index_of,last_index_of,count,replace,upper,lower,repeat,lines,bytes,ord,byte_at
+P.count: ```y|count(n: long) -> long|```
+p.co offers: count
 done

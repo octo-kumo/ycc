@@ -5,7 +5,7 @@ def maps(n: long) -> long {
 let keys: [str] = [];
 let k = 0;
 while (k < 64) {
-    keys += "key" + tostring(k * 7919 % 1000);
+    keys += "key" + (k * 7919 % 1000) as str;
     k = k + 1;
     0
 };

@@ -394,7 +394,7 @@ def decode_str(s: str) -> { ok: bool, bytes: [byte], error: str } {
                 if (oct.err != "") {
                     err = oct.err;
                 } else {
-                    out += oct.v;
+                    out += oct.v as byte;
                 };
                 i = oct.k;
             } else {
@@ -543,9 +543,9 @@ def label_addr_off(lmap: [AsmLabel], code_len: long, pad: long, name: str, plus:
         if (e.sec < 0) {
             { ok: false, addr: 0 }
         } else if (e.sec == 0) {
-            { ok: true, addr: e.off + tolong(off) ! }
+            { ok: true, addr: e.off + (off to long) ! }
         } else {
-            { ok: true, addr: code_len + pad + e.off + tolong(off) ! }
+            { ok: true, addr: code_len + pad + e.off + (off to long) ! }
         }
     }
 };
@@ -673,7 +673,7 @@ def asm_render_a64(items: [AsmItem], labels: [AsmLabel]) -> str {
             // File/line metadata is carried by the executable's DWARF writer.
             continue;
         };
-        if (it.sec == 2) { out += ".zero " + tostring(it.len) + "\n"; continue; };
+        if (it.sec == 2) { out += ".zero " + it.len as str + "\n"; continue; };
         let at = 0;
         while (at < len(it.bytes)) {
             let found = false;
@@ -684,15 +684,15 @@ def asm_render_a64(items: [AsmItem], labels: [AsmLabel]) -> str {
                         out += (if ((it.bytes[at + 3] & 128) != 0) { "bl " } else { "b " }) + fx.lbl + "\n";
                         at += 4;
                     } else if (fx.kind == "a64addr" || fx.kind == "a64diff") {
-                        let reg = tostring(it.bytes[at] & 31);
+                        let reg = (it.bytes[at] & 31) as str;
                         for k in 0..4 {
                             let op = if (k == 0) { "movz" } else { "movk" };
                             let value = if (fx.kind == "a64addr") {
-                                "#:abs_g" + tostring(k) + (if (k < 3) { "_nc:" } else { ":" }) + fx.lbl
+                                "#:abs_g" + k as str + (if (k < 3) { "_nc:" } else { ":" }) + fx.lbl
                             } else {
-                                "#" + tostring(((labmap_get(lmap, fx.lbl).off - labmap_get(lmap, fx.lbl2).off) >>> (16 * k)) & 65535)
+                                "#" + (((labmap_get(lmap, fx.lbl).off - labmap_get(lmap, fx.lbl2).off) >>> (16 * k)) & 65535) as str
                             };
-                            out += op + " x" + reg + ", " + value + (if (fx.kind == "a64diff" && k > 0) { ", lsl #" + tostring(16 * k) } else { "" }) + "\n";
+                            out += op + " x" + reg + ", " + value + (if (fx.kind == "a64diff" && k > 0) { ", lsl #" + (16 * k) as str } else { "" }) + "\n";
                         };
                         at += 16;
                     } else {
@@ -705,10 +705,10 @@ def asm_render_a64(items: [AsmItem], labels: [AsmLabel]) -> str {
                 if (it.kind == "insn") {
                     let w = 0;
                     for k in 0..4 { w |= it.bytes[at + k] << (8 * k); };
-                    out += ".inst " + tostring(w) + "\n";
+                    out += ".inst " + w as str + "\n";
                     at += 4;
                 } else {
-                    out += ".byte " + tostring(it.bytes[at]) + "\n";
+                    out += ".byte " + it.bytes[at] as str + "\n";
                     at++;
                 };
             };
@@ -747,7 +747,7 @@ def asm_state(sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err
 };
 
 def asm_state_err(sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], lno: long, msg: str) -> AsmSt {
-    { sec: sec, offs: offs, items: items, labels: labels, err: "L" + tostring(lno) + ": " + msg }
+    { sec: sec, offs: offs, items: items, labels: labels, err: "L" + lno as str + ": " + msg }
 };
 
 def asm_labdef(line: str, lno: long, sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err: str) -> AsmSt {
@@ -863,13 +863,13 @@ def asm_strdata_bad(rest: str) -> bool {
 
 def asm_strdata_err(line: str, lno: long, sec: long, offs: [long]) -> AsmContent {
     // (split: error shape `{err,sec,offs,item:{}}` built ONLY here.)
-    { err: "L" + tostring(lno) + ": bad string literal", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+    { err: "L" + lno as str + ": bad string literal", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
 };
 
 def asm_strdata_go(line: str, lno: long, sec: long, offs: [long], payload: str, nul: bool) -> AsmContent {
     let d = decode_str(payload);
     if (!(d.ok)) {
-        { err: "L" + tostring(lno) + ": " + d.error, sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+        { err: "L" + lno as str + ": " + d.error, sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     } else {
         asm_strdata_emit(sec, offs, d.bytes, nul)
     }
@@ -929,7 +929,7 @@ def asm_directive(line: str, lno: long, sec: long, offs: [long]) -> AsmContent {
     } else if (dir == ".file") {
         asm_file(lno, sec, offs, rest)
     } else {
-        { err: "L" + tostring(lno) + ": unsupported directive '" + dir + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+        { err: "L" + lno as str + ": unsupported directive '" + dir + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     }
 };
 
@@ -942,13 +942,13 @@ def asm_loc(lno: long, sec: long, offs: [long], rest: str) -> AsmContent {
         fs = rest[0:sp];
         ls = trim(rest[sp + 1:]);
     }
-    if (!is_num_text(fs) || !is_num_text(ls) || tolong(fs) ! < 1 || tolong(ls) ! < 0) {
-        { err: "L" + tostring(lno) + ": bad .loc '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+    if (!is_num_text(fs) || !is_num_text(ls) || (fs to long) ! < 1 || (ls to long) ! < 0) {
+        { err: "L" + lno as str + ": bad .loc '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     } else if (sec != 0) {
-        { err: "L" + tostring(lno) + ": .loc outside .text", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+        { err: "L" + lno as str + ": .loc outside .text", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     } else {
-        let fx = [{ off: tolong(fs) !, kind: "file", lbl: "", lbl2: "" },
-            { off: tolong(ls) !, kind: "line", lbl: "", lbl2: "" }];
+        let fx = [{ off: (fs to long) !, kind: "file", lbl: "", lbl2: "" },
+            { off: (ls to long) !, kind: "line", lbl: "", lbl2: "" }];
         { err: "", sec: sec, offs: offs, item: { sec: 0, off: offs[0], len: 0, kind: "loc", bytes: [], fix: fx, br: -1 } }
     }
 };
@@ -965,10 +965,10 @@ def asm_file(lno: long, sec: long, offs: [long], rest: str) -> AsmContent {
     if (!asm_strdata_bad(q)) {
         d = decode_str(q[1:len(q) - 1]);
     }
-    if (!is_num_text(ns) || tolong(ns) ! < 1 || asm_strdata_bad(q) || !d.ok) {
-        { err: "L" + tostring(lno) + ": bad .file '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+    if (!is_num_text(ns) || (ns to long) ! < 1 || asm_strdata_bad(q) || !d.ok) {
+        { err: "L" + lno as str + ": bad .file '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     } else {
-        { err: "", sec: sec, offs: offs, item: { sec: -1, off: tolong(ns) !, len: 0, kind: "file", bytes: [], fix: ([{ off: 0, kind: "file", lbl: from_bytes(d.bytes), lbl2: "" }]), br: -1 } }
+        { err: "", sec: sec, offs: offs, item: { sec: -1, off: (ns to long) !, len: 0, kind: "file", bytes: [], fix: ([{ off: 0, kind: "file", lbl: from_bytes(d.bytes), lbl2: "" }]), br: -1 } }
     }
 };
 
@@ -988,7 +988,7 @@ def asm_section_bad(rest: str) -> bool {
 
 def asm_section_err(line: str, lno: long, sec: long, offs: [long], rest: str) -> AsmContent {
     // (split: error shape built ONLY here.)
-    { err: "L" + tostring(lno) + ": unsupported section '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+    { err: "L" + lno as str + ": unsupported section '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
 };
 
 def asm_section_go(sec: long, offs: [long], rest: str) -> AsmContent {
@@ -1039,7 +1039,7 @@ def asm_quad_lbl(sec: long, offs: [long], lbl: str) -> AsmContent {
 
 def asm_quad_err(line: str, lno: long, sec: long, offs: [long], rest: str) -> AsmContent {
     // One cause, one message — see asm_quad_bad on why there is no second.
-    { err: "L" + tostring(lno) + ": bad .quad value '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+    { err: "L" + lno as str + ": bad .quad value '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
 };
 
 def asm_quad_go(sec: long, offs: [long], rest: str) -> AsmContent {
@@ -1062,12 +1062,12 @@ def asm_byte(line: str, lno: long, sec: long, offs: [long], rest: str) -> AsmCon
         if (!r.ok || r.v < 0 || r.v > 255) {
             bad = true;
         } else {
-            out += enc.byte_of(r.v, 0);
+            out += enc.byte_of(r.v, 0) as byte;
         };
         i += 1;
     };
     if (bad) {
-        { err: "L" + tostring(lno) + ": bad .byte list '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+        { err: "L" + lno as str + ": bad .byte list '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     } else {
         let item: AsmItem = { sec: sec, off: offs[sec], len: len(out), kind: "data", bytes: out, fix: [], br: -1 };
         offs[sec] = offs[sec] + len(out);
@@ -1078,9 +1078,9 @@ def asm_byte(line: str, lno: long, sec: long, offs: [long], rest: str) -> AsmCon
 // .zero N: N zero bytes. In .bss they only reserve space (no file bytes).
 def asm_zero(line: str, lno: long, sec: long, offs: [long], rest: str) -> AsmContent {
     if (asm_quad_bad(rest)) {
-        { err: "L" + tostring(lno) + ": bad .zero size '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+        { err: "L" + lno as str + ": bad .zero size '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     } else {
-        let n = tolong(rest) !;
+        let n = (rest to long) !;
         let zb: [byte] = [];
         if (sec != 2) {
             for i in 0..n {
@@ -1095,9 +1095,9 @@ def asm_zero(line: str, lno: long, sec: long, offs: [long], rest: str) -> AsmCon
 
 def asm_align(line: str, lno: long, sec: long, offs: [long], rest: str) -> AsmContent {
     if (asm_quad_bad(rest)) {
-        { err: "L" + tostring(lno) + ": bad .align size '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+        { err: "L" + lno as str + ": bad .align size '" + rest + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     } else {
-        let n = tolong(rest) !;
+        let n = (rest to long) !;
         let cur = offs[sec];
         let pad = 0;
         if (n > 0 && cur % n != 0) { pad = n - cur % n; };
@@ -1143,7 +1143,7 @@ def asm_insn(line: str, lno: long, sec: long, offs: [long]) -> AsmContent {
             i++;
         };
         if (!ok) {
-            { err: "L" + tostring(lno) + ": bad operand in '" + line + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+            { err: "L" + lno as str + ": bad operand in '" + line + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
         } else {
             asm_encode(mn, ops, lno, sec, offs)
         }
@@ -1153,11 +1153,11 @@ def asm_insn(line: str, lno: long, sec: long, offs: [long]) -> AsmContent {
 };
 
 def asm_encode(mn: str, ops: [Operand], lno: long, sec: long, offs: [long]) -> AsmContent {
-    if (target_is_aarch64()) { return asm_a64_encode(mn, ops, "L" + tostring(lno), sec, offs); };
+    if (target_is_aarch64()) { return asm_a64_encode(mn, ops, "L" + lno as str, sec, offs); };
     let buf = enc.scratch();
     let r = enc.enc_insn(buf, 0, mn, ops, false);
     if (r.err != "") {
-        { err: "L" + tostring(lno) + ": " + r.err + " in '" + mn + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
+        { err: "L" + lno as str + ": " + r.err + " in '" + mn + "'", sec: sec, offs: offs, item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     } else {
         let blen = r.at;
         let item = { sec: sec, off: offs[sec], len: blen, kind: "insn", bytes: buf[0:blen], fix: r.fix, br: r.br };
@@ -1219,7 +1219,7 @@ def ir_operand(ir: [long], wp: long, k: long) -> Operand {
 // Where an error in an item is reported: an item has no line of assembly text
 // to name, so it is the body's label and the item's number in it.
 def ir_where(lblname: str, n: long) -> str {
-    if (lblname == "") { "item " + tostring(n) } else { lblname + "+" + tostring(n) }
+    if (lblname == "") { "item " + n as str } else { lblname + "+" + n as str }
 };
 
 def ir_enc_item(ir: [long], at: long, sec: long, offs: [long], where: str) -> AsmContent {
@@ -1759,7 +1759,7 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
         || plen.off < 0 || plen.off + 8 > code_len
         || phx.off < 0 || phx.off + 8 > code_len)) {
         { ok: false, bytes: [],
-            error: "the PE seal has no region/length/hash labels (region=" + tostring(preg.off) + " len=" + tostring(plen.off) + " hash=" + tostring(phx.off) + " code=" + tostring(code_len) + ")",
+            error: "the PE seal has no region/length/hash labels (region=" + preg.off as str + " len=" + plen.off as str + " hash=" + phx.off as str + " code=" + code_len as str + ")",
             times: [ { name: "l:labmap", us: lt1 - lt0, heap: lh1 - lh0 } ] }
     } else if (seal_key != 0 && !target_is_windows() && (clear.sec != 0
         || code_end.sec != 0 || iend.sec != 1 || dstart.sec != 1
@@ -1768,14 +1768,14 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
         || iend.off != ro_len || dstart.off < 0 || dstart.off > ro_len
         || macs.sec != 0 || mcount.sec != 0 || macs.off < 0
         || macs.off + 65536 > clear.off || mcount.off + 8 > clear.off)) {
-        { ok: false, bytes: [], error: "the sealed image is not 8-byte aligned (clear=" + tostring(clear.off) + " code=" + tostring(code_len) + " iend=" + tostring(iend.off) + " ro=" + tostring(ro_len) + " csec=" + tostring(clear.sec) + " isec=" + tostring(iend.sec) + ")",
+        { ok: false, bytes: [], error: "the sealed image is not 8-byte aligned (clear=" + clear.off as str + " code=" + code_len as str + " iend=" + iend.off as str + " ro=" + ro_len as str + " csec=" + clear.sec as str + " isec=" + iend.sec as str + ")",
             times: [ { name: "l:labmap", us: lt1 - lt0, heap: lh1 - lh0 } ] }
     } else if (seal_key != 0 && !target_is_windows()
         && (clear.off % (if (target_is_aarch64()) { 65536 } else { 4096 }) != 0
         || code_end.off % (if (target_is_aarch64()) { 65536 } else { 4096 }) != 0
         || dstart.off % (if (target_is_aarch64()) { 65536 } else { 4096 }) != 0)) {
         let page = if (target_is_aarch64()) { 65536 } else { 4096 };
-        { ok: false, bytes: [], error: "the sealed image is not page-aligned (clear=" + tostring(clear.off) + " code_end=" + tostring(code_end.off) + " page=" + tostring(page) + ")",
+        { ok: false, bytes: [], error: "the sealed image is not page-aligned (clear=" + clear.off as str + " code_end=" + code_end.off as str + " page=" + page as str + ")",
             times: [ { name: "l:labmap", us: lt1 - lt0, heap: lh1 - lh0 } ] }
     } else if (bss_data) {
         { ok: false, bytes: [], error: "data or code in .bss",
@@ -1837,7 +1837,7 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
                 let npages = (total + page - 1) / page;
                 if (npages > 8192) {
                     return { ok: false, bytes: [],
-                        error: "sealed image too large for the per-page MAC table (" + tostring(npages) + " pages)",
+                        error: "sealed image too large for the per-page MAC table (" + npages as str + " pages)",
                         times: [ { name: "l:labmap", us: lt1 - lt0, heap: lh1 - lh0 } ] };
                 };
                 let mkey = seal_key ^ seal.MAC_DOMAIN;
@@ -1892,7 +1892,7 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
                         if (lb.sec == 0 || lb.sec == 1) {
                             let a = abase + lb.off;
                             if (lb.sec == 1) { a = abase + code_len + lb.off; };
-                            mm += tostring(a) + " " + lb.name + "\n";
+                            mm += a as str + " " + lb.name + "\n";
                         };
                     };
                 };
@@ -2154,7 +2154,7 @@ def patch64(bytes: [byte], at: long, v: long) -> [byte] {
     let out = bytes;
     let i = 0;
     while (i < 8) {
-        out[at + i] = (v >>> (8 * i)) & 255;
+        out[at + i] = ((v >>> (8 * i)) & 255) as byte;
         i += 1;
     };
     out
@@ -2164,7 +2164,7 @@ def patch8(bytes: [byte], at: long, v: long) -> [byte] {
     // The low byte of a rel8 displacement, which is two's complement: v + 256
     // before the modulo because Y's % truncates toward zero and a negative
     // displacement must land on its high byte (v - 128 stores 128, not -128).
-    bytes[at] = (v + 256) % 256;
+    bytes[at] = ((v + 256) % 256) as byte;
     bytes
 };
 
@@ -2373,14 +2373,14 @@ def pe_unwind_info(xdata: [byte], f: PeFrame) -> [byte] {
     let c = pe_codes(f);
     let n = len(c);
     xdata += 1;                          // Version 1, no flags
-    xdata += f.prolog % 256;
-    xdata += n % 256;
+    xdata += (f.prolog % 256) as byte;
+    xdata += (n % 256) as byte;
     // FrameRegister RBP (5) in the low nibble, the scaled offset (0 for
     // `mov %rsp,%rbp`) in the high one.
     if (f.fp) { xdata += 5; } else { xdata += 0; };
     for i in 0..n {
-        xdata += c[i] % 256;
-        xdata += c[i] / 256 % 256;
+        xdata += (c[i] % 256) as byte;
+        xdata += (c[i] / 256 % 256) as byte;
     };
     if (n % 2 == 1) {
         xdata += 0;

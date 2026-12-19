@@ -11,7 +11,7 @@ def require(ok: bool, what: str) {
 
 def octets(xs: [long]) -> str {
     let data: [byte] = [];
-    foreach (v in xs) { data += v; };
+    foreach (v in xs) { data += v as byte; };
     from_bytes(data)
 };
 
@@ -27,7 +27,7 @@ let word_cases = [
 foreach (c in word_cases) {
     let expected = bytes(octets(c.data));
     let packed = join(wiretest.pack_word([], c.value), "");
-    require(bytes(packed) == expected, "numeric encoding " + tostring(c.value));
+    require(bytes(packed) == expected, "numeric encoding " + c.value as str);
     require(wiretest.unpack_word(expected, 0) == c.value, "numeric decoding");
     require(wiretest.word_w(expected, 0) == len(expected), "numeric width");
 };
@@ -70,7 +70,7 @@ require(wiretest.blob_refs(packed) == wiretest.ir_refs(all), "all forms referenc
 let u = wiretest.unit_empty("probe");
 u.files = ["f.y"];
 u.exports = [{ name: "foo", label: "foo", typ: type_node({ k: K.tlong }) }];
-u.dfl = [{ name: "foo", vals: ["n3"] }];
+u.dfl = [{ name: "foo", params: ["x"], vals: ["n3"] }];
 u.init = "init";
 u.bodies = [samples[0].ir];
 u.btext = [[]];
@@ -79,19 +79,20 @@ u.rodata = [["L", "7"]];
 u.globals = ["cell"];
 u.tys = ["Alias"];
 u.fx = ["x"];
-let iface = "1:13:foo3:foo1:l1:13:foo1:12:n3";
+let iface = "1:13:foo3:foo1:l1:13:foo1:11:x1:12:n3";
 let call_blob = chr(wir.F_CALL_L) + samples[0].tail;
-let unit_blob = "1:13:f.y" + iface + "4:init1:1" + tostring(len(call_blob)) + ":" + call_blob +
+let unit_blob = "1:13:f.y" + iface + "4:init1:1" + len(call_blob) as str + ":" + call_blob +
     "1:11:01:13:foo1:11:21:L1:71:14:cell1:15:Alias1:11:x";
 require(wiretest.pack_unit_fields(u) == unit_blob, "unit wire order");
-require(wiretest.unit_iface(u) == iface + "1:11:x", "unit interface includes effects");
+require(wiretest.unit_iface(u) == iface + "1:15:Alias1:11:x", "unit interface includes aliases and effects");
 let cur: Cursor = { s: unit_blob, p: 0 };
 let decoded = wiretest.unit_read(cur, "probe", true);
 require(cur.p == len(unit_blob), "unit cursor");
 require(decoded.name == "probe" && decoded.files == u.files, "unit identity");
 require(len(decoded.exports) == 1 && decoded.exports[0].name == "foo" &&
     decoded.exports[0].label == "foo" && decoded.exports[0].typ.k == K.tlong, "unit exports");
-require(len(decoded.dfl) == 1 && decoded.dfl[0].name == "foo" && decoded.dfl[0].vals == ["n3"], "unit defaults");
+require(len(decoded.dfl) == 1 && decoded.dfl[0].name == "foo" &&
+    decoded.dfl[0].params == ["x"] && decoded.dfl[0].vals == ["n3"], "unit parameter names and defaults");
 require(decoded.blob == [call_blob] && len(decoded.bodies) == 0 && decoded.refs == [["foo"]], "lazy unit bodies");
 require(decoded.btext == u.btext && decoded.labels == u.labels && decoded.rodata == u.rodata, "unit code data");
 require(decoded.globals == u.globals && decoded.tys == u.tys && decoded.fx == u.fx, "unit metadata");

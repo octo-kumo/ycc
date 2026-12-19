@@ -7,8 +7,8 @@ def main() -> long {
     let xs = [1, 2, 3];
     xs += 4;
     let s = "ok";
-    print(tostring(fib(10)) + " " + tostring(xs[0] + xs[3]));
-    print(s + " " + tostring(len(s)));
+    print(fib(10) as str + " " + (xs[0] + xs[3]) as str);
+    print(s + " " + len(s) as str);
     0
 };
 

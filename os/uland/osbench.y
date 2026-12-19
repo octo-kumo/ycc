@@ -12,7 +12,7 @@ def block(n: long) -> str {
 };
 
 def report(name: str, t0: long, detail: str) -> void {
-    puts(name + "  " + tostring(clock_us() - t0) + " us  " + detail + "\n");
+    puts(name + "  " + (clock_us() - t0) as str + " us  " + detail + "\n");
 };
 
 def bench_syscall() -> void {
@@ -37,13 +37,13 @@ def bench_file() -> void {
     t0 = clock_us();
     i = 0;
     while (i < 200) {
-        let p = "/tmp/osb" + tostring(i);
+        let p = "/tmp/osb" + i as str;
         let f = ulib.open(p, ulib.O_WRONLY | ulib.O_CREAT);
         ulib.close(f);
         i += 1;
     };
     i = 0;
-    while (i < 200) { ulib.unlink("/tmp/osb" + tostring(i)); i += 1; };
+    while (i < 200) { ulib.unlink("/tmp/osb" + i as str); i += 1; };
     report("file-meta", t0, "200 create + unlink");
     t0 = clock_us();
     i = 0;

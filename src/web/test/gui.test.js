@@ -214,6 +214,23 @@ test('gui: poll delivers timed events once and wait blocks until t', () => {
   assert.equal(size, 60n | (50n << 32n), 'the resize event changed the client size');
 });
 
+test('gui: a right drag across poll batches retains release and close', () => {
+  const g = guiSetup({ display: { width: 160, height: 32 } });
+  const id = guiOpen(g, 160, 32, 'drag');
+  const events = [{ kind: 'button', x: 0, y: 12, button: 4, down: true }];
+  for (let x = 1; x <= 128; x++) events.push({ kind: 'move', x, y: 12, buttons: 4 });
+  events.push({ kind: 'button', x: 128, y: 12, button: 4, down: false }, { kind: 'close' });
+  g.host.display.setEvents(events.map((event) => JSON.stringify(event)).join('\n'));
+  assert.equal(guiCall(g.host, g.h.poll, g.args, [id, g.evbuf, 128]), 128n);
+  assert.equal(guiCall(g.host, g.h.poll, g.args, [id, g.evbuf, 128]), 3n);
+  const buf = g.host.memoryDataView(g.evbuf, 120);
+  assert.deepEqual(Array.from({ length: 15 }, (_, i) => buf.getBigInt64(i * 8, true)), [
+    3n, 128n, 12n, 4n, 0n,
+    4n, 128n, 12n, 4n, 0n,
+    8n, 0n, 0n, 0n, 0n,
+  ]);
+});
+
 test('gui: poll cap is an event count, and wait(0) does not block', () => {
   const g = guiSetup({ display: { width: 16, height: 16 } });
   const id = guiOpen(g, 16, 16, 'cap');

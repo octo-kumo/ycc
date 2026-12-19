@@ -148,7 +148,7 @@ let FAILED: [str] = [];
 let T0: [long] = [];
 
 def fmt_secs(us: long) -> str {
-    tostring(us / 1000000) + "." + tostring(us / 100000 % 10) + "s"
+    (us / 1000000) as str + "." + (us / 100000 % 10) as str + "s"
 };
 
 def on_done(k: long, d: yt.Done) {
@@ -183,8 +183,8 @@ def summary(s: str, last: long) -> void {
     if (f > 0) { FAILED += s; };
     print("");
     print("═══════════════════════════════════════════");
-    print("  [" + s + "] " + yt.paint("0;32", tostring(p) + " passed") + ", " + yt.paint("0;31", tostring(f) + " failed")
-        + " / " + tostring(p + f) + " total (plus " + tostring(k) + " skipped)");
+    print("  [" + s + "] " + yt.paint("0;32", p as str + " passed") + ", " + yt.paint("0;31", f as str + " failed")
+        + " / " + (p + f) as str + " total (plus " + k as str + " skipped)");
     print("═══════════════════════════════════════════");
 };
 
@@ -348,7 +348,7 @@ def main(av: [str]) -> long {
     yt.init();
     yc.init();
     // cases are separate processes: run as many at once as there are processors (YJOBS, -j N)
-    let jobs = yt.num(yt.env("YJOBS", tostring(cpus())), 1);
+    let jobs = yt.num(yt.env("YJOBS", cpus() as str), 1);
     let names: [str] = [];
     let i = 1;
     while (i < av.length) {

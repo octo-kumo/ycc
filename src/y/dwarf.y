@@ -143,7 +143,7 @@ def dw_program(rows: [long], text_addr: long, text_len: long) -> [byte] {
                 b = dw_uleb(b, off - addr);
                 op = dl + 5 + 13;
             };
-            b += op;
+            b += op as byte;
             addr = off;
             cur_line = l;
             j += 3;
@@ -164,7 +164,7 @@ def dw_program(rows: [long], text_addr: long, text_len: long) -> [byte] {
 def dw_le(out: [byte], v: long, n: long) -> [byte] {
     let x = v;
     for i in 0..n {
-        out += x % 256;
+        out += (x % 256) as byte;
         x = x / 256;
     };
     out
@@ -178,10 +178,10 @@ def dw_uleb(out: [byte], v: long) -> [byte] {
         let lo = x % 128;
         x = x / 128;
         if (x == 0) {
-            out += lo;
+            out += lo as byte;
             break;
         } else {
-            out += lo + 128;
+            out += (lo + 128) as byte;
         };
     };
     out
@@ -198,10 +198,10 @@ def dw_sleb(out: [byte], v: long) -> [byte] {
         let lo = x - q * 128;
         x = q;
         if ((x == 0 && lo < 64) || (x == -1 && lo >= 64)) {
-            out += lo;
+            out += lo as byte;
             break;
         } else {
-            out += lo + 128;
+            out += (lo + 128) as byte;
         };
     };
     out

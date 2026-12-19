@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <ctype.h>
+#include <errno.h>
+#include <inttypes.h>
 
 static ylong cg_host_machine(void) {
 #ifdef __aarch64__
@@ -24,6 +27,140 @@ static inline Yv *cg_long(ylong n) {
 // Keep primitive access in generated C visible to GCC without LTO.
 static inline ylong cg_unbox_long(const Yv *v) { return yv_long_value(v); }
 #define yv_l cg_unbox_long
+
+/* Options in this backend are the payload itself or Y_NONE. */
+static Yv *cg_member(Yv *v, int matches, int checked) {
+    if (matches) return v;
+    if (checked) return yv_none();
+    fputs("runtime error: a union value cast to a member it does not hold\n", stdout);
+    exit(1);
+}
+
+/* A lossless implicit integer-to-float widening may still be a boxed word. */
+static inline Yv *cg_float_value(Yv *v) {
+    return yv_tag(v) == Y_LONG ? yv_float((double)yv_l(v)) : v;
+}
+
+static Yv *cg_bytes_str(Yv *v) {
+    if (yv_is_none(v)) return ys("none");
+    static const char hex[] = "0123456789abcdef";
+    size_t n = v->u.a.len;
+    if (n > (SIZE_MAX - sizeof(Yv) - 4) / 4) exit(1);
+    Yv *s = malloc(sizeof(*s) + 4*n + 4);
+    if (!s) exit(1);
+    s->tag = Y_STR;
+    char *p = s->u.s.p = (char *)(s + 1);
+    *p++ = 'b'; *p++ = '\'';
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)yv_l(ya_get(v, (ylong)i));
+        if (c == '\'' || c == '\\') { *p++ = '\\'; *p++ = c; }
+        else if (c == '\n' || c == '\t' || c == '\r') {
+            *p++ = '\\'; *p++ = c == '\n' ? 'n' : c == '\t' ? 't' : 'r';
+        } else if (c >= 32 && c < 127) *p++ = c;
+        else { *p++ = '\\'; *p++ = 'x'; *p++ = hex[c >> 4]; *p++ = hex[c & 15]; }
+    }
+    *p++ = '\''; *p = 0;
+    s->u.s.n = (size_t)(p - s->u.s.p);
+    return s;
+}
+
+static Yv *cg_u64_str(Yv *v) {
+    if (yv_is_none(v)) return ys("none");
+    char buf[21];
+    int n = snprintf(buf, sizeof(buf), "%" PRIu64, (uint64_t)yv_l(v));
+    return ys_n(buf, (size_t)n);
+}
+
+static Yv *cg_u64_divmod(uint64_t x, uint64_t y, int remainder) {
+    if (!y) exit(1);
+    return yv_long((ylong)(remainder ? x % y : x / y));
+}
+
+/* Widths are signed as in rt.y: -16 is i16, 16 is u16, 0 is float.
+ * Keep u64 in the same word as long, interpreting the sign at typed sites. */
+static inline ylong cg_low_bits(ylong x, int width) {
+    int shift = 64 - abs(width);
+    uint64_t bits = (uint64_t)x << shift;
+    return width < 0 ? (ylong)bits >> shift : (ylong)(bits >> shift);
+}
+
+static inline Yv *cg_wrap(Yv *v, int width) {
+    ylong x = yv_l(v), result = cg_low_bits(x, width);
+    return result == x ? v : yv_long(result);
+}
+
+static Yv *cg_parse_u64(Yv *s) {
+    const char *start = s->u.s.p, *end = start + s->u.s.n;
+    while (start < end && isspace((unsigned char)*start)) ++start;
+    char *p;
+    errno = 0;
+    uint64_t x = strtoull(start, &p, 10);
+    if (p == start || errno == ERANGE || (*start == '-' && x)) return yv_none();
+    while (p < end && isspace((unsigned char)*p)) ++p;
+    return p == end ? yv_long((ylong)x) : yv_none();
+}
+
+/* Match y_str_tofloat's decimal scan, not strtod's exponent, hex, NaN
+ * and infinity grammar. End at the byte length, not an embedded NUL. */
+static Yv *cg_parse_float(Yv *s) {
+    const char *p = s->u.s.p, *end = p + s->u.s.n;
+    while (p < end && isspace((unsigned char)*p)) ++p;
+    int negative = p < end && *p == '-';
+    if (negative || (p < end && *p == '+')) ++p;
+    int dot = 0, digits = 0;
+    double value = 0, scale = 0.1;
+    while (p < end) {
+        if (*p == '.' && !dot) {
+            dot = 1;
+        } else if (*p >= '0' && *p <= '9') {
+            digits = 1;
+            if (dot) {
+                value += (*p - '0') * scale;
+                scale *= 0.1;
+            } else {
+                value = value * 10.0 + (*p - '0');
+            }
+        } else break;
+        ++p;
+    }
+    while (p < end && isspace((unsigned char)*p)) ++p;
+    if (!digits || p != end || !isfinite(value)) return yv_none();
+    return yv_float(negative ? -value : value);
+}
+
+static Yv *cg_number(Yv *v, int width, int from_u64, int checked) {
+    if (yv_tag(v) == Y_STR) {
+        if (!width) return cg_parse_float(v);
+        if (width == 64) return cg_parse_u64(v);
+        v = ys_tolong_opt(v);
+        if (yv_is_none(v) || width == -64) return v;
+    }
+    if (yv_tag(v) == Y_FLOAT) {
+        if (!width) return v;
+        double f = yv_f(v), n = trunc(f);
+        double limit = ldexp(1.0, abs(width) - (width < 0));
+        /* Test the half-open interval before any C float-to-int cast.
+         * In particular, (double)INT64_MAX itself is already out of range. */
+        if (!(n >= (width < 0 ? -limit : 0.0) && n < limit)) {
+            if (checked) return yv_none();
+            fputs(width == -64 ? "runtime error: a float with no integer part a long holds\n"
+                              : "runtime error: float out of integer range\n", stdout);
+            exit(1);
+        }
+        if (checked && n != f) return yv_none();
+        return yv_long(width == 64 ? (ylong)(uint64_t)n : (ylong)n);
+    }
+    ylong x = yv_l(v);
+    if (!width) {
+        double f = from_u64 ? (double)(uint64_t)x : (double)x;
+        if (checked && (from_u64 ? f >= 0x1p64 || (uint64_t)f != (uint64_t)x
+                                 : f >= 0x1p63 || (ylong)f != x)) return yv_none();
+        return yv_float(f);
+    }
+    if (!checked) return cg_wrap(v, width);
+    if (x < 0 && from_u64 != (width == 64)) return yv_none();
+    return x == cg_low_bits(x, width) ? v : yv_none();
+}
 
 // Each typed field site usually sees one record shape. Validate the hint so
 // unions, maps, spreads and records grown after construction remain correct.
@@ -114,8 +251,23 @@ static Yv *cg_call(Yv *v, size_t n, Yv **args) {
     CgClosure *f = (CgClosure *)(intptr_t)yv_l(v);
     return f->code(v, n, args);
 }
+/* The checker's integer-constant table uses renamed identifiers as keys.
+ * Map literals already use the record storage; missing keys return none. */
+static const char *cg_map_key(Yv *key) {
+    if (yv_tag(key) != Y_STR) key = ys_tostring(key);
+    if (memchr(key->u.s.p, 0, key->u.s.n)) {
+        fputs("bootstrap: embedded NUL in map key\n", stderr);
+        exit(1);
+    }
+    return key->u.s.p;
+}
 static Yv *cg_index(Yv *a, Yv *i) {
+    if (yv_tag(a) == Y_REC) return yr_get(a, cg_map_key(i));
     return yv_tag(a) == Y_STR ? yv_long(ys_byte_at(a, yv_l(i))) : ya_get(a, yv_l(i));
+}
+static void cg_index_set(Yv *a, Yv *i, Yv *value) {
+    if (yv_tag(a) == Y_REC) yr_set(a, cg_map_key(i), value);
+    else ya_set(a, yv_l(i), value);
 }
 static Yv *cg_bytes(size_t n,Yv **values) {
     Yv *a=ya_bytes_zero((ylong)n);
@@ -150,6 +302,7 @@ static Yv *cg_append(Yv *a, Yv *b) {
     return a;
 }
 static int cg_equal(Yv *a, Yv *b) {
+    if (yv_tag(a) == Y_NONE || yv_tag(b) == Y_NONE) return yv_tag(a) == yv_tag(b);
     if (yv_tag(a) == Y_FLOAT || yv_tag(b) == Y_FLOAT) return yv_f(a) == yv_f(b);
     if (a == b) return 1;
     if (yv_tag(a) != yv_tag(b)) return 0;
@@ -223,7 +376,6 @@ static Yv *cg_un(const char *op, Yv *a) {
 }
 
 #include <unistd.h>
-#include <errno.h>
 #ifndef _WIN32
 #include <sys/wait.h>
 #endif

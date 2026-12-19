@@ -11,7 +11,7 @@ let p: *byte = a.ptr + 1;
 let keep: [str] = [];
 let i = 0;
 while (i < 400000) {
-    keep += "abcdefghij" + tostring(i);
+    keep += "abcdefghij" + i as str;
     if (len(keep) > 8) { keep = keep[len(keep) - 3:len(keep)]; };
     i++;
 };

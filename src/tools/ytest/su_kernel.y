@@ -53,8 +53,8 @@ def boot(base: str, img: str, initrd: str, stdin: str, what: str) {
     yt.pass(base + ": " + what);
     if (fs.is_file(K + "/" + base + ".exit")) {
         let want = yt.num(yt.read(K + "/" + base + ".exit").trim(), -1);
-        yt.check(base + ": kexit -> qemu status " + tostring(r.code), r.code == want,
-            "qemu status " + tostring(r.code) + ", wanted " + tostring(want));
+        yt.check(base + ": kexit -> qemu status " + r.code as str, r.code == want,
+            "qemu status " + r.code as str + ", wanted " + want as str);
     };
 };
 
@@ -86,7 +86,7 @@ def booted(src: str, base: str) {
     };
     // the "kernel must be small" ratchet: one 2 MB page of kernel mapping
     if (yt.size(yimg) > 262144) {
-        yt.fail(base + ": image is " + tostring(yt.size(yimg)) + " bytes (budget 262144)", "");
+        yt.fail(base + ": image is " + yt.size(yimg) as str + " bytes (budget 262144)", "");
         return;
     };
     let stdin = K + "/" + base + ".stdin";

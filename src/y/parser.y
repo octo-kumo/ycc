@@ -12,6 +12,7 @@ import tags from "./tags.y";
 import ktgt from "./target.y";
 import lexer from "./lexer.y";
 import litt from "./literal_type.y";
+import decl_scan from "./decl_scan.y";
 
 // ── loop labels ─────────────────────────────────────────
 let ploop_names: [str] = [];
@@ -35,7 +36,7 @@ def loop_resolve(label: str) -> str {
     if (found < 0) {
         if (len(ploop_names) > 0) { found = 0; } else { return label; };
     };
-    tostring(found)
+    found as str
 };
 
 // Node shapes and child operations share one compile-time schema.
@@ -48,11 +49,13 @@ type Field = { name: str, opt: bool, typ: Type };
 // TRef is the recursive-alias edge. TFree/TPend are checker markers.
 import type_nodes from "./type_nodes.y";
 import generics from "./generics.y";
-type RetNote = { typ: Type, line: long, col: long };
+type RetNote = { typ: Type, line: long, col: long, value: long? };
 
 // A parse result for expressions, and one for types.
 type Parsed = { node: Node, pos: long };
-type ParsedList = { node: [Node], pos: long };
+type ParsedArgs = { args: [Node], names: [str], sites: [long], pos: long };
+let no_arg_names: [str] = [];
+let no_arg_order: [long] = [];
 type PType = { node: Type, pos: long };
 type PatRes = { test: Node, binds: [Node], cover: Type, wild: bool, pos: long };
 // One `?.` waiting for its chain to close (parse_postfix): the temp its
@@ -147,40 +150,6 @@ def is_name_tok(toks: [Tok], p: long) -> bool {
     t == K.id || t == K.kw
 };
 
-def sep_by(toks: [Tok], p: long, close: str, one: str) -> ParsedList {
-    let xs: [Node] = [];
-    let pos = p;
-    let go = true;
-    if (is_punct(toks, pos, close)) { go = false; }
-    while (go) {
-        let r: Parsed = { node: { k: K.void, line: tline(toks, pos), col: tcol(toks, pos) }, pos: pos };
-        if (one == "expr") {
-            r = parse_expr(toks, pos);
-        };
-        // NOTE: the result's two fields are read off its own name (see tt
-        // note) — `one(toks, pos).node` inline is fine to parse, but the
-        // call result is already bound here.
-        let rnode = r.node;
-        let rpos = r.pos;
-        xs += rnode;
-        pos = rpos;
-        if (is_punct(toks, pos, ",")) {
-            pos = pos + 1;
-            if (is_punct(toks, pos, close)) { go = false; }
-        } else {
-            // Neither a separator nor the closer: the token stream is
-            // malformed. parser.y has no error channel, so plant a node the
-            // checker rejects — dropping the leftovers silently compiled
-            // `print(1 zzz)` into `print(1)`.
-            if (!(is_punct(toks, pos, close))) {
-                xs += { k: K.err, msg: "unexpected " + tok_desc(toks, pos) + " (expected ',' or '" + close + "')", line: tline(toks, pos), col: tcol(toks, pos) };
-            };
-            go = false;
-        };
-    };
-    { node: xs, pos: pos }
-};
-
 // ── operator precedence ──────────────────────────────────────────────────
 
 // The bitwise operators bind tighter than the comparisons (unlike C, where
@@ -223,7 +192,7 @@ def json_sigil_at(toks: [Tok], p: long, opener: str) -> bool {
 };
 
 def json_callee(name: str, ln: long, cl: long) -> Node {
-    let obj: Node = { k: K.id, v: "json", line: ln, col: cl };
+    let obj: Node = { k: K.id, v: "#json", line: ln, col: cl };
     let dot: Dot = { k: K.dot, obj: obj, key: name, line: ln, col: cl, nline: ln, ncol: cl };
     let node: Node = dot;
     node
@@ -472,6 +441,8 @@ def parse_arrow_func(toks: [Tok], p: long) -> Parsed {
                     let ty: Type = { k: K.tnone };
                     if (is_punct(toks, pos, ":")) {
                         let tr = parse_type_full(toks, pos + 1);
+                        let bad = type_err(tr.node);
+                        if (bad.k == K.err) { return res(bad, tr.pos); };
                         ty = tr.node;
                         pos = tr.pos;
                     };
@@ -500,7 +471,7 @@ def parse_arrow_func(toks: [Tok], p: long) -> Parsed {
 // field name cannot be spelled by a user program ($ is not a word char),
 // so a tuple can never collide with a spelled record.
 def tuple_key(i: long) -> str {
-    "$" + tostring(i)
+    "$" + i as str
 };
 
 def parse_primary(toks: [Tok], p: long) -> Parsed {
@@ -521,9 +492,9 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
     } else if (t == K.char) {
         // 'a' -- one byte, typed `byte`; v holds its code in decimal
         if (len(v) == 1) {
-            res({ k: K.char, v: tostring(ord(v)), line: ln, col: cl }, p + 1)
+            res({ k: K.char, v: ord(v) as str, line: ln, col: cl }, p + 1)
         } else {
-            res({ k: K.err, msg: "character literal must be exactly one byte, got " + tostring(len(v)), line: ln, col: cl }, p + 1)
+            res({ k: K.err, msg: "character literal must be exactly one byte, got " + len(v) as str, line: ln, col: cl }, p + 1)
         }
     } else if (t == K.ferr) {
         // a malformed literal (a broken f-string, `0x` without digits):
@@ -532,7 +503,8 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
     } else if (t == K.id) {
         if (json_sigil_at(toks, p, "{") || json_sigil_at(toks, p, "[")) {
             parse_json_primary(toks, p)
-        } else if (v == "json" && is_op(toks, p + 1, ".") && tv(toks, p + 2) in ["encode", "decode"] && is_op(toks, p + 3, "<")) {
+        } else if ((v == "json" || import_advanced) && is_op(toks, p + 1, ".") && tv(toks, p + 2) in ["encode", "decode"] && is_op(toks, p + 3, "<")
+            && !import_hidden(ln, v) && import_target(ln, v + ".Val") == "json.Val") {
             parse_json_codec(toks, p)
         } else if (v == "match") {
             parse_match_try(toks, p)
@@ -542,7 +514,7 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
             let b = parse_block(toks, p + 1);
             let args: [Node] = [];
             args += block_func(b.node, ln, cl);
-            res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, line: ln, col: cl }, b.pos)
+            res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, b.pos)
         } else if ((v == "lock" || v == "try_lock") && tt(toks, p + 1) == K.id) {
             // `lock m { ... }`: the mutex, then the block
             let m = parse_postfix(toks, p + 1);
@@ -550,18 +522,18 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
             args += m.node;
             if (!is_punct(toks, m.pos, "{")) {
                 args += expect_err(toks, m.pos, "'{' (the block " + v + " runs)");
-                res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, line: ln, col: cl }, m.pos)
+                res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, m.pos)
             } else {
                 let b = parse_block(toks, m.pos);
                 args += block_func(b.node, ln, cl);
-                res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, line: ln, col: cl }, b.pos)
+                res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, b.pos)
             }
         } else if ((v in ["join", "post", "wait"]) && tt(toks, p + 1) == K.id) {
             // `join t`, `post s`, `wait s`: the builtin on the operand
             let e = parse_postfix(toks, p + 1);
             let args: [Node] = [];
             args += e.node;
-            res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, line: ln, col: cl }, e.pos)
+            res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, e.pos)
         } else if (is_op(toks, p + 1, "=>")) {
             parse_arrow_func(toks, p)
         } else {
@@ -670,8 +642,10 @@ def block_func(body: Node, ln: long, cl: long) -> Node {
 
 def parse_postfix(toks: [Tok], p: long) -> Parsed {
     let base = parse_primary(toks, p);
-    let node = base.node;
-    let pos = base.pos;
+    parse_postfix_tail(toks, base.node, base.pos)
+};
+
+def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
     let go = true;
     // The `?.`s open in this chain, innermost last: each binds its receiver
     // to a temp and wraps the rest of the chain in `if temp is some`. A chain
@@ -701,7 +675,11 @@ def parse_postfix(toks: [Tok], p: long) -> Parsed {
             };
         } else if (is_punct(toks, pos, "(")) {
             let a = parse_args(toks, pos + 1);
-            node = mk_call(node, a.node, tline(toks, pos), tcol(toks, pos));
+            if (len(a.names) > 0) {
+                node = { k: K.call, callee: node, args: a.args, names: a.names, order: a.sites, line: tline(toks, pos), col: tcol(toks, pos) };
+            } else {
+                node = mk_call(node, a.args, tline(toks, pos), tcol(toks, pos));
+            };
             pos = skip_close(toks, a.pos, ")");
         } else if (is_punct(toks, pos, "[")) {
             // index or slice: arr[i], arr[lo:hi], arr[lo:], arr[:hi], arr[:]
@@ -761,12 +739,12 @@ def parse_postfix(toks: [Tok], p: long) -> Parsed {
             // x! -- postfix unwrap, exactly unwrap(x) (traps on none).
             let ua: [Node] = [];
             ua += node;
-            node = { k: K.call, callee: { k: K.id, v: "unwrap", line: tline(toks, pos), col: tcol(toks, pos) }, args: ua, line: tline(toks, pos), col: tcol(toks, pos) };
+            node = { k: K.call, callee: { k: K.id, v: "unwrap", line: tline(toks, pos), col: tcol(toks, pos) }, args: ua, names: no_arg_names, order: no_arg_order, line: tline(toks, pos), col: tcol(toks, pos) };
             pos = pos + 1;
         } else if (is_op(toks, pos, "?.") && (is_name_tok(toks, pos + 1) || is_punct(toks, pos + 1, "["))) {
             let pln = tline(toks, pos);
             let pcl = tcol(toks, pos);
-            let tmp = "$p" + tostring(pln) + "_" + tostring(pcl);
+            let tmp = "$p" + pln as str + "_" + pcl as str;
             let ua: [Node] = [];
             // An earlier `?.` in this chain already made everything above it
             // an option, so THIS link's receiver is that option and not the
@@ -776,11 +754,11 @@ def parse_postfix(toks: [Tok], p: long) -> Parsed {
             if (len(props) > 0) {
                 let ra: [Node] = [];
                 ra += node;
-                recv = { k: K.call, callee: { k: K.id, v: "opt$val", line: pln, col: pcl }, args: ra, line: pln, col: pcl };
+                recv = { k: K.call, callee: { k: K.id, v: "opt$val", line: pln, col: pcl }, args: ra, names: no_arg_names, order: no_arg_order, line: pln, col: pcl };
             };
             props += { tmp: tmp, recv: recv, line: pln, col: pcl };
             ua += { k: K.id, v: tmp, line: pln, col: pcl };
-            node = { k: K.call, callee: { k: K.id, v: "unwrap", line: pln, col: pcl }, args: ua, line: pln, col: pcl };
+            node = { k: K.call, callee: { k: K.id, v: "unwrap", line: pln, col: pcl }, args: ua, names: no_arg_names, order: no_arg_order, line: pln, col: pcl };
             if (is_name_tok(toks, pos + 1)) {
                 // The name belongs to the `?.`, not to the loop's own `.`
                 // branch: `x?.y` is one operator, like `x[y]`.
@@ -814,10 +792,10 @@ def parse_postfix(toks: [Tok], p: long) -> Parsed {
             let pc: PropCtx = props[pi];
             let cargs: [Node] = [];
             cargs += { k: K.id, v: pc.tmp, line: pc.line, col: pc.col };
-            let test: Node = { k: K.call, callee: { k: K.id, v: "opt$test", line: pc.line, col: pc.col }, args: cargs, line: pc.line, col: pc.col };
+            let test: Node = { k: K.call, callee: { k: K.id, v: "opt$test", line: pc.line, col: pc.col }, args: cargs, names: no_arg_names, order: no_arg_order, line: pc.line, col: pc.col };
             let vargs: [Node] = [];
             vargs += node;
-            let val: Node = { k: K.call, callee: { k: K.id, v: "opt$val", line: pc.line, col: pc.col }, args: vargs, line: pc.line, col: pc.col };
+            let val: Node = { k: K.call, callee: { k: K.id, v: "opt$val", line: pc.line, col: pc.col }, args: vargs, names: no_arg_names, order: no_arg_order, line: pc.line, col: pc.col };
             let stmts: [Node] = [];
             stmts += let_node(pc.tmp, pc.recv, pc.line, pc.col);
             stmts += { k: K.kw_if, cond: test, then: block1(val, pc.line, pc.col), els: block1({ k: K.id, v: "none", line: pc.line, col: pc.col }, pc.line, pc.col), has_else: true, line: pc.line, col: pc.col };
@@ -828,35 +806,69 @@ def parse_postfix(toks: [Tok], p: long) -> Parsed {
     res(node, pos)
 };
 
-def parse_args(toks: [Tok], p: long) -> ParsedList {
-    sep_by(toks, p, ")", "expr")
-};
-
-// A call node. `print(a, b, ...)` with several arguments prints them back
-// to back on one line: it is print(tostring(a) + tostring(b) + ...).
-def mk_call(callee: Node, args: [Node], ln: long, cl: long) -> Call {
-    if (is_id_named(callee, "print") && len(args) > 1) {
-        let cat: Node = tostring_call(args[0], ln, cl);
-        for i in 1..len(args) {
-            cat = { k: K.bin, op: "+", l: cat, r: tostring_call(args[i], ln, cl), line: ln, col: cl };
+def parse_args(toks: [Tok], p: long) -> ParsedArgs {
+    let args: [Node] = [];
+    let names = no_arg_names;
+    let sites = no_arg_order;
+    let pos = p;
+    while (!is_punct(toks, pos, ")")) {
+        let start = pos;
+        let labeled = tt(toks, pos) == K.id && is_punct(toks, pos + 1, ":");
+        if (labeled) {
+            if (len(names) == 0) {
+                names = [];
+                sites = [];
+                for i in 0..len(args) { names += ""; };
+            };
+            names += tv(toks, pos);
+            sites += tline(toks, pos) * 65536 + tcol(toks, pos);
+            pos += 2;
         };
-        let one: [Node] = [];
-        one += cat;
-        { k: K.call, callee: callee, args: one, line: ln, col: cl }
-    } else {
-        { k: K.call, callee: callee, args: args, line: ln, col: cl }
-    }
+        let r = parse_expr(toks, pos);
+        pos = r.pos;
+        if (!labeled && len(names) > 0) {
+            args += { k: K.err, msg: "positional argument after named argument", line: tline(toks, start), col: tcol(toks, start) };
+            names += "";
+        } else {
+            args += r.node;
+        };
+        if (is_punct(toks, pos, ",")) {
+            pos++;
+        } else {
+            if (!is_punct(toks, pos, ")")) {
+                args += { k: K.err, msg: "unexpected " + tok_desc(toks, pos) + " (expected ',' or ')')", line: tline(toks, pos), col: tcol(toks, pos) };
+                if (len(names) > 0) { names += ""; };
+            };
+            break;
+        };
+    };
+    { args: args, names: names, sites: sites, pos: pos }
 };
 
-def tostring_call(arg: Node, ln: long, cl: long) -> Call {
-    let one: [Node] = [];
-    one += arg;
-    { k: K.call, callee: { k: K.id, v: "tostring", line: ln, col: cl }, args: one, line: ln, col: cl }
+// Default f-string fields and multi-argument print use the same conversion
+// as `value as str`. Only an explicit format spec needs the #fmt intrinsic.
+def mk_call(callee: Node, args: [Node], ln: long, cl: long) -> Node {
+    if (is_id_named(callee, "#fmt") && len(args) == 2 && args[1].k == K.str) {
+        let spec = args[1] as Leaf;
+        if (spec.v == "") { return str_cast(args[0], ln, cl); };
+    };
+    if (is_id_named(callee, "print") && len(args) > 1) {
+        let cat: Node = str_cast(args[0], ln, cl);
+        for i in 1..len(args) {
+            cat = { k: K.bin, op: "+", l: cat, r: str_cast(args[i], ln, cl), line: ln, col: cl };
+        };
+        args = [cat];
+    };
+    { k: K.call, callee: callee, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }
+};
+
+def str_cast(arg: Node, ln: long, cl: long) -> Narrow {
+    { k: K.cast, e: arg, typ: { k: K.tstr }, line: ln, col: cl }
 };
 
 def is_id_named(node: Node, name: str) -> bool {
     if (node.k == K.id) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         leaf.v == name
     } else { false }
 };
@@ -867,6 +879,20 @@ def parse_binary(toks: [Tok], p: long, min_prec: long) -> Parsed {
     let left_r = parse_unary(toks, p);
     let left = left_r.node;
     let pos = left_r.pos;
+    // Only here, after the complete signed operand and before any binary
+    // operator, are `as` and `to` operators rather than ordinary names.
+    while (tt(toks, pos) == K.id && (tv(toks, pos) == "as" || tv(toks, pos) == "to")) {
+        // A following `?` or `|` belongs to the expression, not the name.
+        let tp = if (tt(toks, pos + 1) == K.id) { parse_type_name(toks, pos + 1, false) }
+            else { parse_type_node(toks, pos + 1) };
+        let err = type_err(tp.node);
+        if (err.k == K.err) { return res(err, tp.pos); };
+        let kind = if (tv(toks, pos) == "as") { K.cast } else { K.convert };
+        let converted: Narrow = { k: kind, e: left, typ: tp.node, line: tline(toks, pos), col: tcol(toks, pos) };
+        let tail = parse_postfix_tail(toks, converted, tp.pos);
+        left = tail.node;
+        pos = tail.pos;
+    };
     while (true) {
         let op = tv(toks, pos);
         let prec = 0;
@@ -1155,29 +1181,17 @@ def maplit_node(is_map: bool, keys: [str], vals: [Node], ln: long, cl: long) -> 
 
 // ── type parsing ─────────────────────────────────────────────────────────
 
-def parse_type_node(toks: [Tok], p: long) -> PType {
+def parse_type_node(toks: [Tok], p: long, storage: bool = false) -> PType {
     nest++;
     if (nest > MAX_NEST) { too_deep("a type", tline(toks, p), tcol(toks, p)); };
-    let r = parse_type_node_go(toks, p);
+    let r = parse_type_node_go(toks, p, storage);
     nest--;
     r
 };
 
-def parse_type_node_go(toks: [Tok], p: long) -> PType {
+def parse_type_node_go(toks: [Tok], p: long, storage: bool) -> PType {
     if (is_op(toks, p, "*")) {
-        // pointer type: *T. A sized integer (*u32) is a type only here.
-        let sz: Type = { k: K.tnone };
-        if (tt(toks, p + 1) == K.id && !is_op(toks, p + 2, ".")) { sz = sized_int_type(tv(toks, p + 1)); };
-        if (sz.k == K.tint) {
-            if (is_op(toks, p + 2, "?")) {
-                // `*long?` is a pointer to an option, so this would be too, and
-                // a sized integer is no value to wrap
-                let opt: Err = { k: K.terr, msg: tv(toks, p + 1) + " is only a pointer's target, and has no option type", line: tline(toks, p + 1), col: tcol(toks, p + 1) };
-                return tres(opt, p + 1);
-            };
-            return parse_type_tail(toks, p + 2, ({ k: K.tptr, to: sz }));
-        };
-        let inner = parse_type_node(toks, p + 1);
+        let inner = parse_type_node(toks, p + 1, true);
         parse_type_tail(toks, inner.pos, ({ k: K.tptr, to: inner.node }))
     } else if (is_punct(toks, p, "[")) {
         // array type: [T] (heap, later) or [T; N] (stack repeat, native now).
@@ -1190,12 +1204,13 @@ def parse_type_node_go(toks: [Tok], p: long) -> PType {
         // record type: { field: T, ... }
         parse_type_record(toks, p)
     } else {
-        parse_type_atom2(toks, p)
+        let atom = parse_type_name(toks, p, storage);
+        if (tt(toks, atom.pos) == K.op) { parse_type_tail(toks, atom.pos, atom.node) } else { atom }
     }
 };
 
-def parse_type_array(toks: [Tok], p: long) -> PType {
-    let inner = parse_type_node(toks, p + 1);
+def parse_type_array(toks: [Tok], p: long, packed_field: bool = false) -> PType {
+    let inner = parse_type_node(toks, p + 1, packed_field);
     if (is_punct(toks, inner.pos, ";")) {
         let np = inner.pos + 1;
         let n = -1;
@@ -1233,44 +1248,44 @@ def tclose_res(toks: [Tok], p: long, closer: str, tnode: Type) -> PType {
 def type_err(t: Type) -> Node {
     let k: long = t.k;
     if (k == K.terr) {
-        let e: Err = t;
+        let e = t as Err;
         let node: Node = { k: K.err, msg: e.msg, line: e.line, col: e.col };
         node
     }
     else if (k == K.tptr) {
-        let ptr: TPtr = t;
+        let ptr = t as TPtr;
         type_err(ptr.to)
     }
     else if (k == K.tarr) {
-        let arr: TOf = t;
+        let arr = t as TOf;
         type_err(arr.of)
     }
     else if (k == K.tarrfix) {
-        let arr: TFix = t;
+        let arr = t as TFix;
         type_err(arr.of)
     }
     else if (k == K.topt) {
-        let opt: TOf = t;
+        let opt = t as TOf;
         type_err(opt.of)
     }
     else if (k == K.tmap) {
-        let map: TMap = t;
+        let map = t as TMap;
         type_err_then(type_err(map.key), map.of)
     }
     else if (k == K.trec) {
-        let rec: TRec = t;
+        let rec = t as TRec;
         type_err_fields(rec.fields)
     }
     else if (k == K.tpack) {
-        let pk: TPack = t;
+        let pk = t as TPack;
         type_err_fields(pk.fields)
     }
     else if (k == K.tfunc) {
-        let func: TFunc = t;
+        let func = t as TFunc;
         type_err_then(type_err_list(func.args), func.ret)
     }
     else if (k == K.tparams || k == K.tunion) {
-        let list: TList = t;
+        let list = t as TList;
         type_err_list(list.ts)
     }
     else {
@@ -1322,18 +1337,6 @@ def parse_type_params(toks: [Tok], p: long) -> PType {
     }
 };
 
-// The key type of a map type ({K => V}): K must be hashable (str, long,
-// byte, bool, float). Anything else stays a named type for the checker
-// to reject.
-def map_key_type(name: str) -> Type {
-    if (name == "str") { let ty: Type = { k: K.tstr }; ty }
-    else if (name == "long") { let ty: Type = { k: K.tlong }; ty }
-    else if (name == "byte") { let ty: Type = { k: K.tbyte }; ty }
-    else if (name == "bool") { let ty: Type = { k: K.tbool }; ty }
-    else if (name == "float") { let ty: Type = { k: K.tfloat }; ty }
-    else { generics.gen_named_type(name) }
-};
-
 def parse_type_record(toks: [Tok], p: long) -> PType {
     // `{ f: T, ... }` is a record shape; `{ K => V }` is a map type.
     let fields: [Field] = [];
@@ -1349,7 +1352,7 @@ def parse_type_record(toks: [Tok], p: long) -> PType {
                 };
                 if (is_op(toks, pos + 1, "=>")) {
                     // map type: the key is a type name, then =>, then V
-                    let kt = map_key_type(fname);
+                    let kt = parse_type_name(toks, pos, false).node;
                     let vt = parse_type_node(toks, pos + 2);
                     let mc = tclose_res(toks, vt.pos, "}", { k: K.tmap, key: kt, of: vt.node });
                     return parse_type_tail(toks, mc.pos, mc.node);
@@ -1375,17 +1378,12 @@ def parse_type_record(toks: [Tok], p: long) -> PType {
     parse_type_tail(toks, rc.pos, rc.node)
 };
 
-// How many `packed { .. }` bodies the parser is inside: a sized integer is a type
-// there (a field's), and only there and behind a `*`.
-let pack_depth = 0;
-
 // `packed { name: T, .. }` with p at the `{`: the fields in declaration order.
 def parse_pack_body(toks: [Tok], p: long) -> PType {
     let fields: [Field] = [];
     let pos = p + 1;
     let bad: [Err] = [];
     let badpos = p;
-    pack_depth++;
     while (len(bad) == 0) {
         if (is_punct(toks, pos, "}")) { break; };
         if (!is_name_tok(toks, pos)) {
@@ -1396,7 +1394,8 @@ def parse_pack_body(toks: [Tok], p: long) -> PType {
             badpos = pos + 1;
         } else {
             let fname = tv(toks, pos);
-            let ft = parse_type_node(toks, pos + 2);
+            let ft = if (is_punct(toks, pos + 2, "[")) { parse_type_array(toks, pos + 2, true) }
+                else { parse_type_node(toks, pos + 2, true) };
             let dup = false;
             foreach (f in fields) { if (f.name == fname) { dup = true; }; };
             if (dup) {
@@ -1409,13 +1408,11 @@ def parse_pack_body(toks: [Tok], p: long) -> PType {
             };
         };
     };
-    pack_depth--;
     if (len(bad) > 0) {
         tres(bad[0], badpos)
     } else {
         let pk: TPack = { k: K.tpack, fields: fields, bk: 0 };
-        let rc = tclose_res(toks, pos, "}", pk);
-        parse_type_tail(toks, rc.pos, rc.node)
+        tclose_res(toks, pos, "}", pk)
     }
 };
 
@@ -1450,7 +1447,7 @@ def parse_bits_body(toks: [Tok], p: long, bk: long) -> PType {
                 bad += { k: K.terr, msg: "duplicate bit '" + fname + "'", line: tline(toks, pos), col: tcol(toks, pos) };
                 badpos = pos;
             } else if (used + w > bk * 8) {
-                bad += { k: K.terr, msg: "the bits overflow the " + tostring(bk * 8) + "-bit backing integer", line: tline(toks, pos), col: tcol(toks, pos) };
+                bad += { k: K.terr, msg: "the bits overflow the " + (bk * 8) as str + "-bit backing integer", line: tline(toks, pos), col: tcol(toks, pos) };
                 badpos = pos;
             } else {
                 let wi: TInt = { k: K.tint, w: w, sg: false, be: false };
@@ -1466,8 +1463,7 @@ def parse_bits_body(toks: [Tok], p: long, bk: long) -> PType {
         tres(bad[0], badpos)
     } else {
         let pk: TPack = { k: K.tpack, fields: fields, bk: bk };
-        let rc = tclose_res(toks, pos, "}", pk);
-        parse_type_tail(toks, rc.pos, rc.node)
+        tclose_res(toks, pos, "}", pk)
     }
 };
 
@@ -1527,20 +1523,22 @@ def sized_int_type(nm: str) -> Type {
     r
 }
 
-def parse_type_atom2(toks: [Tok], p: long) -> PType {
-    // simple type name (`int` is `long`) + shared postfix tail.
+// A type name without an option or function suffix. This is also the
+// operand of `as` and `to`, including a generic parameter or module alias.
+def parse_type_name(toks: [Tok], p: long, storage: bool) -> PType {
     let nm = tv(toks, p);
-    let szt = sized_int_type(nm);
     if (tt(toks, p) != K.id) { tres(terr_at(toks, p, "a type"), p) }
-    else if (nm == "long") { parse_type_tail(toks, p + 1, { k: K.tlong }) }
-    else if (nm == "int") { parse_type_tail(toks, p + 1, { k: K.tlong }) }
-    else if (nm == "byte") { parse_type_tail(toks, p + 1, { k: K.tbyte }) }
-    else if (nm == "bool") { parse_type_tail(toks, p + 1, { k: K.tbool }) }
-    else if (nm == "str") { parse_type_tail(toks, p + 1, { k: K.tstr }) }
-    else if (nm == "float") { parse_type_tail(toks, p + 1, { k: K.tfloat }) }
-    else if (nm == "bigint" && !is_op(toks, p + 1, ".")) { parse_type_tail(toks, p + 1, { k: K.tbigint }) }
-    else if (nm == "void") { parse_type_tail(toks, p + 1, { k: K.tvoid }) }
-    else if (nm == "mutex" || nm == "sem") { parse_type_tail(toks, p + 1, sync_type(nm)) }
+    else if (is_op(toks, p + 1, ".") && tt(toks, p + 2) == K.id) {
+        tres({ k: K.tname, name: nm + "." + tv(toks, p + 2) }, p + 3)
+    }
+    else if (nm == "long" || nm == "int") { tres({ k: K.tlong }, p + 1) }
+    else if (nm == "byte") { tres({ k: K.tbyte }, p + 1) }
+    else if (nm == "bool") { tres({ k: K.tbool }, p + 1) }
+    else if (nm == "str") { tres({ k: K.tstr }, p + 1) }
+    else if (nm == "float") { tres({ k: K.tfloat }, p + 1) }
+    else if (nm == "bigint") { tres({ k: K.tbigint }, p + 1) }
+    else if (nm == "void") { tres({ k: K.tvoid }, p + 1) }
+    else if (nm == "mutex" || nm == "sem") { tres(sync_type(nm), p + 1) }
     else if (nm == "packed" && is_punct(toks, p + 1, "{")) { parse_pack_body(toks, p + 1) }
     else if (nm == "bits" && tt(toks, p + 1) == K.id && is_punct(toks, p + 2, "{")
              && tv(toks, p + 1) in ["u8", "u16", "u32", "u64"]) {
@@ -1549,22 +1547,16 @@ def parse_type_atom2(toks: [Tok], p: long) -> PType {
         if (bn == "u16") { bkb = 2; } else if (bn == "u32") { bkb = 4; } else if (bn == "u64") { bkb = 8; };
         parse_bits_body(toks, p + 1, bkb)
     }
-    else if (szt.k != K.tnone && !is_op(toks, p + 1, ".")) {
-        let sz = szt;
-        if (sz.k == K.tint && pack_depth > 0) {
-            parse_type_tail(toks, p + 1, sz)
-        } else if (sz.k == K.tint) {
-            let bad: Err = { k: K.terr, msg: nm + " is only a pointer's target (write *" + nm + ")", line: tline(toks, p), col: tcol(toks, p) };
+    else {
+        let sz = sized_int_type(nm);
+        if (sz.k == K.tnone) { tres(generics.gen_named_type(nm), p + 1) }
+        // Test the spelling: a little-endian qualifier has already been
+        // canonicalized away in sz (including i64le -> long).
+        else if (len(nm) > 3 && (!storage || is_op(toks, p + 1, "?") || is_op(toks, p + 1, "->"))) {
+            let bad: Err = { k: K.terr, msg: nm + " is a storage type; use it as a pointer target or in a packed record", line: tline(toks, p), col: tcol(toks, p) };
             tres(bad, p + 1)
-        } else {
-            parse_type_tail(toks, p + 1, sz)
-        }
+        } else { tres(sz, p + 1) }
     }
-    else if (is_op(toks, p + 1, ".") && tt(toks, p + 2) == K.id) {
-        // `m.T`: alias T of the module imported as m
-        parse_type_tail(toks, p + 3, { k: K.tname, name: nm + "." + tv(toks, p + 2) })
-    }
-    else { parse_type_tail(toks, p + 1, generics.gen_named_type(nm)) }
 };
 
 // Options bind tighter than the right-associative function arrow.
@@ -1637,7 +1629,7 @@ def topt_of(t: Type) -> TOf { { k: K.topt, of: t } };
 def parse_irq_def(toks: [Tok], p: long) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
-    let num = tolong(tv(toks, p + 1));
+    let num = tv(toks, p + 1) to long;
     let v = -1;
     if let some(n) = num { v = n; };
     let pos = p + 2;
@@ -1662,11 +1654,11 @@ def parse_irq_finish(f: Parsed, v: long, ln: long, cl: long) -> Parsed {
 };
 
 def parse_irq_record(f: Parsed, v: long, ln: long, cl: long) -> Parsed {
-    let d: Decl = f.node;
+    let d = f.node as Decl;
     if (d.kind != "def" || len(d.name) == 0) {
         res(f.node, f.pos)
     } else if (kernel_irq_line(d.name) >= 0) {
-        res({ k: K.err, msg: "'" + d.name + "' is declared for irq line " + tostring(kernel_irq_line(d.name)) + " twice", line: ln, col: cl }, f.pos)
+        res({ k: K.err, msg: "'" + d.name + "' is declared for irq line " + kernel_irq_line(d.name) as str + " twice", line: ln, col: cl }, f.pos)
     } else {
         // An index loop, not foreach: a foreach closure comparing its element
         // to a captured value is broken in this compiler (see the bug note in
@@ -1678,12 +1670,31 @@ def parse_irq_record(f: Parsed, v: long, ln: long, cl: long) -> Parsed {
             i++;
         };
         if (dup) {
-            res({ k: K.err, msg: "irq line " + tostring(v) + " already has a handler", line: ln, col: cl }, f.pos)
+            res({ k: K.err, msg: "irq line " + v as str + " already has a handler", line: ln, col: cl }, f.pos)
         } else {
             res_irqs += { line: v, name: d.name };
             res(f.node, f.pos)
         }
     }
+};
+
+// An anonymous def also starts with `def (`. Only a named, explicitly
+// typed receiver followed by the method name opens a second parameter list.
+def method_start(toks: [Tok], p: long) -> bool {
+    if (!is_punct(toks, p + 1, "(") || tt(toks, p + 2) != K.id ||
+        !is_punct(toks, p + 3, ":") || tt(toks, p + 4) != K.id) { return false; };
+    let end = p + 5;
+    if (is_op(toks, end, ".") && tt(toks, end + 1) == K.id) { end += 2; };
+    is_punct(toks, end, ")") && tt(toks, end + 1) == K.id && is_punct(toks, end + 2, "(")
+};
+
+// A method has its own namespace, distinct from free functions and other
+// receivers. The suffix keeps overloads apart until the types are resolved.
+def method_key(name: str) -> str {
+    let i = index_of(name, "#method#");
+    if (i < 0) { return ""; };
+    let rest = name[i + 8:];
+    rest[:index_of(rest, "#")]
 };
 
 def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
@@ -1695,6 +1706,19 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     let fname = "";
     // A malformed header plants its errors here; they run first in the body.
     let derrs: [Node] = [];
+    let method = !isnat && method_start(toks, p);
+    let receiver: Type = { k: K.tnone };
+    if (method) {
+        let r = parse_type_name(toks, p + 4, false);
+        receiver = r.node;
+        if (receiver.k != K.tname) {
+            derrs += { k: K.err, msg: "a method receiver must have a declared type name", line: tline(toks, p + 4), col: tcol(toks, p + 4) };
+        };
+        if (tv(toks, p + 2) == "self") {
+            derrs += { k: K.err, msg: "'self' names the function, not its receiver", line: tline(toks, p + 2), col: tcol(toks, p + 2) };
+        };
+        pos = r.pos + 1;
+    };
     if (!is_punct(toks, pos, "(")) {
         if (tt(toks, pos) == K.id) {
             fname = tv(toks, pos);
@@ -1709,7 +1733,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     } else if (isnat) {
         derrs += expect_err(toks, pos, "a name after 'ndef'");
     };
-    let hbad = len(derrs) > 0;
+    let hbad = !method && len(derrs) > 0;
     if (is_punct(toks, pos, "(")) {
         pos = pos + 1;
     } else {
@@ -1723,6 +1747,13 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     // `optarg` for an optional `name?: T` (none when left out, some(arg) when
     // passed -- rename.y fills both in)
     let defs: [Node] = [];
+    if (method) {
+        fname = "#method#" + fname + "#" + p as str;
+        names += tv(toks, p + 2);
+        ppos += tline(toks, p + 2) * 65536 + tcol(toks, p + 2);
+        ptypes += receiver;
+        defs += { k: K.void, line: ln, col: cl };
+    };
     let optname = "";
     if (!hbad && !is_punct(toks, pos, ")")) {
         while (true) {
@@ -1732,6 +1763,9 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
                 break;
             } else {
                 let nm = tv(toks, pos);
+                if (method && nm == names[0]) {
+                    derrs += { k: K.err, msg: "parameter '" + nm + "' repeats the method receiver", line: tline(toks, pos), col: tcol(toks, pos) };
+                };
                 names += nm;
                 ppos += tline(toks, pos) * 65536 + tcol(toks, pos);
                 pos = pos + 1;  // name
@@ -1815,7 +1849,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
             let lr = parse_expr(toks, pos + 1);
             pos = lr.pos;
             if (lr.node.k == K.str) {
-                let slit: Leaf = lr.node;
+                let slit = lr.node as Leaf;
                 label = slit.v;
             } else {
                 derrs += { k: K.err, msg: "the label after '=' must be a string", line: tline(toks, pos), col: tcol(toks, pos) };
@@ -1837,7 +1871,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         ploop_names = no_loops;
         let body = parse_block(toks, pos);
         ploop_names = saved_loops;
-        let bnode: Block = body.node;
+        let bnode = body.node as Block;
         if (len(derrs) > 0) {
             let bst: [Node] = bnode.stmts;
             let nst: [Node] = [];
@@ -1890,8 +1924,8 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
         } else {
             let s = parse_stmt(toks, pos);
             stmts += s.node;
+            last_semi = is_punct(toks, s.pos, ";");
             pos = stmt_end(toks, pos, s.pos, s.node, stmts);
-            last_semi = is_punct(toks, pos - 1, ";");
         };
     };
     if (last_semi && !stmt_diverges(stmts[len(stmts) - 1])) {
@@ -1900,6 +1934,9 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
     res({ k: K.block, stmts: stmts, line: ln, col: cl }, skip_close(toks, pos, "}"))
 };
 
+// Only a completed statement can omit its separator. Expression parsing
+// has already claimed any else, postfix, conversion or infix continuation;
+// a comment or line break is never itself a separator.
 def stmt_end(toks: [Tok], start: long, pos: long, sn: Node, stmts: [Node]) -> long {
     if (is_punct(toks, pos, ";")) {
         pos + 1
@@ -1919,11 +1956,11 @@ def stmt_diverges(s: Node) -> bool {
     let k: long = s.k;
     if (k == K.ret) { true }
     else if (k == K.block) {
-        let block: Block = s;
+        let block = s as Block;
         block_diverges(block.stmts)
     }
     else if (k == K.kw_if) {
-        let branch: If = s;
+        let branch = s as If;
         if_diverges(branch)
     }
     else { false }
@@ -1970,6 +2007,15 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
     else if (is_kw(toks, p, "let")) { parse_decl(toks, p) }
     else if (is_kw(toks, p, "const")) { parse_decl(toks, p) }
     else if (is_typedef_start(toks, p)) { parse_typedef(toks, p) }
+    else if (is_kw(toks, p, "def") && (tt(toks, p + 1) == K.id || method_start(toks, p))) {
+        // Only a completed body ends a declaration. With a malformed header
+        // the parser may have consumed no body: keep expression recovery so
+        // a postfix chain is consumed before looking for a separator.
+        let decl = parse_func(toks, p, false);
+        if (is_punct(toks, decl.pos - 1, "}")) { decl }
+        else { parse_postfix_tail(toks, decl.node, decl.pos) }
+    }
+    else if (tt(toks, p) == K.id && tv(toks, p) == "convert" && conversion_decl_start(toks, p)) { parse_conversion_decl(toks, p) }
     else if (tt(toks, p) == K.id && tv(toks, p) == "native" && is_kw(toks, p + 1, "def")) {
         // `native def` was the spelling until it became one keyword. `native`
         // is an ordinary identifier now, so without this the error is
@@ -1989,7 +2035,7 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
         let cl = tcol(toks, p);
         let body = parse_block(toks, p + 1);
         let args: [Node] = [body.node];
-        res({ k: K.call, callee: { k: K.id, v: tv(toks, p) + "$", line: ln, col: cl }, args: args, line: ln, col: cl }, body.pos)
+        res({ k: K.call, callee: { k: K.id, v: tv(toks, p) + "$", line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, body.pos)
     }
     else if (is_kw(toks, p, "break") || is_kw(toks, p, "continue")) {
         let kind = 0;
@@ -2020,6 +2066,37 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
             e
         }
     }
+};
+
+// `convert` is still a legal function, array or variable name. In an
+// ambiguous expression like `convert(x) to T`, require the `=` as well.
+def conversion_decl_start(toks: [Tok], p: long) -> bool {
+    if (tt(toks, p + 1) == K.id && !(tv(toks, p + 1) in ["as", "to"])) { return true; };
+    decl_scan.scan_conversion_eq(toks, p) >= 0
+};
+
+// A registration has no binding of its own. Its two children are a
+// reference to the def and the required signature (S) -> T?.
+def parse_conversion_decl(toks: [Tok], p: long) -> Parsed {
+    let src = parse_type_full(toks, p + 1);
+    let bad = type_err(src.node);
+    if (bad.k == K.err) { return res(bad, sync_stmt(toks, src.pos)); };
+    if (tt(toks, src.pos) != K.id || tv(toks, src.pos) != "to") {
+        return res(expect_err(toks, src.pos, "'to' after conversion source"), sync_stmt(toks, src.pos));
+    };
+    let dst = parse_type_full(toks, src.pos + 1);
+    bad = type_err(dst.node);
+    if (bad.k == K.err) { return res(bad, sync_stmt(toks, dst.pos)); };
+    if (!is_op(toks, dst.pos, "=")) {
+        return res(expect_err(toks, dst.pos, "'=' after conversion target"), sync_stmt(toks, dst.pos));
+    };
+    let at = dst.pos + 1;
+    if (tt(toks, at) != K.id) {
+        return res(expect_err(toks, at, "a converter def name"), sync_stmt(toks, at));
+    };
+    let fn: Node = { k: K.id, v: tv(toks, at), line: tline(toks, at), col: tcol(toks, at) };
+    let sig: TFunc = { k: K.tfunc, args: [src.node], ret: topt_of(dst.node) };
+    res({ k: K.convdef, e: fn, typ: sig, line: tline(toks, p), col: tcol(toks, p) }, at + 1)
 };
 
 // `type Name = T;` -- a type alias (`type` is a keyword only here, so it
@@ -2069,19 +2146,19 @@ def parse_stmt_assign(toks: [Tok], p: long, tgt: Node, epos: long) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
     if (tgt.k == K.index) {
-        let index: Index = tgt;
+        let index = tgt as Index;
         return res({k: K.idxassign, arr: index.arr, idx: index.idx, v: rhs.node, line: ln, col: cl}, rhs.pos);
     } else if (tgt.k == K.dot) {
-        let dot: Dot = tgt;
+        let dot = tgt as Dot;
         return res({k: K.dotassign, obj: dot.obj, key: dot.key, v: rhs.node, line: ln, col: cl, nline: dot.nline, ncol: dot.ncol}, rhs.pos);
     } else if (tgt.k == K.deref) {
-        let ptr: Wrap = tgt;
+        let ptr = tgt as Wrap;
         return res({k: K.store, p: ptr.e, v: rhs.node, line: ln, col: cl}, rhs.pos);
     } else if (tgt.k == K.slice) {
-        let slice: Slice = tgt;
+        let slice = tgt as Slice;
         return res({k: K.sliceassign, arr: slice.arr, lo: slice.lo, hi: slice.hi, v: rhs.node, line: ln, col: cl}, rhs.pos);
     } else if (tgt.k == K.id) {
-        let id: Leaf = tgt;
+        let id = tgt as Leaf;
         return res({k: K.assign, name: id.v, v: rhs.node, line: ln, col: cl}, rhs.pos);
     } else if (tgt.k == K.err) { return res(tgt, rhs.pos); };
     res({k: K.err, msg: "cannot assign to this expression", line: ln, col: cl}, rhs.pos)
@@ -2184,7 +2261,7 @@ def parse_if(toks: [Tok], p: long) -> Parsed {
 def parse_if_let(toks: [Tok], p: long) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
-    let tmp = "$l" + tostring(ln) + "_" + tostring(cl);
+    let tmp = "$l" + ln as str + "_" + cl as str;
     let pr = parse_pattern(toks, p + 2, tmp);
     let pos = pr.pos;
     if (!is_op(toks, pos, "=")) {
@@ -2349,7 +2426,7 @@ def parse_match_try(toks: [Tok], p: long) -> Parsed {
 };
 
 def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Parsed {
-    let tmp = "$m" + tostring(ln) + "_" + tostring(cl);
+    let tmp = "$m" + ln as str + "_" + cl as str;
     let tests: [Node] = [];
     let thens: [Node] = [];
     let covers: [Type] = [];
@@ -2476,14 +2553,14 @@ def parse_some_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
     let subj = { k: K.id, v: tmp, line: ln, col: cl };
     let cargs: [Node] = [];
     cargs += subj;
-    let test: Node = { k: K.call, callee: { k: K.id, v: "is_some", line: ln, col: cl }, args: cargs, line: ln, col: cl };
+    let test: Node = { k: K.call, callee: { k: K.id, v: "is_some", line: ln, col: cl }, args: cargs, names: no_arg_names, order: no_arg_order, line: ln, col: cl };
     let binds: [Node] = [];
     let pos = p + 2;  // past `some` and `(`
     if (!is_punct(toks, pos, ")")) {
         if (tt(toks, pos) == K.id) {
             let uargs: [Node] = [];
             uargs += subj;
-            binds += let_node(tv(toks, pos), { k: K.call, callee: { k: K.id, v: "unwrap", line: ln, col: cl }, args: uargs, line: ln, col: cl }, ln, cl);
+            binds += let_node(tv(toks, pos), { k: K.call, callee: { k: K.id, v: "unwrap", line: ln, col: cl }, args: uargs, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, ln, cl);
             pos = pos + 1;
         } else {
             binds += { k: K.err, msg: "expected a name to bind in 'some(', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
@@ -2509,11 +2586,13 @@ def parse_some_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
 def parse_type_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
-    let atom = parse_type_atom2(toks, p);
+    let atom = parse_type_node(toks, p);
     let ty: Type = atom.node;
     let pos = atom.pos;
     let subj = { k: K.id, v: tmp, line: ln, col: cl };
     let binds: [Node] = [];
+    let bad = type_err(ty);
+    if (bad.k == K.err) { return pat_res(bad, binds, { k: K.tnone }, false, pos); };
     if (is_punct(toks, pos, "{")) {
         pos = pos + 1;
         let go = !is_punct(toks, pos, "}");
@@ -2546,7 +2625,7 @@ def parse_value_pattern(toks: [Tok], node: Node, pos: long, tmp: str, ln: long, 
     let binds: [Node] = [];
     let k: long = node.k;
     if (k == K.rec) {
-        let rec: RecLit = node;
+        let rec = node as RecLit;
         let keys: [str] = rec.keys;
         let vals: [Node] = rec.vals;
         let ty: Type = { k: K.tpat, names: keys };
@@ -2592,6 +2671,7 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
     while (true) {
         while (gi < len(expanded.inserts) && expanded.inserts[gi].at <= pos) {
             stmts += expanded.inserts[gi].nodes;
+            if (expanded.inserts[gi].at == pos) { pos++; };  // declaration keyword
             gi++;
         };
         if (tt(toks, pos) == K.eof) { break; };
@@ -2614,12 +2694,12 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
     stmts.foreach((el, ci) => {
         let cs: Node = el;
         if (cs.k == K.decl) {
-            let cdec: Decl = cs;
+            let cdec = cs as Decl;
             if (cdec.kind == "native") {
                 stmts.foreach((e, co) => {
                     let os: Node = e;
                     if (os.k == K.decl) {
-                        let odec: Decl = os;
+                        let odec = os as Decl;
                         if (co != ci && odec.name == cdec.name) {
                             clash += { k: K.err, msg: "'" + cdec.name + "' is a ndef and is declared again at the top level (a ndef cannot share a name)", line: cdec.line, col: cdec.col };
                         };
@@ -2634,7 +2714,7 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
     { k: K.block, stmts: all, line: 1, col: 1 }
 };
 
-export { parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get };
+export { parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get, method_key };
 
 // ── a name index (types.y lookup, lint.y) ─────────────────────────────────
 // str -> long, the last put of a name wins: open addressing over a power

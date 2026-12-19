@@ -1,4 +1,4 @@
 #{
     import data from "./data.y";
-    "const imported_value = " + tostring(data.multiplier * 2) + ";"
+    "const imported_value = " + (data.multiplier * 2) as str + ";"
 }#

@@ -35,7 +35,7 @@ def ok(cond: bool, name: str, detail: str) {
 };
 
 def eq(got: long, exp: long, name: str) {
-    ok(got == exp, name, "got " + tostring(got) + ", want " + tostring(exp));
+    ok(got == exp, name, "got " + got as str + ", want " + exp as str);
 };
 
 // A deterministic synthetic scene: box border, a per-cell glyph and
@@ -98,8 +98,8 @@ let sum2 = tui.capture_checksum();
 
 eq(n1, n2, "same scene flushes the same byte count");
 eq(len1, len2, "same length captured");
-ok(sum1 == sum2, "same checksum", "run1 " + tostring(sum1) + " run2 " + tostring(sum2));
-ok(n1 > 0, "the scene emits bytes", "got " + tostring(n1));
+ok(sum1 == sum2, "same checksum", "run1 " + sum1 as str + " run2 " + sum2 as str);
+ok(n1 > 0, "the scene emits bytes", "got " + n1 as str);
 print("   scene bytes = ", n1, " checksum = ", sum1);
 
 // ---------------------------------------------------------------- 2
@@ -112,9 +112,9 @@ eq(before, 0, "a settled frame emits nothing");
 
 tui.put(a, 5, 5, 0x2588, tui.rgb(1, 2, 3), tui.rgb(4, 5, 6));
 let d = tui.flush_diff(a);
-ok(d > 0, "one changed cell emits something", "got " + tostring(d));
+ok(d > 0, "one changed cell emits something", "got " + d as str);
 ok(d < n1 / 4, "the diff is far smaller than a full frame",
-   "diff " + tostring(d) + " vs full " + tostring(n1));
+   "diff " + d as str + " vs full " + n1 as str);
 // the diff must address row 5 (1-based CUP => ESC [ 6 ; 7 H at the head)
 let cup_row_ok = false;
 let i = 0;
@@ -126,14 +126,14 @@ while (i + 6 < tui.capture_len()) {
     i = i + 1;
 };
 ok(cup_row_ok, "the diff addresses row 6 (0-based row 5)",
-   "no ESC[6 found in " + tostring(tui.capture_len()) + " bytes");
+   "no ESC[6 found in " + tui.capture_len() as str + " bytes");
 
 // one full frame, then the same frame again: the second is free
 tui.capture_reset();
 let f1 = tui.flush(a);
 let f2 = tui.flush_diff(a);
 eq(f2, 0, "re-flushing an unchanged frame emits nothing");
-ok(f1 > 0, "the full flush emits bytes", "got " + tostring(f1));
+ok(f1 > 0, "the full flush emits bytes", "got " + f1 as str);
 
 // ---------------------------------------------------------------- 3
 // UTF-8 encoding, byte for byte.
@@ -254,7 +254,7 @@ while (f < 500) {
 };
 let h1 = heap_used();
 eq(h1 - h0, 0, "500 frames of flush_diff allocate nothing");
-ok(true, "frame loop ran", "heap " + tostring(h0) + " -> " + tostring(h1));
+ok(true, "frame loop ran", "heap " + h0 as str + " -> " + h1 as str);
 
 // ---------------------------------------------------------------- 8
 // emit_num must spell EVERY integer exactly. This section exists because its
@@ -302,12 +302,12 @@ ok(ens.index_of("38;2;0;255;255") >= 0, "emit_num spells 0;255;255",
 // can only be present if all three channels kept their interior zeros. This is
 // just a sanity check that the capture produced something to search.
 ok(tui.capture_len() > 0, "the capture captured the six cells",
-   "capture_len " + tostring(tui.capture_len()));
+   "capture_len " + tui.capture_len() as str);
 
 // ---------------------------------------------------------------- done
 print("");
-print(tostring(checks) + " checks, " + tostring(checks - failed) + " ok, "
-      + tostring(failed) + " failed");
+print(checks as str + " checks, " + (checks - failed) as str + " ok, "
+      + failed as str + " failed");
 if (failed == 0) { print("RESULT: PASS"); } else { print("RESULT: FAIL"); };
 if (failed == 0) { exit(0); } else { exit(1); };
 

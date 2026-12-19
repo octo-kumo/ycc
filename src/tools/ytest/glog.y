@@ -63,7 +63,7 @@ def model(x0: float, inv_sqrt2: float, ln2_hi: float, ln2_lo: float, k: [float],
         q = q * ww + kl[i];
         i -= 1;
     };
-    let ef: float = e;
+    let ef = e as float;
     (z * (2.0 + ww * (p + q))) + (ef * ln2_hi) + (ef * ln2_lo)
 };
 
@@ -80,7 +80,7 @@ def gen(stage: str) -> str {
     foreach (x in [2.0, 0.5, 1.0, 3.25, 1e-300, 1e300, 5e-324, 0.75]) {
         let want = math.log(x);
         let got = model(x, inv_sqrt2, ln2_hi, ln2_lo, log_k, log_kl);
-        if (math.fabs(got - want) > 8e-16 * math.fmax(1.0, math.fabs(want))) { mgen.die("log: the model disagrees at " + tostring(x)); };
+        if (math.fabs(got - want) > 8e-16 * math.fmax(1.0, math.fabs(want))) { mgen.die("log: the model disagrees at " + x as str); };
     };
 
     let t = mgen.table("ylog_tab", "ylog_tab: log's constants and its split kernel, one label for the lot "
@@ -97,9 +97,9 @@ def gen(stage: str) -> str {
     let K: [str] = [];
     let KL: [str] = [];
     let j = 0;
-    while (j <= N) { K += mgen.add(t, "k" + tostring(j), log_k[j]); j += 1; };
+    while (j <= N) { K += mgen.add(t, "k" + j as str, log_k[j]); j += 1; };
     j = 0;
-    while (j <= N) { KL += mgen.add(t, "kl" + tostring(j), log_kl[j]); j += 1; };
+    while (j <= N) { KL += mgen.add(t, "kl" + j as str, log_kl[j]); j += 1; };
     // 2^52-1 and 0.5's pattern: frexp's mask and the exponent it leaves in place.
     let MASK = 4503599627370495;
     let HALFPAT = 4602678819172646912;
@@ -168,9 +168,9 @@ def gen(stage: str) -> str {
     w("    mov %rax, %rdx");
     w("    shr $52, %rdx");
     w("    and $2047, %rdx                     # the field of r, before the mask");
-    w("    mov $" + tostring(MASK) + ", %r10");
+    w("    mov $" + MASK as str + ", %r10");
     w("    and %r10, %rax                      # the mantissa's 52 bits");
-    w("    mov $" + tostring(HALFPAT) + ", %r10");
+    w("    mov $" + HALFPAT as str + ", %r10");
     w("    or %r10, %rax                       # at exponent 1022, so in [0.5, 1)");
     w("    movq %rax, %xmm2                     # m");
     w("    sub $1022, %rdx");

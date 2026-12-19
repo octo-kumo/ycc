@@ -13,7 +13,7 @@ print(129b);
 let bv: byte = 200b;
 print(bv);
 let bs: [byte] = [1b, 2b, 3b];
-print(len(bs), " ", tostring(bs[2]));
+print(len(bs), " ", bs[2] as str);
 
 // """...""" -- newlines and a `"` inside are text, escapes still mean what
 // they mean

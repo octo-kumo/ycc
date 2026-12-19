@@ -9,7 +9,7 @@ let t = spawn(worker);
 join(t);
 let total = 0;
 for i in 0..3 {
-    let s = "x" + tostring(i);
+    let s = "x" + i as str;
     total += s.length;
 }
 print(total);

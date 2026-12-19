@@ -311,7 +311,7 @@ def pk_web_size(s: str) -> long {
         if (last == 75 || last == 107) { mult = 1024; t = t[0:len(t) - 1]; }
         else if (last == 77 || last == 109) { mult = 1048576; t = t[0:len(t) - 1]; };
     };
-    let v = tolong(t);
+    let v = t to long;
     if (v == none || v! <= 0) { -1 } else {
         let b = v! * mult;
         if (b < 65536 || b > 268435456) { -1 } else { b }
@@ -476,7 +476,7 @@ def pk_toml(text: str, path: str) -> [PkEnt] {
     let seen: [str] = [];
     lines.foreach((el, i) => {
         let ln = i + 1;
-        let at = path + ":" + tostring(ln) + ": ";
+        let at = path + ":" + ln as str + ": ";
         let line = trim(pk_uncomment(el));
         let e = { tab: tab, n: n, key: "", line: ln, k: K.h, s: "", keys: pk_nostrs(), items: pk_nostrs() };
         if (len(line) == 0) {
@@ -506,7 +506,7 @@ def pk_toml(text: str, path: str) -> [PkEnt] {
             if (eq < 0) { pk_die(at + "expected 'key = value'"); }
             let key = trim(line[:eq]);
             if (!pk_is_key(key)) { pk_die(at + "bad key '" + key + "'"); }
-            let id = tab + "\n" + tostring(n) + "\n" + key;
+            let id = tab + "\n" + n as str + "\n" + key;
             if (pk_has(seen, id)) { pk_die(at + "duplicate key '" + key + "'"); }
             seen += id;
             let cur = { s: trim(line[eq + 1:]), p: 0 };
@@ -559,7 +559,7 @@ def pk_manifest(dir: str) -> PkMan {
         defines: pk_nostrs(), web: pk_nostrs(),
         obf: "", obf_seed: "", obf_map: "" };
     ents.foreach((e) => {
-        let at = file + ":" + tostring(e.line) + ": ";
+        let at = file + ":" + e.line as str + ": ";
         let tab = e.tab;
         if (e.n >= 0) {
             pk_die(at + "[[" + tab + "]] has no place in a manifest");
@@ -847,7 +847,7 @@ def pk_fetch(d: PkDep, base: str, pin: PkPin) -> PkGit {
 };
 
 def pk_temp_suffix() -> str {
-    tostring(syscall(hostos.nr(39))) + "." + tostring(clock_us())
+    syscall(hostos.nr(39)) as str + "." + clock_us() as str
 };
 
 // Publish a complete file without exposing a partial lock or object.
@@ -1085,7 +1085,7 @@ def pk_hash_str(h: PkHash, s: str) -> void {
 };
 
 def pk_hash_text(h: PkHash) -> str {
-    tostring(h.a) + "-" + tostring(h.b)
+    h.a as str + "-" + h.b as str
 };
 
 // This compiler, as a hash of its own binary: an object another ycc

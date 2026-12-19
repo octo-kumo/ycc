@@ -191,7 +191,7 @@ returns key, char, mouse, resize, focus and close events. The Win32 half is Y
 over three names (`y_os_gui_sym`, `y_os_gui_call`, `y_os_gui_wndproc`: a symbol
 lookup, a call with a block of arguments, the address of the window procedure);
 the window procedure is asm (`wgui.s`) that only queues `(hwnd, message, wparam,
-lparam)` into a ring Y owns and tail-calls `DefWindowProcA`, because it runs on a
+lparam)` into a ring Y owns and tail-calls `DefWindowProcW`, because it runs on a
 foreign frame the collector scans (WM_CLOSE, WM_ERASEBKGND and a menu key are
 answered there). X11 is the wire protocol over `ipc` (no libX11). A GUI program
 sets `subsystem = "gui"` in the `[package]` table of `y.toml`: no console, so

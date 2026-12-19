@@ -12,7 +12,7 @@ let e = web.eval("6 * 7");
 puts("eval " + (if (e == none) { "none" } else { e! }) + "\n");
 let b = web.fetch("w113_data.txt");
 puts("fetch " + (if (b == none) { "none" } else { from_bytes(b!) }));
-puts("fetchlen " + (if (b == none) { "none" } else { tostring(b!.length) }) + "\n");
+puts("fetchlen " + (if (b == none) { "none" } else { b!.length as str }) + "\n");
 let m = web.fetch("w113_missing.txt");
 puts("missing " + (if (m == none) { "none" } else { "some" }) + "\n");
 puts("open " + onoff(web.open_url("about:blank")) + "\n");

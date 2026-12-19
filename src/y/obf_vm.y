@@ -224,7 +224,7 @@ def used() -> bool { vm_used };
 
 def fresh_tmp() -> str {
     vm_tmp += 1;
-    "yvmx_t_" + tostring(vm_tmp)
+    "yvmx_t_" + vm_tmp as str
 };
 
 def is_comment(line: str) -> bool {
@@ -885,7 +885,7 @@ def map_text(label: long) -> str {
         let j = 0;
         while (j < 16) {
             if (j > 0) { line += ","; };
-            line += tostring(tab[at + j]);
+            line += tab[at + j] as str;
             j += 1;
         };
         out += line + "\n";
@@ -906,7 +906,7 @@ def code_text(label: long, code: [long], fk: long) -> str {
             let w = code[at + j / 8] ^ key;
             let b = (w >>> (8 * (j % 8))) & 255;
             if (j > 0) { line += ","; };
-            line += tostring(b);
+            line += b as str;
             j += 1;
         };
         out += line + "\n";
@@ -924,9 +924,9 @@ def compile(ir: [long], txt: [str], name: str) -> VmFn {
             { ok: false, ir: [], ro: "", n: 0, ret_imm: false }
         } else {
             let original = ir[1];
-            let code_label = lbl.lbl_fresh("yvmx_code_" + tostring(vm_bc_count + 1));
+            let code_label = lbl.lbl_fresh("yvmx_code_" + (vm_bc_count + 1) as str);
             let fk = vm_mix64(vm_seed + vm_bc_count * 0x9E3779B97F4A7C15) | 1;
-            let map_label = lbl.lbl_fresh("yvmx_map_" + tostring(vm_bc_count + 1));
+            let map_label = lbl.lbl_fresh("yvmx_map_" + (vm_bc_count + 1) as str);
             let w = wrapper(original, t.n, code_label, t.mlabs, t.ret_imm, fk,
                 map_label);
             vm_used = true;
@@ -942,7 +942,7 @@ def compile(ir: [long], txt: [str], name: str) -> VmFn {
 // ── the interpreter text ────────────────────────────────────────────────
 
 def ih(sem: long) -> str {
-    lbl.lname(vm_interp) + "_h" + tostring(sem)
+    lbl.lname(vm_interp) + "_h" + sem as str
 };
 
 def idisp() -> str { lbl.lname(vm_interp) + "_disp" };
@@ -956,17 +956,17 @@ def adv() -> str {
 // vm_mix64 in the interpreter: the same splitmix finalizer as the build, so a
 // bytecode word decodes to exactly what code_text wrote.
 def mix64_text(reg: str) -> str {
-    "    mov $" + tostring(0x9E3779B97F4A7C15) + ", %r9\n" +
+    "    mov $" + 0x9E3779B97F4A7C15 as str + ", %r9\n" +
     "    add %r9, " + reg + "\n" +
     "    mov " + reg + ", %r9\n" +
     "    shr $30, %r9\n" +
     "    xor %r9, " + reg + "\n" +
-    "    mov $" + tostring(0xBF58476D1CE4E5B9) + ", %r9\n" +
+    "    mov $" + 0xBF58476D1CE4E5B9 as str + ", %r9\n" +
     "    imul %r9, " + reg + "\n" +
     "    mov " + reg + ", %r9\n" +
     "    shr $27, %r9\n" +
     "    xor %r9, " + reg + "\n" +
-    "    mov $" + tostring(0x94D049BB133111EB) + ", %r9\n" +
+    "    mov $" + 0x94D049BB133111EB as str + ", %r9\n" +
     "    imul %r9, " + reg + "\n" +
     "    mov " + reg + ", %r9\n" +
     "    shr $31, %r9\n" +
@@ -986,55 +986,55 @@ def mem_addr(off: long) -> str {
     let ni = fresh_tmp();
     let nl = fresh_tmp();
     "    xor %r10, %r10\n" +
-    "    mov " + tostring(off) + "(%r11), %rax\n" +
+    "    mov " + off as str + "(%r11), %rax\n" +
     "    cmp $-1, %rax\n    je " + nb + "\n" +
     "    mov 64(%rbx,%rax,8), %r10\n" + nb + ":\n" +
-    "    mov " + tostring(off + 8) + "(%r11), %rax\n" +
+    "    mov " + (off + 8) as str + "(%r11), %rax\n" +
     "    cmp $-1, %rax\n    je " + ni + "\n" +
     "    mov 64(%rbx,%rax,8), %rdx\n" +
-    "    mov " + tostring(off + 16) + "(%r11), %rcx\n" +
+    "    mov " + (off + 16) as str + "(%r11), %rcx\n" +
     "    shl %cl, %rdx\n    add %rdx, %r10\n" + ni + ":\n" +
-    "    mov " + tostring(off + 24) + "(%r11), %rax\n" +
+    "    mov " + (off + 24) as str + "(%r11), %rax\n" +
     "    add %rax, %r10\n" +
-    "    mov " + tostring(off + 32) + "(%r11), %rax\n" +
+    "    mov " + (off + 32) as str + "(%r11), %rax\n" +
     "    cmp $-1, %rax\n    je " + nl + "\n" +
     "    mov 16(%rbx), %rcx\n" +
     "    mov (%rcx,%rax,8), %rcx\n    add %rcx, %r10\n" + nl + ":\n"
 };
 
 def store_slot(off: long) -> str {
-    "    mov " + tostring(off) + "(%r11), %rcx\n" +
+    "    mov " + off as str + "(%r11), %rcx\n" +
     "    mov %rax, 64(%rbx,%rcx,8)\n"
 };
 
 def load_slot(off: long, reg: str) -> str {
-    "    mov " + tostring(off) + "(%r11), %rcx\n" +
+    "    mov " + off as str + "(%r11), %rcx\n" +
     "    mov 64(%rbx,%rcx,8), " + reg + "\n"
 };
 
 def load_slot2(off: long, reg: str) -> str {
-    "    mov " + tostring(off) + "(%r11), %rcx\n" +
+    "    mov " + off as str + "(%r11), %rcx\n" +
     "    mov 64(%rbx,%rcx,8), " + reg + "\n"
 };
 
 def xload_slot(off: long, xmm: str) -> str {
-    "    mov " + tostring(off) + "(%r11), %rcx\n" +
-    "    movsd " + tostring(CTX_XMM) + "(%rbx,%rcx,8), " + xmm + "\n"
+    "    mov " + off as str + "(%r11), %rcx\n" +
+    "    movsd " + CTX_XMM as str + "(%rbx,%rcx,8), " + xmm + "\n"
 };
 
 def xstore_slot(off: long, xmm: str) -> str {
-    "    mov " + tostring(off) + "(%r11), %rcx\n" +
-    "    movsd " + xmm + ", " + tostring(CTX_XMM) + "(%rbx,%rcx,8)\n"
+    "    mov " + off as str + "(%r11), %rcx\n" +
+    "    movsd " + xmm + ", " + CTX_XMM as str + "(%rbx,%rcx,8)\n"
 };
 
 // ucomisd leaves CF, ZF and PF meaningful; SF and OF are defined zero. The
 // setcc handlers read these cells, so copy all five.
 def xflags() -> str {
-    "    setb %al\n    movzbq %al, %rcx\n    mov %rcx, " + tostring(CTX_FLAGS) + "(%rbx)\n" +
-    "    sete %al\n    movzbq %al, %rcx\n    mov %rcx, " + tostring(CTX_FLAGS + 8) + "(%rbx)\n" +
-    "    setp %al\n    movzbq %al, %rcx\n    mov %rcx, " + tostring(CTX_FLAGS + 32) + "(%rbx)\n" +
-    "    xor %eax, %eax\n    mov %rax, " + tostring(CTX_FLAGS + 16) + "(%rbx)\n" +
-    "    mov %rax, " + tostring(CTX_FLAGS + 24) + "(%rbx)\n"
+    "    setb %al\n    movzbq %al, %rcx\n    mov %rcx, " + CTX_FLAGS as str + "(%rbx)\n" +
+    "    sete %al\n    movzbq %al, %rcx\n    mov %rcx, " + (CTX_FLAGS + 8) as str + "(%rbx)\n" +
+    "    setp %al\n    movzbq %al, %rcx\n    mov %rcx, " + (CTX_FLAGS + 32) as str + "(%rbx)\n" +
+    "    xor %eax, %eax\n    mov %rax, " + (CTX_FLAGS + 16) as str + "(%rbx)\n" +
+    "    mov %rax, " + (CTX_FLAGS + 24) as str + "(%rbx)\n"
 };
 
 def alu_handler(sem: long, mn: str, store: bool) -> str {
@@ -1215,19 +1215,19 @@ def handler(sem: long) -> str {
         unary_handler(sem, "not")
     } else if (sem == S_PUSH_R) {
         ih(sem) + ":\n" + load_slot(8, "%rax") +
-        "    mov " + tostring(64 + 8 * slot(insn.R_RSP)) + "(%rbx), %rcx\n" +
-        "    sub $8, %rcx\n    mov %rcx, " + tostring(64 + 8 * slot(insn.R_RSP)) + "(%rbx)\n" +
+        "    mov " + (64 + 8 * slot(insn.R_RSP)) as str + "(%rbx), %rcx\n" +
+        "    sub $8, %rcx\n    mov %rcx, " + (64 + 8 * slot(insn.R_RSP)) as str + "(%rbx)\n" +
         "    mov %rax, (%rcx)\n" + adv()
     } else if (sem == S_POP_R) {
         ih(sem) + ":\n" +
-        "    mov " + tostring(64 + 8 * slot(insn.R_RSP)) + "(%rbx), %rcx\n" +
+        "    mov " + (64 + 8 * slot(insn.R_RSP)) as str + "(%rbx), %rcx\n" +
         "    mov (%rcx), %rax\n    add $8, %rcx\n" +
-        "    mov %rcx, " + tostring(64 + 8 * slot(insn.R_RSP)) + "(%rbx)\n" +
+        "    mov %rcx, " + (64 + 8 * slot(insn.R_RSP)) as str + "(%rbx)\n" +
         store_slot(8) + adv()
     } else if (sem == S_CALL) {
         let cp = ih(sem) + "_cp";
-        let vrsp = tostring(64 + 8 * slot(insn.R_RSP));
-        let vrax = tostring(64 + 8 * slot(insn.R_RAX));
+        let vrsp = (64 + 8 * slot(insn.R_RSP)) as str;
+        let vrax = (64 + 8 * slot(insn.R_RAX)) as str;
         ih(sem) + ":\n" +
         "    mov 8(%r11), %rax\n" +
         "    mov 16(%rbx), %r13\n" +
@@ -1312,18 +1312,18 @@ def handler(sem: long) -> str {
         "    movzbq (%r10), %rax\n" + store_slot(8) + adv()
     } else if (sem == S_CQO) {
         ih(sem) + ":\n" +
-        "    mov " + tostring(64 + 8 * slot(insn.R_RAX)) + "(%rbx), %rax\n" +
+        "    mov " + (64 + 8 * slot(insn.R_RAX)) as str + "(%rbx), %rax\n" +
         "    cqo\n" +
-        "    mov %rdx, " + tostring(64 + 8 * slot(insn.R_RDX)) + "(%rbx)\n" + adv()
+        "    mov %rdx, " + (64 + 8 * slot(insn.R_RDX)) as str + "(%rbx)\n" + adv()
     } else if (sem == S_IDIV || sem == S_DIV) {
         let dv = "idiv";
         if (sem == S_DIV) { dv = "div"; };
         ih(sem) + ":\n" + load_slot(8, "%rcx") +
-        "    mov " + tostring(64 + 8 * slot(insn.R_RDX)) + "(%rbx), %rdx\n" +
-        "    mov " + tostring(64 + 8 * slot(insn.R_RAX)) + "(%rbx), %rax\n" +
+        "    mov " + (64 + 8 * slot(insn.R_RDX)) as str + "(%rbx), %rdx\n" +
+        "    mov " + (64 + 8 * slot(insn.R_RAX)) as str + "(%rbx), %rax\n" +
         "    " + dv + " %rcx\n" +
-        "    mov %rax, " + tostring(64 + 8 * slot(insn.R_RAX)) + "(%rbx)\n" +
-        "    mov %rdx, " + tostring(64 + 8 * slot(insn.R_RDX)) + "(%rbx)\n" + adv()
+        "    mov %rax, " + (64 + 8 * slot(insn.R_RAX)) as str + "(%rbx)\n" +
+        "    mov %rdx, " + (64 + 8 * slot(insn.R_RDX)) as str + "(%rbx)\n" + adv()
     } else if (sem >= S_SETE && sem <= S_SETNP) {
         setcc_handler(sem)
     } else if (sem == S_MOVZBQ) {
@@ -1362,18 +1362,18 @@ def interp_text() -> str {
         out += idisp() + ":\n";
         out += "    mov 0(%rbx), %r10\n    mov 8(%rbx), %r11\n    add %r10, %r11\n";
         out += "    mov %r10, %rax\n    shr $3, %rax\n";
-        out += "    mov " + tostring(CTX_KEY) + "(%rbx), %r9\n    add %r9, %rax\n";
+        out += "    mov " + CTX_KEY as str + "(%rbx), %r9\n    add %r9, %rax\n";
         out += mix64_text("%rax") + "    mov %rax, %rdx\n";
         let dloop = idisp() + "_dl";
         out += "    xor %rcx, %rcx\n" + dloop + ":\n";
         out += "    mov (%r11,%rcx,8), %rax\n";
         out += "    xor %rdx, %rax\n";
-        out += "    mov %rax, " + tostring(CTX_INSN) + "(%rbx,%rcx,8)\n";
+        out += "    mov %rax, " + CTX_INSN as str + "(%rbx,%rcx,8)\n";
         out += "    add $1, %rcx\n    cmp $8, %rcx\n    jb " + dloop + "\n";
-        out += "    lea " + tostring(CTX_INSN) + "(%rbx), %r11\n";
+        out += "    lea " + CTX_INSN as str + "(%rbx), %r11\n";
         out += "    mov (%r11), %rax\n";
         if (vm_high) {
-            out += "    mov " + tostring(CTX_MAP) + "(%rbx), %r10\n";
+            out += "    mov " + CTX_MAP as str + "(%rbx), %r10\n";
             out += "    movzbq (%r10,%rax), %rax\n";
         };
         // One indirect jump through a 256-entry table of handler addresses.

@@ -9,7 +9,7 @@ import memstat;
 // still draws its warnings.
 
 def words(i: long) -> [str] {
-    let s = "w" + tostring(i) + " x" + tostring(i * 7) + " y";
+    let s = "w" + i as str + " x" + (i * 7) as str + " y";
     s.split(" ")
 }
 
@@ -24,7 +24,7 @@ print(total);
 // Kept: `names` outlives the loop, so these turns are not regions.
 let names: [str] = [];
 for i in 0..3 {
-    names += "n" + tostring(i); // expect-warning: heap: this string concatenation repeats in a loop // expect-warning: heap: the call to 'tostring' repeats in a loop
+    names += "n" + i as str; // expect-warning: heap: this string concatenation repeats in a loop // expect-warning: heap: this conversion repeats in a loop
 }
 print(names);
 
@@ -44,7 +44,7 @@ print(first_long(["a", "b:cc", "d"]) + first_long(["stop", "e:f"]));
 let ticks = 0;
 def step() -> bool {
     ticks += 1;
-    ("t" + tostring(ticks)).length < 4 // expect-warning: heap: this string concatenation repeats: 'step' is called in a loop // expect-warning: heap: the call to 'tostring' repeats: 'step' is called in a loop
+    ("t" + ticks as str).length < 4 // expect-warning: heap: this string concatenation repeats: 'step' is called in a loop // expect-warning: heap: this conversion repeats: 'step' is called in a loop
 }
 while (step()) { }
 print(ticks);

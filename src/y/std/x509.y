@@ -378,7 +378,7 @@ def ipv4_bytes(host: str) -> [byte]? {
     while (i < n) {
         let c = host[i];
         if (c == 46) {
-            if (digits == 0) { ok = false; } else { out += v; };
+            if (digits == 0) { ok = false; } else { out += v as byte; };
             v = 0;
             digits = 0;
         } else if (c >= 48 && c <= 57) {
@@ -391,7 +391,7 @@ def ipv4_bytes(host: str) -> [byte]? {
         };
         if (ok) { i = i + 1; } else { i = n; };
     };
-    if (!ok || digits == 0 || len(out) != 3) { none } else { out += v; some(out) }
+    if (!ok || digits == 0 || len(out) != 3) { none } else { out += v as byte; some(out) }
 };
 
 def names_host(c: Cert, host: str) -> bool {

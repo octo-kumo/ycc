@@ -3,6 +3,7 @@
 // a partial present is exact, a resize the program asks for comes back as an event with a
 // buffer of the new size, and the title is set. The server's own copy is the check.
 import gui;
+import img;
 
 let w = gui.open("ytest gui x11", 320, 200);
 if (w == none) {
@@ -14,6 +15,13 @@ print(gui.backend_name(gui.backend(win)));
 print(win.x11 != none && win.win32 == none);
 print(win.width, "x", win.height);
 
+// A window manager may still be reparenting the client after MapWindow.
+let exposed = false;
+while (!exposed) {
+    if let some(event) = win.poll() {
+        if let gui.Expose _ = event { exposed = true; };
+    } else { gui.wait(win, 20); };
+};
 let y = 0;
 while (y < 200) {
     let x = 0;
@@ -27,16 +35,18 @@ gui.present(win);
 print(gui.verify_present(win));
 
 // a partial update
+let patch = img.new_image(5, 4);
+img.fill(patch, img.rgba(17, 56, 233));
+win.blit_image(patch, 317, 198);
 gui.text(win, 3, 3, "Hello, X11", 0xffffff, 0x000000);
 gui.cell(win, 6, 6, 0x2580, 0xff0000, 0x00ff00);
 gui.present(win);
 let rb = gui.read_back(win);
 print(rb != none && gui.checksum_of(rb!, 320 * 200) == gui.checksum(win));
 
-let ev = gui.new_event();
 let i = 0;
 while (i < 5) {
-    while (gui.poll(win, ev)) { };
+    while (win.poll() != none) { };
     gui.wait(win, 10);
     i += 1;
 };
@@ -46,8 +56,8 @@ gui.resize(win, 400, 240);
 let got = false;
 i = 0;
 while (i < 100 && !got) {
-    while (gui.poll(win, ev)) {
-        if (ev.kind == gui.EV_RESIZE) { got = true; };
+    if let some(ev) = win.poll() {
+        if let gui.Resize r = ev { got = r.width == 400 && r.height == 240; };
     };
     gui.wait(win, 20);
     i += 1;

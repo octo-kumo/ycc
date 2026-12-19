@@ -127,9 +127,9 @@ def census() -> [long] {
 };
 
 def kib(n: long) -> str {
-    if (n < 1024) { return tostring(n) + " B"; };
-    if (n < 1048576) { return tostring(n / 1024) + "." + tostring(n * 10 / 1024 % 10) + " KiB"; };
-    tostring(n / 1048576) + "." + tostring(n * 10 / 1048576 % 10) + " MiB"
+    if (n < 1024) { return n as str + " B"; };
+    if (n < 1048576) { return (n / 1024) as str + "." + (n * 10 / 1024 % 10) as str + " KiB"; };
+    (n / 1048576) as str + "." + (n * 10 / 1048576 % 10) as str + " MiB"
 };
 
 def class_name(k: long) -> str {
@@ -148,14 +148,14 @@ def class_name(k: long) -> str {
 /** The heap as text: sizes, the collector's state, and the live blocks by size class. */
 def report() -> str {
     let r = census();
-    let s = "heap: " + kib(heap_used()) + " handed out, " + kib(mapped()) + " mapped in " + tostring(r[C_CHUNKS]) + " chunks\n";
+    let s = "heap: " + kib(heap_used()) + " handed out, " + kib(mapped()) + " mapped in " + r[C_CHUNKS] as str + " chunks\n";
     s += "gc: " + kib(y_mem_gc_live()) + " live after the last cycle, " + kib(since_gc()) + " since, next at " + kib(gc_trigger()) + "\n";
-    s += "blocks: " + tostring(r[C_LIVE_BLOCKS]) + " live (" + kib(r[C_LIVE_BYTES]) + ", " + kib(r[C_PF_BYTES]) + " pointer-free), ";
-    s += tostring(r[C_FREE_BLOCKS]) + " free (" + kib(r[C_FREE_BYTES]) + "), " + kib(r[C_TAIL_BYTES]) + " never used, largest " + kib(r[C_LARGEST]) + "\n";
+    s += "blocks: " + r[C_LIVE_BLOCKS] as str + " live (" + kib(r[C_LIVE_BYTES]) + ", " + kib(r[C_PF_BYTES]) + " pointer-free), ";
+    s += r[C_FREE_BLOCKS] as str + " free (" + kib(r[C_FREE_BYTES]) + "), " + kib(r[C_TAIL_BYTES]) + " never used, largest " + kib(r[C_LARGEST]) + "\n";
     let k = 0;
     while (k < NCLASS) {
         let n = r[C_CLASS0 + 2 * k];
-        if (n > 0) { s += "  " + class_name(k) + ": " + tostring(n) + " blocks, " + kib(r[C_CLASS0 + 2 * k + 1]) + "\n"; };
+        if (n > 0) { s += "  " + class_name(k) + ": " + n as str + " blocks, " + kib(r[C_CLASS0 + 2 * k + 1]) + "\n"; };
         k = k + 1;
     };
     s

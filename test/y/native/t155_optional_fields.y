@@ -51,7 +51,7 @@ foreach (s in shapes) {
 
 // an optional parameter of such a type takes a literal too
 def get(path: str, opts?: Opts) -> str {
-    if (is_some(opts)) { path + " " + opts!.url + " " + tostring(opts!.timeout) } else { path }
+    if (is_some(opts)) { path + " " + opts!.url + " " + opts!.timeout as str } else { path }
 };
 print(get("x"));
 print(get("y", { url: "z", timeout: 9 }));

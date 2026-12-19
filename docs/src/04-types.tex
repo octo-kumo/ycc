@@ -47,14 +47,15 @@ match first<long>([42]) {
 \end{lstlisting}
 
 \subsection{Scalar types}
+\label{sec:scalars}
 
 \begin{center}
 \begin{tabular}{lll}
 \toprule
 type & domain & notes \\
 \midrule
-\ic{long}  & 64-bit signed integers & wraparound on overflow \\
-\ic{byte}  & $0\ldots255$ & stored in one byte inside \ic{[byte]} \\
+\ic{i8}, \ic{i16}, \ic{i32}, \ic{i64} & signed integers & \ic{i64} is \ic{long} (also \ic{int}) \\
+\ic{u8}, \ic{u16}, \ic{u32}, \ic{u64} & unsigned integers & \ic{u8} is \ic{byte} \\
 \ic{bool}  & \ic{true}, \ic{false} & \\
 \ic{float} & IEEE-754 binary64 & \\
 \ic{str}   & immutable byte strings & length-prefixed; may hold NUL \\
@@ -62,6 +63,18 @@ type & domain & notes \\
 \end{tabular}
 \end{center}
 
+\noindent The number in each integer type is its width in bits. At
+width $w$, the signed range is $-2^{w-1}$ to $2^{w-1}-1$, and the
+unsigned range is $0$ to $2^w-1$. In particular \ic{byte} holds
+$0\ldots255$, and a \ic{u64} can hold positive integers too large for
+\ic{long}. These types can be bound, passed and returned, or used as
+fields, elements and option payloads:
+
+\begin{lstlisting}
+def parse_port(text: str) -> u16? { text to u16 };
+let samples: [i16] = [-20, 0, 30];
+let first: long = samples[0];       // exact, including the sign
+\end{lstlisting}
 \subsection{Big integers}
 \label{sec:type-bigint}
 
@@ -74,9 +87,9 @@ array or a record, and the checker keeps the representation opaque. For
 a heap value of a record layout is: \ic{2n == 2n} is true for two separately
 allocated values, and \ic{[1n] == [1n]} is true (Section~\ref{sec:equality}).
 
-\paragraph{Operators.} If either operand of \ic{+ - * / \%} or of a
-comparison is a bigint, the other side converts to a bigint (next paragraph)
-and the result is a bigint (\ic{bool} for a comparison). The arithmetic is
+\paragraph{Operators.} When one operand of \ic{+ - * / \%} or a numeric
+comparison is a bigint, the other must be an integer. It converts to
+\ic{bigint} and the result is a bigint (\ic{bool} for a comparison). The arithmetic is
 integers of unlimited size and follows C's rules for the two that have a
 sign choice: \ic{/} truncates toward zero (\ic{(0n - 7n) / 2n} is
 \ic{-3n}) and \ic{\%} takes the sign of the dividend (\ic{7n \% (0n -
@@ -88,24 +101,14 @@ bigint}. Division or remainder by zero traps
 bitwise compound forms do not and say so, one message for the family:
 \ic{bigints support only '+', '-', '*', '/' and '\%' with '='}.
 
-\paragraph{Conversion.} \ic{long}, \ic{byte} and \ic{float} convert to
-\ic{bigint} implicitly: the two integers exactly, a \ic{float} by
-\emph{truncating toward zero}. That truncation is the same one
-\ic{tolong} does and it is not a rounding, so \ic{2n + 0.9} is \ic{2n} and
-\ic{2n * 2.9} is \ic{4n} --- a float used where a bigint is wanted loses its
-fraction, silently, which is worth writing down because \ic{5n > 4.5} is
-\ic{5n > 4n} and is \ic{true}. A float with no integral value at all --- an
-infinity or a NaN --- traps rather than answering:
-\ic{runtime error: float has no bigint value}.
-
-The reverse is not implicit. \ic{tolong(b)} is a \ic{long?} and is
-\ic{none} outside the range it accepts for a \ic{str} or a \ic{float}:
-$2^{63} - 1$ converts and $2^{63}$ does not, with $-2^{63}$ the other end and
-\ic{some}. \ic{tofloat(b)} is
-a \ic{float?} and goes through the decimal text, so a magnitude past a
-\ic{double} reads \ic{inf} --- the same answer \ic{tofloat} gives for a
-string of the same digits --- and not \ic{none}. Both are in
-Section~\ref{sec:builtin-tostring}.
+\paragraph{Conversion.} Every fixed-width integer converts implicitly
+to \ic{bigint}, including the entire \ic{u64} range. A float does not:
+\ic{2n + 0.9} is a type error, while \ic{2n + (0.9 as bigint)} is
+\ic{2n}. Use \ic{f to bigint} if losing the fraction is not acceptable.
+To leave \ic{bigint}, choose between a cast and a checked conversion:
+\ic{9223372036854775808n as long} wraps to $-2^{63}$, while
+\ic{9223372036854775808n to long} is \ic{none}
+(Section~\ref{sec:conversions}).
 
 \subsection{Arrays}
 \label{sec:type-arrays}
@@ -193,12 +196,14 @@ expression, \ic{(e)}, is still just \ic{e}.
 \subsection{Unions}
 \label{sec:type-unions}
 
-\ic{A | B} holds a record whose type is exactly one of the members, which
-are record types (an alias of a union among them adds its members). A
-record goes into a union when its type is a member; a union goes into
+\ic{A | B} holds a value of exactly one member type. Members may be
+records, numbers, strings, booleans, arrays or maps; an alias of a union
+among them adds its members. A value goes into a union implicitly when
+its type is a member; a union goes into
 another whose members include all of its own. A field that every member
 has, with one type, is read and written straight through the union; any
-other needs a \ic{match}, which tells the members apart:
+other needs a pattern or an explicit downcast. A \ic{match} tells the
+members apart:
 
 \begin{lstlisting}
 type Circle = { name: str, r: float };
@@ -240,23 +245,35 @@ Either half alone is the error \ic{non-exhaustive match on T? (add a '\_'
 arm)}. A \ic{none} arm is a value pattern, so any other value arm
 (\ic{0 => ...}) does not count toward covering the payload.
 
-A union value also goes where one of its members is declared --- an
-annotated \ic{let}, an argument or a \ic{return} --- or a union of some of
-its members: that is a \emph{cast}, checked when the program runs. A value
-holding another member stops the program (Section~\ref{sec:errors}). After the
-cast the member's own fields read directly:
+\paragraph{Downcasts.} Converting a union to a member or to a smaller
+union of its members is explicit. \ic{s as Circle} asserts that \ic{s}
+holds a \ic{Circle} and traps if it does not. \ic{s to Circle} tests the
+same condition and yields a \ic{Circle?}: \ic{some} with the member, or
+\ic{none}. Neither a type annotation nor an argument or return type
+performs this check for you: \ic{let c: Circle = s;} is a type error.
 
 \begin{lstlisting}
 def radius(s: Shape) -> float {
-    let c: Circle = s;       // stops the program if s holds a Rect
-    c.r
-}
+    (s as Circle).r           // traps if s holds a Rect
+};
+if let some(r) = s to Rect {
+    print(r.w, " by ", r.h);
+};
 \end{lstlisting}
 
-A cast needs the member's type written down, so it cannot happen through a
-field or an element: reading \ic{r} out of a field of union type, or out of
-\ic{shapes[0]}, is an error --- nothing there states which member is meant.
-Bind or match one first (\ic{let c: Circle = ...;} and then \ic{c.r}).
+\noindent The same operators work on a field or element of union type:
+\ic{(shapes[0] as Circle).r}. Without the cast, \ic{shapes[0].r} is an
+error because a \ic{Rect} has no \ic{r}.
+
+For a union with a \ic{str} member, \ic{to str} selects that member,
+while \ic{as str} always formats the value, whichever member it holds:
+
+\begin{lstlisting}
+type Label = long | str;
+let label: Label = 42;
+print(label to str);   // none: the active member is long
+print(label as str);   // 42: the decimal text of that long
+\end{lstlisting}
 
 A union value keeps the fields its members share at one place, whatever
 member it holds, so reading one is a single load: each member is laid
@@ -270,7 +287,7 @@ binding (\ic{Circle c}) is such a cast; a destructuring pattern
 some members have, cast, write and store the record back:
 
 \begin{lstlisting}
-let r: Rect = s;
+let r = s as Rect;
 r.w = 4.0;
 s = r;
 \end{lstlisting}
@@ -310,8 +327,8 @@ declaration: \ic{type 'T' refers to itself outside any record field,}
 value type \ty{V}. Reading \ic{m[k]} always yields \ic{V?}; see
 Section~\ref{sec:maps}.
 
-\ty{K} is a hashable key type (\ic{str}, \ic{long}, \ic{byte},
-\ic{bool}, \ic{float}), but a \textbf{map literal only accepts \ic{str}
+\ty{K} is a hashable key type (a fixed-width integer, \ic{str},
+\ic{bool} or \ic{float}), but a \textbf{map literal only accepts \ic{str}
 keys} --- the checker's inference for a literal fixes the key type to
 \ic{str}, so \ic{\{ 1: 5 \}} infers a shape rather than a map. Build a
 non-\ic{str}-keyed map from an annotated empty literal and store into
@@ -462,35 +479,81 @@ def spin(n: long) { self(n) };
 \subsection{Conversions}
 \label{sec:conversions}
 
-The implicit conversions are:
-\ic{long $\bs to$ float} (the numeric widening),
-\ic{byte $\bs to$ long}, \ic{byte $\bs to$ float}, the narrowing
-\ic{long $\bs to$ byte} at a \ic{byte} position (the value is masked to
-eight bits: \ic{let b: byte = 258;} stores 2), and
-\ic{long}/\ic{byte}/\ic{float} $\bs to$ \ic{bigint} --- exact for the two
-integers, truncating toward zero for the float (Section~\ref{sec:type-bigint}).
-There is no implicit conversion the other way: a bigint needs \ic{tolong} or
-\ic{tofloat}, which answer options. A \ic{str} also
-flows into a \ic{*T} position, since a string value is a byte address.
-A union value converts to one of its members (a cast checked when the
-program runs, Section~\ref{sec:type-unions}). Apart from these, nothing
-converts: there is no cast syntax.
+Choose a conversion by what should happen if the value does not fit.
+Both operators evaluate their operand once. A cast \ic{e as T} produces
+a \ic{T}; a checked conversion \ic{e to T} produces a \ic{T?}, with
+\ic{none} on failure. An unsupported pair of types is a compile error,
+not a conversion that always gives \ic{none}.
 
-The \ic{math} module provides \ic{byte\_checked} and \ic{float\_exact} for
-conversion that preserves the input value, \ic{byte\_wrapping} for the low
-eight bits, and \ic{bigint\_trunc} for explicit truncation of finite floats.
-The checked conversions return an option.
+\begin{lstlisting}
+let a = 300 as byte;         // 44
+let b = 300 to byte;         // none
+let c = 42 to byte;          // some(42)
+let d = -3.75 as long;       // -3
+let e = -3.75 to long;       // none
+let f = "3.75" to float;     // some(3.75)
+let g = 42 as str;           // "42"
+\end{lstlisting}
 
-A value converts where it is stored under a known type: an annotated
-\ic{let}; an assignment to a variable, element, field, map entry or
-pointee; an argument; a \ic{return} or trailing value under the
-function's return type, declared or inferred; an element of an array
-literal; and the element that
-\ic{+=}, \ic{*=} or \ic{::} adds. Array \ic{+} and \ic{+=} with an
-array operand convert element by element into the left operand's
-element type: \ic{[0.5] + [7, 8]} is \ic{[0.5, 7.0, 8.0]}. Arithmetic
-on a \ic{byte} is \ic{long} arithmetic (\ic{-b} is a negative
-\ic{long}); storing the result back into a \ic{byte} masks it.
+\paragraph{Implicit conversions.} A number converts implicitly only if
+the destination can represent every value of the source type exactly.
+For integers, the destination range must contain the source range:
+\ic{byte} fits in \ic{i16} but not in \ic{i8}, and neither \ic{long}
+nor \ic{u64} contains the other's range. All fixed-width integers fit
+in \ic{bigint}. The integers up to 32 bits also fit in \ic{float};
+\ic{long} and \ic{u64} do not, since binary64 has only 53 bits of
+precision. A \ic{float} never converts implicitly to an integer.
+
+An integer constant is checked by its value instead. This includes
+constant expressions, but not a variable that happens to fit at run time:
+
+\begin{lstlisting}
+let a: byte = 255;           // fits
+let b: byte = 1 << 8;        // error: 256 does not fit
+let n: long = 42;
+let c: byte = n;             // error: not every long fits
+let d: byte = n as byte;     // explicit
+let f: float = n as float;   // rounding permitted
+\end{lstlisting}
+
+\paragraph{Numeric casts and checks.} For numbers, \ic{to} requires
+an exact result. The rules depend on the destination:
+\begin{itemize}
+\item Integer to integer: \ic{as} keeps the low $w$ bits for a target
+  of width $w$, interpreted with the target's signedness. Thus
+  \ic{-1 as byte} is \ic{255}, and \ic{255 as i8} is \ic{-1}.
+  \ic{to} instead checks the range; both examples give \ic{none}
+  with \ic{to}. Conversion to \ic{bigint} is always exact.
+\item Float to integer: \ic{as} truncates toward zero and traps for a
+  NaN, an infinity or a truncated value outside the target range.
+  It does not wrap: \ic{255.9 as byte} is \ic{255}, but
+  \ic{256.0 as byte} traps. \ic{to} requires a finite, integral value
+  in range. For \ic{bigint} there is no range limit.
+\item Integer to float: \ic{as} allows rounding. \ic{to} succeeds only
+  when the integer is exactly representable: \ic{9007199254740993 to float}
+  is \ic{none}, but \ic{9007199254740994 to float} succeeds. Both
+  numbers exceed $2^{53}$; the second lies on a binary64 step.
+\end{itemize}
+
+\paragraph{Text and unions.} Use \ic{text to T} to parse a number
+from the whole string, not \ic{text as T}. Use \ic{v as str} for
+default formatting (Section~\ref{sec:value-text}). A member widens
+implicitly to a union containing it, and a union to one containing all
+its members. In the other direction \ic{as} asserts membership and
+\ic{to} tests it, with the formatting exception for \ic{as str}
+(Section~\ref{sec:type-unions}). Neither operator reinterprets addresses
+or floating-point bits; see Sections~\ref{sec:pointers}
+and~\ref{sec:builtin-math}.
+
+\input{04-checked-conversions}
+
+\paragraph{Where a type is expected.} Implicit conversions apply at
+an annotated binding; an assignment to a variable, element, field, map
+entry or pointee; an argument; a \ic{return} or trailing value under the
+function's declared or inferred return type; an array literal element;
+and the element that \ic{+=}, \ic{*=} or \ic{::} adds. Array \ic{+}
+and \ic{+=} can convert elements individually into the left array's
+element type, for example when appending a \ic{[byte]} to a \ic{[long]}.
 
 Nothing converts a value that is already inside another one. Arrays,
 maps and records are references and an option is a box, so an existing
@@ -504,17 +567,19 @@ stores \ic{some(1.0)} (Section~\ref{sec:type-records}).
 
 \subsection{Operator typing}
 
-Arithmetic requires numbers; if either side is \ic{bigint} the result is
-\ic{bigint} and the other side converts to it (a \ic{float} by truncating
-toward zero, Section~\ref{sec:type-bigint}), and otherwise if either side is
-\ic{float} the result is \ic{float} and the other side widens. \ic{+} additionally allows
+Numeric arithmetic and comparisons obey the lossless conversion rules
+above. With a \ic{bigint}, the other operand must be an integer; with a
+\ic{float}, it must be a \ic{float} or convert to one exactly. For a
+\ic{long} variable \ic{n}, write \ic{n as float * 0.5}, not
+\ic{n * 0.5}. Fixed-width integer arithmetic promotes operands narrower
+than \ic{long} to \ic{long}; a \ic{u64} operation is unsigned
+(Section~\ref{sec:evaluation}). \ic{+} additionally allows
 strings (concatenation, with auto-stringification of the non-string
 side) and arrays (Section~\ref{sec:arrays}); arrays win over strings
 when both appear. The bitwise operators \ic{\&} \ic{|}
 \ic{\textasciicircum{}} \ic{<{}<} \ic{>{}>} \ic{>{}>{}>} and unary
-\ic{\textasciitilde{}} take integers only --- a \ic{byte} widens --- and
-yield \ic{long}; any other operand is an error naming it (\ic{'\&' left
-operand: expected long, got float}). Comparisons yield \ic{bool}; \ic{<}\,\ldots\ic{>=}
+\ic{\textasciitilde{}} take fixed-width integers and use the same
+promotion rules. Comparisons yield \ic{bool}; \ic{<}\,\ldots\ic{>=}
 on two strings is lexicographic byte order. \ic{\&\&}/\ic{||} accept any
 values: a non-zero value is true and the result is \ic{bool}
 (Section~\ref{sec:logic}). Equality works on any two values of the
@@ -533,8 +598,7 @@ For a target of type \ty{T} and value of type \ty{U}:
 \ty{T} & operators & rule \\
 \midrule
 numbers & \ic{+= -= *= /= \%=} & \ty{U} converts to \ty{T}; stored as \ty{T} \\
-integers & \ic{\&= |= \textasciicircum{}= <{}<= >{}>= >{}>{}>=} & \ty{U} an
-  integer; a \ic{byte} keeps the low 8 bits \\
+integers & \ic{\&= |= \textasciicircum{}= <{}<= >{}>= >{}>{}>=} & both fixed-width integers \\
 \ic{str} & \ic{+=} only & \ty{U} $=$ \ty{str}, or a \ic{byte} (appends \ic{chr(b)}) \\
 heap array & \ic{+=}, \ic{*=} only & Section~\ref{sec:arrays} \\
 \ic{[T; N]} & none & its length is part of its type, so it cannot grow \\
@@ -545,7 +609,10 @@ heap array & \ic{+=}, \ic{*=} only & Section~\ref{sec:arrays} \\
 \noindent Anything else is a compile error, e.g. ``\ic{arrays support
 only '+=' and '*=' (in place), not '-='}'' or ``\ic{'\&=' needs an
 integer target, got float}''. \ic{++}/\ic{--} require a
-numeric target.
+numeric target. On a fixed-width integer, these updates and compound
+assignments wrap the result at the target's width. That does not permit
+an implicit narrowing on the right of an arithmetic compound assignment
+or in an ordinary assignment.
 
 \subsection{The poison law}
 \label{sec:poison}

@@ -38,7 +38,7 @@ def out_len() -> long { on };
 // position-addressed.
 def out_byte(b: long) -> void {
     if (on >= OB_CAP) { out_flush(); };
-    ob[on] = b & 255;
+    ob[on] = b as byte;
     on = on + 1
 };
 

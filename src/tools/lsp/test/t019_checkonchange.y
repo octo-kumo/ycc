@@ -120,8 +120,8 @@ def published(frames: [str]) -> str {
     while (i < len(frames)) {
         if (where(frames[i], "publishDiagnostics") >= 0) {
             let n = count_of(frames[i], "\"message\"");
-            if (out == "no frames") { out = "1 frame, " + tostring(n) + " diagnostics" }
-            else { out = out + ", then " + tostring(n) };
+            if (out == "no frames") { out = "1 frame, " + n as str + " diagnostics" }
+            else { out = out + ", then " + n as str };
         };
         i = i + 1;
     };
@@ -155,17 +155,17 @@ def held_text(st: State) -> str {
     let out = "<no document>";
     if is_some(got) {
         let d: Doc = got!;
-        out = "v" + tostring(d.version) + ", " + tostring(len(d.text)) + " bytes";
+        out = "v" + d.version as str + ", " + len(d.text) as str + " bytes";
     };
     out
 }
 
 print("-- the setting is READ, not ignored");
-print("no options at all means on: " + tostring(serve.read_check_on_change(m0())));
-print("an empty options object means on: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.object(m0())))));
-print("null means on: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.nul()))))));
-print("a string means on: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.str("no")))))));
-print("false means off: " + tostring(serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.boolean(false)))))));
+print("no options at all means on: " + serve.read_check_on_change(m0()) as str);
+print("an empty options object means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m0()))) as str);
+print("null means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.nul())))) as str);
+print("a string means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.str("no"))))) as str);
+print("false means off: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.boolean(false))))) as str);
 
 // One notification, the way the server actually delivers one: the PARENT records
 // the state (`serve.note_open` / `serve.note_change`) and the CHILD answers
@@ -194,7 +194,7 @@ def deliver_save(st: State, text: str, version: long) -> str {
 
 print("-- ON, which is the default and the old behaviour");
 let on_st = init_with(json.boolean(true));
-print("  the flag: " + tostring(on_st.check_on_change));
+print("  the flag: " + on_st.check_on_change as str);
 print("  didOpen: " + deliver_open(on_st, V1, 1));
 print("  didChange: " + deliver_change(on_st, V2, 2));
 print("  and the buffer moved: " + held_text(on_st));
@@ -202,7 +202,7 @@ print("  didSave: " + deliver_save(on_st, V2, 2));
 
 print("-- OFF: nothing published on a change, and the buffer STILL moves");
 let off_st = init_with(json.boolean(false));
-print("  the flag: " + tostring(off_st.check_on_change));
+print("  the flag: " + off_st.check_on_change as str);
 print("  didOpen: " + deliver_open(off_st, V1, 1));
 print("  didChange: " + deliver_change(off_st, V2, 2));
 print("  and the buffer moved anyway: " + held_text(off_st));
@@ -223,6 +223,6 @@ let hpos: { str => json.Val } = {};
 hpos["line"] = json.num(1);
 hpos["character"] = json.num(0);
 hreq["position"] = json.object(hpos);
-print("  a hover at line 2, which only V2 has: " + tostring(where(dispatch.doc_request(off_st, json.num(9), "textDocument/hover", hreq), "void") >= 0));
+print("  a hover at line 2, which only V2 has: " + (where(dispatch.doc_request(off_st, json.num(9), "textDocument/hover", hreq), "void") >= 0) as str);
 
 print("done");

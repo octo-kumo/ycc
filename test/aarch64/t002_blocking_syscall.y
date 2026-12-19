@@ -9,13 +9,13 @@ let reader = spawn {
     let buf: [byte] = [0];
     post ready;
     let n = syscall(63, fds[0] & 0xffffffff, &buf[0], 1);
-    text + tostring(n) + tostring(buf[0])
+    text + n as str + buf[0] as str
 };
 wait ready;
 sleep(10);
 let total = 0;
 for i in 0..1500000 {
-    let s = "garbage-" + tostring(i);
+    let s = "garbage-" + i as str;
     total += s.length;
 };
 print(total);

@@ -162,14 +162,14 @@ def script_decode(s: str) -> long {
             // the second `>`: "unknown key name <>" for a script that was fine.
             let close = find_byte_from(s, 62, i + 1);
             if (close < 0) {
-                SCRIPT_ERR = "unterminated <name> at offset " + tostring(i);
+                SCRIPT_ERR = "unterminated <name> at offset " + i as str;
                 bad = i + 1;
                 i = len(s)
             } else {
                 let name = s[i + 1:close];
                 let code = named_code(name);
                 if (code == 0 - 2) {
-                    SCRIPT_ERR = "unknown key name <" + name + "> at offset " + tostring(i);
+                    SCRIPT_ERR = "unknown key name <" + name + "> at offset " + i as str;
                     bad = i + 1;
                     i = len(s)
                 } else {
@@ -208,7 +208,7 @@ def cmd_byte(i: long) -> long { if (i >= 0 && i < CMD_MAX) { let v: long = CMD[i
 
 def cmd_push(b: long) -> void {
     if (CMD_LEN < CMD_MAX) {
-        CMD[CMD_LEN] = b & 255;
+        CMD[CMD_LEN] = b as byte;
         CMD_LEN = CMD_LEN + 1
     }
 };
@@ -497,7 +497,7 @@ def ex(line0: str) -> long {
     if (ch == ord("s")) { return ex_sub(rest, false) };
     if (ch == ord("%") && len(rest) > 1 && rest[0:1] == "s") { return ex_sub(rest[1:], true) };
     if (ch == ord("/") || ch == ord("?")) { return ex_search(s[1:], ch == ord("?")) };
-    if (all_digits(s)) { return ex_line(tolong(s)!) };
+    if (all_digits(s)) { return ex_line((s to long)!) };
     buf.msg("E492: Not an editor command: " + s);
     ACT_CONTINUE
 };
@@ -519,7 +519,7 @@ def write(path0: str) -> bool {
     if (len(p) > 0 && p[0:1] == " ") { p = p[1:] };
     if (len(p) > 1 && p[0:1] == "!") { p = p[1:] };
     if (buf.save(p)) {
-        buf.msg("\"" + buf.path() + "\" " + tostring(buf.nlines()) + "L, " + tostring(buf.nbytes()) + "B written");
+        buf.msg("\"" + buf.path() + "\" " + buf.nlines() as str + "L, " + buf.nbytes() as str + "B written");
         return true
     };
     if (len(p) == 0) { buf.msg("E32: No file name"); } else { buf.msg("E212: Can't open file for writing: " + p) };
@@ -610,7 +610,7 @@ def ex_sub(rest: str, whole_file: bool) -> long {
     let many = total == 1 ? "" : "s";
     let lines = l1 - l0 + 1;
     let lmany = lines == 1 ? "" : "s";
-    buf.msg(tostring(total) + " substitution" + many + " on " + tostring(lines) + " line" + lmany);
+    buf.msg(total as str + " substitution" + many + " on " + lines as str + " line" + lmany);
     ACT_CONTINUE
 };
 
@@ -794,7 +794,7 @@ def normal_key(k: long) -> long {
     if (k == 4) { buf.scroll_page(0 - 1); return ACT_CONTINUE };
     if (is_esc(k)) { set_mode(NORMAL); return ACT_CONTINUE };
     if (k < 32) {
-        buf.msg("unknown control key " + tostring(k));
+        buf.msg("unknown control key " + k as str);
         return ACT_CONTINUE
     };
     buf.msg("unknown key: " + chr(k));

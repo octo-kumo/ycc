@@ -25,8 +25,8 @@ print(c[0] * 16777216 + c[1] * 65536 + c[2] * 256 + c[3] == c.length - 20);
 print(crypto.hex(snd.name_packet(1, "t"))[40:80]);
 print(snd.create_packet(2, 8000, 3, "x").length, " ", snd.create_packet(2, 8000, 1, "x").length > 0, " ", snd.create_packet(2, 8000, 6, "x").length > 0);
 
-let missing: io.Err = ipc.connect("/nonexistent/socket");
-let relative: io.Err = ipc.connect("x".lower() + "y".lower());
+let missing = ipc.connect("/nonexistent/socket") as io.Err;
+let relative = ipc.connect("x".lower() + "y".lower()) as io.Err;
 print(missing.error.code < 0, " ", relative.error.code < 0);
 
 if (snd.available()) {
@@ -36,11 +36,11 @@ if (snd.available()) {
     // the socket itself, where there is a server socket (the system's own output,
     // on Windows, is not one)
     if (snd.server_path() != "") {
-        let c: net.Connected = ipc.connect(snd.server_path());
+        let c = ipc.connect(snd.server_path()) as net.Connected;
         let peer = c.value;
         let sent = io.succeeded(io.write_all(net.writer(peer), a));
-        let got: net.Ready = net.wait_readable(peer, 3000);
-        let head: io.Bytes = io.read_exact(net.reader(peer), 20);
+        let got = net.wait_readable(peer, 3000) as net.Ready;
+        let head = io.read_exact(net.reader(peer), 20) as io.Bytes;
         let rest: [byte] = [0; 4096];
         let n = net.read(peer, rest, 0, len(rest));
         let opened = peer.handle >= 0;

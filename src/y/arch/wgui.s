@@ -4,7 +4,7 @@
 # A window procedure is a callback Windows makes into our code, with its own frame on the
 # stack and the collector scanning that stack, so it never runs Y: yw_gui_wndproc copies
 # (hwnd, message, wparam, lparam) of the messages the program cares about into a ring that
-# gui.y owns (yw_gui_ring) and hands the rest to DefWindowProcA (yw_gui_defproc). The ring
+# gui.y owns (yw_gui_ring) and hands the rest to DefWindowProcW (yw_gui_defproc). The ring
 # is 64 bytes of header (the write count, a quadword at 0) and 256 entries of 32 bytes. A
 # message that must not reach the default procedure is answered here: WM_CLOSE (the
 # program decides), WM_ERASEBKGND (the program paints every pixel) and a menu key
@@ -120,7 +120,7 @@ yguic_out:
     ret
 
 # y_os_gui_wndproc(ring, defproc) -> the address of the window procedure, with the ring
-# and DefWindowProcA it uses set.
+# and DefWindowProcW it uses set.
 #=== replace: y_os_gui_wndproc ===
 y_os_gui_wndproc:
     push %rbp
@@ -134,7 +134,7 @@ y_os_gui_wndproc:
     ret
 
 # LRESULT CALLBACK yw_gui_wndproc(hwnd %rcx, message %rdx, wparam %r8, lparam %r9). Only
-# volatile registers are used, so the tail call to DefWindowProcA sees the arguments as
+# volatile registers are used, so the tail call to DefWindowProcW sees the arguments as
 # they came.
 #=== add: yw_gui_wndproc ===
 yw_gui_wndproc:

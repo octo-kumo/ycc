@@ -26,7 +26,7 @@ let fails = 0;
 def check(name: str, got: long, want: long) -> void {
     if (got == want) { puts("ok " + name + "\n"); } else {
         fails = fails + 1;
-        puts("FAIL " + name + " got=" + tostring(got) + " want=" + tostring(want) + "\n");
+        puts("FAIL " + name + " got=" + got as str + " want=" + want as str + "\n");
     };
 };
 
@@ -78,7 +78,7 @@ def put(p: str, s: str) -> long {
 
 def slurp(p: str) -> str {
     let fd = sopen(p, O_RDONLY);
-    if (fd < 0) { return "ERR" + tostring(fd); };
+    if (fd < 0) { return "ERR" + fd as str; };
     let out = "";
     let more = true;
     while (more) {
@@ -163,7 +163,7 @@ def scenario_many() -> void {
     let i = 0;
     let bad = 0;
     while (i < n) {
-        let name = "/m/file_with_a_longish_name_" + tostring(i);
+        let name = "/m/file_with_a_longish_name_" + i as str;
         let fd = sopen(name, O_WRONLY | O_CREAT | O_EXCL);
         if (fd < 0) { bad = bad + 1; } else { ulib.close(fd); };
         i = i + 1;
@@ -174,7 +174,7 @@ def scenario_many() -> void {
     let r = 0;
     i = 0;
     while (i < n) {
-        if (i % 2 == 0) { r = r + sunlink("/m/file_with_a_longish_name_" + tostring(i)); };
+        if (i % 2 == 0) { r = r + sunlink("/m/file_with_a_longish_name_" + i as str); };
         i = i + 1;
     };
     check("unlinked evens", r, 0);
@@ -184,14 +184,14 @@ def scenario_many() -> void {
     check("first odd", access("/m/file_with_a_longish_name_1"), 0);
     i = 0;
     while (i < n) {
-        if (i % 2 == 0) { let fd = sopen("/m/file_with_a_longish_name_" + tostring(i), O_WRONLY | O_CREAT); if (fd >= 0) { ulib.close(fd); }; };
+        if (i % 2 == 0) { let fd = sopen("/m/file_with_a_longish_name_" + i as str, O_WRONLY | O_CREAT); if (fd >= 0) { ulib.close(fd); }; };
         i = i + 1;
     };
     check("count after recreate", len(names("/m")), n);
     check("rmdir busy", rmdir("/m"), ENOTEMPTY);
     i = 0;
     r = 0;
-    while (i < n) { r = r + sunlink("/m/file_with_a_longish_name_" + tostring(i)); i = i + 1; };
+    while (i < n) { r = r + sunlink("/m/file_with_a_longish_name_" + i as str); i = i + 1; };
     check("removed all", r, 0);
     check("rmdir /m", rmdir("/m"), 0);
 };
@@ -273,7 +273,7 @@ def scenario_rename() -> void {
 
 def fill(buf: [byte], tag: long) -> void {
     let i = 0;
-    while (i < len(buf)) { buf[i] = (i * 7 + tag) & 255; i = i + 1; };
+    while (i < len(buf)) { buf[i] = ((i * 7 + tag) & 255) as byte; i = i + 1; };
 };
 
 def scenario_big() -> void {
@@ -335,7 +335,7 @@ def scenario_inodes() -> void {
     let made = 0;
     let last = 0;
     while (i < 4300) {
-        let fd = sopen("/i/n" + tostring(i), O_WRONLY | O_CREAT);
+        let fd = sopen("/i/n" + i as str, O_WRONLY | O_CREAT);
         if (fd >= 0) { made = made + 1; ulib.close(fd); } else { last = fd; };
         i = i + 1;
     };
@@ -343,7 +343,7 @@ def scenario_inodes() -> void {
     check("then ENOSPC", last, -28);
     check("listing matches", len(names("/i")), made);
     i = 0;
-    while (i < 4300) { if (sunlink("/i/n" + tostring(i)) == 0) { made = made - 1; }; i = i + 1; };
+    while (i < 4300) { if (sunlink("/i/n" + i as str) == 0) { made = made - 1; }; i = i + 1; };
     check("all removed", made, 0);
     check("rmdir /i", rmdir("/i"), 0);
     check("inodes free again", put("/again", "x"), 0);
@@ -406,7 +406,7 @@ def sum_file(p: str, show: bool) -> void {
     ulib.close(fd);
     check("image file " + p + " consistent", s1, s2);
     checkb("image file " + p + " is non-empty", total > 0);
-    if (show) { puts("sum " + tostring(s1) + " size " + tostring(total) + "\n"); };
+    if (show) { puts("sum " + s1 as str + " size " + total as str + "\n"); };
 };
 
 def scenario_image(show: bool) -> void {
@@ -517,4 +517,4 @@ else if (a[1] == "fdops") { scenario_fdops(); }
 else if (a[1] == "stress") { scenario_stress(if (len(a) > 2) { num(a[2]) } else { 100000 }, len(a) > 3); }
 else if (a[1] == "image") { scenario_image(len(a) > 2); }
 else { puts("fstest: unknown scenario\n"); exit(2); };
-puts("done fails=" + tostring(fails) + "\n");
+puts("done fails=" + fails as str + "\n");

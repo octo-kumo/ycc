@@ -10,7 +10,7 @@ const STACK_VA = 8384512;
 
 def le64(b: [byte], v: long) -> [byte] {
     let i = 0;
-    while (i < 8) { b += (v >>> (i * 8)) & 255; i = i + 1; };
+    while (i < 8) { b += ((v >>> (i * 8)) & 255) as byte; i = i + 1; };
     b
 };
 
@@ -34,20 +34,20 @@ def ring3_code() -> [byte] {
 };
 
 kernel.init();
-print("syscall entry: " + tostring(kernel.syscall_entry_addr() != 0));
-print("user code page: " + tostring(kernel.vm_map(kernel.vm_current(), CODE_VA, kernel.page_alloc(), kernel.PTE_U | kernel.PTE_W)));
-print("user stack page: " + tostring(kernel.vm_map(kernel.vm_current(), STACK_VA, kernel.page_alloc(), kernel.PTE_U | kernel.PTE_W)));
+print("syscall entry: " + (kernel.syscall_entry_addr() != 0) as str);
+print("user code page: " + kernel.vm_map(kernel.vm_current(), CODE_VA, kernel.page_alloc(), kernel.PTE_U | kernel.PTE_W) as str);
+print("user stack page: " + kernel.vm_map(kernel.vm_current(), STACK_VA, kernel.page_alloc(), kernel.PTE_U | kernel.PTE_W) as str);
 
 // A second, unmapped virtual address must be refused to the program: the U/S
 // bit is checked at every level of the walk, and the kernel's own mapping is
 // supervisor-only.
-print("kernel memory is not the user's: " + tostring(kernel.vm_translate(kernel.vm_current(), 1048576) == 1048576));
+print("kernel memory is not the user's: " + (kernel.vm_translate(kernel.vm_current(), 1048576) == 1048576) as str);
 
 let code = ring3_code();
 let code_phys = kernel.vm_translate(kernel.vm_current(), CODE_VA);
 let i = 0;
 while (i < len(code)) { kernel.poke8(code_phys + i, code[i]); i = i + 1; };
-print("bytes in place: " + tostring(kernel.peek8(code_phys) == 184));
+print("bytes in place: " + (kernel.peek8(code_phys) == 184) as str);
 puts("entering ring 3\n");
 kernel.enter_user(CODE_VA, STACK_VA + 4096 - 16, 514);
 puts("unreachable\n");

@@ -19,7 +19,7 @@ def make_chunk() -> str {
 };
 
 def run() -> long {
-    let path = "std_io_bench_" + tostring(syscall(39)) + ".dat";
+    let path = "std_io_bench_" + syscall(39) as str + ".dat";
     let chunk = bytes(make_chunk());
     let size = len(chunk);
     let chunks = 32;

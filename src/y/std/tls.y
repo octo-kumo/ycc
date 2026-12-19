@@ -67,9 +67,9 @@ def hkdf_label(h: crypto.Hash, secret: [byte], label: str, ctx: [byte], n: long)
     let info: [byte] = [];
     info += crypto.be_bytes(n, 2);
     let l = bytes("tls13 " + label);
-    info += len(l);
+    info += len(l) as byte;
     info += l;
-    info += len(ctx);
+    info += len(ctx) as byte;
     info += ctx;
     crypto.hkdf_expand(h, secret, info, n)
 };
@@ -111,7 +111,7 @@ def nonce(iv: [byte], seq: long) -> [byte] {
     n += iv;
     let i = 0;
     while (i < 8) {
-        n[11 - i] = n[11 - i] ^ ((seq >>> (8 * i)) & 255);
+        n[11 - i] = (n[11 - i] ^ ((seq >>> (8 * i)) & 255)) as byte;
         i = i + 1;
     };
     n
@@ -138,7 +138,7 @@ def write_all(c: Conn, data: [byte]) -> bool {
 // A plaintext record (the ClientHello, a ChangeCipherSpec).
 def write_plain(c: Conn, typ: long, payload: [byte], legacy: long) -> bool {
     let r: [byte] = [];
-    r += typ;
+    r += typ as byte;
     r += crypto.be_bytes(legacy, 2);
     r += crypto.be_bytes(len(payload), 2);
     r += payload;
@@ -148,12 +148,12 @@ def write_plain(c: Conn, typ: long, payload: [byte], legacy: long) -> bool {
 // Seal one record, never retaining the sender's buffer.
 def write_record(c: Conn, typ: long, data: [byte], offset: long, n: long) -> bool {
     let inner = data[offset:offset + n];
-    inner += typ;
+    inner += typ as byte;
     let aad: [byte] = [23, 3, 3];
     aad += crypto.be_bytes(len(inner) + 16, 2);
     let sealed = seal(c.suite, c.wkey, nonce(c.wiv, c.wseq), aad, inner);
     if let crypto.Failure err = sealed { return fail(c, err.error.message, err.error.code); };
-    let ciphertext: crypto.Bytes = sealed;
+    let ciphertext = sealed as crypto.Bytes;
     aad += ciphertext.value;
     c.wseq += 1;
     write_all(c, aad)
@@ -174,7 +174,7 @@ def read_record(c: Conn) -> Rec {
         fail(c, "TLS record header", err.error.code);
         return none_r;
     };
-    let head: io.Bytes = h;
+    let head = h as io.Bytes;
     let header = head.value;
     let typ: long = header[0];
     let size = header[3] * 256 + header[4];
@@ -187,7 +187,7 @@ def read_record(c: Conn) -> Rec {
         fail(c, "TLS record body", err.error.code);
         return none_r;
     };
-    let data: io.Bytes = payload;
+    let data = payload as io.Bytes;
     let body = data.value;
     if (len(c.rkey) > 0 && typ != 23 && typ != 20) {
         fail(c, "unexpected plaintext TLS record");
@@ -200,7 +200,7 @@ def read_record(c: Conn) -> Rec {
             return none_r;
         };
         c.rseq += 1;
-        let decoded: crypto.Bytes = plain;
+        let decoded = plain as crypto.Bytes;
         let p = decoded.value;
         let i = len(p) - 1;
         while (i >= 0 && p[i] == 0) { i = i - 1; };
@@ -221,7 +221,7 @@ def alert_text(body: [byte]) -> str {
     else if (body[1] == 42 || body[1] == 43 || body[1] == 44 || body[1] == 45 || body[1] == 46) { "the server rejected a certificate" }
     else if (body[1] == 70) { "the server does not speak TLS 1.3 (protocol_version)" }
     else if (body[1] == 112) { "the server knows no such name (unrecognized_name)" }
-    else { "the server sent alert " + tostring(body[1]) }
+    else { "the server sent alert " + body[1] as str }
 };
 
 // The next handshake message (one may span records, a record hold
@@ -252,7 +252,7 @@ def u16(v: long) -> [byte] { crypto.be_bytes(v, 2) };
 
 def vec8(b: [byte]) -> [byte] {
     let o: [byte] = [];
-    o += len(b);
+    o += len(b) as byte;
     o += b;
     o
 };
@@ -273,7 +273,7 @@ def ext(typ: long, data: [byte]) -> [byte] {
 
 def hs_msg(typ: long, body: [byte]) -> [byte] {
     let o: [byte] = [];
-    o += typ;
+    o += typ as byte;
     o += crypto.be_bytes(len(body), 3);
     o += body;
     o
@@ -407,7 +407,7 @@ def connect(host: str, port: long, options?: Opts) -> ConnResult {
     if (len(alpn) > 255) { return io.error("ALPN protocol", io.INVALID); };
     let result = net.connect(host, port, secs);
     if let io.Err err = result { return err; };
-    let opened: net.Connected = result;
+    let opened = result as net.Connected;
     let s = opened.value;
     let c: Conn = {
         socket: s, src: net.reader(s), dst: net.writer(s), problem: none,
@@ -426,11 +426,11 @@ def connect(host: str, port: long, options?: Opts) -> ConnResult {
 def handshake(c: Conn, o: Opts, alpn: str) -> bool {
     let random = crypto.random_bytes(96);
     if let crypto.Failure err = random { return fail(c, err.error.message, err.error.code); };
-    let entropy: crypto.Bytes = random;
+    let entropy = random as crypto.Bytes;
     let priv = entropy.value[0:32];
     let key = crypto.x25519_base(priv);
     if let crypto.Failure err = key { return fail(c, err.error.message, err.error.code); };
-    let pub: crypto.Bytes = key;
+    let pub = key as crypto.Bytes;
     let sid = entropy.value[32:64];
     let ch = client_hello(c.host, entropy.value[64:96], sid, pub.value, alpn);
     let tr: [byte] = [];
@@ -444,7 +444,7 @@ def handshake(c: Conn, o: Opts, alpn: str) -> bool {
     let h = suite_hash(c.suite);
     let exchange = crypto.x25519(priv, spub);
     if let crypto.Failure err = exchange { return fail(c, err.error.message, err.error.code); };
-    let shared: crypto.Bytes = exchange;
+    let shared = exchange as crypto.Bytes;
     let early = crypto.hkdf_extract(h, [], zeros(h.size));
     let empty: [byte] = [];
     let hsec = crypto.hkdf_extract(h, derive(h, early, "derived", empty), shared.value);
@@ -494,7 +494,7 @@ def handshake(c: Conn, o: Opts, alpn: str) -> bool {
             if (!verified) { return fail(c, "the server proved no certificate"); };
             done = true;
         } else {
-            return fail(c, "an unexpected handshake message " + tostring(m.typ));
+            return fail(c, "an unexpected handshake message " + m.typ as str);
         };
         tr += m.raw;
     };
@@ -608,7 +608,7 @@ def post_handshake(c: Conn) -> bool {
                 set_write(c, hkdf_label(h, c.wsecret, "traffic upd", [], h.size));
             };
         } else if (typ != 4) {
-            return fail(c, "an unexpected handshake message " + tostring(typ));
+            return fail(c, "an unexpected handshake message " + typ as str);
         };
     };
     true

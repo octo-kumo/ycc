@@ -39,7 +39,7 @@ def audit_reject(name: str, f: str) {
     let c = yc.compile(yc.CYCC, [], f, b, 60);
     fs.remove_file(b);
     yt.check(name + " (both reject malformed input)", r.code == 1 && c.code != 0,
-        "expected both compilers to reject (refec=" + tostring(r.code) + " copycompileec=" + tostring(c.code) + ")");
+        "expected both compilers to reject (refec=" + r.code as str + " copycompileec=" + c.code as str + ")");
 };
 
 def audit() -> [yt.Case] {
@@ -91,12 +91,12 @@ def unit(name: str, f: str) {
     if (o.code == 0) {
         yt.pass(name);
     } else if (o.timed_out) {
-        yt.fail(name, "hung (" + tostring(20 * yt.SCALE) + "s timeout) -- re-examine, do not skiplist");
+        yt.fail(name, "hung (" + (20 * yt.SCALE) as str + "s timeout) -- re-examine, do not skiplist");
     } else if (o.out.contains("out of memory")) {
         yt.fail(name, "out of memory under the cap -- a memory regression, do not raise the cap blindly");
     } else {
         let t = o.out;
-        yt.fail(name, "exit=" + tostring(o.code) + ": " + yt.clip(if (t.length > 200) { t[t.length - 200:] } else { t }, 200));
+        yt.fail(name, "exit=" + o.code as str + ": " + yt.clip(if (t.length > 200) { t[t.length - 200:] } else { t }, 200));
     };
 };
 
@@ -120,10 +120,10 @@ def native_example(name: str, f: str) {
     fs.remove_file(b);
     let ref = yc.ref_run(f, "", 10);
     if (built.code > 1) {
-        yt.fail(name, "ycc-built binary exited " + tostring(built.code) + " (crash?): " + yt.clip(built.out, 200));
+        yt.fail(name, "ycc-built binary exited " + built.code as str + " (crash?): " + yt.clip(built.out, 200));
     } else {
-        yt.check(name, built.out == ref.out, "REF(ec=" + tostring(ref.code) + "): " + yt.clip(ref.out, 200)
-            + " / BUILT(ec=" + tostring(built.code) + "): " + yt.clip(built.out, 200));
+        yt.check(name, built.out == ref.out, "REF(ec=" + ref.code as str + "): " + yt.clip(ref.out, 200)
+            + " / BUILT(ec=" + built.code as str + "): " + yt.clip(built.out, 200));
     };
 };
 

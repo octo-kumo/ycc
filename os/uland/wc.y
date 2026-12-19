@@ -19,9 +19,9 @@ def count(b: [byte], name: str) -> void {
         k = k + 1;
     };
     let cols: [str] = [];
-    if (show_l) { cols += tostring(lines); };
-    if (show_w) { cols += tostring(words); };
-    if (show_c) { cols += tostring(len(b)); };
+    if (show_l) { cols += lines as str; };
+    if (show_w) { cols += words as str; };
+    if (show_c) { cols += len(b) as str; };
     if (name != "") { cols += name; };
     puts(join(cols, " ") + "\n");
 };

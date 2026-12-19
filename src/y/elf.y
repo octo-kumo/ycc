@@ -206,12 +206,12 @@ def elf_debug(code_off: long, codesz: long, ro_len: long, filesz: long, bss_vadd
 def push_sym(out: [byte], name_off: long, sy: ElfSym, bss_idx: long, text_addr: long, bss_addr: long, bind: long) -> [byte] {
     out = push_le32(out, name_off);
     if (sy.sec == 0) {
-        out += elfenc.byte_of(bind * 16 + 2, 0);
+        out += elfenc.byte_of(bind * 16 + 2, 0) as byte;
         out += 0;
         out = push_le16(out, 1);
         out = push_le64(out, text_addr + sy.off);
     } else {
-        out += elfenc.byte_of(bind * 16 + 1, 0);
+        out += elfenc.byte_of(bind * 16 + 1, 0) as byte;
         out += 0;
         out = push_le16(out, bss_idx);
         out = push_le64(out, bss_addr + sy.off);
@@ -259,28 +259,28 @@ def push_bytes(out: [byte], bytes: [byte]) -> [byte] {
 };
 
 def push_le16(out: [byte], v: long) -> [byte] {
-    out += elfenc.byte_of(v, 0);
-    out += elfenc.byte_of(v, 1);
+    out += elfenc.byte_of(v, 0) as byte;
+    out += elfenc.byte_of(v, 1) as byte;
     out
 };
 
 def push_le32(out: [byte], v: long) -> [byte] {
-    out += elfenc.byte_of(v, 0);
-    out += elfenc.byte_of(v, 1);
-    out += elfenc.byte_of(v, 2);
-    out += elfenc.byte_of(v, 3);
+    out += elfenc.byte_of(v, 0) as byte;
+    out += elfenc.byte_of(v, 1) as byte;
+    out += elfenc.byte_of(v, 2) as byte;
+    out += elfenc.byte_of(v, 3) as byte;
     out
 };
 
 def push_le64(out: [byte], v: long) -> [byte] {
-    out += elfenc.byte_of(v, 0);
-    out += elfenc.byte_of(v, 1);
-    out += elfenc.byte_of(v, 2);
-    out += elfenc.byte_of(v, 3);
-    out += elfenc.byte_of(v, 4);
-    out += elfenc.byte_of(v, 5);
-    out += elfenc.byte_of(v, 6);
-    out += elfenc.byte_of(v, 7);
+    out += elfenc.byte_of(v, 0) as byte;
+    out += elfenc.byte_of(v, 1) as byte;
+    out += elfenc.byte_of(v, 2) as byte;
+    out += elfenc.byte_of(v, 3) as byte;
+    out += elfenc.byte_of(v, 4) as byte;
+    out += elfenc.byte_of(v, 5) as byte;
+    out += elfenc.byte_of(v, 6) as byte;
+    out += elfenc.byte_of(v, 7) as byte;
     out
 };
 

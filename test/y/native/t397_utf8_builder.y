@@ -1,5 +1,5 @@
 // utf8.Builder: pushes append in place and allocate nothing per glyph; build
-// makes the one str. Checked against chr/utf8.chr/tostring.
+// makes the one str. Checked against chr/utf8.chr/as str.
 import utf8;
 let sb = utf8.builder();
 utf8.push_str(sb, "x=");
@@ -19,7 +19,7 @@ utf8.push_cp(sb, -1);
 utf8.push_cp(sb, 0x110000);
 let s = utf8.build(sb);
 print(s);
-print(s == "x=0 " + tostring(-9223372036854775807 - 1) + " 9223372036854775807 -105!A" + utf8.chr(0xe9) + utf8.chr(0x2588) + utf8.chr(0x1F600));
+print(s == "x=0 " + (-9223372036854775807 - 1) as str + " 9223372036854775807 -105!A" + utf8.chr(0xe9) + utf8.chr(0x2588) + utf8.chr(0x1F600));
 print(len(s));
 utf8.push_str(sb, "!");
 print(len(utf8.build(sb)));

@@ -68,6 +68,8 @@ print(one("match x { A => 1 }"));
 print(one("spawn { 1 }"));
 print(one("let m = mutex(); lock m { }"));
 print(one("self.x"));
+print(one("convert str to Color = parse;"));
+print(one("convert(x) to byte;"));
 
 // ── comments: tokenize throws these away ────────────────────────────────
 print(one("// a line comment"));
@@ -143,7 +145,7 @@ let sps = scan.scan(multi);
 foreach (s in sps) {
     // no `continue` in Y either, so the test is the condition
     if (s.off != s.end) {
-        print(scan.kind_name(s.kind) + " @" + tostring(s.line) + ":" + tostring(s.col));
+        print(scan.kind_name(s.kind) + " @" + s.line as str + ":" + s.col as str);
     };
 }
 
@@ -151,7 +153,7 @@ foreach (s in sps) {
 let uni = "let s = \"café\"; let t = 1;";
 let us = scan.scan(uni);
 foreach (s in us) {
-    print(scan.kind_name(s.kind) + " @" + tostring(s.line) + ":" + tostring(s.col));
+    print(scan.kind_name(s.kind) + " @" + s.line as str + ":" + s.col as str);
 }
 
 // line_starts / off_at: the table that recovers byte offsets, which Tok does

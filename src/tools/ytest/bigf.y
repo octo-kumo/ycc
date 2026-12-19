@@ -417,7 +417,7 @@ def decimal(n: [long]) -> str {
         let q = bn_div_small(v, 1000000000, inexact);
         // the remainder: v - q * 10^9, below 2^30
         let r = bn_sub(v, bn_mul(q, bn_from(1000000000)));
-        parts *= tostring(if (r.length == 0) { 0 } else { r[0] });
+        parts *= if (r.length == 0) { 0 } else { r[0] } as str;
         v = q;
     };
     let s = parts[0];

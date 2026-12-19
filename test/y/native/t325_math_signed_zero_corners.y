@@ -111,8 +111,8 @@ print("atan2(+1, +0) ", bits(math.atan2(1.0, 0.0)), "   want +pi/2 ", bits(math.
 print("atan2(-1, +0) ", bits(math.atan2(0 - 1.0, 0.0)), "   want -pi/2 ", bits(0.0 - math.pi / 2.0));
 print("atan2(+1, -1) ", bits(math.atan2(1.0, 0 - 1.0)), "   want 3pi/4 ");
 print("atan2(-1, -1) ", bits(math.atan2(0 - 1.0, 0 - 1.0)), "   want -3pi/4 ");
-print("atan2(inf, -inf) ", tostring(math.atan2(math.inf, 0 - math.inf)), "   want 3pi/4");
-print("atan2(-inf, -inf) ", tostring(math.atan2(0 - math.inf, 0 - math.inf)), "   want -3pi/4");
+print("atan2(inf, -inf) ", math.atan2(math.inf, 0 - math.inf) as str, "   want 3pi/4");
+print("atan2(-inf, -inf) ", math.atan2(0 - math.inf, 0 - math.inf) as str, "   want -3pi/4");
 
 print("");
 print("── hypot, an infinity beside a NaN ──");
@@ -164,8 +164,8 @@ print("  glibc answers, and so does this:                      89036043817725370
 let wide_bad = 0;
 let w = 0;
 while (w < 20) {
-    let big = 1.5206628784236626e+287 * (1.0 + 0.031 * w);
-    let small = big * (1.0 - 0.087 * w) * 1e-5;
+    let big = 1.5206628784236626e+287 * (1.0 + 0.031 * w as float);
+    let small = big * (1.0 - 0.087 * w as float) * 1e-5;
     let h = math.hypot(small, big);
     // hypot(small, big) is above big and below big*(1+1e-4): the correction is
     // (small/big)^2/2, which for a ratio of 1e-5 is 5e-11.

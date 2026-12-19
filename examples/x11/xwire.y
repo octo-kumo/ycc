@@ -82,18 +82,18 @@ def fail(where: str, msg: str) -> long {
 // for, so these are correct for the rest of the session.
 let op_: long = 0;                     // current write cursor into `ob`
 
-def w8(v: long) -> long { ob[op_] = v & 255; op_ = op_ + 1; 0 };
+def w8(v: long) -> long { ob[op_] = v as byte; op_ = op_ + 1; 0 };
 def w16(v: long) -> long {
-    ob[op_] = v & 255;
-    ob[op_ + 1] = (v >> 8) & 255;
+    ob[op_] = v as byte;
+    ob[op_ + 1] = ((v >> 8) & 255) as byte;
     op_ = op_ + 2;
     0
 };
 def w32(v: long) -> long {
-    ob[op_] = v & 255;
-    ob[op_ + 1] = (v >> 8) & 255;
-    ob[op_ + 2] = (v >> 16) & 255;
-    ob[op_ + 3] = (v >> 24) & 255;
+    ob[op_] = v as byte;
+    ob[op_ + 1] = ((v >> 8) & 255) as byte;
+    ob[op_ + 2] = ((v >> 16) & 255) as byte;
+    ob[op_ + 3] = ((v >> 24) & 255) as byte;
     op_ = op_ + 4;
     0
 };
@@ -169,7 +169,7 @@ def read_cookie() -> long {
     let dlen = (authb[at + nl] * 256) + authb[at + nl + 1];      // BIG-endian
     let p = at + nl + 2;
     if (dlen <= 0 || dlen > 32 || p + dlen > got) {
-        return fail("XAUTHORITY", "cookie data length " + tostring(dlen)
+        return fail("XAUTHORITY", "cookie data length " + dlen as str
                     + " is not sane")
     };
     cookie_n = dlen;
@@ -213,16 +213,16 @@ def connect_x() -> long {
     let result = if (disp_host != "") {
         net.connect(disp_host, X_TCP_PORT + disp_num, 3)
     } else {
-        ipc.connect("/tmp/.X11-unix/X" + tostring(disp_num))
+        ipc.connect("/tmp/.X11-unix/X" + disp_num as str)
     };
     if let io.Err err = result {
-        return fail("connect", err.error.operation + " failed, errno " + tostring(0 - err.error.code))
+        return fail("connect", err.error.operation + " failed, errno " + (0 - err.error.code) as str)
     };
-    let c: net.Connected = result;
+    let c = result as net.Connected;
     if (disp_host == "") {
         if let some(err) = net.set_timeout(c.value, 3) {
             net.close(c.value);
-            return fail("connect", err.operation + " failed, errno " + tostring(0 - err.code))
+            return fail("connect", err.operation + " failed, errno " + (0 - err.code) as str)
         };
     };
     peer = some(c.value);
@@ -254,9 +254,9 @@ def send_all(n: long) -> long {
     while (left > 0) {
         let w = net.write(peer!, ob, off, left);
         if (w < 0) {
-            return fail("send", "sendto failed after " + tostring(off)
-                        + " of " + tostring(n) + " bytes, errno "
-                        + tostring(0 - w))
+            return fail("send", "sendto failed after " + off as str
+                        + " of " + n as str + " bytes, errno "
+                        + (0 - w) as str)
         };
         if (w < left) { short_sends = short_sends + 1 };
         off = off + w;
@@ -275,12 +275,12 @@ def read_exact(n: long) -> long {
     while (got < n) {
         let r = net.read(peer!, ib, got, n - got);
         if (r < 0) {
-            return fail("recv", "read failed after " + tostring(got) + " of "
-                        + tostring(n) + " bytes, errno " + tostring(0 - r))
+            return fail("recv", "read failed after " + got as str + " of "
+                        + n as str + " bytes, errno " + (0 - r) as str)
         };
         if (r == 0) {
             return fail("recv", "the server closed the connection after "
-                        + tostring(got) + " of " + tostring(n) + " bytes")
+                        + got as str + " of " + n as str + " bytes")
         };
         if (r < n - got) { short_reads = short_reads + 1 };
         got = got + r
@@ -354,12 +354,12 @@ def x_setup() -> long {
         let named = if status == 2 { " (further authentication required)" }
                     else { "" };
         return fail("setup", "the X server refused the connection: status "
-                    + tostring(status) + named + " protocol " + tostring(major)
-                    + "." + tostring(r16(ib, 4)) + ", reason length "
-                    + tostring(rl) + (if reason == "" { "" } else { ": " + reason }))
+                    + status as str + named + " protocol " + major as str
+                    + "." + r16(ib, 4) as str + ", reason length "
+                    + rl as str + (if reason == "" { "" } else { ": " + reason }))
     };
     if (major != 11) {
-        return fail("setup", "server speaks protocol " + tostring(major)
+        return fail("setup", "server speaks protocol " + major as str
                     + ", not 11")
     };
 
@@ -437,7 +437,7 @@ def x_reply_name(op: long) -> str {
     else if (op == OP_CREATE_GC) { "CreateGC" }
     else if (op == OP_PUT_IMAGE) { "PutImage" }
     else if (op == OP_GET_IMAGE) { "GetImage" }
-    else { "opcode " + tostring(op) }
+    else { "opcode " + op as str }
 };
 
 // x_error: decode an X11 error reply, which is 32 bytes of
@@ -451,7 +451,7 @@ def x_error(where: str) -> long {
     let bad = r32(ib, 4);
     let major = ib[10];          // NOT ib[8]: bytes 8..9 are the MINOR opcode
     fail(where, "the X server rejected " + x_reply_name(major)
-         + " (error code " + tostring(code) + ", sequence " + tostring(seq)
+         + " (error code " + code as str + ", sequence " + seq as str
          + ", bad value 0x" + gfx.hex64(bad) + ")")
 };
 
@@ -526,9 +526,9 @@ def put_image_band(pm: long, gc: long, y0: long, rows: long) -> long {
         let x = 0;
         while (x < w) {
             let c = gfx.get(x, y0 + r);
-            ob[d] = c & 255;                // blue
-            ob[d + 1] = (c >> 8) & 255;     // green
-            ob[d + 2] = (c >> 16) & 255;    // red
+            ob[d] = c as byte;                // blue
+            ob[d + 1] = ((c >> 8) & 255) as byte;     // green
+            ob[d + 2] = ((c >> 16) & 255) as byte;    // red
             ob[d + 3] = 0;                  // the unused byte
             d = d + 4;
             x = x + 1
@@ -570,12 +570,12 @@ def get_image_band(pm: long, y0: long, rows: long, h: long) -> long {
     if (ib[0] == 0) { return x_error("GetImage") };
     if (ib[0] != 1) {
         return fail("protocol", "GetImage did not get a reply (type "
-                    + tostring(ib[0]) + ")")
+                    + ib[0] as str + ")")
     };
     let n = r32(ib, 4) * 4;
     if (n < data_len) {
-        return fail("GetImage", "the server returned " + tostring(n)
-                    + " bytes for a band that needs " + tostring(data_len))
+        return fail("GetImage", "the server returned " + n as str
+                    + " bytes for a band that needs " + data_len as str)
     };
     e = read_exact(data_len);
     if (e < 0) { return e };
@@ -617,16 +617,16 @@ def verify() -> long {
     gfx.stats_scan(scene.W, scene.H);
     let local_d = fnv_local();
 
-    print("x11: connected to DISPLAY :" + tostring(disp_num) + " ("
-        + tostring(root_w) + "x" + tostring(root_h) + ", vendor " + vendor
+    print("x11: connected to DISPLAY :" + disp_num as str + " ("
+        + root_w as str + "x" + root_h as str + ", vendor " + vendor
         + ")");
-    print("x11: cookie " + tostring(cookie_n) + " bytes from "
+    print("x11: cookie " + cookie_n as str + " bytes from "
         + env_get("XAUTHORITY"));
     print("x11: root window 0x" + gfx.hex64(root) + "  depth "
-        + tostring(root_depth) + "  " + tostring(bpp) + "bpp  byte order "
+        + root_depth as str + "  " + bpp as str + "bpp  byte order "
         + (if image_byte_order == 0 { "LSBFirst" } else { "MSBFirst" }));
-    print("x11: local image " + tostring(scene.W) + "x" + tostring(scene.H)
-        + ", " + tostring(el) + " element pixels, digest "
+    print("x11: local image " + scene.W as str + "x" + scene.H as str
+        + ", " + el as str + " element pixels, digest "
         + gfx.digest_hex(local_d));
 
     // A pixmap and a GC to draw through.
@@ -688,12 +688,12 @@ def verify() -> long {
 
     let server_d = h;
     let same = server_d == local_d;
-    print("x11: bands of " + tostring(BAND_ROWS) + " rows ("
-        + tostring(scene.W * BAND_ROWS * 4) + " B each, under the "
-        + tostring(max_req_units * 4) + " B request limit)");
+    print("x11: bands of " + BAND_ROWS as str + " rows ("
+        + (scene.W * BAND_ROWS * 4) as str + " B each, under the "
+        + (max_req_units * 4) as str + " B request limit)");
     print("x11: read back from the server, digest " + gfx.digest_hex(server_d));
-    print("x11: short reads " + tostring(short_reads) + ", short sends "
-        + tostring(short_sends));
+    print("x11: short reads " + short_reads as str + ", short sends "
+        + short_sends as str);
     xclose();
 
     if (same) {
@@ -767,8 +767,8 @@ def show() -> long {
     e = x_expect_silence("MapWindow");
     if (e < 0) { xclose(); return report_failure() };
 
-    print("x11: window 0x" + gfx.hex64(win) + " mapped, " + tostring(scene.W)
-        + "x" + tostring(scene.H) + ", " + tostring(el) + " element pixels, "
+    print("x11: window 0x" + gfx.hex64(win) + " mapped, " + scene.W as str
+        + "x" + scene.H as str + ", " + el as str + " element pixels, "
         + "digest " + gfx.digest_hex(gfx.digest(scene.W, scene.H)));
 
     // Hold the connection open, or the window disappears the instant we close
@@ -815,31 +815,31 @@ def probe() -> long {
     e = x_setup();
     if (e < 0) { return report_failure() };
     print("x11 probe: the server's connection-setup reply");
-    print("  cookie       " + tostring(cookie_n) + " bytes from "
+    print("  cookie       " + cookie_n as str + " bytes from "
         + env_get("XAUTHORITY"));
-    print("  release      " + tostring(r32(ib, 0)));
+    print("  release      " + r32(ib, 0) as str);
     print("  id-base      0x" + gfx.hex64(r32(ib, 4)));
     print("  id-mask      0x" + gfx.hex64(r32(ib, 8)));
     print("  vendor       " + vendor + "  (length "
-        + tostring(r16(ib, 16)) + ")");
-    print("  max-request  " + tostring(r16(ib, 18)) + " units = "
-        + tostring(r16(ib, 18) * 4) + " bytes");
-    print("  screens      " + tostring(ib[20]) + "   pixmap formats "
-        + tostring(ib[21]));
-    print("  byte order   " + tostring(ib[22])
+        + r16(ib, 16) as str + ")");
+    print("  max-request  " + r16(ib, 18) as str + " units = "
+        + (r16(ib, 18) * 4) as str + " bytes");
+    print("  screens      " + ib[20] as str + "   pixmap formats "
+        + ib[21] as str);
+    print("  byte order   " + ib[22] as str
         + " (0 = LSBFirst, 1 = MSBFirst)");
-    print("  scanline pad " + tostring(ib[25]) + "   min/max keycode "
-        + tostring(ib[26]) + "/" + tostring(ib[27]));
-    print("  root         0x" + gfx.hex64(root) + "  " + tostring(root_w)
-        + "x" + tostring(root_h) + "  depth " + tostring(root_depth));
+    print("  scanline pad " + ib[25] as str + "   min/max keycode "
+        + ib[26] as str + "/" + ib[27] as str);
+    print("  root         0x" + gfx.hex64(root) + "  " + root_w as str
+        + "x" + root_h as str + "  depth " + root_depth as str);
     let fo = 32 + r16(ib, 16);
     while (fo % 4 != 0) { fo = fo + 1 };
     let f = 0;
     while (f < ib[21]) {
         let o = fo + f * 8;
-        print("  format " + tostring(f) + ": depth " + tostring(ib[o])
-            + "  bpp " + tostring(ib[o + 1]) + "  pad "
-            + tostring(ib[o + 2]));
+        print("  format " + f as str + ": depth " + ib[o] as str
+            + "  bpp " + ib[o + 1] as str + "  pad "
+            + ib[o + 2] as str);
         f = f + 1
     };
     xclose();

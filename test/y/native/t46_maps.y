@@ -31,7 +31,7 @@ let e: {str => str} = {};
 print(e);
 e["hi"] = "there";
 print(e["hi"]!);
-print(tostring(e));
+print(e as str);
 
 // other hashable key types
 let n: {long => str} = {};

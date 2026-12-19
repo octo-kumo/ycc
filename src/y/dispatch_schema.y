@@ -28,6 +28,7 @@ const NATIVE_DISPATCH = [
     "slice|slice: Slice|gen_slice(st, slice)",
     "char|lit: Leaf|gen_lit(st, { k: K.num, v: lit.v, line: lit.line, col: lit.col })",
     "rectest|test: Narrow|gen_rectest(st, test)",
+    "cast convert|conversion: Narrow|gen_conversion(st, conversion)",
     "sliceassign|assign: SliceAssign|gen_sliceassign(st, assign)",
     "dotassign|assign: DotAssign|gen_dotassign(st, assign)",
     "store|store: Store|gen_store(st, store)",

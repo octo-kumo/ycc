@@ -7,7 +7,7 @@
 // gen_rec_field_str's last arm said so in a comment: "only gen_val_tostr_rax
 // walks them recursively" -- which is exactly what a field needs, so it now
 // loads the field and hands it to that walk, and the text matches what
-// tostring() gives for the same value. The other arms are unchanged in what
+// `as str` gives for the same value. The other arms are unchanged in what
 // they print; they just leave the string in %rax for one shared tail now.
 type A = { tag: long, v: long };
 type B = { tag: long, w: str };
@@ -30,12 +30,12 @@ print({ u: ub });
 print({ s: "s", n: 1, f: 0.5, t: false });
 // an aggregate nested two deep (array of arrays inside two records)
 print({ outer: { inner: [[1, 2], [3]] } });
-// and the field's own text is tostring() of the value
+// and the field's own text is `as str` of the value
 print(rec.r);
 print(rec.a);
 print(rec.m);
 print(rec.u);
-print(tostring(rec) == tostring({ m: { "k": 1 }, o: some(2), r: { x: 1 }, b: raw, a: [7, 8], s: "hi", n: 5, f: 1.5, t: true, u: ua }));
+print(rec as str == { m: { "k": 1 }, o: some(2), r: { x: 1 }, b: raw, a: [7, 8], s: "hi", n: 5, f: 1.5, t: true, u: ua } as str);
 // the fields still read as themselves
 print(rec.m["k"], " ", rec.o!, " ", rec.r.x, " ", rec.b[1], " ", rec.a[1], " ", len(rec.a));
 // records compare by identity (07-references.tex), so equal text is not ==;

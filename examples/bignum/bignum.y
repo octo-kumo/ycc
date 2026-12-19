@@ -39,11 +39,11 @@ def demo() -> long {
   // identical input.  A delta is also the more useful number: it is the cost
   // of the computation, not the cost of the process.
   let h0 = heap_used();
-  print(VER, " -- arbitrary-precision signed integers on ", tostring(bn.NLIMB),
-        " limbs of ", tostring(bn.BITS), " bits\n");
-  print("base 2^", tostring(bn.BITS), " = ", tostring(bn.BASE),
-        "; budget ", tostring(bn.NLIMB * bn.BITS), " bits = at most ",
-        tostring(bn.NLIMB * bn.BITS * 302 / 1000 + 1), " decimal digits\n");
+  print(VER, " -- arbitrary-precision signed integers on ", bn.NLIMB as str,
+        " limbs of ", bn.BITS as str, " bits\n");
+  print("base 2^", bn.BITS as str, " = ", bn.BASE as str,
+        "; budget ", (bn.NLIMB * bn.BITS) as str, " bits = at most ",
+        (bn.NLIMB * bn.BITS * 302 / 1000 + 1) as str, " decimal digits\n");
   print("");
   bn.bn_init();
 
@@ -63,11 +63,11 @@ def demo() -> long {
     bn.bn_add(bn.S_C, bn.S_A, bn.S_B);
     bn.bn_mul(bn.S_D, bn.S_A, bn.S_B);
     let rc = bn.bn_divmod(bn.S_E, bn.S_F, bn.S_A, bn.S_B);
-    print("    a=", tostring(a), " b=", tostring(b), "  a+b=", bn.bn_str(bn.S_C), " (long ", tostring(a + b), ")");
-    print("        a*b=", bn.bn_str(bn.S_D), " (long ", tostring(a * b), ")");
+    print("    a=", a as str, " b=", b as str, "  a+b=", bn.bn_str(bn.S_C), " (long ", (a + b) as str, ")");
+    print("        a*b=", bn.bn_str(bn.S_D), " (long ", (a * b) as str, ")");
     if (rc == 0) {
       print("        a/b=", bn.bn_str(bn.S_E), " a%b=", bn.bn_str(bn.S_F),
-            " (long ", tostring(a / b), ", ", tostring(a % b), ")")
+            " (long ", (a / b) as str, ", ", (a % b) as str, ")")
     };
     i = i + 1
   };
@@ -78,8 +78,8 @@ def demo() -> long {
   bn_from_pow2(bn.S_A, 64);
   bn_from_pow2(bn.S_B, 1000);
   bn_from_pow2(bn.S_F, 32);
-  print("    2^64      = ", bn.bn_str(bn.S_A), "   (", tostring(bn.bn_bits(bn.S_A)),
-        " bits, ", tostring(bn.bn_n(bn.S_A)), " limbs of ", tostring(bn.BITS), ")");
+  print("    2^64      = ", bn.bn_str(bn.S_A), "   (", bn.bn_bits(bn.S_A) as str,
+        " bits, ", bn.bn_n(bn.S_A) as str, " limbs of ", bn.BITS as str, ")");
   // Every mutator returns a STATUS, never a slot, so each result is read in
   // its own statement.  Nesting one inside bn_str() compiles, runs and prints
   // "0" -- the status read as slot 0, which is S_ZERO.
@@ -92,8 +92,8 @@ def demo() -> long {
   bn.bn_mod(bn.S_C, bn.S_A, bn.S_F);
   print("    2^64 mod 2^32 = ", bn.bn_str(bn.S_C));
   print("    2^1000    = ", bn.bn_str(bn.S_B));
-  print("               ", tostring(bn.bn_bits(bn.S_B)), " bits, ",
-        tostring(bn.bn_dec(bn.S_B)), " digits, ", tostring(bn.bn_n(bn.S_B)), " limbs");
+  print("               ", bn.bn_bits(bn.S_B) as str, " bits, ",
+        bn.bn_dec(bn.S_B) as str, " digits, ", bn.bn_n(bn.S_B) as str, " limbs");
   bn.bn_sub(bn.S_C, bn.S_ZERO, bn.S_B);
   bn.bn_add(bn.S_C, bn.S_C, bn.S_B);
   print("    -(2^1000) + 2^1000 = ", bn.bn_str(bn.S_C), "   (exactly zero: ",
@@ -106,7 +106,7 @@ def demo() -> long {
   // and neither does the product of the two factors (2^46 x 2^18 = 2^64).
   let n1 = "18446744073709551617";
   bn.from_dec(bn.S_A, n1);
-  print("    n1 = ", n1, "   = 2^64+1, ", tostring(bn.bn_bits(bn.S_A)),
+  print("    n1 = ", n1, "   = 2^64+1, ", bn.bn_bits(bn.S_A) as str,
         " bits -- past the largest signed long");
   // The outputs live in S_G/S_H/S_I because trial_divisor and pollard use
   // S_A..S_F as their own working slots: reading the first factor out of
@@ -114,22 +114,22 @@ def demo() -> long {
   let f = bn.S_G;
   let found = check.trial_divisor(f, n1);
   print("    trial division by 2,3,4,...   -> ", bn.bn_str(f), "   (found: ",
-        tostring(found), ")");
+        found as str, ")");
   bn.bn_div(bn.S_C, bn.S_A, f);
   bn.bn_mul(bn.S_D, f, bn.S_C);
   print("    check: factor * (n/factor) == n  ->  ",
         (bn.bn_cmp(bn.S_D, bn.S_A) == 0 ? "yes" : "NO"), ", the cofactor is ",
-        bn.bn_str(bn.S_C), " (", tostring(bn.bn_bits(bn.S_C)), " bits)");
+        bn.bn_str(bn.S_C), " (", bn.bn_bits(bn.S_C) as str, " bits)");
   let n2 = "9999999999999999999999999999999886878647";
   bn.from_dec(bn.S_A, n2);
   print("");
   print("    n2 = ", n2, "   = 1048573 * 9536770448981615967605498138899139");
-  print("          ", tostring(bn.bn_bits(bn.S_A)), " bits, ",
-        tostring(bn.bn_dec(bn.S_A)), " digits");
+  print("          ", bn.bn_bits(bn.S_A) as str, " bits, ",
+        bn.bn_dec(bn.S_A) as str, " digits");
   let g = bn.S_H;
   let found2 = check.pollard(g, n2, 2);
   print("    pollard rho, seed 2           -> ", bn.bn_str(g), "   (found: ",
-        tostring(found2), ")");
+        found2 as str, ")");
   bn.bn_div(bn.S_C, bn.S_A, g);
   bn.bn_mul(bn.S_D, g, bn.S_C);
   print("    check: factor * (n/factor) == n  ->  ", bn.bn_str(bn.S_D), "  (",
@@ -148,7 +148,7 @@ def demo() -> long {
   // route one: square and multiply, from the constant 2
   let rc = bn.bn_powmod(bn.S_D, bn.S_TWO, 1000, bn.S_C);
   print("    2^1000 mod 1000000007, by square-and-multiply  = ", bn.bn_str(bn.S_D),
-        "   (rc ", tostring(rc), ")");
+        "   (rc ", rc as str, ")");
   // route two: 1000 modular doublings of a running product
   bn.bn_copy(bn.S_E, bn.S_ONE);
   let k = 0;
@@ -169,7 +169,7 @@ def demo() -> long {
   let e = bn.bn_to_long(bn.S_F);           // the exponent VALUE, not a slot
   bn.bn_powmod(bn.S_D, bn.S_TWO, e, bn.S_A);
   print("");
-  print("    2^(p-1) mod p for the prime p = ", tostring(bn.bn_to_long(bn.S_A)),
+  print("    2^(p-1) mod p for the prime p = ", bn.bn_to_long(bn.S_A) as str,
         "  -> ", bn.bn_str(bn.S_D), "  (Fermat: ",
         (bn.bn_cmp(bn.S_D, bn.S_ONE) == 0 ? "holds" : "FAILS"), ")");
   // 561 is a Carmichael number, where Fermat ALSO holds -- which is exactly
@@ -192,16 +192,16 @@ def demo() -> long {
   let i2 = 0;
   while (i2 < bn.bn_n(bn.S_A)) {
     if (i2 > 0) { row += ", " };
-    row += tostring(bn.bn_lim(bn.S_A, i2));
+    row += bn.bn_lim(bn.S_A, i2) as str;
     i2 = i2 + 1
   };
   print(row, "\n");
-  print("    ", tostring(bn.bn_n(bn.S_A)), " limbs of ", tostring(bn.BITS),
-        " bits = ", tostring(bn.bn_bits(bn.S_A)), " bits; budget ",
-        tostring(bn.NLIMB * bn.BITS), " bits in ", tostring(bn.NLIMB), " slots");
-  print("    the pool is ", tostring(bn.NSLOT), " slots of ", tostring(bn.SLIMB),
-        " limbs = ", tostring(bn.NSLOT * bn.SLIMB * 8), " bytes of limbs, grown once");
-  print("    heap this demo allocated: ", tostring(heap_used() - h0),
+  print("    ", bn.bn_n(bn.S_A) as str, " limbs of ", bn.BITS as str,
+        " bits = ", bn.bn_bits(bn.S_A) as str, " bits; budget ",
+        (bn.NLIMB * bn.BITS) as str, " bits in ", bn.NLIMB as str, " slots");
+  print("    the pool is ", bn.NSLOT as str, " slots of ", bn.SLIMB as str,
+        " limbs = ", (bn.NSLOT * bn.SLIMB * 8) as str, " bytes of limbs, grown once");
+  print("    heap this demo allocated: ", (heap_used() - h0) as str,
         " bytes (a delta -- an absolute would also count argv, so it would",
         "\n    move with the length of the path you ran this by)");
   print("");
@@ -296,7 +296,7 @@ def do_op(op: str, atext: str, btext: str) -> long {
   }
   else if (op == "cmp") {
     let c = bn.bn_cmp(bn.S_A, bn.S_B);
-    print(tostring(c));
+    print(c as str);
     return 0
   }
   else { eputs("bignum: unknown operation '" + op + "'\n"); return 2 };
@@ -305,7 +305,7 @@ def do_op(op: str, atext: str, btext: str) -> long {
   // limbs), not the budget NLIMB.  bn_shl refuses at NLIMB and a multiply at
   // SLIMB, so quoting NLIMB here would be a diagnostic that describes the
   // wrong number.
-  if (rc != 0) { eputs("bignum: the result does not fit in " + tostring(bn.SLIMB * bn.BITS) + " bits\n"); return 1 };
+  if (rc != 0) { eputs("bignum: the result does not fit in " + (bn.SLIMB * bn.BITS) as str + " bits\n"); return 1 };
   print(bn.bn_str(bn.S_C));
   0
 }
@@ -313,17 +313,17 @@ def do_op(op: str, atext: str, btext: str) -> long {
 def show(text: str) -> long {
   let rc = parse_bignum(bn.S_A, text);
   if (rc == 1) { eputs("bignum: not a decimal integer: " + text + "\n"); return 1 };
-  if (rc != 0) { eputs("bignum: too many digits, the limit is " + tostring(bn.NLIMB * 9) + "\n"); return 1 };
+  if (rc != 0) { eputs("bignum: too many digits, the limit is " + (bn.NLIMB * 9) as str + "\n"); return 1 };
   print("value   ", bn.bn_str(bn.S_A), "\n");
   print("sign    ", (bn.bn_neg(bn.S_A) == 1 ? "-1" : "+1"), "\n");
-  print("bits    ", tostring(bn.bn_bits(bn.S_A)), "\n");
-  print("limbs   ", tostring(bn.bn_n(bn.S_A)), " of base 2^", tostring(bn.BITS), "\n");
-  print("digits  ", tostring(bn.bn_dec(bn.S_A)), "\n");
+  print("bits    ", bn.bn_bits(bn.S_A) as str, "\n");
+  print("limbs   ", bn.bn_n(bn.S_A) as str, " of base 2^", bn.BITS as str, "\n");
+  print("digits  ", bn.bn_dec(bn.S_A) as str, "\n");
   print("fits64  ", (bn.bn_fits(bn.S_A) ? "yes" : "no"), "\n");
   let i = 0;
   print("limbs   ");
   while (i < bn.bn_n(bn.S_A)) {
-    print(tostring(bn.bn_lim(bn.S_A, i)));
+    print(bn.bn_lim(bn.S_A, i) as str);
     if (i < bn.bn_n(bn.S_A) - 1) { print(" ") };
     i = i + 1
   };
@@ -439,7 +439,7 @@ def creduce() -> long {
 
 def cbad(why: str) -> long {
   if (CERR == 0) {
-    eputs("bignum: calc: " + why + " at character " + tostring(CPOS) + "\n")
+    eputs("bignum: calc: " + why + " at character " + CPOS as str + "\n")
   };
   CERR = 1;
   0 - 1
@@ -525,7 +525,7 @@ def calc(text: str) -> long {
   if (CERR != 0) { return 1 };
   if (CON != 0) { eputs("bignum: calc: unbalanced (\n"); return 1 };
   if (CVN != 1) { eputs("bignum: calc: the expression is not a single value\n"); return 1 };
-  print(tostring(CV[CVN - 1]));
+  print(CV[CVN - 1] as str);
   0
 }
 
@@ -540,7 +540,7 @@ def stats_dispatch(rest: [str]) -> long {
     let r = demo();
     let t1 = clock_us();
     let h1 = heap_used();
-    eputs("demo: " + tostring(t1 - t0) + " us + heap +" + tostring(h1 - h0) + " bytes\n");
+    eputs("demo: " + (t1 - t0) as str + " us + heap +" + (h1 - h0) as str + " bytes\n");
     // the same work again, timed in pieces
     bn_from_pow2(bn.S_A, 1000);
     let t2 = clock_us();
@@ -548,29 +548,29 @@ def stats_dispatch(rest: [str]) -> long {
     let j = 0;
     while (j < reps) { bn.bn_mul(bn.S_C, bn.S_A, bn.S_A); j = j + 1 };
     let t3 = clock_us();
-    eputs("mul: " + tostring(reps) + " squarings of a " + tostring(bn.bn_n(bn.S_A)) +
-          "-limb number in " + tostring(t3 - t2) + " us = " +
-          tostring((t3 - t2) * 1000 / reps) + " ns each\n");
+    eputs("mul: " + reps as str + " squarings of a " + bn.bn_n(bn.S_A) as str +
+          "-limb number in " + (t3 - t2) as str + " us = " +
+          ((t3 - t2) * 1000 / reps) as str + " ns each\n");
     let t4 = clock_us();
     j = 0;
     while (j < reps) { bn.bn_add(bn.S_D, bn.S_A, bn.S_A); j = j + 1 };
     let t5 = clock_us();
-    eputs("add: " + tostring(reps) + " additions of a " + tostring(bn.bn_n(bn.S_A)) +
-          "-limb number in " + tostring(t5 - t4) + " us = " +
-          tostring((t5 - t4) * 1000 / reps) + " ns each\n");
+    eputs("add: " + reps as str + " additions of a " + bn.bn_n(bn.S_A) as str +
+          "-limb number in " + (t5 - t4) as str + " us = " +
+          ((t5 - t4) * 1000 / reps) as str + " ns each\n");
     let t6 = clock_us();
     bn.from_dec(bn.S_E, "18446744073709551617");
     j = 0;
     while (j < 200) { check.trial_divisor(bn.S_F, "18446744073709551617"); j = j + 1 };
     let t7 = clock_us();
-    eputs("trial division to 274177: 200 runs in " + tostring(t7 - t6) + " us = " +
-          tostring((t7 - t6) * 1000 / 200) + " ns each\n");
+    eputs("trial division to 274177: 200 runs in " + (t7 - t6) as str + " us = " +
+          ((t7 - t6) * 1000 / 200) as str + " ns each\n");
     return r
   };
   if (cmd == "check") {
     let t0 = clock_us();
     let r = check.run_check(0, 0);
-    eputs("check: " + tostring(clock_us() - t0) + " us\n");
+    eputs("check: " + (clock_us() - t0) as str + " us\n");
     return r
   };
   eputs("bignum: --stats understands only `demo` and `check`\n");

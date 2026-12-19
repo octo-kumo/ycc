@@ -25,4 +25,5 @@ inside uses_before_let(): target, shared, dup, shadow, uses_before_let, uses_bef
   `shared` at 11:5, below the inner let -> 10:8 (the inner one)
 -- every visible name resolves back to itself
 round trip: 0 mismatches
+import bindings: M, common, isqrt
 done

@@ -18,7 +18,7 @@ def main() -> long {
         return die("usage: client HOST PORT RELEASE USER LICENSE SECRETFILE PINFILE BINARY [AKCTX TCTI]");
     };
     let host = a[1];
-    let port = tolong(a[2]);
+    let port = a[2] to long;
     if (port == none) { return die("bad port"); };
     let release = a[3];
     let user = a[4];
@@ -38,18 +38,18 @@ def main() -> long {
     let tcti = if (tpm) { a[10] } else { "" };
     let random = crypto.random_bytes(76);
     if let crypto.Failure err = random { return die(err.error.message); };
-    let entropy: crypto.Bytes = random;
+    let entropy = random as crypto.Bytes;
     let priv = entropy.value[0:32];
     let public = crypto.x25519_base(priv);
     if let crypto.Failure err = public { return die(err.error.message); };
-    let pub: crypto.Bytes = public;
+    let pub = public as crypto.Bytes;
     let cpub = pub.value;
     let cnonce = entropy.value[32:64];
     let qmsg: [byte] = [];
     let qsig: [byte] = [];
     let qpcr: [byte] = [];
     if (tpm) {
-        let tag = tostring(syscall(39)) + "-" + tostring(clock_us());
+        let tag = syscall(39) as str + "-" + clock_us() as str;
         let mp = "/tmp/yclientq-" + tag + ".msg";
         let sp = "/tmp/yclientq-" + tag + ".sig";
         let pp = "/tmp/yclientq-" + tag + ".pcr";
@@ -70,8 +70,8 @@ def main() -> long {
         fs.remove_file(mp); fs.remove_file(sp); fs.remove_file(pp);
     };
     let result = net.connect(host, port!);
-    if let io.Err err = result { return die(err.error.operation + ": " + tostring(err.error.code)); };
-    let connected: net.Connected = result;
+    if let io.Err err = result { return die(err.error.operation + ": " + err.error.code as str); };
+    let connected = result as net.Connected;
     let fd = connected.value;
     let hello: [byte] = [];
     hello = proto.put_str(hello, release);
@@ -103,7 +103,7 @@ def main() -> long {
         store.wipe(secret);
         return die(err.error.message);
     };
-    let computed: crypto.Bytes = exchange;
+    let computed = exchange as crypto.Bytes;
     let shared = computed.value;
     let k_c2s = proto.direction_key(shared, th, "yseal-c2s");
     let k_s2c = proto.direction_key(shared, th, "yseal-s2c");
@@ -121,7 +121,7 @@ def main() -> long {
         store.wipe(secret);
         return die(err.error.message);
     };
-    let encrypted: crypto.Bytes = asealed;
+    let encrypted = asealed as crypto.Bytes;
     let wire = anonce + encrypted.value;
     if (!proto.send_msg(fd, wire)) {
         net.close(fd);
@@ -151,7 +151,7 @@ def main() -> long {
     store.wipe(k_s2c);
     store.wipe(secret);
     if let crypto.Failure _ = key { return die("key authentication failed"); };
-    let decoded: crypto.Bytes = key;
+    let decoded = key as crypto.Bytes;
     if (len(decoded.value) != 16) { return die("key authentication failed"); };
     let fds: [long; 1] = [0; 1];
     if (os_call("y_os_pipe", 0, ptr_addr(&fds[0])) < 0) { return die("pipe failed"); };

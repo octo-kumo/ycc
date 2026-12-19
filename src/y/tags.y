@@ -1,7 +1,7 @@
 // One ordered vocabulary generates both the numeric fields and diagnostic names.
 // Append new tags to preserve the numbers stored in packs.
 #{
-    let names = ("a addr array arrrep assign bad bin block bool bstr call char decl deref diff dot dotassign err file for foreach forrange fs func git h id idxassign if imm incdec ind index kw lbl loc map matchend mem narrow num opassign optarg path rec rectest reg ret rev s slice sliceassign store str t tarr tarrfix tbool tbyte terr tfloat tfunc tinfer tlong tmap tname tnone topt tparams tpat tpend tptr trec tref tstr tunion tunk tvoid typedef un void while break continue bignum tbigint punct op bigint ferr fstr eof comment stray doc tint tpack").split(" ");
+    let names = ("a addr array arrrep assign bad bin block bool bstr call char decl deref diff dot dotassign err file for foreach forrange fs func git h id idxassign if imm incdec ind index kw lbl loc map matchend mem narrow num opassign optarg path rec rectest reg ret rev s slice sliceassign store str t tarr tarrfix tbool tbyte terr tfloat tfunc tinfer tlong tmap tname tnone topt tparams tpat tpend tptr trec tref tstr tunion tunk tvoid typedef un void while break continue bignum tbigint punct op bigint ferr fstr eof comment stray doc tint tpack cast convert convdef").split(" ");
     let fields = "";
     let quoted = "";
     for i in 0..len(names) {
@@ -11,7 +11,7 @@
             field = "kw_" + name;
         };
         if (i > 0) { fields += ","; quoted += ","; };
-        fields += field + ":" + tostring(i + 1);
+        fields += field + ":" + (i + 1) as str;
         quoted += "\"" + name + "\"";
     };
     "const K = {" + fields + "};\n" +
@@ -30,8 +30,8 @@ def nest_reset() { nest = 0; 0 };
 // ("an expression", "a type", "a statement"), since a program can be too deep
 // in more than one way.
 def too_deep(what: str, line: long, col: long) -> void {
-    puts(tostring(line) + ":" + tostring(col) + ": error: " + what +
-        " nests deeper than " + tostring(MAX_NEST) + ", the compiler's limit\n");
+    puts(line as str + ":" + col as str + ": error: " + what +
+        " nests deeper than " + MAX_NEST as str + ", the compiler's limit\n");
     exit(1);
 };
 

@@ -487,7 +487,7 @@ def run(command: str) -> void {
     let i = 0;
     while (i < len(cmd)) {
         let q: *i8 = ptr_from(cbuf + i);
-        *q = cmd[i];
+        *q = cmd[i] as i8;
         i = i + 1;
     };
     let q: *i8 = ptr_from(cbuf + i);

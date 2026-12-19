@@ -1,0 +1,13 @@
+import { max as min, clamp as bound, sqrt, isqrt } from std.math;
+
+def abs(text: str) -> str { text + "!" };
+def local(x: long) -> long {
+    let clamp = (a: long) => a + x;
+    clamp(5)
+};
+
+// The explicitly imported name is the ordinary fixed-signature function.
+let pick = min;
+print(min(1, 9), " ", pick(2, 8), " ", abs("local"), " ", local(4));
+print(bound(8, 1, 6), " ", clamp(8.0, 1, 6), " ", max(3.5, 4.5));
+print(sqrt(9.0), " ", isqrt(9));

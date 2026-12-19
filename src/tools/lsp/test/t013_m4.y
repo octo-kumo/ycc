@@ -143,7 +143,7 @@ def items_of(v: json.Val) -> [json.Val] {
 def loc_of(v: json.Val) -> str {
     if is_null(v) { "null" } else {
         let r = field(v, "range");
-        tostring(at_line(r, "start")) + ":" + tostring(at_char(r, "start"))
+        at_line(r, "start") as str + ":" + at_char(r, "start") as str
     }
 }
 
@@ -170,10 +170,10 @@ def is_null(v: json.Val) -> bool {
 // ── the capabilities, and that each is one this file answers ──
 print("-- capabilities");
 let caps = init_caps();
-print("definitionProvider " + tostring(bfield(caps, "definitionProvider")));
-print("hoverProvider " + tostring(bfield(caps, "hoverProvider")));
+print("definitionProvider " + bfield(caps, "definitionProvider") as str);
+print("hoverProvider " + bfield(caps, "hoverProvider") as str);
 let cp = field(caps, "completionProvider");
-print("completionProvider is an object: " + tostring(len(serve.members_of(cp)) > 0));
+print("completionProvider is an object: " + (len(serve.members_of(cp)) > 0) as str);
 print("  triggerCharacters " + str_at(cp, "triggerCharacters", 0) + " " + str_at(cp, "triggerCharacters", 1));
 
 // ── definition ──
@@ -192,20 +192,20 @@ let d3 = ask(st, 4, "textDocument/definition", at(7, 12));
 print("local at 7:12 -> " + loc_of(d3));
 // The uri is the document's own.
 let u = json.as_str(field(d1, "uri"));
-print("uri echoed: " + tostring(is_some(u) && u! == URI));
+print("uri echoed: " + (is_some(u) && u! == URI) as str);
 // The range covers the NAME, not the whole declaration: a jump must not land on
 // the closing brace of a long def.
-print("range end char " + tostring(at_char(field(d1, "range"), "end")) + " (name is 5 long, starts at 4)");
+print("range end char " + at_char(field(d1, "range"), "end") as str + " (name is 5 long, starts at 4)");
 
 print("-- definition with nothing to point at");
-print("on `print` (a builtin, not a declaration here): " + tostring(is_null(ask(st, 5, "textDocument/definition", at(10, 2)))));
-print("on whitespace: " + tostring(is_null(ask(st, 6, "textDocument/definition", at(2, 0)))));
-print("on a line past the end: " + tostring(is_null(ask(st, 7, "textDocument/definition", at(999, 0)))));
+print("on `print` (a builtin, not a declaration here): " + is_null(ask(st, 5, "textDocument/definition", at(10, 2))) as str);
+print("on whitespace: " + is_null(ask(st, 6, "textDocument/definition", at(2, 0))) as str);
+print("on a line past the end: " + is_null(ask(st, 7, "textDocument/definition", at(999, 0))) as str);
 // A different uri: the server must not answer about a document nobody opened,
 // and must NOT go and read that path off disk (R1.1).
 let d4 = ask(st, 8, "textDocument/definition",
              json.object(at_uri("file:///tmp/ylsp/not-open.y", 1, 5)));
-print("a document that is not open: " + tostring(is_null(d4)));
+print("a document that is not open: " + is_null(d4) as str);
 
 // ── hover ──
 print("-- hover");
@@ -214,14 +214,14 @@ let c1 = field(field(h1, "contents"), "value");
 print("kind " + json.as_str(field(field(h1, "contents"), "kind"))!);
 print("value " + json.as_str(c1)!);
 // The range is the WORD under the mouse, not the declaration it resolves to.
-print("range start line " + tostring(at_line(field(h1, "range"), "start")) + " char " + tostring(at_char(field(h1, "range"), "start")));
-print("range end char " + tostring(at_char(field(h1, "range"), "end")));
+print("range start line " + at_line(field(h1, "range"), "start") as str + " char " + at_char(field(h1, "range"), "start") as str);
+print("range end char " + at_char(field(h1, "range"), "end") as str);
 // The signature carries the RETURN TYPE, not just the parameters. It did not,
 // for a whole spell of the server's life: the span range that collects the type
 // was tested one token too far, so `def f() -> long {` -- a single-word return
 // type, which is most defs -- showed `f()` and read as though Y had no return
 // types. Pinned here because the bug looks like a missing feature.
-print("return type present: " + tostring(index_of(json.as_str(c1)!, ") -> long") > 0));
+print("return type present: " + (index_of(json.as_str(c1)!, ") -> long") > 0) as str);
 
 // A `let` with no annotation has no signature to show, so the hover shows the
 // name -- and, since the checker's type index (LSP.md 9.2 A2), the type the
@@ -235,12 +235,12 @@ print("return type present: " + tostring(index_of(json.as_str(c1)!, ") -> long")
 // declaration is still shown underneath, so a reader can tell the two apart.
 let h2 = ask(st, 10, "textDocument/hover", at(10, 13));
 print("base, no annotation: " + json.as_str(field(field(h2, "contents"), "value"))!);
-print("hover on nothing: " + tostring(is_null(ask(st, 11, "textDocument/hover", at(2, 0)))));
+print("hover on nothing: " + is_null(ask(st, 11, "textDocument/hover", at(2, 0))) as str);
 
 // ── completion ──
 print("-- completion");
 let c3 = ask(st, 12, "textDocument/completion", at(9, 0));
-print("isIncomplete " + tostring(bfield(c3, "isIncomplete")));
+print("isIncomplete " + bfield(c3, "isIncomplete") as str);
 print("every label: " + labels(c3));
 // A prefix filters. `tw` must offer `twice` and nothing else from the
 // declarations.
@@ -263,7 +263,7 @@ foreach (i in items(c5)) {
         if (l! == "twice") {
             let d = json.as_str(serve.field_of(serve.members_of(i), "detail"));
             print("  twice detail: " + d!);
-            print("  twice detail has the return type too: " + tostring(index_of(d!, ") -> long") > 0));
+            print("  twice detail has the return type too: " + (index_of(d!, ") -> long") > 0) as str);
             print("  twice documentation: " + json.as_str(serve.field_of(serve.members_of(field(i, "documentation")), "value"))!);
             // textEdit inserts the NAME only: Y has no argument completion, and
             // inserting a signature would put a `(` where none was asked for.
@@ -272,7 +272,7 @@ foreach (i in items(c5)) {
         };
     };
 };
-print("  found: " + tostring(found));
+print("  found: " + found as str);
 
 print("-- the builtins come from the compiler's own list");
 // Every offered builtin must be one native.is_intrinsic_name accepts, and every
@@ -292,10 +292,10 @@ foreach (b in bnames) {
         if (!offered) { bad = bad + 1; print("  MISSING " + b); };
     };
 };
-print("typable builtins " + tostring(typable) + ", missing from the list " + tostring(bad));
+print("typable builtins " + typable as str + ", missing from the list " + bad as str);
 // And the ones that cannot be typed are NOT offered.
-print("no `opt$test` in the list: " + tostring(index_of(labels(c3), "opt$test") < 0));
-print("no `#fmt` in the list: " + tostring(index_of(labels(c3), "#fmt") < 0));
+print("no `opt$test` in the list: " + (index_of(labels(c3), "opt$test") < 0) as str);
+print("no `#fmt` in the list: " + (index_of(labels(c3), "#fmt") < 0) as str);
 
 print("-- and the PREDICATE agrees with the list");
 // The check above walks the list. This walks the other way, against the
@@ -314,8 +314,8 @@ foreach (b in bnames) {
         print("  IN LIST BUT NOT A PREDICATE: " + b);
     };
 };
-print("names " + tostring(len(bnames)) + ", accepted by is_intrinsic_name " +
-      tostring(agree) + ", disagreed " + tostring(disagree));
+print("names " + len(bnames) as str + ", accepted by is_intrinsic_name " +
+      agree as str + ", disagreed " + disagree as str);
 // And the predicate must be a predicate: names no program can bind must be
 // rejected, or `x` would shadow a builtin in the checker's eyes and not in the
 // server's.
@@ -328,7 +328,7 @@ let not_builtins = 0;
 foreach (n in ["", "printt", "not_a_builtin", "Printf", "len2", "PRINT"]) {
     if (is_intrinsic_name(n)) { not_builtins = not_builtins + 1; print("  WRONGLY ACCEPTED " + n); };
 };
-print("non-builtins wrongly accepted: " + tostring(not_builtins));
+print("non-builtins wrongly accepted: " + not_builtins as str);
 
 print("-- the index the requests agree on");
 // definition, hover and completion are three views of ONE lookup. If they
@@ -339,5 +339,11 @@ let hh = ask(st, 17, "textDocument/hover", at(10, 7));
 let hv = json.as_str(field(field(hh, "contents"), "value"));
 let hover_text_ok = false;
 if is_some(hv) { hover_text_ok = hv!.starts_with("```y\ntwice(x: long)"); };
-print("definition and hover agree: " + tostring(loc_of(dd) == "1:4" && hover_text_ok));
+print("definition and hover agree: " + (loc_of(dd) == "1:4" && hover_text_ok) as str);
+
+let numeric = fresh();
+serve.note_open(numeric, did_open(URI, "def min(s: str) -> str { s };\nprint(min(\"a\"));\nprint(clamp(1.5, 0, 1));", 2));
+print("shadowed min: " + labels(ask(numeric, 19, "textDocument/completion", at(1, 8))));
+let numeric_hover = ask(numeric, 20, "textDocument/hover", at(2, 7));
+print("clamp type: " + json.as_str(field(field(numeric_hover, "contents"), "value"))!);
 print("done");

@@ -72,8 +72,8 @@ def eq_long(got: long, want: long, what: str) -> void {
     if (got != want) {
         FAILED = FAILED + 1;
         puts("  FAIL [" + GROUP + "] " + what);
-        puts("        got  " + tostring(got));
-        puts("        want " + tostring(want));
+        puts("        got  " + got as str);
+        puts("        want " + want as str);
         puts("        text [" + buf.text() + "]");
     }
 };
@@ -227,7 +227,7 @@ def hash16(s: str) -> str {
         h1 = (h1 + h0 * 16777619) & 65535;
         i = i + 1
     };
-    tostring(h1) + "." + tostring(h0)
+    h1 as str + "." + h0 as str
 };
 
 // The fuzz stream is std's (import random above): this was a hand-rolled
@@ -355,7 +355,7 @@ def p_undo() -> long {
     do_insert(0, 0, "z");
     eq_str(buf.text(), md_get(), "scripted: the editor matches the model after ten edits");
     let after = buf.text();
-    note("after 10 edits: " + tostring(len(after)) + " bytes, hash " + hash16(after));
+    note("after 10 edits: " + len(after) as str + " bytes, hash " + hash16(after));
     eq_long(buf.undo_depth(), 10, "ten undo entries, one per edit -- not one per keystroke");
 
     // --- N undos must return the ORIGINAL text, byte for byte -----------
@@ -422,7 +422,7 @@ def p_undo() -> long {
         } else if (op == 5) { do_insert(ln, col, "ab") }
         else if (op == 6 && len(c1) > 0) { do_sub(ln, "a", "Z", random.below(rng, 2) == 0) }
         else { do_insert(ln, col, " ") };
-        eq_str(buf.text(), md_get(), "fuzz step " + tostring(i2) + " (op " + tostring(op) + ")");
+        eq_str(buf.text(), md_get(), "fuzz step " + i2 as str + " (op " + op as str + ")");
         i2 = i2 + 1
     };
     let dn = buf.undo_depth();
@@ -433,7 +433,7 @@ def p_undo() -> long {
         k = k + 1
     };
     eq_str(buf.text(), "fuzz me\nplease\nnow", "100 fuzzed edits then 100 undos: byte-for-byte the original");
-    note("fuzz: " + tostring(steps) + " edits, " + tostring(dn) + " undo entries, hash " + hash16(buf.text()));
+    note("fuzz: " + steps as str + " edits, " + dn as str + " undo entries, hash " + hash16(buf.text()));
 
     // --- and the bound itself -------------------------------------------
     reset("bound\nit");
@@ -445,7 +445,7 @@ def p_undo() -> long {
         many = many + 1
     };
     eq_long(buf.undo_depth(), buf.undo_max(), "400 edits leave exactly the capped number of undo entries");
-    note("bound: 400 edits, undo depth capped at " + tostring(buf.undo_max()));
+    note("bound: 400 edits, undo depth capped at " + buf.undo_max() as str);
     CHECKS - m0
 };
 
@@ -577,22 +577,22 @@ def invariants(where: str) -> void {
     let top = buf.top();
     let h = buf.hcol();
     if (n < 1) { good = false; note(where + ": the buffer has no lines at all") };
-    if (cl < 0 || cl > n - 1) { good = false; note(where + ": cursor line " + tostring(cl) + " of " + tostring(n)) };
+    if (cl < 0 || cl > n - 1) { good = false; note(where + ": cursor line " + cl as str + " of " + n as str) };
     if (cc < 0 || cc > len(s)) {
         good = false;
-        note(where + ": cursor col " + tostring(cc) + " of a line " + tostring(len(s)) + " long")
+        note(where + ": cursor col " + cc as str + " of a line " + len(s) as str + " long")
     };
     if (modes.mode() == modes.NORMAL && len(s) > 0 && cc > len(s) - 1) {
         good = false;
         note(where + ": a NORMAL cursor sits past the last character")
     };
-    if (top < 0 || top > n - 1) { good = false; note(where + ": top " + tostring(top) + " of " + tostring(n)) };
+    if (top < 0 || top > n - 1) { good = false; note(where + ": top " + top as str + " of " + n as str) };
     if (cl < top || cl > top + rows - 1) { good = false; note(where + ": the cursor line is off screen") };
     if (h < 0) { good = false; note(where + ": hcol is negative") };
     let hc = buf.nchars(s, h, cc);
     if (!(hc >= 0 && hc <= tw - 1)) {
         good = false;
-        note(where + ": cursor " + tostring(hc) + " characters from the left edge, window " + tostring(tw))
+        note(where + ": cursor " + hc as str + " characters from the left edge, window " + tw as str)
     };
     // Minimality: HCOL is zero EXACTLY when the cursor would fit inside the first
     // screen.  Not "hc < tw and h == 0" -- that is the same thing stated the
@@ -601,7 +601,7 @@ def invariants(where: str) -> void {
     let fits = buf.nchars(s, 0, cc) < tw;
     if (fits && h != 0) {
         good = false;
-        note(where + ": hcol " + tostring(h) + " but the cursor fits from column 0")
+        note(where + ": hcol " + h as str + " but the cursor fits from column 0")
     };
     if (!fits && h == 0) {
         good = false;
@@ -644,7 +644,7 @@ def p_boundary() -> long {
     while (i < n) {
         let c = byte_at(script, i);
         modes.feed(c);
-        invariants("empty buffer, key " + tostring(i) + " [" + chr(c) + "]");
+        invariants("empty buffer, key " + i as str + " [" + chr(c) + "]");
         i = i + 1
     };
 
@@ -656,7 +656,7 @@ def p_boundary() -> long {
     while (j < n) {
         let c = byte_at(script, j);
         modes.feed(c);
-        invariants("narrow window, key " + tostring(j) + " [" + chr(c) + "]");
+        invariants("narrow window, key " + j as str + " [" + chr(c) + "]");
         j = j + 1
     };
 
@@ -667,7 +667,7 @@ def p_boundary() -> long {
     let t = 0;
     while (more) {
         modes.feed(modes.script_take());
-        invariants("named key " + tostring(t));
+        invariants("named key " + t as str);
         more = modes.script_more();
         t = t + 1
     };
@@ -804,14 +804,14 @@ def p_boundary() -> long {
             screen.build_grid(r, c);
             screen.emit_plain(r, c);
             ok(screen.plain_len() >= r && screen.plain_len() <= r * c * 4,
-               "grid " + tostring(r) + "x" + tostring(c) + " holds at most that many bytes");
+               "grid " + r as str + "x" + c as str + " holds at most that many bytes");
             let rl = buf.view_rows();
             let tw = buf.textw();
             ok(buf.cursor_line() >= buf.top() && buf.cursor_line() <= buf.top() + rl - 1,
-               "the cursor line is on screen at " + tostring(r) + "x" + tostring(c));
+               "the cursor line is on screen at " + r as str + "x" + c as str);
             let hc = buf.nchars(buf.line_at(buf.cursor_line()), buf.hcol(), buf.cursor_col());
             ok(hc >= 0 && hc <= tw - 1,
-               "the cursor column is visible at " + tostring(r) + "x" + tostring(c));
+               "the cursor column is visible at " + r as str + "x" + c as str);
             c = c + 7
         };
         r = r + 3
@@ -895,13 +895,13 @@ def p_model() -> long {
         let cl = random.below(rng, md_lines());
         let cc2 = random.below(rng, len(buf.line_at(cl)) + 1);
         buf.goto(cl, cc2, false);
-        invariants("model fuzz step " + tostring(i) + " (op " + tostring(op) + ")");
+        invariants("model fuzz step " + i as str + " (op " + op as str + ")");
         if (buf.text() != md_get()) { mismatches = mismatches + 1 };
         i = i + 1
     };
     eq_long(mismatches, 0, "500 fuzzed edits: the editor and the model never diverged");
     eq_str(buf.text(), md_get(), "the final texts are identical");
-    note("model: " + tostring(steps) + " edits, final " + tostring(buf.nlines()) + " lines " + tostring(buf.nbytes()) + " bytes, hash " + hash16(buf.text()));
+    note("model: " + steps as str + " edits, final " + buf.nlines() as str + " lines " + buf.nbytes() as str + " bytes, hash " + hash16(buf.text()));
     CHECKS - m0
 };
 
@@ -1138,7 +1138,7 @@ def run_editor(ks: str, path: str) -> process.Output? {
     let cmd = process.command(SELF, ["--no-tty", "--keys", ks, "--rows", "10", "--cols", "44", path]);
     match process.capture(cmd, []) {
         process.Captured result => { return some(result.value); },
-        process.CaptureFailed err => { note(err.error.operation + ": " + tostring(err.error.code)); }
+        process.CaptureFailed err => { note(err.error.operation + ": " + err.error.code as str); }
     };
     none
 };
@@ -1154,7 +1154,7 @@ def p_missing() -> long {
     let here = io.text_option(fs.read_text("data/demo.txt"));
     ok(is_some(here), "the demo file is where the gate runs it");
     ok(buf.load("data/demo.txt"), "a file that IS there loads");
-    ok(buf.nlines() > 1, "... and it brought its lines with it: " + tostring(buf.nlines()));
+    ok(buf.nlines() > 1, "... and it brought its lines with it: " + buf.nlines() as str);
     eq_str(buf.line_at(0), "the quick brown fox jumps over the lazy dog",
            "... the first one is the file's own first line");
     // And the missing one: a bool, an empty buffer, and no trap.  The name is
@@ -1179,14 +1179,14 @@ def p_missing() -> long {
     let rc = missing!.status.code;
     let out = from_bytes(missing!.stdout);
     let err = from_bytes(missing!.stderr);
-    ok(rc > 0, "a named input file that cannot be read exits NON-ZERO, got " + tostring(rc));
+    ok(rc > 0, "a named input file that cannot be read exits NON-ZERO, got " + rc as str);
     ok(len(err) > 0, "... and says so: [" + trim(err) + "]");
     ok(err.index_of(gone) >= 0, "... naming the file it could not read");
     // The load-bearing one.  A diagnostic on stdout would satisfy "it printed
     // something" while corrupting every diff the dump is ever compared in, and
     // a trap prints there too -- so an empty stdout is the claim, not a
     // cosmetic one: no golden bytes, no key count, nothing.
-    ok(len(out) == 0, "... and prints NOTHING on stdout, got " + tostring(len(out)) + "B: [" + trim(out) + "]");
+    ok(len(out) == 0, "... and prints NOTHING on stdout, got " + len(out) as str + "B: [" + trim(out) + "]");
     ok(out.index_of("--- keys") < 0, "... so no key count is claimed at all");
     ok(err.index_of("runtime error:") < 0, "... and the diagnostic is not an index trap reported as one");
 
@@ -1199,7 +1199,7 @@ def p_missing() -> long {
     if (present == none) { return CHECKS - m0; };
     let rc2 = present!.status.code;
     let out2 = from_bytes(present!.stdout);
-    ok(rc2 == 0, "with the file present the same script exits 0, got " + tostring(rc2));
+    ok(rc2 == 0, "with the file present the same script exits 0, got " + rc2 as str);
     ok(out2.index_of("the quick brown fox jumps over the lazy dog") >= 0,
        "... and the dump carries the file's own text, so the empty stdout above was a decision");
     ok(out2.index_of("--- keys 14 of 14 ---") >= 0,
@@ -1213,7 +1213,7 @@ def p_missing() -> long {
     if (short == none) { return CHECKS - m0; };
     let rc3 = short!.status.code;
     let out3 = from_bytes(short!.stdout);
-    ok(rc3 == 0, "a script that quits early still exits 0, got " + tostring(rc3));
+    ok(rc3 == 0, "a script that quits early still exits 0, got " + rc3 as str);
     ok(out3.index_of("--- keys 14 of 20 ---") >= 0,
        "... and reports the keys it actually applied, not the keys it was handed");
     ok(out3.index_of("--- keys 20 of 20 ---") < 0,
@@ -1230,7 +1230,7 @@ def run(seed: long, self: str) -> long {
     CHECKS = 0;
     FAILED = 0;
     puts("property checks -- seven groups, no reference file involved\n");
-    note("seed " + tostring(seed));
+    note("seed " + seed as str);
     // The wording is deliberate: it must NOT contain the trap text itself.
     // A harness greps the whole output for that string, so a note explaining that
     // traps print on stdout made it report "a runtime trap fired" about a
@@ -1246,19 +1246,19 @@ def run(seed: long, self: str) -> long {
     let t5 = p_utf8();
     let t6 = p_missing();
     puts("\n");
-    puts("  (a) undo invariant                    " + tostring(t0) + " checks\n");
-    puts("  (b) substitute correctness            " + tostring(t1) + " checks\n");
-    puts("  (c) boundary safety                   " + tostring(t2) + " checks\n");
-    puts("  (d) independent model                  " + tostring(t3) + " checks\n");
-    puts("  (e) viewport minimality               " + tostring(t4) + " checks\n");
-    puts("  (f) utf-8 column algebra              " + tostring(t5) + " checks\n");
-    puts("  (g) input file error path             " + tostring(t6) + " checks");
+    puts("  (a) undo invariant                    " + t0 as str + " checks\n");
+    puts("  (b) substitute correctness            " + t1 as str + " checks\n");
+    puts("  (c) boundary safety                   " + t2 as str + " checks\n");
+    puts("  (d) independent model                  " + t3 as str + " checks\n");
+    puts("  (e) viewport minimality               " + t4 as str + " checks\n");
+    puts("  (f) utf-8 column algebra              " + t5 as str + " checks\n");
+    puts("  (g) input file error path             " + t6 as str + " checks");
     puts("");
     if (FAILED == 0) {
-        puts("\n== " + tostring(CHECKS) + " checks, " + tostring(CHECKS) + " ok, 0 failed ==\n");
+        puts("\n== " + CHECKS as str + " checks, " + CHECKS as str + " ok, 0 failed ==\n");
         return 0
     };
-    puts("\n== " + tostring(CHECKS) + " checks, " + tostring(FAILED) + " FAILED ==\n");
+    puts("\n== " + CHECKS as str + " checks, " + FAILED as str + " FAILED ==\n");
     1
 };
 

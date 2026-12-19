@@ -81,7 +81,7 @@ def report(toks: [str]) -> str {
         args.Help h => { return "st=1 " + h.text; },
         _ => {}
     };
-    let parsed: args.Success = result;
+    let parsed = result as args.Success;
     let cli = parsed.value;
     let fps = args.get_long(cli, "fps", 30);
     let seed = args.get_long(cli, "seed", 1);
@@ -97,7 +97,7 @@ def report(toks: [str]) -> str {
 // second spec, and it prints the flag so a test can see it was stored.
 def report_declared(toks: [str]) -> str {
     let parser = args.parser("at", "the args self-test", DECLARES_HELP, "[file...]");
-    let parsed: args.Success = args.parse(parser, toks);
+    let parsed = args.parse(parser, toks) as args.Success;
     let h = args.has(parsed.value, "help");
     f"help={h}\n"
 };
@@ -190,7 +190,7 @@ def test_args() {
         && ok_contains(d, "color=mono") && ok_contains(d, "expr=none")
         && ok_contains(d, "stats=false"));
     let parser = args.parser("at", "", TEST_OPTS);
-    let empty: args.Success = args.parse(parser, ["at"]);
+    let empty = args.parse(parser, ["at"]) as args.Success;
     ck("3b an undeclared name gives the default rather than trapping",
         args.get_long(empty.value, "nosuch", -1) == 0 - 1
         && args.get_str(empty.value, "nosuch", "dflt") == "dflt" && !args.has(empty.value, "nosuch"));

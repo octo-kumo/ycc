@@ -23,6 +23,8 @@ missing import: 1
 and it does not take the server down
 good import still checks: 1 (unused variable 'spare')
 by-name import: 0
+aliased imports: 0
+1:10 module does not export 'absent'
 readline: 0
 empty: 0
 blank: 0

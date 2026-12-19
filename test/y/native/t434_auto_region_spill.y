@@ -9,7 +9,7 @@ import memstat;
 // stay valid after it.
 
 def turn(i: long) -> long {
-    let head = "h" + tostring(i);
+    let head = "h" + i as str;
     let s = "";
     for j in 0..20000 { s = s + "x"; }
     let tail = [i, i + 1, i + 2];
@@ -18,7 +18,7 @@ def turn(i: long) -> long {
 
 let total = 0;
 for i in 0..4 {
-    let kept = "k" + tostring(i);
+    let kept = "k" + i as str;
     total += turn(i) + kept.length;
 }
 print(total);

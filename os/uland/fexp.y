@@ -74,9 +74,9 @@ def parent_of(p: str) -> str {
 };
 
 def size_str(n: long) -> str {
-    if (n < 1024) { return tostring(n) + " B"; };
-    if (n < 1048576) { return tostring(n / 1024) + "." + tostring(n * 10 / 1024 % 10) + " KiB"; };
-    tostring(n / 1048576) + "." + tostring(n * 10 / 1048576 % 10) + " MiB"
+    if (n < 1024) { return n as str + " B"; };
+    if (n < 1048576) { return (n / 1024) as str + "." + (n * 10 / 1024 % 10) as str + " KiB"; };
+    (n / 1048576) as str + "." + (n * 10 / 1048576 % 10) as str + " MiB"
 };
 
 /** Read the directory again: folders first, each group by name. */
@@ -337,7 +337,7 @@ def draw(s: gfx.Surf) -> void {
     let py = ey + TITLEH + BARH;
     gfx.rect(s, ex, py, ex + ew, py + PATHH, 0xFF10141C);
     gfx.text(s, ex + 14, py + 6, path, 1, DIM);
-    let cnt = tostring(len(names)) + " items";
+    let cnt = len(names) as str + " items";
     gfx.text(s, ex + ew - 14 - len(cnt) * 8, py + 6, cnt, 1, DIM);
     // the entries
     let ly = list_y();

@@ -4,10 +4,9 @@
 // eight siblings once, and y_os_host_call passes a block of i64 arguments.
 //
 // A web Window is the base Window plus the host's window id (0 for none). The
-// host writes events as five i64s each -- kind, a, b, c, d, the gui Event
-// layout -- into WEB_EV, 128 at a time; web_pump turns them into gui events
-// exactly as x_pump does (a resize replaces the pixels, a key updates the
-// modifiers, a button updates the held-buttons mask, an expose repaints).
+// host writes its private wire format into WEB_EV, 128 at a time. Only
+// web_pump decodes those five i64s into typed events; the base poll applies
+// them in the same order as native input and injected events.
 //
 // The host functions, all arguments and results i64:
 //
@@ -38,9 +37,10 @@ type Window = {
     title: str,
     alive: bool,                    // false once closed or destroyed
     win32: Win32Info?, x11: X11Info?,
-    evq: [long], evr: long, evw: long,
+    evq: [Event], evr: long, evw: long,
+    queued_width: long, queued_height: long,
     dx0: long, dy0: long, dx1: long, dy1: long,   // what changed since the last present
-    mods: long, buttons: long, mx: long, my: long, hi: long,
+    mods: long, buttons: long, mx: long, my: long,
     web: long
 };
 
@@ -49,8 +49,8 @@ def new_window(backend: long, title: str, w: long, h: long) -> Window {
     let win: Window = {
         backend: backend, width: w, height: h, scale: 1, pixels: zeros(w * h * 4), title: title,
         alive: true, win32: none, x11: none,
-        evq: long_array(EVQ * 5, 0), evr: 0, evw: 0,
-        dx0: 0, dy0: 0, dx1: w, dy1: h, mods: 0, buttons: 0, mx: 0, my: 0, hi: 0, web: 0
+        evq: [], evr: 0, evw: 0, queued_width: w, queued_height: h,
+        dx0: 0, dy0: 0, dx1: w, dy1: h, mods: 0, buttons: 0, mx: 0, my: 0, web: 0
     };
     win
 };
@@ -149,13 +149,17 @@ def web_present(w: Window, x0: long, y0: long, x1: long, y1: long) -> void {
     web_call(W_PRESENT, 8);
 };
 
-// The gui button bit an event's button number stands for (1 left, 2 middle, 3 right).
-def web_button(b: long) -> long {
-    if (b == 1) { BTN_LEFT }
-    else if (b == 2) { BTN_MIDDLE }
-    else if (b == 3) { BTN_RIGHT }
-    else { 0 }
-};
+// The host's wire tags (src/web/gui.js), not part of the Y event API.
+const EVQ = 128;
+const EV_KEY = 1;
+const EV_CHAR = 2;
+const EV_MOVE = 3;
+const EV_BUTTON = 4;
+const EV_WHEEL = 5;
+const EV_RESIZE = 6;
+const EV_FOCUS = 7;
+const EV_CLOSE = 8;
+const EV_EXPOSE = 9;
 
 def web_pump(w: Window) -> void {
     if (w.web <= 0) { return; };
@@ -172,37 +176,18 @@ def web_pump(w: Window) -> void {
         let b = WEB_EV[at + 2];
         let c = WEB_EV[at + 3];
         let d = WEB_EV[at + 4];
-        if (k == EV_RESIZE) {
-            set_size(w, a, b);
-        } else if (k == EV_KEY) {
-            w.mods = c;
-            push_event(w, EV_KEY, a, b, c, d);
-        } else if (k == EV_CHAR) {
-            w.mods = c;
-            push_event(w, EV_CHAR, a, b, c, d);
-        } else if (k == EV_MOVE) {
-            w.mx = a;
-            w.my = b;
-            w.buttons = c;
-            push_event(w, EV_MOVE, a, b, c, d);
-        } else if (k == EV_BUTTON) {
-            w.mx = a;
-            w.my = b;
-            let bit = web_button(c);
-            if (d != 0) { w.buttons = w.buttons | bit; }
-            else { w.buttons = w.buttons & ~bit; };
-            push_event(w, EV_BUTTON, a, b, c, d);
-        } else if (k == EV_WHEEL) {
-            w.mx = a;
-            w.my = b;
-            push_event(w, EV_WHEEL, a, b, c, d);
-        } else if (k == EV_FOCUS) {
-            push_event(w, EV_FOCUS, a, b, c, d);
-        } else if (k == EV_CLOSE) {
-            push_event(w, EV_CLOSE, a, b, c, d);
-        } else if (k == EV_EXPOSE) {
-            present_all(w);
-            push_event(w, EV_EXPOSE, 0, 0, w.width, w.height);
+        if (k == EV_RESIZE) { inject(w, { width: a, height: b }); }
+        else if (k == EV_KEY) { inject(w, { key: a, down: b != 0, mods: c, repeat: d != 0 }); }
+        else if (k == EV_CHAR) { inject(w, { codepoint: a, mods: c }); }
+        else if (k == EV_MOVE) { inject(w, { x: a, y: b, buttons: c }); }
+        else if (k == EV_BUTTON) { inject(w, { x: a, y: b, button: c, down: d != 0 }); }
+        else if (k == EV_WHEEL) { inject(w, { x: a, y: b, notches: c }); }
+        else if (k == EV_FOCUS) { inject(w, { gained: a != 0 }); }
+        else if (k == EV_CLOSE) { inject(w, { close: true }); }
+        else if (k == EV_EXPOSE) {
+            if (c <= 0 || d <= 0) {
+                inject(w, { x: 0, y: 0, width: w.queued_width, height: w.queued_height });
+            } else { inject(w, { x: a, y: b, width: c, height: d }); };
         };
         i += 1;
     };
@@ -236,7 +221,7 @@ def web_resize(w: Window, nw: long, nh: long) -> void {
         let sz = web_call(W_SIZE, 1);
         let pw = sz & 0xffffffff;
         let ph = (sz >> 32) & 0xffffffff;
-        if (pw > 0 && ph > 0 && (pw != w.width || ph != w.height)) { set_size(w, pw, ph); };
+        if (pw != w.queued_width || ph != w.queued_height) { inject(w, { width: pw, height: ph }); };
     };
 };
 
@@ -320,8 +305,8 @@ def set_title(w: Window, t: str) -> void {
     w.title = t;
     if (web_is(w.backend)) { web_set_title(w, t); }
     else if (w.backend == WIN32) {
-        let b = cstr(t);
-        gcall4(F_SetWindowTextA, w32_hwnd(w), ptr_addr(&b[0]), 0, 0);
+        let b = w32_text(t);
+        gcall4(F_SetWindowTextW, w32_hwnd(w), ptr_addr(&b[0]), 0, 0);
     } else if (w.backend == X11) {
         let x = w.x11;
         if (x != none) { x_title(w, x!, t); };
@@ -359,7 +344,7 @@ def resize(w: Window, nw: long, nh: long) -> void {
             x_send(x!, TXP);
         };
     } else {
-        set_size(w, nw, nh);
+        headless_resize(w, nw, nh);
     };
 };
 

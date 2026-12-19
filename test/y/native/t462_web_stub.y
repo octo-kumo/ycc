@@ -6,8 +6,8 @@ import web;
 
 puts("available " + (if (web.available()) { "true" } else { "false" }) + "\n");
 puts("platform [" + web.platform() + "]\n");
-puts("sym " + tostring(web.sym("web.platform")) + "\n");
-puts("call " + tostring(web.call(web.sym("web.platform"), [1, 2])) + "\n");
+puts("sym " + web.sym("web.platform") as str + "\n");
+puts("call " + web.call(web.sym("web.platform"), [1, 2]) as str + "\n");
 let s = web.call_str(web.sym("web.platform"), []);
 puts("call_str " + (if (s == none) { "none" } else { s! }) + "\n");
 let e = web.eval("1 + 1");

@@ -40,14 +40,14 @@ for i in 0..3 {
         let parts = split("a,b", ",");
         names = parts;
         counts += i;
-        seen["k" + tostring(i)] = i;
+        seen["k" + i as str] = i;
         log += "x";
         rec.name = parts[0];
         rec.n = parts.length;
         let z = seen["z"];
         let zz = seen["z"]!;
         print(z == none || zz == 0 || seen["q"] == none || is_some(seen["q"]));
-        keep("a" + tostring(i));
+        keep("a" + i as str);
         grow(counts);
         let t = spawn(worker);
         join(t);

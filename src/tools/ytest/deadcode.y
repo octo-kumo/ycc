@@ -200,7 +200,7 @@ def scan(text: str, verbose: bool) -> Dead {
 };
 
 def summary(d: Dead) -> str {
-    "deadcode: " + tostring(d.n) + " unreachable instruction(s) in " + tostring(d.blocks) + " block(s)"
+    "deadcode: " + d.n as str + " unreachable instruction(s) in " + d.blocks as str + " block(s)"
 };
 
 /** `ytest deadcode [-v] [--max N] FILE`. */

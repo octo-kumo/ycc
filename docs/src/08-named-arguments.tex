@@ -1,0 +1,28 @@
+\subsection{Named arguments}
+\label{sec:named-arguments}
+
+Write \ic{name: expression} to pass an argument by its parameter name.
+Positional arguments come first. After that, supply names in any order,
+including when skipping a parameter with a default.
+
+\begin{lstlisting}
+def window(title: str, width = 640, height = 480, fullscreen = false) {
+    print(title, " ", width, "x", height, " ", fullscreen);
+};
+window("Paint", fullscreen: true, height: 600); // Paint 640x600 true
+\end{lstlisting}
+
+\noindent Each parameter can be filled only once, by position or by name.
+Unknown names and missing required arguments are errors. Omission uses the
+usual literal default or, for \ic{x?: T}, \ic{none}; supplying \ic{x: v}
+passes \ic{some(v)}. A method's receiver is already supplied by the dot.
+For example, \ic{canvas.line(0, 0, 4, 4, width: 3, color: ink)} evaluates
+\ic{canvas} first, then each supplied argument exactly once from left to
+right. Binding names at compile time does not construct a record.
+
+The spelling in the declaration is part of a public API, including across
+package imports and target overlays. Direct calls to declarations, including
+\ic{self} and functions defined with a literal, can use those names. Names
+are not part of a function \emph{type}: a function passed as a parameter,
+read from a field or assigned to another variable must be called by position.
+Builtins without declared parameter names also take positional arguments only.

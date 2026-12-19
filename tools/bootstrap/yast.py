@@ -48,7 +48,7 @@ def exporter_source():
         if typ == 'str':
             return f'quoted({expr})'
         if typ in {'long', 'bool'}:
-            return f'tostring({expr})'
+            return f'({expr} as str)'
         if typ.startswith('['):
             return f'array_{typ[1:-1]}({expr})'
         return f'dump_{typ}({expr})'
@@ -60,16 +60,45 @@ def exporter_source():
             # does not need expanded layouts; never serialize those cycles.
             code.append('''def dump_Type(v: Type) -> str {
                 v = checked.unfold(v);
-                let out = "{\\\"k\\\":" + tostring(v.k) + ",\\\"tag\\\":" + quoted(ktag(v.k));
-                if (v.k == K.tarr) { let a: TOf = v; out += ",\\\"element\\\":\\\"" + ktag(a.of.k) + "\\\""; };
-                if (v.k == K.tarrfix) { let a: TFix = v; out += ",\\\"element\\\":\\\"" + ktag(a.of.k) + "\\\""; };
+                let out = "{\\\"k\\\":" + (v.k as str) + ",\\\"tag\\\":" + quoted(ktag(v.k));
+                if (v.k == K.tint) {
+                    let t = v as TInt;
+                    out += ",\\\"w\\\":" + (t.w as str) + ",\\\"sg\\\":" + (t.sg as str);
+                };
+                if (v.k == K.tarr || v.k == K.tarrfix || v.k == K.topt) {
+                    let elem = if (v.k == K.tarrfix) { (v as TFix).of } else { (v as TOf).of };
+                    if (v.k != K.topt) { out += ",\\\"element\\\":" + quoted(ktag(elem.k)); };
+                    if (elem.k == K.tint) { out += ",\\\"of\\\":" + dump_Type(elem); };
+                };
                 if (v.k == K.trec || v.k == K.tpat) {
                     let names: [str] = [];
-                    if (v.k == K.trec) { let r: TRec = v; foreach (f in r.fields) { names += f.name; }; }
-                    else { let r: TPat = v; names = r.names; };
+                    if (v.k == K.trec) { let r = v as TRec; foreach (f in r.fields) { names += f.name; }; }
+                    else { let r = v as TPat; names = r.names; };
                     out += ",\\\"fields\\\":" + array_str(names);
                 };
                 out + "}"
+            };
+            def dump_member(u: Type) -> str {
+                let text = dump_Type(u);
+                if (u.k != K.trec) { return text; };
+                let r = u as TRec;
+                let tags = r.fields.map((f) => ktag(checked.unfold(f.typ).k));
+                text[:len(text)-1] + ",\\\"field_tags\\\":" + array_str(tags) + "}"
+            };
+            def dump_target(n: Narrow) -> str {
+                let u = checked.unfold(n.typ);
+                let text = dump_member(u);
+                if (u.k == K.tunion) {
+                    let ms = checked.members(u).map((m) => dump_member(m));
+                    return text[:len(text)-1] + ",\\\"members\\\":[" + join(ms, ",") + "]}";
+                };
+                if (n.k == K.convert && u.k == K.tstr) {
+                    let s = checked.unfold(checked.heap_type(n.e.line, n.e.col, n.e.k));
+                    if (s.k == K.tunion && checked.members(s).some((m) => m.k == K.tstr)) {
+                        return text[:len(text)-1] + ",\\\"member\\\":true}";
+                    };
+                };
+                text
             };''')
         elif name in unions:
             arms = ',\n'.join(f'{part} v => dump_{part}(v)' for part in unions[name].split(' | '))
@@ -83,7 +112,10 @@ def exporter_source():
             for key, typ in fields:
                 if typ.startswith('['):
                     arrays.add(typ[1:-1])
-                expressions += [json.dumps(json.dumps(key) + ':'), encode('v.' + key, typ)]
+                # Only explicit targets need union alternatives. Expanding every
+                # inferred Node or Type would repeat the entire schema per use.
+                value = 'dump_target(v)' if (name, key) == ('Narrow', 'typ') else encode('v.' + key, typ)
+                expressions += [json.dumps(json.dumps(key) + ':'), value]
             if any(key == 'k' for key, _ in fields):
                 expressions += [json.dumps('"tag":'), 'quoted(ktag(v.k))']
             # Put separators between fields, not between a key and its value.
@@ -102,7 +134,7 @@ def exporter_source():
              'let units = nativelib.std_units(nr.std, "");',
              'let ext = nativelib.unit_externs(units, nr.std, [], nr.pkgs);',
              'nativelib.unit_prep(ext);',
-             'let stripped: Block = nativelib.strip_ns(parsed, nr.imports);',
+             'let stripped = nativelib.strip_ns(parsed, nr.imports) as Block;',
              'let tree = resolver.rename_program_x(stripped, ext.dfl, nr.origin.file, nr.origin.mods, nr.imports, ext.pkgs);',
              'checked.heap_index_on();',
              'let errors = checked.check_program(tree, ext.ext);',

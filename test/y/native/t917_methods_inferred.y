@@ -1,0 +1,14 @@
+type Count = long;
+type Counter = { n: Count };
+type Inside = { counter: Counter };
+def (n: Count) next() -> Count { n + 1 };
+def (c: Counter) next() -> Counter { c.n = c.n.next(); c };
+def fresh() -> Counter { { n: 5 } };
+def inferred() { fresh() };
+let holder: Inside = { counter: inferred() };
+let counters = [holder.counter];
+print(counters[0].next().n.next());
+print(holder.counter.n);
+let maybe: Counter? = some(fresh());
+print(maybe!.next().n);
+print(f"{fresh().next().n} {holder.counter.next().n}");

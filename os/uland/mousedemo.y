@@ -11,10 +11,10 @@ let saved = ulib.tty_get(0);
 let t = ulib.tty_get(0);
 if (len(t) > 0) {
     let lf = ulib.le(t, 12, 4) & ~(1 | 2 | 8 | 16 | 32 | 64 | 512 | 2048 | 32768);
-    t[12] = lf & 255;
-    t[13] = (lf >> 8) & 255;
-    t[14] = (lf >> 16) & 255;
-    t[15] = (lf >> 24) & 255;
+    t[12] = lf as byte;
+    t[13] = ((lf >> 8) & 255) as byte;
+    t[14] = ((lf >> 16) & 255) as byte;
+    t[15] = ((lf >> 24) & 255) as byte;
     t[22] = 0;
     t[23] = 1;
     ulib.tty_set(0, t);
@@ -31,7 +31,7 @@ def next() -> long {
 
 def report(b: long, col: long, row: long, press: bool) -> void {
     let kind = if (b >= 64) { "wheel" } else if (press) { "press" } else { "release" };
-    puts("mouse " + kind + " button=" + tostring(b) + " col=" + tostring(col) + " row=" + tostring(row) + "\n");
+    puts("mouse " + kind + " button=" + b as str + " col=" + col as str + " row=" + row as str + "\n");
 };
 
 let go = true;

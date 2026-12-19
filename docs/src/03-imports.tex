@@ -1,0 +1,34 @@
+\paragraph{Aliases and selections.}
+A module may instead have a local name, or supply a list of names to the
+importing file. Keep each import on a line of its own.
+
+\begin{lstlisting}
+import tui as T;
+import std.math as M;
+import { gcd as common, isqrt } from std.math;
+import { Point, Rectangle as Box } from "./geometry.y";
+print(common(12, 18));
+print(M.isqrt(81));
+\end{lstlisting}
+
+\noindent An alias replaces the name: the first line binds \ic{T}, not
+\ic{tui}. A selection binds only its listed local names, not a module
+qualifier. There is no wildcard. The same rules apply to dependencies
+in a package. The \ic{std.} prefix chooses the standard library even
+when a local source module has the same name.
+
+A selection can name a top-level function, type, constant or variable.
+An explicit \ic{export \{ ... \};} list limits what can be selected;
+multiple lists combine, and \ic{export \{\};} selects nothing. Without a
+list all top-level declarations are available. A selected function keeps
+its defaults. A selected variable is the original cell: writing through
+one spelling changes what the others read. Package globals remain
+read-only outside the package. An importing file cannot bind the same
+local name twice through aliases or selections, or redeclare one at top
+level. A local binding in a nested scope may shadow it.
+
+Selecting from a quoted path does \emph{not} splice the other names into
+the program's scope. Mixing that selection with a traditional
+\ic{import util from "./util.y";} still requests the shared namespace
+described above. The source runs once, regardless of the order of the
+imports or the number of aliases.

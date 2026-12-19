@@ -33,17 +33,17 @@
   -3.500000  ->  .0f -4   .1f -3.5   .2f -3.50
 ── the sign of a zero survives into the text ──
   bits                 -9223372036854775808
-  tostring             -0.000000
+  as str               -0.000000
   f"{nz}"                -0.000000
   f"{nz:.6f}"            -0.000000
   f"{nz:.1f}"            -0.0
   f"{nz:.0f}"            -0
   f"{nz:e}"              -0.000000e+00
   and +0.0 for contrast 0.000000  0
-  f"{nz}" == tostring(nz)   true
+  f"{nz}" == nz as str   true
 ── the manual's own examples ──
   f"{2.5}"                 2.500000
   f"{0.125:.2f}"           0.12
   f"{0.1:.20f}"            0.10000000000000000555
-── a field with no spec IS tostring ──
-  f"{x}" == tostring(x) on 15 of 15
+── a field with no spec IS as str ──
+  f"{x}" == x as str on 15 of 15

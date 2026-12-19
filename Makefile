@@ -24,7 +24,8 @@ REBLESS_TIMEOUT ?= 60
 REBLESS_FULL_TIMEOUT ?= 120
 # BASE and NEW are the two compilers `check`, `corpus-diff` and the benchmarks
 # compare. YREF is the blessed reference the suites call.
-BOOT ?= refs/ycc.ref
+# The comparison reference can predate language changes in src/y.
+BOOT ?= ./cycc
 BASE ?= refs/ycc.ref
 NEW  ?= ./ynew
 YREF ?= $(CURDIR)/refs/ycc.ref
@@ -112,9 +113,9 @@ refs/ycc.ref: ycc
 endif
 
 ## ynew        src/y built by BOOT, then twice by itself (generations 2 and 3
-##             must be identical); needs no C port
-ynew: $(YCC_SRCS) $(BOOT) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS) tools/bootstrap-stage.py
-	python3 tools/bootstrap-stage.py $(BOOT) _ynew1
+##             must be identical); override BOOT to use another current compiler
+ynew: $(YCC_SRCS) $(BOOT) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
+	$(BOOT) --gc=never -o _ynew1 src/y/ycc.y
 	./_ynew1 --gc=never -o _ynew2 src/y/ycc.y
 	$(call PACKSTUB,_ynew2,_ynewp)
 	./_ynewp --gc=never -o _ynew3 src/y/ycc.y

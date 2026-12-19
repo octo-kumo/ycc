@@ -12,19 +12,29 @@ import tags from "./tags.y";
 import parser from "./parser.y";
 import rnshapes from "./rn_shapes.y";
 import inf from "./infer_params.y";
+import argbind from "./arguments.y";
 import codecs from "./json_codec.y";
 import types from "./types.y";
 
 // The renamer's state: the scopes, innermost last, each binding names
 // to their unique names; n, the counter behind the `$N` suffixes; tys,
-// the type aliases (rn_prepass_one); dfl, the default parameter values
-// of the defs, by unique name (rn_note_defaults).
-type Dfl = { name: str, vals: [Node] };
+// the type aliases (rn_prepass_one).
 type RnBind = { orig: str, uniq: str };
-type RnSt = { scopes: [[RnBind]], n: long, tys: [Field], dfl: [Dfl] };
+type RnSt = { scopes: [[RnBind]], n: long, tys: [Field] };
+let rn_self_params: [str] = [];
+let rn_self_defs: [Node] = [];
 
 let rn_types_seed: [Field] = [];
 let rn_types_out: [Field] = [];
+
+// Compiled units publish bare bindings under their unit name. A spliced
+// module's type names already have the qualifier.
+let rn_unit = "";
+let rn_seeds = 0;
+type RnAlias = { line: long, local: bool, resolved: Type };
+let rn_aliases: [RnAlias] = [];
+
+def rn_set_unit(name: str) -> void { rn_unit = name; };
 
 let rn_ext: [Sym] = [];
 let rn_json: JsonSites = { value: { k: K.tnone }, keys: parser.nameix_new(8), shapes: [] };
@@ -37,7 +47,7 @@ def rn_types_seed_set(xs: [Field], ext: [Sym]) {
 
 def rn_json_site(n: Node) -> long {
     if (len(rn_json.shapes) == 0) { return -1; };
-    parser.nameix_get(rn_json.keys, tostring(n.line) + ":" + tostring(n.col) + ":" + tostring(n.k))
+    parser.nameix_get(rn_json.keys, n.line as str + ":" + n.col as str + ":" + n.k as str)
 };
 
 def rn_types_out_get() -> [Field] {
@@ -58,10 +68,11 @@ let rn_package_imports: [str] = [];
 // The aliases modules declare at their top level, as `m.T` (rn_top).
 let rn_mod_types: [str] = [];
 let rn_mod = "";
+let rn_line = 0;
 let rn_top_files: NameIx = parser.nameix_new(8);
 
 def rn_fresh(st: RnSt, orig: str) -> { st: RnSt, name: str } {
-    { st: ({ scopes: st.scopes, n: st.n + 1, tys: st.tys, dfl: st.dfl }), name: (orig + "$" + tostring(st.n)) }
+    { st: ({ scopes: st.scopes, n: st.n + 1, tys: st.tys }), name: (orig + "$" + st.n as str) }
 };
 
 def rn_push(st: RnSt) -> RnSt {
@@ -102,8 +113,8 @@ let rn_ix: NameIx = parser.nameix_new(8);
 let rn_ixn = 0;
 
 // rn_lookup in the frames from the innermost down to frame `lo`.
-def rn_lookup_to(st: RnSt, name: str, lo: long) -> str {
-    let i = len(st.scopes) - 1;
+def rn_lookup_to(st: RnSt, name: str, lo: long, top_only: bool = false) -> str {
+    let i = if (top_only) { 1 } else { len(st.scopes) - 1 };
     while (i >= lo) {
         let frame = st.scopes[i];
         if (i == 1 && len(frame) > 256 && name != "") {
@@ -180,8 +191,23 @@ def rn_list(nodes: [Node], st: RnSt) -> { st: RnSt, nodes: [Node] } {
     { st: st, nodes: out }
 };
 
+// A selected value is another spelling for the same binding, not a new
+// variable. Use the canonical name for both reads and assignment places.
+def rn_reference(st: RnSt, name: str, line: long) -> str {
+    if (import_advanced && index_of(name, ".") < 0) {
+        let target = import_binding(line, name);
+        if (target != "" && rn_lookup_to(st, name, 2) == "") {
+            let bound = rn_lookup_to(st, target, 1, true);
+            if (target.starts_with("json.")) { rn_json_used = true; };
+            if (bound != "") { return bound; };
+            return target;
+        };
+    };
+    rn_lookup(st, name)
+};
+
 def rn_id(st: RnSt, name: str, line: long, col: long) -> RnRes {
-    let u = rn_lookup(st, name);
+    let u = rn_reference(st, name, line);
     {st: st, node: {k: K.id, v: u == "" ? name : u, line: line, col: col}}
 };
 
@@ -199,20 +225,18 @@ def rn_prepass(stmts: [Node], st: RnSt) -> RnSt {
 
 def rn_prepass_one(s: Node, st: RnSt) -> RnSt {
     if (s.k == K.decl) {
-        let decl: Decl = s;
+        let decl = s as Decl;
         rn_prepass_decl(decl, st)
     } else if (s.k == K.typedef) {
         // aliases hoist like defs: every annotation in the block sees them.
         // A module's are its own: `m.T`, the names of its aliases in T
         // qualified the same way (rn_qual_type).
-        let td: TypeDef = s;
+        let td = s as TypeDef;
+        rn_aliases += { line: s.line, local: len(st.scopes) > 2, resolved: { k: K.tnone } };
         let m = "";
         if (len(rn_mods) > 0) { m = rn_stmt_mod(s); };
-        if (m == "") {
-            st.tys += { name: td.name, opt: false, typ: td.typ };
-        } else {
-            st.tys += { name: m + "." + td.name, opt: false, typ: rn_qual_type(td.typ, m) };
-        };
+        let typ = if (m == "" && !import_advanced) { td.typ } else { rn_qual_type(td.typ, m, s.line) };
+        st.tys += { name: import_qualified(m, td.name), opt: false, typ: typ };
         st
     } else {
         st
@@ -224,72 +248,23 @@ def rn_prepass_decl(s: Decl, st: RnSt) -> RnSt {
     // this body (see parse_type_arrow note — two reads in one body merge).
     if (s.kind == "def") {
         let r = rn_bind(st, s.name, s.nline, s.ncol);
-        rn_note_defaults(r.st, r.uniq, s.v)
+        rn_note_defaults(r.st, r.uniq, s.v as Func)
     } else if (s.v.k == K.func) {
         let r = rn_bind(st, s.name, s.nline, s.ncol);
-        rn_note_defaults(r.st, r.uniq, s.v)
+        rn_note_defaults(r.st, r.uniq, s.v as Func)
     } else {
         st
     }
 };
 
-// Remember a def's default parameter values under its unique name, so a
-// direct call that leaves trailing arguments out gets them filled in.
+// Keep source names, not the unique names that rn_func gives the body.
+let rn_no_defaults: [Node] = [];
 def rn_note_defaults(st: RnSt, uniq: str, func: Func) -> RnSt {
-    if (func.defs.some((d) => d.k != K.void)) { st.dfl += {name: uniq, vals: func.defs}; };
+    let vals = rn_no_defaults;
+    if (func.defs.some((d) => d.k != K.void)) { vals = func.defs; };
+    argbind.arg_register({ name: uniq, params: func.params, vals: vals });
     st
 };
-
-// The defaults of the def a call names ([] for anything else).
-def rn_find_defaults(st: RnSt, name: str) -> [Node] {
-    let out: [Node] = [];
-    st.dfl.foreach((d) => {
-        if (d.name == name) { out = d.vals; };
-    });
-    out
-};
-
-// args + the defaults of the missing trailing parameters -- only when
-// every one of them has a default (otherwise the checker reports the
-// arity mismatch as usual). An optional parameter (`b?: T`, its default
-// marked `optarg`) gets some(arg) when the call passes it, none when not.
-def rn_fill_defaults(vals: [Node], args: [Node], line: long, col: long) -> [Node] {
-    let n = len(args);
-    if (len(vals) == 0) {
-        args
-    } else {
-        let ok = true;
-        for i in n..len(vals) {
-            let dk: long = vals[i].k;
-            if (dk == K.void) { ok = false; };
-        };
-        let out: [Node] = [];
-        let j = 0;
-        while (j < n) {
-            if (j < len(vals) && rn_is_optarg(vals[j])) {
-                let one: [Node] = [];
-                one += args[j];
-                out += { k: K.call, callee: { k: K.id, v: "some", line: line, col: col }, args: one, line: line, col: col };
-            } else {
-                out += args[j];
-            };
-            j++;
-        };
-        if (ok) {
-            while (j < len(vals)) {
-                if (rn_is_optarg(vals[j])) {
-                    out += { k: K.id, v: "none", line: line, col: col };
-                } else {
-                    out += vals[j];
-                };
-                j++;
-            };
-        };
-        out
-    }
-};
-
-def rn_is_optarg(d: Node) -> bool { d.k == K.optarg };
 
 // ── type aliases ─────────────────────────────────────────────────────────
 let rn_tref_ids: [long] = [];
@@ -299,16 +274,20 @@ let rn_reach_n = -1;
 
 // t with each name of an alias module m declares at its top level
 // written `m.T` (a module's alias is registered under that name).
-def rn_qual_type(t: Type, m: str) -> Type {
+def rn_qual_type(t: Type, m: str, line: long) -> Type {
     if (t.k == K.tname) {
-        let name: TName = t;
+        let name = t as TName;
+        if (import_advanced) {
+            let target = import_binding(line, name.name);
+            if (target != "") { return { k: K.tname, name: target }; };
+        };
         let qualified = m + "." + name.name;
         if (qualified in rn_mod_types) {
             let result: Type = { k: K.tname, name: qualified };
             result
         } else { t }
     } else if (t.k == K.tref || t.k == K.tinfer) { t }
-    else { type_map_children(t, (child: Type) => rn_qual_type(child, m)) }
+    else { type_map_children(t, (child: Type) => rn_qual_type(child, m, line)) }
 };
 
 def rn_type(st: RnSt, t: Type) -> Type {
@@ -329,30 +308,45 @@ def rn_types(st: RnSt, ts: [Type]) -> [Type] {
 
 def rn_type_go(st: RnSt, t: Type, depth: long) -> Type {
     if (t.k == K.tname) {
-        let name: TName = t;
+        let name = t as TName;
         if (name.name == "json.Val") { rn_json_used = true; };
         return rn_type_name(st, name.name, t, depth);
     };
     if (t.k == K.tref || t.k == K.tinfer) { return t; };
     let mapped = type_map_children(t, (child: Type) => rn_type_go(st, child, depth));
     if (mapped.k == K.tunion) {
-        let list: TList = mapped;
+        let list = mapped as TList;
         let result: Type = { k: K.tunion, ts: rn_union_flat(list.ts) };
         result
     } else { mapped }
 };
 
 def rn_type_name(st: RnSt, name: str, t: Type, depth: long) -> Type {
-    let found = rn_alias_index(st, name);
+    let found = if (depth == 0) { rn_alias_index(st, name) } else { rn_canonical_index(st, name) };
     // (depth only guards against a bug: a recursive alias is a tref, never
     // spelled out inside itself)
     if (found < 0 || depth > 64) {
         t
-    } else if (rn_reaches_any(st, found)) {
-        rn_tref(st, found, name)
+    } else if (found < rn_seeds) {
+        // Package signatures have already been expanded, including the
+        // identities of nested types (fields, element types and returns).
+        st.tys[found].typ
     } else {
-        let e: Field = st.tys[found];
-        rn_type_go(st, e.typ, depth + 1)
+        let slot = rn_aliases[found - rn_seeds];
+        if (slot.resolved.k != K.tnone) { return slot.resolved; };
+        let e = st.tys[found];
+        let resolved = if (rn_reaches_any(st, found)) { rn_tref(st, found, e.name) }
+            else { rn_type_go(st, e.typ, depth + 1) };
+        slot.resolved = resolved;
+        // `type A = B` is transparent. A newly written shape, including
+        // an array or a scalar representation, declares its own identity.
+        if (e.typ.k != K.tname && types.unfold(resolved).k != K.tnone) {
+            let key = e.name;
+            if (rn_unit != "" && index_of(key, ".") < 0) { key = rn_unit + "." + key; };
+            if (slot.local) { key += "$" + found as str; };
+            types.note_identity(resolved, key, slot.line);
+        };
+        resolved
     }
 };
 
@@ -375,6 +369,22 @@ def rn_reaches_any(st: RnSt, id: long) -> bool {
 // -1 for none). In a module's code (rn_mod) a bare name is the module's
 // own alias first.
 def rn_alias_index(st: RnSt, name: str) -> long {
+    if (name.starts_with("#json.")) { return rn_alias_index_go(st, name[1:]); };
+    if (import_advanced && rn_line > 0) {
+        let mapped = import_binding(rn_line, name);
+        if (mapped != "") {
+            if (mapped == "json.Val") { rn_json_used = true; };
+            return rn_alias_index_go(st, mapped);
+        };
+        let dot = index_of(name, ".");
+        if (dot > 0 && import_hidden(rn_line, name[:dot]) && !name.contains("$")) { return -1; };
+    };
+    rn_canonical_index(st, name)
+};
+
+// Alias definitions have already had their imports resolved at their
+// declaration site. Never re-interpret those names in the caller's scope.
+def rn_canonical_index(st: RnSt, name: str) -> long {
     if (rn_mod != "" && index_of(name, ".") < 0) {
         let own = rn_alias_index_go(st, rn_mod + "." + name);
         if (own >= 0) { return own; };
@@ -405,14 +415,14 @@ def rn_tref(st: RnSt, id: long, name: str) -> Type {
     if (at >= 0) {
         rn_tref_nodes[at]
     } else {
-        let tref: TRef = { k: K.tref, name: name, tmp: name + "$" + tostring(id), to: { k: K.tnone } };
+        let tref: TRef = { k: K.tref, name: name, tmp: name + "$" + id as str, to: { k: K.tnone } };
         rn_tref_ids += id;
         rn_tref_nodes += tref;
         if (rn_reaches(st, id, true)) {
             tref.to = { k: K.tunk };
         } else {
             let e: Field = st.tys[id];
-            tref.to = rn_type_go(st, e.typ, 0);
+            tref.to = rn_type_go(st, e.typ, 1);
         };
         tref
     }
@@ -428,8 +438,8 @@ def rn_reaches(st: RnSt, id: long, bare: bool) -> bool {
 def rn_reaches_go(st: RnSt, t: Type, id: long, seen: [long], bare: bool) -> bool {
     let k: long = t.k;
     if (k == K.tname) {
-        let name: TName = t;
-        let j = rn_alias_index(st, name.name);
+        let name = t as TName;
+        let j = rn_canonical_index(st, name.name);
         if (j < 0 || j in seen) { false }
         else if (j == id) { true }
         else {
@@ -449,7 +459,7 @@ def rn_union_flat(ts: [Type]) -> [Type] {
     ts.foreach((t) => {
         let tk: long = t.k;
         if (tk == K.tunion) {
-            let list: TList = t;
+            let list = t as TList;
             let inner: [Type] = list.ts;
             out += inner;
         } else {
@@ -465,10 +475,13 @@ def rn_drop_typedefs(stmts: [Node], st: RnSt) -> [Node] {
         let sk: long = s.k;
         if (sk == K.typedef) {
             // Dropped -- unless its type names something undefined.
-            let td: TypeDef = s;
+            let td = s as TypeDef;
             let mod0 = rn_mod;
+            let line0 = rn_line;
             if (len(rn_mods) > 0) { rn_mod = rn_stmt_mod(s); };
+            rn_line = s.line;
             let te = rn_typedef_err(td, st);
+            rn_line = line0;
             rn_mod = mod0;
             if (te.k == K.err) { out += te; }
         } else { out += s; };
@@ -500,7 +513,7 @@ def rn_unknown_err(name: str, line: long, col: long) -> Node {
 
 // The first unknown name in annotation t ("" when every name resolves).
 def rn_unknown_type(st: RnSt, t: Type) -> str {
-    if (t.k == K.tname) { let name: TName = t; return rn_alias_known(st, name.name); };
+    if (t.k == K.tname) { let name = t as TName; return rn_alias_known(st, name.name); };
     if (t.k == K.tref || t.k == K.tinfer) { return ""; };
     let unknown = "";
     if (type_any_child(t, (child: Type) => {
@@ -537,8 +550,8 @@ def rn_shadow_dups(stmts: [Node]) -> [Node] {
         let out: [Node] = [];
         stmts.foreach((e, i) => {
             if (later[i]) {
-                let decl: Decl = e;
-                out += rn_rebuild_decl(decl, names[i] + "$shadow" + tostring(i));
+                let decl = e as Decl;
+                out += rn_rebuild_decl(decl, names[i] + "$shadow" + i as str);
             } else { out += e; };
         });
         out
@@ -588,7 +601,7 @@ def rn_hash(s: str) -> long {
 // The name a statement binds as a hoisted def, or "" when it binds none.
 def rn_decl_name(s: Node) -> str {
     if (s.k == K.decl) {
-        let decl: Decl = s;
+        let decl = s as Decl;
         rn_decl_name_go(decl)
     } else {
         ""
@@ -645,17 +658,17 @@ def rn_node(node: Node, st: RnSt) -> RnRes {
         if (site >= 0) {
             let args: [Node] = [];
             if (node.k == K.dot) {
-                let dot: Dot = node;
+                let dot = node as Dot;
                 args += dot.obj;
                 args += { k: K.str, v: dot.key, line: node.line, col: node.col };
             } else {
-                let ix: Index = node;
+                let ix = node as Index;
                 args += ix.arr;
                 args += ix.idx;
             };
             let name = if (rn_json.shapes[site].k == K.tstr) { "json.field" } else { "json.index" };
             let callee: Node = { k: K.id, v: name, line: node.line, col: node.col };
-            node = { k: K.call, callee: callee, args: args, line: node.line, col: node.col };
+            node = { k: K.call, callee: callee, args: args, names: [], order: [], line: node.line, col: node.col };
         };
     };
     let r = rn_node_go(node, st);
@@ -663,7 +676,8 @@ def rn_node(node: Node, st: RnSt) -> RnRes {
     r
 };
 
-// rectest / narrow: an operand plus the (alias-resolved) type it tests.
+// Type tests, pattern bindings and explicit conversions resolve their target
+// in the same scope as the operand.
 def rn_typed_e(node: Narrow, st: RnSt) -> RnRes {
     let e = rn_node(node.e, st);
     let un = rn_unknown_type(e.st, node.typ);
@@ -683,9 +697,9 @@ def rn_matchend(node: MatchEnd, st: RnSt) -> RnRes {
 
 def rn_call(node: Call, st: RnSt) -> RnRes {
     if (node.callee.k == K.id) {
-        let id: Leaf = node.callee;
+        let id = node.callee as Leaf;
         if (id.v == "#json.encode" || id.v == "#json.decode") {
-            let arg: Narrow = node.args[0];
+            let arg = node.args[0] as Narrow;
             let un = rn_unknown_type(st, arg.typ);
             if (un != "") { return { st: st, node: rn_unknown_err(un, node.line, node.col) }; };
             let expanded = codecs.codec_call(rn_type(st, arg.typ), arg.e, id.v == "#json.decode", node.line, node.col);
@@ -694,7 +708,7 @@ def rn_call(node: Call, st: RnSt) -> RnRes {
     };
     let c = rn_node(node.callee, st);
     if (c.node.k == K.id && len(node.args) == 1) {
-        let id: Leaf = c.node;
+        let id = c.node as Leaf;
         if (id.v in ["json.encode", "json.stringify", "json.checked_stringify"]) {
             let site = rn_json_site(node);
             if (site >= 0) {
@@ -705,18 +719,27 @@ def rn_call(node: Call, st: RnSt) -> RnRes {
                 };
                 let arg = rn_node(value, c.st);
                 if (id.v == "json.encode") { return arg; };
-                return { st: arg.st, node: { k: K.call, callee: c.node, args: [arg.node], line: node.line, col: node.col } };
+                return { st: arg.st, node: { k: K.call, callee: c.node, args: [arg.node], names: [], order: [], line: node.line, col: node.col } };
             };
         };
     };
     let a = rn_list(node.args, c.st);
     let cn = c.node;
-    let args = a.nodes;
+    let call: Call = {...node, callee: cn, args: a.nodes};
     if (cn.k == K.id) {
-        let id: Leaf = cn;
-        args = rn_fill_defaults(rn_find_defaults(a.st, id.v), args, node.line, node.col);
+        let id = cn as Leaf;
+        if (id.v == "self") {
+            return { st: a.st, node: argbind.bind_parameters(call, rn_self_params, rn_self_defs) };
+        };
+        return { st: a.st, node: argbind.bind_call(call, id.v) };
     };
-    { st: a.st, node: { k: K.call, callee: cn, args: args, line: node.line, col: node.col } }
+    // A method's signature is known only once the receiver has a type.
+    if (cn.k == K.dot || len(call.names) == 0) { return { st: a.st, node: call }; };
+    if (node.callee.k == K.func) {
+        let f = node.callee as Func;
+        return { st: a.st, node: argbind.bind_parameters(call, f.params, f.defs) };
+    };
+    { st: a.st, node: argbind.bind_call(call, "") }
 };
 
 def rn_if(node: If, st: RnSt) -> RnRes {
@@ -734,7 +757,7 @@ def rn_blocknode(node: Block, st: RnSt) -> RnRes {
 
 def rn_assign(node: Assign, st: RnSt) -> RnRes {
     let value = rn_node(node.v, st);
-    let name = rn_lookup(value.st, node.name);
+    let name = rn_reference(value.st, node.name, node.line);
     if (name == "") { name = node.name; };
     {st: value.st, node: {k: K.assign, name: name, v: value.node, line: node.line, col: node.col}}
 };
@@ -764,8 +787,17 @@ def rn_shadows_import(st: RnSt, name: str, line: long) -> bool {
 
 def rn_qualified(st: RnSt, obj: Node, key: str, read: bool = true) -> str {
     if (obj.k == K.id) {
-        let id: Leaf = obj;
+        let id = obj as Leaf;
         let m: str = id.v;
+        if (m == "#json") { return "json." + key; };
+        if (import_advanced) {
+            let target = import_binding(id.line, m + "." + key);
+            if (target != "" && (read || !(m in rn_flat_imports))) {
+                if (!rn_shadows_import(st, m, id.line)) { return target; };
+                return "";
+            };
+            if (import_hidden(id.line, m)) { return ""; };
+        };
         if (read && m in rn_flat_imports) {
             if (!rn_shadows_import(st, m, id.line)) { return key; };
         } else if (m in rn_package_imports || m in rn_mods) {
@@ -805,6 +837,10 @@ def rn_forrange(node: ForRange, st: RnSt) -> RnRes {
 // Function names are visible in their own body; value bindings start after
 // their initializer. Prebound functions retain the name assigned by rn_prepass.
 def rn_decl(node: Decl, st: RnSt) -> RnRes {
+    if (len(st.scopes) > 2 && node.kind == "def" && parser.method_key(node.name) != "") {
+        let err: Node = { k: K.err, msg: "methods must be declared at module scope", line: node.nline, col: node.ncol };
+        return { st: st, node: err };
+    };
     let value: Node = node.v;
     let typ = node.typ;
     let name = "";
@@ -816,11 +852,11 @@ def rn_decl(node: Decl, st: RnSt) -> RnRes {
             st = binding.st;
         };
         if (node.kind == "native") {
-            let f: Func = value;
+            let f = value as Func;
             value = {k: K.func, params: f.params, ptypes: rn_types(st, f.ptypes), ret: rn_type(st, f.ret), body: f.body, defs: f.defs, label: f.label, line: f.line, col: f.col, ppos: f.ppos, arrow: f.arrow};
         } else {
             if (node.kind == "def") { typ = rn_type(st, typ); };
-            let renamed = rn_func(value, st);
+            let renamed = rn_func(value as Func, st);
             value = renamed.node;
             st = renamed.st;
         };
@@ -856,8 +892,14 @@ def rn_func(node: Func, st: RnSt) -> RnRes {
         params += b.uniq;
         st = b.st;
     };
-    let fbody: Block = node.body;
+    let fbody = node.body as Block;
+    let outer_params = rn_self_params;
+    let outer_defs = rn_self_defs;
+    rn_self_params = node.params;
+    rn_self_defs = node.defs;
     let b = rn_block(fbody.stmts, st);
+    rn_self_params = outer_params;
+    rn_self_defs = outer_defs;
     st = rn_pop(b.st);
     let un = rn_unknown_list(st, node.ptypes);
     if (un == "") { un = rn_unknown_type(st, node.ret); };
@@ -868,20 +910,99 @@ def rn_func(node: Func, st: RnSt) -> RnRes {
 };
 
 def rename_program(ast: Block) -> Block {
+    import_begin(import_empty(), [], []);
     let none: [Dfl] = [];
     let nofile: [long] = [];
     let nomods: [str] = [];
     rename_program_x(ast, none, nofile, nomods, nomods, nomods)
 };
 
+def rn_import_exists(b: ImportBinding, stmts: [Node]) -> bool {
+    let key = import_qualified(b.module, b.member);
+    let method = false;
+    if (b.target < 0) {
+        let prefix = b.module + ".";
+        foreach (sym in rn_ext) {
+            if (sym.name == key) { return true; };
+            if (sym.name.starts_with(prefix) && parser.method_key(sym.name) == b.member) { method = true; };
+        };
+        foreach (seed in rn_types_seed) { if (seed.name == key) { return true; }; };
+        if (key in import_info.templates) { return true; };
+    } else {
+        let public = import_info.public[b.target];
+        let visible = len(public) == 0 || b.member in public;
+        foreach (s in stmts) {
+            if (import_file(s.line) != b.target) { continue; };
+            if (s.k == K.decl) {
+                let decl = s as Decl;
+                if (visible && decl.name == b.member) { return true; };
+                if (parser.method_key(decl.name) == b.member) { method = true; };
+            } else if (visible && s.k == K.typedef) {
+                let td = s as TypeDef;
+                if (td.name == b.member) { return true; };
+            };
+        };
+        if (visible && key in import_info.templates) { return true; };
+    };
+    // A method opts into receiver syntax only. It cannot smuggle an
+    // unexported free function with the same name into the caller.
+    b.method_only = method;
+    method
+};
+
+def rn_import_errors(stmts: [Node]) -> [Node] {
+    let errors: [Node] = [];
+    foreach (e in import_info.issues) {
+        errors += { k: K.err, msg: e.msg, line: e.line, col: e.col };
+    };
+    if (!import_advanced) { return errors; };
+    foreach (b in import_info.bindings) {
+        if (b.member != "" && !rn_import_exists(b, stmts)) {
+            errors += { k: K.err, msg: "module does not export '" + b.member + "'", line: b.line, col: b.member_col };
+            continue;
+        };
+        let conflict = false;
+        foreach (prev in import_scopes[b.owner]) {
+            if (prev.line == b.line && prev.col == b.col) { break; };
+            if (prev.local == b.local && (b.alias || b.member != "" || prev.alias || prev.member != ""
+                || prev.target != b.target || prev.module != b.module)) {
+                conflict = true;
+                break;
+            };
+        };
+        if (!conflict && (b.alias || b.member != "")) {
+            foreach (s in stmts) {
+                if (import_file(s.line) != b.owner) { continue; };
+                if (s.k == K.decl) {
+                    let decl = s as Decl;
+                    if (decl.name == b.local) { conflict = true; break; };
+                } else if (s.k == K.typedef) {
+                    let td = s as TypeDef;
+                    if (td.name == b.local) { conflict = true; break; };
+                };
+            };
+        };
+        if (conflict) {
+            errors += { k: K.err, msg: "conflicting import '" + b.local + "'", line: b.line, col: b.col };
+        };
+    };
+    errors
+};
+
 // Compiler role: the public name-resolution entry. It seeds the alias and
-// default tables, then walks the whole tree with one scope stack.
-//
-// Implementation note: the walk returns a new tree; the only shared state is
-// the alias table and the default-value table the caller reads after it.
+// signature tables, then walks the whole tree with one scope stack.
+// Method binding also needs the signatures during type checking.
 def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> Block {
     let seeds = rn_types_seed;
     rn_json_used = false;
+    let errors = rn_import_errors(ast.stmts);
+    if (len(errors) > 0) {
+        rn_types_seed = [];
+        rn_ext = [];
+        rn_types_out = [];
+        rn_unit = "";
+        return {...ast, stmts: errors};
+    };
     let result = rn_program_pass(ast, dfl, ofile, fmods, imports, packages);
     if (rn_json_used && "json" in packages) {
         foreach (seed in seeds) {
@@ -897,6 +1018,7 @@ def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], import
         };
     };
     rn_ext = [];
+    rn_unit = "";
     result
 };
 
@@ -906,6 +1028,9 @@ def rn_program_pass(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports
     rn_tref_ids = noids;
     rn_tref_nodes = nonodes;
     rn_reach_n = -1;
+    rn_aliases = [];
+    rn_seeds = len(rn_types_seed);
+    types.method_unit_set(rn_unit);
     rn_ofile = ofile;
     rn_fmods = fmods;
     rn_flat_imports = imports;
@@ -946,7 +1071,7 @@ def rn_qualify(s: Node) -> Node {
     if (m == "" || s.k != K.decl) {
         s
     } else {
-        let decl: Decl = s;
+        let decl = s as Decl;
         let nm: str = decl.name;
         if (nm.starts_with("y_")) {
             s
@@ -972,7 +1097,7 @@ def rn_top(stmts: [Node], st: RnSt) -> RnStmts {
         foreach (s in q) {
             if (s.k == K.typedef) {
                 let m = rn_stmt_mod(s);
-                let td: TypeDef = s;
+                let td = s as TypeDef;
                 if (m != "") { mt += m + "." + td.name; };
             };
         };
@@ -984,21 +1109,20 @@ def rn_top(stmts: [Node], st: RnSt) -> RnStmts {
     let out: [Node] = [];
     foreach (s in kept) {
         if (len(rn_mods) > 0) { rn_mod = rn_stmt_mod(s); }
+        rn_line = s.line;
         let r = rn_node(s, st);
         st = r.st;
         out += r.node;
     };
     rn_mod = "";
+    rn_line = 0;
     st = rn_pop(st);
     { st: st, stmts: out }
 };
 
 def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block {
-    // NOTE: fields passed as values (see rn_func note). dfl is copied:
-    // rn_note_defaults appends to the list in place.
-    let d0: [Dfl] = [];
-    d0 += dfl;
-    let st: RnSt = { scopes: [[]], n: 1, tys: [], dfl: d0 };
+    argbind.arg_begin(dfl, rn_want_defs);
+    let st: RnSt = { scopes: [[]], n: 1, tys: [] };
     // The aliases of the units this one was compiled against first: an alias is
     // visible to every annotation of the block (rn_prepass_one hoists them).
     let seed_n = len(rn_types_seed);
@@ -1034,4 +1158,4 @@ def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], impor
     { ast: block, defs: rn_defs }
 };
 
-export { rename_program, rename_program_x, rename_program_x2, rn_def_site, rn_def_line, rn_def_col };
+export { rename_program, rename_program_x, rename_program_x2, rn_set_unit, rn_def_site, rn_def_line, rn_def_col };

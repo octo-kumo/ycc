@@ -28,7 +28,7 @@ def to_bytes_be(x: bigint, n: long) -> [byte] {
     let i = n;
     while (i > 0 && y > 0n) {
         i--;
-        out[i] = tolong(y % 256n)!;
+        out[i] = y as byte;
         y = y / 256n;
     };
     out
@@ -180,8 +180,8 @@ def random_prime_bits(bits: long) -> IntegerResult {
             },
             crypto.Bytes bytes_out => {
                 let b = bytes_out.value;
-                b[0] = (b[0] & (top - 1)) | top;
-                b[width - 1] = b[width - 1] | 1;
+                b[0] = ((b[0] & (top - 1)) | top) as byte;
+                b[width - 1] = (b[width - 1] | 1) as byte;
                 p = from_bytes_be(b);
                 match is_prime(p) {
                     Failure f => { return f; },

@@ -2,7 +2,7 @@
 // elements, word-boundary lengths, a 1000-element join, joins of joins,
 // and the converted (long/bool) path.
 def show(s: str) -> long {
-    print("[" + s + "] " + tostring(len(s)));
+    print("[" + s + "] " + len(s) as str);
     0
 };
 
@@ -19,7 +19,7 @@ show(join(["1234567", "12345678", "123456789"], "|"));
 let big: [str] = [];
 let i = 0;
 while (i < 1000) {
-    big += "item" + tostring(i);
+    big += "item" + i as str;
     i = i + 1;
 };
 let j = join(big, ", ");

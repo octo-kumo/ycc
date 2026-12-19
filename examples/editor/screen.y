@@ -23,7 +23,7 @@
 //     block on EVERY call -- 768 bytes a redraw at 80x24, which is a slow
 //     death under the examples' 3.5 GiB cap rather than an obvious one.
 //   * Numbers are rendered by num_to() into a module-level NBUF and copied, not
-//     by tostring(), which allocates.
+//     by `as str`, which allocates.
 //   * String bytes are copied with byte_at(s, i), documented as no-copy, rather
 //     than through s[i:] -- a slice of a str may build a new string, and a
 //     status line is built on every single frame.
@@ -128,19 +128,19 @@ def winsize() -> long {
 };
 
 // ===========================================================================
-// byte helpers -- no allocation, no tostring, no slices
+// byte helpers -- no allocation, no as str, no slices
 // ===========================================================================
 
 // Decimal digits of a non-negative v, into NBUF, least significant first then
 // reversed in place.  Returns the length.  This is the whole reason the frame
-// path never calls tostring().
+// path never calls `as str`.
 def num_to(v: long) -> long {
     let n = v;
     if (n < 0) { n = 0 };
     let k = 0;
     let more = true;
     while (more && k < NBUF_MAX) {
-        NBUF[k] = 48 + n % 10;
+        NBUF[k] = (48 + n % 10) as byte;
         k = k + 1;
         n = n / 10;
         more = n > 0
@@ -150,7 +150,7 @@ def num_to(v: long) -> long {
     while (i < j) {
         let t: long = NBUF[i];
         NBUF[i] = NBUF[j];
-        NBUF[j] = t;
+        NBUF[j] = t as byte;
         i = i + 1;
         j = j - 1
     };
@@ -167,7 +167,7 @@ def digits_of(v: long) -> long {
 
 def ob(b: long) -> void {
     if (OUTLEN < OUT_MAX) {
-        OUT[OUTLEN] = b & 255;
+        OUT[OUTLEN] = b as byte;
         OUTLEN = OUTLEN + 1
     }
 };
@@ -213,7 +213,7 @@ def ob_attr(a: long) -> void {
 
 def sb_byte(b: long) -> void {
     if (SLEN < SBUF_MAX) {
-        SBUF[SLEN] = b & 255;
+        SBUF[SLEN] = b as byte;
         SLEN = SLEN + 1
     }
 };
@@ -237,12 +237,12 @@ def sb_str(s: str) -> void {
 def cell(r: long, c: long, b: long, a: long) -> void {
     let i = r * MAXC + c;
     if (i >= 0 && i < NCELLS) {
-        C0[i] = b & 255;
+        C0[i] = b as byte;
         C1[i] = 0;
         C2[i] = 0;
         C3[i] = 0;
         GL[i] = 1;
-        AT[i] = a
+        AT[i] = a as byte
     }
 };
 
@@ -259,12 +259,12 @@ def glyph(r: long, c: long, s: str, at: long, w: long, a: long) -> void {
     if (w > 1 && at + 1 < len(s)) { b1 = byte_at(s, at + 1) };
     if (w > 2 && at + 2 < len(s)) { b2 = byte_at(s, at + 2) };
     if (w > 3 && at + 3 < len(s)) { b3 = byte_at(s, at + 3) };
-    C0[i] = b0;
-    C1[i] = b1;
-    C2[i] = b2;
-    C3[i] = b3;
-    GL[i] = w;
-    AT[i] = a
+    C0[i] = b0 as byte;
+    C1[i] = b1 as byte;
+    C2[i] = b2 as byte;
+    C3[i] = b3 as byte;
+    GL[i] = w as byte;
+    AT[i] = a as byte
 };
 
 // Byte j of the glyph in cell i, 0 past its end.
@@ -488,7 +488,7 @@ def emit_plain(rows0: long, cols0: long) -> long {
             let j = 0;
             while (j < w) {
                 if (PLEN < 12000) {
-                    PBUF[PLEN] = gbyte(base + c, j);
+                    PBUF[PLEN] = gbyte(base + c, j) as byte;
                     PLEN = PLEN + 1
                 };
                 j = j + 1

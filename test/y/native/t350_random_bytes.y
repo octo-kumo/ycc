@@ -10,7 +10,7 @@
 // is the point: a source that returns zeros, or the same bytes twice, fails.
 import crypto;
 def draw(n: long) -> [byte] {
-    let b: crypto.Bytes = crypto.random_bytes(n);
+    let b = crypto.random_bytes(n) as crypto.Bytes;
     b.value
 };
 let a = draw(16);

@@ -60,11 +60,11 @@ def table(file: str) -> [[str]] {
 
 def ratchet(name: str, got: long, known: long, what: str, file: str) {
     if (got > known) {
-        yt.fail(name + " " + tostring(got) + what + " (was " + tostring(known) + ")", "");
+        yt.fail(name + " " + got as str + what + " (was " + known as str + ")", "");
     } else if (got < known) {
-        yt.pass(name + " " + tostring(got) + what + ", DOWN from " + tostring(known) + " (update " + file + ")");
+        yt.pass(name + " " + got as str + what + ", DOWN from " + known as str + " (update " + file + ")");
     } else {
-        yt.pass(name + " " + tostring(got) + what);
+        yt.pass(name + " " + got as str + what);
     };
 };
 
@@ -103,7 +103,7 @@ def size_edges(cc: str, flag: str, tag: str, w: str) {
         if (build.code != 0) { yt.fail(what, build.err); continue; };
         let r = yt.run(yt.raw_cmd([w + "/edge"]));
         yt.check(what, r.code == (row[0] == "overflow" ? 0 : 1) && r.err == "" && r.out == row[2],
-            tostring(r.code) + " " + r.out + r.err);
+            r.code as str + " " + r.out + r.err);
     };
 };
 
@@ -142,9 +142,9 @@ def size_probes(cc: str, tag: str, w: str) {
             let output = "";
             if (name == "buffer") { for i in 0..300 { output += chr(0); }; };
             yt.check(what + " result", run.code == (code & 255) && run.out == output && run.err == "",
-                "exit " + tostring(run.code) + ", stdout bytes " + tostring(len(run.out)) + " " + run.err);
+                "exit " + run.code as str + ", stdout bytes " + len(run.out) as str + " " + run.err);
         };
-        yt.say(tag + " " + flag + " total " + tostring(total) + " bytes");
+        yt.say(tag + " " + flag + " total " + total as str + " bytes");
     };
 };
 
@@ -190,8 +190,8 @@ def one(cc: str) {
         };
         yt.write(w + "/dead_noimp.y", join(noimp, "\n"));
         compile(cc, w + "/dead_noimp.y", w + "/dead_noimp");
-        yt.say("  [" + path.basename(cc) + "] dead.y " + tostring(yt.size(w + "/dead")) + " bytes (+"
-            + tostring(yt.size(w + "/dead") - base) + ", of which " + tostring(yt.size(w + "/dead_noimp") - base)
+        yt.say("  [" + path.basename(cc) + "] dead.y " + yt.size(w + "/dead") as str + " bytes (+"
+            + (yt.size(w + "/dead") - base) as str + ", of which " + (yt.size(w + "/dead_noimp") - base) as str
             + " is its OWN dead code)");
     } else {
         yt.fail(tag + " dead.y compiles", "");
@@ -250,8 +250,8 @@ def one(cc: str) {
     // The shared closure-call path adds at most 21 static instructions.
     let nfor = insns(listing(cc, TS + "/forloop.y", []));
     let nfe = insns(listing(cc, TS + "/foreach.y", []));
-    yt.check(tag + " foreach " + tostring(nfe) + " instructions vs " + tostring(nfor) + " raw-loop", nfe <= nfor + 21,
-        "foreach is " + tostring(nfe) + " instructions vs " + tostring(nfor) + " for the raw loop");
+    yt.check(tag + " foreach " + nfe as str + " instructions vs " + nfor as str + " raw-loop", nfe <= nfor + 21,
+        "foreach is " + nfe as str + " instructions vs " + nfor as str + " for the raw loop");
     fs.remove_all(w);
 };
 
@@ -279,7 +279,7 @@ def compiler_size() {
         if (!yt.check(mode + " compiler runs", run.code == 0 && run.out == "" && run.err == "", run.err)) { break; };
     };
     if (sizes.length == 2) {
-        yt.check("compiler speed " + tostring(sizes[0]) + " bytes, size " + tostring(sizes[1]) + " bytes",
+        yt.check("compiler speed " + sizes[0] as str + " bytes, size " + sizes[1] as str + " bytes",
             sizes[1] <= sizes[0], "size build grew past speed build");
         yt.check("both compilers emit identical code", yt.same_file(w + "/speed.out", w + "/size.out"), "");
     };

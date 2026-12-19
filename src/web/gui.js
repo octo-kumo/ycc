@@ -15,7 +15,7 @@
 //   gui.read_back  id, dst_ptr, cap                    -> bytes copied
 //
 // The cap of gui.poll is a count of events (the overlay passes gui's EVQ,
-// 128), each five i64s: kind, a, b, c, d -- exactly gui's Event layout.
+// 128), each five i64s: the private wire tag and up to four payload words.
 //
 // This file has no node: import and touches no DOM at module scope, so both
 // hosts load it: page.js gives it a CanvasDisplay, yhost.js a VirtualDisplay.
@@ -353,9 +353,6 @@ export class Gui {
 
   push(win, kind, a, b, c, d) {
     if (!win || !this.windows.has(win.id)) return;
-    // gui's own queue holds 128 events (EVQ); a program that never polls
-    // drops the excess rather than growing without bound.
-    if (win.events.length >= 128) return;
     win.events.push([kind, a, b, c, d]);
     if (this.display && typeof this.display.onEvent === 'function') {
       try { this.display.onEvent(win); } catch (e) { /* optional */ }
@@ -549,6 +546,7 @@ export class CanvasDisplay {
   open(win, req) {
     this.win = win;
     this.wheelAcc = 0;
+    this.held = 0;
     if (this.canvas) {
       this.canvas.classList.add('visible');
       if (this.mode === 'fit') {
@@ -671,7 +669,9 @@ export class CanvasDisplay {
     // flooring to the previous pixel.
     const x = Math.floor(((e.clientX - r.left) * w) / (r.width || 1) + 1e-3);
     const y = Math.floor(((e.clientY - r.top) * h) / (r.height || 1) + 1e-3);
-    return { x: Math.max(0, Math.min(w - 1, x)), y: Math.max(0, Math.min(h - 1, y)) };
+    // Pointer capture keeps reporting client coordinates outside the window,
+    // just like a native drag. Clamping here would paint along its edges.
+    return { x, y };
   }
 
   bindInput() {
@@ -681,11 +681,14 @@ export class CanvasDisplay {
     c.addEventListener('pointerdown', (e) => this.onPointer(e, 'down'));
     c.addEventListener('pointerup', (e) => this.onPointer(e, 'up'));
     c.addEventListener('pointermove', (e) => this.onPointer(e, 'move'));
-    c.addEventListener('pointercancel', (e) => this.onPointer(e, 'up'));
+    c.addEventListener('pointercancel', (e) => this.onPointer(e, 'cancel'));
     c.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('focus', () => this.push(EV_FOCUS, 1, 0, 0, 0));
-    c.addEventListener('blur', () => this.push(EV_FOCUS, 0, 0, 0, 0));
+    c.addEventListener('blur', () => {
+      this.held = 0;
+      this.push(EV_FOCUS, 0, 0, 0, 0);
+    });
     c.addEventListener('compositionend', (e) => this.onText(e && e.data));
     c.addEventListener('paste', (e) => {
       let text = '';
@@ -720,15 +723,28 @@ export class CanvasDisplay {
   onPointer(e, what) {
     if (!this.gui || !this.win) return;
     const p = this.coords(e);
+    const buttons = domButtonsMask(e.buttons || 0);
+    if (what === 'cancel') {
+      for (let bit = BTN_LEFT; bit <= BTN_RIGHT; bit <<= 1) {
+        if (this.held & bit) this.push(EV_BUTTON, p.x, p.y, bit, 0);
+      }
+      this.held = 0;
+      return;
+    }
+    const button = e.button === 0 ? BTN_LEFT : e.button === 1 ? BTN_MIDDLE : e.button === 2 ? BTN_RIGHT : 0;
+    const changed = (this.held ^ buttons) & button;
+    this.held = buttons;
     if (what === 'move') {
-      this.push(EV_MOVE, p.x, p.y, domButtonsMask(e.buttons || 0), 0);
+      // During a chord, Pointer Events reports additional presses and
+      // releases as pointermove instead of pointerdown/pointerup.
+      if (changed) this.push(EV_BUTTON, p.x, p.y, button, buttons & button ? 1 : 0);
+      else this.push(EV_MOVE, p.x, p.y, buttons, 0);
       return;
     }
     if (what === 'down') {
       try { this.canvas.focus(); } catch (err) { /* focus is best effort */ }
       try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer capture is optional */ }
     }
-    const button = e.button === 0 ? 1 : e.button === 1 ? 2 : e.button === 2 ? 3 : 0;
     if (button === 0) return;
     this.push(EV_BUTTON, p.x, p.y, button, what === 'down' ? 1 : 0);
   }
@@ -779,7 +795,7 @@ function eventKey(obj) {
   if (typeof k === 'string') {
     const s = k.toLowerCase();
     if (s === 'key' || s === 'ev_key') return EV_KEY;
-    if (s === 'char' || s === 'ev_char') return EV_CHAR;
+    if (s === 'character' || s === 'char' || s === 'ev_char') return EV_CHAR;
     if (s === 'move' || s === 'motion' || s === 'ev_move') return EV_MOVE;
     if (s === 'button' || s === 'ev_button') return EV_BUTTON;
     if (s === 'wheel' || s === 'ev_wheel') return EV_WHEEL;
@@ -828,14 +844,18 @@ export function parseVirtualEvent(obj) {
         mods,
         Number(firstDefined(obj.repeat, obj.rep, 0)) ? 1 : 0];
     case EV_CHAR:
-      return [EV_CHAR, charOf(firstDefined(obj.cp, obj.ch, obj.char, obj.a, 0)), 0, mods, 0];
+      return [EV_CHAR, charOf(firstDefined(obj.codepoint, obj.cp, obj.ch, obj.char, obj.a, 0)), 0, mods, 0];
     case EV_MOVE:
       return [EV_MOVE, Number(firstDefined(obj.x, obj.a, 0)) || 0, Number(firstDefined(obj.y, obj.b, 0)) || 0,
         Number(firstDefined(obj.buttons, obj.btns, obj.c, 0)) || 0, 0];
-    case EV_BUTTON:
+    case EV_BUTTON: {
+      const button = Number(firstDefined(obj.button, obj.btn, obj.c, BTN_LEFT));
+      if (button !== BTN_LEFT && button !== BTN_MIDDLE && button !== BTN_RIGHT) {
+        throw new Error('button must be 1 (left), 2 (middle) or 4 (right)');
+      }
       return [EV_BUTTON, Number(firstDefined(obj.x, obj.a, 0)) || 0, Number(firstDefined(obj.y, obj.b, 0)) || 0,
-        Number(firstDefined(obj.button, obj.btn, obj.c, 1)) || 1,
-        Number(firstDefined(obj.down, obj.pressed, obj.d, 1)) ? 1 : 0];
+        button, Number(firstDefined(obj.down, obj.pressed, obj.d, 1)) ? 1 : 0];
+    }
     case EV_WHEEL: {
       let c;
       if (obj.deltaY !== undefined && obj.notches === undefined && obj.c === undefined && obj.delta === undefined) {
@@ -852,12 +872,12 @@ export function parseVirtualEvent(obj) {
       return [EV_RESIZE, Number(firstDefined(obj.w, obj.width, obj.a, 0)) || 0,
         Number(firstDefined(obj.h, obj.height, obj.b, 0)) || 0, 0, 0];
     case EV_FOCUS:
-      return [EV_FOCUS, Number(firstDefined(obj.gain, obj.focus, obj.a, obj.down, 1)) ? 1 : 0, 0, 0, 0];
+      return [EV_FOCUS, Number(firstDefined(obj.gained, obj.gain, obj.focus, obj.a, obj.down, 1)) ? 1 : 0, 0, 0, 0];
     case EV_CLOSE:
       return [EV_CLOSE, 0, 0, 0, 0];
     case EV_EXPOSE:
-      return [EV_EXPOSE, Number(firstDefined(obj.a, 0)) || 0, Number(firstDefined(obj.b, 0)) || 0,
-        Number(firstDefined(obj.c, obj.w, 0)) || 0, Number(firstDefined(obj.d, obj.h, 0)) || 0];
+      return [EV_EXPOSE, Number(firstDefined(obj.x, obj.a, 0)) || 0, Number(firstDefined(obj.y, obj.b, 0)) || 0,
+        Number(firstDefined(obj.width, obj.c, obj.w, 0)) || 0, Number(firstDefined(obj.height, obj.d, obj.h, 0)) || 0];
     default:
       if (Number.isFinite(kind) && kind > 0) {
         return [kind, Number(firstDefined(obj.a, 0)) || 0, Number(firstDefined(obj.b, 0)) || 0,

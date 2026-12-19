@@ -45,7 +45,7 @@ def check() -> long {
 
 def show() -> void {
     let c = kmon.cur;
-    puts("uptime " + kmon.uptime_str(c[1]) + "  ticks " + tostring(c[2]) + "  syscalls " + tostring(c[4]) + "  switches " + tostring(c[5]) + "  faults " + tostring(c[6]) + "\n");
+    puts("uptime " + kmon.uptime_str(c[1]) + "  ticks " + c[2] as str + "  syscalls " + c[4] as str + "  switches " + c[5] as str + "  faults " + c[6] as str + "\n");
     puts("RAM " + kmon.bytes_str(c[7]) + " = never used " + kmon.bytes_str(c[8]) + " + " + kmon.bytes_str(c[7] - c[8]) + " in use:\n");
     let names = ["user pages", "page tables", "kernel heap (used)", "kernel heap (reserved, unused)", "framebuffers", "kernel stacks", "pipes, devices", "other kernel", "image + fs", "low memory + gaps", "recycled pages"];
     let k = 0;
@@ -54,12 +54,12 @@ def show() -> void {
         k = k + 1;
     };
     puts("page region carved " + kmon.bytes_str(c[47]) + ": fb " + kmon.bytes_str(c[43]) + " stacks " + kmon.bytes_str(c[44]) + " pipes " + kmon.bytes_str(c[45]) + " dev " + kmon.bytes_str(c[46]) + " user " + kmon.bytes_str(c[29] * 4096) + " ptab " + kmon.bytes_str(c[42] * 4096) + " recycled " + kmon.bytes_str(c[9]) + "\n");
-    puts("forks " + tostring(c[18]) + "  execs " + tostring(c[19]) + "  exits " + tostring(c[20]) + "  tasks " + tostring(c[12]) + "  input events " + tostring(c[17]) + "\n");
+    puts("forks " + c[18] as str + "  execs " + c[19] as str + "  exits " + c[20] as str + "  tasks " + c[12] as str + "  input events " + c[17] as str + "\n");
     puts(" PID PPID ST    TICKS     RES  NAME\n");
     let i = 0;
     while (i < kmon.ntask) {
-        let res = if (kmon.t_thread[i] != 0) { "       -" } else { kmon.pad_l(tostring(kmon.t_pages[i] * 4) + "K", 8) };
-        puts(kmon.pad_l(tostring(kmon.t_pid[i]), 4) + kmon.pad_l(tostring(kmon.t_ppid[i]), 5) + " " + kmon.pad_r(kmon.state_str(kmon.t_state[i]), 4) + kmon.pad_l(tostring(kmon.t_ticks[i]), 8) + res + "  " + kmon.t_name[i] + "\n");
+        let res = if (kmon.t_thread[i] != 0) { "       -" } else { kmon.pad_l((kmon.t_pages[i] * 4) as str + "K", 8) };
+        puts(kmon.pad_l(kmon.t_pid[i] as str, 4) + kmon.pad_l(kmon.t_ppid[i] as str, 5) + " " + kmon.pad_r(kmon.state_str(kmon.t_state[i]), 4) + kmon.pad_l(kmon.t_ticks[i] as str, 8) + res + "  " + kmon.t_name[i] + "\n");
         i = i + 1;
     };
 };

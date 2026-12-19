@@ -63,7 +63,7 @@ def check(name: str, ok: bool) -> void {
     if (ok) { puts("ok   " + name + "\n"); } else { puts("FAIL " + name + "\n"); };
 };
 def eq(name: str, got: long, want: long) -> void {
-    if (got == want) { puts("ok   " + name + "\n"); } else { puts("FAIL " + name + ": got " + tostring(got) + " want " + tostring(want) + "\n"); };
+    if (got == want) { puts("ok   " + name + "\n"); } else { puts("FAIL " + name + ": got " + got as str + " want " + want as str + "\n"); };
 };
 
 /** Burn n cheap syscalls (a delay with no other dependency). */

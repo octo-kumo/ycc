@@ -154,17 +154,17 @@ if is_some(pr) {
     // DIFFERENT number from the buffer's: the import line is replaced by the
     // module's four lines, so everything below it moves down by three.
     let l8 = p.mine[9];
-    print("line 9 (it.fix) -> spliced " + tostring(l8) + " (want 11: helper.y's 4 lines replace line 4's 1)");
+    print("line 9 (it.fix) -> spliced " + l8 as str + " (want 11: helper.y's 4 lines replace line 4's 1)");
     // The import line itself has no spliced line -- the resolver consumed it.
-    print("line 4 (the import) -> spliced " + tostring(p.mine[4]) + " (want 0)");
+    print("line 4 (the import) -> spliced " + p.mine[4] as str + " (want 0)");
     // And the header lines are their own spliced lines: they are above the import.
-    print("line 1 (a comment) -> spliced " + tostring(p.mine[1]) + " (want 1)");
-    print("line 2 (a comment) -> spliced " + tostring(p.mine[2]) + " (want 2)");
+    print("line 1 (a comment) -> spliced " + p.mine[1] as str + " (want 1)");
+    print("line 2 (a comment) -> spliced " + p.mine[2] as str + " (want 2)");
     // Index 0 is the map's own sentinel (`out[0]` is never a line), so there is one
     // entry per buffer line PLUS one. Stated rather than folded into the comparison
     // so a reader does not have to re-derive it.
     print("one entry per buffer line, plus the sentinel: "
-        + tostring(len(p.mine) == xref.nlines(SRC) + 1));
+        + (len(p.mine) == xref.nlines(SRC) + 1) as str);
 } else {
     print("xref_for: NONE");
 }
@@ -178,7 +178,7 @@ let h1s = hover_str(h1);
 print("hover on it -> " + (if index_of(h1s, "sec: long") >= 0 && index_of(h1s, "fix: [long]") >= 0
                            && index_of(h1s, "split(") < 0 { "Item's fields" }
                            else { "WRONG: " + h1s }));
-print("hover on it is not a string: " + tostring(index_of(h1s, "split(") < 0));
+print("hover on it is not a string: " + (index_of(h1s, "split(") < 0) as str);
 
 // `it.` completion: the record's fields, not the whole scope and not a string's
 // methods. The string-methods answer is the specific wrong one worth pinning.
@@ -190,13 +190,13 @@ let labels: [str] = [];
 // items_of can see it. (Passing the result itself yields zero items, which reads
 // as "the server offered nothing" rather than as a mistake here.)
 foreach (it in items_of(field(c1, "items"))) { labels += str_at(it, "label"); };
-print("it. offers " + tostring(len(labels)) + ": " + join(labels, ","));
+print("it. offers " + len(labels) as str + ": " + join(labels, ","));
 print("it. offers exactly Item's fields: "
-    + tostring(labels == ["sec", "fix"]));
+    + (labels == ["sec", "fix"]) as str);
 
 // A line the shift got RIGHT would hide the bug, so the fixture also asks about a
 // line whose correct spliced line is far from its own: the last one.
 let last = past(13, "use({");
 let h2 = ask(st, 3, "textDocument/hover", at(13, last));
 print("hover on the call's `use` is a signature: "
-    + tostring(index_of(hover_str(h2), "use(it: Item, n: long) -> long") >= 0));
+    + (index_of(hover_str(h2), "use(it: Item, n: long) -> long") >= 0) as str);

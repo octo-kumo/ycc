@@ -442,7 +442,7 @@ def known_repeat(b: Bound) -> str {
 
 def nums(xs: [long]) -> str {
     let s: [str] = [];
-    foreach (x in xs) { s += tostring(x); };
+    foreach (x in xs) { s += x as str; };
     join(s, ", ")
 };
 
@@ -454,19 +454,19 @@ def repeats_report(path: str, ok: [bool]) -> str {
         if (why == "") {
             unknown += b;
         } else {
-            out += "  known   " + b.fname.pad_right(12) + " line " + tostring(b.line).pad_right(5) + " let " + b.vname + " = "
+            out += "  known   " + b.fname.pad_right(12) + " line " + (b.line as str).pad_right(5) + " let " + b.vname + " = "
                 + b.cval.pad_right(16) + " also on " + nums(b.hits) + " -- " + why;
         };
         if (b.aside.length > 0) {
-            out += "  setaside " + b.fname.pad_right(11) + " line " + tostring(b.line).pad_right(5) + " " + b.cval.pad_right(16)
+            out += "  setaside " + b.fname.pad_right(11) + " line " + (b.line as str).pad_right(5) + " " + b.cval.pad_right(16)
                 + " also on " + nums(b.aside) + ", but a name it reads is written in between";
         };
     };
     foreach (b in unknown) {
-        out += "  NEW     " + b.fname.pad_right(12) + " line " + tostring(b.line).pad_right(5) + " let " + b.vname + " = "
+        out += "  NEW     " + b.fname.pad_right(12) + " line " + (b.line as str).pad_right(5) + " let " + b.vname + " = "
             + b.cval.pad_right(16) + " spelled out again on " + nums(b.hits);
     };
-    out += "  " + tostring(unknown.length) + " finding(s) new, " + tostring(KNOWN_REPEATS.length) + " accepted, over " + path;
+    out += "  " + unknown.length as str + " finding(s) new, " + KNOWN_REPEATS.length as str + " accepted, over " + path;
     if (unknown.length > 0) {
         out += "  A new one is a defect or needs a reason in KNOWN_REPEATS (mstatic.y). It is not";
         out += "  automatically wrong: see the false positives that header documents.";
@@ -492,7 +492,7 @@ def repeats_selftest(ok: [bool]) -> str {
             out += "  FAILED  " + p[0] + ": planted but NOT found -- the detector for it is broken";
             fails += 1;
         } else {
-            out += "  ok      the '" + p[0] + "' detector finds its plant (" + tostring(n) + ")";
+            out += "  ok      the '" + p[0] + "' detector finds its plant (" + n as str + ")";
             let accepted = false;
             if (p[0] == "bound elsewhere") {
                 foreach (b in bs) {
@@ -523,7 +523,7 @@ def repeats_selftest(ok: [bool]) -> str {
 // have never been told apart; KNOWN_FAR says what pins the ones the table
 // cannot reach (oracle seams inside exp_y and pow_y, which are not exported).
 
-let LIMIT = 1000000.0;
+let LIMIT: u64 = 1000000;
 
 let KNOWN_FAR = [["exp_y", "-745.133", "the ORACLE's underflow seam, exp_lo: t311_math_exp_asm.y runs math.exp and math.exp_y at exp_lo exactly"],
                  ["pow_y", "-1024.0", "the ORACLE's integer-path bound: t315_math_pow_asm.y covers both ends of +-1024"]];
@@ -660,44 +660,48 @@ def thresholds(path: str) -> [Th] {
     out
 };
 
-// How far the nearest table argument is from v, in steps of v (the key
-// difference; one step is one ulp).
-def nearest_ulps(v: float, args: [float]) -> float {
-    let kv = math.fbits(v);
-    let best = -1.0;
-    foreach (a in args) {
-        if (!math.is_nan(a) && !math.is_inf(a)) {
-            let ka = math.fbits(a);
-            let g = if ((ka < 0) == (kv < 0)) { tofloat(if (ka > kv) { ka - kv } else { kv - ka })! }
-                else { tofloat(ka)! - tofloat(kv)! };
-            if (g < 0.0) { g = 0.0 - g; };
-            if (best < 0.0 || g < best) { best = g; };
-        };
+// Map the two zeros to the midpoint and count representable values out
+// from there. A distance across the sign boundary can need all 64 bits.
+def threshold_key(x: float) -> u64 {
+    let bits = math.fbits(x);
+    if (bits < 0) { (0 - bits) as u64 } else { (bits | math.LONG_MIN) as u64 }
+};
+
+def nearest_ulps(v: float, keys: [u64]) -> u64 {
+    let kv = threshold_key(v);
+    let best = -1 as u64;
+    foreach (ka in keys) {
+        let gap = if (ka > kv) { ka - kv } else { kv - ka };
+        if (gap == 0) { return gap; };
+        if (gap < best) { best = gap; };
     };
     best
 };
 
 def fmt_g(x: float) -> str {
-    let s = tostring(x);
+    let s = x as str;
     if (x != 0.0 && (x > 1e15 || x < -1e15 || (x < 1e-4 && x > -1e-4))) {
         // scientific, three digits: enough to read a seam by
         let e = 0;
         let m = if (x < 0.0) { 0.0 - x } else { x };
         while (m >= 10.0) { m = m / 10.0; e += 1; };
         while (m < 1.0) { m = m * 10.0; e -= 1; };
-        let r = tostring(math.round(m * 100.0) / 100.0);
-        s = (if (x < 0.0) { "-" } else { "" }) + r + "e" + tostring(e);
+        let r = (math.round(m * 100.0) / 100.0) as str;
+        s = (if (x < 0.0) { "-" } else { "" }) + r + "e" + e as str;
     };
     s
 };
 
 def thresholds_report(path: str, ok: [bool]) -> str {
     let ths = thresholds(path);
-    let args: [float] = [];
+    let keys: [u64] = [];
     foreach (l in yt.lines(yt.read(yc.ROOT + "/test/math/ulp_table.txt"))) {
         let f = yt.words(l);
         if (f.length >= 3 && !l.starts_with("#")) {
-            foreach (a in f[1:f.length - 1]) { args += math.bitsf(yt.num(a, 0)); };
+            foreach (a in f[1:f.length - 1]) {
+                let x = math.bitsf(yt.num(a, 0));
+                if (math.is_finite(x)) { keys += threshold_key(x); };
+            };
         };
     };
     let vals: [float] = [];
@@ -717,7 +721,7 @@ def thresholds_report(path: str, ok: [bool]) -> str {
         };
     };
     let out: [str] = [];
-    out += "  " + tostring(ths.length) + " comparisons against a number or a float constant, " + tostring(vals.length) + " distinct values";
+    out += "  " + ths.length as str + " comparisons against a number or a float constant, " + vals.length as str + " distinct values";
     let edges = 0;
     let far: [str] = [];
     let rows = 0;
@@ -729,7 +733,7 @@ def thresholds_report(path: str, ok: [bool]) -> str {
             edges += 1;
             if (!math.is_nan(v) && !math.is_inf(v)) {
                 rows += 1;
-                let g = nearest_ulps(v, args);
+                let g = nearest_ulps(v, keys);
                 if (g <= LIMIT) {
                     close += 1;
                 } else {
@@ -741,15 +745,17 @@ def thresholds_report(path: str, ok: [bool]) -> str {
                         let tol = if (t < 0.0) { (0.0 - t) * 1e-6 } else { t * 1e-6 };
                         if (k[0] == first[i].fn && d <= tol) { known = true; };
                     };
-                    out += "    " + fmt_g(v).pad_right(14) + " x" + tostring(uses[i]).pad_right(3) + fmt_g(g).pad_left(14) + "  "
-                        + first[i].fn + " line " + tostring(first[i].line) + "  <-- FAR" + (if (known) { " (known)" } else { " *** NEW ***" });
-                    if (!known) { far += first[i].fn + "'s threshold " + fmt_g(v) + " is " + fmt_g(g) + " ulps from anything in the table"; };
+                    // Only the human-readable report may round a large gap.
+                    let distance = fmt_g(g as float);
+                    out += "    " + fmt_g(v).pad_right(14) + " x" + (uses[i] as str).pad_right(3) + distance.pad_left(14) + "  "
+                        + first[i].fn + " line " + first[i].line as str + "  <-- FAR" + (if (known) { " (known)" } else { " *** NEW ***" });
+                    if (!known) { far += first[i].fn + "'s threshold " + fmt_g(v) + " is " + distance + " ulps from anything in the table"; };
                 };
             };
         };
     };
-    out += "  " + tostring(edges) + " of those are at the edge of a domain (not 0, +-1, +-2, 0.5)";
-    out += "  " + tostring(rows - close) + " of " + tostring(rows) + " edge thresholds have no table argument within 1e6 ulps of them.";
+    out += "  " + edges as str + " of those are at the edge of a domain (not 0, +-1, +-2, 0.5)";
+    out += "  " + (rows - close) as str + " of " + rows as str + " edge thresholds have no table argument within 1e6 ulps of them.";
     foreach (f in far) {
         out += "  *** " + f + ". A defect beside that seam can hide there: the fix is a case -- the value,";
         out += "      its two neighbouring doubles, and a partner close enough for any second condition -- or a reason in KNOWN_FAR.";
@@ -759,6 +765,16 @@ def thresholds_report(path: str, ok: [bool]) -> str {
 };
 
 def thresholds_selftest(ok: [bool]) -> str {
+    // A distant table entry need not have an exactly representable gap,
+    // and must not hide a true neighbour or wrap around at a sign change.
+    let tiny = math.bitsf(1);
+    let next = math.bitsf(math.fbits(1.0) + 1);
+    if (nearest_ulps(1.0, [threshold_key(tiny), threshold_key(next)]) != 1
+        || nearest_ulps(-tiny, [threshold_key(tiny)]) != 2
+        || nearest_ulps(-3.0, [threshold_key(3.0)]) <= math.LONG_MAX as u64) {
+        ok[0] = false;
+        return "  FAILED  incorrect distance to a table argument";
+    };
     let path = yt.tmp("plant") + ".y";
     yt.write(path, "\ndef planted(x: float) -> float {\n    if (x < 3.25e77) { 1.0 } else { 2.0 }\n};\n");
     let want = parse_float("3.25e77");
@@ -768,7 +784,7 @@ def thresholds_selftest(ok: [bool]) -> str {
     };
     fs.remove_file(path);
     ok[0] = found.length > 0;
-    if (ok[0]) { "  ok      the extractor finds a planted comparison (" + found[0].fn + ", line " + tostring(found[0].line) + ")" }
+    if (ok[0]) { "  ok      the extractor finds a planted comparison (" + found[0].fn + ", line " + found[0].line as str + ")" }
     else { "  FAILED  the extractor did not find a planted comparison" }
 };
 
@@ -855,8 +871,8 @@ def coverage_report(path: str, ok: [bool]) -> str {
         };
     };
     foreach (n in unknown) { out += "  NEW     " + n.pad_right(16) + " not reachable from any ulp-table case or fixture call"; };
-    out += "  " + tostring(graph.length) + " defs, " + tostring(seen.length) + " reachable from " + tostring(roots.length) + " roots, "
-        + tostring(gaps) + " gap(s): " + tostring(gaps - unknown.length) + " known, " + tostring(unknown.length) + " new";
+    out += "  " + graph.length as str + " defs, " + seen.length as str + " reachable from " + roots.length as str + " roots, "
+        + gaps as str + " gap(s): " + (gaps - unknown.length) as str + " known, " + unknown.length as str + " new";
     if (unknown.length > 0) {
         out += "  A new gap is a function with no gate: an oracle reached only by a comparison (say so in";
         out += "  KNOWN_GAPS) or one that needs a fixture. Do not add it to KNOWN_GAPS to make this go away.";
@@ -942,14 +958,14 @@ def unroll_report(path: str, ok: [bool]) -> str {
         let hi = read_array(src, w[0]);
         let lo = read_array(src, w[1]);
         if (hi.length == 0 || hi.length != lo.length) {
-            bad += w[0] + " (arrays: " + tostring(hi.length) + " hi, " + tostring(lo.length) + " lo)";
+            bad += w[0] + " (arrays: " + hi.length as str + " hi, " + lo.length as str + " lo)";
         } else {
             let mine = "// " + w[0] + " -- used by " + w[3] + ".\n" + emit(w[0], w[2], hi, lo);
             if (block(src, w[0], w[2]) != mine) { bad += "poly_" + w[2]; };
         };
     };
     ok[0] = bad.length == 0;
-    if (ok[0]) { "  math.y matches the generator for all " + tostring(WANTED.length) + " kernels" }
+    if (ok[0]) { "  math.y matches the generator for all " + WANTED.length as str + " kernels" }
     else { "math.y has drifted from the generator: " + join(bad, ", ") + "\n  regenerate the chains (ytest math-unroll --write)" }
 };
 

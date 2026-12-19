@@ -33,7 +33,7 @@ def shown(s: str) -> str {
 def mline(m: regex.Match?) -> str {
     if (m == none) { return "-"; };
     let mm = m!;
-    shown(mm.text) + " " + tostring(mm.start) + ".." + tostring(mm.end)
+    shown(mm.text) + " " + mm.start as str + ".." + mm.end as str
 };
 
 def groups(re: regex.Re, m: regex.Match?) -> str {
@@ -59,7 +59,7 @@ def show(pat: str, subj: str) -> str {
     let re = regex.compile(pat)!;
     let m = regex.search(re, subj);
     let fs: [str] = [];
-    foreach (f in regex.find(re, subj)) { fs += esc_text(f.text) + "@" + tostring(f.start) };
+    foreach (f in regex.find(re, subj)) { fs += esc_text(f.text) + "@" + f.start as str };
     let out = "pat=" + shown(pat) + " subj=" + shown(subj);
     out += "\n  match=" + mline(regex.match(re, subj));
     let fm = regex.full(re, subj);
@@ -68,7 +68,7 @@ def show(pat: str, subj: str) -> str {
     out += "\n  groups=" + groups(re, m);
     if (find_empty(re, subj)) { out += "\n  find=<differs>"; }
     else { out += "\n  find=" + (if (len(fs) == 0) { "-" } else { join(fs, ",") }); };
-    out += "\n  is_match=" + tostring(regex.is_match(re, subj));
+    out += "\n  is_match=" + regex.is_match(re, subj) as str;
     out += "\n  replace=" + (if (find_empty(re, subj)) { "<differs>" } else { shown(regex.replace(re, subj, "<$0>")) });
     out
 };

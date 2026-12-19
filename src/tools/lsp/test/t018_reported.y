@@ -247,7 +247,7 @@ def count_first(csv: str) -> str {
         head = head + parts[i];
         i = i + 1;
     };
-    tostring(len(parts)) + " items: " + head
+    len(parts) as str + " items: " + head
 }
 
 def split_commas(csv: str) -> [str] {
@@ -304,8 +304,8 @@ let gtext = io.text_option(fs.read_text(GRAMMAR));
 if (is_some(gtext)) {
     let gi = where(gtext!, "\"#strings\"");
     let gc = where(gtext!, "\"#comments\"");
-    print("#strings comes before #comments: " + tostring(gi >= 0 && gc >= 0 && gi < gc));
-    print("at " + tostring(gi) + " and " + tostring(gc));
+    print("#strings comes before #comments: " + (gi >= 0 && gc >= 0 && gi < gc) as str);
+    print("at " + gi as str + " and " + gc as str);
 } else {
     print("grammar not readable at " + GRAMMAR + " -- run from the repo root");
 };
@@ -339,6 +339,13 @@ print("math. offers " + count_first(labels(st, 20, 29, col_of(29, "math.", 0) + 
 // unit's `exports` are `[Sym]`s with types -- so each item's detail is its type.
 // `t020_sorttext` shows the same; a sibling FILE (spliced) still has none.
 print("  the first three, and whether each has a type: " + details_of(st, 26, 29, col_of(29, "math.", 0) + 5));
+let math_items = items_of(serve.field_of(serve.members_of(
+    ask(st, 37, "textDocument/completion", at(29, col_of(29, "math.", 0) + 5))), "items"));
+foreach (item in math_items) {
+    if (label_of(item) == "clamp") {
+        print("  clamp: " + serve.str_field(item, "documentation"));
+    };
+};
 print("  string methods wrongly among them: " + string_methods_in(labels(st, 26, 29, col_of(29, "math.", 0) + 5)));
 print("z. (a record literal) offers: " + labels(st, 21, 30, col_of(30, "z.", 0) + 2));
 print("a. (a record variable) offers: " + labels(st, 22, 24, col_of(24, "a.a;", 0) + 2));
@@ -350,7 +357,7 @@ print("-- and the NON-answers, which are the other half of the rule");
 // the answers: positions where the checker has nothing, and the server must not
 // invent something for them.
 print("hovering inside a string literal: \"" + hover1(st, 30, 19, col_of(19, "still a string", 0)) + "\"");
-print("hovering a line that is not there: " + tostring(is_null(ask(st, 31, "textDocument/hover", at(999, 0)))));
+print("hovering a line that is not there: " + is_null(ask(st, 31, "textDocument/hover", at(999, 0))) as str);
 print("hovering an import's own name: \"" + hover1(st, 32, 0, col_of(0, "import math;", 0)) + "\"");
 
 print("done");

@@ -227,12 +227,12 @@ def round_pos(x: long) -> long {
 // x as a float.  Only here, only for printing or for handing a value to
 // something that is already float code -- the fixed-point path never uses it.
 def to_float(x: long) -> float {
-    let f: float = x;
+    let f = x as float;
     f / 1073741824.0
 };
 
 // x as "3.141593": a whole part, a point, and exactly six decimals, rounded
-// half up.  Matches what tostring() does with a float, so the two read alike.
+// half up.  Matches what `as str` does with a float, so the two read alike.
 // The carry out of six nines (999999.9999999 -> "1000000.000000") is handled.
 def to_str(x: long) -> str {
     let neg = x < 0;
@@ -242,9 +242,9 @@ def to_str(x: long) -> str {
     let fd = frac >>> 30;
     let carry = fd == 1000000;
     if (carry) { fd = 0; ip = ip + 1; };
-    let body = tostring(ip);
+    let body = ip as str;
     let lead = if (neg && (ip != 0 || fd != 0)) { "-" } else { "" };
-    lead + body + "." + tostring(fd).pad_left(6, "0")
+    lead + body + "." + (fd as str).pad_left(6, "0")
 };
 
 def imin(a: long, b: long) -> long { if (a < b) { a } else { b } };

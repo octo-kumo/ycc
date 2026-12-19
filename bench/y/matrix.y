@@ -4,7 +4,7 @@ def mul(n: long) -> float {
     let a: [float] = [];
     let b: [float] = [];
     let c: [float] = [0.0; 122500];
-    for i in 0..n * n { a += (i % 17) * 0.5; b += (i % 13) * 0.25; };
+    for i in 0..n * n { a += (i % 17) as float * 0.5; b += (i % 13) as float * 0.25; };
     for i in 0..n {
         for j in 0..n {
             let s = 0.0;

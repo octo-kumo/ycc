@@ -110,9 +110,9 @@ def ys_self_pack() -> str {
         if (syscall(0, fd, &buf[0], 16) == 16) {
             let tail = from_bytes(buf[0:16]);
             // A binary with no pack has whatever the linker left in its last
-            // 16 bytes, so the size field is not a number. The old tolong read
+            // 16 bytes, so the size field is not a number. The old to long read
             // that as 0 and the check below rejected it; with `!` it traps.
-            let nopt = tolong(tail[:8]);
+            let nopt = tail[:8] to long;
             if (nopt != none && tail[8:] == ys_pack_magic() && nopt ! > 0 && nopt ! <= size - 16) {
                 let n = nopt !;
                 syscall(8, fd, size - 16 - n, 0);
@@ -141,7 +141,7 @@ def ys_self_pack() -> str {
 // --std-pack FILE: every std unit, compiled from source, framed for attaching.
 def ys_write_pack(path: str) -> long {
     let pack = std_pack(std_units(std_unit_names(), ""));
-    let nd = tostring(len(pack));
+    let nd = len(pack) as str;
     while (len(nd) < 8) { nd = "0" + nd; };
     if (len(nd) > 8) {
         fs.write_all(fs.from_fd(FD_LOG), bytes("error: the std pack is too large (" + nd + " bytes)\n"));
@@ -217,7 +217,7 @@ def handle_one(st: State, raw: str) -> [str] {
 // `time_us`, not `clock_us`: this is for a person reading a log, and the wall clock
 // is what they compare against the clock in the corner of the screen. The deltas
 // that matter are milliseconds, so monotonic-vs-wall is not worth thinking about here.
-def stamp() -> str {
+def server_stamp() -> str {
     let us = time_us();
     let secs = us / 1000000;
     let ms = (us % 1000000) / 1000;
@@ -225,10 +225,10 @@ def stamp() -> str {
     let h = tod / 3600;
     let mi = (tod % 3600) / 60;
     let se = tod % 60;
-    let hh = tostring(h);
-    let mm = tostring(mi);
-    let ss = tostring(se);
-    let m3 = tostring(ms);
+    let hh = h as str;
+    let mm = mi as str;
+    let ss = se as str;
+    let m3 = ms as str;
     if (len(hh) < 2) { hh = "0" + hh; };
     if (len(mm) < 2) { mm = "0" + mm; };
     if (len(ss) < 2) { ss = "0" + ss; };
@@ -245,7 +245,7 @@ def stamp() -> str {
 // how long it took to be usable, and where the time went. The per-request lines are
 // separate and behind y.lsp.timing.
 def log_line(msg: str) {
-    fs.write_all(fs.from_fd(FD_LOG), bytes(stamp() + "  yserve: " + msg + "\n"));
+    fs.write_all(fs.from_fd(FD_LOG), bytes(server_stamp() + "  yserve: " + msg + "\n"));
 }
 
 // Elapsed since this process started reading its clock, in ms. Used for uptime and
@@ -260,9 +260,9 @@ def log_start(argv: [str], pack_bytes: long) {
     born_ms = clock_us();
     // getpid is syscall 39 on x86-64 Linux. Nothing in std exposes it and a
     // lifecycle line is not worth adding a std builtin for.
-    log_line("start  pid " + tostring(syscall(39, 0)) + "  argv [" + join(argv, " ") + "]");
+    log_line("start  pid " + syscall(39, 0) as str + "  argv [" + join(argv, " ") + "]");
     if (pack_bytes > 0) {
-        log_line("std pack attached: " + tostring(pack_bytes) + " bytes");
+        log_line("std pack attached: " + pack_bytes as str + " bytes");
     } else {
         // Worth saying out loud, because it is the difference between a fast server
         // and one that recompiles every std unit on every request.
@@ -271,15 +271,15 @@ def log_start(argv: [str], pack_bytes: long) {
 }
 
 def log_ready(docs_open: long) {
-    log_line("ready  " + tostring(since_born_ms()) + "ms after start  "
-        + tostring(docs_open) + " documents open  "
-        + tostring(heap_used() / 1024) + "KB heap");
+    log_line("ready  " + since_born_ms() as str + "ms after start  "
+        + docs_open as str + " documents open  "
+        + (heap_used() / 1024) as str + "KB heap");
 }
 
 def log_stop(reason: str, handled: long, forked: long, errors: long) {
-    log_line("stop   " + reason + "  after " + tostring(since_born_ms()) + "ms  "
-        + tostring(handled) + " messages handled  " + tostring(forked)
-        + " handlers forked  " + tostring(errors) + " errors");
+    log_line("stop   " + reason + "  after " + since_born_ms() as str + "ms  "
+        + handled as str + " messages handled  " + forked as str
+        + " handlers forked  " + errors as str + " errors");
 }
 
 // The method name out of the raw frame, for the timing line. A substring search
@@ -337,8 +337,8 @@ const TIMING_MIN_US = 30000;
 
 def log_work(method: str, work_us: long) {
     if (method[:2] == "$/" || work_us < TIMING_MIN_US) { return; };
-    fs.write_all(fs.from_fd(FD_OUT), bytes(stamp() + "  yserve  " + method + "  work "
-        + tostring(work_us / 1000) + "ms\n"));
+    fs.write_all(fs.from_fd(FD_OUT), bytes(server_stamp() + "  yserve  " + method + "  work "
+        + (work_us / 1000) as str + "ms\n"));
 }
 
 // The parent's half, and the number that explains a freeze. This loop runs one
@@ -352,7 +352,7 @@ def log_work(method: str, work_us: long) {
 // the log, which is why log_work can use FD_OUT.
 def log_blocked(us: long) {
     if (us < TIMING_MIN_US) { return; };
-    fs.write_all(fs.from_fd(FD_LOG), bytes(stamp() + "  yserve  [parent] blocked " + tostring(us / 1000)
+    fs.write_all(fs.from_fd(FD_LOG), bytes(server_stamp() + "  yserve  [parent] blocked " + (us / 1000) as str
         + "ms waiting for a handler\n"));
 }
 
@@ -365,7 +365,7 @@ def log_blocked(us: long) {
 // extension host, or the disk. Without this line that is a guess; with it, the log
 // says which side of the socket is behind.
 def log_idle(us: long) {
-    fs.write_all(fs.from_fd(FD_LOG), bytes(stamp() + "  yserve  [parent] idle " + tostring(us / 1000)
+    fs.write_all(fs.from_fd(FD_LOG), bytes(server_stamp() + "  yserve  [parent] idle " + (us / 1000) as str
         + "ms waiting for a message\n"));
 }
 

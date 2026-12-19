@@ -1,12 +1,12 @@
 import bigint;
 
 def number(result: bigint.IntegerResult) -> bigint {
-    let ok: bigint.Integer = result;
+    let ok = result as bigint.Integer;
     ok.value
 };
 
 def prime(n: bigint) -> bool {
-    let ok: bigint.Primality = bigint.is_prime(n);
+    let ok = bigint.is_prime(n) as bigint.Primality;
     ok.value
 };
 

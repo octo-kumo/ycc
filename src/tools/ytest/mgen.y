@@ -72,7 +72,7 @@ def table(label: str, title: str) -> Table { { label: label, title: title, names
 def ref(t: Table, name: str) -> str {
     let i = 0;
     while (t.names[i] != name) { i += 1; };
-    t.label + "+" + tostring(8 * i) + "(%rip)"
+    t.label + "+" + (8 * i) as str + "(%rip)"
 };
 
 /** Add an entry; answer the text a routine reads it by. */
@@ -89,7 +89,7 @@ def block(t: Table) -> str {
     let i = 0;
     while (i < t.names.length) {
         out += "# " + t.names[i];
-        out += "    .quad " + tostring(t.vals[i]);
+        out += "    .quad " + t.vals[i] as str;
         i += 1;
     };
     out += "";
@@ -124,7 +124,7 @@ def other_ref(maths: str, label: str, name: str) -> str {
     let n = 0;
     foreach (l in maths[i + 1:e].split("\n")) {
         if (l.starts_with("# ") && !l[2:].contains(" ")) {
-            if (l[2:] == name) { return label + "+" + tostring(8 * n) + "(%rip)"; };
+            if (l[2:] == name) { return label + "+" + (8 * n) as str + "(%rip)"; };
             n += 1;
         };
     };

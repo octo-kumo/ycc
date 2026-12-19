@@ -66,7 +66,7 @@ def data_err(msg: str) { die(1, msg) };
 // newline are part of the output.
 def emit(s: str) {
     match fs.write_all(fs.from_fd(1), bytes(s)) {
-        io.Err err => data_err("cannot write stdout (OS error " + tostring(err.error.code) + ")"),
+        io.Err err => data_err("cannot write stdout (OS error " + err.error.code as str + ")"),
         io.Count => { }
     };
 };
@@ -99,7 +99,7 @@ def read_all_stdin() -> str {
         io.Bytes input => { return from_bytes(input.value); },
         io.Err err => {
             if (err.error.code == io.LIMIT) { data_err("stdin exceeds 16 MiB"); };
-            data_err("cannot read stdin (" + tostring(err.error.code) + ")");
+            data_err("cannot read stdin (" + err.error.code as str + ")");
         }
     };
     ""
@@ -111,8 +111,8 @@ def read_input(path: str) -> str {
         io.Text text => { return text.value; },
         io.Err result => {
             let err = result.error;
-            if (err.code == io.LIMIT) { data_err(path + " exceeds " + tostring(INPUT_LIMIT) + " bytes"); };
-            data_err("cannot " + err.operation + " " + path + " (" + tostring(err.code) + ")");
+            if (err.code == io.LIMIT) { data_err(path + " exceeds " + INPUT_LIMIT as str + " bytes"); };
+            data_err("cannot " + err.operation + " " + path + " (" + err.code as str + ")");
         }
     };
     ""
@@ -163,7 +163,7 @@ def no_foreign(cli: args.Parsed, cmd: str, mine: [str]) {
 // which is where the meaning lives.
 def want_indent(cli: args.Parsed) -> long {
     let n = args.get_long(cli, "indent", 2);
-    if (n < 0 || n > 16) { usage_err("--indent must be 0..16, got " + tostring(n)) };
+    if (n < 0 || n > 16) { usage_err("--indent must be 0..16, got " + n as str) };
     n
 };
 
@@ -218,9 +218,9 @@ def cmd_json(cli: args.Parsed, path: str) {
         body = jsonval.render(v, op == "pretty", ind, sorted) + "\n"
     };
     if (args.has(cli, "stats")) {
-        eputs(PROG + ": json: " + tostring(jsonval.node_count(v)) + " nodes, depth " +
-              tostring(jsonval.max_depth(v)) + ", " + tostring(len(src)) + " bytes in, " +
-              tostring(body.length) + " bytes out, heap " + tostring(heap_used()) + " bytes\n")
+        eputs(PROG + ": json: " + jsonval.node_count(v) as str + " nodes, depth " +
+              jsonval.max_depth(v) as str + ", " + len(src) as str + " bytes in, " +
+              body.length as str + " bytes out, heap " + heap_used() as str + " bytes\n")
     };
     emit(body)
 };
@@ -272,10 +272,10 @@ def cmd_csv(cli: args.Parsed, path: str) {
         ncol = if_ncol(recs)
     };
     if (args.has(cli, "stats")) {
-        eputs(PROG + ": csv: " + tostring(rows) + " record(s) x " + tostring(ncol) +
+        eputs(PROG + ": csv: " + rows as str + " record(s) x " + ncol as str +
               " field(s), delimiter " + csvio.csv_delim_name(delim) + ", " +
-              tostring(src.length) + " bytes in, " + tostring(out.length) + " bytes out, heap " +
-              tostring(heap_used()) + " bytes\n")
+              src.length as str + " bytes in, " + out.length as str + " bytes out, heap " +
+              heap_used() as str + " bytes\n")
     };
     emit(out)
 };
@@ -293,7 +293,7 @@ def cmd_b64(cli: args.Parsed, path: str) {
     need(op, "base64", ["encode", "decode", "sum"]);
     no_foreign(cli, "base64", ["wrap", "lenient", "checksum", "stats"]);
     let wrap = args.get_long(cli, "wrap", 0);
-    if (wrap < 0 || wrap > 76) { usage_err("--wrap must be 0..76, got " + tostring(wrap)) };
+    if (wrap < 0 || wrap > 76) { usage_err("--wrap must be 0..76, got " + wrap as str) };
     let sum = args.get_str(cli, "checksum", "sha256");
     let src = read_input(path);
     let out = "";
@@ -314,8 +314,8 @@ def cmd_b64(cli: args.Parsed, path: str) {
         out = b64.encode(bytes(src), wrap)
     };
     if (args.has(cli, "stats")) {
-        eputs(PROG + ": base64: " + tostring(src.length) + " bytes in, " +
-              tostring(out.length) + " bytes out, heap " + tostring(heap_used()) + " bytes\n")
+        eputs(PROG + ": base64: " + src.length as str + " bytes in, " +
+              out.length as str + " bytes out, heap " + heap_used() as str + " bytes\n")
     };
     emit(out)
 };
@@ -412,13 +412,13 @@ def cmd_help(parser: args.Parser) {
 // nothing here is a shortcut, so if the demo works the commands work.
 
 def demo_head(n: long, what: str, cmd: str) {
-    emit("[" + tostring(n) + "] " + what + "\n    $ toolkit_cli " + cmd + "\n")
+    emit("[" + n as str + "] " + what + "\n    $ toolkit_cli " + cmd + "\n")
 };
 
 def cmd_demo() {
     emit("toolkit_cli demo -- every mode, on two documents embedded in this binary\n");
-    emit("data/demo.json is " + tostring(len(DEMO_JSON)) + " bytes; " +
-         "data/demo.csv is " + tostring(len(DEMO_CSV)) + " bytes.\n");
+    emit("data/demo.json is " + len(DEMO_JSON) as str + " bytes; " +
+         "data/demo.csv is " + len(DEMO_CSV) as str + " bytes.\n");
 
     // -- the JSON side --------------------------------------------------
     let v = jsonval.parse(DEMO_JSON);
@@ -446,8 +446,8 @@ def cmd_demo() {
     emit(sorted[0:120] + "\n  ...\n");
 
     demo_head(7, "json --op=stats (stderr): shape of the document", "json --op=validate --stats data/demo.json");
-    emit("  " + tostring(jsonval.node_count(v)) + " nodes, depth " + tostring(jsonval.max_depth(v)) +
-         ", " + tostring(len(DEMO_JSON)) + " bytes in\n");
+    emit("  " + jsonval.node_count(v) as str + " nodes, depth " + jsonval.max_depth(v) as str +
+         ", " + len(DEMO_JSON) as str + " bytes in\n");
 
     // -- the CSV side ---------------------------------------------------
     demo_head(8, "csv --op=to-json --header: the first record names the columns", "csv --op=to-json --header data/demo.csv");
@@ -464,7 +464,7 @@ def cmd_demo() {
     let all = csvio.csv_to_json(recs, false, false);
     let back = csvio.csv_render(csvio.json_to_csv(unwrap(all), true), 44, "\n", false);
     emit(back);
-    emit("  identical to the input file: " + tostring(back == DEMO_CSV) + "\n");
+    emit("  identical to the input file: " + (back == DEMO_CSV) as str + "\n");
 
     demo_head(10, "csv --op=to-json --num: fields that are JSON numbers become numbers", "csv --op=to-json --header --num");
     let recs2 = csvio.csv_parse("n,f\n1,1.5\n007,x\n", 44);
@@ -488,8 +488,8 @@ def cmd_demo() {
 
     demo_head(14, "base64 --op=decode: the demo CSV back out of its own encoding", "base64 --op=decode");
     let rt = b64.decode(b64.encode(bytes(DEMO_CSV), 0), false);
-    emit("  " + tostring(len(rt)) + " bytes, identical to the input: " +
-         tostring(from_bytes(rt) == DEMO_CSV) + "\n");
+    emit("  " + len(rt) as str + " bytes, identical to the input: " +
+         (from_bytes(rt) == DEMO_CSV) as str + "\n");
 
     emit("\nEvery step above is the same code the real commands run. The exit\n");
     emit("codes and the malformed-input paths are what `toolkit_cli selftest`\n");
@@ -519,7 +519,7 @@ def main() {
         args.Failure f => { eputs(PROG + ": " + f.error.message + "\n"); exit(2); },
         _ => {}
     };
-    let parsed: args.Success = result;
+    let parsed = result as args.Success;
     let cli = parsed.value;
     let pos = cli.positional;
     if (args.has(cli, "version")) { emit(VERSION); exit(0) };
@@ -540,7 +540,7 @@ def main() {
     let file = "";
     if (len(pos) > 1) { file = pos[1] };
     if (len(pos) > 2) {
-        usage_err("too many operands: expected at most one FILE, got " + tostring(len(pos) - 1))
+        usage_err("too many operands: expected at most one FILE, got " + (len(pos) - 1) as str)
     };
     if (cmd == "help") {
         cmd_help(parser)

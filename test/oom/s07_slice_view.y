@@ -7,7 +7,7 @@
 def arg_n(dflt: long) -> long {
     let a = argv();
     if (a.length > 1) {
-        let v = a[1].tolong();
+        let v = (a[1] to long);
         if (v != none) { v! } else { dflt }
     } else { dflt }
 };
@@ -21,7 +21,7 @@ def main() {
     let i = 0;
     while (i < n) { let w = buf[0:k]; acc += w.length; i++; };
     let d = heap_used() - h0;
-    print("s07_slice_view n=" + tostring(n) + " k=" + tostring(k) + " acc=" + tostring(acc) +
-        " heap=" + tostring(d) + " per_iter=" + tostring(d / n));
+    print("s07_slice_view n=" + n as str + " k=" + k as str + " acc=" + acc as str +
+        " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

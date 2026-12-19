@@ -23,7 +23,7 @@ def getpid() -> long { syscall(39) };
 def scratch() -> str {
     if (SCR == "") {
         let base = env("TMPDIR", "/tmp");
-        SCR = base + "/ytest." + tostring(getpid()) + "." + tostring(clock_us() % 1000000);
+        SCR = base + "/ytest." + getpid() as str + "." + (clock_us() % 1000000) as str;
         fs.make_dirs(SCR, 0o700);
     };
     SCR
@@ -32,7 +32,7 @@ def scratch() -> str {
 /** A fresh path in the scratch directory, unique across forked cases. */
 def tmp(tag: str) -> str {
     tmp_n += 1;
-    scratch() + "/" + tag + "." + tostring(getpid()) + "." + tostring(tmp_n)
+    scratch() + "/" + tag + "." + getpid() as str + "." + tmp_n as str
 };
 
 /** A fresh directory in the scratch directory. */
@@ -382,7 +382,7 @@ def tree(dir: str, suf: str) -> [str] {
 
 /** s as a number, or `dflt`. */
 def num(s: str, dflt: long) -> long {
-    let n = s.tolong();
+    let n = (s to long);
     if (n == none) { dflt } else { n! }
 };
 
@@ -462,7 +462,7 @@ def first_diff(want: str, got: str) -> str {
     while (i < a.length && i < b.length && a[i] == b[i]) { i += 1; };
     let wa = if (i < a.length) { a[i] } else { "(end)" };
     let gb = if (i < b.length) { b[i] } else { "(end)" };
-    clip("line " + tostring(i + 1) + ": -" + wa + " +" + gb, 300)
+    clip("line " + (i + 1) as str + ": -" + wa + " +" + gb, 300)
 };
 
 def first_line(s: str) -> str {
@@ -492,7 +492,7 @@ def say(s: str) { REPORT += s + "\n"; };
 
 def lap(name: str) {
     let now = clock_us();
-    TIMES += tostring(now - LAST_US) + " " + name.replace("\n", " ") + "\n";
+    TIMES += (now - LAST_US) as str + " " + name.replace("\n", " ") + "\n";
     LAST_US = now;
 };
 
@@ -556,7 +556,7 @@ def run_case(c: Case, path: str) {
     LAST_US = clock_us();
     c.body();
     fs.write_text(path + ".t", TIMES);
-    fs.write_text(path, tostring(N_PASS) + " " + tostring(N_FAIL) + " " + tostring(N_SKIP) + "\n" + REPORT);
+    fs.write_text(path, N_PASS as str + " " + N_FAIL as str + " " + N_SKIP as str + "\n" + REPORT);
 };
 
 def read_done(c: Case, path: str, code: long) -> Done {
@@ -565,7 +565,7 @@ def read_done(c: Case, path: str, code: long) -> Done {
     fs.remove_file(path + ".err");
     if (s == none) {
         return { npass: 0, nfail: 1, nskip: 0,
-                 text: paint("0;31", "FAIL") + " " + c.name + "\n  the case died (exit " + tostring(code) + "): "
+                 text: paint("0;31", "FAIL") + " " + c.name + "\n  the case died (exit " + code as str + "): "
                      + clip(err, 300) + "\n" };
     };
     let t = s!;
@@ -604,7 +604,7 @@ def run_cases(cs: [Case], jobs: long, on_done: (long, Done) -> void) -> [Done] {
             next += 1;
             let pid = syscall(57);
             if (pid == 0) {
-                run_case(cs[k], dir + "/" + tostring(k));
+                run_case(cs[k], dir + "/" + k as str);
                 syscall(231, 0);
             };
             pids[k] = pid;
@@ -620,9 +620,9 @@ def run_cases(cs: [Case], jobs: long, on_done: (long, Done) -> void) -> [Done] {
                         pids[k] = 0;
                         running -= 1;
                         CASE_US[k] = clock_us() - began[k];
-                        CASE_T[k] = read(dir + "/" + tostring(k) + ".t");
-                        fs.remove_file(dir + "/" + tostring(k) + ".t");
-                        res[k] = read_done(cs[k], dir + "/" + tostring(k), code);
+                        CASE_T[k] = read(dir + "/" + k as str + ".t");
+                        fs.remove_file(dir + "/" + k as str + ".t");
+                        res[k] = read_done(cs[k], dir + "/" + k as str, code);
                         on_done(k, res[k]);
                     };
                 };
@@ -637,7 +637,7 @@ def run_cases(cs: [Case], jobs: long, on_done: (long, Done) -> void) -> [Done] {
 /** f(0) .. f(n - 1), each in a child of its own, `jobs` at once, in order. */
 def par_map(n: long, jobs: long, f: (long) -> str) -> [str] {
     let cs: [Case] = [];
-    for i in 0..n { cs += case_of("", tostring(i), () => { REPORT = f(i); }); };
+    for i in 0..n { cs += case_of("", i as str, () => { REPORT = f(i); }); };
     let quiet = QUIET;
     let out: [str] = [];
     foreach (d in run_cases(cs, jobs, (k: long, d: Done) => { })) { out += d.text; };

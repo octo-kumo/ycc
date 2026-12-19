@@ -15,12 +15,12 @@ let other = args.parser("other", "", [
 ]);
 
 def success(p: args.Parser, tokens: [str]) -> args.Parsed {
-    let ok: args.Success = args.parse(p, tokens);
+    let ok = args.parse(p, tokens) as args.Success;
     ok.value
 };
 
 def error(p: args.Parser, tokens: [str]) -> args.UsageError {
-    let failed: args.Failure = args.parse(p, tokens);
+    let failed = args.parse(p, tokens) as args.Failure;
     failed.error
 };
 
@@ -57,8 +57,8 @@ print(error(demo, ["demo", "-sx"]).message);
 foreach (s in ["42", "-42", "0", "-7", "+7", "", "1.5", "1.0", "42x", " 42", "0x2a", "-", "9999999999999999999"]) {
     print(s, ": ", args.num_ok(s));
 };
-let h: args.Help = args.parse(demo, ["demo", "--help"]);
-let short: args.Help = args.parse(demo, ["demo", "-h"]);
+let h = args.parse(demo, ["demo", "--help"]) as args.Help;
+let short = args.parse(demo, ["demo", "-h"]) as args.Help;
 print(h.text == short.text && h.text == args.usage(demo));
 puts(h.text);
 puts(args.usage(other));

@@ -1,23 +1,23 @@
-// tostring() of arrays, matching the VM's format exactly
-print(tostring([1, 2, 3]));
-print(tostring(["a", "b"]));
-print(tostring([true, false]));
-print(tostring([1.5, 2.5]));
-print(tostring([[1, 2], [3]]));
-print(tostring([42]));
+// `as str` of arrays, matching the VM's format exactly
+print([1, 2, 3] as str);
+print(["a", "b"] as str);
+print([true, false] as str);
+print([1.5, 2.5] as str);
+print([[1, 2], [3]] as str);
+print([42] as str);
 
 let e: [long] = [];
-print(tostring(e));
+print(e as str);
 
 // slices stringify like any other array (examples/array.y relies on this)
 let arr = [1, 2, 3, 4, 5];
-print("arr[:] = " + tostring(arr[:]));
-print("arr[1:] = " + tostring(arr[1:]));
-print("arr[:2] = " + tostring(arr[:2]));
-print("arr[1:3] = " + tostring(arr[1:3]));
-print("arr[3:1] = " + tostring(arr[3:1]));
+print("arr[:] = " + arr[:] as str);
+print("arr[1:] = " + arr[1:] as str);
+print("arr[:2] = " + arr[:2] as str);
+print("arr[1:3] = " + arr[1:3] as str);
+print("arr[3:1] = " + arr[3:1] as str);
 
 // nested in a bigger string, and through a function boundary
-def show(a: [long]) -> str { "<" + tostring(a) + ">" };
+def show(a: [long]) -> str { "<" + a as str + ">" };
 print(show(arr));
-print("x=" + tostring([9, 8]) + "!");
+print("x=" + [9, 8] as str + "!");

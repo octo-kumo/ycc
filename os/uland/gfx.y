@@ -57,7 +57,7 @@ def get(s: Surf, x: long, y: long) -> long {
 
 def put(s: Surf, x: long, y: long, c: long) -> void {
     let q: *u32 = ptr_from(s.p + (y * s.w + x) * 4);
-    *q = c;
+    *q = c as u32;
 };
 
 def clip_set(x0: long, y0: long, x1: long, y1: long) -> void {
@@ -113,7 +113,7 @@ let target_argb = false;
 def plot(s: Surf, x: long, y: long, c: long, cover: long) -> void {
     if (cover <= 0) { return; };
     let q: *u32 = ptr_from(s.p + (y * s.w + x) * 4);
-    if (target_argb) { *q = over_argb(*q, c, cover); } else { *q = over(*q, c, cover); };
+    if (target_argb) { *q = over_argb(*q, c, cover) as u32; } else { *q = over(*q, c, cover) as u32; };
 };
 
 def fill(s: Surf, c: long) -> void {
@@ -121,7 +121,7 @@ def fill(s: Surf, c: long) -> void {
     let n = s.w * s.h;
     let i = 0;
     while (i < n) {
-        *(q + i) = c;
+        *(q + i) = c as u32;
         i = i + 1;
     };
 };
@@ -186,7 +186,7 @@ def fill_round(s: Surf, x0: long, y0: long, x1: long, y1: long, r: long, c: long
         let n = xe - xa;
         let i = 0;
         while (i < n) {
-            *(q + i) = c;
+            *(q + i) = c as u32;
             i = i + 1;
         };
         y = y + 1;
@@ -563,7 +563,7 @@ def blit_scaled(dst: Surf, src: Surf, x: long, y: long, size: long) -> void {
             let b = lerp_wa(get(src, sx0, sy1), get(src, sx1, sy1), wx);
             let c = lerp_wa(a, b, wy);
             let q: *u32 = ptr_from(dst.p + (py * dst.w + px) * 4);
-            *q = over(*q, c, 255);
+            *q = over(*q, c, 255) as u32;
             px = px + 1;
         };
         py = py + 1;

@@ -4,7 +4,7 @@
 let s = "/msg";
 let p: [byte] = [];
 let i = 0;
-while (i < len(s)) { p += s[i] & 255; i = i + 1; };
+while (i < len(s)) { p += s[i] as byte; i = i + 1; };
 p += 0;
 let f = syscall(257, -100, ptr_addr(&p[0]), 0);
 let sk = syscall(8, f, 12, 0);
@@ -17,4 +17,4 @@ let k = 0;
 while (k < 32) { buf += 0; k = k + 1; };
 let n = syscall(0, f, ptr_addr(&buf[0]), 16);
 let t = from_bytes(buf);
-print("grow f=" + tostring(f) + " seek=" + tostring(sk) + " nw=" + tostring(nw) + " back=" + tostring(sk2) + " n=" + tostring(n) + " text=" + t + "|\n");
+print("grow f=" + f as str + " seek=" + sk as str + " nw=" + nw as str + " back=" + sk2 as str + " n=" + n as str + " text=" + t + "|\n");

@@ -95,7 +95,7 @@ let dst: [float] = [1.0, 2.0];
 let src: [float] = [10.0, 20.0];
 math.fscale(dst, 3.0);
 math.faxpy(dst, 2.0, src);
-print("  after fscale and faxpy: ", tostring(dst[0]), " ", tostring(dst[1]));
+print("  after fscale and faxpy: ", dst[0] as str, " ", dst[1] as str);
 let e2: [float] = [];
 let s2: [float] = [];
 math.fscale(e2, 5.0);

@@ -1,5 +1,7 @@
 // Span adapter over the compiler lexer, retaining comments and lexical errors.
 import lexer from "../../y/lexer.y";
+import decl_scan from "../../y/decl_scan.y";
+import imscope from "../../y/import_scope.y";
 
 // ── span kinds ──────────────────────────────────────────────────────────
 // Numeric so the formatter and outline can compare kinds without string
@@ -20,6 +22,14 @@ const K_doc = 13;         // /** ... */ -- a doc comment (docs/src/02-lexical.te
 const K_none = 0;         // whitespace and comments-of-no-account: not a span
 
 type Span = { off: long, end: long, kind: long, line: long, col: long };
+
+// Keep the compiler's import grammar and the editor's bound names identical.
+// `item.col` is relative to the import keyword, not the start of this line.
+def scan_import(src: str, spans: [Span], i: long) -> { spec: ImportSpec, next: long } {
+    let j = i + 1;
+    while (j < len(spans) && spans[j].line == spans[i].line) { j++; };
+    { spec: import_parse(src[spans[i].off:spans[j - 1].end]), next: j }
+};
 
 // The lexer appends one of these to every token stream, and never a span.
 def sp(off: long, end: long, kind: long, line: long, col: long) -> Span {
@@ -57,6 +67,27 @@ def kind_of(src: str, tk: Tok) -> long {
     k
 }
 
+// `as` and `to` are operators only between an expression and a type.
+// Keep bindings, member names and ordinary uses visible to navigation.
+def conversion_word(src: str, spans: [Span], toks: [Tok], i: long) -> bool {
+    let j = len(spans) - 1;
+    while (j >= 0 && (spans[j].kind == K_comment || spans[j].kind == K_doc)) { j--; };
+    if (j < 0) { return false; };
+    let prev = spans[j];
+    let k = prev.kind;
+    if (k == K_punct || k == K_keyword || k == K_operator || k == K_contextual) {
+        let word = src[prev.off:prev.end];
+        if (k == K_contextual) {
+            if (word == "type" || word == "match" || word == "as" || word == "to") { return false; };
+        } else if (!(word in [")", "]", "}", "true", "false", "!", "++", "--"])) { return false; };
+    };
+    let next = i + 1;
+    while (next < len(toks) && (toks[next].t == K.comment || toks[next].t == K.doc)) { next++; };
+    if (next >= len(toks)) { return false; };
+    let t = toks[next];
+    t.t == K.id || (t.t == K.op && t.v == "*") || (t.t == K.punct && (t.v == "(" || t.v == "[" || t.v == "{"))
+}
+
 def scan_full(src: str) -> { spans: [Span], bad: [Span] } {
     let toks = lexer.tokenize_lsp(src);
     let spans: [Span] = [];
@@ -65,6 +96,12 @@ def scan_full(src: str) -> { spans: [Span], bad: [Span] } {
     while (i < len(toks)) {
         let tk = toks[i];
         let k = kind_of(src, tk);
+        if (k == K_contextual && tk.v == "convert" && decl_scan.scan_conversion_eq(toks, i) < 0) {
+            k = K_ident;
+        };
+        if (k == K_contextual && (tk.v == "as" || tk.v == "to") && !conversion_word(src, spans, toks, i)) {
+            k = K_ident;
+        };
         if (k != K_none) {
             let one = sp(tk.off, tk.end, k, tk.line, tk.col);
             spans += one;

@@ -72,7 +72,7 @@ def best(f: () -> long) -> long {
 };
 
 def row(name: str, us: long) -> void {
-    print(f"{name:<14}: {us * 1000.0 / (n * 1.0):7.2f} ns/call");
+    print(f"{name:<14}: {us as float * 1000.0 / (n as float * 1.0):7.2f} ns/call");
 };
 
 // ── the tests ───────────────────────────────────────────────────────────
@@ -119,7 +119,7 @@ exact("pow_y(2,10)", math.pow_y(2.0, 10.0), 1024.0);
 let agree = 0;
 let k = 0;
 while (k < 64) {
-    let x = 0.125 + (k % 61) * 0.017;
+    let x = 0.125 + (k % 61) as float * 0.017;
     if (math.exp(x) != math.exp_y(x)) { print(f"FAIL exp != exp_y at {x}"); exit(1); };
     if (k > 0 && math.log(x) != math.log_y(x)) { print(f"FAIL log != log_y at {x}"); exit(1); };
     if (math.sin(x) != math.sin_y(x)) { print(f"FAIL sin != sin_y at {x}"); exit(1); };
@@ -136,7 +136,7 @@ let sink = 0.0;
 let t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + 0.125 + (j % 997) * 0.001; j = j + 1; };
+    while (j < n) { s = s + 0.125 + (j % 997) as float * 0.001; j = j + 1; };
     sink = s;
     0
 });
@@ -145,7 +145,7 @@ row("loop only", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.exp(0.125 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.exp(0.125 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });
@@ -154,7 +154,7 @@ row("exp (asm)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.exp_y(0.125 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.exp_y(0.125 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });
@@ -163,7 +163,7 @@ row("exp (y)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.log(1.0 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.log(1.0 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });
@@ -171,7 +171,7 @@ row("log (asm)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.log_y(1.0 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.log_y(1.0 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });
@@ -185,7 +185,7 @@ row("log (y)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.sin(0.125 + (j % 997) * 0.01); j = j + 1; };
+    while (j < n) { s = s + math.sin(0.125 + (j % 997) as float * 0.01); j = j + 1; };
     sink = s;
     0
 });
@@ -193,7 +193,7 @@ row("sin (asm)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.sin_y(0.125 + (j % 997) * 0.01); j = j + 1; };
+    while (j < n) { s = s + math.sin_y(0.125 + (j % 997) as float * 0.01); j = j + 1; };
     sink = s;
     0
 });
@@ -201,7 +201,7 @@ row("sin (y)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.cos(0.125 + (j % 997) * 0.01); j = j + 1; };
+    while (j < n) { s = s + math.cos(0.125 + (j % 997) as float * 0.01); j = j + 1; };
     sink = s;
     0
 });
@@ -209,7 +209,7 @@ row("cos (asm)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.cos_y(0.125 + (j % 997) * 0.01); j = j + 1; };
+    while (j < n) { s = s + math.cos_y(0.125 + (j % 997) as float * 0.01); j = j + 1; };
     sink = s;
     0
 });
@@ -221,7 +221,7 @@ row("cos (y)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.atan(0.125 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.atan(0.125 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });
@@ -229,7 +229,7 @@ row("atan", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.sqrt(0.125 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.sqrt(0.125 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });
@@ -237,7 +237,7 @@ row("sqrt", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.cbrt(0.125 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.cbrt(0.125 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });
@@ -245,7 +245,7 @@ row("cbrt", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.expm1((j % 997) * 0.0002); j = j + 1; };
+    while (j < n) { s = s + math.expm1((j % 997) as float * 0.0002); j = j + 1; };
     sink = s;
     0
 });
@@ -253,7 +253,7 @@ row("expm1", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.log1p((j % 997) * 0.0002); j = j + 1; };
+    while (j < n) { s = s + math.log1p((j % 997) as float * 0.0002); j = j + 1; };
     sink = s;
     0
 });
@@ -261,7 +261,7 @@ row("log1p", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.pow(1.125, 0.125 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.pow(1.125, 0.125 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });
@@ -269,7 +269,7 @@ row("pow (asm)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.pow_y(1.125, 0.125 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.pow_y(1.125, 0.125 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });
@@ -277,7 +277,7 @@ row("pow (y)", t);
 t = best(def () -> long {
     let s = 0.0;
     let j = 0;
-    while (j < n) { s = s + math.tanh(0.125 + (j % 997) * 0.001); j = j + 1; };
+    while (j < n) { s = s + math.tanh(0.125 + (j % 997) as float * 0.001); j = j + 1; };
     sink = s;
     0
 });

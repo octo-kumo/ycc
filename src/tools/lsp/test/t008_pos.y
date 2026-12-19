@@ -3,7 +3,7 @@
 import pos from "../pos.y";
 
 def show(label: str, v: Pos) -> str {
-    label + " -> " + tostring(v.line) + ":" + tostring(v.character)
+    label + " -> " + v.line as str + ":" + v.character as str
 }
 
 // ASCII: the identity
@@ -42,14 +42,14 @@ print(show("mixed 1:5 (on e-acute)", pos.to_lsp(e, 1, 5)));
 print(show("mixed 1:15", pos.to_lsp(e, 1, 15)));
 
 // the other direction: from_lsp gives the byte column, src_line the line
-print("src_line(0) = " + tostring(pos.src_line(0)) + "  src_line(9) = " + tostring(pos.src_line(9)) + "  src_line(-1) = " + tostring(pos.src_line(-1)));
-print("back ascii 0:4 -> col " + tostring(pos.from_lsp(a, 0, 4)));
-print("back 2byte 0:12 -> col " + tostring(pos.from_lsp(b, 0, 12)));
-print("back 4byte 0:14 -> col " + tostring(pos.from_lsp(d, 0, 14)));
+print("src_line(0) = " + pos.src_line(0) as str + "  src_line(9) = " + pos.src_line(9) as str + "  src_line(-1) = " + pos.src_line(-1) as str);
+print("back ascii 0:4 -> col " + pos.from_lsp(a, 0, 4) as str);
+print("back 2byte 0:12 -> col " + pos.from_lsp(b, 0, 12) as str);
+print("back 4byte 0:14 -> col " + pos.from_lsp(d, 0, 14) as str);
 
 // round trip on every byte offset of a line with both a 2- and a 4-byte char
 let f = "aé" + emoji + "z";
-print("bytes " + tostring(len(f)) + "  chars " + tostring(pos.u16_len(f, len(f))));
+print("bytes " + len(f) as str + "  chars " + pos.u16_len(f, len(f)) as str);
 // The invariant that matters: to_lsp and from_lsp are inverses at every
 // position that NAMES something. Two kinds of offset name nothing and are
 // correctly not invertible, and both are worth pinning:
@@ -68,7 +68,7 @@ while (i < len(text)) {
     }
     i = i + 1;
 }
-print("round trip at every character start: " + tostring(starts_ok));
+print("round trip at every character start: " + starts_ok as str);
 
 // every character index is reachable, and lands on itself or -- for the low
 // surrogate of a pair -- on the codepoint after it, never before
@@ -81,7 +81,7 @@ while (u <= pos.u16_len(f, len(f))) {
     if (again.character > u + 1) { idx_ok = 0; }
     u = u + 1;
 }
-print("every character index reachable: " + tostring(idx_ok));
+print("every character index reachable: " + idx_ok as str);
 
 
 // a line that does not exist, and a column past the end

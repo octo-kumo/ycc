@@ -46,7 +46,7 @@ def silent(name: str, code: str) {
     let c = copy_run(f);
     fs.remove_file(f);
     yt.check(name, r.code == 0 && c.code == 0 && r.out == "" && c.out == "",
-        "REF(ec=" + tostring(r.code) + "): '" + r.out + "' / CPY(ec=" + tostring(c.code) + "): '" + c.out + "'");
+        "REF(ec=" + r.code as str + "): '" + r.out + "' / CPY(ec=" + c.code as str + "): '" + c.out + "'");
 };
 
 def whole(name: str, file: str) {
@@ -60,12 +60,12 @@ def whole(name: str, file: str) {
     let c = yc.run_bin(b, [], "", 10);
     fs.remove_file(b);
     if (r.code != 0 && r.code != 1) {
-        yt.fail(name + " (reference side crashed/hung, exit=" + tostring(r.code) + ")", "");
+        yt.fail(name + " (reference side crashed/hung, exit=" + r.code as str + ")", "");
     } else if (c.code != 0 && c.code != 1) {
-        yt.fail(name + " (binary crashed/hung, exit=" + tostring(c.code) + ")", "");
+        yt.fail(name + " (binary crashed/hung, exit=" + c.code as str + ")", "");
     } else {
-        yt.check(name, r.out == c.out && r.code == c.code, "REF(ec=" + tostring(r.code) + "): " + yt.clip(r.out, 200)
-            + " / CPY(ec=" + tostring(c.code) + "): " + yt.clip(c.out, 200));
+        yt.check(name, r.out == c.out && r.code == c.code, "REF(ec=" + r.code as str + "): " + yt.clip(r.out, 200)
+            + " / CPY(ec=" + c.code as str + "): " + yt.clip(c.out, 200));
     };
 };
 
@@ -90,7 +90,7 @@ let LOOPS = [
     ["while: zero iterations", "let x = 42; while (false) { x = 0; }; print(x);\n", "42"],
     ["while: nested", "let total = 0; let i = 0; while (i < 3) { let j = 0; while (j < 3) { total = total + 1; j = j + 1; }; i = i + 1; }; print(total);\n", "9"],
     ["for: basic", "let s = 0; for (let i = 0; i < 5; i = i + 1) { s = s + i; }; print(s);\n", "10"],
-    ["for: countdown", "let s = \"\"; for (let i = 5; i > 0; i = i - 1) { s = s + tostring(i); }; print(s);\n", "54321"],
+    ["for: countdown", "let s = \"\"; for (let i = 5; i > 0; i = i - 1) { s = s + i as str; }; print(s);\n", "54321"],
     ["for: step by 3", "let c = 0; for (let i = 0; i < 10; i = i + 3) { c = c + 1; }; print(c);\n", "4"],
     ["for: no init", "let i = 3; let s = 0; for (; i > 0; i = i - 1) { s = s + i; }; print(s);\n", "6"],
     ["for: zero iterations", "let x = 99; for (let i = 10; i < 5; i = i + 1) { x = 0; }; print(x);\n", "99"],
@@ -146,31 +146,31 @@ let COMP = [
     ["typeof: nested function", "def g(f: (long) -> long) -> long { f(1) }; print(typeof(g));\n", "((long) -> long) -> long"],
     ["typeof: fixed array", "let a: [long; 2] = [1,2]; print(typeof(a));\n", "[long; 2]"],
     ["typeof: mutex", "let m = mutex(); print(typeof(m));\n", "mutex"],
-    // Builtins: tostring
-    ["tostring: long", "print(tostring(42));\n", "42"],
-    ["tostring: float", "print(tostring(3.14));\n", "3.140000"],
-    ["tostring: bool", "print(tostring(true));\n", "true"],
-    ["tostring: none", "print(tostring(none));\n", "none"],
-    ["tostring: array", "print(tostring([1,2]));\n", "[1, 2]"],
-    ["tostring: map", "print(tostring({a:1}));\n", "{a: 1}"],
-    // Builtins: tolong
-    ["tolong: integer string", "print(tolong(\"123\"));\n", "123"],
-    ["tolong: float string is not a whole number", "print(tolong(\"3.14\"));\n", "none"],
-    ["tolong: negative", "print(tolong(\"-42\"));\n", "-42"],
+    // Builtins: as str
+    ["as str: long", "print(42 as str);\n", "42"],
+    ["as str: float", "print(3.14 as str);\n", "3.140000"],
+    ["as str: bool", "print(true as str);\n", "true"],
+    ["as str: none", "print(none as str);\n", "none"],
+    ["as str: array", "print([1,2] as str);\n", "[1, 2]"],
+    ["as str: map", "print({a:1} as str);\n", "{a: 1}"],
+    // Builtins: to long
+    ["to long: integer string", "print(\"123\" to long);\n", "123"],
+    ["to long: float string is not a whole number", "print(\"3.14\" to long);\n", "none"],
+    ["to long: negative", "print(\"-42\" to long);\n", "-42"],
     // print separates its arguments with a space only when they are strings, so
     // two longs come out as "2-2": the point here is that -2.75 gives -2 and not
     // -3, which is what separates truncation from floor.
-    ["tolong: float truncates toward zero", "print(tolong(2.75), tolong(-2.75));\n", "2-2"],
-    ["tolong: method form", "print(\"17\".tolong());\n", "17"],
-    // Builtins: tofloat
-    ["tofloat: fraction", "print(tofloat(\"3.14\"));\n", "3.140000"],
-    ["tofloat: negative", "print(tofloat(\"-0.5\"));\n", "-0.500000"],
-    ["tofloat: long widens", "print(tofloat(7));\n", "7.000000"],
-    ["tofloat: method form", "print(\"2.5\".tofloat());\n", "2.500000"],
-    // An exponent is not read: the scan stops at the 'e', the same way tolong
+    ["as long: float truncates toward zero", "print(2.75 as long, -2.75 as long);\n", "2-2"],
+    ["to long: rejects fractions", "print(2.75 to long);\n", "none"],
+    // Builtins: to float
+    ["to float: fraction", "print(\"3.14\" to float);\n", "3.140000"],
+    ["to float: negative", "print(\"-0.5\" to float);\n", "-0.500000"],
+    ["to float: long widens", "print(7 to float);\n", "7.000000"],
+    ["to float: precision loss", "print(9007199254740993 to float);\n", "none"],
+    // An exponent is not read: the scan stops at the 'e', the same way to long
     // stops at the '.' -- one tolerance for both, so a value cannot behave
     // differently depending on which conversion it went through.
-    ["tofloat: no exponent is not read", "print(tofloat(\"1e9\"));\n", "none"],
+    ["to float: no exponent is not read", "print(\"1e9\" to float);\n", "none"],
     // Builtins: len
     ["len: string", "print(len(\"hello\"));\n", "5"],
     ["len: array", "print(len([1,2,3]));\n", "3"],
@@ -310,14 +310,14 @@ let COMP = [
     ["bytes: round trip", "print(from_bytes(bytes(\"round trip\")));\n", "round trip"],
     ["bytes: empty string", "print(len(bytes(\"\")));\n", "0"],
     ["from_bytes: literal", "let b: [byte] = [104, 105]; print(from_bytes(b));\n", "hi"],
-    ["byte: annotated array literal", "let b: [byte] = [1, 2, 3]; print(tostring(b));\n", "b'\\x01\\x02\\x03'"],
+    ["byte: annotated array literal", "let b: [byte] = [1, 2, 3]; print(b as str);\n", "b'\\x01\\x02\\x03'"],
     ["byte: widens to long", "let b: [byte] = [41]; let n = b[0] + 1; print(n);\n", "42"],
     ["byte: unsigned above 127", "let b: [byte] = [200]; print(b[0]);\n", "200"],
     ["byte: push and index", "let b: [byte] = []; b += 65; b += 66; print(from_bytes(b));\n", "AB"],
     ["byte: slice", "let b: [byte] = [97, 98, 99, 100]; print(from_bytes(b[1:3]));\n", "bc"],
-    ["tostring: array of long", "print(tostring([1, 2, 3]));\n", "[1, 2, 3]"],
-    ["tostring: array of str", "print(tostring([\"a\", \"b\"]));\n", "[a, b]"],
-    ["tostring: nested array", "print(tostring([[1, 2], [3]]));\n", "[[1, 2], [3]]"],
+    ["as str: array of long", "print([1, 2, 3] as str);\n", "[1, 2, 3]"],
+    ["as str: array of str", "print([\"a\", \"b\"] as str);\n", "[a, b]"],
+    ["as str: nested array", "print([[1, 2], [3]] as str);\n", "[[1, 2], [3]]"],
     ["equal: true", "print(5 == 5);\n", "true"],
     ["equal: false", "print(5 == 6);\n", "false"],
     ["not equal: true", "print(5 != 6);\n", "true"],
@@ -372,7 +372,7 @@ let COMP = [
     // Functions: recursion
     ["recursion: factorial", "def fact(n: long) -> long { if (n <= 1) { 1 } else { n * self(n - 1) } }; print(fact(5));\n", "120"],
     ["recursion: fibonacci", "def fib(n: long) -> long { if (n < 2) { n } else { self(n-1) + self(n-2) } }; print(fib(10));\n", "55"],
-    ["recursion: countdown", "def count(n: long) -> str { if (n <= 0) { \"done\" } else { tostring(n) + \" \" + self(n-1) } }; print(count(3));\n", "3 2 1 done"],
+    ["recursion: countdown", "def count(n: long) -> str { if (n <= 0) { \"done\" } else { n as str + \" \" + self(n-1) } }; print(count(3));\n", "3 2 1 done"],
     ["self: still the recursion handle", "def fact(n: long) -> long { if (n <= 1) { 1 } else { n * self(n - 1) } }; print(fact(5));\n", "120"],
     ["self: usable as a parameter name", "def f(self: long) -> long { self + 1 }; print(f(41));\n", "42"],
     ["self: usable as a local name", "def g() -> long { let self = 5; self * 2 }; print(g());\n", "10"],
@@ -434,7 +434,7 @@ let COMP = [
     ["map: function value", "let m = {f: def(x: long) { x * 2 }}; print(m.f(5));\n", "10"],
     // Data types: strings
     ["string: concat", "print(\"Hello\" + \" \" + \"World\");\n", "Hello World"],
-    ["string: with number", "print(\"Value: \" + tostring(42));\n", "Value: 42"],
+    ["string: with number", "print(\"Value: \" + 42 as str);\n", "Value: 42"],
     ["string: escapes", "print(\"Line1\\nLine2\");\n", "Line1\nLine2"],
     ["string: tab", "print(\"Col1\\tCol2\");\n", "Col1\tCol2"],
     ["string: hex escape", "print(\"\\x41\\x42\\x43\");\n", "ABC"],
@@ -449,7 +449,7 @@ let COMP = [
     ["while: nested", "let total = 0; let i = 0; while (i < 3) { let j = 0; while (j < 3) { total = total + 1; j = j + 1 }; i = i + 1 }; print(total);\n", "9"],
     // Control flow: for
     ["for: basic", "let s = 0; for (let i = 0; i < 5; i = i + 1) { s = s + i }; print(s);\n", "10"],
-    ["for: countdown", "let s = \"\"; for (let i = 5; i > 0; i = i - 1) { s = s + tostring(i) }; print(s);\n", "54321"],
+    ["for: countdown", "let s = \"\"; for (let i = 5; i > 0; i = i - 1) { s = s + i as str }; print(s);\n", "54321"],
     ["for: nested", "let s = 0; for (let i = 0; i < 3; i = i + 1) { for (let j = 0; j < 3; j = j + 1) { s = s + 1 } }; print(s);\n", "9"],
     // Control flow: foreach
     ["foreach: sum", "let s = 0; foreach (x in [1,2,3,4,5]) { s = s + x }; print(s);\n", "15"],

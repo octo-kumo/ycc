@@ -3,12 +3,8 @@
 //     import math;
 //     print(math.gcd(462, 1071));      // 21
 //
-// WHAT IS HERE, and what is not. Y has no `float` -> `long` conversion and no
-// way to read a float's bits, so there is no seed for a Newton iteration and no
-// way to pull an exponent out of a double. That makes sqrt, exp, log, pow, sin
-// and the rest UNWRITABLE in Y today, not merely unimplemented — they need
-// three or four machine primitives this module cannot reach yet. So this file
-// is the half that needs none of them:
+// Numeric algorithms and bit reinterpretation. Value conversions are the
+// language operators `as` and `to`.
 //
 //   - integers and bits: min max abs clamp sign gcd lcm isqrt popcount ctz clz
 //     next_pow2, and mul_mod / pow_mod / inv_mod (modulus up to 2^31, where a
@@ -23,10 +19,8 @@
 //     loop kept next to it as `*_y`; `bench/y/fmath.y` measures them at 0.37
 //     ns an element against 1.26 for the Y loop.
 //
-// NO OVERLOADING. Y is monomorphic, so min/max/abs/clamp/sign are `long` and
-// the float versions carry an `f`: math.min takes two longs, math.fmin two
-// floats. Same reason there is no `sqrt` here yet — it would be a name with no
-// body.
+// The named math functions have fixed signatures; the unqualified prelude
+// calls select the corresponding runtime helper by arithmetic promotion.
 //
 // Nothing in this file allocates unless it says so: the array walks are
 // index-by-index over the caller's own array, and the only heap use is the
@@ -34,23 +28,11 @@
 
 // ── integers ────────────────────────────────────────────────────────────────
 
-def min(a: long, b: long) -> long {
-    if (a < b) { a } else { b }
-};
-
-def max(a: long, b: long) -> long {
-    if (a > b) { a } else { b }
-};
-
-// |x|. NOTE: abs of the most negative long wraps back to itself (there is no
-// larger long), exactly as in C.
-def abs(x: long) -> long {
-    if (x < 0) { 0 - x } else { x }
-};
-
-def clamp(x: long, lo: long, hi: long) -> long {
-    if (x < lo) { lo } else if (x > hi) { hi } else { x }
-};
+ndef min(a: long, b: long) -> long = "y_num_min";
+ndef max(a: long, b: long) -> long = "y_num_max";
+/** Absolute value. LONG_MIN wraps back to itself. */
+ndef abs(x: long) -> long = "y_num_abs";
+ndef clamp(x: long, lo: long, hi: long) -> long = "y_num_clamp";
 
 // -1, 0 or 1.
 def sign(x: long) -> long {
@@ -242,54 +224,12 @@ def inv_mod(a: long, m: long) -> long {
 
 // ── floats ──────────────────────────────────────────────────────────────────
 
-// The smaller of two, with C's rule that a NaN loses to the other operand:
-// fmin(NaN, 2.0) is 2.0.
-//
-// Which of -0.0 and 0.0 wins used to be "not specified", and the strict `<`
-// made it DEPEND ON THE ORDER: fmin(+0.0, -0.0) was -0.0 and fmin(-0.0, +0.0) was
-// +0.0. C99 does allow either, so the table said nothing -- and a table case
-// then said the opposite of what the module did. On a tie the negative-signed
-// operand wins, which is IEEE 754-2019's minNum and what this platform's libm
-// does: 1.0/fmin(-0.0, 0.0) has to be -inf.
-def fmin(a: float, b: float) -> float {
-    if (a != a) {
-        b
-    } else if (b != b) {
-        a
-    } else if (a < b) {
-        a
-    } else if (b < a) {
-        b
-    } else {
-        // a == b, so the only thing left undecided is the two zeros' signs --
-        // and for every other tie the two are the same number anyway.
-        if (fbits(a) < 0) { a } else if (fbits(b) < 0) { b } else { a }
-    }
-};
-
-// The same, the other way round: on a tie the POSITIVE-signed operand wins, so
-// fmax(0.0, -0.0) is 0.0. The strict `>` it used to have returned -0.0 here,
-// which is not a defensible answer from a maximum: 1.0/fmax(0.0, -0.0) came
-// out -inf.
-def fmax(a: float, b: float) -> float {
-    if (a != a) {
-        b
-    } else if (b != b) {
-        a
-    } else if (a > b) {
-        a
-    } else if (b > a) {
-        b
-    } else {
-        if (fbits(a) < 0) { b } else { a }
-    }
-};
-
-// |x| as a float. Written so that -0.0 comes back as +0.0 (0.0 - (-0.0) is
-// +0.0), which a sign-bit test would also do; a NaN passes through.
-def fabs(x: float) -> float {
-    if (x <= 0.0) { 0.0 - x } else { x }
-};
+/** A single NaN loses to the number. Negative zero wins a tie. */
+ndef fmin(a: float, b: float) -> float = "y_num_fmin";
+/** A single NaN loses to the number. Positive zero wins a tie. */
+ndef fmax(a: float, b: float) -> float = "y_num_fmax";
+/** Absolute value; both zeros give positive zero and a NaN passes through. */
+ndef fabs(x: float) -> float = "y_num_fabs";
 
 // -1.0, 0.0 or 1.0. A NaN gives 0.0.
 def fsign(x: float) -> float {
@@ -346,20 +286,9 @@ let inf: float = 1.0 / 0.0;
 let neg_zero: float = 0.0 * (0.0 - 1.0);
 
 // ── the machine primitives, and the exact layer built on them ────────────────
-//
-// Everything below this point needs a float's bits or a double-to-long cast,
-// which Y has no spelling for: `ndef` names the assembly that does it
-// (src/y/arch/math.s, the four functions) and the rest is ordinary Y. A
-// `ndef` is a promise about a label that nothing here can check, so
-// these four are the whole trust boundary -- the shapes below are exact.
-
 ndef sqrt(x: float) -> float = "y_sqrt";
-ndef raw_to_int(x: float) -> long = "y_to_int";
 ndef fbits(x: float) -> long = "y_fbits";
 ndef bitsf(b: long) -> float = "y_bitsf";
-// The trap the checked cast stops at (a message and an exit; the machine cast
-// itself cannot report the case, it answers with LONG_MIN).
-ndef int_trap() -> long = "y_int_trap";
 
 // The six bulk kernels over `[float]` (src/y/arch/math.s). Each takes the
 // array's DATA POINTER and its length, not the array: the header is four words
@@ -433,45 +362,6 @@ def exp_field(x: float) -> long {
     (fbits(x) >>> 52) & 2047
 };
 
-// C's (float) -> long: the integer part, truncated toward zero. A NaN, an
-// infinity, or a magnitude past the largest long has no answer, and the cast
-// cannot say so -- it gives back LONG_MIN for all three, which is a perfectly
-// good number and would sail on as one. So they are checked here and stop the
-// program with a message that says what happened.
-def to_int(x: float) -> long {
-    if (x != x) {
-        int_trap()
-    } else if (x >= two63 || x < 0.0 - two63) {
-        int_trap()
-    } else {
-        raw_to_int(x)
-    }
-};
-
-/** Convert an integer in 0..255 to a byte. */
-def byte_checked(value: long) -> byte? {
-    if (value < 0 || value > 255) { return none; };
-    let narrowed: byte = value;
-    some(narrowed)
-};
-
-/** Keep the low eight bits of an integer. */
-def byte_wrapping(value: long) -> byte { value & 255 };
-
-/** Convert an integer to float if its value is represented exactly. */
-def float_exact(value: long) -> float? {
-    let converted: float = value;
-    if (converted >= two63 || raw_to_int(converted) != value) { none }
-    else { some(converted) }
-};
-
-/** Truncate a finite float toward zero. NaN and infinity return none. */
-def bigint_trunc(value: float) -> bigint? {
-    if (is_nan(value) || is_inf(value)) { return none; };
-    let integer: bigint = value;
-    some(integer)
-};
-
 const LONG_MIN = -9223372036854775808;
 const LONG_MAX = 9223372036854775807;
 
@@ -529,13 +419,7 @@ def mul_saturating(a: long, b: long) -> long {
     if (mul_overflow(a, b, value)) { sat_limit((a ^ b) < 0) } else { value }
 };
 
-// A CHECKED integer parse, written when the builtin
-// guessed (tolong("12abc") was 12, "" was 0, " 12 " was 0, "0x10" was 0 and a
-// 21-digit number wrapped). tolong answers an option of its own now, so this is
-// narrower than the builtin in exactly one way -- it does NOT skip whitespace
-// around the number, where tolong(" 42 ") is some(42) and this is none. The
-// fixture that contrasts the two (test/y/native/t352_parse_long.y) is the only
-// reason it is still here; it is a candidate for removal.
+// Unlike `s to long`, this parser rejects surrounding whitespace.
 //
 // The magnitude is carried as a NEGATIVE long when the sign is negative: the
 // most negative long has no positive counterpart, so -(acc*10) - d is the way
@@ -577,7 +461,7 @@ def parse_long(s: str) -> long? {
     }
 };
 
-// floor(x): the greatest integer <= x. to_int truncates, so a negative x is one
+// floor(x): the greatest integer <= x. `as long` truncates, so a negative x is one
 // too high exactly when it had a fractional part; the zero case returns x
 // itself so that floor(-0.0) is -0.0 and not +0.0 (C preserves the sign).
 def floor(x: float) -> float {
@@ -586,9 +470,7 @@ def floor(x: float) -> float {
     } else if (x == 0.0) {
         x
     } else {
-        // a long widens to a float implicitly (one cvtsi2sd), which is the
-        // conversion bitsf is NOT: that one reinterprets the bits
-        let t: float = raw_to_int(x);
+        let t = x as long as float;
         if (t > x) { t - 1.0 } else { t }
     }
 };
@@ -601,12 +483,12 @@ def ceil(x: float) -> float {
     } else if (x == 0.0) {
         x
     } else {
-        let t: float = raw_to_int(x);
+        let t = x as long as float;
         if (t < x) { t + 1.0 } else if (t == 0.0) { x * 0.0 } else { t }
     }
 };
 
-// trunc(x): the integer part with the fractional part dropped -- what to_int
+// trunc(x): the integer part with the fractional part dropped -- what `as long`
 // gives, as a float, keeping the sign of a zero: trunc(-0.5) is -0.0, as in C
 // (the cast answers 0, which has no sign to keep).
 def trunc(x: float) -> float {
@@ -615,7 +497,7 @@ def trunc(x: float) -> float {
     } else if (x == 0.0) {
         x
     } else {
-        let t: float = raw_to_int(x);
+        let t = x as long as float;
         if (t == 0.0) { x * 0.0 } else { t }
     }
 };
@@ -1531,7 +1413,7 @@ def quadrant(n: long) -> long {
 // argument pi leaves a remainder of 1.2e-16, and two pieces of pi/2 leave an
 // error of 7e-27 in it, which is a hundred-thousandth of the answer.
 def rem_pio2(x: float, n: long) -> float {
-    let nf: float = n;
+    let nf = n as float;
     let p1 = nf * pio2_1;
     let p1t = nf * pio2_1t;
     let p2 = nf * pio2_2;
@@ -1591,12 +1473,12 @@ let inv_sqrt2: float = 0.70710678118654752440;
 // constant. Closing the gap needs libm's multi-precision reduction (a
 // three-word quotient), which is a piece of work in its own right and not a
 // patch. t320 measures the degradation and pins the NaN region.
-// And the test itself, on the very expression to_int will be handed, so the two
+// And the test itself, on the very expression `as long` will be handed, so the two
 // cannot be off by one double relative to each other. A constant boundary was
 // tried first and was wrong: at 1.4488038916154243e19 -- one ulp BELOW the
 // constant, and the largest argument whose quadrant does fit -- the product
-// x*two_over_pi rounds UP to exactly 2^63, the +0.5 carries it past, and to_int
-// traps. Asking the question the same way to_int asks it is the only version
+// x*two_over_pi rounds UP to exactly 2^63, the +0.5 carries it past, and `as long`
+// traps. Asking the question the same way `as long` asks it is the only version
 // that cannot drift.
 def pio2_fits(x: float) -> bool {
     let q = x * two_over_pi + 0.5;
@@ -1642,7 +1524,7 @@ def exp(x: float) -> float {
 // Not exported: only sinh and cosh have a use for it.
 def exp_half(x: float) -> float {
     // The bound FIRST, before the reduction. It has to be: the reduction ends
-    // in to_int(floor(x*log2e + 0.5)), and at x = 1e300 that is a float with no
+    // in `as long`(floor(x*log2e + 0.5)), and at x = 1e300 that is a float with no
     // integer part a long holds -- a trap, where the answer is plainly inf.
     // Testing the bound after reducing means every overflowing argument traps
     // instead of answering, which is the bug in a second costume.
@@ -1667,8 +1549,8 @@ def exp_half(x: float) -> float {
     if (x >= 710.47586007394398) {
         inf
     } else {
-        let n: long = to_int(floor(x * log2e + 0.5));
-        let nf: float = n;
+        let n: long = floor(x * log2e + 0.5) as long;
+        let nf = n as float;
         // r as two halves of ln2, exactly as exp does it, so the reduction keeps
         // every bit of a large x -- the alternative, exp(x - ln2), throws away
         // the low bits of 710 and lands about 250 ulp out.
@@ -1694,8 +1576,8 @@ def exp_y(x: float) -> float {
     } else if (x < exp_lo) {
         0.0
     } else {
-        let n: long = to_int(floor(x * log2e + 0.5));
-        let nf: float = n;
+        let n: long = floor(x * log2e + 0.5) as long;
+        let nf = n as float;
         let r = (x - nf * ln2_hi) - nf * ln2_lo;
         // The top of the range: 2^1024 is an overflow, and round(x*log2e)
         // reaches 1024 for every x above 709.4. So the last whole ln2 stays in
@@ -1723,7 +1605,7 @@ def exp2(x: float) -> float {
         let n = floor(x + 0.5);
         let r = (x - n) * 0.6931471805599453094172321214581765680755001343602553;
         // as exp: 2^1024 is an overflow, so the last unit's factor is in by hand
-        let k = to_int(n);
+        let k = n as long;
         let f2 = 1.0;
         if (n > 1023.0) { k = k - 1; f2 = 2.0; };
         ldexp(f2 * (1.0 + r * (1.0 + r * poly_exp(r))), k)
@@ -1782,7 +1664,7 @@ def log_y(x: float) -> float {
         };
         let z = log_z(m) + z_lo;
         let w = z * z;
-        let ef: float = e;
+        let ef = e as float;
         (z * (2.0 + w * poly_split(log_k, log_kl, w))) + (ef * ln2_hi) + (ef * ln2_lo)
     }
 };
@@ -1903,7 +1785,7 @@ def log_base(x: float, chi: float, clo: float) -> float {
         let p = l * chi;
         let pe = prod_err(l, chi, p);
         let s = two_sum(p, l * clo);
-        let ef: float = e;
+        let ef = e as float;
         ef + (s + (ts_lo + pe))
     }
 };
@@ -1973,7 +1855,7 @@ def log10(x: float) -> float {
         // loop form is 890 instructions a call for what is twelve multiply-adds.
         // `ytest math-unroll` checks the two agree bit for bit.
         let l = z * (2.0 + w * poly_log(w));
-        let ef: float = e;
+        let ef = e as float;
         let a = ef * log10_2_hi;
         // log10_2_lo was DECLARED AND NEVER ADDED. It carries the constant's own
         // residual -- log10(2) - log10_2_hi -- and prod_err recovers the error of
@@ -2059,7 +1941,7 @@ def sin_y(x: float) -> float {
     } else if (x >= -pi_over_4 && x <= pi_over_4) {
         sin_cos_k(x)[0]
     } else {
-        let n = to_int(floor(x * two_over_pi + 0.5));
+        let n = floor(x * two_over_pi + 0.5) as long;
         let sc = sin_cos_k(rem_pio2(x, n));
         let q = quadrant(n);
         if (q == 0) { sc[0] } else if (q == 1) { sc[1] }
@@ -2079,7 +1961,7 @@ def cos_y(x: float) -> float {
     } else if (x >= -pi_over_4 && x <= pi_over_4) {
         sin_cos_k(x)[1]
     } else {
-        let n = to_int(floor(x * two_over_pi + 0.5));
+        let n = floor(x * two_over_pi + 0.5) as long;
         let sc = sin_cos_k(rem_pio2(x, n));
         let q = quadrant(n);
         if (q == 0) { sc[1] } else if (q == 1) { 0.0 - sc[0] }
@@ -2094,7 +1976,7 @@ def tan(x: float) -> float {
         nan
     } else if (!pio2_fits(x)) {
         // NaN, for the reason on pio2_max. It is worth saying what this cost
-        // before it was here: to_int does not return a wrong quadrant past its
+        // before it was here: `as long` does not return a wrong quadrant past its
         // own limit, it TRAPS, and a trap ends the program -- so tan(1e30) used
         // to kill whatever asked.
         nan
@@ -2102,7 +1984,7 @@ def tan(x: float) -> float {
         let sc = sin_cos_k(x);
         if (sc[1] == 0.0) { 0.0 - inf } else { sc[0] / sc[1] }
     } else {
-        let n = to_int(floor(x * two_over_pi + 0.5));
+        let n = floor(x * two_over_pi + 0.5) as long;
         let sc = sin_cos_k(rem_pio2(x, n));
         let q = quadrant(n);
         let sn = if (q == 0) { sc[0] } else if (q == 1) { sc[1] }
@@ -2306,8 +2188,8 @@ def expm1(x: float) -> float {
     } else if (x < exp_lo) {
         0.0 - 1.0
     } else {
-        let n: long = to_int(floor(x * log2e + 0.5));
-        let nf: float = n;
+        let n: long = floor(x * log2e + 0.5) as long;
+        let nf = n as float;
         let r = (x - nf * ln2_hi) - nf * ln2_lo;
         // The kernel's own shape: r*(1 + r*P(r)) is e^r - 1, NOT e^r. That is
         // deliberate and it is why exp's form is 1 + r*(1 + r*P(r)): this value
@@ -2685,7 +2567,7 @@ def log2_dd(x: float) -> float {
         };
         let z = log_z(m) + z_lo;
         let w = z * z;
-        let ef: float = e;
+        let ef = e as float;
         // the two terms are of very different sizes -- the small one is the
         // kernel's, the big one is e*ln2 -- and the rounding that matters is
         // the big one's, so that is the one two_sum keeps track of
@@ -2728,7 +2610,7 @@ def exp2_corr(p: float, q: float) -> float {
         let n = floor(p + 0.5);
         let s = (p - n) + q;
         let t = s * ln2;
-        let k = to_int(n);
+        let k = n as long;
         let f2 = 1.0;
         if (n > 1023.0) { k = k - 1; f2 = 2.0; };
         let hi = f2 * (1.0 + t * (1.0 + t * poly_exp(t)));
@@ -2828,13 +2710,13 @@ def pow_y(x: float, y: float) -> float {
         if (!is_int(y)) {
             nan
         } else if (y >= -1024.0 && y <= 1024.0) {
-            pow_int(x, to_int(y))
+            pow_int(x, y as long)
         } else {
             let v = pow_pos(0.0 - x, y);
             if (trunc(y / 2.0) * 2.0 != y) { 0.0 - v } else { v }
         }
     } else if (is_int(y) && y >= -1024.0 && y <= 1024.0) {
-        pow_int(x, to_int(y))
+        pow_int(x, y as long)
     } else {
         pow_pos(x, y)
     }
@@ -2952,7 +2834,7 @@ def xoshiro256ss(state: [long]) -> long {
 // which is exact in a double, so every value is a multiple of 2^-53 and 1.0
 // is never produced.
 def rand_unit(state: [long]) -> float {
-    (xoshiro256pp(state) >>> 11) * 1.1102230246251565e-16      // 2^-53
+    (xoshiro256pp(state) >>> 11) as float * 1.1102230246251565e-16      // 2^-53
 };
 
 // A long in [0, n), for 0 < n <= 2^62, with no modulo bias: draws 62 bits and
@@ -3144,7 +3026,7 @@ def fmean(a: [float]) -> float {
     if (len(a) == 0) {
         nan
     } else {
-        fsum(a) / len(a)
+        fsum(a) / len(a) as float
     }
 };
 
@@ -3196,7 +3078,7 @@ def fvariance(a: [float]) -> float {
             m = m + a[i] * sc;
             i = i + 1;
         };
-        m = m / n;
+        m = m / n as float;
         let s = 0.0;
         i = 0;
         while (i < n) {
@@ -3204,6 +3086,6 @@ def fvariance(a: [float]) -> float {
             s = s + d * d;
             i = i + 1;
         };
-        ldexp(s / (n - 1), 2 * e)
+        ldexp(s / (n - 1) as float, 2 * e)
     }
 };

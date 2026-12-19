@@ -209,7 +209,7 @@ def chars_line_row(r: long) -> str {
 // ─────────────────────────────────────────────── allocation-free status line ───
 //
 // The status row is the one thing drawn every frame that is not part of the
-// picture, and it is mostly numbers.  tostring() once a frame would allocate on
+// picture, and it is mostly numbers.  `as str` once a frame would allocate on
 // the frame loop, so digits go through a module-level scratch buffer and
 // tui.put, one cell at a time.  That is the sharp edge of the rule this file
 // lives by: an ARRAY LITERAL is evaluated onto the heap every time the
@@ -325,21 +325,21 @@ def hud(s: tui.Surface, row: long, ms_x100: long, frame: long) -> void {
 // measured rather than asserted.
 def report(n: long, ms_x100: long, h0: long, h1: long) -> void {
     eputs("mandelbrot: ");
-    eputs(tostring(n));
+    eputs(n as str);
     eputs(" frames, ");
-    eputs(tostring(render.threads()));
+    eputs(render.threads() as str);
     eputs(" threads, ");
-    eputs(tostring(ms_x100 / 100));
+    eputs((ms_x100 / 100) as str);
     eputs(".");
     let f = ms_x100 % 100;
-    eputs(tostring(f));
+    eputs(f as str);
     if (f < 10) { eputs("0") };
     eputs(" ms a frame, heap_used ");
-    eputs(tostring(h0));
+    eputs(h0 as str);
     eputs(" -> ");
-    eputs(tostring(h1));
+    eputs(h1 as str);
     eputs(" delta ");
-    eputs(tostring(h1 - h0));
+    eputs((h1 - h0) as str);
     eputs("\n")
 };
 
@@ -364,7 +364,7 @@ def cpu_count() -> long {
         let b: long = 0;
         while (b < 8) {
             if (v % 2 == 1) { pc = pc + 1; };
-            v = v / 2;
+            v = (v / 2) as byte;
             b = b + 1
         };
         k = k + 1
@@ -386,8 +386,8 @@ def parse_size(s: str) -> long {
     let a = s[0:at];
     let b = s[at + 1:];
     if (!args.num_ok(a) || !args.num_ok(b)) { return 0; };
-    let w = tolong(a)!;
-    let h = tolong(b)!;
+    let w = (a to long)!;
+    let h = (b to long)!;
     if (w < 1) { w = 1; };
     if (h < 1) { h = 1; };
     if (w > render.MAXC) { w = render.MAXC; };
@@ -507,7 +507,7 @@ match result {
     args.Failure f => { eputs("mandelbrot: " + f.error.message + "\nmandelbrot: try --help\n"); exit(1); },
     _ => {}
 };
-let parsed: args.Success = result;
+let parsed = result as args.Success;
 let cli = parsed.value;
 
 if (len(cli.positional) > 0) {
@@ -618,9 +618,9 @@ render.setup(GRID_ROWS, GRID_COLS, WANT_THREADS);
 GRID_ROWS = render.grid_rows();
 GRID_COLS = render.grid_cols();
 if (render.threads_clamped() != 0) {
-    warn("--threads " + tostring(WANT_THREADS) + " clamped to "
-         + tostring(render.threads()) + "; the useful bounds are 1.."
-         + tostring(render.max_threads()))
+    warn("--threads " + WANT_THREADS as str + " clamped to "
+         + render.threads() as str + "; the useful bounds are 1.."
+         + render.max_threads() as str)
 };
 
 let srf = tui.new(GRID_ROWS, GRID_COLS);
@@ -682,7 +682,7 @@ if (NOTTY != 0) {
         for k in 0..len(parts) {
             let p = parts[k];
             if (len(p) > 0 && args.num_ok(p)) {
-                let v = tolong(p)!;
+                let v = (p to long)!;
                 // A frame the run will not reach is not a frame it can dump,
                 // and listing it in the header would promise something the
                 // output does not contain.
@@ -761,15 +761,15 @@ if (NOTTY != 0) {
         let per = if (FRAMES > 0) { el / FRAMES } else { 0 };
         report(FRAMES, (per * 100) / 1000, h0, h1);
         eputs("mandelbrot: threads ");
-        eputs(tostring(render.threads()));
+        eputs(render.threads() as str);
         eputs(" (requested ");
-        eputs(tostring(WANT_THREADS));
+        eputs(WANT_THREADS as str);
         eputs("), ");
-        eputs(tostring(el / 1000));
+        eputs((el / 1000) as str);
         eputs(" ms for ");
-        eputs(tostring(FRAMES));
+        eputs(FRAMES as str);
         eputs(" frames = ");
-        eputs(tostring((FRAMES * GRID_ROWS * GRID_COLS * 1000) / (el + 1)));
+        eputs(((FRAMES * GRID_ROWS * GRID_COLS * 1000) / (el + 1)) as str);
         eputs(" kcell/s\n");
         if (CHARS != 0) {
             eputs("mandelbrot: dumped frames were built through the str path\n")

@@ -1,8 +1,8 @@
 import http_server;
 
 let args = argv();
-let port = tolong(args[1])!;
-let limit = if (len(args) > 2) { tolong(args[2])! } else { 2 };
+let port = (args[1] to long)!;
+let limit = if (len(args) > 2) { (args[2] to long)! } else { 2 };
 
 def handler(req: str) -> str { http_server.response(200, "http-ok") };
 

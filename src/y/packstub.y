@@ -194,11 +194,11 @@ def decode_payload(why: [str]) -> [byte] {
     } else if (method == 3) {
         img = lz_decode(data);
     } else {
-        why[0] = "unknown method " + tostring(method);
+        why[0] = "unknown method " + method as str;
         return [];
     };
     if (img.length != raw_len) {
-        why[0] = "decoded " + tostring(img.length) + " bytes, expected " + tostring(raw_len);
+        why[0] = "decoded " + img.length as str + " bytes, expected " + raw_len as str;
         return [];
     };
     img
@@ -266,10 +266,10 @@ def exec_image(fd: long, img: [byte], av: [str]) -> long {
         // exec. Retry ENOENT without CLOEXEC as well as the old-kernel path.
         syscall(SYS_FCNTL, fd, 2, 0);
         // a kernel without execveat(2): /proc/self/fd names the memfd
-        let path = cbytes("/proc/self/fd/" + tostring(fd));
+        let path = cbytes("/proc/self/fd/" + fd as str);
         r = syscall(SYS_EXECVE, ptr_addr(&path[0]), ptr_addr(&argv2[0]), ptr_addr(&env2[0]), 0);
     };
-    if (r < 0) { die("cannot run the payload (" + tostring(r) + ")") } else { 1 }
+    if (r < 0) { die("cannot run the payload (" + r as str + ")") } else { 1 }
 };
 
 def main(av: [str]) -> long {
@@ -281,7 +281,7 @@ def main(av: [str]) -> long {
         let nm = cbytes("ycpack");
         let fd = syscall(SYS_MEMFD, ptr_addr(&nm[0]), MFD_CLOEXEC);
         if (fd < 0) {
-            die("memfd_create failed (" + tostring(fd) + ")")
+            die("memfd_create failed (" + fd as str + ")")
         } else {
             let off = 0;
             let at = ptr_addr(&img[0]);

@@ -15,16 +15,16 @@ def mk(start: long) -> long {
 };
 def main() -> long {
     let x = 5;
-    print(tostring(load(&x)));
-    print(tostring(store(&x, 9)));
-    print(tostring(x));
+    print(load(&x) as str);
+    print(store(&x, 9) as str);
+    print(x as str);
     let c: Cell = { v: 7 };
-    print(tostring(field(c)));
+    print(field(c) as str);
     let arr: [long; 3] = [11, 22, 33];
-    print(tostring(at(&arr[0], 1)));
-    print(tostring(getg()));
+    print(at(&arr[0], 1) as str);
+    print(getg() as str);
     print(mark());
-    print(tostring(mk(3)));
+    print(mk(3) as str);
     0
 };
 let r = main();

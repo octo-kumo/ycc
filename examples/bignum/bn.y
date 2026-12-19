@@ -251,8 +251,8 @@ def bn_bits(s: long) -> long {
 
 // bn_digits(s) -> long -- the decimal digit count of the magnitude.
 //
-// There is no `break` and no `log10` here (there are no math functions at
-// all), so this walks the bound down with a positive condition.  The start
+// Walk down from a conservative integer bound without converting the
+// magnitude to floating point and losing precision. The start
 // is a strict upper bound: digits <= floor(b*log10(2)) + 1 and log10(2) is
 // 0.30103, so (b*302)/1000 + 1 over-counts rather than under-counts -- an
 // over-count would only mean one wasted division.
@@ -894,7 +894,7 @@ def to_dec(a: long, cap: long) -> long {
         let dg = rem % 10;
         rem = rem / 10;
         again = rem != 0;
-        if (got < cap) { DECBUF[got] = 48 + dg; got = got + 1 }
+        if (got < cap) { DECBUF[got] = (48 + dg) as byte; got = got + 1 }
         else { room = false }
       };
       // the bug this shape really had: pad the most significant chunk out to
@@ -912,7 +912,7 @@ def to_dec(a: long, cap: long) -> long {
         let dg = rem % 10;
         rem = rem / 10;
         k = k + 1;
-        if (got < cap) { DECBUF[got] = 48 + dg; got = got + 1 }
+        if (got < cap) { DECBUF[got] = (48 + dg) as byte; got = got + 1 }
         else { room = false }
       };
       more = true

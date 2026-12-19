@@ -40,7 +40,7 @@ foreach (n in nums) {
 // rejected number forms: leading zero, bare dot, trailing dot, no digits
 let bad_nums = ["01", "-01", ".5", "1.", "1e", "1e+", "+1", "1.2.3", "--1", "1 2"];
 foreach (n in bad_nums) {
-    print(n + " -> " + tostring(accepts(n)));
+    print(n + " -> " + accepts(n) as str);
 }
 
 // ── strings ──────────────────────────────────────────────────────────────
@@ -53,7 +53,7 @@ foreach (s in ["\"a\\\"b\"", "\"a\\\\b\"", "\"a\\/b\"", "\"\\b\\f\\n\\r\\t\"",
 let bad_strs = ["\"\\ud83d\"", "\"\\ude00\"", "\"\\ud83dx\"", "\"\\u00\"",
                 "\"\\q\"", "\"\\uZZZZ\"", "\"a\nb\"", "\"unterminated"];
 foreach (t in bad_strs) {
-    print(t + " -> " + tostring(accepts(t)));
+    print(t + " -> " + accepts(t) as str);
 }
 
 // ── document shape ───────────────────────────────────────────────────────
@@ -61,7 +61,7 @@ let bad_docs = ["", "   ", "{", "}", "[", "]", "{\"a\"}", "{\"a\":}",
                 "{\"a\": 1,}", "{a: 1}", "[1,]", "[1 2]", "{}{}", "nul",
                 "tru", "{\"a\": 1} extra", "[1, 2] junk", "+"];
 foreach (t in bad_docs) {
-    print("\"" + t + "\" -> " + tostring(accepts(t)));
+    print("\"" + t + "\" -> " + accepts(t) as str);
 }
 
 // ── errors carry a message and an offset ─────────────────────────────────

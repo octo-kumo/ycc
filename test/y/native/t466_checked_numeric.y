@@ -1,9 +1,9 @@
 import math;
-print(math.byte_checked(255)!, " ", math.byte_checked(256) == none, " ", math.byte_checked(-1) == none);
-print(math.byte_wrapping(258), " ", math.byte_wrapping(-1));
-print(math.float_exact(9007199254740992) != none, " ", math.float_exact(9007199254740993) == none);
-print(math.float_exact(9223372036854775807) == none, " ", math.float_exact(-9223372036854775808) != none);
-print(math.bigint_trunc(-2.9)!, " ", math.bigint_trunc(1.0 / 0.0) == none);
+print((255 to byte)!, " ", 256 to byte == none, " ", -1 to byte == none);
+print(258 as byte, " ", -1 as byte);
+print((9007199254740992 to float) != none, " ", 9007199254740993 to float == none);
+print(9223372036854775807 to float == none, " ", (-9223372036854775808 to float) != none);
+print(-2.9 as bigint, " ", ((1.0 / 0.0) to bigint) == none);
 const top = 9223372036854775807;
 const bottom = -9223372036854775808;
 print(math.add_checked(top, 1) == none, " ", math.sub_checked(bottom, 1) == none, " ", math.mul_checked(-1, bottom) == none);

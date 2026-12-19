@@ -77,7 +77,7 @@ while (k < files.length) {
             if (u >= 6) {
                 let flips = 1 + rnd(3);
                 let v = 0;
-                while (v < flips) { m[rnd(if (u < 9) { 60 } else { m.length })] = rnd(256); v = v + 1; };
+                while (v < flips) { m[rnd(if (u < 9) { 60 } else { m.length })] = rnd(256) as byte; v = v + 1; };
             };
             if (audio.decode(m) == none) { nones = nones + 1; };
             handled = handled + 1;

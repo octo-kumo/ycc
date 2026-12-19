@@ -96,7 +96,7 @@ join quiet;
 // 4 MB each would not).
 let chars = 0;
 for n in 0..1000 {
-    let t = spawn { let s = "t" + tostring(n); len(s) };
+    let t = spawn { let s = "t" + n as str; len(s) };
     chars = chars + join t;
 };
 print(chars);
@@ -127,6 +127,6 @@ print(join(ct) + lock(cm, def () -> long { 1 }));
 def shadowed() -> str {
     def wait(x: long) -> long { x * 2 }
     let lock = 3;
-    tostring(wait lock) + " " + tostring(lock + 1)
+    wait(lock) as str + " " + (lock + 1) as str
 }
 print(shadowed());

@@ -506,7 +506,7 @@ def kernel_irq_text(has_trap: bool, has_pf: bool, has_uf: bool) -> str {
     let errv = [8, 10, 11, 12, 13, 14, 17, 21, 29, 30];
     let v = 0;
     while (v < 32) {
-        out += "y_trap_stub_" + tostring(v) + ":\n";
+        out += "y_trap_stub_" + v as str + ":\n";
         out += "    push %rbp\n";
         out += "    push %rax\n";
         out += "    push %rcx\n";
@@ -551,8 +551,8 @@ def kernel_irq_text(has_trap: bool, has_pf: bool, has_uf: bool) -> str {
             let has_err = name_in_ints(errv, v);
             if (has_err) { out += "    mov 96(%rbp), %rax\n"; } else { out += "    mov 88(%rbp), %rax\n"; };
             out += "    and $3, %rax\n";
-            out += "    jz y_trap_kern_" + tostring(v) + "\n";
-            out += "    mov $" + tostring(v) + ", %eax\n";
+            out += "    jz y_trap_kern_" + v as str + "\n";
+            out += "    mov $" + v as str + ", %eax\n";
             out += "    push %rax\n";
             if (has_err) { out += "    mov 80(%rbp), %rax\n"; } else { out += "    mov $0, %eax\n"; };
             out += "    push %rax\n";
@@ -563,9 +563,9 @@ def kernel_irq_text(has_trap: bool, has_pf: bool, has_uf: bool) -> str {
             out += "    jz y_kernel_halt\n";
             out += "    mov %rax, %rsp\n";
             out += "    jmp y_se_same\n";
-            out += "y_trap_kern_" + tostring(v) + ":\n";
+            out += "y_trap_kern_" + v as str + ":\n";
         };
-        out += "    mov $" + tostring(v) + ", %eax\n";
+        out += "    mov $" + v as str + ", %eax\n";
         out += "    push %rax\n";
         if (name_in_ints(errv, v)) {
             out += "    mov 80(%rbp), %rax\n";
@@ -584,7 +584,7 @@ def kernel_irq_text(has_trap: bool, has_pf: bool, has_uf: bool) -> str {
         out += "    jmp y_kernel_halt\n";
     };
     res_irq_stubs.foreach((e) => {
-        out += "y_irq_stub_" + tostring(e.line) + ":\n";
+        out += "y_irq_stub_" + e.line as str + ":\n";
         out += "    push %r15\n";
         out += "    push %r14\n";
         out += "    push %r13\n";
@@ -616,18 +616,18 @@ def kernel_irq_text(has_trap: bool, has_pf: bool, has_uf: bool) -> str {
         // nine saved registers, then RIP, then CS.
         out += "    mov 128(%rsp), %rax\n";
         out += "    and $3, %rax\n";
-        out += "    jz y_irq_same_" + tostring(e.line) + "\n";
+        out += "    jz y_irq_same_" + e.line as str + "\n";
         out += "    mov %rsp, y_cur_task_rsp(%rip)\n";
         out += "    mov %rsp, y_irq_scratch(%rip)\n";
         out += "    and $-16, %rsp\n";
         out += "    call y_sched_pick\n";
         out += "    test %rax, %rax\n";
-        out += "    jz y_irq_stay_" + tostring(e.line) + "\n";
+        out += "    jz y_irq_stay_" + e.line as str + "\n";
         out += "    mov %rax, %rsp\n";
-        out += "    jmp y_irq_same_" + tostring(e.line) + "\n";
-        out += "y_irq_stay_" + tostring(e.line) + ":\n";
+        out += "    jmp y_irq_same_" + e.line as str + "\n";
+        out += "y_irq_stay_" + e.line as str + ":\n";
         out += "    mov y_irq_scratch(%rip), %rsp\n";
-        out += "y_irq_same_" + tostring(e.line) + ":\n";
+        out += "y_irq_same_" + e.line as str + ":\n";
         out += "    pop %r9\n";
         out += "    pop %r8\n";
         out += "    pop %r10\n";
@@ -674,20 +674,20 @@ def kernel_irq_text(has_trap: bool, has_pf: bool, has_uf: bool) -> str {
     out += "    jne y_kii_loop\n";
     let tv = 0;
     while (tv < 32) {
-        out += "    lea y_trap_stub_" + tostring(tv) + "(%rip), %rax\n";
+        out += "    lea y_trap_stub_" + tv as str + "(%rip), %rax\n";
         out += "    call y_kernel_idt_pack\n";
         out += "    lea y_kernel_idt(%rip), %rdi\n";
-        out += "    mov %rax, " + tostring(tv * 16) + "(%rdi)\n";
-        out += "    mov $0, " + tostring(tv * 16 + 8) + "(%rdi)\n";
+        out += "    mov %rax, " + (tv * 16) as str + "(%rdi)\n";
+        out += "    mov $0, " + (tv * 16 + 8) as str + "(%rdi)\n";
         tv++;
     };
     res_irq_stubs.foreach((e) => {
         let v = 32 + e.line;
-        out += "    lea y_irq_stub_" + tostring(e.line) + "(%rip), %rax\n";
+        out += "    lea y_irq_stub_" + e.line as str + "(%rip), %rax\n";
         out += "    call y_kernel_idt_pack\n";
         out += "    lea y_kernel_idt(%rip), %rdi\n";
-        out += "    mov %rax, " + tostring(v * 16) + "(%rdi)\n";
-        out += "    mov $0, " + tostring(v * 16 + 8) + "(%rdi)\n";
+        out += "    mov %rax, " + (v * 16) as str + "(%rdi)\n";
+        out += "    mov $0, " + (v * 16 + 8) as str + "(%rdi)\n";
     });
     let mm = 255;
     let sm = 255;
@@ -704,10 +704,10 @@ def kernel_irq_text(has_trap: bool, has_pf: bool, has_uf: bool) -> str {
     };
     if (len(res_irq_stubs) > 0) {
         out += "    mov $33, %edx\n";
-        out += "    mov $" + tostring(mm) + ", %eax\n";
+        out += "    mov $" + mm as str + ", %eax\n";
         out += "    outb %al, %dx\n";
         out += "    mov $161, %edx\n";
-        out += "    mov $" + tostring(sm) + ", %eax\n";
+        out += "    mov $" + sm as str + ", %eax\n";
         out += "    outb %al, %dx\n";
     };
     out += "    lea y_kernel_idtr(%rip), %rdi\n";
@@ -752,24 +752,24 @@ def kernel_head_text() -> str {
     text += "_start:\n";
     text += ".ascii \"" + kascii(tramp) + "\"\n";
     // pad to the page the tables start on
-    if (pad > 0) { text += ".zero " + tostring(pad) + "\n"; };
+    if (pad > 0) { text += ".zero " + pad as str + "\n"; };
     // One PML4 entry for the kernel's own 2 MB and one for the direct map.
     // Nothing else is mapped: PML4[0]'s low half belongs to user space, and
     // 0x400000 -- where a Linux executable is linked -- has to be free, which
     // is why the kernel's identity map is one 2 MB page and not a gigabyte.
-    text += "y_kernel_pml4:\n.quad " + tostring(pdpt_low + 3) + "\n";
-    text += ".zero " + tostring(272 * 8) + "\n";
-    text += ".quad " + tostring(pdpt_dm + 3) + "\n";
-    text += ".zero " + tostring(238 * 8) + "\n";
-    text += "y_kernel_pdpt_low:\n.quad " + tostring(pd_low + 3) + "\n.zero 4088\n";
+    text += "y_kernel_pml4:\n.quad " + (pdpt_low + 3) as str + "\n";
+    text += ".zero " + (272 * 8) as str + "\n";
+    text += ".quad " + (pdpt_dm + 3) as str + "\n";
+    text += ".zero " + (238 * 8) as str + "\n";
+    text += "y_kernel_pdpt_low:\n.quad " + (pd_low + 3) as str + "\n.zero 4088\n";
     text += "y_kernel_pd_low:\n.quad 131\n.zero 4088\n";
     // The direct map: all RAM in 2 MB pages at 0xFFFF888000000000.  A kernel
     // that crosses the 1 GB this covers needs a second PDPT entry; every
     // guest this is tested on is smaller than that.
-    text += "y_kernel_pdpt_dir:\n.quad " + tostring(pd_dm + 3) + "\n.zero 4088\n";
+    text += "y_kernel_pdpt_dir:\n.quad " + (pd_dm + 3) as str + "\n.zero 4088\n";
     text += "y_kernel_pd_dir:\n";
     for i in 0..512 {
-        text += ".quad " + tostring(i * 2097152 + 131) + "\n";
+        text += ".quad " + (i * 2097152 + 131) as str + "\n";
     };
     // null, 64-bit code (L=1), data
     text += "y_kernel_gdt:\n.quad 0\n.quad 49427445715107839\n.quad 49418649622085631\n";
@@ -850,7 +850,7 @@ def ktramp_pre(pt: long, gdtr: long) -> [byte] {
 };
 
 def kb1(b: [byte], v: long) -> [byte] {
-    b += v % 256;
+    b += (v % 256) as byte;
     b
 };
 
@@ -874,16 +874,16 @@ def kb_imm32(b: [byte], reg: long, v: long) -> [byte] {
 };
 
 def kbput32(b: [byte], v: long) -> [byte] {
-    b += v % 256;
-    b += (v / 256) % 256;
-    b += (v / 65536) % 256;
-    b += (v / 16777216) % 256;
+    b += (v % 256) as byte;
+    b += ((v / 256) % 256) as byte;
+    b += ((v / 65536) % 256) as byte;
+    b += ((v / 16777216) % 256) as byte;
     b
 };
 
 def kbput16(b: [byte], v: long) -> [byte] {
-    b += v % 256;
-    b += (v / 256) % 256;
+    b += (v % 256) as byte;
+    b += ((v / 256) % 256) as byte;
     b
 };
 
@@ -903,7 +903,7 @@ def k_oct3(v: long) -> str {
     let a = v / 64;
     let b = (v / 8) % 8;
     let c = v % 8;
-    tostring(a) + tostring(b) + tostring(c)
+    a as str + b as str + c as str
 };
 
 export { WImport, w_imports, w_iat_label, w_iat_term_label, w_iat_bss_lines, w_iat_offset, arch_id, arch_word, arch_sysno, arch_fn_label, arch_global_label, arch_loc_label, arch_str_label, arch_header, arch_rodata, arch_text, arch_bss, arch_global_cell, arch_heap_cells, arch_kernel_bss, arch_set_files, arch_set_lines, arch_nogc_subs, arch_gc_stress_subs, arch_consts, arch_frame, arch_exit };

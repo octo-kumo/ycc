@@ -1,4 +1,4 @@
-// bench/y/strings.y — string building and searching: concat, tostring,
+// bench/y/strings.y — string building and searching: concat, as str,
 // string slicing, index_of, comparisons. This is the compiler's own hot shape
 // (every emitted line is built this way).
 def strings(n: long) -> long {
@@ -6,7 +6,7 @@ let hits = 0;
 let i = 0;
 let acc = "";
 while (i < n) {
-    let s = "item-" + tostring(i) + "-end";
+    let s = "item-" + i as str + "-end";
     if (index_of(s, "-") == 4) {
         hits = hits + 1;
         0

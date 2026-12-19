@@ -50,7 +50,7 @@ def main() -> long {
     if (len(a) < 8) {
         return die("usage: server PORT KEYFILE SERVERKEYFILE USERSFILE NONCEFILE RELEASE HASHHEX [AKPUB PCRFILE]");
     };
-    let port = tolong(a[1]);
+    let port = a[1] to long;
     if (port == none) { return die("bad port"); };
     let kb = store.key_material(a[2], 16);
     if (kb == none) { return die("key file needs 16 bytes"); };
@@ -115,7 +115,7 @@ def main() -> long {
                 || !crypto.bytes_eq(qp.b, expected_pcr)) {
                 return refuse(fd, "attestation fields");
             };
-            let tag = tostring(syscall(39)) + "-" + tostring(clock_us());
+            let tag = syscall(39) as str + "-" + clock_us() as str;
             let mp = "/tmp/yquote-" + tag + ".msg";
             let sp = "/tmp/yquote-" + tag + ".sig";
             let pp = "/tmp/yquote-" + tag + ".pcr";
@@ -135,11 +135,11 @@ def main() -> long {
         };
         let random = crypto.random_bytes(76);
         if let crypto.Failure err = random { return refuse(fd, err.error.message); };
-        let entropy: crypto.Bytes = random;
+        let entropy = random as crypto.Bytes;
         let priv = entropy.value[0:32];
         let public = crypto.x25519_base(priv);
         if let crypto.Failure err = public { return refuse(fd, err.error.message); };
-        let pub: crypto.Bytes = public;
+        let pub = public as crypto.Bytes;
         let spub = pub.value;
         let snonce = entropy.value[32:64];
         let th = proto.transcript(user, release, cpub, spub, cnonce, snonce, hash);
@@ -151,7 +151,7 @@ def main() -> long {
         if (!proto.send_msg(fd, ch)) { return 0; };
         let exchange = crypto.x25519(priv, cpub);
         if let crypto.Failure err = exchange { return refuse(fd, err.error.message); };
-        let computed: crypto.Bytes = exchange;
+        let computed = exchange as crypto.Bytes;
         let shared = computed.value;
         let k_c2s = proto.direction_key(shared, th, "yseal-c2s");
         let k_s2c = proto.direction_key(shared, th, "yseal-s2c");
@@ -172,7 +172,7 @@ def main() -> long {
             store.wipe(shared); store.wipe(k_c2s); store.wipe(k_s2c);
             return refuse(fd, "auth decrypt");
         };
-        let auth: crypto.Bytes = aplain;
+        let auth = aplain as crypto.Bytes;
         let ap = auth.value;
         let ar = proto.get_str(ap, 0);
         if (ar.next > len(ap) || len(ap) < ar.next + 32) {
@@ -202,15 +202,15 @@ def main() -> long {
         store.wipe(k_c2s);
         store.wipe(k_s2c);
         if let crypto.Failure err = sealed { return refuse(fd, err.error.message); };
-        let encrypted: crypto.Bytes = sealed;
+        let encrypted = sealed as crypto.Bytes;
         let ok = proto.send_msg(fd, nonce + encrypted.value);
         fails = 0;
         if (!ok) { eputs("keyserver: short key reply\n"); };
         0
     };
-    eputs("keyserver: listening on " + tostring(port!) + "\n");
+    eputs("keyserver: listening on " + port! as str + "\n");
     let problem = net.serve(port!, def (peer: net.Socket) -> bool { serve(peer); true });
-    if (problem != none) { return die(problem!.operation + ": " + tostring(problem!.code)); };
+    if (problem != none) { return die(problem!.operation + ": " + problem!.code as str); };
     0
 };
 

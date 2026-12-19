@@ -7,7 +7,7 @@ import tui;
 // fixed module-level byte buffer, one write(2) when it fills or when asked, no
 // formatting library and no f-string, so nothing here depends on how a string
 // happens to grow.  That is not a preference: the Y heap is an arena and
-// nothing is ever freed, so a tostring() on the frame
+// nothing is ever freed, so a `as str` on the frame
 // path would allocate every frame, and a `str +=` in a value-used position
 // would allocate it O(n^2).
 //
@@ -27,7 +27,7 @@ let WRITTEN: long = 0;
 
 def out_byte(b: long) -> void {
     if (ON >= OB_CAP) { out_flush(); };
-    OB[ON] = b & 255;
+    OB[ON] = b as byte;
     ON = ON + 1
 };
 
@@ -183,7 +183,7 @@ def out_capture(fd: long, n: long) -> void {
         if (take > 4096) { take = 4096; };
         let i = 0;
         while (i < take) {
-            CHUNK[i] = tui.capture_byte(at + i);
+            CHUNK[i] = tui.capture_byte(at + i) as byte;
             i = i + 1;
         };
         syscall(1, fd, &CHUNK[0], take);

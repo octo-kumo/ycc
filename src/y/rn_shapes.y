@@ -35,7 +35,7 @@
             let child = field[len(field) - 1:] == "*";
             if (list || child) {
                 field = field[:len(field) - (list ? 2 : 1)];
-                let result = "r" + tostring(i);
+                let result = "r" + i as str;
                 let visit = list ? "rn_list" : "rn_node";
                 out += "let " + result + " = " + visit + "(node." + field + ", " + state + ");\n";
                 value = result + (list ? ".nodes" : ".node");
@@ -49,43 +49,46 @@
     // Dispatch only the shapes with binding-sensitive behavior; literals
     // and the remaining leaves pass through unchanged.
     let handlers = [
-        "un rn_un",
-        "addr rn_addrderef",
-        "deref rn_addrderef",
-        "bin rn_bin",
-        "call rn_call",
-        "kw_if rn_if",
-        "kw_while rn_while",
-        "block rn_blocknode",
-        "decl rn_decl",
-        "func rn_func",
-        "assign rn_assign",
-        "incdec rn_incdec",
-        "opassign rn_opassign",
-        "store rn_store",
-        "ret rn_ret",
-        "array rn_array",
-        "arrrep rn_arrrep",
-        "rec rn_reclit",
-        "map rn_maplit",
-        "index rn_index",
-        "slice rn_slice",
-        "dot rn_dot",
-        "idxassign rn_idxassign",
-        "dotassign rn_dotassign",
-        "kw_foreach rn_foreach",
-        "forrange rn_forrange",
-        "kw_for rn_for",
-        "sliceassign rn_sliceassign",
-        "rectest rn_typed_e",
-        "narrow rn_typed_e",
-        "matchend rn_matchend",
+        "un rn_un Un",
+        "addr rn_addrderef Wrap",
+        "deref rn_addrderef Wrap",
+        "bin rn_bin Bin",
+        "call rn_call Call",
+        "kw_if rn_if If",
+        "kw_while rn_while While",
+        "block rn_blocknode Block",
+        "decl rn_decl Decl",
+        "func rn_func Func",
+        "assign rn_assign Assign",
+        "incdec rn_incdec IncDec",
+        "opassign rn_opassign OpAssign",
+        "store rn_store Store",
+        "ret rn_ret Wrap",
+        "array rn_array ArrLit",
+        "arrrep rn_arrrep ArrRep",
+        "rec rn_reclit RecLit",
+        "map rn_maplit RecLit",
+        "index rn_index Index",
+        "slice rn_slice Slice",
+        "dot rn_dot Dot",
+        "idxassign rn_idxassign IdxAssign",
+        "dotassign rn_dotassign DotAssign",
+        "kw_foreach rn_foreach Foreach",
+        "forrange rn_forrange ForRange",
+        "kw_for rn_for For",
+        "sliceassign rn_sliceassign SliceAssign",
+        "rectest rn_typed_e Narrow",
+        "narrow rn_typed_e Narrow",
+        "cast rn_typed_e Narrow",
+        "convert rn_typed_e Narrow",
+        "convdef rn_typed_e Narrow",
+        "matchend rn_matchend MatchEnd",
     ];
     out += "def rn_node_go(node: Node, st: RnSt) -> RnRes {\n";
-    out += "if (node.k == K.id) { let id: Leaf = node; return rn_id(st, id.v, id.line, id.col); };\n";
+    out += "if (node.k == K.id) { let id: Leaf = node as Leaf; return rn_id(st, id.v, id.line, id.col); };\n";
     foreach (handler in handlers) {
         let parts = handler.split(" ");
-        out += "if (node.k == K." + parts[0] + ") { return " + parts[1] + "(node, st); };\n";
+        out += "if (node.k == K." + parts[0] + ") { return " + parts[1] + "(node as " + parts[2] + ", st); };\n";
     };
     out + "{st: st, node: node} };\n"
 }#

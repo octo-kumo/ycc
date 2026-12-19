@@ -1,7 +1,7 @@
 // Empty source fragments beside generated text must not make it user text.
 // In particular, a piece need not end with a newline to avoid the top-level
 // runs-twice warning. Keep the pure generated lines free of source comments.
-def piece(n: long) -> str { "print(" + tostring(n) + ");" }
+def piece(n: long) -> str { "print(" + n as str + ");" }
 def lines() -> str { "print(2);\nprint(3);" }
 #{ piece(1) }#
 #{ lines() }#

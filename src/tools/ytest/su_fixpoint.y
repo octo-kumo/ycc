@@ -32,7 +32,7 @@ def generations() {
     let packed = d + "/gen2.packed";
     yt.check("generation 2 (and its stub and std pack) is byte-identical to ./ycc",
         yt.size(g2) > 0 && yc.attach_pack(g2, packed) && yt.same_file(ycc_bin(), packed),
-        "sizes: " + tostring(yt.size(ycc_bin())) + " vs " + tostring(yt.size(packed)));
+        "sizes: " + yt.size(ycc_bin()) as str + " vs " + yt.size(packed) as str);
     let listing = capped([ycc_bin(), "--gc=never", "--emit=asm", "-o", d + "/self.s", src], 60);
     let text = if (listing.code == 0) { yt.read(d + "/self.s") } else { "" };
     yt.check("self-hosted compiler has no collector or marker", listing.code == 0

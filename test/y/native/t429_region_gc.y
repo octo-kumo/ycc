@@ -5,7 +5,7 @@
 // grown storage (arch/prelude.s y_region_roots). --gc=stress runs a cycle at
 // every allocation that takes the slow path, which a large block always does.
 
-def pad(i: long) -> str { "v" + tostring(i) + "-" + tostring(i * i) }
+def pad(i: long) -> str { "v" + i as str + "-" + (i * i) as str }
 
 // The appends happen in a frame that is gone by the time the collector looks,
 // so no stale stack word keeps the storage alive by luck.

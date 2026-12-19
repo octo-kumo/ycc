@@ -4,14 +4,14 @@ import tls;
 import io;
 import fs;
 
-let port = tolong(argv()[1])!;
-let pem: io.Text = fs.read_text(argv()[2]);
+let port = (argv()[1] to long)!;
+let pem = fs.read_text(argv()[2]) as io.Text;
 let host = argv()[3];
 let result = tls.connect(host, port, { anchors: pem.value, alpn: "http/1.1", timeout: 10 });
 if let io.Err err = result {
     print("ERROR ", err.error.operation);
 } else {
-    let ok: tls.Connected = result;
+    let ok = result as tls.Connected;
     let c = ok.value;
     let src = tls.reader(c);
     let sent = io.write_all(tls.writer(c), bytes("GET / HTTP/1.0\r\n\r\n"));

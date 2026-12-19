@@ -232,7 +232,7 @@ def make(p: Pos, m: long, base: long) -> long {
         bd[v] = 0
     };
     bd[from] = 0;
-    if (flag == F_PROMO) { bd[to] = promo + p.side } else { bd[to] = pc };
+    if (flag == F_PROMO) { bd[to] = (promo + p.side) as byte } else { bd[to] = pc };
     if (flag == F_DPUSH) { p.ep = (from + to) / 2 } else { p.ep = -1 };
     p.castle = p.castle & cmask(from) & cmask(to);
     if ((pc & 7) == 6) {
@@ -279,9 +279,9 @@ def unmake(p: Pos, m: long, base: long, cap: long) -> void {
     // and only from those.
     if (flag == F_CK) { bd[from + 3] = bd[from + 1]; bd[from + 1] = 0 };
     if (flag == F_CQ) { bd[from - 4] = bd[from - 1]; bd[from - 1] = 0 };
-    if (flag == F_PROMO) { bd[from] = 1 + p.side } else { bd[from] = pc };
+    if (flag == F_PROMO) { bd[from] = (1 + p.side) as byte } else { bd[from] = pc };
     if ((pc & 7) == 6) { p.ksq[p.side / 8] = from };
-    if (flag == F_EPA) { bd[to - fwd_of(p.side)] = cap; bd[to] = 0 } else { bd[to] = cap };
+    if (flag == F_EPA) { bd[to - fwd_of(p.side)] = cap as byte; bd[to] = 0 } else { bd[to] = cap as byte };
     p.ep = p.oe[lev];
     p.castle = p.oc[lev]
 }
@@ -588,15 +588,15 @@ def set_fen(p: Pos, fen: str) -> str {
         i = i + 1
     };
     if (len(f) < 4) {
-        return "FEN needs 4 fields (placement, side, castling, en passant), got " + tostring(len(f))
+        return "FEN needs 4 fields (placement, side, castling, en passant), got " + len(f) as str
     };
     if (len(f) > 6) {
-        return "FEN has " + tostring(len(f)) + " fields; the last two (halfmove, fullmove) are the only extras allowed"
+        return "FEN has " + len(f) as str + " fields; the last two (halfmove, fullmove) are the only extras allowed"
     };
     // ── field 1: the placement ──
     let rows = f[0].split("/");
     if (len(rows) != 8) {
-        return "the placement field must be 8 ranks separated by '/', got " + tostring(len(rows))
+        return "the placement field must be 8 ranks separated by '/', got " + len(rows) as str
     };
     let np = [0; 2];
     let ntot = [0; 2];
@@ -615,13 +615,13 @@ def set_fen(p: Pos, fen: str) -> str {
             } else {
                 let pc = fen_piece(ch);
                 if (pc < 0) {
-                    return "rank " + tostring(rank) + ": '" + ch + "' is not a piece letter or a digit"
+                    return "rank " + rank as str + ": '" + ch + "' is not a piece letter or a digit"
                 };
                 if (file > 7) {
-                    return "rank " + tostring(rank) + ": too many squares before the '" + ch + "' at file " + tostring(file + 1)
+                    return "rank " + rank as str + ": too many squares before the '" + ch + "' at file " + (file + 1) as str
                 };
                 let col = pc / 8;
-                p.bd[21 + r * 10 + file] = pc;
+                p.bd[21 + r * 10 + file] = pc as byte;
                 if ((pc & 7) == 6) {
                     if (np[col] != 0) {
                         return "the " + side_name(col) + " side has two kings"
@@ -638,7 +638,7 @@ def set_fen(p: Pos, fen: str) -> str {
             ci += 1
         };
         if (file != 8) {
-            return "rank " + tostring(rank) + " describes " + tostring(file) + " squares, not 8"
+            return "rank " + rank as str + " describes " + file as str + " squares, not 8"
         };
         r = r + 1
     };
@@ -697,7 +697,7 @@ def set_fen(p: Pos, fen: str) -> str {
             if (o < 0 || o > 9) { d = false };
             k = k + 1
         };
-        if (!d) { return "field " + tostring(ci + 1) + " ('" + f[ci] + "') must be a number" };
+        if (!d) { return "field " + (ci + 1) as str + " ('" + f[ci] + "') must be a number" };
         ci += 1
     };
     // ── the position itself must be reachable ──

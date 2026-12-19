@@ -3,8 +3,8 @@
 //
 //     import img;
 //     let im = img.load("photo.png")!;
-//     print(im.w, "x", im.h, " ", img.pixel(im, 0, 0));
-//     img.save("copy.bmp", img.resize(im, 64, 64, true));
+//     print(im.w, "x", im.h, " ", im.pixel(0, 0));
+//     im.resize(64, 64).save("copy.bmp");
 //
 // An `Image` is `w`, `h` and `px`, 4 bytes per pixel (red, green, blue, alpha)
 // in rows from the top; whatever a file held is expanded to that. `pixel` and
@@ -19,7 +19,7 @@ import path;
 export {
     Image, MAX_PIXELS, new_image, rgba, pixel, set_pixel, decode, load, save,
     encode_png, encode_bmp, encode_ppm, format, crop, flip_h, flip_v, resize,
-    to_gray, fill
+    to_gray, fill, blend
 };
 
 type Image = { w: long, h: long, px: [byte] };
@@ -30,10 +30,10 @@ const MAX_PIXELS = 134217728;
 
 def zeros(n: long) -> [byte] {
     let z: [byte] = [];
-    let chunk: [byte] = [];
-    let i = 0;
-    while (i < 4096) { chunk += 0; i = i + 1; };
-    while (z.length + 4096 <= n) { z += chunk; };
+    if (n >= 4096) {
+        let chunk: [byte; 4096] = [0; 4096];
+        while (z.length + 4096 <= n) { z += chunk; };
+    };
     while (z.length < n) { z += 0; };
     z
 };
@@ -49,6 +49,22 @@ def rgba(r: long, g: long, b: long, a: long = 255) -> long {
     ((r & 255) << 24) | ((g & 255) << 16) | ((b & 255) << 8) | (a & 255)
 };
 
+/** Straight RGBA source-over. Round each result to nearest, ties up,
+using the unrounded alpha to normalize the colour channels. */
+def blend(src: long, dst: long) -> long {
+    let a = src & 255;
+    if (a == 0) { return dst & 0xffffffff; };
+    if (a == 255 || (dst & 255) == 0) { return src & 0xffffffff; };
+    let s = a * 255;
+    let d = (dst & 255) * (255 - a);
+    let total = s + d;
+    let half = total / 2;
+    let r = (((src >> 24) & 255) * s + ((dst >> 24) & 255) * d + half) / total;
+    let g = (((src >> 16) & 255) * s + ((dst >> 16) & 255) * d + half) / total;
+    let b = (((src >> 8) & 255) * s + ((dst >> 8) & 255) * d + half) / total;
+    rgba(r, g, b, (total + 127) / 255)
+};
+
 /** The colour at (`x`, `y`) as `0xRRGGBBAA`; 0 outside the image. */
 def pixel(im: Image, x: long, y: long) -> long {
     if (x < 0 || y < 0 || x >= im.w || y >= im.h) { return 0; };
@@ -61,10 +77,10 @@ nothing. */
 def set_pixel(im: Image, x: long, y: long, c: long) -> long {
     if (x < 0 || y < 0 || x >= im.w || y >= im.h) { return 0; };
     let o = (y * im.w + x) * 4;
-    im.px[o] = (c >>> 24) & 255;
-    im.px[o + 1] = (c >>> 16) & 255;
-    im.px[o + 2] = (c >>> 8) & 255;
-    im.px[o + 3] = c & 255;
+    im.px[o] = ((c >>> 24) & 255) as byte;
+    im.px[o + 1] = ((c >>> 16) & 255) as byte;
+    im.px[o + 2] = ((c >>> 8) & 255) as byte;
+    im.px[o + 3] = c as byte;
     1
 };
 
@@ -73,13 +89,61 @@ def fill(im: Image, c: long) -> long {
     let o = 0;
     let n = im.w * im.h * 4;
     while (o < n) {
-        im.px[o] = (c >>> 24) & 255;
-        im.px[o + 1] = (c >>> 16) & 255;
-        im.px[o + 2] = (c >>> 8) & 255;
-        im.px[o + 3] = c & 255;
+        im.px[o] = ((c >>> 24) & 255) as byte;
+        im.px[o + 1] = ((c >>> 16) & 255) as byte;
+        im.px[o + 2] = ((c >>> 8) & 255) as byte;
+        im.px[o + 3] = c as byte;
         o = o + 4;
     };
     0
+};
+
+/** Read a straight RGBA colour; zero outside the image. */
+def (im: Image) pixel(x: long, y: long) -> long { pixel(im, x, y) };
+
+/** Replace all four channels. Returns one inside the image, zero outside. */
+def (im: Image) set_pixel(x: long, y: long, color: long) -> long {
+    set_pixel(im, x, y, color)
+};
+
+/** Replace every pixel, including its alpha channel. */
+def (im: Image) fill(color: long) -> long { fill(im, color) };
+
+/** Independent snapshot of all pixels. */
+def (im: Image) copy() -> Image {
+    let snapshot: Image = { w: im.w, h: im.h, px: im.px[:] };
+    snapshot
+};
+
+/** Restore a rectangle from `source` at the same coordinates, replacing
+RGBA in place. Clip to both images; -1 selects the source dimension. */
+def (im: Image) restore(source: Image, sx: long = 0, sy: long = 0, w: long = -1, h: long = -1) -> void {
+    let rw = if (w == -1) { source.w } else { w };
+    let rh = if (h == -1) { source.h } else { h };
+    if (rw <= 0 || rh <= 0 || sx >= im.w || sy >= im.h || sx >= source.w || sy >= source.h) { return; };
+    if (sx <= -rw || sy <= -rh) { return; };
+    let left = if (sx < 0) { 0 } else { sx };
+    let top = if (sy < 0) { 0 } else { sy };
+    let right = if (im.w < source.w) { im.w } else { source.w };
+    let bottom = if (im.h < source.h) { im.h } else { source.h };
+    if (rw < right - sx) { right = sx + rw; };
+    if (rh < bottom - sy) { bottom = sy + rh; };
+    if (left == 0 && top == 0 && right == im.w && bottom == im.h && im.w == source.w && im.h == source.h) {
+        im.px[:] = source.px;
+        return;
+    };
+    let y = top;
+    while (y < bottom) {
+        let dst = (y * im.w + left) * 4;
+        let src = (y * source.w + left) * 4;
+        let end = (y * im.w + right) * 4;
+        while (dst < end) {
+            im.px[dst] = source.px[src];
+            dst += 1;
+            src += 1;
+        };
+        y += 1;
+    };
 };
 
 def be32(d: [byte], p: long) -> long {
@@ -224,8 +288,8 @@ def png_decode(d: [byte]) -> Image? {
                     let c = 0;
                     if (x >= bpp && r > 0) { c = raw[pb + x - bpp]; };
                     let v = raw[b + x];
-                    if (f == 1) { v = v + a; } else if (f == 2) { v = v + up; } else if (f == 3) { v = v + (a + up) / 2; } else if (f == 4) { v = v + paeth(a, up, c); };
-                    raw[b + x] = v & 255;
+                    if (f == 1) { v = (v + a) as byte; } else if (f == 2) { v = (v + up) as byte; } else if (f == 3) { v = (v + (a + up) / 2) as byte; } else if (f == 4) { v = (v + paeth(a, up, c)) as byte; };
+                    raw[b + x] = v as byte;
                     x = x + 1;
                 };
                 let y = py0[k] + r * pdy[k];
@@ -268,10 +332,10 @@ def png_decode(d: [byte]) -> Image? {
                         bb = to8(sample(raw, b, x * 4 + 2, depth), depth);
                         aa = to8(sample(raw, b, x * 4 + 3, depth), depth);
                     };
-                    out.px[o] = rr;
-                    out.px[o + 1] = gg;
-                    out.px[o + 2] = bb;
-                    out.px[o + 3] = aa;
+                    out.px[o] = rr as byte;
+                    out.px[o + 1] = gg as byte;
+                    out.px[o + 2] = bb as byte;
+                    out.px[o + 3] = aa as byte;
                     x = x + 1;
                 };
                 off = off + 1 + rb;
@@ -288,10 +352,10 @@ def crc_of(d: [byte], p: long, n: long) -> long {
 };
 
 def put32(o: [byte], v: long) -> long {
-    o += (v >>> 24) & 255;
-    o += (v >>> 16) & 255;
-    o += (v >>> 8) & 255;
-    o += v & 255;
+    o += ((v >>> 24) & 255) as byte;
+    o += ((v >>> 16) & 255) as byte;
+    o += ((v >>> 8) & 255) as byte;
+    o += v as byte;
     0
 };
 
@@ -330,7 +394,7 @@ def encode_png(im: Image) -> [byte] {
         let bestsum = -1;
         let f = 0;
         while (f < 5) {
-            let cand: [byte] = [f];
+            let cand: [byte] = [f as byte];
             let sum = 0;
             let q = 0;
             while (q < rb) {
@@ -343,7 +407,7 @@ def encode_png(im: Image) -> [byte] {
                 let pr = 0;
                 if (f == 1) { pr = a; } else if (f == 2) { pr = up; } else if (f == 3) { pr = (a + up) / 2; } else if (f == 4) { pr = paeth(a, up, c); };
                 let v = (row[q] - pr) & 255;
-                cand += v;
+                cand += v as byte;
                 sum = sum + (if (v < 128) { v } else { 256 - v });
                 q = q + 1;
             };
@@ -402,7 +466,7 @@ def rle_expand(d: [byte], start: long, w: long, h: long, bpp: long, rb: long) ->
             let i = 0;
             while (i < n) {
                 let val = v;
-                if (bpp == 4) { val = if (i & 1 == 0) { v >> 4 } else { v & 15 }; };
+                if (bpp == 4) { val = (if (i & 1 == 0) { v >> 4 } else { v & 15 }) as byte; };
                 rle_put(buf, rb, w, h, bpp, x, y, val);
                 x = x + 1;
                 i = i + 1;
@@ -436,11 +500,11 @@ def rle_expand(d: [byte], start: long, w: long, h: long, bpp: long, rb: long) ->
 def rle_put(buf: [byte], rb: long, w: long, h: long, bpp: long, x: long, y: long, v: long) -> long {
     if (x >= w || y >= h) { return 0; };
     if (bpp == 8) {
-        buf[y * rb + x] = v;
+        buf[y * rb + x] = v as byte;
     } else if (x & 1 == 0) {
-        buf[y * rb + (x >> 1)] = (buf[y * rb + (x >> 1)] & 15) | (v << 4);
+        buf[y * rb + (x >> 1)] = ((buf[y * rb + (x >> 1)] & 15) | (v << 4)) as byte;
     } else {
-        buf[y * rb + (x >> 1)] = (buf[y * rb + (x >> 1)] & 240) | v;
+        buf[y * rb + (x >> 1)] = ((buf[y * rb + (x >> 1)] & 240) | v) as byte;
     };
     0
 };
@@ -557,10 +621,10 @@ def bmp_decode(d0: [byte]) -> Image? {
                     if (am != 0) { a = scale_mask((v & am) >> mask_shift(am), mask_bits(am)); anya = true; };
                 };
             };
-            out.px[o] = r;
-            out.px[o + 1] = g;
-            out.px[o + 2] = bl;
-            out.px[o + 3] = a;
+            out.px[o] = r as byte;
+            out.px[o + 1] = g as byte;
+            out.px[o + 2] = bl as byte;
+            out.px[o + 3] = a as byte;
             x = x + 1;
         };
         y = y + 1;
@@ -573,15 +637,15 @@ def bmp_decode(d0: [byte]) -> Image? {
 };
 
 def put16le(o: [byte], v: long) -> long {
-    o += v & 255;
-    o += (v >> 8) & 255;
+    o += v as byte;
+    o += ((v >> 8) & 255) as byte;
     0
 };
 def put32le(o: [byte], v: long) -> long {
-    o += v & 255;
-    o += (v >> 8) & 255;
-    o += (v >> 16) & 255;
-    o += (v >> 24) & 255;
+    o += v as byte;
+    o += ((v >> 8) & 255) as byte;
+    o += ((v >> 16) & 255) as byte;
+    o += ((v >> 24) & 255) as byte;
     0
 };
 
@@ -717,9 +781,9 @@ def pnm_decode(d: [byte]) -> Image? {
                 s = s + 1;
             };
             let o = (y * w + x) * 4;
-            out.px[o] = v[0];
-            out.px[o + 1] = if (ch == 3) { v[1] } else { v[0] };
-            out.px[o + 2] = if (ch == 3) { v[2] } else { v[0] };
+            out.px[o] = v[0] as byte;
+            out.px[o + 1] = (if (ch == 3) { v[1] } else { v[0] }) as byte;
+            out.px[o + 2] = (if (ch == 3) { v[2] } else { v[0] }) as byte;
             out.px[o + 3] = 255;
             x = x + 1;
         };
@@ -730,7 +794,7 @@ def pnm_decode(d: [byte]) -> Image? {
 
 /** `im` as a binary PPM (P6); the alpha channel is dropped. */
 def encode_ppm(im: Image) -> [byte] {
-    let out = bytes("P6\n" + tostring(im.w) + " " + tostring(im.h) + "\n255\n");
+    let out = bytes("P6\n" + im.w as str + " " + im.h as str + "\n255\n");
     let i = 0;
     let n = im.w * im.h * 4;
     while (i < n) {
@@ -884,7 +948,7 @@ def lzw(data: [byte], mincode: long, want: long) -> [byte] {
             while (cur >= clear + 2) { stack += suffix[cur]; cur = prefix[cur]; };
             if (cur >= clear) { break; };
             first = cur;
-            stack += cur;
+            stack += cur as byte;
             let j = stack.length - 1;
             if (code >= next) {
                 // the code being defined: the previous string plus its own first byte
@@ -893,13 +957,13 @@ def lzw(data: [byte], mincode: long, want: long) -> [byte] {
                 c = stack[q];
                 j = q;
                 while (j >= 0) { out += stack[j]; j = j - 1; };
-                out += c;
+                out += c as byte;
             } else {
                 while (j >= 0) { out += stack[j]; j = j - 1; };
             };
             if (prev >= 0 && next < 4096) {
                 prefix[next] = prev;
-                suffix[next] = first;
+                suffix[next] = first as byte;
                 next = next + 1;
                 if (next == (1 << size) && size < 12) { size = size + 1; };
             };
@@ -1211,14 +1275,14 @@ def idct(coef: [long], o: long, ws: [long], plane: [byte], po: long, stride: lon
         t2 = t2 + z2 + z3;
         t3 = t3 + z1 + z4;
         let q = po + r * stride;
-        plane[q] = clamp8(((t10 + t3 + 131072) >> 18) + 128);
-        plane[q + 7] = clamp8(((t10 - t3 + 131072) >> 18) + 128);
-        plane[q + 1] = clamp8(((t11 + t2 + 131072) >> 18) + 128);
-        plane[q + 6] = clamp8(((t11 - t2 + 131072) >> 18) + 128);
-        plane[q + 2] = clamp8(((t12 + t1 + 131072) >> 18) + 128);
-        plane[q + 5] = clamp8(((t12 - t1 + 131072) >> 18) + 128);
-        plane[q + 3] = clamp8(((t13 + t0 + 131072) >> 18) + 128);
-        plane[q + 4] = clamp8(((t13 - t0 + 131072) >> 18) + 128);
+        plane[q] = clamp8(((t10 + t3 + 131072) >> 18) + 128) as byte;
+        plane[q + 7] = clamp8(((t10 - t3 + 131072) >> 18) + 128) as byte;
+        plane[q + 1] = clamp8(((t11 + t2 + 131072) >> 18) + 128) as byte;
+        plane[q + 6] = clamp8(((t11 - t2 + 131072) >> 18) + 128) as byte;
+        plane[q + 2] = clamp8(((t12 + t1 + 131072) >> 18) + 128) as byte;
+        plane[q + 5] = clamp8(((t12 - t1 + 131072) >> 18) + 128) as byte;
+        plane[q + 3] = clamp8(((t13 + t0 + 131072) >> 18) + 128) as byte;
+        plane[q + 4] = clamp8(((t13 - t0 + 131072) >> 18) + 128) as byte;
         r = r + 1;
     };
     0
@@ -1242,7 +1306,7 @@ def upsample(pl: [byte], stride: long, cw: long, ch: long, hx: long, vy: long, w
                 } else {
                     if (i == cw - 1) { v = pl[row + i]; } else { v = (3 * pl[row + i] + pl[row + i + 1] + 2) >> 2; };
                 };
-                out[y * w + x] = v;
+                out[y * w + x] = v as byte;
                 x = x + 1;
             };
         } else if (hx == 2 && vy == 2 && cw >= 2) {
@@ -1261,7 +1325,7 @@ def upsample(pl: [byte], stride: long, cw: long, ch: long, hx: long, vy: long, w
                 } else {
                     if (i == cw - 1) { v = (cur * 4 + 7) >> 4; } else { v = (3 * cur + 3 * pl[a + i + 1] + pl[b + i + 1] + 7) >> 4; };
                 };
-                out[y * w + x] = v;
+                out[y * w + x] = v as byte;
                 x = x + 1;
             };
         } else {
@@ -1473,9 +1537,9 @@ def jpeg_decode(d: [byte]) -> Image? {
             let y = planes[0][i];
             let cb = planes[1][i] - 128;
             let cr = planes[2][i] - 128;
-            out.px[o] = clamp8(y + ((91881 * cr + 32768) >> 16));
-            out.px[o + 1] = clamp8(y + ((-22554 * cb - 46802 * cr + 32768) >> 16));
-            out.px[o + 2] = clamp8(y + ((116130 * cb + 32768) >> 16));
+            out.px[o] = clamp8(y + ((91881 * cr + 32768) >> 16)) as byte;
+            out.px[o + 1] = clamp8(y + ((-22554 * cb - 46802 * cr + 32768) >> 16)) as byte;
+            out.px[o + 2] = clamp8(y + ((116130 * cb + 32768) >> 16)) as byte;
         };
         out.px[o + 3] = 255;
         i = i + 1;
@@ -1531,6 +1595,19 @@ def save(path: str, im: Image) -> bool {
 };
 
 // ── operations ──────────────────────────────────────────────────────────
+
+/** Write a PNG, BMP or PPM according to the extension. */
+def (im: Image) save(path: str) -> bool { save(path, im) };
+
+/** Independent crop, padded with transparent black outside the image. */
+def (im: Image) crop(x: long, y: long, w: long, h: long) -> Image {
+    crop(im, x, y, w, h)
+};
+
+/** Return a resized image, bilinear by default or nearest when `smooth` is false. */
+def (im: Image) resize(w: long, h: long, smooth: bool = true) -> Image {
+    resize(im, w, h, smooth)
+};
 
 /** The `w` by `h` window of `im` whose top left is (`x`, `y`); parts outside
 `im` are transparent. */
@@ -1607,7 +1684,7 @@ def resize(im: Image, w: long, h: long, smooth: bool = true) -> Image {
                     let e = im.px[(y1 * im.w + x1) * 4 + c];
                     let top = a * (256 - tx) + b * tx;
                     let bot = d * (256 - tx) + e * tx;
-                    out.px[o + c] = (top * (256 - ty) + bot * ty + 32768) >> 16;
+                    out.px[o + c] = ((top * (256 - ty) + bot * ty + 32768) >> 16) as byte;
                     c = c + 1;
                 };
             };
@@ -1625,9 +1702,9 @@ def to_gray(im: Image) -> Image {
     let n = im.w * im.h * 4;
     while (i < n) {
         let g = (im.px[i] * 299 + im.px[i + 1] * 587 + im.px[i + 2] * 114 + 500) / 1000;
-        out.px[i] = g;
-        out.px[i + 1] = g;
-        out.px[i + 2] = g;
+        out.px[i] = g as byte;
+        out.px[i + 1] = g as byte;
+        out.px[i + 2] = g as byte;
         out.px[i + 3] = im.px[i + 3];
         i = i + 4;
     };

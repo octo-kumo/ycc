@@ -1,6 +1,6 @@
 // An f-string spec is checked against the field's type, and an aggregate --
 // an array, a record, a map, an option, a union, and the option a `?.`
-// chain builds -- is formatted by its tostring text, so a numeric spec on
+// chain builds -- is formatted by its as str text, so a numeric spec on
 // one is a type error. (An aggregate's spec used to trap the compiler
 // instead of reporting this.)
 type Rect = { w: long, h: long };

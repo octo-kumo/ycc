@@ -24,7 +24,7 @@ keying & \ic{r.a} & \ic{m["a"]} (or \ic{m.a} for a \ic{str} key) \\
 \toprule
 category & types & assignment \\
 \midrule
-values & \ic{long} \ic{byte} \ic{bool} \ic{float} \ic{str} options
+values & fixed-width integers, \ic{bool}, \ic{float}, \ic{str}, options
    & copies the bits \\
 references & arrays (\ic{[T]}, \ic{[T; N]}), records, maps, \ic{bigint}
    & \textbf{aliases} the object \\
@@ -76,7 +76,7 @@ print({...b, y: 100});   // {x: 1, y: 100}
 \label{sec:maps}
 
 A map type is \ic{\{\ty{K} => \ty{V}\}} where \ty{K} is a hashable key
-type (\ic{str}, \ic{long}, \ic{byte}, \ic{bool}, \ic{float}) and \ty{V}
+type (a fixed-width integer, \ic{str}, \ic{bool} or \ic{float}) and \ty{V}
 is one homogeneous value type. Map literals use quoted keys (identifier
 keys are record syntax):
 
@@ -105,7 +105,7 @@ print(m[2]);                  // none
 print(m);                     // {1: 5}
 \end{lstlisting}
 
-\noindent \ic{byte}, \ic{bool} and \ic{float} keys behave the same
+\noindent Other fixed-width integers, \ic{bool} and \ic{float} keys work the same
 way; see Section~\ref{sec:type-maps} for the type-level rule.
 
 \noindent Keying is symbolic: \ic{m["k"]} is the map form and is reserved

@@ -126,7 +126,7 @@ def begin(tag: str) -> long {
 // be unique already), so the counter is what keeps two guards apart.
 def obf_fresh(prefix: str) -> long {
     obf_label_id += 1;
-    lbl.lbl_fresh(prefix + "_" + tostring(obf_label_id))
+    lbl.lbl_fresh(prefix + "_" + obf_label_id as str)
 };
 
 // ── per-body RNG ────────────────────────────────────────────────────────
@@ -907,7 +907,7 @@ def junk_jumps(ir: [long], txt: [str], name: str) -> ObfResult {
                 let parts: [str] = [];
                 let i = 0;
                 while (i < n) {
-                    parts += tostring(body_below(256));
+                    parts += body_below(256) as str;
                     i += 1;
                 };
                 txt += ".byte " + join(parts, ",");
@@ -980,7 +980,7 @@ def junk_bytes() -> str {
     let parts: [str] = [];
     let i = 0;
     while (i < n) {
-        parts += tostring(prog_below(256));
+        parts += prog_below(256) as str;
         i += 1;
     };
     obf_counts.junk_bytes += n;
@@ -1010,23 +1010,23 @@ def report() -> [str] {
     let out: [str] = [];
     if (!on()) { return out; };
     let seed = obf_seed_value;
-    out += "obfuscate: mode=" + obf_mode + " seed=" + tostring(seed)
-        + " build=" + tostring(build_id()) + " layout=shuffle"
+    out += "obfuscate: mode=" + obf_mode + " seed=" + seed as str
+        + " build=" + build_id() as str + " layout=shuffle"
         + " std=all diversity=high";
     if (obf_mode == "full") { out += " vm=bytecode"; };
-    out += "obfuscate: bodies=" + tostring(obf_counts.bodies)
-        + " frame=" + tostring(obf_counts.frame)
-        + " consts=" + tostring(obf_counts.consts)
-        + " mba=" + tostring(obf_counts.mba)
-        + " indirect=" + tostring(obf_counts.indirect)
-        + " opaque=" + tostring(obf_counts.opaque)
-        + " shuffled=" + tostring(obf_counts.shuffled)
-        + " vm=" + tostring(obf_counts.vm)
-        + " bytecode=" + tostring(obf_counts.vm_bc)
-        + " patterns=" + tostring(obf_counts.patterns)
-        + " dead=" + tostring(obf_counts.junk_bodies)
-        + " bytes=" + tostring(obf_counts.junk_bytes)
-        + " skipped=" + tostring(obf_counts.skipped);
+    out += "obfuscate: bodies=" + obf_counts.bodies as str
+        + " frame=" + obf_counts.frame as str
+        + " consts=" + obf_counts.consts as str
+        + " mba=" + obf_counts.mba as str
+        + " indirect=" + obf_counts.indirect as str
+        + " opaque=" + obf_counts.opaque as str
+        + " shuffled=" + obf_counts.shuffled as str
+        + " vm=" + obf_counts.vm as str
+        + " bytecode=" + obf_counts.vm_bc as str
+        + " patterns=" + obf_counts.patterns as str
+        + " dead=" + obf_counts.junk_bodies as str
+        + " bytes=" + obf_counts.junk_bytes as str
+        + " skipped=" + obf_counts.skipped as str;
     out
 };
 

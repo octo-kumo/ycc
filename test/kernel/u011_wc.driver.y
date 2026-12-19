@@ -73,11 +73,11 @@ let ino = yfs.yfs_lookup_path("/prog");
 let size = yfs.yfs_size(ino);
 // the size the file system reports is the module's (a size printed as a
 // number changed with every runtime change)
-print("fs ok=" + tostring(ok) + " ino=" + tostring(ino) + " size_ok=" + tostring(size == msize) + "\n");
+print("fs ok=" + ok as str + " ino=" + ino as str + " size_ok=" + (size == msize) as str + "\n");
 let dir = kernel.vm_new_dir();
 kernel.vm_switch(dir);
 let entry = elf.elf_map(img + bsrc, size);
-let sp = elf.elf_setup_stack(["wc", "/prog", tostring(size)]);
+let sp = elf.elf_setup_stack(["wc", "/prog", size as str]);
 let kstack = kernel.pages_alloc_va(65536);
 let ktop = kstack + 65536;
 let frame = kernel.task_frame(ktop, entry, sp);

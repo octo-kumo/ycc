@@ -142,7 +142,7 @@ const MAIN3_URI = "file://" + WS + "/main3.y";
 let main_text = join(MAIN, "\n");
 let nr = native_resolve_x(main_text, WS, 0, WS + "/main.y");
 let ast = parse_program(tokenize(scan.repair(nr.src).text));
-let ast2: Block = strip_ns(ast, nr.imports);
+let ast2 = strip_ns(ast, nr.imports) as Block;
 let ast3: Block = rename_program_x(ast2, [], nr.origin.file, nr.origin.mods, nr.imports, nr.pkgs);
 let x = xref.tops_of(ast3);
 
@@ -152,8 +152,8 @@ let ki = 0;
 while (ki < len(ast3.stmts)) {
     let kn = ast3.stmts[ki];
     let knm = "";
-    if (kn.k == K.decl) { let kd: Decl = kn; knm = " " + kd.name };
-    if (kn.k == K.typedef) { let kt: TypeDef = kn; knm = " " + kt.name };
+    if (kn.k == K.decl) { let kd = kn as Decl; knm = " " + kd.name };
+    if (kn.k == K.typedef) { let kt = kn as TypeDef; knm = " " + kt.name };
     kinds = kinds + "[" + ktag(kn.k) + knm + "]";
     ki = ki + 1;
 };
@@ -174,28 +174,25 @@ while (i < len(tops)) {
     };
     i = i + 1;
 };
-print("top-level declarations: " + tostring(len(tops)) + ", renamed " + tostring(renamed) +
-      ", not renamed " + tostring(plain));
+print("top-level declarations: " + len(tops) as str + ", renamed " + renamed as str +
+      ", not renamed " + plain as str);
 
 print("-- an imported module's declarations are TOP LEVEL of the spliced program");
-print("helper found: " + tostring(is_some(xref.top_decl(x, "helper"))));
-print("TOP found: " + tostring(is_some(xref.top_decl(x, "TOP"))));
+print("helper found: " + is_some(xref.top_decl(x, "helper")) as str);
+print("TOP found: " + is_some(xref.top_decl(x, "TOP")) as str);
 // `Pair` is ABSENT, and that is not an oversight in xref.y: `rn_drop_typedefs`
 // removes every top-level `typedef` from the statement list, because an alias has
 // no value and nothing to emit -- the alias survives in the checker's `st.tys`,
-// not as a node. So a tree walk cannot see it. The compiler's own qualified
-// spelling of such an alias is also broken (an imported module's type alias
-// does not resolve under its qualified name), which is why this is worth
-// pinning rather than working around.
+// not as a node. So a tree walk cannot see it.
 print("Pair (a `type` alias, hoisted out of the tree by rename): " +
-      tostring(is_some(xref.top_decl(x, "Pair"))));
-print("both found: " + tostring(is_some(xref.top_decl(x, "both"))));
+      is_some(xref.top_decl(x, "Pair")) as str);
+print("both found: " + is_some(xref.top_decl(x, "both")) as str);
 // And the SPLICE order: the import comes first, so the module's lines are
 // before the buffer's own. This is what makes origin.file a usable map.
 let h = xref.top_decl(x, "helper")!;
 let t = xref.top_decl(x, "TOP")!;
-print("helper is on spliced line " + tostring(h.line) + ", TOP on " + tostring(t.line));
-print("mod.y's lines come before main.y's: " + tostring(t.line > h.line));
+print("helper is on spliced line " + h.line as str + ", TOP on " + t.line as str);
+print("mod.y's lines come before main.y's: " + (t.line > h.line) as str);
 
 print("-- the origin map sends each of them back to the right file");
 print("helper's file: " + diag.file_of(nr.origin, h.line));
@@ -218,7 +215,7 @@ while (si2 < len(src_lines)) {
     if (src_lines[si2] == use_text) { use_line = si2 + 1; };
     si2 = si2 + 1;
 };
-print("the use is on spliced line " + tostring(use_line) + ": " + src_lines[use_line - 1]);
+print("the use is on source line " + diag.line_in_file(nr.origin, use_line) as str + ": " + src_lines[use_line - 1]);
 let same = false;
 let use_name = "";
 let aj = 0;
@@ -236,7 +233,7 @@ while (aj < len(ast3.stmts)) {
     };
     aj = aj + 1;
 };
-print("the use carries the declaration's own unique name " + t.uniq + ": " + tostring(same));
+print("the use carries the declaration's own unique name " + t.uniq + ": " + same as str);
 
 print("-- what the server answers");
 // The real thing, through the dispatcher, against a live open buffer.
@@ -266,7 +263,12 @@ print("definition of mod.helper -> " + loc_str(n2));
 // And the hover carries the SIGNATURE, not just the call's return type -- which is
 // what "hovering bn_from_long shows long instead of the header" was.
 let n3 = ask(st, 6, "textDocument/hover", at(MAIN3_URI, 2, 20));
-print("hover of mod.helper carries the signature: " + tostring(index_of(hover_str(n3), "helper(n: long) -> long") >= 0));
+print("hover of mod.helper carries the signature: " + (index_of(hover_str(n3), "helper(n: long) -> long") >= 0) as str);
+
+let selected_uri = "file://" + WS + "/selected.y";
+serve.note_open(st, did_open(selected_uri, "import { helper as twice } from \"./mod.y\";\nimport mod as M;\nprint(twice(M.TOP));\n", 1));
+print("definition of twice -> " + loc_str(ask(st, 7, "textDocument/definition", at(selected_uri, 2, 6))));
+print("definition of M.TOP -> " + loc_str(ask(st, 8, "textDocument/definition", at(selected_uri, 2, 14))));
 
 let h1 = ask(st, 4, "textDocument/hover", at(MAIN_URI, 2, 21));
 print("hover on helper.helper: " + hover_str(h1));
@@ -282,7 +284,7 @@ print("hover on helper.TOP: " + hover_str(h2));
 
 print("-- and what it refuses");
 print("a name no file declares: " +
-      tostring(is_null(ask(st, 6, "textDocument/definition", at(MAIN_URI, 1, 0)))));
+      is_null(ask(st, 6, "textDocument/definition", at(MAIN_URI, 1, 0))) as str);
 
 print("done");
 
@@ -292,27 +294,27 @@ print("done");
 // needs the reads, and the renamed AST is where they carry unique names.
 def collect_ids(n: Node, out: [str]) -> void {
     if (n.k == K.id) {
-        let l: Leaf = n;
+        let l = n as Leaf;
         out += l.v;
     } else if (n.k == K.call) {
-        let c: Call = n;
+        let c = n as Call;
         collect_ids(c.callee, out);
         each(c.args, out);
     } else if (n.k == K.bin) {
-        let b: Bin = n;
+        let b = n as Bin;
         collect_ids(b.l, out);
         collect_ids(b.r, out);
     } else if (n.k == K.dot) {
-        let d: Dot = n;
+        let d = n as Dot;
         collect_ids(d.obj, out);
     } else if (n.k == K.decl) {
-        let d: Decl = n;
+        let d = n as Decl;
         collect_ids(d.v, out);
     } else if (n.k == K.block) {
-        let b: Block = n;
+        let b = n as Block;
         each(b.stmts, out);
     } else if (n.k == K.assign) {
-        let a: Assign = n;
+        let a = n as Assign;
         collect_ids(a.v, out);
     };
 }
@@ -324,8 +326,8 @@ def each(xs: [Node], out: [str]) -> void {
 
 def loc_str(v: json.Val) -> str {
     if (is_null(v)) { return "null" };
-    str_of(field(v, "uri")) + ":" + tostring(at_line(field(v, "range"), "start")) +
-        ":" + tostring(at_char(field(v, "range"), "start"))
+    str_of(field(v, "uri")) + ":" + at_line(field(v, "range"), "start") as str +
+        ":" + at_char(field(v, "range"), "start") as str
 }
 
 def hover_str(v: json.Val) -> str {

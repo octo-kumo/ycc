@@ -1182,7 +1182,7 @@ print(f"[{shello:-^7}]");
 print(f"[{shello:3}]");
 print(f"[{shello:.0}]");
 
-// no spec is tostring: a float shows six decimals, a bool its name;
+// no spec is as str: a float shows six decimals, a bool its name;
 // a float spec without a type is f (Python's would be repr-like)
 print(f"{fpi} {f3} {true} {false:>6}|{[1, 2]} {some(3)}");
 print(f"[{fpi:10}] [{fpi:.2}] [{fnz:08}] [{f3:<10}]");

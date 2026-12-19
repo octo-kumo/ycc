@@ -93,7 +93,7 @@ check(0.0 - 4.503599627370496e15);
 // quadrant, and the offset decides which of the four the answer comes from.
 let k = -12;
 while (k <= 12) {
-    let q = k * hp;
+    let q = k as float * hp;
     check(q);
     check(q + 0.3);
     check(q - 0.3);
@@ -112,7 +112,7 @@ while (k <= 12) {
 let j = 0;
 while (j < 60) {
     let e = j - 30;
-    let m = hp * math.pow(2.0, e);
+    let m = hp * math.pow(2.0, e as float);
     check(m);
     check(m + 1.0e-6);
     check(0.0 - m);

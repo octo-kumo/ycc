@@ -14,7 +14,7 @@ def check(name: str, ok: bool) -> void {
 };
 
 def main() -> long {
-    let dir = "ks-selftest-" + tostring(syscall(39));
+    let dir = "ks-selftest-" + syscall(39) as str;
     fs.make_dir(dir);
     let users = dir + "/users";
     let nf = dir + "/nonces";
@@ -101,7 +101,7 @@ def main() -> long {
 
     fs.remove_all(dir);
     if (bad == 0) { print("keyserver selftest: OK"); }
-    else { print("keyserver selftest: " + tostring(bad) + " failure(s)"); };
+    else { print("keyserver selftest: " + bad as str + " failure(s)"); };
     bad
 };
 

@@ -381,7 +381,7 @@ function main() {
         // The builtins come from the compiler's own list, so a builtin added
         // there appears here with nothing updated on this side.
         check('completion: builtins are offered too',
-            labels.includes('print') && labels.includes('tostring'),
+            labels.includes('print') && labels.includes('typeof') && !labels.includes('tostring'),
             JSON.stringify(labels.slice(0, 12)));
         check('completion: internal names are NOT offered',
             !labels.some((l) => l.includes('$')) && !labels.some((l) => l.startsWith('#')),

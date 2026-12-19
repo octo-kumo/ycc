@@ -20,25 +20,25 @@ def chr(cp: long) -> str {
         ""
     } else if (cp < 128) {
         let b: [byte; 1] = [0; 1];
-        b[0] = cp;
+        b[0] = cp as byte;
         from_bytes(b)
     } else if (cp < 2048) {
         let b: [byte; 2] = [0; 2];
-        b[0] = 192 + cp / 64;
-        b[1] = 128 + cp % 64;
+        b[0] = (192 + cp / 64) as byte;
+        b[1] = (128 + cp % 64) as byte;
         from_bytes(b)
     } else if (cp < 65536) {
         let b: [byte; 3] = [0; 3];
-        b[0] = 224 + cp / 4096;
-        b[1] = 128 + (cp / 64) % 64;
-        b[2] = 128 + cp % 64;
+        b[0] = (224 + cp / 4096) as byte;
+        b[1] = (128 + (cp / 64) % 64) as byte;
+        b[2] = (128 + cp % 64) as byte;
         from_bytes(b)
     } else if (cp < 1114112) {
         let b: [byte; 4] = [0; 4];
-        b[0] = 240 + cp / 262144;
-        b[1] = 128 + (cp / 4096) % 64;
-        b[2] = 128 + (cp / 64) % 64;
-        b[3] = 128 + cp % 64;
+        b[0] = (240 + cp / 262144) as byte;
+        b[1] = (128 + (cp / 4096) % 64) as byte;
+        b[2] = (128 + (cp / 64) % 64) as byte;
+        b[3] = (128 + cp % 64) as byte;
         from_bytes(b)
     } else {
         ""
@@ -143,7 +143,7 @@ def builder() -> Builder {
 
 // Appends the low eight bits of `n` as one byte.
 def push_byte(sb: Builder, n: long) -> long {
-    sb.buf += n & 255;
+    sb.buf += n as byte;
     0
 };
 
@@ -152,19 +152,19 @@ def push_byte(sb: Builder, n: long) -> long {
 def push_cp(sb: Builder, cp: long) -> long {
     if (!scalar(cp)) {
     } else if (cp < 128) {
-        sb.buf += cp;
+        sb.buf += cp as byte;
     } else if (cp < 2048) {
-        sb.buf += 192 + cp / 64;
-        sb.buf += 128 + cp % 64;
+        sb.buf += (192 + cp / 64) as byte;
+        sb.buf += (128 + cp % 64) as byte;
     } else if (cp < 65536) {
-        sb.buf += 224 + cp / 4096;
-        sb.buf += 128 + (cp / 64) % 64;
-        sb.buf += 128 + cp % 64;
+        sb.buf += (224 + cp / 4096) as byte;
+        sb.buf += (128 + (cp / 64) % 64) as byte;
+        sb.buf += (128 + cp % 64) as byte;
     } else if (cp < 1114112) {
-        sb.buf += 240 + cp / 262144;
-        sb.buf += 128 + (cp / 4096) % 64;
-        sb.buf += 128 + (cp / 64) % 64;
-        sb.buf += 128 + cp % 64;
+        sb.buf += (240 + cp / 262144) as byte;
+        sb.buf += (128 + (cp / 4096) % 64) as byte;
+        sb.buf += (128 + (cp / 64) % 64) as byte;
+        sb.buf += (128 + cp % 64) as byte;
     };
     0
 };
@@ -174,13 +174,13 @@ def push_str(sb: Builder, s: str) -> long {
     let n = len(s);
     let i = 0;
     while (i < n) {
-        sb.buf += byte_at(s, i);
+        sb.buf += byte_at(s, i) as byte;
         i = i + 1;
     };
     0
 };
 
-// Appends `n` in decimal, as `tostring(n)` writes it, without making a string.
+// Appends `n` in decimal, as `n as str` writes it, without making a string.
 // The digits are taken from the negative side so that the most negative long,
 // which has no positive twin, comes out right.
 def push_long(sb: Builder, n: long) -> long {
@@ -189,7 +189,7 @@ def push_long(sb: Builder, n: long) -> long {
     let start = len(sb.buf);
     let go = true;
     while (go) {
-        sb.buf += 48 - v % 10;
+        sb.buf += (48 - v % 10) as byte;
         v = v / 10;
         go = v != 0;
     };

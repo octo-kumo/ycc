@@ -3,7 +3,7 @@
 //
 // The table is the reference: one line per case, the function's name, its
 // argument(s) and the correctly-rounded answer, all as IEEE-754 bit patterns
-// in decimal (tolong reads decimal, so the table reads in what the program can
+// in decimal (to long reads decimal, so the table reads in what the program can
 // read). Every answer is the correctly rounded one: `ytest math-table` checks
 // each row against mref.y's 320-bit references (the platform libm, which wrote
 // the first version, was 1 ulp off the truth on 63 rows and certified a sign
@@ -69,7 +69,7 @@ def apply1(name: str, x: float) -> float {
     else if (name == "cbrt") { math.cbrt(x) }
     // to_int answers a long, so the table's bits are compared through the
     // float that carries them
-    else if (name == "to_int") { math.bitsf(math.to_int(x)) }
+    else if (name == "to_int") { math.bitsf(x as long) }
     else if (name == "frexp") { frexp_pair(x) }
     else if (name == "exp") { math.exp(x) }
     else if (name == "exp2") { math.exp2(x) }
@@ -203,7 +203,7 @@ def main() -> long {
             let name = f[0];
             // a one-argument line is `name arg want`, a two-argument one
             // `name arg1 arg2 want`
-            let a = math.bitsf(f[1].tolong()!);
+            let a = math.bitsf((f[1] to long)!);
             let want: long = 0;
             let got: float = math.nan;
             // Every argument, spelled, because a failure you cannot LOCATE is a
@@ -215,18 +215,18 @@ def main() -> long {
             // reconstruction from that half turned out to be a case that passed.
             let args = f[1];
             if (is_three_arg(name)) {
-                let b = math.bitsf(f[2].tolong()!);
-                let t = math.bitsf(f[3].tolong()!);
+                let b = math.bitsf((f[2] to long)!);
+                let t = math.bitsf((f[3] to long)!);
                 args = args + " " + f[2] + " " + f[3];
-                want = f[4].tolong()!;
+                want = (f[4] to long)!;
                 got = apply3(name, a, b, t);
             } else if (is_two_arg(name)) {
-                let b = math.bitsf(f[2].tolong()!);
+                let b = math.bitsf((f[2] to long)!);
                 args = args + " " + f[2];
-                want = f[3].tolong()!;
+                want = (f[3] to long)!;
                 got = apply2(name, a, b);
             } else {
-                want = f[2].tolong()!;
+                want = (f[2] to long)!;
                 got = apply1(name, a);
             };
             let gap = two_nan_ok(got, want);
@@ -235,16 +235,16 @@ def main() -> long {
             if (gap > 1) { over_one = over_one + 1; };
             if (gap > tolerance) {
                 bad = bad + 1;
-                print("OVER " + tostring(tolerance) + " ULP: " + name
+                print("OVER " + tolerance as str + " ULP: " + name
                     + " args=" + args
-                    + " gap=" + tostring(gap) + " got=" + tostring(math.fbits(got))
-                    + " want=" + tostring(want));
+                    + " gap=" + gap as str + " got=" + math.fbits(got) as str
+                    + " want=" + want as str);
             }
         }
     };
-    print("ulp: " + tostring(n) + " cases, worst gap " + tostring(worst) + " ulp ("
-        + worst_name + "), " + tostring(over_one) + " over 1, "
-        + tostring(bad) + " over " + tostring(tolerance));
+    print("ulp: " + n as str + " cases, worst gap " + worst as str + " ulp ("
+        + worst_name + "), " + over_one as str + " over 1, "
+        + bad as str + " over " + tolerance as str);
     if (bad > 0) { 1 } else { 0 }
 };
 

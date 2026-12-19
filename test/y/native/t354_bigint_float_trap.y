@@ -1,5 +1,5 @@
 def main() -> long {
-    let x: bigint = 1.0 / 0.0;
+    let x = (1.0 / 0.0) as bigint;
     print(x);
     0
 };

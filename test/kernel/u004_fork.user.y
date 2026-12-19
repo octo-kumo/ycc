@@ -8,4 +8,4 @@ if (pid == 0) {
 puts("parent\n");
 let st: [long; 1] = [0];
 let reaped = syscall(61, pid, ptr_addr(&st[0]), 0, 0);
-print("reaped " + tostring(reaped) + " status " + tostring(st[0] >> 8));
+print("reaped " + reaped as str + " status " + (st[0] >> 8) as str);

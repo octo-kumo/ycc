@@ -8,7 +8,7 @@ def churn(i: long) -> long {
     let xs: [long] = [];
     for j in 0..2000 { xs += j + i; };
     let s = "";
-    for j in 0..300 { s = s + tostring(j % 10); };
+    for j in 0..300 { s = s + (j % 10) as str; };
     let parts = s.split("5");
     xs.length + s.length + parts.length
 }
@@ -50,8 +50,8 @@ let kept: [str] = [];
 // Three setup calls are finite; a repeating heap escape needs --gc=auto.
 def remember(i: long) {
     region {
-        let tmp = "tmp" + tostring(i);
-        heap { kept += tmp[0:3] + tostring(i * 2); }
+        let tmp = "tmp" + i as str;
+        heap { kept += tmp[0:3] + (i * 2) as str; }
     }
 }
 remember(0); remember(1); remember(2);

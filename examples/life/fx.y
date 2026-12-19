@@ -1,14 +1,8 @@
 // fx.y -- integer fixed-point maths for Y: sin cos tan asin acos atan atan2
 // sqrt and the rest, in one file, with no state anywhere.
 //
-// WHY THIS FILE EXISTS.  Y has no `float` -> `long` conversion and no cast
-// syntax at all, so a number a program computes can
-// never leave a float: everything has to come out of a `long`.  Y also has no
-// `sin cos tan asin acos atan atan2 sqrt exp log pow abs floor ceil round
-// trunc fmod` and no `PI` (§2.4b).  Every program with a curve in it -- a
-// rotation, a projection, a fractal, a waveform, a trajectory -- would
-// otherwise rewrite the same range reduction and get the quadrants wrong.
-// This is that code, written once and tested once (fx_test.y).
+// Keep render-loop arithmetic in Q30 so reduction, rounding and saturation
+// are deterministic. The ordinary integer operations need no Q30 scaling.
 //
 // THE FORMAT: Q30, also written 1.30.  A `long` v holds the real number
 // v / 2^30.
@@ -37,8 +31,7 @@
 //     16-bit limbs and keeps the bits -- so there is NO range cliff at all.
 //     |a| <= 2^31 and |b| <= 2^31 is only the *fast* path, not a limit.
 //   * fdiv() divides bit-serially, never by forming (a << 30).
-//   * isqrt() is the shift-and-subtract digit recurrence, which squares a
-//     number < 2^31 rather than the dividend.
+//   * std.math.isqrt avoids overflow by comparing against a quotient.
 // So the accuracy below is not a function of the operand magnitude: the same
 // error holds at 1e-9 and at 1e9.
 //
@@ -105,8 +98,7 @@
 // which exists so a value can be printed by something that is already float
 // code.
 //
-// THE CONVENTION every caller needs to know, because there is no float ->
-// long in the language and these four had to choose:
+// Whole numbers and scaled integers are both longs. The convention is:
 //
 //     from_int(n)   n          -> n * 2^30, the way INTO the format
 //     to_int(x)     x          -> a whole `long`, TRUNCATED TOWARD ZERO
@@ -183,17 +175,13 @@ const C_1_479001600: long = 2;
 // Scalars
 // ---------------------------------------------------------------------------
 
-// |x|.  abs(-2^63) overflows to itself; every real argument is far inside.
-def abs(x: long) -> long {
-    if (x < 0) { 0 - x } else { x }
-};
+import { isqrt } from std.math;
 
 // The integer n as a Q30 value: n * 2^30.
 def from_int(n: long) -> long { n << 30 };
 
 // The Q30 value x as a whole long, TRUNCATED TOWARD ZERO (so -1.9 gives -1,
-// like a C cast, not -2).  This is the sanctioned whole-number bridge; there
-// is no float -> long in the language, so this is what plays that role.
+// like a C cast, not -2).
 def to_int(x: long) -> long {
     if (x < 0) { -((0 - x) >>> 30) } else { x >>> 30 }
 };
@@ -227,12 +215,12 @@ def round_pos(x: long) -> long {
 // x as a float.  Only here, only for printing or for handing a value to
 // something that is already float code -- the fixed-point path never uses it.
 def to_float(x: long) -> float {
-    let f: float = x;
+    let f = x as float;
     f / 1073741824.0
 };
 
 // x as "3.141593": a whole part, a point, and exactly six decimals, rounded
-// half up.  Matches what tostring() does with a float, so the two read alike.
+// half up.  Matches what `as str` does with a float, so the two read alike.
 // The carry out of six nines (999999.9999999 -> "1000000.000000") is handled.
 def to_str(x: long) -> str {
     let neg = x < 0;
@@ -242,17 +230,9 @@ def to_str(x: long) -> str {
     let fd = frac >>> 30;
     let carry = fd == 1000000;
     if (carry) { fd = 0; ip = ip + 1; };
-    let body = tostring(ip);
+    let body = ip as str;
     let lead = if (neg && (ip != 0 || fd != 0)) { "-" } else { "" };
-    lead + body + "." + tostring(fd).pad_left(6, "0")
-};
-
-def imin(a: long, b: long) -> long { if (a < b) { a } else { b } };
-def imax(a: long, b: long) -> long { if (a > b) { a } else { b } };
-
-// x held to [lo, hi].  lo > hi gives lo.
-def clamp(x: long, lo: long, hi: long) -> long {
-    if (x < lo) { lo } else if (x > hi) { hi } else { x }
+    lead + body + "." + (fd as str).pad_left(6, "0")
 };
 
 // a + (b - a) * t, the linear blend.  t is clamped to [0, 1] so the result
@@ -396,33 +376,6 @@ def fmod(a: long, b: long) -> long {
     if (b == 0) { 0 } else { a % b }
 };
 
-// floor(sqrt(u)) for a whole 0 <= u < 2^62.  The shift-and-subtract digit
-// recurrence: two bits of u per step, and the only square formed is of a
-// number below 2^31, so a 62-bit dividend is the limit of the METHOD, not
-// something it wraps on.  Exported as isqrt; sqrt() is built on it.
-def isqrt(u: long) -> long {
-    // A negative argument has no integer square root. The guard is not
-    // cosmetic: the first loop below is `while (bit > u) { bit = bit >> 2 }`,
-    // and for u < 0 that condition is true even once bit has reached 0 (0 > -1),
-    // so the shift keeps producing 0 and the loop NEVER terminates. Callers got
-    // a hang, not a wrong answer. Returning 0 keeps the function total; a
-    // caller that must reject a negative must check for itself.
-    if (u < 0) { return 0 };
-    let res = 0;
-    let bit = 4611686018427387904;      // 4^31, the highest power of four
-    while (bit > u) { bit = bit >> 2; };
-    while (bit != 0) {
-        if (u >= res + bit) {
-            u = u - res - bit;
-            res = (res >> 1) + bit;
-        } else {
-            res = res >> 1;
-        };
-        bit = bit >> 2;
-    };
-    res
-};
-
 // sqrt(x) for a fixed-point x >= 0, as a fixed-point value: sqrt(1) is
 // fx.ONE, sqrt(4) is fx.TWO, sqrt(0) is 0.
 //
@@ -460,7 +413,7 @@ def sqrt(x: long) -> long {
 // shift-back is itself a shift, so without that guard hypot(MAX, MAX) returns
 // nonsense instead of a clamp.
 def hypot(y: long, x: long) -> long {
-    let m = imax(abs(y), abs(x));
+    let m = max(abs(y), abs(x));
     if (m == 0) { return 0; };
     let u = m;
     let back = 0;
@@ -635,7 +588,7 @@ def atan2(y: long, x: long) -> long {
     };
     let ay = abs(y);
     let ax = abs(x);
-    let t = atan_unit(fdiv(imin(ay, ax), imax(ay, ax)));
+    let t = atan_unit(fdiv(min(ay, ax), max(ay, ax)));
     let base = if (ay <= ax) { t } else { HALF_PI - t };
     if (x > 0) {
         if (y >= 0) { base } else { 0 - base }
@@ -686,9 +639,8 @@ export {
     ONE, HALF, TWO, MAX, FRAC_MASK, ROUND, TWO_PI_RESID,
     PI, TWO_PI, HALF_PI, QUARTER_PI, THREE_QUARTER_PI, FIVE_QUARTER_PI,
     SEVEN_QUARTER_PI, THREE_HALF_PI, DEG, RAD, INV_PI,
-    abs, from_int, to_int, trunc, floor, ceil, round, to_float, to_str,
-    imin, imax, clamp, lerp,
-    mul, fdiv, fmod, isqrt, sqrt, hypot,
+    from_int, to_int, trunc, floor, ceil, round, to_float, to_str,
+    lerp, mul, fdiv, fmod, sqrt, hypot,
     sin, cos, tan, atan, atan2, asin, acos,
     wrap_pi, wrap_2pi, to_deg, to_rad
 };

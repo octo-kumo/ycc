@@ -14,10 +14,10 @@ if (a[1] == "srv") {
     puts("server done\n");
 } else {
     puts("C1\n");
-    let port: long = a[2].tolong()!;
+    let port: long = (a[2] to long)!;
     let r1 = syscall(1024, port, 21, 0, 0, 0);
     puts("C2\n");
-    print("client got " + tostring(r1));
+    print("client got " + r1 as str);
     let r2 = syscall(1024, port, 5, 0, 0, 0);
-    print("client got " + tostring(r2));
+    print("client got " + r2 as str);
 };

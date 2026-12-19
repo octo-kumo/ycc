@@ -197,7 +197,7 @@ def proc_ustr(p: long) -> str {
     let i = 0;
     while (i < 4096) {
         let c = kernel.peek_va8(p + i);
-        if (c == 0) { i = 4096; } else { b += c; i = i + 1; };
+        if (c == 0) { i = 4096; } else { b += c as byte; i = i + 1; };
     };
     from_bytes(b)
 };

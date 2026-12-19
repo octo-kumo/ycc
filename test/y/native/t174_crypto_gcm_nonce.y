@@ -9,13 +9,13 @@ def nonce_of(n: long) -> [byte] {
 };
 let key = crypto.unhex("15e3db6cf395c3025e3d1c4b2cbb77fd");
 let plain = crypto.unhex("5decba59cc58c88af346d1186b5a0cf1");
-let sealed: crypto.Bytes = crypto.gcm_seal(key, head, bytes(""), plain);
+let sealed = crypto.gcm_seal(key, head, bytes(""), plain) as crypto.Bytes;
 print(crypto.hex(sealed.value)[0:32], "...");
 foreach (n in [4, 17, 32, 60]) {
-    let failed: crypto.Failure = crypto.gcm_seal(key, nonce_of(n), bytes(""), plain);
+    let failed = crypto.gcm_seal(key, nonce_of(n), bytes(""), plain) as crypto.Failure;
     print(failed.error.message);
 };
-let failed: crypto.Failure = crypto.gcm_open(key, head + [0], bytes(""), sealed.value);
+let failed = crypto.gcm_open(key, head + [0], bytes(""), sealed.value) as crypto.Failure;
 print(failed.error.message);
-let recovered: crypto.Bytes = crypto.gcm_open(key, head, bytes(""), sealed.value);
+let recovered = crypto.gcm_open(key, head, bytes(""), sealed.value) as crypto.Bytes;
 print(crypto.hex(recovered.value));

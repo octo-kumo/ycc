@@ -1,0 +1,4 @@
+stable: true
+separate unary: true
+only discard is void: true
+index and literal: true

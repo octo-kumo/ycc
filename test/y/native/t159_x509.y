@@ -22,7 +22,7 @@ let forged = chain[1];
 let bad: [[byte]] = [chain[0]];
 let changed: [byte] = [];
 changed += forged;
-changed[len(changed) - 10] = changed[len(changed) - 10] ^ 1;
+changed[len(changed) - 10] = (changed[len(changed) - 10] ^ 1) as byte;
 bad += [changed];
 check("bad signature", x509.verify_chain_with(bad, "test.example", t2030, anchors));
 let c = x509.parse_cert(chain[0]);

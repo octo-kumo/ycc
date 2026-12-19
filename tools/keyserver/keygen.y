@@ -51,7 +51,7 @@ def main() -> long {
     if (d.starts_with("00")) { d = d[2:]; };
     let sp = e.index_of(" ");
     if (sp > 0) {
-        let dec = tolong(e[0:sp]);
+        let dec = e[0:sp] to long;
         if (dec == none) { eputs("keygen: bad public exponent\n"); return 1; };
         let nb = 1;
         while ((dec! >> (8 * nb)) != 0) { nb += 1; };

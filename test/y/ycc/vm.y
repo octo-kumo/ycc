@@ -36,7 +36,7 @@ def truthy(v) -> bool {
 def eval(node, scope) {
     let k = node.k;
     if (k == "num") {
-        tolong(node.v)!
+        (node.v to long)!
     } else if (k == "str") {
         node.v
     } else if (k == "bool") {

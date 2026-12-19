@@ -1,0 +1,34 @@
+\subsubsection{Example: an image-backed canvas}
+
+The Paint example keeps the picture in an \ic{img.Image}, not in the
+window. A brush stroke updates that image, copies the affected rectangle
+to the window, then presents it. Source coordinates are relative to the
+canvas; destination coordinates include its offset in the client area.
+
+\begin{lstlisting}
+import std.gui;
+import std.img;
+import std.draw;
+import { min, abs } from std.math;
+
+def stroke(win: gui.Window, im: img.Image, ox: long, oy: long,
+           x0: long, y0: long, x1: long, y1: long) -> void {
+    im.line(x0, y0, x1, y1, img.rgba(32, 80, 240), width: 3);
+    let x = min(x0, x1) - 1;
+    let y = min(y0, y1) - 1;
+    win.blit_image(im, ox + x, oy + y, x, y,
+                   abs(x1 - x0) + 3, abs(y1 - y0) + 3);
+    gui.present(win);
+};
+\end{lstlisting}
+
+For a drag preview, save the pixels under the shape with
+\ic{snapshot.restore(im, x, y, w, h)}. Restore them before drawing the
+next preview and update the union of the old and new bounds, even when
+the shape shrinks. Save the picture with \ic{im.save(path)}; use
+\ic{win.to\_image()} instead for a snapshot that includes the controls.
+
+Build with \ic{./ycc build --no-raw examples/paint}. Run
+\ic{examples/paint/build/paint --check} for a headless input replay and
+decoded-pixel comparison, or \ic{--check-live} to require a desktop and
+check backend readback after both full and partial updates.

@@ -4,7 +4,7 @@
 let s = "/msg";
 let p: [byte] = [];
 let i = 0;
-while (i < len(s)) { p += s[i] & 255; i = i + 1; };
+while (i < len(s)) { p += s[i] as byte; i = i + 1; };
 p += 0;
 let f = syscall(257, -100, ptr_addr(&p[0]), 0);
 let w: [byte] = [];
@@ -17,4 +17,4 @@ let k = 0;
 while (k < 32) { buf += 0; k = k + 1; };
 let n = syscall(0, f, ptr_addr(&buf[0]), 12);
 let t = from_bytes(buf);
-print("write f=" + tostring(f) + " nw=" + tostring(nw) + " lseek=" + tostring(sk) + " n=" + tostring(n) + " text=" + t + "|\n");
+print("write f=" + f as str + " nw=" + nw as str + " lseek=" + sk as str + " n=" + n as str + " text=" + t + "|\n");

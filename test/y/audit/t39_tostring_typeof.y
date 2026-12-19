@@ -1,3 +1,3 @@
-let x = tostring(42);
+let x = 42 as str;
 print(x);
 print(typeof(42))

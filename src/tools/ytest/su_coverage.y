@@ -96,7 +96,7 @@ def tmpl(s: str, start: long) -> str {
                 let d = s[i];
                 if (d == 92) {
                     let e = if (i + 1 < n) { s.byte_at(i + 1) } else { 0 };
-                    here += if (e == 110) { 10 } else if (e == 116) { 9 } else { e };
+                    here += (if (e == 110) { 10 } else if (e == 116) { 9 } else { e }) as byte;
                     i += 2;
                 } else if (d == 34) {
                     i += 1;
@@ -214,7 +214,7 @@ def site(d: Diag, f: str, ln: long, line: str, t0: str) {
     foreach (c in bytes(t)) {
         if (is_alpha(c)) { letters += 1; };
     };
-    let where = f + ":" + tostring(ln);
+    let where = f + ":" + ln as str;
     if (letters < 6) {
         for k in 0..d.exf.length {
             if (d.exf[k] == f && code.contains(d.exc[k])) {
@@ -381,7 +381,7 @@ def check_diagnostics() {
             yt.fail("COVERAGE.md excuses '" + w[2] + "' in " + w[1] + ", but no untested site has it", "");
         };
     };
-    if (miss == 0) { yt.pass("diagnostics: all " + tostring(nsites) + " sites tested or excused"); };
+    if (miss == 0) { yt.pass("diagnostics: all " + nsites as str + " sites tested or excused"); };
 };
 
 // ── 2. builtins ─────────────────────────────────────────────────────────
@@ -441,7 +441,7 @@ def check_builtins() {
             yt.fail("builtin " + b + " is never called by a checked test", "");
         };
     };
-    if (miss == 0) { yt.pass("builtins: all " + tostring(bs.length) + " documented builtins and methods called"); };
+    if (miss == 0) { yt.pass("builtins: all " + bs.length as str + " documented builtins and methods called"); };
 };
 
 // ── 3. keywords ─────────────────────────────────────────────────────────
@@ -464,7 +464,7 @@ def check_keywords() {
             yt.fail("keyword '" + k + "' appears in no t*.y program", "");
         };
     };
-    if (miss == 0) { yt.pass("keywords: all " + tostring(kws.length) + " used"); };
+    if (miss == 0) { yt.pass("keywords: all " + kws.length as str + " used"); };
 };
 
 // ── 4. the matrix ───────────────────────────────────────────────────────
@@ -528,7 +528,7 @@ def check_matrix() {
             yt.fail("manual section " + s[0] + " '" + s[1] + "' has no row in test/COVERAGE.md", "");
         };
     };
-    if (miss == 0) { yt.pass("matrix: all " + tostring(secs.length) + " manual sections have rows"); };
+    if (miss == 0) { yt.pass("matrix: all " + secs.length as str + " manual sections have rows"); };
     let nref = 0;
     miss = 0;
     foreach (r in rows) {
@@ -549,7 +549,7 @@ def check_matrix() {
             };
         };
     };
-    if (miss == 0) { yt.pass("matrix: all " + tostring(nref) + " test references exist"); };
+    if (miss == 0) { yt.pass("matrix: all " + nref as str + " test references exist"); };
 };
 
 def cases() -> [yt.Case] {

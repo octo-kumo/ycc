@@ -39,7 +39,7 @@ def one(tag: str, cc: str) {
     let thr = yc.ROOT + "/test/y/native/t385_gc_threads_alloc.y";
     let want = "7088890\n7088890\n";
     let b = yt.tmp("thr");
-    let mib = tostring(cap() / 1024);
+    let mib = (cap() / 1024) as str;
     if (!compile(cc, [], thr, b, 60)) {
         yt.fail("gc [" + tag + "] compiles the threaded allocation fixture", "");
         return;
@@ -79,7 +79,7 @@ def one(tag: str, cc: str) {
             if (run_mem(b + ".storm", 120, yc.PROG_MEM_KB) != want_storm) { bad = bad + 1; };
         };
         yt.check("gc [" + tag + "] threads spawning threads survive a cycle at every allocation (6 runs)",
-            bad == 0, tostring(bad) + " of 6 runs failed");
+            bad == 0, bad as str + " of 6 runs failed");
     } else {
         yt.fail("gc [" + tag + "] compiles the --gc=stress spawn storm", "");
     };

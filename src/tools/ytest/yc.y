@@ -75,13 +75,13 @@ def port_check(file: str, flags: [str], tag: str, gap: bool) {
         yt.check(name + " (rejected by both)", r.out == c.out,
             "rejected by both, with different diagnostics: reference '" + bar(r.out) + "', copy '" + bar(c.out) + "'");
     } else if (r.code != 0 || c.code != 0) {
-        yt.fail(name, "reference exit=" + tostring(r.code) + ", copy exit=" + tostring(c.code) + ": " + bar(c.out));
+        yt.fail(name, "reference exit=" + r.code as str + ", copy exit=" + c.code as str + ": " + bar(c.out));
     } else if (!yt.same_file(br, bc)) {
         if (gap) {
             yt.skip(name, "imports net/tui/ipc/snd/x11: raw syscalls in a packed unit, a known PE gap");
         } else {
-            yt.fail(name, "binaries differ: reference=" + tostring(yt.size(br)) + " bytes, copy="
-                + tostring(yt.size(bc)) + " bytes");
+            yt.fail(name, "binaries differ: reference=" + yt.size(br) as str + " bytes, copy="
+                + yt.size(bc) as str + " bytes");
         };
     } else if (r.out != c.out) {
         yt.fail(name, "different warnings: reference '" + bar(r.out) + "', copy '" + bar(c.out) + "'");
@@ -101,13 +101,13 @@ def parity(file: str, flags: [str]) -> Par {
     let bc = yt.tmp("cop");
     let r = compile(YREF, flags, file, br, 60);
     let c = compile(CYCC, flags, file, bc, 60);
-    let p: Par = { ok: false, ref_ec: "cf" + tostring(r.code), ref_out: r.out, cpy_ec: "cf" + tostring(c.code), cpy_out: c.out };
+    let p: Par = { ok: false, ref_ec: "cf" + r.code as str, ref_out: r.out, cpy_ec: "cf" + c.code as str, cpy_out: c.out };
     if (r.code == 0 && c.code == 0) {
         let same_bin = yt.same_file(br, bc);
         let rr = run_bin(br, [], "", 10);
         let rc = run_bin(bc, [], "", 10);
-        p.ref_ec = tostring(rr.code);
-        p.cpy_ec = tostring(rc.code);
+        p.ref_ec = rr.code as str;
+        p.cpy_ec = rc.code as str;
         p.ref_out = rr.out;
         p.cpy_out = rc.out;
         p.ok = same_bin && r.out == c.out && rr.out == rc.out && rr.code == rc.code && (rr.code == 0 || rr.code == 1);
@@ -161,14 +161,14 @@ def attach_pack(compiler: str, out: str, builder: str = "") -> bool {
     if (r.code != 0) { return false; };
     let a = yt.exe2([tool, "--target=linux", "--arch=aarch64", "--gc=never", "-o", stub + ".a", ROOT + "/src/y/packstub.y"]);
     if (a.code != 0) { return false; };
-    let xn = tostring(yt.size(stub + ".x"));
+    let xn = yt.size(stub + ".x") as str;
     while (len(xn) < 8) { xn = "0" + xn; };
     yt.write(stub + ".head", "YCCSTB2!" + xn);
     if (!yt.concat(stub, [stub + ".head", stub + ".x", stub + ".a"])) { return false; };
     let pk = out + ".pack";
     let p = yt.exe2([tool, "--std-pack", pk]);
     if (p.code != 0) { return false; };
-    let n = tostring(yt.size(stub));
+    let n = yt.size(stub) as str;
     while (len(n) < 8) { n = "0" + n; };
     yt.write(out + ".stublen", n + "YCCSTUB1");
     yt.concat(out, [compiler, stub, out + ".stublen", pk]) && (fs.set_mode(out, 0o755) == none)

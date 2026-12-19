@@ -88,7 +88,7 @@ def crypt_range(buf: [byte], off: long, n: long, key: long, first: long,
     while (i < n) {
         let idx = first + i;
         let b: long = buf[off + i];
-        buf[off + i] = b ^ stream_byte(key, idx, r);
+        buf[off + i] = (b ^ stream_byte(key, idx, r)) as byte;
         i += 1;
     };
 };
@@ -148,7 +148,7 @@ def loader_bytes(key: long) -> str {
     let x = h;
     while (i < n) {
         x = mix_final(x + 0x9E3779B97F4A7C15);
-        parts += tostring(x & 255);
+        parts += (x & 255) as str;
         i += 1;
     };
     "    jmp y_obf_lj_end\ny_obf_lj:\n    .byte " + join(parts, ",") +
@@ -159,11 +159,11 @@ def loader_guard(key: long) -> str {
     let h = mix_final(key ^ 0x6775617264);
     let mask = 1 + 2 * (h % 8);
     let skip = "y_obf_lg_skip";
-    "    test $" + tostring(mask) + ", %r11\n" +
+    "    test $" + mask as str + ", %r11\n" +
     "    jz " + skip + "\n" +
-    "    mov $" + tostring(h) + ", %r9\n" +
-    "    add $" + tostring(mix_final(h) & 0xFFFF) + ", %r9\n" +
-    "    xor $" + tostring(mix_final(h ^ 1) & 0xFFFF) + ", %r9\n" +
+    "    mov $" + h as str + ", %r9\n" +
+    "    add $" + (mix_final(h) & 0xFFFF) as str + ", %r9\n" +
+    "    xor $" + (mix_final(h ^ 1) & 0xFFFF) as str + ", %r9\n" +
     skip + ":\n"
 };
 
@@ -187,13 +187,13 @@ def key_text(key: long, key_file: str) -> str {
             sh[j] = t;
             i -= 1;
         };
-        let out = "    mov $" + tostring(sh[0]) + ", %rcx\n";
+        let out = "    mov $" + sh[0] as str + ", %rcx\n";
         let k = 1;
         while (k < 4) {
-            out += "    mov $" + tostring(sh[k]) + ", %rdx\n" +
+            out += "    mov $" + sh[k] as str + ", %rdx\n" +
                 "    xor %rdx, %rcx\n";
             if (k == 2) {
-                out += "    mov $" + tostring(mix_final(h) & 0xFFFF) + ", %r9\n";
+                out += "    mov $" + (mix_final(h) & 0xFFFF) as str + ", %r9\n";
             };
             k += 1;
         };
@@ -213,7 +213,7 @@ def magic_text(key: long) -> str {
     let out = ".section .rodata\ny_obf_magic:\n";
     let i = 0;
     while (i < 8) {
-        out += "    .byte " + tostring((v >>> (8 * i)) & 255) + "\n";
+        out += "    .byte " + ((v >>> (8 * i)) & 255) as str + "\n";
         i += 1;
     };
     out
@@ -222,7 +222,7 @@ def magic_text(key: long) -> str {
 def magic_check_text(key: long) -> str {
     "    lea y_obf_magic(%rip), %rax\n" +
     "    mov (%rax), %rax\n" +
-    "    mov $" + tostring(canary(key)) + ", %rdx\n" +
+    "    mov $" + canary(key) as str + ", %rdx\n" +
     "    cmp %rdx, %rax\n" +
     "    jne y_obf_fail\n"
 };
@@ -231,7 +231,7 @@ def path_text(p: str, k: long) -> str {
     let out = "";
     let i = 0;
     while (i < len(p)) {
-        out += "    .byte " + tostring((p[i] ^ (k & 255) ^ i) & 255) + "\n";
+        out += "    .byte " + ((p[i] ^ (k & 255) ^ i) & 255) as str + "\n";
         i += 1;
     };
     out + "    .byte 0\n"
@@ -326,7 +326,7 @@ def status_text() -> str {
     let out = "y_obf_status:\n";
     let i = 0;
     while (i < len(p)) {
-        out += "    .byte " + tostring(p[i]) + "\n";
+        out += "    .byte " + p[i] as str + "\n";
         i += 1;
     };
     out + "    .byte 0\n"
@@ -357,7 +357,7 @@ def key_wipe_text() -> str {
 def readkey_text(key_file: str, key_fd: long, path_key: long) -> str {
     if (key_fd >= 0) {
         "y_obf_readkey:\n" +
-        "    mov $" + tostring(key_fd) + ", %rdi\n" +
+        "    mov $" + key_fd as str + ", %rdi\n" +
         "    xor %r15, %r15\n" +
         "y_obf_kread:\n" +
         "    lea y_obf_keybuf(%rip), %rsi\n" +
@@ -385,8 +385,8 @@ def readkey_text(key_file: str, key_fd: long, path_key: long) -> str {
         "y_obf_readkey:\n" +
         "    lea y_obf_keypath(%rip), %rsi\n" +
         "    lea y_obf_pathbuf(%rip), %rdi\n" +
-        "    mov $" + tostring(len(key_file)) + ", %rcx\n" +
-        "    mov $" + tostring(path_key & 255) + ", %r10\n" +
+        "    mov $" + len(key_file) as str + ", %rcx\n" +
+        "    mov $" + (path_key & 255) as str + ", %r10\n" +
         "    xor %rdx, %rdx\n" +
         "y_obf_kpath:\n" +
         "    movzbq (%rsi,%rdx), %rax\n" +
@@ -431,17 +431,17 @@ def readkey_text(key_file: str, key_fd: long, path_key: long) -> str {
 
 def mix_reg(reg: str, r: Recipe) -> str {
     "    mov " + reg + ", %r9\n" +
-    "    shr $" + tostring(r.s1) + ", %r9\n" +
+    "    shr $" + r.s1 as str + ", %r9\n" +
     "    xor %r9, " + reg + "\n" +
-    "    mov $" + tostring(r.mix1) + ", %r9\n" +
+    "    mov $" + r.mix1 as str + ", %r9\n" +
     "    imul %r9, " + reg + "\n" +
     "    mov " + reg + ", %r9\n" +
-    "    shr $" + tostring(r.s2) + ", %r9\n" +
+    "    shr $" + r.s2 as str + ", %r9\n" +
     "    xor %r9, " + reg + "\n" +
-    "    mov $" + tostring(r.mix2) + ", %r9\n" +
+    "    mov $" + r.mix2 as str + ", %r9\n" +
     "    imul %r9, " + reg + "\n" +
     "    mov " + reg + ", %r9\n" +
-    "    shr $" + tostring(r.s3) + ", %r9\n" +
+    "    shr $" + r.s3 as str + ", %r9\n" +
     "    xor %r9, " + reg + "\n"
 };
 
@@ -458,14 +458,14 @@ def dec_text(r: Recipe) -> str {
     "    mov %r8, %rax\n" +
     "    shr $12, %rax\n" +
     "    add $1, %rax\n" +
-    "    mov $" + tostring(r.cpage) + ", %r9\n" +
+    "    mov $" + r.cpage as str + ", %r9\n" +
     "    imul %r9, %rax\n" +
     "    xor %rcx, %rax\n" +
     mix_reg("%rax", r) +
     "    or $1, %rax\n" +
     // gp in %r10
     "    mov %rax, %r10\n" +
-    "    mov $" + tostring(r.golden) + ", %r9\n" +
+    "    mov $" + r.golden as str + ", %r9\n" +
     "    xor %r9, %r10\n" +
     mix_reg("%r10", r) +
     "    or $1, %r10\n" +
@@ -477,13 +477,13 @@ def dec_text(r: Recipe) -> str {
     mix_reg("%rdx", r) +
     // pk2 in %r10
     "    mov %rax, %r10\n" +
-    "    mov $" + tostring(r.cpage) + ", %r9\n" +
+    "    mov $" + r.cpage as str + ", %r9\n" +
     "    xor %r9, %r10\n" +
     mix_reg("%r10", r) +
     "    or $1, %r10\n" +
     // gp2 in %r11
     "    mov %rax, %r11\n" +
-    "    mov $" + tostring(r.golden2) + ", %r9\n" +
+    "    mov $" + r.golden2 as str + ", %r9\n" +
     "    xor %r9, %r11\n" +
     mix_reg("%r11", r) +
     "    or $1, %r11\n" +
@@ -517,12 +517,12 @@ def mix8(reg: str) -> str {
     "    mov " + reg + ", %rax\n" +
     "    shr $30, %rax\n" +
     "    xor %rax, " + reg + "\n" +
-    "    mov $" + tostring(MIX1) + ", %rax\n" +
+    "    mov $" + MIX1 as str + ", %rax\n" +
     "    imul %rax, " + reg + "\n" +
     "    mov " + reg + ", %rax\n" +
     "    shr $27, %rax\n" +
     "    xor %rax, " + reg + "\n" +
-    "    mov $" + tostring(MIX2) + ", %rax\n" +
+    "    mov $" + MIX2 as str + ", %rax\n" +
     "    imul %rax, " + reg + "\n" +
     "    mov " + reg + ", %rax\n" +
     "    shr $31, %rax\n" +
@@ -534,7 +534,7 @@ def mix8(reg: str) -> str {
 def hash_text() -> str {
     "y_obf_hash:\n" +
     "    mov %rcx, %r8\n" +
-    "    mov $" + tostring(HASH_DOMAIN) + ", %rax\n" +
+    "    mov $" + HASH_DOMAIN as str + ", %rax\n" +
     "    xor %rax, %r8\n" +
     mix8("%r8") +
     "    or $1, %r8\n" +
@@ -877,7 +877,7 @@ def lazy_text(key: long, key_file: str, key_fd: long, anti_debug: bool, path_key
 "y_obf_mac_e:\n" +
     key_text(key, key_file) +
     "    mov %rcx, %rax\n" +
-    "    mov $" + tostring(MAC_DOMAIN) + ", %rdx\n" +
+    "    mov $" + MAC_DOMAIN as str + ", %rdx\n" +
     "    xor %rdx, %rax\n" +
     "    mov %rax, %rcx\n" +
     "    call y_obf_hash\n" +

@@ -66,7 +66,7 @@ def model(x: float, which: long, c: [float], sk: [float], skl: [float], ck: [flo
     if (x != x || math.is_inf(x)) { return 0.0 / 0.0; };
     if (x >= 0.0 - c[5] && x <= c[5]) { return sc(x)[which]; };
     let n = math.floor(x * c[0] + 0.5);
-    let ni = math.to_int(n);
+    let ni = n as long;
     let p1 = n * c[1];
     let p1t = n * c[2];
     let p2 = n * c[3];
@@ -102,7 +102,7 @@ def gen(stage: str) -> str {
                 3.141592653589793, 100.0, -100.0, 1e6, 1e-6, 6.283185307179586]) {
             let want = if (which == 0) { math.sin(x) } else { math.cos(x) };
             let got = model(x, which, cs, sin_k, sin_kl, cos_k, cos_kl);
-            if (math.fabs(got - want) > 4e-16 * math.fmax(1.0, math.fabs(want))) { mgen.die("sin/cos: the model disagrees at " + tostring(x)); };
+            if (math.fabs(got - want) > 4e-16 * math.fmax(1.0, math.fabs(want))) { mgen.die("sin/cos: the model disagrees at " + x as str); };
         };
     };
 
@@ -129,13 +129,13 @@ def gen(stage: str) -> str {
     let CK: [str] = [];
     let CKL: [str] = [];
     let j = 0;
-    while (j <= NS) { SK += mgen.add(t, "sk" + tostring(j), sin_k[j]); j += 1; };
+    while (j <= NS) { SK += mgen.add(t, "sk" + j as str, sin_k[j]); j += 1; };
     j = 0;
-    while (j <= NS) { SKL += mgen.add(t, "skl" + tostring(j), sin_kl[j]); j += 1; };
+    while (j <= NS) { SKL += mgen.add(t, "skl" + j as str, sin_kl[j]); j += 1; };
     j = 0;
-    while (j <= NC) { CK += mgen.add(t, "ck" + tostring(j), cos_k[j]); j += 1; };
+    while (j <= NC) { CK += mgen.add(t, "ck" + j as str, cos_k[j]); j += 1; };
     j = 0;
-    while (j <= NC) { CKL += mgen.add(t, "ckl" + tostring(j), cos_kl[j]); j += 1; };
+    while (j <= NC) { CKL += mgen.add(t, "ckl" + j as str, cos_kl[j]); j += 1; };
 
     // The shared body, ysincos_go: %r11 is 0 for sin and 1 for cos, %r10 is n.
     // Inside it: xmm9 x, xmm10 nf, xmm11 p1, xmm12 p1t, xmm13 p2, xmm14 p2t,

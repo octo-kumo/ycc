@@ -59,7 +59,7 @@ def ck(name: str, ok: bool, detail: str) -> bool {
 
 // ck_eq(name, got, want) -> bool
 def ck_eq(name: str, got: long, want: long) -> bool {
-    ck(name, got == want, "got " + tostring(got) + ", want " + tostring(want))
+    ck(name, got == want, "got " + got as str + ", want " + want as str)
 };
 
 // ck_near(name, got, want, tol) -> bool -- for a quantity with a tolerance,
@@ -67,8 +67,8 @@ def ck_eq(name: str, got: long, want: long) -> bool {
 def ck_near(name: str, got: long, want: long, tol: long) -> bool {
     let d = got - want;
     if (d < 0) { d = 0 - d };
-    ck(name, d <= tol, "got " + tostring(got) + ", want " + tostring(want)
-        + " +/- " + tostring(tol) + " (off by " + tostring(d) + ")")
+    ck(name, d <= tol, "got " + got as str + ", want " + want as str
+        + " +/- " + tol as str + " (off by " + d as str + ")")
 };
 
 // ck_str(name, got, want) -> bool
@@ -80,7 +80,7 @@ def ck_near(name: str, got: long, want: long, tol: long) -> bool {
 def ck_str(name: str, got: str, want: str) -> bool {
     let same = got == want;
     if same {
-        ck(name, true, tostring(got.length) + " chars")
+        ck(name, true, got.length as str + " chars")
     } else {
         ck(name, false, "got " + got + ", want " + want)
     }
@@ -89,7 +89,7 @@ def ck_str(name: str, got: str, want: str) -> bool {
 // ck_bytes(name, got, want) -> bool -- a `[byte]`, which `ck_eq` cannot take.
 def ck_bytes(name: str, got: [byte], want: [byte]) -> bool {
     let same = got == want;
-    let detail = tostring(got.length) + " B, want " + tostring(want.length) + " B";
+    let detail = got.length as str + " B, want " + want.length as str + " B";
     if (!same) {
         // The shared prefix, and then the first byte that differs -- but only
         // while BOTH arrays still have a byte there. Reporting the difference
@@ -101,15 +101,15 @@ def ck_bytes(name: str, got: [byte], want: [byte]) -> bool {
         let i = 0;
         while (i < got.length && i < want.length && got[i] == want[i]) { i = i + 1 };
         if (i >= got.length) {
-            detail = detail + "; want is " + tostring(want.length - i)
+            detail = detail + "; want is " + (want.length - i) as str
             + " byte(s) longer";
         } else {
             if (i >= want.length) {
-                detail = detail + "; got is " + tostring(got.length - i)
+                detail = detail + "; got is " + (got.length - i) as str
                 + " byte(s) longer";
             } else {
-                detail = detail + "; first difference at byte " + tostring(i)
-                + ": got " + tostring(got[i]) + ", want " + tostring(want[i])
+                detail = detail + "; first difference at byte " + i as str
+                + ": got " + got[i] as str + ", want " + want[i] as str
             }
         }
     };
@@ -123,7 +123,7 @@ def failures() -> long { n_failed };
 // The return value is what a `check=` command exits on.
 def report() -> long {
     print("");
-    print(tostring(n_checks - n_failed) + " of " + tostring(n_checks)
+    print((n_checks - n_failed) as str + " of " + n_checks as str
         + " checks passed");
     if (n_failed > 0) { 1 } else { 0 }
 };

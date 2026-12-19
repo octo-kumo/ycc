@@ -27,7 +27,7 @@ import yt;
 import yc;
 import fzdata;
 
-def jobs() -> long { yt.num(yt.env("YJOBS", tostring(cpus())), cpus()) };
+def jobs() -> long { yt.num(yt.env("YJOBS", cpus() as str), cpus()) };
 
 def cpus() -> long {
     let n = 0;
@@ -39,7 +39,7 @@ def cpus() -> long {
 
 def secs_since(t0: long) -> str {
     let s = (clock_us() - t0) / 1000000;
-    tostring(s / 60) + "m" + (if (s % 60 < 10) { "0" } else { "" }) + tostring(s % 60) + "s"
+    (s / 60) as str + "m" + (if (s % 60 < 10) { "0" } else { "" }) + (s % 60) as str + "s"
 };
 
 def median(xs: [long]) -> long {
@@ -50,22 +50,22 @@ def median(xs: [long]) -> long {
 };
 
 def fmt1(v: float) -> str {
-    let t = tolong(math.round(v * 10.0))!;
+    let t = (math.round(v * 10.0) to long)!;
     let neg = t < 0;
     if (neg) { t = 0 - t; };
-    (if (neg) { "-" } else { "" }) + tostring(t / 10) + "." + tostring(t % 10)
+    (if (neg) { "-" } else { "" }) + (t / 10) as str + "." + (t % 10) as str
 };
 
 def fmt2(v: float) -> str {
-    let t = tolong(math.round(v * 100.0))!;
+    let t = (math.round(v * 100.0) to long)!;
     let neg = t < 0;
     if (neg) { t = 0 - t; };
-    (if (neg) { "-" } else { "" }) + tostring(t / 100) + "." + (if (t % 100 < 10) { "0" } else { "" }) + tostring(t % 100)
+    (if (neg) { "-" } else { "" }) + (t / 100) as str + "." + (if (t % 100 < 10) { "0" } else { "" }) + (t % 100) as str
 };
 
 def pct(base: long, new: long) -> str {
     if (base == 0) { return "?"; };
-    let d = 100.0 * (tofloat(new)! - tofloat(base)!) / tofloat(base)!;
+    let d = 100.0 * ((new to float)! - (base to float)!) / (base to float)!;
     (if (d >= 0.0) { "+" } else { "" }) + fmt2(d) + "%"
 };
 
@@ -104,7 +104,7 @@ def diff_one(base: str, new: str, f: str) -> str {
     let en = yc.compile(new, [], f, d + "/new", to);
     let out = "";
     if (eb.code != en.code || eb.out != en.out) {
-        out = "B DIFF compile   " + name + " (exit " + tostring(eb.code) + " -> " + tostring(en.code) + ")\n    -"
+        out = "B DIFF compile   " + name + " (exit " + eb.code as str + " -> " + en.code as str + ")\n    -"
             + yt.clip(eb.out, 300) + "\n    +" + yt.clip(en.out, 300);
     } else if (eb.code == 0 && !yt.same_file(d + "/base", d + "/new")) {
         if (name == "src/y/ycc.y") {
@@ -121,7 +121,7 @@ def diff_one(base: str, new: str, f: str) -> str {
                 c.timeout = 10;
                 c.mem_kb = yc.PROG_MEM_KB;
                 let r = yt.run(c);
-                r.out + "exit " + tostring(r.code)
+                r.out + "exit " + r.code as str
             };
             let ob = go(d + "/base");
             let on = go(d + "/new");
@@ -165,7 +165,7 @@ def corpus_diff(base: str, new: str, files: [str], n: [long]) -> str {
     n[0] = fl.length;
     n[1] = code;
     n[2] = behavior;
-    out += tostring(fl.length) + " programs: " + tostring(code) + " compile to different code, " + tostring(behavior)
+    out += fl.length as str + " programs: " + code as str + " compile to different code, " + behavior as str
         + " compile or behave differently";
     join(out, "\n")
 };
@@ -231,8 +231,8 @@ def bench(base: str, new: str, rounds: long, self_too: bool) -> str {
     let ratios: [float] = [];
     let notes: [str] = [];
     def add(key: str, b: long, n: long, scored: bool) {
-        rows += key + "\t" + tostring(b) + "\t" + tostring(n);
-        if (scored) { ratios += if (n > 0) { tofloat(b)! / tofloat(n)! } else { 1.0 }; };
+        rows += key + "\t" + b as str + "\t" + n as str;
+        if (scored) { ratios += if (n > 0) { (b to float)! / (n to float)! } else { 1.0 }; };
     };
     foreach (src in bench_progs(self_too)) {
         let nm = name_of(src);
@@ -266,13 +266,13 @@ def bench(base: str, new: str, rounds: long, self_too: bool) -> str {
         let km = w[0].split(":");
         let b = yt.num(w[1], 0);
         let n = yt.num(w[2], 0);
-        let better = if (b > 0) { 100.0 * tofloat(b - n)! / tofloat(b)! } else { 0.0 };
-        out += km[0].pad_right(10) + " " + km[1].pad_right(12) + " " + tostring(b).pad_left(14) + " " + tostring(n).pad_left(14)
+        let better = if (b > 0) { 100.0 * ((b - n) to float)! / (b to float)! } else { 0.0 };
+        out += km[0].pad_right(10) + " " + km[1].pad_right(12) + " " + (b as str).pad_left(14) + " " + (n as str).pad_left(14)
             + "   " + (if (better >= 0.0) { "+" } else { "" }) + fmt1(better) + "%";
     };
     let s = 0.0;
     foreach (r in ratios) { s = s + math.log(r); };
-    let score = if (ratios.length > 0) { 100.0 * math.exp(s / tofloat(ratios.length)!) } else { 100.0 };
+    let score = if (ratios.length > 0) { 100.0 * math.exp(s / (ratios.length to float)!) } else { 100.0 };
     out += "";
     out += "SCORE: " + fmt2(score) + "   (100 = base, >100 = the new build is better overall)";
     join(notes + out, "\n")
@@ -296,7 +296,7 @@ def main_bench(av: [str]) -> long {
     let rounds = if (av.length > 2) { yt.num(av[2], 5) } else { 5 };
     print("base:  " + yc.abs_path(av[0]));
     print("new:   " + yc.abs_path(av[1]));
-    print("runs:  every time from " + tostring(rounds) + " or more pairs of runs, base and new back to back (median per side); all metrics lower-is-better\n");
+    print("runs:  every time from " + rounds as str + " or more pairs of runs, base and new back to back (median per side); all metrics lower-is-better\n");
     let r = bench(av[0], av[1], rounds, yt.env("BENCH_SELF", "1") != "0");
     print(r);
     if (yt.env("BENCH_PROFILE", "1") != "0") {
@@ -334,20 +334,20 @@ def main_bench_run(av: [str]) -> long {
             eputs("bench: ycc failed on " + src);
             return 1;
         };
-        print(nm + "\tcompile_us\t" + tostring(c));
-        print(nm + "\tbinary_bytes\t" + tostring(yt.size(bin)));
+        print(nm + "\tcompile_us\t" + c as str);
+        print(nm + "\tbinary_bytes\t" + yt.size(bin) as str);
         let asm = yt.exe([ycc, "--gc=auto", "--emit=asm", src]).out;
-        print(nm + "\tasm_bytes\t" + tostring(asm.length));
+        print(nm + "\tasm_bytes\t" + asm.length as str);
         if (nm == "self") {
-            print("self\tasm_lines\t" + tostring(yt.lines(asm).length));
-            print("self\theap_kb\t" + tostring(heap_kb(ycc, src, bin)));
+            print("self\tasm_lines\t" + yt.lines(asm).length as str);
+            print("self\theap_kb\t" + heap_kb(ycc, src, bin) as str);
         } else {
             let r = samples([bin], t);
             if (r < 0) {
                 eputs("bench: " + bin + " exited nonzero");
                 return 1;
             };
-            print(nm + "\trun_us\t" + tostring(r));
+            print(nm + "\trun_us\t" + r as str);
         };
     };
     fs.remove_all(t);
@@ -385,7 +385,7 @@ def main_bench_project(av: [str]) -> long {
             if (build.code != 0 || !build.out.contains("plan liba" + marker) ||
                 !build.out.contains("plan libb" + marker) || peak <= 0 || len(executable) == 0 ||
                 (phase == 1 && executable != prior)) {
-                eputs("project benchmark failed in round " + tostring(round + 1) + ": " + build.out);
+                eputs("project benchmark failed in round " + (round + 1) as str + ": " + build.out);
                 return 1;
             };
             elapsed[phase] += build.us;
@@ -403,8 +403,8 @@ def main_bench_project(av: [str]) -> long {
     print("project\tphase\twall_us\tpeak_rss_kib\tbinary_bytes");
     let phases = ["cold", "warm"];
     for phase in 0..len(phases) {
-        print("meta-app\t" + phases[phase] + "\t" + tostring(median(elapsed[phase])) + "\t" +
-            tostring(median(rss[phase])) + "\t" + tostring(median(sizes)));
+        print("meta-app\t" + phases[phase] + "\t" + median(elapsed[phase]) as str + "\t" +
+            median(rss[phase]) as str + "\t" + median(sizes) as str);
     };
     0
 };
@@ -414,7 +414,7 @@ def main_bench_project(av: [str]) -> long {
 // Instructions `cc` executes compiling `src` (cachegrind's I refs), or -1.
 def ir_count(cc: str, src: str) -> long {
     // one path length for every count: a count includes the work on the path
-    let dir = yt.scratch() + "/ir" + tostring(10000000 + yt.getpid() % 10000000);
+    let dir = yt.scratch() + "/ir" + (10000000 + yt.getpid() % 10000000) as str;
     fs.make_dirs(dir);
     let out = dir + "/bin";
     let c = yt.cmd(["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", cc, "--gc=auto", "-o", out, src]);
@@ -443,7 +443,7 @@ def bench_ir(base: str, new: str) -> str {
     if (!yt.have("valgrind")) { return "bench: valgrind not found"; };
     let st = stage(base, new);
     let progs = [yc.ROOT + "/src/y/ycc.y"] + bench_progs(false);
-    let res = yt.par_map(progs.length * 2, jobs(), (i: long) => tostring(ir_count(st[i % 2], progs[i / 2])));
+    let res = yt.par_map(progs.length * 2, jobs(), (i: long) => ir_count(st[i % 2], progs[i / 2]) as str);
     fs.remove_all(path.dirname(st[0]));
     let out = ["program".pad_right(14) + " " + "Ir_base".pad_left(15) + " " + "Ir_new".pad_left(15) + " " + "delta".pad_left(8)];
     let order: [long] = [];
@@ -453,8 +453,8 @@ def bench_ir(base: str, new: str) -> str {
         let a = yt.num(res[2 * i], -1);
         let b = yt.num(res[2 * i + 1], -1);
         let p = path.basename(progs[i]);
-        out += p.pad_right(14) + " " + (if (a < 0) { "-" } else { tostring(a) }).pad_left(15) + " "
-            + (if (b < 0) { "-" } else { tostring(b) }).pad_left(15) + " " + (if (a > 0 && b >= 0) { pct(a, b) } else { "?" }).pad_left(8);
+        out += p.pad_right(14) + " " + (if (a < 0) { "-" } else { a as str }).pad_left(15) + " "
+            + (if (b < 0) { "-" } else { b as str }).pad_left(15) + " " + (if (a > 0 && b >= 0) { pct(a, b) } else { "?" }).pad_left(8);
     };
     join(out, "\n")
 };
@@ -513,7 +513,7 @@ def prof_one(cc: str, src: str) -> str {
         yt.run(c);
         let t = ir_table(d + "/cg.out");
         let rows: [str] = [];
-        foreach (k in keys(t)) { rows += k + "\t" + tostring(t[k]!); };
+        foreach (k in keys(t)) { rows += k + "\t" + t[k]! as str; };
         out = join(rows, "\n");
     };
     fs.remove_all(d);
@@ -539,8 +539,8 @@ def profile(base: str, new: str) -> str {
             let w = l.split("\t");
             if (w.length == 2) { n[w[0]] = yt.num(w[1], 0); };
         };
-        let bt = if ("TOTAL" in b) { tostring(b["TOTAL"]!) } else { "-" };
-        let nt = if ("TOTAL" in n) { tostring(n["TOTAL"]!) } else { "-" };
+        let bt = if ("TOTAL" in b) { b["TOTAL"]! as str } else { "-" };
+        let nt = if ("TOTAL" in n) { n["TOTAL"]! as str } else { "-" };
         let d = if ("TOTAL" in b && "TOTAL" in n && b["TOTAL"]! > 0) { "  " + pct(b["TOTAL"]!, n["TOTAL"]!) } else { "" };
         out += "";
         out += "--- " + name_of(progs[p]) + "   total Ir: base " + bt + ", new " + nt + d;
@@ -557,8 +557,8 @@ def profile(base: str, new: str) -> str {
         let ranked = fns.sorted((x: str, y: str) => weight(y) - weight(x));
         for i in 0..(if (ranked.length > 8) { 8 } else { ranked.length }) {
             let k = ranked[i];
-            out += "  " + k.pad_right(20) + " " + (if (k in b) { tostring(b[k]!) } else { "-" }).pad_left(14) + " "
-                + (if (k in n) { tostring(n[k]!) } else { "-" }).pad_left(14) + " "
+            out += "  " + k.pad_right(20) + " " + (if (k in b) { b[k]! as str } else { "-" }).pad_left(14) + " "
+                + (if (k in n) { n[k]! as str } else { "-" }).pad_left(14) + " "
                 + (if (k in b && k in n && b[k]! > 0) { pct(b[k]!, n[k]!) } else { "n/a" }).pad_left(10);
         };
     };
@@ -630,13 +630,13 @@ def main_check(av: [str]) -> long {
         b.merge = true;
         b.timeout = 0;
         b.out = log + "/" + file;
-        b.env = ["YJOBS=" + tostring(cj)];
+        b.env = ["YJOBS=" + cj as str];
         yt.start(b)
     };
     let ir = bg(["bench-ir", st[0], st[1]], "compile_ir.log");
     let prof = bg(["profile", st[0], st[1]], "profile.log");
     t0 = clock_us();
-    let s = yt.cmd([yt.self_exe(), "-j", tostring(sj)]);
+    let s = yt.cmd([yt.self_exe(), "-j", sj as str]);
     s.merge = true;
     s.timeout = 0;
     s.out = log + "/tests.log";
@@ -676,7 +676,7 @@ def main_check(av: [str]) -> long {
     foreach (l in yt.lines(yt.read(log + "/profile.log"))) {
         if (l.starts_with("--- ")) { print("    " + l[4:]); };
     };
-    print("\n== 3/3 time (ytest bench: " + tostring(rounds) + " or more pairs of runs per row)");
+    print("\n== 3/3 time (ytest bench: " + rounds as str + " or more pairs of runs per row)");
     t0 = clock_us();
     let b = bench(st[0], st[1], rounds, true);
     yt.write(log + "/timing.log", b);
@@ -738,7 +738,7 @@ def main_fuzz(av: [str]) -> long {
     let out = yc.abs_path(yt.env("FUZZ_OUT", "_check/fuzz"));
     fs.make_dirs(out);
     // three levels down, like test/y/native: the corpus's relative imports resolve
-    let w = yc.ROOT + "/test/fuzz/work." + tostring(yt.getpid());
+    let w = yc.ROOT + "/test/fuzz/work." + yt.getpid() as str;
     fs.make_dirs(w);
     if (yc.compile(yc.YCC, [], yc.ROOT + "/test/fuzz/mutate.y", w + "/mutate", 300).code != 0) {
         print("fuzz: cannot build mutate.y");
@@ -749,12 +749,12 @@ def main_fuzz(av: [str]) -> long {
     let n = corpus.length;
     let seen: {str => bool} = {};
     let found = 0;
-    print("fuzz: " + tostring(iter) + " inputs, seed " + tostring(seed) + ", corpus " + tostring(n) + " files, findings in " + out);
+    print("fuzz: " + iter as str + " inputs, seed " + seed as str + ", corpus " + n as str + " files, findings in " + out);
     for i in 1..iter + 1 {
         let rng = seed * 1000003 + i;
         let a = corpus[((rng * 7919) % n + n) % n];
         let b = corpus[((rng * 104729 + 17) % n + n) % n];
-        if (yt.exe([w + "/mutate", a, b, tostring(rng), w + "/in.y"]).code == 0) {
+        if (yt.exe([w + "/mutate", a, b, rng as str, w + "/in.y"]).code == 0) {
             let y = fz_compile(yc.YCC, w + "/in.y", w + "/y.bin");
             let c = fz_compile(yc.CYCC, w + "/in.y", w + "/c.bin");
             let kind = if (y.code >= 124 || c.code >= 124) { "crash" } else { "" };
@@ -779,21 +779,21 @@ def main_fuzz(av: [str]) -> long {
                     let col = key.index_of(": ");
                     if (col > 0 && yt.num(key[0:key.index_of(":")], -1) >= 0) { key = key[col + 2:]; };
                 };
-                let sig = kind + ":" + tostring(y.code) + ":" + tostring(c.code) + ":" + key;
+                let sig = kind + ":" + y.code as str + ":" + c.code as str + ":" + key;
                 if (!(sig in seen)) {
                     seen[sig] = true;
                     found += 1;
-                    let f = out + "/" + kind + "-" + tostring(seed) + "-" + tostring(i);
+                    let f = out + "/" + kind + "-" + seed as str + "-" + i as str;
                     fs.copy(w + "/in.y", f + ".y");
-                    yt.write(f + ".txt", "seed: mutate " + a + " " + b + " " + tostring(rng) + "\nycc rc=" + tostring(y.code) + "\n" + y.out
-                        + "\ncycc rc=" + tostring(c.code) + "\n" + c.out + "\n");
-                    print(kind + ": " + f + ".y (ycc rc=" + tostring(y.code) + ", cycc rc=" + tostring(c.code) + ") " + yt.clip(key, 100));
+                    yt.write(f + ".txt", "seed: mutate " + a + " " + b + " " + rng as str + "\nycc rc=" + y.code as str + "\n" + y.out
+                        + "\ncycc rc=" + c.code as str + "\n" + c.out + "\n");
+                    print(kind + ": " + f + ".y (ycc rc=" + y.code as str + ", cycc rc=" + c.code as str + ") " + yt.clip(key, 100));
                 };
             };
         };
     };
     fs.remove_all(w);
-    print("fuzz: " + tostring(found) + " distinct finding(s)");
+    print("fuzz: " + found as str + " distinct finding(s)");
     if (found == 0) { 0 } else { 1 }
 };
 
@@ -830,7 +830,7 @@ def main_fmt(av: [str]) -> long {
             fs.remove_file(f + ".fmt");
         };
     };
-    print("fmt: " + tostring(n) + " file(s) rewritten");
+    print("fmt: " + n as str + " file(s) rewritten");
     0
 };
 
@@ -848,7 +848,7 @@ def main_fmt_check(av: [str]) -> long {
         if (l.starts_with("checked ")) { sum = l; };
     };
     if (bad.length > 0) {
-        print("FAIL     idempotence: " + tostring(bad.length) + " files");
+        print("FAIL     idempotence: " + bad.length as str + " files");
         foreach (l in bad) { print("            " + l); };
     } else {
         print("ok       idempotence -- " + sum);
@@ -869,7 +869,7 @@ def main_fmt_check(av: [str]) -> long {
         };
         fs.remove_file(x);
     };
-    print("ok       src/y fixed point -- " + tostring(same) + "/" + tostring(total) + " byte-identical, " + tostring(diffs) + " lines differ");
+    print("ok       src/y fixed point -- " + same as str + "/" + total as str + " byte-identical, " + diffs as str + " lines differ");
     print("");
     print(if (bad.length == 0) { "formatter: OK" } else { "formatter: FAILED" });
     if (bad.length == 0 && r.code == 0) { 0 } else { 1 }
@@ -907,13 +907,13 @@ def main_run_parity(av: [str]) -> long {
                 let y = go([ycc, "run", src]);
                 if (x.out == y.out && x.code == y.code) { same += 1; } else {
                     differ += 1;
-                    print("  DIFFERS " + base + "  exit " + tostring(x.code) + " vs " + tostring(y.code) + "  "
+                    print("  DIFFERS " + base + "  exit " + x.code as str + " vs " + y.code as str + "  "
                         + (if (x.out == y.out) { "stdout same" } else { "STDOUT DIFFERS" }));
                 };
             };
         };
     };
-    print("\n=== ycc run vs compile-and-execute: " + tostring(same) + " identical, " + tostring(differ) + " differ ===");
+    print("\n=== ycc run vs compile-and-execute: " + same as str + " identical, " + differ as str + " differ ===");
     if (differ == 0) { 0 } else { 1 }
 };
 
@@ -971,8 +971,8 @@ def main_meta_identity(av: [str]) -> long {
             };
         };
     };
-    print("\n=== meta identity: " + tostring(checked) + " block-free, import-free files; " + tostring(same) + " identical, "
-        + tostring(diffs.length) + " differing (" + tostring(skipped) + " skipped: has import/export/embed, so the dump differs) ===");
+    print("\n=== meta identity: " + checked as str + " block-free, import-free files; " + same as str + " identical, "
+        + diffs.length as str + " differing (" + skipped as str + " skipped: has import/export/embed, so the dump differs) ===");
     foreach (d in diffs[0:if (diffs.length > 10) { 10 } else { diffs.length }]) { print("  DIFFERS " + d); };
     if (diffs.length == 0) { 0 } else { 1 }
 };
@@ -987,7 +987,7 @@ def peak_kb(argv: [str]) -> long {
     let p = yt.start(c);
     let peak = 0;
     while (yt.alive(p)) {
-        foreach (l in yt.lines(yt.read("/proc/" + tostring(p.pid) + "/status"))) {
+        foreach (l in yt.lines(yt.read("/proc/" + p.pid as str + "/status"))) {
             if (l.starts_with("VmHWM:")) {
                 let v = yt.num(yt.words(l)[1], 0);
                 if (v > peak) { peak = v; };
@@ -1008,9 +1008,9 @@ def main_mem(av: [str]) -> long {
     let b = yt.tmp("mem");
     foreach (f in av[1:]) {
         print("== " + f);
-        print("compile " + tostring(peak_kb([ycc, f, "-o", b])) + " KB");
-        print("run     " + tostring(peak_kb([ycc, "run", f])) + " KB");
-        print("native  " + tostring(peak_kb([b])) + " KB");
+        print("compile " + peak_kb([ycc, f, "-o", b]) as str + " KB");
+        print("run     " + peak_kb([ycc, "run", f]) as str + " KB");
+        print("native  " + peak_kb([b]) as str + " KB");
     };
     0
 };

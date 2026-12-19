@@ -3,7 +3,7 @@ import b1 from "./b1.y";
 
 def cbytes(s: str) -> [byte] { let b = bytes(s); b += 0; b };
 
-def itoa(n: long) -> str { tostring(n) };
+def itoa(n: long) -> str { n as str };
 
 let keep: [long] = [0, 0];
 let gone: [long] = [0, 0];

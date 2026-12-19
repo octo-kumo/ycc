@@ -77,7 +77,7 @@ def vfs_upath(p: long) -> str {
         };
         let c = kernel.peek_va8(p + i);
         if (c == 0) { break; };
-        b += c;
+        b += c as byte;
         i = i + 1;
     };
     from_bytes(b)
@@ -176,7 +176,7 @@ def vfs_ino_path(ino: long) -> str {
                 let nl = yfs.yfs_u16(e);
                 let b: [byte] = [];
                 let k = 0;
-                while (k < nl) { b += kmem_byte(e + 8 + k); k = k + 1; };
+                while (k < nl) { b += kmem_byte(e + 8 + k) as byte; k = k + 1; };
                 found = from_bytes(b);
                 got = true;
             } else {
@@ -414,7 +414,7 @@ def file_getdents(obj: long, buf: long, len: long) -> long {
                 let nl = yfs.yfs_u16(e);
                 let b: [byte] = [];
                 let k = 0;
-                while (k < nl) { b += kmem_byte(e + 8 + k); k = k + 1; };
+                while (k < nl) { b += kmem_byte(e + 8 + k) as byte; k = k + 1; };
                 let ci = yfs.yfs_u32(e + 4);
                 nw = vfs_dirent(buf, w, len, ci, idx + 1, from_bytes(b), vfs_dtype(ci));
                 if (nw >= 0) {

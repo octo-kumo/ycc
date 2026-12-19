@@ -1,0 +1,78 @@
+// Generic collection and target overlays need declaration boundaries before
+// the parser can resolve type arguments. Return the first token NOT in the
+// declaration (the optional ';' is the caller's), or -1 for an unclosed group.
+import lexer from "./lexer.y";
+
+def scan_decl_end(ts: [Tok], start: long, kind: str, header: bool = false) -> long {
+    let fn = kind == "def";
+    let alias = kind == "type";
+    let binding = kind == "let" || kind == "const";
+    let depth = 0;
+    let angles = 0;
+    let body = false;
+    for i in start..len(ts) - 1 {
+        let t = ts[i];
+        if ((fn || alias) && depth == 0 && t.t == K.op) {
+            // A record in Box<{ x: T }> is neither a body nor the end of
+            // the alias. The lexer can combine closing angles and '='.
+            if (t.v == "<") { angles++; }
+            else if (angles > 0) {
+                let j = 0;
+                while (j < len(t.v) && t.v[j] == '>') { angles--; j++; };
+            };
+        };
+        if (t.t != K.punct) { continue; };
+        if (t.v == ";" && depth == 0) { return i; };
+        if (t.v == "(" || t.v == "[" || t.v == "{") {
+            if (fn && t.v == "{" && depth == 0 && angles == 0) {
+                // The return type can itself contain one or more records.
+                let prev = ts[i - 1].v;
+                body = !(prev == "->" || prev == "|" || prev == "*" || prev == "packed" || (i >= 2 && ts[i - 2].v == "bits"));
+                if (body && header) { return i; };
+            };
+            depth++;
+        } else if (t.v == ")" || t.v == "]" || t.v == "}") {
+            depth--;
+            if (depth < 0) { return -1; };
+            if (depth != 0 || angles != 0 || t.v != "}") { continue; };
+            if (body || kind == "export") { return i + 1; };
+            let next = ts[i + 1];
+            if (alias && !(next.t == K.op && (next.v == "?" || next.v == "|" || next.v == "->"))) {
+                return i + 1;
+            };
+            if (binding) {
+                // As in parse_expr, continuations win over a separator,
+                // even through comments and across line breaks.
+                if (next.t == K.op || (next.t == K.kw && (next.v == "else" || next.v == "in"))) { continue; };
+                if (next.t == K.id && (next.v == "as" || next.v == "to")) { continue; };
+                if (next.t == K.punct && (next.v == "(" || next.v == "[" || next.v == "{" || next.v == ":")) { continue; };
+                return i + 1;
+            };
+        };
+    };
+    if (fn || depth != 0) { -1 } else { len(ts) - 1 }
+};
+
+// The `=` in `convert S to T = f`, not a call of a function named
+// `convert` followed by an ordinary `to`. Also used on editor tokens.
+def scan_conversion_eq(ts: [Tok], start: long) -> long {
+    let depth = 0;
+    let directed = false;
+    for i in start + 1..len(ts) {
+        let t = ts[i];
+        if (t.t == K.punct) {
+            if (t.v == ";" && depth == 0) { return -1; };
+            if (t.v == "(" || t.v == "[" || t.v == "{") { depth++; }
+            else if (t.v == ")" || t.v == "]" || t.v == "}") {
+                if (depth == 0) { return -1; };
+                depth--;
+            };
+        } else if (depth == 0) {
+            if (t.t == K.id && t.v == "to") { directed = true; };
+            if (t.t == K.op && t.v == "=") { return directed ? i : -1; };
+        };
+    };
+    -1
+};
+
+export { scan_decl_end, scan_conversion_eq };

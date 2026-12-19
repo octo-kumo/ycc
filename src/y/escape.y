@@ -39,6 +39,7 @@ let ex_dof: [long] = [];
 let T_UNK: Type = { k: K.tunk };
 let T_LONG: Type = { k: K.tlong };
 let T_FLOAT: Type = { k: K.tfloat };
+let T_BOOL: Type = { k: K.tbool };
 let T_STR: Type = { k: K.tstr };
 let T_OPT: Type = { k: K.topt };
 
@@ -98,25 +99,25 @@ def ety(node: Node) -> Type {
     let k = node.k;
     let unk = T_UNK;
     if (k == K.id) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         types.bind_type(leaf.v)
     } else if (k == K.num) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         if (index_of(leaf.v, ".") >= 0) { T_FLOAT } else { T_LONG }
     } else if (k == K.dot) {
-        let dot: Dot = node;
+        let dot = node as Dot;
         let ot = types.unfold(self(dot.obj));
         if (dot.key == "length" && (ot.k == K.tarr || ot.k == K.tarrfix || ot.k == K.tstr)) {
             T_LONG
         } else { esc_field_of(ot, dot.key) }
     } else if (k == K.index) {
-        let ix: Index = node;
+        let ix = node as Index;
         let at = types.unfold(self(ix.arr));
         if (at.k == K.tarr) {
-            let a: TOf = at;
+            let a = at as TOf;
             a.of
         } else if (at.k == K.tarrfix) {
-            let a: TFix = at;
+            let a = at as TFix;
             a.of
         } else if (at.k == K.tstr) {
             T_LONG
@@ -125,25 +126,33 @@ def ety(node: Node) -> Type {
         } else { unk }
     } else if (k == K.str) {
         T_STR
+    } else if (k == K.bool) {
+        T_BOOL
+    } else if (k == K.cast) {
+        let conv = node as Narrow;
+        conv.typ
+    } else if (k == K.convert) {
+        T_OPT
     } else if (k == K.bin) {
-        let b: Bin = node;
+        let b = node as Bin;
         if (b.op == "+") {
             let lt = self(b.l);
             if (lt.k == K.tunk) { self(b.r) } else { lt }
         } else { unk }
     } else if (k == K.deref) {
-        let w: Wrap = node;
+        let w = node as Wrap;
         let pt = types.unfold(self(w.e));
         if (pt.k == K.tptr) {
-            let p: TPtr = pt;
+            let p = pt as TPtr;
             p.to
         } else { unk }
     } else if (k == K.call) {
-        let call: Call = node;
+        let call = node as Call;
         let callee = call.callee;
         if (callee.k == K.id) {
-            let leaf: Leaf = callee;
+            let leaf = callee as Leaf;
             let n = leaf.v;
+            if (types.numeric_arity(n) != 0) { return types.heap_type(call.line, call.col, K.call); };
             if (n == "len" || n == "ord" || n == "byte_at" || n == "index_of" || n == "last_index_of" || n == "clock_us"
                 || n == "time_us" || n == "heap_used" || n == "wait_pid" || n == "sizeof" || n == "offsetof" || n == "is_some"
                 || n == "ptr_addr" || n == "syscall" || n == "os_call" || n == "opt$test" || n == "mod" || n == "print"
@@ -153,12 +162,12 @@ def ety(node: Node) -> Type {
             } else {
                 let ft = types.unfold(types.bind_type(n));
                 if (ft.k == K.tfunc) {
-                    let f: TFunc = ft;
+                    let f = ft as TFunc;
                     f.ret
                 } else { unk }
             }
         } else if (callee.k == K.dot) {
-            let dot: Dot = callee;
+            let dot = callee as Dot;
             if (types.unfold(self(dot.obj)).k == K.tstr) {
                 types.str_method(dot.key).ret
             } else { unk }
@@ -219,15 +228,22 @@ def es_root(es: ESt, node: Node, v: long) -> void {
     let go = true;
     while (go) {
         if (n.k == K.dot) {
-            let d: Dot = n;
+            let d = n as Dot;
             n = d.obj;
         } else if (n.k == K.index) {
-            let x: Index = n;
+            let x = n as Index;
             n = x.arr;
+        } else if (n.k == K.cast || n.k == K.convert || n.k == K.narrow) {
+            let conv = n as Narrow;
+            n = conv.e;
+        } else if (n.k == K.call) {
+            let call = n as Call;
+            if (!is_named(call.callee, "unwrap") || len(call.args) != 1) { break; };
+            n = call.args[0];
         } else { go = false; };
     };
     if (n.k == K.id) {
-        let leaf: Leaf = n;
+        let leaf = n as Leaf;
         es_join(es, leaf.v, evp(0, evs(v) | evc(v)));
     };
 };
@@ -317,7 +333,7 @@ def es_alloc(es: ESt) -> long {
 def es_fnval(es: ESt, arg: Node, av: long, node: Node) -> void {
     if (arg.k == K.func) {
     } else if (arg.k == K.id && fx_named(es, arg) >= 0) {
-        let leaf: Leaf = arg;
+        let leaf = arg as Leaf;
         let fi = fx_named(es, arg);
         es.calls += fi;
         fx_need(fi);
@@ -341,7 +357,7 @@ def es_fnval(es: ESt, arg: Node, av: long, node: Node) -> void {
 
 // The summary a name not bound in the scope names, or -1.
 def fx_named(es: ESt, node: Node) -> long {
-    let leaf: Leaf = node;
+    let leaf = node as Leaf;
     if (es_local(es, leaf.v) >= 0) { -1 } else { parser.nameix_get(ex_ix, leaf.v) }
 };
 
@@ -370,6 +386,16 @@ def ev_list(es: ESt, xs: [Node]) -> [long] {
         out += ev(es, xs[i]);
         i++;
     };
+    out
+};
+
+// Mutations take effect in source order. Effect summaries, however, refer
+// to parameter indices, so keep each abstract value in its bound slot.
+def ev_arguments(es: ESt, call: Call) -> [long] {
+    if (len(call.order) == 0) { return ev_list(es, call.args); };
+    let out: [long] = [];
+    for i in 0..len(call.args) { out += 0; };
+    foreach (slot in call.order) { out[slot] = ev(es, call.args[slot]); };
     out
 };
 
@@ -417,6 +443,46 @@ def ev_return(es: ESt, node: Node, v: long) -> void {
     };
 };
 
+// The payload, independent of a checked conversion's option box.
+def cast_alloc(dst: Type, src: Type) -> bool {
+    if (dst.k == K.tstr) { return types.output_alloc("puts", src); };
+    if (dst.k == K.tbigint) { return src.k != K.tbigint && src.k != K.tunion; };
+    if (dst.k == K.tunion || dst.k == K.trec) { return src.k == K.tunk || !types.teq(src, dst); };
+    false
+};
+
+// The lifetime and heap reports have the checker's position index. The
+// region walk below runs without it too, so it obtains the source via ety.
+def conversion_alloc(n: Narrow) -> bool {
+    if (n.k == K.convert) { return true; };
+    let dst = types.unfold(n.typ);
+    if (plain(dst)) { return false; };
+    cast_alloc(dst, types.unfold(types.heap_type(n.e.line, n.e.col, n.e.k)))
+};
+
+def ev_conversion(es: ESt, n: Narrow) -> long {
+    let v = ev(es, n.e);
+    if (plain(n.typ)) {
+        // Unwrapping a checked scalar cannot retain its box or input.
+        if (n.k == K.convert) { return evp(es_alloc(es), 0); };
+        return ev0();
+    };
+    let src = types.unfold(ety(n.e));
+    let dst = types.unfold(n.typ);
+    let fresh = if (cast_alloc(dst, src)) { es_alloc(es) } else { 0 };
+    // Formatting and numeric promotion produce independent values. A
+    // union projection can instead alias either the box or its contents.
+    if ((dst.k == K.tstr || dst.k == K.tbigint) && src.k != dst.k && src.k != K.tunion && src.k != K.tunk) {
+        v = ev0();
+    } else if (src.k == K.tunion || src.k == K.tunk) {
+        let reach = evs(v) | evc(v);
+        v = evp(reach, reach);
+    };
+    if (n.k == K.convert) { return evp(es_alloc(es), fresh | evs(v) | evc(v)); };
+    if (dst.k == K.tunion) { return evp(fresh | evs(v), evs(v) | evc(v)); };
+    evp(fresh | evs(v), evc(v))
+};
+
 def ev_node(es: ESt, node: Node) -> long {
     // a loop body that already failed is no candidate: nothing more to learn
     if (es.esc && !es.explicit) { return 0; };
@@ -426,7 +492,7 @@ def ev_node(es: ESt, node: Node) -> long {
     } else if (k == K.bstr || k == K.bignum) {
         evp(es_alloc(es), 0)
     } else if (k == K.id) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         let n = leaf.v;
         if (es_local(es, n) < 0 && parser.nameix_get(ex_ix, n) >= 0) {
             // a def as a value: whoever calls it, with whatever
@@ -434,19 +500,19 @@ def ev_node(es: ESt, node: Node) -> long {
             evp(es_alloc(es), 0)
         } else { es_name(es, n) }
     } else if (k == K.array) {
-        let a: ArrLit = node;
+        let a = node as ArrLit;
         let b = ev_all(ev_list(es, a.elems));
         evp(es_alloc(es), b)
     } else if (k == K.arrrep) {
-        let a: ArrRep = node;
+        let a = node as ArrRep;
         let v = ev(es, a.v);
         evp(es_alloc(es), evs(v) | evc(v))
     } else if (k == K.rec || k == K.map) {
-        let r: RecLit = node;
+        let r = node as RecLit;
         let b = ev_all(ev_list(es, r.vals));
         evp(es_alloc(es), b)
     } else if (k == K.bin) {
-        let b: Bin = node;
+        let b = node as Bin;
         let op = b.op;
         // `m[k] == none` and `!= none` test the entry without a box
         let cmpn = (op == "==" || op == "!=") && (is_named(b.l, "none") || is_named(b.r, "none"));
@@ -476,26 +542,26 @@ def ev_node(es: ESt, node: Node) -> long {
             evp(es_alloc(es), evs(l) | evc(l) | evs(r) | evc(r))
         }
     } else if (k == K.un) {
-        let u: Un = node;
+        let u = node as Un;
         let v = ev(es, u.e);
         if (u.op == "try") {
             ev_return(es, node, v);
             if (plain(ety(node))) { ev0() } else { evp(evc(v), evc(v)) }
         } else if (u.op == "defer" || u.op == "!" || (evs(v) | evc(v)) == 0) { ev0() } else { evp(es_alloc(es), 0) }
     } else if (k == K.addr) {
-        let w: Wrap = node;
+        let w = node as Wrap;
         let v = ev(es, w.e);
         evp(E_FRESH | E_GLOB | evs(v) | evc(v), evc(v))
     } else if (k == K.deref) {
-        let w: Wrap = node;
+        let w = node as Wrap;
         ev(es, w.e);
         if (plain(ety(node))) { ev0() } else { evp(E_GLOB, E_GLOB) }
     } else if (k == K.dot) {
-        let d: Dot = node;
+        let d = node as Dot;
         let o = ev(es, d.obj);
         if (plain(ety(node))) { ev0() } else if (d.key == "ptr") { evp(evs(o) | evc(o), evc(o)) } else { evp(evc(o), evc(o)) }
     } else if (k == K.index) {
-        let x: Index = node;
+        let x = node as Index;
         let nobox = es.nobox;
         es.nobox = false;
         let a = ev(es, x.arr);
@@ -510,23 +576,23 @@ def ev_node(es: ESt, node: Node) -> long {
         };
         if (at.k == K.tmap) { evp(es_alloc(es) | evc(a), evc(a)) } else if (plain(ety(node))) { ev0() } else { evp(evc(a), evc(a)) }
     } else if (k == K.slice) {
-        let x: Slice = node;
+        let x = node as Slice;
         // always a new array or string (native.y gen_slice)
         let a = ev(es, x.arr);
         ev(es, x.lo);
         ev(es, x.hi);
         evp(es_alloc(es), evc(a))
     } else if (k == K.call) {
-        let call: Call = node;
+        let call = node as Call;
         ev_call(es, call)
     } else if (k == K.func) {
-        let func: Func = node;
+        let func = node as Func;
         ev_lit(es, func, true);
         evp(es_alloc(es), 0)
     } else if (k == K.decl) {
-        let d: Decl = node;
+        let d = node as Decl;
         if (d.v.k == K.func) {
-            let func: Func = d.v;
+            let func = d.v as Func;
             es_bind(es, d.name, evp(E_FRESH, 0));
             ev_lit(es, func, false);
         } else {
@@ -535,7 +601,7 @@ def ev_node(es: ESt, node: Node) -> long {
         };
         ev0()
     } else if (k == K.assign) {
-        let a: Assign = node;
+        let a = node as Assign;
         let v = ev(es, a.v);
         if (es_local(es, a.name) >= 0) {
             es_join(es, a.name, v);
@@ -544,14 +610,14 @@ def ev_node(es: ESt, node: Node) -> long {
         };
         v
     } else if (k == K.block) {
-        let b: Block = node;
+        let b = node as Block;
         let last = ev0();
         let first = len(b.stmts);
         let i = 0;
         while (i < len(b.stmts)) {
             let stmt = b.stmts[i];
             if (stmt.k == K.un) {
-                let u: Un = stmt;
+                let u = stmt as Un;
                 if (u.op == "defer") {
                     if (i < first) { first = i; };
                     last = ev0();
@@ -566,24 +632,24 @@ def ev_node(es: ESt, node: Node) -> long {
         while (i > first) {
             i--;
             if (b.stmts[i].k == K.un) {
-                let u: Un = b.stmts[i];
+                let u = b.stmts[i] as Un;
                 if (u.op == "defer") { ev(es, u.e); };
             };
         };
         last
     } else if (k == K.kw_if) {
-        let f: If = node;
+        let f = node as If;
         ev(es, f.cond);
         let t = ev(es, f.then);
         if (f.has_else) { t | ev(es, f.els) } else { t }
     } else if (k == K.kw_while) {
-        let w: While = node;
+        let w = node as While;
         ev(es, w.cond);
         ev(es, w.body);
         es_loop(es, node);
         ev0()
     } else if (k == K.kw_for) {
-        let f: For = node;
+        let f = node as For;
         ev(es, f.init);
         ev(es, f.cond);
         ev(es, f.step);
@@ -591,27 +657,27 @@ def ev_node(es: ESt, node: Node) -> long {
         es_loop(es, node);
         ev0()
     } else if (k == K.kw_foreach) {
-        let f: Foreach = node;
+        let f = node as Foreach;
         let it = ev(es, f.iter);
         es_bind(es, f.name, evp(evc(it), evc(it)));
         ev(es, f.body);
         es_loop(es, node);
         ev0()
     } else if (k == K.forrange) {
-        let f: ForRange = node;
+        let f = node as ForRange;
         ev(es, f.lo);
         ev(es, f.hi);
         ev(es, f.body);
         es_loop(es, node);
         ev0()
     } else if (k == K.opassign) {
-        let o: OpAssign = node;
+        let o = node as OpAssign;
         ev_opassign(es, o);
         // Compound assignment is a value too: ir_push and similar builders
         // return their array with a final `a += item`.
         ev(es, o.tgt)
     } else if (k == K.incdec) {
-        let i: IncDec = node;
+        let i = node as IncDec;
         let old = ev(es, i.tgt);
         if (types.unfold(ety(i.tgt)).k == K.tbigint) {
             let a: OpAssign = { k: K.opassign, tgt: i.tgt, op: if (i.op == "++") { "+" } else { "-" },
@@ -620,7 +686,7 @@ def ev_node(es: ESt, node: Node) -> long {
             if (i.pre) { evp(es_alloc(es), 0) } else { old }
         } else { ev0() }
     } else if (k == K.idxassign) {
-        let a: IdxAssign = node;
+        let a = node as IdxAssign;
         let o = ev(es, a.arr);
         ev(es, a.idx);
         let v = ev(es, a.v);
@@ -632,20 +698,20 @@ def ev_node(es: ESt, node: Node) -> long {
         es_root(es, a.arr, v);
         v
     } else if (k == K.dotassign) {
-        let a: DotAssign = node;
+        let a = node as DotAssign;
         let o = ev(es, a.obj);
         let v = ev(es, a.v);
         es_store(es, evs(o), v, node);
         es_root(es, a.obj, v);
         v
     } else if (k == K.store) {
-        let s: Store = node;
+        let s = node as Store;
         ev(es, s.p);
         let v = ev(es, s.v);
         es_store(es, E_GLOB, v, node);
         v
     } else if (k == K.sliceassign) {
-        let a: SliceAssign = node;
+        let a = node as SliceAssign;
         let o = ev(es, a.arr);
         ev(es, a.lo);
         ev(es, a.hi);
@@ -655,19 +721,22 @@ def ev_node(es: ESt, node: Node) -> long {
         es_root(es, a.arr, v);
         ev0()
     } else if (k == K.rectest) {
-        let n: Narrow = node;
+        let n = node as Narrow;
         ev(es, n.e);
         ev0()
+    } else if (k == K.cast || k == K.convert) {
+        let n = node as Narrow;
+        ev_conversion(es, n)
     } else if (k == K.narrow) {
-        let n: Narrow = node;
+        let n = node as Narrow;
         let v = ev(es, n.e);
         // a cast copies when the layouts differ
         if ((evs(v) | evc(v)) == 0) { v } else { evp(evs(v) | es_alloc(es), evc(v)) }
     } else if (k == K.matchend) {
-        let m: MatchEnd = node;
+        let m = node as MatchEnd;
         ev(es, m.e)
     } else if (k == K.ret) {
-        let w: Wrap = node;
+        let w = node as Wrap;
         ev_return(es, node, ev(es, w.e));
         ev0()
     } else {
@@ -688,7 +757,7 @@ def ev_opassign(es: ESt, node: OpAssign) -> void {
         return;
     };
     if (tgt.k == K.id) {
-        let leaf: Leaf = tgt;
+        let leaf = tgt as Leaf;
         let n = leaf.v;
         if (!plain(t)) {
             let uk = types.unfold(t).k;
@@ -707,10 +776,10 @@ def ev_opassign(es: ESt, node: OpAssign) -> void {
         let tv = ev(es, tgt);
         let cont = E_GLOB;
         if (tgt.k == K.dot) {
-            let d: Dot = tgt;
+            let d = tgt as Dot;
             cont = evs(ev(es, d.obj));
         } else if (tgt.k == K.index) {
-            let x: Index = tgt;
+            let x = tgt as Index;
             cont = evs(ev(es, x.arr));
         };
         if (!plain(t)) {
@@ -768,7 +837,7 @@ def ev_apply(es: ESt, f: Fx, fname: str, args: [Node], avs: [long], node: Node) 
         if ((f.p & (bit | cbit)) != 0 && es.heap == 0) {
             let msg = "";
             if (es_want(es)) {
-                msg = if (es.mode == 0) { "hands memory to '" + edisp(fname) + "', which grows or stores into it" } else { "'" + edisp(fname) + "' may grow or store into its argument " + tostring(i + 1) + ", which was made outside the region" };
+                msg = if (es.mode == 0) { "hands memory to '" + edisp(fname) + "', which grows or stores into it" } else { "'" + edisp(fname) + "' may grow or store into its argument " + (i + 1) as str + ", which was made outside the region" };
             };
             let obj = 0;
             if ((f.p & bit) != 0) { obj = evs(avs[i]); };
@@ -785,7 +854,7 @@ def ev_call(es: ESt, call: Call) -> long {
     let callee = call.callee;
     let args = call.args;
     if (callee.k == K.dot) {
-        let dot: Dot = callee;
+        let dot = callee as Dot;
         let ok = types.unfold(ety(dot.obj)).k;
         let o = ev(es, dot.obj);
         let avs = ev_list(es, args);
@@ -826,11 +895,11 @@ def ev_call(es: ESt, call: Call) -> long {
         }
     } else if (callee.k != K.id) {
         let cv = ev(es, callee);
-        ev_list(es, args);
+        ev_arguments(es, call);
         es_fnval(es, callee, evp(evs(cv) | E_GLOB, 0), call);
         evp(E_FRESH | E_GLOB, E_FRESH | E_GLOB)
     } else {
-        let leaf: Leaf = callee;
+        let leaf = callee as Leaf;
         let n = leaf.v;
         if (n == "region$" || n == "region$auto") {
             ev_list(es, args);
@@ -843,7 +912,7 @@ def ev_call(es: ESt, call: Call) -> long {
         } else {
             // `m[k]!` and `is_some(m[k])` read the entry without a box
             if ((n == "unwrap" || n == "is_some") && len(args) == 1) { es.nobox = true; };
-            let avs = ev_list(es, args);
+            let avs = ev_arguments(es, call);
             es.nobox = false;
             if (es_local(es, n) >= 0) {
                 // a closure of the scope: walked where it was written
@@ -904,11 +973,17 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
         ev0()
     } else if (plain(ety(call))) {
         ev0()
+    } else if (types.numeric_arity(n) != 0) {
+        // Bigint comparisons return an operand. Only abs can also make a
+        // fresh result; bigint promotions were accounted for on each arg.
+        let b = ev_all(avs);
+        if (n == "abs") { b = b | es_alloc(es); };
+        evp(b, b)
     } else if (n == "ptr_from" || n == "jmp_at") {
         evp(E_GLOB | E_FRESH, E_GLOB | E_FRESH)
-    } else if (types.bind_kind(n) == "" && !(n == "trim" || n == "tostring" || n == "join" || n == "split" || n == "keys"
+    } else if (types.bind_kind(n) == "" && !(n == "trim" || n == "join" || n == "split" || n == "keys"
         || n == "values" || n == "bytes" || n == "from_bytes" || n == "range" || n == "typeof" || n == "#fmt" || n == "mutex"
-        || n == "sem" || n == "tofloat" || n == "tolong" || n == "chr")) {
+        || n == "sem" || n == "chr")) {
         // not a builtin this pass knows: anything
         es_fnval(es, call.callee, evp(E_GLOB, 0), call);
         evp(E_FRESH | E_GLOB, E_FRESH | E_GLOB)
@@ -966,12 +1041,18 @@ def fx_of_def(d: EDef, rec: bool) -> Fx {
     { g: es.g, p: es.p, r: r, a: es.a, cp: es.cp, why: es.why }
 };
 
-// A def written in assembly (`ndef`): its body is not here to read. It may
-// allocate and return what it is given; it keeps nothing.  `y_bytes_zero` is
-// the one audited exception: it returns a new pointer-free buffer and cannot
-// share anything with its scalar argument.
+// The std.math aliases of the word-only runtime helpers neither allocate
+// nor return references. Both lifetime analyses need this same boundary.
+def numeric_runtime(label: str) -> bool {
+    label in ["y_num_min", "y_num_max", "y_num_abs", "y_num_clamp", "y_num_fmin", "y_num_fmax", "y_num_fabs"]
+};
+
+// A ndef's body is not here to read. Unless audited, it may allocate
+// and return what it is given; it keeps nothing.
 def fx_ndef(label: str) -> Fx {
-    if (label == "y_bytes_zero") {
+    if (numeric_runtime(label)) {
+        { g: false, p: 0, r: 0, a: false, cp: 0, why: "" }
+    } else if (label == "y_bytes_zero") {
         { g: false, p: 0, r: E_FRESH, a: true, cp: 0, why: "" }
     } else {
         { g: false, p: 0, r: evp(E_FRESH | E_GLOB | E_PARAMS, E_FRESH | E_GLOB | E_PARAMS), a: true, cp: 0, why: "" }
@@ -991,7 +1072,7 @@ def wk(node: Node, what: long) -> void {
 
 def walk_kids(node: Node, what: long) -> void {
     if (node.k == K.func) {
-        let func: Func = node;
+        let func = node as Func;
         wk(func.body, what);
     } else {
         node_each_child(node, (child: Node) => wk(child, what));
@@ -1095,7 +1176,7 @@ def region_check(body: Node, explicit: bool) -> ESt {
 
 def is_named(node: Node, n: str) -> bool {
     if (node.k == K.id) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         leaf.v == n
     } else { false }
 };
@@ -1106,7 +1187,7 @@ def is_named(node: Node, n: str) -> bool {
 def esc_process_arg(node: Node) -> bool {
     if (node.k == K.func) { return true; };
     if (node.k == K.ret || node.k == K.kw_break || node.k == K.kw_continue) { return false; };
-    if (node.k == K.un) { let u: Un = node; if (u.op == "try") { return false; }; };
+    if (node.k == K.un) { let u = node as Un; if (u.op == "try") { return false; }; };
     let safe = true;
     node_each_child(node, (child: Node) => { if (!esc_process_arg(child)) { safe = false; }; });
     safe
@@ -1114,12 +1195,12 @@ def esc_process_arg(node: Node) -> bool {
 
 def esc_process_region(node: Node, bound: bool = true) -> bool {
     if (node.k != K.call) { return false; };
-    let c: Call = node;
+    let c = node as Call;
     if (!is_named(c.callee, "region$") || len(c.args) != 1 || c.args[0].k != K.block) { return false; };
-    let b: Block = c.args[0];
+    let b = c.args[0] as Block;
     if (len(b.stmts) == 0 || len(b.stmts) > 2 || b.stmts[0].k != K.call) { return false; };
     if (len(b.stmts) == 2 && b.stmts[1].k != K.void) { return false; };
-    let e: Call = b.stmts[0];
+    let e = b.stmts[0] as Call;
     let kind = types.bind_kind("exit");
     is_named(e.callee, "exit") && (!bound || kind == "intrinsic" || kind == "")
         && len(e.args) == 1 && esc_process_arg(e.args[0])
@@ -1127,7 +1208,7 @@ def esc_process_region(node: Node, bound: bool = true) -> bool {
 
 def check_regions(node: Node, top: bool = false) -> void {
     if (node.k == K.decl) {
-        let d: Decl = node;
+        let d = node as Decl;
         if (d.v.k == K.func && d.kind == "def") {
             let saved = ex_self;
             ex_self = d.name;
@@ -1135,7 +1216,7 @@ def check_regions(node: Node, top: bool = false) -> void {
             ex_self = saved;
         } else { self(d.v, false); };
     } else if (node.k == K.call) {
-        let c: Call = node;
+        let c = node as Call;
         if (is_named(c.callee, "region$") && len(c.args) == 1) {
             if (!top || !esc_process_region(node)) {
                 let es = region_check(c.args[0], true);
@@ -1152,7 +1233,7 @@ def check_regions(node: Node, top: bool = false) -> void {
 
 def block_len(node: Node) -> long {
     if (node.k == K.block) {
-        let b: Block = node;
+        let b = node as Block;
         len(b.stmts)
     } else { -1 }
 };
@@ -1162,19 +1243,19 @@ def auto_loop(loop: Node) -> void {
     let parts: [Node] = [];
     let body = loop;
     if (k == K.kw_while) {
-        let w: While = loop;
+        let w = loop as While;
         parts += w.cond;
         body = w.body;
     } else if (k == K.kw_for) {
-        let f: For = loop;
+        let f = loop as For;
         parts += f.cond;
         parts += f.step;
         body = f.body;
     } else if (k == K.kw_foreach) {
-        let f: Foreach = loop;
+        let f = loop as Foreach;
         body = f.body;
     } else if (k == K.forrange) {
-        let f: ForRange = loop;
+        let f = loop as ForRange;
         body = f.body;
     };
     // an empty body has no statement to put the region in (the condition may
@@ -1185,13 +1266,13 @@ def auto_loop(loop: Node) -> void {
         let es = region_check(all, false);
         if (!es.esc && es.a) {
             ex_wrapped++;
-            let blk: Block = body;
+            let blk = body as Block;
             let xs = blk.stmts;
             let inner: [Node] = [];
             inner += xs;
             let ib: Node = { k: K.block, stmts: inner, line: body.line, col: body.col };
             let args: [Node] = [ib];
-            let c: Node = { k: K.call, callee: { k: K.id, v: "region$auto", line: body.line, col: body.col }, args: args, line: body.line, col: body.col };
+            let c: Node = { k: K.call, callee: { k: K.id, v: "region$auto", line: body.line, col: body.col }, args: args, names: [], order: [], line: body.line, col: body.col };
             // the region where the first statement was, and the rest emptied
             xs[0] = c;
             let i = 1;
@@ -1208,23 +1289,23 @@ def auto_loop(loop: Node) -> void {
 def auto_loops(node: Node) -> void {
     let k = node.k;
     if (k == K.decl) {
-        let d: Decl = node;
+        let d = node as Decl;
         if (d.v.k != K.func) { self(d.v); };
     } else if (k == K.func) {
     } else if (k == K.kw_while) {
-        let w: While = node;
+        let w = node as While;
         self(w.body);
         auto_loop(node);
     } else if (k == K.kw_for) {
-        let f: For = node;
+        let f = node as For;
         self(f.body);
         auto_loop(node);
     } else if (k == K.kw_foreach) {
-        let f: Foreach = node;
+        let f = node as Foreach;
         self(f.body);
         auto_loop(node);
     } else if (k == K.forrange) {
-        let f: ForRange = node;
+        let f = node as ForRange;
         self(f.body);
         auto_loop(node);
     } else {
@@ -1285,7 +1366,7 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], has_region: bool, xna
             let st = stmts[i];
             let isfn = false;
             if (st.k == K.decl) {
-                let d: Decl = st;
+                let d = st as Decl;
                 isfn = d.v.k == K.func;
             };
             if (!isfn) { auto_loops(st); };
@@ -1313,7 +1394,7 @@ def esc_functions(eligible: [str]) -> void {
         let body = d.func.body;
         if (d.name in eligible && len(d.func.label) == 0 && body.k == K.block && f.a && !f.g && f.p == 0 && f.cp == 0
             && ((evs(f.r) | evc(f.r)) & E_FRESH) == 0) {
-            let b: Block = body;
+            let b = body as Block;
             let xs = b.stmts;
             if (len(xs) > 0) {
                 let inner: [Node] = [];
@@ -1324,7 +1405,7 @@ def esc_functions(eligible: [str]) -> void {
                 let value: Node = ib;
                 if (rt.k != K.tvoid) { value = { k: K.ret, e: ib, line: body.line, col: body.col }; };
                 let args: [Node] = [value];
-                xs[0] = { k: K.call, callee: { k: K.id, v: "region$auto", line: body.line, col: body.col }, args: args, line: body.line, col: body.col };
+                xs[0] = { k: K.call, callee: { k: K.id, v: "region$auto", line: body.line, col: body.col }, args: args, names: [], order: [], line: body.line, col: body.col };
                 for i in 1..len(xs) { xs[i] = { k: K.void, line: body.line, col: body.col }; };
             };
         };
@@ -1333,11 +1414,11 @@ def esc_functions(eligible: [str]) -> void {
 
 // g, p, r, a, cp and why, tab-separated.
 def fx_encode(f: Fx) -> str {
-    (if (f.g) { "1" } else { "0" }) + "\t" + tostring(f.p) + "\t" + tostring(f.r) + "\t" + (if (f.a) { "1" } else { "0" }) + "\t" + tostring(f.cp) + "\t" + f.why
+    (if (f.g) { "1" } else { "0" }) + "\t" + f.p as str + "\t" + f.r as str + "\t" + (if (f.a) { "1" } else { "0" }) + "\t" + f.cp as str + "\t" + f.why
 };
 
 def num_of(s: str) -> long {
-    let v = tolong(s);
+    let v = s to long;
     if (v == none) { 0 } else { unwrap(v) }
 };
 
@@ -1354,4 +1435,4 @@ def fx_decode(s: str) -> Fx {
     }
 };
 
-export { esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, fx_encode, fx_decode };
+export { esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };

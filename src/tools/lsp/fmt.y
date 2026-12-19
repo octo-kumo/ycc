@@ -13,8 +13,9 @@
 // STYLE is derived from src/y/, not invented: four-space indent, `{ a: 1 }`
 // with inner spaces, no space inside `( )` or `[ ]`, spaces around binary
 // operators, none around `.` or a unary sign, `} else {` on one line, and the
-// author's line breaks KEPT. src/y/ has lines up to 533 columns, so there is no
-// wrap column to honour -- re-wrapping would be inventing structure.
+// author's line breaks KEPT. Preserve every explicit or omitted semicolon:
+// adding one after a final expression discards the block's value; deleting one
+// before `[` or `(` can turn the next statement into an index or call.
 //
 // The acceptance test is that reformatting src/y/ is a no-op. See the lsp suite (src/tools/ytest/su_lsp.y).
 //
@@ -37,6 +38,10 @@ def ends_expr(src: str, s: Span, was_unary: bool) -> bool {
     // An operator never ends a value, unary or not: in `a && !b` the `!` must
     // read as a sign, so the token before it cannot look like an operand.
     if (k == scan.K_operator) { r = false; }
+    if (k == scan.K_contextual) {
+        let word = txt(src, s);
+        if (word == "as" || word == "to" || word == "convert") { r = false; }
+    }
     // A keyword ends a value only when it IS one: `return -1` is a sign, not
     // a subtraction, while `true` and `false` are operands.
     if (k == scan.K_keyword) {
@@ -101,6 +106,9 @@ def space_before_full(src: str, prev: Span, was_unary: bool, cur: Span, in_brack
         return txt(src, prev) != "{" || !tight;
     }
     if (ck == scan.K_operator) {
+        // A sign starting the next statement binds to its operand, not the
+        // separator: `if (bad) { return 0; }; -x`, never `};-x`.
+        if (prev.kind == scan.K_punct && txt(src, prev) == ";") { return true; }
         // `..` and `::` read as one word with their operands: `1..5`, `m::x`
         if (cc == ".." || cc == "::") { return false; }
         // a TIGHT `?` is the option postfix (`Leaf?`); a spaced one is the
@@ -118,6 +126,12 @@ def space_before_full(src: str, prev: Span, was_unary: bool, cur: Span, in_brack
             if (cc == "++" || cc == "--" || cc == "!") { return false; }
         }
         return true;
+    }
+    // Spacing can change the value of a block: `json{...}` and `json[...]`
+    // are literals, while `json [i]` indexes a variable and `json {` can
+    // end a condition immediately before its block.
+    if ((cc == "[" || cc == "{") && prev.kind == scan.K_ident && txt(src, prev) == "json") {
+        return !tight;
     }
     if (cc == "(" || cc == "[") {
         // A space unless the previous token could end a value: `len(x)` and
@@ -191,7 +205,7 @@ def fmt(src: str) -> str? {
     };
 
     let depth = 0;              // brace depth: the indent unit
-    let bracket = 0;            // innermost `[` depth: slice colons bind tight
+    let brackets: [long] = []; // Only slice colons at the bracket's own depth bind tight.
     let cont = 0;               // paren/bracket depth: continuation indent
     let prev = scan.sp(0, 0, scan.K_none, 1, 1);
     let have_prev = false;
@@ -276,7 +290,7 @@ def fmt(src: str) -> str? {
             let g = s.off - prev.end;
             let k2 = 0;
             while (k2 < g) { out += " "; k2 = k2 + 1; }
-        } else if (space_before_full(src, prev, was_unary, s, bracket > 0, !gap_space(src, prev.end, s.off), prev_dot, len(terns) > 0 && terns[len(terns) - 1] == depth + cont)) {
+        } else if (space_before_full(src, prev, was_unary, s, len(brackets) > 0 && brackets[len(brackets) - 1] == depth + cont, !gap_space(src, prev.end, s.off), prev_dot, len(terns) > 0 && terns[len(terns) - 1] == depth + cont)) {
             out += " ";
             spaced = true;
         }
@@ -294,13 +308,13 @@ def fmt(src: str) -> str? {
                 depth = depth + 1;
             }
             if (t == "(") { cont = cont + 1; }
-            if (t == "[") { cont = cont + 1; bracket = bracket + 1; }
+            if (t == "[") { cont++; brackets += depth + cont; }
             if (t == ":" && len(terns) > 0 && terns[len(terns) - 1] == depth + cont) {
                 terns = terns[:len(terns) - 1];
             };
             if (t == "}") { if (depth > 0) { depth = depth - 1; } }
             if (t == ")") { if (cont > 0) { cont = cont - 1; } }
-            if (t == "]") { if (cont > 0) { cont = cont - 1; } if (bracket > 0) { bracket = bracket - 1; } }
+            if (t == "]") { if (cont > 0) { cont--; } if (len(brackets) > 0) { brackets.pop(); } }
             was_unary = false;
         } else if (s.kind == scan.K_operator) {
             // Unary only when the operator CAN be a sign AND the previous token

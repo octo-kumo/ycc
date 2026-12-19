@@ -7,10 +7,8 @@
 //
 // ── THE SURFACE, AND WHY ALL OF IT IS INTEGER ──────────────────────────────
 //
-// Y has no `float` -> `long` conversion and no cast syntax at all
-//, and no sin/cos (2.4b), so the whole pipeline is
-// fx.y's Q30 fixed point (1.0 == 2^30).  There is never a float anywhere in
-// this file and never a conversion at a frame boundary.
+// The whole pipeline uses fx.y's Q30 fixed point (1.0 == 2^30), so frame
+// boundaries require no conversions.
 //
 // The one place a conversion *looks* like it happens is the projection, and it
 // is written so that it is a plain integer multiply and a plain integer divide
@@ -87,6 +85,7 @@
 // extra rotation, no sqrt.  It runs over +-sqrt(2), and SQ2 is sqrt(2) in Q30.
 
 import fx;
+import { isqrt } from std.math;
 import tui;
 
 // ---------------------------------------------------------------- shape ----
@@ -169,12 +168,6 @@ def torus_palette(lo: long, hi: long, bg: long, flat: long, mono_fg: long) -> vo
 
 // ---------------------------------------------------------------- setup ----
 
-def clampi(v: long, lo: long, hi: long) -> long {
-    if (v < lo) { return lo; };
-    if (v > hi) { return hi; };
-    v
-};
-
 // torus_reset() -- back to the start pose.  A = B = 0 is the iconic
 // face-on ring, which is what a golden frame should show.
 def torus_reset() -> void {
@@ -187,8 +180,8 @@ def torus_reset() -> void {
 // (and again after a terminal resize, which is safe: it allocates nothing).
 // Returns the sample count per frame.
 def torus_setup(rows: long, cols: long) -> long {
-    srows = clampi(rows, 1, ROWS_MAX);
-    scols = clampi(cols, 1, COLS_MAX);
+    srows = clamp(rows, 1, ROWS_MAX);
+    scols = clamp(cols, 1, COLS_MAX);
     sw = scols * SUBW;
     sh = srows * SUBH;
     midx = sw / 2;
@@ -225,8 +218,8 @@ def torus_setup(rows: long, cols: long) -> long {
                 let z = fx.mul(y0, sa) + ac_i;
                 let den = z + K2;
                 if (den > 0) {
-                    let ex = fx.abs(x) * fx.ONE / den;
-                    let ey = fx.abs(y) * fx.ONE / den;
+                    let ex = abs(x) * fx.ONE / den;
+                    let ey = abs(y) * fx.ONE / den;
                     if (ex > extq) { extq = ex; };
                     if (ey > extq) { extq = ey; };
                 };
@@ -250,8 +243,8 @@ def torus_setup(rows: long, cols: long) -> long {
     // cell is essentially complete; isqrt(2*sw*sh) gives na == nb with that
     // product, and it is a function of the size alone, so the sample grid is
     // as deterministic as everything else.
-    let want = fx.isqrt(2 * sw * sh);
-    na = clampi(want, 24, NMAX);
+    let want = isqrt(2 * sw * sh);
+    na = clamp(want, 24, NMAX);
     nb = na;
     samples = na * nb;
 

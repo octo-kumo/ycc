@@ -20,12 +20,12 @@ let low = ["0000000000000000000000000000000000000000000000000000000000000000",
 let alice = u("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
 let bob = u("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
 // RFC 7748 6.1: the two public keys and the one secret both sides reach
-let alice_key: crypto.Bytes = crypto.x25519_base(alice);
-let bob_key: crypto.Bytes = crypto.x25519_base(bob);
+let alice_key = crypto.x25519_base(alice) as crypto.Bytes;
+let bob_key = crypto.x25519_base(bob) as crypto.Bytes;
 show("alice_public", alice_key.value);
 show("bob_public", bob_key.value);
-let shared: crypto.Bytes = crypto.x25519(alice, bob_key.value);
-let other: crypto.Bytes = crypto.x25519(bob, alice_key.value);
+let shared = crypto.x25519(alice, bob_key.value) as crypto.Bytes;
+let other = crypto.x25519(bob, alice_key.value) as crypto.Bytes;
 show("shared", shared.value);
 show("shared_back", other.value);
 def reject(what: str, result: crypto.BytesResult) {

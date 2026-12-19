@@ -76,7 +76,7 @@ def serve(fd: net.Socket, cmd: str, tokens: [[byte]], nonce_path: str,
         seen += nid;
         if (len(seen) > 4096) { seen = seen[len(seen) - 2048:len(seen)]; };
     };
-    let tag = tostring(syscall(39)) + "-" + tostring(clock_us());
+    let tag = syscall(39) as str + "-" + clock_us() as str;
     let ip = "/tmp/yremote-" + tag + ".in";
     let op = "/tmp/yremote-" + tag + ".out";
     if (!io.succeeded(fs.write(ip, input))) { reply(fd, 127, 0, bytes("remote: server storage\n")); return 0; };
@@ -110,7 +110,7 @@ def serve(fd: net.Socket, cmd: str, tokens: [[byte]], nonce_path: str,
 def main() -> long {
     let a = argv();
     if (len(a) < 4) { eputs("usage: server PORT COMMAND TOKENFILE [NONCEFILE]\n"); return 1; };
-    let port = tolong(a[1]);
+    let port = a[1] to long;
     if (port == none) { eputs("bad port\n"); return 1; };
     let tk = store.load_tokens(a[3]);
     if (!tk.ok) { eputs("remote: " + tk.err + "\n"); return 1; };
@@ -122,13 +122,13 @@ def main() -> long {
         if (ns.err != "") { eputs("remote: " + ns.err + "\n"); return 1; };
         seen = ns.seen;
     };
-    eputs("remote: listening on " + tostring(port!) + " with "
-        + tostring(len(tokens)) + " token(s)\n");
+    eputs("remote: listening on " + port! as str + " with "
+        + len(tokens) as str + " token(s)\n");
     let problem = net.serve(port!, def (peer: net.Socket) -> bool {
         serve(peer, a[2], tokens, nonce_path, seen);
         true
     }, 20);
-    if (problem != none) { eputs(problem!.operation + ": " + tostring(problem!.code) + "\n"); return 1; };
+    if (problem != none) { eputs(problem!.operation + ": " + problem!.code as str + "\n"); return 1; };
     0
 };
 

@@ -37,7 +37,7 @@ def spans(m: regex.Match) -> str {
     let out: [str] = [];
     let i = 1;
     while (i <= len(m.caps) / 2 - 1) {
-        out += tostring(regex.start(m, i)) + ".." + tostring(regex.end(m, i));
+        out += regex.start(m, i) as str + ".." + regex.end(m, i) as str;
         i = i + 1;
     };
     join(out, " ")
@@ -49,7 +49,7 @@ def one(pat: str, subj: str) -> long {
     if (m == none) {
         print(show(pat), " on ", show(subj), " -> no match");
     } else {
-        print(show(pat), " on ", show(subj), " -> ", show(m!.text), " at ", tostring(m!.start),
+        print(show(pat), " on ", show(subj), " -> ", show(m!.text), " at ", m!.start as str,
               " | groups ", groups(m!), " | spans ", spans(m!), " | caps ", join(m!.caps, ","));
     };
     0
@@ -113,7 +113,7 @@ print("escaped: ", regex.replace(date, text, "$$1"));
 print("unknown name stays: ", regex.replace(date, text, "$9 and ${nope}"));
 print("function: ", regex.replace_with(date, text, def (x: regex.Match) -> str {
     let y = regex.named(x, "y")!;
-    tostring(tolong(y)! + 1) + "/" + regex.named(x, "m")!
+    ((y to long)! + 1) as str + "/" + regex.named(x, "m")!
 }));
 
 // ── find over a subject, group by group ───────────────────────────────────

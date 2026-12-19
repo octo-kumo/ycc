@@ -155,7 +155,7 @@ type Run = {
 // bit c of bm
 def set_bit(bm: [byte; 32], c: long) -> long {
     let i = (c >> 3) & 31;
-    bm[i] = bm[i] | (1 << (c & 7));
+    bm[i] = (bm[i] | (1 << (c & 7))) as byte;
     0
 };
 
@@ -163,7 +163,7 @@ def set_bit(bm: [byte; 32], c: long) -> long {
 def set_all_but(bm: [byte; 32], c: long) -> long {
     set_range(bm, 0, 255);
     let i = (c >> 3) & 31;
-    bm[i] = bm[i] - (1 << (c & 7));        // the bit is set, so taking it off clears
+    bm[i] = (bm[i] - (1 << (c & 7))) as byte;        // the bit is set, so taking it off clears
     0
 };
 
@@ -183,7 +183,7 @@ def set_all(bm: [byte; 32]) -> long { set_range(bm, 0, 255) };
 def set_invert(bm: [byte; 32]) -> long {
     let i = 0;
     while (i < 32) {
-        bm[i] = 255 - bm[i];
+        bm[i] = (255 - bm[i]) as byte;
         i = i + 1;
     };
     0
@@ -192,7 +192,7 @@ def set_invert(bm: [byte; 32]) -> long {
 def set_or(dst: [byte; 32], src: [byte; 32]) -> long {
     let i = 0;
     while (i < 32) {
-        dst[i] = dst[i] | src[i];
+        dst[i] = (dst[i] | src[i]) as byte;
         i = i + 1;
     };
     0
@@ -306,19 +306,19 @@ def hex_of(v: long) -> str {
 // A code point as UTF-8 (RFC 3629): one to four bytes.
 def utf8_of(cp: long) -> [byte] {
     let out: [byte] = [];
-    if (cp < 128) { out += cp; }
+    if (cp < 128) { out += cp as byte; }
     else if (cp < 2048) {
-        out += 192 + (cp >> 6);
-        out += 128 + (cp & 63);
+        out += (192 + (cp >> 6)) as byte;
+        out += (128 + (cp & 63)) as byte;
     } else if (cp < 65536) {
-        out += 224 + (cp >> 12);
-        out += 128 + ((cp >> 6) & 63);
-        out += 128 + (cp & 63);
+        out += (224 + (cp >> 12)) as byte;
+        out += (128 + ((cp >> 6) & 63)) as byte;
+        out += (128 + (cp & 63)) as byte;
     } else {
-        out += 240 + (cp >> 18);
-        out += 128 + ((cp >> 12) & 63);
-        out += 128 + ((cp >> 6) & 63);
-        out += 128 + (cp & 63);
+        out += (240 + (cp >> 18)) as byte;
+        out += (128 + ((cp >> 12) & 63)) as byte;
+        out += (128 + ((cp >> 6) & 63)) as byte;
+        out += (128 + (cp & 63)) as byte;
     };
     out
 };
@@ -326,7 +326,7 @@ def utf8_of(cp: long) -> [byte] {
 // ── the parse helpers ─────────────────────────────────────────────────────
 
 def perr_at(p: PP, msg: str) -> RErr {
-    if (p.err == "") { p.err = msg + " at byte " + tostring(p.pos); };
+    if (p.err == "") { p.err = msg + " at byte " + p.pos as str; };
     { k: K_ERR }
 };
 
@@ -385,7 +385,7 @@ def esc_bytes(p: PP) -> [byte] {
     else if (c == 97) { out += 7; p.pos = p.pos + 1; }
     else if (c == 48) { out += 0; p.pos = p.pos + 1; }
     else if (c == 120) { p.pos = p.pos + 1; esc_hex(p, out); }
-    else if (escapable_p(c)) { out += c; p.pos = p.pos + 1; }
+    else if (escapable_p(c)) { out += c as byte; p.pos = p.pos + 1; }
     else { perr_at(p, "unknown escape \\" + chr(c)); };
     out
 };
@@ -415,7 +415,7 @@ def esc_hex(p: PP, out: [byte]) -> long {
         if (hi < 0 || lo < 0) {
             perr_at(p, "a \\x needs two hex digits");
         } else {
-            out += hi * 16 + lo;
+            out += (hi * 16 + lo) as byte;
             p.pos = p.pos + 2;
         };
     };
@@ -677,7 +677,7 @@ def p_look(p: PP, kind: long, d: long) -> RE {
 // is parsed, so (a(b)) numbers the outer group first.
 def next_group(p: PP) -> long {
     if (p.groups >= MAX_GROUPS) {
-        if (p.err == "") { p.err = "more than " + tostring(MAX_GROUPS) + " capture groups"; };
+        if (p.err == "") { p.err = "more than " + MAX_GROUPS as str + " capture groups"; };
         return 0;
     };
     p.groups = p.groups + 1;
@@ -840,7 +840,7 @@ def p_rep(p: PP, atom: RE) -> RE {
         if (p.err == "" && !eat(p, 125)) {
             perr_at(p, "bad repetition count");
         } else if (p.err == "" && (lo > MAX_REPEAT || hi > MAX_REPEAT)) {
-            perr_at(p, "a repetition count must be at most " + tostring(MAX_REPEAT));
+            perr_at(p, "a repetition count must be at most " + MAX_REPEAT as str);
         } else if (p.err == "" && hi >= 0 && hi < lo) {
             perr_at(p, "a repetition count is out of order");
         };
@@ -869,7 +869,7 @@ def p_rep(p: PP, atom: RE) -> RE {
 
 def p_alt(p: PP, d: long) -> RE {
     if (d > MAX_DEPTH) {
-        return perr_at(p, "pattern nested more than " + tostring(MAX_DEPTH) + " deep");
+        return perr_at(p, "pattern nested more than " + MAX_DEPTH as str + " deep");
     };
     let alts: [RE] = [];
     alts += p_seq(p, d);
@@ -884,7 +884,7 @@ def p_alt(p: PP, d: long) -> RE {
 
 def p_seq(p: PP, d: long) -> RE {
     if (d > MAX_DEPTH) {
-        return perr_at(p, "pattern nested more than " + tostring(MAX_DEPTH) + " deep");
+        return perr_at(p, "pattern nested more than " + MAX_DEPTH as str + " deep");
     };
     let items: [RE] = [];
     let go = true;
@@ -916,19 +916,19 @@ def p_seq(p: PP, d: long) -> RE {
 def count_looks(n: RE) -> long {
     let out = 0;
     if (n.k == K_LOOK) {
-        let l: RLook = n;
+        let l = n as RLook;
         out = 1 + count_looks(l.item);
     } else if (n.k == K_SEQ) {
-        let s: RSeq = n;
+        let s = n as RSeq;
         foreach (it in s.items) { out = out + count_looks(it); };
     } else if (n.k == K_ALT) {
-        let a: RAlt = n;
+        let a = n as RAlt;
         foreach (it in a.alts) { out = out + count_looks(it); };
     } else if (n.k == K_REP) {
-        let r: RRep = n;
+        let r = n as RRep;
         out = count_looks(r.item);
     } else if (n.k == K_GROUP) {
-        let g: RGroup = n;
+        let g = n as RGroup;
         out = count_looks(g.item);
     };
     out
@@ -937,10 +937,10 @@ def count_looks(n: RE) -> long {
 // Does this tree have a capturing group in it? (A lookaround may not.)
 def has_group(n: RE) -> bool {
     if (n.k == K_GROUP) { true }
-    else if (n.k == K_SEQ) { let s: RSeq = n; any_group(s.items) }
-    else if (n.k == K_ALT) { let a: RAlt = n; any_group(a.alts) }
-    else if (n.k == K_REP) { let r: RRep = n; has_group(r.item) }
-    else if (n.k == K_LOOK) { let l: RLook = n; has_group(l.item) }
+    else if (n.k == K_SEQ) { let s = n as RSeq; any_group(s.items) }
+    else if (n.k == K_ALT) { let a = n as RAlt; any_group(a.alts) }
+    else if (n.k == K_REP) { let r = n as RRep; has_group(r.item) }
+    else if (n.k == K_LOOK) { let l = n as RLook; has_group(l.item) }
     else { false }
 };
 
@@ -959,10 +959,10 @@ def width(n: RE) -> long {
     else if (n.k == K_AS) { out = 0; }
     else if (n.k == K_LOOK) { out = 0; }
     else if (n.k == K_GROUP) {
-        let g: RGroup = n;
+        let g = n as RGroup;
         out = width(g.item);
     } else if (n.k == K_SEQ) {
-        let s: RSeq = n;
+        let s = n as RSeq;
         let w = 0;
         let ok = true;
         let i = 0;
@@ -972,7 +972,7 @@ def width(n: RE) -> long {
         };
         if (ok) { out = w; };
     } else if (n.k == K_ALT) {
-        let a: RAlt = n;
+        let a = n as RAlt;
         let w0 = 0;
         let ok = len(a.alts) > 0;
         let i = 0;
@@ -984,7 +984,7 @@ def width(n: RE) -> long {
         };
         if (ok && w0 >= 0) { out = w0; };
     } else if (n.k == K_REP) {
-        let r: RRep = n;
+        let r = n as RRep;
         let x = width(r.item);
         if (x >= 0 && r.max >= 0 && r.min == r.max) { out = x * r.min; };
     };
@@ -999,27 +999,27 @@ def width(n: RE) -> long {
 def first_of(n: RE, p: PP, acc: [byte; 32]) -> bool {
     let nullable = false;
     if (n.k == K_SET) {
-        let s: RSet = n;
+        let s = n as RSet;
         let tmp: [byte; 32] = [0; 32];
         let i = 0;
         while (i < 32) { tmp[i] = p.classes[s.set * 32 + i]; i = i + 1; };
         set_or(acc, tmp);
         nullable = false;
     } else if (n.k == K_AS) {
-        let a: RAs = n;
+        let a = n as RAs;
         if (a.kind == 5 || a.kind == 6) { set_all(acc); };
         nullable = true;
     } else if (n.k == K_LOOK) {
-        let l: RLook = n;
+        let l = n as RLook;
         // a negative lookaround is satisfied by its sub-program FAILING, so it
         // always matches and constrains no byte here; a positive one is the
         // sub-program's own first set and its own nullability
         if (l.kind == 1) { nullable = first_of(l.item, p, acc); } else { nullable = true; };
     } else if (n.k == K_GROUP) {
-        let g: RGroup = n;
+        let g = n as RGroup;
         nullable = first_of(g.item, p, acc);
     } else if (n.k == K_SEQ) {
-        let s: RSeq = n;
+        let s = n as RSeq;
         nullable = true;
         let i = 0;
         while (i < len(s.items) && nullable) {
@@ -1027,7 +1027,7 @@ def first_of(n: RE, p: PP, acc: [byte; 32]) -> bool {
             i = i + 1;
         };
     } else if (n.k == K_ALT) {
-        let a: RAlt = n;
+        let a = n as RAlt;
         nullable = false;
         let i = 0;
         while (i < len(a.alts)) {
@@ -1035,7 +1035,7 @@ def first_of(n: RE, p: PP, acc: [byte; 32]) -> bool {
             i = i + 1;
         };
     } else if (n.k == K_REP) {
-        let r: RRep = n;
+        let r = n as RRep;
         let item_null = first_of(r.item, p, acc);
         nullable = (r.min == 0) || item_null;
     } else { nullable = true; };
@@ -1048,7 +1048,7 @@ def first_of(n: RE, p: PP, acc: [byte; 32]) -> bool {
 def prefix_of(n: RE, p: PP) -> str {
     let out = "";
     if (n.k != K_SEQ) { return out; };
-    let s: RSeq = n;
+    let s = n as RSeq;
     let i = 0;
     let go = true;
     while (go && i < len(s.items)) {
@@ -1056,7 +1056,7 @@ def prefix_of(n: RE, p: PP) -> str {
         if (it.k != K_SET) {
             go = false;
         } else {
-            let st: RSet = it;
+            let st = it as RSet;
             let b = class_one(p.classes, st.set);
             if (b < 0) { go = false; } else { out += chr(b); };
             i = i + 1;
@@ -1077,20 +1077,20 @@ def prefix_of(n: RE, p: PP) -> str {
 def required_of(n: RE, p: PP) -> str {
     let out = "";
     if (n.k == K_SEQ) {
-        let s: RSeq = n;
+        let s = n as RSeq;
         let i = 0;
         while (i < len(s.items) && out == "") {
             out = required_of(s.items[i], p);
             i = i + 1;
         };
     } else if (n.k == K_GROUP) {
-        let g: RGroup = n;
+        let g = n as RGroup;
         out = required_of(g.item, p);
     } else if (n.k == K_REP) {
-        let r: RRep = n;
+        let r = n as RRep;
         if (r.min > 0) { out = required_of(r.item, p); };
     } else if (n.k == K_SET) {
-        let st: RSet = n;
+        let st = n as RSet;
         let b = class_one(p.classes, st.set);
         if (b >= 0) { out = chr(b); };
     };
@@ -1101,16 +1101,16 @@ def required_of(n: RE, p: PP) -> str {
 def anchored_p(n: RE) -> bool {
     let out = false;
     if (n.k == K_SEQ) {
-        let s: RSeq = n;
+        let s = n as RSeq;
         if (len(s.items) > 0) {
             let f = s.items[0];
             if (f.k == K_AS) {
-                let a: RAs = f;
+                let a = f as RAs;
                 out = (a.kind == 1);
             };
         };
     } else if (n.k == K_AS) {
-        let a: RAs = n;
+        let a = n as RAs;
         out = (a.kind == 1);
     };
     out
@@ -1225,27 +1225,27 @@ def emit_alt(out: [long], alts: [RE]) -> long {
 
 def emit(node: RE, out: [long]) -> long {
     if (node.k == K_SET) {
-        let s: RSet = node;
+        let s = node as RSet;
         emit1(out, 1, s.set);
     } else if (node.k == K_SEQ) {
-        let s: RSeq = node;
+        let s = node as RSeq;
         foreach (it in s.items) { emit(it, out); };
     } else if (node.k == K_ALT) {
-        let a: RAlt = node;
+        let a = node as RAlt;
         emit_alt(out, a.alts);
     } else if (node.k == K_REP) {
-        let r: RRep = node;
+        let r = node as RRep;
         emit_rep(out, r);
     } else if (node.k == K_GROUP) {
-        let g: RGroup = node;
+        let g = node as RGroup;
         emit1(out, 4, 2 * g.num);
         emit(g.item, out);
         emit1(out, 4, 2 * g.num + 1);
     } else if (node.k == K_AS) {
-        let a: RAs = node;
+        let a = node as RAs;
         emit1(out, 5, a.kind);
     } else if (node.k == K_LOOK) {
-        let l: RLook = node;
+        let l = node as RLook;
         let pc = emit2(out, 6, l.width * 8 + l.kind, 0);
         emit(l.item, out);
         emit1(out, 7, 0);
@@ -1677,14 +1677,14 @@ def build(pat: str) -> Built {
     };
     let looks = count_looks(node);
     if (looks > MAX_LOOK) {
-        perr(p, "more than " + tostring(MAX_LOOK) + " lookarounds in one pattern");
+        perr(p, "more than " + MAX_LOOK as str + " lookarounds in one pattern");
         return { re: empty, err: p.err };
     };
     let out: [long] = [];
     emit(node, out);
     emit1(out, 7, 0);                      // MATCH
     if (len(out) / 3 > MAX_INST) {
-        perr(p, "the pattern needs more than " + tostring(MAX_INST) + " instructions");
+        perr(p, "the pattern needs more than " + MAX_INST as str + " instructions");
         return { re: empty, err: p.err };
     };
     // the prefilters: the set a match can begin with, the literal it must begin
@@ -2061,7 +2061,7 @@ def group_num(re: Re, name: str) -> long {
         i = i + 1;
     };
     if (digits) {
-        let v = tolong(name) !;
+        let v = (name to long) !;
         if (v <= re.groups) { v } else { -1 }
     } else {
         let got = re.names[name];

@@ -144,7 +144,7 @@ def m_word(c: long) -> bool {
 };
 
 def m_blank(c: long) -> bool {
-    [' ', '\t', '\n', '\r'].index(c) >= 0
+    [' ', '\t', '\n', '\r'].index(c as byte) >= 0
 };
 
 // The word at src[i], i known to be a word byte.
@@ -169,7 +169,7 @@ def m_all_blank(s: str) -> bool {
 
 def m_token_end(c: long) -> bool {
     if (c == 0) { false }
-    else if ([')', ']', '}', '.', '\'', '\"'].index(c) >= 0) { true }
+    else if ([')', ']', '}', '.', '\'', '\"'].index(c as byte) >= 0) { true }
     else { m_word(c) }
 };
 
@@ -380,7 +380,7 @@ def run_image_exec(b: [byte], av: [str], want_out: bool) -> RunRes {
         let ex = syscall(hostos.nr(322), fd, "", &ptrs[0], 0, 4096);
         if (ex == -38 || ex == -2) {
             syscall(hostos.nr(SYS_FCNTL), fd, 2, 0);
-            let path = "/proc/self/fd/" + tostring(fd);
+            let path = "/proc/self/fd/" + fd as str;
             syscall(hostos.nr(59), path, &ptrs[0], 0);
         };
         exit(127);
@@ -409,7 +409,7 @@ def run_image_exec(b: [byte], av: [str], want_out: bool) -> RunRes {
             if (count == 0) { break; };
             if (count < 0) { err = "reading generator output failed"; break; };
             if (count > MG_MAX - len(out)) {
-                err = "the meta generator emitted more than " + tostring(MG_MAX) + " bytes";
+                err = "the meta generator emitted more than " + MG_MAX as str + " bytes";
                 break;
             };
             out += buf[0:count];
@@ -1070,7 +1070,7 @@ def sg_open(i: long, n: long) -> long {
         // round is a compile and a run of the generator (mg_pending). Naming the
         // cost here is the point -- the number is small because each step is a
         // whole program compiled again, not because the parser minds.
-        sg_fail("meta blocks nest deeper than " + tostring(MG_NEST) + ": each level of nesting costs another compile and run of the meta generator, so this is a cost limit, not the parser's", sg_line, sg_col);
+        sg_fail("meta blocks nest deeper than " + MG_NEST as str + ": each level of nesting costs another compile and run of the meta generator, so this is a cost limit, not the parser's", sg_line, sg_col);
         n
     } else {
         let nested = sg_depth > 0;
@@ -1151,7 +1151,7 @@ def sg_open(i: long, n: long) -> long {
             // round has the text of every block inside (sg_top_close)
             sg_hold()
         } else {
-            sg_gadd((stmt ? "ycc_meta_stmt" : "ycc_meta_expr") + "(" + tostring(slot) + ", tostring({", sg_mmid);
+            sg_gadd((stmt ? "ycc_meta_stmt" : "ycc_meta_expr") + "(" + slot as str + ", ({", sg_mmid);
             sg_col += 2;
         };
         let k = sg_word(i + 2, n);
@@ -1162,7 +1162,7 @@ def sg_open(i: long, n: long) -> long {
 
 def sg_m_open(slot: long) -> void {
     sg_hold();
-    sg_mbuf += "ycc_meta_stmt(" + tostring(slot) + ", tostring({";
+    sg_mbuf += "ycc_meta_stmt(" + slot as str + ", ({";
     sg_col += 2;
 };
 
@@ -1170,7 +1170,7 @@ def sg_top_close(k: long) -> void {
     let slot = sg_bslot[k];
     let stmt = sg_bstmt[k];
     if (sg_bok[k]) {
-        sg_restore((stmt ? "ycc_meta_stmt" : "ycc_meta_expr") + "(" + tostring(slot) + ", tostring({", (stmt ? "}));" : "}))"))
+        sg_restore((stmt ? "ycc_meta_stmt" : "ycc_meta_expr") + "(" + slot as str + ", ({", (stmt ? "} as str));" : "} as str))"))
     } else {
         sg_drop();
         sg_gbuf += mg_stub(slot, stmt);
@@ -1183,7 +1183,7 @@ def sg_top_close(k: long) -> void {
 // the calls have to run in.
 def sg_m_close(k: long) -> void {
     if (sg_bok[k]) {
-        sg_mbuf += "}));"
+        sg_mbuf += "} as str));"
     } else {
         sg_mbuf = mg_stub(sg_bslot[k], true);
         sg_mol = [];
@@ -1479,7 +1479,7 @@ def sg_close_brace(j: long, n: long) -> long {
                 // a statement-position call is a statement, and a statement
                 // wants its ';'; in expression position the call is the
                 // expression and a ';' there would be a syntax error
-                sg_gadd("}))", sg_mmid);
+                sg_gadd("} as str))", sg_mmid);
                 sg_col += 2;
                 if (stmt) { sg_gadd(";", sg_mmid); sg_col++; };
             };
@@ -1846,7 +1846,7 @@ def mg_helpers() -> [str] {
     out += "    \"const YCC_ARCH = \" + ycc_quote(YCC.arch) + \";\" + chr(10)";
     out += "};";
     out += "def ycc_meta_emit(slot: long, body: str) -> void {";
-    out += "    let h = tostring(slot) + \" \" + tostring(len(body)) + \"\\n\";";
+    out += "    let h = slot as str + \" \" + len(body) as str + \"\\n\";";
     out += "    let hb = bytes(h);";
     out += "    os_call(\"y_os_write\", 3, &hb[0], len(hb));";
     out += "    let b = bytes(body);";
@@ -1909,7 +1909,7 @@ def mg_where(s: long) -> str {
     };
     let path = mg_root;
     if (f < len(mg_files)) { path = mg_files[f] };
-    path + ":" + tostring(ln)
+    path + ":" + ln as str
 };
 
 // ── the piece table ─────────────────────────────────────────────────────
@@ -1976,13 +1976,13 @@ def mg_take_pieces(status: long, sig: long, out: [byte]) -> void {
     // length (mg_unframe only grows them for the slots a piece names)
     while (len(mg_piece) < mg_next) { mg_piece += ""; mg_have += false; };
     if (sig > 0) {
-        mg_report("the meta generator died on signal " + tostring(sig) + mg_blame());
+        mg_report("the meta generator died on signal " + sig as str + mg_blame());
     };
     if (status != 0) {
-        mg_report("the meta generator exited " + tostring(status) + mg_blame());
+        mg_report("the meta generator exited " + status as str + mg_blame());
     };
     if (len(out) > MG_MAX) {
-        mg_report("the meta generator emitted more than " + tostring(MG_MAX) + " bytes");
+        mg_report("the meta generator emitted more than " + MG_MAX as str + " bytes");
     };
     mg_unframe(from_bytes(out));
     mg_commit();
@@ -2013,7 +2013,7 @@ def mg_commit() -> void {
 // around it still compiles and still type-checks exactly as it did. Its piece is
 // "0", and mg_commit throws that away with everything else.
 def mg_stub(slot: long, stmt: bool) -> str {
-    let s = (stmt ? "ycc_meta_stmt" : "ycc_meta_expr") + "(" + tostring(slot) + ", tostring({ 0 }))";
+    let s = (stmt ? "ycc_meta_stmt" : "ycc_meta_expr") + "(" + slot as str + ", { 0 } as str)";
     if (stmt) { s += ";" };
     s
 };

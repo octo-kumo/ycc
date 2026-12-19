@@ -25,14 +25,14 @@
             if (test != "") { test += " && "; };
             test += cmp;
         };
-        out += "if (a.k == K." + parts[0] + ") { let x: " + parts[1] + " = a; let y: " + parts[1] + " = b; return " + test + "; };\n";
+        out += "if (a.k == K." + parts[0] + ") { let x = a as " + parts[1] + "; let y = b as " + parts[1] + "; return " + test + "; };\n";
     };
     out + "true };\n"
 }#
 
 // Promotion priority is independent of operator validation and machine lowering.
 #{
-    let numeric = ["long", "byte", "float", "bigint"];
+    let numeric = ["long", "byte", "int", "float", "bigint"];
     let test = "";
     foreach (kind in numeric) {
         if (test != "") { test += " || "; };
@@ -43,5 +43,5 @@
     foreach (kind in ["bigint", "float"]) {
         out += "if (left.k == K.t" + kind + " || right.k == K.t" + kind + ") { return type_node({k: K.t" + kind + "}); };\n";
     };
-    out + "type_node({k: K.tlong}) };\n"
+    out + "if (unsigned_word(left)) { return left; }; if (unsigned_word(right)) { return right; }; type_node({k: K.tlong}) };\n"
 }#

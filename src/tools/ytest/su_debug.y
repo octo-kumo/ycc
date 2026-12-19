@@ -63,7 +63,7 @@ def bss_check(path: str) -> str {
 
 // gdb's frame line `#N [0x... in ]fn () [at file:line]`: the function, or "".
 def frame(out: str, n: long) -> str {
-    let pre = "#" + tostring(n) + " ";
+    let pre = "#" + n as str + " ";
     foreach (l in out.split("\n")) {
         if (l.starts_with(pre)) {
             let t = l[pre.length:].trim();
@@ -117,7 +117,7 @@ def readelf_checks() {
     };
     let rows: [str] = [];
     for i in 0..64 {
-        if (seen[i]) { rows += tostring(i); };
+        if (seen[i]) { rows += i as str; };
     };
     yt.check("line table rows for p.y lines 1 3 4 5 8 9 12 13 14", join(rows, " ") == "0 1 3 4 5 8 9 12 13 14",
         "got: " + join(rows, " "));
@@ -215,14 +215,14 @@ def body() {
         yt.clip(m1.out + m2.out, 300));
     // 2. -g changes nothing that runs
     let r = yc.run_bin(D + "/dbg", [], "", 10);
-    yt.check("-g build runs the same", r.code == 0 && r.out == "22\n26\n4\n", "exit " + tostring(r.code) + ": " + yt.clip(r.out, 200));
+    yt.check("-g build runs the same", r.code == 0 && r.out == "22\n26\n4\n", "exit " + r.code as str + ": " + yt.clip(r.out, 200));
     // e_phnum (2 bytes at 56) gives the header size: code starts at 64 + 56 * phnum
     let a = yt.bytes_of(D + "/plain");
     let b = yt.bytes_of(D + "/dbg");
     let off = 64 + 56 * yt.le(a, 56, 2);
     yt.check("code and rodata identical to the plain build",
         b.length >= a.length && a[0:40] == b[0:40] && a[off:] == b[off:a.length], "the loaded bytes differ");
-    yt.check("plain build has no section headers", yt.le(a, 60, 2) == 0, "e_shnum=" + tostring(yt.le(a, 60, 2)));
+    yt.check("plain build has no section headers", yt.le(a, 60, 2) == 0, "e_shnum=" + yt.le(a, 60, 2) as str);
     // 3. the symbol table and the line table, as the binutils see them
     if (yt.have("readelf")) { readelf_checks(); } else { yt.skip("readelf checks", "readelf not installed"); };
     if (yt.have("nm") && yt.have("addr2line")) { addr2line_checks(); } else { yt.skip("nm/addr2line", "binutils not installed"); };
@@ -236,7 +236,7 @@ def body() {
         let re = if (yt.have("readelf")) { tool(["readelf", "-a", "-W", "--debug-dump=info,abbrev,line", D + "/q"]) }
             else { { code: 0, out: "", err: "", timed_out: false, ms: 0, us: 0 } };
         yt.check("-g on a minimal program", q.code == 3 && re.code == 0 && re.err == "",
-            "exit " + tostring(q.code) + " " + yt.clip(re.err, 200));
+            "exit " + q.code as str + " " + yt.clip(re.err, 200));
     } else {
         yt.fail("-g on a minimal program", "ycc -g failed");
     };

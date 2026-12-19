@@ -30,58 +30,6 @@ let PX_BYTES = W_MAX * H_MAX;        // 76800 pixels
 let px: [byte; 230400] = [0; 230400];
 
 // -----------------------------------------------------------------------
-// A few integer helpers the renderer needs.  There is no `isqrt`, no `abs`
-// and no `min`/`max` in the language, so they are here.
-// -----------------------------------------------------------------------
-
-// Integer square root, floor(sqrt(v)) for v >= 0, by the classic
-// restoring "digit-by-digit" method: accumulate the root two bits at a time.
-//
-// THE BIT STEP IS /4, NOT /2.  That is the whole algorithm.  The first draft
-// of this function did `bit = bit / 2`, halving where the method requires
-// quartering, so it visited 2^30, 2^29, 2^28, ... instead of 2^30, 2^28, 2^26,
-// ... -- the wrong bit sequence, and no error.  It also ran one iteration too
-// long: with `bit` already 0, the else-branch halved `res` one last time and
-// destroyed the answer, so isqrt(1) returned 0.  The battery's G17..G20 caught
-// both, and D01 caught the consequence: `scene.disc_area_expect` sums
-// 2*isqrt(r*r-dx*dx)+1 per column and was returning 639 for a disc that draws
-// 8497 pixels.
-//
-// v <= 0 returns 0: isqrt is defined here only for v >= 0, and every caller
-// guards the negative case itself.
-def isqrt(v: long) -> long {
-    if (v <= 0) { return 0 };
-    let n = v;
-    let res: long = 0;
-    // The highest power of four not exceeding n.  Terminates because `bit`
-    // grows fourfold while the bound n/4 is fixed; at most 32 doublings for a
-    // 64-bit n, and for any n this example uses, at most 10.
-    let bit: long = 1;
-    while (bit <= n / 4) { bit = bit * 4 };
-    // Two bits of root per step.  Terminates because `bit` is a positive power
-    // of four and is divided by four each iteration, so it reaches 0 in at most
-    // 32 steps; the guard below is a loose over-bound and is never the exit.
-    let k = 0;
-    while (bit > 0 && k < 40) {
-        if (n >= res + bit) {
-            n = n - (res + bit);
-            res = (res / 2) + bit
-        } else {
-            res = res / 2
-        };
-        bit = bit / 4;
-        k = k + 1
-    };
-    res
-};
-
-def imin(a: long, b: long) -> long { if a < b { a } else { b } };
-def imax(a: long, b: long) -> long { if a > b { a } else { b } };
-def iclamp(v: long, lo: long, hi: long) -> long {
-    if v < lo { lo } else if v > hi { hi } else { v }
-};
-
-// -----------------------------------------------------------------------
 // Pixel access.  Every store is bounds-checked against the *buffer*, and
 // every public routine additionally clamps to the logical (w, h) of the
 // frame currently being drawn, so a defect in a caller cannot walk off it.
@@ -101,9 +49,9 @@ def put(x: long, y: long, r: long, g: long, b: long) -> long {
         0
     } else {
         let i = (y * W_MAX + x) * 3;
-        px[i] = r & 255;
-        px[i + 1] = g & 255;
-        px[i + 2] = b & 255;
+        px[i] = r as byte;
+        px[i + 1] = g as byte;
+        px[i + 2] = b as byte;
         1
     }
 };
@@ -218,10 +166,10 @@ def stats_scan(w: long, h: long) -> long {
 
 // Solid rectangle, corners inclusive.  Returns the pixels written.
 def fill_rect(x0: long, y0: long, x1: long, y1: long, c: long) -> long {
-    let ax = iclamp(x0, 0, W_MAX - 1);
-    let bx = iclamp(x1, 0, W_MAX - 1);
-    let ay = iclamp(y0, 0, H_MAX - 1);
-    let by = iclamp(y1, 0, H_MAX - 1);
+    let ax = clamp(x0, 0, W_MAX - 1);
+    let bx = clamp(x1, 0, W_MAX - 1);
+    let ay = clamp(y0, 0, H_MAX - 1);
+    let by = clamp(y1, 0, H_MAX - 1);
     let n = 0;
     if (ax <= bx && ay <= by) {
         let y = ay;
@@ -243,10 +191,10 @@ def fill_rect(x0: long, y0: long, x1: long, y1: long, c: long) -> long {
 // them.  The first draft drew all four sides in full and reported the four
 // corner pixels twice.
 def stroke_rect(x0: long, y0: long, x1: long, y1: long, c: long) -> long {
-    let ax = iclamp(x0, 0, W_MAX - 1);
-    let bx = iclamp(x1, 0, W_MAX - 1);
-    let ay = iclamp(y0, 0, H_MAX - 1);
-    let by = iclamp(y1, 0, H_MAX - 1);
+    let ax = clamp(x0, 0, W_MAX - 1);
+    let bx = clamp(x1, 0, W_MAX - 1);
+    let ay = clamp(y0, 0, H_MAX - 1);
+    let by = clamp(y1, 0, H_MAX - 1);
     let n = 0;
     if (ax <= bx && ay <= by) {
         n = n + fill_rect(ax, ay, bx, ay, c);
@@ -269,7 +217,7 @@ def stroke_rect(x0: long, y0: long, x1: long, y1: long, c: long) -> long {
 // Bounded: |dx| and |dy| are both <= r, and r is clamped to W_MAX, so the
 // loop is at most (2r+1)^2 iterations and 2r+1 <= 641.
 def disc(cx: long, cy: long, r: long, c: long) -> long {
-    let rr = iclamp(r, 0, imax(W_MAX, H_MAX));
+    let rr = clamp(r, 0, max(W_MAX, H_MAX));
     let r2 = rr * rr;
     let n = 0;
     let dy = 0 - rr;
@@ -298,17 +246,15 @@ def disc(cx: long, cy: long, r: long, c: long) -> long {
 // while writing 812 pixels outside the frame.  `gfx.clipped` is printed by
 // the demo precisely so that class of defect cannot be quiet.
 def line(x0: long, y0: long, x1: long, y1: long, c: long) -> long {
-    let ddx = x1 - x0;
-    let ddy = y1 - y0;
-    let dx = imax(0 - ddx, ddx);
-    let dy = 0 - imax(0 - ddy, ddy);      // negative: -|dy|
+    let dx = abs(x1 - x0);
+    let dy = -abs(y1 - y0);
     let sx = if x0 < x1 { 1 } else { 0 - 1 };
     let sy = if y0 < y1 { 1 } else { 0 - 1 };
     let err = dx + dy;
     let n = 0;
     let ax = x0;
     let ay = y0;
-    // Termination argument (there is no `break`, so this is the whole proof):
+    // Termination argument:
     // `dy <= 0 <= dx`, so `e2 >= dy` and `e2 <= dx` cannot both be false --
     // that would need dy > e2 > dx.  Hence every iteration advances at least
     // one of ax toward x1 or ay toward y1, and both are monotonic, so
@@ -317,7 +263,7 @@ def line(x0: long, y0: long, x1: long, y1: long, c: long) -> long {
     // below is a loose over-bound and is never the exit.
     let go = true;
     let guard = 0;
-    while (go && guard < 2 * imax(W_MAX, H_MAX) + 2) {
+    while (go && guard < 2 * max(W_MAX, H_MAX) + 2) {
         n = n + putn(ax, ay, c);
         if (ax == x1 && ay == y1) {
             go = false
@@ -337,7 +283,7 @@ def line(x0: long, y0: long, x1: long, y1: long, c: long) -> long {
 // is a function of Wc and Hc alone -- which the battery derives by hand.
 def checker(x0: long, y0: long, w: long, h: long, cell: long,
             on: long, off: long) -> long {
-    let cs = imax(cell, 1);
+    let cs = max(cell, 1);
     let cells_n = 0;
     let on_n = 0;
     let y = 0;
@@ -348,8 +294,8 @@ def checker(x0: long, y0: long, w: long, h: long, cell: long,
             let cx = x / cs;
             let lit = (cx + cy) % 2 == 0;
             let c = if lit { on } else { off };
-            let bw = imin(cs, w - x);
-            let bh = imin(cs, h - y);
+            let bw = min(cs, w - x);
+            let bh = min(cs, h - y);
             fill_rect(x0 + x, y0 + y, x0 + x + bw - 1, y0 + y + bh - 1, c);
             if (lit) { on_n = on_n + 1 };
             cells_n = cells_n + 1;
@@ -366,9 +312,9 @@ def checker(x0: long, y0: long, w: long, h: long, cell: long,
 // (0,0) = (0,0,0), (w-1,0) has r = 255, (0,h-1) has g = 255 and
 // (w-1,h-1) = (255,255,255).
 def gradient(w: long, h: long) -> long {
-    let den_r = imax(w - 1, 1);
-    let den_g = imax(h - 1, 1);
-    let den_b = imax(w + h - 2, 1);
+    let den_r = max(w - 1, 1);
+    let den_g = max(h - 1, 1);
+    let den_b = max(w + h - 2, 1);
     let y = 0;
     while (y < h) {
         let x = 0;
@@ -384,7 +330,7 @@ def gradient(w: long, h: long) -> long {
 
 // Wipe the first w*h pixels of the framebuffer to zero, in place.
 def wipe(w: long, h: long) -> long {
-    let last = iclamp(w * h * 3, 0, PX_MAX);
+    let last = clamp(w * h * 3, 0, PX_MAX);
     let i = 0;
     while (i < last) { px[i] = 0; i = i + 1 };
     last

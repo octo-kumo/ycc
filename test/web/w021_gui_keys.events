@@ -25,8 +25,12 @@
 {"t":250,"kind":"key","vk":8,"down":0,"mods":0}
 {"t":260,"kind":"button","x":40,"y":50,"button":1,"down":1}
 {"t":270,"kind":"button","x":40,"y":50,"button":1,"down":0}
-{"t":280,"kind":"button","x":40,"y":50,"button":3,"down":1}
-{"t":290,"kind":"button","x":40,"y":50,"button":3,"down":0}
+{"t":280,"kind":"button","x":40,"y":50,"button":4,"down":1}
+{"t":285,"kind":"move","x":60,"y":70,"buttons":4}
+{"t":290,"kind":"button","x":60,"y":70,"button":4,"down":0}
 {"t":300,"kind":"wheel","x":40,"y":50,"notches":1}
 {"t":310,"kind":"wheel","x":40,"y":50,"notches":-1}
+{"t":320,"kind":"key","key":"F2","down":true}
+{"t":320,"kind":"key","key":"F2","down":true,"repeat":true}
+{"t":320,"kind":"key","key":"F2","down":false}
 {"t":330,"kind":"close"}

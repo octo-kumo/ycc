@@ -15,7 +15,7 @@ print(mod(100, 100));
 // land in 0..n-1 for every input, negative included
 def wrap(i: long, n: long) -> long { mod(i, n) };
 let is = [-7, -1, 0, 1, 7, 100, 101];
-foreach (i in is) { print(tostring(i) + "->" + tostring(wrap(i, 5))); };
+foreach (i in is) { print(i as str + "->" + wrap(i, 5) as str); };
 
 // the whole long range: LONG_MIN / -1 would raise #DE under idiv, so both
 // `%` and mod compile that divisor as a constant zero

@@ -14,7 +14,7 @@ def mq_decl(name: str, typ: str, value: str) -> str {
 def mq_set(name: str, value: str) -> str { mq_node("assign", ", name: " + mq_name(name) + ", v: " + value) };
 def mq_bin(op: str, l: str, r: str) -> str { mq_node("bin", ", op: " + mq_string(op) + ", l: " + l + ", r: " + r) };
 def mq_un(op: str, e: str) -> str { mq_node("un", ", op: " + mq_string(op) + ", e: " + e) };
-def mq_call(callee: str, args: [str]) -> str { mq_node("call", ", callee: " + callee + ", args: [" + join(args, ", ") + "]") };
+def mq_call(callee: str, args: [str]) -> str { mq_node("call", ", callee: " + callee + ", args: [" + join(args, ", ") + "], names: [], order: []") };
 def mq_index(arr: str, idx: str) -> str { mq_node("index", ", arr: " + arr + ", idx: " + idx) };
 def mq_put(arr: str, idx: str, value: str) -> str { mq_node("idxassign", ", arr: " + arr + ", idx: " + idx + ", v: " + value) };
 def mq_op(op: str, target: str, value: str) -> str { mq_node("opassign", ", op: " + mq_string(op) + ", tgt: " + target + ", v: " + value) };

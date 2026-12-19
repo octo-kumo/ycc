@@ -641,7 +641,7 @@ def vt_csi(f: long) -> void {
     }
     else if (f == 110) {
         if (vt_param(0, 0) == 5) { vt_reply_add(chr(27) + "[0n"); }
-        else if (vt_param(0, 0) == 6) { vt_reply_add(chr(27) + "[" + tostring(vt_cy + 1) + ";" + tostring(vt_cx + 1) + "R"); };
+        else if (vt_param(0, 0) == 6) { vt_reply_add(chr(27) + "[" + (vt_cy + 1) as str + ";" + (vt_cx + 1) as str + "R"); };
     }
     else if (f == 99) {
         if (vt_prefix == 0) { vt_reply_add(chr(27) + "[?1;2c"); }
@@ -824,14 +824,14 @@ def vt_draw_cell(r: long, c: long, buf: long, w: long) -> void {
         if ((attr & 4) != 0 && y == 15) { bits = 255; };
         if ((attr & 32) != 0 && y == 8) { bits = 255; };
         let q: *u32 = p + y * w;
-        *q = if ((bits & 128) != 0) { fg } else { bg };
-        *(q + 1) = if ((bits & 64) != 0) { fg } else { bg };
-        *(q + 2) = if ((bits & 32) != 0) { fg } else { bg };
-        *(q + 3) = if ((bits & 16) != 0) { fg } else { bg };
-        *(q + 4) = if ((bits & 8) != 0) { fg } else { bg };
-        *(q + 5) = if ((bits & 4) != 0) { fg } else { bg };
-        *(q + 6) = if ((bits & 2) != 0) { fg } else { bg };
-        *(q + 7) = if ((bits & 1) != 0) { fg } else { bg };
+        *q = (if ((bits & 128) != 0) { fg } else { bg }) as u32;
+        *(q + 1) = (if ((bits & 64) != 0) { fg } else { bg }) as u32;
+        *(q + 2) = (if ((bits & 32) != 0) { fg } else { bg }) as u32;
+        *(q + 3) = (if ((bits & 16) != 0) { fg } else { bg }) as u32;
+        *(q + 4) = (if ((bits & 8) != 0) { fg } else { bg }) as u32;
+        *(q + 5) = (if ((bits & 4) != 0) { fg } else { bg }) as u32;
+        *(q + 6) = (if ((bits & 2) != 0) { fg } else { bg }) as u32;
+        *(q + 7) = (if ((bits & 1) != 0) { fg } else { bg }) as u32;
         y = y + 1;
     };
 };

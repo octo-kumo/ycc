@@ -1,2 +1,2 @@
-let x = tolong("not_a_number")!;
+let x = ("not_a_number" to long)!;
 print(x)

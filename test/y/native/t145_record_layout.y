@@ -59,5 +59,5 @@ match cu {
 // that type: its values convert as they would stored into its fields
 let fl: { x: float, n: { y: float } } = { x: 2, n: { y: 3 } };
 print(fl.x + fl.n.y);
-let by: { b: byte } = { b: 300 };
+let by: { b: byte } = { b: 300 as byte };
 print(by.b);

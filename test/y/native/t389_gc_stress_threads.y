@@ -6,7 +6,7 @@ def work(n: long) -> long {
     let i = 0;
     let acc = 0;
     while (i < n) {
-        let s = "x" + tostring(i) + "-abcdefghijklmnop";
+        let s = "x" + i as str + "-abcdefghijklmnop";
         acc = acc + s.length;
         i = i + 1;
     };

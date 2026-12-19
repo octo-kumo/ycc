@@ -27,6 +27,7 @@ let life_init = 0;
 // source checker cannot obtain from a signature alone.
 def life_asm_bits(label: str) -> long {
     if (label == "y_bytes_zero") { L_ALLOC }
+    else if (escape.numeric_runtime(label)) { 0 }
     else if (label in ["y_host_machine", "y_copy_fwd", "y_to_int", "y_fbits", "y_bitsf", "y_sqrt", "y_int_trap", "y_len_stop",
         "y_sum", "y_dot", "y_scale", "y_axpy", "y_min_of", "y_max_of", "y_exp", "y_log", "y_sin", "y_cos", "y_pow",
         "y_mem_gc_all", "y_mem_gc_live", "y_mem_gc_last"]) { 0 }
@@ -79,12 +80,12 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     fi
 };
 
-def life_lambda(node: Node) -> str { "$life" + tostring(node.line) + ":" + tostring(node.col) };
+def life_lambda(node: Node) -> str { "$life" + node.line as str + ":" + node.col as str };
 
 def life_callback(st: LifeSt, arg: Node, at: Node, repeated: bool) -> void {
     let old = st.loops;
     if (repeated) { st.loops = old + 1; };
-    let name = if (arg.k == K.func) { life_lambda(arg) } else if (arg.k == K.id) { let l: Leaf = arg; l.v } else { "" };
+    let name = if (arg.k == K.func) { life_lambda(arg) } else if (arg.k == K.id) { let l = arg as Leaf; l.v } else { "" };
     life_use(st, at, name, if (len(name) == 0) { L_UNKNOWN } else { 0 }, "this callback");
     st.loops = old;
 };
@@ -94,11 +95,11 @@ def life_callback(st: LifeSt, arg: Node, at: Node, repeated: bool) -> void {
 def life_callback_args(st: LifeSt, arg: Node, actual: [Type], at: Node) -> void {
     let ft = life_type(arg);
     if (arg.k == K.func) {
-        let f: Func = arg;
+        let f = arg as Func;
         ft = { k: K.tfunc, args: f.ptypes, ret: f.ret };
     };
     if (ft.k == K.tfunc) {
-        let f: TFunc = ft;
+        let f = ft as TFunc;
         for i in 0..len(actual) {
             if (i < len(f.args) && types.alloc_conversion(actual[i], f.args[i], false)) {
                 let old = st.loops;
@@ -120,69 +121,72 @@ def life_walk(st: LifeSt, node: Node) -> void {
     if (types.heap_alloc(node)) { life_alloc(st, node, "this implicit allocating conversion"); };
     let k = node.k;
     if (k == K.decl) {
-        let d: Decl = node;
+        let d = node as Decl;
         if (d.v.k == K.func) {
-            let f: Func = d.v;
+            let f = d.v as Func;
             life_fn(st, f, d.name);
             // A nested def may capture. A top-level def has a static label.
             if (st.cur > 0) { life_alloc(st, node, "this closure"); };
         } else { self(st, d.v); };
     } else if (k == K.func) {
-        let f: Func = node;
+        let f = node as Func;
         life_fn(st, f, life_lambda(node));
         st.values += life_lambda(node);
         life_alloc(st, node, "this closure");
     } else if (k == K.call) {
-        let c: Call = node;
+        let c = node as Call;
         life_call(st, c);
     } else if (k == K.kw_while) {
-        let w: While = node;
+        let w = node as While;
         life_loop(st, [w.cond, w.body]);
     } else if (k == K.kw_for) {
-        let f: For = node;
+        let f = node as For;
         self(st, f.init);
         life_loop(st, [f.cond, f.body, f.step]);
     } else if (k == K.kw_foreach) {
-        let f: Foreach = node;
+        let f = node as Foreach;
         self(st, f.iter);
         life_loop(st, [f.body]);
     } else if (k == K.forrange) {
-        let f: ForRange = node;
+        let f = node as ForRange;
         life_list(st, [f.lo, f.hi]);
         life_loop(st, [f.body]);
     } else {
         node_each_child(node, (child: Node) => life_walk(st, child));
         if (k == K.array || k == K.arrrep || k == K.rec || k == K.map || k == K.bstr || k == K.bignum || k == K.slice) {
             life_alloc(st, node, "this allocation");
+        } else if (k == K.cast || k == K.convert) {
+            let conv = node as Narrow;
+            if (escape.conversion_alloc(conv)) { life_alloc(st, node, "this conversion"); };
         } else if (k == K.bin || k == K.un || k == K.narrow) {
             if (k == K.un) {
-                let u: Un = node;
+                let u = node as Un;
                 if (u.op == "try" || u.op == "defer") { return; };
             };
             if (life_ref(life_type(node))) { life_alloc(st, node, "this allocating expression"); };
             if (k == K.bin) {
-                let b: Bin = node;
+                let b = node as Bin;
                 if ((life_type(b.l).k == K.tbigint) != (life_type(b.r).k == K.tbigint)) { life_alloc(st, node, "this bigint promotion"); };
                 if (b.op == "in" && life_type(b.r).k == K.tstr) { life_alloc(st, node, "this string membership test"); };
             };
         } else if (k == K.incdec) {
-            let a: IncDec = node;
+            let a = node as IncDec;
             if (life_type(a.tgt).k == K.tbigint) { life_alloc(st, node, "this bigint increment"); };
         } else if (k == K.opassign) {
-            let a: OpAssign = node;
+            let a = node as OpAssign;
             let t = life_type(a.tgt);
             // Array buffers double their capacity: all obsolete buffers
             // together are bounded by the live capacity. They need no GC.
             if (life_ref(t) && t.k != K.tarr && t.k != K.tarrfix) { life_alloc(st, node, "this growing or copying assignment"); };
         } else if (k == K.idxassign) {
-            let a: IdxAssign = node;
+            let a = node as IdxAssign;
             if (life_type(a.arr).k == K.tmap) { life_alloc(st, node, "this map insertion"); };
         } else if (k == K.index) {
-            let a: Index = node;
+            let a = node as Index;
             if (life_type(a.arr).k == K.tmap) { life_alloc(st, node, "this map read's option box"); };
         } else if (k == K.id) {
             if (life_type(node).k == K.tfunc) {
-                let l: Leaf = node;
+                let l = node as Leaf;
                 st.values += l.v;
                 life_alloc(st, node, "this function value");
             };
@@ -192,7 +196,7 @@ def life_walk(st: LifeSt, node: Node) -> void {
 
 def life_call(st: LifeSt, c: Call) -> void {
     let callee = c.callee;
-    let name = if (callee.k == K.id) { let l: Leaf = callee; l.v } else { "" };
+    let name = if (callee.k == K.id) { let l = callee as Leaf; l.v } else { "" };
     if (name == "region$" || name == "region$auto" || name == "heap$") {
         let regions = st.regions;
         let heap = st.heap;
@@ -209,9 +213,10 @@ def life_call(st: LifeSt, c: Call) -> void {
     if (len(name) > 0) {
         st.calls += { name: if (name == "self") { st.fns[st.cur].name } else { name }, args: c.args };
     };
-    life_list(st, c.args);
+    if (len(c.order) == 0) { life_list(st, c.args); }
+    else { foreach (slot in c.order) { life_walk(st, c.args[slot]); }; };
     if (callee.k == K.dot) {
-        let d: Dot = callee;
+        let d = callee as Dot;
         life_walk(st, d.obj);
         let t = life_type(d.obj);
         if (t.k == K.tstr) {
@@ -226,7 +231,7 @@ def life_call(st: LifeSt, c: Call) -> void {
             foreach (a in c.args) {
                 if (life_type(a).k == K.tfunc || a.k == K.func) {
                     life_callback(st, a, c, true);
-                    let elem = if (t.k == K.tarr) { let ar: TOf = t; ar.of } else { let ar: TFix = t; ar.of };
+                    let elem = if (t.k == K.tarr) { let ar = t as TOf; ar.of } else { let ar = t as TFix; ar.of };
                     let actual: [Type] = [elem, { k: K.tlong }];
                     if (d.key == "sort" || d.key == "sorted") { actual = [elem, elem]; };
                     if (d.key == "reduce" && len(c.args) > 1) { actual = [life_type(c.args[1]), elem]; };
@@ -256,10 +261,13 @@ def life_call(st: LifeSt, c: Call) -> void {
             // Raw pointers and OS resources have an explicit lifetime API;
             // they are not objects managed by the Y allocator.
         } else if (name == "mutex" || name == "sem" || name == "input" || name == "readline"
-            || name == "tostring" || name == "#fmt" || name == "some" || name == "range" || name == "keys" || name == "values"
+            || name == "#fmt" || name == "some" || name == "range" || name == "keys" || name == "values"
             || name == "bytes" || name == "from_bytes" || name == "join" || name == "split" || name == "chr" || name == "trim"
-            || name == "tolong" || name == "tofloat" || name == "index_of" || name == "last_index_of") {
+            || name == "index_of" || name == "last_index_of") {
             life_alloc(st, c, "the call to '" + name + "'");
+        } else if (types.numeric_arity(name) != 0) {
+            // min, max and clamp select an existing operand, even for bigints.
+            if (name == "abs" && life_type(c).k == K.tbigint) { life_alloc(st, c, "this bigint absolute value"); };
         } else if (name == "print" || name == "puts" || name == "eputs") {
             foreach (a in c.args) {
                 let t = life_type(a);
@@ -304,7 +312,7 @@ def life_bind_callbacks(st: LifeSt, at: Node) -> void {
                     st.cur = p;
                     let a = if (pi < len(c.args)) { c.args[pi] } else { at };
                     let name = if (pi >= len(c.args)) { "" } else if (a.k == K.func) { life_lambda(a) }
-                        else if (a.k == K.id) { let l: Leaf = a; l.v } else { "" };
+                        else if (a.k == K.id) { let l = a as Leaf; l.v } else { "" };
                     life_use(st, at, name, if (len(name) == 0) { L_UNKNOWN } else { 0 }, "this callback argument");
                     supplied[p - nf] = true;
                 };
@@ -358,7 +366,7 @@ def life_decode_init(s: str) -> long {
 };
 
 def life_num(s: str) -> long {
-    let n = tolong(s);
+    let n = s to long;
     if (n == none) { L_UNKNOWN } else { unwrap(n) }
 };
 
@@ -446,7 +454,7 @@ def life_analyze(stmts: [Node], names: [str], fx: [str], import_inits: [str], ch
 
 def life_export(name: str) -> str {
     let i = parser.nameix_get(life_state.ix, name);
-    "\tL5\t" + tostring(if (i >= 0) { life_state.fns[i].bits } else { L_UNKNOWN }) + "\t" + tostring(life_init)
+    "\tL5\t" + if (i >= 0) { life_state.fns[i].bits } else { L_UNKNOWN } as str + "\t" + life_init as str
 };
 
 def life_scratch() -> [str] {
@@ -476,7 +484,7 @@ def life_dump(origin: Origin) -> void {
             let bits = if (t >= 0) { st.fns[t].bits } else if (u.name != "") { L_UNKNOWN } else { u.bits };
             if (bits != 0) {
                 let scope = if (u.process) { " [process region]" } else if (u.region) { " [region]" } else if (u.heap) { " [heap]" } else { "" };
-                puts(origin_at(origin, u.line, false) + ":" + tostring(u.col) + ": " + caller + ": " + u.what + ": " + life_effects(bits) + scope + "\n");
+                puts(origin_at(origin, u.line, false) + ":" + u.col as str + ": " + caller + ": " + u.what + ": " + life_effects(bits) + scope + "\n");
             };
         }
     };

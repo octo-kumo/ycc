@@ -124,14 +124,14 @@ const FRAG = "assembled";
 //     mid-token 99
 //     
 
-// A block's text is the RENDERING of its value (`tostring`), spliced in as
+// A block's text is the RENDERING of its value (`as str`), spliced in as
 // TEXT -- so a string value has to be a LITERAL before it lands, or it lands as
 // bare code and the program's own parser sees `let count = let names = …`.
 // `lit` is that step (one level up from the bug in emit_table), and it has to
 // escape: `quoted` alone wraps the quotes and leaves the inner ones and the
 // newlines to be parsed as code, which reports `expected ';', got 'a'`.
 //
-// The value need not be a `str`: every type `tostring` takes is rendered, so
+// The value need not be a `str`: every type `as str` takes is rendered, so
 // `#{ 1 + 1 }#` yields the two characters `2`, not a type error. Only `void`
 // is refused, and by the existing checker rather than by the pass.
 let count = #{ lit(emit_names(NAMES)) }#;
@@ -177,7 +177,7 @@ def gen#{FRAG}#() -> long { 99 };
 // resolves to: def genassembled() -> long { 99 };
 //
 // and in the generator program, the block's call is hoisted one statement up:
-//     ycc_meta_stmt(<slot>, tostring({ FRAG }));
+//     ycc_meta_stmt(<slot>, { FRAG } as str);
 //     def gen() -> long { 99 };
 //
 // The full name appears in NO source line: the generator's own copy of the def

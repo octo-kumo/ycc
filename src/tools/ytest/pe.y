@@ -66,7 +66,7 @@ def gate(av: [str]) -> long {
     let src = yt.env("PE_GATE_SRC", yc.ROOT + "/test/y/examples/helloworld.y");
     say(ycc + " --target=win " + src);
     if (pe_compile(ycc, [], src, out + "/g.exe").code != 0) { return bad("the compiler refused"); };
-    say(tostring(yt.size(out + "/g.exe")) + " bytes");
+    say(yt.size(out + "/g.exe") as str + " bytes");
     if (!objdump(["-x", out + "/g.exe"]).contains("pei-x86-64")) { return bad("not a pei-x86-64 image"); };
     let h = objdump(["-h", out + "/g.exe"]);
     foreach (sec in [".text", ".pdata", ".xdata"]) {
@@ -242,7 +242,7 @@ def packinv(av: [str]) -> long {
         fs.remove_file(a);
         fs.remove_file(b);
     };
-    print("pe-packinv: " + tostring(ok) + " same, " + tostring(differ) + " different, " + tostring(skipped) + " not compiled by both");
+    print("pe-packinv: " + ok as str + " same, " + differ as str + " different, " + skipped as str + " not compiled by both");
     if (differ == 0) { 0 } else { 1 }
 };
 
@@ -348,7 +348,7 @@ def probe(src: str) -> Probe {
 // new name every run: a Windows SMB client caches directory listings for seconds,
 // and a reused name showed it the last run's files.
 def vm_prepare(vm: Vm) -> str {
-    let d = vm.share_local + "/ytest-pe-" + tostring(clock_us());
+    let d = vm.share_local + "/ytest-pe-" + clock_us() as str;
     foreach (old in yt.ls(vm.share_local)) {
         if (old.starts_with("ytest-pe-")) { fs.remove_all(vm.share_local + "/" + old); };
     };
@@ -415,8 +415,8 @@ def fixtures(av: [str]) -> long {
         manifest += base + " " + (if (pr.scratch || dir == pdir) { "1" } else { "0" }) + " " + (if (dir == pdir) { "pe" } else { "y/native" });
     };
     fs.write_text(d + "/manifest.txt", join(manifest, "\n") + "\n");
-    say("running " + tostring(names.length) + " fixtures on the Windows machine");
-    let run = vm_run(vm, d, "run.ps1", "-Timeout " + tostring(vm.timeout));
+    say("running " + names.length as str + " fixtures on the Windows machine");
+    let run = vm_run(vm, d, "run.ps1", "-Timeout " + vm.timeout as str);
     if (!fs.is_file(d + "/res/DONE")) {
         print("the run on the Windows machine did not finish:\n" + yt.clip(run.out, 1500));
         return 1;
@@ -435,15 +435,15 @@ def fixtures(av: [str]) -> long {
         // runtime error: NT syscall self-test failed (a w_sysno number does not match this Windows build)
         if (got.contains("runtime error: NT syscall self-test failed (a w_sysno number does not match this Windows build)")) {
             why = "the Windows syscall self-test failed: a w_sysno number does not match this build";
-        } else if (got_code == "HUNG") { why = "no exit within " + tostring(vm.timeout) + "s (HUNG)"; }
+        } else if (got_code == "HUNG") { why = "no exit within " + vm.timeout as str + "s (HUNG)"; }
         else if (fs.is_file(ef) && yt.read(ef) != got) { why = "output differs: " + yt.first_diff(yt.read(ef), got); }
-        else if (yt.num(got_code, -999) != ec) { why = "exit " + got_code + ", want " + tostring(ec); };
+        else if (yt.num(got_code, -999) != ec) { why = "exit " + got_code + ", want " + ec as str; };
         if (why == "") { pass += 1; } else {
             rows += base.pad_right(34) + " " + why;
             print("FAIL " + base.pad_right(34) + " " + why);
         };
     };
-    print("\n=== " + tostring(files.length) + " fixtures: " + tostring(pass) + " PASS on Windows, " + tostring(skipped) + " skipped (Windows has no counterpart), " + tostring(rows.length) + " failures ===");
+    print("\n=== " + files.length as str + " fixtures: " + pass as str + " PASS on Windows, " + skipped as str + " skipped (Windows has no counterpart), " + rows.length as str + " failures ===");
     foreach (r in rows) { print("  " + r); };
     if (yt.env("PE_KEEP", "") == "") { fs.remove_all(d); };
     if (rows.length == 0) { 0 } else { 1 }
@@ -480,7 +480,7 @@ def cycc_win(av: [str]) -> long {
     let sfiles = yt.files(yc.ROOT + "/test/y/examples", "", ".y") + yt.files(yc.ROOT + "/test/y/audit", "t4", ".y");
     if (sfiles.length > 8) { sfiles = sfiles[0:8]; };
     let d = vm_prepare(vm);
-    // Like bootstrap-stage.py, expand isolated generator modules before
+    // Expand isolated generator modules before
     // handing them to a host without fork. Keep the Linux oracle on the
     // original tree, including for the assembly examples.
     let generators = yt.files(yc.ROOT + "/src/y", "", ".y") + sfiles;
@@ -508,7 +508,7 @@ def cycc_win(av: [str]) -> long {
     foreach (f in files) { jobs += "elf " + f[len(yc.ROOT) + 1:]; };
     foreach (f in sfiles) { jobs += "S " + f[len(yc.ROOT) + 1:]; };
     fs.write_text(d + "/jobs.txt", join(jobs, "\n") + "\n");
-    say("compiling " + tostring(files.length) + " programs with cycc.exe on the Windows machine");
+    say("compiling " + files.length as str + " programs with cycc.exe on the Windows machine");
     let run = vm_run(vm, d, "cycc.ps1", "-Timeout 180");
     if (!fs.is_file(d + "/res/DONE")) {
         print("the run on the Windows machine did not finish:\n" + yt.clip(run.out, 1500));
@@ -523,11 +523,11 @@ def cycc_win(av: [str]) -> long {
         lc.cwd = yc.ROOT;
         lc.timeout = 120;
         let l = yt.run(lc);
-        let wcode = yt.num(yt.read(d + "/res/" + tostring(n) + ".exit").trim(), -999);
-        let werr = yt.read(d + "/res/" + tostring(n) + ".err").replace("\r\n", "\n");
-        let why = if (l.code != wcode) { "exit " + tostring(l.code) + " vs " + tostring(wcode) }
-            else if (l.err != werr || l.out != yt.read(d + "/res/" + tostring(n) + ".stdout").replace("\r\n", "\n")) { "diagnostics differ" }
-            else if (l.code == 0 && !yt.same_file(t + "/lin", d + "/res/" + tostring(n) + ".out")) { "ELF bytes differ" }
+        let wcode = yt.num(yt.read(d + "/res/" + n as str + ".exit").trim(), -999);
+        let werr = yt.read(d + "/res/" + n as str + ".err").replace("\r\n", "\n");
+        let why = if (l.code != wcode) { "exit " + l.code as str + " vs " + wcode as str }
+            else if (l.err != werr || l.out != yt.read(d + "/res/" + n as str + ".stdout").replace("\r\n", "\n")) { "diagnostics differ" }
+            else if (l.code == 0 && !yt.same_file(t + "/lin", d + "/res/" + n as str + ".out")) { "ELF bytes differ" }
             else { "" };
         if (why == "") { same += 1; } else {
             differ += 1;
@@ -539,9 +539,9 @@ def cycc_win(av: [str]) -> long {
         let lcs = yt.raw_cmd([lin, "--gc=auto", "--emit=asm", f[len(yc.ROOT) + 1:]]);
         lcs.cwd = yc.ROOT;
         let l = yt.run(lcs);
-        let w = yt.read(d + "/res/" + tostring(n) + ".out").replace("\r\n", "\n");
-        let code = yt.num(yt.read(d + "/res/" + tostring(n) + ".exit").trim(), -999);
-        let err = yt.read(d + "/res/" + tostring(n) + ".err").replace("\r\n", "\n");
+        let w = yt.read(d + "/res/" + n as str + ".out").replace("\r\n", "\n");
+        let code = yt.num(yt.read(d + "/res/" + n as str + ".exit").trim(), -999);
+        let err = yt.read(d + "/res/" + n as str + ".err").replace("\r\n", "\n");
         if (l.code == code && l.err == err && l.out == w) { same += 1; } else {
             differ += 1;
             print("DIFF  " + f + " (-S listing)");
@@ -550,8 +550,8 @@ def cycc_win(av: [str]) -> long {
     };
     fs.remove_all(t);
     if (yt.env("PE_KEEP", "") == "") { fs.remove_all(d); };
-    print("\ncycc-win: " + tostring(same) + " same, " + tostring(differ) + " different, over " + tostring(files.length)
-        + " files (+ " + tostring(sfiles.length) + " -S), " + tostring(nmeta) + " with meta blocks left out");
+    print("\ncycc-win: " + same as str + " same, " + differ as str + " different, over " + files.length as str
+        + " files (+ " + sfiles.length as str + " -S), " + nmeta as str + " with meta blocks left out");
     if (differ == 0) { 0 } else { 1 }
 };
 
@@ -602,7 +602,7 @@ def w_sysno(av: [str]) -> long {
             let oi = yt.le(d, off(aord) + 2 * i, 2);
             let fr = yt.le(d, off(aaddr) + 4 * oi, 4);
             let s = off(fr);
-            let num = if (d[s + 3] == 184) { tostring(yt.le(d, s + 4, 4)) } else { "not a syscall stub" };
+            let num = if (d[s + 3] == 184) { yt.le(d, s + 4, 4) as str } else { "not a syscall stub" };
             print(nm.pad_right(32) + " num=" + num + "   rva=" + yt.hex(fr));
         };
     };

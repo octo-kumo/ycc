@@ -28,6 +28,13 @@ An array object carries two independent quantities:
 bounds''). \ic{cap} is never observable through operators --- only
 \ic{len} is (\ic{len(a)}).
 
+Integer arrays store each element at its declared width, in native byte
+order. In particular, \ic{[u16]} has two bytes per element and
+\ic{a.ptr + 1} points to the second element. Other arrays have a word
+per element. For a particular byte order, use a packed record
+(Section~\ref{sec:pointers}) or the \ic{struct} module
+(Section~\ref{sec:builtin-struct}).
+
 \paragraph{Growth policy (amortized doubling).}
 \begin{align*}
 \texttt{cap}_0 &= 0 \\
@@ -45,7 +52,8 @@ capacity never shrinks.
 \label{sec:array-ops}
 
 Let \ty{a}, \ty{b} be arrays of \ty{T}, and \ty{x} a value of type
-\ty{T}. The complete operator semantics:
+\ty{T}. In the rows that add elements, a value that implicitly
+converts to \ty{T} also works (Section~\ref{sec:conversions}):
 
 % The four columns are wide; a tighter \tabcolsep keeps the table inside
 % the text block.
@@ -121,9 +129,9 @@ rows += 6;          // error: '+=' element: expected [long], got long
 rows += ["s"];      // error: '+=' appended elements: expected [long], got str
 \end{lstlisting}
 
-\paragraph{Homogeneity.} Every mixing form requires matching element
-types; the checker rejects mismatches --- including the append case, where
-a non-matching array would splice wrong-typed elements:
+\paragraph{Homogeneity.} Each added element must fit the destination
+type without loss. For example, appending a \ic{[byte]} to a \ic{[long]}
+widens each byte, but appending a \ic{[float]} would require narrowing:
 
 \begin{lstlisting}
 let xs = [1, 2];

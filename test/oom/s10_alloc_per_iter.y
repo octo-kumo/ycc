@@ -7,12 +7,12 @@ type P = { a: long, b: long };
 def arg_n(dflt: long) -> long {
     let a = argv();
     if (a.length > 1) {
-        let v = a[1].tolong();
+        let v = (a[1] to long);
         if (v != none) { v! } else { dflt }
     } else { dflt }
 };
 def rate(tag: str, n: long, d: long) {
-    print(tag + " n=" + tostring(n) + " heap=" + tostring(d) + " per_iter=" + tostring(d / n));
+    print(tag + " n=" + n as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 def main() {
     let n = arg_n(200000);
@@ -35,7 +35,7 @@ def main() {
     // an integer formatted to a string
     i = 0;
     h0 = heap_used();
-    while (i < n) { acc += tostring(i).length; i++; };
+    while (i < n) { acc += (i as str).length; i++; };
     rate("s10d_tostring", n, heap_used() - h0);
     // a fixed [T; N]: the elements live in a heap cell, so declaring one
     // per iteration allocates per iteration too (docs/src/08-functions.tex)
@@ -43,6 +43,6 @@ def main() {
     h0 = heap_used();
     while (i < n) { let a: [long; 4] = [0; 4]; acc += a[0]; i++; };
     rate("s10e_fixed_array", n, heap_used() - h0);
-    print("acc=" + tostring(acc));
+    print("acc=" + acc as str);
 };
 main();

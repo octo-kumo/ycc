@@ -16,7 +16,7 @@
         if (i > 0) { entries += ","; known += " || "; names += ", "; };
         entries += "{name: \"" + p[0] + "\", format: \"" + p[1] + "\", runtime: [" + files +
             "], threads: \"" + p[3] + "\", sysregs: [" + p[4] + "], stack_room: " + p[5] + ", stack_base: " + p[6] + "}";
-        lookup += "if (name == \"" + p[0] + "\") { return target_table[" + tostring(i) + "]; };\n";
+        lookup += "if (name == \"" + p[0] + "\") { return target_table[" + i as str + "]; };\n";
         known += "name == \"" + p[0] + "\"";
         names += p[0];
     };
@@ -25,5 +25,5 @@
         "def target_known(name: str) -> bool { " + known + " };\n" +
         "def target_names() -> str { \"" + names + "\" };\n" +
         "def target_arch_name() -> str { \"" + schema.TARGET_ARCH.name + "\" };\n" +
-        "def target_word() -> long { " + tostring(schema.TARGET_ARCH.word) + " };\n"
+        "def target_word() -> long { " + schema.TARGET_ARCH.word as str + " };\n"
 }#

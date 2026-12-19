@@ -59,8 +59,8 @@ def pcm(frames: long, v: long) -> [byte] {
     let i = 0;
     while (i < frames) {
         let x = if (v < 0) { i } else { v };
-        b += x & 255;
-        b += (x >> 8) & 255;
+        b += x as byte;
+        b += ((x >> 8) & 255) as byte;
         i = i + 1;
     };
     b
@@ -72,10 +72,10 @@ def s16(b: [byte], at: long) -> long {
 };
 
 def put32(o: [byte], v: long) -> void {
-    o += (v >> 24) & 255;
-    o += (v >> 16) & 255;
-    o += (v >> 8) & 255;
-    o += v & 255;
+    o += ((v >> 24) & 255) as byte;
+    o += ((v >> 16) & 255) as byte;
+    o += ((v >> 8) & 255) as byte;
+    o += v as byte;
 };
 
 /** A bare control packet: command `cmd`, tag `tag`, no arguments. */
@@ -145,7 +145,7 @@ if (out2 != none) {
 };
 let mixed_ok = sum == 12000000 && frames >= 4000 && frames <= 8000;
 report("mixed sum", mixed_ok);
-if (!mixed_ok) { puts("  sum " + tostring(sum) + " in " + tostring(frames) + " frames\n"); };
+if (!mixed_ok) { puts("  sum " + sum as str + " in " + frames as str + " frames\n"); };
 
 // 3. an unknown command is refused; EXIT ends the daemon
 let fd = connect(path)!;

@@ -101,14 +101,13 @@ gui.cell(w, 12, 2, 0x2588, 0xffffff, 0x000000, 2);
 check("dim", gui.pixel(w, 96, 32) == 0x808080 || gui.pixel(w, 96, 32) == 0x7f7f7f);
 
 // events
-gui.inject(w, gui.EV_KEY, gui.K_LEFT, 1, 0, 0);
-gui.inject(w, gui.EV_CHAR, 0x3bb, 0, 0, 0);
-gui.inject(w, gui.EV_CLOSE, 0, 0, 0, 0);
-let ev = gui.new_event();
-check("event 1", gui.poll(w, ev) && ev.kind == gui.EV_KEY && ev.a == 37 && ev.b == 1);
-check("event 2", gui.poll(w, ev) && ev.kind == gui.EV_CHAR && ev.a == 0x3bb);
-check("event 3", gui.poll(w, ev) && ev.kind == gui.EV_CLOSE);
-check("no event", !gui.poll(w, ev));
+w.inject({ key: gui.K_LEFT, down: true, mods: 0, repeat: false });
+w.inject({ codepoint: 0x3bb, mods: 0 });
+w.inject({ close: true });
+check("event 1", match w.poll()! { gui.Key k => k.key == 37 && k.down, _ => false });
+check("event 2", match w.poll()! { gui.Character c => c.codepoint == 0x3bb, _ => false });
+check("event 3", match w.poll()! { gui.Close => w.alive, _ => false });
+check("no event", w.poll() == none);
 
 // the grid draws only what changed
 let g = gui.grid_new(20, 4);
@@ -142,7 +141,7 @@ gui.cell(w3, 7, 3, 0x28ff, 0x80ff80, 0x101820);
 gui.cell(w3, 8, 3, 0x2593, 0xffffff, 0x000000);
 gui.cell(w3, 9, 3, 0x41, 0xffffff, 0x000000, 1);
 gui.present(w3);
-print("digest " + tostring(gui.checksum(w3)));
+print("digest " + gui.checksum(w3) as str);
 check("read back", gui.checksum_of(gui.read_back(w3)!, 320 * 96) == gui.checksum(w3));
 check("verify", gui.verify_present(w3));
 gui.close(w3);
@@ -152,4 +151,4 @@ check("on_windows answers", gui.on_windows() || !gui.on_windows());
 check("redirect_stderr", gui.redirect_stderr("err.log"));
 eputs("to the file");
 check("the file has it", io.text_option(fs.read_text("err.log")) != none);
-if (FAILS == 0) { print("gui headless: ok"); } else { print("gui headless: " + tostring(FAILS) + " failed"); };
+if (FAILS == 0) { print("gui headless: ok"); } else { print("gui headless: " + FAILS as str + " failed"); };

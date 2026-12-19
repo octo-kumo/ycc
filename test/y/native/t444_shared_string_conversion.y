@@ -7,16 +7,16 @@ print(number("c") + text("d"));
 print(trace);
 
 let b: byte = 'A';
-print("x" + b, " ", b + "x", " ", tostring(b));
+print("x" + b, " ", b + "x", " ", b as str);
 print("x" + 12345678901234567890n);
 print(12345678901234567890n + "x");
 
 let m: {str => [long]} = { "one": [1], "two": [2, 3] };
-print(tostring(m));
-print(tostring(m) == tostring([m][0]));
-print(tostring({ values: m, count: 2, ready: true }));
+print(m as str);
+print(m as str == [m][0] as str);
+print({ values: m, count: 2, ready: true } as str);
 let empty: {str => [long]} = {};
-print(tostring(empty));
+print(empty as str);
 
 // A zero byte is still a character when concatenated, including at either end.
 let zero: byte = 0;

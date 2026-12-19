@@ -9,12 +9,12 @@ def cmp(a: float, b: float) -> long {
 };
 def quot(a: long, b: long) -> long { a / b };
 def rem(a: long, b: long) -> long { a % b };
-def conv(a: long, f: float) -> float { let x: float = a; x + f };
+def conv(a: long, f: float) -> float { let x = a as float; x + f };
 def main() -> long {
-    print(tostring(mixf(1.5, 2.5)));
-    print(tostring(cmp(1.5, 2.5)) + " " + tostring(cmp(3.0, 2.0)) + " " + tostring(cmp(2.0, 2.0)));
-    print(tostring(quot(17, 5)) + " " + tostring(rem(17, 5)) + " " + tostring(quot(-17, 5)) + " " + tostring(rem(-17, 5)));
-    print(tostring(conv(3, 0.5)));
+    print(mixf(1.5, 2.5) as str);
+    print(cmp(1.5, 2.5) as str + " " + cmp(3.0, 2.0) as str + " " + cmp(2.0, 2.0) as str);
+    print(quot(17, 5) as str + " " + rem(17, 5) as str + " " + quot(-17, 5) as str + " " + rem(-17, 5) as str);
+    print(conv(3, 0.5) as str);
     0
 };
 let r = main();

@@ -101,18 +101,18 @@ def sib(scale: long, index: long, base: long) -> long {
 // which write the same bytes through the cursor and allocate nothing. There is
 // no put_le16: no encoder here writes a 16-bit field, so it had no caller.
 def le16(v: long) -> [byte] {
-    let out: [byte] = [byte_of(v, 0), byte_of(v, 1)];
+    let out: [byte] = [byte_of(v, 0) as byte, byte_of(v, 1) as byte];
     out
 };
 
 def le32(v: long) -> [byte] {
-    let out: [byte] = [byte_of(v, 0), byte_of(v, 1), byte_of(v, 2), byte_of(v, 3)];
+    let out: [byte] = [byte_of(v, 0) as byte, byte_of(v, 1) as byte, byte_of(v, 2) as byte, byte_of(v, 3) as byte];
     out
 };
 
 def le64(v: long) -> [byte] {
-    let out: [byte] = [byte_of(v, 0), byte_of(v, 1), byte_of(v, 2), byte_of(v, 3),
-        byte_of(v, 4), byte_of(v, 5), byte_of(v, 6), byte_of(v, 7)];
+    let out: [byte] = [byte_of(v, 0) as byte, byte_of(v, 1) as byte, byte_of(v, 2) as byte, byte_of(v, 3) as byte,
+        byte_of(v, 4) as byte, byte_of(v, 5) as byte, byte_of(v, 6) as byte, byte_of(v, 7) as byte];
     out
 };
 
@@ -162,19 +162,19 @@ def scratch() -> [byte] {
 };
 
 def put(buf: [byte], at: long, v: long) -> long {
-    buf[at] = v;
+    buf[at] = v as byte;
     at + 1
 };
 
 def put2(buf: [byte], at: long, a: long, b: long) -> long {
-    buf[at] = a;
-    buf[at + 1] = b;
+    buf[at] = a as byte;
+    buf[at + 1] = b as byte;
     at + 2
 };
 
 def put3(buf: [byte], at: long, a: long, b: long, c: long) -> long {
     let n = put2(buf, at, a, b);
-    buf[n] = c;
+    buf[n] = c as byte;
     n + 1
 };
 

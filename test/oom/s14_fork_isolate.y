@@ -11,7 +11,7 @@ def task() -> long {
 def arg_n(dflt: long) -> long {
     let a = argv();
     if (a.length > 1) {
-        let v = a[1].tolong();
+        let v = (a[1] to long);
         if (v != none) { v! } else { dflt }
     } else { dflt }
 };
@@ -26,7 +26,7 @@ def main() {
         i++;
     };
     let d = heap_used() - h0;
-    print("s14_fork_isolate n=" + tostring(n) + " tasks=" + tostring(acc) +
-        " heap=" + tostring(d) + " per_iter=" + tostring(d / n));
+    print("s14_fork_isolate n=" + n as str + " tasks=" + acc as str +
+        " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

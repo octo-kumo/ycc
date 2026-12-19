@@ -50,7 +50,7 @@ const TIOCSPGRP = 21530;
 def cstr(s: str) -> [byte] {
     let b: [byte] = [];
     let i = 0;
-    while (i < len(s)) { b += s[i] & 255; i = i + 1; };
+    while (i < len(s)) { b += s[i] as byte; i = i + 1; };
     b += 0;
     b
 };

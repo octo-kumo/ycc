@@ -31,6 +31,7 @@
 
 import scan from "./scan.y";
 import pos from "./pos.y";
+import scope from "./scope.y";
 
 // LSP SymbolKind. These numbers are a wire format, not ours to renumber.
 const K_MODULE = 2;
@@ -254,7 +255,8 @@ def symbols(d: SrcDoc) -> [SymEntry] {
             let w = sym_word(s, src);
             if (w == "def") {
                 let nm = "";
-                let name_i = i + 1;
+                let mi = scope.method_name_span(sps, src, i);
+                let name_i = if (mi >= 0) { mi } else { i + 1 };
                 if (name_i < len(sps) && sps[name_i].kind == scan.K_ident) {
                     nm = src[sps[name_i].off:sps[name_i].end];
                 }
@@ -263,7 +265,7 @@ def symbols(d: SrcDoc) -> [SymEntry] {
                     let detail = signature(sps, src, name_i, bo);
                     let a = pos.doc_to_lsp(d, sps[name_i].line, sps[name_i].col);
                     let sym: SymEntry = {
-                        name: nm, detail: detail, kind: K_FUNCTION,
+                        name: nm, detail: detail, kind: if (mi >= 0) { 6 } else { K_FUNCTION },
                         line: a.line, ch: a.character,
                         end_line: a.line, end_ch: a.character,
                         sel_line: a.line, sel_ch: a.character,
@@ -276,7 +278,18 @@ def symbols(d: SrcDoc) -> [SymEntry] {
                     }
                     i = i + 2;
                 } else { i = i + 1; }
-            } else if (w == "const" || w == "type" || w == "import" || w == "export"
+            } else if (w == "import") {
+                let imp = scan.scan_import(src, sps, i);
+                if (imp.spec.error == "") {
+                    foreach (item in imp.spec.items) {
+                        let a = pos.doc_to_lsp(d, s.line, s.col + item.col - 1);
+                        add_child(out, open, { name: item.local, detail: "", kind: K_MODULE,
+                            line: a.line, ch: a.character, end_line: a.line, end_ch: a.character + len(item.local),
+                            sel_line: a.line, sel_ch: a.character, children: [] });
+                    };
+                };
+                i = imp.next;
+            } else if (w == "const" || w == "type" || w == "export"
                 || (w == "let" && guard == 0)) {
                 let name_i = i + 1;
                 let nm = "";
@@ -287,7 +300,7 @@ def symbols(d: SrcDoc) -> [SymEntry] {
                     let k = K_VARIABLE;
                     if (w == "const") { k = K_CONSTANT; }
                     if (w == "type") { k = K_TYPE; }
-                    if (w == "import" || w == "export") { k = K_MODULE; }
+                    if (w == "export") { k = K_MODULE; }
                     let a = pos.doc_to_lsp(d, sps[name_i].line, sps[name_i].col);
                     let sym: SymEntry = {
                         name: nm, detail: "", kind: k,

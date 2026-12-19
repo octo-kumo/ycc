@@ -43,6 +43,6 @@ print(len(na));
 print("|".join(na));
 print(len(names_of(b)));
 let h = one_of(a, "only");
-if (h == none) { print("hit=none"); } else { print("hit=" + tostring(h!)); };
+if (h == none) { print("hit=none"); } else { print("hit=" + h! as str); };
 let m = one_of(a, "absent");
-print("miss=" + tostring(m == none));
+print("miss=" + (m == none) as str);

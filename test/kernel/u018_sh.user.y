@@ -9,9 +9,9 @@ if (len(a) < 2) {
     let path = a[1];
     let p: [byte] = [];
     let i = 0;
-    while (i < len(path)) { p += path[i] & 255; i = i + 1; };
+    while (i < len(path)) { p += path[i] as byte; i = i + 1; };
     p += 0;
     print("sh run " + path + "\n");
     let r = syscall(59, ptr_addr(&p[0]), 0, 0);
-    print("sh execve failed " + tostring(r) + "\n");
+    print("sh execve failed " + r as str + "\n");
 };

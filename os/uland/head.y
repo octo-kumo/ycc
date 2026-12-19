@@ -4,7 +4,7 @@ let a = argv();
 let n = 10;
 let at = 1;
 if (len(a) > 2 && a[1] == "-n") {
-    let v = tolong(a[2]);
+    let v = a[2] to long;
     if (v != none) { n = v!; };
     at = 3;
 };

@@ -4,4 +4,4 @@ def main(argv: [str]) -> long {
 };
 
 let result = main(["ycc", "--emit-c", "/tmp/test.c", "/tmp/test.y"]);
-print("result = " + tostring(result));
+print("result = " + result as str);

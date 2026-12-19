@@ -5,7 +5,7 @@ import img;
 
 def put(o: [byte], v: long, n: long) -> long {
     let i = 0;
-    while (i < n) { o += (v >> (8 * i)) & 255; i = i + 1; };
+    while (i < n) { o += ((v >> (8 * i)) & 255) as byte; i = i + 1; };
     0
 };
 

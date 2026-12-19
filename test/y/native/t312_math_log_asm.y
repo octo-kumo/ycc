@@ -67,16 +67,16 @@ check(math.e);
 let is2 = 0.70710678118654752440;
 let k = 0;
 while (k < 300) {
-    check(is2 * math.pow(2.0, k - 150));
-    check(is2 * math.pow(2.0, k - 150) * (1.0 - 1e-16));
-    check(is2 * math.pow(2.0, k - 150) * (1.0 + 1e-16));
+    check(is2 * math.pow(2.0, (k - 150) as float));
+    check(is2 * math.pow(2.0, (k - 150) as float) * (1.0 - 1e-16));
+    check(is2 * math.pow(2.0, (k - 150) as float) * (1.0 + 1e-16));
     k = k + 1;
 };
 // the subnormal band, where the answer is large and negative
 let s = 0;
 while (s < 200) {
-    check(1e-310 * (1.0 + s * 0.01));
-    check(5.0e-324 * (1.0 + s));
+    check(1e-310 * (1.0 + s as float * 0.01));
+    check(5.0e-324 * (1.0 + s as float));
     s = s + 1;
 };
 

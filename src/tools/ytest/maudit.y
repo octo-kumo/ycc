@@ -60,7 +60,7 @@ def below(st: [long], n: long) -> long {
 };
 
 def unit(st: [long]) -> float {
-    let v: float = next_rand(st) >>> 11;
+    let v = (next_rand(st) >>> 11) as float;
     v / 9007199254740992.0
 };
 
@@ -76,7 +76,7 @@ def drive(name: str, src: str) -> [str] {
     let r = yc.run_bin(d + "/" + name, [], "", 3600);
     fs.remove_all(d);
     if (r.code != 0) {
-        eputs("the audit driver died (exit " + tostring(r.code) + "): " + yt.clip(r.out, 300) + "\n");
+        eputs("the audit driver died (exit " + r.code as str + "): " + yt.clip(r.out, 300) + "\n");
         return [];
     };
     let ls = yt.lines(r.out);
@@ -85,7 +85,7 @@ def drive(name: str, src: str) -> [str] {
 };
 
 /** A double as a Y expression that is exactly it. */
-def ylit(x: float) -> str { "math.bitsf(" + tostring(math.fbits(x)) + ")" };
+def ylit(x: float) -> str { "math.bitsf(" + math.fbits(x) as str + ")" };
 
 // ── math-exact ───────────────────────────────────────────────────────────
 
@@ -129,10 +129,10 @@ def exact_args(n: long) -> [long] {
 };
 
 def exact_source(xs: [long], mods: [long]) -> str {
-    let n = tostring(xs.length);
-    let p = tostring(mods.length);
-    let o = ["import math;", "let xs: [long] = [" + join(xs.map((v: long) => if (v == LMIN) { "-9223372036854775807 - 1" } else { tostring(v) }), ", ") + "];",
-        "let mods: [long] = [" + join(mods.map((v: long) => tostring(v)), ", ") + "];", "let i = 0;", "while (i < " + n + ") {"];
+    let n = xs.length as str;
+    let p = mods.length as str;
+    let o = ["import math;", "let xs: [long] = [" + join(xs.map((v: long) => if (v == LMIN) { "-9223372036854775807 - 1" } else { v as str }), ", ") + "];",
+        "let mods: [long] = [" + join(mods.map((v: long) => v as str), ", ") + "];", "let i = 0;", "while (i < " + n + ") {"];
     foreach (f in ["isqrt", "popcount", "ctz", "clz", "next_pow2", "sign", "abs"]) {
         o += "    print(\"" + f + "\", math." + f + "(xs[i]));";
     };
@@ -158,7 +158,7 @@ def exact_source(xs: [long], mods: [long]) -> str {
 // the references: plain long arithmetic, nothing from the module
 def r_isqrt(x: long) -> long {
     if (x <= 0) { return 0; };
-    let r = math.to_int(math.sqrt(x + 0.0));
+    let r = math.sqrt(x as float + 0.0) as long;
     while (r > 0 && r > x / r) { r -= 1; };
     while (r + 1 <= x / (r + 1)) { r += 1; };
     r
@@ -259,7 +259,7 @@ def main_exact(av: [str]) -> long {
     let lines = drive("exact", exact_source(xs, mods));
     let want_lines = n * 17;
     if (lines.length != want_lines) {
-        eputs("the driver printed " + tostring(lines.length) + " lines, expected " + tostring(want_lines)
+        eputs("the driver printed " + lines.length as str + " lines, expected " + want_lines as str
             + " -- the walk order and the driver disagree\n");
         return 2;
     };
@@ -277,7 +277,7 @@ def main_exact(av: [str]) -> long {
     def note(f: str, args: str, got: long, want: long) {
         if (got != want) {
             bad[f] = (if (f in bad) { bad[f]! } else { 0 }) + 1;
-            if (!(f in first)) { first[f] = "args=" + args + " got=" + tostring(got) + " want=" + tostring(want); };
+            if (!(f in first)) { first[f] = "args=" + args + " got=" + got as str + " want=" + want as str; };
         };
     };
     for i in 0..n {
@@ -285,8 +285,8 @@ def main_exact(av: [str]) -> long {
         let y = xs[(i * 7 + 3) % n];
         let z = xs[(i * 11 + 1) % n];
         let m = mods[i % p];
-        let sx = tostring(x);
-        let sxy = "(" + sx + ", " + tostring(y) + ")";
+        let sx = x as str;
+        let sxy = "(" + sx + ", " + y as str + ")";
         note("isqrt", sx, take("isqrt"), r_isqrt(x));
         note("popcount", sx, take("popcount"), r_popcount(x));
         note("ctz", sx, take("ctz"), r_ctz(x));
@@ -314,20 +314,20 @@ def main_exact(av: [str]) -> long {
         let b = xs[(j * 11 + 5) % n];
         let e = xs[(j * 13 + 2) % n];
         let m = mods[j % p];
-        note("mul_mod", tostring(a), take("mul_mod"), pmod(a, m) * pmod(b, m) % m);
+        note("mul_mod", a as str, take("mul_mod"), pmod(a, m) * pmod(b, m) % m);
         let g = take("pow_mod");
-        if (e >= 0 && e < 1048576) { note("pow_mod", tostring(a) + "^" + tostring(e), g, r_pow_mod(a, e, m)); };
+        if (e >= 0 && e < 1048576) { note("pow_mod", a as str + "^" + e as str, g, r_pow_mod(a, e, m)); };
         let iv = take("inv_mod");
         // no inverse when a is a multiple of m
-        if (pmod(a, m) != 0) { note("inv_mod", tostring(a), iv, r_inv_mod(a, m)); };
+        if (pmod(a, m) != 0) { note("inv_mod", a as str, iv, r_inv_mod(a, m)); };
     };
-    print("  " + tostring(checked[0]) + " answers over " + tostring(n) + " arguments, 14 functions, against exact integers");
+    print("  " + checked[0] as str + " answers over " + n as str + " arguments, 14 functions, against exact integers");
     if (keys(first).length == 0) {
         print("  NOTHING WRONG");
         return 0;
     };
     print("  FAILURES:");
-    foreach (f in keys(first)) { print("    " + f.pad_right(10) + tostring(bad[f]!).pad_left(6) + " failing; first: " + first[f]!); };
+    foreach (f in keys(first)) { print("    " + f.pad_right(10) + (bad[f]! as str).pad_left(6) + " failing; first: " + first[f]!); };
     1
 };
 
@@ -341,7 +341,7 @@ def spread(n: long) -> [float] {
         0.0 - math.inf, mref.nan()];
     // 10^d for every decade, each the double nearest it
     let p10: [float] = [];
-    for d in -323..309 { p10 += mstatic.parse_float("1e" + tostring(d)); };
+    for d in -323..309 { p10 += mstatic.parse_float("1e" + d as str); };
     let st = [SEED + 7];
     while (out.length < n) {
         let d = below(st, 632);
@@ -356,14 +356,14 @@ def ref_float(name: str, x: float) -> float { mref.one_arg(name, x)[0] };
 def main_float(av: [str]) -> long {
     let n = if (av.length > 0) { yt.num(av[0], 20000) } else { 20000 };
     let xs = spread(n);
-    let o = ["import math;", "let xs: [long] = [" + join(xs.map((x: float) => tostring(math.fbits(x))), ", ") + "];",
+    let o = ["import math;", "let xs: [long] = [" + join(xs.map((x: float) => math.fbits(x) as str), ", ") + "];",
         "foreach (b in xs) {", "    let x = math.bitsf(b);"];
     foreach (f in FLOAT_FNS) { o += "    print(math.fbits(math." + f + "(x)));"; };
     o += "};";
     let lines = drive("float", join(o, "\n") + "\n");
     if (lines.length != xs.length * FLOAT_FNS.length) {
-        eputs("the driver printed " + tostring(lines.length) + " lines, expected "
-            + tostring(xs.length * FLOAT_FNS.length) + "\n");
+        eputs("the driver printed " + lines.length as str + " lines, expected "
+            + (xs.length * FLOAT_FNS.length) as str + "\n");
         return 2;
     };
     let over = FLOAT_FNS.map((f: str) => 0);
@@ -378,20 +378,20 @@ def main_float(av: [str]) -> long {
             let g = mref.gap(got, want);
             if (g > worst[i]) {
                 worst[i] = g;
-                at[i] = "x=" + tostring(math.fbits(x)) + ": got " + tostring(math.fbits(got)) + ", want " + tostring(math.fbits(want));
+                at[i] = "x=" + math.fbits(x) as str + ": got " + math.fbits(got) as str + ", want " + math.fbits(want) as str;
             };
             if (g > 1) { over[i] += 1; };
             k += 1;
             i += 1;
         };
     };
-    print("  " + tostring(xs.length) + " arguments x " + tostring(FLOAT_FNS.length)
+    print("  " + xs.length as str + " arguments x " + FLOAT_FNS.length as str
         + " functions, uniform in the decades, against mref.y (correctly rounded)");
     print("  function    over 1   worst ulp");
     let bad = false;
     let i = 0;
     while (i < FLOAT_FNS.length) {
-        print("  " + FLOAT_FNS[i].pad_right(8) + tostring(over[i]).pad_left(10) + tostring(worst[i]).pad_left(12));
+        print("  " + FLOAT_FNS[i].pad_right(8) + (over[i] as str).pad_left(10) + (worst[i] as str).pad_left(12));
         if (over[i] > 0) { bad = true; };
         i += 1;
     };
@@ -403,7 +403,7 @@ def main_float(av: [str]) -> long {
     print("\n  WORST PER FUNCTION:");
     i = 0;
     while (i < FLOAT_FNS.length) {
-        if (over[i] > 0) { print("    " + FLOAT_FNS[i] + " " + tostring(worst[i]) + " ulp at " + at[i]); };
+        if (over[i] > 0) { print("    " + FLOAT_FNS[i] + " " + worst[i] as str + " ulp at " + at[i]); };
         i += 1;
     };
     1
@@ -428,12 +428,12 @@ def edge_args() -> [[str]] {
         ["asin's edge 1-2^-27", "0.9999999925494194"], ["asin's edge -1+2^-27", "-0.9999999925494194"]];
     let out: [[str]] = [];
     foreach (p in a) {
-        out += [p[0], tostring(math.fbits(if (p[1] == "-0.0") { 0.0 * -1.0 } else { mstatic.parse_float(p[1]) }))];
+        out += [p[0], math.fbits(if (p[1] == "-0.0") { 0.0 * -1.0 } else { mstatic.parse_float(p[1]) }) as str];
     };
     let names = ["ln2", "-ln2", "ln2/2", "-ln2/2", "pi/4", "-pi/4", "pi/2", "-pi/2", "pi", "-pi", "+inf", "-inf", "nan"];
     let vals = [ln2, 0.0 - ln2, ln2 / 2.0, 0.0 - ln2 / 2.0, pi / 4.0, 0.0 - pi / 4.0, pi / 2.0, 0.0 - pi / 2.0, pi,
         0.0 - pi, math.inf, 0.0 - math.inf, mref.nan()];
-    for i in 0..names.length { out += [names[i], tostring(math.fbits(vals[i]))]; };
+    for i in 0..names.length { out += [names[i], math.fbits(vals[i]) as str]; };
     out
 };
 
@@ -443,15 +443,15 @@ def main_edges(av: [str]) -> long {
         "def apply(k: long, x: float) -> float {"];
     let k = 0;
     foreach (f in EDGE_FNS) {
-        o += "    " + (if (k > 0) { "else " } else { "" }) + "if (k == " + tostring(k) + ") { math." + f + "(x) }";
+        o += "    " + (if (k > 0) { "else " } else { "" }) + "if (k == " + k as str + ") { math." + f + "(x) }";
         k += 1;
     };
     o += "    else { x }";
     o += "};";
-    o += "for k in 0.." + tostring(EDGE_FNS.length) + " { foreach (b in args) { print(math.fbits(apply(k, math.bitsf(b)))); }; };";
+    o += "for k in 0.." + EDGE_FNS.length as str + " { foreach (b in args) { print(math.fbits(apply(k, math.bitsf(b)))); }; };";
     let lines = drive("edges", join(o, "\n") + "\n");
     if (lines.length != EDGE_FNS.length * args.length) {
-        eputs("the sweep printed " + tostring(lines.length) + " lines, expected " + tostring(EDGE_FNS.length * args.length) + "\n");
+        eputs("the sweep printed " + lines.length as str + " lines, expected " + (EDGE_FNS.length * args.length) as str + "\n");
         return 2;
     };
     print("fn          worst  at argument");
@@ -477,8 +477,8 @@ def main_edges(av: [str]) -> long {
                 wname = p[0];
             };
         };
-        let extra = if (degraded > 0) { "   (" + tostring(degraded_over) + "/" + tostring(degraded) + " arguments past 1e8 over 1 ulp)" } else { "" };
-        let ws = if (worst >= 4611686018427387904) { "inf" } else { tostring(worst) };
+        let extra = if (degraded > 0) { "   (" + degraded_over as str + "/" + degraded as str + " arguments past 1e8 over 1 ulp)" } else { "" };
+        let ws = if (worst >= 4611686018427387904) { "inf" } else { worst as str };
         print(f.pad_right(8) + ws.pad_left(9) + "  " + wname + extra);
         if (worst > 1) { findings += f + " " + ws + " ulp at " + wname; };
     };

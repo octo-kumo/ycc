@@ -18,21 +18,14 @@
 // native.y, parser.y, rename.y, lint.y), and a program carrying all of it sits
 // at 3.1 GB of the 3.5 GB arena before this loop starts, so indexing src/y on
 // top of that dies of "out of memory" -- a fact about the probe, not about
-// scope.y. The builtin list is copied for the same reason, so treat the
-// builtin/non-builtin split as approximate; the totals are not.
+// scope.y. The builtin names come from the lightweight language schema.
 import fs;
 import io;
 import scan from "../scan.y";
 import scope from "../scope.y";
 import nav from "../nav.y";
 
-// native.is_intrinsic_name's list, verbatim.
-const BUILTINS: [str] = ["print", "syscall", "len", "push", "some", "is_some", "unwrap",
-    "opt$test", "opt$val", "trim", "ord", "byte_at", "chr", "tolong", "tostring",
-    "index_of", "prepend", "last_index_of", "join", "split", "puts", "eputs",
-    "clock_us", "time_us", "sleep", "heap_used", "keys", "spawn", "fork", "wait_pid",
-    "mutex", "sem", "lock", "try_lock", "post", "wait", "exit", "argv", "range",
-    "typeof", "bytes", "from_bytes", "ptr_addr", "self", "none", "#fmt"];
+import language from "../../../y/language_schema.y";
 
 let files = io.strings_option(fs.list_dir("src/y"))!;
 let total = 0;
@@ -61,7 +54,7 @@ while (i < len(files)) {
                 if is_some(r) { hit = hit + 1; }
                 else {
                     let isb = false;
-                    foreach (b in BUILTINS) {
+                    foreach (b in language.INTRINSICS) {
                         if (b == nm) { isb = true; };
                     };
                     if (isb) { miss_builtin = miss_builtin + 1; }
@@ -99,13 +92,13 @@ while (j2 < len(files)) {
     j2 = j2 + 1;
 };
 
-print("src/y files: " + tostring(len(files)));
-print("heap after the corpus: " + tostring(heap_used()));
-print("identifier tokens: " + tostring(total));
-print("resolved by Stage A: " + tostring(hit) + " (" + tostring(hit * 100 / (total + 1)) + "%)");
-print("miss, a builtin: " + tostring(miss_builtin));
-print("miss, something else: " + tostring(miss_other));
-print("distinct names in that last line: " + tostring(len(names)));
+print("src/y files: " + len(files) as str);
+print("heap after the corpus: " + heap_used() as str);
+print("identifier tokens: " + total as str);
+print("resolved by Stage A: " + hit as str + " (" + (hit * 100 / (total + 1)) as str + "%)");
+print("miss, a builtin: " + miss_builtin as str);
+print("miss, something else: " + miss_other as str);
+print("distinct names in that last line: " + len(names) as str);
 // How many of the unresolved TOKENS would Stage B close?
 //
 //   cross-file : the name IS declared in another src/y file. Stage B resolves
@@ -132,10 +125,10 @@ while (nn < len(names)) {
     };
     nn = nn + 1;
 };
-print("of the " + tostring(len(names)) + " distinct unresolved names:");
-print("  declared in another src/y file (Stage B would close): " + tostring(cross));
-print("  a primitive type name (neither stage declares it):    " + tostring(prim));
-print("  declared nowhere in the corpus:                       " + tostring(unknown));
+print("of the " + len(names) as str + " distinct unresolved names:");
+print("  declared in another src/y file (Stage B would close): " + cross as str);
+print("  a primitive type name (neither stage declares it):    " + prim as str);
+print("  declared nowhere in the corpus:                       " + unknown as str);
 print("--- the most frequent, biggest first ---");
 let shown = 0;
 while (shown < 22) {
@@ -149,7 +142,7 @@ while (shown < 22) {
         };
     };
     if (best == "") { break; };
-    print("  " + best + "  (" + tostring(bestn) + ")");
+    print("  " + best + "  (" + bestn as str + ")");
     seen[best] = 0;
     shown = shown + 1;
 };

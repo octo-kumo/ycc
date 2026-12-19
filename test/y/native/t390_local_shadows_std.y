@@ -8,4 +8,4 @@
 
 import dice from "./m390/dice.y";
 
-print("roll = " + tostring(dice.roll()));
+print("roll = " + dice.roll() as str);

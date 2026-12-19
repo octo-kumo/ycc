@@ -67,7 +67,7 @@ def wp_resolve(code: bool) -> void {
 def wp_add_data(sec: long, off: long, bytes: [byte], fix: [Fixup], size: long) -> void {
     if (sec == 0) { wp_resolve(false); };
     if (sec == 2 && len(bytes) > 0) {
-        wp_fail("web: data or code in .bss (part " + tostring(wp_part) + ")");
+        wp_fail("web: data or code in .bss (part " + wp_part as str + ")");
         return;
     };
     wp_datas += { sec: sec, off: off, bytes: bytes, fix: fix, size: size };
@@ -83,7 +83,7 @@ def wp_ins(mn: str, ops: [Operand], where: str) -> void {
 
 def wp_where() -> str {
     if (wp_curlab == "") {
-        "part " + tostring(wp_part) + " line " + tostring(wp_lno)
+        "part " + wp_part as str + " line " + wp_lno as str
     } else {
         wp_curlab
     }
@@ -94,7 +94,7 @@ def wp_where() -> str {
 def wp_dirline(line: str, lno: long) -> void {
     let r = asm.asm_directive(line, lno, wp_sec, wp_offs);
     if (r.err != "") {
-        wp_fail("web: " + r.err + " (part " + tostring(wp_part) + ")");
+        wp_fail("web: " + r.err + " (part " + wp_part as str + ")");
         return;
     };
     let it = r.item;
@@ -177,7 +177,7 @@ def wp_insline(line: str, lno: long) -> void {
         };
     };
     if (!ok) {
-        wp_fail("web: bad operand in '" + line + "' (part " + tostring(wp_part) + " line " + tostring(lno) + ")");
+        wp_fail("web: bad operand in '" + line + "' (part " + wp_part as str + " line " + lno as str + ")");
     } else {
         wp_ins(mn, ops, wp_where());
     };
@@ -188,7 +188,7 @@ def wp_textline(line: str, lno: long) -> void {
     if (len(t) == 0 || t[0] == 35) { return; };
     if (t[len(t) - 1] == 58) {
         let nm = trim(t[0:len(t) - 1]);
-        if (nm == "") { wp_fail("web: bad label (part " + tostring(wp_part) + " line " + tostring(lno) + ")"); }
+        if (nm == "") { wp_fail("web: bad label (part " + wp_part as str + " line " + lno as str + ")"); }
         else { wp_label(nm); };
     } else if (t[0] == 46) {
         wp_dirline(t, lno);
@@ -198,7 +198,7 @@ def wp_textline(line: str, lno: long) -> void {
             let nm = trim(t[0:ci]);
             let rest = trim(t[ci + 1:]);
             if (nm == "" || rest == "") {
-                wp_fail("web: bad label (part " + tostring(wp_part) + " line " + tostring(lno) + ")");
+                wp_fail("web: bad label (part " + wp_part as str + " line " + lno as str + ")");
             } else {
                 wp_label(nm);
                 if (rest[0] == 46) { wp_dirline(rest, lno); } else { wp_insline(rest, lno); };
@@ -474,7 +474,7 @@ def wlab_value(labels: [WLabel], lay: WLayout, name: str) -> WVal {
     let nm = name;
     let extra = 0;
     if (plus > 0) {
-        let o = tolong(name[plus + 1:]);
+        let o = name[plus + 1:] to long;
         if (o != none) { nm = name[0:plus]; extra = o!; };
     };
     let hit = -1;
@@ -507,7 +507,7 @@ def wasm_apply_fix(d: WData, labels: [WLabel], lay: WLayout) -> AsmBytes {
                 if (!v.ok) { err = v.err; }
                 else {
                     let off = fx.off;
-                    for k in 0..8 { out[off + k] = (v.v >>> (8 * k)) & 255; };
+                    for k in 0..8 { out[off + k] = ((v.v >>> (8 * k)) & 255) as byte; };
                 };
             };
         };
@@ -597,7 +597,7 @@ def wl_longs(b: [byte]) -> [long] {
 
 def wl_bytes(l: [long]) -> [byte] {
     let out: [byte] = [];
-    for i in 0..len(l) { out += l[i] & 255; };
+    for i in 0..len(l) { out += l[i] as byte; };
     out
 };
 
@@ -620,7 +620,7 @@ def wasm_chunk_name(ch: WChunk, i: long) -> str {
         if (len(ch.labels[k]) > 0) { return ch.labels[k][0]; };
         k++;
     };
-    "chunk" + tostring(i)
+    "chunk" + i as str
 };
 
 def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool) -> AsmOutI {
@@ -884,7 +884,7 @@ def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool)
         foreach (row in wl.wl_locs()) {
             let f = "?";
             if (row.file >= 1 && row.file <= len(wp_files)) { f = wp_files[row.file - 1]; };
-            ys += tostring(row.func) + " " + tostring(row.at) + " " + f + ":" + tostring(row.line) + "
+            ys += row.func as str + " " + row.at as str + " " + f + ":" + row.line as str + "
 ";
         };
         we.we_custom("ysrc", ys);
@@ -897,15 +897,15 @@ def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool)
     if (wl_has_label(labels, "y_os_audio_open")) { audiov = 1; };
     let yw = "abi=1\n"
         + "stack_lo=0\n"
-        + "stack_hi=" + tostring(stack_hi) + "\n"
-        + "data_lo=" + tostring(lay.base_td) + "\n"
-        + "data_end=" + tostring(lay.data_end) + "\n"
-        + "heap_lo=" + tostring(lay.heap_lo) + "\n"
-        + "entry=" + tostring(entry) + "\n"
-        + "chunks=" + tostring(len(chunks)) + "\n"
-        + "threads=" + tostring(threadsv) + "\n"
-        + "gui=" + tostring(guiv) + "\n"
-        + "audio=" + tostring(audiov) + "\n";
+        + "stack_hi=" + stack_hi as str + "\n"
+        + "data_lo=" + lay.base_td as str + "\n"
+        + "data_end=" + lay.data_end as str + "\n"
+        + "heap_lo=" + lay.heap_lo as str + "\n"
+        + "entry=" + entry as str + "\n"
+        + "chunks=" + len(chunks) as str + "\n"
+        + "threads=" + threadsv as str + "\n"
+        + "gui=" + guiv as str + "\n"
+        + "audio=" + audiov as str + "\n";
     we.we_custom("yweb", yw);
     let bytes = we.we_finish(chunk_fis, names, debug);
     let times: [Timing] = [];
@@ -1000,10 +1000,10 @@ def wasm_form_probe() -> str {
             let r = asm.parse_operand(t);
             if (r.ok) { ops += r.op; } else { ok = false; };
         };
-        let where = "form " + tostring(f) + " " + fo.mn;
+        let where = "form " + f as str + " " + fo.mn;
         let res = "bad probe operand";
         if (ok) { res = wl_probe_one(fo.mn, ops, where); };
-        out += "form " + tostring(f) + " " + fo.mn + ": " + res + "\n";
+        out += "form " + f as str + " " + fo.mn + ": " + res + "\n";
     };
     // The S5 set also has text-only mnemonics (no IR form): probe those too.
     foreach (mn in ["xorpd", "andpd", "orpd", "bsr", "bswapq", "bswapl", "xchg", "sqrtsd"]) {
@@ -1071,7 +1071,7 @@ def wat_hex(b: [byte], from: long, to: long) -> str {
 };
 
 def wasm_wat(b: [byte]) -> str {
-    let out = "(module ;; " + tostring(len(b)) + " bytes; a debugging listing, not a round-trip format\n";
+    let out = "(module ;; " + len(b) as str + " bytes; a debugging listing, not a round-trip format\n";
     if (len(b) < 8) { return out + ")\n"; };
     let at = 8;
     while (at < len(b)) {
@@ -1094,7 +1094,7 @@ def wasm_wat(b: [byte]) -> str {
         else if (id == 10) { nm = "code"; }
         else if (id == 11) { nm = "data"; }
         else { nm = "?"; };
-        out += "  ;; section " + tostring(id) + " (" + nm + ") " + tostring(sz.v) + " bytes\n";
+        out += "  ;; section " + id as str + " (" + nm + ") " + sz.v as str + " bytes\n";
         if (id == 0) {
             let nl = wat_leb(b, at);
             let nend = nl.at + nl.v;

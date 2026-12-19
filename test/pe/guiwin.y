@@ -33,11 +33,9 @@ gui.present(win);
 print(gui.verify_present(win));
 
 // the message loop: poll drains whatever the system queued (a paint, activation) without waiting
-let ev = gui.new_event();
-let seen = 0;
 let i = 0;
 while (i < 10) {
-    while (gui.poll(win, ev)) { seen += 1; };
+    while (win.poll() != none) { };
     gui.wait(win, 10);
     i += 1;
 };
@@ -48,8 +46,8 @@ gui.resize(win, 400, 240);
 let got = false;
 i = 0;
 while (i < 50 && !got) {
-    while (gui.poll(win, ev)) {
-        if (ev.kind == gui.EV_RESIZE) { got = true; };
+    if let some(ev) = win.poll() {
+        if let gui.Resize r = ev { got = r.width == 400 && r.height == 240; };
     };
     gui.wait(win, 20);
     i += 1;
@@ -58,6 +56,45 @@ print(got, " ", win.width, "x", win.height);
 gui.clear(win, 0x336699);
 gui.present(win);
 print(gui.verify_present(win));
+
+// Exercise the real window procedure in session 0 without a foreground desktop.
+// WM_RBUTTON* uses MK_RBUTTON = 2, not the public BTN_RIGHT mask.
+while (win.poll() != none) { };
+let send = os_call("y_os_gui_sym", "user32.dll\x00", "SendMessageW\x00");
+let msg: [long; 4] = [0; 4];
+msg[0] = win.win32!.hwnd;
+def send_message(id: long, wp: long, lp: long) -> void {
+    msg[1] = id;
+    msg[2] = wp;
+    msg[3] = lp;
+    os_call("y_os_gui_call", send, &msg[0], 4);
+};
+send_message(0x204, 2, (17 << 16) | 13);
+send_message(0x200, 2, (21 << 16) | 19);
+send_message(0x205, 0, (21 << 16) | 19);
+send_message(0x100, gui.K_F1, 0x40000001);
+send_message(0x102, 0xd83c, 1);
+send_message(0x102, 0xdf08, 1);
+send_message(16, 0, 0);
+let delivered = 0;
+while (true) {
+    let next = win.poll();
+    if (next == none) { break; };
+    match next! {
+        gui.Button b => {
+            if (b.button == gui.BTN_RIGHT && b.down && delivered == 0 && win.buttons == gui.BTN_RIGHT) { delivered = 1; };
+            if (b.button == gui.BTN_RIGHT && !b.down && delivered == 2 && win.buttons == 0) { delivered = 3; };
+        },
+        gui.Move m => {
+            if (delivered == 1 && m.buttons == gui.BTN_RIGHT && m.x == 19 && m.y == 21) { delivered = 2; };
+        },
+        gui.Key k => { if (delivered == 3 && k.key == gui.K_F1 && k.down && k.repeat) { delivered = 4; }; },
+        gui.Character c => { if (delivered == 4 && c.codepoint == 0x1f308) { delivered = 5; }; },
+        gui.Close => { if (delivered == 5 && win.alive) { delivered = 6; }; },
+        _ => { }
+    };
+};
+print("typed events ", delivered == 6);
 
 gui.set_title(win, "renamed");
 gui.close(win);

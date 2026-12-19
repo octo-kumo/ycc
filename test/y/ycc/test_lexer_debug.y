@@ -45,10 +45,10 @@ def tokenize(src: str) -> [{ t: str, v: str }] {
     let toks: [{ t: str, v: str }] = [];
     let i = 0;
     let n = len(src);
-    print("tokenize: n=" + tostring(n));
+    print("tokenize: n=" + n as str);
     while (i < n) {
         let c = src[i:i + 1];
-        print("i=" + tostring(i) + " c=" + c);
+        print("i=" + i as str + " c=" + c);
         if (is_space(c)) {
             i = i + 1;
         } else if (c == "/" && src[i + 1:i + 2] == "/") {
@@ -97,7 +97,7 @@ def tokenize(src: str) -> [{ t: str, v: str }] {
             let open = true;
             while (open && i < n) {
                 let ch = src[i:i + 1];
-                print("  str i=" + tostring(i) + " ch=" + ch);
+                print("  str i=" + i as str + " ch=" + ch);
                 if (ch == "\\") {
                     let esc = src[i + 1:i + 2];
                     print("    escape: " + esc);
@@ -142,4 +142,4 @@ def tokenize(src: str) -> [{ t: str, v: str }] {
 let src = "let x = \"hi\\n\";";
 print("calling tokenize...");
 let toks = tokenize(src);
-print("done, count = " + tostring(len(toks)));
+print("done, count = " + len(toks) as str);

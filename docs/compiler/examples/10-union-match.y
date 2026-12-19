@@ -5,7 +5,7 @@ type Value = Num | Text;
 
 def show(v: Value) -> str {
     match v {
-        Num n => n.tag + ":" + tostring(n.n),
+        Num n => n.tag + ":" + n.n as str,
         Text t => t.tag + ":" + t.s
     }
 };

@@ -26,7 +26,7 @@ def spawn(name: str) -> long {
 
 let a = spawn("spin");
 let b = spawn("print");
-print("tasks: " + tostring(kernel.task_count()));
+print("tasks: " + kernel.task_count() as str);
 puts("starting the spinner: the printer should run first\n");
 kernel.task_start(a);
 kernel.kexit(9);

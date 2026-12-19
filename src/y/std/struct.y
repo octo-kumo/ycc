@@ -32,39 +32,39 @@ def shr8(v: long) -> long {
 
 def u8(v: long) -> [byte] {
     let o: [byte] = [0; 1];
-    o[0] = low_byte(v);
+    o[0] = low_byte(v) as byte;
     o
 };
 
 def u16le(v: long) -> [byte] {
     let o: [byte] = [0; 2];
-    o[0] = low_byte(v);
-    o[1] = low_byte(shr8(v));
+    o[0] = low_byte(v) as byte;
+    o[1] = low_byte(shr8(v)) as byte;
     o
 };
 
 def u16be(v: long) -> [byte] {
     let o: [byte] = [0; 2];
-    o[0] = low_byte(shr8(v));
-    o[1] = low_byte(v);
+    o[0] = low_byte(shr8(v)) as byte;
+    o[1] = low_byte(v) as byte;
     o
 };
 
 def u32le(v: long) -> [byte] {
     let o: [byte] = [0; 4];
-    o[0] = low_byte(v);
-    o[1] = low_byte(shr8(v));
-    o[2] = low_byte(shr8(shr8(v)));
-    o[3] = low_byte(shr8(shr8(shr8(v))));
+    o[0] = low_byte(v) as byte;
+    o[1] = low_byte(shr8(v)) as byte;
+    o[2] = low_byte(shr8(shr8(v))) as byte;
+    o[3] = low_byte(shr8(shr8(shr8(v)))) as byte;
     o
 };
 
 def u32be(v: long) -> [byte] {
     let o: [byte] = [0; 4];
-    o[0] = low_byte(shr8(shr8(shr8(v))));
-    o[1] = low_byte(shr8(shr8(v)));
-    o[2] = low_byte(shr8(v));
-    o[3] = low_byte(v);
+    o[0] = low_byte(shr8(shr8(shr8(v)))) as byte;
+    o[1] = low_byte(shr8(shr8(v))) as byte;
+    o[2] = low_byte(shr8(v)) as byte;
+    o[3] = low_byte(v) as byte;
     o
 };
 
@@ -73,7 +73,7 @@ def u64le(v: long) -> [byte] {
     let x = v;
     let i = 0;
     while (i < 8) {
-        o[i] = low_byte(x);
+        o[i] = low_byte(x) as byte;
         x = shr8(x);
         i = i + 1;
     };
@@ -86,7 +86,7 @@ def u64be(v: long) -> [byte] {
     let i = 8;
     while (i > 0) {
         i = i - 1;
-        o[i] = low_byte(x);
+        o[i] = low_byte(x) as byte;
         x = shr8(x);
     };
     o
@@ -117,7 +117,7 @@ def fill(n: long, v: long) -> [byte] {
     let o: [byte] = [];
     let i = 0;
     while (i < n) {
-        o += low_byte(v);
+        o += low_byte(v) as byte;
         i = i + 1;
     };
     o
@@ -393,7 +393,7 @@ def b64_decode(s: str) -> [byte] {
             bits = bits + 6;
             if (bits >= 8) {
                 bits = bits - 8;
-                out += (acc >> bits) & 255;
+                out += ((acc >> bits) & 255) as byte;
             };
         };
         i = i + 1;

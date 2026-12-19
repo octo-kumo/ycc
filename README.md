@@ -69,6 +69,11 @@ print(counts["pears"]);
 // there is no null: `none` is the empty option, `x!` unwraps
 let a: long? = none;
 print(a == none);
+
+// Implicit conversions are lossless. Choose how to handle loss explicitly.
+print(300 as byte);    // 44: keep the low eight bits
+print(300 to byte);    // none: 300 does not fit
+if let long n = "42" to long { print(n as str); };  // 42
 ```
 
 Memory is managed without a collector by default: the compiler checks
@@ -175,9 +180,15 @@ shadows it. Use the module as `fs` in expressions and types.
 
 ## Examples
 
-`examples/` holds larger programs written in Y. They predate the checked
-lifetime default, so build them with the collector:
-`./ycc --gc=auto examples/NAME/NAME.y -o NAME`.
+`examples/` holds larger programs written in Y. For older examples that need
+the collector, use `./ycc --gc=auto examples/NAME/NAME.y -o NAME`.
+[Paint](examples/paint/README.md) uses the image, drawing and window APIs
+without raw memory access. Its headless check exercises all six tools:
+
+```console
+$ ./ycc build --no-raw examples/paint
+$ examples/paint/build/paint --check --out examples/paint/build/paint-check.png
+```
 
 The toolkit CLI has a manifest that selects `gc = "auto"` and bounds file and
 stdin input at 16 MiB. The byte-count example uses one reusable buffer and
@@ -200,6 +211,7 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | `httpsrv` | an HTTP server with a live dashboard, and its client |
 | `life` | Conway's Game of Life |
 | `mandelbrot` | a threaded Mandelbrot explorer |
+| `paint` | a desktop painting app with a 960x600 RGBA canvas and PNG output |
 | `perft` | chess move-tree counting over a pool of threads |
 | `raytracer` | a reflective ray tracer in a terminal framebuffer |
 | `toolkit-cli` | base64, CSV and JSON tools (`toolkit_cli.y`) |

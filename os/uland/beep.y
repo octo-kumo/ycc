@@ -45,7 +45,7 @@ if (fd < 0) {
 ioctl_int(fd, SNDCTL_DSP_SETFMT, 16);
 ioctl_int(fd, SNDCTL_DSP_CHANNELS, 1);
 ioctl_int(fd, SNDCTL_DSP_SPEED, RATE);
-puts("beep: " + tostring(hz) + " Hz " + tostring(ms) + " ms\n");
+puts("beep: " + hz as str + " Hz " + ms as str + " ms\n");
 let n = RATE * ms / 1000;
 let pcm: [byte] = [];
 let i = 0;
@@ -58,8 +58,8 @@ while (i < n) {
     if (t == 0) { v = w; } else if (t == 1) { v = RATE - w; } else if (t == 2) { v = 0 - w; } else { v = w - RATE; };
     let s = v * 12000 / RATE;
     if (s < 0) { s = s + 65536; };
-    pcm += s & 255;
-    pcm += (s >> 8) & 255;
+    pcm += s as byte;
+    pcm += ((s >> 8) & 255) as byte;
     i = i + 1;
 };
 let off = 0;

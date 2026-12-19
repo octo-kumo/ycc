@@ -46,7 +46,7 @@ let producer = spawn {
     let i = 0;
     while (i < 100) {
         wait taken;
-        box[0] = {n: i, text: "m" + tostring(i)};
+        box[0] = {n: i, text: "m" + i as str};
         post sent;
         i = i + 1;
     };

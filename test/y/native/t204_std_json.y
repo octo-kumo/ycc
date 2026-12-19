@@ -58,7 +58,7 @@ def main() -> long {
     test.ck("wrong shape", json.as_long(name) == none && json.as_float(name) == none
         && json.as_str(id) == none && json.as_arr(id) == none && json.as_obj(id) == none
         && json.as_bool(id) == none && !json.is_null(name), "");
-    test.ck_str("insertion order", tostring(keys(json.as_obj(v)!)), "[id, name, ok, nothing, tags, ratio, sub]");
+    test.ck_str("insertion order", keys(json.as_obj(v)!) as str, "[id, name, ok, nothing, tags, ratio, sub]");
     test.ck("bad indexes", json.index(tags, -1) == none && json.index(tags, 2) == none
         && json.index(json.array(json.arr()), 0) == none && json.index(id, 0) == none, "");
     test.ck_str("element", json.as_str(json.index(tags, 1)!)!, "y");
@@ -110,7 +110,7 @@ def main() -> long {
     test.ck_eq("empty object", len(json.as_obj(parsed("{}"))!), 0);
     let dup = parsed("{\"a\": 1, \"b\": 2, \"a\": 3}");
     test.ck_eq("last value wins", json.get_long(dup, "a", -1), 3);
-    test.ck_str("first key position", tostring(keys(json.as_obj(dup)!)), "[a, b]");
+    test.ck_str("first key position", keys(json.as_obj(dup)!) as str, "[a, b]");
     let map = json.as_obj(dup)!;
     map["b"] = json.array([json.str("s"), json.boolean(false), json.nul(), json.num(-4)]);
     test.ck_str("mutate and re-encode", json.stringify(dup), "{\"a\":3,\"b\":[\"s\",false,null,-4]}");

@@ -115,8 +115,8 @@ def edge(xa0: long, ya0: long, xb0: long, yb0: long) -> void {
         let ad = if (d < 0) { 0 - d } else { d };
         if (n <= 1) {
             let xm = ((cx0 + cx1) >> 1) - i0 * 256;
-            *(base + i0) = *(base + i0) + d * (256 - xm);
-            *(base + i0 + 1) = *(base + i0 + 1) + d * xm;
+            *(base + i0) = (*(base + i0) + d * (256 - xm)) as i32;
+            *(base + i0 + 1) = (*(base + i0 + 1) + d * xm) as i32;
         } else {
             let dx = xr - xl;
             let fx0 = xl & 255;
@@ -125,22 +125,22 @@ def edge(xa0: long, ya0: long, xb0: long, yb0: long) -> void {
             let am = ad * fx1 * fx1 / (2 * dx);
             let sg = if (d < 0) { 0 - 1 } else { 1 };
             if (n == 2) {
-                *(base + i0) = *(base + i0) + sg * a0;
-                *(base + i0 + 1) = *(base + i0 + 1) + sg * (ad * 256 - a0 - am);
-                *(base + i0 + 2) = *(base + i0 + 2) + sg * am;
+                *(base + i0) = (*(base + i0) + sg * a0) as i32;
+                *(base + i0 + 1) = (*(base + i0 + 1) + sg * (ad * 256 - a0 - am)) as i32;
+                *(base + i0 + 2) = (*(base + i0 + 2) + sg * am) as i32;
             } else {
                 let a1 = ad * (384 - fx0) * 256 / dx;
                 let sd = ad * 65536 / dx;
-                *(base + i0) = *(base + i0) + sg * a0;
-                *(base + i0 + 1) = *(base + i0 + 1) + sg * (a1 - a0);
+                *(base + i0) = (*(base + i0) + sg * a0) as i32;
+                *(base + i0 + 1) = (*(base + i0 + 1) + sg * (a1 - a0)) as i32;
                 let xi = i0 + 2;
                 while (xi < ic - 1) {
-                    *(base + xi) = *(base + xi) + sg * sd;
+                    *(base + xi) = (*(base + xi) + sg * sd) as i32;
                     xi = xi + 1;
                 };
                 let a2 = a1 + (n - 3) * sd;
-                *(base + ic - 1) = *(base + ic - 1) + sg * (ad * 256 - a2 - am);
-                *(base + ic) = *(base + ic) + sg * am;
+                *(base + ic - 1) = (*(base + ic - 1) + sg * (ad * 256 - a2 - am)) as i32;
+                *(base + ic) = (*(base + ic) + sg * am) as i32;
             };
         };
         row = row + 1;
@@ -281,13 +281,13 @@ def draw(dst: gfx.Surf, d: str, ox: long, oy: long, size: long) -> bool {
                 if (x < w) {
                     let c = if (run < 0) { 0 - run } else { run };
                     if (c >= 65280) {
-                        *(px + x) = col;
+                        *(px + x) = col as u32;
                     } else if (c >= 256) {
                         let k = c >> 8;
                         let o = *(px + x);
                         let rb = (((o & 0xFF00FF) * (256 - k) + (col & 0xFF00FF) * k) >> 8) & 0xFF00FF;
                         let gg = (((o & 0xFF00) * (256 - k) + (col & 0xFF00) * k) >> 8) & 0xFF00;
-                        *(px + x) = rb | gg;
+                        *(px + x) = (rb | gg) as u32;
                     };
                 };
                 x = x + 1;

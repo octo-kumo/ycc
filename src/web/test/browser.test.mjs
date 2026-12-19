@@ -64,9 +64,9 @@ function makeFilesBin(entries) {
   return Buffer.concat(parts);
 }
 
-function buildModule(fixture, out, extra = []) {
+function buildModule(fixture, out) {
   const ycc = process.env.YCC || path.join(ROOT, 'ycc');
-  execFileSync(ycc, ['--target=web', ...extra, path.join(FIXTURES, fixture), '-o', out], {
+  execFileSync(ycc, ['--target=web', '--emit=wasm', '--gc=auto', path.join(FIXTURES, fixture), '-o', out], {
     stdio: 'pipe',
     cwd: ROOT,
   });
@@ -207,8 +207,8 @@ class Cdp {
       '}' +
       'function at(x,y){var rr=c.getBoundingClientRect();' +
       '  return {clientX:Math.ceil(rr.left)+x,clientY:Math.ceil(rr.top)+y};}' +
-      'function ptr(type,button,buttons){' +
-      '  var p=at(40,50);' +
+      'function ptr(type,button,buttons,x=40,y=50){' +
+      '  var p=at(x,y);' +
       '  return c.dispatchEvent(new PointerEvent(type,{pointerId:1,pointerType:"mouse",' +
       '    isPrimary:true,button:button,buttons:buttons,clientX:p.clientX,clientY:p.clientY,' +
       '    bubbles:true,cancelable:true}));' +
@@ -229,8 +229,11 @@ class Cdp {
       'key("Escape","Escape");' +
       'res.backspace=key("Backspace","Backspace");' +
       'ptr("pointerdown",0,1); ptr("pointerup",0,0);' +
-      'ptr("pointerdown",2,2); ptr("pointerup",2,0);' +
+      'ptr("pointerdown",2,2); ptr("pointermove",-1,2,60,70); ptr("pointerup",2,0,60,70);' +
       'wheel(-100); wheel(100);' +
+      'c.dispatchEvent(new KeyboardEvent("keydown",{code:"F2",key:"F2"}));' +
+      'c.dispatchEvent(new KeyboardEvent("keydown",{code:"F2",key:"F2",repeat:true}));' +
+      'c.dispatchEvent(new KeyboardEvent("keyup",{code:"F2",key:"F2"}));' +
       'var cm=new MouseEvent("contextmenu",{bubbles:true,cancelable:true});' +
       'res.contextMenu=c.dispatchEvent(cm);' +
       'window.dispatchEvent(new Event("pagehide"));' +
@@ -454,9 +457,7 @@ async function main() {
     'web.wasm': { fixture: 'w113_fetch.y', probe: 'web.platform' },
   });
   fs.writeFileSync(path.join(site, 'w113_data.txt'), 'web fetch in a page' + String.fromCharCode(10));
-  // W7's audio fixture allocates per write, so it is compiled with the
-  // explicit collector opt-in the other audio fixtures use.
-  buildModule('w112_audio.y', path.join(site, 'audio.wasm'), ['--gc=auto']);
+  buildModule('w112_audio.y', path.join(site, 'audio.wasm'));
   fs.writeFileSync(path.join(site, 'files.bin'), makeFilesBin([
     { path: 'hello.txt', data: 'hello app' + String.fromCharCode(10) },
   ]));
@@ -660,7 +661,7 @@ async function main() {
         JSON.stringify(flags));
 
       // 10. fit mode's ResizeObserver: the stage changes size, the program
-      // gets EV_RESIZE with the new client size.
+      // gets a Resize event with the new client size.
       writeScenario('resize.wasm', 'resize test', { canvas: 'fit', zoom: '1', smooth: 'false' });
       await cdp.navigate(base + '?ytest=1');
       s = await cdp.waitPanel('size ', 15000);
@@ -671,7 +672,7 @@ async function main() {
       info = await cdp.canvasInfo();
       out = done ? done.out : '';
       const rz = /^resize ([0-9]+) ([0-9]+)$/m.exec(out);
-      check('w112_resize: fit mode delivers EV_RESIZE',
+      check('w112_resize: fit mode delivers Resize',
         done && done.status === 0 && rz && info.w === Number(rz[1]) && info.h === Number(rz[2])
           && out.includes('final ' + rz[1] + ' ' + rz[2]),
         JSON.stringify({ done: done && done.status, resize: rz && rz.slice(1), canvas: [info.w, info.h],

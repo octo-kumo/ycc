@@ -25,13 +25,13 @@ const EAGAIN = -11;
 const EPIPE = -32;
 
 def report(name: str, ok: bool, got: long) -> void {
-    if (ok) { puts("ok " + name + "\n"); } else { puts("FAIL " + name + " got " + tostring(got) + "\n"); };
+    if (ok) { puts("ok " + name + "\n"); } else { puts("FAIL " + name + " got " + got as str + "\n"); };
 };
 
 def sockaddr(path: str) -> [byte] {
     let a: [byte] = [1, 0];
     let i = 0;
-    while (i < len(path)) { a += path[i] & 255; i = i + 1; };
+    while (i < len(path)) { a += path[i] as byte; i = i + 1; };
     a += 0;
     a
 };
@@ -68,8 +68,8 @@ def recv(fd: long, n: long, flags: long, err: [long]) -> str {
 /** poll one fd for `ev` with timeout 0: its revents (or a negative errno). */
 def poll1(fd: long, ev: long) -> long {
     let pf: [byte; 8] = [0; 8];
-    pf[0] = fd & 255;
-    pf[4] = ev;
+    pf[0] = fd as byte;
+    pf[4] = ev as byte;
     let r = syscall(SYS_POLL, &pf[0], 1, 0);
     if (r < 0) { r } else { pf[6] | (pf[7] << 8) }
 };
@@ -85,7 +85,7 @@ def client(path: str) -> long {
     let n = 0;
     while (n < 100000) {
         let i = 0;
-        while (i < 5000) { blk[i] = (n + i) & 255; i = i + 1; };
+        while (i < 5000) { blk[i] = ((n + i) & 255) as byte; i = i + 1; };
         let off = 0;
         while (off < 5000) {
             let r = syscall(SYS_SENDTO, c, &blk[off], 5000 - off, 0, 0, 0);

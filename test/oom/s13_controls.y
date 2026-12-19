@@ -8,12 +8,12 @@ type Square = { bbb: long, id: long, tag: long };
 def arg_n(dflt: long) -> long {
     let a = argv();
     if (a.length > 1) {
-        let v = a[1].tolong();
+        let v = (a[1] to long);
         if (v != none) { v! } else { dflt }
     } else { dflt }
 };
 def rate(tag: str, n: long, d: long) {
-    print(tag + " n=" + tostring(n) + " heap=" + tostring(d) + " per_iter=" + tostring(d / n));
+    print(tag + " n=" + n as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 def acc_all(s: str, xs: [str]) -> str {
     foreach (x in xs) { s += x; };
@@ -61,6 +61,6 @@ def main() {
     i = 0;
     while (i < n) { acc += match sh { Circle { aaa: v } => v, Square { bbb: w } => w }; i++; };
     rate("c07_union_destructure", n, heap_used() - h0g);
-    print("acc=" + tostring(acc) + " s=" + tostring(s.length) + " out=" + tostring(out.length));
+    print("acc=" + acc as str + " s=" + s.length as str + " out=" + out.length as str);
 };
 main();

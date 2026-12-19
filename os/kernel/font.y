@@ -42,8 +42,8 @@ def font_init() -> void {
                 let bits = 96;
                 if (dcol[k] == 1) { bits = 6; };
                 let y = 1 + drow[k] * 4;
-                font_bits[base + y] = font_bits[base + y] | bits;
-                font_bits[base + y + 1] = font_bits[base + y + 1] | bits;
+                font_bits[base + y] = (font_bits[base + y] | bits) as byte;
+                font_bits[base + y + 1] = (font_bits[base + y + 1] | bits) as byte;
             };
             k = k + 1;
         };

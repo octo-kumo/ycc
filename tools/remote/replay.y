@@ -11,7 +11,7 @@ import store from "../keyserver/store.y";
 def send(host: str, port: long, r: [byte]) -> [byte]? {
     let result = net.connect(host, port);
     if let io.Err _ = result { return none; };
-    let c: net.Connected = result;
+    let c = result as net.Connected;
     if (!proto.send_msg(c.value, r)) { net.close(c.value); return none; };
     let reply = proto.recv_msg(c.value);
     net.close(c.value);
@@ -24,7 +24,7 @@ def main() -> long {
         eputs("usage: replay save HOST PORT TOKENFILE FILE   (or: replay send HOST PORT FILE)\n");
         return 1;
     };
-    let port = tolong(a[3]);
+    let port = a[3] to long;
     if (port == none) { eputs("bad port\n"); return 1; };
     if (a[1] == "save") {
         if (len(a) < 6) { eputs("usage: replay save HOST PORT TOKENFILE FILE\n"); return 1; };
@@ -35,7 +35,7 @@ def main() -> long {
         body = proto.put_str(body, "replay-probe");
         let random = crypto.random_bytes(16);
         if let crypto.Failure err = random { eputs(err.error.message + "\n"); return 1; };
-        let nonce: crypto.Bytes = random;
+        let nonce = random as crypto.Bytes;
         let mac = crypto.hmac(crypto.hash_sha256(), tk.tokens[0], body);
         let req: [byte] = [];
         req += nonce.value;

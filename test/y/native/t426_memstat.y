@@ -8,7 +8,7 @@ def check(name: str, ok: bool) -> void {
 let before = memstat.census();
 let keep: [str] = [];
 let i = 0;
-while (i < 5000) { keep += "item " + tostring(i); i = i + 1; };
+while (i < 5000) { keep += "item " + i as str; i = i + 1; };
 let big: [byte] = [0; 300000];
 let r = memstat.census();
 check("chunks", r[memstat.C_CHUNKS] >= 1 && r[memstat.C_CHUNKS] == memstat.chunk_count());
@@ -28,4 +28,4 @@ check("since", memstat.since_gc() >= 0);
 let rep = memstat.report();
 check("report", rep.starts_with("heap: ") && rep.contains("blocks: "));
 check("rss", memstat.rss_kb() != 0);
-puts(tostring(len(keep) + len(big)) + "\n");
+puts((len(keep) + len(big)) as str + "\n");

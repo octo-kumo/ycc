@@ -704,11 +704,11 @@ def vm_new_dir() -> long {
 // name.  (Not while this file is linked, which also defines it -- the
 // override is a bare kernel program's, or a fork of this file's.)
 def y_kernel_trap(vec: long, err: long) -> void {
-    // Built with tostring, not print: `print` ends its value with a newline,
+    // Built with as str, not print: `print` ends its value with a newline,
     // and the report is one line.  No allocation beyond the message, so a
     // trap that fires while the allocator is the problem still reports.
-    let msg = "\ntrap vector=" + tostring(vec) + " err=" + tostring(err);
-    if (vec == 14) { msg = msg + " cr2=" + tostring(y_cr2_get()); };
+    let msg = "\ntrap vector=" + vec as str + " err=" + err as str;
+    if (vec == 14) { msg = msg + " cr2=" + y_cr2_get() as str; };
     if (vec == 13) { msg = msg + " (general protection)"; };
     puts(msg + "\n");
     y_kernel_halt();
@@ -1019,7 +1019,7 @@ def y_kernel_user_fault(vec: long, err: long) -> long {
     if (vec == 0 || vec == 7 || vec == 16 || vec == 19) { sig = 8; }
     else if (vec == 6) { sig = 4; }
     else if (vec == 1 || vec == 3) { sig = 5; }
-    else if (vec == 14) { puts("\nfault: task " + tostring(tasks[cur_task].pid) + " cr2=" + tostring(y_cr2_get()) + "\n"); };
+    else if (vec == 14) { puts("\nfault: task " + tasks[cur_task].pid as str + " cr2=" + y_cr2_get() as str + "\n"); };
     sys_exit_group(128 + sig)
 };
 
@@ -1614,7 +1614,7 @@ def user_path(ptr: long) -> str {
     let i = 0;
     while (i < 256) {
         let c = peek_va8(ptr + i);
-        if (c == 0) { i = 256; } else { b += c; i = i + 1; };
+        if (c == 0) { i = 256; } else { b += c as byte; i = i + 1; };
     };
     from_bytes(b)
 };

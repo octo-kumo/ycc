@@ -173,7 +173,7 @@ def pull(port: long, path: str) -> long {
     why = "";
     let code = httpc.get(port, path);
     if (httpc.err != 0) {
-        why = "fetch " + path + ": errno " + tostring(httpc.err);
+        why = "fetch " + path + ": errno " + httpc.err as str;
         return 0;
     };
     let off = httpc.body_off;
@@ -183,7 +183,7 @@ def pull(port: long, path: str) -> long {
         json.Document parsed => { doc = some(parsed.value); },
         json.Failure failure => {
             let err = failure.error;
-            why = path + ": " + err.message + " at byte " + tostring(err.start);
+            why = path + ": " + err.message + " at byte " + err.start as str;
             doc = none;
             return 0;
         }
@@ -192,7 +192,7 @@ def pull(port: long, path: str) -> long {
     let nw = 0;
     if (w != none) { nw = w!.length };
     if (nw != WIN) {
-        why = path + ": the window holds " + tostring(nw) + " samples, not " + tostring(WIN);
+        why = path + ": the window holds " + nw as str + " samples, not " + WIN as str;
         return 0;
     };
     let i = 0;
@@ -328,7 +328,7 @@ def predict_load(seed0: long, k: long) -> long {
 def route(port: long, path: str, method: str, want: long, ctype: str) -> long {
     let code = httpc.request(port, method, path);
     if (code != want) {
-        ok(false, "route " + method + " " + path, "status " + tostring(code) + ", wanted " + tostring(want));
+        ok(false, "route " + method + " " + path, "status " + code as str + ", wanted " + want as str);
         return 0;
     };
     if (!httpc.header("Content-Type")) {
@@ -343,8 +343,8 @@ def route(port: long, path: str, method: str, want: long, ctype: str) -> long {
     };
     let len_ok = httpc.clen == httpc.body_len;
     ok(ct_ok && len_ok, "route " + method + " " + path,
-       "status " + tostring(code) + ", Content-Type " + ctype +
-       ", Content-Length " + tostring(httpc.clen) + " = " + tostring(httpc.body_len) + " bytes received");
+       "status " + code as str + ", Content-Type " + ctype +
+       ", Content-Length " + httpc.clen as str + " = " + httpc.body_len as str + " bytes received");
     if (!len_ok) { return 0; };
     1
 };
@@ -370,8 +370,8 @@ def selftest(port: long, seed: long) -> long {
     let wrong_says_it = httpc.body_has("not found") >= 0;
     ok(wrong404 == 404 && wrong_is_json && wrong_says_it,
        "a wrong path is never a 200",
-       "GET /nope/deeper -> " + tostring(wrong404) + ", body starts {" + tostring(wrong_is_json != false) +
-       " and says \"not found\": " + tostring(wrong_says_it));
+       "GET /nope/deeper -> " + wrong404 as str + ", body starts {" + (wrong_is_json != false) as str +
+       " and says \"not found\": " + wrong_says_it as str);
 
     // and the 405 has to carry Allow: GET
     httpc.request(port, "PUT", "/api/stats");
@@ -386,7 +386,7 @@ def selftest(port: long, seed: long) -> long {
         };
     };
     ok(httpc.status == 405 && has_allow && allow_ok, "405 carries Allow: GET",
-       "PUT /api/stats -> " + tostring(httpc.status) + ", Allow: " +
+       "PUT /api/stats -> " + httpc.status as str + ", Allow: " +
        (if (has_allow) { from_bytes(httpc.buf[httpc.hdr_at : httpc.hdr_at + httpc.hdr_len]) } else { "(none)" }));
 
     // a body that claims a length must arrive whole, every time
@@ -404,7 +404,7 @@ def selftest(port: long, seed: long) -> long {
         i = i + 1;
     };
     ok(short == 0, "Content-Length is the length, on every route",
-       tostring(codes) + " requests over 4 routes, 0 short or long bodies");
+       codes as str + " requests over 4 routes, 0 short or long bodies");
     ok(c_home + c_stats + c_hist + c_health + c_404 + c_405 == 6,
        "all six routes answered as specified", "200 200 200 200 404 405");
     puts("");
@@ -418,11 +418,11 @@ def selftest(port: long, seed: long) -> long {
     let eq_up = st.up_ms == st.ticks * srv.TICK_MS;
     ok(code == 200 && eq_peak && eq_trough && eq_avg && eq_arr && eq_up,
        "the JSON round-trips",
-       "peak " + tostring(srv_peak) + "=" + tostring(st.peak) +
-       ", trough " + tostring(srv_trough) + "=" + tostring(st.trough) +
-       ", avg " + tostring(srv_avg) + "=" + tostring(st.avg) +
-       ", arrived " + tostring(srv_arrived) + "=" + tostring(st.arrived) +
-       ", uptime " + tostring(st.up_ms) + "=" + tostring(st.ticks) + "*10");
+       "peak " + srv_peak as str + "=" + st.peak as str +
+       ", trough " + srv_trough as str + "=" + st.trough as str +
+       ", avg " + srv_avg as str + "=" + st.avg as str +
+       ", arrived " + srv_arrived as str + "=" + st.arrived as str +
+       ", uptime " + st.up_ms as str + "=" + st.ticks as str + "*10");
     ok(why == "", "every field parsed", if (why == "") { "served ticks arrived rate peak trough avg window errors bytes uptime" } else { why });
     // `load` is the server's running total over its window; the client just
     // summed the same 32 numbers itself. Two sides of one socket, one
@@ -431,7 +431,7 @@ def selftest(port: long, seed: long) -> long {
     i = 0;
     while (i < WIN) { tot = tot + st.win[i]; i = i + 1; };
     ok(tot == srv_load, "load == sum(window)",
-       "server says " + tostring(srv_load) + " req/s summed over the window, client says " + tostring(tot));
+       "server says " + srv_load as str + " req/s summed over the window, client says " + tot as str);
     // and the model itself: the client's own LCG says what every sample is
     let base = st.served;
     // window[0] is the OLDEST of the last 32 samples (srv sends the ring
@@ -448,14 +448,14 @@ def selftest(port: long, seed: long) -> long {
         i = i + 1;
     };
     ok(mism == 0, "the window is the seeded model, sample by sample",
-       tostring(WIN) + " samples predicted independently from seed " + tostring(seed) +
-       " at tick " + tostring(srv_ticks) + ", " + tostring(mism) + " mismatched" +
-       (if (mism > 0) { " (first at index " + tostring(bad_at) + ")" } else { "" }));
+       WIN as str + " samples predicted independently from seed " + seed as str +
+       " at tick " + srv_ticks as str + ", " + mism as str + " mismatched" +
+       (if (mism > 0) { " (first at index " + bad_at as str + ")" } else { "" }));
     let want_arrived = predict_load(seed, srv.WN + srv_ticks);
     ok(want_arrived == srv_arrived, "arrived is the model's running total",
-       "predicted " + tostring(want_arrived) + " requests over " + tostring(srv.WN + srv_ticks) +
-       " draws, server says " + tostring(srv_arrived));
-    ok(base > 0, "the counter is alive", "served " + tostring(base) + " after the route sweep");
+       "predicted " + want_arrived as str + " requests over " + (srv.WN + srv_ticks) as str +
+       " draws, server says " + srv_arrived as str);
+    ok(base > 0, "the counter is alive", "served " + base as str + " after the route sweep");
     puts("");
 
     // (d) it strictly increases
@@ -470,7 +470,7 @@ def selftest(port: long, seed: long) -> long {
         i = i + 1;
     };
     ok(grew == steps, "served strictly increases",
-       tostring(grew) + "/" + tostring(steps) + " successive fetches moved the counter forward, now " + tostring(prev));
+       grew as str + "/" + steps as str + " successive fetches moved the counter forward, now " + prev as str);
     puts("");
 
     // the page and the API are the same numbers, one request apart
@@ -481,13 +481,13 @@ def selftest(port: long, seed: long) -> long {
     let page_n = page_value("v-served");
     ok(j1 == 200 && j2 == 200 && page_n == served_json + 1,
        "the page and the JSON agree",
-       "/api/stats says served " + tostring(served_json) + ", the page one request later says " +
-       tostring(page_n) + " -- the +1 is that page request itself");
+       "/api/stats says served " + served_json as str + ", the page one request later says " +
+       page_n as str + " -- the +1 is that page request itself");
     ok(page_code == 200 && httpc.body_has("<!doctype html>") >= 0 && httpc.body_has("id=v-rate") >= 0,
        "the page is the dashboard",
-       tostring(httpc.body_len) + " bytes, has a doctype and the live tiles");
+       httpc.body_len as str + " bytes, has a doctype and the live tiles");
     ok(page_code == 200 && httpc.header("Content-Type") && httpc.clen == httpc.body_len,
-       "the page's length is right too", "declared " + tostring(httpc.clen) + ", received " + tostring(httpc.body_len));
+       "the page's length is right too", "declared " + httpc.clen as str + ", received " + httpc.body_len as str);
     puts("");
 
     // allocation, both ends
@@ -505,7 +505,7 @@ def selftest(port: long, seed: long) -> long {
     // the presence of the numbers is itself a check
     ok(pulled == 200 && got_heap && got_base && sh0 > 0,
        "?heap=1 makes the server report its own heap",
-       "status " + tostring(pulled) + ", heap_used() " + tostring(sh0) + " with boot " + tostring(shb0) +
+       "status " + pulled as str + ", heap_used() " + sh0 as str + " with boot " + shb0 as str +
        " -- a missing field would have made the delta below read 0 == 0");
     // h0 is read HERE, after the ok() line above: that line concatenates
     // strings for its own text, and the harness must not measure itself.
@@ -529,19 +529,19 @@ def selftest(port: long, seed: long) -> long {
         sh1 = num_of("heap");
     };
     ok(sh1 - sh0 == 0, "the server does not grow serving",
-       tostring(n) + " requests: heap_used() " + tostring(sh0) + " -> " + tostring(sh1) +
-       " (delta " + tostring(sh1 - sh0) + ", boot " + tostring(shb0) + ")");
+       n as str + " requests: heap_used() " + sh0 as str + " -> " + sh1 as str +
+       " (delta " + (sh1 - sh0) as str + ", boot " + shb0 as str + ")");
     ok(h1 - hmid == 0 && hmid - h0 < 64, "the client does not grow polling",
-       "first " + tostring(n) + " requests " + tostring(h0) + " -> " + tostring(hmid) +
-       " (delta " + tostring(hmid - h0) + ", one-off), next " + tostring(200 - n) +
-       " " + tostring(hmid) + " -> " + tostring(h1) + " (delta " + tostring(h1 - hmid) + ")");
+       "first " + n as str + " requests " + h0 as str + " -> " + hmid as str +
+       " (delta " + (hmid - h0) as str + ", one-off), next " + (200 - n) as str +
+       " " + hmid as str + " -> " + h1 as str + " (delta " + (h1 - hmid) as str + ")");
     note("What makes that true: the digit scratch in w_num()/w()/n() is a module-level");
     note("[byte; 24], not a literal built per call. A literal inside a function that runs");
     note("per request cost 64 bytes a call here, and the arena never frees it.");
     puts("");
 
     // and the std client, for the record: it agrees, and it is expensive
-    let url = "http://127.0.0.1:" + tostring(port) + "/api/stats";
+    let url = "http://127.0.0.1:" + port as str + "/api/stats";
     let hs0 = heap_used();
     let mine = 0;
     let mine_code = pull(port, "/api/stats");
@@ -556,8 +556,8 @@ def selftest(port: long, seed: long) -> long {
                     let same_len = r.size != none && r.size ! == len(rb.value);
                     ok(r.status == 200 && same_len && mine > 0,
                        "std http.get agrees with this client",
-                       "status " + tostring(r.status) + ", Content-Length " + tostring(r.size) +
-                       " = " + tostring(len(rb.value)) + " bytes read; this client got " + tostring(mine) + " bytes");
+                       "status " + r.status as str + ", Content-Length " + r.size as str +
+                       " = " + len(rb.value) as str + " bytes read; this client got " + mine as str + " bytes");
                 }
             };
         }
@@ -575,9 +575,9 @@ def selftest(port: long, seed: long) -> long {
     };
     let hs1 = heap_used();
     ok(empties == 0, "20 std requests, 20 non-empty bodies",
-       tostring(empties) + " came back empty; body read once into a variable each time");
-    note("std http.get: heap_used() grew " + tostring(hs1 - hs0) + " bytes over 20 requests = " +
-         tostring((hs1 - hs0) / 20) + " bytes a request, on top of this program's own.");
+       empties as str + " came back empty; body read once into a variable each time");
+    note("std http.get: heap_used() grew " + (hs1 - hs0) as str + " bytes over 20 requests = " +
+         ((hs1 - hs0) / 20) as str + " bytes a request, on top of this program's own.");
     note("The fixed-buffer client in httpc.y costs 0 for the same 200 requests above, which");
     note("is why the polling path uses it and std http.get is only the cross-check.");
     puts("");
@@ -585,13 +585,13 @@ def selftest(port: long, seed: long) -> long {
     // the shutdown
     let code2 = stop_server();
     ok(code2 == 143, "the server stops cleanly",
-       "SIGTERM -> wait_pid " + tostring(code2) + " (128+15), not a crash");
+       "SIGTERM -> wait_pid " + code2 as str + " (128+15), not a crash");
 
     puts("");
     if (failures == 0) {
-        puts("PASS " + tostring(checks) + " checks, 0 failed\n");
+        puts("PASS " + checks as str + " checks, 0 failed\n");
     } else {
-        puts("FAIL " + tostring(failures) + " of " + tostring(checks) + " checks failed\n");
+        puts("FAIL " + failures as str + " of " + checks as str + " checks failed\n");
     };
     failures
 };
@@ -627,7 +627,7 @@ def transcript(port: long, samples: long, seed: long, ephemeral: bool) -> long {
     if (ephemeral) {
         puts("   server 127.0.0.1:<ephemeral>  -- any free port, so two copies never collide\n");
     } else {
-        puts("   server 127.0.0.1:" + tostring(port) + "\n");
+        puts("   server 127.0.0.1:" + port as str + "\n");
     };
     puts("   model: seeded, no clock; the same requests give the same bytes\n");
     puts("   forked: the server is a process, so SIGTERM is how it stops\n\n");
@@ -661,16 +661,16 @@ def transcript(port: long, samples: long, seed: long, ephemeral: bool) -> long {
         let mark = "ok";
         if (code != want || httpc.clen != httpc.body_len) { mark = "!!"; bad = bad + 1; };
         puts(" " + padr(mark, 4) + " " + padl(path, 19) + " " + padl(method, 7) + " " +
-             padr(tostring(code), 7) + " " + padr(tostring(httpc.clen), 9) + " " +
-             padr(tostring(httpc.body_len), 8) + "  " + ct + "\n");
+             padr(code as str, 7) + " " + padr(httpc.clen as str, 9) + " " +
+             padr(httpc.body_len as str, 8) + "  " + ct + "\n");
         i = i + 1;
     };
-    puts("\n   " + tostring(6 - bad) + " of 6 had a Content-Length equal to the bytes that actually\n");
+    puts("\n   " + (6 - bad) as str + " of 6 had a Content-Length equal to the bytes that actually\n");
     puts("   arrived. The server counts its own body with a byte writer as it builds it\n");
     puts("   and the client counts what it received; neither trusts the other's number.\n\n");
 
     // the live poll
-    puts("-- live poll: " + tostring(samples) + " fetches of /api/stats --------------------\n");
+    puts("-- live poll: " + samples as str + " fetches of /api/stats --------------------\n");
     puts("   " + padr("#", 2) + padr("served", 9) + padr("rate", 8) + padr("avg", 8) +
          padr("peak", 8) + padr("trough", 8) + padr("arrived", 10) + padr("errors", 8) +
          padr("bytes", 9) + "\n");
@@ -693,7 +693,7 @@ def transcript(port: long, samples: long, seed: long, ephemeral: bool) -> long {
         puts(f"{i + 1:>3}{st.served:>9}{st.rate:>8}{st.avg:>8}{st.peak:>8}{st.trough:>8}{st.arrived:>10}{st.errors:>8}{st.bytes:>9}\n");
         i = i + 1;
     };
-    puts("\n   the counter moved forward on " + tostring(grew) + " of " + tostring(samples) + " polls.\n\n");
+    puts("\n   the counter moved forward on " + grew as str + " of " + samples as str + " polls.\n\n");
 
     // the dashboard the client renders -- the same data, as the terminal
     // view draws it
@@ -703,7 +703,7 @@ def transcript(port: long, samples: long, seed: long, ephemeral: bool) -> long {
 
     puts("-- stop ---------------------------------------------------------------\n");
     let code = stop_server();
-    puts("   SIGTERM -> wait_pid " + tostring(code) + "  (128 + 15), so it stopped and did\n");
+    puts("   SIGTERM -> wait_pid " + code as str + "  (128 + 15), so it stopped and did\n");
     puts("   not crash.  `--live` shows the same frame updating in place; `--self-test`\n");
     puts("   is the property check, which has no golden file behind it.\n");
     0
@@ -771,12 +771,12 @@ def live(port: long, poll_ms: long) -> long {
     tui.leave_screen();
     puts("\n");
     puts(tui.fps_line(meter) + "\n");
-    puts("  frames " + tostring(tui.fps_frames(meter)) + ", dropped " + tostring(tui.pacer_dropped(pacer)) +
-         ", worst lag " + tostring(worst / 1000) + " ms, polls that failed " + tostring(misses) + "\n");
-    puts("  heap over the loop: " + tostring(h0) + " -> " + tostring(h1) +
-         " (delta " + tostring(h1 - h0) + " for " + tostring(tui.fps_frames(meter)) + " frames)\n");
+    puts("  frames " + tui.fps_frames(meter) as str + ", dropped " + tui.pacer_dropped(pacer) as str +
+         ", worst lag " + (worst / 1000) as str + " ms, polls that failed " + misses as str + "\n");
+    puts("  heap over the loop: " + h0 as str + " -> " + h1 as str +
+         " (delta " + (h1 - h0) as str + " for " + tui.fps_frames(meter) as str + " frames)\n");
     let code = stop_server();
-    puts("  server stopped: wait_pid " + tostring(code) + "\n");
+    puts("  server stopped: wait_pid " + code as str + "\n");
     // The view's own exit code, NOT the server's 143 -- a SIGTERMed server
     // is how this program stops it, so 143 here would report a clean quit
     // as a failure. restore_exit puts the terminal back and then exits, so
@@ -795,7 +795,7 @@ def main() -> void {
         args.Failure f => { eputs("httpsrv: " + f.error.message + "\n"); exit(2); },
         _ => {}
     };
-    let parsed: args.Success = result;
+    let parsed = result as args.Success;
     let cli = parsed.value;
     let port_wanted = args.get_long(cli, "port", 0);
     let samples = args.get_long(cli, "samples", 6);
@@ -842,11 +842,11 @@ def main() -> void {
     if (live_mode) { mode = srv.REAL; };
     let port = srv.start(port_wanted, mode, seed);
     if (port <= 0) {
-        eputs("httpsrv: cannot start the server on port " + tostring(port_wanted) +
-              " (errno " + tostring(srv.spawn_err) + ")\n");
+        eputs("httpsrv: cannot start the server on port " + port_wanted as str +
+              " (errno " + srv.spawn_err as str + ")\n");
         exit(1);
     };
-    st.label = if (port_wanted == 0) { "127.0.0.1:<ephemeral>" } else { "127.0.0.1:" + tostring(port) };
+    st.label = if (port_wanted == 0) { "127.0.0.1:<ephemeral>" } else { "127.0.0.1:" + port as str };
     st.source = if (live_mode) { "real clock" } else { "virtual clock, seeded" };
 
     let rc = 0;

@@ -167,7 +167,7 @@ def meta_resolve(src: str, base_dir: str, depth: long,
         if (!meta.mg_pending()) {
             done = true
         } else if (rounds >= meta.MG_ROUND) {
-            meta.mg_report("the meta generator still had a block without its text after " + tostring(meta.MG_ROUND) + " rounds, more than the nesting depth allows: this is the pass's own bookkeeping and is a bug")
+            meta.mg_report("the meta generator still had a block without its text after " + meta.MG_ROUND as str + " rounds, more than the nesting depth allows: this is the pass's own bookkeeping and is a bug")
         } else {
             // another round: the block table starts over, so the next resolve
             // hands out the same slots (mg_pass) and finds the pieces
@@ -225,7 +225,7 @@ const MGW_FD_CLOEXEC = 1;
 def mgw_u64(b: [byte], v: long) -> [byte] {
     let i = 0;
     while (i < 8) {
-        b += (v >> (i * 8)) & 255;
+        b += ((v >> (i * 8)) & 255) as byte;
         i++;
     };
     b
@@ -345,7 +345,7 @@ def meta_compile_gen() -> [byte] {
         let seen: [str] = [];
         for i in 0..len(r.errors) {
             let e = r.errors[i];
-            let at = origin_at(go, e.line, false) + ":" + tostring(e.col);
+            let at = origin_at(go, e.line, false) + ":" + e.col as str;
             if (!dup_at(seen, at)) {
                 seen += at;
                 if (diagnostic_json) {
@@ -398,7 +398,7 @@ def meta_gorigin(nbody: long) -> Origin {
         if (k < len(gol)) { ln = gol[k]; };
         l[hs + k] = ln;
     };
-    { files: [meta.mg_root + ".meta"], nuser: 1, file: f, line: l, mods: m }
+    { files: [meta.mg_root + ".meta"], nuser: 1, file: f, line: l, mods: m, scope: import_empty() }
 };
 // ── optional std modules ───────────────────────────────────────────────
 
@@ -461,7 +461,7 @@ def std_resolve(name: str, base_dir: str) -> str {
     found
 };
 
-type SrcLines = { lines: [str], imports: [str], seen: [str], smods: [str], ofile: [long], oline: [long], ogen: [bool] };
+type SrcLines = { lines: [str], seen: [str], smods: [str], ofile: [long], oline: [long], ogen: [bool] };
 
 // ── what a kernel cannot import ─────────────────────────────────────────
 def kernel_is_std_path(full: str, name: str) -> bool {
@@ -471,7 +471,7 @@ def kernel_is_std_path(full: str, name: str) -> bool {
 
 def kernel_std_denied() -> [str] {
     ["fs", "net", "process", "prelude", "crypto", "x509", "tls", "http", "tui",
-        "args", "random", "test", "img", "audio", "ipc", "snd", "gui", "env", "http_server", "bigint"]
+        "args", "random", "test", "img", "draw", "audio", "ipc", "snd", "gui", "env", "http_server", "bigint"]
 };
 
 // Why, for the diagnostic.  One line each, because "not available in kernel
@@ -491,6 +491,7 @@ def kernel_std_why(name: str) -> str {
     else if (name == "args") { "it reads the process's argv from the OS" }
     else if (name == "test") { "it is a test harness, which is a process" }
     else if (name == "img") { "it loads and saves files through fs" }
+    else if (name == "draw") { "it draws on images from img, which imports fs" }
     else if (name == "audio") { "it loads and saves files through fs" }
     else if (name == "ipc") { "it is raw socket syscalls" }
     else if (name == "snd") { "it talks to the desktop audio server over a socket" }
@@ -529,13 +530,14 @@ def import_used(lines: [str], skip: long, name: str) -> bool {
     false
 };
 
-def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods: [str], fid: long, self_path: str, fpath: str) -> SrcLines {
+def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods: [str], fid: long, self_path: str, fpath: str, offset: long = 0) -> SrcLines {
+    if (fid == 0) { res_imports = import_empty(); };
     if (depth > 32) {
         // Fatal, like a missing module: carrying on compiled the program
         // without the rest of the chain and exited 0.
         let msg = "native import depth exceeded (cycle?)";
         diagnostic_fatal("Y106", msg, "error: " + msg, fpath);
-        { lines: [], imports: [], seen: seen, smods: smods, ofile: [], oline: [], ogen: [] }
+        { lines: [], seen: seen, smods: smods, ofile: [], oline: [], ogen: [] }
     } else {
         if (depth == 0 && !res_in_std) { res_unused = []; };
         let sc = meta_meta_scan(src, base_dir, fid);
@@ -543,7 +545,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             // Fatal, like every other diagnostic the resolve raises: a pass
             // error with no message is a program compiled from nothing and
             // exited 0.
-            let where = tostring(sc.eline) + ":" + tostring(sc.ecol);
+            let where = sc.eline as str + ":" + sc.ecol as str;
             if (fid > 0 && fid - 1 < len(seen)) { where = seen[fid - 1] + ":" + where; };
             diagnostic_fatal("Y107", sc.err, where + ": error: " + sc.err, fpath, sc.eline, sc.ecol);
         };
@@ -575,13 +577,15 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
         if (ovtext != none) {
             let ovfid = len(seen) + 1;
             seen += ovp;
+            res_imports.owners += fid;
+            res_imports.public += [[]];
             // The overlay lives in the module its base is in: a by-name
             // import's scope comes from origin.mods, so the overlay's file id
             // must carry the same module name (the root's is "").
             smods += if (fid > 0 && fid - 1 < len(smods)) { smods[fid - 1] } else { "" };
             let osc = meta_meta_scan(unwrap(ovtext), base_dir, ovfid);
             if (!osc.ok) {
-                let where = tostring(osc.eline) + ":" + tostring(osc.ecol);
+                let where = osc.eline as str + ":" + osc.ecol as str;
                 diagnostic_fatal("Y107", osc.err, ovp + ":" + where + ": error: " + osc.err, ovp, osc.eline, osc.ecol);
             };
             let blines: [TovLine] = [];
@@ -623,7 +627,6 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
         let ofile: [long] = [];
         let oline: [long] = [];
         let ogen: [bool] = [];
-        let imports: [str] = [];
         let i = 0;
         let n = len(lines);
         while (i < n) {
@@ -633,41 +636,31 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             let ln = 0;
             if (i < len(mline)) { ln = mline[i]; };
             let trimmed = trim(line);
-            if (trimmed[:7] == "import ") {
+            if (trimmed[:7] == "import " || trimmed[:7] == "import\t" || trimmed[:7] == "import{") {
                 let from_file = if (lf > 0 && lf <= len(seen)) { seen[lf - 1] } else { fpath };
-                let rest = trimmed[7:];
-                let from_idx = index_of(rest, " from ");
-                let name = "";
+                let spec = import_parse(line);
+                if (spec.error != "") {
+                    out_lines += "";
+                    ofile += lf;
+                    oline += ln;
+                    ogen += gen_at(mgen, i);
+                    res_imports.issues += { msg: spec.error, line: offset + len(out_lines), col: spec.col };
+                    i++;
+                    continue;
+                };
+                let name = spec.name;
+                let path = spec.path;
+                let selected = spec.items[0].member != "";
+                let flat = path != "" && !selected;
                 let full = "";
-                let path = "";
                 let is_pkg = false;
-                if (from_idx >= 0) {
-                    name = trim(rest[:from_idx]);
-                    let path_part = trim(rest[from_idx + 6:]);
-                    // through the closing quote: a `;` and a comment after it
-                    // are not the path
-                    let endq = index_of(path_part[1:], "\"");
-                    if (path_part[:1] == "\"" && endq >= 0) {
-                        path_part = path_part[:endq + 2];
-                    } else if (path_part[len(path_part) - 1:] == ";") {
-                        path_part = path_part[:len(path_part) - 1];
-                    };
-                    path = path_part[1:len(path_part) - 1];
-                    // NOTE: normalized (see norm_path): nested base dirs
-                    // accumulate "/." segments, so raw joins of the same file
-                    // differ per depth and seen-dedup would never hit.
+                let target = -1;
+                if (path != "") {
                     full = norm_path(base_dir + "/" + path);
                     if (path[:1] == "/") { full = norm_path(path); };
                 } else {
-                    // bare `import name;`: an optional std module (net, ui,
-                    // ...) or a project-local one — see std_resolve above.
-                    // up to the `;`: a `// comment` after it is not the name
-                    let semi = index_of(rest, ";");
-                    name = trim(rest);
-                    if (semi >= 0) { name = trim(rest[:semi]); };
-                    let explicit_std = name.starts_with("std.");
+                    let explicit_std = spec.standard;
                     if (explicit_std) {
-                        name = name[4:];
                         if (std_lib_index(name) < 0) {
                             let msg = "unknown standard module '" + name + "'";
                             diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
@@ -713,29 +706,27 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                         };
                     };
                 };
-                if (is_pkg) {
-                } else if (len(name) == 0) {
-                    out_lines += line;
-                    ofile += lf;
-                    oline += ln;
-                    ogen += gen_at(mgen, i);
-                } else if (len(full) == 0) {
+                if (!is_pkg && len(full) == 0) {
                     // Fatal: carrying on only reported the module's names as
                     // undefined further down, after this message scrolled by.
                     let msg = "cannot find module '" + name + "' (import name; looks next to the importer and in std/)";
                     diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
-                } else {
-                    let mod_src = source_read(full);
-                    if (mod_src == none) {
-                        let msg = "cannot open import '" + path + "' (resolved to '" + full + "')";
-                        diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
-                    } else if (seen_has(seen, full) || (self_path != "" && full == self_path)) {
-                        let smod = "";
-                        if (full != self_path) { smod = smods[seen_index(seen, full)]; };
-                        if (smod == "") { imports += name; }
-                    } else {
+                } else if (!is_pkg) {
+                    target = if (full == self_path) { 0 } else { seen_index(seen, full) + 1 };
+                    if (full != self_path && target == 0) {
+                        let mod_src = source_read(full);
+                        if (mod_src == none) {
+                            let msg = "cannot open import '" + path + "' (resolved to '" + full + "')";
+                            diagnostic_fatal("Y106", msg, "error: " + msg, from_file, ln, 1);
+                        };
                         seen += full;
-                        if (from_idx >= 0) { smods += ""; } else { smods += name; };
+                        target = len(seen);
+                        res_imports.owners += target;
+                        res_imports.public += [[]];
+                        // A digit cannot start a source identifier. Use an
+                        // internal qualifier that is also safe in asm labels.
+                        let ns = if (flat) { "" } else if (spec.path != "" || name in smods) { "0file" + target as str } else { name };
+                        smods += ns;
                         let last_slash = last_index_of(full, "/");
                         let mod_dir = base_dir;
                         if (last_slash >= 0) {
@@ -743,8 +734,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                         };
                         // mod_src is str? (read_file returns none on missing
                         // file); the none case exited above, so unwrap here.
-                        let sub = native_resolve_seen(unwrap(mod_src), mod_dir, depth + 1, seen, smods, len(seen), self_path, full);
-                        let subns = sub.imports;
+                        let sub = native_resolve_seen(unwrap(mod_src), mod_dir, depth + 1, seen, smods, target, self_path, full, offset + len(out_lines));
                         seen = sub.seen;
                         smods = sub.smods;
                         // splice the module text inline (its own imports
@@ -753,24 +743,34 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                         ofile += sub.ofile;
                         oline += sub.oline;
                         ogen += sub.ogen;
-                        subns.foreach((e) => {
-                            imports += e;
-                        });
-                        // a module imported by name keeps its namespace
-                        // (rename.y), one imported by path is flattened
-                        if (from_idx >= 0) { imports += name; }
+                    } else if (target > 0) {
+                        target = res_imports.owners[target];
+                        if (flat) { smods[target - 1] = ""; }
+                        else if (spec.path == "" && smods[target - 1].starts_with("0file") && !(name in smods)) {
+                            smods[target - 1] = name;
+                        };
                     };
                 };
-                // The unit's own file: a placeholder line stands where the
-                // import was (its text went into the splice, or nowhere for a
-                // library), so a warning has a line of the file to point at.
-                if (depth == 0 && !res_in_std && from_idx < 0 && len(name) > 0) {
+                // Keep the traditional splice: a flat path import is replaced
+                // by its file, not by that file plus a blank line. Root named
+                // imports still have a placeholder for the unused-import lint.
+                let at = 0;
+                if (selected || spec.alias || (!flat && depth == 0 && !res_in_std)) {
                     out_lines += "";
                     ofile += lf;
                     oline += ln;
                     ogen += gen_at(mgen, i);
-                    if (!import_used(lines, i, name)) {
-                        res_unused += err_at("unused import '" + name + "'", len(out_lines), 1, "Y200");
+                    at = offset + len(out_lines);
+                };
+                foreach (item in spec.items) {
+                    res_imports.bindings += { owner: fid, target: target, module: name,
+                        member: item.member, local: item.local, alias: spec.alias, method_only: false,
+                        line: at, col: item.col, member_col: item.member_col, file: lf, source_line: ln };
+                };
+                if (depth == 0 && !res_in_std && !flat && !selected) {
+                    let local = spec.items[0].local;
+                    if (!import_used(lines, i, local)) {
+                        res_unused += err_at("unused import '" + local + "'", len(out_lines), 1, "Y200");
                     };
                 };
             } else if (is_embed_decl(trimmed)) {
@@ -779,19 +779,24 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                 oline += ln;
                 ogen += false;
             } else {
-                // NOTE: no empty if-arms here — keep the `0;` filler.
-                // Export lines are dropped (defs are spliced; uses are
-                // rewritten by strip_namespaces).
+                // Export clauses restrict selective imports, not legacy
+                // qualified access. The empty marker distinguishes export {}
+                // from a file with no export list.
                 if (trimmed[:7] != "export ") {
                     out_lines += line;
                     ofile += lf;
                     oline += ln;
                     ogen += gen_at(mgen, i);
                 } else {
-                    // `export { a, b,` may run on over several lines: drop
-                    // them through the one that closes the list.
                     if (index_of(line, "{") >= 0) {
-                        while (index_of(lines[i], "}") < 0 && i + 1 < n) {
+                        res_imports.public[fid] += "";
+                        while (true) {
+                            let done = false;
+                            foreach (tok in lexer.tokenize(lines[i])) {
+                                if (tok.v == "}") { done = true; break; };
+                                if (tok.t == K.id && tok.v != "export") { res_imports.public[fid] += tok.v; };
+                            };
+                            if (done || i + 1 >= n) { break; };
                             i++;
                         };
                     };
@@ -799,7 +804,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             };
             i++;
         };
-        { lines: out_lines, imports: imports, seen: seen, smods: smods,
+        { lines: out_lines, seen: seen, smods: smods,
             ofile: ofile, oline: oline, ogen: ogen }
     }
 };
@@ -1960,7 +1965,8 @@ def fn_label_of(uid: long, name: str) -> str {
     if (len(base) > 0) {
         base
     } else {
-        arch.arch_fn_label(uid, name)
+        let key = parser.method_key(name);
+        arch.arch_fn_label(uid, if (key == "") { name } else { key })
     }
 };
 
@@ -1996,7 +2002,7 @@ def strip_ns_name(q: str, imports: [str]) -> str {
 
 def strip_type(t: Type, imports: [str]) -> Type {
     if (t.k == K.tname) {
-        let name: TName = t;
+        let name = t as TName;
         let out: Type = { k: K.tname, name: strip_ns_name(name.name, imports) };
         out
     } else if (t.k == K.tpack || t.k == K.tref || t.k == K.tinfer) {
@@ -2025,13 +2031,16 @@ def strip_list(nodes: [Node], imports: [str]) -> [Node] {
 def strip_ns(node: Node, imports: [str]) -> Node {
     let k = node.k;
     if (k == K.decl) {
-        let decl: Decl = node;
+        let decl = node as Decl;
         strip_decl(decl, imports)
     } else if (k == K.func) {
-        let func: Func = node;
+        let func = node as Func;
         // `ppos` through: stripping a namespace rewrites names and types, never
         // positions, and a parameter's position is where an editor points at it.
         normnode({ k: K.func, params: func.params, ptypes: strip_type_list(func.ptypes, imports), ret: strip_type(func.ret, imports), body: strip_ns(func.body, imports), line: func.line, col: func.col, defs: func.defs, label: func.label, ppos: func.ppos, arrow: func.arrow })
+    } else if (k == K.cast || k == K.convert || k == K.convdef) {
+        let n = node as Narrow;
+        normnode({...n, e: strip_ns(n.e, imports), typ: strip_type(n.typ, imports)})
     } else if (k == K.rectest || k == K.narrow || k == K.matchend) {
         node
     } else {
@@ -2465,7 +2474,7 @@ def esc_asm(s: str) -> str {
         } else if (o == '\t') {
             esc = "\\t";
         } else if (o < ' ' || o > '~') {
-            esc = "\\" + tostring(o / 64) + tostring((o / 8) % 8) + tostring(o % 8);
+            esc = "\\" + (o / 64) as str + ((o / 8) % 8) as str + (o % 8) as str;
         }
         if (len(esc) > 0) {
             out += s[run:i];
@@ -2608,7 +2617,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
         normtype({ k: K.tbigint })
     }
     else if (k == K.num) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         if (lit_is_float(leaf.v)) { normtype({ k: K.tfloat }) } else { normtype({ k: K.tlong }) }
     }
     else if (k == K.str) { normtype({ k: K.tstr }) }
@@ -2616,7 +2625,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
     else if (k == K.bool) { normtype({ k: K.tbool }) }
     else if (k == K.void) { normtype({ k: K.tvoid }) }
     else if (k == K.id) {
-        let id: Leaf = node;
+        let id = node as Leaf;
         if (id.v == "self") { normtype(cur_fn_type(st)) } else {
             let e = env_find(st, id.v);
             if (e.kind == SK.none) {
@@ -2624,29 +2633,32 @@ def infer_go(st: EmitSt, node: Node) -> Type {
             } else { e.typ }
         }
     } else if (k == K.un) {
-        let un: Un = node;
+        let un = node as Un;
         if (un.op == "-") {
             // negating a byte is long arithmetic (types.y): -b leaves 0..255
             let ut = infer(st, un.e);
-            if (ut.k == K.tbyte) { normtype({ k: K.tlong }) } else { ut }
-        } else if (un.op == "~") { normtype({ k: K.tlong }) }
+            if (ut.k == K.tbyte || (ut.k == K.tint && !types.unsigned_word(ut))) { normtype({ k: K.tlong }) } else { ut }
+        } else if (un.op == "~") {
+            let ut = infer(st, un.e);
+            if (types.unsigned_word(ut)) { ut } else { normtype({ k: K.tlong }) }
+        }
         else if (un.op == "try") { types.try_parts(infer(st, un.e)).ok }
         else if (un.op == "defer") { normtype({ k: K.tvoid }) }
         else { normtype({ k: K.tbool }) }
     } else if (k == K.bin) {
-        let bin: Bin = node;
+        let bin = node as Bin;
         types.binary_result(bin.op, infer(st, bin.l), infer(st, bin.r))
     } else if (k == K.func) {
-        let func: Func = node;
+        let func = node as Func;
         normtype(func_type_in(st, func))
     } else if (k == K.addr) {
-        let addr: Wrap = node;
+        let addr = node as Wrap;
         normtype({ k: K.tptr, to: infer(st, addr.e) })
     } else if (k == K.arrrep) {
-        let rep: ArrRep = node;
+        let rep = node as ArrRep;
         normtype({ k: K.tarrfix, of: infer(st, rep.v), n: rep.n })
     } else if (k == K.array) {
-        let array: ArrLit = node;
+        let array = node as ArrLit;
         let elems: [Node] = array.elems;
         if (len(elems) == 0) {
             normtype({ k: K.tarr, of: normtype({ k: K.tunk }) })
@@ -2656,14 +2668,14 @@ def infer_go(st: EmitSt, node: Node) -> Type {
     } else if (k == K.index) {
         // checker guarantees an array base (any expression); the element
         // type is the base type's `of`.
-        let index: Index = node;
+        let index = node as Index;
         let bt = infer(st, index.arr);
         if (bt.k == K.tarrfix || bt.k == K.tarr) {
-            let arr: ArrTy = bt;
+            let arr = bt as ArrTy;
             arr.of
         } else if (unfold(bt).k == K.tmap) {
             // m[k] is always optional: V? for any V
-            let map: TMap = bt;
+            let map = bt as TMap;
             normtype({ k: K.topt, of: map.of })
         } else if (bt.k == K.tstr) {
             normtype({ k: K.tbyte })
@@ -2672,14 +2684,14 @@ def infer_go(st: EmitSt, node: Node) -> Type {
         }
     } else if (k == K.slice) {
         // arr[lo:hi] keeps the element type but is always a heap [T].
-        let slice: Slice = node;
+        let slice = node as Slice;
         let ts = infer(st, slice.arr);
         if (ts.k == K.tarr) {
-            let arr: TOf = ts;
+            let arr = ts as TOf;
             normtype({ k: K.tarr, of: arr.of })
         }
         else if (ts.k == K.tarrfix) {
-            let arr: TFix = ts;
+            let arr = ts as TFix;
             normtype({ k: K.tarr, of: arr.of })
         }
         else if (ts.k == K.tstr) { normtype({ k: K.tstr }) }
@@ -2688,42 +2700,45 @@ def infer_go(st: EmitSt, node: Node) -> Type {
         normtype({ k: K.tbyte })
     } else if (k == K.rectest) {
         normtype({ k: K.tbool })
+    } else if (k == K.cast || k == K.convert) {
+        let c = node as Narrow;
+        if (k == K.cast) { c.typ } else { normtype({ k: K.topt, of: c.typ }) }
     } else if (k == K.narrow) {
-        let narrow: Narrow = node;
+        let narrow = node as Narrow;
         types.narrow_type(infer(st, narrow.e), narrow.typ)
     } else if (k == K.sliceassign) {
         normtype({ k: K.tvoid })
     } else if (k == K.deref) {
-        let deref: Wrap = node;
+        let deref = node as Wrap;
         let t = infer(st, deref.e);
         if (t.k == K.tptr) {
-            let ptr: TPtr = t;
+            let ptr = t as TPtr;
             types.pointee_value(ptr.to)
         } else { normtype({ k: K.tunk }) }
     } else if (k == K.call) {
-        let call: Call = node;
+        let call = node as Call;
         infer_call(st, call)
     } else if (k == K.kw_if) {
-        let branch: If = node;
+        let branch = node as If;
         infer(st, branch.then)
     } else if (k == K.block) {
-        let block: Block = node;
+        let block = node as Block;
         infer_block(st, block)
     } else if (k == K.decl) {
-        let decl: Decl = node;
+        let decl = node as Decl;
         infer_decl(st, decl)
     } else if (k == K.assign) {
-        let assign: Assign = node;
+        let assign = node as Assign;
         infer(st, assign.v)
     } else if (k == K.incdec) {
-        let incdec: IncDec = node;
+        let incdec = node as IncDec;
         infer(st, incdec.tgt)
     } else if (k == K.opassign) {
-        let assign: OpAssign = node;
+        let assign = node as OpAssign;
         infer(st, assign.tgt)
     } else if (k == K.rec) {
         // record literal: field types from the values (checker validated).
-        let rec: RecLit = node;
+        let rec = node as RecLit;
         let melems: [Node] = rec.vals;
         let mkeys: [str] = rec.keys;
         if (len(melems) == 0) {
@@ -2740,7 +2755,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
                 let mk = mkeys[mi];
                 if (mk == "...") {
                     if (mf.k == K.trec) {
-                        let rec: TRec = mf;
+                        let rec = mf as TRec;
                         let msfs: [Field] = rec.fields;
                         msfs.foreach((msf) => {
                             mfields = types.field_merge(mfields, msf.name, msf.typ);
@@ -2755,7 +2770,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
     } else if (k == K.map) {
         // map literal: {keys, vals, boxes} record at runtime; the static
         // type is tmap (quoted keys are strings; the values share one type).
-        let map: RecLit = node;
+        let map = node as RecLit;
         let glvals: [Node] = map.vals;
         if (len(glvals) == 0) {
             normtype({ k: K.tmap, key: normtype({ k: K.tstr }), of: normtype({ k: K.tunk }) })
@@ -2764,7 +2779,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
         }
     } else if (k == K.dot) {
         // field read: static index into the trec (checker validated).
-        let dot: Dot = node;
+        let dot = node as Dot;
         let dt = infer(st, dot.obj);
         let dpk = types.pack_of(dt);
         if (dpk.k == K.tpack) {
@@ -2773,7 +2788,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
         } else if (dt.k == K.trec) {
             let found = false;
             let ftyp: Type = normtype({ k: K.tunk });
-            let rec: TRec = dt;
+            let rec = dt as TRec;
             let dfs: [Field] = rec.fields;
             dfs.foreach((df) => {
                 // NOTE: :str binding (see teq note in types.y): df flows
@@ -2791,7 +2806,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
             let uft = rec_field_type(dt, dot.key);
             if (uft.k == K.tnone) { normtype({ k: K.tunk }) } else { uft }
         } else if (unfold(dt).k == K.tmap) {
-            let map: TMap = dt;
+            let map = dt as TMap;
             // `m.k` is the entry (types.y typeof_dot);
             // `m.length` is the count, as for an array or a string. The map's
             // own three fields are NOT reachable by dot -- `map$field` reads
@@ -2802,7 +2817,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
             // built-in properties (types.y typeof_prop; gen_prop)
             if (dot.key == "length") { normtype({ k: K.tlong }) }
             else {
-                let arr: ArrTy = dt;
+                let arr = dt as ArrTy;
                 normtype({ k: K.tptr, to: arr.of })
             }
         } else if (dt.k == K.tstr) {
@@ -2812,7 +2827,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
             normtype({ k: K.tunk })
         }
     } else if (k == K.store) {
-        let store: Store = node;
+        let store = node as Store;
         infer(st, store.v)
     } else if (k == K.kw_while) {
         normtype({ k: K.tvoid })
@@ -2823,7 +2838,7 @@ def infer_go(st: EmitSt, node: Node) -> Type {
         // after conversion, even if its literal names just one variant.
         let rt = cur_fn_ret(st);
         if (rt.k == K.tnone || rt.k == K.tunk) {
-            let ret: Wrap = node;
+            let ret = node as Wrap;
             infer(st, ret.e)
         } else { rt }
     } else {
@@ -2844,7 +2859,7 @@ def infer_arr_method(st: EmitSt, node: Call, key: str, at: Type) -> Type {
     else if (key == "index") { normtype({ k: K.tlong }) }
     else if (key == "map") {
         let ft = infer(st, args[0]);
-        if (ft.k == K.tfunc) { let f: TFunc = ft; normtype({ k: K.tarr, of: f.ret }) }
+        if (ft.k == K.tfunc) { let f = ft as TFunc; normtype({ k: K.tarr, of: f.ret }) }
         else { normtype({ k: K.tunk }) }
     }
     else if (key == "filter") { at }
@@ -2857,7 +2872,7 @@ def infer_arr_method(st: EmitSt, node: Call, key: str, at: Type) -> Type {
 
 def infer_func_ret(t: Type) -> Type {
     if (t.k == K.tfunc) {
-        let fn: TFunc = t;
+        let fn = t as TFunc;
         if (fn.ret.k != K.tnone) { return fn.ret; };
     };
     type_node({ k: K.tunk })
@@ -2866,11 +2881,11 @@ def infer_func_ret(t: Type) -> Type {
 def infer_call(st: EmitSt, node: Call) -> Type {
     let callee = node.callee;
     if (callee.k == K.id) {
-        let id: Leaf = callee;
+        let id = callee as Leaf;
         return infer_builtin(st, node, id.v);
     };
     if (callee.k == K.dot) {
-        let dot: Dot = callee;
+        let dot = callee as Dot;
         let rt = infer(st, dot.obj);
         if (rt.k == K.tstr) { return types.str_method(dot.key).ret; };
         if (rt.k == K.tarr || rt.k == K.tarrfix) { return infer_arr_method(st, node, dot.key, rt); };
@@ -2878,10 +2893,18 @@ def infer_call(st: EmitSt, node: Call) -> Type {
     infer_func_ret(infer(st, callee))
 };
 
+def infer_numeric(st: EmitSt, node: Call) -> Type {
+    let result: Type = { k: K.tlong };
+    foreach (arg in node.args) {
+        result = types.type_numeric_result(result, infer(st, arg));
+    };
+    result
+};
+
 def infer_option(st: EmitSt, node: Call, name: str) -> Type {
     let t = len(node.args) == 1 ? infer(st, node.args[0]) : type_node({k: K.tunk});
     if (name == "unwrap") {
-        if (t.k == K.topt) { let opt: TOf = t; return opt.of; };
+        if (t.k == K.topt) { let opt = t as TOf; return opt.of; };
         return type_node({k: K.tunk});
     };
     if (name == "opt$val" && (t.k == K.tvoid || t.k == K.tunk || t.k == K.topt)) { return t; };
@@ -2892,7 +2915,7 @@ def infer_map_part(st: EmitSt, node: Call, name: str) -> Type {
     let t = infer(st, node.args[0]);
     let element = type_node({k: K.tunk});
     if (t.k == K.tmap) {
-        let map: TMap = t;
+        let map = t as TMap;
         element = map.of;
         if (name == "keys" || name == "map$keys") { element = map.key; };
         if (name == "map$boxes") { element = type_node({k: K.topt, of: element}); };
@@ -2908,7 +2931,7 @@ def infer_block(st: EmitSt, node: Block) -> Type {
     } else {
         stmts.foreach((s) => {
             if (s.k == K.decl) {
-                let d: Decl = s;
+                let d = s as Decl;
                 if ((d.kind == "let" || d.kind == "const") && env_find(st, d.name).kind == SK.none) {
                     if (len(st.env) == 0) { st.env = env_open(st.env); };
                     // A member literal can initialize a union. The block
@@ -2960,39 +2983,39 @@ let fv_funcs: [Node] = [];
 def native_scan(node: Node, names: [str], defs: [FnDef], mode: long, deep: bool) -> void {
     let k = node.k;
     if (k == K.id) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         if (mode == SCAN_READS && deep) { names += leaf.v; };
         return;
     };
     if (mode == SCAN_DEFS && k == K.decl) {
-        let decl: Decl = node;
-        if (decl.v.k == K.func) { let func: Func = decl.v; defs += {name: decl.name, func: func}; };
+        let decl = node as Decl;
+        if (decl.v.k == K.func) { let func = decl.v as Func; defs += {name: decl.name, func: func}; };
     } else if (mode == SCAN_READS && k == K.assign && deep) {
-        let assign: Assign = node;
+        let assign = node as Assign;
         names += assign.name;
     } else if (mode == SCAN_BINDS) {
-        if (k == K.decl) { let decl: Decl = node; names += decl.name; }
-        else if (k == K.func) { let func: Func = node; fv_bind_params(func.params, names); }
-        else if (k == K.kw_foreach) { let loop: Foreach = node; names += loop.name; }
-        else if (k == K.forrange) { let loop: ForRange = node; names += loop.name; };
+        if (k == K.decl) { let decl = node as Decl; names += decl.name; }
+        else if (k == K.func) { let func = node as Func; fv_bind_params(func.params, names); }
+        else if (k == K.kw_foreach) { let loop = node as Foreach; names += loop.name; }
+        else if (k == K.forrange) { let loop = node as ForRange; names += loop.name; };
     } else if (mode == SCAN_WRITES) {
-        if (k == K.assign) { let a: Assign = node; names += a.name; }
-        else if (k == K.incdec) { let a: IncDec = node; note_write(a.tgt, names); }
-        else if (k == K.opassign) { let a: OpAssign = node; note_write(a.tgt, names); }
-        else if (k == K.addr) { let a: Wrap = node; note_write(a.e, names); };
+        if (k == K.assign) { let a = node as Assign; names += a.name; }
+        else if (k == K.incdec) { let a = node as IncDec; note_write(a.tgt, names); }
+        else if (k == K.opassign) { let a = node as OpAssign; note_write(a.tgt, names); }
+        else if (k == K.addr) { let a = node as Wrap; note_write(a.e, names); };
     } else if (mode == SCAN_APPENDS) {
         if (k == K.func && !deep) { return; };
         if (k == K.opassign) {
-            let assign: OpAssign = node;
-            if (assign.op == "+" && assign.tgt.k == K.id) { let leaf: Leaf = assign.tgt; names += leaf.v; };
+            let assign = node as OpAssign;
+            if (assign.op == "+" && assign.tgt.k == K.id) { let leaf = assign.tgt as Leaf; names += leaf.v; };
         } else if (k == K.addr) {
-            let addr: Wrap = node;
-            if (addr.e.k == K.id) { let leaf: Leaf = addr.e; names += "&" + leaf.v; };
+            let addr = node as Wrap;
+            if (addr.e.k == K.id) { let leaf = addr.e as Leaf; names += "&" + leaf.v; };
         };
     };
     if (k == K.func) {
         if (mode == SCAN_READS) { if (fv_note) { fv_funcs += node; }; deep = true; };
-        let func: Func = node;
+        let func = node as Func;
         native_scan(func.body, names, defs, mode, deep);
     } else {
         node_each_child(node, (child: Node) => native_scan(child, names, defs, mode, deep));
@@ -3161,14 +3184,14 @@ def fold_consts(stmts: [Node]) -> void {
     let esc = types.escaped();
     foreach (s in stmts) {
         if (s.k == K.decl) {
-            let decl: Decl = s;
+            let decl = s as Decl;
             let v = decl.v;
             if (decl.kind == "const" && decl.typ.k == K.tnone && !(decl.name in esc)) {
                 if (v.k == K.num) {
                     parser.nameix_put(fold_ix, decl.name, len(fold_lits));
                     fold_lits += v;
                 } else if (v.k == K.rec) {
-                    let rec: RecLit = v;
+                    let rec = v as RecLit;
                     parser.nameix_put(fold_ix, decl.name, -2);
                     for i in 0..len(rec.keys) {
                         if (rec.vals[i].k == K.num) {
@@ -3188,13 +3211,13 @@ def as_num(n: Node) -> Node {
     let k = n.k;
     let i = -1;
     if (k == K.id) {
-        let id: Leaf = n;
+        let id = n as Leaf;
         i = parser.nameix_get(fold_ix, id.v);
     } else if (k == K.dot) {
-        let dot: Dot = n;
+        let dot = n as Dot;
         let o = dot.obj;
         if (o.k == K.id) {
-            let oid: Leaf = o;
+            let oid = o as Leaf;
             if (parser.nameix_get(fold_ix, oid.v) == -2) { i = parser.nameix_get(fold_ix, oid.v + "." + dot.key); };
         };
     };
@@ -3212,7 +3235,7 @@ def gen(st: EmitSt, node: Node) -> EmitSt {
 def gen_special_node(st: EmitSt, node: Node) -> EmitSt {
     let k = node.k;
     if (k == K.bool) {
-        let lit: Leaf = node;
+        let lit = node as Leaf;
         if (lit.v == "true") {
             emit_insn(st, insn.F_MOV_I_R, 1, insn.R_RAX, 64, 0, 0, 0, 0)
         } else {
@@ -3223,19 +3246,19 @@ def gen_special_node(st: EmitSt, node: Node) -> EmitSt {
     } else if (k == K.id) {
         let f = as_num(node);
         if (f.k == K.num) {
-            let lit: Leaf = f;
+            let lit = f as Leaf;
             gen_lit(st, lit)
         } else {
-            let id: Leaf = node;
+            let id = node as Leaf;
             gen_id(st, id)
         }
     } else if (k == K.deref) {
-        let deref: Wrap = node;
+        let deref = node as Wrap;
         let dpt = infer(st, deref.e);
         st = gen(st, deref.e);
         gen_ptr_load(st, dpt)
     } else if (k == K.index) {
-        let index: Index = node;
+        let index = node as Index;
         // maps scan their keys; strings read a byte; arrays index directly
         let kbt = infer(st, index.arr);
         if (unfold(kbt).k == K.tmap) { gen_map_get(st, index, "opt") }
@@ -3244,7 +3267,7 @@ def gen_special_node(st: EmitSt, node: Node) -> EmitSt {
     } else if (k == K.narrow) {
         // the value, converted into the narrowed type's layout (a match
         // arm's binding: rectest checked its tag)
-        let narrow: Narrow = node;
+        let narrow = node as Narrow;
         let src = infer(st, narrow.e);
         st = gen(st, narrow.e);
         let dst = types.narrow_type(types.pat_subject(src, narrow.typ), narrow.typ);
@@ -3263,35 +3286,35 @@ def gen_special_node(st: EmitSt, node: Node) -> EmitSt {
         st = emit_insn(st, insn.F_CALL_L, lbl_new("y_match_fail"), 0, 0, 0, 0, 0, 0);
         emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
     } else if (k == K.idxassign) {
-        let assign: IdxAssign = node;
+        let assign = node as IdxAssign;
         if (unfold((infer(st, assign.arr))).k == K.tmap) { gen_map_set(st, assign) } else { gen_idxassign(st, assign) }
     } else if (k == K.dot) {
         let f = as_num(node);
         if (f.k == K.num) {
-            let lit: Leaf = f;
+            let lit = f as Leaf;
             gen_lit(st, lit)
         } else {
-            let dot: Dot = node;
+            let dot = node as Dot;
             gen_dot(st, dot)
         }
     } else if (k == K.rec) {
         // record literal anywhere (let/call-arg): heap address in %rax.
-        let rec: RecLit = node;
+        let rec = node as RecLit;
         gen_reclit(st, rec, { k: K.tnone })
     } else if (k == K.map) {
         // map literal: the {keys, vals, boxes} record, heap address in %rax.
-        let map: RecLit = node;
+        let map = node as RecLit;
         gen_maplit(st, map, true)
     } else if (k == K.arrrep) {
         // [v; n] anywhere (let/assign/call-arg): heap address in %rax.
-        let rep: ArrRep = node;
+        let rep = node as ArrRep;
         gen_arrrep(st, rep)
     } else if (k == K.func) {
         // Anonymous function literal in expression position.
-        let func: Func = node;
+        let func = node as Func;
         gen_func_literal(st, func)
     } else if (k == K.kw_break || k == K.kw_continue) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         let label: str = leaf.v;
         let target = cont_label;
         if (k == K.kw_break) { target = brk_label; };
@@ -3300,7 +3323,7 @@ def gen_special_node(st: EmitSt, node: Node) -> EmitSt {
             // The parser resolved the label to a loop depth (outermost is 0)
             // before rename.y could change the variable's name. A malformed
             // label only reaches here in a program the checker rejects.
-            let depth = tolong(label)! + defer_label_delta;
+            let depth = (label to long)! + defer_label_delta;
             if (depth >= 0 && depth < len(loop_brks)) {
                 if (k == K.kw_break) { target = loop_brks[depth]; }
                 else { target = loop_conts[depth]; };
@@ -3310,7 +3333,7 @@ def gen_special_node(st: EmitSt, node: Node) -> EmitSt {
         st = gen_rg_leave_to(st, tdepth);
         emit_insn(st, insn.F_JMP_L, target, 0, 0, 0, 0, 0, 0)
     } else if (k == K.ret) {
-        let ret: Wrap = node;
+        let ret = node as Wrap;
         st = gen_as(st, ret.e, cur_fn_ret(st));
         st = gen_rg_leave_to(st, -1);
         emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0)
@@ -3324,7 +3347,7 @@ def gen_bstr(st: EmitSt, node: Leaf) -> EmitSt {
     let bv: str = node.v;
     let elems: [Node] = [];
     for bi in 0..len(bv) {
-        let bnum: Leaf = { k: K.num, v: tostring(bv[bi]), line: node.line, col: node.col };
+        let bnum: Leaf = { k: K.num, v: bv[bi] as str, line: node.line, col: node.col };
         elems += bnum;
     };
     let barr: ArrLit = { k: K.array, elems: elems, line: node.line, col: node.col };
@@ -3342,7 +3365,7 @@ def gen_str_const(st: EmitSt, s: str) -> EmitSt {
     // just the shape the other node-list builders use.
     let rod0: [str] = [];
     rod0 += lbl;
-    rod0 += tostring(len(s));
+    rod0 += len(s) as str;
     rod0 += esc_asm(s);
     st.rodata += [rod0];
     st = { ...st };
@@ -3371,7 +3394,7 @@ def gen_id(st: EmitSt, node: Leaf) -> EmitSt {
         emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
     } else {
         let e = env_find(st, node.v);
-        if (e.kind == SK.none) {
+        st = if (e.kind == SK.none) {
             emit(st, "    # INTERNAL: undefined " + node.v)
         } else if (e.kind == SK.func) {
             // A hoisted def used as a VALUE: wrap it in a closure record
@@ -3420,7 +3443,9 @@ def gen_id(st: EmitSt, node: Leaf) -> EmitSt {
             emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64)
         } else {
             emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, e.off, -1, insn.R_RAX, 64)
-        }
+        };
+        // A write via &x may have replaced only the low bytes of a slot.
+        if (e.typ.k == K.tint) { gen_int_cast(st, types.int_width(e.typ)) } else { st }
     }
 };
 
@@ -3469,7 +3494,7 @@ def box_names(func: EmitFunc) -> [str] {
     if (len(reads) == 0) { return out; };
     let funcs = fv_funcs;
     foreach (f in funcs) {
-        let fnode: Func = f;
+        let fnode = f as Func;
         let binds = fv_binds(f, []);
         foreach (n in fv_walk(fnode.body, [], true)) {
             if (!name_in(binds, n) && !name_in(out, n)) { out += n; };
@@ -3555,17 +3580,17 @@ def bind_own(st: EmitSt, name: str, t: Type) -> EmitSt {
 // gen_sappend (the checker made x a str or a byte); anything else is plain gen.
 def gen_stmt(st: EmitSt, node: Node) -> EmitSt {
     if (node.k == K.id) {
-        let id: Leaf = node;
+        let id = node as Leaf;
         if ((env_find(st, id.v)).kind == SK.local) { st } else { gen(st, node) }
     } else if (node.k == K.incdec) {
         // `x++` as a statement: the desugar's block value is the old x, and
         // nothing reads it (see gen_incdec's `dropped`).
-        let inc: IncDec = node;
+        let inc = node as IncDec;
         gen_incdec(st, inc, true)
     } else if (node.k == K.opassign) {
-        let assign: OpAssign = node;
+        let assign = node as OpAssign;
         if (assign.op == "+" && assign.tgt.k == K.id) {
-            let id: Leaf = assign.tgt;
+            let id = assign.tgt as Leaf;
             let e = env_find(st, id.v);
             if (e.kind == SK.own) {
                 gen_sappend(st, assign.v, -1, e.off, -1, e.off - 8)
@@ -3713,11 +3738,11 @@ def gen_scope_end(st: EmitSt, mark: long, last: Node) -> EmitSt {
 
 def auto_is(body: Node) -> bool {
     if (body.k == K.block) {
-        let b: Block = body;
+        let b = body as Block;
         if (len(b.stmts) > 0 && b.stmts[0].k == K.call) {
-            let c: Call = b.stmts[0];
+            let c = b.stmts[0] as Call;
             if (c.callee.k == K.id) {
-                let leaf: Leaf = c.callee;
+                let leaf = c.callee as Leaf;
                 leaf.v == "region$auto"
             } else { false }
         } else { false }
@@ -3727,8 +3752,8 @@ def auto_is(body: Node) -> bool {
 // The body a loop runs: the block inside `region$auto` when it has one.
 def auto_inner(body: Node) -> Node {
     if (auto_is(body)) {
-        let b: Block = body;
-        let c: Call = b.stmts[0];
+        let b = body as Block;
+        let c = b.stmts[0] as Call;
         c.args[0]
     } else { body }
 };
@@ -3768,7 +3793,7 @@ def gen_rg_loop_leave(st: EmitSt, body: Node) -> EmitSt {
 // a statement too (gen_stmt).
 def gen_discard(st: EmitSt, node: Node) -> EmitSt {
     if (node.k == K.block) {
-        let block: Block = node;
+        let block = node as Block;
         gen_block_as(st, block, true)
     } else {
         gen_stmt(st, node)
@@ -3853,15 +3878,15 @@ def gen_slice(st: EmitSt, node: Slice) -> EmitSt {
     if (string) { st } else { mark_pf_arr(st, arr_elem_of(typ)) }
 };
 
-// a[lo:hi] = src: y_arr_setslice{1,8} (rt.y) check the range and the
-// length, then copy src's elements in. Evaluation order: a, lo, hi, src.
+// a[lo:hi] = src: y_arr_setslice (rt.y) checks the range and the
+// length, then copies src's elements in. Evaluation order: a, lo, hi, src.
 def gen_sliceassign(st: EmitSt, node: SliceAssign) -> EmitSt {
-    let esz = arr_elem_bytes(infer(st, node.arr));
+    let at = infer(st, node.arr);
     st = gen_slice_bounds(st, node.arr, node.lo, node.hi);
-    st = gen_push_value(st, node.v);
-    st = emit_insn(st, insn.F_CALL_L, lbl_new("y_arr_setslice" + tostring(esz)),
-        0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_ADD_I_R, 32, insn.R_RSP, 64, 0, 0, 0, 0);
+    st = gen_as(st, node.v, at);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = emit_push_imm(st, arr_elem_bytes(at));
+    st = gen_runtime_call(st, "y_arr_setslice", 40);
     emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
 };
 
@@ -3958,7 +3983,7 @@ def gen_indirect(st: EmitSt, node: Call, callee: Node) -> EmitSt {
     let n = len(args);
     let iptypes = fn_args_of(infer(st, callee));
     st = gen_push_value(st, callee);
-    st = gen_push_args_as(st, args, iptypes);
+    st = gen_push_args_as(st, node, iptypes);
     // Reload the closure (it sits just below the n pushed args) and call
     // through its code pointer.
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RSP, -1, 1, 8 * n, -1, insn.R_RAX, 64);
@@ -4017,10 +4042,10 @@ def gen_un(st: EmitSt, node: Un) -> EmitSt {
 def gen_addr(st: EmitSt, node: Wrap) -> EmitSt {
     // Checker guarantees plain ids, or id-rooted index into an array.
     if (node.e.k == K.index) {
-        let index: Index = node.e;
+        let index = node.e as Index;
         gen_elem_addr(st, index)
     } else {
-        let id: Leaf = node.e;
+        let id = node.e as Leaf;
         let e = env_find(st, id.v);
         if (e.kind == SK.box) {
             // the shared cell IS the variable's address
@@ -4041,18 +4066,18 @@ def gen_addr(st: EmitSt, node: Wrap) -> EmitSt {
 // of the type, even if an alias changes an element during evaluation.
 def check_index(st: EmitSt, bt: Type, idx: Node, base: long) -> EmitSt {
     if (bt.k == K.tarrfix) {
-        let a: TFix = bt;
+        let a = bt as TFix;
         let i = imm_lit(idx);
         if (i >= 0 && i < a.n) { return st; };
         if (idx.k == K.id && bounded_name != "" && bounded_limit <= a.n) {
-            let id: Leaf = idx;
+            let id = idx as Leaf;
             if (id.v == bounded_name) { return st; };
         };
     };
     st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
     st = emit_insn(st, insn.F_JS_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
     if (bt.k == K.tarrfix) {
-        let a: TFix = bt;
+        let a = bt as TFix;
         st = emit_insn(st, insn.F_CMP_I_R, a.n, insn.R_RCX, 64, 0, 0, 0, 0);
     } else {
         st = emit_insn(st, insn.F_CMP_M_R, base, -1, 1, 0, -1, insn.R_RCX, 64);
@@ -4068,9 +4093,7 @@ def gen_elem_addr(st: EmitSt, node: Index) -> EmitSt {
     // gen_index and the VM use).
     let earr = node.arr;
     let bt = infer(st, earr);
-    let eaesz = arr_elem_bytes(bt);
-    let eascale = 8;
-    if (eaesz == 1) { eascale = 1; }
+    let eascale = arr_elem_bytes(bt);
     st = gen_push_value(st, earr);
     st = gen(st, node.idx);
     st = emit_pop_left(st);
@@ -4084,14 +4107,14 @@ def gen_elem_addr(st: EmitSt, node: Index) -> EmitSt {
 def literal_divisor(n: Node) -> long {
     let neg = false;
     if (n.k == K.un) {
-        let u: Un = n;
+        let u = n as Un;
         if (u.op != "-") { return 0; };
         neg = true;
         n = u.e;
     };
     n = as_num(n);
     if (n.k != K.num) { return 0; };
-    let lit: Leaf = n;
+    let lit = n as Leaf;
     if (lit_is_float(lit.v)) { return 0; };
     let v = num_i64(norm_num(lit.v));
     if (neg) { -v } else { v }
@@ -4134,11 +4157,11 @@ def gen_bin(st: EmitSt, node: Bin) -> EmitSt {
     } else if ((op == "==" || op == "!=") && is_none_id(node.r) && is_map_read(st, node.l)) {
         // m[k] == none, m[k] != none: the key scan decides, nothing is
         // boxed (gen_map_get)
-        if (op == "==") { gen_map_get(st, node.l, "none") } else { gen_map_get(st, node.l, "has") }
+        if (op == "==") { gen_map_get(st, node.l as Index, "none") } else { gen_map_get(st, node.l as Index, "has") }
     } else if (op == "in") {
         gen_in(st, node)
     } else if ((op == "==" || op == "!=") && is_none_id(node.l) && is_map_read(st, node.r)) {
-        if (op == "==") { gen_map_get(st, node.r, "none") } else { gen_map_get(st, node.r, "has") }
+        if (op == "==") { gen_map_get(st, node.r as Index, "none") } else { gen_map_get(st, node.r as Index, "has") }
     } else {
         gen_bin_rest(st, node)
     }
@@ -4147,7 +4170,7 @@ def gen_bin(st: EmitSt, node: Bin) -> EmitSt {
 // `x in [c1, c2, ...]` (types.in_compares) as `x == c1 || x == c2 || ...`:
 // no array is built, and a condition jumps on each compare (gen_branch).
 def in_chain(node: Bin) -> Node {
-    let a: ArrLit = node.r;
+    let a = node.r as ArrLit;
     let es = a.elems;
     let ln = node.line;
     let cl = node.col;
@@ -4174,12 +4197,12 @@ def gen_in(st: EmitSt, node: Bin) -> EmitSt {
     } else if (rt.k == K.tstr) {
         let needle = node.l;
         if (unfold(infer(st, node.l)).k == K.tbyte) {
-            needle = { k: K.call, callee: n_id("chr", ln, cl), args: [node.l], line: ln, col: cl };
+            needle = { k: K.call, callee: n_id("chr", ln, cl), args: [node.l], names: [], order: [], line: ln, col: cl };
         };
         let call: Bin = { k: K.bin, op: ">=", l: n_call2("index_of", node.r, needle, ln, cl), r: zero, line: ln, col: cl };
         gen_bin(st, call)
     } else {
-        let call: Bin = { k: K.bin, op: ">=", l: { k: K.call, callee: n_dot(node.r, "index", ln, cl), args: [node.l], line: ln, col: cl }, r: zero, line: ln, col: cl };
+        let call: Bin = { k: K.bin, op: ">=", l: { k: K.call, callee: n_dot(node.r, "index", ln, cl), args: [node.l], names: [], order: [], line: ln, col: cl }, r: zero, line: ln, col: cl };
         gen_bin(st, call)
     }
 };
@@ -4188,10 +4211,10 @@ def gen_in(st: EmitSt, node: Bin) -> EmitSt {
 // `||`, and `!` of a bool (gen_branch walks them).
 def is_logic(st: EmitSt, n: Node) -> bool {
     if (n.k == K.bin) {
-        let b: Bin = n;
+        let b = n as Bin;
         b.op == "&&" || b.op == "||" || (b.op == "in" && types.in_compares(b.l, b.r))
     } else if (n.k == K.un) {
-        let u: Un = n;
+        let u = n as Un;
         u.op == "!" && unfold(infer(st, u.e)).k == K.tbool
     } else {
         false
@@ -4211,15 +4234,15 @@ def jcc_flip(j: long) -> long {
 // else is evaluated and tested, as it always was.
 def gen_branch(st: EmitSt, cond: Node, label: long, on_true: bool) -> EmitSt {
     if (cond.k == K.un && is_logic(st, cond)) {
-        let u: Un = cond;
+        let u = cond as Un;
         return gen_branch(st, u.e, label, !on_true);
     };
     if (cond.k == K.bin) {
-        let bi: Bin = cond;
+        let bi = cond as Bin;
         if (bi.op == "in" && types.in_compares(bi.l, bi.r)) { cond = in_chain(bi); };
     };
     if (cond.k == K.bin) {
-        let b: Bin = cond;
+        let b = cond as Bin;
         if (b.op == "&&" || b.op == "||") {
             if ((b.op == "||") == on_true) {
                 // either operand decides it: `a || b` true, `a && b` false
@@ -4235,7 +4258,7 @@ def gen_branch(st: EmitSt, cond: Node, label: long, on_true: bool) -> EmitSt {
     };
     let jcc = int_cmp_jcc(st, cond);
     if (jcc != 0) {
-        let cbin: Bin = cond;
+        let cbin = cond as Bin;
         st = gen_cmp_flags(st, cbin);
         emit_insn(st, if (on_true) { jcc_flip(jcc) } else { jcc }, label, 0, 0, 0, 0, 0, 0)
     } else {
@@ -4280,18 +4303,20 @@ def gen_cat(st: EmitSt, node: Bin, lt: Type, rt: Type) -> EmitSt {
     gen_runtime_call(st, "y_str_cat", 16)
 };
 
-// Concatenation treats bytes as characters; tostring treats them as numbers.
+// Concatenation treats bytes as characters; `as str` treats them as numbers.
 // Unknown operands retain the historical string-pointer interpretation.
 def gen_cat_operand(st: EmitSt, node: Node, t: Type) -> EmitSt {
     st = gen(st, node);
     if (t.k == K.tbyte) { gen_helper1(st, "y_str_chr") }
-    else if (t.k == K.tlong || t.k == K.tbool || t.k == K.tfloat || t.k == K.tbigint) {
-        gen_helper1(st, scalar_string_helper(t.k))
+    else if (t.k == K.tlong || t.k == K.tint || t.k == K.tbool || t.k == K.tfloat || t.k == K.tbigint) {
+        gen_helper1(st, scalar_string_helper(t))
     } else { st }
 };
 
-def scalar_string_helper(k: long) -> str {
-    if (k == K.tbool) { "y_bool_tostr" }
+def scalar_string_helper(t: Type) -> str {
+    let k = t.k;
+    if (types.unsigned_word(t)) { "y_u64_to_str" }
+    else if (k == K.tbool) { "y_bool_tostr" }
     else if (k == K.tfloat) { "y_float_tostr" }
     else if (k == K.tbigint) { "y_bigint_tostr" }
     else { "y_long_tostr" }
@@ -4302,7 +4327,7 @@ def leaf_expr(n: Node) -> bool {
     } else if (n.k == K.dot) {
         as_num(n).k == K.num
     } else if (n.k == K.un) {
-        let un: Un = n;
+        let un = n as Un;
         un.op != "try" && leaf_expr(un.e)
     } else {
         false
@@ -4411,10 +4436,10 @@ def eq_elem_loop(t: Type) -> bool {
 // left == right (0 or 1) in %rax, compared as type t.
 def gen_eq_vals(st: EmitSt, t: Type) -> EmitSt {
     if (t.k == K.topt) {
-        let opt: TOf = t;
+        let opt = t as TOf;
         gen_eq_opt(st, opt.of)
     } else if (t.k == K.tarr) {
-        let arr: TOf = t;
+        let arr = t as TOf;
         if (eq_elem_loop(arr.of)) {
             gen_eq_arr_deep(st, arr.of)
         } else if (arr.of.k == K.tstr) {
@@ -4526,14 +4551,7 @@ def gen_eq_arr_deep(st: EmitSt, et: Type) -> EmitSt {
 
 // Pointer arithmetic emission (types.y is the law). A pointer moves by
 // whole elements: `p + n` scales n by the pointee width, and `p - q`
-// subtracts the addresses and divides by that width. byte pointers scale by
-// one; every other pointee is an 8-byte slot, which is elem_bytes' rule.
-
-
-def ptr_elem_width(t: Type) -> long {
-    let p: TPtr = unfold(t);
-    pointee_bytes(p.to)
-};
+// subtracts the addresses and divides by that width.
 
 // log2 of an element width: the shift that scales an index by it.
 def width_shift(esz: long) -> long {
@@ -4552,7 +4570,7 @@ def gen_ptr_arith(st: EmitSt, node: Bin, lt: Type, rt: Type) -> EmitSt {
     let op = node.op;
     let kind = ptr_math_kind(op, lt, rt);
     if (kind == "ptr_int") {
-        let esz = ptr_elem_width(lt);
+        let esz = ptr_width(unfold(lt));
         st = gen_push_value(st, node.l);
         st = gen(st, node.r);
         st = ptr_scale_rax(st, esz);
@@ -4563,14 +4581,14 @@ def gen_ptr_arith(st: EmitSt, node: Bin, lt: Type, rt: Type) -> EmitSt {
             emit_insn(st, insn.F_SUB_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0)
         }
     } else if (kind == "int_ptr") {
-        let esz = ptr_elem_width(rt);
+        let esz = ptr_width(unfold(rt));
         st = gen_push_value(st, node.l);
         st = gen(st, node.r);
         st = emit_pop_left(st);
         st = ptr_scale_rax(st, esz);
         emit_insn(st, insn.F_ADD_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0)
     } else {
-        let esz = ptr_elem_width(lt);
+        let esz = ptr_width(unfold(lt));
         st = gen_push_value(st, node.l);
         st = gen(st, node.r);
         st = emit_pop_left(st);
@@ -4601,7 +4619,7 @@ def gen_bin_rest(st: EmitSt, node: Bin) -> EmitSt {
         gen_shift(st, node, op)
     } else if (lt.k == K.tbigint || rt.k == K.tbigint) {
         // + - * / % and every comparison go through the runtime bigint
-        // helpers. Mixed long/byte/float operands convert silently.
+        // helpers. Integer operands widen exactly.
         gen_bigint_bin(st, node, lt, rt)
     } else if (lt.k == K.tfloat || rt.k == K.tfloat) {
         gen_float_bin(st, node, lt, rt)
@@ -4620,12 +4638,12 @@ def gen_bin_rest(st: EmitSt, node: Bin) -> EmitSt {
     } else if ((op == "==" || op == "!=") && (lt.k == K.tarr || rt.k == K.tarr)) {
         let elt: Type = normtype({ k: K.tunk });
         if (lt.k == K.tarr) {
-            let larr: TOf = lt;
+            let larr = lt as TOf;
             elt = larr.of;
         }
         if (elt.k == K.tunk) {
             if (rt.k == K.tarr) {
-                let rarr: TOf = rt;
+                let rarr = rt as TOf;
                 elt = rarr.of;
             }
         }
@@ -4652,12 +4670,12 @@ def gen_bin_rest(st: EmitSt, node: Bin) -> EmitSt {
         // stays the one-word test below.
         let pt: Type = normtype({ k: K.tunk });
         if (lt.k == K.topt) {
-            let lopt: TOf = lt;
+            let lopt = lt as TOf;
             pt = lopt.of;
         }
         if (pt.k == K.tunk) {
             if (rt.k == K.topt) {
-                let ropt: TOf = rt;
+                let ropt = rt as TOf;
                 pt = ropt.of;
             }
         }
@@ -4682,7 +4700,20 @@ def gen_bin_rest(st: EmitSt, node: Bin) -> EmitSt {
         } else if (op == "*") {
             emit_insn(st, insn.F_IMUL_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0)
         } else if (op == "/" || op == "%") {
-            gen_divrem(st, node.r, op == "%")
+            if (types.unsigned_word(lt) || types.unsigned_word(rt)) {
+                st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
+                st = emit_insn(st, insn.F_JZ_L, lbl_new("y_div_zero"), 0, 0, 0, 0, 0, 0);
+                st = emit_insn(st, insn.F_XOR_R_R, insn.R_RDX, 32, insn.R_RDX, 32, 0, 0, 0);
+                st = emit_insn(st, insn.F_DIV_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
+                if (op == "%") { st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_RAX, 64, 0, 0, 0); };
+                st
+            } else { gen_divrem(st, node.r, op == "%") }
+        } else if ((types.unsigned_word(lt) || types.unsigned_word(rt)) && op in ["<", ">", "<=", ">="]) {
+            let rev = op == "<" || op == "<=";
+            let set = if (op == "<=" || op == ">=") { insn.F_SETAE_R } else { insn.F_SETA_R };
+            st = emit_insn(st, insn.F_CMP_R_R, rev ? insn.R_RAX : insn.R_RCX, 64, rev ? insn.R_RCX : insn.R_RAX, 64, 0, 0, 0);
+            st = emit_insn(st, set, insn.R_RAX, 8, 0, 0, 0, 0, 0);
+            emit_insn(st, insn.F_MOVZBQ_R_R, insn.R_RAX, 8, insn.R_RAX, 64, 0, 0, 0)
         } else if (op == "<") {
             st = emit_insn(st, insn.F_CMP_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0);
             st = emit_insn(st, insn.F_SETL_R, insn.R_RAX, 8, 0, 0, 0, 0, 0);
@@ -4809,7 +4840,7 @@ def gen_shift(st: EmitSt, node: Bin, op: str) -> EmitSt {
 def shift_imm(r: Node) -> long {
     r = as_num(r);
     if (r.k == K.num) {
-        let num: Leaf = r;
+        let num = r as Leaf;
         if (lit_is_float(num.v)) { -1 } else {
             let s = norm_num(num.v);
             if (len(s) > 2 || s[0:1] == "-") { -1 }
@@ -4860,9 +4891,31 @@ def gen_push_args(st: EmitSt, args: [Node]) -> EmitSt {
     st
 };
 
-// gen_push_args, with argument i converted (gen_as) to ptypes[i], the
-// type of the parameter it binds; arguments past ptypes are pushed as is.
-def gen_push_args_as(st: EmitSt, args: [Node], ptypes: [Type]) -> EmitSt {
+// Evaluate once in source order, storing converted values by parameter.
+// Tail recursion needs the same staging before overwriting any parameter.
+def gen_arg_slots(st: EmitSt, node: Call, ptypes: [Type], base: long) -> EmitSt {
+    // Reserve locals, not just temporaries: a later argument may itself
+    // declare locals, which are allocated relative to st.slots.
+    let depth = st.slots;
+    let temps = st.temp;
+    st = { ...st, slots: depth + temps + len(node.args), temp: 0 };
+    for j in 0..len(node.args) {
+        let i = if (len(node.order) == 0) { j } else { node.order[j] };
+        st = i < len(ptypes) ? gen_as(st, node.args[i], ptypes[i]) : gen(st, node.args[i]);
+        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, base - 8 * i, -1);
+    };
+    st_temp(st_slots(st, depth), temps)
+};
+
+// Already in parameter order? Push each converted value directly as usual.
+def gen_push_args_as(st: EmitSt, node: Call, ptypes: [Type]) -> EmitSt {
+    let args = node.args;
+    if (len(node.order) > 0) {
+        let base = (st.slots + st.temp + 1) * -8;
+        st = gen_arg_slots(st, node, ptypes, base);
+        for i in 0..len(args) { st = emit_push_slot(st, base - 8 * i); };
+        return st;
+    };
     for i in 0..len(args) {
         st = i < len(ptypes) ? gen_as(st, args[i], ptypes[i]) : gen(st, args[i]);
         st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
@@ -4872,7 +4925,7 @@ def gen_push_args_as(st: EmitSt, args: [Node], ptypes: [Type]) -> EmitSt {
 
 // The declared kinds gen_conv converts a value into.
 def conv_kind(wk: long) -> bool {
-    wk == K.tfloat || wk == K.tbyte || wk == K.tbigint || wk == K.tptr
+    wk == K.tfloat || wk == K.tbyte || wk == K.tint || wk == K.tbigint || wk == K.tptr
 };
 
 // A value of static type `got` stored where `want` is declared needs code
@@ -4882,8 +4935,8 @@ def needs_conv(got: Type, want: Type) -> bool {
     let gk: long = got.k;
     let wk: long = want.k;
     if (gk == wk) { false }
-    else if (wk == K.tfloat) { gk == K.tlong || gk == K.tbyte }
-    else if (wk == K.tbyte) { gk == K.tlong }
+    else if (wk == K.tfloat) { types.int_width(got) != 0 }
+    else if (wk == K.tbyte || wk == K.tint) { !types.tcompat(got, want) }
     else if (wk == K.tbigint) { true }
     else if (wk == K.tptr) { gk == K.tstr }
     else { false }
@@ -4895,16 +4948,31 @@ def gen_conv_ptr(st: EmitSt, got: Type) -> EmitSt {
     gen_conv(st, got, type_node({ k: K.tptr, to: type_node({ k: K.tlong }) }))
 };
 
+// Keep the low bits and canonicalize the register, including sign extension.
+// Scalar slots use a word; arrays, pointers and packed fields use their width.
+def gen_int_cast(st: EmitSt, width: long) -> EmitSt {
+    if (width == 64 || width == -64) { return st; };
+    if (width == 8) { return emit_insn(st, insn.F_MOVZBQ_R_R, insn.R_RAX, 8, insn.R_RAX, 64, 0, 0, 0); };
+    let shift = if (width > 0) { 64 - width } else { 64 + width };
+    st = emit_insn(st, insn.F_SHL_I_R, shift, insn.R_RAX, 64, 0, 0, 0, 0);
+    let op = if (width > 0) { insn.F_SHR_I_R } else { insn.F_SAR_I_R };
+    emit_insn(st, op, shift, insn.R_RAX, 64, 0, 0, 0, 0)
+};
+
 def gen_conv(st: EmitSt, got: Type, want: Type) -> EmitSt {
     let gk: long = got.k;
     let wk: long = want.k;
     if (gk == wk) {
         st
-    } else if (wk == K.tfloat && (gk == K.tlong || gk == K.tbyte)) {
+    } else if (wk == K.tfloat && types.unsigned_word(got)) {
+        gen_helper1(st, "y_cast_u64_float")
+    } else if (wk == K.tfloat && types.int_width(got) != 0) {
         st = emit_insn(st, insn.F_CVTSI2SD_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
         emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0)
-    } else if (wk == K.tbyte && gk == K.tlong) {
-        emit_insn(st, insn.F_MOVZBQ_R_R, insn.R_RAX, 8, insn.R_RAX, 64, 0, 0, 0)
+    } else if ((wk == K.tbyte || wk == K.tint) && gk == K.tlong) {
+        gen_int_cast(st, types.int_width(want))
+    } else if (wk == K.tbigint && types.unsigned_word(got)) {
+        gen_helper1(st, "y_bigint_from_u64")
     } else if (wk == K.tbigint && gk == K.tfloat) {
         gen_helper1(st, "y_bigint_from_float")
     } else if (wk == K.tbigint) {
@@ -4922,30 +4990,30 @@ def gen_as(st: EmitSt, node: Node, want0: Type) -> EmitSt {
     let nk: long = node.k;
     let wk: long = want.k;
     if (nk == K.rec && wk == K.tpack) {
-        let plit: RecLit = node;
+        let plit = node as RecLit;
         st = gen_packlit(st, plit, want);
     } else if (nk == K.rec && (wk == K.trec || wk == K.tunion)) {
         // want0 as declared: a recursive alias names the descriptor
-        let rec: RecLit = node;
+        let rec = node as RecLit;
         st = gen_reclit(st, rec, want0);
     } else if (nk == K.rec && wk == K.tmap && is_empty_rec(node)) {
         // `{}` where a map is declared (an argument, a store, a return) IS
         // the map, as under a `let` annotation (gen_decl): made as a record
         // it crashed every reader (json.jobj({}))
-        let ml: RecLit = node;
+        let ml = node as RecLit;
         st = gen_maplit(st, ml, map_hashed(map_key_of(want)));
-    } else if (nk == K.array && types.lit_elems_take(node, want0)) {
+    } else if (nk == K.array && types.lit_elems_take(node as ArrLit, want0)) {
         // [{...}, ...] where [T] is declared: each element made as T (types.y
         // typeof_want)
-        let arr: ArrLit = node;
+        let arr = node as ArrLit;
         let asz = arr_elem_bytes(want);
         st = gen_array_esz(st, arr, asz, store_elem_type(want, asz));
     } else if (wk == K.topt && some_of_lit(node)) {
         // some({...}) where T? is declared: the literal made as T (types.y
         // typeof_want), then boxed
-        let call: Call = node;
+        let call = node as Call;
         let args: [Node] = call.args;
-        let wo: TOf = want;
+        let wo = want as TOf;
         st = gen_as(st, args[0], wo.of);
         st = gen_box_rax(st);
     } else {
@@ -4963,7 +5031,7 @@ def gen_as(st: EmitSt, node: Node, want0: Type) -> EmitSt {
 
 // node is a record literal with no fields.
 def is_empty_rec(node: Node) -> bool {
-    let rec: RecLit = node;
+    let rec = node as RecLit;
     len(rec.keys) == 0
 };
 
@@ -4971,11 +5039,11 @@ def is_empty_rec(node: Node) -> bool {
 // passed is one, rename.y).
 def some_of_lit(node: Node) -> bool {
     if (node.k != K.call) { false } else {
-        let call: Call = node;
+        let call = node as Call;
         let callee = call.callee;
         let args: [Node] = call.args;
         if (callee.k != K.id || len(args) != 1) { false } else {
-            let id: Leaf = callee;
+            let id = callee as Leaf;
             id.v == "some" && args[0].k == K.rec
         }
     }
@@ -5052,7 +5120,7 @@ def cur_fn_type(st: EmitSt) -> FuncTy {
     while (looking && i >= 0) {
         let e = env[i];
         if (e.kind == SK.fnty) {
-            let fty: FuncTy = e.typ;
+            let fty = e.typ as FuncTy;
             ft = fty;
             looking = false;
         }
@@ -5070,7 +5138,7 @@ def cur_fn_ret(st: EmitSt) -> Type {
 def fn_args_of(t: Type) -> [Type] {
     let none: [Type] = [];
     if (t.k == K.tfunc) {
-        let func: TFunc = t;
+        let func = t as TFunc;
         func.args
     } else { none }
 };
@@ -5078,10 +5146,10 @@ def fn_args_of(t: Type) -> [Type] {
 // Element type of an array type (tnone for anything else).
 def arr_elem_type(t: Type) -> Type {
     if (t.k == K.tarr) {
-        let arr: TOf = t;
+        let arr = t as TOf;
         arr.of
     } else if (t.k == K.tarrfix) {
-        let arr: TFix = t;
+        let arr = t as TFix;
         arr.of
     } else { normtype({ k: K.tnone }) }
 };
@@ -5117,7 +5185,7 @@ def gen_call(st: EmitSt, node: Call) -> EmitSt {
     let callee: Node = node.callee;
     if (callee.k != K.id) {
         if (callee.k == K.dot) {
-            let dot: Dot = callee;
+            let dot = callee as Dot;
             let rt = infer(st, dot.obj);
             if (rt.k == K.tstr) {
                 gen_method(st, node)
@@ -5134,7 +5202,7 @@ def gen_call(st: EmitSt, node: Call) -> EmitSt {
             gen_indirect(st, node, callee)
         }
     } else {
-        let id: Leaf = callee;
+        let id = callee as Leaf;
         let name = id.v;
         gen_named_call(st, node, name)
     }
@@ -5144,7 +5212,7 @@ def gen_named_special(st: EmitSt, node: Call, name: str) -> EmitSt {
     if (name == "join" && len(node.args) == 1) {
         // join t: t is a thread's function; calling it waits
         let ja: [Node] = node.args;
-        let jc: Call = { k: K.call, callee: ja[0], args: [], line: node.line, col: node.col };
+        let jc: Call = { k: K.call, callee: ja[0], args: [], names: [], order: [], line: node.line, col: node.col };
         gen_indirect(st, jc, ja[0])
     } else if (name == "spawn" || name == "fork") {
         let sa: [Node] = node.args;
@@ -5213,7 +5281,7 @@ def gen_named_special(st: EmitSt, node: Call, name: str) -> EmitSt {
         // The name is a str literal: the checker required one (a variable
         // holding a name would put the choice back in the program's hands,
         // and the arch module's list is the whole point of naming it).
-        let onm: Leaf = oa[0];
+        let onm = oa[0] as Leaf;
         gen_runtime_call(st, onm.v, 8 * n)
     } else { gen_direct(st, node, name) }
 };
@@ -5223,7 +5291,7 @@ def gen_named_special(st: EmitSt, node: Call, name: str) -> EmitSt {
 // bool or float element cannot, and neither can a packed [byte], so the
 // collector may skip the data block's payload (y_alloc_pf's bit 2).
 def elem_pf(t: Type) -> bool {
-    t.k == K.tlong || t.k == K.tbool || t.k == K.tfloat || t.k == K.tbyte
+    t.k == K.tlong || t.k == K.tbool || t.k == K.tfloat || t.k == K.tbyte || t.k == K.tint
 };
 
 // The array header is in %rax: mark the block its data pointer names as
@@ -5243,12 +5311,14 @@ def mark_pf_arr(st: EmitSt, t: Type) -> EmitSt {
 };
 
 def gen_arr_insert_method(st: EmitSt, node: Call) -> EmitSt {
-    let dot: Dot = node.callee;
-    let esz = arr_elem_bytes((infer(st, dot.obj)));
+    let dot = node.callee as Dot;
+    let elem = arr_elem_of(infer(st, dot.obj));
+    let esz = elem_bytes(elem);
     let args: [Node] = node.args;
     st = gen_push_value(st, dot.obj);
     st = gen_push_value(st, args[0]);
-    st = gen_push_value(st, args[1]);
+    st = gen_as(st, args[1], elem);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
     st = emit_push_imm(st, esz);
     st = gen_runtime_call(st, "y_arr_insert", 32);
     st = emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0);
@@ -5256,26 +5326,26 @@ def gen_arr_insert_method(st: EmitSt, node: Call) -> EmitSt {
 };
 
 def gen_arr_method(st: EmitSt, node: Call) -> EmitSt {
-    let dot: Dot = node.callee;
+    let dot = node.callee as Dot;
     let key = dot.key;
     if (key == "insert") { return gen_arr_insert_method(st, node); };
     let at = infer(st, dot.obj);
     let ft = normtype({ k: K.tnone });
     if (key in ["foreach", "map", "filter", "all", "some", "find", "reduce", "sort", "sorted"]) { ft = infer(st, node.args[0]); };
     let nargs = 0;
-    if (ft.k == K.tfunc) { let f: TFunc = ft; nargs = len(f.args); };
+    if (ft.k == K.tfunc) { let f = ft as TFunc; nargs = len(f.args); };
     let elem = arr_elem_type(at);
     let arr = normtype({ k: K.tarr, of: elem });
     let result = key == "filter" ? arr : infer_arr_method(st, node, key, at);
     let fresh = next_uid(st);
     st = fresh.st;
-    let q: ArrayLowerCtx = { prefix: "~arr" + tostring(fresh.uid) + "_", line: node.line, col: node.col,
+    let q: ArrayLowerCtx = { prefix: "~arr" + fresh.uid as str + "_", line: node.line, col: node.col,
         obj: dot.obj, args: node.args, arr: arr, ft: ft, result: result, elem: elem };
     gen(st, array_lower(key, nargs, q))
 };
 
 def gen_method(st: EmitSt, node: Call) -> EmitSt {
-    let mcal: Dot = node.callee;
+    let mcal = node.callee as Dot;
     let mobj = mcal.obj;
     let sm = types.str_method(mcal.key);
     let margs: [Node] = node.args;
@@ -5298,7 +5368,7 @@ def gen_method(st: EmitSt, node: Call) -> EmitSt {
         st = gen_push_args(st, args);
         gen_runtime_call(st, fname, len(args) * 8)
     } else {
-        gen_call(st, { k: K.call, callee: { k: K.id, v: fname, line: node.line, col: node.col }, args: args, line: node.line, col: node.col })
+        gen_call(st, { k: K.call, callee: { k: K.id, v: fname, line: node.line, col: node.col }, args: args, names: [], order: [], line: node.line, col: node.col })
     }
 };
 
@@ -5306,7 +5376,7 @@ def gen_print(st: EmitSt, node: Call) -> EmitSt {
     let args: [Node] = node.args;
     let t = infer(st, args[0]);
     if (t.k == K.trec || t.k == K.tfunc || t.k == K.tarr || t.k == K.tarrfix ||
-        t.k == K.topt || t.k == K.tmap || t.k == K.tunion) {
+        t.k == K.topt || t.k == K.tmap || t.k == K.tunion || types.unsigned_word(t)) {
         st = gen(st, args[0]);
         st = t.k == K.tfunc ? gen_str_const(st, "<function " + types.tstr(t) + ">") :
             gen_root_tostr_rax(st, t);
@@ -5328,7 +5398,7 @@ def gen_print_scalar(st: EmitSt, arg: Node, t: Type) -> EmitSt {
             // and the newline, so a program that only prints literals links
             // y_print_lit and not the string helpers. gen(st, arg) already put
             // the length HEADER in %rax; its bytes start eight bytes in.
-            let lit: Leaf = arg;
+            let lit = arg as Leaf;
             st = emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RAX, 64, 0, 0, 0, 0);
             st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
             st = emit_push_imm(st, len(lit.v));
@@ -5366,7 +5436,7 @@ def gen_opt_str_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
     let rnul = next_loc(st);
     st = emit_jz(st, rnul);
     st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64);
-    let opt: TOf = t;
+    let opt = t as TOf;
     st = gen_val_tostr_rax(st, opt.of, path + t);
     st = emit_insn(st, insn.F_JMP_L, rdone, 0, 0, 0, 0, 0, 0);
     st = emit_label(st, rnul);
@@ -5382,7 +5452,7 @@ def gen_rec_str_rax(st: EmitSt, t: Type, lay: [str], path: [Type]) -> EmitSt {
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
     st = gen_str_const(st, "{");
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    let rec: TRec = t;
+    let rec = t as TRec;
     let fs: [Field] = rec.fields;
     for i in 0..len(fs) {
         let f = fs[i];
@@ -5417,11 +5487,11 @@ def gen_cat_conv(st: EmitSt, node: Bin, lt: Type) -> EmitSt {
     let cl = node.col;
     let r = next_uid(st);
     st = r.st;
-    let t1 = "y_t" + tostring(r.uid);
+    let t1 = "y_t" + r.uid as str;
     let noelems: [Node] = [];
     let da: Decl = { k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "l", v: node.l, line: ln, col: cl, nline: ln, ncol: cl };
     let db: Decl = { k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "r", v: node.r, line: ln, col: cl, nline: ln, ncol: cl };
-    let arr_type: ArrTy = lt;
+    let arr_type = lt as ArrTy;
     let dc: Decl = { k: K.decl, kind: "let", typ: type_node({ k: K.tarr, of: arr_type.of }), name: t1 + "c", v: { k: K.array, elems: noelems, line: ln, col: cl }, line: ln, col: cl, nline: ln, ncol: cl };
     let pa: OpAssign = { k: K.opassign, tgt: n_id(t1 + "c", ln, cl), op: "+", v: n_id(t1 + "l", ln, cl), line: ln, col: cl };
     let pb: OpAssign = { k: K.opassign, tgt: n_id(t1 + "c", ln, cl), op: "+", v: n_id(t1 + "r", ln, cl), line: ln, col: cl };
@@ -5440,8 +5510,8 @@ def gen_cat_arr(st: EmitSt, node: Bin, lt: Type, rt: Type) -> EmitSt {
     let how = "elem";
     if (lisarr && risarr) { how = types.arr_plus_kind(lt, rt); };
     if (how == "cat") {
-        let la: ArrTy = lt;
-        let ra: ArrTy = rt;
+        let la = lt as ArrTy;
+        let ra = rt as ArrTy;
         if (!types.teq(la.of, ra.of)) {
             return gen_cat_conv(st, node, lt);
         };
@@ -5515,7 +5585,7 @@ def w_stack_arg_off(i: long) -> long {
 def syscall_may_block(num: Node) -> bool {
     if (target_is_windows() || target_is_kernel() || target_is_aarch64()) { return false; };
     if (num.k != K.num) { return false; };
-    let lit: Leaf = num;
+    let lit = num as Leaf;
     // read write poll pread readv writev select pause nanosleep connect accept
     // sendto recvfrom sendmsg recvmsg wait4 futex clock_nanosleep epoll_wait
     // waitid pselect6 ppoll epoll_pwait accept4
@@ -5619,7 +5689,7 @@ def gen_direct(st: EmitSt, node: Call, name: str) -> EmitSt {
         if (soff >= 0) {
             st = emit_push_slot(st, soff);
         }
-        st = gen_push_args_as(st, node.args, dptypes);
+        st = gen_push_args_as(st, node, dptypes);
         st = emit_insn(st, insn.F_CALL_L, label, 0, 0, 0, 0, 0, 0);
         let nbytes = pops_args(label) ? 0 : len(node.args) * 8;
         if (soff >= 0) {
@@ -5642,7 +5712,7 @@ def cmp_word(t: Type) -> bool {
 def int_cmp_jcc(st: EmitSt, node: Node) -> long {
     let jcc = 0;
     if (node.k == K.bin) {
-        let bin: Bin = node;
+        let bin = node as Bin;
         let op = bin.op;
         if (cmp_word(infer(st, bin.l)) && cmp_word(infer(st, bin.r))) {
             if (op == "<") { jcc = insn.F_JGE_L; }
@@ -5661,7 +5731,7 @@ def int_cmp_jcc(st: EmitSt, node: Node) -> long {
 def imm_lit(n: Node) -> long {
     n = as_num(n);
     if (n.k == K.num) {
-        let num: Leaf = n;
+        let num = n as Leaf;
         let s = norm_num(num.v);
         let ok = len(s) > 0 && len(s) < 10 && !lit_is_float(s);
         for i in 0..len(s) {
@@ -5678,11 +5748,11 @@ def imm_lit(n: Node) -> long {
 // would be compared against that instead.
 def rcx_free_leaf(st: EmitSt, n: Node) -> bool {
     if (n.k == K.id) {
-        let id: Leaf = n;
+        let id = n as Leaf;
         let e = env_find(st, id.v);
         e.kind != SK.capture && e.kind != SK.func
     } else if (n.k == K.un) {
-        let un: Un = n;
+        let un = n as Un;
         un.op != "try" && rcx_free_leaf(st, un.e)
     } else {
         leaf_expr(n)
@@ -5721,7 +5791,7 @@ def gen_if_go(st: EmitSt, node: If) -> EmitSt {
         // A comparison branches on the flags it has just set: the bool is
         // never built. `setcc; movzbq; test; jcc` (four instructions) becomes
         // `cmp; jcc` (two) -- 3,049 such sites in ycc's own output.
-        let cbin: Bin = node.cond;
+        let cbin = node.cond as Bin;
         st = gen_cmp_flags(st, cbin);
         st = emit_insn(st, jcc, r1, 0, 0, 0, 0, 0, 0);
     } else if (is_logic(st, node.cond)) {
@@ -5749,7 +5819,7 @@ def gen_while(st: EmitSt, node: While) -> EmitSt {
     st = emit_label(st, r1);
     let jcc = int_cmp_jcc(st, node.cond);
     if (jcc != 0) {
-        let cbin: Bin = node.cond;
+        let cbin = node.cond as Bin;
         st = gen_cmp_flags(st, cbin);
         st = emit_insn(st, jcc, r2, 0, 0, 0, 0, 0, 0);
     } else if (is_logic(st, node.cond)) {
@@ -5794,7 +5864,7 @@ def gen_for(st: EmitSt, node: For) -> EmitSt {
     st = emit_label(st, r1);
     let jcc = int_cmp_jcc(st, node.cond);
     if (jcc != 0) {
-        let cbin: Bin = node.cond;
+        let cbin = node.cond as Bin;
         st = gen_cmp_flags(st, cbin);
         st = emit_insn(st, jcc, r2, 0, 0, 0, 0, 0, 0);
     } else if (is_logic(st, node.cond)) {
@@ -5831,7 +5901,7 @@ def gen_for(st: EmitSt, node: For) -> EmitSt {
 };
 
 def note_write(n: Node, names: [str]) -> void {
-    if (n.k == K.id) { let id: Leaf = n; names += id.v; };
+    if (n.k == K.id) { let id = n as Leaf; names += id.v; };
 };
 
 def gen_forrange(st: EmitSt, node: ForRange) -> EmitSt {
@@ -5896,17 +5966,16 @@ def gen_foreach(st: EmitSt, node: Foreach) -> EmitSt {
     let elt: Type = infer(st, node.iter);
     let eltyp: Type = normtype({ k: K.tunk });
     if (elt.k == K.tarr) {
-        let arr: TOf = elt;
+        let arr = elt as TOf;
         eltyp = arr.of;
     }
     if (elt.k == K.tarrfix) {
-        let arr: TFix = elt;
+        let arr = elt as TFix;
         eltyp = arr.of;
     }
     if (elt.k == K.tmap) {
-        // keys: the map record is {boxes@0, keys@8, vals@16} (gen_maplit),
-        // and a key is a str -- one word, like every other unboxed value.
-        let mp: TMap = elt;
+        // The map record is {boxes@0, keys@8, vals@16} (gen_maplit).
+        let mp = elt as TMap;
         eltyp = mp.key;
     }
     if (elt.k == K.tstr) { eltyp = normtype({ k: K.tbyte }); }
@@ -5935,15 +6004,14 @@ def gen_foreach(st: EmitSt, node: Foreach) -> EmitSt {
         // The key out of the keys array: %r11 is its header (still there from
         // the length's load -- %rax holds the counter by now), and its data
         // pointer is 16 bytes into it.
-        st = emit_insn(st, insn.F_MOV_D_R, insn.R_R11, -1, 1, 16, -1, insn.R_R11, 64);
-        st = emit_insn(st, insn.F_MOV_M_R, insn.R_R11, insn.R_RAX, 8, 0, -1, insn.R_RCX, 64);
+        st = elem_load(st, eltyp, insn.R_R11, insn.R_RAX, insn.R_RCX);
     } else if (is_str) {
         // A string's bytes follow its length, in place: 8(%rdx,%rax,1), with
         // no data pointer to load first (a heap array has one, a string does
         // not -- which is why an owned string can append into its own buffer).
         st = emit_insn(st, insn.F_MOVZBQ_M_R, insn.R_RDX, insn.R_RAX, 1, 8, -1, insn.R_RCX, 64);
     } else {
-        st = elem_load(st, arr_elem_bytes(elt), insn.R_RDX, insn.R_RAX, insn.R_RCX);
+        st = elem_load(st, eltyp, insn.R_RDX, insn.R_RAX, insn.R_RCX);
     };
     st = emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RBP, -1, 1, voff, -1);
     // continue -> just before the increment, for the reason in gen_forrange
@@ -5979,7 +6047,7 @@ def is_self_call(st: EmitSt, node: Call) -> bool {
     if (node.k == K.call) {
         let cal = node.callee;
         if (cal.k == K.id) {
-            let id: Leaf = cal;
+            let id = cal as Leaf;
             let cv: str = id.v;
             if (cv == "self") {
                 true
@@ -5996,22 +6064,13 @@ def is_self_call(st: EmitSt, node: Call) -> bool {
 };
 
 def gen_tail_call(st: EmitSt, node: Call) -> EmitSt {
-    let targs = node.args;
-    let n = len(targs);
-    let tptypes = fn_args_of(cur_fn_type(st));
-    // evaluate each argument into a fresh local
-    let offs: [long] = [];
-    for i in 0..n {
-        st = i < len(tptypes) ? gen_as(st, targs[i], tptypes[i]) : gen(st, targs[i]);
-        let off = (st.slots + st.temp + 1) * -8;
-        st = st_temp(st, st.temp + 1);
-        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, off, -1);
-        offs += off;
-    };
+    let n = len(node.args);
+    let base = (st.slots + st.temp + 1) * -8;
+    st = gen_arg_slots(st, node, fn_args_of(cur_fn_type(st)), base);
     // copy the locals over the parameter slots (param k: 16 + 8*(n-1-k))
     for j in 0..n {
         let po = 16 + 8 * (n - 1 - j);
-        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, offs[j], -1, insn.R_RAX, 64);
+        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, base - 8 * j, -1, insn.R_RAX, 64);
         st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, po, -1);
     };
     // tear down this frame and re-enter the prologue; the return address
@@ -6030,10 +6089,10 @@ def gen_tail(st: EmitSt, node: Node) -> EmitSt {
     } else if (len(rg_kinds) > 0 && k == K.call) {
         gen_as(st, node, cur_fn_ret(st))
     } else if (k == K.ret) {
-        let ret: Wrap = node;
+        let ret = node as Wrap;
         let e: Node = ret.e;
         if (e.k == K.call) {
-            let call: Call = e;
+            let call = e as Call;
             if (is_self_call(st, call)) {
                 gen_tail_call(st, call)
             } else {
@@ -6045,14 +6104,14 @@ def gen_tail(st: EmitSt, node: Node) -> EmitSt {
             emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0)
         }
     } else if (k == K.call) {
-        let call: Call = node;
+        let call = node as Call;
         if (is_self_call(st, call)) {
             gen_tail_call(st, call)
         } else {
             gen_as(st, call, cur_fn_ret(st))
         }
     } else if (k == K.block) {
-        let block: Block = node;
+        let block = node as Block;
         let tl: [Node] = block.stmts;
         let mark = len(rg_kinds);
         let m = len(tl);
@@ -6073,7 +6132,7 @@ def gen_tail(st: EmitSt, node: Node) -> EmitSt {
         }
         st
     } else if (k == K.kw_if) {
-        let branch: If = node;
+        let branch = node as If;
         let jcc = int_cmp_jcc(st, branch.cond);
         let logic = jcc == 0 && is_logic(st, branch.cond);
         if (jcc == 0 && !logic) { st = gen(st, branch.cond); }
@@ -6083,7 +6142,7 @@ def gen_tail(st: EmitSt, node: Node) -> EmitSt {
         let lend = rl2;
         if (jcc != 0) {
             // the flags come from the comparison itself (see int_cmp_jcc)
-            let cbin: Bin = branch.cond;
+            let cbin = branch.cond as Bin;
             st = gen_cmp_flags(st, cbin);
             st = emit_insn(st, jcc, lelse, 0, 0, 0, 0, 0, 0);
         } else if (logic) {
@@ -6205,7 +6264,7 @@ def file_dirs(files: [str]) -> str {
     let pieces: [str] = [];
     files.foreach((e, i) => {
         let fname: str = e;
-        pieces += ".file " + tostring(i + 1) + " \"" + esc_asm(fname) + "\"\n";
+        pieces += ".file " + (i + 1) as str + " \"" + esc_asm(fname) + "\"\n";
     });
     join(pieces, "")
 };
@@ -6350,7 +6409,7 @@ def ty_form(rt: Type) -> str {
 };
 
 def alias_of(t: Type) -> Type {
-    let trec: TRec = t;
+    let trec = t as TRec;
     let names = join(types.rec_names(trec.fields), ",");
     let seen: [str] = [];
     let todo: [Type] = [];
@@ -6362,7 +6421,7 @@ def alias_of(t: Type) -> Type {
         let x = todo[i];
         let k: long = x.k;
         if (k == K.tref) {
-            let ref: TRef = x;
+            let ref = x as TRef;
             let tmp: str = ref.tmp;
             let met = false;
             foreach (s in seen) { if (s == tmp) { met = true; }; };
@@ -6370,7 +6429,7 @@ def alias_of(t: Type) -> Type {
                 seen += tmp;
                 let u = types.unfold(x);
                 if (u.k == K.trec) {
-                    let urec: TRec = u;
+                    let urec = u as TRec;
                     if (join(types.rec_names(urec.fields), ",") == names && types.teq(t, x)) {
                         found = x;
                         looking = false;
@@ -6379,27 +6438,27 @@ def alias_of(t: Type) -> Type {
                 todo += u;
             };
         } else if (k == K.trec) {
-            let r: TRec = x;
+            let r = x as TRec;
             foreach (f in r.fields) { todo += f.typ; };
         } else if (k == K.tunion) {
-            let u: TList = x;
+            let u = x as TList;
             foreach (m in u.ts) { todo += m; };
         } else if (k == K.tfunc) {
-            let ftype: TFunc = x;
+            let ftype = x as TFunc;
             foreach (a in ftype.args) { todo += a; };
             todo += ftype.ret;
         } else if (k == K.tmap) {
-            let m: TMap = x;
+            let m = x as TMap;
             todo += m.key;
             todo += m.of;
         } else if (k == K.tptr) {
-            let p: TPtr = x;
+            let p = x as TPtr;
             todo += p.to;
         } else if (k == K.tarrfix) {
-            let a: TFix = x;
+            let a = x as TFix;
             todo += a.of;
         } else if (k == K.tarr || k == K.topt) {
-            let a: TOf = x;
+            let a = x as TOf;
             todo += a.of;
         };
         i++;
@@ -6664,8 +6723,8 @@ def same_rec(lt: Type, t: Type) -> bool {
     let lk: long = lt.k;
     if (tk != K.trec || lk != K.trec) { false }
     else {
-        let lrec: TRec = lt;
-        let trec: TRec = t;
+        let lrec = lt as TRec;
+        let trec = t as TRec;
         let lfs: [Field] = lrec.fields;
         let tfs: [Field] = trec.fields;
         if (len(lfs) != len(tfs)) { false } else { types.teq(lt, t) }
@@ -6707,7 +6766,7 @@ def gen_reclit(st: EmitSt, node: RecLit, want: Type) -> EmitSt {
         if (nk == "...") {
             let srec = infer(st, mvals[ni]);
             if (srec.k == K.trec) {
-                let spread: TRec = srec;
+                let spread = srec as TRec;
                 let sfs: [Field] = spread.fields;
                 sfs.foreach((sf) => {
                     if (mfield_idx(names, sf.name) < 0) {
@@ -6727,7 +6786,7 @@ def gen_reclit(st: EmitSt, node: RecLit, want: Type) -> EmitSt {
     // the declared type's optional fields the literal leaves out have their
     // slots too: none, which y_alloc's never-reused zeroed memory already is
     if (rtu.k == K.trec) {
-        let trec: TRec = rtu;
+        let trec = rtu as TRec;
         let tfs: [Field] = trec.fields;
         foreach (f in tfs) {
             if (mfield_idx(names, f.name) < 0) { names += f.name; };
@@ -6778,7 +6837,7 @@ def gen_reclit(st: EmitSt, node: RecLit, want: Type) -> EmitSt {
             st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
             let srec2 = infer(st, mv);
             if (srec2.k == K.trec) {
-                let spread: TRec = srec2;
+                let spread = srec2 as TRec;
                 let sfs2: [Field] = spread.fields;
                 sfs2.foreach((sf2) => {
                     let mi2 = mfield_idx(slots, sf2.name);
@@ -6793,7 +6852,7 @@ def gen_reclit(st: EmitSt, node: RecLit, want: Type) -> EmitSt {
             let ft = rec_field_type(rtu, mk);
             if (lit_wraps(st, mv, rtu, mk, ft)) {
                 // a plain T for an optional field: some(v)
-                let fo: TOf = ft;
+                let fo = ft as TOf;
                 st = gen_as(st, mv, fo.of);
                 st = gen_box_rax(st);
             } else {
@@ -6834,10 +6893,10 @@ def rec_leaf_field(st: EmitSt, mv: Node, rtu: Type, mk: str) -> bool {
 def rec_leaf_imm(mv: Node) -> long {
     let k = mv.k;
     if (k == K.bool) {
-        let b: Leaf = mv;
+        let b = mv as Leaf;
         if (b.v == "true") { 1 } else { 0 }
     } else if (k == K.id) {
-        let id: Leaf = mv;
+        let id = mv as Leaf;
         if (id.v == "none") { 0 } else { imm_lit(mv) }
     } else { imm_lit(mv) }
 };
@@ -6849,15 +6908,15 @@ def rec_leaf_imm(mv: Node) -> long {
 def lit_wraps(st: EmitSt, mv: Node, rtu: Type, mk: str, ft: Type) -> bool {
     let opt = false;
     if (rtu.k == K.trec) {
-        let trec: TRec = rtu;
+        let trec = rtu as TRec;
         let tfs: [Field] = trec.fields;
         foreach (f in tfs) { if (f.name == mk && f.opt) { opt = true; }; };
     };
     if (!opt || ft.k != K.topt) { return false; };
-    let fo: TOf = ft;
+    let fo = ft as TOf;
     let vt = infer(st, mv);
     if (mv.k == K.rec) {
-        let lt = types.lit_target(mv, fo.of);
+        let lt = types.lit_target(mv as RecLit, fo.of);
         if (lt.k != K.tnone) { vt = lt; };
     };
     types.opt_wraps(vt, ft)
@@ -6930,7 +6989,7 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
         // literal; a capture-free one stays hoisted (emitted by
         // emit_program, env pre-bound, calls go direct). Its own name is
         // no capture: the body reaches itself through its own record.
-        let func: Func = node.v;
+        let func = node.v as Func;
         let dcaps = fn_captures(func, st.fns.ix, node.name);
         if (len(dcaps) == 0) {
             st
@@ -6943,7 +7002,7 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
             // env already binds them, calls go direct). One that captures
             // becomes a closure record built HERE, where the captured
             // values are live, and the binding holds that record.
-            let func: Func = node.v;
+            let func = node.v as Func;
             let caps = fn_captures(func, st.fns.ix, node.name);
             if (len(caps) == 0) {
                 st
@@ -6951,7 +7010,7 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
                 gen_closure_binding(st, node.name, func, caps)
             }
         } else if (node.v.k == K.arrrep) {
-            let rep: ArrRep = node.v;
+            let rep = node.v as ArrRep;
             // heap array: [v; n] allocates a header {len, cap, data}.
             // Reference value like every other array: the binding holds
             // the header address.
@@ -6978,7 +7037,7 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
             };
             bind_decl(st, node.name, t)
         } else if (node.v.k == K.array) {
-            let array: ArrLit = node.v;
+            let array = node.v as ArrLit;
             // Heap array literal. The DECLARED element type decides the
             // element width: `let b: [byte] = [104, 105]` packs, and the
             // literal's own elements only ever infer as long.
@@ -6993,7 +7052,7 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
             };
             bind_decl(st, node.name, t)
         } else if (node.v.k == K.rec) {
-            let rec: RecLit = node.v;
+            let rec = node.v as RecLit;
             // record literal: heap address (first-class value, plain slot).
             // An empty literal under a map annotation is the map itself
             // (the {keys, vals, boxes} shape the map ops expect).
@@ -7144,7 +7203,7 @@ def norm_num(s: str) -> str {
                 v = v * radix + hexval_ch(c);
             };
         };
-        tostring(v)
+        v as str
     }
 };
 
@@ -7545,18 +7604,10 @@ def gen_biglit(st: EmitSt, node: Leaf) -> EmitSt {
     gen_helper1(st, "y_bigint_parse")
 };
 
-// Leave `node` in %rax as a bigint: a bigint is already one, a long/byte
-// converts exactly, a float truncates toward zero.
 def gen_bigint_to(st: EmitSt, node: Node) -> EmitSt {
     let t = infer(st, node);
     st = gen(st, node);
-    if (t.k == K.tbigint) {
-        st
-    } else if (t.k == K.tfloat) {
-        gen_helper1(st, "y_bigint_from_float")
-    } else {
-        gen_helper1(st, "y_bigint_from_long")
-    }
+    gen_conv(st, t, type_node({k: K.tbigint}))
 };
 
 // Bigint binary operations. The runtime helpers take two stack arguments in
@@ -7614,21 +7665,21 @@ def gen_bigint_bin(st: EmitSt, node: Bin, lt: Type, rt: Type) -> EmitSt {
 def gen_index(st: EmitSt, node: Index) -> EmitSt {
     let garr = node.arr;
     let bt = infer(st, garr);
-    let ixesz = arr_elem_bytes(bt);
+    let elem = arr_elem_type(bt);
     st = gen_push_value(st, garr);
     st = gen(st, node.idx);
     st = emit_pop_left(st);
     st = check_index(st, bt, node.idx, insn.R_RAX);
-    elem_load(st, ixesz, insn.R_RAX, insn.R_RCX, insn.R_RAX)
+    elem_load(st, elem, insn.R_RAX, insn.R_RCX, insn.R_RAX)
 };
 
 def gen_sizeof(st: EmitSt, node: Call, name: str) -> EmitSt {
     let args: [Node] = node.args;
-    let nar: Narrow = args[0];
+    let nar = args[0] as Narrow;
     let pk = types.unfold(nar.typ);
     let v = types.pack_size(pk);
     if (name == "offsetof") {
-        let kn: Leaf = args[1];
+        let kn = args[1] as Leaf;
         v = types.pack_offset(pk, kn.v);
     };
     emit_insn(st, insn.F_MOV_I_R, v, insn.R_RAX, 64, 0, 0, 0, 0)
@@ -7663,11 +7714,11 @@ def pack_bits_ptr(bk: long) -> Type {
 // Field `key` of the packed value whose address is in %rax: its value in %rax (a
 // nested pack or an array stays an address).
 def gen_pack_load(st: EmitSt, pk: Type, key: str) -> EmitSt {
-    let pkt: TPack = pk;
+    let pkt = pk as TPack;
     let off = types.pack_offset(pk, key);
     let ft = types.pack_ftype(pk, key);
     if (pkt.bk > 0) {
-        let bi: TInt = ft;
+        let bi = ft as TInt;
         st = gen_ptr_load(st, pack_bits_ptr(pkt.bk));
         let up = 64 - off - bi.w;
         if (up > 0) { st = emit_insn(st, insn.F_SHL_I_R, up, insn.R_RAX, 64, 0, 0, 0, 0); };
@@ -7682,11 +7733,11 @@ def gen_pack_load(st: EmitSt, pk: Type, key: str) -> EmitSt {
 
 // Store the value in %rax to field `key` of the packed value whose address is in %rcx.
 def gen_pack_store(st: EmitSt, pk: Type, key: str) -> EmitSt {
-    let pkt: TPack = pk;
+    let pkt = pk as TPack;
     let off = types.pack_offset(pk, key);
     let ft = types.pack_ftype(pk, key);
     if (pkt.bk > 0) {
-        let bi: TInt = ft;
+        let bi = ft as TInt;
         // the new bits, cut to the width and moved into place
         if (bi.w < 64) {
             st = emit_insn(st, insn.F_SHL_I_R, 64 - bi.w, insn.R_RAX, 64, 0, 0, 0, 0);
@@ -7731,7 +7782,7 @@ def gen_pack_init(st: EmitSt, node: RecLit, pk: Type, at: long) -> EmitSt {
         let vt = types.pack_value_type(pk, ft);
         let off = types.pack_offset(pk, key);
         if (vt.k == K.tpack) {
-            let inner: RecLit = val;
+            let inner = val as RecLit;
             st = gen_pack_init(st, inner, vt, at + off);
         } else {
             st = gen_as(st, val, vt);
@@ -7784,7 +7835,7 @@ def gen_dotassign(st: EmitSt, node: DotAssign) -> EmitSt {
 // ── ++/-- and op= ──────────────────────────────────────────────────────
 
 def place_value_type(t: Type) -> Type {
-    if (t.k == K.tbyte) { t } else { normtype({ k: K.tnone }) }
+    if (t.k == K.tbyte || t.k == K.tint) { t } else { normtype({ k: K.tnone }) }
 };
 
 def n_num(v: str, line: long, col: long) -> Leaf {
@@ -7809,11 +7860,11 @@ def args2(a: Node, b: Node) -> [Node] {
 };
 
 def n_call1(name: str, a0: Node, line: long, col: long) -> Call {
-    { k: K.call, callee: n_id(name, line, col), args: args1(a0), line: line, col: col }
+    { k: K.call, callee: n_id(name, line, col), args: args1(a0), names: [], order: [], line: line, col: col }
 };
 
 def n_call2(name: str, a0: Node, a1: Node, line: long, col: long) -> Call {
-    { k: K.call, callee: n_id(name, line, col), args: args2(a0, a1), line: line, col: col }
+    { k: K.call, callee: n_id(name, line, col), args: args2(a0, a1), names: [], order: [], line: line, col: col }
 };
 
 def block2(a: Node, b: Node, ln: long, cl: long) -> Block {
@@ -7830,7 +7881,7 @@ def block2(a: Node, b: Node, ln: long, cl: long) -> Block {
 def block_bind(first: Node, rest: [Node], ln: long, cl: long) -> Block {
     let st: [Node] = [];
     if (first.k == K.block) {
-        let fb: Block = first;
+        let fb = first as Block;
         let fs = fb.stmts;
         for i in 0..len(fs) {
             st += [fs[i]];
@@ -7858,7 +7909,7 @@ def block6(a: Node, b: Node, c: Node, d: Node, e: Node, f: Node, ln: long, cl: l
 def inplace_slot(st: EmitSt, node: Node) -> long {
     let off = 0;
     if (node.k == K.id) {
-        let id: Leaf = node;
+        let id = node as Leaf;
         let e = env_find(st, id.v);
         if (e.kind == SK.local && e.typ.k == K.tlong) { off = e.off; };
     };
@@ -7874,7 +7925,7 @@ def int_imm(r: Node) -> AsmNum {
     let v = 0;
     r = as_num(r);
     if (r.k == K.num) {
-        let num: Leaf = r;
+        let num = r as Leaf;
         if (!lit_is_float(num.v)) {
             let n = leading_long(norm_num(num.v));
             if (n >= -2147483648 && n <= 2147483647) {
@@ -7908,7 +7959,7 @@ def gen_incdec_desugar(st: EmitSt, node: IncDec, dropped: bool) -> EmitSt {
     let one = n_num("1", ln, cl);
     let r = next_uid(st);
     st = r.st;
-    let t1 = "y_t" + tostring(r.uid);
+    let t1 = "y_t" + r.uid as str;
     // One shape for every place: capture the base/index exactly once (a
     // no-op let for a plain variable), read the place, step it, write it
     // back. The arithmetic goes through gen_bin (LONG_MIN / -1 safe).
@@ -7946,7 +7997,7 @@ def gen_incdec_end(st: EmitSt, bind: Node, d2: Node, asg: Node, dropped: bool, l
 // The temporary's own name: `let v = ...` binds <t1>v, and the block's value
 // reads it back.
 def n_id_of(d2: Node, ln: long, cl: long) -> Node {
-    let decl: Decl = d2;
+    let decl = d2 as Decl;
     n_id(decl.name, ln, cl)
 };
 
@@ -8021,7 +8072,7 @@ def gen_opassign_desugar(st: EmitSt, node: OpAssign, dropped: bool) -> EmitSt {
     let cl = node.col;
     let r = next_uid(st);
     st = r.st;
-    let t1 = "y_t" + tostring(r.uid);
+    let t1 = "y_t" + r.uid as str;
     let bind: Node = gen_place_bind(tgt, t1, ln, cl);
     let rd: Node = gen_place_read(tgt, t1, ln, cl);
     let bin: Bin = { k: K.bin, op: op, l: rd, r: node.v, line: ln, col: cl };
@@ -8042,32 +8093,32 @@ def gen_opassign_desugar(st: EmitSt, node: OpAssign, dropped: bool) -> EmitSt {
 // array variable can be reread; other bases and every index run exactly once.
 def place_arr(tgt: Index, name: str, ln: long, cl: long) -> Leaf {
     if (tgt.arr.k == K.id) {
-        let id: Leaf = tgt.arr;
+        let id = tgt.arr as Leaf;
         n_id(id.v, ln, cl)
     } else { n_id(name + "a", ln, cl) }
 };
 
 def gen_place_read(tgt: Node, name: str, ln: long, cl: long) -> Node {
     if (tgt.k == K.id) {
-        let id: Leaf = tgt;
+        let id = tgt as Leaf;
         return n_id(id.v, ln, cl);
     } else if (tgt.k == K.index) {
-        let index: Index = tgt;
+        let index = tgt as Index;
         return {k: K.index, arr: place_arr(index, name, ln, cl), idx: n_id(name, ln, cl), line: ln, col: cl};
     };
-    let dot: Dot = tgt;
+    let dot = tgt as Dot;
     {k: K.dot, obj: n_id(name, ln, cl), key: dot.key, line: ln, col: cl, nline: ln, ncol: cl}
 };
 
 def gen_place_assign(tgt: Node, value: Node, name: str, ln: long, cl: long) -> Node {
     if (tgt.k == K.id) {
-        let id: Leaf = tgt;
+        let id = tgt as Leaf;
         return {k: K.assign, name: id.v, v: value, line: ln, col: cl};
     } else if (tgt.k == K.index) {
-        let index: Index = tgt;
+        let index = tgt as Index;
         return {k: K.idxassign, arr: place_arr(index, name, ln, cl), idx: n_id(name, ln, cl), v: value, line: ln, col: cl};
     };
-    let dot: Dot = tgt;
+    let dot = tgt as Dot;
     {k: K.dotassign, obj: n_id(name, ln, cl), key: dot.key, v: value, line: ln, col: cl, nline: dot.nline, ncol: dot.ncol}
 };
 
@@ -8075,12 +8126,12 @@ def gen_place_assign(tgt: Node, value: Node, name: str, ln: long, cl: long) -> N
 def gen_place_bind(tgt: Node, name: str, ln: long, cl: long) -> Node {
     if (tgt.k == K.id) { return {k: K.block, stmts: [], line: ln, col: cl}; };
     if (tgt.k == K.index) {
-        let index: Index = tgt;
+        let index = tgt as Index;
         let idx = n_decl(name, index.idx, ln, cl);
         if (index.arr.k == K.id) { return idx; };
         return block2(n_decl(name + "a", index.arr, ln, cl), idx, ln, cl);
     };
-    let dot: Dot = tgt;
+    let dot = tgt as Dot;
     n_decl(name, dot.obj, ln, cl)
 };
 
@@ -8092,7 +8143,7 @@ def gen_opassign_arr(st: EmitSt, node: OpAssign, dropped: bool) -> EmitSt {
     let cl = node.col;
     let r = next_uid(st);
     st = r.st;
-    let t1 = "y_t" + tostring(r.uid);
+    let t1 = "y_t" + r.uid as str;
     let tt = infer(st, tgt);
     let mode = "push";
     let bulk = false;
@@ -8102,8 +8153,8 @@ def gen_opassign_arr(st: EmitSt, node: OpAssign, dropped: bool) -> EmitSt {
         let vt = infer(st, v);
         if ((vt.k == K.tarr || vt.k == K.tarrfix) && types.arr_plus_kind(tt, vt) == "cat") {
             mode = "append";
-            let ta: ArrTy = tt;
-            let va: ArrTy = vt;
+            let ta = tt as ArrTy;
+            let va = vt as ArrTy;
             bulk = types.teq(ta.of, va.of);
         }
     };
@@ -8174,7 +8225,7 @@ def type_on_path(t: Type, path: [Type]) -> bool {
 };
 
 // Root formatting starts a fresh recursion path, as the original public
-// tostring/print entry points did; nested values extend it in the shared walk.
+// as str/print entry points did; nested values extend it in the shared walk.
 def gen_root_tostr_rax(st: EmitSt, t: Type) -> EmitSt {
     if (t.k == K.trec) { gen_rec_str_rax(st, t, lay_of(t, t), []) }
     else if (t.k == K.topt) { gen_opt_str_rax(st, t, []) }
@@ -8194,7 +8245,7 @@ def gen_val_tostr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
     } else if (tk == K.tstr) {
         st
     } else if (tk == K.tarr || tk == K.tarrfix) {
-        let arr: ArrTy = t;
+        let arr = t as ArrTy;
         if (arr.of.k == K.tbyte) { gen_helper1(st, "y_bytes_repr") }
         else { gen_arr_tostr_rax(st, arr.of, path + t) }
     } else if (tk == K.topt) {
@@ -8206,7 +8257,7 @@ def gen_val_tostr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
     } else if (tk == K.tmap) {
         gen_map_repr_rax(st, t, path + t)
     } else {
-        gen_helper1(st, scalar_string_helper(tk))
+        gen_helper1(st, scalar_string_helper(t))
     }
 };
 // acc = acc + <the string in %rax>.
@@ -8231,7 +8282,7 @@ def gen_map_repr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
     let r1 = next_loc(st);
     let r2 = next_loc(st);
     let r3 = next_loc(st);
-    let map: TMap = t;
+    let map = t as TMap;
     st = emit_label(st, r1);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, moff, -1, insn.R_RDX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 8, -1, insn.R_RDX, 64);
@@ -8244,7 +8295,7 @@ def gen_map_repr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, moff, -1, insn.R_RDX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 8, -1, insn.R_RDX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
-    st = elem_load(st, elem_bytes(map.key), insn.R_RDX, insn.R_RCX, insn.R_RAX);
+    st = elem_load(st, map.key, insn.R_RDX, insn.R_RCX, insn.R_RAX);
     if (map.key.k == K.tstr) {
         // The key goes to a slot first: appending the opening quote is a call
         // that leaves its result in %rax, so a key still living there would be
@@ -8263,7 +8314,7 @@ def gen_map_repr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, moff, -1, insn.R_RDX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 16, -1, insn.R_RDX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
-    st = elem_load(st, elem_bytes(map.of), insn.R_RDX, insn.R_RCX, insn.R_RAX);
+    st = elem_load(st, map.of, insn.R_RDX, insn.R_RCX, insn.R_RAX);
     st = gen_val_tostr_rax(st, map.of, path + t);
     st = gen_acc_cat_rax(st, aoff);
     // the counter in place: one instruction, not a load, an inc and a store
@@ -8273,7 +8324,7 @@ def gen_map_repr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
     emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, aoff, -1, insn.R_RAX, 64)
 };
 
-// Array header in %rax -> "[e0, e1, ...]" in %rax, the same form tostring()
+// Array header in %rax -> "[e0, e1, ...]" in %rax, the same form `as str`
 // gives. Slots: [src][acc][i].
 def gen_arr_tostr_rax(st: EmitSt, elty: Type, path: [Type]) -> EmitSt {
     let soff = (st.slots + st.temp + 1) * -8;
@@ -8296,7 +8347,7 @@ def gen_arr_tostr_rax(st: EmitSt, elty: Type, path: [Type]) -> EmitSt {
     st = emit_label(st, r3);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, soff, -1, insn.R_RDX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
-    st = elem_load(st, elem_bytes(elty), insn.R_RDX, insn.R_RCX, insn.R_RAX);
+    st = elem_load(st, elty, insn.R_RDX, insn.R_RCX, insn.R_RAX);
     st = gen_val_tostr_rax(st, elty, path);
     st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
     st = emit_push_slot(st, aoff);
@@ -8322,35 +8373,24 @@ def gen_acc_cat_slot(st: EmitSt, off: long, s: str) -> EmitSt {
 // ── element size ───────────────────────────────────────────────────────
 
 def elem_bytes(t: Type) -> long {
-    if (t.k == K.tbyte) { 1 } else { 8 }
+    if (t.k == K.tint) { (t as TInt).w }
+    else if (t.k == K.tbyte) { 1 } else { 8 }
 };
 
 def arr_elem_bytes(t: Type) -> long {
     if (t.k == K.tarr) {
-        let arr: TOf = t;
+        let arr = t as TOf;
         elem_bytes(arr.of)
     } else if (t.k == K.tarrfix) {
-        let arr: TFix = t;
+        let arr = t as TFix;
         elem_bytes(arr.of)
     }
     else { 8 }
 };
 
-// Width of what a pointer of static type `t` addresses: a *byte points into
-// a packed [byte] block (or at a byte local), so `*p` and `*p = v` move one
-// byte; every other pointee is a full 8-byte slot.
+// The stride of a pointer and the width of its loads and stores agree.
 def ptr_width(t: Type) -> long {
-    if (t.k == K.tptr) {
-        let ptr: TPtr = t;
-        pointee_bytes(ptr.to)
-    } else { 8 }
-};
-
-// Bytes a pointer's target occupies: a sized integer its width, a byte 1,
-// anything else a full slot. Unlike elem_bytes this is not an array element
-// width: [u16] is not a type, so no runtime helper ever sees a 2- or 4-byte one.
-def pointee_bytes(t: Type) -> long {
-    if (t.k == K.tint) { let ti: TInt = t; ti.w } else { elem_bytes(t) }
+    if (t.k == K.tptr) { elem_bytes((t as TPtr).to) } else { 8 }
 };
 
 // `*p` where p is a pointer (its value in %rax): the load into %rax. A sized
@@ -8358,9 +8398,9 @@ def pointee_bytes(t: Type) -> long {
 // swapped, and shifted back down (arithmetic when signed).
 def gen_ptr_load(st: EmitSt, pt: Type) -> EmitSt {
     let to: Type = { k: K.tlong };
-    if (pt.k == K.tptr) { let ptr: TPtr = pt; to = ptr.to; };
+    if (pt.k == K.tptr) { let ptr = pt as TPtr; to = ptr.to; };
     if (to.k == K.tint) {
-        let ti: TInt = to;
+        let ti = to as TInt;
         let signed_load = ti.sg && !ti.be;
         let w = ti.w;
         if (w == 8) {
@@ -8401,10 +8441,10 @@ def gen_ptr_load(st: EmitSt, pt: Type) -> EmitSt {
 def gen_ptr_store(st: EmitSt, pt: Type) -> EmitSt {
     let sw = ptr_width(pt);
     let to: Type = { k: K.tlong };
-    if (pt.k == K.tptr) { let ptr: TPtr = pt; to = ptr.to; };
+    if (pt.k == K.tptr) { let ptr = pt as TPtr; to = ptr.to; };
     let src = insn.R_RAX;
     if (to.k == K.tint) {
-        let ti: TInt = to;
+        let ti = to as TInt;
         if (ti.be) {
             src = insn.R_RDX;
             st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
@@ -8422,26 +8462,31 @@ def gen_ptr_store(st: EmitSt, pt: Type) -> EmitSt {
 // the index register, `dst` the result (all register numbers). Headers are
 // {len, cap, data} with the elements in a separate block, so the data pointer
 // rides through %dst.
-def elem_load(st: EmitSt, esz: long, base: long, idx: long, dst: long) -> EmitSt {
+def elem_load(st: EmitSt, elem: Type, base: long, idx: long, dst: long) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_D_R, base, -1, 1, 16, -1, dst, 64);
-    if (esz == 1) {
-        emit_insn(st, insn.F_MOVZBQ_M_R, dst, idx, 1, 0, -1, dst, 64)
-    } else {
-        emit_insn(st, insn.F_MOV_M_R, dst, idx, 8, 0, -1, dst, 64)
-    }
+    let width = types.int_width(elem);
+    let op = insn.F_MOV_M_R;
+    if (width == 8) { op = insn.F_MOVZBQ_M_R; }
+    else if (width == -8) { op = insn.F_MOVSBQ_M_R; }
+    else if (width == 16) { op = insn.F_MOVZWQ_M_R; }
+    else if (width == -16) { op = insn.F_MOVSWQ_M_R; }
+    else if (width == 32) { op = insn.F_MOVL_M_R; }
+    else if (width == -32) { op = insn.F_MOVSLQ_M_R; };
+    emit_insn(st, op, dst, idx, elem_bytes(elem), 0, -1, dst, width == 32 ? 32 : 64)
+};
+
+def elem_store(st: EmitSt, esz: long, base: long, idx: long, offset: long) -> EmitSt {
+    let op = insn.F_MOV_R_M;
+    if (esz == 1) { op = insn.F_MOVB_R_M; }
+    else if (esz == 2) { op = insn.F_MOVW_R_M; }
+    else if (esz == 4) { op = insn.F_MOVL_R_M; };
+    emit_insn(st, op, insn.R_RDX, 8 * esz, base, idx, idx == -1 ? 1 : esz, offset, -1)
 };
 
 def elem_store_rdx(st: EmitSt, esz: long, base: long, idx: long) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_D_R, base, -1, 1, 16, -1, insn.R_R11, 64);
-    if (esz == 1) {
-        emit_insn(st, insn.F_MOVB_R_M, insn.R_RDX, 8, insn.R_R11, idx, 1, 0, -1)
-    } else {
-        emit_insn(st, insn.F_MOV_R_M, insn.R_RDX, 64, insn.R_R11, idx, 8, 0, -1)
-    }
+    elem_store(st, esz, insn.R_R11, idx, 0)
 };
-
-// Same, for a compile-time-constant index (array literals): fold the
-// offset into the displacement instead of using an index register.
 
 def arr_alloc_size(esz: long, n: long) -> long {
     let b = n * esz;
@@ -8462,7 +8507,7 @@ def gen_dot(st: EmitSt, node: Dot) -> EmitSt {
     let dobj = node.obj;
     let dkey = node.key;
     if (dobj.k == K.narrow) {
-        let nar: Narrow = dobj;
+        let nar = dobj as Narrow;
         let s = infer(st, nar.e);
         if (s.k == K.tunion) { return gen_narrow_field(st, nar, s, dkey); };
     };
@@ -8497,7 +8542,7 @@ def gen_dot(st: EmitSt, node: Dot) -> EmitSt {
 // value; the scan code is gen_map_get's.
 def gen_dot_map(st: EmitSt, obj: Node, dkey: str, ln: long, cl: long) -> EmitSt {
     let idx: Node = { k: K.index, arr: obj, idx: n_str(dkey, ln, cl), line: ln, col: cl };
-    gen_map_get(st, idx, "dot")
+    gen_map_get(st, idx as Index, "dot")
 };
 
 // Field `dkey` of a union value (types.y union_field: every member has
@@ -8588,7 +8633,7 @@ def gen_dot_rec(st: EmitSt, dobj: Node, dkey: str, t: Type) -> EmitSt {
 def rec_field_idx(t: Type, key: str) -> long {
     let idx = -1;
     if (t.k == K.trec) {
-        let rec: TRec = t;
+        let rec = t as TRec;
         let fs: [Field] = rec.fields;
         idx = rec_slot(fs, key);
     } else if (t.k == K.tmap) {
@@ -8614,7 +8659,7 @@ def gen_map_field(st: EmitSt, node: Call, name: str) -> EmitSt {
 // keys. A byte or bool key has at most 256 or 2 distinct values, which the
 // inline scan covers in a few compares; those maps stay on it.
 def map_key_of(t: Type) -> Type {
-    let mt: TMap = unfold(t);
+    let mt = unfold(t) as TMap;
     mt.key
 };
 
@@ -8639,7 +8684,7 @@ def gen_map_find(st: EmitSt, node: Call) -> EmitSt {
     let m = args[0];
     let ln = node.line;
     let cl = node.col;
-    let mt: TMap = unfold(infer(st, m));
+    let mt = unfold(infer(st, m)) as TMap;
     let pushed: [Node] = [];
     pushed += map_field(m, "keys", ln, cl);
     pushed += map_field(m, "zidx", ln, cl);
@@ -8654,7 +8699,7 @@ def gen_map_note(st: EmitSt, node: Call) -> EmitSt {
     let m = args[0];
     let ln = node.line;
     let cl = node.col;
-    let mt: TMap = unfold(infer(st, m));
+    let mt = unfold(infer(st, m)) as TMap;
     let pushed: [Node] = [];
     pushed += map_field(m, "keys", ln, cl);
     pushed += map_field(m, "zidx", ln, cl);
@@ -8671,7 +8716,7 @@ def rec_field_type(t: Type, key: str) -> Type {
         let ms = types.members(t);
         if (len(ms) > 0) { ft = rec_field_type(ms[0], key); }
     } else if (t.k == K.trec) {
-        let rec: TRec = t;
+        let rec = t as TRec;
         let fs: [Field] = rec.fields;
         for i in 0..len(fs) {
             let f = fs[i];
@@ -8726,8 +8771,7 @@ def gen_array_esz(st: EmitSt, node: ArrLit, esz: long, ety: Type) -> EmitSt {
                 : emit_insn(st, insn.F_MOV_I_D, im, insn.R_R11, -1, 1, k * 8, -1, 0);
         } else {
             st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
-            st = esz == 1 ? emit_insn(st, insn.F_MOVB_R_D, insn.R_RDX, 8, insn.R_R11, -1, 1, k, -1)
-                : emit_insn(st, insn.F_MOV_R_D, insn.R_RDX, 64, insn.R_R11, -1, 1, k * 8, -1);
+            st = elem_store(st, esz, insn.R_R11, -1, k * esz);
         };
         k = k - 1;
     };
@@ -8760,7 +8804,7 @@ def gen_push(st: EmitSt, node: Call) -> EmitSt {
     let ptypes: [Type] = [];
     ptypes += type_node({ k: K.tnone });
     ptypes += store_elem_type(pat, pesz);
-    st = gen_push_args_as(st, node.args, ptypes);
+    st = gen_push_args_as(st, node, ptypes);
     st = emit_push_imm(st, pesz);
     gen_runtime_call(st, "y_arr_push", (len(node.args) * 8 + 8))
 };
@@ -8771,7 +8815,7 @@ def gen_push(st: EmitSt, node: Call) -> EmitSt {
 def gen_push_all(st: EmitSt, node: Call) -> EmitSt {
     let pargs: [Node] = node.args;
     let pesz = arr_elem_bytes(infer(st, pargs[0]));
-    st = gen_push_args_as(st, node.args, []);
+    st = gen_push_args_as(st, node, []);
     st = emit_push_imm(st, pesz);
     st = gen_runtime_call(st, "y_arr_extend", 24);
     mark_pf_arr(st, arr_elem_of(infer(st, pargs[0])))
@@ -8810,7 +8854,7 @@ def gen_is_some(st: EmitSt, node: Call) -> EmitSt {
     let args: [Node] = node.args;
     if (is_map_read(st, args[0])) {
         // is_some(m[k]): the key scan decides, nothing is boxed
-        gen_map_get(st, args[0], "has")
+        gen_map_get(st, args[0] as Index, "has")
     } else {
         st = gen(st, args[0]);
         emit_bool(st)
@@ -8821,7 +8865,7 @@ def gen_unwrap(st: EmitSt, node: Call) -> EmitSt {
     let args: [Node] = node.args;
     if (is_map_read(st, args[0])) {
         // m[k]!: the entry's value itself, nothing is boxed
-        gen_map_get(st, args[0], "val")
+        gen_map_get(st, args[0] as Index, "val")
     } else {
         st = gen(st, args[0]);
         st = emit_jz(st, lbl_new("y_opt_unwrap"));
@@ -8848,7 +8892,7 @@ def gen_prepend(st: EmitSt, node: Call) -> EmitSt {
     let ptypes: [Type] = [];
     ptypes += type_node({ k: K.tnone });
     ptypes += store_elem_type(pat, pesz);
-    st = gen_push_args_as(st, node.args, ptypes);
+    st = gen_push_args_as(st, node, ptypes);
     st = emit_push_imm(st, pesz);
     gen_runtime_call(st, "y_arr_prepend", (len(node.args) * 8 + 8))
 };
@@ -8867,6 +8911,23 @@ def gen_byte_at(st: EmitSt, node: Call) -> EmitSt {
     st = emit_insn(st, insn.F_CMP_M_R, insn.R_RCX, -1, 1, 0, -1, insn.R_RAX, 64);
     st = emit_insn(st, insn.F_JGE_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
     emit_insn(st, insn.F_MOVZBQ_M_R, insn.R_RCX, insn.R_RAX, 1, 8, -1, insn.R_RAX, 64)
+};
+
+// Select one stack-ABI helper statically. Only the chosen arguments are
+// converted; no intermediate comparison or repeated evaluation of x.
+def gen_numeric(st: EmitSt, node: Call, name: str) -> EmitSt {
+    let t = infer_numeric(st, node);
+    let prefix = "y_num_";
+    if (types.unsigned_word(t)) {
+        if (name == "abs") { return gen(st, node.args[0]); };
+        prefix = "y_num_u";
+    } else if (t.k == K.tfloat) { prefix = "y_num_f"; }
+    else if (t.k == K.tbigint) { prefix = "y_bigint_"; };
+    foreach (arg in node.args) {
+        st = gen_as(st, arg, t);
+        st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    };
+    gen_runtime_call(st, prefix + name, 8 * len(node.args))
 };
 
 def gen_mod(st: EmitSt, node: Call) -> EmitSt {
@@ -8910,51 +8971,68 @@ def gen_chr(st: EmitSt, node: Call) -> EmitSt {
     gen_runtime_call(st, "y_str_chr", 8)
 };
 
-// tolong(x): a str is parsed by the runtime, a float is truncated by the
-// runtime too -- y_f2l, which checks the range, because a float with no long
-// answer should say so rather than arrive as the machine's "integer indefinite"
-// value. The static type picks the arm, so neither costs a test at run time.
-def gen_tolong(st: EmitSt, node: Call) -> EmitSt {
-    let targs: [Node] = node.args;
-    let t = infer(st, targs[0]);
-    let lbl = if (t.k == K.tfloat) { "y_f2l" }
-    else if (t.k == K.tbigint) { "y_bigint_to_long" }
-    else { "y_str_tolong" };
-    st = gen_push_args(st, node.args);
-    gen_runtime_call(st, lbl, 8)
-};
-
-// tofloat(x): a str is parsed; a long is widened, which is one instruction and
-// no call -- the emitter already knows how, because it is the only coercion the
-// language has. So this arm exists for the symmetry of the pair, not because it
-// needs to.
-def gen_tofloat(st: EmitSt, node: Call) -> EmitSt {
-    let targs: [Node] = node.args;
-    let a0 = targs[0];
-    let t = infer(st, a0);
-    if (t.k == K.tlong) {
-        st = gen(st, a0);
-        st = emit_insn(st, insn.F_CVTSI2SD_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
-        // tofloat answers an OPTION now, so the widened value is boxed the same
-        // way some(v) is: a pointer with the value at offset 0. A bigint
-        // conversion is already boxed by its runtime helper.
-        gen_box_rax(st)
-    } else if (t.k == K.tbigint) {
-        st = gen_push_args(st, node.args);
-        gen_runtime_call(st, "y_bigint_to_float", 8)
+// The argument is evaluated once before dispatch. Helpers returning options
+// already own the box; infallible checked conversions box only at the end.
+def gen_conversion(st: EmitSt, node: Narrow) -> EmitSt {
+    let src = infer(st, node.e);
+    let from = types.unfold(src);
+    let dest = types.unfold(node.typ);
+    let checked = node.k == K.convert;
+    st = gen(st, node.e);
+    if (from.k == K.tunion && !union_within(from, dest)
+        && (dest.k != K.tstr || (checked && types.union_member(from, dest).k != K.tnone))) {
+        if (!checked) { return gen_convert(st, src, node.typ, true); };
+        let done = next_loc(st);
+        st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+        st = gen_tag_in(st, cast_members(from, dest), from);
+        st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
+        st = emit_jz(st, done);
+        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0);
+        st = gen_convert(st, src, node.typ, false);
+        st = gen_box_rax(st);
+        return emit_label(st, done);
+    };
+    let width = types.int_width(dest);
+    let word = types.int_width(from);
+    if (dest.k == K.tstr) {
+        st = gen_root_tostr_rax(st, src);
+    } else if (dest.k == K.tunion) {
+        st = gen_convert(st, src, node.typ, false);
+    } else if (from.k == K.tstr) {
+        if (dest.k == K.tfloat) { return gen_helper1(st, "y_str_tofloat"); };
+        if (dest.k == K.tbigint) { return gen_helper1(st, "y_parse_bigint"); };
+        if (width == -64) { return gen_helper1(st, "y_str_tolong"); };
+        return gen_width_helper(st, "y_parse_int", width);
+    } else if (width != 0 && word != 0) {
+        if (checked && !types.tcompat(from, dest)) {
+            st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+            st = emit_push_imm(st, word == 64 ? 1 : 0);
+            st = emit_push_imm(st, width);
+            return gen_runtime_call(st, "y_check_int", 24);
+        };
+        if (!types.tcompat(from, dest)) { st = gen_int_cast(st, width); };
+    } else if (width != 0 && from.k == K.tfloat) {
+        return gen_width_helper(st, checked ? "y_check_float_int" : "y_cast_float_int", width);
+    } else if (width != 0 && from.k == K.tbigint) {
+        return gen_width_helper(st, checked ? "y_check_bigint_int" : "y_cast_bigint_int", width);
+    } else if (dest.k == K.tfloat && from.k == K.tbigint) {
+        return gen_helper1(st, checked ? "y_check_bigint_float" : "y_cast_bigint_float");
+    } else if (checked && dest.k == K.tfloat && (word == -64 || word == 64)) {
+        return gen_width_helper(st, "y_check_int_float", word == 64 ? 1 : 0);
+    } else if (checked && dest.k == K.tbigint && from.k == K.tfloat) {
+        return gen_helper1(st, "y_check_float_bigint");
     } else {
-        st = gen_push_args(st, node.args);
-        gen_runtime_call(st, "y_str_tofloat", 8)
-    }
+        st = gen_conv(st, from, dest);
+    };
+    if (checked) { gen_box_rax(st) } else { st }
 };
 
-def gen_tostring(st: EmitSt, node: Call) -> EmitSt {
-    let args: [Node] = node.args;
-    let t = infer(st, args[0]);
-    st = gen(st, args[0]);
-    gen_root_tostr_rax(st, t)
+def gen_width_helper(st: EmitSt, name: str, width: long) -> EmitSt {
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = emit_push_imm(st, width);
+    gen_runtime_call(st, name, 16)
 };
+
 def gen_fmt(st: EmitSt, node: Call) -> EmitSt {
     let fargs: [Node] = node.args;
     let a0 = fargs[0];
@@ -8963,11 +9041,10 @@ def gen_fmt(st: EmitSt, node: Call) -> EmitSt {
     // only keeps the emitter from casting a member it does not hold.
     let sp = types.leaf_of(fargs[1]);
     let spec: str = if (sp == none) { "" } else { sp !.v };
-    let ts = n_call1("tostring", a0, node.line, node.col);
+    let t = infer(st, a0);
     if (spec == "") {
-        gen_tostring(st, ts)
+        gen_root_tostr_rax(gen(st, a0), t)
     } else {
-        let t = infer(st, a0);
         let f = types.fmt_spec(spec);
         let kind = types.fmt_kind(t);
         let ty = f.ty;
@@ -8976,13 +9053,13 @@ def gen_fmt(st: EmitSt, node: Call) -> EmitSt {
         }
         let code = fmt_code(f, kind, ty);
         if (ty == 's') {
-            st = gen_tostring(st, ts);
+            st = gen_root_tostr_rax(gen(st, a0), t);
             st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
             st = fmt_push(st, code);
             st = fmt_push(st, f.width);
             st = fmt_push(st, f.prec);
             gen_runtime_call(st, "y_fmt_s", 32)
-        } else if (['d', 'x', 'X', 'o', 'b', 'c'].index(ty) >= 0) {
+        } else if (['d', 'x', 'X', 'o', 'b', 'c'].index(ty as byte) >= 0) {
             st = gen_push_value(st, a0);
             st = fmt_push(st, code);
             st = fmt_push(st, f.width);
@@ -9052,17 +9129,11 @@ def gen_join(st: EmitSt, node: Call) -> EmitSt {
     let jargs: [Node] = node.args;
     let at: Type = infer(st, jargs[0]);
     let eltyp: Type = type_node({ k: K.tunk });
-    if (at.k == K.tarr) { let arr: TOf = at; eltyp = arr.of; }
-    if (at.k == K.tarrfix) { let arr: TFix = at; eltyp = arr.of; }
+    if (at.k == K.tarr) { let arr = at as TOf; eltyp = arr.of; }
+    if (at.k == K.tarrfix) { let arr = at as TFix; eltyp = arr.of; }
     let ek = eltyp.k;
-    if (ek == K.tlong) {
-        gen_join_conv(st, node, "y_long_tostr", 8)
-    } else if (ek == K.tbyte) {
-        gen_join_conv(st, node, "y_long_tostr", 1)
-    } else if (ek == K.tbool) {
-        gen_join_conv(st, node, "y_bool_tostr", 8)
-    } else if (ek == K.tfloat) {
-        gen_join_conv(st, node, "y_float_tostr", 8)
+    if (ek == K.tlong || ek == K.tint || ek == K.tbyte || ek == K.tbool || ek == K.tfloat || ek == K.tbigint) {
+        gen_join_conv(st, node, eltyp)
     } else {
         st = gen_push_args(st, node.args);
         gen_runtime_call(st, "y_str_join", 16)
@@ -9070,7 +9141,7 @@ def gen_join(st: EmitSt, node: Call) -> EmitSt {
 };
 
 // Slots: [src][dst][i]. Builds dst = [tostr(src[0]), ...] then joins it.
-def gen_join_conv(st: EmitSt, node: Call, tostr_fn: str, esz: long) -> EmitSt {
+def gen_join_conv(st: EmitSt, node: Call, elem: Type) -> EmitSt {
     let soff = (st.slots + st.temp + 1) * -8;
     let doff = (st.slots + st.temp + 2) * -8;
     let ioff = (st.slots + st.temp + 3) * -8;
@@ -9097,9 +9168,9 @@ def gen_join_conv(st: EmitSt, node: Call, tostr_fn: str, esz: long) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, soff, -1, insn.R_RDX, 64);
     st = emit_insn(st, insn.F_MOV_0_R, insn.R_RDX, -1, 1, -1, -1, insn.R_RCX, 64);
     st = emit_slot_bound(st, ioff, r2);
-    st = elem_load(st, esz, insn.R_RDX, insn.R_RAX, insn.R_RCX);
+    st = elem_load(st, elem, insn.R_RDX, insn.R_RAX, insn.R_RCX);
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-    st = gen_runtime_call(st, tostr_fn, 8);
+    st = gen_runtime_call(st, scalar_string_helper(elem), 8);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, doff, -1, insn.R_RDX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 16, -1, insn.R_RDX, 64);
@@ -9172,7 +9243,7 @@ def gen_heap_used(st: EmitSt, node: Call) -> EmitSt {
 def gen_sync_new(st: EmitSt, node: Call) -> EmitSt {
     let ln = node.line;
     let cl = node.col;
-    let callee: Leaf = node.callee;
+    let callee = node.callee as Leaf;
     let keys: [str] = [];
     let vals: [Node] = [];
     if (callee.v == "mutex") {
@@ -9267,7 +9338,7 @@ def gen_store(st: EmitSt, node: Store) -> EmitSt {
     let spt = infer(st, node.p);
     let sw = ptr_width(spt);
     let sto: Type = type_node({ k: K.tnone });
-    if (sw == 8 && spt.k == K.tptr) { let ptr: TPtr = spt; sto = types.pointee_value(ptr.to); }
+    if (sw == 8 && spt.k == K.tptr) { let ptr = spt as TPtr; sto = types.pointee_value(ptr.to); }
     st = gen_push_value(st, node.p);
     st = gen_as(st, node.v, sto);
     st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
@@ -9335,7 +9406,7 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
     // capturing_defs): bind its own name to this body, so a call by name
     // passes the record along (gen_direct) and a value is the record.
     if (selfname != "") {
-        let func_node: Func = func;
+        let func_node = func as Func;
         f = env_define(f, selfname, SK.func, 0, label, "", func_type_in(st, func_node));
     }
     // bind params. Caller pushes args left-to-right, so the LAST arg sits
@@ -9358,7 +9429,7 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
             if (c < len(captypes)) {
                 ct = captypes[c];
             }
-            f = env_define(f, cn, SK.capture, cloff, -1, tostring(c), ct);
+            f = env_define(f, cn, SK.capture, cloff, -1, c as str, ct);
         });
     };
     // Captured parameters (and the own name) move into their cells
@@ -9569,7 +9640,7 @@ def top_name_in(s: Node, origin: Origin) -> str {
 // bound to a function literal; both hoist -- or "" (rename.y rn_decl_name).
 def top_def_name(s: Node) -> str {
     if (s.k == K.decl) {
-        let decl: Decl = s;
+        let decl = s as Decl;
         top_def_name_go(decl)
     } else {
         ""
@@ -9596,7 +9667,7 @@ def global_decls(stmts: [Node]) -> [Node] {
     stmts.foreach((e) => {
         let s: Node = e;
         if (s.k == K.decl) {
-            let decl: Decl = s;
+            let decl = s as Decl;
             if (decl.kind == "def") { }
             else if (decl.v.k == K.func) { }
             else { out += decl; };
@@ -9613,7 +9684,7 @@ def global_entries(st: EmitSt, gdecls: [Node], gbase: long) -> [Sym] {
     let f: EmitSt = { ...st, ir: [], txt: [], fuid: 0, loc: 1, env: [], slots: 0, temp: 0, self_label: -1, end_label: -1 };
     let out: [Sym] = [];
     gdecls.foreach((e, i) => {
-        let d: Decl = e;
+        let d = e as Decl;
         let gn = decl_name(d);
         let t: Type = decl_type(d);
         if (t.k == K.tnone) {
@@ -9624,11 +9695,11 @@ def global_entries(st: EmitSt, gdecls: [Node], gbase: long) -> [Sym] {
         // a target-independent pack. Keep the byte count in the
         // internal symbol so cached units carry their own BSS layout.
         if (gbase == 0 && res_target == "linux" && !target_is_aarch64() && t.k == K.tarrfix && d.v.k == K.arrrep) {
-            let a: TFix = t;
-            let rep: ArrRep = d.v;
+            let a = t as TFix;
+            let rep = d.v as ArrRep;
             if (a.of.k == K.tbyte && a.n > 0 && a.n == rep.n && rep.v.k == K.num && imm_lit(rep.v) == 0) {
                 let space = arr_header_size() + ((arr_alloc_size(1, a.n) + 7) & -8);
-                lbl = "yg_buf" + tostring(space) + "_" + lbl;
+                lbl = "yg_buf" + space as str + "_" + lbl;
             };
         };
         out += { name: gn, label: lbl, typ: t };
@@ -9753,7 +9824,7 @@ def phase_end(times: [Timing], name: str, t0: long, h0: long) -> { times: [Timin
 };
 
 // ── compilation units ──────────────────────────────────────────────────
-type DflCode = { name: str, vals: [str] };
+type DflCode = { name: str, params: [str], vals: [str] };
 type Externs = { ext: [Sym], dfl: [Dfl], pkgs: [str], inits: [str], argv: bool, tys: [str], fx: [str], init_fx: [str] };
 
 // No externs at all (a std unit compiled on its own).
@@ -9791,6 +9862,7 @@ def std_drop_exports(src: str, public: [str]) -> str {
             let line = src[start:i];
             let t = trim(line);
             if (dropping || t.starts_with("export ")) {
+                if (!dropping) { public += ""; };
                 let comment = index_of(t, "//");
                 if (comment >= 0) { t = t[:comment]; };
                 let start_name = if (dropping) { 0 } else { index_of(t, "{") + 1 };
@@ -9846,12 +9918,14 @@ def std_lib_deps(name: str) -> [str] {
         ["sort"]
     } else if (name == "img") {
         ["zlib", "fs", "io", "path"]
+    } else if (name == "draw") {
+        ["img", "math"]
     } else if (name == "audio") {
         ["math", "fs", "io", "path"]
     } else if (name == "snd") {
         ["fs", "ipc", "math", "audio", "io", "net", "env"]
     } else if (name == "gui") {
-        ["fs", "ipc", "io", "net", "env"]
+        ["fs", "ipc", "io", "net", "env", "img"]
     } else if (name == "ipc" || name == "http_server") {
         ["net", "io"]
     } else if (name == "x509") {
@@ -9884,7 +9958,7 @@ def std_lib_names() -> [str] {
     ["math", "sort", "collections", "algo", "zlib", "io", "path", "fs", "env", "process",
      "json", "img", "audio", "net", "ipc", "snd", "struct", "crypto", "bigint", "x509", "tls", "url", "http_server",
      "http", "regex", "random", "utf8", "args", "test", "tui", "kmem", "yfs",
-     "fd", "kernel", "memstat", "gui", "web"]
+     "fd", "kernel", "memstat", "gui", "web", "draw"]
 };
 
 // Std units that have a NAME.TARGET.y variant (S14), as [unit, target]
@@ -10044,6 +10118,7 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
     let nolines: [long] = [];
     let ssrc = raw;
     let imports: [str] = [];
+    let scope = import_empty();
     let pkgs: [str] = [];
     let sstd: [str] = [];
     let ogen: [bool] = [];
@@ -10053,6 +10128,7 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
         res_in_std = false;
         ssrc = nr.src;
         imports = nr.imports;
+        scope = nr.origin.scope;
         pkgs = nr.pkgs;
         sstd = nr.std;
         ogen = nr.ogen;
@@ -10062,14 +10138,18 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
     if (len(sstd) > 0) { xt = unit_externs(prev, sstd, [], pkgs); };
     let mods: [str] = [""];
     if (std_lib_index(name) >= 0) { mods = [name]; };
-    let r = compile_unit(ast, imports, { files: [path], nuser: 1, file: nolines, line: nolines, mods: mods }, true, 0, name, std_unit_base(name), xt, ogen);
+    let r = compile_unit(ast, imports, { files: [path], nuser: 1, file: nolines, line: nolines, mods: mods, scope: scope }, true, 0, name, std_unit_base(name), xt, ogen);
     if (!r.ok) {
         r.errors.foreach((e) => {
-            puts("ycc: internal error: " + path + ":" + tostring(e.line) + ":" + tostring(e.col) + ": " + e.msg + "\n");
+            puts("ycc: internal error: " + path + ":" + e.line as str + ":" + e.col as str + ": " + e.msg + "\n");
         });
         exit(1);
     }
-    let u = r.unit;
+    unit_public(r.unit, public);
+    r.unit
+};
+
+def unit_public(u: Unit, public: [str]) -> void {
     if (len(public) > 0) {
         // Effects are positional: keep them paired with each published name.
         let visible: [Sym] = [];
@@ -10078,21 +10158,28 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
             let sym = u.exports[i];
             let key = sym.name;
             if (key.ends_with("#o")) { key = key[:len(key) - 2]; };
-            if (key in public) { visible += sym; effects += u.fx[i]; };
+            if (key in public || parser.method_key(key) != "" || key.starts_with("#convert#")) {
+                visible += sym;
+                effects += u.fx[i];
+            };
         };
         let defaults: [DflCode] = [];
-        foreach (d in u.dfl) { if (d.name in public) { defaults += d; }; };
+        foreach (d in u.dfl) {
+            if (d.name in public || parser.method_key(d.name) != "") { defaults += d; };
+        };
         let aliases: [str] = [];
         foreach (a in u.tys) {
-            let key = a[len(name) + 1:index_of(a, "\n")];
+            let key = a[len(u.name) + 1:index_of(a, "\n")];
             if (key in public) { aliases += a; };
         };
+        // Preserve an initializer's lifetime effects when the last symbol
+        // that would carry them was made private.
+        if (len(visible) == 0 && u.init != "" && len(u.fx) > 0) { effects += u.fx[0]; };
         u.exports = visible;
         u.fx = effects;
         u.dfl = defaults;
         u.tys = aliases;
     };
-    u
 };
 
 // The name a renamed top-level def was written with, or "" for one a
@@ -10146,17 +10233,12 @@ def unit_exports(stmts: [Node], hdefs: [FnDef], fns: [Sym]) -> [Sym] {
 type UnitRes = { ok: bool, errors: [Diag], warnings: [Diag], times: [Timing], unit: Unit };
 
 def unit_prep(xt: Externs) {
-    if (len(xt.tys) > 0) {
-        let seeds: [Field] = [];
-        let si = 0;
-        while (si < len(xt.tys)) {
-            let item = xt.tys[si];
-            let nl = index_of(item, "\n");
-            seeds += { name: item[:nl], opt: false, typ: tdecode(item[nl + 1:]) };
-            si = si + 1;
-        };
-        rename.rn_types_seed_set(seeds, xt.ext);
+    let seeds: [Field] = [];
+    foreach (item in xt.tys) {
+        let nl = index_of(item, "\n");
+        seeds += { name: item[:nl], opt: false, typ: tdecode(item[nl + 1:]) };
     };
+    rename.rn_types_seed_set(seeds, xt.ext);
 };
 
 // Report each allocation the program repeats with nothing to free it
@@ -10173,14 +10255,14 @@ def set_allow_raw(on: bool) -> void { allow_raw = on; };
 def raw_operation(node: Node) -> str {
     if (node.k == K.addr || node.k == K.deref || node.k == K.store) { return "raw pointer access"; };
     if (node.k == K.decl) {
-        let decl: Decl = node;
+        let decl = node as Decl;
         if (decl.kind == "native") { return "assembly declarations"; };
         if (runtime_base(decl.name) != "") { return "runtime label overrides"; };
     };
     if (node.k == K.call) {
-        let call: Call = node;
+        let call = node as Call;
         if (call.callee.k == K.id) {
-            let id: Leaf = call.callee;
+            let id = call.callee as Leaf;
             if (id.v in ["syscall", "os_call", "ptr_from", "ptr_addr", "jmp_at"]) { return "'" + id.v + "'"; };
         };
     };
@@ -10208,17 +10290,19 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     dbg_lines = debug;
     dbg_file = origin.file;
     dbg_line = origin.line;
+    import_begin(origin.scope, origin.file, origin.mods);
     let ext = xt.ext;
     let inits = xt.inits;
     unit_prep(xt);
     let times: [Timing] = [];
     let pt = clock_us();
     let ph = heap_used();
-    let ast2: Block = strip_ns(ast, imports);
+    let ast2 = strip_ns(ast, imports) as Block;
     let pr = phase_end(times, "strip_ns", pt, ph);
     times = pr.times; pt = pr.t; ph = pr.h;
     // Static name resolution: every binding gets a unique name, so neither
     // the checker nor the emitter deals with scopes or shadowing.
+    rename.rn_set_unit(name);
     let ast3: Block = rename.rename_program_x(ast2, xt.dfl, origin.file, origin.mods, imports, xt.pkgs);
     if (dump_stage == "renamed" && len(name) == 0) {
         dumper.dump_renamed(ast3);
@@ -10229,14 +10313,14 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let out_types: [str] = [];
     let ots = rename.rn_types_out_get();
     let oi = 0;
-    while (oi < len(ots)) {
+    while (name != "" && oi < len(ots)) {
         // A unit's own aliases come back bare when it has no module namespace of
         // its own (the four core units, whose defs must stay bare): qualify them
         // here, so rt's `YBig` publishes as `rt.YBig`, which is how a dependent
         // module's source refers to it.
         let tn = ots[oi].name;
         if (index_of(tn, ".") < 0) { tn = name + "." + tn; };
-        out_types += tn + "\n" + tcode(ots[oi].typ);
+        if (tn.starts_with(name + ".")) { out_types += tn + "\n" + tcode(ots[oi].typ); };
         oi = oi + 1;
     };
     pr = phase_end(times, "rename", pt, ph);
@@ -10314,7 +10398,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let gdecls = global_decls(ast3.stmts);
         let gnames: [str] = [];
         gdecls.foreach((e) => {
-            let gdecl: Decl = e;
+            let gdecl = e as Decl;
             gnames += decl_name(gdecl);
         });
         // The externs, and the init functions `_start` calls (by their
@@ -10434,23 +10518,24 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         pr = phase_end(times, "emit_fns", pt, ph);
         times = pr.times; pt = pr.t; ph = pr.h;
         let exports = unit_exports(ast3.stmts, hdefs, st.fns.syms);
+        if (len(name) > 0) { types.converter_exports(exports, st.fns.syms); };
         let udfl: [DflCode] = [];
         if (pkg_base(base)) {
             exports = pkg_exports(exports, gl);
-            udfl = unit_dfl(ast2.stmts, origin);
+            udfl = unit_dfl(ast2.stmts, origin, name);
         }
         let main_stmts: [Node] = [];
         let noargs: [Node] = [];
         inits.foreach((e) => {
             let cl: str = e;
-            let call: Call = { k: K.call, callee: { k: K.id, v: cl, line: 0, col: 0 }, args: noargs, line: 0, col: 0 };
+            let call: Call = { k: K.call, callee: { k: K.id, v: cl, line: 0, col: 0 }, args: noargs, names: [], order: [], line: 0, col: 0 };
             main_stmts += call;
         });
         let pstmts: [Node] = ast3.stmts;
         pstmts.foreach((e) => {
             let s: Node = e;
             if (s.k == K.decl) {
-                let decl: Decl = s;
+                let decl = s as Decl;
                 if (decl.kind == "def") {
                     if (name_in(capdefs, decl.name)) {
                         main_stmts += decl;
@@ -10633,34 +10718,30 @@ def pkg_exports(xs: [Sym], gl: [Sym]) -> [Sym] {
     out
 };
 
-// The parameter defaults of a unit's top-level defs, by the names they
-// were written with (see Unit): a later def of a name replaces an
-// earlier one's.
-def unit_dfl(stmts: [Node], origin: Origin) -> [DflCode] {
+// Parameter names and defaults, before rename turns names into locals.
+// The last declaration of each binding supplies its public signature.
+def unit_dfl(stmts: [Node], origin: Origin, name: str) -> [DflCode] {
     let out: [DflCode] = [];
+    let index = parser.nameix_new(32);
+    let prefix = name + ".";
     stmts.foreach((el) => {
         let s: Node = el;
         let nm = top_name_in(s, origin);
         // A library unit is compiled with its own namespace (see std_compile),
         // so a def of its own comes back qualified (`fs.write_file`) while the
-        // export -- and so the default's key -- is the bare name. Strip our own
-        // namespaces; a name of an IMPORTED module stays skipped below.
-        let mi = 0;
-        while (mi < len(origin.mods)) {
-            let om = origin.mods[mi];
-            if (len(om) > 0 && nm[:len(om) + 1] == om + ".") { nm = nm[len(om) + 1:]; };
-            mi = mi + 1;
-        };
+        // export -- and so the default's key -- is the bare name. Never
+        // borrow another module's names for an unrelated local declaration.
+        if (nm.starts_with(prefix)) { nm = nm[len(prefix):]; };
         if (len(nm) > 0 && index_of(nm, ".") < 0) {
-            let keep: [DflCode] = [];
-            out.foreach((d) => {
-                if (d.name != nm) { keep += d; }
-            });
-            let decl: Decl = s;
-            let func: Func = decl.v;
-            let vals = dfl_codes(func);
-            if (len(vals) > 0) { keep += { name: nm, vals: vals }; }
-            out = keep;
+            let decl = s as Decl;
+            let func = decl.v as Func;
+            let sig: DflCode = { name: nm, params: func.params, vals: dfl_codes(func) };
+            let at = parser.nameix_get(index, nm);
+            if (at >= 0) { out[at] = sig; }
+            else {
+                parser.nameix_put(index, nm, len(out));
+                out += sig;
+            };
         }
     });
     out
@@ -10669,15 +10750,11 @@ def unit_dfl(stmts: [Node], origin: Origin) -> [DflCode] {
 // A def's parameter defaults (rename.y rn_note_defaults) as lit_codes,
 // or [] when it has none.
 def dfl_codes(func: Func) -> [str] {
-    let dv: [Node] = func.defs;
     let out: [str] = [];
-    let any = false;
-    dv.foreach((d) => {
-        let dk: long = d.k;
-        if (dk != K.void) { any = true; }
-        out += lit_code(d);
-    });
-    if (any) { out } else { let nd: [str] = []; nd }
+    if (func.defs.some((d) => d.k != K.void)) {
+        foreach (d in func.defs) { out += lit_code(d); };
+    };
+    out
 };
 
 // A parameter default as text: `v` none, `o` optional, else a kind
@@ -10686,11 +10763,11 @@ def lit_code(d: Node) -> str {
     let k: long = d.k;
     if (k == K.void) { "v" }
     else if (k == K.optarg) { "o" }
-    else if (k == K.num) { let leaf: Leaf = d; "n" + lit_text(leaf) }
-    else if (k == K.str) { let leaf: Leaf = d; "s" + lit_text(leaf) }
-    else if (k == K.bool) { let leaf: Leaf = d; "b" + lit_text(leaf) }
-    else if (k == K.char) { let leaf: Leaf = d; "c" + lit_text(leaf) }
-    else { let un: Un = d; "-" + lit_neg_text(un) }
+    else if (k == K.num) { let leaf = d as Leaf; "n" + lit_text(leaf) }
+    else if (k == K.str) { let leaf = d as Leaf; "s" + lit_text(leaf) }
+    else if (k == K.bool) { let leaf = d as Leaf; "b" + lit_text(leaf) }
+    else if (k == K.char) { let leaf = d as Leaf; "c" + lit_text(leaf) }
+    else { let un = d as Un; "-" + lit_neg_text(un) }
 };
 
 def lit_text(d: Leaf) -> str {
@@ -10698,7 +10775,7 @@ def lit_text(d: Leaf) -> str {
 };
 
 def lit_neg_text(d: Un) -> str {
-    let e: Leaf = d.e;
+    let e = d.e as Leaf;
     e.v
 };
 
@@ -10729,7 +10806,7 @@ def link_locs(b: str, off: long) -> str {
             let p: str = parts[i];
             if (dbg_lines) {
                 let sp = index_of(p, " ");
-                out += "\n.loc " + tostring(leading_long(p[:sp]) + off) + p[sp:];
+                out += "\n.loc " + (leading_long(p[:sp]) + off) as str + p[sp:];
             } else {
                 let nl = index_of(p, "\n");
                 if (nl >= 0) { out += p[nl:]; }
@@ -10766,7 +10843,7 @@ def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str
                 } else {
                     texts = (asm.labmap_put(texts, text, 1, len(win))).map;
                     win += lbl;
-                    pieces += lbl + ":\n.quad " + tostring(pair[1]) + "\n.string \"" + text + "\"\n";
+                    pieces += lbl + ":\n.quad " + pair[1] as str + "\n.string \"" + text + "\"\n";
                 };
             }
         } else {
@@ -11432,18 +11509,18 @@ def link_text(parts: [LinkPart]) -> str {
 // ── the std pack and package objects ──────────────────────────────────
 
 def pack_version() -> str {
-    "ycc-std-pack 13\n"
+    "ycc-std-pack 14\n"
 };
 
 def pack_put(out: [str], s: str) -> [str] {
-    out += tostring(len(s));
+    out += len(s) as str;
     out += ":";
     out += s;
     out
 };
 
 def pack_strs(out: [str], xs: [str]) -> [str] {
-    out = pack_put(out, tostring(len(xs)));
+    out = pack_put(out, len(xs) as str);
     xs.foreach((e) => {
         out = pack_put(out, e);
     });
@@ -11453,7 +11530,7 @@ def pack_strs(out: [str], xs: [str]) -> [str] {
 // A list of lists (a unit's bodies' raw lines): each item a count and its
 // own items, so a reader walks one body's lines without another's.
 def pack_strss(out: [str], xss: [[str]]) -> [str] {
-    out = pack_put(out, tostring(len(xss)));
+    out = pack_put(out, len(xss) as str);
     xss.foreach((e) => {
         out = pack_strs(out, e);
     });
@@ -11629,9 +11706,15 @@ def tcode(t: Type) -> str {
 
 def tcode_go(out: [str], t: Type) -> [str] {
     let k: long = t.k;
+    // A declaration identity is interface metadata, not a layout or a
+    // runtime type tag. Recursive references carry it on the unfolded type.
+    if (k != K.tref) {
+        let identity = types.type_identity(t);
+        if (identity != "") { out += "A"; out = pack_put(out, identity); };
+    };
     if (tcode_simple(out, t)) { out }
     else if (k == K.tref) {
-        let ref: TRef = t;
+        let ref = t as TRef;
         // a recursive alias: spelled out where it is met first, "q" and
         // its unit id inside (tcode_refs: the trefs being spelled out)
         let tmp: str = ref.tmp;
@@ -11649,10 +11732,10 @@ def tcode_go(out: [str], t: Type) -> [str] {
         }
     }
     else if (k == K.trec) {
-        let rec: TRec = t;
+        let rec = t as TRec;
         out += "R";
         let fs: [Field] = rec.fields;
-        out = pack_put(out, tostring(len(fs)));
+        out = pack_put(out, len(fs) as str);
         for i in 0..len(fs) {
             let f = fs[i];
             // an optional field is `name?` (tdecode_go)
@@ -11666,18 +11749,18 @@ def tcode_go(out: [str], t: Type) -> [str] {
     else if (k == K.tpack) {
         // K, the backing bytes, the field count, then each field: its name and
         // its type (a bitmap's field: its width in bits)
-        let pk: TPack = t;
+        let pk = t as TPack;
         out += "K";
-        out = pack_put(out, tostring(pk.bk));
+        out = pack_put(out, pk.bk as str);
         let pfs: [Field] = pk.fields;
-        out = pack_put(out, tostring(len(pfs)));
+        out = pack_put(out, len(pfs) as str);
         for i in 0..len(pfs) {
             let pf = pfs[i];
             let pfname: str = pf.name;
             out = pack_put(out, pfname);
             if (pk.bk > 0) {
-                let pw: TInt = pf.typ;
-                out = pack_put(out, tostring(pw.w));
+                let pw = pf.typ as TInt;
+                out = pack_put(out, pw.w as str);
             } else {
                 out = tcode_go(out, pf.typ);
             };
@@ -11692,7 +11775,7 @@ def tcode_go(out: [str], t: Type) -> [str] {
 };
 
 def tcode_list(out: [str], ts: [Type]) -> [str] {
-    out = pack_put(out, tostring(len(ts)));
+    out = pack_put(out, len(ts) as str);
     ts.foreach((e) => {
         out = tcode_go(out, e);
     });
@@ -11704,13 +11787,19 @@ def tdecode(s: str) -> Type {
 };
 
 def tdecode_special(cur: Cursor, c: str) -> Type {
+    if (c == "A") {
+        let name = pack_get(cur);
+        let t = tdecode_go(cur);
+        types.note_identity(t, name, 0);
+        return t;
+    };
     if (c == "Q") {
         // a tref (tcode): a fresh unit id, `to` read with the "q"s inside
         // it pointing back at it (tdec_encs/tdec_refs)
         let name = pack_get(cur);
         let enc = pack_get(cur);
         tdec_n++;
-        let tref: TRef = { k: K.tref, name: name, tmp: "~" + tostring(tdec_n), to: type_node({ k: K.tnone }) };
+        let tref: TRef = { k: K.tref, name: name, tmp: "~" + tdec_n as str, to: type_node({ k: K.tnone }) };
         tdec_encs += enc;
         tdec_refs += tref;
         tref.to = tdecode_go(cur);
@@ -11763,7 +11852,7 @@ def tdecode_list(cur: Cursor) -> [Type] {
 };
 
 def pack_exports(out: [str], xs: [Sym]) -> [str] {
-    out = pack_put(out, tostring(len(xs)));
+    out = pack_put(out, len(xs) as str);
     foreach (x in xs) {
         out = pack_put(out, x.name);
         out = pack_put(out, x.label);
@@ -11784,14 +11873,18 @@ def pack_get_exports(cur: Cursor, bound: bool) -> [Sym] {
 };
 
 def pack_defaults(out: [str], ds: [DflCode]) -> [str] {
-    out = pack_put(out, tostring(len(ds)));
-    foreach (d in ds) { out = pack_put(out, d.name); out = pack_strs(out, d.vals); };
+    out = pack_put(out, len(ds) as str);
+    foreach (d in ds) {
+        out = pack_put(out, d.name);
+        out = pack_strs(out, d.params);
+        out = pack_strs(out, d.vals);
+    };
     out
 };
 
 def pack_get_defaults(cur: Cursor) -> [DflCode] {
     let ds: [DflCode] = [];
-    for i in 0..pack_num(cur) { ds += { name: pack_get(cur), vals: pack_get_strs(cur) }; };
+    for i in 0..pack_num(cur) { ds += { name: pack_get(cur), params: pack_get_strs(cur), vals: pack_get_strs(cur) }; };
     ds
 };
 
@@ -11991,7 +12084,7 @@ def pack_plain_frame(raw: str) -> str {
     let cur: Cursor = { s: raw, p: len(ver) };
     let n = pack_num(cur);
     let out: [str] = [ver];
-    out = pack_put(out, tostring(n));
+    out = pack_put(out, n as str);
     let i = 0;
     let bad = false;
     while (!bad && i < n) {
@@ -12019,7 +12112,7 @@ def dz_put(o: DzOut, v: long, bits: long) -> long {
         o.n = o.n + bits;
     };
     while (o.n >= 8) {
-        o.b += o.acc & 255;
+        o.b += o.acc as byte;
         o.acc = o.acc >>> 8;
         o.n = o.n - 8;
     };
@@ -12079,10 +12172,10 @@ def dz_stored(data: [byte]) -> [byte] {
     while (p < n) {
         let m = if (n - p > 65535) { 65535 } else { n - p };
         out += if (p + m >= n) { 1 } else { 0 };
-        out += m & 255;
-        out += m >> 8;
-        out += (m ^ 65535) & 255;
-        out += (m ^ 65535) >> 8;
+        out += m as byte;
+        out += (m >> 8) as byte;
+        out += ((m ^ 65535) & 255) as byte;
+        out += ((m ^ 65535) >> 8) as byte;
         let k = 0;
         while (k < m) {
             out += data[p + k];
@@ -12686,15 +12779,15 @@ def std_pack_variants(units: [Unit]) -> [Unit] {
         let pair: [str] = el;
         let nm: str = pair[0];
         let t: str = pair[1];
-        let have = false;
-        units.foreach((u) => {
-            if (u.name == nm) { have = true; };
-        });
-        if (have) {
+        // An overlay replaces its base. Compile against the same prefix,
+        // without importing the base unit's own receiver declarations.
+        let pos = 0;
+        while (pos < len(units) && units[pos].name != nm) { pos++; };
+        if (pos < len(units)) {
             let saved = res_target;
             res_target = t;
             obf.suspend();
-            let u = std_compile(nm, all);
+            let u = std_compile(nm, units[:pos]);
             obf.resume();
             res_target = saved;
             u.name = nm + "@" + t;
@@ -12711,9 +12804,9 @@ def std_generic_names() -> [str] { ["sort", "collections"] };
 def std_generic_pack(name: str) -> str {
     let ts = lexer.tokenize(std_unit_src(name + ".generic"));
     let out: [str] = [];
-    out = pack_put(out, tostring(len(ts)));
+    out = pack_put(out, len(ts) as str);
     foreach (t in ts) {
-        out = pack_put(out, tostring(t.t));
+        out = pack_put(out, t.t as str);
         out = pack_put(out, t.v);
     };
     join(out, "")
@@ -12745,16 +12838,24 @@ def std_generic_tokens(name: str) -> [Tok] {
 };
 
 def parse_resolved(toks: [Tok], nr: Resolved) -> Block {
+    import_begin(nr.origin.scope, nr.origin.file, nr.origin.mods);
     let libs: [GenLibrary] = [];
     foreach (name in std_generic_names()) {
         if (!(name in nr.pkgs) || !(name in nr.std)) { continue; };
-        for i in 3..len(toks) {
-            if (toks[i].t == K.op && toks[i].v == "<" && toks[i - 1].t == K.id
-                && toks[i - 2].v == "." && toks[i - 3].v == name) {
-                libs += { name: name, tokens: std_generic_tokens(name) };
-                break;
+        let needed = false;
+        foreach (b in nr.origin.scope.bindings) {
+            if (b.module == name && (b.alias || b.member != "")) { needed = true; break; };
+        };
+        if (!needed) {
+            for i in 3..len(toks) {
+                if (toks[i].t == K.op && toks[i].v == "<" && toks[i - 1].t == K.id
+                    && toks[i - 2].v == "." && toks[i - 3].v == name) {
+                    needed = true;
+                    break;
+                };
             };
         };
+        if (needed) { libs += { name: name, tokens: std_generic_tokens(name) }; };
     };
     let env: GenericEnv = { files: nr.origin.file, mods: nr.origin.mods, flat: nr.imports, libs: libs };
     parser.parse_program(toks, env)
@@ -12766,7 +12867,7 @@ def std_pack(units: [Unit]) -> str {
     let sets = arch_set_names();
     let us = std_pack_variants(units);
     let templates = std_generic_names();
-    out = pack_put(out, tostring(len(us) + len(templates) + len(sets)));
+    out = pack_put(out, (len(us) + len(templates) + len(sets)) as str);
     us.foreach((u) => {
         out = pack_put(out, u.name);
         out = pack_put(out, pack_store(pack_unit_fields(u)));
@@ -12806,7 +12907,7 @@ def arch_pack_set(blks: [PBlk], base: [PBlk]) -> str {
         bkeys += arch_block_key(bb);
     });
     let out: [str] = [];
-    out = pack_put(out, tostring(len(blks)));
+    out = pack_put(out, len(blks) as str);
     blks.foreach((e) => {
         let bk: PBlk = e;
         let key = arch_block_key(bk);
@@ -12818,7 +12919,7 @@ def arch_pack_set(blks: [PBlk], base: [PBlk]) -> str {
         };
         if (at >= 0) {
             out = pack_put(out, "r");
-            out = pack_put(out, tostring(at));
+            out = pack_put(out, at as str);
         } else {
             out = pack_put(out, "b");
             out = pack_put(out, bk.name);
@@ -12995,7 +13096,7 @@ def std_unpack(pack: str, names: [str]) -> [Unit] {
 // fields, after a version line and the key it was compiled under (ycc.y
 // build_key) -- an object of another key, or a cut-off one, is no hit.
 def obj_version() -> str {
-    "ycc-unit 8\n"
+    "ycc-unit 9\n"
 };
 
 def unit_obj(u: Unit, key: str) -> str {
@@ -13006,7 +13107,7 @@ def unit_obj(u: Unit, key: str) -> str {
     out = pack_put(out, u.name);
     out = pack_put(out, pack_unit_fields(u));
     let body = join(out, "");
-    out = pack_put(out, tostring(asm.hash_str(body[at_fields:len(body)])));
+    out = pack_put(out, asm.hash_str(body[at_fields:len(body)]) as str);
     join(out, "")
 };
 
@@ -13059,7 +13160,7 @@ def obj_lists(cur: Cursor, end: long, named: bool) -> bool {
     let count = obj_count(cur, end);
     if (count < 0) { return false; };
     for i in 0..count {
-        if (named && !obj_fields(cur, end, 1)) { return false; };
+        if (named && (!obj_fields(cur, end, 1) || !obj_list(cur, end, 1))) { return false; };
         if (!obj_list(cur, end, 1)) { return false; };
     };
     true
@@ -13086,7 +13187,7 @@ def unit_unobj(text: str, key: str) -> { ok: bool, unit: Unit } {
     cur.p = body_end;
     let checksum_len = obj_len(cur, end);
     if (checksum_len <= 0 || cur.p + checksum_len != end) { return miss; };
-    if (text[cur.p:] != tostring(asm.hash_str(text[body_at:body_end]))) { return miss; };
+    if (text[cur.p:] != asm.hash_str(text[body_at:body_end]) as str) { return miss; };
     cur.p = body;
     if (!check_unit_fields(cur, body_end) || cur.p != body_end) { return miss; };
     cur.p = body;
@@ -13103,6 +13204,25 @@ def unit_iface(u: Unit) -> str {
 };
 
 // ── entry points ───────────────────────────────────────────────────────
+
+// Include methods even from a transitive dependency: a visible factory can
+// return one of its types. Methods cannot be referenced by a free name,
+// and the checker still requires a direct import for an extension.
+def unit_qualified(u: Unit, direct: bool, ext: [Sym], fx: [str], dfl: [Dfl]) -> void {
+    let ufx = unit_fx_of(u);
+    for i in 0..len(u.exports) {
+        let x = u.exports[i];
+        if (!direct && parser.method_key(x.name) == "") { continue; };
+        ext += { name: u.name + "." + x.name, label: x.label, typ: x.typ };
+        fx += ufx[i];
+    };
+    foreach (d in u.dfl) {
+        if (!direct && parser.method_key(d.name) == "") { continue; };
+        let vals: [Node] = [];
+        foreach (e in d.vals) { vals += lit_decode(e); };
+        dfl += { name: u.name + "." + d.name, params: d.params, vals: vals };
+    };
+};
 
 // What a unit is compiled against: the exports of the bound std units
 // among `snames` (the std units it links itself, its resolution's
@@ -13122,68 +13242,23 @@ def unit_externs(std: [Unit], snames: [str], deps: [Unit], pkgs: [str]) -> Exter
             tys += u.tys[ut];
             ut = ut + 1;
         };
-        if (std_unit_bound(u.name) && name_in(snames, u.name)) {
-            let ufx = unit_fx_of(u);
-            if (std_lib_index(u.name) < 0) {
-                ext += u.exports;
-                fx += ufx;
-            } else {
-                // a library unit is referenced through its namespace, exactly
-                // as a package is: math.pi, qualified by the renamer
-                let xs = u.exports;
-                let j = 0;
-                while (j < len(xs)) {
-                    let x = xs[j];
-                    ext += { name: u.name + "." + x.name, label: x.label, typ: x.typ };
-                    fx += ufx[j];
-                    j++;
-                };
-                let ds = u.dfl;
-                j = 0;
-                while (j < len(ds)) {
-                    let d = ds[j];
-                    let dv = d.vals;
-                    let vals: [Node] = [];
-                    dv.foreach((e) => {
-                        vals += lit_decode(e);
-                    });
-                    dfl += { name: u.name + "." + d.name, vals: vals };
-                    j++;
-                };
-            };
+        if (std_lib_index(u.name) >= 0) {
+            unit_qualified(u, name_in(snames, u.name), ext, fx, dfl);
+        } else if (std_unit_bound(u.name) && name_in(snames, u.name)) {
+            ext += u.exports;
+            fx += unit_fx_of(u);
         };
         i++;
     };
-    i = 0;
-    while (i < len(deps)) {
-        let u = deps[i];
-        if (name_in(pkgs, u.name)) {
+    foreach (u in deps) {
+        let direct = name_in(pkgs, u.name);
+        if (direct) {
+            tys += u.tys;
             if (len(u.exports) == 0 && len(u.init) > 0) {
                 xt.init_fx += if (len(u.fx) > 0) { u.fx[0] } else { "" };
             };
-            let ufx = unit_fx_of(u);
-            let xs = u.exports;
-            let j = 0;
-            while (j < len(xs)) {
-                let x = xs[j];
-                ext += { name: u.name + "." + x.name, label: x.label, typ: x.typ };
-                fx += ufx[j];
-                j++;
-            };
-            let ds = u.dfl;
-            j = 0;
-            while (j < len(ds)) {
-                let d = ds[j];
-                let dv = d.vals;
-                let vals: [Node] = [];
-                dv.foreach((e) => {
-                    vals += lit_decode(e);
-                });
-                dfl += { name: u.name + "." + d.name, vals: vals };
-                j++;
-            };
-        }
-        i++;
+        };
+        unit_qualified(u, direct, ext, fx, dfl);
     };
     xt.ext = ext;
     xt.dfl = dfl;
@@ -13198,7 +13273,9 @@ def unit_externs(std: [Unit], snames: [str], deps: [Unit], pkgs: [str]) -> Exter
 // (`deps` holds them, and maybe more). Always with its `.loc` markers
 // (link_units keeps them for -g only), so one object serves every build.
 def compile_package(ast: Block, nr: Resolved, name: str, base: long, wlevel: long, std: [Unit], deps: [Unit]) -> UnitRes {
-    compile_unit(ast, nr.imports, nr.origin, true, wlevel, name, base, unit_externs(std, nr.std, deps, nr.pkgs), nr.ogen)
+    let result = compile_unit(ast, nr.imports, nr.origin, true, wlevel, name, base, unit_externs(std, nr.std, deps, nr.pkgs), nr.ogen);
+    if (result.ok) { unit_public(result.unit, nr.origin.scope.public[0]); };
+    result
 };
 
 // The program's unit, compiled against the std units `std` (std_units)
@@ -13360,11 +13437,11 @@ def gen_maplit(st: EmitSt, node: RecLit, hashed: bool) -> EmitSt {
 
 // m[k] read or test (is_map_read): m[k] on a map value.
 def is_map_read(st: EmitSt, e: Node) -> bool {
-    if (e.k == K.index) { let index: Index = e; unfold(infer(st, index.arr)).k == K.tmap } else { false }
+    if (e.k == K.index) { let index = e as Index; unfold(infer(st, index.arr)).k == K.tmap } else { false }
 };
 
 def is_none_id(e: Node) -> bool {
-    if (e.k == K.id) { let id: Leaf = e; id.v == "none" } else { false }
+    if (e.k == K.id) { let id = e as Leaf; id.v == "none" } else { false }
 };
 
 def map_scan(t: str, ln: long, cl: long) -> While {
@@ -13405,7 +13482,7 @@ def gen_map_get(st: EmitSt, node: Index, mode: str) -> EmitSt {
     let cl = node.col;
     let r = next_uid(st);
     st = r.st;
-    let t = "y_t" + tostring(r.uid);
+    let t = "y_t" + r.uid as str;
     let m: Node = n_id(t + "m", ln, cl);
     let i: Node = n_id(t + "i", ln, cl);
     let n: Node = n_id(t + "n", ln, cl);
@@ -13464,7 +13541,7 @@ def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
     let cl = node.col;
     let r = next_uid(st);
     st = r.st;
-    let t = "y_t" + tostring(r.uid);
+    let t = "y_t" + r.uid as str;
     let m: Node = n_id(t + "m", ln, cl);
     let k: Node = n_id(t + "k", ln, cl);
     let i: Node = n_id(t + "i", ln, cl);
@@ -13472,7 +13549,7 @@ def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
     let v: Node = n_id(t + "v", ln, cl);
     let mt = unfold(infer(st, node.arr));
     let vt: Type = type_node({ k: K.tunk });
-    if (mt.k == K.tmap) { let mm: TMap = mt; vt = mm.of; };
+    if (mt.k == K.tmap) { let mm = mt as TMap; vt = mm.of; };
     let sts: [Node] = [];
     sts += n_decl(t + "m", node.arr, ln, cl);
     sts += n_decl(t + "k", node.idx, ln, cl);

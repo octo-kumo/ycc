@@ -16,10 +16,10 @@ import fs;                     // a module by name: fs.read_text(...)
 \noindent An \ic{export \{ a, b \}} clause, when present, lists what a
 file offers to importers; its list may run over several lines. It is
 \emph{by convention} the last statement of a file, but nothing enforces
-that: an import splices the imported file's text and drops every
-\ic{export} clause, so a clause anywhere in the file has the same
-effect. (A file's defs are spliced whole; namespaces are resolved by
-rewriting, not by the export list.) Paths resolve relative to the
+that: a clause anywhere in the file has the same effect. It controls
+selective imports and published package and standard-library interfaces;
+it does not restrict traditional qualified or flat source imports.
+Paths resolve relative to the
 importing file's directory, and \ic{.} and \ic{..} segments fold, so
 one file reached by two spellings --- \ic{"./m/sub/../m.y"} and
 \ic{"./m.y"} --- is spliced once. The fold is lexical: a \ic{..} that
@@ -42,13 +42,16 @@ aliases are its own the same way: the program names them \ic{m.T}
 (\ic{let p: geo.Pt = geo.origin();}, a pattern \ic{geo.Pt p => ...}) and
 may declare a \ic{Pt} of its own, which the module's code never sees.
 
-The files imported by path share one namespace with the program:
+Files imported with \ic{import util from "./util.y";} share one namespace with the program:
 \ic{util.f} is rewritten to plain \ic{f}, and the alias only says which
 file a name comes from. A \emph{type} alias from such a file is reachable
 both ways --- \ic{m.T} and bare \ic{T} are one declaration, checked in every
 position a type can appear --- which is the one respect in which the two kinds
 of import now behave alike. A module imported \emph{by name} still needs its
 prefix on a type, as above.
+
+\input{03-imports}
+
 A later top-level \ic{def} replaces an earlier one of the same name.
 Within one file that is deliberate (the last definition wins), and it is
 \emph{not} silent: declaring a name twice in one file is a warning that
@@ -96,8 +99,8 @@ ignored on the web. The merge works on declarations, not text:
 \begin{itemize}
 \item a \ic{def} or \ic{ndef} the base has replaces it in place. Its header
   must match token for token from \ic{def} to the body's opening brace ---
-  parameter \emph{names} may differ, their types, defaults and the return
-  type may not. A changed signature is an error naming both files and lines;
+  including parameter names, types, defaults and the return type.
+  A changed signature is an error naming both files and lines;
 \item a \ic{let} or \ic{const} the base has is replaced;
 \item a \ic{type} the base has may only be a \emph{superset record}: every
   base field must still be there with the same type text, and the overlay may
@@ -170,8 +173,8 @@ available as \ic{json.parse(s)}, \ic{json.limit}. Such names stay
 qualified: a bin's own \ic{parse} is another function. Parameter
 defaults and optional parameters work across the boundary; a package's
 globals are read-only to its importers (\ic{cannot assign to constant
-'json.limit'}), and its type aliases are its own (an importer spells
-the type out). A project's own \ic{lib}, when it has one, is a package
+'json.limit'}), and its exported types can be qualified or selected
+just like functions. A project's own \ic{lib}, when it has one, is a package
 its bins import the same way. A bare import names a dependency before
 any file: \ic{import json;} in a project depending on \ic{json} is the
 package even next to a \ic{json.y}; otherwise it looks next to the
@@ -221,8 +224,11 @@ Git runs through \ic{/bin/sh} with the compiler's environment.
 \ty{declaration} ::={}& \ic{let}~\ty{name}~[\ic{:}~\ty{type}]~\ic{=}~\ty{expr}~\ic{;} \\
   |~& \ic{const}~\ty{name}~[\ic{:}~\ty{type}]~\ic{=}~\ty{expr}~\ic{;} \\
   |~& \ic{def}~\ty{name}~[\ty{typeParams}]~\ic{(}~\ty{params}~\ic{)}~[\ic{->}~\ty{type}]~\ty{block} \\
+  |~& \ic{def}~\ty{receiver}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~[\ic{->}~\ty{type}]~\ty{block} \\
   |~& \ic{ndef}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~\ic{->}~\ty{type}~[\ic{=}~\ic{label}]~\ic{;} \\
+  |~& \ic{convert}~\ty{type}~\ic{to}~\ty{type}~\ic{=}~\ty{name}~\ic{;} && \text{(top level)}\\
   |~& \ic{type}~\ty{name}~[\ty{typeParams}]~\ic{=}~\ty{type}~\ic{;} && \text{(alias)}\\
+\ty{receiver} ::={}& \ic{(}~\ty{name}~\ic{:}~[\ty{name}~\ic{.}]~\ty{name}~\ic{)} && \text{(Section~\ref{sec:methods})}\\
 \ty{typeParams} ::={}& \ic{<}~\ty{name}~\{,\ty{name}\}~\ic{>}\\
 \ty{typeArgs} ::={}& \ic{<}~\ty{type}~\{,\ty{type}\}~\ic{>}
 \end{align*}
@@ -330,6 +336,8 @@ print(hash2("abc", "abd") < 0);
 \begin{align*}
 \ty{type} ::={}& \ic{long} \mid \ic{int} \mid \ic{byte} \mid \ic{bool}
               \mid \ic{float} \mid \ic{str} \mid \ic{bigint} \mid \ic{void} \\
+  |~& \ic{i8} \mid \ic{i16} \mid \ic{i32} \mid \ic{i64}
+     \mid \ic{u8} \mid \ic{u16} \mid \ic{u32} \mid \ic{u64} \\
   |~& \ic{mutex} \mid \ic{sem}                   && \text{(Section~\ref{sec:builtin-threads})}\\
   |~& [\ty{name}~\ic{.}]~\ty{name}~[\ty{typeArgs}] && \text{(alias)}\\
   |~& \ic{[}~\ty{type}~\ic{]}                    && \text{(heap array)}\\
@@ -343,12 +351,10 @@ print(hash2("abc", "abd") < 0);
   |~& \ic{\{}~[\ty{field}~\{,~\ty{field}\}]~\ic{\}}
                                                  && \text{(record shape)}\\
   |~& \ic{\{}~\ty{type}~\ic{=>}~\ty{type}~\ic{\}}  && \text{(map)}\\
-  |~& \ty{type}~\ic{|}~\ty{type}                 && \text{(union of records)}\\
+  |~& \ty{type}~\ic{|}~\ty{type}                 && \text{(union)}\\
   |~& \ic{packed}~\ic{\{}~\ldots~\ic{\}}
      \mid \ic{bits}~\ic{u8}~\ic{\{}~\ldots~\ic{\}}
                                                  && \text{(Section~\ref{sec:pointers})}\\
-  |~& \ic{i8} \mid \ic{i16} \mid \ic{u16} \mid \ic{i32} \mid \ic{u32}
-     \mid \ic{u64}                               && \text{(Section~\ref{sec:pointers})}\\
 \ty{field} ::={}& \ty{name}~[\ic{?}]~\ic{:}~\ty{type} && \text{(\ic{?}: optional)}
 \end{align*}
 
@@ -356,21 +362,24 @@ print(hash2("abc", "abd") < 0);
 (Section~\ref{sec:type-records}); it lists every field of its records
 (\ic{\{ k: str \}} is the record with the one field \ic{k}); a field
 written \ic{name?: T} is optional, of type \ic{T?}, and a literal may
-leave it out (Section~\ref{sec:type-records}). A union's
-members are record types (Section~\ref{sec:type-unions}). \ic{nat} is an integer literal from 0 to $2^{31}-1$ (2147483647),
+leave it out (Section~\ref{sec:type-records}). For the allowed members
+of a union see Section~\ref{sec:type-unions}. \ic{nat} is an integer
+literal from 0 to $2^{31}-1$ (2147483647),
 decimal or radix (\ic{[0; 0x10]}); a float, a larger or negative number
 or a name there is an error at the size. The type name
-\ic{int} is accepted as a synonym of \ic{long} in annotations, and
-\ic{bigint} is the arbitrary-precision integer type
-(Section~\ref{sec:type-bigint}). A tuple type \ic{(long, str)} is a
-record whose fields are positional (Section~\ref{sec:type-records}). The
-sized integers (\ic{i8} \ldots\ \ic{u64} and their \ic{be}/\ic{le}
-forms), \ic{packed \{ \ldots \}} and \ic{bits u8 \{ \ldots \}} are the
-raw-memory types detailed in Section~\ref{sec:pointers}. Any other
+\ic{long} also has the spellings \ic{int} and \ic{i64}; \ic{u8} is
+\ic{byte}. The sized integers are ordinary value types
+(Section~\ref{sec:scalars}); \ic{bigint} is the arbitrary-precision
+integer type (Section~\ref{sec:type-bigint}). A tuple type \ic{(long, str)}
+is a record whose fields are positional (Section~\ref{sec:type-records}).
+In a pointer target or packed field, a 16-, 32- or 64-bit integer name
+such as \ic{u32} can carry a byte order suffix, \ic{be} or \ic{le}.
+Section~\ref{sec:pointers} describes these storage forms,
+\ic{packed \{ \ldots \}} and \ic{bits u8 \{ \ldots \}}. Any other
 name must be a \ic{type} alias in scope: \ic{let s: strr = "x"} is
 rejected as an unknown type.
 
-The last row, \ic{A | B}, is a form of a whole annotation only: a
+An unnamed union, \ic{A | B}, is a form of a whole annotation only: a
 \ic{let}, a parameter list, a return type or a \ic{type} declaration.
 It cannot appear inside another type --- \ic{[Circle | Rect]},
 \ic{\{ shape: Circle | Rect \}} and \ic{(Circle | Rect) -> R} are all
@@ -411,21 +420,17 @@ a block is an \emph{expression} whose value is its trailing expression
 \ic{;} makes a block void whatever else is in it. Note that \ic{\{\}}
 in an \ic{expr} position is not this at all --- it is the empty record
 (Section~\ref{sec:type-records}) --- so a block used as a value
-has to hold a statement. A statement-form \ic{if} is an expression too, and a
-\ic{[} after it indexes that value --- \ic{if (c) \{ A \} else \{ B \}["k"]}
-indexes the chosen arm --- so a \ic{;} after the block is what keeps the two
-apart. (An \ic{if} with no \ic{else} is \ic{void}, so it has no value to index.)
-(\ic{if let} is included: a \ic{[} on the line after one is an index of the
-narrowed \ic{if}, not the next statement, and the fix is the same \ic{;}.
-This one shape was read as a checker bug --- "the narrowed field lost its
-type" --- eight times before the diagnostic named the \ic{;}.)
-Indexing one that has no value (its arms are statements, or disagree) says
-so and names the \ic{;} rather than reporting the \ic{[}: \ic{cannot index
-this 'if', which has no value: add a ';' after it to make it a statement}. Statements are separated by \ic{;}, which may be
-left out only after a statement that ends in \ic{\}} (an \ic{if},
-loop, \ic{def} or block) or before the \ic{\}} closing the block:
-\ic{f() g()} is an error, and so is any token the grammar does not
-expect --- nothing is skipped silently. \ic{for x in values} iterates
+has to hold a statement.
+
+\input{03-semicolons}
+
+Indexing an \ic{if} or \ic{if let} that has no value (its arms are
+statements, or disagree) names the separator that keeps the next
+statement separate: \ic{cannot index this 'if', which has no value: add
+a ';' after it to make it a statement}.
+
+\paragraph{Loops.}
+\ic{for x in values} iterates
 array elements, map keys in insertion order, or string bytes. The loop
 evaluates the collection once and reads it directly on each turn. A growing
 collection can extend the loop, and removing an item can shift an item
@@ -449,7 +454,7 @@ word outside a loop is the error \ic{'break' outside of a loop}, and
 either inside a \ic{def} nested in a loop is \ic{'break' cannot cross
 a function boundary} --- a closure is a function of its own, so there is
 no loop in it to leave. The \ic{;} may be left out before the
-\ic{\{\}} closing a block, as after \ic{return}.
+\ic{\}} closing a block, as after \ic{return}.
 
 \paragraph{Lexical cleanup.}
 \ic{defer close(file);} registers a call for the end of the current block.
@@ -524,7 +529,7 @@ statement forms of the previous subsection; they are \emph{expressions}
 too, so \ic{let v = if (ok) \{ 1 \} else \{ 2 \};} binds the arm's value
 and \ic{let v = while (more) \{ next(); \};} binds a loop's, which is
 \ic{void} and so cannot be bound (Section~\ref{sec:void}). \ty{head} is
-the comma-separated head of a C-style \ic{for} --- its three optional
+the semicolon-separated head of a C-style \ic{for} --- its three optional
 parts --- and \ty{arms} the comma-separated \ic{pattern => expr} arms of
 a \ic{match}, the last one without its comma
 (Section~\ref{sec:type-unions}). \ic{()} is
@@ -545,8 +550,22 @@ fixed array of \ty{n} elements --- a \ic{[T; N]}, not a \ic{[T]}
  &\quad \mid \ic{?.}~\ic{[}~\ty{expr}\,?\ic{:}~\ty{expr}\,?~\ic{]}
    \mid \ic{!} \mid \ic{++} \mid \ic{--}~\} \\
 \ty{unary} ::={}& [\ic{!} \mid \ic{-} \mid \ic{\textasciitilde{}} \mid \ic{*} \mid \ic{\&}
-   \mid \ic{++} \mid \ic{--} \mid \ic{try}]~\ty{postfix}
+   \mid \ic{++} \mid \ic{--} \mid \ic{try}]~\ty{postfix} \\
+\ty{convert} ::={}& \ty{unary}~\{~(\ic{as} \mid \ic{to})~\ty{type}~\}
 \end{align*}
+
+\ty{args} is a comma-separated list of expressions followed by zero or
+more \ty{name}~\ic{:}~\ty{expr} arguments. Either part may be empty.
+See Section~\ref{sec:named-arguments} for binding and evaluation order.
+
+\paragraph{Conversions.} The operand on the right is a type, not a
+value. It may be an alias, including a qualified one such as
+\ic{shape.Circle}. The operators associate to the left:
+\ic{x as byte as long} means \ic{(x as byte) as long}. They bind just
+below unary operators and above multiplication, so \ic{-x as float * y}
+means \ic{((-x) as float) * y}. Parenthesise the result before a postfix
+operation: \ic{(text to long)!}, \ic{(s as Circle).r}.
+Section~\ref{sec:conversions} gives the allowed conversions.
 
 \paragraph{Error propagation.}
 In a function declared to return \ic{Result<U, E>}, \ic{try e} evaluates
@@ -565,7 +584,7 @@ def positive(n: long) -> Result<long, str> {
 }
 def describe(n: long) -> Result<str, str> {
     let value = try positive(n);
-    { value: tostring(value) }
+    { value: value as str }
 }
 \end{lstlisting}
 
@@ -661,6 +680,7 @@ level & operators & notes \\
 9 & \ic{<{}<} \ic{>{}>} \ic{>{}>{}>} & shifts \\
 10 & \ic{+} \ic{-} & numeric, string/array \ic{+} \\
 11 & \ic{*} \ic{/} \ic{\%} & numeric \\
+12 & \ic{as} \ic{to} & cast, checked conversion (left-associative) \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -672,7 +692,8 @@ comparisons, so \ic{x \& 1 == 0} means \ic{(x \& 1) == 0}.
 \ty{expr} ::={}& \ty{binary} \mid \ty{binary}~\ic{?}~\ty{expr}~\ic{:}~\ty{expr}
 \end{align*}
 
-\noindent \ty{binary} is any of rows 1 to 11 above. The conditional
+\noindent \ty{binary} combines \ty{convert} operands (row 12) with the
+operators in rows 1 to 11 above. The conditional
 \ic{c ? a : b} is the lowest-precedence form there is: it binds looser than
 every operator, so \ic{n < 5 ? "small" : "large"} needs no parentheses, and
 it is right-associative, so an arm may be another conditional written without

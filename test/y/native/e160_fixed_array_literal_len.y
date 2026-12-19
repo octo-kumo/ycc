@@ -11,7 +11,7 @@
 let short: [long; 5] = [1, 2];
 // expect-error: 13:1: error: let 'longer': expected [long; 2], got [long]
 let longer: [long; 2] = [1, 2, 3];
-// expect-error: 15:1: error: let 'packed': expected [byte; 16], got [long]
+// expect-error: 15:1: error: let 'packed': expected [byte; 16], got [byte]
 let packed: [byte; 16] = [104, 105];
 // expect-error: 17:1: error: let 'texts': expected [str; 3], got [str]
 let texts: [str; 3] = ["a", "b"];

@@ -1,6 +1,6 @@
 // Shared compiler/editor vocabulary. Contextual words remain identifier tokens.
 const RESERVED_WORDS = ["let", "const", "def", "ndef", "if", "else", "while", "for", "foreach", "in", "return", "true", "false", "break", "continue", "defer", "try"];
-const CONTEXTUAL_WORDS = ["match", "type", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits"];
+const CONTEXTUAL_WORDS = ["match", "type", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "convert"];
 
 type StringMethodSpec = { names: str, fn: str, params: [str], required: long, result: str, default: str, last: bool };
 const STRING_METHODS: [StringMethodSpec] = [
@@ -24,16 +24,14 @@ const STRING_METHODS: [StringMethodSpec] = [
     { names: "repeat", fn: "y_str_repeat", params: ["long"], required: 1, result: "str", default: "", last: false },
     { names: "lines", fn: "y_str_lines", params: [], required: 0, result: "[str]", default: "", last: false },
     { names: "bytes", fn: "bytes", params: [], required: 0, result: "[byte]", default: "", last: false },
-    { names: "tolong", fn: "tolong", params: [], required: 0, result: "long?", default: "", last: false },
-    { names: "tofloat", fn: "tofloat", params: [], required: 0, result: "float?", default: "", last: false },
     { names: "ord", fn: "ord", params: [], required: 0, result: "long", default: "", last: false },
     { names: "byte_at", fn: "byte_at", params: ["long"], required: 1, result: "long", default: "", last: false },
 ];
 const INTRINSICS: [str] = ["print", "syscall", "len", "sizeof", "offsetof", "push", "some", "is_some", "unwrap",
     "opt$test", "opt$val", "region$", "region$auto", "heap$", "values",
     "map$keys", "map$vals", "map$boxes", "map$zidx", "map$find", "map$note",
-    "trim", "ord", "byte_at", "chr", "tolong", "tofloat", "tostring", "index_of",
-    "mod",
+    "trim", "ord", "byte_at", "chr", "index_of",
+    "mod", "min", "max", "abs", "clamp",
     "prepend",
     "last_index_of", "join", "split", "puts", "eputs", "clock_us",
     "time_us", "sleep", "heap_used", "keys", "spawn", "fork", "wait_pid",

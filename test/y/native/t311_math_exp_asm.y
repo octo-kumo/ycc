@@ -71,7 +71,7 @@ check(0.0 - 744.0);
 // where ldexp stops adding to the field and doubles one step at a time
 let sub = 0;
 while (sub < 200) {
-    check(0.0 - (708.4 + sub * 0.01));
+    check(0.0 - (708.4 + sub as float * 0.01));
     sub = sub + 1;
 };
 // the reduction boundary: r = x - n*ln2 crosses zero at every n*ln2, and that is
@@ -79,7 +79,7 @@ while (sub < 200) {
 let j = 0;
 while (j < 400) {
     let ln2 = 0.6931471805599453094172321214581765680755001343602553;
-    let x = ln2 * (j - 200);
+    let x = ln2 * (j - 200) as float;
     check(x);
     // and just either side of it, where the rounding of x*log2e + 0.5 decides n
     check(x - 5.0e-13);

@@ -16,10 +16,10 @@ def u32(off: long) -> long {
 };
 
 def put32(off: long, v: long) -> void {
-    tm[off] = v & 255;
-    tm[off + 1] = (v >> 8) & 255;
-    tm[off + 2] = (v >> 16) & 255;
-    tm[off + 3] = (v >> 24) & 255;
+    tm[off] = v as byte;
+    tm[off + 1] = ((v >> 8) & 255) as byte;
+    tm[off + 2] = ((v >> 16) & 255) as byte;
+    tm[off + 3] = ((v >> 24) & 255) as byte;
 };
 
 /** Set (on) or clear the bits `mask` of the flag word at `off`. */
@@ -33,10 +33,10 @@ def rows() -> long { ws[0] | (ws[1] << 8) };
 def cols() -> long { ws[2] | (ws[3] << 8) };
 
 def put_size(r: long, c: long) -> void {
-    ws[0] = r & 255;
-    ws[1] = (r >> 8) & 255;
-    ws[2] = c & 255;
-    ws[3] = (c >> 8) & 255;
+    ws[0] = r as byte;
+    ws[1] = ((r >> 8) & 255) as byte;
+    ws[2] = c as byte;
+    ws[3] = ((c >> 8) & 255) as byte;
     ws[4] = 0;
     ws[5] = 0;
     ws[6] = 0;
@@ -75,8 +75,8 @@ def yes(w: long, mask: long, name: str) -> str {
 };
 
 def show() -> void {
-    puts("speed 38400 baud; rows " + tostring(rows()) + "; columns " + tostring(cols()) + ";\n");
-    puts("min = " + tostring(tm[17 + 6]) + "; time = " + tostring(tm[17 + 5]) + ";\n");
+    puts("speed 38400 baud; rows " + rows() as str + "; columns " + cols() as str + ";\n");
+    puts("min = " + tm[17 + 6] as str + "; time = " + tm[17 + 5] as str + ";\n");
     let s = yes(12, 1, "isig") + yes(12, 2, "icanon") + yes(12, 8, "echo") + yes(12, 16, "echoe") + yes(12, 32, "echok");
     s += yes(0, 256, "icrnl") + yes(0, 1024, "ixon") + yes(4, 1, "opost") + yes(4, 4, "onlcr");
     puts(s + "\n");
@@ -87,7 +87,7 @@ def num(a: [str], i: long) -> long {
         puts("stty: missing number\n");
         exit(1);
     };
-    let v = tolong(a[i]);
+    let v = a[i] to long;
     if (v == none) {
         puts("stty: bad number: " + a[i] + "\n");
         exit(1);
@@ -107,11 +107,11 @@ let shown = len(a) == 1;
 while (i < len(a)) {
     let w = a[i];
     if (w == "-a") { shown = true; }
-    else if (w == "size") { puts(tostring(rows()) + " " + tostring(cols()) + "\n"); }
+    else if (w == "size") { puts(rows() as str + " " + cols() as str + "\n"); }
     else if (w == "rows") { i = i + 1; put_size(num(a, i), cols()); size_changed = true; }
     else if (w == "cols" || w == "columns") { i = i + 1; put_size(rows(), num(a, i)); size_changed = true; }
-    else if (w == "min") { i = i + 1; tm[17 + 6] = num(a, i) & 255; }
-    else if (w == "time") { i = i + 1; tm[17 + 5] = num(a, i) & 255; }
+    else if (w == "min") { i = i + 1; tm[17 + 6] = (num(a, i) & 255) as byte; }
+    else if (w == "time") { i = i + 1; tm[17 + 5] = (num(a, i) & 255) as byte; }
     else if (w == "sane") { sane(); }
     else if (w == "raw") { raw(); }
     else if (w == "cooked") { cooked(); }

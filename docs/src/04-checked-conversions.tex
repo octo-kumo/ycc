@@ -1,0 +1,33 @@
+\paragraph{User-defined checks.}
+At the top level, \ic{convert S to T = f;} registers an ordinary
+\ic{def} in the same module. Its signature must be \ic{(S) -> T?}.
+Like the function, the registration may appear after its first use.
+
+\begin{lstlisting}
+type Color = { red: long };
+def parse_color(text: str) -> Color? {
+    if (text == "red") { some({ red: 255 }) } else { none }
+};
+convert str to Color = parse_color;
+let ink: Color? = "red" to Color;
+let absent = "green" to Color;   // none
+\end{lstlisting}
+
+The source may be any value type, not just text. The compiler selects
+one exact pair of types. It does not widen an argument to make a
+converter fit. An alias of a declared type keeps its conversions;
+separately declared record types do not share them just because their
+fields match. Primitive aliases still denote their primitive for this
+lookup. The operand is evaluated once and the function's option is the
+result, not the payload of another option.
+
+A registration made alongside either declared type travels with that
+type. For a registration in an extension module, import that module
+directly, or select its converter by name, for example
+\ic{import \{ parse\_color as parse \} from colors;}. Importing an
+unrelated name or relying on a transitive import does not opt in. These
+rules also apply to packages and standard modules. Two visible
+registrations for one pair are an error, even if unused. A built-in
+conversion cannot be replaced. A registration never changes an
+implicit conversion or \ic{as}, runs in reverse, or chains with another
+conversion automatically.

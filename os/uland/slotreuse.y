@@ -17,4 +17,4 @@ let b = ulib.fork();
 if (b == 0) { ulib.sleep_ms(100); exit(0); };
 ulib.wait_pid(b, st, 0);
 let ms = (clock_us() - t0) / 1000;
-if (ms >= 90 && ms < 5000) { puts("slotreuse ok\n"); } else { puts("slotreuse: the second sleep took " + tostring(ms) + " ms\n"); exit(1); };
+if (ms >= 90 && ms < 5000) { puts("slotreuse ok\n"); } else { puts("slotreuse: the second sleep took " + ms as str + " ms\n"); exit(1); };

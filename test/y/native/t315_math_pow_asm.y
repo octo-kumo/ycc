@@ -115,18 +115,18 @@ check(2.0, 0.0 - inf);
 // is a different sequence of roundings, and both sides must do the same one.
 let e = -8;
 while (e <= 8) {
-    check(1.7, e + 0.0);
-    check(0.0 - 1.7, e + 0.0);
-    check(1.0e-3, e + 0.0);
+    check(1.7, e as float + 0.0);
+    check(0.0 - 1.7, e as float + 0.0);
+    check(1.0e-3, e as float + 0.0);
     e = e + 1
 };
 // and every exponent at both ends of the +-1024 window the Y uses
 let f = -4;
 while (f <= 4) {
-    check(1.3, 1020.0 + f);
-    check(1.3, 0.0 - (1020.0 + f));
-    check(0.0 - 1.3, 1020.0 + f);
-    check(0.0 - 1.3, 0.0 - (1020.0 + f));
+    check(1.3, 1020.0 + f as float);
+    check(1.3, 0.0 - (1020.0 + f as float));
+    check(0.0 - 1.3, 1020.0 + f as float);
+    check(0.0 - 1.3, 0.0 - (1020.0 + f as float));
     f = f + 1
 };
 

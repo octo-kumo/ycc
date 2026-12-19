@@ -53,7 +53,7 @@ def run_suite(suite: str, cc: str) -> bool {
     c.timeout = 300;
     let o = yt.run(c);
     if (o.code != 0) {
-        yt.fail(suite + ": " + label + " exited " + tostring(o.code), tail(o.out, 300));
+        yt.fail(suite + ": " + label + " exited " + o.code as str, tail(o.out, 300));
         return false;
     };
     if (!o.out.contains(marker(suite))) {
@@ -92,7 +92,7 @@ def term() {
             c.timeout = 300;
             let r = yt.run(c);
             if (r.code != 0) {
-                yt.fail("term_test: " + path.basename(cc) + " on a pty exited " + tostring(r.code), tail(r.out, 400));
+                yt.fail("term_test: " + path.basename(cc) + " on a pty exited " + r.code as str, tail(r.out, 400));
                 ok = false;
             } else if (!r.out.contains(marker("term_test"))) {
                 yt.fail("term_test: " + path.basename(cc) + " on a pty printed no PASS marker", tail(r.out, 400));

@@ -34,7 +34,7 @@ def ref_of(f: [str]) -> [float] {
 
 // a row's answer field for the reference value r
 def answer(name: str, r: float) -> str {
-    if (name == "to_int" && !math.is_nan(r)) { tostring(math.to_int(r)) } else { tostring(math.fbits(r)) }
+    if (name == "to_int" && !math.is_nan(r)) { r as long as str } else { math.fbits(r) as str }
 };
 
 def check(update: bool) -> long {
@@ -64,7 +64,7 @@ def check(update: bool) -> long {
                 n += 1;
                 // to_int's answer is the long itself, not a pattern
                 let wl = yt.num(f[f.length - 1], 0);
-                let want = if (f[0] == "to_int") { if (math.is_nan(r[0])) { r[0] } else { let w: float = wl; w + 0.0 } } else { math.bitsf(wl) };
+                let want = if (f[0] == "to_int") { if (math.is_nan(r[0])) { r[0] } else { let w = wl as float; w + 0.0 } } else { math.bitsf(wl) };
                 if (f[0] == "to_int" && r[0] == 0.0) { r[0] = 0.0; };
                 let g = mref.gap(want, r[0]);
                 if (g > 0) {
@@ -72,8 +72,8 @@ def check(update: bool) -> long {
                     bad[f[0]] = bad[f[0]]! + 1;
                     if (g > worst[f[0]]!) { worst[f[0]] = g; };
                     if (!(f[0] in first)) {
-                        first[f[0]] = "row '" + l + "': the table says " + tostring(want) + ", the reference "
-                            + tostring(r[0]) + " (" + tostring(math.fbits(r[0])) + ")";
+                        first[f[0]] = "row '" + l + "': the table says " + want as str + ", the reference "
+                            + r[0] as str + " (" + math.fbits(r[0]) as str + ")";
                     };
                 };
             };
@@ -82,19 +82,19 @@ def check(update: bool) -> long {
     };
     if (update) { yt.write(path(), join(out, "\n") + "\n"); };
     let total_bad = 0;
-    print("  " + tostring(n) + " rows against the correctly rounded references (mref.y)");
+    print("  " + n as str + " rows against the correctly rounded references (mref.y)");
     print("  function      rows  disagree  worst ulp");
     foreach (k in names.sorted((a: str, b: str) => if (a < b) { -1 } else if (a > b) { 1 } else { 0 })) {
         total_bad += bad[k]!;
-        print("  " + k.pad_right(12) + tostring(rows[k]!).pad_left(6) + tostring(bad[k]!).pad_left(10)
-            + tostring(worst[k]!).pad_left(11));
+        print("  " + k.pad_right(12) + (rows[k]! as str).pad_left(6) + (bad[k]! as str).pad_left(10)
+            + (worst[k]! as str).pad_left(11));
     };
     if (none.length > 0) { print("  no reference here for: " + join(none, ", ")); };
     if (total_bad == 0) {
         print("  EVERY ROW IS CORRECTLY ROUNDED");
         return 0;
     };
-    if (update) { print("  rewrote " + tostring(total_bad) + " rows of " + path()); };
+    if (update) { print("  rewrote " + total_bad as str + " rows of " + path()); };
     print("\n  FIRST DISAGREEMENT PER FUNCTION:");
     foreach (k in names) {
         if (k in first) { print("    " + k + ": " + first[k]!); };
@@ -111,14 +111,14 @@ def row(av: [str]) -> long {
     foreach (a in av[1:]) {
         let v = if (a == "nan") { mref.nan() } else if (a == "inf") { math.inf } else if (a == "-inf") { 0.0 - math.inf }
             else { mstatic.parse_float(a) };
-        f += tostring(math.fbits(v));
+        f += math.fbits(v) as str;
     };
     let r = ref_of(f + "0");
     if (r.length == 0) {
         eputs("math-table: no reference for " + av[0] + "\n");
         return 2;
     };
-    print(join(f, " ") + " " + tostring(math.fbits(r[0])));
+    print(join(f, " ") + " " + math.fbits(r[0]) as str);
     0
 };
 

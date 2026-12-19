@@ -174,10 +174,10 @@ def spill() {
 
 def emit_byte(b: long) -> long {
     if (olen >= OBUF_CAP) { spill(); };
-    obuf[olen] = b;
+    obuf[olen] = b as byte;
     olen = olen + 1;
     if (capon != 0 && capn < CAP_CAP) {
-        cap[capn] = b;
+        cap[capn] = b as byte;
         capn = capn + 1;
     };
     frame_n = frame_n + 1;
@@ -979,10 +979,10 @@ def rd32(b: [byte], at: long) -> long {
 
 // wr32 at offset `at`
 def wr32(b: [byte], at: long, v: long) {
-    b[at] = v & 255;
-    b[at + 1] = (v >> 8) & 255;
-    b[at + 2] = (v >> 16) & 255;
-    b[at + 3] = (v >> 24) & 255;
+    b[at] = v as byte;
+    b[at + 1] = ((v >> 8) & 255) as byte;
+    b[at + 2] = ((v >> 16) & 255) as byte;
+    b[at + 3] = ((v >> 24) & 255) as byte;
 };
 
 // rd16 at offset `at` -- TIOCGWINSZ hands back four of these, row first
@@ -1011,8 +1011,8 @@ def set_cc(vtime_ds: long, vmin: long) {
     if (os_call("y_os_ioctl", 0, TCGETS, &TM[0]) < 0) {
         return;
     };
-    TM[VTIME_AT] = vtime_ds & 255;
-    TM[VMIN_AT] = vmin & 255;
+    TM[VTIME_AT] = vtime_ds as byte;
+    TM[VMIN_AT] = vmin as byte;
     if (os_call("y_os_ioctl", 0, TCSETS, &TM[0]) >= 0) {
         CUR_VT = vtime_ds;
         CUR_VM = vmin;
@@ -1232,10 +1232,10 @@ def size() -> Size {
 def set_size(rows: long, cols: long) -> bool {
     wr32(WS, 0, 0);
     wr32(WS, 4, 0);
-    WS[0] = rows & 255;
-    WS[1] = (rows >> 8) & 255;
-    WS[2] = cols & 255;
-    WS[3] = (cols >> 8) & 255;
+    WS[0] = rows as byte;
+    WS[1] = ((rows >> 8) & 255) as byte;
+    WS[2] = cols as byte;
+    WS[3] = ((cols >> 8) & 255) as byte;
     os_call("y_os_ioctl", 1, 0x5414, &WS[0]) >= 0     // TIOCSWINSZ
 };
 
@@ -1392,7 +1392,7 @@ def decode_esc() -> long {
         if (b < 0) {
             return KEY_ESC;
         };
-        SQ[0] = b;
+        SQ[0] = b as byte;
         SQ_N = 1;
         let k = classify();
         if (k == KEY_UNKNOWN) {
@@ -1411,7 +1411,7 @@ def decode_esc() -> long {
         if (b < 0) {
             more = false;
         } else {
-            SQ[SQ_N] = b;
+            SQ[SQ_N] = b as byte;
             SQ_N = SQ_N + 1;
             // Stop as soon as the sequence cannot continue with a digit,
             // ';', '<' or '?' -- a letter or '~' ends it. The SQ_N >= 2
@@ -1514,7 +1514,7 @@ def buf_at(i: long) -> long {
 // put_byte(b) -- append one byte
 def put_byte(b: long) {
     if (ESC_LEN < 64) {
-        ESC_BUF[ESC_LEN] = b & 255;
+        ESC_BUF[ESC_LEN] = b as byte;
     };
     ESC_LEN = ESC_LEN + 1;
 };
@@ -1530,7 +1530,7 @@ def put_num(v: long) {
     let k = 0;
     let more = true;
     while (more) {
-        DEC_BUF[k] = n % 10;
+        DEC_BUF[k] = (n % 10) as byte;
         k = k + 1;
         n = n / 10;
         more = n > 0;
@@ -1887,7 +1887,7 @@ def fps_avg_x100(f: Fps) -> long {
 // status line at the end of a run.  This one allocates (it builds a
 // string); it is not for a per-frame path.
 def fps_line(f: Fps) -> str {
-    f"{fps_x100(f) / 100.0:.2f} fps now, {fps_avg_x100(f) / 100.0:.2f} avg over {fps_frames(f)} frames"
+    f"{fps_x100(f) as float / 100.0:.2f} fps now, {fps_avg_x100(f) as float / 100.0:.2f} avg over {fps_frames(f)} frames"
 };
 
 // nap_us(us) -> long -- nanosleep (syscall 35), returning the microseconds

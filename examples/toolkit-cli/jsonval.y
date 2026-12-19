@@ -75,7 +75,7 @@ def j_arr() -> JVal { { kind: 4, b: false, n: 0, s: "", items: [], fields: EMPTY
 def j_obj() -> JVal { { kind: 5, b: false, n: 0, s: "", items: EMPTY_J, fields: [] } };
 
 // j_int(v: long) -- a number node for an integer Y value.
-def j_int(v: long) -> JVal { j_num(tostring(v), v) };
+def j_int(v: long) -> JVal { j_num(v as str, v) };
 
 // num_isint(v: JVal) -> bool -- is a kind-2 node a plain integer?
 def num_isint(v: JVal) -> bool {
@@ -144,7 +144,7 @@ let u4_val = 0;
 // mistake rather than at one of its consequences.
 def fail(msg: str) {
     if (p_err == "") {
-        p_err = "line " + tostring(p_line) + " column " + tostring(p_col) + ": " + msg
+        p_err = "line " + p_line as str + " column " + p_col as str + ": " + msg
     }
 };
 
@@ -162,9 +162,7 @@ def bump() {
     }
 };
 
-// ws() -- skip the four characters JSON allows between tokens. Written as
-// a positive-condition loop because Y has no `continue` (2.9); the guard
-// flag IS the continue here.
+// ws() -- skip the four characters JSON allows between tokens.
 def ws() {
     let go = true;
     while (go) {
@@ -210,25 +208,25 @@ def put_utf8(buf: [byte], cp: long) {
     let b2: byte = 0;
     let b3: byte = 0;
     if (cp < 128) {
-        b0 = cp;
+        b0 = cp as byte;
         buf += b0;
     } else if (cp < 2048) {
-        b0 = 192 + (cp / 64);
-        b1 = 128 + (cp % 64);
+        b0 = (192 + (cp / 64)) as byte;
+        b1 = (128 + (cp % 64)) as byte;
         buf += b0;
         buf += b1;
     } else if (cp < 65536) {
-        b0 = 224 + (cp / 4096);
-        b1 = 128 + ((cp / 64) % 64);
-        b2 = 128 + (cp % 64);
+        b0 = (224 + (cp / 4096)) as byte;
+        b1 = (128 + ((cp / 64) % 64)) as byte;
+        b2 = (128 + (cp % 64)) as byte;
         buf += b0;
         buf += b1;
         buf += b2;
     } else {
-        b0 = 240 + (cp / 262144);
-        b1 = 128 + ((cp / 4096) % 64);
-        b2 = 128 + ((cp / 64) % 64);
-        b3 = 128 + (cp % 64);
+        b0 = (240 + (cp / 262144)) as byte;
+        b1 = (128 + ((cp / 4096) % 64)) as byte;
+        b2 = (128 + ((cp / 64) % 64)) as byte;
+        b3 = (128 + (cp % 64)) as byte;
         buf += b0;
         buf += b1;
         buf += b2;
@@ -236,11 +234,9 @@ def put_utf8(buf: [byte], cp: long) {
     }
 };
 
-// putb(buf: [byte], v: long) -- append ONE byte. The only long -> byte
-// conversion in the file; Y has no cast syntax, so the annotated binding
-// is the whole mechanism.
+// putb(buf: [byte], v: long) -- append the low byte.
 def putb(buf: [byte], v: long) {
-    let b: byte = v;
+    let b = v as byte;
     buf += b
 };
 
@@ -249,10 +245,10 @@ def putb(buf: [byte], v: long) {
 def put_u4(buf: [byte], cp: long) {
     let b: byte = 92;
     let u: byte = 117;
-    let d0: byte = ord(HEXD[(cp / 4096) % 16]);
-    let d1: byte = ord(HEXD[(cp / 256) % 16]);
-    let d2: byte = ord(HEXD[(cp / 16) % 16]);
-    let d3: byte = ord(HEXD[cp % 16]);
+    let d0 = ord(HEXD[(cp / 4096) % 16]) as byte;
+    let d1 = ord(HEXD[(cp / 256) % 16]) as byte;
+    let d2 = ord(HEXD[(cp / 16) % 16]) as byte;
+    let d3 = ord(HEXD[cp % 16]) as byte;
     buf += b;
     buf += u;
     buf += d0;
@@ -340,7 +336,7 @@ def p_string() -> str {
         } else {
             // >= 128 is UTF-8 and is already correct, so it passes through
             // byte by byte -- which is also why no decoding is attempted.
-            let b: byte = c;
+            let b = c as byte;
             buf += b;
             bump()
         };
@@ -408,7 +404,7 @@ def p_number() -> JVal {
         let iv = 0;
         if (raw.index_of(".") < 0 && raw.index_of("e") < 0 && raw.index_of("E") < 0 &&
             len(raw) <= 18) {
-            iv = tolong(raw)!
+            iv = (raw to long)!
         };
         r = j_num(raw, iv)
     };
@@ -446,7 +442,7 @@ def p_array() -> JVal {
     let out = j_arr();
     let go = false;
     if (p_depth > MAX_DEPTH) {
-        fail("nested deeper than " + tostring(MAX_DEPTH) + " levels");
+        fail("nested deeper than " + MAX_DEPTH as str + " levels");
     } else {
         bump();                 // '['
         ws();
@@ -490,7 +486,7 @@ def p_object() -> JVal {
     let out = j_obj();
     let go = false;
     if (p_depth > MAX_DEPTH) {
-        fail("nested deeper than " + tostring(MAX_DEPTH) + " levels");
+        fail("nested deeper than " + MAX_DEPTH as str + " levels");
     } else {
         bump();                 // '{'
         ws();
@@ -691,7 +687,7 @@ def em_put(t: str) {
     let n = len(t);
     let go = i < n;
     while (go) {
-        let b: byte = byte_at(t, i);
+        let b = byte_at(t, i) as byte;
         em_out += b;
         i = i + 1;
         go = i < n;
@@ -1014,12 +1010,12 @@ def lookup(root: JVal, path: str) -> JVal? {
                 if (!all_digits(inner)) {
                     fail_q("'" + inner + "' is not an index");
                 } else {
-                    let idx = tolong(inner)!;
+                    let idx = (inner to long)!;
                     if (cur.kind != 4) {
-                        fail_q("cannot index " + kind_name(cur.kind) + " with [" + tostring(idx) + "]");
+                        fail_q("cannot index " + kind_name(cur.kind) + " with [" + idx as str + "]");
                     } else if (idx >= len(cur.items)) {
-                        fail_q("index " + tostring(idx) + " is out of range for a length of " +
-                               tostring(len(cur.items)));
+                        fail_q("index " + idx as str + " is out of range for a length of " +
+                               len(cur.items) as str);
                     } else {
                         cur = cur.items[idx];
                         ip = ip[rb + 1:len(ip)]
@@ -1051,8 +1047,8 @@ def scalar_text(v: JVal) -> str {
     if (v.kind == 0) { s = "null"; }
     else if (v.kind == 1) { s = v.b ? "true" : "false"; }
     else if (v.kind == 2 || v.kind == 3) { s = v.s; }
-    else if (v.kind == 4) { s = "an array of " + tostring(len(v.items)) + " items"; }
-    else { s = "an object of " + tostring(len(v.fields)) + " keys"; };
+    else if (v.kind == 4) { s = "an array of " + len(v.items) as str + " items"; }
+    else { s = "an object of " + len(v.fields) as str + " keys"; };
     s
 };
 

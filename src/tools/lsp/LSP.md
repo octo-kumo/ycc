@@ -871,7 +871,7 @@ the module's:
   statements.
 
 Numbers in JSON-RPC are small integers (`id`, line, character, `newIndex`);
-`tolong` covers every one of them, and no LSP number exceeds 2^53.
+`to long` covers every one of them, and no LSP number exceeds 2^53.
 
 ### 7.2 Framing
 
@@ -1774,7 +1774,7 @@ manifest).
 
 #### 4. A module member imported BY NAME was unreachable
 
-`examples/bignum`, line 43: `tostring(bn.NLIMB)`. Ctrl-click did nothing, and the
+`examples/bignum`, line 43: `bn.NLIMB as str`. Ctrl-click did nothing, and the
 hover on `bn.bn_from_long` showed `long` — the call's return type — instead of the
 signature. `t015_xref` covers exactly this and passes, which is why it survived:
 **that fixture imports by PATH, and this file imports by NAME**, and the two are

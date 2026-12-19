@@ -6,7 +6,7 @@ let a = argv();
 let path = a[1];
 let p: [byte] = [];
 let i = 0;
-while (i < len(path)) { p += path[i] & 255; i = i + 1; };
+while (i < len(path)) { p += path[i] as byte; i = i + 1; };
 p += 0;
 let buf: [byte] = [];
 let k = 0;
@@ -18,4 +18,4 @@ while (n > 0) {
     n = syscall(0, f, ptr_addr(&buf[0]), 512);
     if (n > 0) { total = total + n; };
 };
-print("wc " + path + " bytes_ok=" + tostring(tostring(total) == a[2]) + "\n");
+print("wc " + path + " bytes_ok=" + (total as str == a[2]) as str + "\n");

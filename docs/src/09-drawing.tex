@@ -1,0 +1,89 @@
+\paragraph{Image methods and snapshots.}
+The same image operations are available as \ic{im.pixel(x, y)},
+\ic{im.set\_pixel(x, y, color)}, \ic{im.fill(color)},
+\ic{im.resize(w, h, smooth)}, \ic{im.crop(x, y, w, h)} and
+\ic{im.save(path)}. The last has the same result as \ic{img.save(path, im)}.
+\ic{set\_pixel} and \ic{fill} replace all four channels, even when the new
+alpha is zero. A crop pads missing pixels with transparent black.
+\ic{resize} samples bilinearly by default; pass \ic{smooth: false} for
+nearest neighbour. Neither operation modifies the original.
+
+An assignment aliases an image. For a drag preview, save \ic{im.copy()}
+instead, then call \ic{im.restore(snapshot)} before drawing the next frame.
+\ic{im.restore(snapshot, sx, sy, w, h)} replaces only that rectangle, at
+the same coordinates in both images, clipped to their intersection. Existing
+aliases see the restored pixels. Source origins default to zero and a size
+of $-1$ (the default) means the corresponding source dimension.
+
+\subsection{Drawing on images (the draw module)}
+\label{sec:builtin-draw}
+\ic{import draw;} adds drawing methods to \ty{img.Image}. No display or
+window is needed. Colours are \ty{long} values in \ic{0xRRGGBBAA} order;
+\ic{img.rgba} defaults to alpha 255. For example:
+\begin{lstlisting}
+import std.img as img;
+import std.draw;
+let canvas = img.new_image(320, 200);
+canvas.fill(img.rgba(255, 255, 255));
+canvas.fill_rect(10, 10, 80, 40, img.rgba(255, 80, 0, 128));
+canvas.line(0, 0, 319, 199, width: 3, color: img.rgba(0, 0, 0));
+print(canvas.save("drawing.png"));
+\end{lstlisting}
+
+\paragraph{Compositing.}
+Drawing uses source-over, not replacement. Transparent ink leaves even the
+hidden RGB unchanged. Opaque ink replaces the destination. For intermediate
+alpha, \ic{img.blend(src, dst)} computes the same straight RGBA colour as
+\ic{im.blend\_pixel(x, y, src)} over a pixel of colour \ic{dst}. For source
+and destination alphas $a$ and $b$ in $[0,255]$, let $s=255a$ and
+$d=b(255-a)$. The result alpha is $(s+d)/255$ and each colour channel is
+$(sC_s+dC_d)/(s+d)$. Round each result independently to the nearest integer,
+ties up. A single stroke covers a pixel at most once, including at joins or
+self-intersections. Separate calls composite separately.
+
+\paragraph{Coordinates.}
+Integer coordinates name pixel centres, starting at $(0,0)$ in the upper
+left, with $y$ increasing downwards. Drawing clips to the image without
+moving the shape. A rectangle at $(x,y)$ covers $x$ through $x+w-1$ and
+$y$ through $y+h-1$. Empty rectangles, negative radii and nonpositive stroke
+widths draw nothing. Use coordinates and sizes of magnitude at most $10^9$
+so integer geometry fits in a \ty{long}. In these method calls \ic{c} is
+the colour (parameter \ic{color}) and \ic{width} defaults to one.
+
+\begin{description}[style=nextline,leftmargin=5.2em]
+\item[\ic{im.fill\_rect(x, y, w, h, c)}, \ic{im.rect(x, y, w, h, c, width)}]
+  Fill or outline. The outline lies inside the given rectangle.
+\item[\ic{im.line(x0, y0, x1, y1, c, width)}, \ic{im.polyline(points, c, width, closed)}]
+  Both line endpoints are included. Each step stamps a disc of radius
+  $\lfloor(\mathit{width}-1)/2\rfloor$, so even widths round down to odd.
+  A polyline connects successive \ty{draw.Point} records (fields \ic{x}
+  and \ic{y}); \ic{closed: true} adds the edge back to the first. A lone
+  point makes one stamp.
+\item[\ic{im.circle(cx, cy, r, c, width)}, \ic{im.ellipse(cx, cy, rx, ry, c, width)}]
+  The centred outline samples the boundary along both axes with a stamp of
+  radius $\lfloor\mathit{width}/2\rfloor$ (even widths round up).
+  \ic{fill\_circle} and \ic{fill\_ellipse} omit \ic{width} and fill through
+  the boundary. \ic{draw.in\_ellipse(cx, cy, rx, ry, x, y)} tests membership
+  in the filled shape. A zero radius collapses an axis to one pixel.
+\item[\ic{im.triangle(ax, ay, bx, by, cx, cy, c, width)}]
+  Three joined lines. \ic{fill\_triangle} omits \ic{width}; either winding
+  fills through the edges. A triangle with zero area has no fill.
+\item[\ic{im.fill\_trapezoid(x0, w0, x1, w1, y0, y1, c)}]
+  Interpolate the left edge and width between the two rows, including both;
+  the second row must be below the first. Fractional changes truncate toward zero.
+\item[\ic{im.gradient\_v(x, y, w, h, top, bottom)}, \ic{im.gradient\_h(x, y, w, h, left, right)}]
+  Interpolate straight RGBA, including both endpoint colours. At offset $i$
+  in a span of length $n$, use $t=\lfloor255i/(n-1)\rfloor$ and add
+  $(C_1-C_0)t/255$ to the first channel value, truncating the change toward
+  zero. A one-pixel span takes the first colour. Clipping does not rescale it.
+\item[\ic{im.flood\_fill(x, y, c, bounds)}]
+  Fill the four-connected region with exactly the starting pixel's RGBA.
+  Returns the number of changed pixels. An optional \ty{draw.Bounds} record
+  receives their bounding box (\ic{x}, \ic{y}, \ic{w}, \ic{h}), all zero
+  when nothing changes.
+\item[\ic{im.blit(source, x, y, sx, sy, w, h)}]
+  Composite the source rectangle, mapping $(sx,sy)$ to $(x,y)$, clipping
+  both sides without changing that translation. Source defaults are as for
+  \ic{restore}. Overlap within an image behaves as if the source were read
+  before any pixels changed.
+\end{description}

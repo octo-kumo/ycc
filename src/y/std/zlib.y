@@ -168,7 +168,7 @@ def codes(b: Bits, out: [byte], lit: Huff, dist: Huff, limit: long) -> bool {
         if (sym < 0) { return false; };
         if (sym < 256) {
             if (out.length >= limit) { return false; };
-            out += sym;
+            out += sym as byte;
         } else if (sym == 256) {
             return true;
         } else {
@@ -369,7 +369,7 @@ def put(o: Out, v: long, bits: long) -> long {
     o.acc = o.acc | (v << o.n);
     o.n = o.n + bits;
     while (o.n >= 8) {
-        o.b += o.acc & 255;
+        o.b += o.acc as byte;
         o.acc = o.acc >>> 8;
         o.n = o.n - 8;
     };
@@ -423,10 +423,10 @@ def stored(data: [byte]) -> [byte] {
     while (p < n) {
         let m = if (n - p > 65535) { 65535 } else { n - p };
         out += if (p + m >= n) { 1 } else { 0 };
-        out += m & 255;
-        out += m >> 8;
-        out += (m ^ 65535) & 255;
-        out += (m ^ 65535) >> 8;
+        out += m as byte;
+        out += (m >> 8) as byte;
+        out += ((m ^ 65535) & 255) as byte;
+        out += ((m ^ 65535) >> 8) as byte;
         let k = 0;
         while (k < m) {
             out += data[p + k];
@@ -509,10 +509,10 @@ def deflate(data: [byte], effort: long = 24) -> [byte] {
 };
 
 def be32(out: [byte], v: long) -> long {
-    out += (v >> 24) & 255;
-    out += (v >> 16) & 255;
-    out += (v >> 8) & 255;
-    out += v & 255;
+    out += ((v >> 24) & 255) as byte;
+    out += ((v >> 16) & 255) as byte;
+    out += ((v >> 8) & 255) as byte;
+    out += v as byte;
     0
 };
 
@@ -529,14 +529,14 @@ def gzip(data: [byte], effort: long = 24) -> [byte] {
     let out: [byte] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
     out += deflate(data, effort);
     let c = crc32(data);
-    out += c & 255;
-    out += (c >> 8) & 255;
-    out += (c >> 16) & 255;
-    out += (c >> 24) & 255;
+    out += c as byte;
+    out += ((c >> 8) & 255) as byte;
+    out += ((c >> 16) & 255) as byte;
+    out += ((c >> 24) & 255) as byte;
     let s = data.length;
-    out += s & 255;
-    out += (s >> 8) & 255;
-    out += (s >> 16) & 255;
-    out += (s >> 24) & 255;
+    out += s as byte;
+    out += ((s >> 8) & 255) as byte;
+    out += ((s >> 16) & 255) as byte;
+    out += ((s >> 24) & 255) as byte;
     out
 };

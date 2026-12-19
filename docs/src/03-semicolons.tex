@@ -1,0 +1,50 @@
+\paragraph{Statement boundaries.}
+Use \ic{;} between ordinary statements. You may omit it after a completed
+statement ending in \ic{\}}, including a named \ic{def} or method, a
+record declaration, a loop, \ic{if} with or without \ic{else}, \ic{match}
+or a \ic{defer} block. You may also omit the final separator before the
+enclosing \ic{\}} or at the end of the program. A declaration that explicitly
+requires \ic{;}, such as \ic{ndef}, and the two separators in a C-style
+\ic{for} header still require it. Both styles can appear together:
+
+\begin{lstlisting}
+def adjust(n: long) -> long {
+    let x = n;
+    while (x < 0) { x += 10; }
+    if (x > 10) { return 10; };
+    x
+}
+def answer() -> long { 42 };
+\end{lstlisting}
+
+\noindent An explicit final \ic{;} discards a block's value: \ic{\{ 42 \}}
+gives \ic{42}, but \ic{\{ 42; \}} gives \ic{void}. The same rule applies to
+a final conditional; the separator \emph{outside} a function body does
+not affect its return value. The formatter preserves those choices.
+
+A newline does not end a statement. In particular, \ic{f()} followed by
+\ic{g()} still needs a separator, even on different lines. Comments and
+blank lines do not interrupt \ic{else} or expression continuations.
+Do not put a \ic{;} before \ic{else}. A call, subscript, member access,
+conversion or binary operator continues the preceding expression, even
+when that expression ends in a brace. Write an explicit \ic{;} if the
+next statement would instead start with \ic{(}, \ic{[} or a unary minus.
+A named declaration is complete at its closing brace; an anonymous
+function literal can still be called there.
+
+\begin{lstlisting}
+def first(flag: bool) -> long {
+    return                     // returns the expression below
+        if (flag) { [40] }
+        else { [0] }
+        [0] + 2
+}
+def fallback(flag: bool) -> [long] {
+    if (flag) { return [1]; }; // separate the next array
+    [2]
+}
+\end{lstlisting}
+
+\noindent Write \ic{return;} for a bare return before another statement.
+Inserting separators at line breaks would silently change such returns
+and split calls and operators that already span lines.

@@ -47,5 +47,5 @@ let n1 = yfs.yfs_readdir(1, 1, buf);
 let b0 = kernel.peek_va8(buf);
 let b1 = kernel.peek_va8(buf + 1);
 let i1 = yfs.yfs_dir_inode(1, 1);
-print("dir ok=" + tostring(ok) + " n0=" + tostring(n0) + " a=" + tostring(a) + " i0=" + tostring(i0) + " n1=" + tostring(n1) + " b=" + tostring(b0) + tostring(b1) + " i1=" + tostring(i1) + "\n");
+print("dir ok=" + ok as str + " n0=" + n0 as str + " a=" + a as str + " i0=" + i0 as str + " n1=" + n1 as str + " b=" + b0 as str + b1 as str + " i1=" + i1 as str + "\n");
 kernel.kexit(9);

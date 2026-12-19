@@ -5,7 +5,7 @@
 // child's own message is on stdout, which is the child's fd 1.
 def boom() -> str {
     let b = [1];
-    return tostring(b[7]);
+    return b[7] as str;
 };
 let x = #{ boom() }#;
 print(x);

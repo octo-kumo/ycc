@@ -124,7 +124,7 @@ while (k < files.length) {
             let u = 0;
             while (u < flips) {
                 let at = rnd(if (t < 4) { 64 } else { m.length });
-                if (at < m.length) { m[at] = rnd(256); };
+                if (at < m.length) { m[at] = rnd(256) as byte; };
                 u = u + 1;
             };
             let r = img.decode(m);

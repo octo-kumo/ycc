@@ -16,6 +16,7 @@ import scope from "./scope.y";
 import nav from "./nav.y";
 import strm from "./strm.y";
 import xref from "./xref.y";
+import argbind from "../../y/arguments.y";
 
 // ── the open documents ──────────────────────────────────────────────────
 
@@ -675,7 +676,7 @@ def do_definition(st: State, id: json.Val, p: { str => json.Val }) -> str {
             // answer can name a file the client does not have open (LSP.md 11.4).
             let at = request_position(p);
             let member = after_dot(u.text, w.off);
-            let found = resolve_name(st, d, w.name, member, at.line, at.character,
+            let found = resolve_name(st, d, w.name, member, at.line, w.ch,
                 member_object_name(d.text, scan.scan_full(d.text).spans, w.off));
             if (is_some(found)) {
                 let wh: Where = found !;
@@ -825,6 +826,41 @@ def file_uri(path: str) -> str { "file://" + path }
 // telling "the answer is in this file" from "it is in another".
 type Where = { path: str, line: long, ch: long, dcl: IdxDecl, cross: bool };
 
+// Resolve the exact receiver declaration selected by the checker. A std
+// unit can supply its signature even if this installation has no sources.
+def method_where(d: Doc, own: FileIdx, pr: Prepared, key: str) -> Where? {
+    let name = method_key(key);
+    let target = pr.files[key];
+    let at = pr.methods[key];
+    if (target == none) {
+        let cut = index_of(key, ".");
+        if (cut < 0) { return none; };
+        let file = std_lib_path(key[:cut]);
+        if (file == "") { return none; };
+        target = some(file);
+    };
+    let file = target!;
+    let cross = source_path(file) != source_path(d.path);
+    let idx = own;
+    let text = d.text;
+    if (cross) {
+        let src = io.text_option(fs.read_text(file));
+        if (src == none) { return none; };
+        text = src!;
+        idx = scope.index_src(text, file);
+    };
+    let out: Where? = none;
+    foreach (dc in idx.decls) {
+        if (dc.kind != scope.D_METHOD || dc.name != name) { continue; };
+        if (at != none) {
+            if (dc.line + 1 != at! / 65536 || pos.from_lsp(text, dc.line, dc.ch) != at! % 65536) { continue; };
+        };
+        if (out != none) { return none; };
+        out = some({ path: file, line: dc.line, ch: dc.ch, dcl: dc, cross: cross });
+    };
+    out
+}
+
 // `mod_of` is the name of the object when the cursor is on a member -- `bn` in
 // `bn.NLIMB` -- and "" otherwise. It is what makes a MODULE member navigable.
 def resolve_name(st: State, d: Doc, name: str, member: bool, line: long, ch: long, mod_of: str) -> Where? {
@@ -839,8 +875,47 @@ def resolve_name(st: State, d: Doc, name: str, member: bool, line: long, ch: lon
     // one place go-to-definition must not go wrong. (That import binding is named
     // after the module, so it collides with every member lookup.)
     let own = scope.index_src(d.text, d.path);
+    if (member) {
+        let indexed = xref_of(st, d);
+        if (indexed != none) {
+            let pr = indexed!;
+            let sl = xref.indexed_line(pr.mine, line + 1);
+            let method = method_at(sl, pos.from_lsp(d.text, line, ch));
+            if (method != "") { return method_where(d, own, pr, xref.strip_uniq(method)); };
+        };
+    };
     let here: IdxDecl? = none;
     if (!member) { here = nav.find_decl(own, name, line, ch); };
+    let selected = here != none && here!.kind == scope.D_SELECTED;
+    if (selected || member) {
+        let local = if (selected) { name } else { mod_of };
+        let binding = own.imports[local];
+        if (binding != none) {
+            let spec = binding!;
+            if (selected) {
+                foreach (item in spec.items) {
+                    if (item.local == name) { name = item.member; break; };
+                };
+                here = none;
+                member = true;
+            };
+            if (spec.path == "") { mod_of = spec.name; };
+            // Type declarations are gone from the renamed tree. Resolve a
+            // selected path directly, and a local module before std.
+            if (!spec.standard) {
+                let file = if (spec.path != "") { spec.path } else { spec.name + ".y" };
+                let target = if (file.starts_with("/")) { file } else { norm_path(dir_of_path(d.path) + "/" + file) };
+                let got = io.text_option(fs.read_text(target));
+                if (got != none) {
+                    let hit = nav.find_decl_named(scope.index_src(got!, target), name);
+                    if (hit != none) {
+                        let hd = hit!;
+                        return some({ path: target, line: hd.line, ch: hd.ch, dcl: hd, cross: true });
+                    };
+                };
+            };
+        };
+    };
     if (is_some(here)) {
         let dc: IdxDecl = here !;
         out = some({ path: d.path, line: dc.line, ch: dc.ch, dcl: dc, cross: false });
@@ -1016,25 +1091,32 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
     };
     if (u.text != "") {
         let w: Hit = h !;
-        // A string method is answered FIRST, and returns: `"a,b".split` is
-        // answered from the compiler's own table (strm.y), which knows the
-        // signature, whereas the fallback below knows only what THIS file
-        // declares -- and a name after a dot is rarely one of those. Without
-        // this the hover on `"x".split` was empty, which reads as "no such
-        // method" rather than "the index cannot see it".
-        //
-        // It has to be first rather than a tie-break, because a file may well
-        // declare its own `split`, and here the member position means the
-        // receiver's method.
-        if (after_dot(u.text, w.off) && strm.is_method(w.name)) {
-            return hover_msg(id, w, "```y\n" + strm.sig(w.name) + "\n```\n\nstring method");
-        };
         let gd = doc_get(st, str_field(field_of(p, "textDocument"), "uri"));
+        // A receiver declaration or callable field can have the same
+        // spelling as a string intrinsic. A typed callee takes precedence.
+        if (after_dot(u.text, w.off) && strm.is_method(w.name)) {
+            if (gd == none || type_at(st, gd!, w.line, w.ch).k != K.tfunc) {
+                return hover_msg(id, w, "```y\n" + strm.sig(w.name) + "\n```\n\nstring method");
+            };
+        };
         let found: Where? = none;
         if (is_some(gd)) {
+            // A named argument is the callee's parameter, never a caller
+            // variable that happens to have the same spelling.
+            let doc = gd !;
+            let prepared = xref_of(st, doc);
+            if (prepared != none) {
+                let sl = xref.indexed_line(prepared!.mine, w.line + 1);
+                let col = pos.from_lsp(doc.text, w.line, w.ch);
+                if (sl > 0 && argbind.arg_is_label(sl, col)) {
+                    let ty = expr_type(sl, col);
+                    if (ty.k == K.tunk) { return result_msg(id, json.nul()); };
+                    return hover_msg(id, w, "```y\n" + w.name + ": " + tstr(ty) + "\n```");
+                };
+            };
             let at2 = request_position(p);
             found = resolve_name(st, gd !, w.name, after_dot(u.text, w.off), at2.line,
-                at2.character,
+                w.ch,
                 member_object_name(u.text, scan.scan_full(u.text).spans, w.off));
         };
         // The TYPE first, because that is what R4.1 asks for and what a person
@@ -1057,7 +1139,7 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 // signature, so printing the type above it says the same thing twice
                 // -- and when they were read together it was worse than twice, because
                 // `mk` showed the record its CALL returns.
-                let says_type = index_of(sig, "->") >= 0;
+                let says_type = index_of(sig, "->") >= 0 || (ty != "" && sig.starts_with("```y\n" + w.name + ": " + ty));
                 if (body == "" || says_type) { body = sig; }
                 else { body = "```y\n" + body + "\n```\n\n" + sig; };
             };
@@ -1147,6 +1229,15 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
             // already the object's own start, so a fallback would reach past it.
             let obj = type_of_object(st, d, at.line, ocol, ooff);
             let otype = obj.k;
+            if (otype != K.tnone && otype != K.tunk) {
+                let indexed = xref_of(st, d);
+                if (indexed != none) {
+                    let sl = xref.indexed_line(indexed!.mine, at.line + 1);
+                    foreach (m in method_choices(obj, sl)) {
+                        if (m.name.starts_with(prefix)) { items += method_item(m.name, tstr(m.typ)); };
+                    };
+                };
+            };
             if (otype == K.trec) {
                 let flds = record_fields(obj);
                 if (len(flds) > 0) {
@@ -1187,7 +1278,8 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
             //      origin file is the module's -- which is what a module that is
             //      not a linked unit (a sibling file) can offer.
             if (!members_done) {
-                let mods = module_members(st, d, ooff);
+                let parameters: { str => [str] } = {};
+                let mods = module_members(st, d, ooff, parameters);
                 let obj_name = member_object_name(d.text, sps, ooff);
                 if (len(mods) > 0) {
                     let mi = 0;
@@ -1201,7 +1293,7 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                         if (nm != "" && (prefix == "" || (len(nm) >= len(prefix) && nm[:len(prefix)] == prefix))) {
                             let det = "";
                             if (one.typ.k != K.tunk) { det = tstr(one.typ); };
-                            items += module_item(nm, det);
+                            items += module_item(nm, det, parameters);
                         };
                         mi = mi + 1;
                     };
@@ -1209,7 +1301,7 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 };
             };
             if (!members_done && (otype == K.tstr || otype == K.tnone)) {
-                foreach (m in strm.matching(prefix)) { items += str_method_item(m); };
+                foreach (m in strm.matching(prefix)) { items += method_item(m, strm.sig(m)); };
             };
         } else {
             let idx = scope.index_src(d.text, "");
@@ -1230,7 +1322,11 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 // the question is what a user can type.
                 let typable = index_of(b, "$") < 0 && b[:1] != "#";
                 if (typable && (prefix == "" || (len(b) >= len(prefix) && b[:len(prefix)] == prefix))) {
-                    items += builtin_item(b);
+                    let shadowed = false;
+                    foreach (dcl in here) {
+                        if (dcl.name == b) { shadowed = true; break; };
+                    };
+                    if (!shadowed) { items += builtin_item(b); };
                 };
             };
         };
@@ -1293,7 +1389,7 @@ def type_at_decl(st: State, d: Doc, off: long) -> Type {
 // module -- which is the answer that has to be right, because the alternative is
 // offering a `str`'s methods for something that is not a `str`.
 // `off` is the object's BYTE OFFSET, the same one `object_col` was handed.
-def module_members(st: State, d: Doc, off: long) -> [Sym] {
+def module_members(st: State, d: Doc, off: long, parameters: { str => [str] }) -> [Sym] {
     let out: [Sym] = [];
     if (off > 0) {
         let idx = scope.index_src(d.text, d.path);
@@ -1309,7 +1405,8 @@ def module_members(st: State, d: Doc, off: long) -> [Sym] {
             if (is_some(found)) {
                 let dc: IdxDecl = found !;
                 if (dc.kind == scope.D_IMPORT) {
-                    out = module_exports(st, d, hit.name, dc);
+                    let spec = idx.imports[hit.name]!;
+                    out = module_exports(st, d, spec.name, dc, parameters);
                 };
             };
         };
@@ -1341,7 +1438,7 @@ def module_members(st: State, d: Doc, off: long) -> [Sym] {
 // It is a text match on a real path, and when two modules share a basename in one
 // buffer the first is taken -- which is stated rather than pretended away, and is
 // the only case here that is not exact.
-def module_exports(st: State, d: Doc, modname: str, dc: IdxDecl) -> [Sym] {
+def module_exports(st: State, d: Doc, modname: str, dc: IdxDecl, parameters: { str => [str] }) -> [Sym] {
     let out: [Sym] = [];
     let x = xref_of(st, d);
     if is_some(x) {
@@ -1351,6 +1448,9 @@ def module_exports(st: State, d: Doc, modname: str, dc: IdxDecl) -> [Sym] {
         while (ui < len(us) && len(out) == 0) {
             let u = us[ui];
             if (u.name == modname) {
+                foreach (sig in u.dfl) {
+                    if (len(sig.params) > 0) { parameters[sig.name] = sig.params; };
+                };
                 let es = u.exports;
                 let ei = 0;
                 while (ei < len(es)) { out += es[ei]; ei = ei + 1; };
@@ -1414,7 +1514,7 @@ def module_exports(st: State, d: Doc, modname: str, dc: IdxDecl) -> [Sym] {
                             // rendered as "<missing annotation>" would be a type the
                             // compiler never gave us, and the item simply has no
                             // `detail` instead.
-                            out += { name: nm, label: "", typ: t_unk() };
+                            out += { name: module_label(nm, modname), label: "", typ: t_unk() };
                             got = got + 1;
                         };
                     };
@@ -1461,6 +1561,7 @@ def resolve_import_path(d: Doc, target: str) -> str {
 // members are already bare (`twice`, not `helper.twice`), and stripping a prefix
 // that is not there is a no-op.
 def module_label(nm: str, modname: str) -> str {
+    if (index_of(nm, "#") >= 0) { return ""; };
     let out = nm;
     let cut = modname + ".";
     if (modname != "" && len(nm) > len(cut) && nm[:len(cut)] == cut) { out = nm[len(cut):len(nm)]; };
@@ -1479,7 +1580,7 @@ def member_object_name(text: str, sps: [Span], off: long) -> str {
 // A module member as a completion item: kind 3, Function, because every export of
 // a linked unit is callable or a constant and the protocol has no better single
 // answer. The label is the name, which is what the user types.
-def module_item(name: str, detail: str) -> json.Val {
+def module_item(name: str, detail: str, parameters: { str => [str] }) -> json.Val {
     let o = json.obj();
     o["label"] = json.str(name);
     o["sortText"] = json.str(sort_text(name));
@@ -1488,6 +1589,11 @@ def module_item(name: str, detail: str) -> json.Val {
     // builtins follow: a member whose type the compiler did not give us carries no
     // type rather than an empty one.
     if (detail != "") { o["detail"] = json.str(detail); };
+    // Keep `detail` the structural type. Named arguments belong to the
+    // declaration and remain available even when no std source is installed.
+    if (name in parameters) {
+        o["documentation"] = json.str("Named arguments: " + join(parameters[name]!, ", "));
+    };
     let te = json.obj();
     te["newText"] = json.str(name);
     o["textEdit"] = json.object(te);
@@ -1561,7 +1667,7 @@ def record_fields(trec: Type) -> [Field] {
         // so nothing is lost) and is needed: `fields` is not a member of Type,
         // and reading it through the union is a type error rather than a
         // convenient default.
-        let r: TRec = trec;
+        let r = trec as TRec;
         out = r.fields;
     };
     out
@@ -1623,20 +1729,13 @@ def completion_item(dcl: IdxDecl) -> json.Val {
     json.object(o)
 }
 
-// A string method as a completion item: kind 2, Method, which is what an editor
-// draws the little `f`-in-a-circle icon for -- the same icon a record's field
-// would get, since the two are indistinguishable here. `detail` is the
-// signature, so the list is readable without the user taking the item.
-//
-// This is the one completion kind that DOES have a signature: the builtins below
-// do not (Stage A has no types.Binding), and a string method's is the compiler's
-// own answer rather than a guess.
-def str_method_item(name: str) -> json.Val {
+// Method completion describes the explicit arguments, not the receiver.
+def method_item(name: str, signature: str) -> json.Val {
     let o = json.obj();
     o["label"] = json.str(name);
     o["sortText"] = json.str(sort_text(name));
     o["kind"] = json.num(2);
-    o["detail"] = json.str(strm.sig(name));
+    o["detail"] = json.str(signature);
     let te = json.obj();
     te["newText"] = json.str(name);
     o["textEdit"] = json.object(te);
@@ -1672,7 +1771,7 @@ def completion_kind(kind: long) -> long {
     k
 }
 
-// A [long] as a JSON array of numbers. JSON has no integer type and `tolong`
+// A [long] as a JSON array of numbers. JSON has no integer type and `to long`
 // covers every value a position or a length can take.
 def numbers(xs: [long]) -> [json.Val] {
     let out: [json.Val] = [];

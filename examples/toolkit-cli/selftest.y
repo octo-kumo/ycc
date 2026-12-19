@@ -48,7 +48,7 @@ def ok(label: str, cond: bool, detail: str) {
 
 def group(name: str) {
     n_group = n_group + 1;
-    puts("[" + tostring(n_group) + "] " + name + "\n")
+    puts("[" + n_group as str + "] " + name + "\n")
 };
 
 // show(s: str) -> str -- a string in a form safe to print inside a report:
@@ -120,7 +120,7 @@ def t_b64_all_bytes() {
     group("base64 -- every one of the 256 byte values round-trips");
     let all: [byte] = [];
     let i = 0;
-    while (i < 256) { let b: byte = i; all += b; i = i + 1; };
+    while (i < 256) { let b = i as byte; all += b; i = i + 1; };
     let enc = b64.encode(all, 0);
     let dec = b64.decode(enc, false);
     let e = b64.dec_err;
@@ -131,7 +131,7 @@ def t_b64_all_bytes() {
         if (dec[i2] != all[i2]) { at = i2; same_len = false; };
         i2 = i2 + 1
     };
-    ok("256 bytes -> " + tostring(len(enc.trim())) + " chars -> 256 bytes", same_len && e == "",
+    ok("256 bytes -> " + len(enc.trim()) as str + " chars -> 256 bytes", same_len && e == "",
        if_bad(at, e));
     // RFC 4648 section 4's length rule, checked from the other end: 256
     // bytes is 85 full quanta plus one byte, so the encoding is 344
@@ -144,7 +144,7 @@ def t_b64_all_bytes() {
         k = k + 1
     };
     ok("length and padding", len(enc.trim()) == 344 && n_pad == 2,
-       "344 chars with 2 '=' expected, got " + tostring(len(enc.trim())) + " with " + tostring(n_pad));
+       "344 chars with 2 '=' expected, got " + len(enc.trim()) as str + " with " + n_pad as str);
     // The cross check: x509.b64_decode is a decoder this example did not
     // write. If the two disagree, one of them is wrong and this is how we
     // find out which.
@@ -156,12 +156,12 @@ def t_b64_all_bytes() {
         j = j + 1
     };
     ok("agrees with x509.b64_decode", len(theirs) == 256 && bad < 0,
-       if_bad(bad, "two independent implementations, " + tostring(len(theirs)) + " bytes back"))
+       if_bad(bad, "two independent implementations, " + len(theirs) as str + " bytes back"))
 };
 
 def if_bad(at: long, extra: str) -> str {
     let s = extra;
-    if (at >= 0) { s = "first difference at byte " + tostring(at) + ", " + extra; };
+    if (at >= 0) { s = "first difference at byte " + at as str + ", " + extra; };
     s
 };
 
@@ -192,12 +192,12 @@ def t_b64_bad() {
     let strict = b64.decode("aGVs!bG8=", false);
     ok("strict refuses that '!'", b64.dec_err != "" && len(strict) == 0,
        "\"aGVs!bG8=\" -> " + b64.dec_err);
-    ok("every malformed input diagnosed", clean, tostring(len(bads)) + " cases")
+    ok("every malformed input diagnosed", clean, len(bads) as str + " cases")
 };
 
 def if_clean(n: long) -> str {
     let s = "";
-    if (n > 0) { s = " (but " + tostring(n) + " bytes came back anyway)"; };
+    if (n > 0) { s = " (but " + n as str + " bytes came back anyway)"; };
     s
 };
 
@@ -305,7 +305,7 @@ def t_json_identity() {
     ok("the compact form re-parses", e2 == "", show(c1) + if_tail(e2));
     // The assertion that matters: STRUCTURAL identity, not byte identity.
     ok("compact: v1 and v2 are the same value", e2 == "" && jsonval.same(v1, v2),
-       tostring(jsonval.node_count(v1)) + " nodes compared field by field");
+       jsonval.node_count(v1) as str + " nodes compared field by field");
     let c2 = jsonval.render(v2, false, 2, false);
     ok("emitting is stable", c1 == c2, "emit(emit(x)) == emit(x)");
     // Pretty, because a different emitter path is a different program.
@@ -313,7 +313,7 @@ def t_json_identity() {
     let v3 = jsonval.parse(p1);
     let e3 = jsonval.parse_err();
     ok("pretty: v1 and v3 are the same value", e3 == "" && jsonval.same(v1, v3),
-       tostring(jsonval.node_count(v1)) + " nodes across " + tostring(p1.count("\n")) + " lines");
+       jsonval.node_count(v1) as str + " nodes across " + p1.count("\n") as str + " lines");
     ok("indent width is honoured", jsonval.render(v1, true, 4, false).contains("\n    \"zeta\""),
        "indent 4 gives four spaces");
     // And the sorted emitter, which is a third path.
@@ -346,7 +346,7 @@ def t_json_values() {
        "[0,-0,1.0,1e2,1E+2,-1.5e-3,100]", "1.0 stays 1.0 and 1e2 stays 1e2");
     ok("an integer token keeps its integer value",
        nums.items[6].n == 100 && jsonval.num_isint(nums.items[6]),
-       "n = " + tostring(nums.items[6].n));
+       "n = " + nums.items[6].n as str);
     ok("a fractional token has no integer value",
        nums.items[2].n == 0 && !jsonval.num_isint(nums.items[2]),
        "1.0 -> n = 0, text kept");
@@ -371,7 +371,7 @@ def t_json_values() {
     };
     ok("escapes decode to characters, not to two-character text",
        at < 0 && len(gotb) == len(wb) && len(gotb) == 15,
-       if_bad(at, tostring(len(gotb)) + " bytes vs " + tostring(len(wb))));
+       if_bad(at, len(gotb) as str + " bytes vs " + len(wb) as str));
     // U+1F600 is the emoji; its UTF-8 is F0 9F 98 80, an external fact.
     ok("U+1F600 is f0 9f 98 80 and U+00E9 is c3 a9", esc.s == want,
        "the two- and four-byte encodings are exactly right");
@@ -606,17 +606,17 @@ def t_bad_end_to_end() {
         if (!good) { clean = false; };
         if (trapped) { clean = false; };
         ok(c.label, good,
-           "exit " + tostring(rc) + " (want " + tostring(c.code) + "), " +
-           tostring(outp.length) + " bytes on stdout+stderr" +
+           "exit " + rc as str + " (want " + c.code as str + "), " +
+           outp.length as str + " bytes on stdout+stderr" +
            if_trap(trapped, outp) + (has_msg ? ", " + first_line(outp) : ", NO MESSAGE"));
         i = i + 1
     };
-    ok("no trap on any of " + tostring(len(cases)) + " bad inputs", clean,
+    ok("no trap on any of " + len(cases) as str + " bad inputs", clean,
        "every one exited non-zero, said why, and did not trap");
     // And the positive control: the same harness, good input, exit 0.
     let rc = run_cli(["json", "--op=validate", "-"], "{\"ok\":true}");
     ok("the same harness accepts good input", rc == 0 && sub_out.length == 0,
-       "exit " + tostring(rc) + ", " + tostring(sub_out.length) + " bytes of output");
+       "exit " + rc as str + ", " + sub_out.length as str + " bytes of output");
     let rc2 = run_cli(["base64", "--op=encode", "-"], "foobar");
     ok("base64 encode through the harness", rc2 == 0 && sub_out == "Zm9vYmFy\n",
        "foobar -> " + show(sub_out))
@@ -679,7 +679,7 @@ def t_bridges() {
        csvio.csv_err);
     let doc = csvio.csv_to_json(rows, false, false);
     ok("csv to json without --header", is_some(doc),
-       tostring(len(rows)) + " records, " + tostring(len(rows[0])) + " fields each");
+       len(rows) as str + " records, " + len(rows[0]) as str + " fields each");
     if (is_some(doc)) {
         let txt = jsonval.render(unwrap(doc), false, 2, false);
         ok("without --header it is an array of arrays", txt.starts_with("[["),
@@ -704,7 +704,7 @@ def t_bridges() {
     let arr4 = csvio.csv_to_json(recs4, false, false);
     let back4 = csvio.csv_render(csvio.json_to_csv(unwrap(arr4), true), 44, "\n", false);
     ok("data/demo.csv -> json -> data/demo.csv, byte for byte", back4 == DEMO_CSV,
-       tostring(back4.length) + " bytes out, " + tostring(DEMO_CSV.length) + " bytes in");
+       back4.length as str + " bytes out, " + DEMO_CSV.length as str + " bytes in");
     // And the same table with --header, where the header row is consumed
     // and every record becomes an object with four keys.
     let obj4 = csvio.csv_to_json(recs4, true, false);
@@ -750,14 +750,14 @@ def t_num_token() {
         if (!csvio.num_token(yes[i])) { bad = bad + 1; };
         i = i + 1
     };
-    ok("accepted", bad == 0, tostring(len(yes)) + " tokens, all recognised");
+    ok("accepted", bad == 0, len(yes) as str + " tokens, all recognised");
     i = 0;
     let bad2 = 0;
     while (i < len(no)) {
         if (csvio.num_token(no[i])) { bad2 = bad2 + 1; };
         i = i + 1
     };
-    ok("refused", bad2 == 0, tostring(len(no)) + " tokens, all refused")
+    ok("refused", bad2 == 0, len(no) as str + " tokens, all refused")
 };
 
 // run() -> long -- every check, and the number of failures.
@@ -777,8 +777,8 @@ def run() -> long {
     t_checksums();
     t_num_token();
     t_bad_end_to_end();
-    puts("\nchecks " + tostring(n_checks) + ", failed " + tostring(n_fail) +
-         ", groups " + tostring(n_group) + "\n");
+    puts("\nchecks " + n_checks as str + ", failed " + n_fail as str +
+         ", groups " + n_group as str + "\n");
     if (n_fail == 0) { puts("RESULT: PASS\n") } else { puts("RESULT: FAIL\n") };
     n_fail
 };

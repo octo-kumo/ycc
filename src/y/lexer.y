@@ -46,9 +46,8 @@ def is_radix_ch(c: byte, radix: long) -> bool {
 };
 
 // A decimal literal's text without its `_` digit separators: its num token
-// carries this, so whatever reads the literal (tolong, norm_num, the float
-// helpers) sees plain digits. A radix literal keeps them (norm_num skips
-// them).
+// carries this, so integer and float parsing see plain digits. A radix
+// literal keeps its separators (norm_num skips them).
 def strip_seps(s: str) -> str {
     if (index_of(s, "_") < 0) { s } else { join(split(s, "_"), "") }
 };
@@ -222,7 +221,7 @@ def unescape(raw: str, braces: bool) -> str {
 
 // A byte of an identifier-shaped word (is_ident_continue, on a byte).
 def wordbyte(c: long) -> bool {
-    is_ident_continue(c)
+    is_ident_continue(c as byte)
 };
 
 def lit_end(src: str, q: long, closed: [long]) -> long {

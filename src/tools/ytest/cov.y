@@ -15,7 +15,7 @@ def sh(cmd: str) -> Res {
             { status: ok.value.status.code, out: from_bytes(ok.value.stdout) }
         },
         process.CaptureFailed err => {
-            eputs(err.error.operation + ": " + tostring(err.error.code) + "\n");
+            eputs(err.error.operation + ": " + err.error.code as str + "\n");
             { status: -1, out: "" }
         }
     }
@@ -97,7 +97,7 @@ def pct_in(line: str, prefix: str) -> float {
     let rest = line[i + len(prefix):];
     let j = index_of(rest, "%");
     if (j < 0) { return 0.0 - 1.0; };
-    tofloat(rest[0:j])!
+    (rest[0:j] to float)!
 };
 
 // The number after `marker` (to the end of the line), or 0.
@@ -106,8 +106,8 @@ def num_after(line: str, marker: str) -> long {
     if (i < 0) { return 0; };
     let rest = trim(line[i + len(marker):]);
     let j = index_of(rest, " ");
-    if (j < 0) { return tolong(rest)!; };
-    tolong(rest[0:j])!
+    if (j < 0) { return (rest to long)!; };
+    (rest[0:j] to long)!
 };
 
 // One source's executed/total lines, from `gcov`'s own summary. `-o` is the
@@ -133,7 +133,7 @@ def one_cov(name: str) -> Cov {
     };
     let hit = total;
     if (pct >= 0.0) {
-        hit = tolong(0.5 + (pct / 100.0) * tofloat(total)!)!;
+        hit = ((0.5 + (pct / 100.0) * (total to float)!) to long)!;
     };
     return { name: name, pct: pct, executed: hit, total: total };
 };
@@ -158,7 +158,7 @@ def coverage(argv: [str]) -> long {
         return 1;
     };
     make_proj();
-    print("== coverage: running " + tostring(len(corpus)) + " program(s) ==");
+    print("== coverage: running " + len(corpus) as str + " program(s) ==");
     // Reject an empty corpus rather than reporting a misleading percentage.
     let c = 0;
     while (c < len(corpus)) {
@@ -172,7 +172,7 @@ def coverage(argv: [str]) -> long {
         return 1;
     };
     let names = c_sources();
-    print("== coverage: gcov over " + tostring(len(names)) + " source files ==");
+    print("== coverage: gcov over " + len(names) as str + " source files ==");
     let seen = 0;
     let sum_e = 0;
     let sum_t = 0;
@@ -184,16 +184,16 @@ def coverage(argv: [str]) -> long {
             sum_e = sum_e + cv.executed;
             sum_t = sum_t + cv.total;
             print(pad_right(cv.name, 14) + pad_left(fmt_pct(cv.pct), 7)
-                + "  " + tostring(cv.executed) + "/" + tostring(cv.total));
+                + "  " + cv.executed as str + "/" + cv.total as str);
         } else {
             print(pad_right(cv.name, 14) + "   (no data)");
         };
         i = i + 1;
     };
     let whole = 0.0;
-    if (sum_t > 0) { whole = 100.0 * tofloat(sum_e)! / tofloat(sum_t)!; };
-    print("coverage: " + tostring(sum_e) + "/" + tostring(sum_t) + " lines = "
-        + fmt_pct(whole) + " over " + tostring(seen) + " files");
+    if (sum_t > 0) { whole = 100.0 * (sum_e to float)! / (sum_t to float)!; };
+    print("coverage: " + sum_e as str + "/" + sum_t as str + " lines = "
+        + fmt_pct(whole) + " over " + seen as str + " files");
     sh("rm -rf " + COV);
     0
 };
@@ -213,11 +213,11 @@ def pad_left(s: str, n: long) -> str {
     out
 };
 
-// fmt_pct prints a percentage with one decimal, because tostring's float form
+// fmt_pct prints a percentage with one decimal, because as str's float form
 // is not what a table wants. Rounded to the nearest tenth.
 def fmt_pct(p: float) -> str {
-    let tenths = tolong(p * 10.0 + 0.5)!;
-    tostring(tenths / 10) + "." + tostring(tenths % 10) + "%"
+    let tenths = ((p * 10.0 + 0.5) to long)!;
+    (tenths / 10) as str + "." + (tenths % 10) as str + "%"
 };
 
 export { coverage };

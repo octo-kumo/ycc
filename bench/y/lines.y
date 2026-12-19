@@ -8,7 +8,7 @@ def make_input(path: str, n: long) -> long {
     let parts: [str] = [];
     let i = 0;
     while (i < n) {
-        parts += "line " + tostring(i) + " the quick brown fox jumps over the lazy dog";
+        parts += "line " + i as str + " the quick brown fox jumps over the lazy dog";
         i = i + 1;
     };
     fs.write_text(path, join(parts, "\n") + "\n");
@@ -33,6 +33,6 @@ def count_lines() -> { lines: long, bytes: long } {
     { lines: n, bytes: total }
 };
 
-make_input("/tmp/_ybench_lines_" + tostring(syscall(39)) + ".txt", 100000);
+make_input("/tmp/_ybench_lines_" + syscall(39) as str + ".txt", 100000);
 let r = count_lines();
-print(tostring(r.lines) + " lines, " + tostring(r.bytes) + " bytes");
+print(r.lines as str + " lines, " + r.bytes as str + " bytes");

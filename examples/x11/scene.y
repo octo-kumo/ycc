@@ -26,6 +26,7 @@
 // agreeing with the code that drew the image.
 
 import gfx;
+import { isqrt } from std.math;
 
 type Elem = {
     name: str,
@@ -108,8 +109,8 @@ def elem_add(name: str, x0: long, y0: long, x1: long, y1: long,
 // Draw the whole scene into gfx.px.  Returns the total pixels written by the
 // five elements (the gradient is not counted; it covers the frame).
 def scene_draw(w: long, h: long) -> long {
-    let cw = gfx.imin(w, gfx.W_MAX);
-    let chh = gfx.imin(h, gfx.H_MAX);
+    let cw = min(w, gfx.W_MAX);
+    let chh = min(h, gfx.H_MAX);
 
     // scene_draw MUST be idempotent, and it was not: `elems` is a module-level
     // array and elem_add APPENDS, so calling this twice left ten entries in the
@@ -155,7 +156,7 @@ def scene_draw(w: long, h: long) -> long {
 // exactly one plot per step, and the loop takes max(|dx|,|dy|) steps because
 // the major axis advances on every one of them.
 def line_expect(x0: long, y0: long, x1: long, y1: long) -> long {
-    gfx.imax(gfx.imax(x0 - x1, x1 - x0), gfx.imax(y0 - y1, y1 - y0)) + 1
+    max(abs(x0 - x1), abs(y0 - y1)) + 1
 };
 
 // Pixels of a filled rectangle, corners inclusive.
@@ -174,7 +175,7 @@ def frame_expect(x0: long, y0: long, x1: long, y1: long) -> long {
 // Exact for the integer test the renderer uses.
 def disc_col_expect(r: long, dx: long) -> long {
     let s = r * r - dx * dx;
-    if (s < 0) { 0 } else { 2 * gfx.isqrt(s) + 1 }
+    if (s < 0) { 0 } else { 2 * isqrt(s) + 1 }
 };
 
 // The disc's area, summed over columns.  This is NOT what `gfx.disc` does --
@@ -218,7 +219,7 @@ def checker_cells_expect(cols: long, rows: long) -> long { cols * rows };
 // it is 76800 - 2 = 76798, and `nonzero` is printed precisely so that a
 // gradient defect cannot leave it looking healthy.
 def background_black_expect(w: long, h: long) -> long {
-    let xmax = gfx.imin((w - 2) / 255, (w + h - 3) / 255);
+    let xmax = min((w - 2) / 255, (w + h - 3) / 255);
     if (xmax < 0) { 0 } else { xmax + 1 }
 };
 

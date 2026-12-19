@@ -38,7 +38,7 @@ let worst_where = "";
 
 // The raw |d| of a fixed-point difference, as a float, for the f-string.
 def errf(d: long) -> float {
-    let e: float = d;
+    let e = d as float;
     e / 1073741824.0
 };
 
@@ -65,7 +65,7 @@ def near(label: str, got: long, want: long, tol: long) -> long {
     if (d > worst_err) { worst_err = d; worst_where = label; };
     checks += 1;
     if (d <= tol) {
-        print("PASS  " + label + "  (" + tostring(d) + " steps)");
+        print("PASS  " + label + "  (" + d as str + " steps)");
         0
     } else {
         fails += 1;
@@ -73,7 +73,7 @@ def near(label: str, got: long, want: long, tol: long) -> long {
             + "  got=" + fx.to_str(got)
             + " want=" + fx.to_str(want)
             + " err=" + f"{errf(got - want):.6f}"
-            + " (" + tostring(d) + " steps, tol " + tostring(tol) + ")");
+            + " (" + d as str + " steps, tol " + tol as str + ")");
         1
     }
 };
@@ -199,11 +199,11 @@ def trig_table() -> long {
         let dc = fx.abs(fx.cos(th) - TRIG_C[i]);
         if (ds > 4) {
             bad = bad + 1;
-            print("        table sin[" + tostring(i) + "] off by " + tostring(ds) + " steps");
+            print("        table sin[" + i as str + "] off by " + ds as str + " steps");
         };
         if (dc > 4) {
             bad = bad + 1;
-            print("        table cos[" + tostring(i) + "] off by " + tostring(dc) + " steps");
+            print("        table cos[" + i as str + "] off by " + dc as str + " steps");
         };
         if (fx.abs(TRIG_C[i]) >= fx.ONE / 100) {
             let want = TRIG_T[i];
@@ -211,8 +211,8 @@ def trig_table() -> long {
             let ttol = 8 + fx.abs(want) / 67108864;
             if (dt > ttol) {
                 bad = bad + 1;
-                print("        table tan[" + tostring(i) + "] off by " + tostring(dt)
-                    + " steps, tol " + tostring(ttol));
+                print("        table tan[" + i as str + "] off by " + dt as str
+                    + " steps, tol " + ttol as str);
             };
         };
     };
@@ -230,7 +230,7 @@ def pythagoras(n: long) -> long {
         let e = fx.abs(fx.mul(s, s) + fx.mul(c, c) - fx.ONE);
         if (e > 8) {
             bad = bad + 1;
-            print("        sin^2+cos^2 off by " + tostring(e) + " steps at step " + tostring(i));
+            print("        sin^2+cos^2 off by " + e as str + " steps at step " + i as str);
         };
     };
     bad
@@ -323,7 +323,7 @@ def sin_monotone(n: long) -> long {
         let s = fx.sin(x);
         if (s < prev) {
             bad = bad + 1;
-            print("        sin not monotone at step " + tostring(i));
+            print("        sin not monotone at step " + i as str);
         };
         prev = s;
     };
@@ -345,11 +345,11 @@ def cardinal_points() -> long {
         let wc = if (m == 0) { fx.ONE } else if (m == 1) { 0 } else if (m == 2) { 0 - fx.ONE } else { 0 };
         if (fx.abs(s - ws) > tol) {
             bad = bad + 1;
-            print("        cardinal sin off by " + tostring(fx.abs(s - ws)) + " at k=" + tostring(k));
+            print("        cardinal sin off by " + fx.abs(s - ws) as str + " at k=" + k as str);
         };
         if (fx.abs(c - wc) > tol) {
             bad = bad + 1;
-            print("        cardinal cos off by " + tostring(fx.abs(c - wc)) + " at k=" + tostring(k));
+            print("        cardinal cos off by " + fx.abs(c - wc) as str + " at k=" + k as str);
         };
     };
     bad
@@ -386,7 +386,7 @@ def atan2_roundtrip(n: long) -> long {
         if (d < 0) { d = 0 - d; };
         if (d > 16) {
             bad = bad + 1;
-            print("        atan2 round trip off by " + tostring(d) + " steps at t=" + fx.to_str(t));
+            print("        atan2 round trip off by " + d as str + " steps at t=" + fx.to_str(t));
         };
     };
     bad
@@ -902,8 +902,8 @@ ck("lerp with a huge t returns", fx.lerp(0, fx.MAX, fx.MAX) > 0);
 // ---------------------------------------------------------------------------
 print("");
 print("=================================================================");
-print(tostring(checks) + " checks, " + tostring(fails) + " failed");
-print("largest |error| any near() check saw: " + tostring(worst_err) + " steps"
+print(checks as str + " checks, " + fails as str + " failed");
+print("largest |error| any near() check saw: " + worst_err as str + " steps"
     + " = " + f"{errf(worst_err):.6f}"
     + "   at  " + worst_where);
 print("one step is 2^-30 = 9.313225746154785e-10, so that is "

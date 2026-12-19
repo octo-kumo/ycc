@@ -96,7 +96,7 @@ let infs = 0;
 let lo: float = math.inf;
 let j = 0;
 while (j < 200000) {
-    let r = 0.0 - 0.7853981633974483 + 1.5707963267948966 * (j / 100000.0);
+    let r = 0.0 - 0.7853981633974483 + 1.5707963267948966 * (j as float / 100000.0);
     let c = math.sin_cos_k(r)[1];
     if (c == 0.0) { zeros = zeros + 1 };
     if (c < lo) { lo = c };
@@ -109,7 +109,7 @@ while (j < 200000) {
 // whose subject is a limit nobody has pinned.
 let k = 0;
 while (k < 200001) {
-    let x = 0.0 - 1.5707963267948966 + 3.141592653589793 * (k / 100000.0);
+    let x = 0.0 - 1.5707963267948966 + 3.141592653589793 * (k as float / 100000.0);
     let t = math.tan(x);
     if (t == math.inf || t == (0.0 - math.inf)) { infs = infs + 1 };
     k = k + 1
@@ -121,7 +121,7 @@ print("  and the pole, which is FINITE and matches libm:");
 print("    tan(pi/2)          ", math.tan(pi_over_2));
 print("    tan(-pi/2)         ", math.tan(0.0 - pi_over_2));
 print("    tan(pi/2 + 1e-300) ", math.tan(pi_over_2 + 1e-300));
-// cos(pi/2) at a precision that SHOWS it. tostring and a bare f-string both give
+// cos(pi/2) at a precision that SHOWS it. as str and a bare f-string both give
 // 0.000000 -- six decimals -- which is the very thing the comment above says it is
 // not, and a reader seeing "0.000000" beside a claim of 6.1e-17 would be right to
 // stop believing the claim. The bits are exact but unreadable; .17e is both.

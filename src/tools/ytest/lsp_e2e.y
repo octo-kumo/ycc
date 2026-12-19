@@ -30,7 +30,7 @@ def check(name: str, ok: bool, detail: str) {
     };
 };
 
-def frame(body: str) -> str { "Content-Length: " + tostring(body.length) + "\r\n\r\n" + body };
+def frame(body: str) -> str { "Content-Length: " + body.length as str + "\r\n\r\n" + body };
 
 def q(s: str) -> str { "\"" + json.escape(s) + "\"" };
 
@@ -42,12 +42,12 @@ def open_doc(uri: str, text: str) -> str {
 };
 
 def fmt_req(id: long, uri: str) -> str {
-    "{\"jsonrpc\": \"2.0\", \"id\": " + tostring(id) + ", \"method\": \"textDocument/formatting\", \"params\": "
+    "{\"jsonrpc\": \"2.0\", \"id\": " + id as str + ", \"method\": \"textDocument/formatting\", \"params\": "
         + "{\"textDocument\": {\"uri\": " + q(uri) + "}, \"options\": {\"tabSize\": 4, \"insertSpaces\": true}}}"
 };
 
 def req(id: long, method: str) -> str {
-    "{\"jsonrpc\": \"2.0\", \"id\": " + tostring(id) + ", \"method\": " + q(method) + "}"
+    "{\"jsonrpc\": \"2.0\", \"id\": " + id as str + ", \"method\": " + q(method) + "}"
 };
 
 def note(method: str) -> str { "{\"jsonrpc\": \"2.0\", \"method\": " + q(method) + ", \"params\": {}}" };
@@ -134,7 +134,7 @@ def edits(r: json.Val?) -> [json.Val]? {
     if (e == none) { none } else { json.as_arr(e!) }
 };
 
-def ec(r: Run) -> str { "exit " + tostring(r.code) };
+def ec(r: Run) -> str { "exit " + r.code as str };
 
 def sessions() {
     // 1. a normal session
@@ -175,7 +175,7 @@ def sessions() {
     check("missing import: next request answered", find(r.replies, 9) != none, "native_resolve_x called exit(1) in the child");
     // 5. a large file, and a deeply nested one
     let big = "";
-    for i in 0..4000 { big += "let v" + tostring(i) + " = " + tostring(i) + ";\n"; };
+    for i in 0..4000 { big += "let v" + i as str + " = " + i as str + ";\n"; };
     let deep = "let x = " + "(".repeat(200) + "1" + ")".repeat(200) + ";\n";
     r = run([INIT, open_doc("file:///t/g.y", big), open_doc("file:///t/h.y", deep), req(9, "shutdown")], ".");
     check("large and deep: server survives", r.code == 0, ec(r));
@@ -228,7 +228,7 @@ def sessions() {
             if (get(x, "method") != none && get(x, "id") != none) { noid = false; };
         };
     };
-    check("framing: no unparsed frame", unparsed == 0, tostring(unparsed) + " unparsed");
+    check("framing: no unparsed frame", unparsed == 0, unparsed as str + " unparsed");
     check("framing: every reply has an id or a method", shaped, "");
     check("framing: notifications carry no id", noid, "");
     check("framing: exit stops the loop", r.code == 0, ec(r));
@@ -298,7 +298,7 @@ def main(av: [str]) -> long {
     check("yserve compiles without a warning", !b.out.contains(": warning: "), yt.clip(b.out, 300));
     sessions();
     print("");
-    print("passed " + tostring(NPASS) + ", failed " + tostring(NFAIL));
+    print("passed " + NPASS as str + ", failed " + NFAIL as str);
     // the same server driven by the REAL LSP client library, and the
     // extension's own activate() against a stub of the vscode module (the one
     // check that catches a runtime dependency filed under devDependencies)

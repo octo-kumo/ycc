@@ -5,7 +5,7 @@ def churn(n: long) -> long {
     let total = 0;
     let i = 0;
     while (i < n) {
-        let s = "x" + tostring(i);
+        let s = "x" + i as str;
         total = total + s.length;
         i = i + 1;
     };

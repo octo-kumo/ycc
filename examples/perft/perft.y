@@ -258,9 +258,9 @@ let pool_depth: long = 0;
 def reset_root(p: chess.Pos, fen: str, depth: long) -> str {
     let err = chess.set_fen(p, fen);
     if (err != "") { return err };
-    if (depth < 1) { return "depth " + tostring(depth) + " is below 1" };
+    if (depth < 1) { return "depth " + depth as str + " is below 1" };
     if (depth > chess.MAXDEPTH) {
-        return "depth " + tostring(depth) + " is over the " + tostring(chess.MAXDEPTH)
+        return "depth " + depth as str + " is over the " + chess.MAXDEPTH as str
             + " the move buffer holds"
     };
     pool_depth = depth;
@@ -543,7 +543,7 @@ def perft_table(name: str, fen: str, maxd: long, threaded: bool) -> long {
 def move_list(fen: str) -> long {
     if (load(fen, 1) < 0) { return -1 };
     let n = chess.gen_all(RP, 0);
-    print("  ", fen, ": ", tostring(n), " legal move", if (n == 1) { "" } else { "s" });
+    print("  ", fen, ": ", n as str, " legal move", if (n == 1) { "" } else { "s" });
     let i = 0;
     while (i < n) {
         print("    ", chess.move_name(RP.mv[i]));
@@ -559,7 +559,7 @@ def move_list(fen: str) -> long {
 def split(fen: str, depth: long) -> long {
     if (load(fen, depth) < 0) { return -1 };
     let n = chess.gen_all(RP, 0);
-    print("  ", fen, ", depth ", tostring(depth), ": ", tostring(n), " root moves");
+    print("  ", fen, ", depth ", depth as str, ": ", n as str, " root moves");
     let total = 0;
     let i = 0;
     while (i < n) {
@@ -570,11 +570,11 @@ def split(fen: str, depth: long) -> long {
             sub = chess.perft(RP, depth - 1, chess.MVSTRIDE);
             chess.unmake(RP, m, 0, cap)
         };
-        print("    ", pad(chess.move_name(m), 8), tostring(sub));
+        print("    ", pad(chess.move_name(m), 8), sub as str);
         total += sub;
         i = i + 1
     };
-    print("    total", pad("", 5), tostring(total));
+    print("    total", pad("", 5), total as str);
     0
 }
 
@@ -619,11 +619,11 @@ def self_test() -> long {
                 checks += 1;
                 let got = count(w.fen, d, false);
                 if (got != want) {
-                    print("  FAIL ", name, " depth ", tostring(d), ": got ", tostring(got),
-                        ", want ", tostring(want));
+                    print("  FAIL ", name, " depth ", d as str, ": got ", got as str,
+                        ", want ", want as str);
                     fails += 1
                 } else {
-                    print("  ok   ", name, " depth ", tostring(d), ": ", tostring(got))
+                    print("  ok   ", name, " depth ", d as str, ": ", got as str)
                 }
             };
             d = d + 1
@@ -641,11 +641,11 @@ def self_test() -> long {
             let one = count(c.fen, d, false);
             let many = count(c.fen, d, true);
             if (one != many) {
-                print("  FAIL ", c.name, " depth ", tostring(d), ": threaded ", tostring(many),
-                    " vs single ", tostring(one));
+                print("  FAIL ", c.name, " depth ", d as str, ": threaded ", many as str,
+                    " vs single ", one as str);
                 fails += 1
             } else {
-                print("  ok   ", pad(c.name, 12), " depth ", tostring(d), ": both ", tostring(one))
+                print("  ok   ", pad(c.name, 12), " depth ", d as str, ": both ", one as str)
             };
             d = d + 1
         };
@@ -660,8 +660,8 @@ def self_test() -> long {
     // goes through std/test.y.  The summary therefore still counts every
     // assertion the run made, which is why it is NOT test.report() -- that would
     // report only the rule group's 14 and silently drop the other 33.
-    print("property check: ", tostring(checks + test.checks()), " checks, ",
-        tostring(fails), " failed");
+    print("property check: ", (checks + test.checks()) as str, " checks, ",
+        fails as str, " failed");
     fails
 }
 
@@ -716,8 +716,8 @@ def heap_probe(fen: str, depth: long, threaded: bool) -> long {
     let nodes = if (threaded && nworkers > 1) { perft_mt() } else { perft_st() };
     let after = heap_used();
     print("  ", fen);
-    print("    depth ", tostring(depth), ": ", group(nodes), " nodes, heap ",
-        group(before), " -> ", group(after), " (delta ", tostring(after - before), ")");
+    print("    depth ", depth as str, ": ", group(nodes), " nodes, heap ",
+        group(before), " -> ", group(after), " (delta ", (after - before) as str, ")");
     0
 }
 
@@ -734,9 +734,9 @@ def bench(fen: str, depth: long) -> long {
     let t1 = clock_us();
     let warm2 = if (nworkers > 1) { perft_mt() } else { warm1 };
     let t2 = clock_us();
-    print("  ", fen, " depth ", tostring(depth), ", ", tostring(nworkers), " worker",
+    print("  ", fen, " depth ", depth as str, ", ", nworkers as str, " worker",
         if (nworkers == 1) { "" } else { "s" });
-    print("    one thread : ", tostring(warm1), " nodes in ", ms_of(t1 - t0), " ms  -> ",
+    print("    one thread : ", warm1 as str, " nodes in ", ms_of(t1 - t0), " ms  -> ",
         rate_of(warm1, t1 - t0), " nodes/s");
     if (nworkers > 1) {
         // speedup = the single-thread time over the pool time, in hundredths so
@@ -748,10 +748,10 @@ def bench(fen: str, depth: long) -> long {
         if (t2 - t1 > 0) {
             sp = ((t1 - t0) * 100) / (t2 - t1)
         };
-        print("    pool       : ", tostring(warm2), " nodes in ", ms_of(t2 - t1), " ms  -> ",
+        print("    pool       : ", warm2 as str, " nodes in ", ms_of(t2 - t1), " ms  -> ",
             rate_of(warm2, t2 - t1), " nodes/s");
         print("    counts equal: ", if (warm1 == warm2) { "yes" } else { "NO" });
-        print("    speedup    : ", f"{sp / 100.0:.2f}", "x");
+        print("    speedup    : ", f"{sp as float / 100.0:.2f}", "x");
         if (warm1 != warm2) { return -1 }
     } else {
         print("    pool       : not started (--threads 1: this thread does the work)")
@@ -759,8 +759,7 @@ def bench(fen: str, depth: long) -> long {
     0
 }
 
-// ms_of(us) -> milliseconds, with one decimal.  Integer arithmetic: there is no
-// float->long conversion and no round(), so the tenths are done by hand.
+// ms_of(us) -> milliseconds, rounded to tenths with integer arithmetic.
 def ms_of(us: long) -> str {
     let tenths = (us + 50) / 100;
     f"{tenths / 10}.{tenths % 10}"
@@ -778,8 +777,8 @@ def rate_of(n: long, us: long) -> str {
 // the leading partial group handled first so that every case is the same two
 // steps: take three, glue a comma, take three.
 def group(n: long) -> str {
-    if (n < 1000) { return tostring(n) };
-    let s = tostring(n);
+    if (n < 1000) { return n as str };
+    let s = n as str;
     let lead = s.length % 3;
     let out = "";
     let i = 0;
@@ -831,15 +830,15 @@ def main() -> long {
         args.Failure f => { eputs("perft: " + f.error.message + "\n"); return 2; },
         _ => {}
     };
-    let parsed: args.Success = result;
+    let parsed = result as args.Success;
     let cli = parsed.value;
     let nthreads = args.get_long(cli, "threads", 4);
     if (nthreads < 1) {
-        eputs("perft: --threads " + tostring(nthreads) + " is below 1\n");
+        eputs("perft: --threads " + nthreads as str + " is below 1\n");
         return 2
     };
     if (nthreads > MAXW) {
-        eputs("perft: --threads " + tostring(nthreads) + " is over the pool's " + tostring(MAXW)
+        eputs("perft: --threads " + nthreads as str + " is over the pool's " + MAXW as str
             + "; clamped\n");
         nthreads = MAXW
     };
@@ -848,7 +847,7 @@ def main() -> long {
         print("built-in positions:");
         let i = 0;
         while (i < len(CASES)) {
-            print("  ", pad(CASES[i].name, 12), "depth ", tostring(CASES[i].maxd), "  ", CASES[i].fen);
+            print("  ", pad(CASES[i].name, 12), "depth ", CASES[i].maxd as str, "  ", CASES[i].fen);
             i += 1
         };
         return 0
@@ -889,7 +888,7 @@ def main() -> long {
 
     // The default run.  Deterministic, quick, and no clock anywhere -- this is
     // what EXPECTED holds.
-    print("perft -- chess perft, threaded.  ", tostring(nthreads), " worker",
+    print("perft -- chess perft, threaded.  ", nthreads as str, " worker",
         if (nthreads == 1) { "" } else { "s" });
     if (name != "") {
         // One position, to its own default depth unless --depth says otherwise.
@@ -932,11 +931,11 @@ def want_fen(cli: args.Parsed) -> str {
 def want_depth(cli: args.Parsed, d: long) -> long {
     let v = args.get_long(cli, "depth", d);
     if (v < 1) {
-        eputs("perft: --depth " + tostring(v) + " is below 1\n");
+        eputs("perft: --depth " + v as str + " is below 1\n");
         return -1
     };
     if (v > chess.MAXDEPTH) {
-        eputs("perft: --depth " + tostring(v) + " is over the " + tostring(chess.MAXDEPTH)
+        eputs("perft: --depth " + v as str + " is over the " + chess.MAXDEPTH as str
             + " the move buffer holds\n");
         return -1
     };

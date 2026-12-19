@@ -73,7 +73,7 @@ let ino = yfs.yfs_lookup_path("/prog");
 let size = yfs.yfs_size(ino);
 // the size the file system reports is the module's (a size printed as a
 // number changed with every runtime change)
-print("fs ok=" + tostring(ok) + " ino=" + tostring(ino) + " size_ok=" + tostring(size == msize) + "\n");
+print("fs ok=" + ok as str + " ino=" + ino as str + " size_ok=" + (size == msize) as str + "\n");
 let dir = kernel.vm_new_dir();
 kernel.vm_switch(dir);
 let entry = elf.elf_map(img + bsrc, size);

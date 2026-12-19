@@ -5,10 +5,10 @@
 //     gui.clear(w, 0x102030);
 //     gui.text(w, 2, 1, "Hello", 0xffffff, 0x102030);
 //     gui.present(w);
-//     let ev = gui.new_event();
 //     while (w.alive) {
-//         while (gui.poll(w, ev)) { if (ev.kind == gui.EV_CLOSE) { gui.close(w); }; };
-//         gui.wait(w, 16);
+//         if let some(ev) = w.poll() {
+//             if let gui.Close _ = ev { gui.close(w); };
+//         } else { gui.wait(w, 16); };
 //     };
 //
 // A program never learns which system it is on: `open` picks the window system the
@@ -38,20 +38,22 @@ import fs;
 import env;
 import io;
 import ipc;
+import img;
 import net;
 
 embed GUI_FONT from "gui.font";
 
 export {
-    HEADLESS, WIN32, X11, WAYLAND, YOS, EV_KEY, EV_CHAR, EV_MOVE, EV_BUTTON, EV_WHEEL,
-    EV_RESIZE, EV_FOCUS, EV_CLOSE, EV_EXPOSE, MOD_SHIFT, MOD_CTRL, MOD_ALT,
+    HEADLESS, WIN32, X11, WAYLAND, YOS, MOD_SHIFT, MOD_CTRL, MOD_ALT,
+    Key, Character, Move, Button, Wheel, Resize, Focus, Close, Expose,
     BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, CELL_W, CELL_H,
     K_BACK, K_TAB, K_ENTER, K_ESC, K_SPACE, K_PGUP, K_PGDN, K_END, K_HOME, K_LEFT, K_UP,
     K_RIGHT, K_DOWN, K_INS, K_DEL, K_F1, K_SHIFT, K_CTRL, K_ALT,
     Window, Event, Win32Info, X11Info, Grid,
     open, open_headless, backend, backend_name, present, present_all, poll, wait, set_title,
-    close, set_scale, set_hard, resize, read_back, checksum, checksum_of, inject, new_event, clear, fill, cell,
+    close, set_scale, set_hard, resize, read_back, checksum, checksum_of, inject, clear, fill, cell,
     text, cols, rows, pixel, grid_new, grid_put, grid_text, grid_clear, grid_flush,
+    blit_image, to_image, invalidate,
     glyph_count, has_glyph, on_windows, redirect_stderr, write_ppm, verify_present
 };
 
@@ -60,16 +62,6 @@ const WIN32 = 1;
 const X11 = 2;
 const WAYLAND = 3;
 const YOS = 4;
-
-const EV_KEY = 1;       // a: key code, b: 1 down / 0 up, c: modifiers, d: 1 if auto-repeat
-const EV_CHAR = 2;      // a: code point, c: modifiers
-const EV_MOVE = 3;      // a, b: x, y; c: buttons held (BTN_ bits)
-const EV_BUTTON = 4;    // a, b: x, y; c: 1 left, 2 middle, 3 right; d: 1 down / 0 up
-const EV_WHEEL = 5;     // a, b: x, y; c: notches, positive away from the user
-const EV_RESIZE = 6;    // a, b: the new client width and height
-const EV_FOCUS = 7;     // a: 1 gained / 0 lost
-const EV_CLOSE = 8;     // the user asked to close the window
-const EV_EXPOSE = 9;    // the window was uncovered; `poll` has already repainted it
 
 const MOD_SHIFT = 1;
 const MOD_CTRL = 2;
@@ -107,11 +99,27 @@ const CELL_H = 16;
 // pixels.  The default keeps the baked 4-bit coverage.
 let HARD = false;
 
-/** One thing that happened to a window; see the EV_ constants for the fields. */
-type Event = { kind: long, a: long, b: long, c: long, d: long };
+/** A physical key transition. `mods` is the MOD_ mask after the transition. */
+type Key = { key: long, down: bool, mods: long, repeat: bool };
+/** Text after keyboard layout and control-key translation. */
+type Character = { codepoint: long, mods: long };
+/** Client pixels and the mask of held BTN_ buttons. */
+type Move = { x: long, y: long, buttons: long };
+/** A transition of one BTN_ bit, the same bit as in Move.buttons. */
+type Button = { x: long, y: long, button: long, down: bool };
+/** Positive notches roll away from the user. */
+type Wheel = { x: long, y: long, notches: long };
+type Resize = { width: long, height: long };
+type Focus = { gained: bool };
+/** A request to close; the window remains alive until `gui.close`. */
+type Close = { close: bool };
+/** An uncovered client rectangle; `poll` has already repainted it. */
+type Expose = { x: long, y: long, width: long, height: long };
+/** One window event; match the variant before using its payload. */
+type Event = Key | Character | Move | Button | Wheel | Resize | Focus | Close | Expose;
 
 /** The Win32 handles of a window, for a program that wants to call user32 itself. */
-type Win32Info = { hwnd: long, hdc: long, hinst: long };
+type Win32Info = { hwnd: long, hdc: long, hinst: long, high: long, wheel: long };
 
 /** The X connection of a window: the socket, the window id and the server's facts. */
 type X11Info = {
@@ -119,7 +127,7 @@ type X11Info = {
     atom_protocols: long, atom_delete: long,
     kmin: long, kmax: long, kpk: long, syms: [long],
     rx: [byte], rxn: long, pos: long,      // bytes received; those from `pos` on are not yet used
-    maxreq: long, down: bool
+    maxreq: long, down: bool, repeat: bool
 };
 
 type Window = {
@@ -130,9 +138,10 @@ type Window = {
     title: str,
     alive: bool,                    // false once closed or destroyed
     win32: Win32Info?, x11: X11Info?,
-    evq: [long], evr: long, evw: long,
+    evq: [Event], evr: long, evw: long,
+    queued_width: long, queued_height: long,      // client size after all queued resizes
     dx0: long, dy0: long, dx1: long, dy1: long,   // what changed since the last present
-    mods: long, buttons: long, mx: long, my: long, hi: long
+    mods: long, buttons: long, mx: long, my: long
 };
 
 /** A grid of cells and the frame before it, for `grid_flush`. */
@@ -141,8 +150,6 @@ type Grid = {
     ch: [long], fg: [long], bg: [long], at: [long],
     pch: [long], pfg: [long], pbg: [long], pat: [long]
 };
-
-const EVQ = 128;
 
 // ------------------------------------------------------------------ buffers ----
 
@@ -169,33 +176,40 @@ def new_window(backend: long, title: str, w: long, h: long) -> Window {
     let win: Window = {
         backend: backend, width: w, height: h, scale: 1, pixels: zeros(w * h * 4), title: title,
         alive: true, win32: none, x11: none,
-        evq: long_array(EVQ * 5, 0), evr: 0, evw: 0,
-        dx0: 0, dy0: 0, dx1: w, dy1: h, mods: 0, buttons: 0, mx: 0, my: 0, hi: 0
+        evq: [], evr: 0, evw: 0, queued_width: w, queued_height: h,
+        dx0: 0, dy0: 0, dx1: w, dy1: h, mods: 0, buttons: 0, mx: 0, my: 0
     };
     win
 };
 
-/** A fresh Event to pass to `poll`. */
-def new_event() -> Event {
-    let e: Event = { kind: 0, a: 0, b: 0, c: 0, d: 0 };
-    e
-};
-
-def push_event(w: Window, kind: long, a: long, b: long, c: long, d: long) -> void {
-    if (w.evw - w.evr >= EVQ) { return; };
-    let at = (w.evw % EVQ) * 5;
-    w.evq[at] = kind;
-    w.evq[at + 1] = a;
-    w.evq[at + 2] = b;
-    w.evq[at + 3] = c;
-    w.evq[at + 4] = d;
+/** Enqueue a replay or backend event. Input state changes in delivery order,
+not when a whole batch is read from the platform. */
+def inject(w: Window, event: Event) -> void {
+    if let Resize size = event {
+        if (size.width <= 0 || size.height <= 0 || size.width > 0x1fffffffffffffff / size.height) { return; };
+        w.queued_width = size.width;
+        w.queued_height = size.height;
+    };
+    // Reuse drained slots. Compact only when at least half the buffer has
+    // drained, so alternating reads and writes have amortized constant cost.
+    if (w.evr == w.evw) {
+        w.evr = 0;
+        w.evw = 0;
+    } else if (w.evw == w.evq.length && w.evr * 2 >= w.evw) {
+        w.evw -= w.evr;
+        for i in 0..w.evw { w.evq[i] = w.evq[w.evr + i]; };
+        w.evr = 0;
+    };
+    if (w.evw == w.evq.length) { w.evq += event; }
+    else { w.evq[w.evw] = event; };
     w.evw += 1;
 };
 
-/** Queue an event as if the window system had delivered it (tests, and replays). */
-def inject(w: Window, kind: long, a: long, b: long, c: long, d: long) -> void {
-    push_event(w, kind, a, b, c, d);
-};
+/** Queue an event, using the same payloads and delivery order as platform input. */
+def (w: Window) inject(event: Event) -> void { inject(w, event); };
+
+/** Whether a BTN_ button is down as of the last delivered event. */
+def (w: Window) held(button: long) -> bool { (w.buttons & button) != 0 };
 
 def mark(w: Window, x0: long, y0: long, x1: long, y1: long) -> void {
     let a = x0;
@@ -229,6 +243,71 @@ def clean(w: Window) -> void {
 
 // ------------------------------------------------------------------- pixels ----
 
+/** Include a client rectangle in the next partial present. */
+def invalidate(w: Window, x: long, y: long, width: long, height: long) -> void {
+    if (width <= 0 || height <= 0) { return; };
+    mark(w, x, y, x + width, y + height);
+};
+
+def (w: Window) invalidate(x: long, y: long, width: long, height: long) -> void {
+    invalidate(w, x, y, width, height);
+};
+
+// Red/blue exchange is its own inverse. Both buffers use straight alpha.
+def swap_row(dst: [byte], d: long, src: [byte], s: long, count: long) -> void {
+    let i = 0;
+    while (i < count * 4) {
+        let red = src[s + i];
+        dst[d + i] = src[s + i + 2];
+        dst[d + i + 1] = src[s + i + 1];
+        dst[d + i + 2] = red;
+        dst[d + i + 3] = src[s + i + 3];
+        i += 4;
+    };
+};
+
+/** Copy a straight RGBA rectangle to the client buffer, replacing all channels.
+Source (sx, sy) maps to (x, y); clipping preserves that translation. */
+def blit_image(w: Window, image: img.Image, x: long, y: long, sx: long = 0, sy: long = 0, width: long = -1, height: long = -1) -> void {
+    let rw = width;
+    let rh = height;
+    if (rw == -1) { rw = image.w; };
+    if (rh == -1) { rh = image.h; };
+    if (rw <= 0 || rh <= 0 || x >= w.width || y >= w.height || sx >= image.w || sy >= image.h) { return; };
+    if (x <= -rw || y <= -rh || sx <= -rw || sy <= -rh) { return; };
+    let left = 0;
+    let top = 0;
+    if (x < 0) { left = -x; };
+    if (sx < -left) { left = -sx; };
+    if (y < 0) { top = -y; };
+    if (sy < -top) { top = -sy; };
+    if (rw > w.width - x) { rw = w.width - x; };
+    if (rw > image.w - sx) { rw = image.w - sx; };
+    if (rh > w.height - y) { rh = w.height - y; };
+    if (rh > image.h - sy) { rh = image.h - sy; };
+    if (left >= rw || top >= rh) { return; };
+    let row = top;
+    while (row < rh) {
+        swap_row(w.pixels, ((y + row) * w.width + x + left) * 4,
+            image.px, ((sy + row) * image.w + sx + left) * 4, rw - left);
+        row += 1;
+    };
+    mark(w, x + left, y + top, x + rw, y + rh);
+};
+
+def (w: Window) blit_image(image: img.Image, x: long, y: long, sx: long = 0, sy: long = 0, width: long = -1, height: long = -1) -> void {
+    blit_image(w, image, x, y, sx, sy, width, height);
+};
+
+/** Independent RGBA snapshot of the current client buffer, including unpresented changes. */
+def to_image(w: Window) -> img.Image {
+    let image = img.new_image(w.width, w.height);
+    swap_row(image.px, 0, w.pixels, 0, w.width * w.height);
+    image
+};
+
+def (w: Window) to_image() -> img.Image { to_image(w) };
+
 /** The pixel at (x, y) as 0xRRGGBB, or -1 outside the window. */
 def pixel(w: Window, x: long, y: long) -> long {
     if (x < 0 || y < 0 || x >= w.width || y >= w.height) { return -1; };
@@ -254,7 +333,7 @@ def fill(w: Window, x: long, y: long, rw: long, rh: long, c: long) -> void {
         let q: *u32 = ptr_from(base + (yy * w.width + x0) * 4);
         let n = x1 - x0;
         while (n > 0) {
-            *q = v;
+            *q = v as u32;
             q += 1;
             n -= 1;
         };
@@ -682,15 +761,15 @@ def checksum(w: Window) -> long {
 // trampoline that queues (hwnd, message, wparam, lparam) of the messages we care
 // about into RING, which is drained after each DispatchMessage.
 
-const F_RegisterClassExA = 0;
-const F_CreateWindowExA = 1;
-const F_DefWindowProcA = 2;
+const F_RegisterClassExW = 0;
+const F_CreateWindowExW = 1;
+const F_DefWindowProcW = 2;
 const F_ShowWindow = 3;
-const F_PeekMessageA = 4;
+const F_PeekMessageW = 4;
 const F_TranslateMessage = 5;
-const F_DispatchMessageA = 6;
+const F_DispatchMessageW = 6;
 const F_DestroyWindow = 7;
-const F_SetWindowTextA = 8;
+const F_SetWindowTextW = 8;
 const F_AdjustWindowRectEx = 9;
 const F_GetDC = 10;
 const F_ReleaseDC = 11;
@@ -699,7 +778,7 @@ const F_SetCapture = 13;
 const F_ReleaseCapture = 14;
 const F_GetKeyState = 15;
 const F_MsgWait = 16;
-const F_SetProcessDPIAware = 17;
+const F_ScreenToClient = 17;
 const F_SetForegroundWindow = 18;
 const F_IsWindow = 19;
 const F_StretchDIBits = 20;
@@ -712,14 +791,15 @@ const F_DeleteObject = 26;
 const F_DeleteDC = 27;
 const F_GetModuleHandleA = 28;
 const F_SetWindowPos = 29;
+const F_MultiByteToWideChar = 31;
 
 let FN: [long; 32] = [0; 32];
 let WA: [long; 16] = [0; 16];            // the argument block of a call
 let RING: [long; 1032] = [0; 1032];      // wgui.s: 8 header quadwords, then 256 entries of 4
 let RING_READ = 0;
 let W32_READY = 0;                       // 0 not tried, 1 ready, -1 not available
-let W32_CLASS: [byte; 16] = [0; 16];
-let W32_CLS: [long; 12] = [0; 12];       // WNDCLASSEXA
+let W32_CLASS: [byte; 32] = [0; 32];
+let W32_CLS: [long; 12] = [0; 12];       // WNDCLASSEXW
 let W32_BMI: [long; 8] = [0; 8];         // BITMAPINFOHEADER and room
 let W32_RC: [long; 4] = [0; 4];          // RECT
 let W32_MSG: [long; 8] = [0; 8];         // MSG
@@ -750,15 +830,15 @@ def w32_load(i: long, dll: str, name: str) -> bool {
 def w32_init() -> bool {
     if (W32_READY != 0) { return W32_READY > 0; };
     W32_READY = -1;
-    let ok = w32_load(F_RegisterClassExA, "user32.dll", "RegisterClassExA");
-    ok = ok && w32_load(F_CreateWindowExA, "user32.dll", "CreateWindowExA");
-    ok = ok && w32_load(F_DefWindowProcA, "user32.dll", "DefWindowProcA");
+    let ok = w32_load(F_RegisterClassExW, "user32.dll", "RegisterClassExW");
+    ok = ok && w32_load(F_CreateWindowExW, "user32.dll", "CreateWindowExW");
+    ok = ok && w32_load(F_DefWindowProcW, "user32.dll", "DefWindowProcW");
     ok = ok && w32_load(F_ShowWindow, "user32.dll", "ShowWindow");
-    ok = ok && w32_load(F_PeekMessageA, "user32.dll", "PeekMessageA");
+    ok = ok && w32_load(F_PeekMessageW, "user32.dll", "PeekMessageW");
     ok = ok && w32_load(F_TranslateMessage, "user32.dll", "TranslateMessage");
-    ok = ok && w32_load(F_DispatchMessageA, "user32.dll", "DispatchMessageA");
+    ok = ok && w32_load(F_DispatchMessageW, "user32.dll", "DispatchMessageW");
     ok = ok && w32_load(F_DestroyWindow, "user32.dll", "DestroyWindow");
-    ok = ok && w32_load(F_SetWindowTextA, "user32.dll", "SetWindowTextA");
+    ok = ok && w32_load(F_SetWindowTextW, "user32.dll", "SetWindowTextW");
     ok = ok && w32_load(F_AdjustWindowRectEx, "user32.dll", "AdjustWindowRectEx");
     ok = ok && w32_load(F_GetDC, "user32.dll", "GetDC");
     ok = ok && w32_load(F_ReleaseDC, "user32.dll", "ReleaseDC");
@@ -766,6 +846,8 @@ def w32_init() -> bool {
     ok = ok && w32_load(F_SetCapture, "user32.dll", "SetCapture");
     ok = ok && w32_load(F_ReleaseCapture, "user32.dll", "ReleaseCapture");
     ok = ok && w32_load(F_GetKeyState, "user32.dll", "GetKeyState");
+    ok = ok && w32_load(F_ScreenToClient, "user32.dll", "ScreenToClient");
+    ok = ok && w32_load(F_MultiByteToWideChar, "kernel32.dll", "MultiByteToWideChar");
     ok = ok && w32_load(F_MsgWait, "user32.dll", "MsgWaitForMultipleObjects");
     ok = ok && w32_load(F_SetForegroundWindow, "user32.dll", "SetForegroundWindow");
     ok = ok && w32_load(F_IsWindow, "user32.dll", "IsWindow");
@@ -787,12 +869,12 @@ def w32_init() -> bool {
         WA[0] = 0;
         gcall(30, 4);
     };
-    let proc = os_call("y_os_gui_wndproc", &RING[0], FN[F_DefWindowProcA]);
+    let proc = os_call("y_os_gui_wndproc", &RING[0], FN[F_DefWindowProcW]);
     if (proc == 0) { return false; };
     // the class: CS_OWNDC (so one device context serves for good), an arrow cursor, no brush
     let name = "YGuiWindow";
     let i = 0;
-    while (i < len(name)) { W32_CLASS[i] = name[i]; i += 1; };
+    while (i < len(name)) { W32_CLASS[2 * i] = name[i]; i += 1; };
     let hinst = gcall4(F_GetModuleHandleA, 0, 0, 0, 0);
     let cursor = gcall4(F_LoadCursorA, 0, 32512, 0, 0);
     W32_CLS[0] = 80 | (32 << 32);                 // cbSize, style CS_OWNDC
@@ -805,10 +887,25 @@ def w32_init() -> bool {
     W32_CLS[7] = 0;                               // lpszMenuName
     W32_CLS[8] = ptr_addr(&W32_CLASS[0]);
     W32_CLS[9] = 0;                               // hIconSm
-    let atom = gcall4(F_RegisterClassExA, ptr_addr(&W32_CLS[0]), 0, 0, 0) & 0xffff;
+    let atom = gcall4(F_RegisterClassExW, ptr_addr(&W32_CLS[0]), 0, 0, 0) & 0xffff;
     if (atom == 0) { return false; };
     W32_READY = 1;
     true
+};
+
+// A Unicode class is necessary for WM_CHAR to carry UTF-16, not ANSI bytes.
+def w32_text(s: str) -> [byte] {
+    let out = zeros(2 * (len(s) + 1));
+    if (len(s) > 0) {
+        WA[0] = 65001;                  // CP_UTF8
+        WA[1] = 0;
+        WA[2] = ptr_addr(s);
+        WA[3] = len(s);
+        WA[4] = ptr_addr(&out[0]);
+        WA[5] = len(s);
+        gcall(F_MultiByteToWideChar, 6);
+    };
+    out
 };
 
 def w32_open(title: str, cw: long, ch: long) -> Window? {
@@ -823,7 +920,7 @@ def w32_open(title: str, cw: long, ch: long) -> Window? {
     let rh = ((W32_RC[1] >> 32) & 0xffffffff) - ((W32_RC[0] >> 32) & 0xffffffff);
     if (rw >= 2147483648) { rw -= 4294967296; };
     if (rh >= 2147483648) { rh -= 4294967296; };
-    let t = cstr(title);
+    let t = w32_text(title);
     WA[0] = 0;                              // exStyle
     WA[1] = ptr_addr(&W32_CLASS[0]);
     WA[2] = ptr_addr(&t[0]);
@@ -836,11 +933,11 @@ def w32_open(title: str, cw: long, ch: long) -> Window? {
     WA[9] = 0;                              // menu
     WA[10] = W32_CLS[3];                    // hInstance
     WA[11] = 0;
-    let hwnd = gcall(F_CreateWindowExA, 12);
+    let hwnd = gcall(F_CreateWindowExW, 12);
     if (hwnd == 0) { return none; };
     let hdc = gcall4(F_GetDC, hwnd, 0, 0, 0);
     let w = new_window(WIN32, title, cw, ch);
-    w.win32 = some({ hwnd: hwnd, hdc: hdc, hinst: W32_CLS[3] });
+    w.win32 = some({ hwnd: hwnd, hdc: hdc, hinst: W32_CLS[3], high: 0, wheel: 0 });
     gcall4(F_ShowWindow, hwnd, 1, 0, 0);
     gcall4(F_SetForegroundWindow, hwnd, 0, 0, 0);
     some(w)
@@ -916,89 +1013,99 @@ def w32_buttons(wp: long) -> long {
     b
 };
 
-// one queued message
+// One queued message. Read key state before peeking at the next message:
+// GetKeyState reports the keyboard as of the most recent dequeue.
 def w32_message(w: Window, msg: long, wp: long, lp: long) -> void {
+    let info = w.win32!;
     if (msg == 5) {                                  // WM_SIZE
         if (wp == 1) { return; };                    // minimised
         let nw = lp & 0xffff;
         let nh = (lp >> 16) & 0xffff;
-        if (nw > 0 && nh > 0 && (nw != w.width || nh != w.height)) { set_size(w, nw, nh); };
-    } else if (msg == 7) {
-        push_event(w, EV_FOCUS, 1, 0, 0, 0);
-    } else if (msg == 8) {
-        push_event(w, EV_FOCUS, 0, 0, 0, 0);
+        if (nw != w.queued_width || nh != w.queued_height) { inject(w, { width: nw, height: nh }); };
+    } else if (msg == 7 || msg == 8) {
+        if (msg == 8) { info.high = 0; };
+        inject(w, { gained: msg == 7 });
     } else if (msg == 16) {                          // WM_CLOSE
-        push_event(w, EV_CLOSE, 0, 0, 0, 0);
+        inject(w, { close: true });
     } else if (msg == 2) {                           // WM_DESTROY
         if (w.alive) {
             w.alive = false;
-            push_event(w, EV_CLOSE, 0, 0, 0, 0);
+            inject(w, { close: true });
         };
-    } else if (msg == 15) {                          // WM_PAINT: nothing was lost but the screen
-        w32_present(w, 0, 0, w.width, w.height);
-        push_event(w, EV_EXPOSE, 0, 0, w.width, w.height);
-    } else if (msg == 0x100 || msg == 0x104) {
-        w.mods = w32_mods();
-        push_event(w, EV_KEY, wp & 255, 1, w.mods, (lp >> 30) & 1);
-    } else if (msg == 0x101 || msg == 0x105) {
-        w.mods = w32_mods();
-        push_event(w, EV_KEY, wp & 255, 0, w.mods, 0);
-    } else if (msg == 0x102 || msg == 0x106) {       // WM_CHAR: UTF-16 code units
+    } else if (msg == 15) {                          // WM_PAINT
+        inject(w, { x: 0, y: 0, width: w.queued_width, height: w.queued_height });
+    } else if (msg == 0x100 || msg == 0x104 || msg == 0x101 || msg == 0x105) {
+        let down = msg == 0x100 || msg == 0x104;
+        inject(w, { key: wp & 255, down: down, mods: w32_mods(), repeat: down && (lp & 0x40000000) != 0 });
+    } else if (msg == 0x102 || msg == 0x106) {       // WM_CHAR, WM_SYSCHAR
         let u = wp & 0xffff;
         if (u >= 0xd800 && u < 0xdc00) {
-            w.hi = u;
-        } else if (u >= 0xdc00 && u < 0xe000 && w.hi != 0) {
-            push_event(w, EV_CHAR, 65536 + ((w.hi - 0xd800) << 10) + (u - 0xdc00), 0, w32_mods(), 0);
-            w.hi = 0;
-        } else {
-            push_event(w, EV_CHAR, u, 0, w32_mods(), 0);
+            info.high = u;
+            return;
         };
+        if (u >= 0xdc00 && u < 0xe000) {
+            if (info.high == 0) { return; };
+            u = 65536 + ((info.high - 0xd800) << 10) + (u - 0xdc00);
+        };
+        info.high = 0;
+        inject(w, { codepoint: u, mods: w32_mods() });
     } else if (msg == 0x200) {
-        w.mx = w32_signed16(lp);
-        w.my = w32_signed16(lp >> 16);
-        w.buttons = w32_buttons(wp);
-        push_event(w, EV_MOVE, w.mx, w.my, w.buttons, 0);
+        inject(w, { x: w32_signed16(lp), y: w32_signed16(lp >> 16), buttons: w32_buttons(wp) });
     } else if (msg == 0x201 || msg == 0x202 || msg == 0x204 || msg == 0x205 || msg == 0x207 || msg == 0x208) {
-        let x = w32_signed16(lp);
-        let y = w32_signed16(lp >> 16);
-        let b = 1;
-        if (msg == 0x204 || msg == 0x205) { b = 3; };
-        if (msg == 0x207 || msg == 0x208) { b = 2; };
-        let down = 0;
-        if (msg == 0x201 || msg == 0x204 || msg == 0x207) { down = 1; };
-        w.mx = x;
-        w.my = y;
-        w.buttons = w32_buttons(wp);
-        if (down == 1) { gcall4(F_SetCapture, w32_hwnd(w), 0, 0, 0); }
-        else if (w.buttons == 0) { gcall4(F_ReleaseCapture, 0, 0, 0, 0); };
-        push_event(w, EV_BUTTON, x, y, b, down);
-    } else if (msg == 0x20a) {                       // WM_MOUSEWHEEL
-        let d = w32_signed16(wp >> 16);
-        push_event(w, EV_WHEEL, w.mx, w.my, d / 120, 0);
+        let button = BTN_LEFT;
+        if (msg == 0x204 || msg == 0x205) { button = BTN_RIGHT; };
+        if (msg == 0x207 || msg == 0x208) { button = BTN_MIDDLE; };
+        let down = msg == 0x201 || msg == 0x204 || msg == 0x207;
+        if (down) { gcall4(F_SetCapture, info.hwnd, 0, 0, 0); }
+        else if (w32_buttons(wp) == 0) { gcall4(F_ReleaseCapture, 0, 0, 0, 0); };
+        inject(w, { x: w32_signed16(lp), y: w32_signed16(lp >> 16), button: button, down: down });
+    } else if (msg == 0x20a) {                       // WM_MOUSEWHEEL uses screen coordinates
+        info.wheel += w32_signed16(wp >> 16);
+        let ticks = info.wheel / 120;
+        if (ticks == 0) { return; };
+        info.wheel -= ticks * 120;
+        W32_RC[0] = (w32_signed16(lp) & 0xffffffff) | (w32_signed16(lp >> 16) << 32);
+        gcall4(F_ScreenToClient, info.hwnd, ptr_addr(&W32_RC[0]), 0, 0);
+        inject(w, { x: w32_signed16(W32_RC[0]), y: w32_signed16(W32_RC[0] >> 32), notches: ticks });
     };
 };
 
-def w32_pump(w: Window) -> void {
-    let guard = 0;
-    while (guard < 1000) {
-        WA[0] = ptr_addr(&W32_MSG[0]);
-        WA[1] = 0;
-        WA[2] = 0;
-        WA[3] = 0;
-        WA[4] = 1;                                   // PM_REMOVE
-        let got = gcall(F_PeekMessageA, 5) & 0xffffffff;
-        if (got == 0) { break; };
-        gcall4(F_TranslateMessage, ptr_addr(&W32_MSG[0]), 0, 0, 0);
-        gcall4(F_DispatchMessageA, ptr_addr(&W32_MSG[0]), 0, 0, 0);
-        guard += 1;
-    };
+def w32_drain(w: Window) -> void {
     let wr = RING[0];
     if (wr - RING_READ > 256) { RING_READ = wr - 256; };
     while (RING_READ < wr) {
         let at = 8 + (RING_READ % 256) * 4;
-        let msg = RING[at + 1];
-        if (RING[at] == w32_hwnd(w) || w32_hwnd(w) == 0) { w32_message(w, msg, RING[at + 2], RING[at + 3]); };
+        if (RING[at] == w32_hwnd(w)) { w32_message(w, RING[at + 1], RING[at + 2], RING[at + 3]); };
         RING_READ += 1;
+    };
+};
+
+def w32_pump(w: Window) -> void {
+    w32_drain(w);
+    let guard = 0;
+    let text = 0;
+    while (guard < 1000) {
+        WA[0] = ptr_addr(&W32_MSG[0]);
+        WA[1] = w32_hwnd(w);
+        WA[2] = text;
+        WA[3] = text;
+        WA[4] = 1;                                   // PM_REMOVE
+        let got = gcall(F_PeekMessageW, 5) & 0xffffffff;
+        w32_drain(w);                                // synchronous sends during PeekMessage
+        if (got == 0) {
+            if (text == 0) { break; };
+            text = 0;
+            continue;
+        };
+        // Consume any translated text before a later key-up changes its modifiers.
+        let msg = W32_MSG[1] & 0xffffffff;
+        if (msg == 0x100 || msg == 0x104) {
+            gcall4(F_TranslateMessage, ptr_addr(&W32_MSG[0]), 0, 0, 0);
+            text = msg + 2;
+        };
+        gcall4(F_DispatchMessageW, ptr_addr(&W32_MSG[0]), 0, 0, 0);
+        w32_drain(w);
+        guard += 1;
     };
 };
 
@@ -1011,19 +1118,19 @@ def w32_pump(w: Window) -> void {
 let TXB: [byte] = [0; 262144];
 let TXP = 0;
 
-def t8(v: long) -> void { TXB[TXP] = v & 255; TXP += 1; };
+def t8(v: long) -> void { TXB[TXP] = v as byte; TXP += 1; };
 
 def t16(v: long) -> void {
-    TXB[TXP] = v & 255;
-    TXB[TXP + 1] = (v >> 8) & 255;
+    TXB[TXP] = v as byte;
+    TXB[TXP + 1] = ((v >> 8) & 255) as byte;
     TXP += 2;
 };
 
 def t32(v: long) -> void {
-    TXB[TXP] = v & 255;
-    TXB[TXP + 1] = (v >> 8) & 255;
-    TXB[TXP + 2] = (v >> 16) & 255;
-    TXB[TXP + 3] = (v >> 24) & 255;
+    TXB[TXP] = v as byte;
+    TXB[TXP + 1] = ((v >> 8) & 255) as byte;
+    TXB[TXP + 2] = ((v >> 16) & 255) as byte;
+    TXB[TXP + 3] = ((v >> 24) & 255) as byte;
     TXP += 4;
 };
 
@@ -1059,10 +1166,10 @@ const XRX_CAP = 65536;
 
 // true when the socket has bytes (or has hung up) within `ms`; nothing is allocated
 def x_readable(fd: long, ms: long) -> bool {
-    XPOLL[0] = fd & 255;
-    XPOLL[1] = (fd >> 8) & 255;
-    XPOLL[2] = (fd >> 16) & 255;
-    XPOLL[3] = (fd >> 24) & 255;
+    XPOLL[0] = fd as byte;
+    XPOLL[1] = ((fd >> 8) & 255) as byte;
+    XPOLL[2] = ((fd >> 16) & 255) as byte;
+    XPOLL[3] = ((fd >> 24) & 255) as byte;
     XPOLL[4] = 1;
     os_call("y_os_poll", &XPOLL[0], 1, ms) > 0
 };
@@ -1119,6 +1226,17 @@ def x_peek(x: X11Info) -> long {
 // the key code a keysym stands for, in the Windows virtual-key numbers
 def x_vk(sym: long) -> long {
     if (sym >= 97 && sym <= 122) { return sym - 32; };
+    if (sym == 59) { return 186; };  // OEM punctuation codes, as on Win32 and the web
+    if (sym == 61) { return 187; };
+    if (sym == 44) { return 188; };
+    if (sym == 45) { return 189; };
+    if (sym == 46) { return 190; };
+    if (sym == 47) { return 191; };
+    if (sym == 96) { return 192; };
+    if (sym == 91) { return 219; };
+    if (sym == 92) { return 220; };
+    if (sym == 93) { return 221; };
+    if (sym == 39) { return 222; };
     if (sym >= 32 && sym <= 126) { return sym; };
     if (sym == 0xff08) { return K_BACK; };
     if (sym == 0xff09) { return K_TAB; };
@@ -1135,7 +1253,7 @@ def x_vk(sym: long) -> long {
     if (sym == 0xffe1 || sym == 0xffe2) { return K_SHIFT; };
     if (sym == 0xffe3 || sym == 0xffe4) { return K_CTRL; };
     if (sym == 0xffe9 || sym == 0xffea || sym == 0xffe7 || sym == 0xffe8) { return K_ALT; };
-    if (sym >= 0xffb0 && sym <= 0xffb9) { return 48 + sym - 0xffb0; };
+    if (sym >= 0xffb0 && sym <= 0xffb9) { return 96 + sym - 0xffb0; };
     0
 };
 
@@ -1144,6 +1262,7 @@ def x_char(sym: long, mods: long) -> long {
     let c = 0;
     if ((sym >= 32 && sym <= 126) || (sym >= 160 && sym <= 255)) { c = sym; }
     else if (sym >= 0x1000100 && sym <= 0x110ffff) { c = sym - 0x1000000; }
+    else if (sym >= 0xffb0 && sym <= 0xffb9) { c = 48 + sym - 0xffb0; }
     else if (sym == 0xff08) { c = 8; }
     else if (sym == 0xff09) { c = 9; }
     else if (sym == 0xff0d || sym == 0xff8d) { c = 13; }
@@ -1186,71 +1305,64 @@ def x_keysym(x: X11Info, kc: long, state: long) -> long {
 
 // the event or error at the front of the receive buffer (32 bytes; the caller moves on)
 def x_dispatch(w: Window, xi: X11Info) -> void {
+    // A repeat pair may straddle two reads. Pick up any available continuation
+    // before taking pointers into the receive buffer (x_more may compact it).
+    if ((xi.rx[xi.pos] & 127) == 3 && xi.rxn - xi.pos < 64) { x_more(xi, 0); };
     let p = xi.rx;
     let o = xi.pos;
     let t = p[o] & 127;
     if (t == 2 || t == 3) {
         let kc = p[o + 1];
         let state = r16(p, o + 28);
-        w.mods = x_mods(state);
-        let sym = x_keysym(xi, kc, state);
+        // X reports modifier state *before* the transition. The public key
+        // code is independent of Shift, unlike the text that follows it.
+        let key = x_vk(x_keysym(xi, kc, 0));
+        let mods = x_mods(state);
+        let bit = 0;
+        if (key == K_SHIFT) { bit = MOD_SHIFT; }
+        else if (key == K_CTRL) { bit = MOD_CTRL; }
+        else if (key == K_ALT) { bit = MOD_ALT; };
         if (t == 3) {
-            // an auto-repeat is a release and a press with the same time: swallow the release
-            if (xi.rxn - o >= 64 && p[o + 32] == 2 && p[o + 33] == kc && r32(p, o + 36) == r32(p, o + 4)) {
-                w.hi = 1;
+            // A core X11 auto-repeat is a release and press with the same timestamp.
+            if (xi.rxn - o >= 64 && (p[o + 32] & 127) == 2 && p[o + 33] == kc && r32(p, o + 36) == r32(p, o + 4)) {
+                xi.repeat = true;
                 return;
             };
-            push_event(w, EV_KEY, x_vk(sym), 0, w.mods, 0);
+            inject(w, { key: key, down: false, mods: mods & ~bit, repeat: false });
             return;
         };
-        let rep = w.hi;
-        w.hi = 0;
-        push_event(w, EV_KEY, x_vk(sym), 1, w.mods, rep);
-        let ch = x_char(sym, w.mods);
-        if (ch != 0) { push_event(w, EV_CHAR, ch, 0, w.mods, 0); };
+        mods = mods | bit;
+        inject(w, { key: key, down: true, mods: mods, repeat: xi.repeat });
+        xi.repeat = false;
+        let ch = x_char(x_keysym(xi, kc, state), mods);
+        if (ch != 0) { inject(w, { codepoint: ch, mods: mods }); };
     } else if (t == 4 || t == 5) {
         let b = p[o + 1];
         let ex = s16(p, o + 24);
         let ey = s16(p, o + 26);
-        let state = r16(p, o + 28);
-        w.mx = ex;
-        w.my = ey;
-        w.mods = x_mods(state);
         if (b >= 1 && b <= 3) {
-            let down = 0;
-            if (t == 4) { down = 1; };
-            w.buttons = x_buttons(state);
-            push_event(w, EV_BUTTON, ex, ey, b, down);     // X: 1 left, 2 middle, 3 right, as ours
+            inject(w, { x: ex, y: ey, button: 1 << (b - 1), down: t == 4 });
         } else if ((b == 4 || b == 5) && t == 4) {
-            if (b == 4) { push_event(w, EV_WHEEL, ex, ey, 1, 0); } else { push_event(w, EV_WHEEL, ex, ey, -1, 0); };
+            inject(w, { x: ex, y: ey, notches: if (b == 4) { 1 } else { -1 } });
         };
     } else if (t == 6) {
-        w.mx = s16(p, o + 24);
-        w.my = s16(p, o + 26);
-        w.buttons = x_buttons(r16(p, o + 28));
-        push_event(w, EV_MOVE, w.mx, w.my, w.buttons, 0);
-    } else if (t == 9) {
-        push_event(w, EV_FOCUS, 1, 0, 0, 0);
-    } else if (t == 10) {
-        push_event(w, EV_FOCUS, 0, 0, 0, 0);
-    } else if (t == 12) {                            // Expose: repaint the rectangle now
-        let ex = r16(p, o + 8);
-        let ey = r16(p, o + 10);
-        let ew = r16(p, o + 12);
-        let eh = r16(p, o + 14);
-        let more = r16(p, o + 16);
-        x_present(w, ex, ey, ex + ew, ey + eh);
-        if (more == 0) { push_event(w, EV_EXPOSE, 0, 0, w.width, w.height); };
+        inject(w, { x: s16(p, o + 24), y: s16(p, o + 26), buttons: x_buttons(r16(p, o + 28)) });
+    } else if (t == 9 || t == 10) {
+        inject(w, { gained: t == 9 });
+    } else if (t == 12) {                            // Expose
+        inject(w, { x: r16(p, o + 8), y: r16(p, o + 10), width: r16(p, o + 12), height: r16(p, o + 14) });
     } else if (t == 22) {                            // ConfigureNotify
         let nw = r16(p, o + 20);
         let nh = r16(p, o + 22);
-        if (nw > 0 && nh > 0 && (nw != w.width || nh != w.height)) { set_size(w, nw, nh); };
+        if (nw != w.queued_width || nh != w.queued_height) { inject(w, { width: nw, height: nh }); };
     } else if (t == 33) {                            // ClientMessage
-        if (r32(p, o + 12) == xi.atom_delete && xi.atom_delete != 0) { push_event(w, EV_CLOSE, 0, 0, 0, 0); };
+        if (r32(p, o + 8) == xi.atom_protocols && r32(p, o + 12) == xi.atom_delete && xi.atom_delete != 0) {
+            inject(w, { close: true });
+        };
     } else if (t == 17) {                            // DestroyNotify
         if (w.alive) {
             w.alive = false;
-            push_event(w, EV_CLOSE, 0, 0, 0, 0);
+            inject(w, { close: true });
         };
     };
 };
@@ -1270,7 +1382,7 @@ def x_pump(w: Window) -> void {
     };
     if (xi.down && w.alive) {
         w.alive = false;
-        push_event(w, EV_CLOSE, 0, 0, 0, 0);
+        inject(w, { close: true });
     };
 };
 
@@ -1354,7 +1466,7 @@ def x_cookie(num: long) -> [byte] {
     let f = io.bytes_option(fs.read(path));
     if (f == none) { return none_b; };
     let d = f!;
-    let want = tostring(num);
+    let want = num as str;
     let p = 0;
     while (p + 2 <= d.length) {
         p += 2;                                               // family
@@ -1394,13 +1506,13 @@ def x_open(title: str, cw: long, ch: long) -> Window? {
         i += 1;
     };
     if (i == 0) { return none; };
-    let result = ipc.connect("/tmp/.X11-unix/X" + tostring(num));
+    let result = ipc.connect("/tmp/.X11-unix/X" + num as str);
     if let io.Err _ = result { return none; };
-    let opened: net.Connected = result;
+    let opened = result as net.Connected;
     let w = new_window(X11, title, cw, ch);
     let xi: X11Info = {
         socket: opened.value, win: 0, gc: 0, root: 0, depth: 24, atom_protocols: 0, atom_delete: 0,
-        kmin: 8, kmax: 255, kpk: 0, syms: [], rx: zeros(XRX_CAP), rxn: 0, pos: 0, maxreq: 65535, down: false
+        kmin: 8, kmax: 255, kpk: 0, syms: [], rx: zeros(XRX_CAP), rxn: 0, pos: 0, maxreq: 65535, down: false, repeat: false
     };
     // the connection setup, with the cookie when there is one
     let cookie = x_cookie(num);
@@ -1489,10 +1601,10 @@ def x_open(title: str, cw: long, ch: long) -> Window? {
     xi.atom_delete = x_atom(w, xi, "WM_DELETE_WINDOW");
     if (xi.atom_protocols != 0 && xi.atom_delete != 0) {
         let da: [byte] = [];
-        da += xi.atom_delete & 255;
-        da += (xi.atom_delete >> 8) & 255;
-        da += (xi.atom_delete >> 16) & 255;
-        da += (xi.atom_delete >> 24) & 255;
+        da += xi.atom_delete as byte;
+        da += ((xi.atom_delete >> 8) & 255) as byte;
+        da += ((xi.atom_delete >> 16) & 255) as byte;
+        da += ((xi.atom_delete >> 24) & 255) as byte;
         x_property(xi, xi.atom_protocols, 4, 32, da, 1);
     };
     x_title(w, xi, title);
@@ -1724,13 +1836,19 @@ def backend_name(b: long) -> str {
     else { "headless" }
 };
 
-/** The client area changed size (the window system's doing, or `resize`'s). */
 def set_size(w: Window, nw: long, nh: long) -> void {
+    if (nw == w.width && nh == w.height) { return; };
     if (nw * nh * 4 > w.pixels.length) { w.pixels = zeros(nw * nh * 4); };
     w.width = nw;
     w.height = nh;
+    clean(w);
     clear(w, 0);
-    push_event(w, EV_RESIZE, nw, nh, 0, 0);
+};
+
+def headless_resize(w: Window, nw: long, nh: long) -> void {
+    if (nw <= 0 || nh <= 0 || nw > 0x1fffffffffffffff / nh) { return; };
+    set_size(w, nw, nh);
+    inject(w, { width: nw, height: nh });
 };
 
 /** Show what changed since the last present. */
@@ -1753,19 +1871,36 @@ def pump(w: Window) -> void {
     else if (w.backend == X11) { x_pump(w); };
 };
 
-/** The next event into `ev`; false when there is none. Never waits. */
-def poll(w: Window, ev: Event) -> bool {
-    if (w.evr >= w.evw) { pump(w); };
-    if (w.evr >= w.evw) { return false; };
-    let at = (w.evr % EVQ) * 5;
-    ev.kind = w.evq[at];
-    ev.a = w.evq[at + 1];
-    ev.b = w.evq[at + 2];
-    ev.c = w.evq[at + 3];
-    ev.d = w.evq[at + 4];
+/** Deliver the next event without waiting. `none` means the queue is empty. */
+def poll(w: Window) -> Event? {
+    if (w.evr == w.evw && w.alive) { pump(w); };
+    if (w.evr == w.evw) { return none; };
+    let event = w.evq[w.evr];
     w.evr += 1;
-    true
+    match event {
+        Key k => { w.mods = k.mods; },
+        Character c => { w.mods = c.mods; },
+        Move m => { w.mx = m.x; w.my = m.y; w.buttons = m.buttons; },
+        Button b => {
+            w.mx = b.x;
+            w.my = b.y;
+            if (b.down) { w.buttons = w.buttons | b.button; }
+            else { w.buttons = w.buttons & ~b.button; };
+        },
+        Wheel s => { w.mx = s.x; w.my = s.y; },
+        Resize r => set_size(w, r.width, r.height),
+        Focus f => { if (!f.gained) { w.mods = 0; w.buttons = 0; }; },
+        Close => {},
+        Expose e => {
+            mark(w, e.x, e.y, e.x + e.width, e.y + e.height);
+            present(w);
+        }
+    };
+    some(event)
 };
+
+/** Return the next event without waiting, or none when the queue is empty. */
+def (w: Window) poll() -> Event? { poll(w) };
 
 /** Wait up to `ms` milliseconds for something to happen to the window (input, a
 resize); returns at once when an event is already waiting. */
@@ -1788,8 +1923,8 @@ def wait(w: Window, ms: long) -> void {
 def set_title(w: Window, t: str) -> void {
     w.title = t;
     if (w.backend == WIN32) {
-        let b = cstr(t);
-        gcall4(F_SetWindowTextA, w32_hwnd(w), ptr_addr(&b[0]), 0, 0);
+        let b = w32_text(t);
+        gcall4(F_SetWindowTextW, w32_hwnd(w), ptr_addr(&b[0]), 0, 0);
     } else if (w.backend == X11) {
         let x = w.x11;
         if (x != none) { x_title(w, x!, t); };
@@ -1802,8 +1937,8 @@ def set_scale(w: Window, s: long) -> void {
     w.scale = s;
 };
 
-/** Ask the window system for a client area of `nw` by `nh`; the new size arrives as an
-EV_RESIZE (at once for a headless window). */
+/** Ask the window system for a client area of `nw` by `nh`; the new size arrives as a
+Resize event (the buffer changes immediately for a headless window). */
 def resize(w: Window, nw: long, nh: long) -> void {
     if (w.backend == WIN32) {
         W32_RC[0] = 0;
@@ -1834,7 +1969,7 @@ def resize(w: Window, nw: long, nh: long) -> void {
             x_send(x!, TXP);
         };
     } else {
-        set_size(w, nw, nh);
+        headless_resize(w, nw, nh);
     };
 };
 
@@ -1929,7 +2064,7 @@ def redirect_stderr(path: str) -> bool {
 /** Save the window's pixels as a binary PPM (P6) file: what a frame looks like, for a person. */
 def write_ppm(w: Window, path: str) -> bool {
     let n = w.width * w.height;
-    let o: [byte] = bytes("P6\n" + tostring(w.width) + " " + tostring(w.height) + "\n255\n");
+    let o: [byte] = bytes("P6\n" + w.width as str + " " + w.height as str + "\n255\n");
     let i = 0;
     while (i < n) {
         o += w.pixels[i * 4 + 2];

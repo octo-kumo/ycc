@@ -43,7 +43,7 @@ print(code(c), code(c2), code({bfield: 11}));
 def total(v: C) -> float {
     match v {
         A a => a.field2 + 1.0,
-        B {bfield: x} => 0.5 * x
+        B {bfield: x} => 0.5 * x as float
     }
 }
 print(total(c), " ", total(c2));

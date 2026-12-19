@@ -41,10 +41,10 @@ def be32(d: [byte], p: long) -> long {
 };
 
 def u32(o: [byte], v: long) -> long {
-    o += (v >> 24) & 255;
-    o += (v >> 16) & 255;
-    o += (v >> 8) & 255;
-    o += v & 255;
+    o += ((v >> 24) & 255) as byte;
+    o += ((v >> 16) & 255) as byte;
+    o += ((v >> 8) & 255) as byte;
+    o += v as byte;
     0
 };
 
@@ -58,7 +58,7 @@ def t_str(o: [byte], s: str) -> long {
 };
 def t_null(o: [byte]) -> long { o += 78; 0 };
 def t_bool(o: [byte], b: bool) -> long { o += (if (b) { 49 } else { 48 }); 0 };
-def t_u8(o: [byte], v: long) -> long { o += 66; o += v; 0 };
+def t_u8(o: [byte], v: long) -> long { o += 66; o += v as byte; 0 };
 def t_arb(o: [byte], d: [byte]) -> long { o += 120; u32(o, d.length); o += d; 0 };
 def t_prop(o: [byte], key: str, val: str) -> long {
     t_str(o, key);
@@ -103,7 +103,7 @@ def name_packet(tag: long, name: str) -> [byte] {
 
 def channel_map(p: [byte], ch: long) -> bool {
     p += 109;
-    p += ch;
+    p += ch as byte;
     if (ch == 1) { p += 0; }
     else if (ch == 2) { p += 1; p += 2; }
     else if (ch == 6) { p += 1; p += 2; p += 3; p += 7; p += 5; p += 6; }
@@ -120,7 +120,7 @@ def create_packet(tag: long, rate: long, channels: long, name: str) -> [byte] {
     t_u32(p, tag);
     p += 97;
     p += 3;
-    p += channels;
+    p += channels as byte;
     u32(p, rate);
     if (!channel_map(p, channels)) { let none_: [byte] = []; return none_; };
     t_u32(p, 4294967295);
@@ -132,7 +132,7 @@ def create_packet(tag: long, rate: long, channels: long, name: str) -> [byte] {
     t_u32(p, 4294967295);
     t_u32(p, 0);
     p += 118;
-    p += channels;
+    p += channels as byte;
     let c = 0;
     while (c < channels) { u32(p, 65536); c = c + 1; };
     let k = 0;
@@ -157,7 +157,7 @@ def server_path() -> str {
     let r = env.get("XDG_RUNTIME_DIR");
     let path = "";
     if (r != none && r! != "") { path = r! + "/pulse/native"; }
-    else { path = "/run/user/" + tostring(os_call("y_os_getuid")) + "/pulse/native"; };
+    else { path = "/run/user/" + os_call("y_os_getuid") as str + "/pulse/native"; };
     if (fs.exists(path)) { path } else { "" }
 };
 
@@ -247,7 +247,7 @@ def open(rate: long, channels: long, name: str = "y") -> Stream? {
     if (path == "") { return none; };
     let result = ipc.connect(path);
     if let io.Err _ = result { return none; };
-    let c: net.Connected = result;
+    let c = result as net.Connected;
     let s: Stream = { socket: some(c.value), device: 0, chan: 0, avail: 0, tag: 1, ok: true, rate: rate, channels: channels };
     let cp = create_packet(2, rate, channels, name);
     if (cp.length == 0 || call(s, auth_packet(cookie()), 0) == none || call(s, name_packet(1, name), 1) == none) {

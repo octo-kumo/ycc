@@ -11,9 +11,9 @@ def main() -> long {
     print(0b1010n + 0o17n + 0xFFn);
     print(5n == 5);
     print(5n < 6);
-    print(5n > 4.5);
-    print(tolong(123456789n));
-    print(tofloat(123n));
+    print(5n > 4.5 as bigint);
+    print(123456789n to long);
+    print(123n to float);
     print(add(20n, 22));
     let xs: [bigint] = [1n, 2n];
     let ys: [bigint] = [1n, 2n];

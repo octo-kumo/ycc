@@ -57,7 +57,7 @@ def best3(f: () -> long) -> long {
 };
 
 def row(name: str, us: long) -> void {
-    print(f"{name:<14}: {us * 1000.0 / (len(a) * 1.0):6.3f} ns/element");
+    print(f"{name:<14}: {us as float * 1000.0 / (len(a) as float * 1.0):6.3f} ns/element");
 };
 
 let t = best3(def () -> long { print(f"{math.fsum(a):.1e}"); 0 });

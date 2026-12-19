@@ -4,6 +4,7 @@ import tags from "./tags.y";
 import dispatch from "./lint_dispatch.y";
 import types from "./types.y";
 import parser from "./parser.y";
+import escape from "./escape.y";
 
 type LintVar = { name: str, kind: str, num: long, line: long, col: long, scal: bool, fresh: bool, strf: bool, top: bool, vec: bool, untyped: bool };
 type LintRet = { name: str, ret: Type, line: long, col: long, called: bool, used: bool, retval: bool, nested: bool, nestret: bool };
@@ -69,7 +70,9 @@ def lint_unit(ast: Block, ast3: Block, ofile: [long], fmods: [str], wlevel: long
     // Level 1: a bare import nothing uses (the resolver found it: it has the
     // text, and the import is gone from the spliced program).
     if (wlevel >= 1) {
-        foreach (u in unused) { lint_warn(st, u.msg, u.line, u.col); };
+        foreach (u in unused) {
+            if (!(u.line in import_used_lines)) { lint_warn(st, u.msg, u.line, u.col); };
+        };
     };
     lint_types(st, ast.stmts);
     let wv: [bool] = [];
@@ -141,9 +144,9 @@ def lint_rets(st: LintSt, stmts: [Node]) -> void {
 def lint_rets_node(st: LintSt, node: Node) -> void {
     let k: long = node.k;
     if (k == K.decl) {
-        let decl: Decl = node;
+        let decl = node as Decl;
         if (decl.kind == "def" && decl.v.k == K.func) {
-            let func: Func = decl.v;
+            let func = decl.v as Func;
             if (lint_num(decl.name) > 0 && parser.nameix_get(st.ridx, decl.name) < 0) {
                 parser.nameix_put(st.ridx, decl.name, len(st.rets));
                 st.rets += { name: decl.name, ret: func.ret, line: node.line, col: node.col, called: false, used: false, retval: lint_find(func.body, "", 256), nested: len(func.defs) > 0, nestret: lint_find(func.body, "", 2048) };
@@ -153,23 +156,23 @@ def lint_rets_node(st: LintSt, node: Node) -> void {
             lint_rets_node(st, decl.v)
         }
     } else if (k == K.kw_if) {
-        let branch: If = node;
+        let branch = node as If;
         lint_rets_node(st, branch.then);
         lint_rets_node(st, branch.els)
     } else if (k == K.block) {
-        let block: Block = node;
+        let block = node as Block;
         lint_rets(st, block.stmts)
     } else if (k == K.kw_while) {
-        let loop: While = node;
+        let loop = node as While;
         lint_rets_node(st, loop.body)
     } else if (k == K.kw_for) {
-        let loop: For = node;
+        let loop = node as For;
         lint_rets_node(st, loop.body)
     } else if (k == K.kw_foreach) {
-        let loop: Foreach = node;
+        let loop = node as Foreach;
         lint_rets_node(st, loop.body)
     } else if (k == K.forrange) {
-        let loop: ForRange = node;
+        let loop = node as ForRange;
         lint_rets_node(st, loop.body)
     } else {
         0
@@ -182,7 +185,7 @@ def lint_binding(st: LintSt, callee: Node) -> str {
     if (callee.k != K.id) {
         ""
     } else {
-        let leaf: Leaf = callee;
+        let leaf = callee as Leaf;
         if (leaf.v == "self") { st.self } else { leaf.v }
     }
 };
@@ -220,7 +223,7 @@ def lint_def_body(st: LintSt, name: str, v: Node) -> void {
     let was = lint_self(st, name);
     let wv = st.voidfn;
     if (v.k == K.func) {
-        let f: Func = v;
+        let f = v as Func;
         if (f.ret.k == K.tvoid) { st.voidfn = true; };
     };
     lint_node(st, v, true);
@@ -237,6 +240,8 @@ def lint_warn(st: LintSt, msg: str, line: long, col: long) -> void {
 // The name a binding was written with: `orig$N` less `$N` (and a shadowed
 // def's `$shadowI`); "" for one the parser made up (a match subject).
 def lint_disp(name: str) -> str {
+    let key = parser.method_key(name);
+    if (key != "") { return key; };
     let d = index_of(name, "$");
     if (d < 0) { name } else { name[:d] }
 };
@@ -300,7 +305,7 @@ def lint_note_top(st: LintSt, node: Decl) -> void {
         if (end > len(d) && index_of(name, "$shadow") < 0) { key = name[:end]; };
         let first = lint_top_first(st, key, lint_file_of(node.line));
         if (first > 0) {
-            lint_warn(st, "'" + d + "' is declared more than once; the last declaration counts (the earlier one at line " + tostring(first) + ")", node.line, node.col);
+            lint_warn(st, "'" + d + "' is declared more than once; the last declaration counts (the earlier one at line " + first as str + ")", node.line, node.col);
         };
         // recorded either way: the map holds where each name was declared
         // LAST, so a third declaration names the second
@@ -323,11 +328,8 @@ def lint_file_of(ln: long) -> long {
 };
 
 def lint_strheld(typ: Type, v: Node) -> bool {
-    if (typ.k == K.tstr) {
-        true
-    } else {
-        v.k == K.str
-    }
+    if (v.k == K.cast) { let conv = v as Narrow; return conv.typ.k == K.tstr; };
+    typ.k == K.tstr || v.k == K.str
 };
 
 def lint_var_str(st: LintSt, name: str) -> bool {
@@ -361,7 +363,7 @@ def lint_var_scal(st: LintSt, name: str) -> bool {
 // not been asked about (a parameter).
 def lint_tscal(typ: Type) -> bool {
     let k: long = typ.k;
-    k == K.tlong || k == K.tfloat || k == K.tbyte || k == K.tstr || k == K.tbool
+    k == K.tlong || k == K.tfloat || k == K.tbyte || k == K.tint || k == K.tstr || k == K.tbool
 };
 
 // Whether a type and initializer make a binding an array. A slice of a str
@@ -436,25 +438,28 @@ def lint_warn_at(st: LintSt, msg: str, node: Node) -> void {
 def lint_warn_start(st: LintSt, msg: str, node: Node) -> void {
     let k: long = node.k;
     if (k == K.call) {
-        let call: Call = node;
+        let call = node as Call;
         lint_warn_start(st, msg, call.callee)
     } else if (k == K.bin) {
-        let bin: Bin = node;
+        let bin = node as Bin;
         lint_warn_start(st, msg, bin.l)
+    } else if (k == K.cast || k == K.convert) {
+        let conv = node as Narrow;
+        lint_warn_start(st, msg, conv.e)
     } else if (k == K.index) {
-        let index: Index = node;
+        let index = node as Index;
         lint_warn_start(st, msg, index.arr)
     } else if (k == K.slice) {
-        let slice: Slice = node;
+        let slice = node as Slice;
         lint_warn_start(st, msg, slice.arr)
     } else if (k == K.dot) {
-        let dot: Dot = node;
+        let dot = node as Dot;
         lint_warn_start(st, msg, dot.obj)
     } else if (k == K.opassign) {
-        let opassign: OpAssign = node;
+        let opassign = node as OpAssign;
         lint_warn_start(st, msg, opassign.tgt)
     } else if (k == K.incdec) {
-        let incdec: IncDec = node;
+        let incdec = node as IncDec;
         if (!incdec.pre) { lint_warn_start(st, msg, incdec.tgt) }
         else { lint_warn_at(st, msg, node) }
     } else {
@@ -465,7 +470,7 @@ def lint_warn_start(st: LintSt, msg: str, node: Node) -> void {
 // A top-level binding is a global: not checked for use.
 def lint_stmt(st: LintSt, s: Node, used: bool, top: bool) -> void {
     if (top && s.k == K.decl) {
-        let decl: Decl = s;
+        let decl = s as Decl;
         // a top-level binding is a global: its value is walked, not its
         // use, but a def's body still reaches itself through `self`
         lint_note_top(st, decl);
@@ -492,7 +497,7 @@ def lint_const_node(s: Node) -> bool {
 // scanner did that for every byte of every file with a '#' in it.
 def lint_loop_arr(st: LintSt, n: Node) -> void {
     if (st.loops > 0 && n.k == K.array) {
-        let a: ArrLit = n;
+        let a = n as ArrLit;
         let es = a.elems;
         let all = len(es) > 0;
         let i = 0;
@@ -510,7 +515,7 @@ def lint_code(s: Node) -> bool {
     if (k == K.void) {
         false
     } else if (k == K.decl) {
-        let decl: Decl = s;
+        let decl = s as Decl;
         decl.kind != "def"
     } else {
         true
@@ -524,10 +529,10 @@ def lint_diverges(s: Node) -> bool {
     if (k == K.ret) {
         true
     } else if (k == K.block) {
-        let block: Block = s;
+        let block = s as Block;
         lint_any_diverges(block.stmts)
     } else if (k == K.kw_if) {
-        let branch: If = s;
+        let branch = s as If;
         branch.has_else && lint_diverges(branch.then) && lint_diverges(branch.els)
     } else {
         false
@@ -549,76 +554,78 @@ def lint_any_diverges(stmts: [Node]) -> bool {
 def lint_special_node(st: LintSt, node: Node, used: bool) -> void {
     let k: long = node.k;
     if (k == K.call) {
-        let call: Call = node;
+        let call = node as Call;
         lint_node(st, call.callee, true);
         if (call.callee.k == K.dot) {
-            let cd: Dot = call.callee;
+            let cd = call.callee as Dot;
             lint_loop_arr(st, cd.obj);
         };
-        if (st.wlevel < 2 || !lint_short_ord(st, call)) {
+        if (len(call.order) > 0) {
+            foreach (slot in call.order) { lint_node(st, call.args[slot], true); };
+        } else if (st.wlevel < 2 || !lint_short_ord(st, call)) {
             lint_list(st, call.args);
         };
         if (st.wlevel >= 2) { lint_short_call(st, call); lint_short_foreach_elem(st, call); };
         lint_unused_call(st, node, used, call)
     } else if (k == K.dot) {
-        let dot: Dot = node;
+        let dot = node as Dot;
         lint_node(st, dot.obj, true);
         lint_unused_expr(st, node, used)
     } else if (k == K.str || k == K.num) {
         0
     } else if (k == K.index) {
-        let index: Index = node;
+        let index = node as Index;
         lint_two(st, index.arr, index.idx);
         lint_unused_expr(st, node, used)
     } else if (k == K.rec) {
-        let rec: RecLit = node;
+        let rec = node as RecLit;
         lint_lit(st, rec, "field", "record");
         lint_unused_expr(st, node, used)
     } else if (k == K.array) {
-        let array: ArrLit = node;
+        let array = node as ArrLit;
         lint_list(st, array.elems);
         lint_unused_expr(st, node, used)
-    } else if (k == K.ret || k == K.un || k == K.addr || k == K.deref || k == K.rectest || k == K.narrow || k == K.matchend) {
+    } else if (k == K.ret || k == K.un || k == K.addr || k == K.deref || k == K.rectest || k == K.narrow || k == K.cast || k == K.convert || k == K.matchend) {
         lint_one(st, node, used)
     } else if (k == K.kw_while) {
-        let loop: While = node;
+        let loop = node as While;
         lint_loop_head(st, loop.cond, true);
         if (st.wlevel >= 1 && lint_bool_lit(loop.cond) == 0) { lint_warn_at(st, "the condition is always false, so the loop never runs", loop.cond); };
         if (st.wlevel >= 2) { lint_short_while(st, loop); };
         lint_loop_body(st, loop.body)
     } else if (k == K.func) {
-        let func: Func = node;
+        let func = node as Func;
         lint_func(st, func);
         lint_unused_expr(st, node, used)
     } else if (k == K.idxassign) {
-        let assign: IdxAssign = node;
+        let assign = node as IdxAssign;
         lint_two(st, assign.arr, assign.idx);
         lint_node(st, assign.v, true)
     } else if (k == K.slice) {
-        let slice: Slice = node;
+        let slice = node as Slice;
         lint_two(st, slice.arr, slice.lo);
         lint_node(st, slice.hi, true);
         if (st.wlevel >= 2) { lint_short_slice(st, slice); };
         lint_unused_expr(st, node, used)
     } else if (k == K.kw_foreach) {
-        let loop: Foreach = node;
+        let loop = node as Foreach;
         lint_node(st, loop.iter, true);
         if (st.wlevel >= 2) { lint_short_range(st, loop); };
         lint_loop_body(st, loop.body)
     } else if (k == K.forrange) {
-        let loop: ForRange = node;
+        let loop = node as ForRange;
         lint_two(st, loop.lo, loop.hi);
         lint_loop_body(st, loop.body)
     } else if (k == K.map) {
-        let map: RecLit = node;
+        let map = node as RecLit;
         lint_lit(st, map, "key", "map");
         lint_unused_expr(st, node, used)
     } else if (k == K.arrrep) {
-        let rep: ArrRep = node;
+        let rep = node as ArrRep;
         lint_node(st, rep.v, true);
         lint_unused_expr(st, node, used)
     } else if (k == K.sliceassign) {
-        let assign: SliceAssign = node;
+        let assign = node as SliceAssign;
         lint_two(st, assign.arr, assign.lo);
         lint_two(st, assign.hi, assign.v)
     } else {
@@ -630,20 +637,20 @@ def lint_special_node(st: LintSt, node: Node, used: bool) -> void {
 // a mistake.
 def lint_one(st: LintSt, node: Node, used: bool) -> void {
     if (node.k == K.un) {
-        let un: Un = node;
+        let un = node as Un;
         lint_un(st, un, used)
-    } else if (node.k == K.rectest || node.k == K.narrow) {
-        let narrow: Narrow = node;
+    } else if (node.k == K.rectest || node.k == K.narrow || node.k == K.cast || node.k == K.convert) {
+        let narrow = node as Narrow;
         lint_node(st, narrow.e, true);
         lint_unused_expr(st, node, used)
     } else if (node.k == K.matchend) {
-        let matchend: MatchEnd = node;
+        let matchend = node as MatchEnd;
         lint_node(st, matchend.e, true)
     } else if (node.k == K.ret) {
-        let wrap: Wrap = node;
+        let wrap = node as Wrap;
         lint_node(st, wrap.e, true)
     } else {
-        let wrap: Wrap = node;
+        let wrap = node as Wrap;
         lint_node(st, wrap.e, true);
         lint_unused_expr(st, node, used)
     }
@@ -758,7 +765,7 @@ def lint_bin(st: LintSt, node: Bin, used: bool) -> void {
             lint_warn_at(st, msg, node);
         };
         if ((op == "<" || op == ">") && lint_same_id(l, r)) {
-            let left: Leaf = l;
+            let left = l as Leaf;
             let d = lint_disp(left.v);
             lint_warn_at(st, "'" + d + " " + op + " " + d + "' is always false", node);
         };
@@ -777,8 +784,8 @@ def lint_bin(st: LintSt, node: Bin, used: bool) -> void {
 // compares their words.
 def lint_same_id(l: Node, r: Node) -> bool {
     if (l.k == K.id && r.k == K.id) {
-        let left: Leaf = l;
-        let right: Leaf = r;
+        let left = l as Leaf;
+        let right = r as Leaf;
         left.v == right.v
     } else {
         false
@@ -794,7 +801,7 @@ def lint_same_id(l: Node, r: Node) -> bool {
 // literal carries its byte as decimal text, so it reads here too.
 def lint_int_val(node: Node) -> long {
     if (node.k != K.num && node.k != K.char) { return -1; };
-    let num: Leaf = node;
+    let num = node as Leaf;
     let s = num.v;
     if (len(s) > 0 && s[len(s) - 1:len(s)] == "n") { s = s[:len(s) - 1]; };
     let base = 10;
@@ -828,16 +835,20 @@ def lint_same_node(a: Node, b: Node) -> bool {
     if (a.k != b.k) {
         false
     } else if (a.k == K.id || a.k == K.num || a.k == K.str || a.k == K.bool) {
-        let x: Leaf = a;
-        let y: Leaf = b;
+        let x = a as Leaf;
+        let y = b as Leaf;
         x.v == y.v
+    } else if (a.k == K.cast || a.k == K.convert) {
+        let x = a as Narrow;
+        let y = b as Narrow;
+        types.teq(x.typ, y.typ) && lint_same_node(x.e, y.e)
     } else if (a.k == K.un) {
-        let x: Un = a;
-        let y: Un = b;
+        let x = a as Un;
+        let y = b as Un;
         x.op == y.op && lint_same_node(x.e, y.e)
     } else if (a.k == K.bin) {
-        let x: Bin = a;
-        let y: Bin = b;
+        let x = a as Bin;
+        let y = b as Bin;
         x.op == y.op && lint_same_node(x.l, y.l) && lint_same_node(x.r, y.r)
     } else {
         false
@@ -853,7 +864,7 @@ def lint_slice_one(lo: Node, hi: Node) -> bool {
 // The `E` of `E + n`, or the whole node when it is not a sum.
 def lint_slice_base(node: Node) -> Node {
     if (node.k == K.bin) {
-        let b: Bin = node;
+        let b = node as Bin;
         if (b.op == "+") {
             if (lint_int_val(b.r) >= 0) { return b.l; };
             if (lint_int_val(b.l) >= 0) { return b.r; };
@@ -865,7 +876,7 @@ def lint_slice_base(node: Node) -> Node {
 // The `n` of `E + n`, or 0.
 def lint_slice_off(node: Node) -> long {
     if (node.k == K.bin) {
-        let b: Bin = node;
+        let b = node as Bin;
         if (b.op == "+") {
             if (lint_int_val(b.r) >= 0) { return lint_int_val(b.r); };
             if (lint_int_val(b.l) >= 0) { return lint_int_val(b.l); };
@@ -881,7 +892,7 @@ def lint_str_expr(st: LintSt, node: Node) -> bool {
     if (node.k == K.str) {
         true
     } else if (node.k == K.id) {
-        let l: Leaf = node;
+        let l = node as Leaf;
         lint_var_str(st, l.v)
     } else {
         false
@@ -890,16 +901,16 @@ def lint_str_expr(st: LintSt, node: Node) -> bool {
 
 // The name to put in a message, when the expression has one.
 def lint_operand(node: Node) -> str {
-    if (node.k == K.id) { let l: Leaf = node; lint_disp(l.v) } else { "" }
+    if (node.k == K.id) { let l = node as Leaf; lint_disp(l.v) } else { "" }
 };
 
 // Rule 1.1/1.2: `x = x + e` is `x += e`.
 def lint_short_assign(st: LintSt, node: Assign, name: str, v: Node) -> void {
     if (v.k != K.bin) { return; };
-    let b: Bin = v;
+    let b = v as Bin;
     let op: str = b.op;
     if (b.l.k != K.id) { return; };
-    let lid: Leaf = b.l;
+    let lid = b.l as Leaf;
     if (lid.v != name) { return; };
     let d = lint_disp(name);
     if (op == "+" && lint_int_val(b.r) == 1 && lint_var_scal(st, name)) {
@@ -931,7 +942,7 @@ def lint_short_bin(st: LintSt, node: Bin) -> void {
     } else if (node.r.k != K.bool) {
         return;
     };
-    let lb: Leaf = lit;
+    let lb = lit as Leaf;
     let neg = (op == "!=") == (lb.v == "true");
     let d = lint_operand(other);
     if (d == "") {
@@ -949,7 +960,7 @@ def lint_short_bin(st: LintSt, node: Bin) -> void {
 def lint_short_call(st: LintSt, call: Call) -> void {
     let callee = call.callee;
     if (callee.k != K.id) { return; };
-    let id: Leaf = callee;
+    let id = callee as Leaf;
     if (id.v == "byte_at" && len(call.args) == 2 && parser.nameix_get(st.ridx, "byte_at") < 0) {
         lint_warn_at(st, "'byte_at(s, i)' can be written 's[i]'", call);
         lint_fix(st, "1.3", callee.line, callee.col, "", "");
@@ -962,10 +973,10 @@ def lint_short_call(st: LintSt, call: Call) -> void {
 // else needs it.
 def lint_short_foreach_elem(st: LintSt, call: Call) -> void {
     if (call.callee.k != K.dot || len(call.args) != 1) { return; };
-    let d: Dot = call.callee;
+    let d = call.callee as Dot;
     if (d.key != "foreach" || d.obj.k != K.id || call.args[0].k != K.func) { return; };
-    let arr: Leaf = d.obj;
-    let f: Func = call.args[0];
+    let arr = d.obj as Leaf;
+    let f = call.args[0] as Func;
     if (len(f.params) < 2) { return; };
     let el = f.params[0];
     let ix = f.params[1];
@@ -983,12 +994,12 @@ def lint_short_foreach_elem(st: LintSt, call: Call) -> void {
 def lint_short_ord(st: LintSt, call: Call) -> bool {
     let callee = call.callee;
     if (callee.k != K.id) { return false; };
-    let id: Leaf = callee;
+    let id = callee as Leaf;
     let args = call.args;
     if (id.v != "ord" || len(args) != 1 || args[0].k != K.slice || parser.nameix_get(st.ridx, "ord") >= 0) {
         false
     } else {
-        let sl: Slice = args[0];
+        let sl = args[0] as Slice;
         if (!lint_slice_one(sl.lo, sl.hi)) {
             false
         } else {
@@ -1018,7 +1029,7 @@ def lint_short_chain(st: LintSt, node: Bin) -> void {
     if (len(leaves) < 3) { return; };
     let first = leaves[0];
     if (first.k != K.bin) { return; };
-    let fb: Bin = first;
+    let fb = first as Bin;
     if (fb.op != "==" || !lint_pure(fb.l)) { return; };
     let l0 = fb.l;
     let vals: [long] = [];
@@ -1027,7 +1038,7 @@ def lint_short_chain(st: LintSt, node: Bin) -> void {
     for i in 0..len(leaves) {
         let leaf = leaves[i];
         if (leaf.k != K.bin) { return; };
-        let b: Bin = leaf;
+        let b = leaf as Bin;
         if (b.op != "==" || !lint_same_node(l0, b.l)) { return; };
         if (b.r.k == K.str) {
             allint = false;
@@ -1039,7 +1050,7 @@ def lint_short_chain(st: LintSt, node: Bin) -> void {
         };
     };
     let fid = "";
-    if (l0.k == K.id) { let lid: Leaf = l0; fid = lint_disp(lid.v); };
+    if (l0.k == K.id) { let lid = l0 as Leaf; fid = lint_disp(lid.v); };
     if (allint) {
         let lo = vals[0];
         let hi = vals[0];
@@ -1069,7 +1080,7 @@ def lint_short_chain(st: LintSt, node: Bin) -> void {
 // The `==` comparisons of a `||` chain, in order.
 def lint_chain_leaves(node: Node, out: [Node]) -> void {
     if (node.k == K.bin) {
-        let b: Bin = node;
+        let b = node as Bin;
         if (b.op == "||") {
             lint_chain_leaves(b.l, out);
             lint_chain_leaves(b.r, out);
@@ -1084,7 +1095,7 @@ def lint_chain_leaves(node: Node, out: [Node]) -> void {
 // only the real statements are counted.
 def lint_single_stmt(block: Node) -> Node {
     if (block.k == K.block) {
-        let b: Block = block;
+        let b = block as Block;
         let found: Node = { k: K.void, line: block.line, col: block.col };
         let n = 0;
         for i in 0..len(b.stmts) {
@@ -1101,7 +1112,7 @@ def lint_single_stmt(block: Node) -> Node {
 // 1 for `true`, 0 for `false`, -1 for anything else.
 def lint_bool_lit(node: Node) -> long {
     if (node.k == K.bool) {
-        let l: Leaf = node;
+        let l = node as Leaf;
         if (l.v == "true") { 1 } else { 0 }
     } else { -1 }
 };
@@ -1139,15 +1150,15 @@ def lint_short_if_ternary(st: LintSt, node: If) -> void {
     let a = lint_single_stmt(node.then);
     let b = lint_single_stmt(node.els);
     if (a.k == K.assign && b.k == K.assign) {
-        let aa: Assign = a;
-        let bb: Assign = b;
+        let aa = a as Assign;
+        let bb = b as Assign;
         if (aa.name == bb.name) {
             lint_warn_at(st, "'" + lint_disp(aa.name) + "' is chosen by a condition in both arms; write one conditional assignment", node);
             lint_fix(st, "2.3", node.line, node.col, "", "");
         };
     } else if (a.k == K.ret && b.k == K.ret) {
-        let wa: Wrap = a;
-        let wb: Wrap = b;
+        let wa = a as Wrap;
+        let wb = b as Wrap;
         if (lint_bool_lit(wa.e) >= 0 && lint_bool_lit(wb.e) >= 0 && lint_bool_lit(wa.e) != lint_bool_lit(wb.e)) {
             lint_warn_at(st, "an 'if' returning true and false can return the condition", node);
         } else {
@@ -1174,7 +1185,7 @@ def lint_short_if_chain(st: LintSt, node: If) -> void {
     let cur = node;
     let fixable = true;
     while (cur.has_else && cur.els.k == K.kw_if) {
-        let nx: If = cur.els;
+        let nx = cur.els as If;
         if (lint_eq_name(nx.cond) != x) { return; };
         if (lint_refactor_bool_arm(nx.then) != v0) { return; };
         // The textual fix cannot safely locate multiple elses on one line.
@@ -1187,16 +1198,16 @@ def lint_short_if_chain(st: LintSt, node: If) -> void {
     if (cur.els.line == cur.line) { fixable = false; };
     lint_warn_at(st, "this 'if' chain tests one value against a set; write one membership test", node);
     if (!fixable) { return; };
-    lint_fix(st, "1.8", node.line, node.col, lint_disp(x), tostring(v0));
+    lint_fix(st, "1.8", node.line, node.col, lint_disp(x), v0 as str);
 };
 
 // The name `L == <literal>` (either order), or "".
 def lint_eq_name(cond: Node) -> str {
     if (cond.k != K.bin) { return ""; };
-    let b: Bin = cond;
+    let b = cond as Bin;
     if (b.op != "==") { return ""; };
-    if (b.r.k == K.id && lint_is_lit(b.l)) { let r: Leaf = b.r; return r.v; };
-    if (b.l.k == K.id && lint_is_lit(b.r)) { let l: Leaf = b.l; return l.v; };
+    if (b.r.k == K.id && lint_is_lit(b.l)) { let r = b.r as Leaf; return r.v; };
+    if (b.l.k == K.id && lint_is_lit(b.r)) { let l = b.l as Leaf; return l.v; };
     ""
 };
 
@@ -1212,19 +1223,19 @@ def lint_short_pair(st: LintSt, stmts: [Node], i: long) -> void {
     let d = stmts[i];
     let n = stmts[i + 1];
     if (d.k == K.decl && n.k == K.kw_foreach) {
-        lint_short_fold(st, d, n);
+        lint_short_fold(st, d as Decl, n as Foreach);
     } else if (d.k == K.decl && n.k == K.kw_while) {
         lint_short_index_loop(st, stmts, i);
         lint_short_flag(st, stmts, i);
     } else if (d.k == K.decl && n.k == K.kw_if) {
         lint_short_none(st, stmts, i);
-        let decl: Decl = d;
-        let iff: If = n;
+        let decl = d as Decl;
+        let iff = n as If;
         if (decl.kind == "let" && decl.typ.k == K.tnone && lint_pure(decl.v) && !iff.has_else && iff.cond.k == K.id) {
-            let cid: Leaf = iff.cond;
+            let cid = iff.cond as Leaf;
             let body = lint_single_stmt(iff.then);
             if (body.k == K.assign && cid.v != decl.name) {
-                let as: Assign = body;
+                let as = body as Assign;
                 if (as.name == decl.name) {
                     lint_warn_at(st, "'" + lint_disp(decl.name) + "' is set once under a condition; write 'let " + lint_disp(decl.name) + " = <cond> ? <then> : <initial>'", d);
                     lint_fix(st, "2.2", d.line, d.col, "", "");
@@ -1232,12 +1243,12 @@ def lint_short_pair(st: LintSt, stmts: [Node], i: long) -> void {
             };
         };
     } else if (d.k == K.kw_if && n.k == K.ret) {
-        let iff: If = d;
-        let r: Wrap = n;
+        let iff = d as If;
+        let r = n as Wrap;
         if (!iff.has_else && iff.cond.k == K.id) {
             let a = lint_single_stmt(iff.then);
             if (a.k == K.ret) {
-                let ra: Wrap = a;
+                let ra = a as Wrap;
                 if (lint_bool_lit(ra.e) >= 0 && lint_bool_lit(r.e) >= 0 && lint_bool_lit(ra.e) != lint_bool_lit(r.e)) {
                     lint_warn_at(st, "an 'if' returning true and then false can return the condition", d);
                 } else {
@@ -1252,13 +1263,13 @@ def lint_short_pair(st: LintSt, stmts: [Node], i: long) -> void {
 // be preserved by the fixer. Reject calls, pointers, mutation and lowered
 // pattern temporaries rather than claiming that an arbitrary body is pure.
 def lint_refactor_expr(n: Node) -> bool {
-    if (n.k == K.id) { let l: Leaf = n; return lint_disp(l.v) != "" && l.v != "none"; };
+    if (n.k == K.id) { let l = n as Leaf; return lint_disp(l.v) != "" && l.v != "none"; };
     if (lint_is_lit(n)) { return true; };
     if (n.k == K.un) {
-        let u: Un = n;
+        let u = n as Un;
         return (u.op == "!" || u.op == "-" || u.op == "~") && self(u.e);
     };
-    if (n.k == K.bin) { let b: Bin = n; return self(b.l) && self(b.r); };
+    if (n.k == K.bin) { let b = n as Bin; return self(b.l) && self(b.r); };
     false
 };
 
@@ -1267,9 +1278,9 @@ def lint_refactor_expr(n: Node) -> bool {
 // lint_refactor_expr separately excludes generated bindings and effects.
 def lint_refactor_bool(n: Node) -> bool {
     if (n.k == K.bool || n.k == K.id) { return true; };
-    if (n.k == K.un) { let u: Un = n; return u.op == "!"; };
+    if (n.k == K.un) { let u = n as Un; return u.op == "!"; };
     if (n.k == K.bin) {
-        let b: Bin = n;
+        let b = n as Bin;
         return b.op == "==" || b.op == "!=" || b.op == "<" || b.op == ">" || b.op == "<=" || b.op == ">=" || b.op == "&&" || b.op == "||" || b.op == "in";
     };
     false
@@ -1279,7 +1290,7 @@ def lint_refactor_bool(n: Node) -> bool {
 // void. A value-form boolean if must really have boolean-valued arms.
 def lint_refactor_bool_arm(n: Node) -> long {
     if (n.k != K.block) { return -1; };
-    let b: Block = n;
+    let b = n as Block;
     if (len(b.stmts) != 1) { return -1; };
     lint_bool_lit(b.stmts[0])
 };
@@ -1292,7 +1303,7 @@ def lint_refactor_if(st: LintSt, node: If, used: bool) -> void {
     if (!node.has_else) {
         let inner = lint_single_stmt(node.then);
         if (!used && inner.k == K.kw_if) {
-            let branch: If = inner;
+            let branch = inner as If;
             if (!branch.has_else && lint_refactor_expr(branch.cond)) {
                 lint_warn_at(st, "these nested 'if' guards can be one 'if (outer && inner)' -- keep the body and short-circuit order", node);
             };
@@ -1314,30 +1325,30 @@ def lint_refactor_if(st: LintSt, node: If, used: bool) -> void {
 // evaluation order, early exit and empty-array identities.
 def lint_short_fold(st: LintSt, decl: Decl, loop: Foreach) -> void {
     if (decl.kind != "let" || lint_num(decl.name) <= 0 || lint_disp(decl.name) == "" || loop.iter.k != K.id) { return; };
-    let arr: Leaf = loop.iter;
+    let arr = loop.iter as Leaf;
     if (!lint_var_vec(st, arr.v) || lint_disp(loop.name) == "") { return; };
     let body = lint_single_stmt(loop.body);
     if (body.k == K.opassign && decl.v.k == K.num) {
-        let op: OpAssign = body;
-        let lit: Leaf = decl.v;
+        let op = body as OpAssign;
+        let lit = decl.v as Leaf;
         // An explicit nonnumeric annotation or bigint needs a different
         // callback accumulator type; do not guess it from a numeric literal.
         if (decl.typ.k != K.tnone && decl.typ.k != K.tlong && decl.typ.k != K.tfloat) { return; };
         if (len(lit.v) == 0 || lit.v[len(lit.v) - 1] == 'n') { return; };
         if (op.op == "+" && op.tgt.k == K.id && lint_refactor_expr(op.v) && !lint_find(op.v, decl.name, 0)) {
-            let target: Leaf = op.tgt;
+            let target = op.tgt as Leaf;
             if (target.v == decl.name) {
                 lint_warn_at(st, "this numeric accumulator loop can be one array '.reduce((acc, item) => acc + <expr>, initial)' -- preserve the accumulator type", decl);
             };
         };
     } else if (body.k == K.kw_if && lint_bool_lit(decl.v) >= 0) {
-        let iff: If = body;
+        let iff = body as If;
         if (iff.has_else || !lint_refactor_expr(iff.cond) || lint_find(iff.cond, decl.name, 0) || iff.then.k != K.block) { return; };
-        let arm: Block = iff.then;
+        let arm = iff.then as Block;
         let real: [Node] = [];
         foreach (s in arm.stmts) { if (s.k != K.void) { real += s; }; };
         if (len(real) != 2 || real[0].k != K.assign || real[1].k != K.kw_break) { return; };
-        let set: Assign = real[0];
+        let set = real[0] as Assign;
         let initial = lint_bool_lit(decl.v);
         if (set.name != decl.name || lint_bool_lit(set.v) != 1 - initial) { return; };
         if (initial == 0) {
@@ -1353,7 +1364,7 @@ def lint_short_while(st: LintSt, loop: While) -> void {
     if (lint_bool_lit(loop.cond) != 1) { return; };
     let b = lint_first_stmt(loop.body);
     if (b.k != K.kw_if) { return; };
-    let iff: If = b;
+    let iff = b as If;
     if (iff.has_else) { return; };
     if (lint_single_stmt(iff.then).k == K.kw_break) {
         lint_warn_at(st, "'while (true)' with a leading 'break' guard can test the guard instead", b);
@@ -1362,7 +1373,7 @@ def lint_short_while(st: LintSt, loop: While) -> void {
 
 def lint_first_stmt(block: Node) -> Node {
     if (block.k == K.block) {
-        let b: Block = block;
+        let b = block as Block;
         for i in 0..len(b.stmts) {
             if (b.stmts[i].k != K.void) { return b.stmts[i]; };
         };
@@ -1373,24 +1384,24 @@ def lint_first_stmt(block: Node) -> Node {
 def lint_find(node: Node, name: str, mask: long) -> bool {
     let k: long = node.k;
     if (k == K.ret && mask & 1 != 0) { return true; };
-    if (k == K.ret && mask & 256 != 0) { let wv: Wrap = node; if (wv.e.k != K.void) { return true; }; };
+    if (k == K.ret && mask & 256 != 0) { let wv = node as Wrap; if (wv.e.k != K.void) { return true; }; };
     if (k == K.kw_break && mask & 2 != 0) { return true; };
     if (k == K.kw_continue && mask & 4 != 0) { return true; };
     if (mask & 8 != 0 && lint_resizes(node, name)) { return true; };
     if (mask & 64 != 0 && k == K.index) {
-        let mx: Index = node;
-        if (mx.arr.k == K.id) { let ma: Leaf = mx.arr; if (ma.v == name) { return true; }; };
+        let mx = node as Index;
+        if (mx.arr.k == K.id) { let ma = mx.arr as Leaf; if (ma.v == name) { return true; }; };
     };
     if (mask & 128 != 0 && lint_stores_index(node, name)) { return true; };
     if (k == K.func && mask & 1024 != 0) { return true; };
     if (k == K.func && mask & 2048 != 0) {
-        let cf: Func = node;
+        let cf = node as Func;
         if (lint_find(cf.body, "", 256) || lint_find_list(cf.defs, "", 256)) { return true; };
     };
     if (mask & 16 != 0 && lint_unwraps(node, name)) { return true; };
     if (k == K.id) {
         if (name == "" || mask & 8 != 0 || mask & 64 != 0 || mask & 128 != 0) { return false; };
-        let l: Leaf = node;
+        let l = node as Leaf;
         return l.v == name;
     };
     if (k == K.call && mask & 32 != 0 && lint_unwraps(node, name)) { return false; };
@@ -1408,12 +1419,12 @@ def lint_find_list(nodes: [Node], name: str, mask: long) -> bool {
 // `x!` is `unwrap(x)`.
 def lint_unwraps(node: Node, name: str) -> bool {
     if (node.k != K.call) { return false; };
-    let c: Call = node;
+    let c = node as Call;
     if (c.callee.k != K.id || len(c.args) != 1) { return false; };
-    let cid: Leaf = c.callee;
+    let cid = c.callee as Leaf;
     if (cid.v != "unwrap") { return false; };
     if (c.args[0].k != K.id) { return false; };
-    let a: Leaf = c.args[0];
+    let a = c.args[0] as Leaf;
     a.v == name
 };
 
@@ -1423,24 +1434,24 @@ def lint_unwraps(node: Node, name: str) -> bool {
 def lint_stores_index(node: Node, name: str) -> bool {
     let k: long = node.k;
     if (k == K.idxassign) {
-        let a: IdxAssign = node;
+        let a = node as IdxAssign;
         if (a.arr.k != K.id) { return false; };
-        let al: Leaf = a.arr;
+        let al = a.arr as Leaf;
         al.v == name
     } else if (k == K.opassign) {
-        let o: OpAssign = node;
+        let o = node as OpAssign;
         lint_index_of(o.tgt, name)
     } else if (k == K.incdec) {
-        let o: IncDec = node;
+        let o = node as IncDec;
         lint_index_of(o.tgt, name)
     } else { false }
 };
 
 def lint_index_of(tgt: Node, name: str) -> bool {
     if (tgt.k != K.index) { return false; };
-    let ix: Index = tgt;
+    let ix = tgt as Index;
     if (ix.arr.k != K.id) { return false; };
-    let al: Leaf = ix.arr;
+    let al = ix.arr as Leaf;
     al.v == name
 };
 
@@ -1450,21 +1461,21 @@ def lint_index_of(tgt: Node, name: str) -> bool {
 def lint_resizes(node: Node, name: str) -> bool {
     let k: long = node.k;
     if (k == K.assign) {
-        let a: Assign = node;
+        let a = node as Assign;
         a.name == name
     } else if (k == K.opassign) {
-        let o: OpAssign = node;
-        if (o.tgt.k != K.id) { false } else { let t: Leaf = o.tgt; t.v == name }
+        let o = node as OpAssign;
+        if (o.tgt.k != K.id) { false } else { let t = o.tgt as Leaf; t.v == name }
     } else if (k == K.incdec) {
-        let o: IncDec = node;
-        if (o.tgt.k != K.id) { false } else { let t: Leaf = o.tgt; t.v == name }
+        let o = node as IncDec;
+        if (o.tgt.k != K.id) { false } else { let t = o.tgt as Leaf; t.v == name }
     } else if (k == K.call) {
-        let c: Call = node;
+        let c = node as Call;
         if (c.callee.k != K.dot) {
             false
         } else {
-            let d: Dot = c.callee;
-            if (d.obj.k != K.id) { false } else { let o: Leaf = d.obj; o.v == name && lint_resize_method(d.key) }
+            let d = c.callee as Dot;
+            if (d.obj.k != K.id) { false } else { let o = d.obj as Leaf; o.v == name && lint_resize_method(d.key) }
         }
     } else { false }
 };
@@ -1477,27 +1488,27 @@ def lint_resize_method(key: str) -> bool {
 // `iv++`, `iv += 1`).
 def lint_step_one(body: Node, iv: str) -> bool {
     if (body.k != K.block) { return false; };
-    let b: Block = body;
+    let b = body as Block;
     let last: Node = { k: K.void, line: body.line, col: body.col };
     for i in 0..len(b.stmts) {
         if (b.stmts[i].k != K.void) { last = b.stmts[i]; };
     };
     if (last.k == K.assign) {
-        let a: Assign = last;
+        let a = last as Assign;
         if (a.name != iv || a.v.k != K.bin) { return false; };
-        let ab: Bin = a.v;
+        let ab = a.v as Bin;
         if (ab.op != "+" || ab.l.k != K.id) { return false; };
-        let al: Leaf = ab.l;
+        let al = ab.l as Leaf;
         al.v == iv && lint_int_val(ab.r) == 1
     } else if (last.k == K.opassign) {
-        let o: OpAssign = last;
+        let o = last as OpAssign;
         if (o.op != "+" || o.tgt.k != K.id) { return false; };
-        let ot: Leaf = o.tgt;
+        let ot = o.tgt as Leaf;
         ot.v == iv && lint_int_val(o.v) == 1
     } else if (last.k == K.incdec) {
-        let inc: IncDec = last;
+        let inc = last as IncDec;
         if (inc.tgt.k != K.id || inc.op != "++") { return false; };
-        let it: Leaf = inc.tgt;
+        let it = inc.tgt as Leaf;
         it.v == iv
     } else { false }
 };
@@ -1505,11 +1516,11 @@ def lint_step_one(body: Node, iv: str) -> bool {
 // The name inside `len(a)`, or "".
 def lint_len_of(node: Node) -> str {
     if (node.k != K.call) { return ""; };
-    let c: Call = node;
+    let c = node as Call;
     if (c.callee.k != K.id || len(c.args) != 1) { return ""; };
-    let id: Leaf = c.callee;
+    let id = c.callee as Leaf;
     if (id.v != "len" || c.args[0].k != K.id) { return ""; };
-    let a: Leaf = c.args[0];
+    let a = c.args[0] as Leaf;
     a.v
 };
 
@@ -1519,9 +1530,9 @@ def lint_len_of(node: Node) -> str {
 def lint_short_none(st: LintSt, stmts: [Node], i: long) -> void {
     let d = stmts[i];
     let n = stmts[i + 1];
-    let decl: Decl = d;
+    let decl = d as Decl;
     if (decl.kind != "let" || decl.typ.k != K.tnone) { return; };
-    let iff: If = n;
+    let iff = n as If;
     if (!iff.has_else) { return; };
     let x = lint_none_test(iff.cond);
     if (x == "" || x != decl.name) { return; };
@@ -1541,13 +1552,13 @@ def lint_short_none(st: LintSt, stmts: [Node], i: long) -> void {
 // The name compared against `none`, or "".
 def lint_none_test(cond: Node) -> str {
     if (cond.k != K.bin) { return ""; };
-    let b: Bin = cond;
+    let b = cond as Bin;
     if (b.op != "==" && b.op != "!=") { return ""; };
     if (b.l.k == K.id && b.r.k == K.id) {
-        let r: Leaf = b.r;
-        if (r.v == "none") { let l: Leaf = b.l; return l.v; };
-        let l2: Leaf = b.l;
-        if (l2.v == "none") { let r2: Leaf = b.r; return r2.v; };
+        let r = b.r as Leaf;
+        if (r.v == "none") { let l = b.l as Leaf; return l.v; };
+        let l2 = b.l as Leaf;
+        if (l2.v == "none") { let r2 = b.r as Leaf; return r2.v; };
     };
     ""
 };
@@ -1560,10 +1571,10 @@ def lint_flag_tail(s: Node, name: str) -> bool {
     if (!lint_find(s, name, 8)) { return true; };
     let k: long = s.k;
     if (k == K.assign) {
-        let a: Assign = s;
+        let a = s as Assign;
         a.name == name
     } else if (k == K.block) {
-        let b: Block = s;
+        let b = s as Block;
         let li = -1;
         for i in 0..len(b.stmts) {
             if (b.stmts[i].k != K.void) { li = i; };
@@ -1574,7 +1585,7 @@ def lint_flag_tail(s: Node, name: str) -> bool {
         };
         lint_flag_tail(b.stmts[li], name)
     } else if (k == K.kw_if) {
-        let f: If = s;
+        let f = s as If;
         let ok = true;
         if (lint_find(f.then, name, 8) && !lint_flag_tail(f.then, name)) { ok = false; };
         if (ok && f.has_else && lint_find(f.els, name, 8) && !lint_flag_tail(f.els, name)) { ok = false; };
@@ -1592,10 +1603,10 @@ def lint_flag_fixable(body: Node, name: str) -> bool {
 def lint_short_flag(st: LintSt, stmts: [Node], i: long) -> void {
     let d = stmts[i];
     let n = stmts[i + 1];
-    let decl: Decl = d;
+    let decl = d as Decl;
     if (decl.kind != "let" || decl.typ.k != K.tnone) { return; };
     if (lint_bool_lit(decl.v) < 0) { return; };
-    let loop: While = n;
+    let loop = n as While;
     let f = decl.name;
     if (!lint_flag_cond(loop.cond, f)) { return; };
     if (lint_find(loop.body, f, 0)) { return; };
@@ -1609,17 +1620,17 @@ def lint_short_flag(st: LintSt, stmts: [Node], i: long) -> void {
 
 // The loop condition is `f`, `f == <bool>` or `f != <bool>`.
 def lint_flag_cond(cond: Node, name: str) -> bool {
-    if (cond.k == K.id) { let l: Leaf = cond; return l.v == name; };
+    if (cond.k == K.id) { let l = cond as Leaf; return l.v == name; };
     if (cond.k == K.un) {
-        let u: Un = cond;
+        let u = cond as Un;
         if (u.op == "!") { return lint_flag_cond(u.e, name); };
         return false;
     };
     if (cond.k == K.bin) {
-        let b: Bin = cond;
+        let b = cond as Bin;
         if (b.op == "==" || b.op == "!=") {
-            if (b.l.k == K.id) { let l: Leaf = b.l; if (l.v == name) { return lint_bool_lit(b.r) >= 0; }; };
-            if (b.r.k == K.id) { let r: Leaf = b.r; if (r.v == name) { return lint_bool_lit(b.l) >= 0; }; };
+            if (b.l.k == K.id) { let l = b.l as Leaf; if (l.v == name) { return lint_bool_lit(b.r) >= 0; }; };
+            if (b.r.k == K.id) { let r = b.r as Leaf; if (r.v == name) { return lint_bool_lit(b.l) >= 0; }; };
         };
     };
     false
@@ -1630,14 +1641,14 @@ def lint_short_index_loop(st: LintSt, stmts: [Node], i: long) -> void {
     let d = stmts[i];
     let n = stmts[i + 1];
     if (d.k != K.decl || n.k != K.kw_while) { return; };
-    let decl: Decl = d;
+    let decl = d as Decl;
     if (decl.kind != "let" || decl.typ.k != K.tnone) { return; };
-    let loop: While = n;
+    let loop = n as While;
     let iv = decl.name;
     if (loop.cond.k != K.bin) { return; };
-    let cb: Bin = loop.cond;
+    let cb = loop.cond as Bin;
     if ((cb.op != "<" && cb.op != "<=") || cb.l.k != K.id) { return; };
-    let cl: Leaf = cb.l;
+    let cl = cb.l as Leaf;
     if (cl.v != iv || !lint_step_one(loop.body, iv)) { return; };
     // The loop variable must not be read after the loop: the rewrite
     // scopes it to the loop, so a later read would not compile.
@@ -1667,9 +1678,9 @@ def lint_short_range(st: LintSt, fe: Foreach) -> void {
 // The name inside `range(len(a))`, or "".
 def lint_range_arr(node: Node) -> str {
     if (node.k != K.call) { return ""; };
-    let c: Call = node;
+    let c = node as Call;
     if (c.callee.k != K.id || len(c.args) != 1) { return ""; };
-    let id: Leaf = c.callee;
+    let id = c.callee as Leaf;
     if (id.v != "range") { return ""; };
     lint_len_of(c.args[0])
 };
@@ -3159,7 +3170,7 @@ def lint_effect(node: Node) -> void {
     } else if (k == K.block || k == K.kw_if || k == K.kw_while || k == K.kw_for || k == K.kw_foreach || k == K.forrange || k == K.ret) {
         true
     } else if (k == K.bin) {
-        let bin: Bin = node;
+        let bin = node as Bin;
         lint_effect_logic(bin)
     } else {
         false
@@ -3175,7 +3186,7 @@ def lint_effect_logic(node: Bin) -> void {
 // division by zero is an infinity or a nan, not a trap.
 def lint_zero(node: Node) -> bool {
     if (node.k == K.num) {
-        let num: Leaf = node;
+        let num = node as Leaf;
         lint_zero_text(num.v)
     } else {
         false
@@ -3225,7 +3236,7 @@ def lint_if_conds(st: LintSt, head: If) -> void {
     let seen: [Node] = [];
     let cur: Node = head;
     while (cur.k == K.kw_if) {
-        let branch: If = cur;
+        let branch = cur as If;
         let c = lint_bool_lit(branch.cond);
         if (c >= 0) {
             if (st.wlevel >= 1) { lint_warn_at(st, "the condition is always " + (if (c == 1) { "true" } else { "false" }), branch.cond); };
@@ -3246,7 +3257,7 @@ def lint_if_conds(st: LintSt, head: If) -> void {
 // branch can go. A block with even a `;` in it was written on purpose.
 def lint_empty_arm(n: Node) -> bool {
     if (n.k == K.block) {
-        let block: Block = n;
+        let block = n as Block;
         len(block.stmts) == 0
     } else { false }
 };
@@ -3279,10 +3290,10 @@ def lint_loop_body(st: LintSt, body: Node) -> void {
 };
 
 def lint_flat_body(body: Node) -> [Node] {
-    let b: Block = body;
+    let b = body as Block;
     let sts = b.stmts;
     while (len(sts) == 1 && sts[0].k == K.block) {
-        let bb: Block = sts[0];
+        let bb = sts[0] as Block;
         sts = bb.stmts;
     };
     sts
@@ -3301,10 +3312,10 @@ def lint_alias_param(st: LintSt, node: Func) -> void {
     if (di < 0) { return; };
     let d = b[di];
     if (d.k != K.decl) { return; };
-    let decl: Decl = d;
+    let decl = d as Decl;
     // an unwritten `let` only: `let f: TFunc = t;` is a cast, not an alias
     if (decl.kind != "let" || decl.v.k != K.id || decl.typ.k != K.tnone) { return; };
-    let src: Leaf = decl.v;
+    let src = decl.v as Leaf;
     let p = "";
     foreach (nm in node.params) {
         if (nm == src.v) { p = nm; };
@@ -3340,7 +3351,7 @@ def lint_func(st: LintSt, node: Func) -> void {
         i++;
     };
     if (st.wlevel >= 2) { lint_alias_param(st, node); };
-    let body: Block = node.body;
+    let body = node.body as Block;
     // A `-> void` def's body value is dropped, so its tail's calls are
     // statements there: this is what a second --warnings=fix pass voids.
     let wt = st.tailflow;
@@ -3361,13 +3372,9 @@ def lint_decl(st: LintSt, node: Decl) -> void {
 };
 
 def lint_scal(typ: Type, v: Node) -> bool {
-    let tk: long = typ.k;
+    if (v.k == K.cast) { let conv = v as Narrow; return lint_tscal(conv.typ); };
     let vk: long = v.k;
-    if (tk == K.tlong || tk == K.tfloat || tk == K.tbyte || tk == K.tstr || tk == K.tbool) {
-        true
-    } else {
-        vk == K.num || vk == K.str || vk == K.char || vk == K.bool
-    }
+    lint_tscal(typ) || vk == K.num || vk == K.str || vk == K.char || vk == K.bool
 };
 
 def lint_fresh(v: Node) -> bool {
@@ -3381,7 +3388,7 @@ def lint_assign(st: LintSt, node: Assign) -> void {
     lint_mark(st, name, 2);
     lint_node(st, v, true);
     if (v.k == K.id) {
-        let id: Leaf = v;
+        let id = v as Leaf;
         if (id.v == name) {
             lint_warn_at(st, "'" + lint_disp(name) + "' is assigned to itself", node);
         };
@@ -3392,7 +3399,7 @@ def lint_assign(st: LintSt, node: Assign) -> void {
 def lint_incdec(st: LintSt, node: IncDec, used: bool) -> void {
     let t = node.tgt;
     if (t.k == K.id) {
-        let id: Leaf = t;
+        let id = t as Leaf;
         lint_mark(st, id.v, 2);
         if (used) {
             lint_mark(st, id.v, 1);
@@ -3408,7 +3415,7 @@ def lint_opassign(st: LintSt, node: OpAssign, used: bool) -> void {
     let v = node.v;
     lint_node(st, v, true);
     if (t.k == K.id) {
-        let id: Leaf = t;
+        let id = t as Leaf;
         if (op == "+" || op == "*") {
             lint_mark(st, id.v, 4);
         } else {
@@ -3424,13 +3431,13 @@ def lint_opassign(st: LintSt, node: OpAssign, used: bool) -> void {
         lint_warn_at(st, "division by zero", node);
     };
     if (st.loops > 0 && (used || st.vused) && op == "+" && t.k == K.id) {
-        let tid: Leaf = t;
+        let tid = t as Leaf;
         if (lint_var_str(st, tid.v)) {
             lint_warn_at(st, "this `+=` on a string copies the whole string, so a loop of them is quadratic -- add a `;` if nothing reads the value", node);
         };
     };
     if (st.wlevel >= 2 && t.k == K.id && (op == "+" || op == "-") && lint_int_val(v) == 1) {
-        let tid: Leaf = t;
+        let tid = t as Leaf;
         let d = lint_disp(tid.v);
         let rs = "++";
         if (op == "-") { rs = "--"; };
@@ -3556,14 +3563,18 @@ def lint_tw_list(t: LintTy, nodes: [Node]) -> void {
 
 def lint_tw(t: LintTy, node: Node) -> void {
     if (node.k == K.decl) {
-        let decl: Decl = node;
+        let decl = node as Decl;
         lint_tw_decl(t, decl);
     } else if (node.k == K.func) {
-        let func: Func = node;
+        let func = node as Func;
         lint_tw_func(t, func);
     } else if (node.k == K.typedef) {
-        let decl: TypeDef = node;
+        let decl = node as TypeDef;
         lint_root(t, decl.typ, decl.line, decl.col, decl.name);
+    } else if (node.k == K.cast || node.k == K.convert || node.k == K.convdef) {
+        let conv = node as Narrow;
+        lint_tw(t, conv.e);
+        lint_root(t, conv.typ, conv.line, conv.col, "");
     } else {
         node_each_child(node, (child: Node) => lint_tw(t, child));
     };
@@ -3608,7 +3619,7 @@ def lint_mod_of(ln: long) -> str {
 def lint_cand(ty: Type) -> bool {
     let k: long = ty.k;
     if (k == K.trec) {
-        let rec: TRec = ty;
+        let rec = ty as TRec;
         let fs: [Field] = rec.fields;
         // mutex and sem are records too, but named ones (parser.y sync_type)
         len(fs) >= 2 && !fs[0].name.starts_with("$")
@@ -3622,32 +3633,32 @@ def lint_cand(ty: Type) -> bool {
 def lint_tk(t: LintTy, ty: Type, rec: bool, parent: long) -> str {
     let k: long = ty.k;
     if (k == K.tname) {
-        let name: TName = ty;
+        let name = ty as TName;
         lint_tk_name(t, name.name)
     } else if (k == K.tptr) {
-        let ptr: TPtr = ty;
+        let ptr = ty as TPtr;
         "*" + lint_tk(t, ptr.to, rec, parent)
     } else if (k == K.tarr) {
-        let arr: TOf = ty;
+        let arr = ty as TOf;
         "[" + lint_tk(t, arr.of, rec, parent) + "]"
     } else if (k == K.tarrfix) {
-        let arr: TFix = ty;
-        "[" + lint_tk(t, arr.of, rec, parent) + ";" + tostring(arr.n) + "]"
+        let arr = ty as TFix;
+        "[" + lint_tk(t, arr.of, rec, parent) + ";" + arr.n as str + "]"
     } else if (k == K.topt) {
-        let opt: TOf = ty;
+        let opt = ty as TOf;
         lint_tk(t, opt.of, rec, parent) + "?"
     } else if (k == K.tmap) {
-        let map: TMap = ty;
+        let map = ty as TMap;
         "{" + (lint_tk(t, map.key, rec, parent)) + "=>" + lint_tk(t, map.of, rec, parent) + "}"
     } else if (k == K.tfunc) {
-        let func: TFunc = ty;
+        let func = ty as TFunc;
         "(" + (lint_tk_list(t, func.args, rec, parent)) + ")->" + lint_tk(t, func.ret, rec, parent)
     } else if (k == K.tparams || k == K.tunion) {
-        let list: TList = ty;
+        let list = ty as TList;
         if (k == K.tparams) { "(" + lint_tk_list(t, list.ts, rec, parent) + ")" }
         else { lint_tk_union(t, list, rec, parent) }
     } else if (k == K.trec) {
-        let record: TRec = ty;
+        let record = ty as TRec;
         lint_tk_rec(t, record, rec, parent)
     } else if (k == K.tint || k == K.tpack) {
         types.tstr(ty)
@@ -3726,7 +3737,7 @@ def lint_tk_members(t: LintTy, u: TList, rec: bool, me: long, parts: [str]) -> v
     u.ts.foreach((m) => {
         let ai = lint_union_alias(t, m);
         if (ai >= 0) {
-            let union: TList = t.atyps[ai];
+            let union = t.atyps[ai] as TList;
             t.abusy[ai] = true;
             lint_tk_members(t, union, false, me, parts);
             t.abusy[ai] = false;
@@ -3740,7 +3751,7 @@ def lint_tk_members(t: LintTy, u: TList, rec: bool, me: long, parts: [str]) -> v
 // expanded), or -1.
 def lint_union_alias(t: LintTy, m: Type) -> long {
     if (m.k == K.tname) {
-        let name: TName = m;
+        let name = m as TName;
         let ai = parser.nameix_get(t.amap, name.name);
         if (ai < 0) {
             -1
@@ -3844,7 +3855,7 @@ def lint_report(st: LintSt, t: LintTy) -> long {
             o.rep = true;
         } else if (counts[id] >= 2) {
             if (!told[id]) {
-                lint_warn(st, "the type " + types.tstr(o.typ) + " is written out " + tostring(counts[id]) + " times; name it with `type`", o.line, o.col);
+                lint_warn(st, "the type " + types.tstr(o.typ) + " is written out " + counts[id] as str + " times; name it with `type`", o.line, o.col);
                 told[id] = true;
             };
             o.rep = true;
@@ -4200,41 +4211,41 @@ def heap_loop(hs: HeapSt, nodes: [Node]) -> void {
 def heap_walk(hs: HeapSt, node: Node) -> void {
     let k = node.k;
     if (k == K.id) {
-        let leaf: Leaf = node;
+        let leaf = node as Leaf;
         if (hs.loops > 0) { hs.reads += leaf.v };
         heap_use(hs, leaf.v, false, node, types.t_unk());
     } else if (k == K.call) {
-        let call: Call = node;
+        let call = node as Call;
         heap_call(hs, call);
     } else if (k == K.func) {
-        let func: Func = node;
+        let func = node as Func;
         let fi = heap_fn(hs, func, "", node);
         let vf = hs.fns[fi];
         vf.val = true;
         heap_rep(vf, "is passed as a value");
     } else if (k == K.decl) {
-        let decl: Decl = node;
+        let decl = node as Decl;
         if (decl.v.k == K.func) {
-            let func: Func = decl.v;
+            let func = decl.v as Func;
             heap_fn(hs, func, decl.name, node);
         } else {
             heap_walk(hs, decl.v);
             heap_bind(hs, decl.name);
         };
     } else if (k == K.kw_while) {
-        let loop: While = node;
+        let loop = node as While;
         heap_loop(hs, [loop.cond, loop.body]);
     } else if (k == K.kw_for) {
-        let loop: For = node;
+        let loop = node as For;
         heap_walk(hs, loop.init);
         heap_loop(hs, [loop.cond, loop.step, loop.body]);
     } else if (k == K.kw_foreach) {
-        let loop: Foreach = node;
+        let loop = node as Foreach;
         heap_walk(hs, loop.iter);
         heap_bind(hs, loop.name);
         heap_loop(hs, [loop.body]);
     } else if (k == K.forrange) {
-        let loop: ForRange = node;
+        let loop = node as ForRange;
         heap_list(hs, [loop.lo, loop.hi]);
         heap_bind(hs, loop.name);
         heap_loop(hs, [loop.body]);
@@ -4248,22 +4259,26 @@ def heap_walk(hs: HeapSt, node: Node) -> void {
         heap_site(hs, if (k == K.rec) { "this record literal" } else { "this map literal" }, node);
         node_each_child(node, (child: Node) => heap_walk(hs, child));
     } else if (k == K.bin) {
-        let bin: Bin = node;
+        let bin = node as Bin;
         heap_list(hs, [bin.l, bin.r]);
         let t = types.heap_type(node.line, node.col, K.bin);
         if (heap_kind(t)) {
             let what = if (t.k == K.tstr) { "this string concatenation" } else if (t.k == K.tbigint) { "this bigint arithmetic" } else { "this array concatenation" };
             heap_site(hs, what, node);
         };
+    } else if (k == K.cast || k == K.convert) {
+        let conv = node as Narrow;
+        heap_walk(hs, conv.e);
+        if (escape.conversion_alloc(conv)) { heap_site(hs, "this conversion", node); };
     } else if (k == K.slice) {
         heap_site(hs, "this slice", node);
         node_each_child(node, (child: Node) => heap_walk(hs, child));
     } else if (k == K.assign) {
-        let assign: Assign = node;
+        let assign = node as Assign;
         heap_local(hs, assign.name);
         heap_walk(hs, assign.v);
     } else if (k == K.opassign) {
-        let assign: OpAssign = node;
+        let assign = node as OpAssign;
         heap_opassign(hs, assign);
     } else {
         node_each_child(node, (child: Node) => heap_walk(hs, child));
@@ -4278,7 +4293,7 @@ def heap_opassign(hs: HeapSt, node: OpAssign) -> void {
     let tk = tgt.k;
     let sapp = node.op == "+" && types.heap_type(tgt.line, tgt.col, tk).k == K.tstr;
     if (sapp && tk == K.id) {
-        let leaf: Leaf = tgt;
+        let leaf = tgt as Leaf;
         heap_local(hs, leaf.v);
         if (hs.loops > 0 && hs.regions == 0) {
             hs.apps += { name: leaf.v, fn: hs.cur, depth: hs.loops, line: node.line, col: node.col, done: false };
@@ -4295,7 +4310,7 @@ def heap_opassign(hs: HeapSt, node: OpAssign) -> void {
 // edge rather than a value.
 def heap_call(hs: HeapSt, call: Call) -> void {
     let callee = call.callee;
-    let rname = if (callee.k == K.id) { let rl: Leaf = callee; rl.v } else { "" };
+    let rname = if (callee.k == K.id) { let rl = callee as Leaf; rl.v } else { "" };
     if (rname == "region$" || rname == "region$auto" || rname == "heap$") {
         // `region { .. }` places what its block allocates, and so does a loop
         // body the compiler made a region (escape.y); `heap { .. }` takes its
@@ -4314,23 +4329,34 @@ def heap_call_go(hs: HeapSt, call: Call) -> void {
     let typ = types.heap_type(call.line, call.col, K.call);
     let name = "";
     if (callee.k == K.id) {
-        let leaf: Leaf = callee;
+        let leaf = callee as Leaf;
         name = leaf.v;
-        heap_use(hs, name, true, call, typ);
+        if (types.numeric_arity(name) != 0 && name != "abs") {
+            // A selection itself never allocates; a bigint promotion can.
+            foreach (arg in call.args) {
+                if (types.heap_alloc(arg)) { heap_site(hs, "this bigint promotion", arg); };
+            };
+        } else {
+            heap_use(hs, name, true, call, typ);
+        };
     } else {
         heap_walk(hs, callee);
         if (heap_kind(typ)) {
-            let what = if (callee.k == K.dot) { let dot: Dot = callee; "the call to '." + dot.key + "'" } else { "this call" };
+            let what = if (callee.k == K.dot) { let dot = callee as Dot; "the call to '." + dot.key + "'" } else { "this call" };
             heap_site(hs, what, call);
         };
     };
+    if (len(call.order) > 0) {
+        foreach (slot in call.order) { heap_walk(hs, call.args[slot]); };
+        return;
+    };
     foreach (a in call.args) {
         if ((name == "spawn" || name == "fork") && a.k == K.func) {
-            let func: Func = a;
+            let func = a as Func;
             let fi = heap_fn(hs, func, "", a);
             hs.edges += { from: hs.cur, to: fi, inloop: hs.loops > 0, reg: hs.regions > 0 };
         } else if ((name == "spawn" || name == "fork") && a.k == K.id) {
-            let leaf: Leaf = a;
+            let leaf = a as Leaf;
             heap_use(hs, leaf.v, true, a, types.t_unk());
         } else {
             heap_walk(hs, a);

@@ -19,14 +19,14 @@ print(r404 == "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\
 print(r500 == "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\noops");
 print(r418 == "HTTP/1.1 418 Status\r\nContent-Length: 6\r\nConnection: close\r\n\r\nteapot");
 
-let listener: net.Connected = net.listen(0, 1);
-let port: io.Count = net.local_port(listener.value);
-let client: net.Connected = net.connect("127.0.0.1", port.value);
-let server: net.Connected = net.accept(listener.value);
+let listener = net.listen(0, 1) as net.Connected;
+let port = net.local_port(listener.value) as io.Count;
+let client = net.connect("127.0.0.1", port.value) as net.Connected;
+let server = net.accept(listener.value) as net.Connected;
 print(io.count_option(io.write_all(net.writer(client.value), bytes("GET /gone HTTP/1.1\r\nHost: local\r\n\r\n")))!);
 print(http_server.handle(server.value, handler) == none);
 print(net.close(server.value) == none);
-let response: io.Bytes = io.read_all(net.reader(client.value), 1024);
+let response = io.read_all(net.reader(client.value), 1024) as io.Bytes;
 print(from_bytes(response.value) == r404);
 print(net.close(client.value) == none);
 print(net.close(listener.value) == none);

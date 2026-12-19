@@ -1,8 +1,29 @@
 """GNU99 emission from Y's renamed AST; unsupported forms fail explicitly."""
 import re
 
+BOX_TAG = {'tlong':'Y_LONG', 'tbyte':'Y_LONG', 'tint':'Y_LONG', 'tbool':'Y_BOOL',
+           'tstr':'Y_STR', 'tfloat':'Y_FLOAT', 'tarr':'Y_ARR', 'tarrfix':'Y_ARR',
+           'trec':'Y_REC', 'tmap':'Y_REC', 'tnone':'Y_NONE'}
+
+
 def kind(node):
     return node['tag']
+
+
+def int_width(typ):
+    """Negative widths are signed. The boxed word carries the low 64 bits."""
+    if typ.get('tag') == 'tbyte': return 8
+    if typ.get('tag') == 'tlong': return -64
+    if typ.get('tag') == 'tint': return typ['w'] * (-8 if typ['sg'] else 8)
+
+
+def format_value(value, typ, concat=False):
+    if concat and typ.get('tag') == 'tbyte': return f'ys_chr(yv_l({value}))'
+    if typ.get('tag') == 'topt': typ = typ.get('of', {})
+    if int_width(typ) == 64: return f'cg_u64_str({value})'
+    if typ.get('element') == 'tbyte': return f'cg_bytes_str({value})'
+    if typ.get('tag') == 'tfloat': value = f'cg_float_value({value})'
+    return f'ys_tostring({value})'
 
 
 def quote(s):
@@ -16,6 +37,7 @@ class Generator:
         self.functions = []
         self.serial = 0
         self.types = {}
+        self.shapes = {}
         self.variables = {}
         self.globals = set()
         self.captured = set()
@@ -72,10 +94,18 @@ class Generator:
         return 'CgEnv *parent=env;CgEnv *env __attribute__((cleanup(cg_env_drop)))=cg_scope(parent);'
 
     def binary(self, op, a, b, left, right):
-        integers = {'tlong', 'tbyte', 'tbool'}
+        if op == '+' and 'tstr' in (left.get('tag'), right.get('tag')):
+            if left.get('tag') in {'tarr','tarrfix'}: return f'ya_push(ya_slice({a},0,yv_len({a})),{b})'
+            if right.get('tag') in {'tarr','tarrfix'}: return f'cg_append(yav(1,{a}),{b})'
+            return f'ys_cat({format_value(a,left,True)},{format_value(b,right,True)})'
+        integers = {'tlong', 'tbyte', 'tint', 'tbool'}
         if left.get('tag') in integers and right.get('tag') in integers:
             x = f'yv_truth({a})' if left['tag'] == 'tbool' else f'yv_l({a})'
             y = f'yv_truth({b})' if right['tag'] == 'tbool' else f'yv_l({b})'
+            if 64 in (int_width(left), int_width(right)):
+                x, y = f'(uint64_t){x}', f'(uint64_t){y}'
+                if op in {'/', '%'}:
+                    return f'cg_u64_divmod({x},{y},{int(op == "%")})'
             if op in {'==', '!=', '<', '>', '<=', '>='}: return f'yv_bool({x}{op}{y})'
             if op in {'+', '-', '*', '&', '|', '^'}:
                 return f'yv_long((ylong)((uint64_t){x}{op}(uint64_t){y}))'
@@ -139,23 +169,65 @@ class Generator:
         if k == 'dot':
             return self.seq([self.expr(node['obj']),value],lambda x:f'yr_set({x[0]},{quote(node["key"])},{x[1]});{x[1]}')
         if k == 'index':
-            return self.seq([self.expr(node['arr']),self.expr(node['idx']),value],lambda x:f'ya_set({x[0]},yv_l({x[1]}),{x[2]});{x[2]}')
+            return self.seq([self.expr(node['arr']),self.expr(node['idx']),value],lambda x:f'cg_index_set({x[0]},{x[1]},{x[2]});{x[2]}')
         raise ValueError('unsupported assignment place: '+k)
 
     def type_of(self,n):
         k=kind(n)
+        if k=='cast': return n['typ']
+        if k=='convert': return {'tag':'topt','of':n['typ']}
         inferred=n.get('inferred',{})
         if inferred.get('tag') not in {None,'tunk','tnone'}: return inferred
         if k=='id': return self.types.get(n['v'],{})
+        if k=='block' and n['stmts']: return self.type_of(n['stmts'][-1])
+        if k=='if' and n['has_else']: return self.type_of(n['then'])
+        if k=='bstr': return {'tag':'tarr','element':'tbyte'}
         if k=='array':
-            element=self.type_of(n['elems'][0]).get('tag') if n['elems'] else None
-            return {'tag':'tarr','element':element}
+            element=self.type_of(n['elems'][0]) if n['elems'] else {}
+            return {'tag':'tarr','element':element.get('tag'),'of':element}
         if k=='slice': return self.type_of(n['arr'])
-        if k=='index': return {'tag':self.type_of(n['arr']).get('element')}
+        if k=='index':
+            arr=self.type_of(n['arr'])
+            return arr.get('of') or {'tag':arr.get('element')}
         if k=='num':
             v=n['v'].replace('_','')
             if any(c in v for c in '.eE') and not v.startswith(('0x','0X')): return {'tag':'tfloat'}
         return {'tag':{'num':'tlong','str':'tstr','rec':'trec','func':'tfunc'}.get(k)}
+
+    def type_test(self, value, typ):
+        tag = typ['tag']
+        if tag == 'tunion':
+            return '(' + ' || '.join(self.type_test(value, m) for m in typ['members']) + ')'
+        if tag in {'trec', 'tpat'}:
+            # The compiler repeatedly asserts the same Node and Type shapes.
+            # Share their tests rather than expanding every field at every site.
+            tags = typ.get('field_tags')
+            fields = tuple((field, BOX_TAG.get(tags[i]) if tags else None)
+                           for i, field in enumerate(typ['fields']))
+            name = self.shapes.setdefault((tag, fields), f'cg_shape_{len(self.shapes)}')
+            return f'{name}({value})'
+        if tag not in BOX_TAG: raise ValueError('unsupported type test ' + tag)
+        return f'yv_tag({value})=={BOX_TAG[tag]}'
+
+    def conversion(self, n):
+        target = n['typ']
+        source = self.type_of(n['e'])
+        value = self.expr(n['e'])
+        checked = int(kind(n) == 'convert')
+        tag = target['tag']
+        if tag == 'tstr' and not target.get('member'):
+            return format_value(value, source)
+        if source.get('tag') == 'tunion' or tag in {'trec', 'tunion'}:
+            return self.seq([value], lambda x:
+                f'cg_member({x[0]},{self.type_test(x[0],target)},{checked})')
+        width = int_width(target)
+        if width or tag == 'tfloat':
+            if source.get('tag') == 'tfloat': value = f'cg_float_value({value})'
+            if not checked and width and int_width(source):
+                return f'cg_wrap({value},{width})'
+            return f'cg_number({value},{width or 0},{int(int_width(source)==64)},{checked})'
+        if source.get('tag') == tag: return value
+        raise ValueError(f'unsupported conversion to {tag} at {n["line"]}:{n["col"]}')
 
     def update(self, target, op, rhs, prefix=True, rhs_type=None):
         k=kind(target)
@@ -173,12 +245,14 @@ class Generator:
             arr=self.temp();idx=self.temp()
             setup=f'Yv *{arr}={self.expr(target["arr"])};Yv *{idx}={self.expr(target["idx"])};'
             read=f'cg_index({arr},{idx})'
-            write=lambda v:f'ya_set({arr},yv_l({idx}),{v})'
+            write=lambda v:f'cg_index_set({arr},{idx},{v})'
         else: raise ValueError('unsupported compound place '+k)
         append='ya_push' if target_type.get('element') in {'tarr','tarrfix'} and target_type.get('element')==rhs_type.get('tag') and rhs_type.get('element') not in {'tarr','tarrfix',None} else 'cg_append'
         operation=(self.binary(op,old,value,target_type,rhs_type)
-                   if target_type.get('tag') in {'tlong','tbyte','tbool'} or op!='+'
+                   if target_type.get('tag') in {'tlong','tbyte','tint','tstr','tbool'} or op!='+'
                    else f'{append}({old},{value})')
+        if target_type.get('tag') in {'tbyte','tint'}:
+            operation=f'cg_wrap({operation},{int_width(target_type)})'
         return '({'+setup+f'Yv *{old}={read};Yv *{value}={rhs};Yv *{result}={operation};'+write(result)+';'+(result if prefix else old)+';})'
 
     def block(self, nodes, scope=True):
@@ -199,6 +273,7 @@ class Generator:
         k = kind(n)
         if k in {'str','bstr','char'}:
             if k=='char': return f'cg_literal_long({int(n["v"])})'
+            if k=='bstr': return f'bytes_of(ys({quote(n["v"])}))'
             return f'ys({quote(n["v"])})'
         if k=='num':
             v=n['v'].replace('_','')
@@ -215,14 +290,10 @@ class Generator:
             return '({' + self.store(n['name'], value, True) + ';yv_none();})'
         if k=='typedef': return 'yv_none()'
         if k=='narrow': return self.expr(n['e'])
+        if k in {'cast','convert'}: return self.conversion(n)
         if k=='matchend': return self.expr(n['e'])
         if k=='rectest':
-            typ=n['typ'];tag=typ['tag']
-            if tag in {'trec','tpat'}:
-                return self.seq([self.expr(n['e'])],lambda x:'yv_bool(yv_tag('+x[0]+')==Y_REC'+(f' && {x[0]}->u.r.len=={len(typ["fields"])}' if tag=='trec' else '')+''.join(' && yr_has('+x[0]+','+quote(f)+')' for f in typ['fields'])+')')
-            scalars={'tlong':'Y_LONG','tbyte':'Y_LONG','tbool':'Y_BOOL','tstr':'Y_STR','tfloat':'Y_FLOAT','tarr':'Y_ARR','tnone':'Y_NONE'}
-            if tag not in scalars: raise ValueError('unsupported type test '+tag)
-            return self.seq([self.expr(n['e'])],lambda x:f'yv_bool(yv_tag({x[0]})=={scalars[tag]})')
+            return self.seq([self.expr(n['e'])],lambda x:f'yv_bool({self.type_test(x[0],n["typ"])})')
         if k=='addr':
             child=n['e']
             if kind(child)!='index': raise ValueError('address of non-array place is not implemented')
@@ -333,7 +404,7 @@ class Generator:
                 'fs.write_all':'cg_written(write_data(yv_l(cg_field({0},"fd")),{1}),{1})',
                 'fs.write':'cg_written(write_bytes({0},{1},yv_l({2})),{1})',
                 'wait_pid':'yv_long(wait_pid(yv_l({0})))',
-                'len':'yv_long(yv_len({0}))','tostring':'ys_tostring({0})','ord':'yv_long(ys_ord({0}))',
+                'len':'yv_long(yv_len({0}))','ord':'yv_long(ys_ord({0}))',
                 'puts':'(puts_({0}),yv_none())','eputs':'(eputs_({0}),yv_none())','argv':'argv_()',
                 'exit':'(exit_(yv_l({0})),yv_none())','unwrap':'yv_unwrap({0})','some':'{0}',
                 'process.shell':'{0}','process.run':'cg_run_shell({0})',
@@ -342,16 +413,18 @@ class Generator:
                 'heap_used':'yv_long(heap_used())','bytes':'bytes_of({0})','from_bytes':'from_bytes({0})',
                 'trim':'ys_trim({0})','split':'ys_split({0},{1})','join':'ys_join({0},{1})',
                 'index_of':'yv_long(ys_index_of({0},{1}))','chr':'ys_chr(yv_l({0}))',
-                'push':'ya_push({0},{1})','tolong':'ys_tolong_opt({0})',
+                'push':'ya_push({0},{1})',
                 'byte_at':'yv_long(ys_byte_at({0},yv_l({1})))',
                 'byte_len':'yv_long(byte_len({0}))',
                 'last_index_of':'yv_long(ys_last_index_of({0},{1}))',
-                'tofloat':'yv_float(yv_f({0}))','is_none':'yv_bool(yv_is_none({0}))',
+                'is_none':'yv_bool(yv_is_none({0}))',
                 'opt$test':'yv_bool(!yv_is_none({0}))','opt$val':'yv_unwrap({0})',
                 'region$':'{0}','region$auto':'{0}','heap$':'{0}'}
         if name in {'ptr_addr','ptr_from'}: return self.seq(args,lambda x:x[0])
         if name=='syscall': return self.seq(args,lambda x:f'cg_syscall({len(x)},(Yv*[]){{'+','.join(x)+'})')
-        if name=='print': return self.seq(args,lambda x:''.join(f'puts_(ys_tostring({v}));' for v in x)+'putchar(10);fflush(stdout);yv_none()')
+        if name=='print':
+            return self.seq(args,lambda x:''.join(f'puts_({format_value(v,self.type_of(a))});'
+                for v,a in zip(x,n['args']))+'putchar(10);fflush(stdout);yv_none()')
         if name in direct: return self.seq(args,lambda x:direct[name].format(*x))
         return self.seq([self.expr(n['callee'])]+args,lambda x:f'cg_call({x[0]},{len(args)},(Yv*[]){{'+','.join(x[1:])+'})')
 
@@ -368,5 +441,13 @@ class Generator:
         body=self.block(tree['stmts'],False)
         declarations='\n'.join(re.match(r'.*?\)',fn).group(0)+';' for fn in self.functions)
         globals_ = ''.join(f'static Yv *{self.variables[name]};' for name in sorted(self.globals))
-        return ('/* Generated from Y; do not edit. */\n#include "runtime.h"\n'+globals_+'\n'+declarations+'\n'+'\n'.join(self.functions)+
+        shapes = []
+        for (tag, fields), name in self.shapes.items():
+            tests = ['yv_tag(v)==Y_REC']
+            if tag == 'trec': tests.append(f'v->u.r.len=={len(fields)}')
+            tests.extend(f'yv_tag(cg_field(v,{quote(key)}))=={box}' if box and box != 'Y_NONE'
+                         else f'yr_has(v,{quote(key)})' for key, box in fields)
+            shapes.append(f'static int {name}(Yv *v){{return ' + ' && '.join(tests) + ';}')
+        return ('/* Generated from Y; do not edit. */\n#include "runtime.h"\n'+globals_+'\n'+
+                '\n'.join(shapes)+'\n'+declarations+'\n'+'\n'.join(self.functions)+
                 '\nint main(int argc,char **argv){yv_set_argv(argc,argv);CgEnv *env __attribute__((cleanup(cg_env_drop)))=cg_scope(NULL);'+self.local_declarations(tree)+body+';return 0;}\n')

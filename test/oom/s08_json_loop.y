@@ -6,7 +6,7 @@ import json;
 def arg_n(dflt: long) -> long {
     let a = argv();
     if (a.length > 1) {
-        let v = a[1].tolong();
+        let v = (a[1] to long);
         if (v != none) { v! } else { dflt }
     } else { dflt }
 };
@@ -21,7 +21,7 @@ def main() {
         i++;
     };
     let d = heap_used() - h0;
-    print("s08_json_loop n=" + tostring(n) + " acc=" + tostring(acc) +
-        " heap=" + tostring(d) + " per_iter=" + tostring(d / n));
+    print("s08_json_loop n=" + n as str + " acc=" + acc as str +
+        " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

@@ -30,7 +30,7 @@ def parts(xs: [str]) -> str {
 
 def texts(ms: [regex.Match]) -> str {
     let out: [str] = [];
-    foreach (m in ms) { out += show(m.text) + "@" + tostring(m.start); };
+    foreach (m in ms) { out += show(m.text) + "@" + m.start as str; };
     if (len(out) == 0) { "-" } else { join(out, ",") }
 };
 
@@ -40,7 +40,7 @@ def find(pat: str, subj: str) -> long {
 };
 
 def find2(pat: str, subj: str, limit: long) -> long {
-    print("find(", tostring(limit), ") ", show(pat), " on ", show(subj), " -> ",
+    print("find(", limit as str, ") ", show(pat), " on ", show(subj), " -> ",
           texts(regex.find(regex.compile(pat)!, subj, limit)));
     0
 };
@@ -114,7 +114,7 @@ let upper = def (m: regex.Match) -> str { m.text.upper() };
 print("with    ", regex.replace_with(regex.compile("\\w+")!, "hi there", upper));
 let shape = def (m: regex.Match) -> str {
     if (len(m.text) == 1) { return m.text; };
-    m.text[0:1] + tostring(len(m.text) - 2) + m.text[len(m.text) - 1:len(m.text)]
+    m.text[0:1] + (len(m.text) - 2) as str + m.text[len(m.text) - 1:len(m.text)]
 };
 print("shape   ", regex.replace_with(regex.compile("\\w+")!, "a bb cccc", shape));
 print("shape-  ", regex.replace_with(regex.compile("x*")!, "abc", shape));

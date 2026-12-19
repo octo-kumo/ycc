@@ -42,7 +42,7 @@ program.
 A kernel refuses the std units that are one Linux system call away from
 working --- \ic{fs}, \ic{net}, \ic{process}, \ic{prelude}, \ic{crypto}, \ic{x509},
 \ic{tls}, \ic{http}, \ic{tui}, \ic{args}, \ic{random}, \ic{test}, \ic{img},
-\ic{audio}, \ic{ipc} and \ic{snd} --- each with a one-line reason
+\ic{draw}, \ic{audio}, \ic{ipc} and \ic{snd} --- each with a one-line reason
 (\ic{kernel\_std\_why}), because ``not available'' without one reads as a
 compiler limitation. The rule is a deny list, not an allow list: a unit that
 is plain computation (\ic{json}, \ic{regex}, \ic{math}, \ic{struct}, \ic{utf8})

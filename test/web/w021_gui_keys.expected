@@ -14,9 +14,13 @@ key 8 mods 0
 char 8 mods 0
 button 1 1 at 40,50
 button 1 0 at 40,50
-button 3 1 at 40,50
-button 3 0 at 40,50
+button 4 1 at 40,50
+drag 4 at 60,70
+button 4 0 at 60,70
 wheel 1 at 40,50
 wheel -1 at 40,50
+key 113 mods 0
+repeat 113 mods 0
+release 113
 close
 done

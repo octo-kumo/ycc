@@ -90,11 +90,11 @@ def set_timeout(s: Socket, seconds: long) -> io.Error? {
 def address(host: str, port: long) -> [byte; 16] {
     let a: [byte; 16] = [0; 16];
     a[0] = 2;
-    a[2] = port >> 8;
-    a[3] = port & 255;
+    a[2] = (port >> 8) as byte;
+    a[3] = port as byte;
     let at = 4;
     for i in 0..len(host) {
-        if (host[i] == '.') { at += 1; } else { a[at] = a[at] * 10 + host[i] - '0'; };
+        if (host[i] == '.') { at += 1; } else { a[at] = (a[at] * 10 + host[i] - '0') as byte; };
     };
     a
 };
@@ -123,7 +123,7 @@ def connect(host: str, port: long, timeout: long = 30) -> SocketResult {
     if (is_quad(host)) { return dial(host, port, 1, timeout); };
     let result = resolve_host(host);
     if let io.Err err = result { return err; };
-    let found: io.Strings = result;
+    let found = result as io.Strings;
     if (len(found.value) == 0) { return io.error("resolve", -2); };
     let last = dial(found.value[0], port, 1, timeout);
     for i in 1..len(found.value) {
@@ -180,13 +180,13 @@ def serve(port: long, handler: (Socket) -> bool, timeout: long = 30) -> io.Error
     if (timeout < 0 || timeout > MAX_TIMEOUT) { return some({ operation: "socket timeout", code: io.INVALID }); };
     let opened = listen(port);
     if let io.Err err = opened { return some(err.error); };
-    let listener: Connected = opened;
+    let listener = opened as Connected;
     let more = true;
     let failure: io.Error? = none;
     while (more && failure == none) {
         let incoming = accept(listener.value);
         if let io.Err err = incoming { failure = some(err.error); break; };
-        let peer: Connected = incoming;
+        let peer = incoming as Connected;
         failure = set_timeout(peer.value, timeout);
         if (failure == none) { more = handler(peer.value); };
         let closed = close(peer.value);
@@ -270,7 +270,7 @@ def resolve_with(name: str, server: str, port: long) -> io.StringsResult {
         if ((udp.value[2] & 2) != 0) { reply = query(q, server, port, 1); };
     };
     if let io.Err err = reply { return err; };
-    let packet: io.Bytes = reply;
+    let packet = reply as io.Bytes;
     dns_answers(packet.value, q)
 };
 
@@ -346,7 +346,7 @@ def dns_query(name: str) -> [byte] {
     while (i <= end) {
         if (i == end || name[i] == '.') {
             if (i == start || i - start > 63) { return invalid; };
-            q += i - start;
+            q += (i - start) as byte;
             while (start < i) { q += name[start]; start += 1; };
             start += 1;
         };
@@ -359,7 +359,7 @@ def dns_query(name: str) -> [byte] {
 def query(q: [byte], server: str, port: long, kind: long) -> io.BytesResult {
     let opened = dial(server, port, kind, if (kind == 2) { 2 } else { 3 });
     if let io.Err err = opened { return err; };
-    let s: Connected = opened;
+    let s = opened as Connected;
     let response = if (kind == 2) { dns_udp(s.value, q) } else { dns_tcp(s.value, q) };
     close(s.value);
     response
@@ -385,14 +385,14 @@ def dns_udp(s: Socket, q: [byte]) -> io.BytesResult {
 
 def dns_tcp(s: Socket, q: [byte]) -> io.BytesResult {
     let msg: [byte] = [];
-    msg += len(q) >> 8;
-    msg += len(q) & 255;
+    msg += (len(q) >> 8) as byte;
+    msg += (len(q) & 255) as byte;
     msg += q;
     if let io.Err err = io.write_all(writer(s), msg) { return err; };
     let src = reader(s);
     let size = io.read_exact(src, 2);
     if let io.Err err = size { return err; };
-    let prefix: io.Bytes = size;
+    let prefix = size as io.Bytes;
     io.read_exact(src, prefix.value[0] * 256 + prefix.value[1])
 };
 
@@ -408,7 +408,7 @@ def dns_answers(r: [byte], q: [byte]) -> io.StringsResult {
     };
     let rcode = r[3] & 15;
     if (rcode == 3) { return io.error("DNS name not found", -2); };
-    if (rcode != 0) { return io.error("DNS response code " + tostring(rcode), -71); };
+    if (rcode != 0) { return io.error("DNS response code " + rcode as str, -71); };
     let an = r[6] * 256 + r[7];
     let p = len(q);
     let out: [str] = [];
@@ -422,7 +422,7 @@ def dns_answers(r: [byte], q: [byte]) -> io.StringsResult {
         if (p + size > n) { return io.error("DNS record", io.MALFORMED); };
         if (typ == 1 && cls == 1) {
             if (size != 4) { return io.error("DNS A record", io.MALFORMED); };
-            out += tostring(r[p]) + "." + tostring(r[p + 1]) + "." + tostring(r[p + 2]) + "." + tostring(r[p + 3]);
+            out += r[p] as str + "." + r[p + 1] as str + "." + r[p + 2] as str + "." + r[p + 3] as str;
         };
         p += size;
     };

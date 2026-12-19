@@ -13,13 +13,13 @@ def format(x: long) -> Failure | Success {
     for n in 0..2 {
         defer print("turn ", n);
         let y = try fetch(x - n) + 10;
-        if (n == 1) { return { value: tostring(y) }; };
+        if (n == 1) { return { value: y as str }; };
     }
     { value: "unreachable" }
 }
 for x in 0..2 {
     let r = format(x);
-    print(match r { Success s => s.value, Failure e => e.error.message + tostring(e.error.code) });
+    print(match r { Success s => s.value, Failure e => e.error.message + e.error.code as str });
 }
 print(calls);
 
@@ -27,8 +27,9 @@ def compare(r: Result<long, Problem>) -> Result<bool, Problem> {
     defer print("compared");
     { value: 9 < try r }
 }
-let ok: { value: bool } = compare(fetch(10));
-let bad: Failure = compare(fetch(-2));
+type Compared = { value: bool };
+let ok = compare(fetch(10)) as Compared;
+let bad = compare(fetch(-2)) as Failure;
 print(ok.value, " ", bad.error.code);
 
 // The caller's region can be unwound safely when the Err predates it.
@@ -41,7 +42,7 @@ def guarded(r: Result<long, Problem>) -> Result<long, Problem> {
     }
     r
 }
-let same: Failure = guarded(fetch(-3));
+let same = guarded(fetch(-3)) as Failure;
 print(same.error.message, " ", same.error.code);
 
 // A typed binding widens a member literal to Result before the block
@@ -50,7 +51,8 @@ def local_result() -> Result<long, str> {
     let n = try { let r: Result<long, str> = { error: "context" }; r };
     { value: n + 1 }
 }
-let local_error: { error: str } = local_result();
+type TextError = { error: str };
+let local_error = local_result() as TextError;
 print(local_error.error);
 
 def contextual(early: bool) -> Result<str, str> {
@@ -58,7 +60,7 @@ def contextual(early: bool) -> Result<str, str> {
         else { let r: Result<str, str> = { value: "context" }; r };
     { value: s + "!" }
 }
-let success: Success = contextual(false);
+let success = contextual(false) as Success;
 print(success.value);
-let failure: { error: str } = contextual(true);
+let failure = contextual(true) as TextError;
 print(failure.error);

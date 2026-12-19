@@ -158,7 +158,7 @@ def poll_winsize() -> long {
 // ─────────────────────────────────────────── allocation-free status line ───
 //
 // One integer, a digit at a time, straight into the surface.  A HUD that
-// called tostring() once a frame would allocate on the frame loop, and the whole
+// called `as str` once a frame would allocate on the frame loop, and the whole
 // claim of this example is that the frame loop does not.
 //
 // The digit scratch is a module-level array for the same reason, and this is
@@ -220,19 +220,19 @@ def hud(s: tui.Surface, row: long, frame: long, fps: long) -> void {
 // behaviour, measured rather than asserted.
 def report(n: long, bytes: long, fps: long, h0: long, h1: long) -> void {
     eputs("donut: ");
-    eputs(tostring(n));
+    eputs(n as str);
     eputs(" frames, ");
-    eputs(tostring(bytes / 1024));
+    eputs((bytes / 1024) as str);
     eputs(" KiB of ANSI in total, ");
-    eputs(tostring(if (n > 0) { bytes / n } else { 0 }));
+    eputs(if (n > 0) { bytes / n } else { 0 } as str);
     eputs(" bytes a frame, measured ");
-    eputs(tostring(fps));
+    eputs(fps as str);
     eputs(" fps, heap_used ");
-    eputs(tostring(h0));
+    eputs(h0 as str);
     eputs(" -> ");
-    eputs(tostring(h1));
+    eputs(h1 as str);
     eputs(" delta ");
-    eputs(tostring(h1 - h0));
+    eputs((h1 - h0) as str);
     eputs("\n")
 };
 
@@ -269,8 +269,8 @@ def parse_size(s: str) -> long {
     let a = s[0:at];
     let b = s[at + 1:];
     if (!args.num_ok(a) || !args.num_ok(b)) { return 0; };
-    let w = tolong(a)!;
-    let h = tolong(b)!;
+    let w = (a to long)!;
+    let h = (b to long)!;
     // A size is clamped, never refused: --size 0x0 must render one cell and
     // exit 0 rather than divide by zero somewhere in the projection.
     if (w < 1) { w = 1; };
@@ -296,7 +296,7 @@ def load_dumps(s: str, last: long) -> void {
     for k in 0..len(parts) {
         let p = parts[k];
         if (len(p) > 0 && args.num_ok(p)) {
-            let v = tolong(p)!;
+            let v = (p to long)!;
             // A frame the run will not reach is not a frame it can dump, and
             // listing it in the header would promise something the output does
             // not contain.
@@ -334,7 +334,7 @@ match result {
     args.Failure f => { eputs("donut: " + f.error.message + "\ndonut: try --help\n"); exit(1); },
     _ => {}
 };
-let parsed: args.Success = result;
+let parsed = result as args.Success;
 let cli = parsed.value;
 
 if (len(cli.positional) > 0) {
@@ -461,23 +461,23 @@ if (NOTTY != 0) {
         let per = el / FRAMES;
         let x100 = if (per > 0) { 10000000 / per } else { 0 };
         eputs("donut: ");
-        eputs(tostring(FRAMES));
+        eputs(FRAMES as str);
         eputs(" frames in ");
-        eputs(tostring(el));
+        eputs(el as str);
         eputs(" us = ");
-        eputs(tostring(el / 1000));
+        eputs((el / 1000) as str);
         eputs(" ms -> ");
-        eputs(tostring(x100 / 100));
+        eputs((x100 / 100) as str);
         eputs(".");
         let frac = x100 % 100;
-        eputs(tostring(frac));
+        eputs(frac as str);
         if (frac < 10) { eputs("0") };
         eputs(" fps\ndonut: heap_used before=");
-        eputs(tostring(h0));
+        eputs(h0 as str);
         eputs(" after=");
-        eputs(tostring(h1));
+        eputs(h1 as str);
         eputs(" delta=");
-        eputs(tostring(h1 - h0));
+        eputs((h1 - h0) as str);
         eputs("\n");
     };
     exit(0)

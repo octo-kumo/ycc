@@ -16,6 +16,6 @@ print(collections.heap_peek<Work>(q) == none);
 let names = ["three", "two", "one", "four"];
 let sizes = collections.map<str, long>(names, def (s: str) -> long { len(s) });
 let short = collections.filter<long>(sizes, def (n: long) -> bool { n < 5 });
-print(collections.fold<long, str>(short, "#", def (acc: str, n: long) -> str { acc + tostring(n) }));
+print(collections.fold<long, str>(short, "#", def (acc: str, n: long) -> str { acc + n as str }));
 print(sizes[0]);
 print(collections.fold<long, long>([], 42, def (a: long, b: long) -> long { a + b }));

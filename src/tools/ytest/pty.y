@@ -50,7 +50,7 @@ def spawn(argv: [str], rows: long, cols: long) -> Pty {
     let n: [long; 1] = [0; 1];
     syscall(16, m, 1074025521, &n[0]);
     syscall(16, m, 2147767344, &n[0]);
-    let slave = yt.cz("/dev/pts/" + tostring(n[0] & 4294967295));
+    let slave = yt.cz("/dev/pts/" + (n[0] & 4294967295) as str);
     let keep: [[byte]] = [];
     let av: [long] = [];
     foreach (a in argv) {
@@ -153,7 +153,7 @@ def run(prog: str, args: [str], rows: long, cols: long) -> Run {
                         let bs: [byte] = [];
                         let k = 0;
                         while (k + 1 < spec.length) {
-                            bs += hexval(spec[k]) * 16 + hexval(spec[k + 1]);
+                            bs += (hexval(spec[k]) * 16 + hexval(spec[k + 1])) as byte;
                             k += 2;
                         };
                         if (bs.length > 0) { syscall(1, p.master, &bs[0], bs.length); };
@@ -211,12 +211,12 @@ def armed(prog: str, args: [str], rows: long, cols: long) -> Armed {
 };
 
 def no_tty(prog: str, rows: long, cols: long, quiet: bool) -> [str] {
-    let c = yt.cmd([prog, "--expect-rows=" + tostring(rows), "--expect-cols=" + tostring(cols)]);
+    let c = yt.cmd([prog, "--expect-rows=" + rows as str, "--expect-cols=" + cols as str]);
     c.timeout = 120;
     let r = yt.run(c);
     if (!quiet) { puts(r.out); };
     let f: [str] = [];
-    if (r.code != 0) { f += "not-a-tty run exited " + tostring(r.code) + ", want 0"; };
+    if (r.code != 0) { f += "not-a-tty run exited " + r.code as str + ", want 0"; };
     if (!r.out.contains("not running under a pty")) { f += "not-a-tty run did not print the graceful message"; };
     if (r.out.contains("runtime error")) { f += "not-a-tty run trapped"; };
     if (f.length == 0 && !quiet) { print("term_pty_test: not-a-tty path OK"); };
@@ -252,7 +252,7 @@ def main(av: [str]) -> long {
     if (notty) {
         fails = no_tty(prog, rows, cols, quiet);
     } else {
-        let r = run(prog, rest + ["--expect-rows=" + tostring(rows), "--expect-cols=" + tostring(cols)], rows, cols);
+        let r = run(prog, rest + ["--expect-rows=" + rows as str, "--expect-cols=" + cols as str], rows, cols);
         if (!quiet) {
             puts(r.out);
             if (r.out != "" && !r.out.ends_with("\n")) { print(""); };
@@ -260,13 +260,13 @@ def main(av: [str]) -> long {
         fails += r.errors;
         let pb = probe(r.out);
         if (pb != "") { fails += pb; };
-        if (r.code != 0) { fails += "term_test.y exited " + tostring(r.code) + ", want 0"; };
+        if (r.code != 0) { fails += "term_test.y exited " + r.code as str + ", want 0"; };
         if (r.out.contains("runtime error")) { fails += "term_test.y trapped"; };
         let inner = 0;
         foreach (l in r.out.split("\n")) {
             if (l.starts_with("FAIL ")) { inner += 1; };
         };
-        if (inner > 0) { fails += tostring(inner) + " check(s) inside term_test.y failed"; };
+        if (inner > 0) { fails += inner as str + " check(s) inside term_test.y failed"; };
         if (!r.out.contains("term_test: OK")) { fails += "term_test.y did not print its OK line"; };
         if (!skip_crash) {
             foreach (arm in [true, false]) {
@@ -291,7 +291,7 @@ def main(av: [str]) -> long {
             };
             let e = armed(prog, ["--exit=7"], rows, cols);
             if (!e.announced) { fails += "--exit=7 run: never saw <<ARMED>>"; }
-            else if (e.code != 7) { fails += "--exit=7 run exited " + tostring(e.code) + ", want 7"; }
+            else if (e.code != 7) { fails += "--exit=7 run exited " + e.code as str + ", want 7"; }
             else if (e.restored == none) { fails += "--exit=7 run: tcgetattr failed"; }
             else if (!e.restored!) { fails += "restore_all_exit(7) left the terminal in raw mode"; }
             else if (!e.out.contains("\x1b[?25h\x1b[?1049l")) {

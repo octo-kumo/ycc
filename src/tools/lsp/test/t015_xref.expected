@@ -14,7 +14,7 @@ helper's file: /tmp/ylsp/t015_ws/mod.y
 TOP's file: /tmp/ylsp/t015_ws/mod.y
 v is the buffer's own: /tmp/ylsp/t015_ws/main.y
 -- one name, two files: the pairing itself
-the use is on spliced line 13: print(helper.TOP + v);
+the use is on source line 4: print(helper.TOP + v);
 the use carries the declaration's own unique name TOP$3: true
 -- what the server answers
 definition of helper.helper -> file:///tmp/ylsp/t015_ws/mod.y:1:4
@@ -23,6 +23,8 @@ definition of v (the buffer's own) -> file:///tmp/ylsp/t015_ws/main.y:2:4
 definition of mod.TOP -> file:///tmp/ylsp/t015_ws/mod.y:5:4
 definition of mod.helper -> file:///tmp/ylsp/t015_ws/mod.y:1:4
 hover of mod.helper carries the signature: true
+definition of twice -> file:///tmp/ylsp/t015_ws/mod.y:1:4
+definition of M.TOP -> file:///tmp/ylsp/t015_ws/mod.y:5:4
 hover on helper.helper: ```y|helper(n: long) -> long|```||doubles a number
 hover on helper.TOP: ```y|TOP: long = 7|```
 -- and what it refuses

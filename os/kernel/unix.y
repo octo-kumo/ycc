@@ -264,7 +264,7 @@ def sk_addr_path(addr: long, alen: long) -> str {
     let i = 0;
     while (i < n) {
         let c = kernel.peek_va8(addr + 2 + i);
-        if (c == 0) { i = n; } else { b += c; i = i + 1; };
+        if (c == 0) { i = n; } else { b += c as byte; i = i + 1; };
     };
     from_bytes(b)
 };

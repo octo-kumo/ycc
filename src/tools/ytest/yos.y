@@ -125,7 +125,7 @@ def build(ycc: str, out: str) -> str {
     let n = 0;
     foreach (m in manifest()) {
         let name = if (m.dest.starts_with("/")) { m.dest[1:] } else { m.dest };
-        let prod = out + "/files/" + tostring(n) + "_" + name.replace("/", "_");
+        let prod = out + "/files/" + n as str + "_" + name.replace("/", "_");
         n += 1;
         let flags: [str] = [];
         foreach (x in m.flags) { if (x != "optional" && !x.starts_with("out=")) { flags += x; }; };
@@ -314,7 +314,7 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
         while (true) {
             let poll = net.wait_readable(mon!, 0);
             if let io.Err _ = poll { good = false; break; };
-            let ready: net.Ready = poll;
+            let ready = poll as net.Ready;
             if (!ready.value) { break; };
             if (net.read(mon!, buf, 0, len(buf)) <= 0) { good = false; break; };
         };
@@ -377,8 +377,8 @@ def main_build(av: [str]) -> long {
         eputs("os: " + e);
         return 1;
     };
-    print("os: built " + out + "/os.img (" + tostring(yt.size(yc.abs_path(out) + "/os.img")) + " bytes) and " + out
-        + "/os.fs (" + tostring(yt.size(yc.abs_path(out) + "/os.fs")) + " bytes)");
+    print("os: built " + out + "/os.img (" + yt.size(yc.abs_path(out) + "/os.img") as str + " bytes) and " + out
+        + "/os.fs (" + yt.size(yc.abs_path(out) + "/os.fs") as str + " bytes)");
     0
 };
 
@@ -401,7 +401,7 @@ def main_run(av: [str]) -> long {
     // serial on this terminal, no display (the tty is this terminal's size); `--gui` opens a
     // window instead and the screen is the console (F1 or F12 flips terminal and GUI): OS_VGA=virtio (the default:
     // the host can resize it, the pointer is absolute) or std
-    let screen = ["-display", "none", "-vga", "none", "-append", "rows=" + tostring(rows) + " cols=" + tostring(cols)];
+    let screen = ["-display", "none", "-vga", "none", "-append", "rows=" + rows as str + " cols=" + cols as str];
     if (gui) { screen = gui_devices(yt.env("OS_VGA", "virtio")); };
     let c = yt.cmd([qemu(), "-kernel", "os/build/os.img", "-initrd", "os/build/os.fs", "-serial", "mon:stdio"] + screen + machine(yt.env("OS_AUDIO", host_audio())));
     c.cwd = yc.ROOT;
@@ -478,7 +478,7 @@ def suite() {
             yt.fail("display " + name + ": the session ran", "a step failed (no prompt, a missing screendump or a text never printed)");
         } else if (yt.env("YBLESS", "") != "") {
             yt.write(exp, join(got, "\n") + "\n");
-            yt.pass("display " + name + ": blessed " + tostring(got.length) + " shots");
+            yt.pass("display " + name + ": blessed " + got.length as str + " shots");
         } else {
             let want = yt.lines(yt.read(exp));
             let same = true;

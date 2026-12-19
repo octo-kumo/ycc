@@ -19,7 +19,7 @@ def meta_backend_codegen(recipes: [str], forms: [str]) -> str {
         for id in 0..len(forms) {
             let form = forms[id].split(" ");
             if (form[1] in aliases) {
-                direct += "if (f == " + tostring(id) + ") { return " + parts[2] + "; };\n";
+                direct += "if (f == " + id as str + ") { return " + parts[2] + "; };\n";
             };
         };
     };

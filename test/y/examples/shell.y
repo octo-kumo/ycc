@@ -129,7 +129,7 @@ def rpn_eval(rpn: [str]) -> long {
             sp = sp - 1;
             stack[sp - 1] = a % b;
         } else {
-            stack[sp] = tolong(tok)!;
+            stack[sp] = (tok to long)!;
             sp = sp + 1;
         };
         i = i + 1;
@@ -173,7 +173,7 @@ def cmd_calc(args: [str]) {
         i = i + 1;
     };
     let result = calc(expr);
-    puts(tostring(result) + "\n");
+    puts(result as str + "\n");
 };
 
 def cmd_rev(args: [str]) {
@@ -191,17 +191,17 @@ def cmd_rev(args: [str]) {
 };
 
 def cmd_count(args: [str]) {
-    puts(tostring(len(args) - 1) + "\n");
+    puts((len(args) - 1) as str + "\n");
 };
 
 def cmd_seq(args: [str]) {
     if (len(args) < 2) {
         puts("usage: seq <n>\n");
     } else {
-        let n = tolong(args[1])!;
+        let n = (args[1] to long)!;
         let i = 1;
         while (i <= n) {
-            puts(tostring(i) + "\n");
+            puts(i as str + "\n");
             i = i + 1;
         };
     };
@@ -244,7 +244,7 @@ def dispatch(line: str) -> long {
                 _ => 127
             };
             if (code != 0) {
-                puts("exit code: " + tostring(code) + "\n");
+                puts("exit code: " + code as str + "\n");
             };
             0
         }

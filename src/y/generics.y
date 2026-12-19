@@ -4,9 +4,13 @@
 // name that was assigned before its body was parsed.
 import tags from "./tags.y";
 import lexer from "./lexer.y";
+import decl_scan from "./decl_scan.y";
+import imscope from "./import_scope.y";
 
 type GenLibrary = { name: str, tokens: [Tok] };
 type GenericEnv = { files: [long], mods: [str], flat: [str], libs: [GenLibrary] };
+// A source declaration leaves its keyword at `at` until statement parsing.
+// Synthetic aliases and library instances precede all tokens (at = -1).
 type GenInsert = { at: long, nodes: [Node] };
 type GenProgram = { toks: [Tok], inserts: [GenInsert] };
 type GenTemplate = { name: str, scope: str, library: bool, start: long, end: long,
@@ -83,40 +87,6 @@ def gen_args(st: GenState, ts: [Tok], open: long, end: long) -> GenArgs {
     { args: args, pos: end, tail: "" }
 };
 
-// A function's outer body is the first brace group after its parameters
-// that is not a record return type. Nested groups include blocks, tuple
-// parameter lists, maps, records and the semicolon in [T; N].
-def gen_decl_end(st: GenState, ts: [Tok], p: long, fn: bool) -> long {
-    let depth = 0;
-    let angles = 0;
-    let body = false;
-    for i in p..len(ts) - 1 {
-        let t = ts[i];
-        if (fn && !body && depth == 0 && t.t == K.op) {
-            if (t.v == "<") { angles++; }
-            else if (t.v == ">" || t.v == ">>" || t.v == ">>>") { angles -= len(t.v); };
-        };
-        if (t.t != K.punct) { continue; };
-        if (t.v == ";" && depth == 0) {
-            if (fn) { gen_error(st, t, "expected a generic function body"); };
-            return i;
-        };
-        if (t.v == "(" || t.v == "[" || t.v == "{") {
-            if (fn && depth == 0 && angles == 0 && t.v == "{") {
-                let prev = ts[i - 1].v;
-                body = !(prev == "->" || prev == "|" || prev == "*" || prev == "packed" || ts[i - 2].v == "bits");
-            };
-            depth++;
-        } else if (t.v == ")" || t.v == "]" || t.v == "}") {
-            depth--;
-            if (body && depth == 0) { return i + 1; };
-            if (depth < 0) { break; };
-        };
-    };
-    if (fn || depth != 0) { gen_error(st, ts[p], "unterminated generic declaration"); };
-    len(ts) - 1
-};
-
 def gen_collect(st: GenState, ts: [Tok], lib: str) -> void {
     let p = 0;
     let braces = 0;
@@ -160,9 +130,12 @@ def gen_collect(st: GenState, ts: [Tok], lib: str) -> void {
         if (!fn && !(a.tail == "=" || (a.tail == "" && is_op(ts, start, "=")))) {
             gen_error(st, id, "expected '=' after generic type parameters"); return;
         };
-        let end = gen_decl_end(st, ts, start, fn);
+        let end = decl_scan.scan_decl_end(ts, start, h.v);
+        if (end < 0) { gen_error(st, ts[start], "unterminated generic declaration"); return; };
+        if (fn && !is_punct(ts, end - 1, "}")) { gen_error(st, ts[end], "expected a generic function body"); return; };
         for i in start..end { body += ts[i]; };
         if (is_punct(ts, end, ";")) { end++; };
+        if (import_advanced) { import_info.templates += import_qualified(scope, id.v); };
         st.decls += { name: id.v, scope: scope, library: lib != "", start: p, end: end,
             params: params, head: h, id: id, body: body, nodes: [] };
         p = end;
@@ -186,7 +159,7 @@ def gen_argument(st: GenState, ts: [Tok], at: Tok) -> str {
         if (t.t == K.id) {
             foreach (b in gen_bindings) { if (b.param == t.v) { key += ":" + b.arg; }; };
         };
-        key += " " + tostring(t.t) + ":" + tostring(len(t.v)) + ":" + t.v;
+        key += " " + t.t as str + ":" + len(t.v) as str + ":" + t.v;
     };
     let ix = nameix_get(st.arguments, key);
     if (ix < 0) {
@@ -197,15 +170,15 @@ def gen_argument(st: GenState, ts: [Tok], at: Tok) -> str {
         let bad = type_err(r.node);
         if (bad.k == K.err) { st.errors += bad; return ""; };
         if (r.pos != len(ts) - 1) { gen_error(st, ts[tclamp(ts, r.pos)], "expected a generic type argument"); return ""; };
-        st.aliases += { k: K.typedef, name: "$arg" + tostring(ix), typ: r.node, line: at.line, col: at.col };
+        st.aliases += { k: K.typedef, name: "$arg" + ix as str, typ: r.node, line: at.line, col: at.col };
     };
-    (scope == "" ? "" : scope + ".") + "$arg" + tostring(ix)
+    (scope == "" ? "" : scope + ".") + "$arg" + ix as str
 };
 
 def gen_instance(st: GenState, d: GenTemplate, args: [[Tok]], at: Tok, depth: long) -> str {
     if (len(args) != len(d.params)) {
         let noun = len(d.params) == 1 ? " type argument" : " type arguments";
-        gen_error(st, at, "generic '" + d.name + "' expects " + tostring(len(d.params)) + noun + ", got " + tostring(len(args)));
+        gen_error(st, at, "generic '" + d.name + "' expects " + len(d.params) as str + noun + ", got " + len(args) as str);
         return "";
     };
     let key = d.scope + "." + d.name;
@@ -225,9 +198,9 @@ def gen_instance(st: GenState, d: GenTemplate, args: [[Tok]], at: Tok, depth: lo
             gen_error(st, at, "generic specialization limit exceeded for '" + d.name + "'");
             return "";
         };
-        st.jobs += { decl: d, name: d.name + "$g" + tostring(ix), args: bindings, at: at, depth: depth };
+        st.jobs += { decl: d, name: d.name + "$g" + ix as str, args: bindings, at: at, depth: depth };
     };
-    d.name + "$g" + tostring(ix)
+    d.name + "$g" + ix as str
 };
 
 def gen_lookup(st: GenState, scope: str, name: str) -> long {
@@ -252,6 +225,14 @@ def gen_expand(st: GenState, ts: [Tok], lo: long, hi: long, scope: str, depth: l
         let nm = ts[q].v;
         let ns = scope == "" ? gen_scope(st.env, t) : scope;
         if (p != q) { ns = t.v in st.env.flat ? "" : t.v; };
+        let mapped = if (import_advanced) { import_binding(t.line, if (p == q) { nm } else { t.v + "." + nm }) } else { "" };
+        if (mapped != "") {
+            let cut = index_of(mapped, ".");
+            ns = if (cut < 0) { "" } else { mapped[:cut] };
+            nm = mapped[cut + 1:];
+        } else if (p != q && import_hidden(t.line, t.v)) {
+            out += t; p++; continue;
+        };
         let ix = gen_lookup(st, ns, nm);
         if (ix < 0 && p == q && ns != "") { ix = gen_lookup(st, "", nm); };
         if (ix < 0) { out += t; p++; continue; };
@@ -273,6 +254,7 @@ def gen_expand(st: GenState, ts: [Tok], lo: long, hi: long, scope: str, depth: l
         if (!d.library && p != q && ns != "") { out += t; out += ts[p + 1]; };
         let name = nm;
         if (!check_only || len(args) != len(d.params)) { name = gen_instance(st, d, args, t, depth); };
+        if (!d.library && p == q && mapped != "" && ns != "") { name = ns + "." + name; };
         out += {...ts[q], v: name};
         if (r.tail != "") { out += {...ts[r.pos - 1], v: r.tail}; };
         p = r.pos;
@@ -322,13 +304,16 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
     };
     foreach (lib in env.libs) { gen_collect(st, lib.tokens, lib.name); };
     let out: [Tok] = [];
-    let inserts: [GenInsert] = [{ at: 0, nodes: st.aliases }];
-    for i in nuser..len(st.decls) { inserts += { at: 0, nodes: st.decls[i].nodes }; };
+    let inserts: [GenInsert] = [{ at: -1, nodes: st.aliases }];
+    for i in nuser..len(st.decls) { inserts += { at: -1, nodes: st.decls[i].nodes }; };
     let start = 0;
     for i in 0..nuser {
         let d = st.decls[i];
         gen_expand(st, ts, start, d.start, "", 0, false, out);
         inserts += { at: len(out), nodes: d.nodes };
+        // Removing the whole declaration could join expressions on either
+        // side, e.g. turn a following array literal into an index.
+        out += d.head;
         start = d.end;
     };
     gen_expand(st, ts, start, len(ts) - 1, "", 0, false, out);
@@ -348,7 +333,7 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
         if (len(d.nodes) == 0 && len(st.errors) == 0) { gen_syntax(st, gen_parse_decl(st, d, d.name, d.id, 0, true)); };
     };
     let eof = ts[len(ts) - 1];
-    if (len(st.errors) > 0) { return { toks: [eof], inserts: [{ at: 0, nodes: st.errors }] }; };
+    if (len(st.errors) > 0) { return { toks: [eof], inserts: [{ at: -1, nodes: st.errors }] }; };
     out += eof;
     { toks: out, inserts: inserts }
 };

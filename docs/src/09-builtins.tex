@@ -4,6 +4,8 @@
 The following functions are available without declaration. ``Trap'' marks
 a runtime error (Section~\ref{sec:errors}).
 
+\input{09-numeric-prelude}
+
 \subsection{Sequences and text}
 
 \begin{description}[style=nextline,leftmargin=5.2em]
@@ -18,8 +20,8 @@ a runtime error (Section~\ref{sec:errors}).
 \item[\ic{range(n)}] \ic{[0, 1, ..., n-1]}.
 \item[\ic{trim(s)}] Strip leading/trailing space, tab, CR, LF.
 \item[\ic{join(xs, sep)}] Concatenate an array with a separator. The
-  elements need not be strings --- each is converted as \ic{tostring}
-  would, so a \ic{float}, a \ic{bool} or a \ic{[long]} may be joined as
+  elements need not be strings --- each is formatted as with \ic{as str},
+  so a \ic{float}, a \ic{bool} or a \ic{[long]} may be joined as
   readily as a \ic{str}.
 \item[\ic{split(s, sep)}] Split on every occurrence of a non-empty
   separator; returns \ic{[str]} (empty for empty separator). A trailing
@@ -63,8 +65,7 @@ a record still calls the field. \ic{s.length} is a property, so
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[Builtins as methods] \ic{s.split(sep)}, \ic{s.trim()} (also
   \ic{s.strip()}), \ic{s.index\_of(sub, start)}, \ic{s.last\_index\_of(sub, from)},
-  \ic{s.ord()}, \ic{s.byte\_at(i)}, \ic{s.tolong()}, \ic{s.tofloat()} and
-  \ic{s.bytes()} are
+  \ic{s.ord()}, \ic{s.byte\_at(i)} and \ic{s.bytes()} are
   the builtins of the same name with \ic{s} as the first argument.
 \item[\ic{s.index\_of(sub, start)}, \ic{s.last\_index\_of(sub, from)}] The
   byte index of \ic{sub}, or \ic{-1}: the first one \emph{at or after}
@@ -97,55 +98,54 @@ a record still calls the field. \ic{s.length} is a property, so
   is \ic{["a", "b"]} and \ic{"".lines()} is \ic{[]}.
 \end{description}
 
-\subsection{Conversions}
-\label{sec:builtin-tostring}
+\subsection{Formatting and parsing values}
+\label{sec:value-text}
+
+Formatting and parsing use the conversion operators
+(Section~\ref{sec:conversions}), not functions or string methods.
+
+\paragraph{Default formatting.} \ic{v as str} gives the text used by
+an f-string field without a format specification. \ic{v to str} gives
+the same string wrapped in \ic{some}, except when \ic{v} is a union
+with a \ic{str} member: then it checks for that member instead
+(Section~\ref{sec:type-unions}). Numbers use decimal notation;
+a \ic{float} has six digits after the point. A \ic{byte} gives its
+digits, not the character: \ic{65b as str} is \ic{"65"}, while
+\ic{chr(65)} is \ic{"A"}. Booleans give \ic{"true"} or \ic{"false"},
+strings are unchanged, and options show their payload or \ic{"none"}.
+
+Arrays give \ic{"[e0, e1, ...]"}, except that \ic{[byte]} and
+\ic{[byte; N]} use the byte-string representation \ic{b'...'}
+(Section~\ref{sec:arrays}). Use \ic{from\_bytes} for the raw text.
+Records give \ic{"\{k: v, ...\}"}, unions show the member they hold,
+and maps quote string keys. A function is not accepted here; \ic{print}
+can show its signature (Section~\ref{sec:builtin-io}).
+
+\paragraph{Parsing.} \ic{s to T} parses the \emph{whole} string and
+returns a \ic{T?}. Leading and trailing ASCII whitespace are allowed.
+An integer needs an optional sign and at least one decimal digit.
+An out-of-range value, an empty string or any other text gives
+\ic{none}. This works for every fixed-width integer and \ic{bigint}.
+There are no radix prefixes, digit separators or literal suffixes.
+
+For \ic{float}, one decimal point is also allowed: \ic{".5"} and
+\ic{"1."} are valid, \ic{"."} and \ic{"1e9"} are not. Parsing decimal
+text into binary64 can round; unlike a checked conversion from an
+integer, it does not require the decimal fraction to be exactly
+representable.
+
+\begin{lstlisting}
+let port = " 8080 " to u16;          // some(8080)
+let too_big = "65536" to u16;        // none
+let tail = "12px" to long;           // none, not some(12)
+let price = "3.14" to float;         // some(3.14)
+let count = "3.14" to long;          // none
+if let long n = "42" to long { print(n + 1); };
+\end{lstlisting}
+
+\subsection{Remainder and type inspection}
 
 \begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{tostring(v)}] String form: numbers as decimal (a \ic{float}
-  with six decimals, its digits exact), \ic{true}/\ic{false}, strings
-  unchanged, options as their
-  payload or \ic{"none"}, arrays as \ic{"[e0, e1, ...]"} --- except a
-  \ic{[byte]} or \ic{[byte; N]}, which is the byte-string repr
-  \ic{b'...'} of Section~\ref{sec:arrays} --- records as
-  \ic{"\{k: v, ...\}"}, maps as \ic{"\{"k": v, ...\}"} (string keys
-  quoted). A function is \emph{not} accepted here (only \ic{print} takes
-  one, Section~\ref{sec:builtin-io}).
-\item[\ic{tolong(x)}] A \ic{long?} from a \ic{str}, a \ic{float} or a
-  \ic{bigint}.
-  The \ic{str} arm is exact rather than a prefix scan: optional whitespace,
-  an optional \ic{+} or \ic{-}, one or more digits, and then only
-  whitespace. Anything else is \ic{none} --- \ic{tolong("12x")},
-  \ic{tolong("3.14")}, \ic{tolong("")} and \ic{tolong("0x10")} all are,
-  where they used to answer \ic{12}, \ic{3}, \ic{0} and \ic{0} and say
-  nothing about what they had ignored --- and so is a value outside the
-  \ic{long} range, rather than the wrapped number the prefix scan produced.
-  Whitespace \emph{around} the number is fine, interior whitespace is not:
-  \ic{tolong(" 42 ")} is \ic{some(42)} and \ic{tolong("4 2")} is \ic{none}.
-  On a \ic{float} it \emph{truncates toward zero} --- \ic{tolong(-3.99)} is
-  \ic{some(-3)}, not \ic{-4}, which is \ic{floor} and not \ic{trunc} ---
-  and a float with no long answer is \ic{none} rather than a trap: a NaN, or
-  a magnitude at or past \ic{2\textasciicircum 63} (\ic{-2\textasciicircum 63}
-  \emph{is} a long, and comes back as \ic{some(\ldots)}). On a \ic{bigint}
-  it is the same answer for a value that never had 64 bits to begin with:
-  \ic{none} exactly when the value is outside the \ic{long} range, so
-  $2^{63} - 1$ converts and $2^{63}$ does not, and $-2^{63}$ is the one that
-  fits at the bottom (Section~\ref{sec:type-bigint}).
-\item[\ic{tofloat(x)}] A \ic{float?} from a \ic{str}, a \ic{long} or a
-  \ic{bigint}.
-  A \ic{str} is read by \ic{tolong}'s rule with at most one point: at least
-  one digit, so \ic{tofloat(".5")} and \ic{tofloat("1.")} are both
-  \ic{some(\ldots)}, while \ic{tofloat("1e9")}, \ic{tofloat(".")} and
-  \ic{tofloat("")} are \ic{none}. It accumulates in \ic{double} as it goes,
-  so \ic{tofloat("3.14")} is the double nearest \ic{3.14}, the same answer
-  the literal \ic{3.14} has and the same one every other language's parser
-  gives. An exponent is not read, and is \ic{none} rather than the digits
-  before the \ic{e}. On a \ic{long} it is the widening the language already
-  does implicitly, made explicit so that \ic{tolong} and \ic{tofloat} are a
-  pair; a long beyond \ic{2\textasciicircum 53} rounds to the nearest
-  double, as widening always does, and that arm is always \ic{some(\ldots)}.
-  A \ic{bigint} is converted through the same decimal text the \ic{str} arm
-  reads, so a magnitude past a \ic{double} answers \ic{inf} (not \ic{none})
-  --- the same answer a string of its digits gives.
 \item[\ic{mod(a, b)}] The \emph{floored} remainder of two \ic{long}s: the
   result has the sign of \ic{b}, so \ic{mod(-949, 100)} is \ic{51} and
   \ic{mod(949, -100)} is \ic{-51}. The \ic{\%} operator is C's --- it
@@ -212,7 +212,7 @@ value, rounded half to even. So \ic{f"\{0.125:.2f\}"} is \ic{0.12}, and
 \ic{f"\{0.1:.20f\}"} is \ic{0.10000000000000000555}. Infinities and NaNs
 print as \ic{inf} and \ic{nan} (\ic{INF} and \ic{NAN} for \ic{F} and
 \ic{E}). A value that is neither a number nor a string --- a \ic{bool},
-an array, a record, a map, an option --- formats its \ic{tostring} text
+an array, a record, a map, an option --- formats its \ic{as str} text
 as a string. Width and precision stop at 99999. A spec that does not
 read, or does not suit the field's static type, is a compile-time error;
 \ic{f"\{1.5:d\}"} gets
@@ -236,7 +236,7 @@ language has got wrong three times elsewhere --- so \ic{f"\{-0.0:.0f\}"} is
 \ic{-0} and \ic{f"\{-0.0\}"} is \ic{-0.000000}
 (\ic{t331\_float\_print\_seams.y}).
 
-Where Y differs from Python: a field without a spec is \ic{tostring}, so
+Where Y differs from Python: a field without a spec uses \ic{as str}, so
 a float shows six decimals (\ic{f"\{2.5\}"} is \ic{2.500000}); a float
 spec without a type means \ic{f}, so \ic{\{x:.2\}} gives two decimals
 rather than two significant digits; a \ic{bool} is text, not a number;
@@ -538,6 +538,8 @@ is damaged, truncated, of a kind it does not read or larger than
   New images; \ic{resize} is bilinear when \ic{smooth}, nearest otherwise.
 \end{description}
 
+\input{09-drawing}
+
 \subsection{Sound files (the audio module)}
 \label{sec:builtin-audio}
 
@@ -602,24 +604,23 @@ an \ic{io.Err}. Use the same \ic{net.reader}, \ic{net.writer},
 
 \ic{import math;} brings number helpers: integer and bit twiddling, the float
 comparisons and constants, random numbers, and whole-array arithmetic over
-\ic{[float]}. Every function is called through the \ic{math} namespace.
+\ic{[float]}. Use the \ic{math} namespace or import individual names.
 
-Y has no overloading, so \ic{min}, \ic{max}, \ic{abs}, \ic{clamp} and \ic{sign}
-take \ty{long}s and their float counterparts carry an \ic{f}: \ic{fmin},
-\ic{fmax}, \ic{fabs}, \ic{fsign}.
+Unlike the numeric prelude, each module function has a fixed signature:
+\ic{math.min}, \ic{math.max}, \ic{math.abs}, \ic{math.clamp} and \ic{math.sign}
+take \ty{long}s. The floating-point functions are \ic{math.fmin},
+\ic{math.fmax}, \ic{math.fabs} and \ic{math.fsign}.
 
-\ic{math.sqrt}, \ic{math.floor}, \ic{math.ceil}, \ic{math.trunc},
-\ic{math.round}, \ic{math.fract}, \ic{math.cbrt}, \ic{math.hypot},
-\ic{math.to\_int}, \ic{math.ldexp}, \ic{math.frexp}, \ic{math.nextafter},
-\ic{math.is\_signed\_zero} and the bit casts \ic{math.fbits} /
-\ic{math.bitsf} need a machine primitive Y has no spelling for: a truncating
-\ty{float}-to-\ty{long} cast, or a look at a float's bits. The module declares
-those with \ic{ndef} (Section~\ref{sec:declarations}). The
-primitives behind them live in \ic{src/y/arch/math.s}, and so do the
-transcendentals further down --- \ic{exp}, \ic{log}, \ic{sin}, \ic{cos}, \ic{pow}
-and the five array kernels are machine code reached the same way, so the set
-is larger than the four that first needed a machine primitive. Everything
-else in the module is ordinary Y.
+For the integer part of a float as a \ic{long}, write \ic{x as long}.
+For a checked conversion that rejects a fractional value, write
+\ic{x to long}. In contrast, \ic{math.trunc(x)} truncates but still
+returns a \ic{float}. The bit operations \ic{math.fbits} and \ic{math.bitsf}
+preserve a bit pattern rather than converting a numeric value.
+
+The module uses \ic{ndef} (Section~\ref{sec:declarations}) for machine
+primitives, including these bit operations. The native implementations
+in \ic{src/y/arch/math.s} also include the transcendental functions
+\ic{exp}, \ic{log}, \ic{sin}, \ic{cos}, \ic{pow} and the array kernels.
 
 The transcendentals are written the way the good libraries write them, and the
 two halves of that matter separately. Each polynomial is a \emph{correction} to a
@@ -741,11 +742,6 @@ computed by squaring).
   \ic{round}, which is neither the current rounding mode nor \ic{rint}.
 \item[\ic{math.fract(x)}] The fractional part, $x-\ty{trunc}(x)$, with
   $x$'s sign. An infinite \ty{x} gives a NaN, as C's does.
-\item[\ic{math.to\_int(x)}] The integer part as a \ty{long}, truncated toward
-  zero. A NaN, an infinity, or a magnitude past the largest \ty{long} has no
-  answer, and \emph{stops the program} (\ic{runtime error: a float with no
-  integer part a long holds}) rather than returning a value indistinguishable
-  from a real one.
 \item[\ic{math.cbrt(x)}] The cube root. The exponent is split into threes
   first, so the Newton iteration that finishes the job always begins within
   17\% of the answer: a cube root's iteration is only locally convergent, and
@@ -814,15 +810,15 @@ computed by squaring).
   % so what is left after any break cannot fill the line. It wants a display.
   \[\ic{math.ldexp(math.bitsf(math.frexp(x)[0]), math.frexp(x)[1])} = x\]
   \label{eq:frexp-ldexp}
-  Bits rather than a float because this is the one conversion with no rounding
-  in it at all.
+  Recover the fraction with \ic{math.bitsf}, not a numeric cast.
 \item[\ic{math.nextafter(x, y)}] The next double from \ty{x} toward \ty{y} (C's
   \ic{nextafter}, also \ic{nexttoward} toward \ty{y}). The step is one unit in
   the last place, and its \emph{direction flips with the sign}: the bit patterns
   run the other way for a negative double.
 \item[\ic{math.fbits(x)}, \ic{math.bitsf(b)}] A double's 64-bit pattern as a
-  \ty{long}, and a \ty{long} read back as a double. The two casts Y cannot
-  spell, and the reason the names above can exist at all.
+  \ty{long}, and a \ty{long} read back as a double. For example,
+  \ic{math.bitsf(0x3ff0000000000000)} is \ic{1.0}; \ic{as float} would
+  convert that large integer to a large floating-point number.
 \item[\ic{math.is\_signed\_zero(x)}] True for \ic{-0.0}, which no comparison
   can see.
   \item[\ic{math.exp(x)}, \ic{math.exp2(x)}, \ic{math.expm1(x)}] $e^x$, $2^x$
@@ -1205,7 +1201,7 @@ def add(a: long, b: long) -> long { return a + b; };
 print(add);      // <function (long, long) -> long>
 \end{lstlisting}
 \item[\ic{print(a, b, ...)}] Several arguments are allowed: each is
-  written as \ic{tostring} would and they are concatenated with no
+  written in its default form and they are concatenated with no
   separator, so \ic{print(n, " ", xs)} prints \ic{7 [1, 2]}. A call with
   no argument at all is an error (\ic{print takes exactly 1 argument}).
   \ic{print} is the only builtin that ends the line: it appends one
@@ -1213,7 +1209,7 @@ print(add);      // <function (long, long) -> long>
 \item[\ic{puts(s)}] Write to stdout with NO newline added --- the
   contrast is \ic{print}, not a convention you can guess, so a call that
   ends a line carries its own \ic{"\bs n"}. A \ic{long},
-  \ic{bool} or \ic{float} is written as \ic{tostring} would.
+  \ic{bool} or \ic{float} is written as with \ic{as str}.
 \item[\ic{eputs(s)}] Same, to stderr (keeps \ic{--time} output and
   program output apart); the same three numeric types as \ic{puts}, and
   the same rule: no newline of its own, which is why two diagnostics
@@ -1396,7 +1392,7 @@ match fs.read_text("message.txt", 65536) {
     io.Text text => puts(text.value),
     io.Err failure => {
         let e = failure.error;
-        eputs(e.operation + " failed: " + tostring(e.code) + "\n");
+        eputs(e.operation + " failed: " + (e.code as str) + "\n");
     }
 };
 \end{lstlisting}
@@ -1553,7 +1549,7 @@ and it builds a \ic{str}, so a frame of text can be assembled with
   eight bits of \ty{n}, or the UTF-8 encoding of \ty{cp} (nothing for a value
   \ic{utf8.chr} would answer \ic{""} for).
 \item[\ic{utf8.push\_str(sb, s)}, \ic{utf8.push\_long(sb, n)}] Append the
-  bytes of \ty{s}, or \ty{n} in decimal as \ic{tostring(n)} writes it. All the
+  bytes of \ty{s}, or \ty{n} in decimal as \ic{n as str} writes it. All the
   pushes return \ic{0}.
 \item[\ic{utf8.build(sb)}] The contents so far as a \ic{str}. The builder
   keeps them, so it can be read and then extended.
@@ -2284,14 +2280,24 @@ zero before the first cycle.
 \subsection{Windows (the gui module)}
 \label{sec:builtin-gui}
 
-\ic{import gui;} is one window API over Win32, X11 and a plain buffer. A
+\ic{win.blit\_image(image, x, y)} copies RGBA pixels into the BGRA client
+buffer, replacing all four channels. Optional trailing \ic{sx, sy, width, height}
+select a source rectangle, defaulting to the whole image. Its top left maps
+to \ic{x, y}; clipping at either boundary does not shift the picture.
+Only the copied area becomes dirty. After direct buffer writes use
+\ic{win.invalidate(x, y, width, height)} before \ic{gui.present(win)}.
+\ic{win.to\_image()} makes an independent RGBA snapshot of current client
+pixels, including pending edits. Use \ic{gui.read\_back(win)} instead to
+inspect the backend after presenting.
+
+\ic{import gui;} is one window API over Win32, X11, a web canvas and a plain buffer. A
 program does not learn which system it is on: \ic{gui.open(title, w, h)} answers
 a \ic{gui.Window?} for the system the process runs on (user32 and gdi32 on
 Windows; the X server's socket on Linux, the wire protocol spoken in Y, so a
-static ELF needs no \ic{libX11}) and \ic{none} when there is no display;
+static ELF needs no \ic{libX11}; a canvas on the web) and \ic{none} when there is no display;
 \ic{gui.open\_headless(w, h)} is a window that is only a buffer. A program that
 wants the platform reaches it through \ic{win.win32?.hwnd} or
-\ic{win.x11?.socket}: exactly one of the two is set. All calls come from the thread
+\ic{win.x11?.socket}: both are absent for a canvas or headless buffer. All calls come from the thread
 that opened the window.
 
 \begin{description}[style=nextline,leftmargin=5.2em]
@@ -2301,17 +2307,9 @@ that opened the window.
   which sends only the rectangle that changed since the last call
   (\ic{gui.present\_all} sends everything). A resize replaces the array when
   the old one is too small, so read it from \ic{win} each frame.
-\item[\ic{gui.poll(win, ev)}, \ic{gui.wait(win, ms)}] \ic{poll} fills the
-  \ic{gui.Event} \ic{ev} (\ic{kind}, \ic{a}..\ic{d}) with the next event and
-  answers false when there is none; it never waits. \ic{wait} sleeps up to
-  \ic{ms} milliseconds for input and returns at once when an event is queued.
-  The kinds are \ic{EV\_KEY} (the key, down or up, modifiers, auto-repeat),
-  \ic{EV\_CHAR} (a code point, after the keyboard layout), \ic{EV\_MOVE},
-  \ic{EV\_BUTTON}, \ic{EV\_WHEEL} (client pixels), \ic{EV\_RESIZE},
-  \ic{EV\_FOCUS}, \ic{EV\_CLOSE} (the user asked to close: the window stays
-  until \ic{gui.close}) and \ic{EV\_EXPOSE} (already repainted). Key codes are
-  the Windows virtual-key numbers on every system (\ic{K\_LEFT}, \ic{K\_F1}, the
-  capital letters and digits as ASCII).
+\item[\ic{win.poll()}, \ic{win.inject(event)}] Read or queue a typed event
+  (Section~\ref{sec:gui-events}). \ic{gui.wait(win, ms)} waits up to \ic{ms}
+  milliseconds for input, returning at once if an event is queued.
 \item[\ic{gui.clear}, \ic{gui.fill}, \ic{gui.pixel}] Fill the window or a
   rectangle with a colour \ic{0xRRGGBB}; read one pixel (\ic{-1} outside).
 \item[\ic{gui.cell(win, col, row, cp, fg, bg, attr)}, \ic{gui.text}] Rasterise
@@ -2341,6 +2339,10 @@ that opened the window.
 \noindent A program with no console is built with \ic{subsystem = "gui"} in the
 \ic{[package]} table of \ic{y.toml}; its standard output goes nowhere. \ic{ycc build --target=win} writes
 \ic{build/win/NAME.exe}.
+
+\input{09-gui-events}
+
+\input{09-paint}
 
 \subsection{Pointers}
 \label{sec:builtin-pointers}

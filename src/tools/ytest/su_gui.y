@@ -18,7 +18,7 @@ let W = "";
 def compiler() -> str { if (yc.have_ycc()) { yc.YCC } else { yc.CYCC } };
 
 // A display number no other run is likely to use, and the socket that says it is up.
-def socket_up(n: long) -> bool { fs.exists("/tmp/.X11-unix/X" + tostring(n)) };
+def socket_up(n: long) -> bool { fs.exists("/tmp/.X11-unix/X" + n as str) };
 
 def wait_socket(n: long, secs: long) -> bool {
     let i = 0;
@@ -49,17 +49,17 @@ def x_server() -> Server {
     if (ext != "") { return { display: ext, procs: procs }; };
     let n = 90 + yt.getpid() % 100;
     if (yt.have("Xvfb")) {
-        let c = yt.cmd(["Xvfb", ":" + tostring(n), "-screen", "0", "1024x768x24", "-nolisten", "tcp", "-ac"]);
+        let c = yt.cmd(["Xvfb", ":" + n as str, "-screen", "0", "1024x768x24", "-nolisten", "tcp", "-ac"]);
         c.timeout = 120;
         c.merge = true;
         procs += yt.start(c);
-        if (wait_socket(n, 8) && display_ok(":" + tostring(n))) { return { display: ":" + tostring(n), procs: procs }; };
+        if (wait_socket(n, 8) && display_ok(":" + n as str)) { return { display: ":" + n as str, procs: procs }; };
     };
     if (yt.have("weston") && yt.have("Xwayland")) {
         let rt = W + "/xdg";
         fs.make_dirs(rt);
         yt.exe(["chmod", "700", rt]);
-        let sock = "ytest-wl-" + tostring(n);
+        let sock = "ytest-wl-" + n as str;
         let wc = yt.cmd(["weston", "--backend=headless", "--socket=" + sock, "--width=1024", "--height=768"]);
         wc.timeout = 120;
         wc.merge = true;
@@ -70,12 +70,12 @@ def x_server() -> Server {
             yt.sleep_us(100000);
             i += 1;
         };
-        let xc = yt.cmd(["Xwayland", ":" + tostring(n), "-geometry", "1024x768", "-ac", "-noreset"]);
+        let xc = yt.cmd(["Xwayland", ":" + n as str, "-geometry", "1024x768", "-ac", "-noreset"]);
         xc.timeout = 120;
         xc.merge = true;
         xc.env = ["XDG_RUNTIME_DIR=" + rt, "WAYLAND_DISPLAY=" + sock];
         procs += yt.start(xc);
-        if (wait_socket(n, 10) && display_ok(":" + tostring(n))) { return { display: ":" + tostring(n), procs: procs }; };
+        if (wait_socket(n, 10) && display_ok(":" + n as str)) { return { display: ":" + n as str, procs: procs }; };
     };
     foreach (p in procs) { yt.kill(p); yt.wait(p); };
     { display: "", procs: [] }
@@ -140,9 +140,14 @@ def input_case(srv: Server) {
     };
     let env = ["DISPLAY=" + srv.display];
     let steps: [[str]] = [["mousemove", "40", "50"], ["key", "a"], ["key", "shift+b"], ["key", "ctrl+c"], ["key", "Left"],
-        ["key", "Return"], ["key", "Escape"], ["key", "BackSpace"], ["click", "1"], ["click", "3"], ["click", "4"], ["click", "5"]];
+        ["key", "Return"], ["key", "Escape"], ["key", "BackSpace"], ["click", "1"], ["mousedown", "3"],
+        ["mousemove", "60", "70"], ["mouseup", "3"], ["mousemove", "40", "50"], ["click", "4"], ["click", "5"]];
     foreach (s in steps) {
-        let xc = yt.cmd(["xdotool"] + s);
+        // A window manager can place the client away from the root origin.
+        let args = if (s[0] == "mousemove") {
+            ["search", "--name", "^ytest gui x11 input$", "mousemove", "--window", "%1", s[1], s[2]]
+        } else { s };
+        let xc = yt.cmd(["xdotool"] + args);
         xc.env = env;
         xc.timeout = 10;
         yt.run(xc);

@@ -19,4 +19,4 @@ def go() -> long {
     len("abcd");
     reads_it() + drops_it()
 };
-print(tostring(go()));
+print(go() as str);

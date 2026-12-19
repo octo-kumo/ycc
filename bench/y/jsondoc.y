@@ -7,7 +7,7 @@ def doc(n: long) -> json.Val {
     for i in 0..n {
         let e = json.obj();
         e["id"] = json.num(i);
-        e["name"] = json.str("item" + tostring(i));
+        e["name"] = json.str("item" + i as str);
         e["ok"] = json.boolean(i % 2 == 0);
         items += json.object(e);
     };

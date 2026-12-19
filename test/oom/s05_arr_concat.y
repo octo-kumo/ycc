@@ -7,7 +7,7 @@
 def arg_n(dflt: long) -> long {
     let a = argv();
     if (a.length > 1) {
-        let v = a[1].tolong();
+        let v = (a[1] to long);
         if (v != none) { v! } else { dflt }
     } else { dflt }
 };
@@ -18,7 +18,7 @@ def main() {
     let i = 0;
     while (i < n) { a = a + [i]; i++; };
     let d = heap_used() - h0;
-    print("s05_arr_concat n=" + tostring(n) + " len=" + tostring(a.length) +
-        " heap=" + tostring(d) + " per_iter=" + tostring(d / n));
+    print("s05_arr_concat n=" + n as str + " len=" + a.length as str +
+        " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

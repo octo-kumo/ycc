@@ -13,7 +13,7 @@ print(is_quit(113));
 
 // a byte string is [byte]
 let bs2: [byte] = b'ab';
-print(len(bs2), " ", tostring(bs2[0]));
+print(len(bs2), " ", bs2[0] as str);
 
 // an apostrophe where one is allowed: a comment, and a double-quoted string
 // the caller's palette, and Y's heap is an arena

@@ -36,46 +36,32 @@ def file_of(o: Origin, ln: long) -> str { origin_position(o, ln).file };
 
 def line_in_file(o: Origin, ln: long) -> long { origin_position(o, ln).line };
 
-// One `import` the buffer asks for, found without parsing: the tolerant
-// scanner already classifies `import` as a keyword and the module path as a
-// string, so the two are adjacent spans and nothing has to parse to find them.
-type Imp = { path: str, line: long, col: long };
+// Parse the same one-line directive as the compiler before invoking the
+// resolver. Its missing-file and missing-module errors exit the process.
+type Imp = { spec: ImportSpec, line: long, col: long };
 
-// Every by-path import in the text. By-name imports (`import fs;`) are left out
-// on purpose: those name std modules, which are always present (they travel in
-// the pack or beside the compiler), and treating a missing one as an error
-// would break a server with no std pack attached.
 def imports_of(text: str) -> [Imp] {
     let out: [Imp] = [];
-    let r = scan.scan_full(text);
-    let sps = r.spans;
+    let spans = scan.scan_full(text).spans;
     let i = 0;
-    while (i < len(sps)) {
-        let s = sps[i];
-        // `import` is a CONTEXTUAL word, not a reserved keyword -- it is
-        // only a keyword at the head of a line -- so both kinds are accepted and
-        // the text decides. Getting this wrong is silent: the scanner classifies
-        // it fine, the pre-check just never fires.
-        if ((s.kind == scan.K_keyword || s.kind == scan.K_contextual) && is_word(text, s) == "import") {
-            // `import name from "path";` -- the path is the last string span
-            // before the `;`. Taking the last one rather than the first handles
-            // a by-name import that a later reader might mistake for a path.
-            let want = "";
-            let j = i + 1;
-            while (j < len(sps) && sps[j].kind != scan.K_punct) { j = j + 1; }
-            if (j > i + 1 && sps[j - 1].kind == scan.K_string) {
-                let q = sps[j - 1];
-                want = text[q.off + 1:q.end - 1];
-                out += { path: want, line: q.line, col: q.col };
-            }
-        }
-        i = i + 1;
-    }
+    while (i < len(spans)) {
+        let s = spans[i];
+        if ((s.kind == scan.K_keyword || s.kind == scan.K_contextual) && text[s.off:s.end] == "import"
+            && (i == 0 || spans[i - 1].line != s.line)) {
+            let imp = scan.scan_import(text, spans, i);
+            if (imp.spec.error == "") {
+                let col = s.col;
+                if (imp.spec.path != "") {
+                    for j in i + 1..imp.next {
+                        if (spans[j].kind == scan.K_string) { col = spans[j].col; break; };
+                    };
+                };
+                out += { spec: imp.spec, line: s.line, col: col };
+            };
+            i = imp.next;
+        } else { i++; };
+    };
     out
-}
-
-def is_word(text: str, s: Span) -> str {
-    text[s.off:s.end]
 }
 
 // An import that cannot be found on disk. Reported HERE rather than left to the
@@ -86,16 +72,18 @@ def is_word(text: str, s: Span) -> str {
 def missing_imports(text: str, dir: str, path: str) -> [Finding] {
     let out: [Finding] = [];
     foreach (im in imports_of(text)) {
-        // The resolver's own search list, in the part that matters here: the
-        // importing file's directory, then the document's own directory.
-        let found = fs.exists(dir + "/" + im.path);
-        if (!found && path != "") {
-            let cut = last_index_of(path, "/");
-            if (cut >= 0) { found = fs.exists(path[0:cut] + "/" + im.path); }
-        }
-        if (!found) {
-            out += { msg: "cannot open import '" + im.path + "'", line: im.line, col: im.col, kind: SEV_ERROR, file: path, code: "Y106" };
-        }
+        let msg = "";
+        let spec = im.spec;
+        if (spec.path != "") {
+            let target = if (spec.path.starts_with("/")) { spec.path } else { dir + "/" + spec.path };
+            if (!fs.exists(target)) { msg = "cannot open import '" + spec.path + "'"; };
+        } else if (native.std_lib_index(spec.name) < 0) {
+            if (spec.standard) { msg = "unknown standard module '" + spec.name + "'"; }
+            else if (native.std_resolve(spec.name, dir) == "") { msg = "cannot find module '" + spec.name + "'"; };
+        };
+        if (msg != "") {
+            out += { msg: msg, line: im.line, col: im.col, kind: SEV_ERROR, file: path, code: "Y106" };
+        };
     }
     out
 }
@@ -225,7 +213,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
 
     // strip_ns + rename are the two passes compile_unit runs before the
     // checker; both are exported, so the pipeline can be driven directly.
-    let ast2: Block = strip_ns(ast, nr.imports);
+    let ast2 = strip_ns(ast, nr.imports) as Block;
     let ast3 = rename.rename_program_x(ast2, xt.dfl, nr.origin.file, nr.origin.mods, nr.imports, xt.pkgs);
 
     let errors = types.check_program(ast3, xt.ext);
@@ -293,7 +281,7 @@ def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Findin
         };
     };
     let msg = trim(output);
-    if (msg == "") { msg = "diagnostic analysis failed (status " + tostring(status) + ")"; };
+    if (msg == "") { msg = "diagnostic analysis failed (status " + status as str + ")"; };
     [{ msg: msg, line: 1, col: 1, kind: SEV_ERROR, file: path, code: "Y108" }]
 };
 
@@ -332,7 +320,7 @@ def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Findin
 //
 // The units come from the SAME `std_units(nr.std, pack)` call the checker needs,
 // so this is the list that was loaded anyway rather than a second load.
-type Prepared = { names: [str], lines: { str => long }, files: { str => str }, mine: [long], units: [Unit], self_path: str };
+type Prepared = { names: [str], lines: { str => long }, files: { str => str }, mine: [long], units: [Unit], self_path: str, methods: { str => long } };
 
 // The prepared index for `text`, or none when it cannot be resolved -- a missing
 // import, an unterminated literal, a path that does not exist. None is the
@@ -360,8 +348,8 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
         // and there is something to navigate. When there IS one, diagnose
         // reports it and this answers none -- a program that does not lex has no
         // scope to ask about.
-        let nr = document_resolve(rp.text, dir, path, pack);
-        if (len(nr.imports) > 0 || !missing_import_here(text, dir)) {
+        if (!missing_import_here(text, dir)) {
+            let nr = document_resolve(rp.text, dir, path, pack);
             // nr.src, the SPLICED text -- NOT rp.text. Parsing the buffer on its
             // own leaves every imported name undefined and yields a tree of one
             // file's declarations, while the origin map below indexes the spliced
@@ -374,7 +362,8 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
             let units = std_units(nr.std, pack);
             let xt = unit_externs(units, nr.std, [], nr.pkgs);
             unit_prep(xt);
-            let ast2: Block = strip_ns(ast, nr.imports);
+            import_begin(nr.origin.scope, nr.origin.file, nr.origin.mods);
+            let ast2 = strip_ns(ast, nr.imports) as Block;
             // rename_program_x2, not rename_program_x, and only the tree is read
             // back. The second half of its answer -- the def site of every
             // binding, including the locals and parameters no LSP table has -- is
@@ -385,6 +374,18 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
             // save. Binding it to a name would only have made the compiler warn.
             let ast3: Block = rename.rename_program_x2(ast2, xt.dfl, nr.origin.file, nr.origin.mods, nr.imports, xt.pkgs).ast;
             let x = xref.tops_of(ast3);
+            // Method lookup chose a specific declaration, not just a
+            // spelling. Keep the name's source position for overloads.
+            let methods: { str => long } = {};
+            foreach (n in ast3.stmts) {
+                if (n.k != K.decl) { continue; };
+                let decl = n as Decl;
+                if (method_key(decl.name) == "") { continue; };
+                let ln = decl.nline;
+                if (ln > 0 && ln <= len(nr.origin.line)) {
+                    methods[xref.strip_uniq(decl.name)] = nr.origin.line[ln - 1] * 65536 + decl.ncol;
+                };
+            };
             // From the origin map, not from a line count: a header comment before
             // the imports made the old shift wrong for every line after them.
             // xref.own_lines says which and by how much.
@@ -395,11 +396,11 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
             foreach (pair in xref.tops_pairs(x)) {
                 let tab = index_of(pair, "\t");
                 let nm = pair[0:tab];
-                // tolong answers long? now, and the text after the tab is not
+                // to long answers long? now, and the text after the tab is not
                 // guaranteed to be a number: a missing tab makes tab -1 and
                 // this reads the whole pair. 0 is the read it had before.
                 let ln = 0;
-                let lv = tolong(pair[tab + 1:len(pair)]);
+                let lv = pair[tab + 1:len(pair)] to long;
                 if (lv != none) { ln = lv !; };
                 lines[nm] = ln;
                 files[nm] = file_of(nr.origin, ln);
@@ -418,7 +419,7 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
             // refusing to answer because of them would make the editor feel broken
             // in exactly the situation where a person is trying to fix it.
             let _ = errs;
-            out = some({ names: names, lines: lines, files: files, mine: mine, units: units, self_path: path });
+            out = some({ names: names, lines: lines, files: files, mine: mine, units: units, self_path: path, methods: methods });
         };
     };
     out

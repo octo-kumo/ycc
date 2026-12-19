@@ -1,6 +1,7 @@
 // su_ycc.y -- the built compiler as a program: what it prints, where, and with
 // which exit, compared between ./ycc and the C copy wherever both can run.
 import fs;
+import img;
 import path;
 import yt;
 import yc;
@@ -66,15 +67,15 @@ def warnings(cc: str) {
     let r = yt.run(c);
     let run = yc.run_bin(d + "/a.out", [], "", 10).out;
     yt.check("warnings on stderr, the build goes on (" + tag + ")", r.code == 0 && r.out == "" && r.err == want && run == "3\n",
-        "exit=" + tostring(r.code) + ", stdout '" + r.out + "', stderr '" + yt.clip(r.err, 300) + "', run '" + run + "'");
+        "exit=" + r.code as str + ", stdout '" + r.out + "', stderr '" + yt.clip(r.err, 300) + "', run '" + run + "'");
     let w = in_dir(d, [cc, "--warnings=none", "-o", "w.out", "main.y"], 120);
     yt.check("-w: no warnings, the same bytes (" + tag + ")", w.code == 0 && w.out == "" && yt.same_file(d + "/a.out", d + "/w.out"),
-        "exit=" + tostring(w.code) + ", output '" + yt.clip(w.out, 300) + "'");
+        "exit=" + w.code as str + ", output '" + yt.clip(w.out, 300) + "'");
     c.argv = [cc, "--emit=asm", "main.y"];
     let s = yt.run(c);
     yt.check("-S: the listing on stdout, warnings on stderr (" + tag + ")",
         s.code == 0 && s.out != "" && !s.out.contains("warning") && s.err == want,
-        "exit=" + tostring(s.code) + ", stderr '" + yt.clip(s.err, 300) + "'");
+        "exit=" + s.code as str + ", stderr '" + yt.clip(s.err, 300) + "'");
     fs.remove_all(d);
 };
 
@@ -99,7 +100,7 @@ def via_path(cc: str) {
         let r = yt.run(c);
         let run = yc.run_bin(d + "/work/out", [], "", 10).out;
         yt.check(what + " (" + tag + ")", r.code == 0 && r.out == "" && run == "true\n",
-            "exit=" + tostring(r.code) + ", output '" + yt.clip(r.out, 300) + "', run '" + run + "'");
+            "exit=" + r.code as str + ", output '" + yt.clip(r.out, 300) + "', run '" + run + "'");
     };
     // (a) the compiler's own directory on PATH: std/ is src/y/std beside it
     try_(tag, bindir, "std units found through PATH in a checkout");
@@ -128,7 +129,7 @@ def cli_error(name: str, want: str, args: [str]) {
             if (l == want) { found = true; };
         };
         yt.check("CLI error " + name + " (" + base(cc) + ")", r.code == 1 && found,
-            "exit=" + tostring(r.code) + ", expected '" + want + "', got: " + yt.clip(r.out, 300));
+            "exit=" + r.code as str + ", expected '" + want + "', got: " + yt.clip(r.out, 300));
     };
 };
 
@@ -199,7 +200,7 @@ def output_to_device() {
         c.merge = true;
         c.timeout = 120 * yt.SCALE;
         let r = yt.run(c);
-        yt.check("-o /dev/null (" + base(cc) + ")", r.code == 0, "exit=" + tostring(r.code) + ": " + yt.clip(r.out, 300));
+        yt.check("-o /dev/null (" + base(cc) + ")", r.code == 0, "exit=" + r.code as str + ": " + yt.clip(r.out, 300));
     };
 };
 
@@ -207,7 +208,7 @@ def output_to_device() {
 def import_depth() {
     let d = yt.tmp_dir("depth");
     for i in 0..32 {
-        yt.write(d + "/d" + tostring(i) + ".y", "import d" + tostring(i + 1) + ";\n");
+        yt.write(d + "/d" + i as str + ".y", "import d" + (i + 1) as str + ";\n");
     };
     yt.write(d + "/d32.y", "");
     yt.write(d + "/main.y", "import d0;\nprint(\"unreachable\");\n");
@@ -225,7 +226,7 @@ def oom() {
     let d = yt.tmp_dir("oom");
     let src: [str] = [];
     for i in 0..120000 {
-        src += "def f" + tostring(i) + "(a: long) -> long { let s = 0; s += a; s * 2; }\n";
+        src += "def f" + i as str + "(a: long) -> long { let s = 0; s += a; s * 2; }\n";
     };
     src += "print(f0(1));\n";
     yt.write(d + "/big.y", join(src, ""));
@@ -238,7 +239,7 @@ def oom() {
         if (r.code == 1 && r.out == "runtime error: out of memory\n" && r.err == "") {
             seen += 1;
         } else {
-            yt.fail("OOM report (" + base(cc) + ")", "exit=" + tostring(r.code) + ", out='" + yt.clip(r.out, 200) + "', err='"
+            yt.fail("OOM report (" + base(cc) + ")", "exit=" + r.code as str + ", out='" + yt.clip(r.out, 200) + "', err='"
                 + yt.clip(r.err, 200) + "'");
         };
     };
@@ -252,7 +253,7 @@ def many_errors(cc: str) {
     let d = yt.tmp_dir("many");
     let src: [str] = [];
     for i in 0..300 {
-        src += "def f" + tostring(i) + "() -> long { missing" + tostring(i) + " }\n";
+        src += "def f" + i as str + "() -> long { missing" + i as str + " }\n";
     };
     yt.write(d + "/many.y", join(src, ""));
     let r = yc.compile(cc, [], d + "/many.y", d + "/many.bin", 120);
@@ -266,7 +267,7 @@ def many_errors(cc: str) {
     yt.check("300 errors, one per position (" + base(cc) + ")",
         r.code == 1 && n == 300 && first == "1:20: error: undefined variable 'missing0'"
         && last == "300:22: error: undefined variable 'missing299'",
-        "exit=" + tostring(r.code) + ", lines=" + tostring(n) + ", first='" + first + "', last='" + last + "'");
+        "exit=" + r.code as str + ", lines=" + n as str + ", first='" + first + "', last='" + last + "'");
     fs.remove_all(d);
 };
 
@@ -291,7 +292,7 @@ def fifo() {
     let ok = 0;
     foreach (cc in [yc.YCC, yc.CYCC]) {
         let ec = fifo_asm(cc, yt.scratch() + "/fifo_" + base(cc) + ".s");
-        if (ec == 0) { ok += 1; } else { yt.fail("read a fifo (" + base(cc) + ")", "exit " + tostring(ec) + " from --emit=asm on a fifo"); };
+        if (ec == 0) { ok += 1; } else { yt.fail("read a fifo (" + base(cc) + ")", "exit " + ec as str + " from --emit=asm on a fifo"); };
     };
     if (ok == 2 && yt.same_file(yt.scratch() + "/fifo_" + base(yc.YCC) + ".s", yt.scratch() + "/fifo_" + base(yc.CYCC) + ".s")) {
         yt.pass("fifo read identical from both copies");
@@ -312,7 +313,7 @@ def meta_dump(prog: str, tag: str) {
     c.timeout = 120 * yt.SCALE;
     let e = yt.run(c);
     if (e.code != 0) {
-        yt.fail(tag + " --emit=source", "exit " + tostring(e.code));
+        yt.fail(tag + " --emit=source", "exit " + e.code as str);
         return;
     };
     let b = yc.compile(yc.YCC, [], d + "/dump.y", d + "/b", 120);
@@ -346,7 +347,7 @@ def dump_stages() {
         c.timeout = 120 * yt.SCALE;
         let r = yt.run(c);
         yt.check("--dump=" + row[0], r.code == 0 && r.out.contains(row[1]) && !fs.exists(d + "/a.out"),
-            "exit=" + tostring(r.code) + ", missing '" + row[1] + "', output: " + yt.clip(r.out, 300));
+            "exit=" + r.code as str + ", missing '" + row[1] + "', output: " + yt.clip(r.out, 300));
     };
     yt.write(d + "/life.y", "def make() -> str { chr(65) };\nregion { puts(make()); };\n");
     let life = in_dir(d, [yc.YCC, "--dump=lifetime", "life.y"], 10);
@@ -375,7 +376,7 @@ def dump_cli_errors() {
     foreach (row in rows) {
         let r = in_dir(d, [yc.YCC] + row.args, 120);
         yt.check("dump CLI error " + row.name, r.code == 1 && r.out.contains(row.want),
-            "exit=" + tostring(r.code) + ", expected '" + row.want + "', got: " + yt.clip(r.out, 300));
+            "exit=" + r.code as str + ", expected '" + row.want + "', got: " + yt.clip(r.out, 300));
     };
     fs.remove_all(d);
 };
@@ -404,7 +405,7 @@ def meta_targets() -> void {
         let w3 = "const YCC_ARCH = " + q + r.arch + q + ";";
         yt.check("meta --emit=source " + r.t + " " + r.arch,
             e.code == 0 && e.out.contains(w1) && e.out.contains(w2) && e.out.contains(w3),
-            "exit=" + tostring(e.code) + ": " + yt.clip(e.out, 300));
+            "exit=" + e.code as str + ": " + yt.clip(e.out, 300));
     };
 };
 
@@ -448,7 +449,7 @@ def meta_cli_errors() -> void {
             if (l == e[1]) { found = true; };
         };
         yt.check("meta CLI error " + e[0], r.code == 1 && found,
-            "exit=" + tostring(r.code) + ", expected '" + e[1] + "', got: " + yt.clip(r.out, 300));
+            "exit=" + r.code as str + ", expected '" + e[1] + "', got: " + yt.clip(r.out, 300));
     };
 };
 
@@ -457,7 +458,7 @@ def meta_execution_limit() -> void {
     yt.write(d + "/timeout.y", "#{ sleep(30000); \"\" }#\n");
     let r = in_dir(d, [yc.YCC, "--emit=source", "timeout.y"], 12);
     yt.check("meta execution deadline", r.code == 1 && r.out.contains("the meta generator exceeded its 5-second execution limit"),
-        "exit=" + tostring(r.code) + " " + yt.clip(r.out, 300));
+        "exit=" + r.code as str + " " + yt.clip(r.out, 300));
     fs.remove_all(d);
 };
 
@@ -467,6 +468,9 @@ def explicit_std_import() -> void {
     yt.write(d + "/t.y", "import std.fs;\nprint(fs.exists(\"t.y\"));\n");
     let r = in_dir(d, [yc.YCC, "run", "t.y"], 10);
     yt.check("import std.fs bypasses a local fs.y", r.code == 0 && r.out == "true\n", yt.clip(r.out, 300));
+    yt.write(d + "/t.y", "import fs as local;\nimport { exists } from std.fs;\nprint(local.exists(\"t.y\"));\nprint(exists(\"t.y\"));\n");
+    let mixed = in_dir(d, [yc.YCC, "run", "t.y"], 10);
+    yt.check("aliased local and selected std modules coexist", mixed.code == 0 && mixed.out == "false\ntrue\n", yt.clip(mixed.out, 300));
     yt.write(d + "/t.y", "import std.unknown;\n");
     let bad = in_dir(d, [yc.YCC, "check", "t.y"], 10);
     yt.check("import std rejects an unknown module", bad.code == 1 &&
@@ -532,12 +536,12 @@ def meta_project() -> void {
     let b1 = in_dir(d, [yc.YCC, "build", "app"], 240);
     let r1 = if (fs.is_file(bin)) { yc.run_bin(bin, [], "", 10).out } else { "" };
     yt.check("meta build: manifest defines", b1.code == 0 && r1 == "1" + chr(10) + "yes" + chr(10) + "1" + chr(10),
-        "exit=" + tostring(b1.code) + " got: " + yt.clip(b1.out + " / " + r1, 300));
+        "exit=" + b1.code as str + " got: " + yt.clip(b1.out + " / " + r1, 300));
     let args = [yc.YCC, "build", "app", "-D", "LEVEL=2", "-U", "GONE"];
     let b2 = in_dir(d, args, 240);
     let r2 = if (fs.is_file(bin)) { yc.run_bin(bin, [], "", 10).out } else { "" };
     yt.check("meta build: command line wins in every package", b2.code == 0 && r2 == "2" + chr(10) + "no" + chr(10) + "2" + chr(10),
-        "exit=" + tostring(b2.code) + " got: " + yt.clip(b2.out + " / " + r2, 300));
+        "exit=" + b2.code as str + " got: " + yt.clip(b2.out + " / " + r2, 300));
     // A child that did not read the -D would key its object differently and the
     // parent would compile the package a second time.
     yt.check("meta build: the children saw the defines",
@@ -551,7 +555,7 @@ def meta_project() -> void {
     yt.write(d + "/bad/y.toml", "[package]\nname = \"bad\"\n[defines]\nA-B = \"1\"\n");
     let eb = in_dir(d, [yc.YCC, "build", "bad"], 120);
     yt.check("meta build: a bad define name", eb.code == 1 && eb.out.contains("define name 'A-B' is not an identifier"),
-        "exit=" + tostring(eb.code) + ": " + yt.clip(eb.out, 300));
+        "exit=" + eb.code as str + ": " + yt.clip(eb.out, 300));
     fs.remove_all(d);
 };
 
@@ -567,7 +571,7 @@ def overlays() -> void {
     let got = if (c.code == 0) { yc.run_bin(o + "/main", [], "", 10).out } else { "" };
     yt.check("overlay: replaces a def and a const, widens a record, appends a def and an export",
         c.code == 0 && got == "linux" + chr(10) + "keep" + chr(10) + "2" + chr(10) + "new" + chr(10),
-        "exit=" + tostring(c.code) + " got: " + yt.clip(c.out + " / " + got, 300));
+        "exit=" + c.code as str + " got: " + yt.clip(c.out + " / " + got, 300));
     let w = in_dir(o, [yc.YCC, "--emit=source", "--target=win", "win.y"], 120);
     yt.check("overlay: only the current target's file is merged",
         w.code == 0 && w.out.contains("\"base\"") && !w.out.contains("\"linux\"") && !w.out.contains("\"new\""),
@@ -580,23 +584,28 @@ def overlays() -> void {
     let r = in_dir(o, [yc.YCC, "--target=linux", "-o", "root", "root.linux.y"], 120);
     let rg = if (r.code == 0) { yc.run_bin(o + "/root", [], "", 10).out } else { "" };
     yt.check("overlay: a root file can be the overlay", r.code == 0 && rg == "root-linux" + chr(10),
-        "exit=" + tostring(r.code) + " got: " + yt.clip(r.out + " / " + rg, 300));
+        "exit=" + r.code as str + " got: " + yt.clip(r.out + " / " + rg, 300));
+    let sm = in_dir(o, [yc.YCC, "--target=linux", "-o", "semis", "semis.y"], 120);
+    let so = if (sm.code == 0) { yc.run_bin(o + "/semis", [], "", 10).out } else { "" };
+    yt.check("overlay: omitted separators and a braced return type preserve the following statements",
+        sm.code == 0 && so == "42\n", "exit=" + sm.code as str + " got: " + yt.clip(sm.out + " / " + so, 300));
     // its own meta block, its own import, a new const
     let m = in_dir(o, [yc.YCC, "--target=linux", "-o", "meta", "meta_main.y"], 120);
     let mg = if (m.code == 0) { yc.run_bin(o + "/meta", [], "", 10).out } else { "" };
     yt.check("overlay: a meta block and imports work, and a new const is visible",
         m.code == 0 && mg == "linux" + chr(10) + "linux" + chr(10) + "7" + chr(10),
-        "exit=" + tostring(m.code) + " got: " + yt.clip(m.out + " / " + mg, 300));
+        "exit=" + m.code as str + " got: " + yt.clip(m.out + " / " + mg, 300));
     // a multi-line export statement gains the overlay's names, and the rest of
     // the statement is not parsed twice
     let x = in_dir(o, [yc.YCC, "--target=linux", "-o", "multi", "main2.y"], 120);
     let xg = if (x.code == 0) { yc.run_bin(o + "/multi", [], "", 10).out } else { "" };
     yt.check("overlay: a multi-line export statement gains the overlay's names",
         x.code == 0 && xg == "linux" + chr(10) + "6" + chr(10),
-        "exit=" + tostring(x.code) + " got: " + yt.clip(x.out + " / " + xg, 300));
+        "exit=" + x.code as str + " got: " + yt.clip(x.out + " / " + xg, 300));
     // every S14 diagnostic
     let cases = [
         ["signature", "e_sig.y", "overlay e_sig.linux.y:1: 'f' changes the signature of e_sig.y:1"],
+        ["parameter", "e_param.y", "overlay e_param.linux.y:1: 'size' changes the signature of e_param.y:1"],
         ["field", "e_field.y", "overlay e_field.linux.y:1: type 'T' must keep every field of e_field.y's (it may add fields)"],
         ["union", "e_union.y", "overlay e_union.linux.y:1: a union type cannot be replaced"],
         ["statement", "e_stmt.y", "overlay e_stmt.linux.y:1: an overlay holds only declarations"],
@@ -605,7 +614,7 @@ def overlays() -> void {
     foreach (cs in cases) {
         let x = in_dir(o, [yc.YCC, "--target=linux", "-o", "e_" + cs[0], cs[1]], 60);
         yt.check("overlay error: " + cs[0], x.code == 1 && x.out.contains(cs[2]),
-            "exit=" + tostring(x.code) + ": " + yt.clip(x.out, 300));
+            "exit=" + x.code as str + ": " + yt.clip(x.out, 300));
     };
     // a diagnostic in replaced text points into the overlay file
     let b = in_dir(o, [yc.YCC, "--target=linux", "-o", "bad", "bad.y"], 60);
@@ -621,7 +630,7 @@ def overlays() -> void {
         yt.write(o + "/m.linux.y", muts[i]);
         let x = in_dir(o, [yc.YCC, "--target=linux", "-o", "fz", "main.y"], 30);
         if (x.timed_out || !(x.code == 0 || x.code == 1)) {
-            bad += " mutation " + tostring(i) + ": exit " + tostring(x.code) + " " + yt.clip(x.out, 120);
+            bad += " mutation " + i as str + ": exit " + x.code as str + " " + yt.clip(x.out, 120);
         };
         i++;
     };
@@ -634,14 +643,14 @@ def overlays() -> void {
     let pout = if (pb.code == 0) { yc.run_bin(o + "/pkg/build/p", [], "", 10).out } else { "" };
     yt.check("overlay: a package module keeps its scope through the merge",
         pb.code == 0 && pout == "2" + chr(10),
-        "exit=" + tostring(pb.code) + " got: " + yt.clip(pb.out + " / " + pout, 300));
+        "exit=" + pb.code as str + " got: " + yt.clip(pb.out + " / " + pout, 300));
     fs.remove_all(d);
 };
 
 // `ycc run FILE -- ARG...`: everything after `--` is the program's argv.
 def run_args(cc: str) {
     let d = yt.tmp_dir("run");
-    yt.write(d + "/p.y", "let a = argv();\nprint(tostring(len(a)));\nlet i = 1;\nwhile (i < len(a)) { print(a[i]); i = i + 1; };\n");
+    yt.write(d + "/p.y", "let a = argv();\nprint(len(a) as str);\nlet i = 1;\nwhile (i < len(a)) { print(a[i]); i = i + 1; };\n");
     let r = in_dir(d, [cc, "run", "p.y", "--", "one", "two three"], 60);
     yt.check("run -- passes the program its argv (" + base(cc) + ")", r.out == "3\none\ntwo three\n", "got '" + yt.clip(r.out, 200) + "'");
     fs.remove_all(d);
@@ -686,7 +695,7 @@ def lint_fix_safety() -> void {
         fixed.code == 0 && text.contains("else { print(\"SIDE\"); }")
         && text.contains("if (n == 1) { false } else if (n == 2)")
         && text.contains("else if (n == 2) { true } else { false }"),
-        "exit=" + tostring(fixed.code) + ", output '" + yt.clip(fixed.out, 300) + "'");
+        "exit=" + fixed.code as str + ", output '" + yt.clip(fixed.out, 300) + "'");
     yt.check("--warnings=fix still applies safe ordered-range and multiline membership fixes",
         text != original && text.contains("n >= 1 && n <= 3") && text.contains("n in [1, 2]"),
         "safe fixes were not applied");
@@ -696,7 +705,7 @@ def lint_fix_safety() -> void {
         "before '" + want + "', after '" + got + "', compile '" + yt.clip(after.out, 300) + "'");
     let again = in_dir(d, [yc.YCC, "--warnings=fix", file], 10);
     yt.check("--warnings=fix chain edits are idempotent", again.code == 0 && yt.read(file) == text,
-        "exit=" + tostring(again.code) + ", output '" + yt.clip(again.out, 300) + "'");
+        "exit=" + again.code as str + ", output '" + yt.clip(again.out, 300) + "'");
     foreach (stem in ["t438_lint_refactor_control", "t439_lint_refactor_folds"]) {
         let path = d + "/" + stem + ".y";
         let source = yt.read(yc.ROOT + "/test/y/native/" + stem + ".y");
@@ -704,7 +713,7 @@ def lint_fix_safety() -> void {
         let advice = in_dir(d, [yc.YCC, "--warnings=fix", path], 10);
         yt.check("new refactoring advice does not auto-edit " + stem,
             advice.code == 0 && yt.read(path) == source,
-            "exit=" + tostring(advice.code) + ", output '" + yt.clip(advice.out, 300) + "'");
+            "exit=" + advice.code as str + ", output '" + yt.clip(advice.out, 300) + "'");
     };
     fs.remove_all(d);
 };
@@ -730,7 +739,7 @@ def optimization_modes() -> void {
             yt.clip(a.out + b.out, 500));
         let r = yc.run_bin(native, [], "", 10);
         yt.check(mode + " arithmetic, early returns, recursion and packed std", r.code == 0 && r.out == "-128\n127\n27\n5050\n2.000000\n1\n",
-            "exit=" + tostring(r.code) + ": " + yt.clip(r.out, 300));
+            "exit=" + r.code as str + ": " + yt.clip(r.out, 300));
         let disk = yc.compile(yc.YCC, flags + ["--std=source"], source, native + ".source", 120);
         yt.check(mode + " bundled/source std byte parity", disk.code == 0 && yt.same_file(native, native + ".source"), yt.clip(disk.out, 500));
         let run = in_dir(d, [yc.YCC, "run", "--optimize", mode, source, "--", "one"], 120);
@@ -789,7 +798,7 @@ def hosted_config() -> void {
         output_failure.out = "/dev/full";
         let blocked = yt.run(output_failure);
         yt.check("toolkit reports a failed stdout write", blocked.code == 1 && blocked.err.contains("cannot write stdout"),
-            "exit=" + tostring(blocked.code) + " " + blocked.err);
+            "exit=" + blocked.code as str + " " + blocked.err);
         let good = yt.run(yt.raw_cmd([bin, dir + "/app/data/config.json"]));
         yt.check("configuration reader prints the validated field", good.code == 0 && good.out == "Ada\n" && good.err == "", good.out + good.err);
         let input = dir + "/config.json";
@@ -807,6 +816,38 @@ def hosted_config() -> void {
     fs.remove_all(dir);
 };
 
+def paint_example() -> void {
+    let dir = yt.tmp_dir("paint");
+    foreach (file in ["paint.y", "y.toml"]) {
+        fs.copy(yc.ROOT + "/examples/paint/" + file, dir + "/" + file);
+    };
+    let cmd = yt.raw_cmd([yc.YCC, "build", "--no-raw", dir]);
+    cmd.merge = true;
+    let build = yt.run(cmd);
+    let bin = dir + "/build/paint";
+    if (yt.check("Paint builds without raw access", build.code == 0 && fs.is_file(bin), yt.clip(build.out, 500))) {
+        let output = dir + "/demo.png";
+        let run = yc.run_bin(bin, ["--check", "--out", output], "", 15 * yt.SCALE);
+        if (yt.check("Paint displays and saves both original scenes",
+            run.code == 0 && fs.is_file(dir + "/demo-tools.png"), yt.clip(run.out, 800))) {
+            // Change only alpha. Dimensions, every RGB pixel and colour coverage
+            // still agree, so a verifier based on colour counts would accept it.
+            let demo = img.load(output);
+            if (yt.check("Paint demo PNG decodes", demo != none, output)) {
+                let im = demo!;
+                img.set_pixel(im, 0, 0, img.pixel(im, 0, 0) ^ 1);
+                let changed = dir + "/changed.png";
+                if (yt.check("write changed PNG", img.save(changed, im), changed)) {
+                    let bad = yc.run_bin(bin, ["--verify", changed], "", 10 * yt.SCALE);
+                    yt.check("Paint detects one changed alpha byte", bad.code == 1 &&
+                        bad.out.contains("decoded demo matches original RGBA pixels"), yt.clip(bad.out, 800));
+                };
+            };
+        };
+    };
+    fs.remove_all(dir);
+};
+
 def cases() -> [yt.Case] {
     let s = "ycc";
     let cs: [yt.Case] = [];
@@ -815,6 +856,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "lint fix safety", lint_fix_safety);
     cs += yt.case_of(s, "optimization modes", optimization_modes);
     cs += yt.case_of(s, "hosted configuration example", hosted_config);
+    cs += yt.case_of(s, "Paint example", paint_example);
     foreach (cc in [yc.YCC, yc.CYCC]) {
         cs += yt.case_of(s, "warnings", () => warnings(cc));
         cs += yt.case_of(s, "check command", () => check_command(cc));

@@ -111,11 +111,11 @@ def wb_op(name: str) -> void {
     if (len(c) == 0) {
         wb_set_err("unknown wasm opcode '" + name + "'");
     } else {
-        for i in 0..len(c) { wb_code += c[i]; }
+        for i in 0..len(c) { wb_code += c[i] as byte; }
     };
 };
 
-def wb_raw(v: long) -> void { wb_code += v & 255; };
+def wb_raw(v: long) -> void { wb_code += v as byte; };
 // The LEB encoders write straight into the body: they run once per immediate
 // (millions of times), so an intermediate array per call is a real cost.
 def wb_u32(v: long) -> void {
@@ -124,7 +124,7 @@ def wb_u32(v: long) -> void {
     while (more) {
         let b = x & 127;
         x = x >>> 7;
-        if (x != 0) { wb_code += b | 128; } else { wb_code += b; more = false; };
+        if (x != 0) { wb_code += (b | 128) as byte; } else { wb_code += b as byte; more = false; };
     };
 };
 def wb_s32(v: long) -> void { wb_sleb(v); };
@@ -136,10 +136,10 @@ def wb_sleb(v: long) -> void {
         let b = x & 127;
         x = x >> 7;
         if ((x == 0 && (b & 64) == 0) || (x == -1 && (b & 64) != 0)) {
-            wb_code += b;
+            wb_code += b as byte;
             more = false;
         } else {
-            wb_code += b | 128;
+            wb_code += (b | 128) as byte;
         };
     };
 };
@@ -148,7 +148,7 @@ def wb_const_i32(v: long) -> void { wb_op("i32.const"); wb_s32(v); };
 def wb_const_i64(v: long) -> void { wb_op("i64.const"); wb_s64(v); };
 def wb_const_f64(bits: long) -> void {
     wb_op("f64.const");
-    for i in 0..8 { wb_code += (bits >>> (8 * i)) & 255; };
+    for i in 0..8 { wb_code += ((bits >>> (8 * i)) & 255) as byte; };
 };
 
 def wb_local_get(n: long) -> void { wb_op("local.get"); wb_u32(n); };
@@ -324,7 +324,7 @@ def bu32(b: [byte], v: long) -> [byte] {
     while (more) {
         let c = x & 127;
         x = x >>> 7;
-        if (x != 0) { b += c | 128; } else { b += c; more = false; };
+        if (x != 0) { b += (c | 128) as byte; } else { b += c as byte; more = false; };
     };
     b
 };
@@ -335,10 +335,10 @@ def bs64(b: [byte], v: long) -> [byte] {
         let c = x & 127;
         x = x >> 7;
         if ((x == 0 && (c & 64) == 0) || (x == -1 && (c & 64) != 0)) {
-            b += c;
+            b += c as byte;
             more = false;
         } else {
-            b += c | 128;
+            b += (c | 128) as byte;
         };
     };
     b
@@ -349,13 +349,13 @@ def bname(b: [byte], s: str) -> [byte] {
     x
 };
 def braw(b: [byte], src: [long]) -> [byte] {
-    for i in 0..len(src) { b += src[i] & 255; };
+    for i in 0..len(src) { b += src[i] as byte; };
     b
 };
 
 def wsec(id: long, payload: [byte]) -> [byte] {
     let out: [byte] = [];
-    out += id;
+    out += id as byte;
     bu32(out, len(payload));
     for i in 0..len(payload) { out += payload[i]; };
     out
@@ -368,9 +368,9 @@ def we_finish(table_funcs: [long], names: [str], debug: bool) -> [byte] {
     foreach (t in we_types) {
         p += 0x60;
         bu32(p, len(t.params));
-        foreach (x in t.params) { p += x; };
+        foreach (x in t.params) { p += x as byte; };
         bu32(p, len(t.results));
-        foreach (x in t.results) { p += x; };
+        foreach (x in t.results) { p += x as byte; };
     };
     out += wsec(SEC_TYPE, p);
     p = [];
@@ -402,16 +402,16 @@ def we_finish(table_funcs: [long], names: [str], debug: bool) -> [byte] {
     p = [];
     bu32(p, len(we_globals));
     foreach (g in we_globals) {
-        p += g.vt;
+        p += g.vt as byte;
         p += 0x01;
-        foreach (x in g.init) { p += x; };
+        foreach (x in g.init) { p += x as byte; };
     };
     out += wsec(SEC_GLOBAL, p);
     p = [];
     bu32(p, len(we_exports));
     foreach (e in we_exports) {
         bname(p, e.nm);
-        p += e.kind;
+        p += e.kind as byte;
         bu32(p, e.idx);
     };
     out += wsec(SEC_EXPORT, p);
@@ -445,7 +445,7 @@ def we_finish(table_funcs: [long], names: [str], debug: bool) -> [byte] {
     foreach (c in we_customs) {
         let cp: [byte] = [];
         bname(cp, c.nm);
-        for i in 0..len(c.payload) { cp += c.payload[i] & 255; };
+        for i in 0..len(c.payload) { cp += c.payload[i] as byte; };
         out += wsec(SEC_CUSTOM, cp);
     };
     if (debug) {

@@ -39,7 +39,7 @@ def read(res: Response, max_bytes: long) -> io.BytesResult {
 def text(res: Response, max_bytes: long) -> io.TextResult {
     let result = read(res, max_bytes);
     if let io.Err err = result { return err; };
-    let data: io.Bytes = result;
+    let data = result as io.Bytes;
     let ok: io.Text = { value: from_bytes(data.value) };
     ok
 };
@@ -69,14 +69,14 @@ def connect(u: url.Url, key: str, o: Opts, secs: long) -> OpenResult {
         let opts: tls.Opts = { anchors: o.anchors, insecure: o.insecure, alpn: "http/1.1", timeout: secs };
         let result = tls.connect(u.host, u.port, opts);
         if let io.Err err = result { return err; };
-        let c: tls.Connected = result;
+        let c = result as tls.Connected;
         let conn = c.value;
         let close = def () -> io.Error? { tls.close(conn) };
         return opened(key, secs, tls.reader(conn), tls.writer(conn), close);
     };
     let result = net.connect(u.host, u.port, secs);
     if let io.Err err = result { return err; };
-    let c: net.Connected = result;
+    let c = result as net.Connected;
     let socket = c.value;
     let close = def () -> io.Error? { net.close(socket) };
     opened(key, secs, net.reader(socket), net.writer(socket), close)
@@ -324,7 +324,7 @@ def request_bytes(method: str, u: url.Url, headers: { str => str }, body: str, k
     if (headers["accept"] == none) { head += "accept: */*\r\n"; };
     if (keep) { head += "connection: keep-alive\r\n"; } else { head += "connection: close\r\n"; };
     if (len(body) > 0 || method == "POST" || method == "PUT" || method == "PATCH") {
-        head += "content-length: " + tostring(len(body)) + "\r\n";
+        head += "content-length: " + len(body) as str + "\r\n";
     };
     foreach (k in keys(headers)) { head += k + ": " + headers[k] ! + "\r\n"; };
     head += "\r\n";
@@ -368,7 +368,7 @@ def send(pool: [Link], u: url.Url, key: str, o: Opts, method: str, data: [byte],
     };
     let connected = connect(u, key, o, secs);
     if let io.Err err = connected { return err; };
-    let link: Opened = connected;
+    let link = connected as Opened;
     // Track all outstanding bodies for session.close, but do not accumulate
     // idle sockets without bound as a session visits different origins.
     pool += link.value;
@@ -420,7 +420,7 @@ def fetch(method: str, path: str, base: str, o: Opts, defaults: { str => str }, 
     let current = url.parse(if (base == "") { path } else { base });
     if (base != "") {
         if let url.Err err = current { return io.error(err.error, io.INVALID); };
-        let parsed: url.Parsed = current;
+        let parsed = current as url.Parsed;
         base_key = url.origin(parsed.value);
         current = url.resolve(parsed.value, path);
     };
@@ -439,7 +439,7 @@ def fetch(method: str, path: str, base: str, o: Opts, defaults: { str => str }, 
     let forward = true;
     while (true) {
         if let url.Err err = current { return io.error(err.error, io.INVALID); };
-        let parsed: url.Parsed = current;
+        let parsed = current as url.Parsed;
         let u = parsed.value;
         let key = url.origin(u);
         if (base_key != "" && key != base_key) { forward = false; };
@@ -452,7 +452,7 @@ def fetch(method: str, path: str, base: str, o: Opts, defaults: { str => str }, 
         if (ck != "" && hdrs["cookie"] == none) { hdrs["cookie"] = ck; };
         let result = send(pool, u, key, o, m, request_bytes(m, u, hdrs, body, keep), keep);
         if let io.Err err = result { return err; };
-        let got: Received = result;
+        let got = result as Received;
         let r = got.value;
         if (r.headers["set-cookie"] != none) { take_cookies(jar, u, r.headers["set-cookie"] !); };
         let loc = r.headers["location"];

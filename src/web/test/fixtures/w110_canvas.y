@@ -11,9 +11,8 @@ region {
     let ww = gui.open("w110 canvas", 96, 64);
     if (ww == none) { puts("no window\n"); exit(1); };
     let w = unwrap(ww);
-    // Fit mode: the page's size arrives as the first EV_RESIZE.
-    let ev = gui.new_event();
-    while (gui.poll(w, ev)) { };
+    // Fit mode: the page's size arrives as the first Resize.
+    while (w.poll() != none) { };
     let W = w.width;
     let H = w.height;
     gui.clear(w, 0x101820);
@@ -39,9 +38,9 @@ region {
     gui.present(w);
     let rb = gui.read_back(w);
     if (rb == none) { puts("no read_back\n"); exit(2); };
-    puts("size " + tostring(W) + " " + tostring(H) + "\n");
-    puts("checksum " + tostring(gui.checksum_of(unwrap(rb), W * H)) + "\n");
-    puts("verify " + tostring(gui.verify_present(w)) + "\n");
+    puts("size " + W as str + " " + H as str + "\n");
+    puts("checksum " + gui.checksum_of(unwrap(rb), W * H) as str + "\n");
+    puts("verify " + gui.verify_present(w) as str + "\n");
     gui.close(w);
 };
 puts("done\n");

@@ -4,13 +4,13 @@ def run() -> long {
     let m: { long => long } = {};
     let s: { str => long } = {};
     let ks: [str] = [];
-    for i in 0..100000 { ks += "k" + tostring(i * 13); };
+    for i in 0..100000 { ks += "k" + (i * 13) as str; };
     for i in 0..1000000 { m[i * 7919 % 100003] = i; };
     for i in 0..100000 { s[ks[i]] = i; };
     let acc = 0;
     for i in 0..1000000 { if (m[i * 7919 % 100003] != none) { acc = acc + m[i * 7919 % 100003]!; }; };
     for i in 0..100000 { acc = acc + s[ks[i]]!; };
-    for i in 0..100000 { if (s["x" + tostring(i)] == none) { acc++; }; };
+    for i in 0..100000 { if (s["x" + i as str] == none) { acc++; }; };
     for i in 0..100000 { s[ks[i]] = s[ks[i]]! + 1; };
     acc + len(m) + len(s)
 };

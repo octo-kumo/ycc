@@ -9,6 +9,6 @@ region {
     if (st != none) {
         if (index_of(unwrap(st), "Name:\t") >= 0) { puts("proc ok\n"); } else { puts("proc bad\n"); };
     };
-    puts("devnull " + tostring(fs.exists("/dev/null")) + "\n");
+    puts("devnull " + fs.exists("/dev/null") as str + "\n");
     puts("cwd " + io.text_option(env.cwd())! + "\n");
 };

@@ -206,21 +206,21 @@ def pad_r(s: str, w: long) -> str {
     if (len(s) >= w || w > 64) { s } else { s + SPACES[0:w - len(s)] }
 };
 
-def two(n: long) -> str { if (n < 10) { "0" + tostring(n) } else { tostring(n) } };
+def two(n: long) -> str { if (n < 10) { "0" + n as str } else { n as str } };
 
 /** 1234567 -> "1.2 MiB". */
 def bytes_str(n: long) -> str {
-    if (n < 1024) { return tostring(n) + " B"; };
-    if (n < 1048576) { return tostring(n / 1024) + "." + tostring(n * 10 / 1024 % 10) + " KiB"; };
-    if (n < 1073741824) { return tostring(n / 1048576) + "." + tostring(n * 10 / 1048576 % 10) + " MiB"; };
-    tostring(n / 1073741824) + "." + tostring(n * 10 / 1073741824 % 10) + " GiB"
+    if (n < 1024) { return n as str + " B"; };
+    if (n < 1048576) { return (n / 1024) as str + "." + (n * 10 / 1024 % 10) as str + " KiB"; };
+    if (n < 1073741824) { return (n / 1048576) as str + "." + (n * 10 / 1048576 % 10) as str + " MiB"; };
+    (n / 1073741824) as str + "." + (n * 10 / 1073741824 % 10) as str + " GiB"
 };
 
-def tenths(v: long) -> str { tostring(v / 10) + "." + tostring(v % 10) };
+def tenths(v: long) -> str { (v / 10) as str + "." + (v % 10) as str };
 
 def uptime_str(us: long) -> str {
     let s = us / 1000000;
-    tostring(s / 3600) + ":" + two(s / 60 % 60) + ":" + two(s % 60)
+    (s / 3600) as str + ":" + two(s / 60 % 60) + ":" + two(s % 60)
 };
 
 def sys_name(nr: long) -> str {
@@ -250,7 +250,7 @@ def sys_name(nr: long) -> str {
     if (nr == 257) { return "openat"; };
     if (nr == 262) { return "newfstatat"; };
     if (nr == 263) { return "unlinkat"; };
-    "syscall " + tostring(nr)
+    "syscall " + nr as str
 };
 
 def state_str(st: long) -> str {
@@ -356,9 +356,9 @@ def draw_cpu(s: gfx.Surf, x: long, y: long, w: long) -> long {
     y = y + 22;
     graph(s, x, y, w, 44, hist_cpu, 1000, load_color(cpu_x10));
     y = y + 50;
-    line_at(s, x, y, "idle " + tenths(1000 - cpu_x10) + "%   clock " + tostring(rate(2)) + " Hz   " + tostring(cur[2]) + " ticks", DIM);
+    line_at(s, x, y, "idle " + tenths(1000 - cpu_x10) + "%   clock " + rate(2) as str + " Hz   " + cur[2] as str + " ticks", DIM);
     y = y + 18;
-    line_at(s, x, y, "context switches " + pad_l(tostring(rate(5)), 6) + "/s   total " + tostring(cur[5]), TXT);
+    line_at(s, x, y, "context switches " + pad_l(rate(5) as str, 6) + "/s   total " + cur[5] as str, TXT);
     y + 28
 };
 
@@ -373,19 +373,19 @@ def draw_mem(s: gfx.Surf, x: long, y: long, w: long, bottom: long) -> long {
     y = y + 22;
     line_at(s, x, y, bytes_str(used) + " of " + bytes_str(total) + " in use (" + tenths(used * 1000 / gfx.max(total, 1)) + "%)", TXT);
     y = y + 20;
-    y = seg_row(s, x, y, BLUE, "user pages", seg[SEG_USER], "  " + tostring(cur[29]) + " pages");
-    y = seg_row(s, x, y, SKY, "page tables", seg[SEG_PTAB], "  " + tostring(cur[42]) + " pages");
+    y = seg_row(s, x, y, BLUE, "user pages", seg[SEG_USER], "  " + cur[29] as str + " pages");
+    y = seg_row(s, x, y, SKY, "page tables", seg[SEG_PTAB], "  " + cur[42] as str + " pages");
     y = seg_row(s, x, y, VIOLET, "kernel heap", seg[SEG_KHEAP], "  used");
     y = seg_row(s, x, y, KRES, "  reserved", seg[SEG_KRES], "  unused");
     y = seg_row(s, x, y, ROSE, "framebuffers", seg[SEG_FB], "  vt + gui, at max size");
-    y = seg_row(s, x, y, AMBER, "kernel stacks", seg[SEG_STACK], "  " + tostring(cur[48]) + " pooled");
+    y = seg_row(s, x, y, AMBER, "kernel stacks", seg[SEG_STACK], "  " + cur[48] as str + " pooled");
     y = seg_row(s, x, y, ORANGE, "pipes, devices", seg[SEG_DEV], "");
     y = seg_row(s, x, y, GREY, "other kernel", seg[SEG_KOTHER], "");
     y = seg_row(s, x, y, SLATE, "image + fs", seg[SEG_IMAGE], "  fs " + bytes_str(cur[31]));
     y = seg_row(s, x, y, DARK, "low memory", seg[SEG_LOW], "  + gaps");
     y = seg_row(s, x, y, TEAL, "recycled pages", seg[SEG_RECYC], "  free list");
     y = seg_row(s, x, y, TRACK, "never used", free, "");
-    line_at(s, x, y, "page faults " + pad_l(tostring(rate(6)), 5) + "/s   total " + tostring(cur[6]), TXT);
+    line_at(s, x, y, "page faults " + pad_l(rate(6) as str, 5) + "/s   total " + cur[6] as str, TXT);
     y = y + 28;
     // the sampling process's own heap
     if (y + 18 * 5 < bottom && len(census) > memstat.C_LARGEST) {
@@ -394,9 +394,9 @@ def draw_mem(s: gfx.Surf, x: long, y: long, w: long, bottom: long) -> long {
         let c = census;
         line_at(s, x, y, "handed out " + pad_l(bytes_str(heap_used()), 10) + "  mapped " + bytes_str(memstat.mapped()), TXT);
         y = y + 18;
-        line_at(s, x, y, "live blocks " + pad_l(tostring(c[memstat.C_LIVE_BLOCKS]), 6) + "  " + bytes_str(c[memstat.C_LIVE_BYTES]) + " (" + bytes_str(c[memstat.C_PF_BYTES]) + " raw)", TXT);
+        line_at(s, x, y, "live blocks " + pad_l(c[memstat.C_LIVE_BLOCKS] as str, 6) + "  " + bytes_str(c[memstat.C_LIVE_BYTES]) + " (" + bytes_str(c[memstat.C_PF_BYTES]) + " raw)", TXT);
         y = y + 18;
-        line_at(s, x, y, "free blocks " + pad_l(tostring(c[memstat.C_FREE_BLOCKS]), 6) + "  " + bytes_str(c[memstat.C_FREE_BYTES]) + ", never used " + bytes_str(c[memstat.C_TAIL_BYTES]), TXT);
+        line_at(s, x, y, "free blocks " + pad_l(c[memstat.C_FREE_BLOCKS] as str, 6) + "  " + bytes_str(c[memstat.C_FREE_BYTES]) + ", never used " + bytes_str(c[memstat.C_TAIL_BYTES]), TXT);
         y = y + 18;
         line_at(s, x, y, "gc: live " + bytes_str(memstat.live()) + ", next at +" + bytes_str(memstat.gc_trigger() - memstat.since_gc()), TXT);
         y = y + 18;
@@ -410,19 +410,19 @@ def draw_mem(s: gfx.Surf, x: long, y: long, w: long, bottom: long) -> long {
 def draw_act(s: gfx.Surf, x: long, y: long, w: long, bottom: long) -> long {
     heading(s, x, y, w, "Kernel activity");
     y = y + 24;
-    line_at(s, x, y, "system calls " + pad_l(tostring(rate(4)), 8) + "/s   total " + tostring(cur[4]), TXT);
+    line_at(s, x, y, "system calls " + pad_l(rate(4) as str, 8) + "/s   total " + cur[4] as str, TXT);
     y = y + 18;
     graph(s, x, y, w, 28, hist_sys, gfx.max(maxof(hist_sys), 10), BLUE);
     y = y + 34;
-    line_at(s, x, y, "IRQ/s timer " + pad_l(tostring(rate(13)), 4) + " kbd " + pad_l(tostring(rate(14)), 3) + " mouse " + pad_l(tostring(rate(15)), 3) + " ser " + tostring(rate(16)), TXT);
+    line_at(s, x, y, "IRQ/s timer " + pad_l(rate(13) as str, 4) + " kbd " + pad_l(rate(14) as str, 3) + " mouse " + pad_l(rate(15) as str, 3) + " ser " + rate(16) as str, TXT);
     y = y + 18;
-    line_at(s, x, y, "input events " + pad_l(tostring(rate(17)), 5) + "/s   total " + tostring(cur[17]), TXT);
+    line_at(s, x, y, "input events " + pad_l(rate(17) as str, 5) + "/s   total " + cur[17] as str, TXT);
     y = y + 18;
-    line_at(s, x, y, "processes: " + tostring(cur[18]) + " forked, " + tostring(cur[19]) + " exec'd, " + tostring(cur[20]) + " exited", TXT);
+    line_at(s, x, y, "processes: " + cur[18] as str + " forked, " + cur[19] as str + " exec'd, " + cur[20] as str + " exited", TXT);
     y = y + 18;
-    line_at(s, x, y, "tasks " + tostring(cur[12]) + " (" + tostring(cur[28]) + " sleeping)   display " + tostring(cur[21]) + "x" + tostring(cur[22]) + " gen " + tostring(cur[23]), TXT);
+    line_at(s, x, y, "tasks " + cur[12] as str + " (" + cur[28] as str + " sleeping)   display " + cur[21] as str + "x" + cur[22] as str + " gen " + cur[23] as str, TXT);
     y = y + 18;
-    line_at(s, x, y, "screen blits " + pad_l(tostring(rate(24)), 4) + "/s  " + pad_l(bytes_str(rate(25)), 9) + "/s", TXT);
+    line_at(s, x, y, "screen blits " + pad_l(rate(24) as str, 4) + "/s  " + pad_l(bytes_str(rate(25)), 9) + "/s", TXT);
     y = y + 24;
     if (y + 18 * 3 < bottom) {
         heading(s, x, y, w, "Busiest system calls");
@@ -432,7 +432,7 @@ def draw_act(s: gfx.Surf, x: long, y: long, w: long, bottom: long) -> long {
             let n = cur[33 + k * 2];
             if (n > 0) {
                 let share = n * 1000 / gfx.max(cur[4], 1);
-                line_at(s, x, y, pad_r(sys_name(cur[32 + k * 2]), 16) + pad_l(tostring(n), 10) + "  " + pad_l(tenths(share), 5) + "%", TXT);
+                line_at(s, x, y, pad_r(sys_name(cur[32 + k * 2]), 16) + pad_l(n as str, 10) + "  " + pad_l(tenths(share), 5) + "%", TXT);
                 y = y + 18;
             };
             k = k + 1;
@@ -452,10 +452,10 @@ def draw_tasks(s: gfx.Surf, tx: long, ty: long, tw: long, bottom: long, wide: bo
         let c = TXT;
         if (t_thread[i] != 0) { c = DIM; };
         let st = state_str(t_state[i]);
-        let res = if (t_thread[i] != 0) { "       -" } else { pad_l(tostring(t_pages[i] * 4) + "K", 8) };
+        let res = if (t_thread[i] != 0) { "       -" } else { pad_l((t_pages[i] * 4) as str + "K", 8) };
         let nm = (if (t_thread[i] != 0) { "+ " } else { "" }) + t_name[i];
-        let row = if (wide) { pad_l(tostring(t_pid[i]), 4) + pad_l(tostring(t_ppid[i]), 5) + " " + pad_r(st, 4) + pad_l(tenths(t_cpu[i]), 6) + pad_l(tostring(t_ticks[i]), 8) + res + "  " + nm }
-            else { pad_l(tostring(t_pid[i]), 4) + " " + pad_r(st, 4) + pad_l(tenths(t_cpu[i]), 6) + res + "  " + nm };
+        let row = if (wide) { pad_l(t_pid[i] as str, 4) + pad_l(t_ppid[i] as str, 5) + " " + pad_r(st, 4) + pad_l(tenths(t_cpu[i]), 6) + pad_l(t_ticks[i] as str, 8) + res + "  " + nm }
+            else { pad_l(t_pid[i] as str, 4) + " " + pad_r(st, 4) + pad_l(tenths(t_cpu[i]), 6) + res + "  " + nm };
         line_at(s, tx, ty, row, c);
         // a small meter under the CPU column
         let mx = if (wide) { tx + 8 * 14 } else { tx + 8 * 9 };
@@ -463,7 +463,7 @@ def draw_tasks(s: gfx.Surf, tx: long, ty: long, tw: long, bottom: long, wide: bo
         ty = ty + 18;
         i = i + 1;
     };
-    if (i < ntask) { line_at(s, tx, ty, "... " + tostring(ntask - i) + " more", DIM); };
+    if (i < ntask) { line_at(s, tx, ty, "... " + (ntask - i) as str + " more", DIM); };
 };
 
 def draw(s: gfx.Surf, px: long, py: long, pw: long, ph: long) -> void {
@@ -478,7 +478,7 @@ def draw(s: gfx.Surf, px: long, py: long, pw: long, ph: long) -> void {
         line_at(s, px + 14, py + 34, "waiting for the first sample...", DIM);
         return;
     };
-    let hdr = "uptime " + uptime_str(cur[1]) + "   sample " + tostring(samples) + "   every " + tostring(dt_us / 1000) + " ms   F3 closes";
+    let hdr = "uptime " + uptime_str(cur[1]) + "   sample " + samples as str + "   every " + (dt_us / 1000) as str + " ms   F3 closes";
     line_at(s, px + pw - 14 - len(hdr) * 8, py + 8, hdr, DIM);
     let bottom = py + ph - 6;
     let top = py + 34;

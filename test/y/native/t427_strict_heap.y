@@ -8,7 +8,7 @@ import regex;
 
 // Once: a top-level allocation, a def the top level calls once, a thread.
 let table = [1, 2, 3];
-def setup() -> { n: long, tag: str } { { n: len(table), tag: "t" + tostring(len(table)) } }
+def setup() -> { n: long, tag: str } { { n: len(table), tag: "t" + len(table) as str } }
 let cfg = setup();
 def worker() { print([cfg.n].length); }
 let t = spawn(worker);
@@ -24,7 +24,7 @@ for i in 0..3 {
     let z = [0; 4]; // expect-warning: heap: this array repeats in a loop, and nothing frees it
     let r = { x: i }; // expect-warning: heap: this record literal repeats in a loop, and nothing frees it
     let m = { "k": i }; // expect-warning: heap: this map literal repeats in a loop, and nothing frees it
-    let s = "n" + tostring(i); // expect-warning: heap: this string concatenation repeats in a loop, and nothing frees it // expect-warning: heap: the call to 'tostring' repeats in a loop, and nothing frees it
+    let s = "n" + i as str; // expect-warning: heap: this string concatenation repeats in a loop, and nothing frees it // expect-warning: heap: this conversion repeats in a loop, and nothing frees it
     let b = a + z; // expect-warning: heap: this array concatenation repeats in a loop, and nothing frees it
     let c = b[0:2]; // expect-warning: heap: this slice repeats in a loop, and nothing frees it
     let parts = "a,b".split(","); // expect-warning: heap: the call to '.split' repeats in a loop, and nothing frees it
@@ -72,7 +72,7 @@ def find(xs: [str], w: str) -> str? {
     foreach (x in xs) { if (x == w) { r = some(x) }; };
     r
 }
-for i in 0..2 { print(find(["p" + tostring(i)], "p0") != none); }
+for i in 0..2 { print(find(["p" + i as str], "p0") != none); }
 let re = regex.compile("[0-9]+")!;
 for i in 0..2 { print(regex.search(re, "ab 12") != none); } // expect-warning: heap: the call to 'regex.search' repeats in a loop, and nothing frees it
 
@@ -80,10 +80,10 @@ for i in 0..2 { print(regex.search(re, "ab 12") != none); } // expect-warning: h
 def fact(n: long) -> [long] {
     if (n == 0) { [1] } else { fact(n - 1) + [n] } // expect-warning: heap: this array literal repeats: 'fact' is recursive, and nothing frees it // expect-warning: heap: this array concatenation repeats: 'fact' is recursive, and nothing frees it // expect-warning: heap: this array literal repeats: 'fact' is recursive, and nothing frees it
 }
-def label(i: long) -> str { "#" + tostring(i) }
+def label(i: long) -> str { "#" + i as str }
 def inner() -> [long] { [7] }
 def outer() -> long { inner()[0] }
-def cb(x: long) -> str { tostring(x) } // expect-warning: heap: the call to 'tostring' repeats: 'cb' is used as a function value, and nothing frees it
+def cb(x: long) -> str { x as str } // expect-warning: heap: this conversion repeats: 'cb' is used as a function value, and nothing frees it
 print(fact(3));
 for i in 0..2 { print(label(i)); print(outer()); }
 let xs = [4, 5];

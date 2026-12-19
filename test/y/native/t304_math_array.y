@@ -53,10 +53,10 @@ print(math.fsum_kahan(big));
 // properties over a spread of values
 let xs: [float] = [];
 let j = 0;
-while (j < 50) { xs += (j - 25.0) * 0.5; j = j + 1; };
+while (j < 50) { xs += (j as float - 25.0) * 0.5; j = j + 1; };
 let mean = math.fmean(xs);
 let variance_ok = true;
 if (math.fvariance(xs) < 0.0) { variance_ok = false; };
 if (math.fmin_of(xs) >= math.fmax_of(xs)) { variance_ok = false; };
-if (math.fsum(xs) != mean * len(xs)) { variance_ok = false; };
+if (math.fsum(xs) != mean * len(xs) as float) { variance_ok = false; };
 print(variance_ok);

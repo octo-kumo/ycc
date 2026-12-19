@@ -26,6 +26,7 @@
 // machine with no X server at all, in seconds.
 
 import gfx;
+import { isqrt } from std.math;
 import scene;
 import test;
 
@@ -61,36 +62,36 @@ def check_layout() {
         && scene.FR_Y1 < scene.H && scene.CHK_Y0 + scene.CHK_H - 1 < scene.H
         && scene.DY + scene.DR < scene.H && scene.DX - scene.DX >= 0;
     test.ck("A02 every element box lies inside the frame", inside,
-       "plate x1=" + tostring(scene.PL_X1) + " frame x1=" + tostring(scene.FR_X1)
-       + " checker x1=" + tostring(scene.CHK_X0 + scene.CHK_W - 1)
-       + " disc bottom=" + tostring(scene.DY + scene.DR)
-       + " against " + tostring(scene.W) + "x" + tostring(scene.H));
+       "plate x1=" + scene.PL_X1 as str + " frame x1=" + scene.FR_X1 as str
+       + " checker x1=" + (scene.CHK_X0 + scene.CHK_W - 1) as str
+       + " disc bottom=" + (scene.DY + scene.DR) as str
+       + " against " + scene.W as str + "x" + scene.H as str);
 
     // Non-overlap, pairwise, on inclusive bounding boxes.  The line is upper
     // left, the disc lower left, and everything else is right of x=200.
     let line_disc = !(scene.LN_X1 >= scene.DX - scene.DR
                       && scene.LN_Y1 >= scene.DY - scene.DR);
     test.ck("A03 line and disc bounding boxes are disjoint", line_disc,
-       "line ends (" + tostring(scene.LN_X1) + "," + tostring(scene.LN_Y1)
-       + "), disc starts (" + tostring(scene.DX - scene.DR) + ","
-       + tostring(scene.DY - scene.DR) + ")");
+       "line ends (" + scene.LN_X1 as str + "," + scene.LN_Y1 as str
+       + "), disc starts (" + (scene.DX - scene.DR) as str + ","
+       + (scene.DY - scene.DR) as str + ")");
 
     let left_right = scene.LN_X1 < scene.PL_X0
         && scene.DX + scene.DR < scene.PL_X0;
     test.ck("A04 the two left-hand elements clear the right-hand column",
        left_right,
-       "right column starts at x=" + tostring(scene.PL_X0)
-       + "; line ends " + tostring(scene.LN_X1)
-       + ", disc ends " + tostring(scene.DX + scene.DR));
+       "right column starts at x=" + scene.PL_X0 as str
+       + "; line ends " + scene.LN_X1 as str
+       + ", disc ends " + (scene.DX + scene.DR) as str);
 
     // The three right-hand elements stack vertically, so they must not share a
     // row either.  plate 20..80, frame 100..200, checker 210..239.
     test.ck("A05 plate, frame and checker occupy disjoint row bands",
        scene.PL_Y1 < scene.FR_Y0 && scene.FR_Y1 < scene.CHK_Y0,
-       "plate " + tostring(scene.PL_Y0) + ".." + tostring(scene.PL_Y1)
-       + ", frame " + tostring(scene.FR_Y0) + ".." + tostring(scene.FR_Y1)
-       + ", checker " + tostring(scene.CHK_Y0) + ".."
-       + tostring(scene.CHK_Y0 + scene.CHK_H - 1));
+       "plate " + scene.PL_Y0 as str + ".." + scene.PL_Y1 as str
+       + ", frame " + scene.FR_Y0 as str + ".." + scene.FR_Y1 as str
+       + ", checker " + scene.CHK_Y0 as str + ".."
+       + (scene.CHK_Y0 + scene.CHK_H - 1) as str);
 
     test.ck_eq("A06 the disc does not touch the frame's bottom edge",
           scene.DY + scene.DR, 227);
@@ -99,8 +100,8 @@ def check_layout() {
     // clamped and its area would silently change.
     test.ck("A07 the disc is clear of the left edge",
        scene.DX - scene.DR > 0,
-       "disc spans x=" + tostring(scene.DX - scene.DR) + ".."
-       + tostring(scene.DX + scene.DR));
+       "disc spans x=" + (scene.DX - scene.DR) as str + ".."
+       + (scene.DX + scene.DR) as str);
 
     // Cell grid: 111x30 over 3-pixel cells is 37x10 exactly, with no partial
     // cell on the right or the bottom.  A partial cell would make the
@@ -280,8 +281,8 @@ def check_primitives() {
     test.ck("C12 on-cells never exceed the total cell count",
        scene.elems[4].px
            <= scene.checker_cells_expect(scene.CHK_COLS, scene.CHK_ROWS),
-       "on " + tostring(scene.elems[4].px) + " of "
-       + tostring(scene.checker_cells_expect(scene.CHK_COLS, scene.CHK_ROWS)));
+       "on " + scene.elems[4].px as str + " of "
+       + scene.checker_cells_expect(scene.CHK_COLS, scene.CHK_ROWS) as str);
 }
 
 // ─────────────────────────────────────────────────────────────── group D --
@@ -307,11 +308,11 @@ def check_disc() {
     let hi = (scene.DR * scene.DR * 3141593 + 2 * scene.DR * 3141593) / 1000000;
     test.ck("D03 area lies within Gauss's perimeter bound",
        scene.elems[1].px >= lo && scene.elems[1].px <= hi,
-       "area " + tostring(scene.elems[1].px) + ", pi*r^2/1000 = "
-       + tostring(approx) + ", bound 2*pi*r/1000 = " + tostring(perim)
-       + ", so " + tostring(lo) + ".." + tostring(hi));
+       "area " + scene.elems[1].px as str + ", pi*r^2/1000 = "
+       + approx as str + ", bound 2*pi*r/1000 = " + perim as str
+       + ", so " + lo as str + ".." + hi as str);
     test.ck("D04 the perimeter bound is not vacuous (it has width)",
-       hi > lo, "bound spans " + tostring(hi - lo) + " pixels");
+       hi > lo, "bound spans " + (hi - lo) as str + " pixels");
 
     // Per-column heights, read out of the finished image by counting the disc's
     // colour in each column.  This is (c): a measurement of the picture, not a
@@ -428,8 +429,8 @@ def check_image() {
           on + off, scene.CHK_W * scene.CHK_H);
     test.ck("E07 on-cells and off-cells are within one cell of each other",
        (on - off) * (on - off) <= 81,
-       "on " + tostring(on) + ", off " + tostring(off)
-       + ", differ by " + tostring((on - off) / 9) + " cells");
+       "on " + on as str + ", off " + off as str
+       + ", differ by " + ((on - off) / 9) as str + " cells");
 
     // Nothing was clipped: the primitives write outside the buffer only if the
     // caller asked for it, and the layout provably does not.
@@ -450,7 +451,7 @@ def check_image() {
     test.ck_eq("E14 nonzero + black = the whole frame",
           gfx.st.nonzero + black, w * h);
     test.ck("E15 the image is not blank", gfx.st.nonzero > 0,
-       "nonzero " + tostring(gfx.st.nonzero) + " of " + tostring(w * h));
+       "nonzero " + gfx.st.nonzero as str + " of " + (w * h) as str);
 
     // The channel sums must agree with each other.  The gradient alone puts
     // sum_b at 255/2 per pixel (x+y averages (w-1+h-1)/2), and sum_r and sum_g
@@ -466,10 +467,10 @@ def check_image() {
           gfx.st.sum_all, gfx.st.sum_r + gfx.st.sum_g + gfx.st.sum_b);
     test.ck("E17 the scene's red total is below the pure gradient's",
        gfx.st.sum_r < 255 * w * h / 2,
-       "sum_r " + tostring(gfx.st.sum_r) + " < "
-       + tostring(255 * w * h / 2));
+       "sum_r " + gfx.st.sum_r as str + " < "
+       + (255 * w * h / 2) as str);
     test.ck("E18 the scene's green total is below the pure gradient's",
-       gfx.st.sum_g < 255 * w * h / 2, "sum_g " + tostring(gfx.st.sum_g));
+       gfx.st.sum_g < 255 * w * h / 2, "sum_g " + gfx.st.sum_g as str);
     // No direction is claimed for blue.  An earlier version of this check
     // asserted the same "below" as red and green and was wrong: the checker's
     // lit cells are 0x00FFFF, whose blue channel is 255 -- the maximum -- so
@@ -477,8 +478,8 @@ def check_image() {
     // and useful statement.
     test.ck("E19 the scene's blue total differs from the pure gradient's",
        gfx.st.sum_b != 255 * w * h / 2,
-       "sum_b " + tostring(gfx.st.sum_b) + " against a gradient total of "
-       + tostring(255 * w * h / 2) + " -- raised, because the checker's lit "
+       "sum_b " + gfx.st.sum_b as str + " against a gradient total of "
+       + (255 * w * h / 2) as str + " -- raised, because the checker's lit "
        + "cells are 0x00FFFF and their blue channel is 255");
 }
 
@@ -613,9 +614,9 @@ def check_edges() {
 
     // A frame smaller than 2x2 degenerates but must still terminate.
     test.ck("G10 a 1x1 frame draws one pixel", gfx.stroke_rect(9, 9, 9, 9, 0xFF00FF) == 1,
-       "got " + tostring(gfx.stroke_rect(9, 9, 9, 9, 0xFF00FF)));
+       "got " + gfx.stroke_rect(9, 9, 9, 9, 0xFF00FF) as str);
     test.ck("G11 a 2x2 frame draws 4 pixels", gfx.stroke_rect(11, 11, 12, 12, 0xFF00FF) == 4,
-       "got " + tostring(gfx.stroke_rect(11, 11, 12, 12, 0xFF00FF)));
+       "got " + gfx.stroke_rect(11, 11, 12, 12, 0xFF00FF) as str);
 
     // Out-of-bounds reads return the sentinel rather than trapping.
     test.ck_eq("G12 reading outside the buffer returns -1", gfx.get(-1, 0), 0 - 1);
@@ -636,23 +637,23 @@ def check_edges() {
 
     // isqrt, which the disc's closed form depends on.  Checked against squares
     // whose roots are exact, and against the defining inequality.
-    test.ck_eq("G16 isqrt(0)", gfx.isqrt(0), 0);
-    test.ck_eq("G17 isqrt(1)", gfx.isqrt(1), 1);
-    test.ck_eq("G18 isqrt(52*52)", gfx.isqrt(52 * 52), 52);
-    test.ck_eq("G19 isqrt(320*240)", gfx.isqrt(320 * 240), 277);
+    test.ck_eq("G16 isqrt(0)", isqrt(0), 0);
+    test.ck_eq("G17 isqrt(1)", isqrt(1), 1);
+    test.ck_eq("G18 isqrt(52*52)", isqrt(52 * 52), 52);
+    test.ck_eq("G19 isqrt(320*240)", isqrt(320 * 240), 277);
     let bad = 0;
     let v = 0;
     while (v < 3000) {
-        let r = gfx.isqrt(v);
+        let r = isqrt(v);
         if (r * r > v || (r + 1) * (r + 1) <= v) { bad = bad + 1 };
         v = v + 1;
     };
     test.ck_eq("G20 isqrt is floor(sqrt) for all 3000 values tried", bad, 0);
 
     // clamp helpers
-    test.ck_eq("G21 iclamp clamps low", gfx.iclamp(0 - 5, 0, 10), 0);
-    test.ck_eq("G22 iclamp clamps high", gfx.iclamp(99, 0, 10), 10);
-    test.ck_eq("G23 iclamp passes the middle through", gfx.iclamp(5, 0, 10), 5);
+    test.ck_eq("G21 iclamp clamps low", clamp(0 - 5, 0, 10), 0);
+    test.ck_eq("G22 iclamp clamps high", clamp(99, 0, 10), 10);
+    test.ck_eq("G23 iclamp passes the middle through", clamp(5, 0, 10), 5);
 }
 
 // ─────────────────────────────────────────────────────────────── group H --
@@ -678,8 +679,8 @@ let LINECOL = 16711680;          // 0xFF0000, not used by the scene
 
 // check a line from (x0,y0) to (x1,y1) pixel by pixel against the closed form
 def check_line_shape(tag: str, x0: long, y0: long, x1: long, y1: long) {
-    let dx = gfx.imax(x0 - x1, x1 - x0);
-    let dy = gfx.imax(y0 - y1, y1 - y0);
+    let dx = abs(x0 - x1);
+    let dy = abs(y0 - y1);
     let sx = if x0 < x1 { 1 } else { 0 - 1 };
     let sy = if y0 < y1 { 1 } else { 0 - 1 };
 
@@ -690,8 +691,8 @@ def check_line_shape(tag: str, x0: long, y0: long, x1: long, y1: long) {
     // the other 50 spurious.  That was this test's bug, not the renderer's, and
     // it is the third time in this file that a plausible assumption about which
     // axis dominates has been wrong.
-    let mx = gfx.imax(dx, dy);
-    let mn = gfx.imin(dx, dy);
+    let mx = max(dx, dy);
+    let mn = min(dx, dy);
     let x_major = dx >= dy;
     let half = mx / 2;
 
@@ -712,8 +713,8 @@ def check_line_shape(tag: str, x0: long, y0: long, x1: long, y1: long) {
         if (gfx.get(ex, ey) != LINECOL) {
             bad = bad + 1;
             if (bad_list == "") {
-                bad_list = " first miss at step " + tostring(i) + ", expected ("
-                    + tostring(ex) + "," + tostring(ey) + ")"
+                bad_list = " first miss at step " + i as str + ", expected ("
+                    + ex as str + "," + ey as str + ")"
             }
         };
         i = i + 1
@@ -749,8 +750,8 @@ def check_line_shape(tag: str, x0: long, y0: long, x1: long, y1: long) {
         y = y + 1
     };
     test.ck(tag, bad == 0 && extra == 0,
-       tostring(bad) + " predicted pixel(s) missing" + bad_list + ", "
-       + tostring(extra) + " unexpected pixel(s), over " + tostring(mx + 1)
+       bad as str + " predicted pixel(s) missing" + bad_list + ", "
+       + extra as str + " unexpected pixel(s), over " + (mx + 1) as str
        + " steps");
 };
 

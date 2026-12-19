@@ -92,6 +92,8 @@ Call expression, including the desugared forms of `join`, `lock`, `spawn { ... }
 |---|---|---|
 | `callee` | `Node` | The called expression. |
 | `args` | `[Node]` | Call arguments, in source order. |
+| `names` | `[str]` | See the node description. |
+| `order` | `[long]` | See the node description. |
 
 ### `Decl`
 

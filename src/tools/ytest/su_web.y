@@ -90,7 +90,7 @@ def driver_case() {
     let wasm = yt.tmp("w001");
     let c = compile([], DIR + "/w001_hello.y", wasm);
     if (c.code != 0) {
-        yt.fail("driver writes a module", "compile exit " + tostring(c.code) + ": " + yt.clip(c.out, 300));
+        yt.fail("driver writes a module", "compile exit " + c.code as str + ": " + yt.clip(c.out, 300));
         return;
     };
     yt.check("driver writes a module", fs.is_file(wasm) && yt.size(wasm) > 8,
@@ -100,43 +100,43 @@ def driver_case() {
         "the module does not carry the yweb section");
     let v = validate(wasm);
     yt.check("node yhost.js validate accepts the module", v.code == 0 && v.out.contains("ok abi=1"),
-        "exit=" + tostring(v.code) + " " + yt.clip(v.out, 300));
+        "exit=" + v.code as str + " " + yt.clip(v.out, 300));
 };
 
 def hello_case() {
     let wasm = yt.tmp("w001z");
     let c = compile([], DIR + "/w001_hello.y", wasm);
     if (c.code != 0) {
-        yt.fail("w001_hello runs", "compile exit " + tostring(c.code) + ": " + yt.clip(c.out, 300));
+        yt.fail("w001_hello runs", "compile exit " + c.code as str + ": " + yt.clip(c.out, 300));
         return;
     };
     let r = node_run(wasm, [], []);
     yt.check("w001_hello runs", r.code == 0 && r.out == expected("w001_hello"),
-        "exit=" + tostring(r.code) + " out='" + yt.clip(r.out, 200) + "' want='" + expected("w001_hello") + "'");
+        "exit=" + r.code as str + " out='" + yt.clip(r.out, 200) + "' want='" + expected("w001_hello") + "'");
 };
 
 def args_case() {
     let wasm = yt.tmp("w002");
     let c = compile([], DIR + "/w002_args_env.y", wasm);
     if (c.code != 0) {
-        yt.fail("w002 argv and env", "compile exit " + tostring(c.code) + ": " + yt.clip(c.out, 300));
+        yt.fail("w002 argv and env", "compile exit " + c.code as str + ": " + yt.clip(c.out, 300));
         return;
     };
     let r = node_run(wasm, read_words("w002_args_env", ".args"), fixture_env("w002_args_env"));
     yt.check("w002 argv and env", r.code == 0 && r.out == expected("w002_args_env"),
-        "exit=" + tostring(r.code) + " out='" + yt.clip(r.out, 200) + "'");
+        "exit=" + r.code as str + " out='" + yt.clip(r.out, 200) + "'");
 };
 
 def exit_case() {
     let wasm = yt.tmp("w003");
     let c = compile([], DIR + "/w003_exit.y", wasm);
     if (c.code != 0) {
-        yt.fail("exit(7) is status 7", "compile exit " + tostring(c.code) + ": " + yt.clip(c.out, 300));
+        yt.fail("exit(7) is status 7", "compile exit " + c.code as str + ": " + yt.clip(c.out, 300));
         return;
     };
     let r = node_run(wasm, [], []);
     yt.check("exit(7) is status 7", r.code == 7 && r.out == expected("w003_exit"),
-        "exit=" + tostring(r.code) + " out='" + yt.clip(r.out, 200) + "'");
+        "exit=" + r.code as str + " out='" + yt.clip(r.out, 200) + "'");
 };
 
 
@@ -148,7 +148,7 @@ def refuses(name: str, flags: [str], want: str) {
     c.mem_kb = yc.PROG_MEM_KB;
     let r = yt.run(c);
     yt.check("refusal: " + name, r.code != 0 && r.out.contains(want),
-        "exit=" + tostring(r.code) + " out='" + yt.clip(r.out, 240) + "' want '" + want + "'");
+        "exit=" + r.code as str + " out='" + yt.clip(r.out, 240) + "' want '" + want + "'");
 };
 
 def refusal_case() {
@@ -170,7 +170,7 @@ def wat_case() {
     let t = "";
     if (c.code == 0 && fs.exists(out)) { t = yt.read(out); };
     yt.check("--emit=wat writes a listing", c.code == 0 && t.contains("(module") && t.contains("yweb"),
-        "exit=" + tostring(c.code) + " '" + yt.clip(t, 160) + "'");
+        "exit=" + c.code as str + " '" + yt.clip(t, 160) + "'");
 };
 
 
@@ -192,7 +192,7 @@ def page_case() {
         if (html.contains("src=\"page.js\"")) { ok = false; why += "still loads page.js "; };
     };
     yt.check("a web compile writes the page and the module", ok,
-        "exit=" + tostring(c.code) + " " + why + yt.clip(c.out, 200));
+        "exit=" + c.code as str + " " + why + yt.clip(c.out, 200));
     let chk = yt.cmd([NODE, "--check", yc.ROOT + "/src/web/page.js"]);
     chk.cwd = yc.ROOT;
     chk.merge = true;
@@ -215,7 +215,7 @@ def failure_case() {
     let r1 = yt.run(no_node);
     yt.check("no node is a clear message",
         r1.code == 1 && r1.out.contains("ycc: running a web program needs node ≥ 22 (set NODE=/path/to/node)"),
-        "exit=" + tostring(r1.code) + ": " + yt.clip(r1.out, 240));
+        "exit=" + r1.code as str + ": " + yt.clip(r1.out, 240));
     let no_tmp = yt.cmd(base);
     no_tmp.cwd = yc.ROOT;
     no_tmp.merge = true;
@@ -224,7 +224,7 @@ def failure_case() {
     let r2 = yt.run(no_tmp);
     yt.check("a missing TMPDIR is a clear message",
         r2.code == 1 && r2.out.contains("ycc: cannot make a temporary directory for the web run"),
-        "exit=" + tostring(r2.code) + ": " + yt.clip(r2.out, 240));
+        "exit=" + r2.code as str + ": " + yt.clip(r2.out, 240));
     let dir = yt.tmp_dir("sitefail");
     let no_host = yt.cmd([webcc(), "--target=web", "-o", dir, DIR + "/w001_hello.y"]);
     no_host.cwd = yc.ROOT;
@@ -234,13 +234,13 @@ def failure_case() {
     let r3 = yt.run(no_host);
     yt.check("a missing page host is a clear message",
         r3.code == 1 && r3.out.contains("ycc: cannot find src/web/yhost.js to write the page"),
-        "exit=" + tostring(r3.code) + ": " + yt.clip(r3.out, 240));
+        "exit=" + r3.code as str + ": " + yt.clip(r3.out, 240));
     // a directory where the module file must go makes the write fail
     fs.make_dirs(dir + "/w001_hello.wasm");
     let bad = compile_page([], DIR + "/w001_hello.y", dir);
     yt.check("a page write failure is a clear message",
         bad.code == 1 && bad.out.contains("ycc: writing the page under '" + dir + "' failed"),
-        "exit=" + tostring(bad.code) + ": " + yt.clip(bad.out, 240));
+        "exit=" + bad.code as str + ": " + yt.clip(bad.out, 240));
     fs.remove_all(dir);
 };
 
@@ -254,9 +254,9 @@ def pack_view(path: str) -> PackView {
     // the count is itself a pack_put field: "len:digits"
     let a = p;
     while (p < len(t) && t[p] != 58) { p++; };
-    let cl = t[a:p].tolong();
+    let cl = (t[a:p] to long);
     p++;
-    let n = t[p:p + (if (cl == none) { 0 } else { cl! })].tolong();
+    let n = (t[p:p + (if (cl == none) { 0 } else { cl! })] to long);
     p += (if (cl == none) { 0 } else { cl! });
     let names: [str] = [];
     let data: [str] = [];
@@ -264,13 +264,13 @@ def pack_view(path: str) -> PackView {
     while (i < (if (n == none) { 0 } else { n! })) {
         a = p;
         while (p < len(t) && t[p] != 58) { p++; };
-        let nl = t[a:p].tolong();
+        let nl = (t[a:p] to long);
         p++;
         let name = t[p:p + (if (nl == none) { 0 } else { nl! })];
         p += (if (nl == none) { 0 } else { nl! });
         a = p;
         while (p < len(t) && t[p] != 58) { p++; };
-        let dl = t[a:p].tolong();
+        let dl = (t[a:p] to long);
         p++;
         let d = t[p:p + (if (dl == none) { 0 } else { dl! })];
         p += (if (dl == none) { 0 } else { dl! });
@@ -297,7 +297,7 @@ def pack_same_case() {
     let ra = yt.run(a);
     let rb = yt.run(b);
     let ok = ra.code == 0 && rb.code == 0;
-    let why = "new=" + tostring(ra.code) + " old=" + tostring(rb.code) + " " + yt.clip(ra.out + rb.out, 200);
+    let why = "new=" + ra.code as str + " old=" + rb.code as str + " " + yt.clip(ra.out + rb.out, 200);
     if (ok) {
         let np = pack_view(d + "/new.pack");
         let op = pack_view(d + "/old.pack");
@@ -343,7 +343,7 @@ def host_case() {
     c.mem_kb = yc.PROG_MEM_KB;
     let r = yt.run(c);
     yt.check("node yhost.js selftest", r.code == 0 && r.out.contains("selftest: ok"),
-        "exit=" + tostring(r.code) + " " + yt.clip(r.out, 300));
+        "exit=" + r.code as str + " " + yt.clip(r.out, 300));
 };
 
 def options_case() {
@@ -353,7 +353,7 @@ def options_case() {
     let out = "";
     if (c.code == 0) { r = node_run(wasm, [], []); out = r.out; };
     yt.check("--web=stack runs", c.code == 0 && r.code == 0 && out == expected("w001_hello"),
-        "compile=" + tostring(c.code) + " run=" + tostring(r.code) + " out='" + yt.clip(out, 160) + "'");
+        "compile=" + c.code as str + " run=" + r.code as str + " out='" + yt.clip(out, 160) + "'");
     let text = "";
     if (fs.exists(wasm)) { text = from_bytes(yt.bytes_of(wasm)); };
     yt.check("--web=stack reaches the yweb section", text.contains("stack_hi=1048576"),
@@ -392,7 +392,7 @@ def parity_case() {
         cb.mem_kb = yc.PROG_MEM_KB;
         let ra = yt.run(ca);
         let rb = yt.run(cb);
-        if (ra.code != 0 || rb.code != 0) { all = false; why = n + ": exits " + tostring(ra.code) + "/" + tostring(rb.code); }
+        if (ra.code != 0 || rb.code != 0) { all = false; why = n + ": exits " + ra.code as str + "/" + rb.code as str; }
         else if (!yt.same_file(a, b)) { all = false; why = n + ": modules differ"; };
     };
     yt.check("cycc and ycc emit identical modules", all, why);
@@ -419,7 +419,7 @@ def forms_case() {
             forms += 1;
             let rest = l[5:];
             let sp = rest.index_of(" ");
-            let n = rest[0:sp].tolong();
+            let n = (rest[0:sp] to long);
             if (n == none || n! != want) { bad += "form numbering at '" + l + "'"; };
             want += 1;
             if (l.contains(": error:")) { bad += l; };
@@ -429,7 +429,7 @@ def forms_case() {
         };
     };
     yt.check("web-forms: every IR form lowers", r.code == 0 && forms > 100 && texts > 0 && bad.length == 0,
-        "exit=" + tostring(r.code) + " forms=" + tostring(forms) + " texts=" + tostring(texts) + " " + yt.clip(join(bad, "; "), 400));
+        "exit=" + r.code as str + " forms=" + forms as str + " texts=" + texts as str + " " + yt.clip(join(bad, "; "), 400));
 };
 
 // ── web-census: the std pack and the compiler itself lower ──────────────
@@ -444,7 +444,7 @@ def census_case() {
     let mods = [d + "/std.y", yc.ROOT + "/src/y/ycc.y"];
     let i = 0;
     foreach (f in mods) {
-        let wasm = d + "/c" + tostring(i) + ".wasm";
+        let wasm = d + "/c" + i as str + ".wasm";
         let c = compile(["--gc=auto"], f, wasm);
         i += 1;
         if (c.code != 0 || c.out.contains("unsupported instruction")
@@ -527,7 +527,7 @@ def nfixture(file: str, base: str) -> void {
     if (o.code == want_ec && o.out == want) {
         yt.pass(base);
     } else {
-        yt.fail(base, "exit=" + tostring(o.code) + " (want " + tostring(want_ec) + "), diff: " + yt.first_diff(want, o.out));
+        yt.fail(base, "exit=" + o.code as str + " (want " + want_ec as str + "), diff: " + yt.first_diff(want, o.out));
     };
 };
 
@@ -620,7 +620,7 @@ def compiler_case() {
     let out = if (same) { yc.run_bin(d + "/hello", [], "", 10).out } else { "" };
     yt.check("the compiler under Node emits the native ELF byte for byte",
         same && out == "hello from wasm ycc\n",
-        "wasm=" + tostring(r.code) + " native=" + tostring(nr.code) + " same=" + tostring(same)
+        "wasm=" + r.code as str + " native=" + nr.code as str + " same=" + same as str
             + " out='" + yt.clip(out, 120) + "' " + yt.clip(r.out + nr.out, 200));
     fs.remove_all(d);
 };
@@ -685,7 +685,7 @@ def web_fixture(name: str) {
     if (o.code == want_ec && o.out == want) {
         yt.pass(name);
     } else {
-        yt.fail(name, "exit=" + tostring(o.code) + " (want " + tostring(want_ec) + "), diff: " + yt.first_diff(want, o.out));
+        yt.fail(name, "exit=" + o.code as str + " (want " + want_ec as str + "), diff: " + yt.first_diff(want, o.out));
     };
 };
 
@@ -719,9 +719,9 @@ def debug_case() {
         c1.code == 0 && t0.contains("yweb") && !t0.contains("ysrc=1")
             && t1.contains("ysrc=1") && t1.contains("w001_hello.y:")
             && t1.contains("name"),
-        "exit=" + tostring(c1.code) + " plain has ysrc=" + tostring(t0.contains("ysrc=1"))
-            + " debug has ysrc=" + tostring(t1.contains("ysrc=1"))
-            + " file=" + tostring(t1.contains("w001_hello.y:")));
+        "exit=" + c1.code as str + " plain has ysrc=" + t0.contains("ysrc=1") as str
+            + " debug has ysrc=" + t1.contains("ysrc=1") as str
+            + " file=" + t1.contains("w001_hello.y:") as str);
     let v = validate(dbg);
     yt.check("-g module validates", v.code == 0 && v.out.contains("ok abi=1"), yt.clip(v.out, 200));
 };

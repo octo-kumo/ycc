@@ -7,8 +7,8 @@ def half(c: bool) { if (c) { return 1; }; 2.5 };
 print(half(true));          // 1.000000
 print(half(false));         // 2.500000
 
-// a byte trailing value: the long a `return` gives is masked
-def low(c: bool) { let z: byte = 7; if (c) { return 300; }; z };
+// a byte trailing value: the other arm must narrow explicitly
+def low(c: bool) { let z: byte = 7; if (c) { return 300 as byte; }; z };
 print(low(true));           // 44
 print(low(false));          // 7
 
@@ -47,7 +47,7 @@ def b1(n: long) -> float { a1(n) * 2.0 };
 print(b1(2));               // 2.000000
 
 // a function literal, and a closure capturing a float
-let lit = def(x: long) { let r = x * 0.5; r };
+let lit = def(x: long) { let r = x as float * 0.5; r };
 print(lit(3));              // 1.500000
 def outer() {
     let k = 2.0;

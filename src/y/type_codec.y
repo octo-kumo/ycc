@@ -20,7 +20,7 @@
         encode += "if (t.k == K." + parts[1] + ") { out += \"" + parts[0] + "\";";
         decode += "if (c == \"" + parts[0] + "\") {";
         let fields = "k: K." + parts[1];
-        if (len(parts) > 2) { encode += "let n: " + parts[2] + " = t;"; };
+        if (len(parts) > 2) { encode += "let n = t as " + parts[2] + ";"; };
         for i in 3..len(parts) {
             let field = parts[i].split(":");
             let key = field[0];
@@ -32,11 +32,11 @@
             else if (kind == "types") { put = "tcode_list(out, " + value + ")"; get = "tdecode_list(cur)"; }
             else if (kind == "strings") { put = "pack_strs(out, " + value + ")"; get = "pack_get_strs(cur)"; }
             else if (kind == "string") { put = "pack_put(out, " + value + ")"; get = "pack_get(cur)"; }
-            else if (kind == "number") { put = "pack_put(out, tostring(" + value + "))"; get = "pack_num(cur)"; }
+            else if (kind == "number") { put = "pack_put(out, " + value + " as str)"; get = "pack_num(cur)"; }
             else {
-                put = "out += " + (kind == "digit" ? "tostring(" + value + ")" :
+                put = "out += " + (kind == "digit" ? value + " as str" :
                     "(" + value + " ? \"" + (kind == "sign" ? "s" : "b") + "\" : \"" + (kind == "sign" ? "u" : "l") + "\")");
-                get = kind == "digit" ? "tolong(cur.s[cur.p:cur.p+1])!" : "cur.s[cur.p:cur.p+1] == \"" + (kind == "sign" ? "s" : "b") + "\"";
+                get = kind == "digit" ? "(cur.s[cur.p:cur.p+1] to long)!" : "cur.s[cur.p:cur.p+1] == \"" + (kind == "sign" ? "s" : "b") + "\"";
             };
             encode += put + ";";
             decode += "let " + key + " = " + get + ";";

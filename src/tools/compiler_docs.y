@@ -279,10 +279,10 @@ def ir_md() -> str {
     };
     out += "\n`w` is one numeric word and `l` is one interned label id.\n\n" +
         "## From packed words to a listing\n\n" +
-        "`mov $1, %rax` is one `F_MOV_I_R` item, form id " + tostring(movid) + ".\n" +
+        "`mov $1, %rax` is one `F_MOV_I_R` item, form id " + movid as str + ".\n" +
         "Its eight words are:\n\n" +
         "```text\n" +
-        "[" + tostring(movid) + ", 1, 0, 64, 0, 0, 0, 0]\n" +
+        "[" + movid as str + ", 1, 0, 64, 0, 0, 0, 0]\n" +
         " |  |  |   |\n" +
         " |  |  |   +-- REG width (64 bits)\n" +
         " |  |  +------ REG number (0 = %rax)\n" +
@@ -303,7 +303,7 @@ def ir_md() -> str {
             ops += "`" + op + "`";
             wire += operand_wire(op);
         };
-        out += "| " + tostring(i) + " | `F_" + fr.name + "` | `" + fr.mnemonic + "` | " +
+        out += "| " + i as str + " | `F_" + fr.name + "` | `" + fr.mnemonic + "` | " +
             join(ops, ", ") + " | `" + wire + "` |\n";
     };
     out

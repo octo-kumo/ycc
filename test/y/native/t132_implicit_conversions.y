@@ -1,7 +1,6 @@
-// The implicit numeric conversions happen wherever a value is stored under
-// a declared type: long/byte -> float converts, long -> byte keeps the low
-// 8 bits. Every store path, with the expected value alongside.
-let b: byte = 258;
+// Lossless conversions and fitting constants need no cast. Narrowing is
+// explicit at every store, including arguments, array elements and returns.
+let b = 258 as byte;
 print(b);                           // 2
 let f: float = 'A';
 print(f);                           // 65.000000
@@ -11,12 +10,12 @@ def h(x: float) -> float { x };
 print(h(2));                        // 2.000000
 print(h('A'));                     // 65.000000
 def hb(x: byte) -> long { x + 0 };
-print(hb(300));                     // 44
+print(hb(300 as byte));             // 44
 let arr: [byte] = ['a', 'b'];
-arr[0] = 300;
+arr[0] = 300 as byte;
 print(arr[0]);                      // 44 (packed store)
 let fb: [byte; 2] = ['a'; 2];
-fb[1] = 258;
+fb[1] = 258 as byte;
 print(fb[1]);                       // 2
 let bb: byte = 'A';
 let lf: float = bb;
@@ -27,9 +26,9 @@ let fx: float = 0.5;
 fx = 'B';
 print(fx);                          // 66.000000
 let by: byte = 'z';
-by = 513;
+by = 513 as byte;
 print(by);                          // 1
-def tsum(n: long, s: float) -> float { if (n == 0) { s } else { self(n - 1, n) } };
+def tsum(n: long, s: float) -> float { if (n == 0) { s } else { self(n - 1, n as float) } };
 print(tsum(3, 0.5));                // 1.000000 (tail self call)
 def depth(n: long) -> float { if (n == 0) { return 0; }; 1.5 + self(n - 1) };
 print(depth(2));                    // 3.000000
@@ -48,38 +47,38 @@ print(pa[0]);                       // 2.000000 (prepend)
 print(pa[1]);                       // 1.000000 (push)
 let fl: [float] = [0.5];
 let lo = [7, 8];
-let cat = fl + lo;
-print(cat[2]);                      // 8.000000 ([float] + [long])
+let cat = fl + lo.map((n) => n as float);
+print(cat[2]);                      // 8.000000
 let lb: [long] = [1];
 let bs1: [byte] = ['a'];
 let cat2 = lb + bs1;
 print(cat2[1]);                     // 97 ([long] + [byte])
-let cat3 = bs1 + lo;
-print(cat3[2]);                     // 8 ([byte] + [long] packs)
+let cat3 = bs1 + lo.map((n) => n as byte);
+print(cat3[2]);                     // 8
 print(len(cat3));                   // 3
 let cons = 3 :: fl;
 print(cons[0]);                     // 3.000000
 let fa: [float] = [0.5];
-fa += lo;
-print(fa[2]);                       // 8.000000 ([float] += [long])
+fa += lo.map((n) => n as float);
+print(fa[2]);                       // 8.000000
 let bt: byte = 255;
 bt++;
 print(bt);                          // 0
 let pre = ++bt;
 print(pre);                         // 1
-let bv = { bt += 300 };
+let bv = { bt += 300 as byte };
 print(bv);                          // 45 (the value stored)
 print(bt);                          // 45
 def r1() -> float { return 3; };
 print(r1());                        // 3.000000
 def r2(c: bool) -> float { if (c) { 1 } else { 2 } };
 print(r2(false));                   // 2.000000
-def rb() -> byte { 300 };
+def rb() -> byte { 300 as byte };
 print(rb());                        // 44
-let nb: byte = -1;
+let nb = -1 as byte;
 print(nb);                          // 255
 let ub: byte = 'a';
-let ng: byte = -ub;
+let ng = -ub as byte;
 print(ng);                          // 159
 print(-ub);                         // -97 (negation is long arithmetic)
 print(1 < 2.5);                     // true
@@ -111,7 +110,7 @@ print(fx2[1]);                      // 2.000000 (fixed literal adopts)
 let fr: [float] = [5; 3];
 print(fr[2]);                       // 5.000000 ([v; n] adopts)
 let bs: [byte] = [];
-bs += [104, 300];
+bs += [104b, 300 as byte];
 print(bs[1]);                       // 44 (+= packs)
 let m: { str => float } = {};
 m["a"] = 3;

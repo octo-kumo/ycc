@@ -13,9 +13,9 @@ def cstr_at(a: long) -> str {
 
 def run_child() -> void {
 let av = argv();
-puts("argc " + tostring(len(av)) + "\n");
+puts("argc " + len(av) as str + "\n");
 let i = 0;
-while (i < len(av)) { puts("argv " + tostring(i) + " " + av[i] + "\n"); i = i + 1; };
+while (i < len(av)) { puts("argv " + i as str + " " + av[i] + "\n"); i = i + 1; };
 
 // the environment: scan the stack words above a local for pointers to NAME=value
 def local_addr() -> long { let probe = 0; ptr_addr(&probe) };
@@ -32,7 +32,7 @@ while (base + k * 8 < 100663296 + 4096 - 16) {
     };
     k = k + 1;
 };
-puts("env entries " + tostring(found) + "\n");
+puts("env entries " + found as str + "\n");
 
 if (len(av) >= 4) {
     let a = av[2];

@@ -46,6 +46,8 @@ const D_PARAM = 4;
 const D_TYPE = 5;
 const D_IMPORT = 6;
 const D_SELF = 7;
+const D_SELECTED = 8;
+const D_METHOD = 9;
 
 type IdxDecl = {
     name: str,
@@ -80,6 +82,7 @@ type IdxDecl = {
 type FileIdx = {
     path: str,
     decls: [IdxDecl],
+    imports: { str => ImportSpec },
     // Every scope in the file, innermost last: the stack of open braces with
     // the position each block opened at. Packed like `scope_start`, and in the
     // same 0-based LSP convention -- a packed position is only comparable with
@@ -299,11 +302,25 @@ def maybe_param(sps: [Span], src: str, i: long) -> bool {
     out
 }
 
+// The two named receiver spellings are `T` and `module.T`. A function
+// literal has no identifier and second parameter list after its `)`.
+def method_name_span(sps: [Span], src: str, i: long) -> long {
+    if (i < 0 || i + 7 >= len(sps) || !is_char(sps[i + 1], src, CH_LP) ||
+        scan_word(src, sps[i]) != "def" || sps[i + 2].kind != scan.K_ident ||
+        !is_char(sps[i + 3], src, ':')) { return -1; };
+    let j = i + 5;
+    if (is_char(sps[j], src, '.')) { j += 2; };
+    if (j + 2 >= len(sps) || !is_char(sps[j], src, CH_RP) ||
+        sps[j + 1].kind != scan.K_ident || !is_char(sps[j + 2], src, CH_LP)) { return -1; };
+    j + 1
+}
+
 def index_src(src: str, path: str) -> FileIdx {
     let d = pos.doc_of(src);
     let r = scan.scan_full(src);
     let sps = r.spans;
     let decls: [IdxDecl] = [];
+    let imports: { str => ImportSpec } = {};
     // the stack of open scopes, each a packed position
     let opens: [long] = [];
     // and, as each one closes, where it closed: see FileIdx.closed
@@ -372,7 +389,9 @@ def index_src(src: str, path: str) -> FileIdx {
             let w = scan_word(src, s);
             if (w == "def") {
                 pending_params = [];
-                let dd = decl_after(sps, src, i, path, D_DEF, depth, opens, d);
+                let mi = method_name_span(sps, src, i);
+                let dd = if (mi >= 0) { decl_after(sps, src, mi - 1, path, D_METHOD, depth, opens, d) }
+                    else { decl_after(sps, src, i, path, D_DEF, depth, opens, d) };
                 if (is_some(dd)) {
                     let one = dd !;
                     one.doc = doc_above(src, s.line - 1, d);
@@ -399,13 +418,18 @@ def index_src(src: str, path: str) -> FileIdx {
                     i = i + 2;
                 } else { i = i + 1; }
             } else if (w == "import") {
-                let dd = decl_after(sps, src, i, path, D_IMPORT, depth, opens, d);
-                if is_some(dd) {
-                    let one = dd !;
-                    one.detail = import_target(sps, src, i);
-                    decls += one;
-                    i = i + 2;
-                } else { i = i + 1; }
+                let imp = scan.scan_import(src, sps, i);
+                if (imp.spec.error == "") {
+                    foreach (item in imp.spec.items) {
+                        let a = pos.doc_to_lsp(d, s.line, s.col + item.col - 1);
+                        let kind = if (item.member == "") { D_IMPORT } else { D_SELECTED };
+                        imports[item.local] = imp.spec;
+                        decls += { name: item.local, kind: kind, file: path, line: a.line, ch: a.character,
+                            end_line: a.line, end_ch: a.character + len(item.local), detail: imp.spec.path,
+                            doc: "", depth: depth, scope_start: -1, scope_end: -1, order: i };
+                    };
+                };
+                i = imp.next;
             } else if (w == "def" || w == "fn") {
                 i = i + 1;
             } else {
@@ -457,7 +481,7 @@ def index_src(src: str, path: str) -> FileIdx {
         };
         di = di + 1;
     };
-    let f: FileIdx = { path: path, decls: decls, opens: opens, closed: closed, scope_ends: ends };
+    let f: FileIdx = { path: path, decls: decls, imports: imports, opens: opens, closed: closed, scope_ends: ends };
     f
 }
 
@@ -482,7 +506,7 @@ def decl_after(sps: [Span], src: str, i: long, path: str, kind: long, depth: lon
         let scope = -1;
         if (len(opens) > 0) { scope = opens[len(opens) - 1]; }
         let det = "";
-        if (kind == D_DEF) { det = header_text(sps, src, ni); }
+        if (kind == D_DEF || kind == D_METHOD) { det = header_text(sps, src, ni); }
         else if (kind == D_LET || kind == D_CONST) { det = annotation_text(sps, src, ni); }
         let one: IdxDecl = {
             name: nm, kind: kind, file: path,
@@ -603,20 +627,6 @@ def colon_tail(sps: [Span], src: str, name_i: long, stopper: str, max_lines: lon
     out
 }
 
-// `import m from "./m.y"` -> "./m.y"; `import fs;` -> "" (a std module).
-def import_target(sps: [Span], src: str, i: long) -> str {
-    let out = "";
-    let j = i + 2;
-    let go = true;
-    while (go && j < len(sps) && j < i + 8) {
-        let s = sps[j];
-        if (s.kind == scan.K_punct && src[s.off:s.end] == ";") { go = false; }
-        else if (s.kind == scan.K_string) { out = src[s.off + 1:s.end - 1]; go = false; }
-        else { j = j + 1; }
-    }
-    out
-}
-
 // Whether the identifier at span index `i` sits inside a parameter list.
 //
 // Backward scan: the nearest enclosing bracket must be `(` and it must be part of
@@ -637,9 +647,7 @@ def def_params_at(sps: [Span], src: str, k: long) -> bool {
     let out = false;
     let j = k - 1;
     while (j >= 0 && sps[j].kind == scan.K_comment) { j = j - 1; };
-    // `def (`: an ANONYMOUS def -- a function literal, `let mul = def (a: long)
-    // -> long { ... }`. `def` on its own cannot be anything else, because a
-    // `ndef` must be named and a named def has a name here.
+    // `def (` opens a function literal's parameter list or a receiver.
     //
     // Without this the parameters of every closure in a file were unindexed, and
     // that is not a rare shape: it is how a lambda is written in Y, and the first
@@ -653,6 +661,9 @@ def def_params_at(sps: [Span], src: str, k: long) -> bool {
     if (j >= 0 && sps[j].kind == scan.K_ident) {
         j = j - 1;
         while (j >= 0 && sps[j].kind == scan.K_comment) { j = j - 1; };
+        if (j >= 0 && is_char(sps[j], src, CH_RP)) {
+            return method_name_span(sps, src, j - 5) == k - 1 || method_name_span(sps, src, j - 7) == k - 1;
+        };
         if (j >= 0 && sps[j].kind == scan.K_keyword) {
             let w = src[sps[j].off:sps[j].end];
             if (w == "def" || w == "fn") { out = true; };
@@ -687,8 +698,8 @@ def in_params(sps: [Span], src: str, i: long) -> bool {
 }
 
 export {
-    D_DEF, D_LET, D_CONST, D_PARAM, D_TYPE, D_IMPORT, D_SELF,
+    D_DEF, D_LET, D_CONST, D_PARAM, D_TYPE, D_IMPORT, D_SELF, D_SELECTED, D_METHOD, method_name_span,
     IdxDecl, FileIdx, index_src, doc_above, trim_both, is_nameish,
-    header_text, annotation_text, param_detail, colon_tail, import_target, scope_end, scope_end_map,
+    header_text, annotation_text, param_detail, colon_tail, scope_end, scope_end_map,
     in_params, scan_word, pos_key
 };

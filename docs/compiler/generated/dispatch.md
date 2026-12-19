@@ -31,6 +31,8 @@ Rows are `KIND[ KIND...]|BINDING: SHAPE|CALL`. The kind column names `tags.y` co
 | `K.slice` | `Slice` as `slice` | `gen_slice(st, slice)` |
 | `K.char` | `Leaf` as `lit` | `gen_lit(st, { k: K.num, v: lit.v, line: lit.line, col: lit.col })` |
 | `K.rectest` | `Narrow` as `test` | `gen_rectest(st, test)` |
+| `K.cast` | `Narrow` as `conversion` | `gen_conversion(st, conversion)` |
+| `K.convert` | `Narrow` as `conversion` | `gen_conversion(st, conversion)` |
 | `K.sliceassign` | `SliceAssign` as `assign` | `gen_sliceassign(st, assign)` |
 | `K.dotassign` | `DotAssign` as `assign` | `gen_dotassign(st, assign)` |
 | `K.store` | `Store` as `store` | `gen_store(st, store)` |

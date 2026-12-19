@@ -6,7 +6,7 @@ import url;
 
 def expect(result: http.Result) -> http.Response {
     if let io.Err err = result { print(err.error); exit(1); };
-    let got: http.Received = result;
+    let got = result as http.Received;
     got.value
 };
 
@@ -15,12 +15,12 @@ def body(r: http.Response) -> str {
 };
 
 def body_error(result: http.Result, limit: long) -> long {
-    let err: io.Err = http.read(expect(result), limit);
+    let err = http.read(expect(result), limit) as io.Err;
     err.error.code
 };
 
 def request_error(result: http.Result) -> io.Error {
-    let err: io.Err = result;
+    let err = result as io.Err;
     err.error
 };
 
@@ -33,9 +33,9 @@ if (len(argv()) > 2) {
     exit(0);
 };
 let base = "http://127.0.0.1:" + argv()[1];
-let parsed: url.Parsed = url.parse("HTTPS://Example.com:443/a/b?x=1#top");
-let sibling: url.Parsed = url.resolve(parsed.value, "../c?y=2#ignored");
-let query: url.Parsed = url.resolve(parsed.value, "?new");
+let parsed = url.parse("HTTPS://Example.com:443/a/b?x=1#top") as url.Parsed;
+let sibling = url.resolve(parsed.value, "../c?y=2#ignored") as url.Parsed;
+let query = url.resolve(parsed.value, "?new") as url.Parsed;
 print(url.format(sibling.value), " ", url.format(query.value));
 print("invalid ", request_error(http.get(base + "/bad\r\npath")).code == io.INVALID,
       " ", request_error(http.get(base, { headers: {"Host": "other"} })).code == io.INVALID);
@@ -62,7 +62,7 @@ let check = def (data: [byte], offset: long, count: long) -> long {
     count
 };
 let sink: io.Writer = { write: check };
-let copied: io.Count = io.copy(sink, large.body);
+let copied = io.copy(sink, large.body) as io.Count;
 print("copy ", copied.value, " ", seen);
 let d = expect(http.get(base + "/redirect"));
 print(d.status, " ", d.url == base + "/hello", " ", body(d));

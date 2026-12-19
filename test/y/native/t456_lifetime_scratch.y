@@ -5,7 +5,7 @@ let ticks = 0;
 def next() -> bool {
     ticks += 1;
     let a = [ticks; 100];
-    let s = tostring(a[99]);
+    let s = a[99] as str;
     s.length < 4
 }
 while (next()) { }

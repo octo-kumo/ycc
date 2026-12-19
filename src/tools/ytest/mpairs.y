@@ -114,13 +114,13 @@ def check_references(table: str, n: [long]) -> str {
             let want = yt.num(f[3], 0);
             let got = if (f[0] == "hypot") { ref_hypot(b, a) } else { ref_atan2(a, b) };
             if (math.fbits(got) != want) {
-                bad += "    " + f[0] + " (" + f[1] + ", " + f[2] + ")  ref " + tostring(math.fbits(got)) + "  libm " + f[3];
+                bad += "    " + f[0] + " (" + f[1] + ", " + f[2] + ")  ref " + math.fbits(got) as str + "  libm " + f[3];
             };
         };
     };
     n[0] = count;
     if (bad.length == 0) { return ""; };
-    "  THIS FILE'S REFERENCE disagrees with libm on " + tostring(bad.length) + " of " + tostring(count) + " table cases:\n"
+    "  THIS FILE'S REFERENCE disagrees with libm on " + bad.length as str + " of " + count as str + " table cases:\n"
         + join(bad[0:if (bad.length > 8) { 8 } else { bad.length }], "\n") + "\n  The REFERENCE is wrong, not the module. Fix mpairs.y."
 };
 
@@ -152,7 +152,7 @@ def pair_spread(n: long) -> [[float]] {
     // the correlated family: every second decade, the ratios a program writes
     let d = -323;
     while (d < 309) {
-        let m = uniform(1.0, 10.0) * math.pow(10.0, tofloat(d)!);
+        let m = uniform(1.0, 10.0) * math.pow(10.0, (d to float)!);
         foreach (r in [1.0, 2.0, 0.5, 3.0, 1.0 / 3.0, 0.75, 1e-8]) {
             out += [[m * r, m]];
             out += [[0.0 - m * r, 0.0 - m]];
@@ -171,7 +171,7 @@ def pair_spread(n: long) -> [[float]] {
     while (out.length < n) {
         let p: [float] = [];
         for k in 0..2 {
-            let dd = tofloat((rnd() >>> 1) % 632 - 323)!;
+            let dd = (((rnd() >>> 1) % 632 - 323) to float)!;
             let v = uniform(1.0, 10.0) * math.pow(10.0, dd);
             if (math.is_nan(v) || math.is_inf(v)) { v = 1.0; };
             p += if ((rnd() & 1) == 0) { v } else { 0.0 - v };
@@ -186,14 +186,14 @@ def y_source(ps: [[float]]) -> str {
     let ys: [str] = [];
     let xs: [str] = [];
     foreach (p in ps) {
-        ys += tostring(math.fbits(p[0]));
-        xs += tostring(math.fbits(p[1]));
+        ys += math.fbits(p[0]) as str;
+        xs += math.fbits(p[1]) as str;
     };
     "import math;\nlet ys: [long] = [" + join(ys, ", ") + "];\nlet xs: [long] = [" + join(xs, ", ") + "];\n"
         + "let i = 0;\nwhile (i < len(xs)) {\n    let y = math.bitsf(ys[i]);\n    let x = math.bitsf(xs[i]);\n"
-        + "    print(\"A \" + tostring(math.fbits(y)) + \" \" + tostring(math.fbits(x)));\n"
-        + "    print(\"atan2 \" + tostring(math.fbits(math.atan2(y, x))));\n"
-        + "    print(\"hypot \" + tostring(math.fbits(math.hypot(x, y))));\n    i = i + 1\n};\n"
+        + "    print(\"A \" + math.fbits(y) as str + \" \" + math.fbits(x) as str);\n"
+        + "    print(\"atan2 \" + math.fbits(math.atan2(y, x)) as str);\n"
+        + "    print(\"hypot \" + math.fbits(math.hypot(x, y)) as str);\n    i = i + 1\n};\n"
 };
 
 /** The audit: references first, then the sweep. 0 clean, 1 over tolerance, 2 broken. */
@@ -204,7 +204,7 @@ def audit(n: long) -> long {
         print(bad);
         return 2;
     };
-    print("  reference check: " + tostring(count[0]) + " two-argument table cases, all agree with libm");
+    print("  reference check: " + count[0] as str + " two-argument table cases, all agree with libm");
     let ps = pair_spread(n);
     let src = yt.tmp("pairs") + ".y";
     let exe = yt.tmp("pairs");
@@ -223,7 +223,7 @@ def audit(n: long) -> long {
     };
     let lines = yt.lines(r.out);
     if (lines.length != ps.length * 3) {
-        eputs("the driver printed " + tostring(lines.length) + " lines, expected " + tostring(ps.length * 3));
+        eputs("the driver printed " + lines.length as str + " lines, expected " + (ps.length * 3) as str);
         return 2;
     };
     let names = ["atan2", "hypot"];
@@ -240,23 +240,23 @@ def audit(n: long) -> long {
             let g = gap(got, want);
             if (g > worst[k]) {
                 worst[k] = g;
-                where[k] = "(" + tostring(math.fbits(y)) + ", " + tostring(math.fbits(x)) + "): got " + tostring(math.fbits(got))
-                    + " want " + tostring(math.fbits(want));
+                where[k] = "(" + math.fbits(y) as str + ", " + math.fbits(x) as str + "): got " + math.fbits(got) as str
+                    + " want " + math.fbits(want) as str;
             };
             if (g > TOL) { over[k] += 1; };
         };
     };
     print("");
-    print("  " + tostring(ps.length) + " PAIRS x 2 functions: the edges, a correlated family, the code's thresholds, then decade-uniform draws");
-    print("  function   over " + tostring(TOL) + "   worst ulp");
-    for k in 0..2 { print("  " + names[k].pad_right(8) + tostring(over[k]).pad_left(9) + tostring(worst[k]).pad_left(12)); };
+    print("  " + ps.length as str + " PAIRS x 2 functions: the edges, a correlated family, the code's thresholds, then decade-uniform draws");
+    print("  function   over " + TOL as str + "   worst ulp");
+    for k in 0..2 { print("  " + names[k].pad_right(8) + (over[k] as str).pad_left(9) + (worst[k] as str).pad_left(12)); };
     if (over[0] == 0 && over[1] == 0) {
-        print("\n  NOTHING OVER " + tostring(TOL) + " ULP");
+        print("\n  NOTHING OVER " + TOL as str + " ULP");
         return 0;
     };
     print("\n  WORST PER FUNCTION, so a regression names itself (argument bits):");
     for k in 0..2 {
-        if (over[k] > 0) { print("    " + names[k] + " worst " + tostring(worst[k]) + " ulp at " + where[k] + "  (" + tostring(over[k]) + " over)"); };
+        if (over[k] > 0) { print("    " + names[k] + " worst " + worst[k] as str + " ulp at " + where[k] + "  (" + over[k] as str + " over)"); };
     };
     1
 };

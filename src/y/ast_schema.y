@@ -11,7 +11,10 @@ const AST_SHAPES = [
     "ArrRep v:Node n:long",
     "Assign name:str v:Node",
     "Block stmts:[Node]",
-    "Call callee:Node args:[Node]",
+    // Before binding: names parallel to supplied args ("" for positional),
+    // order holds packed label sites. After binding: args in parameter order,
+    // order lists parameter indices in evaluation order. Empty = positional.
+    "Call callee:Node args:[Node] names:[str] order:[long]",
     "Decl kind:str name:str typ:Type v:Node nline:long ncol:long",
     "Dot obj:Node key:str nline:long ncol:long",
     "DotAssign obj:Node key:str v:Node nline:long ncol:long",

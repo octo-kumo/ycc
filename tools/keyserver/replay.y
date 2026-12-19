@@ -12,12 +12,12 @@ def main() -> long {
         eputs("usage: replay HOST PORT RELEASE USER HASHHEX NONCEHEX\n");
         return 1;
     };
-    let port = tolong(a[2])!;
+    let port = (a[2] to long)!;
     let nonce = crypto.unhex(a[6]);
     let hash = crypto.unhex(a[5]);
     let random = crypto.random_bytes(32);
     if let crypto.Failure err = random { eputs(err.error.message + "\n"); return 2; };
-    let entropy: crypto.Bytes = random;
+    let entropy = random as crypto.Bytes;
     let hello: [byte] = [];
     hello = proto.put_str(hello, a[3]);
     hello = proto.put_str(hello, a[4]);
@@ -29,7 +29,7 @@ def main() -> long {
     hello = proto.put_blob(hello, []);
     let result = net.connect(a[1], port, 20);
     if let io.Err _ = result { return 2; };
-    let c: net.Connected = result;
+    let c = result as net.Connected;
     if (!proto.send_msg(c.value, hello)) { net.close(c.value); return 3; };
     let r = proto.recv_msg(c.value);
     net.close(c.value);

@@ -120,11 +120,11 @@ statement reads fine. Raise the warning level to turn them on -- \ic{ycc
   unnecessary, so it can go; an \ic{else} that runs anything, and an
   \ic{if} with no \ic{else}, draw nothing;
 \item \ic{unused import 'fs'}: a bare \ic{import fs;} in the program's own
-  file (or a package's) while \ic{fs.} appears nowhere else in it. The
-  check is a text search, so a use in a string counts, and a mention in a
-  \ic{//} comment or as the tail of a longer name (\ic{xfs.read}) does not.
-  An import by path (\ic{import m from "m.y"}) flattens its names and is not
-  checked.
+  file (or a package's) while \ic{fs.} appears nowhere else in it and
+  no extension is used through that import. For a module alias the check
+  looks for the alias instead. A use in a string counts, and a mention in
+  a \ic{//} comment or as the tail of a longer name (\ic{xfs.read}) does not.
+  Selective imports and shared-namespace path imports are not checked.
 \end{itemize}
 
 \noindent \ic{--warnings=default} (level 0) is the set above. The named
@@ -211,13 +211,13 @@ condition & message \\
 \midrule
 array index outside \ic{[0, len)} & \ic{runtime error: index out of bounds} \\
 division or remainder by zero & \ic{runtime error: division by zero} \\
-a float with no bigint value & \ic{runtime error: float has no bigint value} \\
+non-finite \ic{x as bigint} & \ic{runtime error: float has no bigint value} \\
 shift by a negative count & \ic{runtime error: negative shift count} \\
 \ic{unwrap(none)}, \ic{none!} & \ic{runtime error: unwrap of none} \\
 slice assignment out of range & \ic{runtime error: slice assignment out of bounds} \\
 \ic{a[lo:hi] = b}, wrong \ic{len(b)} & \ic{runtime error: slice assignment length mismatch} \\
 match with no arm covering a value & \ic{runtime error: no match arm matched} \\
-a union value cast to a member & \ic{runtime error: a union value cast to} \\
+\ic{as} asserting a union member & \ic{runtime error: a union value cast to} \\
 \quad it does not hold (Section~\ref{sec:type-unions}) & \quad\ic{a member it does not hold} \\
 memory exhausted & \ic{runtime error: out of memory} \\
 unbounded (non-tail) recursion & stack exhaustion: no limit, so the
@@ -231,8 +231,12 @@ unbounded (non-tail) recursion & stack exhaustion: no limit, so the
 recognizable; \ic{eputs} is the way to send diagnostics to stderr.
 
 \noindent Fixed arrays trap exactly like heap arrays; slices never trap
-(they clamp). Integer overflow is \emph{not} an error
-(Section~\ref{sec:evaluation}).
+(they clamp). Fixed-width integer arithmetic wraps, as does an integer
+cast to a narrower integer. A \emph{float} cast to a fixed-width
+integer instead traps on NaN, infinity or a truncated result outside
+the target range. Use \ic{to} to get \ic{none} for these cases, for a
+fractional value or for a union member mismatch
+(Section~\ref{sec:conversions}).
 
 \subsection{Exit status}
 

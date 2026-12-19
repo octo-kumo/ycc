@@ -36,7 +36,7 @@ def line(pat: str, subj: str) -> long {
     let r = re!;
     let m = regex.search(r, subj);
     print(show(pat), " on ", show(subj), " -> ",
-          (if (m == none) { "no match" } else { show(m!.text) + " at " + tostring(m!.start) }));
+          (if (m == none) { "no match" } else { show(m!.text) + " at " + m!.start as str }));
     0
 };
 

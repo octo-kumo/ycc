@@ -1,24 +1,8 @@
 // b64.y -- RFC 4648 section 4 base64, written from scratch.
 //
-// Y has NO base64 encoder anywhere in the tree:
-// `x509.b64_decode` exists and nothing encodes. So both directions live
-// here. `x509.b64_decode` is still the cross-check -- selftest.y feeds
-// this module's encoder to it and demands the same bytes back, which
-// makes the two independent implementations agree.
-//
-// ── three language facts this file works around ──────────────────────────
-//
-// WORKAROUND 1 (compiler bug): `s[i]` on a `str` is a
-// BYTE and `str + byte` SEGFAULTS. So no `ALPHA[group]` may be typed as a
-// char; the alphabet is a `[str]` array instead, indexed by the 6-bit
-// group, which is well typed and needs no byte-to-str coercion.
-//
-// WORKAROUND 2 (language gap): there is no cast syntax at all, so
-// `byte` values are produced at an ANNOTATED SITE and nowhere else.
-// Every byte this module appends goes through put_byte().
-//
-// WORKAROUND 3 (no `break`/`continue`): both loops
-// are written with the positive-condition form and a guard flag.
+// selftest.y cross-checks this encoder against x509.b64_decode. Keep
+// alphabet entries as strings for concatenation; put_byte narrows the
+// decoded values to bytes.
 
 let ALPHA: [str] = [
     "A", "B", "C", "D", "E", "F", "G", "H",
@@ -61,7 +45,7 @@ def b_ws(c: byte) -> bool {
 // put_byte(out: [byte], v: long) -- append one byte. The only place a
 // long becomes a byte; see WORKAROUND 2.
 def put_byte(out: [byte], v: long) {
-    let b: byte = v;
+    let b = v as byte;
     out += b
 };
 
@@ -154,11 +138,11 @@ def decode(s: str, lenient: bool) -> [byte] {
     let go = n > 0;
     while (go) {
         let c = byte_at(s, i);
-        let v = b_value(c);
+        let v = b_value(c as byte);
         if (v >= 0) {
             if (pad > 0 && bad < 0) {
                 bad = i;
-                dec_err = "a base64 character follows the '=' padding at offset " + tostring(i)
+                dec_err = "a base64 character follows the '=' padding at offset " + i as str
             };
             nalpha = nalpha + 1;
             acc = acc * 64 + v;
@@ -175,16 +159,16 @@ def decode(s: str, lenient: bool) -> [byte] {
             pad_at = i;
             if (pad > 2 && bad < 0) {
                 bad = i;
-                dec_err = "more than two '=' padding characters (first at offset " + tostring(pad_at) + ")"
+                dec_err = "more than two '=' padding characters (first at offset " + pad_at as str + ")"
             };
-        } else if (b_ws(c)) {
+        } else if (b_ws(c as byte)) {
             0
         } else if (bad < 0) {
             if (lenient) {
                 0
             } else {
                 bad = i;
-                dec_err = t_byte(c) + " is not in the base64 alphabet (at offset " + tostring(i) + ")"
+                dec_err = t_byte(c) + " is not in the base64 alphabet (at offset " + i as str + ")"
             };
         };
         i = i + 1;
@@ -200,7 +184,7 @@ def decode(s: str, lenient: bool) -> [byte] {
     };
     if (bad < 0 && pad == 0 && nalpha % 4 != 0) {
         bad = n;
-        dec_err = tostring(nalpha) + " base64 characters is not a multiple of 4";
+        dec_err = nalpha as str + " base64 characters is not a multiple of 4";
     };
     if (bad < 0 && pad == 1 && nalpha % 4 != 3) {
         bad = n;
@@ -220,7 +204,7 @@ def decode(s: str, lenient: bool) -> [byte] {
 };
 
 // t_byte(c: long) -> str -- a byte rendered for a diagnostic: printable
-// characters as themselves, everything else as 0xNN. `tostring` on a byte
+// characters as themselves, everything else as 0xNN. `as str` on a byte
 // would print a number, and the point is to show the offending character.
 // The parameter is `long` and not `byte` so the JSON module can reuse this
 // for the code points it reads out of a string.

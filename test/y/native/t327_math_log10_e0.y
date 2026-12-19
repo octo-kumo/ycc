@@ -63,11 +63,11 @@ print("log10(1e300) ", bits(math.log10(1e300)), "   want ", bits(300.0));
 
 print("");
 print("── and why no negative one is: 1e-323 is 2^-1073, not 10^-323 ──");
-print("log10(1e-323) ", tostring(math.log10(1e-323)));
-print("  and -1073*log10(2) ", tostring(0 - 1073.0 * math.log10(2.0)));
+print("log10(1e-323) ", math.log10(1e-323) as str);
+print("  and -1073*log10(2) ", (0 - 1073.0 * math.log10(2.0)) as str);
 print("  which is the SAME number, so the module is right: ",
     math.log10(1e-323) == 0 - 1073.0 * math.log10(2.0));
-print("log10(1e-315) ", tostring(math.log10(1e-315)), "   not -315 exactly");
+print("log10(1e-315) ", math.log10(1e-315) as str, "   not -315 exactly");
 print("  and the literal is 202402253 subnormal units: ", bits(1e-315) < 4503599627370496);
 print("  so its exact log10 is -315.00000000065938, not -315: ",
     math.log10(1e-315) != 0 - 315.0);
@@ -84,7 +84,7 @@ let i = 0;
 while (i < len(ms)) {
     let g = bits(math.log10(ms[i])) - wants[i];
     if (g != 0) { one_out = one_out + 1 };
-    print("log10(" + tostring(ms[i]) + ")  off by " + tostring(g));
+    print("log10(" + ms[i] as str + ")  off by " + g as str);
     i = i + 1
 };
 print("  arguments off by an ulp: ", one_out, " of 14");

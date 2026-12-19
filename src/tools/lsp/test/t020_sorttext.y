@@ -142,7 +142,7 @@ def bad_sort_texts(st: State, id: long, line: long, ch: long) -> str {
         };
         i = i + 1;
     };
-    tostring(n) + ": " + out
+    n as str + ": " + out
 }
 
 // The 0-based character column just PAST `needle` on `line`, or -1. Every
@@ -160,11 +160,11 @@ def past(line: long, needle: str) -> long {
 }
 
 print("-- the columns this file asks about, so a wrong one is visible");
-print("after `p.` on line 4: " + tostring(past(4, "p.")));
-print("after `s.` on line 6: " + tostring(past(6, "s.")));
-print("after `helper.` on line 7: " + tostring(past(7, "helper.")));
-print("after `math.` on line 8: " + tostring(past(8, "math.")));
-print("a name on line 9: " + tostring(past(9, "local +")));
+print("after `p.` on line 4: " + past(4, "p.") as str);
+print("after `s.` on line 6: " + past(6, "s.") as str);
+print("after `helper.` on line 7: " + past(7, "helper.") as str);
+print("after `math.` on line 8: " + past(8, "math.") as str);
+print("a name on line 9: " + past(9, "local +") as str);
 
 // The workspace is MADE here, not assumed. The buffer below imports
 // `./helper.y`, and completion on `helper.` makes the resolver look for that

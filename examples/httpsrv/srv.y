@@ -109,7 +109,7 @@ def wn(p: long, v: long) -> long {
     if (neg) { x = 0 - x; };
     if (x == 0) { digits[0] = 48; n = 1; };
     while (x > 0) {
-        digits[n] = 48 + (x % 10);
+        digits[n] = (48 + (x % 10)) as byte;
         n = n + 1;
         x = x / 10;
     };
@@ -630,12 +630,12 @@ def serve_one(fd: long) {
 // tell the parent which port the kernel gave us: port little endian in
 // bytes 0..1, then the child's errno (0 when all is well) in 2..5.
 def tell(wr: long, port: long, e: long) {
-    msg[0] = port % 256;
-    msg[1] = (port / 256) % 256;
-    msg[2] = e % 256;
-    msg[3] = (e / 256) % 256;
-    msg[4] = (e / 65536) % 256;
-    msg[5] = (e / 16777216) % 256;
+    msg[0] = (port % 256) as byte;
+    msg[1] = ((port / 256) % 256) as byte;
+    msg[2] = (e % 256) as byte;
+    msg[3] = ((e / 256) % 256) as byte;
+    msg[4] = ((e / 65536) % 256) as byte;
+    msg[5] = ((e / 16777216) % 256) as byte;
     syscall(1, wr, &msg[0], 8);
 };
 
@@ -666,8 +666,8 @@ def run(port_wanted: long, mode_wanted: long, seed_wanted: long, wr: long) -> lo
     sa[6] = 0;
     sa[7] = 1;
     if (port_wanted > 0) {
-        sa[2] = port_wanted / 256;
-        sa[3] = port_wanted % 256;
+        sa[2] = (port_wanted / 256) as byte;
+        sa[3] = (port_wanted % 256) as byte;
     };
     let b = syscall(49, fd, &sa[0], 16);
     if (b < 0) { tell(wr, 0, b); exit(1); };
@@ -689,7 +689,7 @@ def run(port_wanted: long, mode_wanted: long, seed_wanted: long, wr: long) -> lo
     let banner = wr <= 2;
     if (wr > 2) { syscall(3, wr); };
     if (banner) {
-        puts("httpsrv: serving http://127.0.0.1:" + tostring(port) + "/  (seed " + tostring(seed_wanted) +
+        puts("httpsrv: serving http://127.0.0.1:" + port as str + "/  (seed " + seed_wanted as str +
              ", " + (if (mode_wanted == REAL) { "real clock" } else { "virtual clock" }) + ")\n");
         puts("httpsrv: ^C or SIGTERM to stop; routes / /api/stats /api/history /healthz\n");
     };

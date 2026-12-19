@@ -29,7 +29,7 @@ def show(path: str, name: str, long_form: bool) -> void {
         if (s == none) {
             puts("?????????? " + pad_left("?", 8) + " " + name + "\n");
         } else {
-            puts(mode_str(s!.mode) + " " + pad_left(tostring(s!.size), 8) + " " + name + "\n");
+            puts(mode_str(s!.mode) + " " + pad_left(s!.size as str, 8) + " " + name + "\n");
         };
     } else {
         puts(name + "\n");

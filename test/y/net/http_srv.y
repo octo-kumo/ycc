@@ -11,7 +11,7 @@
 import net;
 import io;
 
-let port = tolong(argv()[1])!;
+let port = (argv()[1] to long)!;
 let conns = 0;
 let quit = false;
 let drops = 0;
@@ -21,7 +21,7 @@ def send(fd: net.Socket, text: str) -> bool {
 };
 
 def reply(fd: net.Socket, status: str, extra: str, body: str) -> bool {
-    send(fd, "HTTP/1.1 " + status + "\r\n" + extra + "Content-Length: " + tostring(len(body)) + "\r\n\r\n" + body)
+    send(fd, "HTTP/1.1 " + status + "\r\n" + extra + "Content-Length: " + len(body) as str + "\r\n\r\n" + body)
 };
 
 // The value of header `name` in a request head ("" when absent).
@@ -51,9 +51,9 @@ def serve(fd: net.Socket) {
             let head = buf[0:end];
             buf = buf[end + 4:len(buf)];
             // A request without a Content-Length (chunked, or a GET) has no
-            // number here; tolong answers none now, and 0 is the read this had.
+            // number here; to long answers none now, and 0 is the read this had.
             let n = 0;
-            let nv = tolong(header_of(head, "content-length"));
+            let nv = header_of(head, "content-length") to long;
             if (nv != none) { n = nv!; };
             while (len(buf) < n && go) {
                 let got = net.read(fd, chunk, 0, len(chunk));
@@ -100,7 +100,7 @@ def serve(fd: net.Socket) {
                 if (path == "/partial-head") { send(fd, "HTTP/1.1 20"); };
                 go = false;
             }
-            else if (path == "/drops") { reply(fd, "200 OK", "", tostring(drops)); }
+            else if (path == "/drops") { reply(fd, "200 OK", "", drops as str); }
             else if (path == "/redirect") { reply(fd, "302 Found", "Location: /hello\r\n", ""); }
             else if (path == "/sredirect") {
                 reply(fd, "302 Found", "Location: /hdrs\r\n", "");
@@ -108,7 +108,7 @@ def serve(fd: net.Socket) {
             // A redirect that leaves the origin: the same server, reached by
             // another name. The client's credentials must not come with it.
             else if (path == "/xredirect") {
-                reply(fd, "302 Found", "Location: http://localhost:" + tostring(port) + "/hdrs\r\n", "");
+                reply(fd, "302 Found", "Location: http://localhost:" + port as str + "/hdrs\r\n", "");
             }
             // Every header this request carried, one per line: what a
             // cross-origin redirect is allowed to deliver.
@@ -128,7 +128,7 @@ def serve(fd: net.Socket) {
             }
             else if (path == "/echo") { reply(fd, "200 OK", "", head.split(" ")[0] + " " + body); }
             else if (path == "/header") { reply(fd, "200 OK", "", header_of(head, "x-custom")); }
-            else if (path == "/conn") { reply(fd, "200 OK", "", tostring(conns)); }
+            else if (path == "/conn") { reply(fd, "200 OK", "", conns as str); }
             else if (path == "/close") {
                 reply(fd, "200 OK", "Connection: close\r\n", "bye");
                 go = false;
@@ -146,10 +146,10 @@ def serve(fd: net.Socket) {
 
 let listener = net.listen(port, 8);
 if let io.Err err = listener { print(err.error); exit(2); };
-let lfd: net.Connected = listener;
+let lfd = listener as net.Connected;
 puts("ready\n");
 while (!quit) {
-    let conn: net.Connected = net.accept(lfd.value);
+    let conn = net.accept(lfd.value) as net.Connected;
     serve(conn.value);
 };
 net.close(lfd.value);

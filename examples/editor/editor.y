@@ -88,7 +88,7 @@ def fnv(s: str, seed0: long, seed1: long) -> str {
         h1 = (h1 + h0 * 16777619) & 65535;
         i = i + 1
     };
-    tostring(h1) + ":" + tostring(h0)
+    h1 as str + ":" + h0 as str
 };
 
 def pad_left(s: str, w: long) -> str { s.pad_left(w, " ") };
@@ -107,7 +107,7 @@ let DLEN = 0;
 
 def d_byte(b: long) -> void {
     if (DLEN < DMAX) {
-        DBUF[DLEN] = b & 255;
+        DBUF[DLEN] = b as byte;
         DLEN = DLEN + 1
     }
 };
@@ -117,7 +117,7 @@ def d_str(s: str) -> void {
     while (i < len(s)) { d_byte(byte_at(s, i)); i = i + 1 }
 };
 
-def d_num(v: long) -> void { d_str(tostring(v)) };
+def d_num(v: long) -> void { d_str(v as str) };
 
 // One line into the dump buffer.
 def d_line(s: str) -> void {
@@ -241,7 +241,7 @@ def run_scripted(rows: long, cols: long) -> long {
     dump_screen(rows, cols);
     // The buffer, one line per row, with its 1-based line number.  Byte-for-byte
     // what the editor holds, which is what a property check has to agree with.
-    d_line("--- buffer  " + tostring(buf.nlines()) + " lines, " + tostring(buf.nbytes()) + " bytes ---");
+    d_line("--- buffer  " + buf.nlines() as str + " lines, " + buf.nbytes() as str + " bytes ---");
     let i = 0;
     while (i < buf.nlines()) {
         d_line(f"{i + 1:4} |{buf.line_at(i)}");
@@ -258,18 +258,18 @@ def run_scripted(rows: long, cols: long) -> long {
     if (len(log) == 0) { d_line("  (none)") };
     d_line("--- state ---");
     d_line("mode      " + modes.mode_name(modes.mode()));
-    d_line("cursor    line " + tostring(buf.cursor_line() + 1) + " col " + tostring(buf.cursor_col() + 1) + " byte " + tostring(cursor_byte()));
-    d_line("viewport  rows " + tostring(buf.top() + 1) + ".." + tostring(buf.top() + buf.view_rows()) + "  cols " + tostring(buf.hcol() + 1) + ".." + tostring(buf.hcol() + buf.textw()));
-    d_line("scroll    top " + tostring(buf.top()) + "  hcol " + tostring(buf.hcol()) + "  gutter " + tostring(buf.gutter()) + "  textw " + tostring(buf.textw()));
-    d_line("undo      " + tostring(buf.undo_depth()) + " entries   redo " + tostring(buf.redo_depth()));
-    d_line("register  " + tostring(len(buf.reg())) + " bytes " + (buf.reg_lw() ? "linewise" : "charwise"));
+    d_line("cursor    line " + (buf.cursor_line() + 1) as str + " col " + (buf.cursor_col() + 1) as str + " byte " + cursor_byte() as str);
+    d_line("viewport  rows " + (buf.top() + 1) as str + ".." + (buf.top() + buf.view_rows()) as str + "  cols " + (buf.hcol() + 1) as str + ".." + (buf.hcol() + buf.textw()) as str);
+    d_line("scroll    top " + buf.top() as str + "  hcol " + buf.hcol() as str + "  gutter " + buf.gutter() as str + "  textw " + buf.textw() as str);
+    d_line("undo      " + buf.undo_depth() as str + " entries   redo " + buf.redo_depth() as str);
+    d_line("register  " + len(buf.reg()) as str + " bytes " + (buf.reg_lw() ? "linewise" : "charwise"));
     d_line("modified  " + (buf.dirty() ? "yes" : "no"));
     d_line("text      fnv1a " + fnv(buf.text(), 0, 0));
     // The two halves are deliberately not the same number: `applied` is what ran,
     // `script_count()` is what the script held.  They are equal only when the
     // whole script ran, and printing them as equal when it did not is the
     // vacuous success this line used to be able to claim.
-    d_line("--- keys " + tostring(applied) + " of " + tostring(modes.script_count()) + " ---");
+    d_line("--- keys " + applied as str + " of " + modes.script_count() as str + " ---");
     if (act == modes.ACT_FAIL) { 1 } else { 0 }
 };
 
@@ -302,18 +302,18 @@ def run_bench(rows: long, cols: long, frames: long) -> long {
     };
     let t1 = clock_us();
     let h1 = heap_used();
-    d_line("bench     rows " + tostring(rows) + " cols " + tostring(cols) + "  frames " + tostring(frames));
+    d_line("bench     rows " + rows as str + " cols " + cols as str + "  frames " + frames as str);
     let per = total;
     if (frames > 0) { per = total / frames };
-    d_line("frame     " + tostring(per) + " bytes per redraw, " + tostring(total) + " in all");
-    d_line("heap      " + tostring(h0) + " -> " + tostring(h1) + "   delta " + tostring(h1 - h0));
+    d_line("frame     " + per as str + " bytes per redraw, " + total as str + " in all");
+    d_line("heap      " + h0 as str + " -> " + h1 as str + "   delta " + (h1 - h0) as str);
     let dt = t1 - t0;
     let fps = 0;
     if (dt > 0) { fps = frames * 1000000 / dt };
-    d_line("time      " + tostring(dt / 1000) + " ms   " + tostring(fps) + " fps");
+    d_line("time      " + (dt / 1000) as str + " ms   " + fps as str + " fps");
     let ok = 0 - 1;
     if (h1 == h0) { ok = 0 };
-    d_line("verdict   " + (ok == 0 ? "zero allocation per redraw" : "ALLOCATES " + tostring(h1 - h0) + " bytes per " + tostring(frames) + " frames"));
+    d_line("verdict   " + (ok == 0 ? "zero allocation per redraw" : "ALLOCATES " + (h1 - h0) as str + " bytes per " + frames as str + " frames"));
     if (syscall(1, 1, &DBUF[0], DLEN) < 0) { return 1 };
     if (ok != 0) { return 1 };
     0
@@ -333,7 +333,7 @@ def main() -> long {
         args.Failure f => { eputs("editor: " + f.error.message + "\n"); return 2; },
         _ => {}
     };
-    let parsed: args.Success = result;
+    let parsed = result as args.Success;
     let cli = parsed.value;
     if (args.has(cli, "version")) {
         puts(VERSION + "\n");
@@ -355,11 +355,11 @@ def main() -> long {
     if (args.has(cli, "rows")) { rows = args.get_long(cli, "rows", 12) };
     if (args.has(cli, "cols")) { cols = args.get_long(cli, "cols", 44) };
     if (rows < 4 || rows > screen.MAXR) {
-        eputs("editor: --rows wants 4.." + tostring(screen.MAXR) + ", got " + tostring(rows) + "\n");
+        eputs("editor: --rows wants 4.." + screen.MAXR as str + ", got " + rows as str + "\n");
         return 2
     };
     if (cols < 12 || cols > screen.MAXC) {
-        eputs("editor: --cols wants 12.." + tostring(screen.MAXC) + ", got " + tostring(cols) + "\n");
+        eputs("editor: --cols wants 12.." + screen.MAXC as str + ", got " + cols as str + "\n");
         return 2
     };
     let script_err = 0;
@@ -381,7 +381,7 @@ def main() -> long {
         return 2
     };
     if (len(ops) > 1) {
-        eputs("editor: one file at a time; got " + tostring(len(ops)) + "\n");
+        eputs("editor: one file at a time; got " + len(ops) as str + "\n");
         return 2
     };
     // args's has() cannot tell "not given" from "given as false", so a BOOL
@@ -417,7 +417,7 @@ def main() -> long {
             eputs("editor: cannot read " + path + "\n");
             return 1
         };
-        buf.msg("\"" + path + "\" " + tostring(buf.nlines()) + "L, " + tostring(buf.nbytes()) + "B")
+        buf.msg("\"" + path + "\" " + buf.nlines() as str + "L, " + buf.nbytes() as str + "B")
     } else {
         // No file named: a new buffer is a normal thing to want, and vi's
         // "[No Name]" is the honest label for it.
@@ -429,7 +429,7 @@ def main() -> long {
     if (args.has(cli, "bench")) {
         let frames = args.get_long(cli, "bench", 2000);
         if (frames < 1 || frames > 1000000) {
-            eputs("editor: --bench wants 1..1000000, got " + tostring(frames) + "\n");
+            eputs("editor: --bench wants 1..1000000, got " + frames as str + "\n");
             return 2
         };
         DLEN = 0;

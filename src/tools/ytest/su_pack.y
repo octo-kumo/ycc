@@ -18,7 +18,7 @@ import zlib;
 // survived, then exit 7.
 let SRC = "import env;\n" +
     "def main(av: [str]) -> long {\n" +
-    "    print(\"argc=\" + tostring(av.length) + \" argv0=\" + av[0]);\n" +
+    "    print(\"argc=\" + av.length as str + \" argv0=\" + av[0]);\n" +
     "    let e = env.get(\"YTEST_PACK_ENV\");\n" +
     "    if (e == none) { print(\" no-env\"); } else { print(\" env=\" + e!); };\n" +
     "    print(\"\\n\");\n" +
@@ -52,7 +52,7 @@ def run_case() {
     let b = yc.compile(y, ["--pack"], d + "/p.y", d + "/pz", 120);
     if (a.code != 0 || b.code != 0) {
         yt.fail("packed program runs like the plain one",
-            "compile exits " + tostring(a.code) + "/" + tostring(b.code) + ": " +
+            "compile exits " + a.code as str + "/" + b.code as str + ": " +
             yt.clip(a.out + b.out, 200));
     } else {
         let ra = run_env(d + "/p", ["x", "y"]);
@@ -63,8 +63,8 @@ def run_case() {
         let bo = rb.out.replace(d + "/pz", "BIN");
         yt.check("packed program runs like the plain one",
             ra.code == 7 && ra.code == rb.code && ao == bo,
-            "plain exit=" + tostring(ra.code) + " '" + yt.clip(ra.out, 120) +
-            "' packed exit=" + tostring(rb.code) + " '" + yt.clip(rb.out, 120) + "'");
+            "plain exit=" + ra.code as str + " '" + yt.clip(ra.out, 120) +
+            "' packed exit=" + rb.code as str + " '" + yt.clip(rb.out, 120) + "'");
         let bts = yt.bytes_of(d + "/pz");
         yt.check("the trailer is YCCPACK2",
             bts.length > 16 && from_bytes(bts[bts.length - 8:bts.length]) == "YCCPACK2", "");
@@ -85,13 +85,13 @@ def methods_case() {
         foreach (m in METHODS) {
             let r = yc.compile(y, ["--pack=" + m], d + "/p.y", d + "/p." + m, 120);
             if (r.code != 0) {
-                yt.fail("--pack=" + m, "compile exit " + tostring(r.code) + ": " + yt.clip(r.out, 160));
+                yt.fail("--pack=" + m, "compile exit " + r.code as str + ": " + yt.clip(r.out, 160));
             } else {
                 let got = run_env(d + "/p." + m, ["m"]);
                 yt.check("--pack=" + m + " runs",
                     got.code == want.code && got.out.replace(d + "/p." + m, "BIN") ==
                         want.out.replace(d + "/p", "BIN"),
-                    "exit=" + tostring(got.code) + " '" + yt.clip(got.out, 120) +
+                    "exit=" + got.code as str + " '" + yt.clip(got.out, 120) +
                     "' against '" + yt.clip(want.out, 120) + "'");
             };
         };
@@ -111,7 +111,7 @@ def twin_case() {
         let rc = yc.compile(c, ["--pack=" + m], d + "/p.y", d + "/c." + m, 120);
         yt.check("both compilers --pack=" + m + " byte-identically",
             ry.code == 0 && rc.code == 0 && yt.same_file(d + "/y." + m, d + "/c." + m),
-            "exits " + tostring(ry.code) + "/" + tostring(rc.code) + " " +
+            "exits " + ry.code as str + "/" + rc.code as str + " " +
             yt.clip(ry.out + rc.out, 160));
     };
     if (fs.is_file(y)) {
@@ -126,7 +126,7 @@ def twin_case() {
             let r = if (built.code == 0) { yt.run(cmd) } else { built };
             yt.check(cc + " packed compiler works without std sources",
                 plain.code == 0 && r.code == 0 && yt.same_file(d + "/plain", d + "/" + cc + ".bin"),
-                "exit " + tostring(r.code) + " " + yt.clip(r.out + r.err, 200));
+                "exit " + r.code as str + " " + yt.clip(r.out + r.err, 200));
         };
     };
     fs.remove_all(d);
@@ -148,9 +148,9 @@ def self_case() {
             let pk = yc.compile(d + "/ycc.packed", [], d + "/p.y", d + "/p.packed", 120);
             yt.check("the packed ycc compiles the same bytes",
                 plain.code == 0 && pk.code == 0 && yt.same_file(d + "/p.plain", d + "/p.packed"),
-                "exits " + tostring(plain.code) + "/" + tostring(pk.code) + " " + yt.clip(pk.out, 200));
+                "exits " + plain.code as str + "/" + pk.code as str + " " + yt.clip(pk.out, 200));
             yt.check("the packed ycc is smaller", yt.size(d + "/ycc.packed") < yt.size(y),
-                tostring(yt.size(d + "/ycc.packed")) + " against " + tostring(yt.size(y)));
+                yt.size(d + "/ycc.packed") as str + " against " + yt.size(y) as str);
         };
     };
     fs.remove_all(d);
@@ -189,7 +189,7 @@ def errors_case() {
         sp.code != 0 && sp.out == "ycc: --pack does not combine with --std-pack\n", yt.clip(sp.out, 160));
     foreach (header in [[127, 69, 76, 70], [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 40, 0]]) {
         let malformed: [byte] = [];
-        foreach (b in header) { malformed += b; };
+        foreach (b in header) { malformed += b as byte; };
         fs.write(d + "/foreign", malformed);
         let foreign = yc.compile(y, ["--pack"], d + "/foreign", d + "/x", 60);
         yt.check("--pack refuses a truncated or foreign ELF",
@@ -227,12 +227,12 @@ def ratchet_case() {
         if (known < 0) {
             yt.fail("src_dynamic is not in " + yc.rel(SIZES), "");
         } else if (got > known) {
-            yt.fail("src_dynamic " + tostring(got) + " bytes (was " + tostring(known) + ")", "");
+            yt.fail("src_dynamic " + got as str + " bytes (was " + known as str + ")", "");
         } else if (got < known) {
-            yt.pass("src_dynamic " + tostring(got) + " bytes, DOWN from " + tostring(known) +
+            yt.pass("src_dynamic " + got as str + " bytes, DOWN from " + known as str +
                 " (update " + yc.rel(SIZES) + ")");
         } else {
-            yt.pass("src_dynamic " + tostring(got) + " bytes");
+            yt.pass("src_dynamic " + got as str + " bytes");
         };
     };
     fs.remove_all(d);
@@ -253,7 +253,7 @@ def encoder_case() {
     let seed = 12345;
     for i in 0..300000 {
         seed = (seed * 1103515245 + 12345) & 2147483647;
-        if (i % 7 < 3) { p += i % 251; } else { p += (seed >> 16) & 255; };
+        if (i % 7 < 3) { p += (i % 251) as byte; } else { p += ((seed >> 16) & 255) as byte; };
     };
     let payload: [byte] = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 62, 0];
     payload += p;
@@ -275,8 +275,8 @@ def encoder_case() {
                 for i in 0..payload.length { if (u[i] != payload[i]) { same = false; break; }; };
             };
             yt.check("--pack=" + m + " round-trips a synthetic payload", same,
-                "decoded " + (if (got == none) { "none" } else { tostring(len(unwrap(got))) }) +
-                " of " + tostring(payload.length));
+                "decoded " + (if (got == none) { "none" } else { len(unwrap(got)) as str }) +
+                " of " + payload.length as str);
         };
     };
     fs.remove_all(d);

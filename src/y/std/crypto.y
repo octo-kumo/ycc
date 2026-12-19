@@ -35,24 +35,24 @@ def auth_failed() -> Failure {
 // even for an empty plaintext or a truncated ciphertext.
 def check_chacha(key: [byte], nonce: [byte]) -> Failure? {
     if (len(key) != 32) {
-        return some(invalid("a ChaCha20 key must be 32 bytes, " + tostring(len(key)) + " given"));
+        return some(invalid("a ChaCha20 key must be 32 bytes, " + len(key) as str + " given"));
     };
     if (len(nonce) != 12) {
-        return some(invalid("a ChaCha20 nonce must be 12 bytes, " + tostring(len(nonce)) + " given"));
+        return some(invalid("a ChaCha20 nonce must be 12 bytes, " + len(nonce) as str + " given"));
     };
     none
 };
 
 def check_aes(key: [byte]) -> Failure? {
     if (len(key) != 16 && len(key) != 24 && len(key) != 32) {
-        return some(invalid("an AES key must be 16, 24 or 32 bytes, " + tostring(len(key)) + " given"));
+        return some(invalid("an AES key must be 16, 24 or 32 bytes, " + len(key) as str + " given"));
     };
     none
 };
 
 def check_gcm(key: [byte], nonce: [byte]) -> Failure? {
     if (len(nonce) != 12) {
-        return some(invalid("a GCM nonce must be 12 bytes, " + tostring(len(nonce)) + " given"));
+        return some(invalid("a GCM nonce must be 12 bytes, " + len(nonce) as str + " given"));
     };
     check_aes(key)
 };
@@ -78,7 +78,7 @@ def unhex(s: str) -> [byte] {
         let hi = hexdigit(s[i]);
         let lo = hexdigit(s[i + 1]);
         if (hi < 0 || lo < 0) { return out; };
-        out += hi * 16 + lo;
+        out += (hi * 16 + lo) as byte;
         i = i + 2;
     };
     out
@@ -138,7 +138,7 @@ def be_bytes(v: long, n: long) -> [byte] {
     let out: [byte] = [];
     let i = n - 1;
     while (i >= 0) {
-        out += (v >>> (8 * i)) & 255;
+        out += ((v >>> (8 * i)) & 255) as byte;
         i = i - 1;
     };
     out
@@ -372,8 +372,8 @@ def hmac(h: Hash, key: [byte], msg: [byte]) -> [byte] {
     let inner: [byte] = [];
     let outer: [byte] = [];
     foreach (x in k) {
-        inner += x ^ 0x36;
-        outer += x ^ 0x5c;
+        inner += (x ^ 0x36) as byte;
+        outer += (x ^ 0x5c) as byte;
     };
     inner += msg;
     outer += h.f(inner);
@@ -401,7 +401,7 @@ def hkdf_expand(h: Hash, prk: [byte], info: [byte], n: long) -> [byte] {
         let m: [byte] = [];
         m += t;
         m += info;
-        m += c;
+        m += c as byte;
         t = hmac(h, prk, m);
         out += t;
         c = c + 1;
@@ -469,10 +469,10 @@ def chacha20_block(key: [byte], counter: long, nonce: [byte]) -> [byte] {
     i = 0;
     while (i < 16) {
         let v = (x[i] + s[i]) & 0xffffffff;
-        out += v & 255;
-        out += (v >> 8) & 255;
-        out += (v >> 16) & 255;
-        out += (v >> 24) & 255;
+        out += v as byte;
+        out += ((v >> 8) & 255) as byte;
+        out += ((v >> 16) & 255) as byte;
+        out += ((v >> 24) & 255) as byte;
         i = i + 1;
     };
     out
@@ -493,7 +493,7 @@ def chacha_xor(key: [byte], counter: long, nonce: [byte], data: [byte]) -> [byte
         let ks = chacha20_block(key, c, nonce);
         let i = 0;
         while (i < 64 && off + i < len(data)) {
-            out += data[off + i] ^ ks[i];
+            out += (data[off + i] ^ ks[i]) as byte;
             i = i + 1;
         };
         off = off + 64;
@@ -628,7 +628,7 @@ def le_bytes(v: long, n: long) -> [byte] {
     let out: [byte] = [];
     let i = 0;
     while (i < n) {
-        out += (v >>> (8 * i)) & 255;
+        out += ((v >>> (8 * i)) & 255) as byte;
         i = i + 1;
     };
     out
@@ -855,7 +855,7 @@ def gctr(rk: [long], j: [byte], data: [byte]) -> [byte] {
         aes_block(rk, cb, 0, o);
         let i = 0;
         while (i < 16 && off + i < len(data)) {
-            out += data[off + i] ^ ((o[i / 4] >> (24 - 8 * (i % 4))) & 255);
+            out += (data[off + i] ^ ((o[i / 4] >> (24 - 8 * (i % 4))) & 255)) as byte;
             i = i + 1;
         };
         // inc32: the last four bytes as a big-endian counter
@@ -863,7 +863,7 @@ def gctr(rk: [long], j: [byte], data: [byte]) -> [byte] {
         let carry = true;
         while (carry && k >= 12) {
             let v = cb[k] + 1;
-            cb[k] = v & 255;
+            cb[k] = v as byte;
             carry = v > 255;
             k = k - 1;
         };
@@ -891,7 +891,7 @@ def gcm_tag(rk: [long], j0: [byte], aad: [byte], ct: [byte]) -> [byte] {
     let tag: [byte] = [];
     let i = 0;
     while (i < 16) {
-        tag += sb[i] ^ ek[i];
+        tag += (sb[i] ^ ek[i]) as byte;
         i = i + 1;
     };
     tag
@@ -908,7 +908,7 @@ def gcm_j0(nonce: [byte], last: long) -> [byte] {
     let j: [byte] = [];
     j += nonce;
     j += [0, 0, 0];
-    j += last;
+    j += last as byte;
     j
 };
 
@@ -1070,8 +1070,8 @@ def pack25519(n: [long]) -> [byte] {
     let out: [byte] = [];
     let i = 0;
     while (i < 16) {
-        out += t[i] & 255;
-        out += t[i] >> 8;
+        out += t[i] as byte;
+        out += (t[i] >> 8) as byte;
         i = i + 1;
     };
     out
@@ -1086,7 +1086,7 @@ def pack25519(n: [long]) -> [byte] {
 // which is none at all, so the key exchange decides nothing.
 def x25519(k: [byte], u: [byte]) -> BytesResult {
     if (len(k) != 32 || len(u) != 32) {
-        return invalid("X25519 takes a 32-byte scalar and a 32-byte point, " + tostring(len(k)) + " and " + tostring(len(u)) + " given");
+        return invalid("X25519 takes a 32-byte scalar and a 32-byte point, " + len(k) as str + " and " + len(u) as str + " given");
     };
     let s = scalar_mult(k, u);
     if (is_zero(s)) {
@@ -1098,8 +1098,8 @@ def x25519(k: [byte], u: [byte]) -> BytesResult {
 def scalar_mult(k: [byte], u: [byte]) -> [byte] {
     let z: [byte] = [];
     z += k;
-    z[31] = (k[31] & 127) | 64;
-    z[0] = z[0] & 248;
+    z[31] = ((k[31] & 127) | 64) as byte;
+    z[0] = (z[0] & 248) as byte;
     let x = unpack25519(u);
     let a = fe();
     let b = fe();
@@ -1199,7 +1199,7 @@ def bn_to_bytes(a: [long], n: long) -> [byte] {
         let v = 0;
         if (limb < len(a)) { v = a[limb] >> sh; };
         if (sh > 22 && limb + 1 < len(a)) { v = v | (a[limb + 1] << (30 - sh)); };
-        out += v & 255;
+        out += v as byte;
         i = i - 1;
     };
     out
@@ -1513,10 +1513,10 @@ def rsa_verify_pss(nb: [byte], eb: [byte], h: Hash, mhash: [byte], sig: [byte]) 
     let db: [byte] = [];
     let i = 0;
     while (i < len(masked)) {
-        db += masked[i] ^ mask[i];
+        db += (masked[i] ^ mask[i]) as byte;
         i = i + 1;
     };
-    db[0] = db[0] & topmask;
+    db[0] = (db[0] & topmask) as byte;
     let ps = emlen - hl - sl - 2;
     i = 0;
     while (i < ps) {

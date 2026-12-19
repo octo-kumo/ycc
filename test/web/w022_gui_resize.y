@@ -11,14 +11,13 @@ if (w == none) {
 let win = w!;
 print("start ", win.width, "x", win.height, " pixels ", win.pixels.length);
 gui.present(win);
-let ev = gui.new_event();
 
 let got = false;
 let i = 0;
 while (!got && i < 200) {
-    while (gui.poll(win, ev)) {
-        if (ev.kind == gui.EV_RESIZE) {
-            print("event ", ev.a, "x", ev.b, " pixels ", win.pixels.length);
+    if let some(ev) = win.poll() {
+        if let gui.Resize r = ev {
+            print("event ", r.width, "x", r.height, " pixels ", win.pixels.length);
             got = true;
         };
     };
@@ -30,9 +29,9 @@ gui.resize(win, 500, 320);
 let got2 = false;
 i = 0;
 while (!got2 && i < 200) {
-    while (gui.poll(win, ev)) {
-        if (ev.kind == gui.EV_RESIZE) {
-            print("resize ", ev.a, "x", ev.b, " pixels ", win.pixels.length);
+    if let some(ev) = win.poll() {
+        if let gui.Resize r = ev {
+            print("resize ", r.width, "x", r.height, " pixels ", win.pixels.length);
             got2 = true;
         };
     };
@@ -40,4 +39,4 @@ while (!got2 && i < 200) {
 };
 print("final ", win.width, "x", win.height, " pixels ", win.pixels.length);
 gui.close(win);
-print("closed ", tostring(!win.alive));
+print("closed ", !win.alive as str);

@@ -13,8 +13,13 @@ def y_print_hstr(s: str) -> long {
     0
 };
 
-// (long -> decimal string is y_long_tostr in arch_x64.y: one idiv
-// per digit and one allocation; tostring(v) reaches it.)
+// The high half of u64 needs one unsigned division by ten. Dividing the
+// logical half by five gives the same quotient, which fits a signed long.
+def y_u64_to_str(x: long) -> str {
+    if (x >= 0) { return x as str; };
+    let q = (x >>> 1) / 5;
+    (q as str) + chr(48 + (x - q * 10))
+};
 def y_bool_tostr(b: bool) -> str {
     if (b) { "true" } else { "false" }
 };
@@ -27,10 +32,10 @@ def y_bool_tostr(b: bool) -> str {
 // program may still shadow this def to intercept print(int).
 def y_print_long(v: long) -> long { os_call("y_os_print_int", v) };
 def y_print_bool(b: bool) -> long { y_print_hstr(y_bool_tostr(b)) };
-def y_print_float(f: float) -> long { y_print_hstr(tostring(f)) };
-def y_put_long(v: long) -> long { y_put_hstr(tostring(v)) };
+def y_print_float(f: float) -> long { y_print_hstr(f as str) };
+def y_put_long(v: long) -> long { y_put_hstr(v as str) };
 def y_put_bool(b: bool) -> long { y_put_hstr(y_bool_tostr(b)) };
-def y_eput_long(v: long) -> long { y_eput_hstr(tostring(v)) };
+def y_eput_long(v: long) -> long { y_eput_hstr(v as str) };
 def y_eput_bool(b: bool) -> long { y_eput_hstr(y_bool_tostr(b)) };
 
 // ord(s) = code of the first byte, -1 when empty. chr(n) is its
@@ -40,11 +45,11 @@ def y_str_ord(s: str) -> long {
 };
 def y_str_chr(n: long) -> str {
     let b: [byte; 1] = [0; 1];
-    b[0] = n;
+    b[0] = n as byte;
     from_bytes(b)
 };
 
-// a[lo:hi] = src, for 8-byte and packed 1-byte elements: the range
+// a[lo:hi] = src, for any element width: the range
 // must lie inside a and hold exactly len(src) elements.
 def y_setslice_check(n: long, lo: long, hi: long, m: long) -> long {
     if (lo < 0 || hi > n || lo > hi) {
@@ -60,15 +65,10 @@ def y_setslice_check(n: long, lo: long, hi: long, m: long) -> long {
 // n bytes front to back (prelude.s): the order an element-by-element loop
 // takes, so a source that overlaps the destination reads what that loop would.
 ndef y_copy_fwd(dst: *byte, src: *byte, n: long) -> long = "y_copy_fwd";
-ndef y_copy_fwd8(dst: *long, src: *long, n: long) -> long = "y_copy_fwd";
-def y_arr_setslice8(dst: [long], lo: long, hi: long, src: [long]) -> long {
+// Lengths are element counts. Access only the headers and byte addresses.
+def y_arr_setslice(dst: [byte], lo: long, hi: long, src: [byte], stride: long) -> long {
     y_setslice_check(len(dst), lo, hi, len(src));
-    if (hi > lo) { y_copy_fwd8(dst.ptr + lo, src.ptr, (hi - lo) * 8); };
-    0
-};
-def y_arr_setslice1(dst: [byte], lo: long, hi: long, src: [byte]) -> long {
-    y_setslice_check(len(dst), lo, hi, len(src));
-    if (hi > lo) { y_copy_fwd(dst.ptr + lo, src.ptr, hi - lo); };
+    if (hi > lo) { y_copy_fwd(dst.ptr + lo * stride, src.ptr, (hi - lo) * stride); };
     0
 };
 
@@ -87,9 +87,35 @@ def y_shift_neg() -> long {
     0
 };
 
-// tolong(s): optional '-', then digits; anything else stops the
-// scan and is ignored (exactly the old asm behaviour). This was `tolong` until
-// it grew a float arm, and a name that says "number" cannot say which.
+// Conversion ABI: an integer travels in a long. Negative widths are signed;
+// the only unsigned source that can set bit 63 is a u64.
+def y_wrap_int(x: long, width: long) -> long {
+    if (width < 0) {
+        let shift = 64 + width;
+        (x << shift) >> shift
+    } else {
+        let shift = 64 - width;
+        (x << shift) >>> shift
+    }
+};
+
+def y_check_int(x: long, unsigned64: long, width: long) -> long? {
+    if (width == 64) {
+        if (x < 0 && unsigned64 == 0) { return none; };
+    } else {
+        if (x < 0 && unsigned64 != 0) { return none; };
+        if (y_wrap_int(x, width) != x) { return none; };
+    };
+    some(x)
+};
+
+// mag is an unsigned word. A negative magnitude can reach 2^63 exactly,
+// but anything larger would wrap to a positive long when negated.
+def y_check_magnitude(mag: long, neg: bool, width: long) -> long? {
+    if (!neg) { return y_check_int(mag, 1, width); };
+    let x = 0 - mag;
+    if (x > 0) { none } else { y_check_int(x, 0, width) }
+};
 
 // Whitespace around a number is allowed; nothing else is. 32 space, 9 tab,
 // 10 newline, 11 vertical tab, 12 form feed, 13 return.
@@ -97,76 +123,44 @@ def y_is_space(c: byte) -> bool {
     c == 32 || (c >= 9 && c <= 13)
 };
 
-// tolong(s): some(n) when s is a whole number and NOTHING else, none otherwise.
-// The version before this one read what it could and stopped at the first byte
-// that was not part of a number: "12abc" answered 12, "" answered 0, " 12 "
-// answered 0, "0x10" answered 0, and a 21-digit number wrapped silently. Five
-// wrong answers a caller could not tell from the right ones.
-//
-// The magnitude is carried as a NEGATIVE long when the sign is negative,
-// because the most negative long has no positive counterpart: -(acc*10) - d
-// reaches -9223372036854775808 without ever forming 9223372036854775808.
-def y_str_tolong(s: str) -> long? {
-    let n = len(s);
-    let i = 0;
-    while (i < n && y_is_space(byte_at(s, i))) { i = i + 1; };
-    let neg = false;
-    if (i < n) {
-        let sg = byte_at(s, i);
-        if (sg == 45 || sg == 43) {
-            neg = sg == 45;
-            i = i + 1;
-        };
-    };
-    let start = i;
-    let mag = 0;
-    let ovf = false;
-    let go = true;
-    while (i < n && go) {
-        let c = byte_at(s, i);
-        if (c < 48 || c > 57) { go = false; } else {
-            let d = c - 48;
-            if (neg) {
-                if (mag < -922337203685477580) { ovf = true; }
-                else if (mag == -922337203685477580 && d > 8) { ovf = true; }
-                else { mag = mag * 10 - d; };
-            } else {
-                if (mag > 922337203685477580) { ovf = true; }
-                else if (mag == 922337203685477580 && d > 7) { ovf = true; }
-                else { mag = mag * 10 + d; };
-            };
-            if (ovf) { go = false; } else { i = i + 1; };
-        };
-    };
-    if (ovf || i == start) {
-        none
-    } else {
-        while (i < n && y_is_space(byte_at(s, i))) { i = i + 1; };
-        if (i < n) { none } else { some(mag) }
-    }
+def y_skip_space(s: str, start: long) -> long {
+    let i = start;
+    while (i < len(s) && y_is_space(s[i])) { i = i + 1; };
+    i
 };
 
-// tofloat(s): the same rule -- a whole number, or one with a fraction, and
-// nothing else; whitespace around it is fine; none otherwise. The accumulation
-// is unchanged and deliberately not strtod: it adds in double as it goes, so
-// "3.14" comes back as the double nearest 3.14 and "0.1" as the double nearest
-// 0.1, which is what every other language's parser returns and what this
-// module's own literals are. Exponents ("1e9") are still not read -- a program
-// that wants them wants math.log10 and pow_mod, not a parser with a different
-// answer per platform -- and now they are REJECTED rather than silently
-// truncated to the digits before the "e".
+def y_parse_int(s: str, width: long) -> long? {
+    let n = len(s);
+    let i = y_skip_space(s, 0);
+    let neg = i < n && s[i] == '-';
+    if (neg || (i < n && s[i] == '+')) { i = i + 1; };
+    let start = i;
+    let mag = 0;
+    while (i < n) {
+        let c = s[i];
+        if (c < '0' || c > '9') { break; };
+        let d = c - '0';
+        // UINT64_MAX = 1844674407370955161 * 10 + 5. If the high bit
+        // is set, the previous digit already took us past the quotient.
+        if (mag < 0 || mag > 1844674407370955161 ||
+            (mag == 1844674407370955161 && d > 5)) { return none; };
+        mag = mag * 10 + d;
+        i = i + 1;
+    };
+    if (i == start || y_skip_space(s, i) != n) { return none; };
+    y_check_magnitude(mag, neg, width)
+};
+
+def y_str_tolong(s: str) -> long? {
+    y_parse_int(s, -64)
+};
+
+// Decimal integer or fraction, with at least one digit and no exponent.
 def y_str_tofloat(s: str) -> float? {
     let n = len(s);
-    let i = 0;
-    while (i < n && y_is_space(byte_at(s, i))) { i = i + 1; };
-    let neg = false;
-    if (i < n) {
-        let sg = byte_at(s, i);
-        if (sg == 45 || sg == 43) {
-            neg = sg == 45;
-            i = i + 1;
-        };
-    };
+    let i = y_skip_space(s, 0);
+    let neg = i < n && s[i] == '-';
+    if (neg || (i < n && s[i] == '+')) { i = i + 1; };
     let acc = 0.0;
     let scale = 0.1;
     let dot = false;
@@ -176,10 +170,10 @@ def y_str_tofloat(s: str) -> float? {
         let c = byte_at(s, i);
         if (c >= 48 && c <= 57) {
             if (dot) {
-                acc = acc + (c - 48) * scale;
+                acc = acc + ((c - 48) as float) * scale;
                 scale = scale * 0.1;
             } else {
-                acc = acc * 10.0 + (c - 48);
+                acc = acc * 10.0 + ((c - 48) as float);
             };
             digits = digits + 1;
             i = i + 1;
@@ -188,45 +182,112 @@ def y_str_tofloat(s: str) -> float? {
             i = i + 1;
         } else { go = false; };
     };
-    if (digits == 0) {
-        none
-    } else {
-        while (i < n && y_is_space(byte_at(s, i))) { i = i + 1; };
-        if (i < n) { none } else if (neg) { some(0.0 - acc) } else { some(acc) }
-    }
+    if (digits == 0 || y_skip_space(s, i) != n || (y_float_bits(acc) >>> 52) == 2047) { return none; };
+    if (neg) { some(-acc) } else { some(acc) }
 };
 
-// The bare truncating cast, and a `ndef` is what makes it reachable from
-// here: naming the label puts it in this program's references, which is how
-// uses_math decides whether math.s is in the program at all. One instruction of
-// machine code, already written and already gated -- not a second copy of it.
 ndef trunc_to_long(x: float) -> long = "y_to_int";
+ndef y_long_trap() -> long = "y_int_trap";
+ndef y_float_bits(x: float) -> long = "y_fbits";
+ndef y_bits_float(b: long) -> float = "y_bitsf";
 
-// tolong(x) for a float: truncated toward zero, and CHECKED. A float with no
-// long answer -- a NaN, or |x| at or past 2^63 -- traps here rather than coming
-// back as the machine's "integer indefinite" value, which is a perfectly good
-// index and an utterly misleading one. math.to_int makes the same promise for
-// the same reason, and one rule in a language is worth more than four
-// instructions.
-def y_f2l(x: float) -> long? {
-    // 2^63 as a double: the first float with no long answer. It is exact, which
-    // matters -- an inexact bound would reject x = 2^63 - 1024 for no reason.
-    // A LOCAL, deliberately: a module-level `let` here becomes a .bss cell and
-    // an _init thunk in every binary, because rt.y is linked by every program
-    // and so its globals are the one thing the shaker cannot drop. Inside the
-    // function the bound is materialised only by a program that calls it.
-    //
-    // This used to TRAP on a NaN or an out-of-range float. tolong now answers
-    // T?, so "there is no long answer" is `none` -- which is the same
-    // distinction the string form makes, and a caller can check it.
-    let two63: float = 9223372036854775808.0;
-    if (x != x || x >= two63 || x < 0.0 - two63) {
-        none
-    } else {
-        // The cast is where the truncation happens: cvttsd2si rounds toward zero,
-        // which is what "truncate" means and what floor does not.
-        some(trunc_to_long(x))
-    }
+// Shared by the numeric prelude and std.math. The comparison type is
+// chosen at compile time, not by examining a value at run time.
+def y_num_min(a: long, b: long) -> long { if (a < b) { a } else { b } };
+def y_num_max(a: long, b: long) -> long { if (a > b) { a } else { b } };
+def y_num_abs(x: long) -> long { if (x < 0) { 0 - x } else { x } };
+def y_num_clamp(x: long, lo: long, hi: long) -> long {
+    if (x < lo) { lo } else if (x > hi) { hi } else { x }
+};
+
+def y_num_umin(a: u64, b: u64) -> u64 { if (a < b) { a } else { b } };
+def y_num_umax(a: u64, b: u64) -> u64 { if (a > b) { a } else { b } };
+def y_num_uclamp(x: u64, lo: u64, hi: u64) -> u64 {
+    if (x < lo) { lo } else if (x > hi) { hi } else { x }
+};
+
+// A single NaN loses. Equal numbers can differ in their bits only at
+// zero: choose the negative sign for min, the positive sign for max.
+def y_num_fmin(a: float, b: float) -> float {
+    if (a != a) { b }
+    else if (b != b) { a }
+    else if (a < b) { a }
+    else if (b < a) { b }
+    else if (y_float_bits(a) < 0) { a } else { b }
+};
+def y_num_fmax(a: float, b: float) -> float {
+    if (a != a) { b }
+    else if (b != b) { a }
+    else if (a > b) { a }
+    else if (b > a) { b }
+    else if (y_float_bits(a) < 0) { b } else { a }
+};
+def y_num_fabs(x: float) -> float {
+    if (x <= 0.0) { 0.0 - x } else { x }
+};
+def y_num_fclamp(x: float, lo: float, hi: float) -> float {
+    if (x < lo) { lo } else if (x > hi) { hi } else { x }
+};
+
+// Test the discarded fraction directly, including subnormals and both zeros.
+// At exponent 52 and above every finite binary64 value is integral.
+def y_float_integral(x: float) -> bool {
+    let bits = y_float_bits(x);
+    let exp = (bits >>> 52) & 2047;
+    if (exp < 1023) { return x == 0.0; };
+    if (exp >= 1075) { return exp != 2047; };
+    (bits & ((1 << (1075 - exp)) - 1)) == 0
+};
+
+// Check the *truncated* result: e.g. -128.5 fits i8 and -0.5 fits byte.
+// At 64 bits no float lies strictly between LONG_MIN-1 and LONG_MIN.
+def y_float_int_range(x: float, width: long) -> bool {
+    let two63 = 9223372036854775808.0;
+    if (width == -64) { return x >= 0.0 - two63 && x < two63; };
+    if (width == 64) { return x > -1.0 && x < two63 * 2.0; };
+    if (width > 0) { return x > -1.0 && x < ((1 << width) as float); };
+    let limit = (1 << (-1 - width)) as float;
+    x > -1.0 - limit && x < limit
+};
+
+// Only called after the range check. Subtracting 2^63 is exact throughout
+// the high half of u64 and leaves the machine cast a signed operand.
+def y_trunc_word(x: float) -> long {
+    let two63 = 9223372036854775808.0;
+    if (x >= two63) { trunc_to_long(x - two63) | (1 << 63) }
+    else { trunc_to_long(x) }
+};
+
+def y_cast_float_int(x: float, width: long) -> long {
+    if (y_float_int_range(x, width)) { return y_trunc_word(x); };
+    if (width == -64) { return y_long_trap(); };
+    y_put_hstr("runtime error: float out of integer range\n");
+    exit(1);
+    0
+};
+
+def y_check_float_int(x: float, width: long) -> long? {
+    if (y_float_int_range(x, width) && y_float_integral(x)) {
+        some(y_trunc_word(x))
+    } else { none }
+};
+
+// The low bit of a halved u64 is sticky: an odd original just above a
+// midpoint must round up, not tie. Doubling the rounded half is exact.
+def y_cast_u64_float(x: long) -> float {
+    if (x >= 0) { x as float }
+    else { (((x >>> 1) | (x & 1)) as float) * 2.0 }
+};
+
+def y_check_int_float(x: long, unsigned64: long) -> float? {
+    if (unsigned64 != 0 && x < 0) {
+        // Binary64 spacing is 2048 throughout [2^63, 2^64).
+        if ((x & 2047) != 0) { return none; };
+        return some(y_cast_u64_float(x));
+    };
+    let f = x as float;
+    if (f >= 9223372036854775808.0 || trunc_to_long(f) != x) { none }
+    else { some(f) }
 };
 
 // last_index_of: the last match of needle in hay, -1 when absent; an
@@ -311,7 +372,7 @@ def y_map_find_long(ks: [long], ix: [long], k: long) -> long {
 // NaN (equal to nothing) wherever it lands: a lookup of it always misses, as the
 // scan's `==` does, and every insert of it is a new entry.
 def y_map_slot_float(k: float, mask: long) -> long {
-    let b = y_bigint_fbits(k);
+    let b = y_float_bits(k);
     if (k == 0.0) { b = 0; };
     ((b * -7046029254386353131) >>> 32) & mask
 };
@@ -487,10 +548,19 @@ def y_time_us() -> long {
 };
 // One code point as UTF-8 bytes appended to `out`.
 def y_utf8_put(out: [byte], c: long) -> long {
-    if (c < 128) { out += c; }
-    else if (c < 2048) { out += 192 + (c >> 6); out += 128 + (c & 63); }
-    else if (c < 65536) { out += 224 + (c >> 12); out += 128 + ((c >> 6) & 63); out += 128 + (c & 63); }
-    else { out += 240 + (c >> 18); out += 128 + ((c >> 12) & 63); out += 128 + ((c >> 6) & 63); out += 128 + (c & 63); };
+    if (c < 128) { out += c as byte; }
+    else {
+        if (c < 2048) { out += (192 + (c >> 6)) as byte; }
+        else {
+            if (c < 65536) { out += (224 + (c >> 12)) as byte; }
+            else {
+                out += (240 + (c >> 18)) as byte;
+                out += (128 + ((c >> 12) & 63)) as byte;
+            };
+            out += (128 + ((c >> 6) & 63)) as byte;
+        };
+        out += (128 + (c & 63)) as byte;
+    };
     0
 };
 // argv() on Windows: the process has one UTF-16 command line, not an argv
@@ -646,8 +716,6 @@ def y_bytes_repr(b: [byte]) -> str {
 type YBig = { neg: long, n: long, limbs: [long] };
 type YBigPair = { q: YBig, r: YBig };
 
-ndef y_bigint_fbits(x: float) -> long = "y_fbits";
-
 def y_bigint_zero() -> YBig {
     { neg: 0, n: 0, limbs: [] }
 };
@@ -689,28 +757,22 @@ def y_bigint_copy(a: YBig) -> YBig {
     y_bigint_copy_mag(a, a.neg)
 };
 
-def y_bigint_from_long(v: long) -> YBig {
-    if (v == 0) { return y_bigint_zero(); };
-    let neg = 0;
-    let m = v;
-    if (v < 0) {
-        neg = 1;
-        m = 0 - v;
-        if (m < 0) {
-            // -2^63: 0 - v wraps back negative. It is 128 * 2^56, which is
-            // exactly [0, 0, 128] in base 2^28.
-            let s: [long] = [0, 0, 128];
-            let z: YBig = { neg: 1, n: 3, limbs: s };
-            return z;
-        };
-    };
+def y_bigint_from_u64(x: long) -> YBig {
+    let m = x;
     let limbs: [long] = [];
-    while (m > 0) {
+    while (m != 0) {
         limbs += m & 268435455;
-        m = m >> 28;
+        m = m >>> 28;
     };
-    let out: YBig = { neg: neg, n: len(limbs), limbs: limbs };
-    y_bigint_norm(out)
+    { neg: 0, n: len(limbs), limbs: limbs }
+};
+
+def y_bigint_from_long(v: long) -> YBig {
+    if (v >= 0) { return y_bigint_from_u64(v); };
+    // The wrapped negation of LONG_MIN is exactly its unsigned magnitude.
+    let a = y_bigint_from_u64(0 - v);
+    a.neg = 1;
+    a
 };
 
 def y_bigint_mag_cmp(a: YBig, b: YBig) -> long {
@@ -759,6 +821,21 @@ def y_bigint_mag_add(a: YBig, b: YBig) -> YBig {
         out.n = n + 1;
     };
     y_bigint_norm(out)
+};
+
+def y_bigint_min(a: YBig, b: YBig) -> YBig {
+    if (y_bigint_cmp(a, b) < 0) { a } else { b }
+};
+def y_bigint_max(a: YBig, b: YBig) -> YBig {
+    if (y_bigint_cmp(a, b) > 0) { a } else { b }
+};
+def y_bigint_abs(x: YBig) -> YBig {
+    // Bigint values are immutable, so the magnitude can be shared.
+    if (x.neg == 0) { x } else { { ...x, neg: 0 } }
+};
+def y_bigint_clamp(x: YBig, lo: YBig, hi: YBig) -> YBig {
+    if (y_bigint_cmp(x, lo) < 0) { lo }
+    else if (y_bigint_cmp(x, hi) > 0) { hi } else { x }
 };
 
 // a - b for magnitudes a >= b.
@@ -815,25 +892,6 @@ def y_bigint_sub(a: YBig, b: YBig) -> YBig {
     y_bigint_add(a, y_bigint_neg(b))
 };
 
-def y_bigint_mul_small(a: YBig, m: long) -> YBig {
-    if (a.n == 0 || m == 0) { return y_bigint_zero(); };
-    let out = y_bigint_new(a.n + 1);
-    let carry = 0;
-    let i = 0;
-    while (i < a.n) {
-        let cur = a.limbs[i] * m + carry;
-        out.limbs[i] = cur & 268435455;
-        carry = cur >> 28;
-        i = i + 1;
-    };
-    out.n = a.n;
-    if (carry > 0) {
-        out.limbs[a.n] = carry;
-        out.n = a.n + 1;
-    };
-    y_bigint_norm(out)
-};
-
 def y_bigint_add_small(a: YBig, d: long) -> YBig {
     if (d == 0) { return y_bigint_copy(a); };
     let out = y_bigint_new(a.n + 1);
@@ -879,7 +937,7 @@ def y_bigint_mul(a: YBig, b: YBig) -> YBig {
     y_bigint_norm(r)
 };
 
-// Shift the magnitude left/right by `bits` (0 <= bits <= a few thousand).
+// Shift the magnitude left by `bits` (0 <= bits <= a few thousand).
 def y_bigint_mag_shl_bits(a: YBig, bits: long) -> YBig {
     if (a.n == 0 || bits <= 0) { return y_bigint_copy_mag(a, 0); };
     let limb_shift = bits / 28;
@@ -903,35 +961,6 @@ def y_bigint_mag_shl_bits(a: YBig, bits: long) -> YBig {
         out.limbs[a.n + limb_shift] = carry;
     };
     out.n = a.n + limb_shift + 1;
-    y_bigint_norm(out)
-};
-
-def y_bigint_mag_shr_bits(a: YBig, bits: long) -> YBig {
-    if (a.n == 0 || bits <= 0) { return y_bigint_copy_mag(a, 0); };
-    let limb_shift = bits / 28;
-    let bit_shift = bits % 28;
-    if (limb_shift >= a.n) { return y_bigint_zero(); };
-    let n = a.n - limb_shift;
-    let out = y_bigint_new(n);
-    let i = 0;
-    if (bit_shift == 0) {
-        while (i < n) {
-            out.limbs[i] = a.limbs[i + limb_shift];
-            i = i + 1;
-        };
-    } else {
-        let mask = (1 << bit_shift) - 1;
-        while (i < n) {
-            let lo = a.limbs[i + limb_shift] >> bit_shift;
-            let hi = 0;
-            if (i + limb_shift + 1 < a.n) {
-                hi = (a.limbs[i + limb_shift + 1] & mask) << (28 - bit_shift);
-            };
-            out.limbs[i] = lo | hi;
-            i = i + 1;
-        };
-    };
-    out.n = n;
     y_bigint_norm(out)
 };
 
@@ -1016,11 +1045,54 @@ def y_bigint_mod(a: YBig, b: YBig) -> YBig {
     y_bigint_norm(r)
 };
 
-def y_bigint_digit(c: byte, radix: long) -> long {
+def y_bigint_digit(c: byte) -> long {
     if (c >= '0' && c <= '9') { return c - '0'; };
     if (c >= 'a' && c <= 'f') { return c - 'a' + 10; };
     if (c >= 'A' && c <= 'F') { return c - 'A' + 10; };
     -1
+};
+
+// Read validated digits in groups fitting one limb. The accumulator is
+// private to the parser, so multiply-add in place instead of copying it
+// twice per digit. The lexer has already stripped literal separators.
+def y_bigint_digits(s: str, start: long, end: long, radix: long) -> YBig {
+    let out = y_bigint_zero();
+    let i = start;
+    let limit = 268435455 / radix;
+    while (i < end) {
+        let scale = 1;
+        let carry = 0;
+        while (i < end && scale <= limit) {
+            carry = carry * radix + y_bigint_digit(s[i]);
+            scale = scale * radix;
+            i = i + 1;
+        };
+        let j = 0;
+        while (j < out.n) {
+            let cur = out.limbs[j] * scale + carry;
+            out.limbs[j] = cur & 268435455;
+            carry = cur >> 28;
+            j = j + 1;
+        };
+        if (carry != 0) {
+            out.limbs += carry;
+            out.n = out.n + 1;
+        };
+    };
+    out
+};
+
+def y_parse_bigint(s: str) -> YBig? {
+    let n = len(s);
+    let i = y_skip_space(s, 0);
+    let neg = i < n && s[i] == '-';
+    if (neg || (i < n && s[i] == '+')) { i = i + 1; };
+    let start = i;
+    while (i < n && s[i] >= '0' && s[i] <= '9') { i = i + 1; };
+    if (i == start || y_skip_space(s, i) != n) { return none; };
+    let out = y_bigint_digits(s, start, i, 10);
+    if (neg && out.n != 0) { out.neg = 1; };
+    some(out)
 };
 
 def y_bigint_parse(s: str) -> YBig {
@@ -1033,41 +1105,21 @@ def y_bigint_parse(s: str) -> YBig {
         else if (p == 'o' || p == 'O') { radix = 8; start = 2; }
         else if (p == 'b' || p == 'B') { radix = 2; start = 2; };
     };
-    let out = y_bigint_zero();
-    let i = start;
-    while (i < n) {
-        let c = byte_at(s, i);
-        if (c != '_') {
-            let d = y_bigint_digit(c, radix);
-            if (d >= 0) {
-                out = y_bigint_mul_small(out, radix);
-                out = y_bigint_add_small(out, d);
-            };
-        };
-        i = i + 1;
-    };
-    y_bigint_norm(out)
+    y_bigint_digits(s, start, n, radix)
 };
 
 def y_bigint_to_dec(a: YBig) -> str {
     if (a.n == 0) { return "0"; };
     let x = y_bigint_copy_mag(a, 0);
     let out = "";
-    let first = true;
     while (x.n > 0) {
         let r = y_bigint_mag_div_small(x, 1000000000);
-        let part = tostring(r);
-        if (first) {
-            out = part;
-            first = false;
-        } else {
-            while (len(part) < 9) { part = "0" + part; };
-            out = part + out;
-        };
+        let part = r as str;
+        // Every group except the most significant needs nine digits,
+        // including the first remainder (the least significant group).
+        if (x.n > 0 && len(part) < 9) { part = "000000000"[len(part):9] + part; };
+        if (len(out) == 0) { out = part; } else { out = part + out; };
     };
-    let start = 0;
-    while (start + 1 < len(out) && byte_at(out, start) == '0') { start = start + 1; };
-    if (start > 0) { out = out[start:len(out)]; };
     if (a.neg == 1) { out = "-" + out; };
     out
 };
@@ -1080,62 +1132,95 @@ def y_bigint_print(a: YBig) -> long {
     y_print_hstr(y_bigint_to_dec(a))
 };
 
-// The checked narrowing: some(v) when v fits a signed long, none when it
-// does not. tolong(bigint) therefore has the same T? shape as tolong(str)
-// and tolong(float).
-def y_bigint_to_long(a: YBig) -> long? {
-    if (a.n == 0) { return some(0); };
-    let mag_a = y_bigint_copy_mag(a, 0);
-    if (a.neg == 0) {
-        let max = y_bigint_from_long(9223372036854775807);
-        if (y_bigint_mag_cmp(mag_a, max) > 0) { return none; };
-    } else {
-        // The magnitude of LONG_MIN is one past LONG_MAX; build it without
-        // ever naming the unrepresentable positive value.
-        let lim = y_bigint_from_long(-9223372036854775807);
-        lim = y_bigint_sub(lim, y_bigint_from_long(1));
-        let lim_mag = y_bigint_copy_mag(lim, 0);
-        if (y_bigint_mag_cmp(mag_a, lim_mag) > 0) { return none; };
+// Up to 64 magnitude bits starting at bit `shift`. The low word suffices
+// for wrapping; the high significand is used for binary64 rounding.
+def y_bigint_mag_word(a: YBig, shift: long) -> long {
+    let i = shift / 28;
+    if (i >= a.n) { return 0; };
+    let offset = shift % 28;
+    let word = a.limbs[i] >> offset;
+    let used = 28 - offset;
+    i = i + 1;
+    while (i < a.n && used < 64) {
+        word = word | (a.limbs[i] << used);
+        used = used + 28;
+        i = i + 1;
     };
-    let l0 = 0;
-    let l1 = 0;
-    let l2 = 0;
-    if (a.n > 0) { l0 = a.limbs[0]; };
-    if (a.n > 1) { l1 = a.limbs[1]; };
-    if (a.n > 2) { l2 = a.limbs[2]; };
-    let mag = l0 + (l1 << 28) + ((l2 & 255) << 56);
-    if (a.neg == 1) { some(0 - mag) } else { some(mag) }
+    word
 };
 
-// tofloat(bigint) is an option too: the decimal path already answers T?.
-def y_bigint_to_float(a: YBig) -> float? {
-    y_str_tofloat(y_bigint_to_dec(a))
+def y_cast_bigint_int(a: YBig, width: long) -> long {
+    let x = y_bigint_mag_word(a, 0);
+    if (a.neg != 0) { x = 0 - x; };
+    y_wrap_int(x, width)
+};
+
+def y_check_bigint_int(a: YBig, width: long) -> long? {
+    if (a.n > 3 || (a.n == 3 && a.limbs[2] >= 256)) { return none; };
+    y_check_magnitude(y_bigint_mag_word(a, 0), a.neg != 0, width)
+};
+
+// Is any of the low `count` bits set? count is below the magnitude's bit length.
+def y_bigint_has_low_bits(a: YBig, count: long) -> bool {
+    let whole = count / 28;
+    let i = 0;
+    while (i < whole) {
+        if (a.limbs[i] != 0) { return true; };
+        i = i + 1;
+    };
+    (a.limbs[whole] & ((1 << (count % 28)) - 1)) != 0
+};
+
+def y_bigint_float_value(a: YBig, bits: long) -> float {
+    if (bits <= 53) {
+        let f = y_bigint_mag_word(a, 0) as float;
+        if (a.neg != 0) { return 0.0 - f; };
+        return f;
+    };
+    let sign = a.neg << 63;
+    if (bits > 1024) { return y_bits_float(sign | (2047 << 52)); };
+    let drop = bits - 53;
+    let mant = y_bigint_mag_word(a, drop);
+    // Round once, to nearest with ties to even. Adding the full significand
+    // (including its leading one) to exponent-1 carries into the exponent
+    // on rounding overflow, including the transition to infinity.
+    if (y_bigint_mag_bit(a, drop - 1) != 0 &&
+        ((mant & 1) != 0 || y_bigint_has_low_bits(a, drop - 1))) {
+        mant = mant + 1;
+    };
+    y_bits_float(sign | (((bits + 1021) << 52) + mant))
+};
+
+def y_cast_bigint_float(a: YBig) -> float {
+    y_bigint_float_value(a, y_bigint_mag_bitlen(a))
+};
+
+def y_check_bigint_float(a: YBig) -> float? {
+    let bits = y_bigint_mag_bitlen(a);
+    if (bits > 1024 || (bits > 53 && y_bigint_has_low_bits(a, bits - 53))) {
+        return none;
+    };
+    some(y_bigint_float_value(a, bits))
 };
 
 def y_bigint_from_float(f: float) -> YBig {
-    let bits = y_bigint_fbits(f);
+    let bits = y_float_bits(f);
     let exp = (bits >>> 52) & 2047;
     if (exp == 2047) {
         y_put_hstr("runtime error: float has no bigint value\n");
         exit(1);
         return y_bigint_zero();
     };
-    let sign = bits >>> 63;
-    let frac = bits & 4503599627370495;
-    if (exp == 0) {
-        if (frac == 0) { return y_bigint_zero(); };
-        // A subnormal truncates to zero: frac * 2^-1074 < 1.
-        return y_bigint_zero();
-    };
-    let mant = frac + 4503599627370496;
-    let e = exp - 1075;
-    let mag = y_bigint_from_long(mant);
-    if (e >= 0) {
-        mag = y_bigint_mag_shl_bits(mag, e);
-    } else {
-        mag = y_bigint_mag_shr_bits(mag, 0 - e);
-    };
-    if (sign == 1) { mag.neg = 1; };
-    y_bigint_norm(mag)
+    if (exp < 1023) { return y_bigint_zero(); };
+    let mant = (bits & 4503599627370495) + 4503599627370496;
+    if (exp < 1075) { mant = mant >> (1075 - exp); };
+    let mag = y_bigint_from_u64(mant);
+    if (exp > 1075) { mag = y_bigint_mag_shl_bits(mag, exp - 1075); };
+    mag.neg = bits >>> 63;
+    mag
+};
+
+def y_check_float_bigint(f: float) -> YBig? {
+    if (y_float_integral(f)) { some(y_bigint_from_float(f)) } else { none }
 };
 

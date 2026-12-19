@@ -30,8 +30,8 @@ print(f"{3123845.1640625}");
 print(f"{0.0000025}");
 print(f"{0.0000035}");
 print(f"{-2.5}");
-print(tostring(3123845.1640625));
-print(tostring(-2.5));
+print(3123845.1640625 as str);
+print(-2.5 as str);
 
 // the sign of a zero, which `x < 0` never sees
 print(-0.0);

@@ -33,7 +33,13 @@ const LINES: [str] = [
     "let u = p;",                              // 10
     "let g = \"a,b\".split(\",\");",            // 11
     "print(n);",                               // 12
-    "let m = g.length;"                        // 13  an ARRAY's member, which is not a field
+    "let m = g.length;",                       // 13  an ARRAY's member, which is not a field
+    "let b = 7;",                              // 14  unrelated local with a different type
+    "let v = mk(b: \"label\", a: b);",          // 15
+    "def (p: P) count(n: long) -> long { p.a + n };",
+    "type Q = { a: long, b: str };",
+    "def (q: Q) count() -> str { q.b };",
+    "print(p.count(3));"
 ];
 const SRC = join(LINES, "\n");
 
@@ -149,13 +155,13 @@ let st = fresh();
 serve.note_open(st, did_open());
 
 print("-- the columns this file asks about, so a wrong one is visible");
-print("p on line 10: " + tostring(col_of(10, "p", 0)));
-print("p.a on line 7: " + tostring(col_of(7, "p.a", 0)) + ", the `a`: " + tostring(col_of(7, ".a", 0) + 1));
-print("p.b on line 8: " + tostring(col_of(8, "p.b", 0)) + ", the `b`: " + tostring(col_of(8, ".b", 0) + 1));
-print("1 on line 9: " + tostring(col_of(9, "1 + 2", 0)));
-print("after p. on line 7: " + tostring(col_of(7, ".a", 0) + 2));
-print("split on line 11: " + tostring(col_of(11, "split", 0)));
-print("a needle the buffer does not have: " + tostring(col_of(12, "zzz", 0)));
+print("p on line 10: " + col_of(10, "p", 0) as str);
+print("p.a on line 7: " + col_of(7, "p.a", 0) as str + ", the `a`: " + (col_of(7, ".a", 0) + 1) as str);
+print("p.b on line 8: " + col_of(8, "p.b", 0) as str + ", the `b`: " + (col_of(8, ".b", 0) + 1) as str);
+print("1 on line 9: " + col_of(9, "1 + 2", 0) as str);
+print("after p. on line 7: " + (col_of(7, ".a", 0) + 2) as str);
+print("split on line 11: " + col_of(11, "split", 0) as str);
+print("a needle the buffer does not have: " + col_of(12, "zzz", 0) as str);
 
 // READ and BOUND are the SAME name at two positions, and both answer. That is the
 // point of the pair: a `Decl` node sits at the KEYWORD, so the name's own position
@@ -172,6 +178,7 @@ print("p, where it is BOUND: " + hover1(st, 2, 6, col_of(6, "p", 0)));
 // `{ a: long, b: str }`, which is the record `mk(1, "x")` produces -- an answer that
 // is not wrong about anything and wrong about what `mk` is.
 print("mk: " + hover1(st, 3, 6, col_of(6, "mk", 0)));
+print("named argument b: " + hover1(st, 33, 15, col_of(15, "b:", 0)));
 
 print("-- an expression that is not a name still has a type");
 print("the 1 of 1 + 2: " + hover1(st, 4, 9, col_of(9, "1 + 2", 0)));
@@ -184,8 +191,8 @@ print("-- what a hover answers with no range, because there is no word");
 print("a bare string literal: " + hover1(st, 7, 11, col_of(11, "\"a,b\"", 0)));
 
 print("-- and what it refuses");
-print("whitespace: " + tostring(is_null(ask(st, 8, "textDocument/hover", at(1, 0)))));
-print("past the end: " + tostring(is_null(ask(st, 9, "textDocument/hover", at(999, 0)))));
+print("whitespace: " + is_null(ask(st, 8, "textDocument/hover", at(1, 0))) as str);
+print("past the end: " + is_null(ask(st, 9, "textDocument/hover", at(999, 0))) as str);
 
 print("-- completion after a `.` is the object's OWN members");
 // There is no case here for a record's fields UNFILTERED, and that is not an
@@ -204,5 +211,9 @@ print("a str offers the methods: " + labels(st, 22, 11, col_of(11, "split", 0)))
 // about the language.
 print("an array offers not the string methods: " + labels(st, 23, 13, col_of(13, ".length", 0) + 7));
 print("the string methods would have been: " + labels(st, 24, 11, col_of(11, "split", 0)));
+
+// Same spelling as a string method and as an unrelated record method.
+print("P.count: " + hover1(st, 25, 19, col_of(19, "count", 0) + 1));
+print("p.co offers: " + labels(st, 26, 19, col_of(19, "count", 0) + 2));
 
 print("done");

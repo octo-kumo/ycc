@@ -56,5 +56,5 @@ let ok = yfs.yfs_init(img);
 let ino = yfs.yfs_lookup_path("/bin/sh");
 let n = yfs.yfs_read(ino, 0, out, 2);
 let bad = yfs.yfs_lookup_path("/bin/nope");
-print("path ok=" + tostring(ok) + " ino=" + tostring(ino) + " n=" + tostring(n) + " c=" + tostring(kernel.peek_va8(out)) + tostring(kernel.peek_va8(out + 1)) + " bad=" + tostring(bad) + "\n");
+print("path ok=" + ok as str + " ino=" + ino as str + " n=" + n as str + " c=" + kernel.peek_va8(out) as str + kernel.peek_va8(out + 1) as str + " bad=" + bad as str + "\n");
 kernel.kexit(9);

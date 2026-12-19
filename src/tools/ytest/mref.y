@@ -61,7 +61,7 @@ def tiny(term: bigf.BF, total: bigf.BF) -> bool {
 };
 
 // The nearest long to a (|a| well inside 2^62).
-def lround(a: bigf.BF) -> long { math.to_int(math.floor(bigf.to_double(a) + 0.5)) };
+def lround(a: bigf.BF) -> long { math.floor(bigf.to_double(a) + 0.5) as long };
 
 /** atanh(z) = z + z^3/3 + z^5/5 + ..., |z| <= 1/3. */
 def atanh_series(z: bigf.BF) -> bigf.BF {
@@ -207,7 +207,7 @@ def exp2(x: float) -> float {
     if (x < -1080.0) { return 0.0; };
     let a = bigf.from_double(x);
     // an integer exponent is a power of two, exactly
-    if (math.floor(x) == x) { return to_d(bigf.ldexp(one(), math.to_int(x))); };
+    if (math.floor(x) == x) { return to_d(bigf.ldexp(one(), x as long)); };
     to_d(bexp(bigf.mul(a, ln2())))
 };
 
@@ -388,7 +388,7 @@ def cbrt(x: float) -> float {
 
 def trunc(x: float) -> float {
     if (math.is_nan(x) || math.is_inf(x) || math.fabs(x) >= 4503599627370496.0) { return x; };
-    let t: float = math.to_int(x);
+    let t = x as long as float;
     copysign(t, x)
 };
 
@@ -484,7 +484,7 @@ def atan2(y: float, x: float) -> float {
 
 def is_int(y: float) -> bool { !math.is_inf(y) && floor(y) == y };
 
-def odd_int(y: float) -> bool { is_int(y) && math.fabs(y) < 9007199254740992.0 && math.to_int(y) % 2 != 0 };
+def odd_int(y: float) -> bool { is_int(y) && math.fabs(y) < 9007199254740992.0 && (y as long) % 2 != 0 };
 
 /** C's pow, the special cases first (C99 F.9.4.4), then exp(y ln |x|) in one rounding. */
 def pow(x: float, y: float) -> float {

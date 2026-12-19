@@ -51,7 +51,7 @@ def framing() {
     };
     let att: [byte] = [];
     if (n >= 16 && from_bytes(y[n - 8:]) == "YCCPACK1" && digits && plen > 0 && plen + 16 < n) {
-        yt.pass("ycc carries a std pack (" + tostring(plen) + " bytes)");
+        yt.pass("ycc carries a std pack (" + plen as str + " bytes)");
         att = y[n - plen - 16:];
         // pack 9: a plain frame whose units are each stored compressed (method
         // byte 1), so a compile decodes only what it links
@@ -65,7 +65,7 @@ def framing() {
     let w = cc([ycc_bin(), "--std-pack", D + "/y.pack"]);
     if (w.code == 0) {
         yt.check("--std-pack writes the attached pack", att.length > 0 && yt.bytes_of(D + "/y.pack") == att,
-            "sizes: " + tostring(yt.size(D + "/y.pack")) + " vs " + tostring(att.length));
+            "sizes: " + yt.size(D + "/y.pack") as str + " vs " + att.length as str);
         // W11's seed knows the ninth arch set (arch.web) and the web units,
         // so the C copy's pack is byte for byte the Y one.
         let c = cc([yc.CYCC, "--std-pack", D + "/c.pack"]);
@@ -81,17 +81,17 @@ def framing() {
     foreach (l in st.split("\n")) {
         if (l.contains("=")) { nfields += 1; };
     };
-    yt.check("the pack decodes and parses field by field (" + tostring(nfields) + " field totals)",
-        ok[0] && st.contains("version ycc-std-pack 13") && st.contains(" units, 9 arch sets")
-        && st.contains("\ngui@web ") && st.contains("\nprocess ") && st.contains("\njson "), yt.clip(st, 160));
+    yt.check("the pack decodes and parses field by field (" + nfields as str + " field totals)",
+        ok[0] && st.contains("version ycc-std-pack 14") && st.contains(" units, 9 arch sets")
+        && st.contains("\ngui@web ") && st.contains("\ndraw ") && st.contains("\nprocess ") && st.contains("\njson "), yt.clip(st, 160));
 };
 
 // 3. linking from the pack == compiling std from source
 def same_both_ways(f: str, flags: [str]) {
-    let a = cc([ycc_bin()] + flags + ["-o", D + "/p" + tostring(yt.getpid()), f]);
-    let b = cc([ycc_bin(), "--std=source"] + flags + ["-o", D + "/s" + tostring(yt.getpid()), f]);
+    let a = cc([ycc_bin()] + flags + ["-o", D + "/p" + yt.getpid() as str, f]);
+    let b = cc([ycc_bin(), "--std=source"] + flags + ["-o", D + "/s" + yt.getpid() as str, f]);
     yt.check("pack == source: " + path.basename(f) + " " + join(flags, " "),
-        a.code == 0 && b.code == 0 && yt.same_file(D + "/p" + tostring(yt.getpid()), D + "/s" + tostring(yt.getpid())),
+        a.code == 0 && b.code == 0 && yt.same_file(D + "/p" + yt.getpid() as str, D + "/s" + yt.getpid() as str),
         yt.clip(a.out + b.out, 200));
 };
 
@@ -110,11 +110,11 @@ def fallback() {
     // junk: a pack of this version whose one unit, rt (every program links it),
     // is a stream the decoder must refuse
     let junk = ver + bytes("1:12:rt2:") + [1, 255];
-    let jl = tostring(junk.length);
+    let jl = junk.length as str;
     fs.write(D + "/junk", d[0:i] + junk + bytes("0".repeat(8 - jl.length) + jl) + tail);
     // lz: rt compressed (method 2), its stored length one the stream never reaches
     let lz = ver + bytes("1:12:rt7:") + [2, 9, 0, 0, 0, 16, 65];
-    let ll = tostring(lz.length);
+    let ll = lz.length as str;
     fs.write(D + "/lz", d[0:i] + lz + bytes("0".repeat(8 - ll.length) + ll) + tail);
     // bare: no pack at all
     fs.write(D + "/bare", d[0:i]);
@@ -151,7 +151,7 @@ def markers() {
     let numbered = true;
     foreach (l in g.out.split("\n")) {
         if (l.starts_with(".file ")) {
-            if (!l.starts_with(".file " + tostring(len(files) + 1) + " ")) { numbered = false; };
+            if (!l.starts_with(".file " + (len(files) + 1) as str + " ")) { numbered = false; };
             files += l;
         };
         if (l.starts_with(".loc ")) {
@@ -196,11 +196,11 @@ def crypto_tables() {
     let s1 = yt.size(D + "/cry1");
     let r0 = yc.run_bin(D + "/cry0", [], "", 10).out;
     let r1 = yc.run_bin(D + "/cry1", [], "", 10).out;
-    yt.check("crypto's tables are built on first use (import only " + tostring(si) + " B, CSPRNG " + tostring(s0)
-        + " B, hashing " + tostring(s1) + " B)",
+    yt.check("crypto's tables are built on first use (import only " + si as str + " B, CSPRNG " + s0 as str
+        + " B, hashing " + s1 as str + " B)",
         r0 == "16\n" && r1 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
         && si < shi + 3000 && s1 > si + 3000 && s1 > s0 + 3000,
-        "sizes " + tostring(si) + "/" + tostring(shi) + "/" + tostring(s0) + "/" + tostring(s1) + ", runs '" + r0 + "' '" + r1 + "'");
+        "sizes " + si as str + "/" + shi as str + "/" + s0 as str + "/" + s1 as str + ", runs '" + r0 + "' '" + r1 + "'");
 };
 
 // 9. --std-pack's own errors
@@ -210,7 +210,7 @@ def pack_errors() {
     yt.check("--std-pack: missing argument, unwritable path",
         e1.code == 1 && e1.out.contains("--std-pack needs a path")
         && e2.code == 1 && e2.out.contains("writing '" + D + "/no/such/dir/p' failed"),
-        tostring(e1.code) + ": " + yt.clip(e1.out, 100) + " / " + tostring(e2.code) + ": " + yt.clip(e2.out, 100));
+        e1.code as str + ": " + yt.clip(e1.out, 100) + " / " + e2.code as str + ": " + yt.clip(e2.out, 100));
 };
 
 // A ycc with no std/ beside it still compiles std imports and meta blocks from
@@ -227,7 +227,7 @@ def lone() {
     let o = if (a.code == 0) { in_dir(run, ["./m"]).out } else { a.out };
     yt.check("lone ycc: a std import resolves with no std/ on disk", o == "3.141593\n", yt.clip(o, 120));
     // a meta block's generator links the std from the compiler's own pack
-    yt.write(run + "/mb.y", "let n = 6 * 7;\n#{ \"print(\\\"\" + tostring(n) + \" from a block\\\");\\n\" }#\n");
+    yt.write(run + "/mb.y", "let n = 6 * 7;\n#{ \"print(\\\"\" + n as str + \" from a block\\\");\\n\" }#\n");
     let b = in_dir(run, [bin + "/ycc", "mb.y", "-o", "mb"]);
     let ob = if (b.code == 0) { in_dir(run, ["./mb"]).out } else { b.out };
     yt.check("lone ycc: a meta block's generator links the std from the pack", ob == "42 from a block\n", yt.clip(ob, 160));
@@ -239,7 +239,7 @@ def lone() {
     let ok = e.code == 1 && l.starts_with(pre) && l.contains("': not in this compiler's std pack, and no src/y/std/")
         && l.ends_with(".y beside it or in the working directory");
     yt.check("lone ycc --std=source: a std unit with no source on disk is a diagnostic", ok,
-        "exit " + tostring(e.code) + ": " + yt.clip(e.out, 160));
+        "exit " + e.code as str + ": " + yt.clip(e.out, 160));
 };
 
 // A compiler with no pack (cycc) builds the arch runtime from src/y/arch, so one
@@ -255,7 +255,7 @@ def no_arch() {
     let r = in_dir(d, [d + "/bin/cycc", "--std=source", "-o", "p", "p.y"]);
     yt.check("a pack-less compiler with no src/y/arch names the missing runtime file",
         r.code == 1 && r.out.contains("error: the arch runtime 'prelude.s': not in this compiler's std pack, and no src/y/arch/prelude.s beside it or in the working directory"),
-        "exit " + tostring(r.code) + ": " + yt.clip(r.out, 160));
+        "exit " + r.code as str + ": " + yt.clip(r.out, 160));
 };
 
 def body() {
@@ -278,7 +278,7 @@ def body() {
     fallback();
     // 5. a program's own y_ helper replaces the runtime's -- for every caller
     runs_as("a program's y_print_long replaces the runtime's",
-        "def y_print_long(n: long) -> long { puts(\"<\" + tostring(n) + \">\\n\"); 0 };\nprint(42);\n", "<42>\n");
+        "def y_print_long(n: long) -> long { puts(\"<\" + n as str + \">\\n\"); 0 };\nprint(42);\n", "<42>\n");
     runs_as("a program's readline replaces the prelude's",
         "def readline() -> str? { some(\"mine\") };\nputs(unwrap(readline()) + \"\\n\");\n", "mine\n");
     markers();

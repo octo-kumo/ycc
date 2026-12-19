@@ -3,15 +3,15 @@
 import crypto;
 def u(s: str) -> [byte] { crypto.unhex(s) };
 def output(result: crypto.BytesResult) -> [byte] {
-    let ok: crypto.Bytes = result;
+    let ok = result as crypto.Bytes;
     ok.value
 };
 def tampered(result: crypto.BytesResult) -> bool {
-    let failed: crypto.Failure = result;
+    let failed = result as crypto.Failure;
     failed.error.code == crypto.AUTH_FAILED
 };
 def aes(raw: [byte], block: [byte]) -> [byte] {
-    let key: crypto.ExpandedKey = crypto.aes_key(raw);
+    let key = crypto.aes_key(raw) as crypto.ExpandedKey;
     output(crypto.aes_encrypt(key.value, block))
 };
 def show(what: str, b: [byte]) { print(what, " ", crypto.hex(b)); };

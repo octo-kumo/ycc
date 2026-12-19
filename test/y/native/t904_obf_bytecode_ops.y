@@ -9,7 +9,7 @@ def loop(n: long) -> long {
     s
 };
 def main() -> long {
-    print(tostring(mix(7, 4)) + " " + tostring(sign(0 - 9)) + " " + tostring(sh(6)) + " " + tostring(loop(5)));
+    print(mix(7, 4) as str + " " + sign(0 - 9) as str + " " + sh(6) as str + " " + loop(5) as str);
     0
 };
 let r = main();

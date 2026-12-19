@@ -239,14 +239,14 @@ def gen(stage: str) -> str {
     let EKL: [str] = [];
     let i = 0;
     while (i < log_k.length) {
-        LK += mgen.other_ref(maths, "ylog_tab", "k" + tostring(i));
-        LKL += mgen.other_ref(maths, "ylog_tab", "kl" + tostring(i));
+        LK += mgen.other_ref(maths, "ylog_tab", "k" + i as str);
+        LKL += mgen.other_ref(maths, "ylog_tab", "kl" + i as str);
         i += 1;
     };
     i = 0;
     while (i < exp_k.length) {
-        EK += mgen.other_ref(maths, "yexp_tab", "k" + tostring(i));
-        EKL += mgen.other_ref(maths, "yexp_tab", "kl" + tostring(i));
+        EK += mgen.other_ref(maths, "yexp_tab", "k" + i as str);
+        EKL += mgen.other_ref(maths, "yexp_tab", "kl" + i as str);
         i += 1;
     };
     // frexp's mask; 0.5's pattern (exponent 1022, no fraction); 2^63, which is
@@ -593,9 +593,9 @@ def gen(stage: str) -> str {
     w("    mov %rax, %rdx");
     w("    shr $52, %rdx");
     w("    and $2047, %rdx                           # the exponent field");
-    w("    mov $" + tostring(MANTISSA_MASK) + ", %r10");
+    w("    mov $" + MANTISSA_MASK as str + ", %r10");
     w("    and %r10, %rax");
-    w("    mov $" + tostring(AT_HALF) + ", %r10");
+    w("    mov $" + AT_HALF as str + ", %r10");
     w("    or %r10, %rax                             # at exponent 1022, so [0.5, 1)");
     w("    movq %rax, %xmm2                          # m");
     w("    sub $1022, %rdx");
@@ -874,18 +874,18 @@ def gen(stage: str) -> str {
     w("    movq %xmm3, %rax                          # b = r's bits");
     w("    test %rax, %rax");
     w("    js ypow_ld_neg");
-    w("    mov $" + tostring(TWO52) + ", %rdx");
+    w("    mov $" + TWO52 as str + ", %rdx");
     w("    imul %rsi, %rdx");
     w("    add %rdx, %rax");
     w("    movq %rax, %xmm3");
     w("    jmp ypow_ld_ret");
     w("ypow_ld_neg:");
-    w("    mov $" + tostring(SIGN_BIT) + ", %rdx");
+    w("    mov $" + SIGN_BIT as str + ", %rdx");
     w("    add %rdx, %rax                            # without_sign(b)");
-    w("    mov $" + tostring(TWO52) + ", %rdx");
+    w("    mov $" + TWO52 as str + ", %rdx");
     w("    imul %rsi, %rdx");
     w("    add %rdx, %rax");
-    w("    mov $" + tostring(SIGN_BIT) + ", %rdx");
+    w("    mov $" + SIGN_BIT as str + ", %rdx");
     w("    add %rdx, %rax                            # the sign goes back on");
     w("    movq %rax, %xmm3");
     w("    jmp ypow_ld_ret");

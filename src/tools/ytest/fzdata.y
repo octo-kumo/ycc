@@ -22,19 +22,19 @@ def build(work: str) -> str {
 // iter inputs of one decoder; true when none of them is a finding.
 def run_target(bin: str, work: str, target: str, iter: long, seed: long, out: str) -> bool {
     let cur = work + "/cur." + target;
-    let c = yt.cmd([bin, target, tostring(seed), tostring(iter), cur]);
+    let c = yt.cmd([bin, target, seed as str, iter as str, cur]);
     c.cwd = yc.ROOT;
     c.merge = true;
     c.timeout = 300 * yt.SCALE;
     let r = yt.run(c);
     if (r.code == 0) { return true; };
     fs.make_dirs(out);
-    let f = out + "/data-" + target + "-" + tostring(seed);
+    let f = out + "/data-" + target + "-" + seed as str;
     fs.copy(cur, f + ".bin");
     let why = if (r.timed_out) { "timeout" } else { yt.first_line(r.out) };
-    yt.write(f + ".txt", "ytest fuzz --data " + tostring(iter) + " " + tostring(seed) + " (" + target + ") rc="
-        + tostring(r.code) + "\n" + yt.clip(r.out, 1000) + "\n");
-    print("finding: " + f + ".bin (" + target + ", rc=" + tostring(r.code) + ") " + yt.clip(why, 100));
+    yt.write(f + ".txt", "ytest fuzz --data " + iter as str + " " + seed as str + " (" + target + ") rc="
+        + r.code as str + "\n" + yt.clip(r.out, 1000) + "\n");
+    print("finding: " + f + ".bin (" + target + ", rc=" + r.code as str + ") " + yt.clip(why, 100));
     false
 };
 
@@ -46,13 +46,13 @@ def main(av: [str]) -> long {
     let work = yt.tmp_dir("fzdata");
     let bin = build(work);
     if (bin == "") { return 2; };
-    print("fuzz --data: " + tostring(iter) + " inputs per decoder, seed " + tostring(seed) + ", findings in " + out);
+    print("fuzz --data: " + iter as str + " inputs per decoder, seed " + seed as str + ", findings in " + out);
     let found = 0;
     foreach (t in TARGETS) {
         if (!run_target(bin, work, t, iter, seed, out)) { found += 1; };
     };
     fs.remove_all(work);
-    print("fuzz --data: " + tostring(found) + " decoder(s) with a finding");
+    print("fuzz --data: " + found as str + " decoder(s) with a finding");
     if (found == 0) { 0 } else { 1 }
 };
 

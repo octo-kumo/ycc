@@ -59,10 +59,10 @@ def check(c: bool, name: str) {
 def check_long(got: long, want: long, name: str) {
     checks = checks + 1;
     if (got == want) {
-        print("ok   " + name + ": got " + tostring(got));
+        print("ok   " + name + ": got " + got as str);
     } else {
         failed = failed + 1;
-        print("FAIL " + name + ": got " + tostring(got) + ", want " + tostring(want));
+        print("FAIL " + name + ": got " + got as str + ", want " + want as str);
     }
 };
 
@@ -95,13 +95,13 @@ def test_clock() {
         k = k + 1
     };
     check(agree > 1900, "now_ms() agrees with now_us()/1000: "
-          + tostring(agree) + "/2000 exact (the rest straddle a millisecond)");
+          + agree as str + "/2000 exact (the rest straddle a millisecond)");
 
     // now_us must be plausible in absolute terms: not zero, and not stuck
     // at some epoch value. CLOCK_MONOTONIC on Linux is time since boot.
     let t0 = clock_us();
     check(t0 > 1000000, "now_us() is a real monotonic reading, not near zero: "
-          + tostring(t0));
+          + t0 as str);
     check(clock_us() >= t0, "now_us() advances over successive calls");
 }
 
@@ -161,9 +161,9 @@ def test_sustained(fps: long, frames_wanted: long, label: str) {
     let lo = target100 * 97 / 100;
     let hi = target100 * 103 / 100;
     check(r100 >= lo && r100 <= hi,
-          "sustained " + label + ": " + tostring(r100 / 100) + " fps over "
-          + tostring(frames_wanted) + " paced frames, within 3% of "
-          + tostring(fps));
+          "sustained " + label + ": " + (r100 / 100) as str + " fps over "
+          + frames_wanted as str + " paced frames, within 3% of "
+          + fps as str);
     // The pacer must have counted what it drew. If these disagree the pacer
     // is counting something other than frames it reported drawing.
     let p = tui.pacer_new(fps);
@@ -205,7 +205,7 @@ def test_drop() {
     tui.nap_us(60000);
     let w = tui.pacer_next(p);
     check(w < 0, "a frame more than a whole period late reports w < 0: "
-          + tostring(w));
+          + w as str);
     check(tui.pacer_frames(p) == before_frames,
           "a dropped frame does NOT advance the frames counter");
     check(tui.pacer_dropped(p) > before_dropped,
@@ -228,7 +228,7 @@ def test_drop() {
     let drops_after = tui.pacer_dropped(p) - before_dropped;
     check(drops_after <= 4,
           "the stall costs a bounded number of frames, not a spiral: "
-          + tostring(drops_after) + " drops");
+          + drops_after as str + " drops");
 
     // Once recovered it STAYS recovered -- the "does not drift" half of the
     // contract, which a single draw after the drop cannot show.
@@ -302,7 +302,7 @@ def test_meter() {
     tui.fps_tick(f);
     check_long(tui.fps_frames(f), 1, "one tick counts one frame");
     check(tui.fps_x100(f) > 0, "a closed window reports a non-zero rate: "
-          + tostring(tui.fps_x100(f)));
+          + tui.fps_x100(f) as str);
     check(tui.fps_avg_x100(f) > 0, "fps_avg is non-zero after a tick");
 
     // Tick faster than the window closes: frames accumulate and nothing is
@@ -381,9 +381,9 @@ def test_no_alloc() {
         j2 = j2 + 1
     };
     check(ctl == 19900, "the allocation control computes the right sum: "
-          + tostring(ctl));
+          + ctl as str);
     print("     (control: a [0; 4] literal per iteration moved heap_used by "
-          + tostring(heap_used() - h4) + " bytes, so heap_used() does see "
+          + (heap_used() - h4) as str + " bytes, so heap_used() does see "
           + "per-iteration allocation)");
 }
 
@@ -397,7 +397,7 @@ test_meter();
 test_no_alloc();
 
 print("");
-print(tostring(checks - failed) + " of " + tostring(checks) + " checks passed");
+print((checks - failed) as str + " of " + checks as str + " checks passed");
 if (failed == 0) {
     print("RESULT: PASS");
 } else {

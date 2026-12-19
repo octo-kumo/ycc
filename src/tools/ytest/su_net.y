@@ -59,7 +59,7 @@ def stop(p: yt.Proc) {
 def request(port: long, req: str, read: bool) -> str? {
     let connection = net.connect("127.0.0.1", port, 3);
     if let io.Err _ = connection { return none; };
-    let c: net.Connected = connection;
+    let c = connection as net.Connected;
     if (req != "" && !io.succeeded(io.write_all(net.writer(c.value), bytes(req)))) {
         net.close(c.value);
         return none;
@@ -78,7 +78,7 @@ def request(port: long, req: str, read: bool) -> str? {
         if (left <= 0) { break; };
         let poll = net.wait_readable(c.value, left);
         if let io.Err _ = poll { break; };
-        let ready: net.Ready = poll;
+        let ready = poll as net.Ready;
         if (!ready.value) { break; };
         let k = src.read(buf, 0, len(buf));
         if (k < 0) { break; };
@@ -94,16 +94,16 @@ def request(port: long, req: str, read: bool) -> str? {
 def listener(bin: str, limit: long, nofile: long, probe: str, want: str, why: [str]) -> yt.Proc {
     for attempt in 0..20 {
         let port = random_port();
-        let p = server([bin, tostring(port), tostring(limit)], nofile);
+        let p = server([bin, port as str, limit as str], nofile);
         let polls = 0;
         while (polls < 50 && yt.alive(p)) {
             let got = request(port, probe, true);
             if (got != none) {
                 if (got! == want && yt.alive(p)) {
-                    why[0] = tostring(port);
+                    why[0] = port as str;
                     return p;
                 };
-                why[0] = "port " + tostring(port) + " answered with a different response; retrying";
+                why[0] = "port " + port as str + " answered with a different response; retrying";
                 polls = 50;
             } else {
                 yt.sleep_us(100000);
@@ -164,8 +164,8 @@ def tcp_leak(bin: str, label: str) {
     let i = 2;
     while (i <= 100 && detail == "") {
         let got = request(port, "ping", true);
-        if (got == none) { detail = "connection " + tostring(i) + " did not receive a complete response"; }
-        else if (got! != "tcp-ok") { detail = "connection " + tostring(i) + " returned an unexpected response"; };
+        if (got == none) { detail = "connection " + i as str + " did not receive a complete response"; }
+        else if (got! != "tcp-ok") { detail = "connection " + i as str + " returned an unexpected response"; };
         i += 1;
     };
     if (detail == "" && request(port, "", false) != none) {
@@ -181,7 +181,7 @@ def tcp_leak(bin: str, label: str) {
 def ready_server(bin: str, port: [long]) -> yt.Proc {
     for attempt in 0..20 {
         let pt = random_port();
-        let p = server([bin, tostring(pt), "0"], 0);
+        let p = server([bin, pt as str, "0"], 0);
         let polls = 0;
         while (polls < 50 && yt.alive(p) && !yt.read(p.outp).contains("ready")) {
             yt.sleep_us(100000);
@@ -212,7 +212,7 @@ def dns() {
             yt.fail(side[1] + " DNS server", "no DNS server became ready after 20 port attempts");
         } else {
             foreach (c in ["dns_cli.copy", "dns_cli.ref"]) {
-                let got = client(W + "/" + c, [tostring(port[0])]);
+                let got = client(W + "/" + c, [port[0] as str]);
                 yt.check(side[1] + " DNS server: " + c + " resolves", got == want, "got: " + got);
             };
         };
@@ -237,7 +237,7 @@ def http_client() {
         if (port[0] == 0) {
             yt.fail("http client", "the test server did not start");
         } else {
-            let got = client(W + "/" + c, [tostring(port[0])]);
+            let got = client(W + "/" + c, [port[0] as str]);
             yt.check("http client: " + c, got == want, "got: " + got);
         };
         stop(p);
@@ -260,7 +260,7 @@ def tls_case(suite: str, cert: str, key: str, host: str, want: str, extra: [str]
     for attempt in 0..20 {
         if (port == 0) {
             let pt = random_port();
-            p = openssl_server(["-accept", tostring(pt), "-cert", cert, "-key", key, "-tls1_3", "-ciphersuites", suite]
+            p = openssl_server(["-accept", pt as str, "-cert", cert, "-key", key, "-tls1_3", "-ciphersuites", suite]
                 + extra + ["-www", "-quiet"], "");
             // Ready means it ANSWERED: a server that is merely alive after the
             // polls (a loaded machine takes seconds to start openssl) is not
@@ -283,7 +283,7 @@ def tls_case(suite: str, cert: str, key: str, host: str, want: str, extra: [str]
         return;
     };
     foreach (c in ["tls_cli.copy", "tls_cli.ref"]) {
-        let got = client(W + "/" + c, [tostring(port), cert, host]);
+        let got = client(W + "/" + c, [port as str, cert, host]);
         yt.check("TLS " + suite + " " + path.basename(cert) + " " + host + ": " + c, got == want + "\n", "got: " + got);
     };
     stop(p);
@@ -322,7 +322,7 @@ def tls() {
         && yc.compile(yc.YREF, [], src, W + "/http_cli.ref", 60).code == 0) {
         yt.write(W + "/hello.txt", "hello over tls\n");
         let pt = random_port();
-        let p = openssl_server(["-accept", tostring(pt), "-cert", W + "/ec.pem", "-key", W + "/ec_key.pem", "-WWW", "-quiet"], W);
+        let p = openssl_server(["-accept", pt as str, "-cert", W + "/ec.pem", "-key", W + "/ec_key.pem", "-WWW", "-quiet"], W);
         let polls = 0;
         while (polls < 100 && yt.alive(p) && request(pt, "", false) == none) {
             yt.sleep_us(100000);
@@ -334,7 +334,7 @@ def tls() {
             return;
         };
         foreach (c in ["http_cli.copy", "http_cli.ref"]) {
-            let got = client(W + "/" + c, [tostring(pt), W + "/ec.pem"]);
+            let got = client(W + "/" + c, [pt as str, W + "/ec.pem"]);
             yt.check("https client: " + c, got == "200 hello over tls\n-71 certificate is not valid for 127.0.0.1\n", "got: " + got);
         };
         stop(p);

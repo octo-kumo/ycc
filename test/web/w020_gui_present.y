@@ -23,7 +23,7 @@ if (rb == none) {
 };
 let rsum = gui.checksum_of(rb!, win.width * win.height);
 print("read back ", rsum);
-print("same ", tostring(rsum == sum));
-print("verify ", tostring(gui.verify_present(win)));
+print("same ", (rsum == sum) as str);
+print("verify ", gui.verify_present(win) as str);
 gui.close(win);
-print("closed ", tostring(!win.alive), " ", win.web);
+print("closed ", !win.alive as str, " ", win.web);

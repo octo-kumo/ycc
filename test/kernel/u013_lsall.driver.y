@@ -70,7 +70,7 @@ while (k < msize) { p8(img + prog_at * BS + k, kernel.peek8(mphys + k)); k = k +
 let m = 0;
 while (m < len(msg)) { p8(img + msg_at * BS + m, msg[m]); m = m + 1; };
 let ok = yfs.yfs_init(img);
-print("fs ok=" + tostring(ok) + " msg=" + tostring(yfs.yfs_lookup_path("/msg")) + "\n");
+print("fs ok=" + ok as str + " msg=" + yfs.yfs_lookup_path("/msg") as str + "\n");
 let dir = kernel.vm_new_dir();
 kernel.vm_switch(dir);
 let entry = elf.elf_map(img + prog_at * BS, msize);

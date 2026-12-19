@@ -10,8 +10,8 @@ def tone(n: long) -> [byte] {
         let ph = i % 50;
         let v = (if (ph < 25) { ph * 800 - 10000 } else { (50 - ph) * 800 - 10000 });
         let u = v & 65535;
-        out += u & 255;
-        out += u >> 8;
+        out += u as byte;
+        out += (u >> 8) as byte;
         i += 1;
     };
     out

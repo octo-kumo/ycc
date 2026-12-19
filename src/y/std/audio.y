@@ -34,7 +34,7 @@ def le32(d: [byte], p: long) -> long {
 };
 
 def fl(n: long) -> float {
-    let f: float = n;
+    let f = n as float;
     f
 };
 
@@ -79,8 +79,8 @@ def set_sample(s: Sound, i: long, c: long, v: long) -> long {
     if (x < -32768) { x = -32768; };
     x = x & 65535;
     let o = (i * s.channels + c) * 2;
-    s.pcm[o] = x & 255;
-    s.pcm[o + 1] = x >> 8;
+    s.pcm[o] = x as byte;
+    s.pcm[o + 1] = (x >> 8) as byte;
     1
 };
 
@@ -91,7 +91,7 @@ def tone(rate: long, hz: float, ms: long, amp: long = 16000) -> Sound {
     let i = 0;
     let w = 6.283185307179586 * hz / fl(rate);
     while (i < n) {
-        set_sample(s, i, 0, math.to_int(math.sin(w * fl(i)) * fl(amp)));
+        set_sample(s, i, 0, (math.sin(w * fl(i)) * fl(amp)) as long);
         i = i + 1;
     };
     s
@@ -144,12 +144,12 @@ def gain(s: Sound, f: float) -> Sound {
         let o = i * 2;
         let v = s.pcm[o] | (s.pcm[o + 1] << 8);
         if (v >= 32768) { v = v - 65536; };
-        let x = math.to_int(fl(v) * f);
+        let x = (fl(v) * f) as long;
         if (x > 32767) { x = 32767; };
         if (x < -32768) { x = -32768; };
         x = x & 65535;
-        out.pcm[o] = x & 255;
-        out.pcm[o + 1] = x >> 8;
+        out.pcm[o] = x as byte;
+        out.pcm[o + 1] = (x >> 8) as byte;
         i = i + 1;
     };
     out
@@ -209,7 +209,7 @@ def wav_decode(d: [byte]) -> Sound? {
                     let f = 0.0;
                     if (bps == 4) { f = f32_at(d, o); } else { f = f64_at(d, o); };
                     let g = f * 32768.0;
-                    if (g != g) { v = 0; } else if (g >= 32767.0) { v = 32767; } else if (g <= -32768.0) { v = -32768; } else { v = math.to_int(g); };
+                    if (g != g) { v = 0; } else if (g >= 32767.0) { v = 32767; } else if (g <= -32768.0) { v = -32768; } else { v = g as long; };
                 } else if (bps == 1) {
                     v = (d[o] - 128) << 8;
                 } else if (bps == 2) {
@@ -262,8 +262,8 @@ def pow2(e: long) -> float {
 };
 
 def put16(o: [byte], v: long) -> long {
-    o += v & 255;
-    o += (v >> 8) & 255;
+    o += v as byte;
+    o += ((v >> 8) & 255) as byte;
     0
 };
 def put32(o: [byte], v: long) -> long {
@@ -563,8 +563,8 @@ def flac_decode(d: [byte]) -> Sound? {
                 if (v > 32767) { v = 32767; };
                 if (v < -32768) { v = -32768; };
                 v = v & 65535;
-                pcm += v & 255;
-                pcm += v >> 8;
+                pcm += v as byte;
+                pcm += (v >> 8) as byte;
                 ch = ch + 1;
             };
             i = i + 1;

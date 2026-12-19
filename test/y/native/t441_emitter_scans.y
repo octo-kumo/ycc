@@ -6,9 +6,9 @@ def make(seed: long) -> (long) -> str {
         calls += 1;
         let values = [{ def twice(x: long) -> long { x * 2 }; twice(seed + n) }];
         let value = { item: values[0] };
-        text += tostring(value.item);
+        text += value.item as str;
         text += ":";
-        text += tostring(calls);
+        text += calls as str;
         text
     };
     next

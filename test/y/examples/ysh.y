@@ -17,7 +17,7 @@ def ycc_beside(argv0: str) -> str {
 let YCC = ycc_beside(argv()[0]);
 
 def banner() {
-    puts("    ▌ \n▌▌▛▘▛▌\n▙▌▄▌▌▌\n▄▌     \n" + VERSION.major + "." + tostring(VERSION.minor) + " — type 'help' for commands\n");
+    puts("    ▌ \n▌▌▛▘▛▌\n▙▌▄▌▌▌\n▄▌     \n" + VERSION.major + "." + VERSION.minor as str + " — type 'help' for commands\n");
 };
 
 def show_help(args: [str]) -> long {
@@ -65,7 +65,7 @@ def run_src(src: str) -> long {
     fs.write_text(SRC_PATH, src);
     let rc = run_command(process.command(YCC, ["-o", OUT_PATH, SRC_PATH]));
     if (rc != 0) {
-        puts("compile failed (exit " + tostring(rc) + ")\n");
+        puts("compile failed (exit " + rc as str + ")\n");
         return rc;
     };
     run_command(process.command(OUT_PATH, []))
@@ -167,7 +167,7 @@ def calc(rpn: [str]) -> long {
             sp = sp - 1;
             st[sp - 1] = op_apply(tok, a, b);
         } else {
-            st[sp] = tolong(tok)!;
+            st[sp] = (tok to long)!;
             sp = sp + 1;
         };
     };
@@ -175,7 +175,7 @@ def calc(rpn: [str]) -> long {
 };
 
 def cmd_calc(args: [str]) -> long {
-    puts(tostring(calc(to_rpn(args[1:]))) + "\n");
+    puts(calc(to_rpn(args[1:])) as str + "\n");
     0
 };
 
@@ -194,7 +194,7 @@ def cmd_rev(args: [str]) -> long {
 };
 
 def cmd_count(args: [str]) -> long {
-    puts(tostring(len(args) - 1) + "\n");
+    puts((len(args) - 1) as str + "\n");
     0
 };
 
@@ -203,8 +203,8 @@ def cmd_seq(args: [str]) -> long {
         puts("usage: seq <n>\n");
         return 1;
     };
-    foreach (i in range(tolong(args[1])!)) {
-        puts(tostring(i + 1) + "\n");
+    foreach (i in range((args[1] to long)!)) {
+        puts((i + 1) as str + "\n");
     };
     0
 };
@@ -222,7 +222,7 @@ def cmd_fib(args: [str]) -> long {
         puts("usage: fib <n>\n");
         return 1;
     };
-    puts(tostring(fib(tolong(args[1])!)) + "\n");
+    puts(fib((args[1] to long)!) as str + "\n");
     0
 };
 
@@ -278,7 +278,7 @@ def cmd_run_line(line: str) -> long {
     let tokens = split(trimmed, " ");
     if (tokens[0] == "exit" || tokens[0] == "quit") {
         if (len(tokens) > 1) {
-            return tolong(tokens[1])!;
+            return (tokens[1] to long)!;
         };
         return 0;
     };

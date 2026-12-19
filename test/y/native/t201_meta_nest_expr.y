@@ -5,7 +5,7 @@
 // becomes `let a = 1+1`, `a` binds 2, and the enclosing block's own text is the
 // rendering of `a`: `2`.
 //
-// That is also why the pass writes each block's value through `tostring(...)`
+// That is also why the pass writes each block's value through `... as str`
 // (meta.y mg_helpers): a nested block's text lands where an expression stood, so
 // a block whose value is a `long` is the ordinary case here, not a corner.
 def lit(s: str) -> str { return "\"" + s + "\"" };
@@ -17,7 +17,7 @@ let nested = #{ let a = #{ "1+1" }#; a }#;
 let deep = #{ let b = #{ let a = #{ "2*3" }#; a + 1 }#; b }#;
 // a nested block that sees the top level, like any other
 let scale = 10;
-let withtop = #{ let n = #{ scale + 1 }#; tostring(n) }#;
+let withtop = #{ let n = #{ scale + 1 }#; n as str }#;
 // The four prints are top-level statements, so each is one of the warnings the
 // pass's own rule names -- a `let` cannot print.
 print(lit1); // expect-warning: a top-level statement runs once in the meta generator and once in the program, so with a meta block in the file it must be a declaration (a def, type, const or let) -- keep a top-level let initializer pure

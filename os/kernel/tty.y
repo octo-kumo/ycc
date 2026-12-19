@@ -187,8 +187,8 @@ def tty_used() -> long { tty_edit - tty_head };
 def tty_push(c: long, f: long) -> bool {
     if (tty_used() >= TTY_RING - 1) { return false; };
     let i = tty_edit & TTY_MASK;
-    tty_q[i] = c & 255;
-    tty_qf[i] = f;
+    tty_q[i] = c as byte;
+    tty_qf[i] = f as byte;
     tty_edit = tty_edit + 1;
     true
 };
@@ -394,7 +394,7 @@ def tty_read(obj: long, buf: long, len: long, flags: long) -> long {
     let vmin = tty_cc[TTY_V_MIN];
     let vtime = tty_cc[TTY_V_TIME];
     let want = vmin;
-    if (want > len) { want = len; };
+    if (want > len) { want = len as byte; };
     if (vmin == 0 && vtime == 0) {
         return tty_take(buf, len, false);
     };
@@ -493,7 +493,7 @@ def tty_set_termios(arg: long, ext: bool, flush: bool) -> long {
     tty_lflag = tty_u32_at(arg + 12);
     tty_line = kernel.peek_va8(arg + 16);
     let i = 0;
-    while (i < 19) { tty_cc[i] = kernel.peek_va8(arg + 17 + i); i = i + 1; };
+    while (i < 19) { tty_cc[i] = kernel.peek_va8(arg + 17 + i) as byte; i = i + 1; };
     if (was_canon && (tty_lflag & TTY_L_ICANON) == 0) {
         // leaving canonical mode: a half-typed line becomes readable
         tty_commit();

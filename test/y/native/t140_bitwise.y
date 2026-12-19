@@ -79,7 +79,7 @@ print(b1 << 4);                     // 3840
 print(b1 >> 4);                     // 15
 print(~b1);                         // -241
 print(typeof(b1 & b2));             // long
-let nb: byte = ~b1;
+let nb = ~b1 as byte;
 print(nb);                          // 15 (a byte store keeps the low 8 bits)
 
 // compound forms on every place: a variable, a byte, an element, a field
@@ -100,7 +100,7 @@ print(x);                           // 15
 let v = { x ^= 5 };
 print(v);                           // 10 (the value stored)
 let by: byte = 0xF0;
-by |= 0x10F;
+by |= 0x10F as byte;
 print(by);                          // 255 (the low 8 bits of 0x1FF)
 by <<= 4;
 print(by);                          // 240

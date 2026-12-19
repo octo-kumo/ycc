@@ -28,7 +28,7 @@ def le32(b: [byte], p: long) -> long {
 
 def put(o: [byte], v: long, n: long) -> long {
     let i = 0;
-    while (i < n) { o += (v >> (8 * i)) & 255; i = i + 1; };
+    while (i < n) { o += ((v >> (8 * i)) & 255) as byte; i = i + 1; };
     0
 };
 
@@ -114,16 +114,16 @@ def mutate(seed: [byte], other: [byte]) -> [byte] {
             m = m[0:rand(m.length + 1)];
         } else if (what == 1 && m.length > 0) {
             let at = rand(m.length);
-            m[at] = m[at] ^ (1 << rand(8));
+            m[at] = (m[at] ^ (1 << rand(8))) as byte;
         } else if (what == 2 && m.length > 0) {
-            m[rand(m.length)] = rand(256);
+            m[rand(m.length)] = rand(256) as byte;
         } else if (what == 3 && m.length > 4) {
             // a length field: 0, 1, 0x7fffffff or 0xffffffff
             let vals = [0, 1, 2147483647, 4294967295];
             let at = rand(m.length - 3);
             let v = vals[rand(4)];
             let i = 0;
-            while (i < 4) { m[at + i] = (v >> (8 * i)) & 255; i = i + 1; };
+            while (i < 4) { m[at + i] = ((v >> (8 * i)) & 255) as byte; i = i + 1; };
         } else if (what == 4 && other.length > 0) {
             let a = rand(other.length);
             let b = a + rand(other.length - a + 1);
@@ -165,8 +165,8 @@ if (len(av) != 5) {
     exit(2);
 };
 let target = av[1];
-rng[0] = tolong(av[2])!;
-let iters = tolong(av[3])!;
+rng[0] = (av[2] to long)!;
+let iters = (av[3] to long)!;
 let seeds: [[byte]] = [];
 if (target == "audio") { seeds = audio_seeds(); }
 else if (target == "img") { seeds = img_seeds(); }

@@ -29,15 +29,15 @@ print(math.fbits(0.0 * inf) == defnan, "\n");
 print(math.fbits(inf / inf) == defnan, "\n");
 // ordering: NaN is unordered in every direction
 print(nan < 1.0, " ", nan <= 1.0, " ", nan > 1.0, " ", nan >= 1.0, " ", nan == nan, " ", nan != nan, "\n");
-// cvttsd2si: NaN and out of range give INT_MIN; the truncating cast rounds
-// toward zero and the range test runs before the trapping trunc
-print(math.raw_to_int(nan) == -9223372036854775807 - 1, "\n");
-print(math.raw_to_int(inf) == -9223372036854775807 - 1, "\n");
-print(math.raw_to_int(-inf) == -9223372036854775807 - 1, "\n");
-print(math.raw_to_int(1.0e308) == -9223372036854775807 - 1, "\n");
-print(math.raw_to_int(3.99), " ", math.raw_to_int(-3.99), "\n");
-print(math.raw_to_int(9223372036854774784.0), "\n");
+// The checked conversion must reject nonfinite and out-of-range values
+// before the trapping trunc; the explicit cast rounds toward zero.
+print(nan to long == none, "\n");
+print(inf to long == none, "\n");
+print(-inf to long == none, "\n");
+print(1.0e308 to long == none, "\n");
+print(3.99 as long, " ", -3.99 as long, "\n");
+print(9223372036854774784.0 as long, "\n");
 // cvtsi2sd, and the float back through the truncating cast
 let n: long = 42;
-let f: float = n;
-print(math.raw_to_int(f), " ", math.raw_to_int(-f), "\n");
+let f = n as float;
+print(f as long, " ", -f as long, "\n");

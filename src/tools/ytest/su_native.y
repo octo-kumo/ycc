@@ -28,11 +28,11 @@ def markers(src: str, marker: str) -> [str] {
             s = s[i + marker.length:];
             let j = s.index_of(" " + marker);
             if (j >= 0) {
-                r += tostring(ln) + ":" + s[0:j];
+                r += ln as str + ":" + s[0:j];
                 s = s[j + 1:];
                 i = 0;
             } else {
-                r += tostring(ln) + ":" + s;
+                r += ln as str + ":" + s;
                 i = -1;
             };
         };
@@ -69,7 +69,7 @@ def negative(file: str, base: str) {
             return;
         };
     };
-    let more = if (wants.length > 1) { ", +" + tostring(wants.length - 1) + " more" } else { "" };
+    let more = if (wants.length > 1) { ", +" + (wants.length - 1) as str + " more" } else { "" };
     yt.pass(base + " (rejected: " + wants[0] + more + ")");
 };
 
@@ -157,7 +157,7 @@ def positive_for(file: str, base: str, target_flags: [str], runner: [str]) -> vo
     if (o.code == want_ec && same) {
         yt.pass(base);
     } else {
-        yt.fail(base, "exit=" + tostring(o.code) + " (want " + tostring(want_ec) + "), diff: " + yt.first_diff(if (want == none) { "" } else { want! }, o.out));
+        yt.fail(base, "exit=" + o.code as str + " (want " + want_ec as str + "), diff: " + yt.first_diff(if (want == none) { "" } else { want! }, o.out));
     };
 };
 

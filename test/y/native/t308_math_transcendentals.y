@@ -138,6 +138,6 @@ print(f"hypot(3, 4) = {math.hypot(3.0, 4.0)}, cbrt(27) = {math.cbrt(27.0)}");
 print(f"ldexp(1, -1074) = {math.ldexp(1.0, -1074)}, ldexp(1, 1023) = {math.ldexp(1.0, 1023)}");
 print(f"nextafter(1, 2) = {math.nextafter(1.0, 2.0)}");
 print(f"nextafter(-1, -2) = {math.nextafter(-1.0, -2.0)}");
-print(f"to_int(-2.9) = {math.to_int(-2.9)}, to_int(2.5) = {math.to_int(2.5)}");
+print(f"to_int(-2.9) = {-2.9 as long}, to_int(2.5) = {2.5 as long}");
 print(f"is_signed_zero(-0.0) = {math.is_signed_zero(-0.0)}");
 print(f"frexp(-8) = {math.bitsf(math.frexp(-8.0)[0])} {math.frexp(-8.0)[1]}");

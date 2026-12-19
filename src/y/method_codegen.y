@@ -6,7 +6,7 @@ def meta_string_methods() -> str {
     foreach (spec in langspec.STRING_METHODS) {
         let cond = spec.names.split(" ").map(n => "m == \"" + n + "\"");
         let params = spec.params.map(t => bgen.meta_builtin_type(t));
-        out += "if (" + bgen.meta_text_list(cond, " || ") + ") { return sm_mk(\"" + spec.fn + "\", [" + bgen.meta_text_list(params, ", ") + "], " + tostring(spec.required) + ", " + bgen.meta_builtin_type(spec.result) + ", \"" + spec.default + "\", " + tostring(spec.last) + "); };\n";
+        out += "if (" + bgen.meta_text_list(cond, " || ") + ") { return sm_mk(\"" + spec.fn + "\", [" + bgen.meta_text_list(params, ", ") + "], " + spec.required as str + ", " + bgen.meta_builtin_type(spec.result) + ", \"" + spec.default + "\", " + spec.last as str + "); };\n";
     };
     out + "sm_mk(\"\", [], 0, t_unk(), \"\", false) };\n"
 };

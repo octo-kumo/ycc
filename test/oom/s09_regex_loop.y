@@ -6,7 +6,7 @@ import regex;
 def arg_n(dflt: long) -> long {
     let a = argv();
     if (a.length > 1) {
-        let v = a[1].tolong();
+        let v = (a[1] to long);
         if (v != none) { v! } else { dflt }
     } else { dflt }
 };
@@ -19,7 +19,7 @@ def main() {
     let i = 0;
     while (i < n) { let m = regex.search(re, s); if (m != none) { acc++; }; i++; };
     let d = heap_used() - h0;
-    print("s09_regex_loop n=" + tostring(n) + " acc=" + tostring(acc) +
-        " heap=" + tostring(d) + " per_iter=" + tostring(d / n));
+    print("s09_regex_loop n=" + n as str + " acc=" + acc as str +
+        " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

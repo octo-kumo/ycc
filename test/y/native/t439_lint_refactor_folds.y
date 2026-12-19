@@ -52,7 +52,7 @@ def extra(xs: [long]) -> long {
 // Byte truncation on each iteration must not become long accumulation.
 def narrow(xs: [long]) -> byte {
     let n: byte = 0;
-    foreach (x in xs) { n += x; };
+    foreach (x in xs) { n += x as byte; };
     n
 };
 // Strings are iterable but do not provide array methods.

@@ -165,7 +165,7 @@ while (si < len(scales)) {
 // ── the rest of the array tier still agrees with itself ───────────────────
 // corpus(n) appends two elements per iteration, so divide by len and not by n
 let mean_a = corpus(13);
-bad += check("mean", math.fmean(mean_a), math.fsum(mean_a) / len(mean_a));
+bad += check("mean", math.fmean(mean_a), math.fsum(mean_a) / len(mean_a) as float);
 print(f"fmin_of empty {fbits_hex(math.fmin_of(empty))}");
 print(f"fmax_of empty {fbits_hex(math.fmax_of(empty))}");
 print(bad);

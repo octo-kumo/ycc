@@ -95,10 +95,7 @@ def all_digits(t: str) -> bool {
 };
 
 // parse_size(spec) -> Size -- "120x40", "120x", "120" (square) and "120X40"
-// all parse; anything else is a message.  The digits are checked before
-// tolong(), because tolong is deliberately forgiving (it reads a prefix and
-// ignores the rest) and would turn "--size 40x9z" into a 9-row grid with no
-// complaint at all.
+// all parse. Size components allow digits only, not signs or whitespace.
 def parse_size(spec: str) -> Size {
     let bad: Size = { ok: false, msg: "", w: 0, h: 0 };
     if (len(spec) == 0) {
@@ -124,23 +121,23 @@ def parse_size(spec: str) -> Size {
         bad.msg = "--size '" + spec + "': the height '" + hs + "' is not a number";
         return bad
     };
-    let w = tolong(ws)!;
+    let w = (ws to long)!;
     let h = w;
-    if (len(hs) > 0) { h = tolong(hs)!; };
+    if (len(hs) > 0) { h = (hs to long)!; };
     if (w < 2 || h < 2) {
         bad.msg = "--size '" + spec + "': a grid must be at least 2x2 (a 1x1 torus "
                 + "makes every neighbour the cell itself)";
         return bad
     };
     if (w > sim.MAXW || h > sim.MAXH) {
-        bad.msg = "--size '" + spec + "': at most " + tostring(sim.MAXW) + "x"
-                + tostring(sim.MAXH) + ", because the grid store is "
-                + tostring(sim.MAXCELLS) + " cells";
+        bad.msg = "--size '" + spec + "': at most " + sim.MAXW as str + "x"
+                + sim.MAXH as str + ", because the grid store is "
+                + sim.MAXCELLS as str + " cells";
         return bad
     };
     if (w * h > sim.MAXCELLS) {
-        bad.msg = "--size '" + spec + "': " + tostring(w * h) + " cells is more than the "
-                + tostring(sim.MAXCELLS) + "-cell store";
+        bad.msg = "--size '" + spec + "': " + (w * h) as str + " cells is more than the "
+                + sim.MAXCELLS as str + "-cell store";
         return bad
     };
     let ok: Size = { ok: true, msg: "", w: w, h: h };
@@ -168,7 +165,7 @@ def default_size() -> Size {
     let h = ws.rows - 1;          // one row of the terminal for the status line
     if (w < 2) { w = 2; };
     if (h < 2) { h = 2; };
-    let s = parse_size(tostring(w) + "x" + tostring(h));
+    let s = parse_size(w as str + "x" + h as str);
     s
 };
 
@@ -206,8 +203,8 @@ def fill(s: sim.Sim, pat_arg: str, rle_text: str, seed: long, density: long) -> 
         while (i < len(cells) && len(bad) == 0) {
             let c = cells[i];
             if (!sim.place_cell(s, c.x, c.y)) {
-                bad = "a live cell at (" + tostring(c.x) + ", " + tostring(c.y)
-                    + ") is outside the " + tostring(s.w) + "x" + tostring(s.h) + " grid";
+                bad = "a live cell at (" + c.x as str + ", " + c.y as str
+                    + ") is outside the " + s.w as str + "x" + s.h as str + " grid";
             };
             i = i + 1
         };
@@ -218,7 +215,7 @@ def fill(s: sim.Sim, pat_arg: str, rle_text: str, seed: long, density: long) -> 
         sim.count(s);
         let good: Filled = {
             ok: true, msg: "", name: "rle", count: s.pop, seed: seed,
-            what: "RLE, " + tostring(len(cells)) + " live cells, header " + rle.extent(r)
+            what: "RLE, " + len(cells) as str + " live cells, header " + rle.extent(r)
         };
         return good
     };
@@ -233,7 +230,7 @@ def fill(s: sim.Sim, pat_arg: str, rle_text: str, seed: long, density: long) -> 
         sim.count(s);
         let good: Filled = {
             ok: true, msg: "", name: "random", count: n, seed: seed,
-            what: "random, seed " + tostring(seed) + ", " + tostring(density) + "% alive"
+            what: "random, seed " + seed as str + ", " + density as str + "% alive"
         };
         return good
     };
@@ -248,8 +245,8 @@ def fill(s: sim.Sim, pat_arg: str, rle_text: str, seed: long, density: long) -> 
         let rows = bm.split("/");
         let pw = 0;
         foreach (r in rows) { if (len(r) > pw) { pw = len(r); } };
-        no.msg = "pattern '" + pat + "' is " + tostring(pw) + "x" + tostring(len(rows))
-               + " and does not fit in a " + tostring(s.w) + "x" + tostring(s.h)
+        no.msg = "pattern '" + pat + "' is " + pw as str + "x" + len(rows) as str
+               + " and does not fit in a " + s.w as str + "x" + s.h as str
                + " grid; use --size or --rle";
         return no
     };
@@ -262,7 +259,7 @@ def fill(s: sim.Sim, pat_arg: str, rle_text: str, seed: long, density: long) -> 
 // dump_gen(s, g) -- the grid as text, at column 0 so the output can be
 // diffed, and so `golden/*.txt` is a plain sequence of grids.
 def dump_gen(s: sim.Sim, g: long) {
-    puts("generation " + tostring(g) + ":\n");
+    puts("generation " + g as str + ":\n");
     let rows = sim.text(s);
     foreach (r in rows) { puts(r + "\n") };
     puts("\n")
@@ -285,13 +282,13 @@ def field(name: str, value: str) -> str {
 def populations(trace: [long; 4096], n: long) -> str {
     let out = "";
     if (n <= 64) {
-        for i in 0..n { out += tostring(trace[i]) + " "; };
-        out += "(" + tostring(n) + " generations, 0 to " + tostring(n - 1) + ")";
+        for i in 0..n { out += trace[i] as str + " "; };
+        out += "(" + n as str + " generations, 0 to " + (n - 1) as str + ")";
     } else {
-        for i in 0..8 { out += tostring(trace[i]) + " "; };
+        for i in 0..8 { out += trace[i] as str + " "; };
         out += "... ";
-        for i in n - 8..n { out += tostring(trace[i]) + " "; };
-        out += "(" + tostring(n) + " generations, first 8 and last 8)";
+        for i in n - 8..n { out += trace[i] as str + " "; };
+        out += "(" + n as str + " generations, first 8 and last 8)";
     };
     out
 };
@@ -331,7 +328,7 @@ def histogram(hist: [long; 4097], n: long) -> str {
                 }
             }
         };
-        out += "                   ... " + tostring(used - 40) + " buckets in between not shown\n"
+        out += "                   ... " + (used - 40) as str + " buckets in between not shown\n"
     };
     out
 };
@@ -339,10 +336,10 @@ def histogram(hist: [long; 4097], n: long) -> str {
 // One bucket, indented to the value column that field() uses, so the numbers
 // line up under one another however wide the population is.
 def bucket_line(pop: long, gens: long) -> str {
-    let label = tostring(pop);
-    if (pop == HIST_CAP) { label = tostring(pop) + "+"; };
+    let label = pop as str;
+    if (pop == HIST_CAP) { label = pop as str + "+"; };
     "                   " + label.pad_right(7, " ") + "live cells -> "
-        + tostring(gens).pad_right(8, " ") + " generations"
+        + (gens as str).pad_right(8, " ") + " generations"
 };
 
 // stats_block(wall_us, gen, h0, h1, shown) -- the non-deterministic report,
@@ -354,21 +351,21 @@ def bucket_line(pop: long, gens: long) -> str {
 // a string, so measuring only at the end would blame the report for the loop.
 def stats_block(wall_us: long, gen: long, h0: long, h1: long, shown: long) {
     let h2 = heap_used();
-    puts(field("elapsed", f"{wall_us / 1000000.0:.3f} s"));
+    puts(field("elapsed", f"{wall_us as float / 1000000.0:.3f} s"));
     if (wall_us > 0) {
         // generations / second = gen * 1e6 / microseconds
-        puts(field("rate", f"{gen * 1000000.0 / wall_us:.0f} generations/second"))
+        puts(field("rate", f"{gen as float * 1000000.0 / wall_us as float:.0f} generations/second"))
     } else {
         puts(field("rate", "not measured (no wall clock)"))
     };
-    puts(field("heap before", tostring(h0) + " bytes"));
-    puts(field("heap after", tostring(h1) + " bytes"));
-    puts(field("heap growth", tostring(h1 - h0) + " bytes over " + tostring(gen) + " generations"));
-    puts(field("heap with report", tostring(h2) + " bytes (the report itself allocates)"));
-    puts(field("grid store", tostring(4 * sim.MAXCELLS * 8 + 4 * 512 * 8)
+    puts(field("heap before", h0 as str + " bytes"));
+    puts(field("heap after", h1 as str + " bytes"));
+    puts(field("heap growth", (h1 - h0) as str + " bytes over " + gen as str + " generations"));
+    puts(field("heap with report", h2 as str + " bytes (the report itself allocates)"));
+    puts(field("grid store", (4 * sim.MAXCELLS * 8 + 4 * 512 * 8) as str
                + " bytes, allocated once in sim.new()"));
-    puts(field("traced", tostring(shown) + " of " + tostring(gen + 1)
-               + " generations (TRACE_CAP is " + tostring(TRACE_CAP) + ")"))
+    puts(field("traced", shown as str + " of " + (gen + 1) as str
+               + " generations (TRACE_CAP is " + TRACE_CAP as str + ")"))
 };
 
 // run_headless(...) -> long -- the --frames path.  Exactly `frames`
@@ -382,9 +379,9 @@ def run_headless(s: sim.Sim, frames: long, dump: long, f: Filled, want_stats: bo
     if (want_stats) { w0 = clock_us(); };
 
     puts(field("pattern", f.what));
-    puts(field("grid", tostring(s.w) + " x " + tostring(s.h) + " (torus)"));
-    puts(field("frames", tostring(frames)));
-    puts(field("seed", tostring(f.seed)));
+    puts(field("grid", s.w as str + " x " + s.h as str + " (torus)"));
+    puts(field("frames", frames as str));
+    puts(field("seed", f.seed as str));
     puts("\n");
 
     // Measured AFTER the header, so the only thing between the two readings is
@@ -430,21 +427,21 @@ def run_headless(s: sim.Sim, frames: long, dump: long, f: Filled, want_stats: bo
     let h1 = heap_used();
 
     puts("summary\n");
-    puts(field("initial live", tostring(initial)));
-    puts(field("final live", tostring(s.pop)));
-    puts(field("peak live", tostring(s.peak)));
+    puts(field("initial live", initial as str));
+    puts(field("final live", s.pop as str));
+    puts(field("peak live", s.peak as str));
     puts(field("populations", populations(trace, hist_n)));
     puts(histogram(hist, hist_n));
     if (s.frozen_at < 0) {
-        puts(field("frozen", "never -- still evolving at generation " + tostring(s.gen)))
+        puts(field("frozen", "never -- still evolving at generation " + s.gen as str))
     } else {
-        puts(field("frozen", "generation " + tostring(s.frozen_at)
+        puts(field("frozen", "generation " + s.frozen_at as str
                  + " (a still life: nothing changes from there on)"))
     };
     if (s.extinct_at < 0) {
         puts(field("extinct", "never"))
     } else {
-        puts(field("extinct", "generation " + tostring(s.extinct_at)))
+        puts(field("extinct", "generation " + s.extinct_at as str))
     };
     if (want_stats) {
         stats_block(clock_us() - w0, s.gen, h0, h1, shown)
@@ -525,7 +522,7 @@ let SBN = 0;
 def sb_reset() { SBN = 0; };
 
 def sb_byte(b: long) {
-    if (SBN < SB_CAP) { SBUF[SBN] = b; };
+    if (SBN < SB_CAP) { SBUF[SBN] = b as byte; };
     SBN = SBN + 1
 };
 
@@ -556,9 +553,7 @@ def sb_num(v: long) {
     }
 };
 
-// sb_hundredths(x) -- x hundredths as "12.3".  tui reports hundredths of a
-// frame per second because there is no float -> long (§2.4a), and this prints
-// them without one.
+// sb_hundredths(x) -- print tui's hundredths of a frame per second as "12.34".
 def sb_hundredths(x: long) {
     sb_num(x / 100);
     sb_byte(46);                        // '.'
@@ -842,7 +837,7 @@ def main() {
         args.Failure f => { eputs("life: " + f.error.message + "\n"); exit(1); },
         _ => {}
     };
-    let parsed: args.Success = result;
+    let parsed = result as args.Success;
     let cli = parsed.value;
 
     let operands = cli.positional;
@@ -874,12 +869,12 @@ def main() {
         exit(die("unknown pattern '" + pat_arg + "'; expected " + sim.names()))
     };
     if (frames < 0 - 1) {
-        exit(die("--frames cannot be negative (got " + tostring(frames) + ")"))
+        exit(die("--frames cannot be negative (got " + frames as str + ")"))
     };
-    if (dump < 0) { exit(die("--dump cannot be negative (got " + tostring(dump) + ")")); };
-    if (fps < 0) { exit(die("--fps cannot be negative (got " + tostring(fps) + ")")); };
+    if (dump < 0) { exit(die("--dump cannot be negative (got " + dump as str + ")")); };
+    if (fps < 0) { exit(die("--fps cannot be negative (got " + fps as str + ")")); };
     if (density < 0 || density > 100) {
-        exit(die("--density is a percentage, 0 to 100 (got " + tostring(density) + ")"))
+        exit(die("--density is a percentage, 0 to 100 (got " + density as str + ")"))
     };
     let mode = 0;
     if (cname == "gray") { mode = 1; };

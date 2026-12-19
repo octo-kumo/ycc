@@ -1,0 +1,15 @@
+before 4x3 mods 0 held 0
+focus true mods 0
+key 65 down true mods 3 repeat true
+char 955 mods 3 state 3
+button 4 down true at 3,2 held 4
+move -3,4 drag true held 4
+button 4 down false at -3,4 held 0
+wheel -2 at 2,1
+resize 8x6 client 8x6 black 0
+expose 1,2 4x3 repainted true
+resize 2x1 client 2x1 black 0
+focus false mods 0
+close requested, alive true
+empty true
+long drag true

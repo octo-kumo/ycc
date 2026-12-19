@@ -1905,8 +1905,7 @@ y_opt_unwrap:
     mov $1, %rdi
     syscall
 # y_arr_slice(arr, lo, hi, esz) -> new array. esz is the element
-# width in bytes (1 for packed [byte], 8 for everything else), so
-# one implementation serves both layouts.
+# width in bytes (1, 2, 4 or 8).
 y_arr_slice:
     push %rbp
     mov %rsp, %rbp
@@ -1998,28 +1997,28 @@ y_arr_eq:
     jnz yae_ne
     mov 16(%rbx), %rbx
     mov 16(%r12), %r12
+    imul %r9, %rcx
     xor %edx, %edx
+    mov %rcx, %r9
+    and $-8, %r9
 yae_loop:
+    cmp %r9, %rdx
+    jge yae_tail
+    mov (%rbx,%rdx,1), %rax
+    mov (%r12,%rdx,1), %rsi
+    cmp %rsi, %rax
+    jne yae_ne
+    add $8, %rdx
+    jmp yae_loop
+yae_tail:
     cmp %rcx, %rdx
     jge yae_eq
-    mov %rdx, %rax
-    imul %r9, %rax
-    mov %rax, %rsi
-    add %rbx, %rax
-    add %r12, %rsi
-    cmp $1, %r9
-    je yae_c1
-    mov (%rax), %rax
-    mov (%rsi), %rsi
-    jmp yae_cn
-yae_c1:
-    movzbq (%rax), %rax
-    movzbq (%rsi), %rsi
-yae_cn:
+    movzbq (%rbx,%rdx,1), %rax
+    movzbq (%r12,%rdx,1), %rsi
     cmp %rsi, %rax
-    jnz yae_ne
+    jne yae_ne
     inc %rdx
-    jmp yae_loop
+    jmp yae_tail
 yae_eq:
     mov $1, %rax
     jmp yae_done
@@ -2757,56 +2756,16 @@ ycat_ok:
     mov %r13, 8(%rax)
     mov %r14, 16(%rax)
     push %rax
-    xor %r15d, %r15d
-ycat_l:
-    mov (%rbx), %rdi
-    cmp %rdi, %r15
-    jge ycat_r
+    mov %r14, %rdi
     mov 16(%rbx), %rsi
-    mov %r15, %rax
-    imul %r9, %rax
-    add %rsi, %rax
-    mov %r15, %rsi
-    imul %r9, %rsi
-    add %r14, %rsi
-    cmp $1, %r9
-    je ycat_l1
-    mov (%rax), %rdx
-    mov %rdx, (%rsi)
-    jmp ycat_ln
-ycat_l1:
-    movzbq (%rax), %rdx
-    movb %dl, (%rsi)
-ycat_ln:
-    inc %r15
-    jmp ycat_l
-ycat_r:
-    xor %r15d, %r15d
-ycat_rl:
-    mov (%r12), %rdi
-    cmp %rdi, %r15
-    jge ycat_done
+    mov (%rbx), %rcx
+    imul %r9, %rcx
+    call y_mem_copy
+    add %rcx, %rdi
     mov 16(%r12), %rsi
-    mov %r15, %rax
-    imul %r9, %rax
-    add %rsi, %rax
-    mov %r15, %rsi
-    mov (%rbx), %rdx
-    add %rdx, %rsi
-    imul %r9, %rsi
-    add %r14, %rsi
-    cmp $1, %r9
-    je ycat_r1
-    mov (%rax), %rdx
-    mov %rdx, (%rsi)
-    jmp ycat_rn
-ycat_r1:
-    movzbq (%rax), %rdx
-    movb %dl, (%rsi)
-ycat_rn:
-    inc %r15
-    jmp ycat_rl
-ycat_done:
+    mov (%r12), %rcx
+    imul %r9, %rcx
+    call y_mem_copy
     pop %rax
     pop %r15
     pop %r14
@@ -2876,38 +2835,16 @@ yapd_ok:
     mov 8(%rbx), %rdx
     inc %rdx
     mov %rdx, 8(%rbx)
-    xor %esi, %esi
-yapd_cp:
-    cmp %rcx, %rsi
-    jge yapd_put
-    mov %rsi, %rax
-    imul %r9, %rax
-    add %r15, %rax
-    mov %rsi, %rdi
-    inc %rdi
-    imul %r9, %rdi
-    add %r13, %rdi
-    cmp $1, %r9
-    je yapd_cp1
-    mov (%rax), %rdx
-    mov %rdx, (%rdi)
-    jmp yapd_cpn
-yapd_cp1:
-    movzbq (%rax), %rdx
-    movb %dl, (%rdi)
-yapd_cpn:
-    inc %rsi
-    jmp yapd_cp
+    mov %r15, %rsi
+    mov %r13, %rdi
+    add %r9, %rdi
+    imul %r9, %rcx
+    call y_mem_copy
+    mov (%rbx), %rcx
 yapd_put:
-    mov 16(%rbx), %r13
-    cmp $1, %r9
-    je yapd_p1
-    mov %r12, (%r13)
-    jmp yapd_pn
-yapd_p1:
+    mov %r13, %rax
     mov %r12, %rdx
-    movb %dl, (%r13)
-yapd_pn:
+    call y_arr_put
     inc %rcx
     mov %rcx, (%rbx)
     mov %rbx, %rax
@@ -2918,9 +2855,27 @@ yapd_pn:
     pop %rbx
     pop %rbp
     ret
-# y_arr_push(arr, val, esz) -> arr. esz is the element width; one
-# implementation covers packed [byte] and word-per-element arrays
-# alike. The header is {len, cap, data, front} and NEVER moves
+# Store the low %r9 bytes of %rdx at %rax, leaving all registers intact.
+y_arr_put:
+    cmp $8, %r9
+    je yaput8
+    cmp $4, %r9
+    je yaput4
+    cmp $2, %r9
+    je yaput2
+    movb %dl, (%rax)
+    ret
+yaput2:
+    movw %dx, 0(%rax)
+    ret
+yaput4:
+    movl %edx, 0(%rax)
+    ret
+yaput8:
+    mov %rdx, (%rax)
+    ret
+# y_arr_push(arr, val, esz) -> arr. esz is the element width.
+# The header is {len, cap, data, front} and NEVER moves
 # (elements live in a separate block), so growth is invisible to
 # aliases, `arr += v` is truly in place, and the returned header is
 # the one the caller passed in. Capacity doubles when reached (8
@@ -2938,11 +2893,25 @@ y_arr_push:
     lea 1(%rcx), %rdx
     mov %rdx, (%rax)
     mov 16(%rax), %rdx
-    cmp $1, 8(%rsp)
-    je yap_st1
+    cmp $8, 8(%rsp)
+    jne yap_small
     lea (%rdx,%rcx,8), %rdx
     mov 16(%rsp), %rcx
     mov %rcx, (%rdx)
+    ret
+yap_small:
+    cmp $1, 8(%rsp)
+    je yap_st1
+    cmp $2, 8(%rsp)
+    je yap_st2
+    lea (%rdx,%rcx,4), %rdx
+    mov 16(%rsp), %rcx
+    movl %ecx, 0(%rdx)
+    ret
+yap_st2:
+    lea (%rdx,%rcx,2), %rdx
+    mov 16(%rsp), %rcx
+    movw %cx, 0(%rdx)
     ret
 yap_st1:
     add %rcx, %rdx
@@ -2996,14 +2965,8 @@ yap_ok:
     mov %rcx, %rax
     imul %r9, %rax
     add %r14, %rax
-    cmp $1, %r9
-    je yap_last1
-    mov %r12, (%rax)
-    jmp yap_lastn
-yap_last1:
     mov %r12, %rdx
-    movb %dl, (%rax)
-yap_lastn:
+    call y_arr_put
     inc %rcx
     mov %rcx, (%rbx)
     mov %rbx, %rax
@@ -3037,41 +3000,22 @@ y_arr_insert:
     mov %rax, %rbx
     mov 16(%rbx), %r14
     mov (%rbx), %r15
-    mov %r15, %rax
-    sub $2, %rax
+    dec %r15
+    imul %r9, %r15
+    imul %r9, %r12
+# Move the suffix backwards, so the store cannot clobber a later read.
+    lea (%r14,%r12,1), %rax
+    add %r14, %r15
 ins_loop:
-    cmp %r12, %rax
-    jl ins_put
-    mov %rax, %rcx
-    imul %r9, %rcx
-    add %r14, %rcx
-    lea 1(%rax), %rdx
-    imul %r9, %rdx
-    add %r14, %rdx
-    cmp $1, %r9
-    je ins_byte
-    mov (%rcx), %r8
-    mov %r8, (%rdx)
-    jmp ins_next
-ins_byte:
-    mov %rdx, %r10
-    movzbq (%rcx), %rdx
-    movb %dl, (%r10)
-ins_next:
-    dec %rax
+    cmp %rax, %r15
+    jle ins_put
+    dec %r15
+    movzbq (%r15), %rdx
+    movb %dl, (%r15,%r9,1)
     jmp ins_loop
 ins_put:
-    mov %r12, %rax
-    imul %r9, %rax
-    add %r14, %rax
-    cmp $1, %r9
-    je ins_put1
-    mov %r13, (%rax)
-    jmp ins_done
-ins_put1:
     mov %r13, %rdx
-    movb %dl, (%rax)
-ins_done:
+    call y_arr_put
     mov %rbx, %rax
     pop %r15
     pop %r14

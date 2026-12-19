@@ -6,7 +6,7 @@ let o: Lvl? = some({ n: 5, tag: "s" });
 let p: Lvl? = none;
 if let Lvl c = o { print(c.tag) } else { print("none") };
 if let Lvl c = p { print(c.tag) } else { print("none") };
-if let Lvl { n, tag } = o { print(tag + tostring(n)) } else { print("none") };
+if let Lvl { n, tag } = o { print(tag + n as str) } else { print("none") };
 print(f(o));
 print(f(p));
 // a recursive alias: the payload is the alias, not a record written out

@@ -42,6 +42,6 @@ while (i < len(files)) {
     i = i + 1;
 }
 
-print("checked " + tostring(checked) +
-      " refused " + tostring(refused) +
-      " not-idempotent " + tostring(not_idempotent));
+print("checked " + checked as str +
+      " refused " + refused as str +
+      " not-idempotent " + not_idempotent as str);

@@ -12,8 +12,8 @@ def onoff(b: bool) -> str { if (b) { "true" } else { "false" } };
 puts("available " + onoff(web.available()) + "\n");
 puts("platform " + web.platform() + "\n");
 puts("sym " + onoff(web.sym("web.platform") > 0) + "\n");
-puts("nosym " + tostring(web.sym("no.such.function")) + "\n");
-puts("call0 " + tostring(web.call(0, [])) + "\n");
+puts("nosym " + web.sym("no.such.function") as str + "\n");
+puts("call0 " + web.call(0, []) as str + "\n");
 
 // The public retry API, then one raw call with its own (buf, cap).
 let cs = web.call_str(web.sym("web.platform"), []);

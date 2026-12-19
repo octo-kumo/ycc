@@ -73,7 +73,7 @@ def n(p: long, v: long) -> long {
     if (neg) { x = 0 - x; };
     if (x == 0) { sb[0] = 48; k = 1; };
     while (x > 0) {
-        sb[k] = 48 + (x % 10);
+        sb[k] = (48 + (x % 10)) as byte;
         k = k + 1;
         x = x / 10;
     };
@@ -102,7 +102,7 @@ def rpad(p: long, v: long, w0: long) -> long {
 // looked like.
 def rep(p: long, c: long, k: long) -> long {
     let i = 0;
-    while (i < k) { out[p + i] = c; i = i + 1; };
+    while (i < k) { out[p + i] = c as byte; i = i + 1; };
     p + k
 };
 

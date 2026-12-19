@@ -1,6 +1,6 @@
 // The float-to-decimal rules, at the places where they decide something.
 //
-// The manual documents two of them -- "a field without a spec is tostring, so a
+// The manual documents two of them -- "a field without a spec is as str, so a
 // float shows six decimals", and "float prints as Python prints it" for the spec
 // forms -- and t69_fstrings pinned them at 2.5 and at 1e300. Both of those are
 // places where the rules are uninteresting. Nothing asked what six decimals does
@@ -41,7 +41,7 @@
 //     assumed, and a formatting change that dropped the sign would be caught.
 //
 //  5. THE EQUIVALENCE the manual's sentence rests on: a field with no spec is
-//     tostring, so f"{x}" and tostring(x) are the same text. That is the one thing
+//     as str, so f"{x}" and x as str are the same text. That is the one thing
 //     a change to either code path could break without moving a number above.
 //
 // The reference throughout is Python's printf, because that is what "prints as
@@ -50,8 +50,8 @@
 import math;
 
 def show(label: str, v: float) -> void {
-    let t = tostring(v);
-    print(label + " " + t + "  (" + tostring(t.length) + " chars)");
+    let t = v as str;
+    print(label + " " + t + "  (" + t.length as str + " chars)");
 };
 
 print("── the six-decimal seam: 5e-7 is BELOW it, one step up is above ──");
@@ -93,22 +93,22 @@ print("── the sign of a zero survives into the text ──");
 // -0.0, which no literal spells: 0.0 - 0.0 is +0.0 by IEEE, so it is built by
 // multiplying. Getting this wrong is how the line above was wrong first.
 let nz: float = 0.0 * (0.0 - 1.0);
-print("  bits                 " + tostring(math.fbits(nz)));
-print("  tostring             " + tostring(nz));
+print("  bits                 " + math.fbits(nz) as str);
+print("  as str               " + nz as str);
 print("  f\"{nz}\"                " + f"{nz}");
 print("  f\"{nz:.6f}\"            " + f"{nz:.6f}");
 print("  f\"{nz:.1f}\"            " + f"{nz:.1f}");
 print("  f\"{nz:.0f}\"            " + f"{nz:.0f}");
 print("  f\"{nz:e}\"              " + f"{nz:e}");
-print("  and +0.0 for contrast " + tostring(0.0) + "  " + f"{0.0:.0f}");
-print("  f\"{nz}\" == tostring(nz)   " + (f"{nz}" == tostring(nz)));
+print("  and +0.0 for contrast " + 0.0 as str + "  " + f"{0.0:.0f}");
+print("  f\"{nz}\" == nz as str   " + (f"{nz}" == nz as str));
 
 print("── the manual's own examples ──");
 print("  f\"{2.5}\"                 " + f"{2.5}");
 print("  f\"{0.125:.2f}\"           " + f"{0.125:.2f}");
 print("  f\"{0.1:.20f}\"            " + f"{0.1:.20f}");
 
-print("── a field with no spec IS tostring ──");
+print("── a field with no spec IS as str ──");
 let same = 0;
 let vs: [float] = [0.0, 0.0 * (0.0 - 1.0), 1.0, 0.0 - 1.0, 2.5, 0.1, 1.0 / 3.0,
                    5e-324, 1e-300, 5e-07, 5.0000000000000008e-07, 1e16, 1e22,
@@ -116,11 +116,11 @@ let vs: [float] = [0.0, 0.0 * (0.0 - 1.0), 1.0, 0.0 - 1.0, 2.5, 0.1, 1.0 / 3.0,
 i = 0;
 while (i < len(vs)) {
     let v = vs[i];
-    if (f"{v}" == tostring(v)) {
+    if (f"{v}" == v as str) {
         same = same + 1
     } else {
-        print("  DIFFER at " + f"{v:.6f}" + ": " + f"{v}" + " vs " + tostring(v))
+        print("  DIFFER at " + f"{v:.6f}" + ": " + f"{v}" + " vs " + v as str)
     };
     i = i + 1
 };
-print("  f\"{x}\" == tostring(x) on " + tostring(same) + " of " + tostring(len(vs)));
+print("  f\"{x}\" == x as str on " + same as str + " of " + len(vs) as str);

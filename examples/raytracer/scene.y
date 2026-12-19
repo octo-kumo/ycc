@@ -2,10 +2,8 @@
 //
 // One camera, six primitives (four spheres and two planes), a recursive
 // intersection with a hard depth cap, and a shading pass.  Everything is
-// integer fixed point in Q16 (1.0 = 65536), because Y has no float -> long and
-// no cast syntax at all and no math functions either
-// (2.4b).  fx.y is used for the camera's four trig calls a frame, for tan(fov)
-// and for one square root per sample.
+// integer fixed point in Q16 (1.0 = 65536). fx.y supplies the camera's
+// trigonometry, and std.math.isqrt takes exact integer roots of Q32 values.
 //
 // THE SCALE, AND THE TRAP THAT COMES WITH IT
 //
@@ -31,6 +29,7 @@
 //   rather than in a record.
 
 import fx;
+import { isqrt } from std.math;
 import tui;
 
 // ───────────────────────────────────────────────────────────────── scale ────
@@ -214,7 +213,7 @@ def ray_sphere(ox: long, oy: long, oz: long,
     // division below is a runtime trap on zero and this is where it is closed
     // off -- once, rather than trusted at every call site.
     if (disc >= 0 && a > 0) {
-        let sq = fx.isqrt(disc);          // exact integer root of a Q32 value
+        let sq = isqrt(disc);          // exact integer root of a Q32 value
         // THE LIFT.  b, sq and a are all Q16 and the answer is a Q16 distance,
         // so the numerator is lifted before the division.  Without it
         // (-b - sq)/a answers a scalar RATIO, and the tell is a hit distance
@@ -310,7 +309,7 @@ def specular_level(nx: long, ny: long, nz: long,
     let hx = LNX - dx;
     let hy = LNY - dy;
     let hz = LNZ - dz;
-    let hl = fx.isqrt(hx * hx + hy * hy + hz * hz);      // |L - d|, Q16
+    let hl = isqrt(hx * hx + hy * hy + hz * hz);      // |L - d|, Q16
     if (hl == 0) { return 0; };
     let s = ((nx * hx + ny * hy + nz * hz) >> 16) * ONE / hl;   // n.h, Q16
     if (s < 0) { s = 0; };
@@ -679,7 +678,7 @@ def set_camera(az: long, el: long, dist: long) -> void {
     let gx = TX - EYX;
     let gy = TY - EYY;
     let gz = TZ - EYZ;
-    let gl = fx.isqrt(gx * gx + gy * gy + gz * gz);
+    let gl = isqrt(gx * gx + gy * gy + gz * gz);
     if (gl < 1) { gl = 1; };
     FWX = (gx * ONE) / gl;
     FWY = (gy * ONE) / gl;
@@ -696,7 +695,7 @@ def set_camera(az: long, el: long, dist: long) -> void {
     if (rl2 < 256) {
         RIX = ONE; RIY = 0; RIZ = 0;
     } else {
-        let rl = fx.isqrt(rl2);
+        let rl = isqrt(rl2);
         RIX = (rx * ONE) / rl;
         RIY = 0;
         RIZ = (rz * ONE) / rl;
@@ -872,10 +871,10 @@ def render(seed: long, frame: long) -> void {
             let dz = FWZ + ((RIZ * ux) >> 16) + ((UIZ * uy) >> 16);
             // Normalise, once: |d|^2 is a Q32 integer and its exact integer root
             // is the Q16 length.  This is the one place the frame calls
-            // fx.isqrt, and it buys two things -- a unit direction for the
+            // isqrt, and it buys two things -- a unit direction for the
             // specular half vector and the sky gradient, and a checkable
             // invariant (check.y asserts |d| == 1 on a frame's rays).
-            let dl = fx.isqrt(dx * dx + dy * dy + dz * dz);
+            let dl = isqrt(dx * dx + dy * dy + dz * dz);
             if (dl < 1) { dl = 1; };
             trace(EYX, EYY, EYZ, (dx * ONE) / dl, (dy * ONE) / dl, (dz * ONE) / dl, 0);
             let c = RCOL;

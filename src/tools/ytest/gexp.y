@@ -58,9 +58,9 @@ def gen(stage: str) -> str {
         // ldexp's big up and down steps
         4.49423283715578977e307, 2.2250738585072014e-308];
     let k = 0;
-    while (k < 13) { names += "k" + tostring(k); vals += exp_k[k]; k += 1; };
+    while (k < 13) { names += "k" + k as str; vals += exp_k[k]; k += 1; };
     k = 0;
-    while (k < 13) { names += "kl" + tostring(k); vals += exp_kl[k]; k += 1; };
+    while (k < 13) { names += "kl" + k as str; vals += exp_kl[k]; k += 1; };
     let off_ehi = 0;
     let off_elo = 8;
     let off_l2e = 16;
@@ -96,18 +96,18 @@ def gen(stage: str) -> str {
     w("    ucomisd %xmm2, %xmm2");
     w("    jp yexp_ret");
     w("# if (x > exp_hi) return +inf");
-    w("    ucomisd yexp_tab+" + tostring(off_ehi) + "(%rip), %xmm2");
+    w("    ucomisd yexp_tab+" + off_ehi as str + "(%rip), %xmm2");
     w("    ja yexp_inf");
     w("# if (x < exp_lo) return +0.0");
-    w("    ucomisd yexp_tab+" + tostring(off_elo) + "(%rip), %xmm2");
+    w("    ucomisd yexp_tab+" + off_elo as str + "(%rip), %xmm2");
     w("    jb yexp_zero");
     w("");
     w("# n = to_int(floor(x*log2e + 0.5)). The truncating convert is a floor only");
     w("# when the value it truncated was already at or below the integer; one less");
     w("# when the truncation rounded UP, which is when the truncated value is");
     w("# GREATER than what it came from -- a negative argument, or one in 1.0..1.5.");
-    w("    mulsd yexp_tab+" + tostring(off_l2e) + "(%rip), %xmm0");
-    w("    addsd yexp_tab+" + tostring(off_half) + "(%rip), %xmm0    # t = x*log2e + 0.5");
+    w("    mulsd yexp_tab+" + off_l2e as str + "(%rip), %xmm0");
+    w("    addsd yexp_tab+" + off_half as str + "(%rip), %xmm0    # t = x*log2e + 0.5");
     w("    cvttsd2si %xmm0, %rax              # trunc(t)");
     w("    cvtsi2sd %rax, %xmm1");
     w("    ucomisd %xmm0, %xmm1              # trunc(t) against t");
@@ -119,21 +119,21 @@ def gen(stage: str) -> str {
     w("# r = (x - nf*ln2_hi) - nf*ln2_lo: ln2 in two pieces so the reduction keeps");
     w("# the low bits, which is what one rounding of nf*ln2 would have lost.");
     w("    movsd %xmm1, %xmm3");
-    w("    mulsd yexp_tab+" + tostring(off_ln2h) + "(%rip), %xmm3");
+    w("    mulsd yexp_tab+" + off_ln2h as str + "(%rip), %xmm3");
     w("    subsd %xmm3, %xmm2");
     w("    movsd %xmm1, %xmm3");
-    w("    mulsd yexp_tab+" + tostring(off_ln2l) + "(%rip), %xmm3");
+    w("    mulsd yexp_tab+" + off_ln2l as str + "(%rip), %xmm3");
     w("    subsd %xmm3, %xmm2                # xmm2 = r");
     w("");
     w("# k and f2: 2^1024 is an overflow and round(x*log2e) reaches 1024 for every x");
     w("# above 709.4, so the last whole ln2 stays in r and its factor of two is put");
     w("# in by hand -- which also keeps r inside the kernel's range.");
     w("    mov %rax, %rcx                     # rcx = k");
-    w("    movsd yexp_tab+" + tostring(off_one) + "(%rip), %xmm6    # f2 = 1.0");
+    w("    movsd yexp_tab+" + off_one as str + "(%rip), %xmm6    # f2 = 1.0");
     w("    cmp $1023, %rcx");
     w("    jle yexp_f2_ok");
     w("    sub $1, %rcx");
-    w("    movsd yexp_tab+" + tostring(off_two) + "(%rip), %xmm6    # f2 = 2.0");
+    w("    movsd yexp_tab+" + off_two as str + "(%rip), %xmm6    # f2 = 2.0");
     w("yexp_f2_ok:");
     if (stage == "n") {
         w("    movq %xmm1, %rax");
@@ -143,14 +143,14 @@ def gen(stage: str) -> str {
     w("# P = poly_split(exp_k, exp_kl, r): two Horner chains over the split table,");
     w("# so a term whose low part would fall off the end of a double is kept, and");
     w("# one add at the end brings the two halves together.");
-    w("    movsd yexp_tab+" + tostring(ko(12)) + "(%rip), %xmm4");
-    w("    movsd yexp_tab+" + tostring(klo(12)) + "(%rip), %xmm5");
+    w("    movsd yexp_tab+" + ko(12) as str + "(%rip), %xmm4");
+    w("    movsd yexp_tab+" + klo(12) as str + "(%rip), %xmm5");
     let i = 11;
     while (i > -1) {
         w("    mulsd %xmm2, %xmm4");
-        w("    addsd yexp_tab+" + tostring(ko(i)) + "(%rip), %xmm4");
+        w("    addsd yexp_tab+" + ko(i) as str + "(%rip), %xmm4");
         w("    mulsd %xmm2, %xmm5");
-        w("    addsd yexp_tab+" + tostring(klo(i)) + "(%rip), %xmm5");
+        w("    addsd yexp_tab+" + klo(i) as str + "(%rip), %xmm5");
         i -= 1;
     };
     w("    addsd %xmm5, %xmm4");
@@ -166,9 +166,9 @@ def gen(stage: str) -> str {
     w("# v = f2 * (1 + r*(1 + r*P))");
     w("    movsd %xmm2, %xmm3");
     w("    mulsd %xmm4, %xmm3");
-    w("    addsd yexp_tab+" + tostring(off_one) + "(%rip), %xmm3");
+    w("    addsd yexp_tab+" + off_one as str + "(%rip), %xmm3");
     w("    mulsd %xmm2, %xmm3");
-    w("    addsd yexp_tab+" + tostring(off_one) + "(%rip), %xmm3");
+    w("    addsd yexp_tab+" + off_one as str + "(%rip), %xmm3");
     w("    mulsd %xmm6, %xmm3");
     if (stage == "v") {
         w("    movq %xmm3, %rax");
@@ -188,14 +188,14 @@ def gen(stage: str) -> str {
     w("    cmp $1022, %rcx");
     w("    jl yexp_ld_up_done");
     w("    movq %rdx, %xmm4");
-    w("    mulsd yexp_tab+" + tostring(off_2p) + "(%rip), %xmm4");
+    w("    mulsd yexp_tab+" + off_2p as str + "(%rip), %xmm4");
     w("    movq %xmm4, %rdx");
     w("    sub $1022, %rcx");
     w("yexp_ld_up_done:");
     w("    cmp $-1022, %rcx");
     w("    jg yexp_ld_dn_done");
     w("    movq %rdx, %xmm4");
-    w("    mulsd yexp_tab+" + tostring(off_2n) + "(%rip), %xmm4");
+    w("    mulsd yexp_tab+" + off_2n as str + "(%rip), %xmm4");
     w("    movq %xmm4, %rdx");
     w("    add $1022, %rcx");
     w("yexp_ld_dn_done:");
@@ -243,10 +243,10 @@ def gen(stage: str) -> str {
     w("    jz yexp_ld_done");
     w("    cmp $0, %rcx");
     w("    jg yexp_ld_up_loop");
-    w("    movsd yexp_tab+" + tostring(off_half) + "(%rip), %xmm7    # 0.5");
+    w("    movsd yexp_tab+" + off_half as str + "(%rip), %xmm7    # 0.5");
     w("    jmp yexp_ld_loop");
     w("yexp_ld_up_loop:");
-    w("    movsd yexp_tab+" + tostring(off_two) + "(%rip), %xmm7    # 2.0");
+    w("    movsd yexp_tab+" + off_two as str + "(%rip), %xmm7    # 2.0");
     w("yexp_ld_loop:");
     w("    movq %rdx, %xmm4");
     w("    mulsd %xmm7, %xmm4");
@@ -273,7 +273,7 @@ def gen(stage: str) -> str {
 
     k = 0;
     while (k < names.length) {
-        w("    .quad " + tostring(mgen.bits(vals[k])) + "    # " + names[k]);
+        w("    .quad " + mgen.bits(vals[k]) as str + "    # " + names[k]);
         k += 1;
     };
     w("");

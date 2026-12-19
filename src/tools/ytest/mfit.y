@@ -209,7 +209,7 @@ def split(c: bigf.BF) -> [float] {
 // x's decimal digits rounded to p significant digits, and the exponent of the first
 def digits(x: float, p: long) -> [str] {
     let a = bigf.abs(bigf.from_double(x));
-    let e = math.to_int(math.floor(math.log10(math.fabs(x))));
+    let e = math.floor(math.log10(math.fabs(x))) as long;
     let out: [str] = [];
     let tries = 0;
     while (out.length == 0 && tries < 3) {
@@ -217,7 +217,7 @@ def digits(x: float, p: long) -> [str] {
         let v = a;
         if (sh > 0) { for i in 0..sh { v = bigf.mul(v, bfl(10)); }; } else { for i in 0..(0 - sh) { v = bigf.div_small(v, 10); }; };
         let s = bigf.decimal(bigf.round_int(v));
-        if (s.length > p) { e += 1; } else if (s.length < p) { e -= 1; } else { out = [s, tostring(e)]; };
+        if (s.length > p) { e += 1; } else if (s.length < p) { e -= 1; } else { out = [s, e as str]; };
         tries += 1;
     };
     out
@@ -232,7 +232,7 @@ def repr(x: float) -> str {
     let p = 1;
     while (d.length == 0) {
         let t = digits(x, p);
-        let back = mstatic.parse_float(t[0] + "e" + tostring(yt.num(t[1], 0) - p + 1));
+        let back = mstatic.parse_float(t[0] + "e" + (yt.num(t[1], 0) - p + 1) as str);
         if (back == math.fabs(x)) { d = t; } else { p += 1; };
     };
     bigf.set_prec(saved);
@@ -247,7 +247,7 @@ def repr(x: float) -> str {
         };
         return sign + "0." + "0".repeat(0 - e - 1) + s;
     };
-    let es = tostring(if (e < 0) { 0 - e } else { e });
+    let es = if (e < 0) { 0 - e } else { e } as str;
     sign + s[:1] + (if (s.length > 1) { "." + s[1:] } else { "" }) + "e" + (if (e < 0) { "-" } else { "+" })
         + (if (es.length < 2) { "0" + es } else { es })
 };
@@ -313,7 +313,7 @@ def report(kr: Kernel, cs: [[float]]) {
     let at = 0.0;
     let n = 4001;
     for i in 0..n {
-        let ui: float = i;
+        let ui = i as float;
         let u = h * ui / 4000.0;
         let got = compose(kr.kind, eval_split(cs, u), u);
         let want = compose(kr.kind, bigf.to_double(exact(kr.kind, bigf.from_double(u))), u);
@@ -325,9 +325,9 @@ def report(kr: Kernel, cs: [[float]]) {
             };
         };
     };
-    print("### " + kr.name + ", u in [0, " + repr(h) + "], degree " + tostring(kr.deg) + ": worst "
+    print("### " + kr.name + ", u in [0, " + repr(h) + "], degree " + kr.deg as str + ": worst "
         + repr(math.floor(worst * 1000.0 + 0.5) / 1000.0) + " ulp (at u=" + repr(at) + ")");
-    for i in 0..cs.length { print("    // c" + tostring(i) + "  hi " + repr(cs[i][0]) + "   lo " + repr(cs[i][1])); };
+    for i in 0..cs.length { print("    // c" + i as str + "  hi " + repr(cs[i][0]) + "   lo " + repr(cs[i][1])); };
     print("");
 };
 
@@ -347,7 +347,7 @@ def main(av: [str]) -> long {
         for i in 0..cs.length {
             if (same && (math.fbits(his[i]) != math.fbits(cs[i][0]) || math.fbits(los[i]) != math.fbits(cs[i][1]))) {
                 same = false;
-                bad += kr.hi_tab + "[" + tostring(i) + "]: math.y has " + repr(his[i]) + " / " + repr(los[i]) + ", the fit "
+                bad += kr.hi_tab + "[" + i as str + "]: math.y has " + repr(his[i]) + " / " + repr(los[i]) + ", the fit "
                     + repr(cs[i][0]) + " / " + repr(cs[i][1]);
             };
         };

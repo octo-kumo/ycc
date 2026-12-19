@@ -1,4 +1,4 @@
-// expect-error: 12:9: error: tostring takes exactly 1 argument
+// expect-error: undefined function 'tostring'
 // expect-error: 13:7: error: typeof takes exactly 1 argument
 // expect-error: 14:9: error: index_of takes 2 or 3 arguments (string, sub, start)
 // expect-error: 15:14: error: last_index_of takes 2 or 3 arguments (string, sub, start)

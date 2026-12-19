@@ -46,10 +46,10 @@ foreach (f in ["src/y/tags.y", "src/y/lint.y", "src/y/types.y", "src/y/native.y"
     let t3 = clock_us();
     let vis = nav.visible(idx, 100, 0);
     let t4 = clock_us();
-    print(f + ": " + tostring(bytes / 1000) + " KB, " + tostring(len(sps)) + " spans, " +
-          tostring(len(idx.decls)) + " decls");
-    print("   scan  " + tostring((t1 - t0) / 1000) + " ms  +" + tostring((h1 - h0) / 1024) + " KB");
-    print("   index " + tostring((t2 - t1) / 1000) + " ms  +" + tostring((h2 - h1) / 1024) + " KB");
-    print("   visible() " + tostring(t4 - t3) + " us  " + tostring(len(vis)) + " names");
+    print(f + ": " + (bytes / 1000) as str + " KB, " + len(sps) as str + " spans, " +
+          len(idx.decls) as str + " decls");
+    print("   scan  " + ((t1 - t0) / 1000) as str + " ms  +" + ((h1 - h0) / 1024) as str + " KB");
+    print("   index " + ((t2 - t1) / 1000) as str + " ms  +" + ((h2 - h1) / 1024) as str + " KB");
+    print("   visible() " + (t4 - t3) as str + " us  " + len(vis) as str + " names");
 
 };

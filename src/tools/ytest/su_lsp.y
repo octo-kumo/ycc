@@ -118,7 +118,7 @@ def cite_rest(s: str, i: long, from: long) -> [str] {
             };
         };
     };
-    [path, lo, hi, tostring(end)]
+    [path, lo, hi, end as str]
 };
 
 // Does s hold p at i?
@@ -171,7 +171,7 @@ def refs(verbose: bool, ok: [bool]) -> str {
         };
         i = next;
     };
-    out += "symbol references : " + tostring(good) + "/" + tostring(total) + " resolved";
+    out += "symbol references : " + good as str + "/" + total as str + " resolved";
     total = 0;
     good = 0;
     i = 0;
@@ -194,7 +194,7 @@ def refs(verbose: bool, ok: [bool]) -> str {
                 let hi = yt.num(c[2], 0);
                 let where = c[0] + ":" + c[1] + (if (c[2] != "") { "-" + c[2] } else { "" });
                 if (lo > n || hi > n) {
-                    fails += where + ": out of range (" + real + " has " + tostring(n) + " lines)";
+                    fails += where + ": out of range (" + real + " has " + n as str + " lines)";
                 } else if (lo < 1 || lines[lo - 1].trim() == "") {
                     fails += where + ": blank line";
                 } else {
@@ -204,9 +204,9 @@ def refs(verbose: bool, ok: [bool]) -> str {
             };
         };
     };
-    out += "file:line citations: " + tostring(good) + "/" + tostring(total) + " resolved";
+    out += "file:line citations: " + good as str + "/" + total as str + " resolved";
     if (fails.length > 0) {
-        out += "\nSTALE (" + tostring(fails.length) + "):";
+        out += "\nSTALE (" + fails.length as str + "):";
         foreach (f in fails) { out += "  " + f; };
         out += "\nA stale reference is worse than none: it reads as authoritative and points at";
         out += "unrelated code. Prefer the symbol form; see the note at the top of LSP.md.";
@@ -281,15 +281,15 @@ def names(ok: [bool]) -> str {
     };
     let lsp = collect(lsp_files);
     let comp = collect(compiler);
-    out += "LSP modules: " + tostring(lsp_files.length) + " files, " + tostring(lsp.length) + " distinct names";
-    out += "compiler:    " + tostring(compiler.length) + " files, " + tostring(comp.length) + " distinct names";
+    out += "LSP modules: " + lsp_files.length as str + " files, " + lsp.length as str + " distinct names";
+    out += "compiler:    " + compiler.length as str + " files, " + comp.length as str + " distinct names";
     let bad = 0;
     foreach (n in keys(lsp)) {
         if (n in comp) {
             bad += 1;
             out += "\nCOLLISION  " + n;
-            foreach (d in comp[n]!) { out += "  compiler  " + d.kind + " " + d.file + ":" + tostring(d.line); };
-            foreach (d in lsp[n]!) { out += "  lsp       " + d.kind + " " + d.file + ":" + tostring(d.line); };
+            foreach (d in comp[n]!) { out += "  compiler  " + d.kind + " " + d.file + ":" + d.line as str; };
+            foreach (d in lsp[n]!) { out += "  lsp       " + d.kind + " " + d.file + ":" + d.line as str; };
         };
     };
     foreach (n in keys(lsp)) {
@@ -297,11 +297,11 @@ def names(ok: [bool]) -> str {
         if (ds.length > 1) {
             bad += 1;
             out += "\nCOLLISION (lsp-internal)  " + n;
-            foreach (d in ds) { out += "  lsp  " + d.kind + " " + d.file + ":" + tostring(d.line); };
+            foreach (d in ds) { out += "  lsp  " + d.kind + " " + d.file + ":" + d.line as str; };
         };
     };
     if (bad > 0) {
-        out += "\n" + tostring(bad) + " collision(s). A path import flattens, so rename one of each (LSP.md section 5).";
+        out += "\n" + bad as str + " collision(s). A path import flattens, so rename one of each (LSP.md section 5).";
     } else {
         out += "\nno collisions among LSP and compiler declarations";
     };
@@ -343,7 +343,7 @@ def fixture(src: str, cc: str) {
     let o = yt.run(c);
     fs.remove_file(bin);
     if (o.code != 0) {
-        yt.fail(tag + " exit " + tostring(o.code), yt.clip(o.out, 300));
+        yt.fail(tag + " exit " + o.code as str, yt.clip(o.out, 300));
         return;
     };
     let kept: [str] = [];
@@ -382,7 +382,7 @@ def idempotence() {
         if (l.starts_with("checked ")) { sum = l; };
     };
     yt.check("formatter idempotence -- " + sum, r.code == 0 && bad.length == 0 && sum != "",
-        tostring(bad.length) + " files: " + yt.clip(join(bad, "\n"), 300));
+        bad.length as str + " files: " + yt.clip(join(bad, "\n"), 300));
 };
 
 // The src/y fixed point: a signal, so it reports and does not gate.
@@ -411,7 +411,7 @@ def fixed_point() {
         fs.remove_file(x);
         };
     };
-    yt.pass("src/y fixed point -- " + tostring(same) + "/" + tostring(n) + " byte-identical, " + tostring(diffs) + " lines differ");
+    yt.pass("src/y fixed point -- " + same as str + "/" + n as str + " byte-identical, " + diffs as str + " lines differ");
 };
 
 // scan.y's spans are the compiler's own tokens (LSP.md §5.1), over every .y in
@@ -446,9 +446,9 @@ def agreement() {
             k += 1;
         };
     };
-    yt.check("scanner agreement over " + tostring(files.length) + " files (compared " + tostring(compared) + ", unlexable "
-        + tostring(unlex) + ")", bad.length == 0 && compared >= 0 && compared == files.length - unlex && failed == 0,
-        yt.clip(join(bad, "\n"), 300) + " failed=" + tostring(failed) + " " + yt.clip(r.out, 200));
+    yt.check("scanner agreement over " + files.length as str + " files (compared " + compared as str + ", unlexable "
+        + unlex as str + ")", bad.length == 0 && compared >= 0 && compared == files.length - unlex && failed == 0,
+        yt.clip(join(bad, "\n"), 300) + " failed=" + failed as str + " " + yt.clip(r.out, 200));
 };
 
 // A schema edit must reach both editor features without editing LSP source.
@@ -456,7 +456,7 @@ def schema_evolution() {
     let dir = yt.tmp_dir("language-schema");
     fs.make_dirs(dir + "/src/y");
     fs.make_dirs(dir + "/src/tools/lsp/test");
-    foreach (name in ["tags", "lexer", "lex_words", "language_schema", "builtin_codegen"]) {
+    foreach (name in ["tags", "lexer", "decl_scan", "import_scope", "lex_words", "language_schema", "builtin_codegen"]) {
         let text = yt.read(yc.ROOT + "/src/y/" + name + ".y");
         if (name == "language_schema") {
             text = text.replace("trim strip", "trim strip schema_trim");

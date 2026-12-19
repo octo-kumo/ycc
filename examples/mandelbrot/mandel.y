@@ -1,9 +1,7 @@
 // mandel.y -- the set itself: the iteration, the continuous (smooth) colouring
 // and the palettes, all in Q30 fixed point with no float anywhere.
 //
-// WHY Q30 AND NOT A FLOAT.  Y has no `float` -> `long` and no cast syntax at
-// all, so a coordinate a program computes can never
-// leave a float: it would have to come back as an integer to index a pixel.
+// The fixed-point representation makes rounding explicit throughout.
 // Every number here is a `long` holding a real number scaled by 2^30
 // (fx.ONE), so `xr` is the real part of a point in the complex plane and
 // fx.mul/fx.fdiv are the arithmetic.
@@ -64,9 +62,8 @@
 //     sm = n + 1 - log2(log|z|)
 //
 // removes the banding, because log|z| carries where in the last step the
-// point left.  It needs a logarithm, and Y has none -- not even in fx.y,
-// which is trigonometry and roots only.  So `ln` is written here, in 25
-// lines: peel the binary exponent off x to leave m in [1,2), then
+// point left. Unlike the floating-point logarithm in std.math, this `ln`
+// works in Q30: peel the binary exponent off x to leave m in [1,2), then
 // atanh's series ln(m) = 2(u + u^3/3 + u^5/5 + ...) with u = (m-1)/(m+1),
 // which is at most 1/3 in magnitude and so loses a factor of nine per term.
 // Eight terms put the error at 6.6e-9 absolute over x in [0.125, 200],

@@ -12,7 +12,8 @@
 //                            with the decoded length in four bytes after it)
 //
 // Inside, in order (native.y pack_unit_fields): files (strs), iface (count, then
-// name/label/tcode each, then count, then name and strs per default), init (one
+// name/label/tcode each, then count, then name, parameter names (from pack 14)
+// and default expressions as separate runs of strs per function), init (one
 // netstring), bodies (strs), btext (strss), labels (strs), rodata (count of
 // strs), globals (strs), from pack 8 tys (strs) and from pack 12 fx (strs: the
 // region summaries, escape.y). pack_strs writes its count
@@ -72,7 +73,7 @@ def lz_decode(b: [byte]) -> [byte] {
                 go = x == 255;
             };
         };
-        if (moff == 0 || moff > out.length) { bad("match offset " + tostring(moff)); return out; };
+        if (moff == 0 || moff > out.length) { bad("match offset " + moff as str); return out; };
         for i in 0..mlen {
             out += out[out.length - moff];
         };
@@ -99,13 +100,13 @@ def nstr(s: [byte]) -> [byte] {
     if (BAD != "") { return []; };
     let q = P;
     while (q < s.length && s[q] != 58) { q += 1; };
-    if (q >= s.length) { bad("no ':' at " + tostring(P)); return []; };
+    if (q >= s.length) { bad("no ':' at " + P as str); return []; };
     let head = s[P:q];
-    if (!is_digits(head)) { bad("length at " + tostring(P) + " is not decimal"); return []; };
+    if (!is_digits(head)) { bad("length at " + P as str + " is not decimal"); return []; };
     let n = dec(head);
     let start = q + 1;
     if (start + n > s.length) {
-        bad("netstring at " + tostring(P) + " wants " + tostring(n) + " bytes, " + tostring(s.length - start) + " left");
+        bad("netstring at " + P as str + " wants " + n as str + " bytes, " + (s.length - start) as str + " left");
         return [];
     };
     P = start + n;
@@ -127,7 +128,7 @@ def run(s: [byte], nested: bool) {
     };
 };
 
-def iface(s: [byte]) {
+def iface(s: [byte], version: long) {
     let n = num(s, "iface exports");
     for i in 0..n {
         nstr(s);
@@ -137,18 +138,19 @@ def iface(s: [byte]) {
     n = num(s, "iface defaults");
     for i in 0..n {
         nstr(s);
+        if (version >= 14) { run(s, false); };
         run(s, false);
     };
 };
 
 // Each field's byte count, walking pack_unit_fields from P = 0.
-def parse_fields(body: [byte], fields: [str]) -> [long] {
+def parse_fields(body: [byte], fields: [str], version: long) -> [long] {
     P = 0;
     let got: [long] = [];
     foreach (f in fields) {
         let start = P;
         if (f == "init") { nstr(body); }
-        else if (f == "iface") { iface(body); }
+        else if (f == "iface") { iface(body, version); }
         else if (f == "btext" || f == "rodata") { run(body, true); }
         else { run(body, false); };
         got += P - start;
@@ -180,9 +182,9 @@ def arch_set(body: [byte]) -> str {
             bad("arch block tag " + tag);
         };
     };
-    if (BAD == "" && P != body.length) { bad("arch set: " + tostring(P) + " of " + tostring(body.length) + " bytes used"); };
-    "blocks " + tostring(n).pad_left(4) + " (" + tostring(shared) + " shared)  items " + tostring(irb).pad_left(6)
-        + "  text " + tostring(txtb).pad_left(6)
+    if (BAD == "" && P != body.length) { bad("arch set: " + P as str + " of " + body.length as str + " bytes used"); };
+    "blocks " + (n as str).pad_left(4) + " (" + shared as str + " shared)  items " + (irb as str).pad_left(6)
+        + "  text " + (txtb as str).pad_left(6)
 };
 
 // The pack payload: the last [8 digits][YCCPACK1] frame, decoded when its
@@ -198,7 +200,7 @@ def payload_of(raw: [byte], stored: [long]) -> [byte] {
 
 def pct(part: long, whole: long) -> str {
     let t = (part * 1000 + whole / 2) / whole;
-    (tostring(t / 10) + "." + tostring(t % 10) + "%").pad_left(6)
+    ((t / 10) as str + "." + (t % 10) as str + "%").pad_left(6)
 };
 
 /** The report for the pack in `path`, or "bad pack: ..." (then `ok[0]` is false). */
@@ -210,7 +212,7 @@ def stats(path: str, ok: [bool]) -> str {
     if (BAD != "") { return "bad pack: " + BAD; };
     let out: [str] = [];
     if (stored[0] != pack.length) {
-        out += "stored " + tostring(stored[0]) + " bytes, decoded to " + tostring(pack.length);
+        out += "stored " + stored[0] as str + " bytes, decoded to " + pack.length as str;
     };
     let nl = 0;
     while (nl < pack.length && pack[nl] != 10) { nl += 1; };
@@ -248,31 +250,31 @@ def stats(path: str, ok: [bool]) -> str {
                 nstr(body);
             };
             if (BAD != "" || P != body.length) { return "bad pack: invalid token stream in " + name; };
-            rows += name + " " + tostring(count) + " tokens";
+            rows += name + " " + count as str + " tokens";
         } else if (name.starts_with("arch.")) {
             let a = arch_set(body);
-            arch += name.pad_right(16) + " stored " + tostring(st).pad_left(7) + "  decoded " + tostring(body.length).pad_left(7)
+            arch += name.pad_right(16) + " stored " + (st as str).pad_left(7) + "  decoded " + (body.length as str).pad_left(7)
                 + "  " + a;
         } else {
-            let got = parse_fields(body, fields);
+            let got = parse_fields(body, fields, vnum);
             if (BAD == "" && P != body.length) {
-                bad("unit " + name + ": " + tostring(P) + " of " + tostring(body.length) + " field bytes used");
+                bad("unit " + name + ": " + P as str + " of " + body.length as str + " field bytes used");
             };
             let big: [str] = [];
             for i in 0..fields.length {
                 totals[i] += got[i];
-                if (got[i] > 200) { big += fields[i] + "=" + tostring(got[i]); };
+                if (got[i] > 200) { big += fields[i] + "=" + got[i] as str; };
             };
-            rows += name.pad_right(10) + " " + tostring(body.length).pad_left(8) + "   " + join(big, "  ");
+            rows += name.pad_right(10) + " " + (body.length as str).pad_left(8) + "   " + join(big, "  ");
         };
         if (BAD != "") { return "bad pack: " + BAD; };
         P = at;
     };
-    if (P != pack.length) { return "bad pack: " + tostring(pack.length - P) + " bytes left after the units"; };
+    if (P != pack.length) { return "bad pack: " + (pack.length - P) as str + " bytes left after the units"; };
     out += "version " + version.trim();
-    out += "payload " + tostring(pack.length) + " bytes, " + tostring(rows.length) + " units, " + tostring(arch.length) + " arch sets\n";
+    out += "payload " + pack.length as str + " bytes, " + rows.length as str + " units, " + arch.length as str + " arch sets\n";
     if (vnum >= 9) {
-        out += "units stored in " + tostring(unit_stored) + " bytes (frame " + tostring(pack.length - unit_stored) + ")\n";
+        out += "units stored in " + unit_stored as str + " bytes (frame " + (pack.length - unit_stored) as str + ")\n";
     };
     out += arch;
     if (arch.length > 0) { out += ""; };
@@ -294,9 +296,9 @@ def stats(path: str, ok: [bool]) -> str {
         };
     };
     foreach (i in order) {
-        out += fields[i].pad_right(8) + " " + tostring(totals[i]).pad_left(8) + "  " + pct(totals[i], whole);
+        out += fields[i].pad_right(8) + " " + (totals[i] as str).pad_left(8) + "  " + pct(totals[i], whole);
     };
-    out += "TOTAL".pad_right(8) + " " + tostring(whole).pad_left(8);
+    out += "TOTAL".pad_right(8) + " " + (whole as str).pad_left(8);
     ok[0] = true;
     join(out, "\n") + "\n"
 };
@@ -318,7 +320,7 @@ def units_compressed(pack: [byte]) -> str {
         if (body.length > 0 && (body[0] == 1 || body[0] == 2)) { z += 1; };
     };
     if (BAD != "" || P != p.length) { return ""; };
-    tostring(z) + " of " + tostring(cnt)
+    z as str + " of " + cnt as str
 };
 
 /** `ytest pack-stats [--target] PACK`. */
@@ -333,8 +335,8 @@ def main(av: [str]) -> long {
         fs.write(f, pack);
         let g = yt.num(yt.sh("gzip -9 -c " + yt.q(f) + " | wc -c").out.trim(), 1);
         let x = yt.num(yt.sh("xz -9 -c " + yt.q(f) + " | wc -c").out.trim(), 1);
-        print("stored " + tostring(stored[0]));
-        print("payload " + tostring(pack.length) + "  gzip -9 " + tostring(g) + "  xz -9 " + tostring(x));
+        print("stored " + stored[0] as str);
+        print("payload " + pack.length as str + "  gzip -9 " + g as str + "  xz -9 " + x as str);
         return 0;
     };
     if (av.length != 1) {

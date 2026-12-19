@@ -7,7 +7,7 @@ def work(n: long) -> long {
     let i = 0;
     let acc = 0;
     while (i < n) {
-        let s = "x" + tostring(i) + "-abcdefghijklmnop";
+        let s = "x" + i as str + "-abcdefghijklmnop";
         acc = acc + s.length;
         i = i + 1;
     };
@@ -18,7 +18,7 @@ os_call("y_os_pipe", 0, &fds[0]);
 let rfd = fds[0] + 256 * fds[1];
 let wfd = fds[4] + 256 * fds[5];
 let t = spawn {
-    let note = "reader " + tostring(rfd);
+    let note = "reader " + rfd as str;
     let buf: [byte] = [0];
     let r = os_call("y_os_read", rfd, &buf[0], 1);
     note.length * 100 + r

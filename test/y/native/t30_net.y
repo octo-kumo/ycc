@@ -23,13 +23,13 @@ print(net.is_quad("::1"));           // not a dotted quad
 print(net.is_quad(""));
 print(net.is_quad("localhost"));
 
-let srv: net.Connected = net.listen(0, 1);
+let srv = net.listen(0, 1) as net.Connected;
 print(srv.value.handle >= 0);
-let port: io.Count = net.local_port(srv.value);
+let port = net.local_port(srv.value) as io.Count;
 print(port.value > 0);
 
 let pid = fork {
-    let c: net.Connected = net.connect("127.0.0.1", port.value);
+    let c = net.connect("127.0.0.1", port.value) as net.Connected;
     io.write_all(net.writer(c.value), bytes("GET / HTTP/1.1\r\nHost: t\r\n\r\n"));
     let r = io.read_all(net.reader(c.value), 256);
     net.close(c.value);
@@ -39,7 +39,7 @@ let pid = fork {
     };
     0
 };
-let conn: net.Connected = net.accept(srv.value);
+let conn = net.accept(srv.value) as net.Connected;
 http_server.handle(conn.value, hello);
 net.close(conn.value);
 wait_pid(pid);
