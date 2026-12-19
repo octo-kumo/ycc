@@ -7,5 +7,21 @@ gh release download --pattern ycc --output "$boot" ||
 chmod 755 "$boot"
 echo "BOOT=$boot" >> "${GITHUB_ENV:-/dev/null}"
 mkdir -p bootstrap
-make ynew BOOT="$boot" </dev/null
+if ! make ynew BOOT="$boot" </dev/null; then
+  # The release predates a language change these sources use: walk master
+  # from the release's commit, each commit's compiler building the next.
+  tag=$(gh release view --json tagName -q .tagName)
+  git fetch --quiet --tags origin
+  [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow origin
+  for c in $(git rev-list --reverse --first-parent "$tag..HEAD^"); do
+    wt=$(mktemp -d -t ycc-stage.XXXXXX)
+    git worktree add --quiet --detach "$wt" "$c"
+    if make -C "$wt" ynew BOOT="$boot" </dev/null >/dev/null 2>&1; then
+      cp "$wt/ynew" "$boot.next" && mv "$boot.next" "$boot"
+      echo "bootstrap stage: $(git log --oneline -1 "$c")"
+    fi
+    git worktree remove --force "$wt"
+  done
+  make ynew BOOT="$boot" </dev/null
+fi
 make bootstrap-update BOOT="$boot" </dev/null

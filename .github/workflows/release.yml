@@ -28,7 +28,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
@@ -50,7 +50,7 @@ jobs:
           ./ycc --std-pack dist/exe.pack </dev/null
           cat dist/exe.pack >> dist/ycc.exe
           rm dist/exe.pack
-          ./ycc --target=web --gc=never -o dist/ycc.wasm src/y/ycc.y </dev/null
+          ./ycc --target=web --emit=wasm --gc=never -o dist/ycc.wasm src/y/ycc.y </dev/null
           chmod 755 dist/ycc dist/ycc-aarch64
           (cd dist && sha256sum ycc ycc-aarch64 ycc.exe ycc.wasm > SHA256SUMS)
       - name: Tag and publish

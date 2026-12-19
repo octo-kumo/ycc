@@ -64,7 +64,8 @@ def reply(q: [byte], tc: bool, rcode: long, count: long, body: [byte]) -> [byte]
     if (tc) { f1 = f1 | 2; };
     out += f1 as byte;
     out += (128 | rcode) as byte;
-    out += [0, 1, 0, count as byte, 0, 0, 0, 0];
+    let counts: [byte] = [0, 1, 0, count as byte, 0, 0, 0, 0];
+    out += counts;
     out += question(q);
     out += body;
     out
