@@ -1,5 +1,5 @@
 // A document owns its analysis, including a cached failure.
-import serve from "../serve.y";
+import serve from "../../../y/lsp/serve.y";
 
 let st = serve.server_state(".", "", 0);
 let uri = "file:///cache.y";

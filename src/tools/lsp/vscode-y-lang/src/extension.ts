@@ -6,10 +6,10 @@
 // features the server advertises. What this file adds is the four things it
 // cannot:
 //
-//   1. FINDING yserve (client.ts) -- a Y program built by `make yserve`, not an
+//   1. FINDING ycc (client.ts) -- a Y program built by `make ycc`, not an
 //      npm dependency, so there is no node_modules path to resolve.
 //   2. STARTING it, with the workspace root.
-//   3. REPORTING its death. The server forks a child per message precisely
+//   3. REPORTING its death. The server isolates compiler workers
 //      because the compiler calls exit(1) on ordinary input (LSP.md §4.1); but
 //      the server process itself can still die, and a client that silently stops
 //      checking is worse than one that says so.
@@ -23,10 +23,8 @@
 // server does not implement -- which would be a stream of MethodNotFound errors in
 // the log rather than a working feature.
 //
-// Syntax highlighting is TextMate only: the grammar in `syntaxes/y.tmLanguage.json`
-// is contributed by `package.json`, and the server advertises no semantic-token
-// capability. Keeping the two layers apart is what lets highlighting work before
-// `yserve` has started or after it has stopped.
+// TextMate supplies syntax while the server starts. VS Code overlays
+// semantic tokens when the active theme enables them.
 
 import * as vscode from 'vscode';
 import {
@@ -40,6 +38,7 @@ import {
 import { config, findServer, notFoundMessage, serverArgs, workspaceRoot } from './client';
 
 let client: LanguageClient | undefined;
+let watcher: vscode.FileSystemWatcher;
 let output: vscode.OutputChannel;
 let status: vscode.StatusBarItem;
 let starting = false;
@@ -53,7 +52,7 @@ let starting = false;
 // and that fork decides everything after it.
 //
 // The heartbeat is what decides it, from this side. It is a timer on the extension
-// host that says how long since the last message from yserve. If it keeps ticking
+// host that says how long since the last message from ycc. If it keeps ticking
 // on schedule during a freeze, the extension host was responsive the whole time and
 // the time went into VS Code's main thread, which nothing in this extension can
 // reach. If it falls behind, the extension host was blocked and the cost is here.
@@ -108,7 +107,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // did not activate" and "it activated and then hung" are the same silence.
     activatedAt = Date.now();
     output = vscode.window.createOutputChannel('Y');
-    context.subscriptions.push(output);
+    watcher = vscode.workspace.createFileSystemWatcher('**/{*.y,.ycontext}');
+    context.subscriptions.push(output, watcher);
     const ext = vscode.extensions.getExtension('yun.y-lang');
     log(`activate: entry  ext ${vscode.version}  node ${process.versions.node}`
         + `  activationKind ${ext?.isActive === true ? 'already' : 'onLanguage:y'}`
@@ -192,7 +192,7 @@ async function start(context: vscode.ExtensionContext, why: string): Promise<voi
             if (go === 'Open settings') {
                 await vscode.commands.executeCommand('workbench.action.openSettings', 'y.lsp.serverPath');
             }
-            setStatus('$(warning) Y: no server', 'yserve was not found');
+            setStatus('$(warning) Y: no server', 'ycc was not found');
             log('no server binary -- nothing was started');
             return;
         }
@@ -209,6 +209,7 @@ async function start(context: vscode.ExtensionContext, why: string): Promise<voi
         };
 
         const clientOptions: LanguageClientOptions = {
+            synchronize: { fileEvents: watcher },
             documentSelector: [{ scheme: 'file', language: 'y' }],
             outputChannel: output,
             // The server prints compiler output (an import it could not open, a
@@ -217,7 +218,7 @@ async function start(context: vscode.ExtensionContext, why: string): Promise<voi
             // the Output menu points at.
             revealOutputChannelOn: RevealOutputChannelOn.Never,
             // R1.8. `rootPath` here is redundant -- it also goes on argv as
-            // `--root` (see serverArgs), which is where yserve reads it -- and it
+            // `--root` (see serverArgs), which is where ycc reads it -- and it
             // is left in place rather than removed, because a client sending an
             // option the server ignores is harmless and removing it would churn
             // the wire for nothing. `checkOnChange` is NOT redundant: argv has no
@@ -276,8 +277,6 @@ async function start(context: vscode.ExtensionContext, why: string): Promise<voi
         await c.start();
         setStatus('$(check) Y', 'the Y language server is running');
         log(`started and running  (${Date.now() - t0}ms in start())`);
-        registerOptionalProviders(c);
-        log('optional providers registered; activate() returning');
         startHeartbeat();
     } catch (err) {
         log(`start(${why}) FAILED after ${Date.now() - t0}ms: ${err}`);
@@ -303,40 +302,6 @@ async function restart(context: vscode.ExtensionContext, why: string): Promise<v
     await start(context, why);
 }
 
-/**
- * Providers for the features this server may not have yet.
- *
- * The gate is the server's OWN advertised capabilities, read after initialize.
- * Registering a provider the server does not implement is not a no-op: the
- * client sends the request on every hover and every completion, and the server
- * answers MethodNotFound each time. So `yhoverProvider: true` without a
- * handler is the difference between "no hover yet" and a log full of errors.
- */
-function registerOptionalProviders(c: LanguageClient): void {
-    const caps = c.initializeResult?.capabilities as
-        | {
-              hoverProvider?: unknown;
-              definitionProvider?: unknown;
-              completionProvider?: unknown;
-          }
-        | undefined;
-    if (!caps) {
-        return;
-    }
-    // Diagnostics, formatting and the outline are ALL registered by the
-    // client library from the capabilities above, so there is nothing to write
-    // here for M1 or M3. That is the whole reason those features cost a few
-    // hundred lines of Y and no TypeScript at all. Syntax highlighting is the
-    // TextMate grammar, registered by VS Code from `package.json`, not a server
-    // capability at all.
-    // hover, definition and completion (M4) each need a handler that maps server
-    // shapes onto VS Code enums. They are NOT advertised, so nothing is requested
-    // and nothing fails; the gate is here so the wiring lands in one place.
-    void caps.hoverProvider;
-    void caps.definitionProvider;
-    void caps.completionProvider;
-}
-
 function setStatus(text: string, tooltip: string): void {
     status.text = text;
     status.tooltip = `Y language server: ${tooltip}`;
@@ -345,7 +310,7 @@ function setStatus(text: string, tooltip: string): void {
 
 /** `[hh:mm:ss.mmm] Y-client  ...` -- which side of the socket said it.
  *
- *  The server writes its own lines prefixed `yserve:` and they land in this same
+ *  The server writes its own lines prefixed `ycc:` and they land in this same
  *  channel, so an unmarked line was ambiguous: it was not obvious whether
  *  "starting ..." came from here or from there. Every line here is the extension.
  */

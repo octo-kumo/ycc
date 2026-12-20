@@ -1,9 +1,9 @@
 // Meta declarations and shared module context use the compiler's own passes.
 import io;
-import diag from "../diag.y";
-import scan from "../scan.y";
-import xref from "../xref.y";
-import fmt from "../fmt.y";
+import diag from "../../../y/lsp/diag.y";
+import scan from "../../../y/lsp/scan.y";
+import xref from "../../../y/lsp/xref.y";
+import fmt from "../../../y/lsp/fmt.y";
 
 import process;
 let scratch = "";

@@ -141,6 +141,31 @@ def rn_lookup_to(st: RnSt, name: str, lo: long, top_only: bool = false) -> str {
 // ── the def sites ────────────────────────────────────────────────────────
 let rn_defs: NameIx = parser.nameix_new(1024);
 let rn_want_defs: bool = false;
+// Only the editor asks for occurrences. Retain the resolved binding so two
+// locals with the same spelling never share a reference list.
+type BindingSite = { binding: str, line: long, col: long, declaration: bool };
+let rn_sites: [BindingSite] = [];
+def rn_site(binding: str, line: long, col: long, declaration: bool) {
+    if binding != "" && line > 0 && col > 0 {
+        rn_sites += { binding: binding, line: line, col: col, declaration: declaration };
+    }
+}
+// Calls can precede the declaration. Join named arguments to the renamed
+// parameter after the pass, using the callee identity rather than spelling.
+let rn_param_ids: { str => str } = {};
+type NamedUse = { target: str, dot_line: long, dot_col: long, label: str, site: long };
+let rn_labels: [NamedUse] = [];
+let rn_enclosing = "";
+def rn_occurrences() -> [BindingSite] {
+    let sites = rn_sites[:];
+    for label in rn_labels {
+        let target = if label.dot_line > 0 { types.method_at(label.dot_line, label.dot_col) } else { label.target };
+        if let some(binding) = rn_param_ids[target + ":" + label.label] {
+            sites += { binding: binding, line: label.site / 65536, col: label.site % 65536, declaration: false }
+        }
+    }
+    sites
+};
 
 // The name's position, or none. -1 is the sentinel and a consumer must treat it
 // as "no site in the source", never as line -1.
@@ -174,7 +199,7 @@ def rn_note_def(uniq: str, line: long, col: long) -> void {
 def rn_bind(st: RnSt, orig: str, line: long, col: long) -> { st: RnSt, uniq: str } {
     let r = rn_fresh(st, orig);
     st = rn_define(r.st, orig, r.name);
-    if (rn_want_defs) { rn_note_def(r.name, line, col); };
+    if (rn_want_defs) { rn_note_def(r.name, line, col); rn_site(r.name, line, col, true); };
     if (len(st.scopes) == 2) {
         parser.nameix_put(rn_top_files, r.name, rn_source_file(line));
     };
@@ -206,8 +231,12 @@ def rn_reference(st: RnSt, name: str, line: long) -> str {
     rn_lookup(st, name)
 };
 
-def rn_id(st: RnSt, name: str, line: long, col: long) -> RnRes {
+def rn_id(st: RnSt, name: str, line: long, col: long, member_line: long = 0, member_col: long = 0) -> RnRes {
     let u = rn_reference(st, name, line);
+    if rn_want_defs {
+        if member_line > 0 { rn_site(u, member_line, member_col, false) }
+        else { rn_site(u, line, col, false) }
+    }
     if (u != "") {
         let problem = private_member(parser.nameix_get(rn_top_files, u), u, line);
         if (problem != "") { return {st: st, node: {k: K.err, msg: problem, line: line, col: col}}; };
@@ -770,6 +799,26 @@ def rn_call(node: Call, st: RnSt) -> RnRes {
     let a = rn_list(node.args, c.st);
     let cn = c.node;
     let call: Call = {...node, callee: cn, args: a.nodes};
+    if rn_want_defs && len(call.names) > 0 {
+        let target = "";
+        let line = 0;
+        let col = 0;
+        if cn.k == K.id {
+            let id = cn as Leaf;
+            target = if id.v == "self" { rn_enclosing } else { id.v }
+        } else if cn.k == K.dot {
+            let dot = cn as Dot;
+            line = dot.nline;
+            col = dot.ncol
+        }
+        let n = 0;
+        for label in call.names {
+            if label != "" && n < len(call.order) {
+                rn_labels += { target: target, dot_line: line, dot_col: col, label: label, site: call.order[n] };
+                n++
+            }
+        }
+    }
     if (cn.k == K.id) {
         let id = cn as Leaf;
         if (id.v == "self") {
@@ -802,6 +851,7 @@ def rn_blocknode(node: Block, st: RnSt) -> RnRes {
 def rn_assign(node: Assign, st: RnSt) -> RnRes {
     let value = rn_node(node.v, st);
     let name = rn_reference(value.st, node.name, node.line);
+    if rn_want_defs { rn_site(name, node.line, node.col, false) }
     if (name == "") { name = node.name; };
     let problem = private_member(parser.nameix_get(rn_top_files, name), name, node.line);
     if (problem != "") { return {st: value.st, node: {k: K.err, msg: problem, line: node.line, col: node.col}}; };
@@ -819,7 +869,7 @@ def rn_dot(node: Dot, st: RnSt) -> RnRes {
     let q = rn_qualified(st, node.obj, node.key);
     if (q != "") {
         if (q.starts_with("json.") && q != "json.escape") { rn_json_used = true; };
-        rn_id(st, q, node.line, node.col)
+        rn_id(st, q, node.line, node.col, node.nline, node.ncol)
     } else {
         let o = rn_node(node.obj, st);
         let dot: Dot = { k: K.dot, obj: o.node, key: node.key, line: node.line, col: node.col, nline: node.nline, ncol: node.ncol };
@@ -907,7 +957,17 @@ def rn_decl(node: Decl, st: RnSt) -> RnRes {
             value = {k: K.func, params: f.params, ptypes: rn_types(st, f.ptypes), ret: rn_type(st, f.ret), body: f.body, defs: f.defs, label: f.label, line: f.line, col: f.col, ppos: f.ppos, arrow: f.arrow};
         } else {
             if (node.kind == "def") { typ = rn_type(st, typ); };
+            let outer = rn_enclosing;
+            if rn_want_defs { rn_enclosing = name }
             let renamed = rn_func(value as Func, st);
+            if rn_want_defs {
+                rn_enclosing = outer;
+                let before = value as Func;
+                let after = renamed.node as Func;
+                for i in 0..len(before.params) {
+                    rn_param_ids[name + ":" + before.params[i]] = after.params[i]
+                }
+            }
             value = renamed.node;
             st = renamed.st;
         };
@@ -1074,6 +1134,7 @@ def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], import
 };
 
 def rn_program_pass(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> Block {
+    if rn_want_defs { rn_sites = []; rn_labels = []; rn_param_ids = {}; rn_enclosing = ""; }
     let noids: [long] = [];
     let nonodes: [TRef] = [];
     rn_tref_ids = noids;
@@ -1204,6 +1265,7 @@ def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block
 };
 
 def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> { ast: Block, defs: NameIx } {
+    rn_sites = [];
     rn_defs = parser.nameix_new(1024);
     rn_want_defs = true;
     let block = rename_program_x(ast, dfl, ofile, fmods, imports, packages);
@@ -1211,7 +1273,7 @@ def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], impor
     { ast: block, defs: rn_defs }
 };
 
-export { rename_program, rename_program_x, rename_program_x2, rn_set_unit, rn_def_site, rn_def_line,
+export { BindingSite, rn_occurrences, rename_program, rename_program_x, rename_program_x2, rn_set_unit, rn_def_site, rn_def_line,
     rn_def_col, RnSt, rn_assign, rn_call, rn_dot, rn_forrange, rn_id, rn_if, rn_node, rn_typed_e,
     rn_types_out_get, rn_types_seed_set, RnRes, rn_blocknode, rn_decl, rn_dotassign, rn_foreach, rn_list,
     rn_matchend, rn_func };

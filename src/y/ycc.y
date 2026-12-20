@@ -19,6 +19,8 @@ import wasmlink from "./wasm_link.y";
 import fs;
 import env;
 import io;
+import editor from "./lsp/server.y";
+import formatter from "./format.y";
 
 // ── argument parsing ─────────────────────────────────────────────────────
 
@@ -128,6 +130,8 @@ def usage() -> void {
     puts("       ycc run [OPTIONS] FILE [-- ARG...]\n");
     puts("       ycc build [OPTIONS] [DIR]\n");
     puts("       ycc vendor [DIR]\n");
+    puts("       ycc fmt [--check] FILE|DIR...   (use - for stdin)\n");
+    puts("       ycc lsp [--stdio] [--root DIR] [-W] [--std=source]\n");
     puts("\n");
     puts("  -o, --output=PATH        write the output to PATH (default: a.out; on web,\n");
     puts("                           the site in the current directory)\n");
@@ -2391,6 +2395,10 @@ def write_web_launcher(path: str, name: str) -> bool {
 };
 
 def main(cmdline: [str]) -> long {
+    if (len(cmdline) > 1 && cmdline[1] == "fmt") { return formatter.format_main(cmdline[2:]); };
+    if (len(cmdline) > 1 && cmdline[1] == "lsp") {
+        return editor.serve_main(cmdline[2:], self_pack());
+    };
     if (len(cmdline) > 1 && (cmdline[1] == "build" || cmdline[1] == "vendor")) {
         let ba = build_args(cmdline);
         // a meta block's generator links the std units too (meta_compile_gen)

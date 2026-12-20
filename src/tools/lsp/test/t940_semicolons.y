@@ -1,7 +1,7 @@
 // The formatter may change spacing, not whether a final expression is
 // discarded, whether 'else' attaches, or whether '[' starts a statement.
-import fmt from "../fmt.y";
-import diag from "../diag.y";
+import fmt from "../../../y/lsp/fmt.y";
+import diag from "../../../y/lsp/diag.y";
 
 let source = "def keep(flag:bool)->long{\nif(flag){42} // branch\nelse{7}\n}\n"
     + "def split(flag:bool)->[long]{\nif(flag){return [0];};\n[keep(flag)]\n};\n"

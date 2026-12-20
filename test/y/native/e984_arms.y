@@ -1,6 +1,6 @@
 // expect-error: duplicate literal pattern
 // expect-error: unreachable match arm after wildcard
-// expect-error: already covered
+// expect-error: type pattern already covered
 type A = { a: long };
 type B = { b: long };
 let x: A | B = { a: 1 };

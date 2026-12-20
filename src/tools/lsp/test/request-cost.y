@@ -24,12 +24,12 @@
 // worth 275x on the largest file -- not because 20 ms is fast, but because 5.5 s
 // is the difference between a feature and a hang.
 import io;
-import scan from "../scan.y";
-import scope from "../scope.y";
-import nav from "../nav.y";
+import scan from "../../../y/lsp/scan.y";
+import scope from "../../../y/lsp/scope.y";
+import nav from "../../../y/lsp/nav.y";
 // `serve` rather than `import fs`: serve path-imports std/fs and flattens it, so a
 // bare `import fs` beside it is a duplicate definition of every name fs exports.
-import serve from "../serve.y";
+import serve from "../../../y/lsp/serve.y";
 
 foreach (f in ["src/y/tags.y", "src/y/lint.y", "src/y/types.y", "src/y/native.y"]) {
     let src = serve.io.text_option(fs.read_text(f))!;

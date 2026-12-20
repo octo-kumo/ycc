@@ -5,7 +5,7 @@
 
 GCC     = gcc
 
-YCC_SRCS = $(wildcard src/y/*.y) src/y/std/fs.y src/y/std/net.y src/y/std/struct.y \
+YCC_SRCS = $(wildcard src/y/*.y src/y/lsp/*.y) src/y/std/fs.y src/y/std/net.y src/y/std/struct.y \
            src/y/std/prelude.y src/y/std/process.y src/y/std/rt.y src/y/std/str.y src/y/std/kernel.y
 # Nothing is embedded in the compiler: std units and the runtime assembly are
 # compiled into the pack attached to ycc, so an edit to any of them rebuilds
@@ -15,7 +15,6 @@ ARCH_SRCS = $(wildcard src/y/arch/*.s)
 # The JavaScript host: concatenated into the pack's web.host entry,
 # so an edit under src/web rebuilds every packed binary.
 WEB_SRCS  = $(wildcard src/web/*.js src/web/*.json src/web/*.html src/web/*.css)
-LSP_SRC   = $(wildcard src/tools/lsp/*.y)
 OS_SRCS   = $(wildcard os/kernel/*.y os/uland/*.y os/tools/*.y os/assets/font8x16.bin os/assets/wallpaper.yvg)
 
 JOBS ?= $(shell nproc)
@@ -130,24 +129,6 @@ ycc-aarch64: ynew $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
 	  ./ynew --target=linux --arch=aarch64 --gc=never -o "$$d/base" src/y/ycc.y </dev/null && \
 	  $(call PACKSTUB,ynew,"$$d/packed","$$d/base") && \
 	  cp "$$d/packed" $@
-
-## yserve      the language server; cycc and current Y sources must agree
-# Compare implementations of the same compiler revision. The blessed YREF may
-# intentionally predate code-generation changes while they are being measured.
-yserve: $(LSP_SRC) $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS) cycc ynew
-	@rm -f yserve _yserve0 _yserve1 _yserve1p
-	./cycc --gc=auto -o _yserve0 src/tools/lsp/yserve.y
-	$(call PACK,_yserve0,yserve)
-	./ynew --gc=auto -o _yserve1 src/tools/lsp/yserve.y
-	$(call PACK,_yserve1,_yserve1p)
-	@if cmp -s yserve _yserve1p; then \
-	  echo "verified: cycc output == ./ynew output == yserve (byte-identical)"; \
-	else \
-	  echo "yserve: cycc and ./ynew DISAGREE. yserve imports the compiler's own"; \
-	  echo "  modules, so a C/Y divergence shows up here first; run 'make port-check'."; \
-	  rm -f _yserve0 _yserve1 _yserve1p; exit 1; \
-	fi
-	@rm -f _yserve0 _yserve1 _yserve1p
 
 ## ytest       the test runner and the development tools, written in Y
 ##             (src/tools/ytest; `./ytest help`); native Y builds it when available
@@ -341,7 +322,7 @@ asm-check:
 	  if [ $$rc = 0 ]; then echo "asm-check: GNU as reads every arch .s file"; fi; exit $$rc
 
 ## ── formatting, language server, docs ────────────────────────────────────
-## fmt         format src/y, src/y/std and src/tools/lsp in place
+## fmt         format src/y, src/y/std and src/y/lsp in place
 ## fmt-check   idempotence over the tree (the gate) + the fixed-point count
 fmt: cycc ytest
 	./ytest fmt
@@ -360,9 +341,10 @@ lsp-grammar lsp-grammar-check: cycc src/y/language_schema.y src/tools/lsp/vscode
 lsp-ext: lsp-grammar
 	cd src/tools/lsp/vscode-y-lang && \
 	  { [ -f package-lock.json ] && npm ci || npm install; } && npm run compile
+VSIX_OUT ?=
 lsp-vsix: lsp-ext
 	cd src/tools/lsp/vscode-y-lang && \
-	  npx -y @vscode/vsce package --no-git-tag-version --allow-missing-repository
+	  npx -y @vscode/vsce@4.1.1 package --no-git-tag-version --allow-missing-repository $(if $(VSIX_OUT),--out "$(abspath $(VSIX_OUT))")
 lsp-e2e: ycc ytest
 	./ytest lsp-e2e
 
@@ -406,12 +388,11 @@ $(DOC_PDF): $(wildcard docs/src/*.tex) docs/Tectonic.toml
 	@echo "manual: $(DOC_PDF) ($$(stat -c%s $(DOC_PDF)) bytes), no errors and no warnings"
 
 clean:
-	rm -f src/c/*.o ycc-aarch64 cycc cycc.exe cycc-asan ycc ynew ytest yserve a.out
-	rm -f _yserve0 _yserve1 _yserve1p yserve.pack
+	rm -f src/c/*.o ycc-aarch64 cycc cycc.exe cycc-asan ycc ynew ytest a.out
 	rm -f _ycc _ycc0 _ycc0.pack _ycc0.stub _ycc0.stub.len ycc.pack ycc.stub ycc.stub.len _ynew1 _ynew2 _ynew3 _ynewp _ynewp.pack _ynewp.stub _ynewp.stub.len _rb1 _rb2 _rbp _rbp.pack _rbp.stub _rbp.stub.len
 	rm -rf _check docs/build os/build
 
-.PHONY: all help clean ycc yserve pack-bench aarch64-test pe-test pe-cycc os run-os run-os-gui \
+.PHONY: all help clean ycc pack-bench aarch64-test pe-test pe-cycc os run-os run-os-gui \
         obf-audit check rebless rebless-full _rebless _rebless-full port-check corpus-diff bench bench-ir \
         web-browser test test-slow test-all test-fast test-compile asan test-asan valgrind asm-check \
         fmt fmt-check lsp-ext lsp-vsix lsp-e2e docs \

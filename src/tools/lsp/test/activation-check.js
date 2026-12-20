@@ -100,7 +100,7 @@ check('package.json: vscode-languageclient is a RUNTIME dependency',
 // exist at all. Documentation claiming a setting is not catchable from here, but
 // the manifest is.
 const settings = ((pkg.contributes && pkg.contributes.configuration) || {}).properties || {};
-const srcDir = path.join(extDir, 'src');
+const srcDir = path.join(__dirname, '..', 'vscode-y-lang', 'src');
 const clientSrc = fs
     .readdirSync(srcDir)
     .filter((f) => f.endsWith('.ts'))
@@ -123,7 +123,7 @@ check(
 //
 // checkOnChange and timing default TRUE -- check on change, and write the
 // per-request timing lines. warnings defaults false, which IS what the server
-// already does (yserve's own default, warn at level 0).
+// already does (ycc's own default, warn at level 0).
 //
 // timing's default was once false, on the reasoning that a line per request is
 // work on the extension host and this extension had been reported making a cold
@@ -174,21 +174,38 @@ cp.spawn = function (cmd, ...rest) {
     return originalSpawn.call(this, cmd, ...rest);
 };
 
-// A workspace with a real yserve beside it, so the search succeeds -- and a
+// A workspace with a real ycc beside it, so the search succeeds -- and a
 // second run against an empty directory, so the failure path is exercised too.
 const fsx = fs;
 const goodDir = fsx.mkdtempSync(path.join(require('os').tmpdir(), 'lsp-act-'));
 const serverBin = fsx.mkdtempSync(path.join(require('os').tmpdir(), 'lsp-bin-'));
-const serverPath = path.join(serverBin, 'yserve');
+const serverPath = path.join(serverBin, 'ycc');
 const realServer = process.argv[3];
 if (!realServer) {
-    console.error('activation-check: pass the path to a built yserve as the second argument');
+    console.error('activation-check: pass the path to a built ycc as the second argument');
     process.exit(2);
 }
 fsx.copyFileSync(realServer, serverPath);
 fsx.chmodSync(serverPath, 0o755);
 
 const ext = require(path.resolve(outDir));
+const { findServer } = require(path.join(path.dirname(outDir), 'client.js'));
+const spec = { extensionDir: goodDir, workspaceRoot: serverBin };
+const savedPath = process.env.PATH;
+const savedTrust = stub.workspace.isTrusted;
+try {
+    stub.workspace.isTrusted = false;
+    process.env.PATH = '';
+    check('discovery: skip an untrusted workspace executable', findServer(spec) === undefined);
+    stub.workspace.isTrusted = true;
+    check('discovery: use ycc in a trusted workspace', findServer(spec) === serverPath);
+    process.env.PATH = serverBin;
+    check('discovery: find the installed compiler on PATH',
+        findServer({ extensionDir: goodDir }) === serverPath);
+} finally {
+    process.env.PATH = savedPath;
+    stub.workspace.isTrusted = savedTrust;
+}
 check('the module exports activate and deactivate',
     typeof ext.activate === 'function' && typeof ext.deactivate === 'function',
     Object.keys(ext).join(','));
@@ -207,25 +224,20 @@ async function activateAt(dir) {
 }
 
 (async () => {
-    // 1. the happy path: a yserve beside the extension
+    // 1. the happy path: a ycc beside the extension
     const ctx = await activateAt(serverBin);
-    // The EXACT set, for the same reason client-check asserts the exact
-    // capability set: a test that says "these two are registered" says nothing
-    // about a command that was renamed, dropped, or never added.
-    // The EXACT set again, now three commands AND the three M4 providers. The
-    // provider registrations are here rather than only "nothing threw" because
-    // that is how the stub's gap was found: the library asked for a function the
-    // stub lacked and the extension died, which looks identical to a broken
-    // extension. Asserting the registrations names the language they are for, so
-    // a provider registered against nothing cannot pass.
-    // Six features register in total; only the three M4 ones are RECORDED by the
-    // stub (the others are bare no-ops, as they have always been), so the exact
-    // set here is the three commands plus those three.
-    check('activate: registered its three commands and the three M4 providers',
+    for (const provider of ['Rename', 'CodeActions', 'WorkspaceSymbol', 'InlayHints',
+        'DocumentSemanticTokens', 'DocumentRangeSemanticTokens']) {
+        check('activate: registered ' + provider, stub.__calls.includes('provider:' + provider));
+    }
+    check('activate: registered commands and navigation providers',
         stub.__calls.filter((c) => c.startsWith('register:')).sort().join(',') ===
             'register:CompletionItemProvider(y,._),' +
             'register:DefinitionProvider(y),' +
+            'register:DocumentHighlightProvider(y),' +
             'register:HoverProvider(y),' +
+            'register:ReferenceProvider(y),' +
+            'register:SignatureHelpProvider(y),' +
             'register:y.formatDocument,' +
             'register:y.restartLanguageServer,' +
             'register:y.showServerOutput',
@@ -236,14 +248,14 @@ async function activateAt(dir) {
     check('activate: the server it spawned is the one we placed', spawned[0] === serverPath,
         JSON.stringify(spawned));
     // The argv the client built, with the settings at their DEFAULTS. NOT `-W`,
-    // because `y.lsp.warnings` defaults off and `yserve` defaults to level 0 --
+    // because `y.lsp.warnings` defaults off and `ycc` defaults to level 0 --
     // this pins "the setting's default is what the server already did", which is
     // the only safe default for a setting added after the fact. And NOT `--root`
     // either: this stub has no `workspaceFolders` and the setting is empty, so
     // there is no root to pass. Both are asserted positively in the settings run
     // below, which is what stops this pair from passing for the wrong reason.
-    check('activate: argv at default settings is just --stdio',
-        (spawnArgs[0] || []).join(' ') === '--stdio', JSON.stringify(spawnArgs[0]));
+    check('activate: argv at default settings starts ycc lsp over stdio',
+        (spawnArgs[0] || []).join(' ') === 'lsp --stdio', JSON.stringify(spawnArgs[0]));
     check('activate: argv does NOT carry -W, because y.lsp.warnings defaults off',
         !(spawnArgs[0] || []).includes('-W'), JSON.stringify(spawnArgs[0]));
     check('activate: no error dialog when the server is there',
@@ -297,15 +309,19 @@ check('activate with y.lsp.rootPath: argv carries --root AND the path',
     'spawned: ' + JSON.stringify(spawned) + ' argv: ' + JSON.stringify(spawnArgs[0]));
 check('activate with y.lsp.warnings: argv carries -W',
     (spawnArgs[0] || []).includes('-W'), JSON.stringify(spawnArgs[0]));
+await ext.deactivate();
 stub.__config = undefined;
 
-    // 2. the failure path: nowhere to find yserve. It must SAY so -- a client
+    // 2. the failure path: nowhere to find ycc. It must SAY so -- a client
     //    that silently does nothing is the worst outcome, because the user has
     //    no way to tell "no errors" from "not working".
+    const oldPath = process.env.PATH;
+    process.env.PATH = '';
     const ctx2 = await activateAt(goodDir);
+    process.env.PATH = oldPath;
     // The dialog text is recorded in __messages, not __calls.
     check('activate: with no server, an error dialog is shown',
-        stub.__messages.some((m) => m.includes('Could not find the yserve binary')),
+        stub.__messages.some((m) => m.includes('Could not find the ycc binary')),
         JSON.stringify(stub.__messages));
     check('activate: with no server, nothing was spawned', spawned.length === 0,
         JSON.stringify(spawned));
@@ -320,7 +336,7 @@ stub.__config = undefined;
     stub.__reset();
     spawned = [];
     spawnArgs = [];
-    stub.__config = { serverPath: '/nonexistent/yserve' };
+    stub.__config = { serverPath: '/nonexistent/ycc' };
     await ext.activate({ extensionPath: serverBin, subscriptions: [] });
     await new Promise((r) => setTimeout(r, 1500));
     check('activate: a bad y.lsp.serverPath does not fall back to the search',

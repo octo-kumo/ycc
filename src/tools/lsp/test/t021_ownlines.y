@@ -18,10 +18,10 @@
 // this file exists to make impossible.
 
 import json;
-import serve from "../serve.y";
-import dispatch from "../dispatch.y";
-import diag from "../diag.y";
-import xref from "../xref.y";
+import serve from "../../../y/lsp/serve.y";
+import dispatch from "../../../y/lsp/dispatch.y";
+import diag from "../../../y/lsp/diag.y";
+import xref from "../../../y/lsp/xref.y";
 
 const WS = "/tmp/ylsp/t021ws";
 const URI = "file:///tmp/ylsp/t021ws/main.y";

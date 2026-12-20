@@ -1,25 +1,9 @@
-// client.ts -- starting, finding and supervising the yserve process.
-//
-// The whole client is built on vscode-languageclient, which already speaks
-// JSON-RPC with Content-Length framing and owns request/response correlation,
-// cancellation and the initialize handshake. So this file is only responsible
-// for the three things that library cannot do for us:
-//
-//   1. FINDING the binary. yserve is a Y program built by `make yserve`, not an
-//      npm dependency, so there is no node_modules path to resolve. The search
-//      order is in findServer().
-//   2. STARTING it, with --root.
-//   3. NOT DYING QUIETLY. The server's whole design rests on forking a child per
-//      message (LSP.md §4.1) because the compiler calls exit(1) on ordinary
-//      input. If the server itself dies, the editor must say so: a client that
-//      silently stops offering completions is worse than one that says "the
-//      language server crashed".
-
+// Locate ycc and build the arguments for the extension's stdio transport.
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 
-/** Where yserve might be, in the order we look. Each is tried in turn. */
+/** Where ycc might be, in the order we look. Each is tried in turn. */
 export interface SearchSpec {
     /** `y.lsp.serverPath`, if set. If this is wrong we do not search: an
      *  explicit setting that does not work is a configuration error, and
@@ -27,7 +11,7 @@ export interface SearchSpec {
     configured: string | undefined;
     /** This extension's own directory. */
     extensionDir: string;
-    /** The workspace folder, for the repo layout where `make yserve` puts the
+    /** The workspace folder, for the repo layout where `make ycc` puts the
      *  binary at the root. */
     workspaceRoot: string | undefined;
 }
@@ -58,7 +42,7 @@ function isExecutableFile(p: string): boolean {
  * order is the part with a judgement in it.
  */
 export function candidates(spec: SearchSpec): Probe[] {
-    const names = process.platform === 'win32' ? ['yserve.exe'] : ['yserve'];
+    const names = process.platform === 'win32' ? ['ycc.exe'] : ['ycc'];
     const out: Probe[] = [];
 
     if (spec.configured && spec.configured.length > 0) {
@@ -67,26 +51,16 @@ export function candidates(spec: SearchSpec): Probe[] {
     }
     for (const n of names) {
         out.push({ path: path.join(spec.extensionDir, n) });
-        out.push({ path: path.join(spec.extensionDir, '..', n) });
-        out.push({ path: path.join(spec.extensionDir, '..', '..', '..', n) });
-    }
-    if (spec.workspaceRoot) {
-        for (const n of names) {
+        if (spec.workspaceRoot && vscode.workspace.isTrusted) {
             out.push({ path: path.join(spec.workspaceRoot, n) });
-            out.push({ path: path.join(spec.workspaceRoot, 'yserve', n) });
+        }
+        for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+            if (path.isAbsolute(dir)) out.push({ path: path.join(dir, n) });
         }
     }
     return out;
 }
 
-/**
- * The first runnable yserve, or undefined.
- *
- * PATH is deliberately NOT searched here -- the LanguageClient spawns by path,
- * and letting a bare 'yserve' through would mean `spawn` resolving it against
- * PATH and working in the shell but failing in VS Code, or worse, picking up an
- * unrelated binary. If it is on PATH the user sets y.lsp.serverPath.
- */
 export function findServer(spec: SearchSpec): string | undefined {
     for (const c of candidates(spec)) {
         if (isExecutableFile(c.path)) {
@@ -96,7 +70,7 @@ export function findServer(spec: SearchSpec): string | undefined {
     return undefined;
 }
 
-/** What to tell the user when no yserve could be found. */
+/** What to tell the user when no ycc could be found. */
 export function notFoundMessage(spec: SearchSpec): string {
     if (spec.configured && spec.configured.length > 0) {
         return (
@@ -108,31 +82,13 @@ export function notFoundMessage(spec: SearchSpec): string {
         .map((c) => c.path)
         .join('\n  ');
     return (
-        `Could not find the yserve binary. Build it with 'make yserve' at the repository root, ` +
+        `Could not find the ycc binary. Build it with 'make ycc' at the repository root, ` +
         `or set y.lsp.serverPath to its location.\nLooked in:\n  ${tried}`
     );
 }
 
-/**
- * The arguments yserve is started with.
- *
- * `warnings` is R1.6, and it is ARGV rather than an initializationOption because
- * `yserve` has always read it that way (`-W` / `--wlevel`): the flag is part of how
- * the compiler is invoked, it is parsed before any state exists, and it changes what
- * `check_program` is asked for rather than how a message is answered. Putting it on
- * argv means the setting needed no server change at all -- which is the whole of
- * that requirement's cost.
- *
- * Off by default, which is `yserve`'s own default and therefore what every user
- * sees today. Note that this is LESS than `ycc`, which warns by default: level 1
- * adds the dropped-value and empty-`else` checks, and a user who wants the editor
- * to agree with the compiler turns this on. Changing the default would change what
- * every existing user sees, which is a decision and not a bug fix.
- */
 export function serverArgs(root: string | undefined, warnings?: boolean): string[] {
-    const args: string[] = [];
-    // Only pass --root when we have one: yserve defaults to its own working
-    // directory, and an empty --root would be a path that resolves to nothing.
+    const args: string[] = ['lsp'];
     if (root && root.length > 0) {
         args.push('--root', root);
     }
@@ -154,7 +110,7 @@ export function config(): {
     return {
         serverPath: cfg.get<string>('serverPath') || undefined,
         rootPath: cfg.get<string>('rootPath') || undefined,
-        // R1.6. `false` is `yserve`'s own default, so this is today's behaviour
+        // R1.6. `false` is `ycc`'s own default, so this is today's behaviour
         // spelled out rather than a new default -- see serverArgs for why.
         warnings: cfg.get<boolean>('warnings', false),
         // Default ON, and the default is spelled out rather than left to

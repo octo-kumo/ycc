@@ -35,4 +35,4 @@ for w in counts { print(w, " ", counts[w]!) }
 
 ## Verify
 
-Use `./ycc` for a local binary. `ycc check app.y` then `ycc run app.y -- args` or `ycc app.y -o app`. Try empty, invalid and normal input. Inspect `typeof(x)`, `ycc --dump=types app.y` or `--dump=lifetime`. Default `--gc=never` rejects unproved repeated allocations. Reuse buffers or scope scratch work in `region { ... }`. When allowed, use `--gc=auto` for allocation-heavy programs, consistently for check and run.
+Use `./ycc` for a local binary. Use `ycc fmt --check app.y` for a read-only formatting check, `ycc fmt app.y` to rewrite, and `ycc lsp` for editor support on Linux, including workspace search, rename, semantic highlighting, inlay hints and code actions. `ycc check app.y` then `ycc run app.y -- args` or `ycc app.y -o app`. Try empty, invalid and normal input. Inspect `typeof(x)`, `ycc --dump=types app.y` or `--dump=lifetime`. Default `--gc=never` rejects unproved repeated allocations. Reuse buffers or scope scratch work in `region { ... }`. When allowed, use `--gc=auto` for allocation-heavy programs, consistently for check and run.

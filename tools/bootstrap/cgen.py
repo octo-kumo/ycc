@@ -369,6 +369,8 @@ class Generator:
             else:
                 methods={'contains':'yv_bool(yv_tag({0})==Y_STR?ys_index_of({0},{1})>=0:yv_l(cg_find({0},{1}))>=0)','index':'cg_find({0},{1})','pop':'cg_pop({0})','some':'cg_iter({0},{1},1)','all':'cg_iter({0},{1},2)','map':'cg_iter({0},{1},3)','filter':'cg_iter({0},{1},4)','sort':'cg_sort({0},{1},0)','sorted':'cg_sort({0},{1},1)','reduce':'cg_reduce({0},{1},{2})','foreach':'cg_iter({0},{1},0)','split':'ys_split({0},{1})',
                          'join':'ys_join({0},{1})','trim':'ys_trim({0})',
+                         'count':'cg_matches({0},{1},NULL)',
+                         'replace':'cg_matches({0},{1},{2})',
                          'starts_with':'yv_bool(ys_starts_with({0},{1}))',
                          'ends_with':'yv_bool(ys_ends_with({0},{1}))',
                          'index_of':'yv_long(ys_index_of({0},{1}))',
@@ -377,6 +379,7 @@ class Generator:
         follow = 'yv_truth({1})' if len(args)>1 else '1'
         direct={'io.succeeded':'yv_bool(yr_has({0},"value"))',
                 'io.text_option':'cg_field({0},"value")',
+                'io.buffer':'ya_bytes_zero(yv_l({0}))',
                 'io.bytes_option':'cg_field({0},"value")',
                 'io.count_option':'cg_field({0},"value")',
                 'io.strings_option':'cg_field({0},"value")',

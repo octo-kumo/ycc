@@ -28,11 +28,32 @@ static inline Yv *cg_long(ylong n) {
 static inline ylong cg_unbox_long(const Yv *v) { return yv_long_value(v); }
 #define yv_l cg_unbox_long
 
+/* Both methods scan non-overlapping matches. A null replacement selects count. */
+static Yv *cg_matches(Yv *s, Yv *pat, Yv *replacement) {
+    size_t n = s->u.s.n, m = pat->u.s.n, start = 0, count = 0;
+    if (!m || m > n) return replacement ? s : yv_long(0);
+    Yv *parts = replacement ? yav(0) : NULL;
+    for (size_t i = 0; i <= n - m;) {
+        if (memcmp(s->u.s.p + i, pat->u.s.p, m) != 0) {
+            ++i;
+            continue;
+        }
+        if (parts) ya_push(parts, ys_n(s->u.s.p + start, i - start));
+        ++count;
+        i += m;
+        start = i;
+    }
+    if (!parts) return yv_long((ylong)count);
+    if (!count) return s;
+    ya_push(parts, ys_n(s->u.s.p + start, n - start));
+    return ys_join(parts, replacement);
+}
+
 /* Options in this backend are the payload itself or Y_NONE. */
 static Yv *cg_member(Yv *v, int matches, int checked) {
     if (matches) return v;
     if (checked) return yv_none();
-    fputs("runtime error: a union value cast to a member it does not hold\n", stdout);
+    fputs("runtime error: a union value cast to a member it does not hold\n", stderr);
     exit(1);
 }
 

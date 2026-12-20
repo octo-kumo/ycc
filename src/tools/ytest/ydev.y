@@ -800,7 +800,7 @@ def main_fuzz(av: [str]) -> long {
 // ── the formatter ───────────────────────────────────────────────────────
 
 def fmt_files() -> [str] {
-    yt.files(yc.ROOT + "/src/y", "", ".y") + yt.files(yc.ROOT + "/src/y/std", "", ".y") + yt.files(yc.ROOT + "/src/tools/lsp", "", ".y")
+    yt.files(yc.ROOT + "/src/y", "", ".y") + yt.files(yc.ROOT + "/src/y/std", "", ".y") + yt.files(yc.ROOT + "/src/y/lsp", "", ".y")
 };
 
 // The fixed-point driver, built by the C copy (or YCC=...).

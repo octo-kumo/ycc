@@ -420,10 +420,10 @@ def self_dir() -> str {
 // source root, never a std directory -- shadows the std library unit of that
 // name, as it did when every std module was spliced from source.
 def res_local_mod(name: str, base_dir: str) -> bool {
-    let found = !res_in_std && !(io.text_option(fs.read_text(base_dir + "/" + name + ".y")) == none);
+    let found = !res_in_std && source_read(base_dir + "/" + name + ".y") != none;
     let ri = 0;
     while (!found && !res_in_std && ri < len(res_roots)) {
-        found = !(io.text_option(fs.read_text(res_roots[ri] + "/" + name + ".y")) == none);
+        found = source_read(res_roots[ri] + "/" + name + ".y") != none;
         ri = ri + 1;
     };
     found
@@ -450,7 +450,7 @@ def std_resolve(name: str, base_dir: str) -> str {
     cands.foreach((e) => {
         if (len(found) == 0) {
             let c: str = e;
-            if (!(io.text_option(fs.read_text(c)) == none)) {
+            if (source_read(c) != none) {
                 found = norm_path(c);
             };
         }
@@ -10227,7 +10227,7 @@ def check_raw(node: Node, errors: [Diag]) -> void {
 //
 // Input: syntax AST, the unit's imports, its origin map, and externs.
 // Output: UnitRes (errors/warnings/times, or a Unit).
-def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel: long, name: str, base: long, xt: Externs, ogen: [bool], check_only: bool = false) -> UnitRes {
+def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel: long, name: str, base: long, xt: Externs, ogen: [bool], check_only: bool = false, lint_errors: bool = false) -> UnitRes {
     tyset_reset();
     dbg_lines = debug;
     dbg_file = origin.file;
@@ -10322,16 +10322,15 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         pr = phase_end(times, "escape", pt, ph);
         times = pr.times; pt = pr.t; ph = pr.h;
     };
+    // Editors keep reporting warnings while a buffer has type errors.
+    if ((len(errors) == 0 || lint_errors) && (len(name) == 0 || pkg_base(base))) {
+        warnings = lint.lint_unit(ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, heap);
+        pr = phase_end(times, "lint", pt, ph);
+        times = pr.times; pt = pr.t; ph = pr.h;
+    };
     if (len(errors) > 0) {
         { ok: false, errors: errors, warnings: warnings, times: times, unit: unit_empty(name) }
     } else {
-        // The warnings (lint.y): the program's unit's and a package's,
-        // never a std unit's.
-        if (len(name) == 0 || pkg_base(base)) {
-            warnings = lint.lint_unit(ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, heap);
-            pr = phase_end(times, "lint", pt, ph);
-            times = pr.times; pt = pr.t; ph = pr.h;
-        };
         if (check_only) {
             return { ok: true, errors: errors, warnings: warnings, times: times, unit: unit_empty(name) };
         };
@@ -13223,7 +13222,7 @@ def compile_package(ast: Block, nr: Resolved, name: str, base: long, wlevel: lon
 // and the packages `deps` (`ycc build`: every package it links, each
 // after those it imports) and linked with them. `nr` is the program's
 // resolution: the std units it binds itself, the packages it imports.
-def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool = false) -> { ok: bool, asm: [LinkPart], errors: [Diag], warnings: [Diag], times: [Timing], seal: long } {
+def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool = false, lint_errors: bool = false) -> { ok: bool, asm: [LinkPart], errors: [Diag], warnings: [Diag], times: [Timing], seal: long } {
     let seal_key = obf.begin(nr.src);
     let xt = unit_externs(std, nr.std, deps, nr.pkgs);
     let inits: [str] = [];
@@ -13255,7 +13254,7 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
         i++;
     };
     xt.argv = wargv;
-    let r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only);
+    let r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only, lint_errors);
     let times = r.times;
     if (check_only) {
         return { ok: r.ok, asm: [], errors: r.errors, warnings: r.warnings, times: times, seal: 0 };
@@ -13512,7 +13511,7 @@ def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
 };
 
 export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_package, set_meta_pack,
-    set_source_overlay, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names,
+    set_source_overlay, set_editor_sources, source_read, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names,
     std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic,
     unit_obj, unit_unobj, unit_iface, native_resolve, native_resolve_x, native_resolve_pk,
     parse_resolved, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text,

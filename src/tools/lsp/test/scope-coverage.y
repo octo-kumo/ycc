@@ -21,9 +21,9 @@
 // scope.y. The builtin names come from the lightweight language schema.
 import fs;
 import io;
-import scan from "../scan.y";
-import scope from "../scope.y";
-import nav from "../nav.y";
+import scan from "../../../y/lsp/scan.y";
+import scope from "../../../y/lsp/scope.y";
+import nav from "../../../y/lsp/nav.y";
 
 import language from "../../../y/language_schema.y";
 

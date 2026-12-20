@@ -1,0 +1,234 @@
+// Editor annotations share the same token positions and type table as hover.
+import json;
+import serve from "./serve.y";
+import pos from "./pos.y";
+import scan from "./scan.y";
+import scope from "./scope.y";
+import nav from "./nav.y";
+import argbind from "../arguments.y";
+
+type RequestRange = { first: long, last: long };
+def point_key(point: json.Val) -> long {
+    scope.pos_key(serve.long_field(point, "line"), serve.long_field(point, "character"))
+}
+
+def request_range(p: { str => json.Val }) -> RequestRange {
+    let r = serve.members_of(serve.field_of(p, "range"));
+    if len(r) == 0 { return { first: 0, last: 9223372036854775807 } }
+    { first: point_key(serve.field_of(r, "start")), last: point_key(serve.field_of(r, "end")) }
+}
+
+def name_range(line: long, ch: long, size: long) -> json.Val {
+    json{"start": serve.lsp_pos(line, ch), "end": serve.lsp_pos(line, ch + size)}
+}
+
+def feature_doc(st: State, p: { str => json.Val }) -> Doc? {
+    serve.doc_get(st, serve.str_field(serve.field_of(p, "textDocument"), "uri"))
+}
+
+// Indexes in the semanticTokensProvider legend.
+def semantic_class(kind: long) -> long {
+    if kind == scope.D_DEF { 1 }
+    else if kind == scope.D_PARAM { 2 }
+    else if kind == scope.D_TYPE { 3 }
+    else if kind == scope.D_METHOD { 5 }
+    else if kind == scope.D_IMPORT { 6 }
+    else { 0 }
+}
+
+def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
+    let data: [json.Val] = [];
+    let opened = feature_doc(st, p);
+    if opened == none { return serve.result_msg(id, json{"data": []}) }
+    let d = opened!;
+    let idx = serve.doc_scope(d);
+    let names = nav.by_name(idx);
+    let at: { long => IdxDecl } = {};
+    for decl in idx.decls { at[scope.pos_key(decl.line, decl.ch)] = decl }
+    let src = pos.doc_of(d.text);
+    let pr = serve.xref_of(st, d);
+    let primitives = parser.type_word_names();
+    let selection = request_range(p);
+    let last_line = 0;
+    let last_ch = 0;
+    let spans = serve.doc_spans(d);
+    for i in 0..len(spans) {
+        let s = spans[i];
+        if s.kind != scan.K_ident { continue }
+        let line = s.line - 1;
+        let ch = pos.doc_u16(src, s.line, s.col - 1);
+        let key = scope.pos_key(line, ch);
+        if key < selection.first || key >= selection.last { continue }
+        let name = d.text[s.off:s.end];
+        let sl = if pr == none { 0 } else { xref.indexed_line(pr!.mine, s.line) };
+        let member = i > 0 && d.text[spans[i - 1].off] == '.';
+        let decl = at[key];
+        let flags = if decl == none { 0 } else { 1 };
+        if !member && decl == none { decl = nav.resolve_decl(names, idx, name, line, ch) }
+        let kind = 0;
+        if sl > 0 && argbind.arg_is_label(sl, s.col) { kind = 2 }
+        else if decl != none {
+            kind = semantic_class(decl!.kind);
+            if decl!.kind == scope.D_CONST { flags += 2 }
+            if decl!.kind == scope.D_SELECTED && sl > 0 && expr_type(sl, s.col).k == K.tfunc { kind = 1 }
+        } else if member {
+            kind = 4;
+            if sl > 0 && method_at(sl, s.col) != "" { kind = 5 }
+            else if i + 1 < len(spans) && d.text[spans[i + 1].off] == '(' {
+                kind = if i > 1 && d.text[spans[i - 2].off:spans[i - 2].end] in idx.imports { 1 } else { 5 }
+            }
+        } else if name in primitives { kind = 3; flags = 4 }
+        else if is_intrinsic_name(name) { kind = 1; flags = 4 }
+        else if sl > 0 && expr_type(sl, s.col).k == K.tfunc { kind = 1 }
+        else if sl == 0 || expr_type(sl, s.col).k == K.tunk { continue }
+        data += json.num(line - last_line);
+        data += json.num(if line == last_line { ch - last_ch } else { ch });
+        data += json.num(s.end - s.off);
+        data += json.num(kind);
+        data += json.num(flags);
+        last_line = line;
+        last_ch = ch
+    }
+    serve.result_msg(id, json{"data": json.array(data)})
+}
+
+def action_allowed(ctx: { str => json.Val }, kind: str) -> bool {
+    if let some(only) = json.as_arr(serve.field_of(ctx, "only")) {
+        for item in only {
+            let prefix = json.as_str(item) ?? "";
+            if prefix == "" || kind == prefix || kind.starts_with(prefix + ".") { return true }
+        }
+        return false
+    }
+    true
+}
+
+def single_edit(uri: str, where: json.Val, text: str) -> json.Val {
+    let changes = json.obj();
+    changes[uri] = json[{"range": where, "newText": text}];
+    json{"changes": json.object(changes)}
+}
+
+// A single source for type hints and the corresponding explicit annotation.
+def annotation_items(st: State, d: Doc, selection: RequestRange, actions: bool) -> [json.Val] {
+    let out: [json.Val] = [];
+    let prepared = serve.xref_of(st, d);
+    if prepared == none { return out }
+    let src = pos.doc_of(d.text);
+    let spans = serve.doc_spans(d);
+    for decl in serve.doc_scope(d).decls {
+        if !(decl.kind in [scope.D_LET, scope.D_CONST, scope.D_PARAM]) || decl.name == "_" { continue }
+        let i = decl.order;
+        if i + 1 >= len(spans) { continue }
+        let next = d.text[spans[i + 1].off:spans[i + 1].end];
+        if next != "=" && !(decl.kind == scope.D_PARAM && next in [",", ")"]) { continue }
+        let key = scope.pos_key(decl.line, decl.ch);
+        let end = key + len(decl.name);
+        if actions {
+            let start = key;
+            if decl.kind != scope.D_PARAM && i > 0 {
+                let keyword = spans[i - 1];
+                start = scope.pos_key(keyword.line - 1, pos.doc_u16(src, keyword.line, keyword.col - 1))
+            }
+            if end < selection.first || start > selection.last { continue }
+        } else if end < selection.first || end >= selection.last { continue }
+        let tok = spans[i];
+        let sl = xref.indexed_line(prepared!.mine, tok.line);
+        if sl <= 0 { continue }
+        let typ = expr_type(sl, tok.col);
+        if typ.k in [K.tunk, K.tnone, K.tvoid] { continue }
+        let label = ": " + tstr(typ);
+        if len(label) > 120 || label.contains("<error>") || label.contains("<missing") || label.contains("$") { continue }
+        let ch = decl.ch + len(decl.name);
+        if actions {
+            let edit = single_edit(d.uri, name_range(decl.line, ch, 0), label);
+            let title = "Add type annotation to '" + decl.name + "'";
+            out += json{"title": title, "kind": "refactor.rewrite", "edit": edit}
+        } else {
+            out += json{"position": serve.lsp_pos(decl.line, ch), "label": label, "kind": 1}
+        }
+    }
+    if !actions {
+        for tok in spans {
+            if !(tok.kind in [scan.K_number, scan.K_string, scan.K_char, scan.K_keyword]) { continue }
+            let sl = xref.indexed_line(prepared!.mine, tok.line);
+            let param = argbind.arg_hint(sl, tok.col);
+            if param == "" || param == "_" { continue }
+            let ch = pos.doc_u16(src, tok.line, tok.col - 1);
+            let key = scope.pos_key(tok.line - 1, ch);
+            if key < selection.first || key >= selection.last { continue }
+            let label = param + ":";
+            out += json{"position": serve.lsp_pos(tok.line - 1, ch), "label": label, "kind": 2, "paddingRight": true}
+        }
+    }
+    out
+}
+
+def quick_fixes(d: Doc, ctx: { str => json.Val }, selection: RequestRange) -> [json.Val] {
+    let out: [json.Val] = [];
+    let diagnostics = serve.field_of(ctx, "diagnostics");
+    let tokens = serve.doc_spans(d);
+    let src = pos.doc_of(d.text);
+    for i in 0..serve.change_count(diagnostics) {
+        let issue = serve.change_at(diagnostics, i);
+        let msg = serve.str_field(issue, "message");
+        if !msg.starts_with("unused ") || d.analysis.findings == none { continue }
+        let where = serve.members_of(serve.field_of(serve.members_of(issue), "range"));
+        let key = point_key(serve.field_of(where, "start"));
+        if key < selection.first || key > selection.last { continue }
+        for j in 0..len(tokens) {
+            let tok = tokens[j];
+            if tok.line - 1 != key / 1000000 || j + 1 >= len(tokens) { continue }
+            let start = pos.doc_to_lsp(src, tok.line, tok.col);
+            if scope.pos_key(start.line, start.character) != key { continue }
+            let current = d.analysis.findings!.some(f => f.file == d.path && f.line == tok.line && f.col == tok.col && f.msg == msg);
+            if !current { continue }
+            let word = scope.scan_word(d.text, tok);
+            let name = tokens[j + 1];
+            let local = scope.scan_word(d.text, name);
+            let title = "";
+            let edit = json.nul();
+            if (word == "let" && msg == "unused variable '" + local + "'") ||
+                (word == "const" && msg == "unused constant '" + local + "'") {
+                let a = pos.doc_to_lsp(src, name.line, name.col);
+                title = "Discard unused binding '" + local + "'";
+                edit = single_edit(d.uri, name_range(a.line, a.character, len(local)), "_")
+            } else if word == "import" {
+                let imp = scan.scan_import(d.text, tokens, j);
+                if imp.spec.error != "" || len(imp.spec.items) != 1 || imp.spec.items[0].member != "" { continue }
+                if msg != "unused import '" + imp.spec.items[0].local + "'" { continue }
+                let last = tokens[imp.next - 1];
+                if last.kind == scan.K_comment { continue }
+                title = "Remove unused import";
+                let width = pos.doc_u16(src, tok.line, last.end - src.starts[tok.line - 1]) - start.character;
+                edit = single_edit(d.uri, name_range(start.line, start.character, width), "")
+            }
+            if title != "" {
+                out += json{"title": title, "kind": "quickfix", "diagnostics": [issue], "edit": edit, "isPreferred": true}
+            }
+            break
+        }
+    }
+    out
+}
+
+def annotations(st: State, id: json.Val, p: { str => json.Val }, actions: bool) -> str {
+    let items: [json.Val] = [];
+    if let some(d) = feature_doc(st, p) {
+        let selection = request_range(p);
+        let ctx = serve.members_of(serve.field_of(p, "context"));
+        if actions && action_allowed(ctx, "quickfix") {
+            if d.analysis.findings == none && serve.change_count(serve.field_of(ctx, "diagnostics")) > 0 {
+                d.analysis.findings = some(diag.diagnose_cached(d.text, serve.doc_dir(st, d.path), d.path,
+                    st.pack, st.wlevel, d.analysis.program))
+            }
+            items += quick_fixes(d, ctx, selection)
+        }
+        if !actions || action_allowed(ctx, "refactor.rewrite") {
+            items += annotation_items(st, d, selection, actions)
+        }
+    }
+    serve.result_msg(id, json.array(items))
+}
+
+export { semantic_tokens, annotations, name_range };

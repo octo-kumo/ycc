@@ -5,7 +5,7 @@
 // `ycc` never prints an error and a warning from the same file; an editor must.
 // Every case below therefore checks that both kinds come back when both exist.
 
-import diag from "../diag.y";
+import diag from "../../../y/lsp/diag.y";
 
 // Imports in the fixture resolve against this directory, where mod.y lives.
 const HERE = "src/tools/lsp/test";
@@ -114,13 +114,10 @@ print("aliased imports: " + len(bindings) as str);
 let bad_selection = diag.diagnose("import { absent } from std.math;\n", HERE, HERE + "/main.y", "", 0);
 foreach (f in bad_selection) { print(f.line as str + ":" + f.col as str + " " + f.msg); };
 
-// The prelude's readline must not read as undefined ────────────────────
-// diag.y reconstructs native.unit_externs because it is not exported; if the
-// reconstruction were wrong this is where it shows.
+// The prelude resolves, then the same lifetime rule as ycc check applies.
 let rd = "let l = readline();\nprint(is_some(l));\n";
 let d10 = diag.diagnose(rd, ".", "main.y", "", 0);
-print("readline: " + len(d10) as str);
-foreach (d in d10) { print("  " + d.msg); }
+print("readline lifetime: " + (len(d10) == 1 && d10[0].msg.contains("lifetime:") && d10[0].msg.contains("readline")) as str);
 
 // ── an empty buffer is not an error ─────────────────────────────────────
 print("empty: " + len(diag.diagnose("", ".", "main.y", "", 0)) as str);

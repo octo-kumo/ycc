@@ -3,8 +3,8 @@
 //   ytest oom [PROG [N]]               test/oom's programs, each built with ./ycc
 //                                      with a bounded heap for the stress run
 //   ytest install-vscode [--dry-run] [--force]
-//                                      build yserve and the VS Code extension,
-//                                      install the .vsix, put yserve beside it
+//                                      build ycc and the VS Code extension,
+//                                      install the .vsix, put ycc beside it
 import fs;
 import path;
 import yt;
@@ -45,14 +45,14 @@ def main_oom(av: [str]) -> long {
 //
 // The two halves are separate products with one build path each, so this only
 // orders them; every build step is the Makefile's own target. `make lsp-vsix`
-// deliberately does NOT ship yserve inside the .vsix (that would bake in the
+// deliberately does NOT ship ycc inside the .vsix (that would bake in the
 // machine that built it), which is why the last step is a COPY: the extension
 // looks for the server in y.lsp.serverPath, then beside itself, then in the
 // workspace -- and an installed extension lives in ~/.vscode/extensions, which
 // reaches neither the repository nor whatever project is open.
 //
 // Two caveats, printed at the end: an extension UPDATE replaces that directory
-// and the copy with it, and a rebuild of ./yserve does not reach the copy. Set
+// and the copy with it, and a rebuild of ./ycc does not reach the copy. Set
 // y.lsp.serverPath for an install that survives both.
 //
 // Not under an address-space cap: the `code` CLI is Electron, which reserves far
@@ -149,8 +149,8 @@ def main_install(av: [str]) -> long {
     say("install-vscode: " + vsix + ", into " + (if (code == "") { "VS Code, by hand" } else { code }));
 
     step("1/4  the language server");
-    if (!run(["make", "-C", root, "yserve"])) {
-        say("install-vscode: 'make yserve' failed");
+    if (!run(["make", "-C", root, "ycc"])) {
+        say("install-vscode: 'make ycc' failed");
         return 1;
     };
     step("2/4  the extension (npm install, tsc, vsce package)");
@@ -193,10 +193,10 @@ def main_install(av: [str]) -> long {
         say("   skipped -- install it by hand as described above");
     };
 
-    // <extensionDir>/yserve: the first place the extension looks after
+    // <extensionDir>/ycc: the first place the extension looks after
     // y.lsp.serverPath. The newest matching directory, because after an update
     // the old version's is still there.
-    step("4/4  put yserve next to the installed extension");
+    step("4/4  put ycc next to the installed extension");
     let id = field(pkg, "publisher") + "." + field(pkg, "name");
     let dest = "";
     let home = yt.env("HOME", "");
@@ -213,16 +213,16 @@ def main_install(av: [str]) -> long {
     };
     if (dest == "") {
         say("   could not find the installed extension directory for '" + id + "'.");
-        say("   Set y.lsp.serverPath to " + root + "/yserve instead -- it survives an extension update:");
-        say("     \"y.lsp.serverPath\": \"" + root + "/yserve\"");
-    } else if (!run(["install", "-m", "755", root + "/yserve", dest + "/yserve"])) {
-        say("install-vscode: could not write into " + dest + "; set y.lsp.serverPath to " + root + "/yserve instead.");
+        say("   Set y.lsp.serverPath to " + root + "/ycc instead -- it survives an extension update:");
+        say("     \"y.lsp.serverPath\": \"" + root + "/ycc\"");
+    } else if (!run(["install", "-m", "755", root + "/ycc", dest + "/ycc"])) {
+        say("install-vscode: could not write into " + dest + "; set y.lsp.serverPath to " + root + "/ycc instead.");
     };
     say("\nNext:\n  * Reload the window: Developer: Reload Window (or restart VS Code). The extension activates on");
     say("    a .y file, so an already-open editor has not started the server yet.");
     say("  * Open a .y file. Errors and warnings appear in Problems and in the gutter.\n");
-    say("If VS Code says it cannot find yserve, set this in your settings -- it survives both an extension");
-    say("update and a rebuild:\n\n    \"y.lsp.serverPath\": \"" + root + "/yserve\"\n");
+    say("If VS Code says it cannot find ycc, set this in your settings -- it survives both an extension");
+    say("update and a rebuild:\n\n    \"y.lsp.serverPath\": \"" + root + "/ycc\"\n");
     say("Then Developer: Reload Window. See src/tools/lsp/vscode-y-lang/README.md for the other settings.");
     0
 };

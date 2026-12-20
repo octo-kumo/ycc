@@ -276,22 +276,24 @@ tables a real kernel enforces; the gates (\ic{ytest pe-gate}, \ic{pe-fixtures},
 
 \subsection{Language server}
 
-\ic{make yserve} builds \ic{yserve}, the language server for
-\textsf{Y}. It is written in \textsf{Y} in the same tree (\ic{src/tools/lsp/}) It speaks the Language
-Server Protocol over its own standard streams, so an editor can ask it about a
-buffer it has not saved: the diagnostics the compiler itself would print for
-that text, TextMate syntax highlighting, formatting, hover, go-to-definition and completion
-from the buffer's own declarations. It is driven by a VS Code extension in
-\ic{vscode-y-lang/}, and it runs in the checked suite, which compiles and runs
-its fixtures under both compilers and compares each against its
-\ic{.expected}.
+\ic{ycc lsp} speaks the Language Server Protocol over standard input and
+output on Linux. It uses the compiler's standard library pack and checks
+unsaved buffers, including changes in open imports. The editor can request
+hover, definitions, references, document highlights, completion, signature
+help, document and workspace symbols, formatting, semantic highlighting,
+inlay hints, rename and code actions. Workspace search includes unopened
+files. References and rename follow imports back to workspace callers.
+Changes use UTF-16 ranges. The server reuses unchanged token prefixes and
+checks affected compilation units. The VS Code extension also supplies a
+TextMate grammar.
+Install \ic{y-lang.vsix} from the matching release and put \ic{ycc} on the
+extension host's search path, or configure \ic{y.lsp.serverPath}.
 
-Two things follow from it being in the same tree and written in the language.
-It \emph{imports the compiler's own modules by path}, so every name it defines
-joins the compiler's vocabulary --- which is why a fixture in the language
-suites and a fixture in the server's cannot both be named the same thing. And
-it produces byte-identical output under either compiler, which \ic{make yserve}
-checks rather than assumes.
+\ic{ycc fmt FILE} formats a file in place. A directory argument formats its
+Y files recursively. Use \ic{ycc fmt --check DIR} to list changed paths and
+return a nonzero status when the tree needs formatting. \ic{ycc fmt -} reads
+standard input and writes standard output. Lexical errors and meta blocks
+prevent a rewrite.
 
 \subsection{Self-decompressing binaries}
 

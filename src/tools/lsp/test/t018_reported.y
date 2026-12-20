@@ -30,8 +30,8 @@
 import fs;
 import io;
 import json;
-import serve from "../serve.y";
-import dispatch from "../dispatch.y";
+import serve from "../../../y/lsp/serve.y";
+import dispatch from "../../../y/lsp/dispatch.y";
 
 const URI = "file:///tmp/ylsp/t018.y";
 const GRAMMAR = "src/tools/lsp/vscode-y-lang/syntaxes/y.tmLanguage.json";

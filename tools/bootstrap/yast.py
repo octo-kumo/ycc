@@ -171,7 +171,10 @@ def walk_ast(node):
 
 def link_std(compiler, tree, scratch):
     """Link just the Y helpers called by the package driver and diagnostics."""
-    for module, names in [('crypto', ('sha256', 'hex')), ('json', ('escape',))]:
+    for module, names in [('crypto', ('sha256', 'hex')), ('path', ('dirname', 'join')),
+                          ('json', ('escape', 'parse', 'stringify', 'obj', 'object', 'array',
+                                    'as_arr', 'as_long', 'as_obj', 'as_str', 'boolean', 'field',
+                                    'get_str', 'is_null', 'nul', 'num', 'str'))]:
         link_module(compiler, tree, scratch, module, names)
 
 

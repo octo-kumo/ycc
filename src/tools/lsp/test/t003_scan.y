@@ -4,7 +4,7 @@
 // desugars, so its stream has no usable spans), comments (which tokenize
 // discards), and unterminated literals (which make tokenize exit(1)).
 
-import scan from "../scan.y";
+import scan from "../../../y/lsp/scan.y";
 
 // Print a span list as `kind[text]`, so a diff shows both the classification
 // and the extent.

@@ -17,8 +17,8 @@
 static ylong g_heap_used = 0;
 
 static void yoom(void) {
-    fputs("runtime error: out of memory\n", stdout);
-    fflush(stdout);
+    fputs("runtime error: out of memory\n", stderr);
+    fflush(stderr);
     exit(1);
 }
 

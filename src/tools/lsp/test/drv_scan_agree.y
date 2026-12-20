@@ -10,7 +10,7 @@
 // The file list is passed in argv by the lsp suite (src/tools/ytest/su_lsp.y).
 
 import lexer from "../../../y/lexer.y";
-import scan from "../scan.y";
+import scan from "../../../y/lsp/scan.y";
 import fs;
 import io;
 

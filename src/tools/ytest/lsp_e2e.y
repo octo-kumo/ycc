@@ -1,16 +1,7 @@
 // lsp_e2e.y -- `ytest lsp-e2e`: the language server as a PROCESS (LSP.md §4.2).
 //
-// t009_proto pins the answers; this pins what only a real process can show:
-// that a handler which dies takes nothing with it. The compiler the server
-// drives is built to run once and exit -- lexer.tokenize exits on an
-// unterminated string or block comment, native_resolve_x on an import it
-// cannot open, a run never frees its heap -- and each is an ordinary editor
-// event. yserve forks per message, so the parent only ever holds a read buffer
-// and a cursor. So these send the server things that kill a handler, and check
-// it still answers; plus the document store across messages, one
-// publishDiagnostics per file, and the framing. Then, when node and the
-// extension's node_modules are there, the real LSP client library
-// (client-check.js) and the extension's own activate() (activation-check.js).
+// Exercise framing, process isolation and the document cache through the same
+// entry point that the extension starts. Optional Node tests cover the client.
 import fs;
 import json;
 import yt;
@@ -58,7 +49,7 @@ type Run = { code: long, replies: [json.Val?], err: str };
 def run(msgs: [str], cwd: str) -> Run {
     let input = "";
     foreach (m in msgs) { input += frame(m); };
-    let c = yt.cmd([BIN, "--root", cwd]);
+    let c = yt.raw_cmd([BIN, "lsp", "--root", cwd]);
     c.input = input;
     c.cwd = cwd;
     c.timeout = 180;
@@ -130,7 +121,7 @@ def diags(rs: [json.Val?]) -> [json.Val] {
 };
 
 def edits(r: json.Val?) -> [json.Val]? {
-    let e = get(get(r, "result"), "edits");
+    let e = get(r, "result");
     if (e == none) { none } else { json.as_arr(e!) }
 };
 
@@ -275,27 +266,33 @@ def per_file() -> void {
     fs.remove_all(ws);
 };
 
-/** `ytest lsp-e2e`: build yserve with YCC, drive it, then the node checks. */
+def formatter_cli() {
+    let dir = yt.tmp_dir("lsp-fmt");
+    let file = dir + "/nested/main.y";
+    fs.make_dirs(dir + "/nested");
+    let raw = "let x=1;print(x);\n";
+    let clean = "let x = 1; print(x);\n";
+    yt.write(file, raw);
+    let stdin = yt.raw_cmd([BIN, "fmt", "-"]);
+    stdin.input = raw;
+    let result = yt.run(stdin);
+    check("fmt: stdin to stdout", result.code == 0 && result.out == clean, result.err);
+    let verify = yt.raw_cmd([BIN, "fmt", "--check", dir]);
+    result = yt.run(verify);
+    check("fmt: --check lists changes without writing", result.code != 0 && result.out.contains("main.y") && yt.read(file) == raw, result.err);
+    result = yt.run(yt.raw_cmd([BIN, "fmt", dir]));
+    check("fmt: recursive in-place format", result.code == 0 && yt.read(file) == clean, result.err);
+    check("fmt: --check passes on clean source", yt.run(verify).code == 0, "");
+    yt.write(file, "/*");
+    result = yt.run(yt.raw_cmd([BIN, "fmt", file]));
+    check("fmt: refused input stays intact", result.code != 0 && yt.read(file) == "/*", result.err);
+    fs.remove_all(dir);
+};
+
+/** Exercise the actual packed compiler shipped to editors. */
 def main(av: [str]) -> long {
-    let out = yt.tmp_dir("lsp-e2e");
-    BIN = out + "/yserve";
-    let bare = out + "/yserve0";
-    let b = yc.compile(yc.YCC, [], yc.ROOT + "/src/tools/lsp/yserve.y", bare, 600);
-    if (b.code != 0) {
-        print("FAIL     yserve does not build");
-        print(yt.clip(b.out, 600));
-        return 1;
-    };
-    // with its std pack attached, as `make yserve` builds it: a bare server finds
-    // no std source from a workspace outside the tree
-    let p = yt.exe2([bare, "--std-pack", out + "/yserve.pack"]);
-    if (p.code != 0 || !yt.concat(BIN, [bare, out + "/yserve.pack"])) {
-        print("FAIL     yserve --std-pack: " + yt.clip(p.out, 300));
-        return 1;
-    };
-    fs.set_mode(BIN, 0o755);
-    // the server is held to the compiler's own bar: no warning
-    check("yserve compiles without a warning", !b.out.contains(": warning: "), yt.clip(b.out, 300));
+    BIN = yc.YCC;
+    formatter_cli();
     sessions();
     print("");
     print("passed " + NPASS as str + ", failed " + NFAIL as str);

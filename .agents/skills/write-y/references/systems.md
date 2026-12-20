@@ -1,5 +1,12 @@
 # Projects and systems
 
+## Formatting and editors
+
+- `ycc fmt app.y` rewrites in place. A directory is recursive. `ycc fmt --check src` lists differences without writing. `ycc fmt -` uses stdin and stdout. Meta blocks and lexical errors prevent formatting.
+- On Linux start `ycc lsp` over stdio. Use `--root DIR`, `-W` for extra warnings and `--std=source` for local std changes. For VS Code install the release's `y-lang.vsix`. Set `y.lsp.serverPath` to the compiler executable if it is outside PATH.
+- The server accepts incremental UTF-16 edits. Workspace symbols include unopened Y files. Find References and Rename Symbol follow imports and use open buffers. Rename supports variables, parameters, functions and receiver methods. Review edits before applying them, especially around generated code.
+- Semantic colors overlay TextMate syntax. Inlay hints show inferred types and parameter names for literal arguments. Quick Fix can discard an unused binding or remove an unused import. Refactor can insert an inferred type.
+
 ## Modules and builds
 
 - Each import/export occupies its own line. Prefer `import util;` for sibling util.y with qualified `util.f`, `util.T`. Lookup checks package, sibling, project source roots, std. `import std.math as m;` bypasses local files. `import { gcd as common, isqrt } from std.math;` binds only selections.

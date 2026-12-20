@@ -2,8 +2,8 @@
 type StringHelp = { name: str, signature: str };
 #{
     import json;
-    import language from "../../y/language_schema.y";
-    import helpgen from "../../y/builtin_codegen.y";
+    import language from "../language_schema.y";
+    import helpgen from "../builtin_codegen.y";
     let out = "const STRING_HELP: [StringHelp] = [\n";
     foreach (spec in language.STRING_METHODS) {
         let params: [str] = [];

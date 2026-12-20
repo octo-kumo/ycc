@@ -1,5 +1,5 @@
 // Framing owns its read buffer and preserves exact body bytes.
-import rpc from "../rpc.y";
+import rpc from "../../../y/lsp/rpc.y";
 
 def reader(text: str) -> In { { buf: bytes(text), pos: 0, eof: true } }
 let r = reader("cOnTeNt-LeNgTh: 2\r\nX-Other: ignored\r\n\r\néContent-Length: 3\n\nabc");

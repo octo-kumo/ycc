@@ -1,5 +1,5 @@
-import fmt from "../fmt.y";
-import scope from "../scope.y";
+import fmt from "../../../y/lsp/fmt.y";
+import scope from "../../../y/lsp/scope.y";
 
 let formatted = fmt.fmt("import{gcd as common,isqrt}from std.math;\nimport std.json as J;\n")!;
 print("selection: ", formatted.contains("import { gcd as common, isqrt } from std.math;"));

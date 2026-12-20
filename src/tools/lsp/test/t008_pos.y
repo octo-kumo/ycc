@@ -1,6 +1,6 @@
 // pos.y -- the conversion, checked against the cases that break a naive one.
 
-import pos from "../pos.y";
+import pos from "../../../y/lsp/pos.y";
 
 def show(label: str, v: Pos) -> str {
     label + " -> " + v.line as str + ":" + v.character as str

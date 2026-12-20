@@ -1,8 +1,8 @@
 // String hover and completion from shared language metadata.
 import json;
-import serve from "../serve.y";
-import dispatch from "../dispatch.y";
-import strm from "../strm.y";
+import serve from "../../../y/lsp/serve.y";
+import dispatch from "../../../y/lsp/dispatch.y";
+import strm from "../../../y/lsp/strm.y";
 
 const URI = "file:///tmp/ylsp/t014.y";
 

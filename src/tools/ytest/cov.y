@@ -44,7 +44,7 @@ def cov_default() -> [str] {
      "-g test/y/examples/helloworld.y -o " + COV + "/outg",
      "--target=win test/y/examples/helloworld.y -o " + COV + "/out.exe",
      "--emit=asm test/y/native/t204_std_json.y > /dev/null",
-     "--emit=source src/tools/lsp/serve.y > /dev/null",
+     "--emit=source src/y/lsp/serve.y > /dev/null",
      "--warnings=none test/y/native/t328_split_unrolled.y -o " + COV + "/out2",
      "test/y/native/t307_math_trap.y -o " + COV + "/out3",
      "test/y/native/t199_std_tui.y -o " + COV + "/out4",

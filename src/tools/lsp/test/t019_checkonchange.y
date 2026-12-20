@@ -1,15 +1,7 @@
 // t019_checkonchange.y -- R1.8's `y.lsp.checkOnChange`, end to end.
 //
-// This fixture exists because the requirement claimed a setting that was not
-// there. `yserve` dropped `initialize`'s PARAMS on the floor -- `dispatch.
-// lifecycle` took `(st, id, method)` and nothing else -- so there was nowhere for
-// the client to put it and nothing for the server to read, and the requirement's
-// text had been true of nothing for as long as it had been written. `y.lsp.
-// rootPath`, the setting next to it in the README, does reach the server: it goes
-// on argv as `--root`. The difference is worth a fixture, because "the README
-// documents four settings" is not the same claim as "four settings work".
-//
-// What is pinned is the SHAPE of the promise, which is not "ignore changes":
+// The extension sends this setting through initializationOptions. The
+// server must apply it every time a worker reconstructs the open buffers.
 //
 //   ON  (the default)  didChange publishes diagnostics, as it always has.
 //   OFF               didChange publishes NOTHING -- and the buffer is still
@@ -26,8 +18,8 @@
 // have said so.
 
 import json;
-import serve from "../serve.y";
-import dispatch from "../dispatch.y";
+import serve from "../../../y/lsp/serve.y";
+import dispatch from "../../../y/lsp/dispatch.y";
 
 const URI = "file:///tmp/ylsp/t019.y";
 
@@ -81,19 +73,7 @@ def did_change(text: str, version: long) -> { str => json.Val } {
     p
 }
 
-// One `initialize` frame, delivered the way the PARENT gets it: as raw JSON on a
-// line, through `dispatch.apply_state`.
-//
-// This is not `dispatch.lifecycle`, and getting that wrong is the bug this
-// fixture was written for. `yserve` forks per request: the parent records what
-// must survive in `apply_state` and the child answers from a COPY and dies
-// (LSP.md section 4.2). So a flag read in the child is forgotten by the next
-// keystroke -- and reading it there is what the first version did, and the
-// symptom was a client that sent `false` and still got a publish on every
-// change. Only the parent can remember, so only the parent is asked here.
-//
-// `t013_m4` pins what the capability answer looks like; this pins where the
-// option is READ.
+// Replay the same initialization frame that server.y supplies to a worker.
 def init_with(check: json.Val) -> State {
     let opts: { str => json.Val } = {};
     opts["checkOnChange"] = check;

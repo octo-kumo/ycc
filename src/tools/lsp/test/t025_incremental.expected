@@ -1,0 +1,11 @@
+first type: long
+batched: let x = 1; /* note! */ let y = x;
+print(y);
+reused prefix: true
+comment kept type table: true
+type [long]
+type [str]
+type []
+type [long]
+matches fresh: true
+unrelated file kept type table: true

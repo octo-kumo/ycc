@@ -14,8 +14,8 @@
 //   * `selectionRange` is the NAME, not the whole symbol, so "go to symbol"
 //     lands on the identifier rather than on the closing brace.
 
-import pos from "../pos.y";
-import sym from "../sym.y";
+import pos from "../../../y/lsp/pos.y";
+import sym from "../../../y/lsp/sym.y";
 
 const HERE = "src/tools/lsp/test";
 

@@ -1,7 +1,7 @@
-import fmt from "../fmt.y";
-import diag from "../diag.y";
-import sym from "../sym.y";
-import pos from "../pos.y";
+import fmt from "../../../y/lsp/fmt.y";
+import diag from "../../../y/lsp/diag.y";
+import sym from "../../../y/lsp/sym.y";
+import pos from "../../../y/lsp/pos.y";
 
 let source = "type Box={value:long};\n"
     + "def(box:Box)add(n:long)->long{box.value+n};\n"

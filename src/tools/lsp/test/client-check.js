@@ -1,4 +1,4 @@
-// client-check.js -- drive yserve with the SAME JSON-RPC library VS Code uses.
+// client-check.js -- drive ycc with the SAME JSON-RPC library VS Code uses.
 //
 // The driver in `ytest lsp-e2e` speaks the protocol by hand, which proves the
 // server does what this file's author thinks the protocol says. It does not
@@ -12,7 +12,7 @@
 // comes back. It needs no VS Code, no display and no extension host: it is the
 // protocol layer alone.
 //
-//   node src/tools/lsp/test/client-check.js ./yserve
+//   node src/tools/lsp/test/client-check.js ./ycc
 //
 // Exit 0 iff every check passes.
 
@@ -25,9 +25,9 @@ const path = require('path');
 
 const RPC = require(path.join(__dirname, '..', 'vscode-y-lang', 'node_modules', 'vscode-jsonrpc', 'node'));
 
-const bin = process.argv[2] || './yserve';
+const bin = process.argv[2] || './ycc';
 if (!fs.existsSync(bin)) {
-    console.error(`client-check: no server at ${bin} (run 'make yserve')`);
+    console.error(`client-check: no server at ${bin} (run 'make ycc')`);
     process.exit(2);
 }
 
@@ -71,7 +71,7 @@ const text =
     'print(f() + helper.f());\n';
 
 // The capabilities VS Code actually sends. Copied in shape from a real
-// initialize; the parts yserve reads (rootUri, textDocument sync kind) are the
+// initialize; the parts ycc reads (rootUri, textDocument sync kind) are the
 // ones that matter.
 function initParams() {
     return {
@@ -92,7 +92,7 @@ function initParams() {
 }
 
 function main() {
-    const proc = cp.spawn(bin, ['--root', ws], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const proc = cp.spawn(bin, ['lsp', '--root', ws], { stdio: ['pipe', 'pipe', 'pipe'] });
     const stderr = [];
     proc.stderr.on('data', (d) => stderr.push(d));
     proc.on('exit', (code) => {
@@ -134,9 +134,9 @@ function main() {
         const init = await request('initialize', initParams());
         check('initialize: answered with capabilities', !!(init && init.capabilities));
         check(
-            'initialize: full document sync advertised',
+            'initialize: incremental document sync advertised',
             init.capabilities.textDocumentSync &&
-                init.capabilities.textDocumentSync.change === 1,
+                init.capabilities.textDocumentSync.change === 2 && init.capabilities.textDocumentSync.save === true,
             JSON.stringify(init.capabilities.textDocumentSync),
         );
         // THE PUSH/PULL RULE, and the reason this file exists.
@@ -146,7 +146,7 @@ function main() {
         // -32601 has not merely added a log line -- the client has switched to
         // pulling and now IGNORES the publishDiagnostics it is still being sent,
         // so the file shows no diagnostics at all. That is not hypothetical: the
-        // first version of yserve advertised the pull model while implementing
+        // first version of ycc advertised the pull model while implementing
         // only the push one, and this driver was happy because it never pulled.
         //
         // So this driver pulls whenever the server says it can, exactly as an
@@ -201,18 +201,17 @@ function main() {
             return v !== undefined && v !== null && v !== false;
         });
         check(
-            'initialize: advertises exactly the six capabilities it implements',
+            'initialize: advertises exactly the capabilities it implements',
             advertised.sort().join(',') ===
-                'completionProvider,definitionProvider,documentFormattingProvider,' +
-                    'documentSymbolProvider,hoverProvider,textDocumentSync',
+                'codeActionProvider,completionProvider,definitionProvider,documentFormattingProvider,' +
+                    'documentHighlightProvider,documentSymbolProvider,hoverProvider,inlayHintProvider,' +
+                    'referencesProvider,renameProvider,semanticTokensProvider,signatureHelpProvider,textDocumentSync,workspaceSymbolProvider',
             'advertised: ' + advertised.sort().join(','),
         );
-        // Syntax highlighting is TextMate, not semantic tokens. The extension
-        // contributes the grammar in package.json; the server must not advertise
-        // a semantic-token capability it does not implement.
-        check('initialize: no semantic-token capability is advertised',
-            init.capabilities.semanticTokensProvider === undefined,
-            JSON.stringify(init.capabilities.semanticTokensProvider));
+        const semantic = init.capabilities.semanticTokensProvider;
+        check('initialize: semantic legend and rename preparation',
+            semantic?.full && semantic.range && semantic.legend.tokenTypes.includes('parameter') &&
+            init.capabilities.renameProvider?.prepareProvider, JSON.stringify(semantic));
         const gr = ((pkgExt.contributes || {}).grammars || []).find((g) => g.language === 'y');
         check('package.json: contributes a TextMate grammar for y',
             !!gr && gr.scopeName === 'source.y' && gr.path === './syntaxes/y.tmLanguage.json',
@@ -269,7 +268,20 @@ function main() {
             JSON.stringify(order),
         );
 
-        // 3. didChange: the whole document again, as full sync means
+        const mainDoc = { textDocument: { uri: mainUri } };
+        const range = (line, from, to) => ({
+            start: { line, character: from }, end: { line, character: to },
+        });
+        const point = (line, ch) => ({ ...mainDoc, position: { line, character: ch } });
+        const fix = await request('textDocument/codeAction', {
+            ...mainDoc, range: range(3, 4, 5), context: { diagnostics: mine, only: ['quickfix'] },
+        });
+        const discard = fix[0]?.edit.changes[mainUri][0];
+        check('quick fix: preserve initializer and discard only the unused name',
+            fix.length === 1 && fix[0].kind === 'quickfix' && discard.newText === '_' &&
+            discard.range.start.character === 8 && discard.range.end.character === 14, JSON.stringify(fix));
+
+        // 3. didChange: a full replacement is valid in incremental sync too
         const broken = 'def g() -> long {\n    let q: str = 1;\n    2\n}\nprint(g());\n';
         send('textDocument/didChange', {
             textDocument: { uri: mainUri, version: 2 },
@@ -307,10 +319,10 @@ function main() {
             textDocument: { uri: mainUri },
             options: { tabSize: 4, insertSpaces: true, trimTrailingWhitespace: true },
         });
-        check('formatting: returned edits', Array.isArray(fmt.edits) && fmt.edits.length === 1,
+        check('formatting: returned edits', Array.isArray(fmt) && fmt.length === 1,
             JSON.stringify(fmt));
-        if (Array.isArray(fmt.edits) && fmt.edits.length === 1) {
-            const e = fmt.edits[0];
+        if (Array.isArray(fmt) && fmt.length === 1) {
+            const e = fmt[0];
             check('formatting: the edit covers the whole document',
                 e.range.start.line === 0 && e.range.start.character === 0,
                 JSON.stringify(e.range));
@@ -396,7 +408,7 @@ function main() {
         // Every item must carry a textEdit, or a client that applies
         // completions by textEdit inserts nothing at all.
         check('completion: every item has a textEdit with newText',
-            comp.items.every((i) => i.textEdit && typeof i.textEdit.newText === 'string'),
+            comp.items.every((i) => i.textEdit?.range?.start && i.textEdit.range.end && typeof i.textEdit.newText === 'string'),
             JSON.stringify(comp.items.filter((i) => !i.textEdit).map((i) => i.label)));
 
         // ── the member position: a `.` and a name after it ──
@@ -462,7 +474,7 @@ function main() {
             recComp.items.every((i) => i.kind === 5 && i.detail === 'long'),
             JSON.stringify(recComp.items));
         check('member: every field item has a textEdit',
-            recComp.items.every((i) => i.textEdit && typeof i.textEdit.newText === 'string'));
+            recComp.items.every((i) => i.textEdit?.range?.start && i.textEdit.range.end && typeof i.textEdit.newText === 'string'));
 
         const smComp = await request('textDocument/completion', smAt(5, 15));
         const smLabels = smComp && smComp.items ? smComp.items.map((i) => i.label) : [];
@@ -480,10 +492,10 @@ function main() {
         check('str method: isIncomplete is still set on the member list',
             !!smPref && smPref.isIncomplete === true, JSON.stringify(smPref));
         check('str method: every member item has a textEdit',
-            smComp.items.every((i) => i.textEdit && typeof i.textEdit.newText === 'string'));
+            smComp.items.every((i) => i.textEdit?.range?.start && i.textEdit.range.end && typeof i.textEdit.newText === 'string'));
 
         const syms = await request('textDocument/documentSymbol', { textDocument: { uri: mainUri } });
-        const arr = syms && syms.documentSymbol;
+        const arr = syms;
         check('documentSymbol: a non-empty array', Array.isArray(arr) && arr.length > 0,
             JSON.stringify(arr));
         if (Array.isArray(arr) && arr.length > 0) {
@@ -503,6 +515,163 @@ function main() {
             check('documentSymbol: every range is inside the document',
                 arr.every((s) => s.range.start.line < lines.length && s.range.end.line < lines.length));
         }
+
+        // Ask against live buffers. The local parameter shadows the outer x.
+        const revision = 'def add(x: long, y: long) -> long { x + y }\nlet x = 4;\nprint(add(x, 2));\n';
+        const change = (version, text) => send('textDocument/didChange', {
+            textDocument: { uri: mainUri, version }, contentChanges: [{ text }],
+        });
+        change(10, revision);
+        const refs = await request('textDocument/references', {
+            ...at(0, 8), context: { includeDeclaration: false },
+        });
+        check('references: exclude declaration and shadowed x',
+            refs.length === 1 && refs[0].range.start.line === 0 &&
+            refs[0].range.start.character === 36, JSON.stringify(refs));
+        const highlights = await request('textDocument/documentHighlight', at(1, 4));
+        check('highlights: only the outer x and its use',
+            highlights.map(h => h.range.start.line).join(',') === '1,2', JSON.stringify(highlights));
+        const paramEdit = await request('textDocument/rename', { ...at(0, 8), newName: 'first' });
+        check('rename: parameter and use, excluding the shadowed outer x',
+            paramEdit.changes[mainUri].map(e => e.range.start.character).join() === '8,36' &&
+            paramEdit.changes[mainUri].every(e => e.newText === 'first' && e.range.start.line === 0));
+        let invalidName = false;
+        try { await request('textDocument/rename', { ...at(0, 8), newName: 'let' }); }
+        catch (e) { invalidName = e.code === -32602; }
+        check('rename: reject a reserved word', invalidName);
+        check('prepareRename: builtin is not editable', await request('textDocument/prepareRename', at(2, 1)) === null);
+        const tokens = await request('textDocument/semanticTokens/full', mainDoc);
+        check('semantic tokens: function declaration uses the legend',
+            tokens.data.length % 5 === 0 && tokens.data.slice(0, 5).join() ===
+                '0,4,3,' + semantic.legend.tokenTypes.indexOf('function') + ',1', JSON.stringify(tokens.data));
+        const hints = await request('textDocument/inlayHint', { ...mainDoc, range: range(1, 0, 10) });
+        check('inlay hints: only the inferred binding in range',
+            hints.length === 1 && hints[0].position.character === 5 && hints[0].kind === 1 &&
+            hints[0].label === ': long', JSON.stringify(hints));
+        const args = await request('textDocument/inlayHint', { ...mainDoc, range: range(2, 0, 20) });
+        check('inlay hints: parameter name for a positional literal',
+            args.length === 1 && args[0].label === 'y:' && args[0].kind === 2 &&
+            args[0].position.character === 13, JSON.stringify(args));
+        let conflict = false;
+        try { await request('textDocument/rename', { ...at(0, 8), newName: 'y' }); }
+        catch (e) { conflict = e.code === -32602; }
+        check('rename: reject collision with a later parameter', conflict);
+        const annotation = await request('textDocument/codeAction', {
+            ...mainDoc, range: range(1, 4, 4), context: { diagnostics: [], only: ['refactor'] },
+        });
+        check('refactor: materialize the inferred annotation',
+            annotation.length === 1 && annotation[0].edit.changes[mainUri][0].newText === ': long' &&
+            annotation[0].edit.changes[mainUri][0].range.start.character === 5, JSON.stringify(annotation));
+        change(11, revision + 'print(add(add(1, 2), ');
+        const sig = await request('textDocument/signatureHelp', at(3, 21));
+        check('signature help: unfinished nested call highlights its second argument',
+            sig?.activeParameter === 1 && sig.signatures[0].parameters[1].label === 'y: long',
+            JSON.stringify(sig));
+        change(12, 'let v = { test: 1 };\nv.te');
+        const fields = await request('textDocument/completion', at(1, 4));
+        const edit = fields.items.find(item => item.label === 'test')?.textEdit;
+        check('completion: replaces exactly the typed prefix',
+            edit?.range.start.character === 2 && edit.range.end.character === 4 && edit.newText === 'test',
+            JSON.stringify(fields));
+        // A new version changes both the declaration and its inferred type.
+        change(13, 'let v = "hello";\nprint(v);');
+        const h = await request('textDocument/hover', at(1, 6));
+        check('hover: stale record type invalidated by a full change',
+            h?.contents.value.includes('str'), JSON.stringify(h));
+        for (let i = 0; i < 65; ++i) await request('textDocument/hover', at(1, 6));
+        const afterRotation = await request('textDocument/hover', at(1, 6));
+        check('worker rotation preserves the latest document',
+            afterRotation?.contents.value === h?.contents.value, JSON.stringify(afterRotation));
+        send('textDocument/didOpen', {
+            textDocument: { uri: modUri, languageId: 'y', version: 1, text: '' },
+        });
+        await request('textDocument/documentSymbol', { textDocument: { uri: modUri } });
+        check('empty document: published diagnostics', published.get(modUri)?.length === 0);
+        send('textDocument/didChange', {
+            textDocument: { uri: modUri, version: 2 },
+            contentChanges: [{ text: '\n\ndef added() -> long { 7 }' }],
+        });
+        change(14, 'import helper from "./mod.y";\nprint(helper.added());');
+        const target = await request('textDocument/definition', at(1, 14));
+        check('definition: unsaved imported declaration',
+            target?.uri === modUri && target.range.start.line === 2, JSON.stringify(target));
+        const cross = await request('textDocument/references', {
+            ...at(1, 14), context: { includeDeclaration: true },
+        });
+        check('references: imported declaration and caller',
+            cross.some(r => r.uri === modUri && r.range.start.line === 2) &&
+            cross.some(r => r.uri === mainUri && r.range.start.character === 13), JSON.stringify(cross));
+        check('diagnostics: no error for the unsaved import', diagnosticsFor(mainUri).length === 0,
+            JSON.stringify(diagnosticsFor(mainUri)));
+        const subdir = path.join(ws, 'nested');
+        fs.mkdirSync(subdir);
+        const caller = path.join(subdir, 'caller.y');
+        fs.writeFileSync(caller, 'import helper from "../mod.y";\ndef unopened() { helper.added() }\n');
+        const changedFile = (file, type) => send('workspace/didChangeWatchedFiles', {
+            changes: [{ uri: uri(file), type }],
+        });
+        changedFile(caller, 1);
+        const search = query => request('workspace/symbol', { query });
+        const foundCaller = await search('OPENED');
+        check('workspace: search nested files without opening them',
+            foundCaller.length === 1 && foundCaller[0].location.uri === uri(caller) &&
+            foundCaller[0].location.range.start.character === 4, JSON.stringify(foundCaller));
+        check('workspace: unsaved declaration replaces disk contents',
+            (await search('added')).some(s => s.location.uri === modUri));
+        const prepared = await request('textDocument/prepareRename', at(1, 14));
+        check('prepareRename: the member name alone',
+            prepared?.placeholder === 'added' && prepared.range.start.character === 13);
+        const crossEdit = await request('textDocument/rename', { ...at(1, 14), newName: 'renamed' });
+        check('rename: declaration, caller and unopened reverse dependency, once each',
+            [modUri, mainUri, uri(caller)].every(u => crossEdit.changes[u]?.length === 1 &&
+                crossEdit.changes[u][0].newText === 'renamed'), JSON.stringify(crossEdit));
+        const reverse = await request('textDocument/references', {
+            textDocument: { uri: modUri }, position: { line: 2, character: 5 },
+            context: { includeDeclaration: false },
+        });
+        check('references: reverse import edges', reverse.length === 2 &&
+            reverse.some(item => item.uri === uri(caller)), JSON.stringify(reverse));
+        fs.writeFileSync(caller, 'import { added as local } from "../mod.y";\nprint(local());\n');
+        changedFile(caller, 2);
+        const alias = await request('textDocument/rename', { ...at(1, 14), newName: 'changed' });
+        check('rename: edit the selection and preserve the explicit alias',
+            alias.changes[uri(caller)]?.length === 1 &&
+            alias.changes[uri(caller)][0].range.start.character === 9, JSON.stringify(alias));
+        fs.unlinkSync(caller);
+        changedFile(caller, 3);
+        check('workspace: deleted file removed', (await search('unopened')).length === 0);
+        change(15, '/*😀*/ const x = 1;\nprint(x);');
+        send('textDocument/didChange', {
+            textDocument: { uri: mainUri, version: 16 },
+            contentChanges: [
+                { range: range(0, 13, 14), text: 'label' },
+                { range: range(0, 21, 22), text: '"hi"' },
+                { range: range(1, 6, 7), text: 'label' },
+            ],
+        });
+        const limited = await request('textDocument/semanticTokens/range', { ...mainDoc, range: range(0, 13, 18) });
+        check('semantic range: UTF-16 const with declaration and readonly flags',
+            limited.data.join() === '0,13,5,0,3', JSON.stringify(limited));
+        const updatedType = await request('textDocument/hover', point(1, 7));
+        check('incremental: batched ranges apply to successive texts',
+            updatedType?.contents.value.includes('str') && (await search('label')).some(s => s.name === 'label'));
+        for (let i = 0; i < 65; ++i) await request('textDocument/hover', point(1, 7));
+        check('incremental: recovery retains the complete edited buffer',
+            (await request('textDocument/hover', point(1, 7)))?.contents.value === updatedType?.contents.value);
+        send('textDocument/didClose', { textDocument: { uri: modUri } });
+        change(17, 'type Box = {value: long};\ndef (b: Box) double(n: long) { b.value + n }\n' +
+            'let box: Box = {value: 1};\nprint(box.double(n: 2));');
+        const methodEdits = await request('textDocument/rename', { ...at(3, 12), newName: 'combine' });
+        check('rename: resolve a receiver method at its use',
+            methodEdits.changes[mainUri].length === 2, JSON.stringify(methodEdits));
+        const labelEdits = await request('textDocument/rename', { ...at(1, 20), newName: 'number' });
+        check('rename: include the named argument at the call site',
+            labelEdits.changes[mainUri].length === 3 &&
+            labelEdits.changes[mainUri].some(e => e.range.start.line === 3 && e.range.start.character === 17));
+        change(18, 'let l = readline(); print(is_some(l));');
+        await request('textDocument/documentSymbol', { textDocument: { uri: mainUri } });
+        check('lifetime errors reach the editor',
+            diagnosticsFor(mainUri).some(d => d.message.includes('lifetime:')), JSON.stringify(diagnosticsFor(mainUri)));
 
         // 5. didSave, then didClose
         send('textDocument/didSave', { textDocument: { uri: mainUri } });
@@ -533,10 +702,7 @@ function main() {
         // each refusal is a promise it did NOT advertise.
         const claimedButAbsent = [
             ['textDocument/rangeFormatting', { textDocument: { uri: mainUri }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, options: { tabSize: 4, insertSpaces: true } }],
-            ['textDocument/semanticTokens/full', { textDocument: { uri: mainUri } }],
-            ['textDocument/semanticTokens/range', { textDocument: { uri: mainUri }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } }],
             ['workspace/diagnostic', { previousResultIds: [] }],
-            ['workspace/symbol', { query: 'f' }],
         ];
         for (const [method, params] of claimedButAbsent) {
             let err = null;
@@ -595,7 +761,7 @@ function main() {
 // 2 can only answer if the change was taken.
 function checkOnChangeOff() {
     return new Promise((resolve) => {
-        const proc = cp.spawn(bin, ['--root', ws], { stdio: ['pipe', 'pipe', 'pipe'] });
+        const proc = cp.spawn(bin, ['lsp', '--root', ws], { stdio: ['pipe', 'pipe', 'pipe'] });
         proc.on('exit', () => resolve());
         // The `exit` notification below is fire-and-forget and this server quits
         // on reading it, so the pipe closes while the writer still holds the frame.

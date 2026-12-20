@@ -2,8 +2,8 @@
 //
 // Split from serve.y so the protocol can be tested without a pipe: every
 // function here takes a message STRING and returns a STRING, so a fixture can
-// hand-feed a whole conversation and read the answers. The main loop in yserve.y
-// is then only framing, fork and write.
+// hand-feed a whole conversation and read the answers. server.y owns the worker
+// lifetime and the transport.
 //
 // Two rules shape everything below.
 //
@@ -21,29 +21,12 @@
 import json;
 
 import serve from "./serve.y";
+import bindings from "./bindings.y";
+import assist from "./assist.y";
+import features from "./features.y";
+import workspace from "./workspace.y";
 
-// ── the parent's half ──────────────────────────────────────────────────
-
-// Update the server's own state from a message, and say whether the loop should
-// stop. This is the ONLY message handling that runs in the parent, and it is
-// kept to what the parent must remember:
-//
-//   * which documents are open, and their text and version
-//   * whether initialize has been answered
-//   * whether exit has arrived
-//
-// Everything else -- the checker, the linter, the formatter, building the reply
-// -- happens in a forked child. The reason is the fork itself: a child gets a
-// COPY of the parent's memory, so any state a CHILD wrote would be gone by the
-// next message. State the server must remember across messages therefore has to
-// be written here, in the parent, before the child is created.
-//
-// It is safe here because nothing in this function can exit: json.parse is
-// tolerant (it returns a failure rather than raising), and the rest is field reads
-// and map assignments. That is the property that makes fork-per-request work at
-// all -- the parent must be unkillable, and this is the only code it runs.
-//
-// Returns true when the client has sent `exit` and the loop should stop.
+// Apply one incoming frame to the worker. Protocol fixtures use the same path.
 def apply_state(st: State, raw: str) -> bool {
     let msg = json.nul();
     if let json.Document doc = json.parse(raw) { msg = doc.value; } else { return false; };
@@ -51,20 +34,19 @@ def apply_state(st: State, raw: str) -> bool {
     let p = msg_params(msg);
     if (method == "initialize") {
         st.initialized = true;
-        // R1.8's `checkOnChange`, read HERE and not in `do_initialize`, and the
-        // placement is the whole reason this took two attempts.
-        //
-        // The server forks per request: the parent records what must survive, the
-        // child answers from a COPY and dies (LSP.md section 4.2). So a flag set
-        // in `do_initialize` lives in the child that read it, and the next
-        // keystroke gets a server that has forgotten it -- which is exactly what
-        // happened: the client said `false`, the child honoured it, and the
-        // session still published on every change. This function is the only code
-        // the parent runs, so this is the only place the setting can be recorded.
+        let roots: [str] = [];
+        let configured = serve.str_field(serve.field_of(p, "initializationOptions"), "rootPath");
+        if let some(folders) = json.as_arr(serve.field_of(p, "workspaceFolders")) {
+            for folder in folders {
+                let uri = serve.str_field(folder, "uri");
+                if uri.starts_with("file://") { roots += serve.uri_path(uri) }
+            }
+        }
+        let root = json.as_str(serve.field_of(p, "rootUri")) ?? "";
+        if len(roots) == 0 && root.starts_with("file://") { roots += serve.uri_path(root) }
+        if configured != "" && !(configured in roots) { roots = [configured] }
+        if len(roots) > 0 { st.workspace.roots = roots; st.root = roots[0] }
         st.check_on_change = serve.read_check_on_change(p);
-        // Same placement, same reason: the per-request timing lines are written by
-        // the CHILDREN, so the flag has to be on the parent's State for them to
-        // inherit it.
         st.timing = serve.read_timing(p);
     }
     else if (method == "shutdown") { st.shutting = true; }
@@ -73,10 +55,14 @@ def apply_state(st: State, raw: str) -> bool {
     else if (method == "textDocument/didChange") { serve.note_change(st, p); }
     else if (method == "textDocument/didClose") { serve.note_close(st, p); }
     else if (method == "workspace/didChangeWatchedFiles") {
-        // An import may have been created or deleted on disk, which changes what
-        // the open documents resolve to. Nothing is stored; the documents
-        // already hold their text. What this needs is a re-check, which is the
-        // child's job.
+        let changes = serve.field_of(p, "changes");
+        if serve.change_count(changes) == 0 {
+            st.workspace.indexed = false;
+            if let some(d) = serve.doc_get(st, st.active) { d.analysis.ready = false }
+        }
+        for i in 0..serve.change_count(changes) {
+            serve.invalidate_source(st, serve.uri_path(serve.str_field(serve.change_at(changes, i), "uri")))
+        }
     } else { };
     st.exiting
 }
@@ -122,11 +108,21 @@ def doc_notification(st: State, method: str, p: { str => json.Val }) -> [str] {
     else if (method == "exit") { serve.on_exit(st); }
     else if (method == "workspace/didChangeConfiguration") { }
     else if (method == "workspace/didChangeWatchedFiles") {
-        // An import may have been created or deleted on disk, which changes what
-        // the open documents resolve to. Re-checking them all is the honest
-        // response; the alternative -- waiting for the next keystroke -- means
-        // the editor shows a stale error until the user types.
-        reply += recheck_all(st);
+        // Creation can change the module selected by a bare import.
+        // For ordinary edits invalidate_source has marked affected files.
+        let changes = serve.field_of(p, "changes");
+        let all = serve.change_count(changes) == 0;
+        for i in 0..serve.change_count(changes) {
+            if serve.long_field(serve.change_at(changes, i), "type") == 1 { all = true }
+        }
+        if all {
+            if let some(doc) = serve.doc_get(st, st.active) { doc.analysis.ready = false }
+            reply += recheck_all(st)
+        } else {
+            for uri in st.open {
+                if st.docs[uri]!.analysis.findings == none { reply += serve.refresh(st, uri) }
+            }
+        }
     } else if (method == "$/cancelRequest") {
         // Cancellations are answered by ignoring them. A checker walk finishes in
         // single-digit milliseconds, so a cancelled request is almost always
@@ -139,6 +135,18 @@ def doc_notification(st: State, method: str, p: { str => json.Val }) -> [str] {
     } else {
         // An unknown NOTIFICATION is silently ignored, per the spec. Erroring
         // would start a reply the client is not waiting for.
+    }
+    // Diagnostics remember the actual transitive splice, including .ycontext.
+    // Refresh only affected open importers when an overlay changes.
+    if (st.check_on_change && method in ["textDocument/didOpen", "textDocument/didChange", "textDocument/didClose"]) ||
+        method == "textDocument/didSave" {
+        let changed = serve.str_field(serve.field_of(p, "textDocument"), "uri");
+        let full = source_path(serve.uri_path(changed));
+        for uri in st.open {
+            if uri != changed && full in st.docs[uri]!.analysis.program.dependencies {
+                reply += serve.refresh(st, uri)
+            }
+        }
     }
     out += reply;
     out
@@ -162,6 +170,13 @@ def recheck_all(st: State) -> [str] {
 // unmatchable.
 def doc_request(st: State, id: json.Val, method: str, p: { str => json.Val }) -> str {
     let out = "";
+    if method == "textDocument/semanticTokens/full" || method == "textDocument/semanticTokens/range" {
+        return features.semantic_tokens(st, id, p)
+    }
+    if method == "textDocument/inlayHint" || method == "textDocument/codeAction" {
+        return features.annotations(st, id, p, method == "textDocument/codeAction")
+    }
+    if method == "workspace/symbol" { return workspace.workspace_symbols(st, id, p) }
     if (method == "textDocument/formatting") {
         out = serve.do_formatting(st, id, p);
     } else if (method == "textDocument/documentSymbol") {
@@ -172,6 +187,11 @@ def doc_request(st: State, id: json.Val, method: str, p: { str => json.Val }) ->
         out = serve.do_hover(st, id, p);
     } else if (method == "textDocument/completion") {
         out = serve.do_completion(st, id, p);
+    } else if method == "textDocument/signatureHelp" {
+        out = assist.signature_help(st, id, p);
+    } else if method in ["textDocument/references", "textDocument/documentHighlight",
+        "textDocument/prepareRename", "textDocument/rename"] {
+        out = bindings.binding_request(st, id, p, method);
     } else if (method == "textDocument/rangeFormatting") {
         // Declared unsupported in the capabilities, so this only arrives from a
         // client ignoring them. Answering with an error is honest; formatting the

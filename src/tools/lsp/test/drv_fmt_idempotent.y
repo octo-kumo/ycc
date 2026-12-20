@@ -7,7 +7,7 @@
 // refusal is not a failure: a file with a deliberately unterminated literal is
 // one ycc itself cannot read.
 
-import fmt from "../fmt.y";
+import fmt from "../../../y/lsp/fmt.y";
 import fs;
 import io;
 

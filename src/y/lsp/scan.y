@@ -1,7 +1,7 @@
 // Span adapter over the compiler lexer, retaining comments and lexical errors.
-import lexer from "../../y/lexer.y";
-import decl_scan from "../../y/decl_scan.y";
-import imscope from "../../y/import_scope.y";
+import lexer from "../lexer.y";
+import decl_scan from "../decl_scan.y";
+import imscope from "../import_scope.y";
 
 // ── span kinds ──────────────────────────────────────────────────────────
 // Numeric so the formatter and outline can compare kinds without string
@@ -116,6 +116,33 @@ def scan(src: str) -> [Span] {
     scan_full(src).spans
 }
 
+// A semicolon outside a string or comment is a lexer restart point.
+// Reuse all spans up to it. Scan through EOF since an edit can change
+// where a multiline literal closes or how a contextual word is classified.
+def common_prefix(old: str, text: str) -> long {
+    let common = 0;
+    while common < len(old) && common < len(text) && old[common] == text[common] { common++ }
+    common
+}
+
+def rescan(old: str, spans: [Span], text: str) -> [Span] {
+    let common = common_prefix(old, text);
+    let keep = 0;
+    for i in 0..len(spans) {
+        let s = spans[i];
+        if s.end > common { break }
+        if s.kind == K_punct && old[s.off] == ';' { keep = i + 1 }
+    }
+    if keep == 0 { return scan(text) }
+    let last = spans[keep - 1];
+    let out = spans[:keep];
+    for s in scan(text[last.end:]) {
+        out += sp(s.off + last.end, s.end + last.end, s.kind,
+            s.line + last.line - 1, if s.line == 1 { s.col + last.col } else { s.col })
+    }
+    out
+}
+
 // A name for a kind, for a diagnostic or a test.
 def kind_name(k: long) -> str {
     let n = "?";
@@ -198,5 +225,5 @@ def repair(src: str) -> { text: str, bad: [Span] } {
 }
 
 export { Span, K_none, K_comment, K_string, K_bstring, K_char, K_fstring, K_number, K_ident, K_keyword,
-    K_contextual, K_operator, K_punct, K_error, scan, scan_full, repair, kind_name, line_starts, off_at,
+    K_contextual, K_operator, K_punct, K_error, scan, rescan, common_prefix, scan_full, repair, kind_name, line_starts, off_at,
     is_keyword, is_contextual, scan_import, sp };

@@ -4,8 +4,8 @@ name: release
 # starts only when ci completes, and skips unless it passed). The tag
 # is vMAJOR.MINOR.PATCH: MAJOR.MINOR from the VERSION file, PATCH one past the
 # highest existing tag for that pair (0 for a new pair). Edit VERSION to start
-# a new minor or major line. Assets: ycc (Linux x86-64), ycc-aarch64, ycc.exe
-# and ycc.wasm, each the compiler built from this commit.
+# a new minor or major line. Assets: ycc (Linux x86-64), ycc-aarch64, ycc.exe,
+# ycc.wasm and the VS Code extension built from the same commit.
 
 on:
   workflow_run:
@@ -36,6 +36,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc make libgc1 libgc-dev python3
       - name: Bootstrap
         run: tools/ci-bootstrap.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Build release assets
         run: |
           # ci already ran the fast suites on this commit; make ycc
@@ -52,7 +55,11 @@ jobs:
           rm dist/exe.pack
           ./ycc --target=web --emit=wasm --gc=never -o dist/ycc.wasm src/y/ycc.y </dev/null
           chmod 755 dist/ycc dist/ycc-aarch64
-          (cd dist && sha256sum ycc ycc-aarch64 ycc.exe ycc.wasm > SHA256SUMS)
+          make lsp-vsix ytest BOOT="$BOOT" VSIX_OUT=dist/y-lang.vsix </dev/null
+          YCC="$PWD/dist/ycc" ./ytest lsp-e2e </dev/null
+          python3 -m zipfile -e dist/y-lang.vsix "$RUNNER_TEMP/y-vsix"
+          node src/tools/lsp/test/activation-check.js "$RUNNER_TEMP/y-vsix/extension" dist/ycc
+          (cd dist && sha256sum ycc ycc-aarch64 ycc.exe ycc.wasm *.vsix > SHA256SUMS)
       - name: Tag and publish
         run: |
           base=$(tr -d '[:space:]' < VERSION)

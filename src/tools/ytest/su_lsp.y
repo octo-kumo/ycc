@@ -10,7 +10,7 @@
 //              definition silently shadowing the other (`type Tok` once
 //              shadowed lexer.y's and made 60 errors inside the compiler).
 //   fixtures   tNNN_*.y, compiled by both compilers without a warning, run, and
-//              compared with its .expected (minus yserve's own lifecycle lines).
+//              compared with its .expected.
 //   format     the formatter is idempotent over every .y in the tree, and how
 //              near src/y is to its fixed point (a signal, not a gate).
 //
@@ -272,7 +272,7 @@ def collect(files: [str]) -> {str => [Def]} {
 /** check-names: the report, and in ok[0] whether nothing collided. */
 def names(ok: [bool]) -> str {
     let out: [str] = [];
-    let lsp_files = yt.files(LSP, "", ".y");
+    let lsp_files = yt.files(yc.ROOT + "/src/y/lsp", "", ".y");
     let compiler: [str] = [];
     foreach (f in yt.files(yc.ROOT + "/src/y", "", ".y") + yt.files(yc.ROOT + "/src/y/std", "", ".y")) {
         // std/json.y is imported BY NAME, so it keeps its namespace; an overlay
@@ -311,17 +311,6 @@ def names(ok: [bool]) -> str {
 
 // ── fixtures ────────────────────────────────────────────────────────────
 
-// yserve's lifecycle lines (`HH:MM:SS.mmm  yserve: ...`): t009_proto imports
-// yserve.y, which starts (and stops) a server with a timestamp and a pid.
-def lifecycle(l: str) -> bool {
-    if (l.length < 22) { return false; };
-    let d = [0, 1, 3, 4, 6, 7, 9, 10, 11];
-    foreach (k in d) {
-        if (l[k] < 48 || l[k] > 57) { return false; };
-    };
-    l[2] == 58 && l[5] == 58 && l[8] == 46 && l[12:22] == "  yserve: "
-};
-
 def fixture(src: str, cc: str) {
     let base = path.stem(src);
     let tag = base + " [" + path.basename(cc) + "]";
@@ -346,11 +335,7 @@ def fixture(src: str, cc: str) {
         yt.fail(tag + " exit " + o.code as str, yt.clip(o.out, 300));
         return;
     };
-    let kept: [str] = [];
-    foreach (l in o.out.split("\n")) {
-        if (!lifecycle(l)) { kept += l; };
-    };
-    let got = join(kept, "\n") + (if (o.out.ends_with("\n")) { "\n" } else { "" });
+    let got = o.out;
     let want = yt.read(LSP + "/test/" + base + ".expected");
     yt.check(tag, got == want, "output differs: " + yt.first_diff(want, got));
 };
@@ -455,7 +440,7 @@ def agreement() {
 def schema_evolution() {
     let dir = yt.tmp_dir("language-schema");
     fs.make_dirs(dir + "/src/y");
-    fs.make_dirs(dir + "/src/tools/lsp/test");
+    fs.make_dirs(dir + "/src/y/lsp/test");
     foreach (name in ["tags", "lexer", "decl_scan", "import_scope", "lex_words", "language_schema", "builtin_codegen"]) {
         let text = yt.read(yc.ROOT + "/src/y/" + name + ".y");
         if (name == "language_schema") {
@@ -465,9 +450,9 @@ def schema_evolution() {
         fs.write_text(dir + "/src/y/" + name + ".y", text);
     };
     foreach (name in ["strm", "string_help", "scan"]) {
-        fs.write_text(dir + "/src/tools/lsp/" + name + ".y", yt.read(LSP + "/" + name + ".y"));
+        fs.write_text(dir + "/src/y/lsp/" + name + ".y", yt.read(yc.ROOT + "/src/y/lsp/" + name + ".y"));
     };
-    let probe = dir + "/src/tools/lsp/test/probe.y";
+    let probe = dir + "/src/y/lsp/test/probe.y";
     fs.write_text(probe, "import scan from \"../scan.y\";\nimport strm from \"../strm.y\";\n"
         + "print(scan.scan(\"schema_word\")[0].kind == scan.K_keyword);\n"
         + "print(strm.sig(\"schema_trim\"));\n");

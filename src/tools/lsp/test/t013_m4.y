@@ -11,10 +11,10 @@
 // a flag that is set but unanswerable is worse than a missing one.
 
 import json;
-import serve from "../serve.y";
-import dispatch from "../dispatch.y";
+import serve from "../../../y/lsp/serve.y";
+import dispatch from "../../../y/lsp/dispatch.y";
 import native from "../../../y/native.y";
-import scope from "../scope.y";
+import scope from "../../../y/lsp/scope.y";
 
 const URI = "file:///tmp/ylsp/t013.y";
 

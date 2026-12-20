@@ -19,8 +19,8 @@
 // module member after an import's `.`.
 
 import json;
-import serve from "../serve.y";
-import dispatch from "../dispatch.y";
+import serve from "../../../y/lsp/serve.y";
+import dispatch from "../../../y/lsp/dispatch.y";
 
 // The workspace, and TWO modules, because a module member reaches its `detail` by
 // one of two routes that answer differently -- which is why both are here:

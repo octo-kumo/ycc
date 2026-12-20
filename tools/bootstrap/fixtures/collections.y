@@ -22,3 +22,9 @@ print(growing);
 def discard(f: (long) -> void) -> void { f(7); };
 discard((n: long) => { print(n); n + 1 });
 discard((n: long) => { });
+
+let text = "aaaaa";
+print(text.count("aa"), text.replace("aa", "b"));
+print(text.count(""), text.replace("", "z"));
+print("a\nb\n".count("\n"), "abcabc".replace("abc", "x"));
+print(text.count("z"), text.replace("a", ""));

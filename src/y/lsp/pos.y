@@ -182,7 +182,10 @@ def src_line(ln: long) -> long {
 // direction: a position arriving in a request. The line needs no document text,
 // so src_line is its whole conversion and only the column has to be walked.
 def from_lsp(text: str, ln: long, character: long) -> long {
-    let lb = line_bytes(text, src_line(ln));
+    byte_column(line_bytes(text, src_line(ln)), character)
+}
+
+def byte_column(lb: str, character: long) -> long {
     let u = 0;
     let i = 0;
     let want = character;
@@ -199,4 +202,4 @@ def from_lsp(text: str, ln: long, character: long) -> long {
 }
 
 export { Pos, SrcDoc, doc_of, doc_line, doc_u16, doc_line_end, doc_lines, line_bytes, line_bytes_from,
-    u16_len, to_lsp, src_line, from_lsp, doc_to_lsp };
+    u16_len, to_lsp, src_line, from_lsp, byte_column, doc_to_lsp };

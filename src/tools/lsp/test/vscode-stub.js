@@ -201,6 +201,10 @@ const real = {
     workspace: {
         getConfiguration: (section) => config.get(section),
         workspaceFolders: undefined,
+        createFileSystemWatcher: () => ({
+            onDidCreate: evt('created'), onDidChange: evt('changed'), onDidDelete: evt('deleted'),
+            dispose() {},
+        }),
         // The document events. Each is a real function because the library tests
         // for their existence before registering its feature, and the fallback
         // (a class) is truthy -- so without these it would register a feature it
@@ -251,15 +255,39 @@ const real = {
             return disposable;
         },
         registerDocumentSymbolProvider: () => disposable,
-        registerDocumentRangeSemanticTokensProvider: () => disposable,
-        registerReferenceProvider: () => disposable,
-        registerSignatureHelpProvider: () => disposable,
-        registerRenameProvider: () => disposable,
-        registerCodeActionsProvider: () => disposable,
-        registerWorkspaceSymbolProvider: () => disposable,
-        registerDocumentHighlightProvider: () => disposable,
+        registerDocumentRangeSemanticTokensProvider: () => {
+            calls.push('provider:DocumentRangeSemanticTokens');
+            return disposable;
+        },
+        registerReferenceProvider: (sel) => {
+            calls.push('register:ReferenceProvider(' + sel_lang(sel) + ')');
+            return disposable;
+        },
+        registerSignatureHelpProvider: (sel) => {
+            calls.push('register:SignatureHelpProvider(' + sel_lang(sel) + ')');
+            return disposable;
+        },
+        registerRenameProvider: () => {
+            calls.push('provider:Rename');
+            return disposable;
+        },
+        registerCodeActionsProvider: () => {
+            calls.push('provider:CodeActions');
+            return disposable;
+        },
+        registerWorkspaceSymbolProvider: () => {
+            calls.push('provider:WorkspaceSymbol');
+            return disposable;
+        },
+        registerDocumentHighlightProvider: (sel) => {
+            calls.push('register:DocumentHighlightProvider(' + sel_lang(sel) + ')');
+            return disposable;
+        },
         registerDocumentLinkProvider: () => disposable,
-        registerInlayHintsProvider: () => disposable,
+        registerInlayHintsProvider: () => {
+            calls.push('provider:InlayHints');
+            return disposable;
+        },
         registerImplementationProvider: () => disposable,
         registerTypeDefinitionProvider: () => disposable,
         registerDeclarationProvider: () => disposable,
@@ -277,7 +305,10 @@ const real = {
             dispose: () => undefined,
         }),
         registerDocumentFormattingEditProvider: () => disposable,
-        registerDocumentSemanticTokensProvider: () => disposable,
+        registerDocumentSemanticTokensProvider: () => {
+            calls.push('provider:DocumentSemanticTokens');
+            return disposable;
+        },
         // The hover and completion registrations used to be repeated HERE, as
         // bare no-ops, and a duplicate key in one object literal is not a merge:
         // the later one wins silently. So the recording versions added above
@@ -332,7 +363,7 @@ const real = {
     CompletionItem: Placeholder,
     CompletionItemKind: Placeholder,
     CodeAction: Placeholder,
-    CodeActionKind: Placeholder,
+    CodeActionKind: { QuickFix: { value: 'quickfix' }, RefactorRewrite: { value: 'refactor.rewrite' } },
     DocumentLink: Placeholder,
     Diagnostic: Placeholder,
     DiagnosticRelatedInformation: Placeholder,

@@ -1875,13 +1875,16 @@ def arr_lit_adopts_go(got: Type, want: Type, n: long) -> bool {
 
 let tci_keys: [long] = [];
 let tci_typs: [Type] = [];
+// A position is line * 65536 + column. A power-of-two bucket count
+// discarded every line bit, so aligned expressions all shared a bucket.
+const TCI_BUCKETS = 8191;
 let tci_bkts: [[long]] = [];
 
 def tci_reset() -> void {
     let keys: [long] = [];
     let typs: [Type] = [];
     let bkts: [[long]] = [];
-    for i in 0..1024 {
+    for i in 0..TCI_BUCKETS {
         let b: [long] = [];
         bkts += b;
     };
@@ -1984,7 +1987,7 @@ def tci_arguments(node: Call, args: [Type]) -> void {
 // One entry, unless the key is already there -- the FIRST type wins, as above.
 def tci_note_key(key: long, t: Type) -> void {
     if (len(tci_bkts) > 0) {
-        let bkt: [long] = tci_bkts[key % 1024];
+        let bkt: [long] = tci_bkts[key % TCI_BUCKETS];
         let seen = false;
         let i = 0;
         while (i < len(bkt)) {
@@ -2007,23 +2010,7 @@ def tci_note(node: Node, t: Type) -> void {
     if (tc_heap) { tch_note(node, t) };
     if (len(tci_bkts) > 0) {
         if (node.line > 0 && node.col >= 0) {
-            let key = node.line * 65536 + node.col;
-            let bkt: [long] = tci_bkts[key % 1024];
-            // FIRST wins. An expression is checked more than once when it is a
-            // function literal's value (the checker infers, then re-checks with
-            // the return type known), and the first type is the one the source
-            // says rather than the one the second pass settled on.
-            let seen = false;
-            let i = 0;
-            while (i < len(bkt)) {
-                if (tci_keys[bkt[i]] == key) { seen = true; i = len(bkt); }
-                else { i++; };
-            };
-            if (!seen) {
-                tci_keys += key;
-                tci_typs += t;
-                bkt += len(tci_keys) - 1;
-            };
+            tci_note_key(node.line * 65536 + node.col, t);
         };
         let nk = node.k;
         if (nk == K.decl) {
@@ -2048,7 +2035,7 @@ def expr_type(line: long, col: long) -> Type {
     let found: Type = t_unk();
     if (len(tci_bkts) > 0) {
         let key = line * 65536 + col;
-        let bkt: [long] = tci_bkts[key % 1024];
+        let bkt: [long] = tci_bkts[key % TCI_BUCKETS];
         let i = 0;
         while (i < len(bkt)) {
             if (tci_keys[bkt[i]] == key) { found = tci_typs[bkt[i]]; i = len(bkt); }
@@ -5671,7 +5658,7 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
     // the inferred-return table is made when first written (inf_reset)
     let nobkts: [[long]] = [];
     inf_bkts = nobkts;
-    // Only when it is on: emptying 1024 buckets on every compile of every
+    // Only when it is on: emptying the editor buckets on every compile of every
     // program would be a cost paid for a feature no compiler run uses.
     if (tc_index && !tc_heap) { tci_reset(); };
     tc_ixn = 0;

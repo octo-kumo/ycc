@@ -316,9 +316,11 @@ def method_name_span(sps: [Span], src: str, i: long) -> long {
 }
 
 def index_src(src: str, path: str) -> FileIdx {
+    index_spans(src, path, scan.scan(src))
+}
+
+def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
     let d = pos.doc_of(src);
-    let r = scan.scan_full(src);
-    let sps = r.spans;
     let decls: [IdxDecl] = [];
     let imports: { str => ImportSpec } = {};
     // the stack of open scopes, each a packed position
@@ -699,7 +701,7 @@ def in_params(sps: [Span], src: str, i: long) -> bool {
 
 export {
     D_DEF, D_LET, D_CONST, D_PARAM, D_TYPE, D_IMPORT, D_SELF, D_SELECTED, D_METHOD, method_name_span,
-    IdxDecl, FileIdx, index_src, doc_above, trim_both, is_nameish,
+    IdxDecl, FileIdx, index_src, index_spans, doc_above, trim_both, is_nameish,
     header_text, annotation_text, param_detail, colon_tail, scope_end, scope_end_map,
     in_params, scan_word, pos_key
 };

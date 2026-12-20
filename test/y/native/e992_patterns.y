@@ -1,3 +1,4 @@
+// expect-error: some pattern already covered
 // expect-error: record pattern already covered
 // expect-error: duplicate literal pattern
 type A = { x: long, y: long };
@@ -11,3 +12,5 @@ def f(t: A | B) {
     };
 }
 print(match 1 { 1 => 1, 0x1 => 2, _ => 3 });
+let opt: long? = some(1);
+print(match opt { some(a) => a, some(b) => b, none => 0 });

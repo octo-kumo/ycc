@@ -25,7 +25,7 @@ good import still checks: 1 (unused variable 'spare')
 by-name import: 0
 aliased imports: 0
 1:10 module does not export 'absent'
-readline: 0
+readline lifetime: true
 empty: 0
 blank: 0
 overlay merged: 0

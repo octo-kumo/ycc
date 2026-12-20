@@ -1,4 +1,61 @@
-# LSP.md — a language server for Y, and the VS Code extension
+# Y editor support
+
+The compiler provides `ycc lsp` over stdio and `ycc fmt` for files, directories
+and stdin. See the [VS Code guide](vscode-y-lang/README.md) for installation,
+commands and settings. GitHub releases include the VSIX and its checksum.
+
+## Current implementation
+
+- `src/y/ycc.y` selects a command and loads the bundled std pack.
+  `src/y/format.y` and the server both call `src/y/lsp/fmt.y`.
+- `src/y/lsp/server.y` owns stdio framing and process isolation on Linux.
+  The supervisor applies incremental UTF-16 changes in order and keeps the
+  latest complete text and version per open URI. A replacement worker starts
+  from these snapshots, including unsaved imports. Workers retire after 64
+  messages or when reported resident memory exceeds 512 MiB.
+- `scan.y` and `diag.y` reuse unchanged token prefixes through the last
+  safe semicolon, both in the editor buffer and in the compiler's spliced
+  program. The worker keeps per-file scope and workspace indexes across
+  unrelated edits. The compiler's expression and receiver tables belong to
+  one active document. Edits that preserve code tokens and their coordinates
+  can reuse those tables. Switching compilation units or changing code in
+  the unit still requires a fresh parse and type check.
+- `diag.y` uses the check-only path in `native.emit_program`, including
+  escape and lifetime analysis. The editor requests lint even on type errors.
+  An isolated child returns diagnostics and the resolved dependencies, so
+  changing an open import also refreshes its open callers. A nearby
+  `.ycontext` can name a shared entry file.
+- `workspace.y` lazily indexes top-level declarations and imports in the
+  initial workspace folders, falling back to the root URI or server root.
+  Search is a case-insensitive substring match. Directory traversal skips
+  hidden entries, symlinks, node_modules, target, build and dist. Open buffers
+  override disk. The VS Code client watches Y sources and `.ycontext` files.
+- `bindings.y` uses compiler binding identities for highlights, references
+  and rename. It follows reverse import edges, checking unopened candidate
+  callers in isolated children with meta expansion off. A declaration's
+  file, line and byte column identify it across programs. Ambiguous or
+  unverifiable renames can be refused. The client receives a workspace edit
+  and decides whether to apply it.
+- `features.y` supplies full and range semantic tokens, inferred type and
+  literal argument hints, unused binding and import fixes, and a refactoring
+  to insert an inferred type. VS Code keeps TextMate syntax as a fallback.
+  `assist.y` handles signature help on incomplete calls.
+
+## Verification
+
+Use `make dev SUITES=lsp` for unit fixtures and `make lsp-ext lsp-e2e` for
+the packed compiler, JSON-RPC client and extension activation tests. The
+release workflow also exercises the extracted VSIX against the release binary.
+The activation check uses the real language client with a stub VS Code host.
+
+## Historical design and measurements
+
+The original design below records the standalone server and its milestones.
+Paths under `src/tools/lsp/` for the server modules now live in `src/y/lsp/`.
+The build, command, memory model and protocol details above supersede the
+historical text.
+
+## Original standalone language server
 
 **Status: built and running; §12's milestone table is the authority.** `yserve`
 exists, is driven by a VS Code extension in `vscode-y-lang/`, and is tested as a

@@ -89,7 +89,11 @@ def read_frame(r: In, fd: long) -> str? {
 // The value of `name` from a header line, or "".
 def header_value(line: str, name: str) -> str {
     let n = len(name);
-    if (len(line) <= n || line[n] != ':' || line[:n].lower() != name.lower()) { return ""; };
+    if (len(line) <= n || line[n] != ':') { return ""; };
+    for i in 0..n {
+        let c = line[i];
+        if c != name[i] && !(c >= 65 && c <= 90 && c + 32 == name[i]) { return "" }
+    }
     let start = n + 1;
     while (start < len(line) && line[start] == ' ') { start++; };
     line[start:]

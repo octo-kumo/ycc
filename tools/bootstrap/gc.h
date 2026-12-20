@@ -21,7 +21,7 @@ static void cg_gc_init(void) {
     if(!initialized){GC_init();GC_set_warn_proc(cg_gc_warning);GC_set_max_heap_size((size_t)2600*1024*1024);initialized=1;}
 }
 static void *cg_gc_check(void *p) {
-    if(!p){fputs("runtime error: out of memory\n",stdout);exit(1);}return p;
+    if(!p){fputs("runtime error: out of memory\n",stderr);exit(1);}return p;
 }
 static void *cg_gc_malloc(size_t n) { cg_gc_init();return cg_gc_check(GC_malloc(n?n:1)); }
 static void *cg_gc_calloc(size_t n,size_t size) {

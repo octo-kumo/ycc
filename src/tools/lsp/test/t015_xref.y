@@ -17,10 +17,10 @@
 // fields resolve after a dot. Neither is reachable from a name.
 
 import json;
-import serve from "../serve.y";
-import dispatch from "../dispatch.y";
-import diag from "../diag.y";
-import xref from "../xref.y";
+import serve from "../../../y/lsp/serve.y";
+import dispatch from "../../../y/lsp/dispatch.y";
+import diag from "../../../y/lsp/diag.y";
+import xref from "../../../y/lsp/xref.y";
 // scan.repair, parse_program, tokenize, strip_ns, rename_program_x,
 // native_resolve_x and fs.* are all reachable bare: diag's path imports flatten.
 

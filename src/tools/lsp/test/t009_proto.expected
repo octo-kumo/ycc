@@ -1,9 +1,9 @@
 initialize id 1
-textDocumentSync.change = 1
+textDocumentSync.change = 2
 openClose = true
 documentFormattingProvider = true
-advertised: documentFormattingProvider, documentSymbolProvider, textDocumentSync, definitionProvider, hoverProvider, completionProvider
-exactly the six it implements: true
+advertised: documentFormattingProvider, documentSymbolProvider, textDocumentSync, definitionProvider, hoverProvider, completionProvider, signatureHelpProvider, referencesProvider, documentHighlightProvider, workspaceSymbolProvider, semanticTokensProvider, inlayHintProvider, renameProvider, codeActionProvider
+exactly the advertised set: true
 string id abc-1 is_json_string=true
 didOpen is a notification: true
 but it published: true

@@ -16,10 +16,10 @@
 // Each case below prints the line:column it resolved to, or "none", so a
 // regression names itself.
 
-import scan from "../scan.y";
-import scope from "../scope.y";
-import nav from "../nav.y";
-import pos from "../pos.y";
+import scan from "../../../y/lsp/scan.y";
+import scope from "../../../y/lsp/scope.y";
+import nav from "../../../y/lsp/nav.y";
+import pos from "../../../y/lsp/pos.y";
 
 // The source under test. Line numbers in the comments are 0-based, as an LSP
 // position is.

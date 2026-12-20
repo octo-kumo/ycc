@@ -117,6 +117,8 @@ AST/type/IR/dispatch references live in
 ycc [OPTIONS] FILE
 ycc run [OPTIONS] FILE [-- ARG...]
 ycc check [OPTIONS] FILE
+ycc fmt [--check] FILE|DIR...
+ycc lsp [--stdio] [--root DIR] [-W] [--std=source]
 ycc build [OPTIONS] [DIR]
 ycc vendor [DIR]
 ```
@@ -159,6 +161,16 @@ http = { git = "https://example.com/http.git", rev = "v1" }
 source, the compiler, or an interface it depends on changes. Git dependencies
 are pinned in `y.lock`; `ycc vendor` copies them into `vendor/`.
 `ycc build --target=web` writes a deployable site.
+
+Run `ycc fmt src` to format Y files recursively in place, `ycc fmt --check src`
+to list differences without writing, or `ycc fmt -` to format stdin to stdout.
+The formatter refuses lexical errors and meta blocks.
+
+For editor support on Linux, install `y-lang.vsix` from the same GitHub release
+and put `ycc` on PATH. The [VS Code extension](src/tools/lsp/vscode-y-lang/README.md)
+starts `ycc lsp`. Other editors can use that command over stdio. The server
+accepts incremental edits and provides workspace symbol search, semantic
+highlighting, inlay hints, cross-file references, rename and code actions.
 
 Run `ycc check FILE` to get the compiler's type, lifetime and lint diagnostics
 without an executable. Add `--diagnostics=json` for JSON Lines on stderr with
@@ -228,7 +240,8 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | `src/y/std/` | the standard library (`fs`, `net`, `http`, `tls`, `json`, `regex`, `gui`, `tui`, `math`, …) |
 | `src/web/` | the JavaScript host for `--target=web` |
 | `src/c/`, `bootstrap/`, `tools/bootstrap/` | the generated C seed and its runtime (`PORTING.md`) |
-| `src/tools/lsp/` | `yserve`, the language server, and the VS Code extension |
+| `src/y/lsp/` | Integrated language server and formatter |
+| `src/tools/lsp/` | VS Code extension and editor tests |
 | `src/tools/ytest/` | `ytest`: the test framework, every suite and tool |
 | `os/` | Y-OS: kernel modules, userland, filesystem builder |
 | `docs/` | the manual (LaTeX), `TARGETS.md` (target ABIs) and `compiler/` (the compiler tour) |

@@ -14,8 +14,8 @@
 // column the buffer does not have is a visible failure rather than a silent pass.
 
 import json;
-import serve from "../serve.y";
-import dispatch from "../dispatch.y";
+import serve from "../../../y/lsp/serve.y";
+import dispatch from "../../../y/lsp/dispatch.y";
 
 const URI = "file:///tmp/ylsp/t016.y";
 

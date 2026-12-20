@@ -40,8 +40,8 @@
 // resolves to a top-level declaration is answered, because that is what the
 // splicer did to it; but nothing here infers which module the user meant when
 // the text does not say.
-import tags from "../../y/tags.y";
-import parser from "../../y/parser.y";
+import tags from "../tags.y";
+import parser from "../parser.y";
 
 // A top-level declaration, as the renamer left it. `line` is a line of the
 // SPLICED program, which `diag.file_of` turns into a file and a line in it.
@@ -160,7 +160,7 @@ def tops_pairs(x: XRef) -> [str] {
         let got = x.tops[k];
         if (is_some(got)) {
             let t: Top = got !;
-            if (!is_ambiguous(x, t.orig) && !in_list(out, t.orig)) {
+            if (!is_ambiguous(x, t.orig)) {
                 out += t.orig + "\t" + t.line as str;
             };
         };

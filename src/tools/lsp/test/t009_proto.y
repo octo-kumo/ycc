@@ -9,11 +9,11 @@
 import env;
 import io;
 import json;
-import pos from "../pos.y";
-import diag from "../diag.y";
-import serve from "../serve.y";
-import dispatch from "../dispatch.y";
-import yserve from "../yserve.y";
+import pos from "../../../y/lsp/pos.y";
+import diag from "../../../y/lsp/diag.y";
+import serve from "../../../y/lsp/serve.y";
+import dispatch from "../../../y/lsp/dispatch.y";
+import server from "../../../y/lsp/server.y";
 
 const HERE = "src/tools/lsp/test";
 
@@ -53,19 +53,19 @@ def want_format(id: long, uri: str) -> str {
     "{\"jsonrpc\":\"2.0\",\"id\":" + id as str + ",\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":" + jlit(uri) + "},\"options\":{\"tabSize\":4,\"insertSpaces\":true}}}"
 }
 
-// Deliver one message the way yserve.y does: the parent updates its own state
+// Deliver one message the way server.y does: the parent updates its own state
 // FIRST, then a child builds the reply. Doing it in the other order, or in one
 // step, tests a server that does not exist -- fork{} gives the child a COPY, so
 // a store written only in the child is empty again for the next message. That
 // split is the whole reason dispatch.apply_state is separate from handle_one.
 // The frames it produced, concatenated -- which is what a caller wants when it
-// is only reading one reply. yserve writes them separately (one header each);
+// is only reading one reply. server writes them separately (one header each);
 // this is a test convenience, and it is only safe because every fixture here
 // either sends one message or parses the result as a single value.
 def deliver(st: State, msg: str) -> str {
     dispatch.apply_state(st, msg);
     let out = "";
-    foreach (f in yserve.handle_one(st, msg)) { out += f; }
+    foreach (f in server.handle_one(st, msg)) { out += f; }
     out
 }
 
@@ -73,7 +73,7 @@ def deliver(st: State, msg: str) -> str {
 // one and the count is the thing under test.
 def frames_of(st: State, msg: str) -> [str] {
     dispatch.apply_state(st, msg);
-    yserve.handle_one(st, msg)
+    server.handle_one(st, msg)
 }
 
 // A state that has been INITIALIZED. Every request other than initialize and
@@ -127,12 +127,14 @@ print("documentFormattingProvider = " + bfield(tcaps, "documentFormattingProvide
 // definitionProvider, hoverProvider and completionProvider; each is answered in
 // serve.do_* and pinned by t013_m4.
 let want: [str] = ["documentFormattingProvider", "documentSymbolProvider",
-                   "textDocumentSync", "definitionProvider", "hoverProvider", "completionProvider"];
+                   "textDocumentSync", "definitionProvider", "hoverProvider", "completionProvider",
+                   "signatureHelpProvider", "referencesProvider", "documentHighlightProvider",
+                   "workspaceSymbolProvider", "semanticTokensProvider", "inlayHintProvider", "renameProvider", "codeActionProvider"];
 let seen: [str] = [];
 foreach (w in want) { if (members_has(tcaps, w)) { seen += w; } }
 print("advertised: " + join(seen, ", "));
-print("exactly the six it implements: " + (
-    len(seen) == 6 && len(serve.members_of(tcaps)) == 6) as str);
+print("exactly the advertised set: " + (
+    len(seen) == len(want) && len(serve.members_of(tcaps)) == len(want)) as str);
 
 // A string id must come back as a string, not a number: an id is an opaque
 // token, and coercing it makes the reply unmatchable.
@@ -272,14 +274,14 @@ print("didClose forgets the document: " + !serve.doc_has(st2, "file:///t/d.y") a
 // A formatting request for a closed document must not resurrect it: no
 // document, no edits, and no crash on the unwrap.
 let fcl = deliver(st2, want_format(9, "file:///t/d.y"));
-print("format a closed doc: " + (index_of(fcl, "\"edits\":[]") >= 0) as str);
+print("format a closed doc: " + (index_of(fcl, "\"result\":[]") >= 0) as str);
 
 // ── formatting ──────────────────────────────────────────────────────────
 let st3 = fresh();
 let messy = "def f( ) -> long {\nlet x=1;\n     return   2 ;\n}\n";
 deliver(st3, did_open("file:///t/e.y", messy, 1));
 let fm = deliver(st3, want_format(5, "file:///t/e.y"));
-let edits = items_own(field(field(parsed(fm), "result"), "edits"));
+let edits = items_own(field(parsed(fm), "result"));
 print("one edit: " + (len(edits) == 1) as str);
 if (len(edits) == 1) {
     let nt = sfield(edits[0], "newText");
@@ -288,11 +290,11 @@ if (len(edits) == 1) {
     // proposes, the client applies. Idempotence only shows once the client has
     // sent the formatted text back, which is what an editor does.
     let fm2 = deliver(st3, want_format(6, "file:///t/e.y"));
-    let e2 = items_own(field(field(parsed(fm2), "result"), "edits"));
+    let e2 = items_own(field(parsed(fm2), "result"));
     print("same request twice gives the same edit: " + (len(e2) == 1) as str);
     deliver(st3, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"file:///t/e.y\",\"version\":2},\"contentChanges\":[{\"text\":" + jlit(nt) + "}]}}");
     let fm3 = deliver(st3, want_format(8, "file:///t/e.y"));
-    let e3 = items_own(field(field(parsed(fm3), "result"), "edits"));
+    let e3 = items_own(field(parsed(fm3), "result"));
     // No edits for an already-formatted buffer: an editor may treat an empty
     // edit list as a reason to re-derive its undo history, and losing undo for
     // a no-op format is worse than doing nothing.
@@ -303,7 +305,7 @@ if (len(edits) == 1) {
 let broken = "let s = \"unterminated\nlet y = 1;\n";
 deliver(st3, did_open("file:///t/f.y", broken, 1));
 let fb = deliver(st3, want_format(7, "file:///t/f.y"));
-let eb = items_own(field(field(parsed(fb), "result"), "edits"));
+let eb = items_own(field(parsed(fb), "result"));
 print("unlexable buffer gets no edits: " + (len(eb) == 0) as str);
 
 // ── errors from the protocol layer ──────────────────────────────────────
@@ -328,7 +330,7 @@ print("before initialize -> " + lfield(field(e5, "error"), "code") as str + " (w
 // ... and initialize is the way out of it: the same request then works.
 deliver(stn, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}");
 let e5b = deliver(stn, want_format(2, "file:///t/a.y"));
-print("after initialize -> " + (index_of(e5b, "\"edits\"") >= 0) as str);
+print("after initialize -> " + (index_of(e5b, "\"result\"") >= 0) as str);
 
 // ── uri decoding ────────────────────────────────────────────────────────
 print("plain      [" + serve.uri_path("file:///tmp/a.y") + "]");
@@ -352,7 +354,7 @@ print("exit sets the flag: " + sts.exiting as str);
 let stm = fresh();
 let junk = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":42,\"text\":[],\"version\":\"x\"}}}";
 print("junk didOpen silent: " + (deliver(stm, junk) == "") as str);
-print("server still usable: " + (index_of(deliver(stm, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}"), "yserve") >= 0) as str);
+print("server still usable: " + (index_of(deliver(stm, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}"), "ycc") >= 0) as str);
 
 // A URI with a percent escape in the PATH must survive into the diagnostics
 // label, since that is what the client matches against its own document list.

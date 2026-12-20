@@ -8,6 +8,11 @@ type Dfl = { name: str, params: [str], vals: [Node] };
 let arg_signatures: [Dfl] = [];
 let arg_index = parser.nameix_new(8);
 let arg_editor = false;
+let arg_hints: { long => str } = {};
+
+def arg_hint(line: long, col: long) -> str {
+    arg_hints[line * 65536 + col] ?? ""
+};
 let arg_labels: { long => [long] } = {};
 let arg_label_sites: { long => bool } = {};
 let arg_no_sites: [long] = [];
@@ -16,6 +21,7 @@ def arg_begin(imports: [Dfl], editor: bool) -> void {
     arg_index = parser.nameix_new(64);
     arg_signatures = [];
     arg_editor = editor;
+    if editor { arg_hints = {} }
     arg_labels = {};
     arg_label_sites = {};
     foreach (d in imports) { arg_register(d); };
@@ -125,6 +131,17 @@ def bind_call(node: Call, name: str) -> Node {
     let at = parser.nameix_get(arg_index, name);
     if (at >= 0) {
         let d = arg_signatures[at];
+        // A literal carries no name of its own. Record the parameter
+        // before defaults are inserted or arguments are reordered.
+        if arg_editor {
+            for i in 0..len(node.args) {
+                if i >= len(d.params) || (i < len(node.names) && node.names[i] != "") { break }
+                let a = node.args[i];
+                if a.k in [K.num, K.bool, K.str, K.char, K.bigint] {
+                    arg_hints[a.line * 65536 + a.col] = d.params[i]
+                }
+            }
+        }
         if (len(node.names) == 0 && len(d.vals) == 0) { return node; };
         return bind_parameters(node, d.params, d.vals);
     };
@@ -135,4 +152,4 @@ def bind_call(node: Call, name: str) -> Node {
     node
 };
 
-export { arg_begin, arg_register, bind_call, bind_parameters, arg_sites, arg_is_label, Dfl };
+export { arg_hint, arg_begin, arg_register, bind_call, bind_parameters, arg_sites, arg_is_label, Dfl };

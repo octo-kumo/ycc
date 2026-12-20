@@ -4,15 +4,16 @@
 // imports it in the same place, for the same reason -- a path import is
 // flattened, so the binding has to exist before the reader is compiled.
 import io;
-import wintgt from "../../y/target.y";
-import tags from "../../y/tags.y";
-import lexer from "../../y/lexer.y";
-import types from "../../y/types.y";
-import rename from "../../y/rename.y";
-import lint from "../../y/lint.y";
-import native from "../../y/native.y";
-import metapass from "../../y/meta.y";
-import tov from "../../y/target_overlay.y";
+import hostos from "../host_linux.y";
+import wintgt from "../target.y";
+import tags from "../tags.y";
+import lexer from "../lexer.y";
+import types from "../types.y";
+import rename from "../rename.y";
+import lint from "../lint.y";
+import native from "../native.y";
+import metapass from "../meta.y";
+import tov from "../target_overlay.y";
 import json;
 import path;
 import scan from "./scan.y";
@@ -26,6 +27,39 @@ type Finding = { msg: str, line: long, col: long, kind: long, file: str, code: s
 
 const SEV_ERROR = 1;
 const SEV_WARNING = 2;
+
+// Compiler tokens of the last resolved program, including spliced imports.
+// The parser consumes tokens without mutating them. An unchanged prefix can
+// be reused up to a real semicolon, even if a later edit changes line counts.
+// Synthetic f-string tokens have end == 0 and cannot be restart points.
+type ProgramCache = { text: str, tokens: [Tok], reused: long, dependencies: [str] };
+
+def program_cache() -> ProgramCache { { text: "", tokens: [], reused: 0, dependencies: [] } }
+
+def program_tokens(cache: ProgramCache, text: str) -> [Tok] {
+    let common = scan.common_prefix(cache.text, text);
+    let keep = 0;
+    for i in 0..len(cache.tokens) {
+        let tok = cache.tokens[i];
+        if tok.end > common { break }
+        if tok.end > 0 && tok.t == K.punct && tok.v == ";" { keep = i + 1 }
+    }
+    let tokens = cache.tokens[:keep];
+    if keep == 0 { tokens = lexer.tokenize(text) }
+    else {
+        let last = tokens[keep - 1];
+        for t in lexer.tokenize(text[last.end:]) {
+            if t.line == 1 { t.col += last.col }
+            t.line += last.line - 1;
+            if t.end > 0 { t.off += last.end; t.end += last.end }
+            tokens += t
+        }
+    }
+    cache.text = text;
+    cache.tokens = tokens;
+    cache.reused = keep;
+    tokens
+}
 
 // Use the compiler's own bindings for readline and qualified library names.
 def externs_for(su: [Unit], snames: [str]) -> [Sym] {
@@ -76,7 +110,7 @@ def missing_imports(text: str, dir: str, path: str) -> [Finding] {
         let spec = im.spec;
         if (spec.path != "") {
             let target = if (spec.path.starts_with("/")) { spec.path } else { dir + "/" + spec.path };
-            if (!fs.exists(target)) { msg = "cannot open import '" + spec.path + "'"; };
+            if (source_read(target) == none) { msg = "cannot open import '" + spec.path + "'"; };
         } else if (native.std_lib_index(spec.name) < 0) {
             if (spec.standard) { msg = "unknown standard module '" + spec.name + "'"; }
             else if (native.std_resolve(spec.name, dir) == "") { msg = "cannot find module '" + spec.name + "'"; };
@@ -129,7 +163,7 @@ def document_resolve(src: str, dir: str, file: str, pack: str) -> Resolved {
     if (entry != "" && entry != source_path(file)) {
         set_source_overlay(file, src);
         metapass.meta_begin();
-        let nr = native_resolve_x(io.text_option(fs.read_text(entry))!, path.dirname(entry), 0, entry);
+        let nr = native_resolve_x(source_read(entry)!, path.dirname(entry), 0, entry);
         metapass.mg_set(false);
         set_source_overlay("", "");
         if (document_file(nr.origin, file) >= 0) {
@@ -154,7 +188,7 @@ def document_resolve(src: str, dir: str, file: str, pack: str) -> Resolved {
 //             resolve its imports
 //   pack      the std pack, or "" to compile the std units from source
 //   wlevel    0 or 1, as `ycc --warnings=extra`
-def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Finding] {
+def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long, cache: ProgramCache) -> [Finding] {
     let out: [Finding] = [];
 
     // The buffer is scanned and its imports resolved BEFORE the compiler sees
@@ -193,13 +227,8 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
     }
 
     let nr = document_resolve(src, dir, path, pack);
+    cache.dependencies = nr.origin.files;
     let su = std_units(nr.std, pack);
-    // Prepare library type aliases for strip_ns. The lexical resolver also
-    // receives the package names and the default arguments declared by
-    // those libraries.
-    let xt = unit_externs(su, nr.std, [], nr.pkgs);
-    unit_prep(xt);
-
     // nr.src is the SPLICED text: this document with every import inlined ahead
     // of it. That is what has to be parsed -- parsing the buffer on its own
     // would make every imported name undefined and attribute the whole program
@@ -208,26 +237,21 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
     // on it just the same. Only the first repair's findings are reported: those
     // are in the user's buffer, at positions they can see.
     let rp2 = scan.repair(nr.src);
-    let toks = lexer.tokenize(rp2.text);
+    let toks = program_tokens(cache, rp2.text);
     let ast = native.parse_resolved(toks, nr);
 
-    // strip_ns + rename are the two passes compile_unit runs before the
-    // checker; both are exported, so the pipeline can be driven directly.
-    let ast2 = strip_ns(ast, nr.imports) as Block;
-    let ast3 = rename.rename_program_x(ast2, xt.dfl, nr.origin.file, nr.origin.mods, nr.imports, xt.pkgs);
-
-    let errors = types.check_program(ast3, xt.ext);
-    // Generated lines use the same lint policy as a command-line compile.
-    let warnings = lint.lint_unit(ast, ast3, nr.origin.file, nr.origin.mods, wlevel, nr.ogen, native.unused_imports(), false);
+    // Use the same check-only pipeline as ycc check, including escape and
+    // lifetime analysis. Also lint partially typed programs for editor feedback.
+    let checked = native.emit_program(ast, nr, false, wlevel, su, [], true, true);
 
     // The checker's and the linter's lines are SPLICED lines; a Finding's are the
     // line in the file it names. See line_in_file.
     let o = nr.origin;
-    foreach (e in errors) {
+    foreach (e in checked.errors) {
         let pos = origin_position(o, e.line);
         out += { msg: e.msg, line: pos.line, col: e.col, kind: SEV_ERROR, file: pos.file, code: e.code };
     }
-    foreach (w in warnings) {
+    foreach (w in checked.warnings) {
         let pos = origin_position(o, w.line);
         out += { msg: w.msg, line: pos.line, col: w.col, kind: SEV_WARNING, file: pos.file, code: w.code };
     }
@@ -238,8 +262,10 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Fi
 // child and turn its output into a finding rather than losing the notification.
 const FINDING_FRAME = "\nYLSFINDINGS1\n";
 
-def finding_text(findings: [Finding]) -> str {
-    let rows: [json.Val] = [];
+def finding_text(findings: [Finding], dependencies: [str]) -> str {
+    let files: [json.Val] = [];
+    for file in dependencies { files += json.str(file) }
+    let rows: [json.Val] = [json.array(files)];
     foreach (f in findings) {
         rows += json.array([json.str(f.msg), json.num(f.line), json.num(f.col), json.num(f.kind), json.str(f.file), json.str(f.code)]);
     };
@@ -247,21 +273,26 @@ def finding_text(findings: [Finding]) -> str {
 };
 
 def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Finding] {
-    let pf: [long; 1] = [0];
-    if (syscall(22, &pf[0]) != 0) {
+    diagnose_cached(text, dir, path, pack, wlevel, program_cache())
+}
+
+def diagnose_cached(text: str, dir: str, path: str, pack: str, wlevel: long, cache: ProgramCache) -> [Finding] {
+    cache.dependencies = [];
+    let pipe = metapass.pipe_fds();
+    if (!pipe.ok) {
         return [{ msg: "cannot create diagnostic pipe", line: 1, col: 1, kind: SEV_ERROR, file: path, code: "Y108" }];
     };
-    let rfd = pf[0] & 0xffffffff;
-    let wfd = pf[0] >>> 32;
-    let pid = syscall(57);
+    let rfd = pipe.rfd;
+    let wfd = pipe.wfd;
+    let pid = syscall(hostos.nr(57), 17, 0, 0, 0, 0);
     if (pid == 0) {
         fs.close(fs.from_fd(rfd));
-        syscall(33, wfd, 1);
-        syscall(33, wfd, 2);
+        syscall(hostos.nr(33), wfd, 1, 0);
+        syscall(hostos.nr(33), wfd, 2, 0);
         if (wfd != 1) { fs.close(fs.from_fd(wfd)); };
-        let findings = diagnose_raw(text, dir, path, pack, wlevel);
-        fs.write_all(fs.from_fd(1), bytes(FINDING_FRAME + finding_text(findings)));
-        syscall(231, 0);
+        let findings = diagnose_raw(text, dir, path, pack, wlevel, cache);
+        fs.write_all(fs.from_fd(1), bytes(FINDING_FRAME + finding_text(findings, cache.dependencies)));
+        exit(0);
     };
     fs.close(fs.from_fd(wfd));
     let input = fs.from_fd(rfd);
@@ -273,7 +304,9 @@ def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Findin
     if (status == 0 && start >= 0) {
         if let json.Document doc = json.parse(output[start + len(FINDING_FRAME):]) {
             let findings: [Finding] = [];
-            foreach (row in json.as_arr(doc.value)!) {
+            let rows = json.as_arr(doc.value)!;
+            for file in json.as_arr(rows[0])! { cache.dependencies += source_path(json.as_str(file)!) }
+            foreach (row in rows[1:]) {
                 let fields = json.as_arr(row)!;
                 findings += { msg: json.as_str(fields[0])!, line: json.as_long(fields[1])!,
                     col: json.as_long(fields[2])!, kind: json.as_long(fields[3])!, file: json.as_str(fields[4])!, code: json.as_str(fields[5])! };
@@ -321,7 +354,35 @@ def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Findin
 //
 // The units come from the SAME `std_units(nr.std, pack)` call the checker needs,
 // so this is the list that was loaded anyway rather than a second load.
-type Prepared = { names: [str], lines: { str => long }, files: { str => str }, mine: [long], units: [Unit], self_path: str, methods: { str => long } };
+type Prepared = { origin: Origin, sites: [BindingSite], names: [str], lines: { str => long }, files: { str => str }, mine: [long], units: [Unit], self_path: str, methods: { str => long } };
+
+// The parser puts a loop node at its keyword. Map the associated
+// declaration to the identifier, and add receiver calls chosen by types.
+def editor_sites(tokens: [Tok]) -> [BindingSite] {
+    let sites = rename.rn_occurrences();
+    let loops: { long => Tok } = {};
+    for i in 0..len(tokens) {
+        let tok = tokens[i];
+        if tok.t == K.kw && (tok.v == "for" || tok.v == "foreach") {
+            let j = i + (if tok.v == "for" { 1 } else { 2 });
+            if j + 1 < len(tokens) && tokens[j].t == K.id && tokens[j + 1].v == "in" {
+                loops[tok.line * 65536 + tok.col] = tokens[j]
+            }
+        }
+        if tok.t == K.id && i > 0 && tokens[i - 1].v == "." {
+            let method = method_at(tok.line, tok.col);
+            if method != "" { sites += { binding: method, line: tok.line, col: tok.col, declaration: false } }
+        }
+    }
+    for i in 0..len(sites) {
+        let s = sites[i];
+        if !s.declaration { continue }
+        if let some(name) = loops[s.line * 65536 + s.col] {
+            sites[i] = { ...s, line: name.line, col: name.col }
+        }
+    }
+    sites
+}
 
 // The prepared index for `text`, or none when it cannot be resolved -- a missing
 // import, an unterminated literal, a path that does not exist. None is the
@@ -337,7 +398,11 @@ type Prepared = { names: [str], lines: { str => long }, files: { str => str }, m
 // nothing, because there was no type to show. The diagnostics path was right all
 // along -- `diagnose` has always passed the real `externs_for(su, nr.std)` -- so
 // the two disagreed about the same buffer, which is worse than either being wrong.
-def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
+def xref_for(text: str, dir: str, path: str, pack: str, background: bool = false) -> Prepared? {
+    prepare_cached(text, dir, path, pack, program_cache(), background)
+}
+
+def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCache, background: bool = false) -> Prepared? {
     let out: Prepared? = none;
     let rp = scan.repair(text);
     if (len(rp.bad) == 0) {
@@ -350,7 +415,10 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
         // reports it and this answers none -- a program that does not lex has no
         // scope to ask about.
         if (!missing_import_here(text, dir)) {
-            let nr = document_resolve(rp.text, dir, path, pack);
+            // Reverse searches inspect unopened programs in a child.
+            // Do not execute their generators or implicitly load a context.
+            let nr = if background { native_resolve_x(rp.text, dir, 0, path) }
+                else { document_resolve(rp.text, dir, path, pack) };
             // nr.src, the SPLICED text -- NOT rp.text. Parsing the buffer on its
             // own leaves every imported name undefined and yields a tree of one
             // file's declarations, while the origin map below indexes the spliced
@@ -358,22 +426,23 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
             // whichever module's lines happen to sit at that number. That is what
             // the first version of this did, and it produced exactly one name,
             // attributed to the wrong file.
-            let ast = native.parse_resolved(lexer.tokenize(nr.src), nr);
+            let ast = native.parse_resolved(program_tokens(cache, nr.src), nr);
             // the units first, and the front half as diagnose runs it
             let units = std_units(nr.std, pack);
             let xt = unit_externs(units, nr.std, [], nr.pkgs);
             unit_prep(xt);
             import_begin(nr.origin.scope, nr.origin.file, nr.origin.mods, nr.origin.files, nr.origin.line);
             let ast2 = strip_ns(ast, nr.imports) as Block;
-            // rename_program_x2, not rename_program_x, and only the tree is read
-            // back. The second half of its answer -- the def site of every
-            // binding, including the locals and parameters no LSP table has -- is
-            // not consumed here, and LSP.md 9.2 says why with the measurement:
-            // the cross-file definition path still re-reads the target file to get
-            // its declaration's SIGNATURE and doc comment, which a position does
-            // not carry, so a column the server already had is all the map would
-            // save. Binding it to a name would only have made the compiler warn.
+            // Collect binding sites in addition to the renamed tree.
             let ast3: Block = rename.rename_program_x2(ast2, xt.dfl, nr.origin.file, nr.origin.mods, nr.imports, xt.pkgs).ast;
+            type_index_on();
+            let _ = check_program(ast3, xt.ext);
+            type_index_off();
+            let sites = editor_sites(cache.tokens);
+            if background {
+                return some({ origin: nr.origin, sites: sites, names: [], lines: {},
+                    files: {}, mine: [], units: [], self_path: path, methods: {} })
+            }
             let x = xref.tops_of(ast3);
             // Method lookup chose a specific declaration, not just a
             // spelling. Keep the name's source position for overloads.
@@ -414,20 +483,7 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
                 files[nm] = file_of(nr.origin, ln);
                 names += nm;
             };
-            // check_program with the expression index ON. The table it leaves
-            // behind lives in types.y's module globals, which is where
-            // expr_type() reads it from -- so the LSP never copies a type, it
-            // asks the checker for the one it already computed.
-            type_index_on();
-            let errs = check_program(ast3, xt.ext);
-            type_index_off();
-            // The errors themselves are diagnose()'s job; xref_for only wants the
-            // side effect. A buffer that does not type-check still navigates and
-            // still hovers: the errors are already in the diagnostics channel, and
-            // refusing to answer because of them would make the editor feel broken
-            // in exactly the situation where a person is trying to fix it.
-            let _ = errs;
-            out = some({ names: names, lines: lines, files: files, mine: mine, units: units, self_path: path, methods: methods });
+            out = some({ origin: nr.origin, sites: sites, names: names, lines: lines, files: files, mine: mine, units: units, self_path: path, methods: methods });
         };
     };
     out
@@ -444,5 +500,5 @@ def missing_import_here(text: str, dir: str) -> bool {
     bad
 }
 
-export { Imp, Finding, SEV_ERROR, SEV_WARNING, check, imports_of, missing_imports, externs_for, file_of,
+export { ProgramCache, program_cache, prepare_cached, diagnose_cached, document_file, Imp, Finding, SEV_ERROR, SEV_WARNING, check, imports_of, missing_imports, externs_for, file_of,
     line_in_file, Prepared, xref_for, diagnose };

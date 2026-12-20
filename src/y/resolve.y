@@ -46,9 +46,15 @@ def set_source_overlay(path: str, text: str) {
     res_overlay_text = text;
 };
 
+// A request worker inherits all open documents at the same revision.
+let editor_sources: { str => str } = {};
+def set_editor_sources(sources: { str => str }) { editor_sources = sources; };
+
 def source_read(path: str) -> str? {
     if (res_overlay_path != "" && source_path(path) == res_overlay_path) {
         some(res_overlay_text)
+    } else if (len(editor_sources) > 0 && source_path(path) in editor_sources) {
+        editor_sources[source_path(path)]
     } else { io.text_option(fs.read_text(path)) }
 };
 // ── native import resolution ───────────────────────────────────────────

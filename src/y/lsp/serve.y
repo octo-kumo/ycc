@@ -1,4 +1,4 @@
-// Document state and LSP handlers; compiler work runs in a request child.
+// Worker document state and LSP handlers. Diagnostics fork from this state.
 import json;
 import fs;
 import io;
@@ -16,14 +16,18 @@ import scope from "./scope.y";
 import nav from "./nav.y";
 import strm from "./strm.y";
 import xref from "./xref.y";
-import argbind from "../../y/arguments.y";
+import argbind from "../arguments.y";
 
 // ── the open documents ──────────────────────────────────────────────────
 
 // A buffer owns its analysis. Replacing or closing it releases that version's cache.
-type DocAnalysis = { ready: bool, index: Prepared? };
+type DocAnalysis = { program: ProgramCache, findings: [Finding]?, ready: bool, index: Prepared?, tokens: [Span]?, scope_index: FileIdx? };
 type Doc = { uri: str, path: str, text: str, version: long, analysis: DocAnalysis };
+type WorkspaceSymbol = { name: str, kind: long, line: long, ch: long };
+type WorkspaceFile = { symbols: [WorkspaceSymbol], imports: [str] };
+type Workspace = { roots: [str], indexed: bool, files: { str => WorkspaceFile }, dirty: { str => bool } };
 type State = {
+    workspace: Workspace, active: str,
     docs: { str => Doc }, open: [str],
     root: str, pack: str, wlevel: long,
     shutting: bool, exiting: bool, initialized: bool,
@@ -31,13 +35,28 @@ type State = {
 };
 
 def server_state(root: str, pack: str, wlevel: long) -> State {
-    { docs: {}, open: [], root: root, pack: pack, wlevel: wlevel,
+    { docs: {}, open: [], active: "", workspace: { roots: [root], indexed: false, files: {}, dirty: {} }, root: root, pack: pack, wlevel: wlevel,
       shutting: false, exiting: false, initialized: false, check_on_change: true, timing: false }
 }
 
+def doc_spans(d: Doc) -> [Span] {
+    if d.analysis.tokens == none { d.analysis.tokens = some(scan.scan(d.text)) }
+    d.analysis.tokens!
+}
+def doc_scope(d: Doc) -> FileIdx {
+    if d.analysis.scope_index == none { d.analysis.scope_index = some(scope.index_spans(d.text, d.path, doc_spans(d))) }
+    d.analysis.scope_index!
+}
+
 def xref_of(st: State, d: Doc) -> Prepared? {
+    // Only one set of expression types and receiver methods is live.
+    if st.active != d.uri {
+        if let some(prev) = doc_get(st, st.active) { prev.analysis.ready = false }
+        st.active = d.uri;
+        d.analysis.ready = false
+    }
     if (!d.analysis.ready) {
-        d.analysis.index = diag.xref_for(d.text, doc_dir(st, d.path), d.path, st.pack);
+        d.analysis.index = diag.prepare_cached(d.text, doc_dir(st, d.path), d.path, st.pack, d.analysis.program);
         d.analysis.ready = true;
     };
     d.analysis.index
@@ -93,13 +112,72 @@ def doc_has(st: State, uri: str) -> bool {
     uri in st.docs
 }
 
+def invalidate_source(st: State, file: str) {
+    let full = source_path(file);
+    if st.workspace.indexed && full.ends_with(".y") { st.workspace.dirty[full] = true }
+    for uri in st.open {
+        if let some(doc) = doc_get(st, uri) {
+            let deps = doc.analysis.program.dependencies;
+            if len(deps) == 0 || full in deps || full.ends_with("/.ycontext") {
+                doc.analysis.findings = none
+            }
+        }
+    }
+    if let some(d) = doc_get(st, st.active) {
+        if !d.analysis.ready { return }
+        let pr = d.analysis.index;
+        if pr == none || full.ends_with("/.ycontext") || diag.document_file(pr!.origin, full) >= 0 {
+            d.analysis.ready = false
+        }
+    }
+}
+
+// Allow edits in ordinary comments to keep the checker tables when
+// every source coordinate and every code token is unchanged.
+def same_code(old: Doc, fresh: Doc) -> bool {
+    if old.text.contains("#{") || fresh.text.contains("#{") { return false }
+    let a = doc_spans(old);
+    let b = doc_spans(fresh);
+    if len(a) != len(b) { return false }
+    for i in 0..len(a) {
+        let x = a[i];
+        let y = b[i];
+        if x.kind != y.kind || x.line != y.line || x.col != y.col { return false }
+        if x.kind != scan.K_comment && old.text[x.off:x.end] != fresh.text[y.off:y.end] { return false }
+    }
+    true
+}
+
+def editor_overlays(st: State) {
+    let sources: { str => str } = {};
+    for uri in st.open {
+        let d = st.docs[uri]!;
+        sources[source_path(d.path)] = d.text
+    }
+    set_editor_sources(sources)
+}
+
 def doc_put(st: State, uri: str, path: str, text: str, version: long) {
-    let d: Doc = { uri: uri, path: path, text: text, version: version, analysis: { ready: false, index: none } };
-    if (!doc_has(st, uri)) { st.open += uri; }
-    st.docs[uri] = d
+    let d: Doc = { uri: uri, path: path, text: text, version: version, analysis: { program: diag.program_cache(), findings: none, ready: false, index: none, tokens: none, scope_index: none } };
+    if let some(old) = doc_get(st, uri) {
+        if old.text == text { old.version = version; return }
+        d.analysis.program = { ...old.analysis.program };
+        if let some(tokens) = old.analysis.tokens {
+            d.analysis.tokens = some(scan.rescan(old.text, tokens, text));
+            if same_code(old, d) {
+                d.analysis.findings = old.analysis.findings;
+                d.analysis.index = old.analysis.index;
+                d.analysis.ready = old.analysis.ready
+            }
+        }
+    } else { st.open += uri }
+    invalidate_source(st, path);
+    st.docs[uri] = d;
+    editor_overlays(st)
 }
 
 def doc_drop(st: State, uri: str) {
+    if let some(old) = doc_get(st, uri) { invalidate_source(st, old.path) }
     st.open = st.open.filter(u => u != uri);
     // The map cannot hold `none`, so it is rebuilt without the key. An entry
     // left behind would keep a document's text alive forever and would still be
@@ -109,7 +187,8 @@ def doc_drop(st: State, uri: str) {
         let d = doc_get(st, u);
         if is_some(d) { m[u] = d !; }
     };
-    st.docs = m
+    st.docs = m;
+    editor_overlays(st)
 }
 
 def uri_hex(c: long) -> long {
@@ -227,8 +306,13 @@ def publish_params(uri: str, version: long, items: [json.Val]) -> json.Val {
 // what we were given is the only way to be sure it matches. Any other file is a
 // real path on disk, so it gets a file:// URI built here.
 def publish_for(st: State, d: Doc) -> [str] {
+    let found = diag.diagnose_cached(d.text, doc_dir(st, d.path), d.path, st.pack, st.wlevel, d.analysis.program);
+    d.analysis.findings = some(found);
+    publish_findings(st, d, found)
+}
+
+def publish_findings(st: State, d: Doc, found: [Finding]) -> [str] {
     let out: [str] = [];
-    let found = diag.diagnose(d.text, doc_dir(st, d.path), d.path, st.pack, st.wlevel);
 
     // Group the RAW findings by file first, then convert. The conversion needs
     // the text of the file the finding is in -- a byte column is only an offset
@@ -299,7 +383,7 @@ def path_uri(p: str) -> str {
     let i = 0;
     while (i < len(p)) {
         let c = byte_at(p, i);
-        if (c == 32 || c == 35 || c == 63 || c == 37) {
+        if (c <= 32 || c >= 127 || c == 35 || c == 63 || c == 37) {
             let hexd = "0123456789ABCDEF";
             out += "%" + hexd[c / 16] + hexd[c % 16];
         } else {
@@ -327,42 +411,62 @@ def refresh(st: State, uri: str) -> [str] {
 
 // ── the document lifecycle ──
 //
-// Two halves, and WHICH PROCESS RUNS THEM is the whole point:
-//
-//   note_*    mutate the document table. Run in the PARENT, before the fork.
-//   on_*      build the reply. Run in the CHILD, after it.
-//
-// The split is forced by the fork. fork{} gives the child a COPY: every write
-// the child makes is thrown away when it exits, so a store kept only in the
-// child would be empty again for the next message. The parent therefore owns the
-// documents, updates them itself, and then forks a child that can SEE them --
-// inherited at the moment of the fork. That is also what keeps the containment
-// intact: the parent touches no compiler code, only json.parse (which is
-// tolerant and never exits) and these few assignments.
+// The worker applies a notification before building its reply. The
+// supervisor separately maintains the complete text for crash recovery.
 
 // textDocument/didOpen, state only.
 def note_open(st: State, p: { str => json.Val }) {
     let td = field_of(p, "textDocument");
     let uri = str_field(td, "uri");
-    let text = str_field(td, "text");
+    let text = json.as_str(field_of(members_of(td), "text"));
     let version = long_field(td, "version");
-    if (uri != "" && text != "") {
-        doc_put(st, uri, uri_path(uri), text, version);
+    if (uri != "" && text != none) {
+        doc_put(st, uri, uri_path(uri), text!, version);
     }
 }
 
-// textDocument/didChange, state only. The whole document again -- full sync --
-// and the LAST entry of contentChanges, because a client that batched several
-// keystrokes into one notification has already collapsed them.
+// Apply each range to the result of the preceding change. A missing range
+// replaces the whole buffer, including during supervisor replay.
+def edit_offset(text: SrcDoc, point: json.Val) -> long {
+    let fields = members_of(point);
+    let line = json.as_long(field_of(fields, "line")) ?? -1;
+    let col = json.as_long(field_of(fields, "character")) ?? -1;
+    if line < 0 || col < 0 { return -1 }
+    if line >= len(text.starts) { return len(text.src) }
+    let row = pos.doc_line(text, line + 1);
+    if row.ends_with("\r") { row = row[:len(row) - 1] }
+    let off = pos.byte_column(row, col) - 1;
+    if pos.u16_len(row, off) > col { return -1 }
+    text.starts[line] + off
+}
+
+def changed_text(previous: str, changes: json.Val) -> str? {
+    let text = previous;
+    if change_count(changes) == 0 { return none }
+    for i in 0..change_count(changes) {
+        let ch = change_at(changes, i);
+        let replacement = json.as_str(field_of(members_of(ch), "text"));
+        if replacement == none { return none }
+        if let some(r) = json.field(ch, "range") {
+            let src = pos.doc_of(text);
+            let a = edit_offset(src, field_of(members_of(r), "start"));
+            let b = edit_offset(src, field_of(members_of(r), "end"));
+            if a < 0 || b < a { return none }
+            text = text[:a] + replacement! + text[b:]
+        } else { text = replacement! }
+    }
+    some(text)
+}
+
 def note_change(st: State, p: { str => json.Val }) {
     let td = field_of(p, "textDocument");
     let uri = str_field(td, "uri");
+    let old = doc_get(st, uri);
     let version = long_field(td, "version");
-    let ch = field_of(p, "contentChanges");
-    let n = change_count(ch);
-    if (uri != "" && n > 0) {
-        let text = str_field(change_at(ch, n - 1), "text");
-        doc_put(st, uri, uri_path(uri), text, version);
+    if old != none && version > 0 && version < old!.version { return }
+    let before = if old == none { "" } else { old!.text };
+    if let some(text) = changed_text(before, field_of(p, "contentChanges")) {
+        if uri != "" { doc_put(st, uri, uri_path(uri), text, version) }
     }
 }
 
@@ -400,7 +504,10 @@ def on_did_change(st: State, p: { str => json.Val }) -> [str] {
     let out: [str] = [];
     if (st.check_on_change) {
         let uri = str_field(field_of(p, "textDocument"), "uri");
-        if (doc_has(st, uri)) { out = refresh(st, uri); }
+        if let some(doc) = doc_get(st, uri) {
+            if let some(found) = doc.analysis.findings { out = publish_findings(st, doc, found) }
+            else { out = refresh(st, uri) }
+        }
     };
     out
 }
@@ -460,19 +567,13 @@ def read_check_on_change(p: { str => json.Val }) -> bool {
     out
 }
 
-// NOTE: `initialize` PARAMS are not an argument here, and R1.8's
-// `checkOnChange` is not read here. This runs in the CHILD, which dies with the
-// request; a setting recorded here would forget itself on the next keystroke,
-// which is exactly what happened when it was read here first time.
-// `dispatch.apply_state` reads it, in the parent, which is the only side of the
-// fork that survives (LSP.md section 4.2).
+// The worker has already read initialization options in dispatch.apply_state.
 def do_initialize(st: State, id: json.Val) -> str {
     st.initialized = true;
     let sync = json.obj();
     sync["openClose"] = json.boolean(true);
-    // 1 = Full. The server re-checks the whole text on every change anyway, so
-    // incremental edits would be a second code path through pos.y and no win.
-    sync["change"] = json.num(1);
+    sync["change"] = json.num(2);
+    sync["save"] = json.boolean(true);
 
     // Formatting on demand. Not a range formatter: fmt.fmt is whole-file, and a
     // range format would have to survive the client's own indentation.
@@ -492,6 +593,18 @@ def do_initialize(st: State, id: json.Val) -> str {
     // a promise and changes what it offers the user because of it.
     caps["definitionProvider"] = json.boolean(true);
     caps["hoverProvider"] = json.boolean(true);
+    caps["workspaceSymbolProvider"] = json.boolean(true);
+    caps["semanticTokensProvider"] = json{"legend": {
+        "tokenTypes": ["variable", "function", "parameter", "type", "property", "method", "namespace"],
+        "tokenModifiers": ["declaration", "readonly", "defaultLibrary"]}, "full": true, "range": true};
+    caps["inlayHintProvider"] = json.boolean(true);
+    caps["codeActionProvider"] = json{"codeActionKinds": ["quickfix", "refactor.rewrite"]};
+    caps["renameProvider"] = json{"prepareProvider": true};
+    caps["referencesProvider"] = json.boolean(true);
+    caps["documentHighlightProvider"] = json.boolean(true);
+    let signatures = json.obj();
+    signatures["triggerCharacters"] = json.array([json.str("("), json.str(",")]);
+    caps["signatureHelpProvider"] = json.object(signatures);
     // The trigger characters are what a client uses to ask WITHOUT the user
     // pressing anything. "." is the one that matters (a member name) and "_" is
     // there because Y names are underscore-separated and typing one usually
@@ -523,7 +636,7 @@ def do_initialize(st: State, id: json.Val) -> str {
     let r = json.obj();
     r["capabilities"] = json.object(caps);
     let info = json.obj();
-    info["name"] = json.str("yserve");
+    info["name"] = json.str("ycc");
     info["version"] = json.str("1");
     r["serverInfo"] = json.object(info);
     result_msg(id, json.object(r))
@@ -567,9 +680,7 @@ def do_formatting(st: State, id: json.Val, p: { str => json.Val }) -> str {
             }
         }
     }
-    let r = json.obj();
-    r["edits"] = json.array(edits);
-    result_msg(id, json.object(r))
+    result_msg(id, json.array(edits))
 }
 
 // textDocument/documentSymbol: the outline, hierarchical.
@@ -581,18 +692,13 @@ def do_document_symbols(st: State, id: json.Val, p: { str => json.Val }) -> str 
         let d: Doc = got !;
         items = symbols_json(sym.symbols(pos.doc_of(d.text)));
     }
-    let r = json.obj();
-    r["documentSymbol"] = json.array(items);
-    result_msg(id, json.object(r))
+    result_msg(id, json.array(items))
 }
 
 // ── navigation (M4) ──────────────────────────────────────────────────────
 //
-// Three requests over one lookup. All three find the word at the cursor the
-// same way (nav.ident_at) and all three answer from scope.index_src, rebuilt
-// per request exactly as sem and sym rebuild their own -- the index of an
-// open buffer is cheap next to the scan both need anyway, and caching it means
-// a second place to invalidate on every didChange.
+// Navigation, highlighting and refactoring share the document's spans
+// and scope index. Only the active document owns the compiler type tables.
 //
 // The index is a function of the buffer, so a request against a document the
 // editor has not opened (or has closed) has no text to index and answers
@@ -636,7 +742,7 @@ def word_under(st: State, p: { str => json.Val }) -> Under {
         let d: Doc = got !;
         let at = request_position(p);
         if (at.line >= 0) {
-            let sps = scan.scan_full(d.text).spans;
+            let sps = doc_spans(d);
             let col = pos.from_lsp(d.text, at.line, at.character);
             let off = scan.off_at(d.text, pos.src_line(at.line), col);
             if (off >= 0) {
@@ -677,12 +783,12 @@ def do_definition(st: State, id: json.Val, p: { str => json.Val }) -> str {
             let at = request_position(p);
             let member = after_dot(u.text, w.off);
             let found = resolve_name(st, d, w.name, member, at.line, w.ch,
-                member_object_name(d.text, scan.scan_full(d.text).spans, w.off));
+                member_object_name(d.text, doc_spans(d), w.off));
             if (is_some(found)) {
                 let wh: Where = found !;
                 let r = json.obj();
                 r["start"] = lsp_pos(wh.line, wh.ch);
-                r["end"] = lsp_pos(wh.line, wh.ch + len(w.name));
+                r["end"] = lsp_pos(wh.line, wh.ch + len(wh.dcl.name));
                 let loc = json.obj();
                 // The TARGET's uri. For the buffer's own declaration that is the
                 // document's own uri verbatim -- the editor may have sent one with
@@ -807,7 +913,7 @@ def before_dot_col(text: str, line: long, ch: long) -> long {
 // is never passed through this: it came from the client and is echoed verbatim
 // instead (see do_definition), because only the client's own spelling is
 // guaranteed to match what it sent.
-def file_uri(path: str) -> str { "file://" + path }
+def file_uri(path: str) -> str { path_uri(path) }
 
 // Where a name is DECLARED, across files. none when nothing declares it.
 //
@@ -844,7 +950,7 @@ def method_where(d: Doc, own: FileIdx, pr: Prepared, key: str) -> Where? {
     let idx = own;
     let text = d.text;
     if (cross) {
-        let src = io.text_option(fs.read_text(file));
+        let src = source_read(file);
         if (src == none) { return none; };
         text = src!;
         idx = scope.index_src(text, file);
@@ -874,7 +980,7 @@ def resolve_name(st: State, d: Doc, name: str, member: bool, line: long, ch: lon
     // line sends the user to the import instead of the definition, which is the
     // one place go-to-definition must not go wrong. (That import binding is named
     // after the module, so it collides with every member lookup.)
-    let own = scope.index_src(d.text, d.path);
+    let own = doc_scope(d);
     if (member) {
         let indexed = xref_of(st, d);
         if (indexed != none) {
@@ -905,7 +1011,7 @@ def resolve_name(st: State, d: Doc, name: str, member: bool, line: long, ch: lon
             if (!spec.standard) {
                 let file = if (spec.path != "") { spec.path } else { spec.name + ".y" };
                 let target = if (file.starts_with("/")) { file } else { norm_path(dir_of_path(d.path) + "/" + file) };
-                let got = io.text_option(fs.read_text(target));
+                let got = source_read(target);
                 if (got != none) {
                     let hit = nav.find_decl_named(scope.index_src(got!, target), name);
                     if (hit != none) {
@@ -949,7 +1055,9 @@ def resolve_name(st: State, d: Doc, name: str, member: bool, line: long, ch: lon
             if is_some(ln) {
                 let tg = pr.files[key];
                 let target = tg !;
-                let got = io.text_option(fs.read_text(target));
+                // A field has no declaration in the module namespace.
+                if member && target == d.path { return none }
+                let got = source_read(target);
                 if is_some(got) {
                     let ttext = got !;
                     let tidx = scope.index_src(ttext, target);
@@ -971,7 +1079,7 @@ def resolve_name(st: State, d: Doc, name: str, member: bool, line: long, ch: lon
     if (!is_some(out) && member && mod_of != "" && name_in_list(std_unit_names(), mod_of)) {
         let target = std_lib_path(mod_of);
         if (target != "") {
-            let got = io.text_option(fs.read_text(target));
+            let got = source_read(target);
             if is_some(got) {
                 let ttext = got !;
                 let tidx = scope.index_src(ttext, target);
@@ -1117,7 +1225,7 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
             let at2 = request_position(p);
             found = resolve_name(st, gd !, w.name, after_dot(u.text, w.off), at2.line,
                 w.ch,
-                member_object_name(u.text, scan.scan_full(u.text).spans, w.off));
+                member_object_name(u.text, doc_spans(doc), w.off));
         };
         // The TYPE first, because that is what R4.1 asks for and what a person
         // hovering an expression wants -- and because a type is an answer on its
@@ -1178,7 +1286,7 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
     if is_some(got) {
         let d: Doc = got !;
         let at = request_position(p);
-        let sps = scan.scan_full(d.text).spans;
+        let sps = doc_spans(d);
         let col = pos.from_lsp(d.text, at.line, at.character);
         let off = scan.off_at(d.text, pos.src_line(at.line), col);
         let prefix = "";
@@ -1304,7 +1412,7 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 foreach (m in strm.matching(prefix)) { items += method_item(m, strm.sig(m)); };
             };
         } else {
-            let idx = scope.index_src(d.text, "");
+            let idx = doc_scope(d);
             let here = nav.with_prefix(nav.visible(idx, at.line, at.character), prefix);
             foreach (dcl in here) { items += completion_item(dcl); };
             // The builtins come from the compiler's own list (native.intrinsic_names),
@@ -1330,6 +1438,14 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 };
             };
         };
+        // TextEdit requires both the insertion text and its UTF-16 range.
+        let replace = json.obj();
+        replace["start"] = lsp_pos(at.line, at.character - len(prefix));
+        replace["end"] = lsp_pos(at.line, at.character);
+        for item in items {
+            let edit = members_of(field_of(members_of(item), "textEdit"));
+            edit["range"] = json.object(replace);
+        }
     };
     let r = json.obj();
     r["isIncomplete"] = json.boolean(true);
@@ -1364,8 +1480,8 @@ def type_of_object(st: State, d: Doc, line: long, ocol: long, off: long) -> Type
 
 def type_at_decl(st: State, d: Doc, off: long) -> Type {
     let out: Type = none_type();
-    let idx = scope.index_src(d.text, d.path);
-    let w = object_hit(d.text, scan.scan_full(d.text).spans, off);
+    let idx = doc_scope(d);
+    let w = object_hit(d.text, doc_spans(d), off);
     if (is_some(w)) {
         let hit: Hit = w !;
         let found = nav.resolve_decl(nav.by_name(idx), idx, hit.name, hit.line, hit.ch);
@@ -1392,8 +1508,8 @@ def type_at_decl(st: State, d: Doc, off: long) -> Type {
 def module_members(st: State, d: Doc, off: long, parameters: { str => [str] }) -> [Sym] {
     let out: [Sym] = [];
     if (off > 0) {
-        let idx = scope.index_src(d.text, d.path);
-        let w = object_hit(d.text, scan.scan_full(d.text).spans, off);
+        let idx = doc_scope(d);
+        let w = object_hit(d.text, doc_spans(d), off);
         if is_some(w) {
             let hit: Hit = w !;
             // `resolve_decl`, not `decl_at`: the object of `helper.` is a USE of
@@ -1902,7 +2018,7 @@ def change_at(ch: json.Val, i: long) -> json.Val {
     out
 }
 
-export { xref_of, Doc, State, server_state, NO_VERSION, E_PARSE, E_INVALID_REQUEST, E_METHOD_NOT_FOUND,
+export { Workspace, WorkspaceSymbol, WorkspaceFile, invalidate_source, changed_text, doc_spans, doc_scope, request_position, lsp_pos, resolve_name, after_dot, member_object_name, type_of_object, xref_of, Doc, State, server_state, NO_VERSION, E_PARSE, E_INVALID_REQUEST, E_METHOD_NOT_FOUND,
     E_INVALID_PARAMS, E_INTERNAL, E_NOT_INITIALIZED, E_REQUEST_CANCELLED, result_msg, error_msg,
     notify_msg, doc_get, doc_has, doc_put, doc_drop, uri_path, doc_dir, diag_json, publish_params,
     publish_for, path_uri, refresh, sort_text, note_open, note_change, note_close, on_did_open,
