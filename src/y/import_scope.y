@@ -13,8 +13,7 @@ def import_empty() -> ImportInfo {
     { owners: [0], public: [[]], bindings: [], issues: [], templates: [] }
 };
 
-// A directive owns one line. Stop at its semicolon as the legacy resolver
-// does; a trailing comment, including the words 'as' or 'from', is inert.
+// A directive owns the whole line, apart from comments.
 def import_parse(line: str) -> ImportSpec {
     let ts = lexer.tokenize_lsp(line);
     // The tolerant lexer also serves editors working on incomplete lines.
@@ -70,6 +69,9 @@ def import_parse(line: str) -> ImportSpec {
         };
     };
     if (ts[p].t != K.eof && ts[p].v != ";") { return {...spec, error: "unexpected token in import", col: ts[p].col}; };
+    if (ts[p].v == ";" && p + 1 < pos && ts[p + 1].t != K.eof) {
+        return {...spec, error: "unexpected code after import", col: ts[p + 1].col};
+    };
     spec
 };
 
@@ -81,7 +83,20 @@ let import_restricted: [str] = [];
 let import_advanced = false;
 let import_used_lines: [long] = [];
 
-def import_begin(info: ImportInfo, files: [long], mods: [str]) -> void {
+let import_paths: [str] = [];
+let import_numbers: [long] = [];
+
+def import_location(line: long) -> str {
+    if (line < 1 || line > len(import_numbers)) { return "line " + line as str; };
+    let fid = import_lines[line - 1];
+    let num = import_numbers[line - 1];
+    if (fid < len(import_paths) && import_paths[fid] != "") { return import_paths[fid] + ":" + num as str; };
+    "line " + num as str
+};
+
+def import_begin(info: ImportInfo, files: [long], mods: [str], paths: [str], numbers: [long]) -> void {
+    import_paths = paths;
+    import_numbers = numbers;
     import_info = info;
     import_lines = files;
     import_mods = mods;
@@ -138,8 +153,25 @@ def import_line(line: long, module: str, member: str, decl_line: long) -> long {
     0
 };
 
+def private_member(owner: long, name: str, line: long) -> str {
+    if (owner < 0 || owner >= len(import_info.public) || owner == import_file(line)) { return ""; };
+    let public = import_info.public[owner];
+    if (len(public) == 0) { return ""; };
+    let key = name;
+    if (owner < len(import_mods) && import_mods[owner] != "" && key.starts_with(import_mods[owner] + ".")) {
+        key = key[len(import_mods[owner]) + 1:];
+    };
+    // A case has the visibility of its enclosing enum.
+    let dot = index_of(key, ".");
+    if (dot > 0) { key = key[:dot]; };
+    let cut = index_of(key, "$");
+    if (cut >= 0) { key = key[:cut]; };
+    if (key in public) { return ""; };
+    "module does not export '" + key + "'"
+};
+
 def import_direct(line: long, module: str, member: str, decl_line: long = 0) -> bool {
-    import_line(line, module, member, decl_line) > 0
+    (decl_line <= 0 || private_member(import_file(decl_line), member, line) == "") && import_line(line, module, member, decl_line) > 0
 };
 
 def import_use(line: long, module: str, member: str, decl_line: long = 0) -> void {
@@ -163,6 +195,8 @@ def import_binding(line: long, name: str) -> str {
             if (b.member != "" && !b.method_only) { return import_qualified(b.module, b.member); };
         } else if (b.member == "") {
             return import_qualified(b.module, name[dot + 1:]);
+        } else if (!b.method_only) {
+            return import_qualified(b.module, b.member + name[dot:]);
         };
     };
     ""

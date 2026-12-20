@@ -9,6 +9,6 @@ def diagnostic_json_line(code: str, severity: str, msg: str, file: str, line: lo
 
 def diagnostic_fatal(code: str, msg: str, text: str, file: str = "", line: long = 0, col: long = 0) -> void {
     if (diagnostic_json) { diagnostic_json_line(code, "error", msg, file, line, col); }
-    else { puts(text + "\n"); };
+    else { eputs(text + "\n"); };
     exit(1);
 };

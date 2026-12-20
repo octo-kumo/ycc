@@ -2197,10 +2197,9 @@ def mg_splice_line(line: str, ol: long, at: long, lo: long, hi: long,
     };
     mg_emit(segs, sego, segp, sg_fid, nl, nf, nll, ngen)
 };
-export { run_image, pipe_fds, RunRes, Img, elf_img,
-    meta_begin, mg_pass, mg_pending, mg_reduce_on, mg_nest,
-    mg_set, mg_setup, mg_on, mg_check, mg_report,
-    mg_probe, mg_take_pieces, meta_scan, Scan, scan_none,
-    meta_gtext, mg_generator_files, mg_ghead, mg_glines, mg_gol, mg_gbase, mg_pkgs, mg_roots,
-    mg_build, mg_build_unset, mg_build_text, mg_quote, mg_target_os, mg_target_arch,
-    mg_root, MG_NEST, MG_ROUND };
+
+export { run_image, pipe_fds, RunRes, Img, elf_img, meta_begin, mg_pass, mg_pending, mg_reduce_on,
+    mg_nest, mg_set, mg_setup, mg_on, mg_check, mg_report, mg_probe, mg_take_pieces, meta_scan, Scan,
+    scan_none, meta_gtext, mg_generator_files, mg_ghead, mg_glines, mg_gol, mg_gbase, mg_pkgs, mg_roots,
+    mg_build, mg_build_unset, mg_build_text, mg_quote, mg_target_os, mg_target_arch, mg_root, MG_NEST,
+    MG_ROUND, leading_long, mg_n };

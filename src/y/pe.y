@@ -502,4 +502,5 @@ def pe_shdr(out: [byte], s: PeSecHdr) -> [byte] {
     push_le32(out, s.chars)
 };
 
-export { pe_build, pe_bss_from_ro, pe_text_base, pe_align, pe_sec, pe_place, pe_find, pe_headers_size, PeSecHdr };
+export { pe_build, pe_bss_from_ro, pe_text_base, pe_align, pe_sec, pe_place, pe_find, pe_headers_size,
+    PeSecHdr, pe_imports };

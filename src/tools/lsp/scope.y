@@ -409,7 +409,7 @@ def index_src(src: str, path: str) -> FileIdx {
                     decls += one;
                     i = i + 2;
                 } else { i = i + 1; }
-            } else if (w == "type") {
+            } else if (w == "type" || w == "enum") {
                 let dd = decl_after(sps, src, i, path, D_TYPE, depth, opens, d);
                 if is_some(dd) {
                     let one = dd !;

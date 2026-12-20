@@ -3,7 +3,7 @@
 import img;
 import math;
 
-export { Point, Bounds, in_ellipse };
+export { blend_pixel, fill_rect, rect, line, polyline, fill_ellipse, fill_circle, ellipse, circle, triangle, fill_triangle, fill_trapezoid, gradient_v, gradient_h, flood_fill, blit, Point, Bounds, in_ellipse };
 
 type Point = { x: long, y: long };
 type Bounds = { x: long, y: long, w: long, h: long };

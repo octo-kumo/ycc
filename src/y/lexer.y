@@ -504,7 +504,7 @@ def twocharop(src: str, i: long) -> str {
     if (b == '=') {
         ok = a == '=' || a == '!' || a == '<' || a == '>' || a == '+' || a == '-' || a == '*' || a == '/' || a == '%' || a == '&' || a == '|' || a == '^';
     } else if (a == b) {
-        ok = a == '&' || a == '|' || a == ':' || a == '.' || a == '+' || a == '-' || a == '<' || a == '>';
+        ok = a == '?' || a == '&' || a == '|' || a == ':' || a == '.' || a == '+' || a == '-' || a == '<' || a == '>';
     } else if (b == '>') {
         ok = a == '-' || a == '=';
     } else if (b == '.') {
@@ -906,4 +906,5 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
     toks
 };
 
-export { lex_reserved, lex_contextual, tokenize, tokenize_lsp, fstr_walk, lit_end };
+export { lex_reserved, lex_contextual, tokenize, tokenize_lsp, fstr_walk, lit_end, Cursor, Tok,
+    is_blank_byte, is_ident_continue, lex_int_value, radix_of };

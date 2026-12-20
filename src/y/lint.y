@@ -4364,4 +4364,6 @@ def heap_call_go(hs: HeapSt, call: Call) -> void {
     };
 };
 
-export { lint_unit, heap_sccs };
+export { lint_unit, heap_sccs, LintSt, lint_assign, lint_bin, lint_decl, lint_fix_ids, lint_fix_text,
+    lint_fixes_get, lint_for, lint_id, lint_if, lint_incdec, lint_opassign, lint_special_node,
+    lint_stmts, lint_two };

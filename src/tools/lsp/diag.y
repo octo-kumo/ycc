@@ -257,6 +257,7 @@ def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Findin
     if (pid == 0) {
         fs.close(fs.from_fd(rfd));
         syscall(33, wfd, 1);
+        syscall(33, wfd, 2);
         if (wfd != 1) { fs.close(fs.from_fd(wfd)); };
         let findings = diagnose_raw(text, dir, path, pack, wlevel);
         fs.write_all(fs.from_fd(1), bytes(FINDING_FRAME + finding_text(findings)));
@@ -362,7 +363,7 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
             let units = std_units(nr.std, pack);
             let xt = unit_externs(units, nr.std, [], nr.pkgs);
             unit_prep(xt);
-            import_begin(nr.origin.scope, nr.origin.file, nr.origin.mods);
+            import_begin(nr.origin.scope, nr.origin.file, nr.origin.mods, nr.origin.files, nr.origin.line);
             let ast2 = strip_ns(ast, nr.imports) as Block;
             // rename_program_x2, not rename_program_x, and only the tree is read
             // back. The second half of its answer -- the def site of every
@@ -402,6 +403,13 @@ def xref_for(text: str, dir: str, path: str, pack: str) -> Prepared? {
                 let ln = 0;
                 let lv = pair[tab + 1:len(pair)] to long;
                 if (lv != none) { ln = lv !; };
+                if (ln > 0 && ln <= len(nr.origin.file) && file_of(nr.origin, ln) != path) {
+                    let fid = nr.origin.file[ln - 1];
+                    if (fid >= 0 && fid < len(nr.origin.scope.public)) {
+                        let public = nr.origin.scope.public[fid];
+                        if (len(public) > 0 && !(nm[last_index_of(nm, ".") + 1:] in public)) { continue; };
+                    };
+                };
                 lines[nm] = ln;
                 files[nm] = file_of(nr.origin, ln);
                 names += nm;
@@ -436,7 +444,5 @@ def missing_import_here(text: str, dir: str) -> bool {
     bad
 }
 
-export {
-    Imp, Finding, SEV_ERROR, SEV_WARNING, check, imports_of,
-    missing_imports, externs_for, file_of, line_in_file, Prepared, xref_for
-};
+export { Imp, Finding, SEV_ERROR, SEV_WARNING, check, imports_of, missing_imports, externs_for, file_of,
+    line_in_file, Prepared, xref_for, diagnose };

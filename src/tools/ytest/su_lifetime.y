@@ -4,7 +4,7 @@ import fs;
 import yt;
 import yc;
 
-def probe(cc: str, name: str, src: str, flags: [str], want: str, accepted: bool) -> void {
+def probe(cc: str, name: str, src: str, flags: [str], want: str, accepted: bool, process_arena: bool = false) -> void {
     let d = yt.tmp_dir("lifetime");
     let file = d + "/main.y";
     yt.write(file, src);
@@ -12,7 +12,8 @@ def probe(cc: str, name: str, src: str, flags: [str], want: str, accepted: bool)
     c.merge = true;
     let r = yt.run(c);
     if (!accepted) {
-        yt.check("lifetime " + name, r.code == 1 && r.out.contains("lifetime:") && r.out.contains("--gc=auto") && !fs.exists(d + "/a"), yt.clip(r.out, 400));
+        let remedy = if (process_arena) { r.out.contains("outside the region") && !r.out.contains("--gc=auto") } else { r.out.contains("--gc=auto") };
+        yt.check("lifetime " + name, r.code == 1 && r.out.contains("lifetime:") && remedy && !fs.exists(d + "/a"), yt.clip(r.out, 400));
     } else if (r.code != 0) {
         yt.fail("lifetime " + name, yt.clip(r.out, 400));
     } else {
@@ -93,9 +94,9 @@ def one(cc: str) -> void {
     probe(cc, "bigint increment return survives", "def pre()->bigint { let n=7n; ++n }; def post()->bigint { let n=7n; n++ }; let a=pre(); let b=post(); for i in 0..100 {let scratch=[i;100];}; print(a,b);", [], "87\n", true);
     probe(cc, "process arena retains pass state", "let state:[str]=[]; def work()->long { for i in 0..3 {state += i as str;}; print(state); 0 }; region {exit(work());}", [], "[0, 1, 2]\n", true);
     probe(cc, "process arena retains heap caches", "let state:[str]=[]; def work()->long { for i in 0..3 {heap {state += i as str;};}; print(state.length); 0 }; region {exit(work());}", [], "3\n", true);
-    probe(cc, "process arena keeps unknown calls unsafe", "ndef unknown()->long=\"y_user_unknown\"; region {exit(unknown());}", [], "", false);
-    probe(cc, "process arena keeps threads unsafe", "def work()->long { let t=spawn(()=>print(1)); join(t); 0 }; region {exit(work());}", [], "", false);
-    probe(cc, "process arena checks threads with GC too", "def work()->long { let t=spawn(()=>print(1)); join(t); 0 }; region {exit(work());}", ["--gc=auto"], "", false);
+    probe(cc, "process arena keeps unknown calls unsafe", "ndef unknown()->long=\"y_user_unknown\"; region {exit(unknown());}", [], "", false, true);
+    probe(cc, "process arena keeps threads unsafe", "def work()->long { let t=spawn(()=>print(1)); join(t); 0 }; region {exit(work());}", [], "", false, true);
+    probe(cc, "process arena checks threads with GC too", "def work()->long { let t=spawn(()=>print(1)); join(t); 0 }; region {exit(work());}", ["--gc=auto"], "", false, true);
     probe(cc, "thread fallback", "let t=spawn(()=>{for i in 0..3 {print([i]);}}); join(t);", [], "", false);
     probe(cc, "callback allocations", "let a=[1,2,3].map((n:long)=>n as str); print(a.length);", [], "", false);
     probe(cc, "closure keeps scratch", "def make()->()->long { let a=[7]; ()=>a[0] }; let a:[()->long]=[]; for i in 0..3 { a += make(); }; print(a.length);", [], "", false);

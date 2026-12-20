@@ -290,7 +290,7 @@ ysj_done:
     ret
 y_div_zero:
     mov $1, %rax
-    mov $1, %rdi
+    mov $2, %rdi
     lea ystr_divzero(%rip), %rsi
     mov $ystr_divzero_end-ystr_divzero, %rdx
     syscall
@@ -299,7 +299,7 @@ y_div_zero:
     syscall
 y_oob:
     mov $1, %rax
-    mov $1, %rdi
+    mov $2, %rdi
     lea ystr_oob(%rip), %rsi
     mov $ystr_oob_end-ystr_oob, %rdx
     syscall
@@ -308,7 +308,7 @@ y_oob:
     syscall
 y_cast_trap:
     mov $1, %rax
-    mov $1, %rdi
+    mov $2, %rdi
     lea ystr_cast(%rip), %rsi
     mov $ystr_cast_end-ystr_cast, %rdx
     syscall
@@ -517,7 +517,7 @@ y_alloc_ret:
 # y_gc_roots' call through the hook (y_region+16), both cells regions.s fills.
 y_region_trap:
     mov $1, %rax
-    mov $1, %rdi
+    mov $2, %rdi
     lea ystr_region(%rip), %rsi
     mov $ystr_region_end-ystr_region, %rdx
     syscall
@@ -1679,7 +1679,7 @@ ygaf_no:
 # walking off the end of a chunk.
 y_bad_trap:
     mov $1, %rax
-    mov $1, %rdi
+    mov $2, %rdi
     lea ystr_bad(%rip), %rsi
     mov $ystr_bad_end-ystr_bad, %rdx
     syscall
@@ -1888,7 +1888,7 @@ y_mem_gc_last:
     ret
 y_alloc_fail:
     mov $1, %rax
-    mov $1, %rdi
+    mov $2, %rdi
     lea ystr_oom(%rip), %rsi
     mov $ystr_oom_end-ystr_oom, %rdx
     syscall
@@ -1897,7 +1897,7 @@ y_alloc_fail:
     syscall
 y_opt_unwrap:
     mov $1, %rax
-    mov $1, %rdi
+    mov $2, %rdi
     lea ystr_opt(%rip), %rsi
     mov $ystr_opt_end-ystr_opt, %rdx
     syscall
@@ -3395,6 +3395,72 @@ y_bytes_to_str:
     pop %r13
     pop %rbx
     pop %rbp
+    ret
+# openat2 with O_PATH | O_CLOEXEC and RESOLVE_NO_SYMLINKS.
+y_os_open_path:
+    mov 8(%rsp), %rsi
+    sub $24, %rsp
+    mov $2621440, %rax
+    mov %rax, (%rsp)
+    xor %eax, %eax
+    mov %rax, 8(%rsp)
+    mov $4, %rax
+    mov %rax, 16(%rsp)
+    mov $-100, %rdi
+    mov %rsp, %rdx
+    mov $24, %r10
+    mov $437, %eax
+    call y_gc_syscall
+    add $24, %rsp
+    ret
+# statx(fd, "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_MNT_ID, &result)
+y_os_mount_id:
+    mov 8(%rsp), %rdi
+    sub $264, %rsp
+    xor %eax, %eax
+    mov %rax, 144(%rsp)
+    mov %rax, 256(%rsp)
+    lea 256(%rsp), %rsi
+    mov $20480, %rdx
+    mov $4096, %r10
+    mov %rsp, %r8
+    mov $332, %eax
+    call y_gc_syscall
+    test %rax, %rax
+    js yom_done
+    mov (%rsp), %rcx
+    and $4096, %rcx
+    mov $-95, %rax
+    test %rcx, %rcx
+    jz yom_done
+    mov 144(%rsp), %rax
+yom_done:
+    add $264, %rsp
+    ret
+# fstatfs(fd, &result). Publish only the four portable counters.
+y_os_space:
+    mov 16(%rsp), %rdi
+    sub $120, %rsp
+    mov %rsp, %rsi
+    mov $138, %eax
+    call y_gc_syscall
+    test %rax, %rax
+    js yos_done
+    mov 128(%rsp), %rdx
+    mov 72(%rsp), %rcx
+    test %rcx, %rcx
+    jnz yos_unit
+    mov 8(%rsp), %rcx
+yos_unit:
+    mov %rcx, (%rdx)
+    mov 16(%rsp), %rcx
+    mov %rcx, 8(%rdx)
+    mov 24(%rsp), %rcx
+    mov %rcx, 16(%rdx)
+    mov 32(%rsp), %rcx
+    mov %rcx, 24(%rdx)
+yos_done:
+    add $120, %rsp
     ret
 # y_os_openat(dirfd, path, plen, flags, mode) -> the fd, or -1.
 # The shared std code names ONE entry point for both kernels:

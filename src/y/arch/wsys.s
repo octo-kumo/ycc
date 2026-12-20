@@ -258,7 +258,7 @@ y_os_exit:
 y_div_zero:
     lea ystr_divzero(%rip), %rsi
     mov $ystr_divzero_end-ystr_divzero, %rdx
-    mov $1, %rax
+    mov $2, %rax
     push %rax
     push %rsi
     push %rdx
@@ -272,7 +272,7 @@ y_div_zero:
 y_oob:
     lea ystr_oob(%rip), %rsi
     mov $ystr_oob_end-ystr_oob, %rdx
-    mov $1, %rax
+    mov $2, %rax
     push %rax
     push %rsi
     push %rdx
@@ -286,7 +286,7 @@ y_oob:
 y_cast_trap:
     lea ystr_cast(%rip), %rsi
     mov $ystr_cast_end-ystr_cast, %rdx
-    mov $1, %rax
+    mov $2, %rax
     push %rax
     push %rsi
     push %rdx
@@ -299,7 +299,7 @@ y_cast_trap:
 y_region_trap:
     lea ystr_region(%rip), %rsi
     mov $ystr_region_end-ystr_region, %rdx
-    mov $1, %rax
+    mov $2, %rax
     push %rax
     push %rsi
     push %rdx
@@ -313,7 +313,7 @@ y_region_trap:
 y_alloc_fail:
     lea ystr_oom(%rip), %rsi
     mov $ystr_oom_end-ystr_oom, %rdx
-    mov $1, %rax
+    mov $2, %rax
     push %rax
     push %rsi
     push %rdx
@@ -327,7 +327,7 @@ y_alloc_fail:
 y_opt_unwrap:
     lea ystr_opt(%rip), %rsi
     mov $ystr_opt_end-ystr_opt, %rdx
-    mov $1, %rax
+    mov $2, %rax
     push %rax
     push %rsi
     push %rdx
@@ -2699,4 +2699,19 @@ yoe_fail:
     mov $-1, %rax
     mov %rbp, %rsp
     pop %rbp
+    ret
+
+#=== replace: y_os_open_path ===
+y_os_open_path:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_mount_id ===
+y_os_mount_id:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_space ===
+y_os_space:
+    mov $-38, %rax
     ret

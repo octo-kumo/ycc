@@ -12,8 +12,9 @@ Maintain `src/y/` in Y. `bootstrap/ycc.c` and `bootstrap/sources.json` are gener
 
 ## Y conventions
 
-- `self` for recursion. A trailing `;` discards a block's value; empty blocks are valid. Annotate parameters without defaults, forward returns, and ambiguous `[]`/`none`.
-- Arrays, records and maps alias. `a + b` allocates; `+=` mutates arrays. Union casts may copy: don't write through them expecting to change the union. Reuse named types for shared shapes.
+- For Y work, read [write-y](.agents/skills/write-y/SKILL.md) and only the relevant [references](.agents/skills/write-y/references/). Keep both tracked and usable without compiler sources. When adding or changing language features, builtins, std APIs or tooling, update the affected skill text and references in the same change. Check and run changed examples with the current compiler.
+- Prefer short arrows (`x => x + 1`, `(a, b) => a + b`), inferred types and tail expressions. Annotate where needed for inference, forward calls, named receivers or clear contracts. Use `self` for recursion. A trailing `;` discards a block's value. Empty blocks are valid.
+- Arrays, records and maps alias. `a + b` allocates and `+=` mutates arrays. Record members preserve identity through union casts and matches. Reuse named types for shared shapes.
 - `y_` names are reserved runtime labels. `import std.fs;` bypasses local shadowing. `/** ... */` feeds editor hover. `make fmt-check` checks idempotence; `make fmt` rewrites the tree.
 
 Pass map: `docs/compiler/README.md`. Pack, GC and regions: `docs/compiler/modes.md`. Tests: `test/SUITES.md`. Editor: `src/tools/lsp/LSP.md`. Manual: `docs/src/`.

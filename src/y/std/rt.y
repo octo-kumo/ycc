@@ -53,11 +53,11 @@ def y_str_chr(n: long) -> str {
 // must lie inside a and hold exactly len(src) elements.
 def y_setslice_check(n: long, lo: long, hi: long, m: long) -> long {
     if (lo < 0 || hi > n || lo > hi) {
-        y_put_hstr("runtime error: slice assignment out of bounds\n");
+        y_eput_hstr("runtime error: slice assignment out of bounds\n");
         exit(1);
         0
     } else if (hi - lo != m) {
-        y_put_hstr("runtime error: slice assignment length mismatch\n");
+        y_eput_hstr("runtime error: slice assignment length mismatch\n");
         exit(1);
         0
     } else { 0 }
@@ -74,7 +74,7 @@ def y_arr_setslice(dst: [byte], lo: long, hi: long, src: [byte], stride: long) -
 
 // The fall-through of a match the checker proved exhaustive.
 def y_match_fail() -> long {
-    y_put_hstr("runtime error: no match arm matched\n");
+    y_eput_hstr("runtime error: no match arm matched\n");
     exit(1);
     0
 };
@@ -82,7 +82,7 @@ def y_match_fail() -> long {
 // A shift by a negative count: `x << n`, `>>` and `>>>` jump here (x86
 // would quietly shift by the count's low 6 bits).
 def y_shift_neg() -> long {
-    y_put_hstr("runtime error: negative shift count\n");
+    y_eput_hstr("runtime error: negative shift count\n");
     exit(1);
     0
 };
@@ -261,7 +261,7 @@ def y_trunc_word(x: float) -> long {
 def y_cast_float_int(x: float, width: long) -> long {
     if (y_float_int_range(x, width)) { return y_trunc_word(x); };
     if (width == -64) { return y_long_trap(); };
-    y_put_hstr("runtime error: float out of integer range\n");
+    y_eput_hstr("runtime error: float out of integer range\n");
     exit(1);
     0
 };
@@ -1024,7 +1024,7 @@ def y_bigint_mag_div_small(a: YBig, d: long) -> long {
 };
 
 def y_bigint_div_zero() -> YBig {
-    y_put_hstr("runtime error: division by zero\n");
+    y_eput_hstr("runtime error: division by zero\n");
     exit(1);
     y_bigint_zero()
 };
@@ -1207,7 +1207,7 @@ def y_bigint_from_float(f: float) -> YBig {
     let bits = y_float_bits(f);
     let exp = (bits >>> 52) & 2047;
     if (exp == 2047) {
-        y_put_hstr("runtime error: float has no bigint value\n");
+        y_eput_hstr("runtime error: float has no bigint value\n");
         exit(1);
         return y_bigint_zero();
     };

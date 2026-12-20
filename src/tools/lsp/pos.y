@@ -198,4 +198,5 @@ def from_lsp(text: str, ln: long, character: long) -> long {
     i + 1
 }
 
-export { Pos, SrcDoc, doc_of, doc_line, doc_u16, doc_line_end, doc_lines, line_bytes, line_bytes_from, u16_len, to_lsp, src_line, from_lsp };
+export { Pos, SrcDoc, doc_of, doc_line, doc_u16, doc_line_end, doc_lines, line_bytes, line_bytes_from,
+    u16_len, to_lsp, src_line, from_lsp, doc_to_lsp };

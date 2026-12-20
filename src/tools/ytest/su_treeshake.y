@@ -79,7 +79,7 @@ def matching(s: str, pats: [str]) -> [str] {
     r
 };
 
-// Linux runtime errors go to stdout and terminate with status 1.
+// Linux runtime errors go to stderr and terminate with status 1.
 def size_edges(cc: str, flag: str, tag: str, w: str) {
     let pair = "let a: [long; 2] = [1; 2]; ";
     let zero = "runtime error: division by zero\n";
@@ -102,7 +102,10 @@ def size_edges(cc: str, flag: str, tag: str, w: str) {
         let build = yt.run(yt.raw_cmd([cc, flag, w + "/edge.y", "-o", w + "/edge"]));
         if (build.code != 0) { yt.fail(what, build.err); continue; };
         let r = yt.run(yt.raw_cmd([w + "/edge"]));
-        yt.check(what, r.code == (row[0] == "overflow" ? 0 : 1) && r.err == "" && r.out == row[2],
+        let trap = index_of(row[2], "runtime error:");
+        let output = if (trap < 0) { row[2] } else { row[2][:trap] };
+        let error = if (trap < 0) { "" } else { row[2][trap:] };
+        yt.check(what, r.code == (trap < 0 ? 0 : 1) && r.err == error && r.out == output,
             r.code as str + " " + r.out + r.err);
     };
 };

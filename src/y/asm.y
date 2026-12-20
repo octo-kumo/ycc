@@ -2546,6 +2546,6 @@ def ycc_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> { ok: bo
 def asm_map_text() -> str { asm_obf_map };
 
 export { a64_listing, asm_assemble, ycc_assemble, part_ir, part_text, LinkPart, ir_parse_line,
-    labmap_new, labmap_put, labmap_get, hash_str, asm_map_text, asm_map_enable,
-    split_ops, parse_operand, asm_directive, asm_strdata, asm_quad, asm_section,
-    ir_operand, is_num_text };
+    labmap_new, labmap_put, labmap_get, hash_str, asm_map_text, asm_map_enable, split_ops, parse_operand,
+    asm_directive, asm_strdata, asm_quad, asm_section, ir_operand, is_num_text, AsmLabel, AsmNum,
+    AsmOutI, Timing, AsmBytes };

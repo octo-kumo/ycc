@@ -174,5 +174,5 @@ def attach_pack(compiler: str, out: str, builder: str = "") -> bool {
     yt.concat(out, [compiler, stub, out + ".stublen", pk]) && (fs.set_mode(out, 0o755) == none)
 };
 
-export { ROOT, CYCC, YREF, YCC, init, have_ycc, rel, abs_path, compile, run_bin, port_check, Par,
-    parity, parity_case, ref_run, bar, attach_pack };
+export { ROOT, CYCC, YREF, YCC, init, have_ycc, rel, abs_path, compile, run_bin, port_check, Par, parity,
+    parity_case, ref_run, bar, attach_pack, PROG_MEM_KB };

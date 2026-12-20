@@ -843,3 +843,18 @@ y_opt_unwrap:
     mov $ystr_opt_end-ystr_opt, %rdx
     call y_serial_write_raw
     jmp y_kernel_halt
+
+#=== replace: y_os_open_path ===
+y_os_open_path:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_mount_id ===
+y_os_mount_id:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_space ===
+y_os_space:
+    mov $-38, %rax
+    ret

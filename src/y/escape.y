@@ -157,7 +157,7 @@ def ety(node: Node) -> Type {
                 || n == "time_us" || n == "heap_used" || n == "wait_pid" || n == "sizeof" || n == "offsetof" || n == "is_some"
                 || n == "ptr_addr" || n == "syscall" || n == "os_call" || n == "opt$test" || n == "mod" || n == "print"
                 || n == "puts" || n == "eputs" || n == "sleep" || n == "exit" || n == "lock" || n == "try_lock" || n == "post"
-                || n == "wait") {
+                || n == "wait" || n == "wait_for") {
                 T_LONG
             } else {
                 let ft = types.unfold(types.bind_type(n));

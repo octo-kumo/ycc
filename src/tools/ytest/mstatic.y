@@ -1003,5 +1003,5 @@ def main(what: str, av: [str]) -> long {
     1
 };
 
-export { main, repeats_report, repeats_selftest, thresholds_report, thresholds_selftest, coverage_report, unroll_report,
-    math_y };
+export { main, repeats_report, repeats_selftest, thresholds_report, thresholds_selftest, coverage_report,
+    unroll_report, math_y, parse_float };

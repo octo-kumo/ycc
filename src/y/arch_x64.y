@@ -61,7 +61,7 @@ def arch_set_lines(which: str, texts: [str]) -> [str] {
     else if (which == "linux" || which == "wselftest" || which == "threads" || which == "wthreads" || which == "math" || which == "regions") {
         arch_asm_lines(texts[0])
     } else {
-        puts("ycc: internal error: no arch block set '" + which + "'\n");
+        eputs("ycc: internal error: no arch block set '" + which + "'\n");
         exit(1);
         []
     }
@@ -260,7 +260,7 @@ def arch_replaced_lines(prelude: str, sub: str, what: str) -> [str] {
     let blocks = arch_win_blocks(split(sub, "\n"));
     blocks.foreach((e) => {
         if (len(e) > 1 && e[1] == "2") {
-            puts("error: " + what + ": bad block marker ('" + e[0] + "'): want '#=== replace: NAME ===' or '#=== add: NAME ==='\n");
+            eputs("error: " + what + ": bad block marker ('" + e[0] + "'): want '#=== replace: NAME ===' or '#=== add: NAME ==='\n");
             exit(1);
         };
     });
@@ -273,7 +273,7 @@ def arch_win_check(lines: [str], blocks: [[str]], what: str) -> void {
     blocks.foreach((e) => {
         if (e[1] == "0") {
             if (!(arch_win_labeled(lines, e[0]))) {
-                puts("error: " + what + " replaces '" + e[0] + "', which src/y/arch/prelude.s does not define\n");
+                eputs("error: " + what + " replaces '" + e[0] + "', which src/y/arch/prelude.s does not define\n");
                 exit(1);
             };
         };
@@ -906,4 +906,8 @@ def k_oct3(v: long) -> str {
     a as str + b as str + c as str
 };
 
-export { WImport, w_imports, w_iat_label, w_iat_term_label, w_iat_bss_lines, w_iat_offset, arch_id, arch_word, arch_sysno, arch_fn_label, arch_global_label, arch_loc_label, arch_str_label, arch_header, arch_rodata, arch_text, arch_bss, arch_global_cell, arch_heap_cells, arch_kernel_bss, arch_set_files, arch_set_lines, arch_nogc_subs, arch_gc_stress_subs, arch_consts, arch_frame, arch_exit };
+export { WImport, w_imports, w_iat_label, w_iat_term_label, w_iat_bss_lines, w_iat_offset, arch_id,
+    arch_word, arch_sysno, arch_fn_label, arch_global_label, arch_loc_label, arch_str_label, arch_header,
+    arch_rodata, arch_text, arch_bss, arch_global_cell, arch_heap_cells, arch_kernel_bss, arch_set_files,
+    arch_set_lines, arch_nogc_subs, arch_gc_stress_subs, arch_consts, arch_frame, arch_exit,
+    kernel_irq_text };

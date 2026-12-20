@@ -1,0 +1,74 @@
+# Types and functions
+
+## Bind only what needs a name
+
+```y
+// --gc=auto
+def fact(n) { n < 2 ? 1 : n * self(n - 1) }
+def counter(start = 0) {
+    let n = start;
+    () => ++n
+}
+let next = counter(start: 3);
+print(fact(next())) // 24
+```
+
+- `def f(x: long, scale = 2, cap?: long) { ... }` allows `f(3, cap: 10)`. Positional first, then names in any order, evaluated left to right. Optional parameters last. `cap?: long` may be omitted (none) or given a long (wrapped). `cap: long?` requires an argument. The same distinction applies to record fields.
+- Write function types as `(long, long) -> bool`. Call indirectly by position. Closures share captured bindings already in scope. Each `for i in 0..n` iteration has its own i. Tail `self` reuses the frame unless cleanup is pending.
+- The tail sets the inferred return type. Match early returns to it. Conditional arms with incompatible types yield void. Use `-> T` for forward calls, ambiguous recursion or to give literals context. `return;` exits a void function. Use `{ x++; }` for an effect, `{ x++ }` to return the old value. Assignments are statements but a final `x = v` yields v.
+- Top-level generics specialize per type. `type Box<T> = { item: T };` and `def box<T>(x: T) -> Box<T> { { item: x } }`. Infer `box(3)`, specify `box<str>` as a value or `box<[long]>([])` for missing hints. Each T must agree.
+
+## Choose a shape
+
+```y
+type Point = { x: long, y: long, label?: str }
+def (p: Point) move(dx = 1) { p.x += dx; }
+let p: Point = { x: 2, y: 3 };
+p.move();
+let q = { ...p, y: 4 };
+print(q.label ?? "point", " ", (q.x, q.y))
+```
+
+- Records require exact fields, order irrelevant. `{x, y}` abbreviates `{x: x, y: y}`. A lone `{x}` is a block. Spread is shallow, last value wins. `(long, str)` is a tuple with `t.0`, `t.1`. Records, tuples and maps compare by identity. Heap arrays and options compare contents using element equality.
+- Methods need a named receiver at module scope. Annotate a literal's binding or factory return for lookup. A direct alias shares methods, an equal shape alone doesn't. Import an extension module directly. Fields and builtins take precedence. Recurse via `self(p, dx)`.
+- Use `xs: readonly [Point]` for borrowed data. Nested aliases stay read-only through the view. Other owners can still mutate. For incompatible IDs use `distinct type Id = long;`, `Id(7)`, `id as long`.
+- Use `type Shape = Circle | Rect;` for distinct shapes. Shared fields of equal type are accessible directly. `match s { Circle c => c.r, Rect {w, h} => max(w, h) }` covers both. `if let Circle c = s { ... }` tests one. Record members retain identity when matched or cast. Rebinding the union leaves old aliases unchanged.
+- Use enums when fields coincide. Cover every case or end with `_ => ...`. Specific literal/field patterns go first.
+
+```y
+enum Event { Open { id: long }, Close { id: long } }
+def describe(e: Event) {
+    match e {
+        Event.Open o => f"open {o.id}",
+        Event.Close c => f"close {c.id}"
+    }
+}
+print(describe(Event.Open { id: 7 }))
+```
+
+## Absence, errors and cleanup
+
+- `some(v)` for presence, `none` for absence. Match both with `match o { some(x) => x, none => 0 }`. `o?.field`, `o?.method()`, `o?.[i]` propagate none, flatten optional results. Repeat `?.` at each optional link. A present array still checks bounds. A local guarded by `if x == none { return ... }` narrows if unchanged and uncaptured.
+- Built-in `Result<T, E>` is `Ok<T> | Err<E>` with `{value: T}` or `{error: E}`. Inside a declared result function, `try` yields success or returns the same error type early. Structural equivalents work, e.g. `io.TextResult`. Write `(try load()).field`.
+
+```y
+def port(s: str) -> Result<u16, str> {
+    if let some(n) = s to u16 { return { value: n } }
+    { error: "invalid port" }
+}
+def address(s: str) -> Result<str, str> {
+    let n = try port(s);
+    { value: f"localhost:{n}" }
+}
+match address("8080") {
+    Ok<str> {value} => print(value),
+    Err<str> {error} => eputs(error + "\n")
+}
+```
+
+- `defer f(x);` captures callee and arguments now, including references. `defer { f(x) }` reads x later. Both run last-in-first-out on block exit, including return, failed try and loop jumps. Traps and `exit` skip cleanup. Call `exit(main())` outside the function owning resources.
+
+## Numeric choices
+
+- `long` wraps, division truncates toward zero, `%` follows dividend, `mod(i, n)` follows divisor. `0xff`, `0o755`, `0b11`, `42n` (bigint), `1.5e3`. `i8/u8` through `i64/u64`, `byte` = `u8`. Narrow arithmetic promotes to long, compound stores wrap. `>>` sign-fills even u64, `>>>` zero-fills. Use builtins `abs`, `min`, `max`, `clamp(x, lo, hi)`.
+- Implicit numeric conversions are lossless. `300 as byte` → 44, `300 to byte` → none. Use `n as float` to accept rounding, `n to float` for exactness. Text parses the whole trimmed decimal, no suffixes, radix or exponent. `v as str` formats. For unions `v to T` probes, `v as T` asserts (except formatting to str). Register exact custom checks with module-level `convert S to T = parse;` for a function `(S) -> T?`.

@@ -1,0 +1,38 @@
+# Sequences and text
+
+## Arrays
+
+```y
+let xs = [1, 2, 3, 4];
+let squares = xs.filter(x => x % 2 == 0).map(x => x * x);
+print(squares.reduce((sum, x) => sum + x, 0)) // 20
+```
+
+- `[T]` grows. `let xs: [str] = [];` supplies missing context. `[v; 8]` repeats a value, `[T; 8]` fixes length. `range(n)` allocates indices. Use `0..n` in loops.
+- `len(a)` or `a.length`. Zero-based `a[i]` traps out of bounds. `a[lo:hi]` copies a clamped half-open range. `a[:]` shallow-copies even fixed arrays to growable arrays. `a[i:j] = b` needs an in-bounds span of exactly len(b).
+- `a += x` pushes one, `a += xs` extends, `a *= x` prepends one. `rows += [1, 2]` adds one row to `[[long]]`. `a + b`, `a + x`, `x :: a` allocate. `a.push(x)`/`unshift(x)` give new length. `insert(i,x)`, `remove(i)` → element, `remove(i,n)` → removed slice. Guard empty `pop()`/`shift()`.
+- `map`, `filter`, `foreach`, `all`, `some`, `find` take `x => ...` or `(x,i) => ...`. `find` → T?, `index(x)` → -1 on miss. `flat()` removes one level. `x in a` tests membership. Prefer a loop to avoid intermediate arrays in hot paths.
+- `a.sort(cmp)` mutates, `a.sorted(cmp)` copies. Negative puts first before second. For longs avoid overflow with `(x,y) => x < y ? -1 : x > y ? 1 : 0`. For stable order see [std.sort](data.md).
+
+## Maps
+
+`let m: {str => long} = {};` or `let m = {"x": 1};`. Literal keys are quoted. For integer, bool or float keys start with a typed empty map. `k in m` tests presence, `m[k]` → V?, `m[k] = v` inserts or updates. `m.x` asserts string key x exists, `m.length` counts. `for k in m` visits insertion order. `keys(m)`, `values(m)` copy in that order.
+
+## Text
+
+- `"hi\n"` is immutable str, `'A'` and `65b` are bytes, `b"hi\x00"` is mutable [byte]. Use `\x00` for NUL. `s[i]` is a byte. Length, slices, offsets and widths count bytes. `s.bytes()` ↔ `from_bytes(b)`. `b as str` renders an array. `chr(n)` emits one byte, `ord(s)` gives first byte or -1.
+- Build with local `s += part`, `s += byte` (character), `join(xs, ",")` (formats elements), `f"{{{n:04x}}} {x:.2f} {name:>8}"` (double braces escape). Float default is six decimals.
+- `s.trim()`, `trim_start()`, `trim_end()`, ASCII `lower()`/`upper()`, `lines()` (LF/CRLF), `split(sep)` (drops one trailing empty, empty input → []). `sub in s`, `starts_with(p)`, `ends_with(p)`, `count(p)`, `replace(p,r)`, `repeat(n)`, `pad_left(w,fill)`, `pad_right`, `center`. `index_of(sub,start)`/`last_index_of(sub,from)` accept optional byte offsets, miss → -1.
+- `import std.utf8;` for code points. `utf8.chr(cp)`, `codes(s)` → [long] with replacements, `codes_strict(s)` → [long]?, `invalid_at(s)` → -1 if valid. For display cells use `tui.cell_width(s)`.
+
+## Byte regex
+
+```y
+// --gc=auto
+import std.regex;
+if let some(re) = regex.compile("id=(\\d+)") {
+    for m in regex.find(re, "id=42 id=7") { print(regex.group(m, 1)!) }
+}
+```
+
+Compile once. `regex.check(pat)` gives error text or "". `regex.escape(s)` quotes literals. `match(re,s)` starts at 0, `search` anywhere, `full` whole, each → Match? with text/start/end. `group(m,i)`, `named(m,key)` → str?. `split(re,s)`, `replace(re,s,"$1")`, `replace_with(re,s,m => m.text.upper())`.

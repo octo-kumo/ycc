@@ -31,7 +31,7 @@ type PkGit = { dir: str, pin: PkPin };
 type PkHash = { a: long, b: long };
 
 def pk_die(msg: str) -> void {
-    puts("error: " + msg + "\n");
+    eputs("error: " + msg + "\n");
     exit(1);
 };
 
@@ -1098,5 +1098,6 @@ def pk_self_id() -> str {
     pk_hash_text(h)
 };
 
-export { pk_load, pk_vendor, pk_publish, pk_join, pk_dir_of, pk_clean, pk_mkdir, pk_has, pk_hash_new, pk_hash_str, pk_hash_text, pk_self_id,
-    pk_web_keys, pk_web_size, pk_web_items, pk_web_problem, pk_web_get, pk_web_set, pk_web_merge };
+export { pk_load, pk_vendor, pk_publish, pk_join, pk_dir_of, pk_clean, pk_mkdir, pk_has, pk_hash_new,
+    pk_hash_str, pk_hash_text, pk_self_id, pk_web_keys, pk_web_size, pk_web_items, pk_web_problem,
+    pk_web_get, pk_web_set, pk_web_merge, PkNode };

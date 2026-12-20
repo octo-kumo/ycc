@@ -43,7 +43,7 @@ import net;
 
 embed GUI_FONT from "gui.font";
 
-export {
+export { held,
     HEADLESS, WIN32, X11, WAYLAND, YOS, MOD_SHIFT, MOD_CTRL, MOD_ALT,
     Key, Character, Move, Button, Wheel, Resize, Focus, Close, Expose,
     BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, CELL_W, CELL_H,

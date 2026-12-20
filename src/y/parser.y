@@ -501,6 +501,18 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
         // the lexer's message, where it found the fault
         res({ k: K.err, msg: v, line: ln, col: cl }, p + 1)
     } else if (t == K.id) {
+        if (is_op(toks, p + 1, ".") && tt(toks, p + 2) == K.id) {
+            let end = p + 3;
+            if (is_op(toks, end, ".") && tt(toks, end + 1) == K.id) { end += 2; };
+            if (is_punct(toks, end, "{") && (is_punct(toks, end + 1, "}") || tv(toks, end + 2) == ":")) {
+                let name = parse_type_name(toks, p, false);
+                let payload = parse_map(toks, end);
+                let variant: Node = { k: K.cast, typ: name.node, e: payload.node, line: ln, col: cl };
+                let full = (name.node as TName).name;
+                let parent: Type = { k: K.tname, name: full[:last_index_of(full, ".")] };
+                return res({ k: K.cast, typ: parent, e: variant, line: ln, col: cl }, payload.pos);
+            };
+        };
         if (json_sigil_at(toks, p, "{") || json_sigil_at(toks, p, "[")) {
             parse_json_primary(toks, p)
         } else if ((v == "json" || import_advanced) && is_op(toks, p + 1, ".") && tv(toks, p + 2) in ["encode", "decode"] && is_op(toks, p + 3, "<")
@@ -972,7 +984,18 @@ def parse_expr(toks: [Tok], p: long) -> Parsed {
 
 def parse_expr_go(toks: [Tok], p: long) -> Parsed {
     let c = parse_binary(toks, p, 1);
-    if (is_op(toks, c.pos, "?")) {
+    if (is_op(toks, c.pos, "??")) {
+        let ln = tline(toks, c.pos);
+        let cl = tcol(toks, c.pos);
+        let name = "$fallback" + ln as str + "_" + cl as str;
+        let id: Node = { k: K.id, v: name, line: ln, col: cl };
+        let right = parse_expr(toks, c.pos + 1);
+        let test = mk_call({ k: K.id, v: "is_some", line: ln, col: cl }, [id], ln, cl);
+        let val = mk_call({ k: K.id, v: "unwrap", line: ln, col: cl }, [id], ln, cl);
+        let stmts: [Node] = [let_node(name, c.node, ln, cl)];
+        stmts += { k: K.kw_if, cond: test, then: block1(val, ln, cl), els: block1(right.node, ln, cl), has_else: true, line: ln, col: cl };
+        res({ k: K.block, stmts: stmts, line: ln, col: cl }, right.pos)
+    } else if (is_op(toks, c.pos, "?")) {
         if (is_punct(toks, c.pos + 1, "[") && tcol(toks, c.pos + 1) == tcol(toks, c.pos) + 1) {
             res({ k: K.err, msg: "'?[' is not a conditional: write '?.[' to propagate into a subscript (x?.[i])", line: tline(toks, c.pos), col: tcol(toks, c.pos) }, c.pos)
         } else {
@@ -1190,6 +1213,10 @@ def parse_type_node(toks: [Tok], p: long, storage: bool = false) -> PType {
 };
 
 def parse_type_node_go(toks: [Tok], p: long, storage: bool) -> PType {
+    if (tv(toks, p) == "readonly") {
+        let inner = parse_type_node(toks, p + 1, storage);
+        return tres({ k: K.treadonly, of: inner.node }, inner.pos);
+    };
     if (is_op(toks, p, "*")) {
         let inner = parse_type_node(toks, p + 1, true);
         parse_type_tail(toks, inner.pos, ({ k: K.tptr, to: inner.node }))
@@ -1256,7 +1283,7 @@ def type_err(t: Type) -> Node {
         let ptr = t as TPtr;
         type_err(ptr.to)
     }
-    else if (k == K.tarr) {
+    else if (k == K.tarr || k == K.treadonly || k == K.tdistinct) {
         let arr = t as TOf;
         type_err(arr.of)
     }
@@ -1529,7 +1556,11 @@ def parse_type_name(toks: [Tok], p: long, storage: bool) -> PType {
     let nm = tv(toks, p);
     if (tt(toks, p) != K.id) { tres(terr_at(toks, p, "a type"), p) }
     else if (is_op(toks, p + 1, ".") && tt(toks, p + 2) == K.id) {
-        tres({ k: K.tname, name: nm + "." + tv(toks, p + 2) }, p + 3)
+        let name = nm + "." + tv(toks, p + 2);
+        if (is_op(toks, p + 3, ".") && tt(toks, p + 4) == K.id) {
+            return tres({ k: K.tname, name: name + "." + tv(toks, p + 4) }, p + 5);
+        };
+        tres({ k: K.tname, name: name }, p + 3)
     }
     else if (nm == "long" || nm == "int") { tres({ k: K.tlong }, p + 1) }
     else if (nm == "byte") { tres({ k: K.tbyte }, p + 1) }
@@ -2006,6 +2037,12 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
     else if (target_is_kernel() && tt(toks, p) == K.id && tv(toks, p) == "irq" && tt(toks, p + 1) == K.num) { parse_irq_def(toks, p) }
     else if (is_kw(toks, p, "let")) { parse_decl(toks, p) }
     else if (is_kw(toks, p, "const")) { parse_decl(toks, p) }
+    else if (tv(toks, p) == "distinct" && is_typedef_start(toks, p + 1)) {
+        let parsed = parse_typedef(toks, p + 1);
+        if (parsed.node.k == K.err) { return parsed; };
+        let td = parsed.node as TypeDef;
+        res({ k: K.typedef, name: td.name, typ: { k: K.tdistinct, of: td.typ }, line: td.line, col: td.col }, parsed.pos)
+    }
     else if (is_typedef_start(toks, p)) { parse_typedef(toks, p) }
     else if (is_kw(toks, p, "def") && (tt(toks, p + 1) == K.id || method_start(toks, p))) {
         // Only a completed body ends a declaration. With a malformed header
@@ -2455,6 +2492,7 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
                 go = false;
             };
             if (has_wild) {
+                fallback = { k: K.err, msg: "unreachable match arm after wildcard", line: pr.test.line, col: pr.test.col };
             } else if (pr.wild) {
                 has_wild = true;
                 fallback = body;
@@ -2660,6 +2698,45 @@ def parse_value_pattern(toks: [Tok], node: Node, pos: long, tmp: str, ln: long, 
 //
 // Implementation note: statements are parsed until eof, with `stmt_end` as the
 // sync point that keeps a malformed statement from consuming the next one.
+// Each case is a nominal record. Lower the enclosing type to the ordinary
+// union representation so pattern checking and exhaustiveness stay shared.
+def parse_enum(toks: [Tok], p: long, stmts: [Node]) -> long {
+    let name = tv(toks, p + 1);
+    let seen: [str] = [];
+    let cases: [Type] = [];
+    let pos = p + 3;
+    while (true) {
+        if (tt(toks, pos) != K.id || !is_punct(toks, pos + 1, "{")) {
+            stmts += expect_err(toks, pos, "an enum case with a record payload");
+            return sync_stmt(toks, pos);
+        };
+        let member = name + "." + tv(toks, pos);
+        let payload = parse_type_record(toks, pos + 1);
+        let err = type_err(payload.node);
+        if (err.k == K.err) { stmts += err; return sync_stmt(toks, payload.pos); };
+        if (payload.node.k != K.trec) {
+            stmts += expect_err(toks, pos, "a record payload");
+        } else if (member in seen) {
+            stmts += json_err("duplicate enum case " + member, tline(toks, pos), tcol(toks, pos));
+        } else {
+            seen += member;
+            cases += { k: K.tname, name: member };
+            stmts += { k: K.typedef, name: member, typ: { k: K.tdistinct, of: payload.node }, line: tline(toks, pos), col: tcol(toks, pos) };
+        };
+        pos = payload.pos;
+        if (is_punct(toks, pos, ",")) { pos++; }
+        else if (!is_punct(toks, pos, "}")) {
+            stmts += expect_err(toks, pos, "',' or '}'");
+            return sync_stmt(toks, pos);
+        };
+        if (is_punct(toks, pos, "}")) { break; };
+    };
+    stmts += { k: K.typedef, name: name, typ: { k: K.tunion, ts: cases }, line: tline(toks, p), col: tcol(toks, p) };
+    pos++;
+    if (is_punct(toks, pos, ";")) { pos++; };
+    pos
+};
+
 def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
     let env: GenericEnv = { files: [], mods: [], flat: [], libs: [] };
     if (context != none) { env = context!; };
@@ -2675,6 +2752,10 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
             gi++;
         };
         if (tt(toks, pos) == K.eof) { break; };
+        if (tv(toks, pos) == "enum" && tt(toks, pos + 1) == K.id && is_punct(toks, pos + 2, "{")) {
+            pos = parse_enum(toks, pos, stmts);
+            continue;
+        };
         let before = pos;
         let s = parse_stmt(toks, pos);
         stmts += s.node;
@@ -2714,7 +2795,7 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
     { k: K.block, stmts: all, line: 1, col: 1 }
 };
 
-export { parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get, method_key };
+
 
 // ── a name index (types.y lookup, lint.y) ─────────────────────────────────
 // str -> long, the last put of a name wins: open addressing over a power
@@ -2816,3 +2897,6 @@ def nameix_get(m: NameIx, k: str) -> long {
     let s = nameix_slot(hs, keys, k, h);
     if (hs[s] < 0) { -1 } else { let vals = m.vals; vals[s] }
 };
+
+export { parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
+    method_key, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err };

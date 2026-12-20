@@ -11,6 +11,7 @@ const BUILTIN_SHAPES = [
     "mutex|mutex|mutex||",
     "sem|sem|sem|long:'s count| (its count)",
     "post|void|void|sem:'s semaphore| (a sem)",
+    "wait_for|bool|bool|sem:semaphore long:timeout_ms|",
     "wait|void|void|sem:'s semaphore| (a sem)",
     "split|[str]|unk|!str:string str:delimiter| (string, delimiter)",
     "range|[long]|[long]|long:count|",

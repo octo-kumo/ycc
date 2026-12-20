@@ -10,7 +10,7 @@ YCC_SRCS = $(wildcard src/y/*.y) src/y/std/fs.y src/y/std/net.y src/y/std/struct
 # Nothing is embedded in the compiler: std units and the runtime assembly are
 # compiled into the pack attached to ycc, so an edit to any of them rebuilds
 # every packed binary. cycc and a bootstrap generation read them from disk.
-STD_SRCS  = $(wildcard src/y/std/*.y) src/y/std/gui.font
+STD_SRCS  = $(wildcard src/y/std/*.y) src/y/std/gui.font src/y/std/tui.unicode
 ARCH_SRCS = $(wildcard src/y/arch/*.s)
 # The JavaScript host: concatenated into the pack's web.host entry,
 # so an edit under src/web rebuilds every packed binary.
@@ -416,3 +416,20 @@ clean:
         web-browser test test-slow test-all test-fast test-compile asan test-asan valgrind asm-check \
         fmt fmt-check lsp-ext lsp-vsix lsp-e2e docs \
         c-bootstrap c-bootstrap-test c-bootstrap-smoke c-bootstrap-gc bootstrap-update
+
+YDF_DIR ?= ../ydf
+QEMU_AARCH64 ?= qemu-aarch64
+.PHONY: ydf-test
+## ydf-test    build and test the sibling Linux disk reporter on both architectures
+ydf-test: ynew
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	for arch in x64 aarch64; do \
+	  runner=""; if [ "$$arch" = aarch64 ]; then runner="$(QEMU_AARCH64)"; fi; \
+	  for src in src/main tests; do \
+	    ./ynew --gc=auto --no-raw --target=linux --arch="$$arch" -o "$$tmp/$${src##*/}" "$(YDF_DIR)/$$src.y"; \
+	  done; \
+	  echo "ydf on $$arch"; timeout 30 $$runner "$$tmp/tests"; \
+	  timeout 10 $$runner "$$tmp/main" --help >/dev/null; \
+	  timeout 10 $$runner "$$tmp/main" --mounts --ascii --no-color >/dev/null; \
+	  status=0; $$runner "$$tmp/main" --invalid >/dev/null 2>&1 || status=$$?; test "$$status" = 2; \
+	done

@@ -2,6 +2,7 @@
 // forward references), then parse one ordinary declaration per specialization.
 // The instance queue is also the recursion guard: a recursive edge sees the
 // name that was assigned before its body was parsed.
+import types from "./types.y";
 import tags from "./tags.y";
 import lexer from "./lexer.y";
 import decl_scan from "./decl_scan.y";
@@ -211,6 +212,131 @@ def gen_lookup(st: GenState, scope: str, name: str) -> long {
     -1
 };
 
+// Infer at the same point as explicit specialization. A missing argument
+// stays unknown until all parameters have contributed their constraints.
+def gen_actual(ts: [Tok], before: long, arg: Node, depth: long) -> Type {
+    if (depth > 32) { return { k: K.tnone }; };
+    if (arg.k == K.cast) { return (arg as Narrow).typ; };
+    if (arg.k == K.bin) {
+        let bin = arg as Bin;
+        let l = self(ts, before, bin.l, depth + 1);
+        let r = self(ts, before, bin.r, depth + 1);
+        if (l.k != K.tnone && r.k != K.tnone) { return types.binary_result(bin.op, l, r); };
+    } else if (arg.k == K.rec) {
+        let rec = arg as RecLit;
+        let fields: [Field] = [];
+        for i in 0..len(rec.keys) {
+            let ft = self(ts, before, rec.vals[i], depth + 1);
+            if (rec.keys[i] == "..." || ft.k == K.tnone) { return { k: K.tnone }; };
+            fields += { name: rec.keys[i], opt: false, typ: ft };
+        };
+        return { k: K.trec, fields: fields };
+    } else if (arg.k == K.index) {
+        let base = self(ts, before, (arg as Index).arr, depth + 1);
+        if (base.k == K.tarr || base.k == K.tarrfix) { return types.arr_elem_of(base); };
+        if (base.k == K.tstr) { return { k: K.tbyte }; };
+    } else if (arg.k == K.dot) {
+        let dot = arg as Dot;
+        let base = self(ts, before, dot.obj, depth + 1);
+        if (base.k == K.trec) { return types.member_field_type(base, dot.key); };
+    } else if (arg.k == K.array) {
+        let xs = (arg as ArrLit).elems;
+        if (len(xs) > 0) {
+            let elem = self(ts, before, xs[0], depth + 1);
+            if (elem.k != K.tnone) { return { k: K.tarr, of: elem }; };
+        };
+    } else if (arg.k == K.call) {
+        let c = arg as Call;
+        if (c.callee.k == K.id && (c.callee as Leaf).v == "some" && len(c.args) == 1) {
+            return { k: K.topt, of: self(ts, before, c.args[0], depth + 1) };
+        };
+        if (c.callee.k == K.id) {
+            let name = (c.callee as Leaf).v;
+            for i in 1..len(ts) - 1 {
+                if (ts[i].v != name || ts[i - 1].v != "def" || !is_punct(ts, i + 1, "(")) { continue; };
+                let nesting = 1;
+                let j = i + 2;
+                while (j < len(ts) && nesting > 0) {
+                    if (is_punct(ts, j, "(")) { nesting++; };
+                    if (is_punct(ts, j, ")")) { nesting--; };
+                    j++;
+                };
+                if (j + 1 < len(ts) && is_op(ts, j, "->")) { return parse_type_full(ts, j + 1).node; };
+            };
+        };
+    } else if (arg.k == K.id) {
+        let name = (arg as Leaf).v;
+        let braces = 0;
+        let i = before - 1;
+        while (i > 0) {
+            if (is_punct(ts, i, "}")) { braces++; }
+            else if (is_punct(ts, i, "{") && braces > 0) { braces--; }
+            else if (braces == 0 && ts[i].t == K.id && ts[i].v == name && import_file(ts[i].line) == import_file(arg.line)) {
+                let decl = ts[i - 1].v == "let" || ts[i - 1].v == "const";
+                if (is_punct(ts, i + 1, ":") && (decl || ts[i - 1].v == "(" || ts[i - 1].v == ",")) {
+                    return parse_type_full(ts, i + 2).node;
+                };
+                if (decl && is_op(ts, i + 1, "=")) {
+                    return self(ts, i - 1, parse_expr(ts, i + 2).node, depth + 1);
+                };
+            };
+            i--;
+        };
+    };
+    litt.lit_type(arg)
+};
+
+def gen_constrain(st: GenState, d: GenTemplate, got: Type, want: Type, found: [str], at: Tok) -> void {
+    if (got.k == K.tnone) { return; };
+    if (want.k == K.tname) {
+        let nm = (want as TName).name;
+        for i in 0..len(d.params) {
+            if (nm != d.params[i]) { continue; };
+            let spelling = types.tstr(got);
+            if (found[i] != "" && found[i] != spelling) {
+                gen_error(st, at, "ambiguous type argument '" + nm + "' for '" + d.name + "': " + found[i] + " and " + spelling);
+            };
+            found[i] = spelling;
+        };
+    } else if (got.k == want.k && (got.k == K.tarr || got.k == K.topt)) {
+        self(st, d, (got as TOf).of, (want as TOf).of, found, at);
+    } else if (got.k == K.tmap && want.k == K.tmap) {
+        self(st, d, (got as TMap).key, (want as TMap).key, found, at);
+        self(st, d, (got as TMap).of, (want as TMap).of, found, at);
+    };
+};
+
+def gen_inferred(st: GenState, d: GenTemplate, ts: [Tok], start: long, open: long) -> GenArgs {
+    let found: [str] = [];
+    for i in 0..len(d.params) { found += ""; };
+    let actual = parse_args(ts, open + 1);
+    let pos = 1;
+    for i in 0..len(actual.args) {
+        if (i < len(actual.names) && actual.names[i] != "") {
+            pos = 1;
+            while (pos + 2 < len(d.body) && is_punct(d.body, pos + 1, ":") && d.body[pos].v != actual.names[i]) {
+                pos = parse_type_full(d.body, pos + 2).pos + 1;
+            };
+            if (pos + 2 >= len(d.body) || !is_punct(d.body, pos + 1, ":")) { break; };
+        };
+        if (pos + 2 >= len(d.body) || !is_punct(d.body, pos + 1, ":")) { break; };
+        let formal = parse_type_full(d.body, pos + 2);
+        let arg = actual.args[i];
+        gen_constrain(st, d, gen_actual(ts, start, arg, 0), formal.node, found, {...ts[start], line: arg.line, col: arg.col});
+        pos = formal.pos + 1;
+    };
+    let args: [[Tok]] = [];
+    for i in 0..len(found) {
+        if (found[i] == "") {
+            gen_error(st, ts[start], "missing type argument '" + d.params[i] + "' for '" + d.name + "' (cannot infer from arguments)");
+            break;
+        };
+        let tokens = lexer.tokenize(found[i]);
+        args += [tokens[:len(tokens) - 1]];
+    };
+    { args: args, pos: open, tail: "" }
+};
+
 // Only declared templates consume angle brackets. A comparison, shift,
 // literal, or another parser form (e.g. json.decode<T>) keeps its tokens.
 def gen_expand(st: GenState, ts: [Tok], lo: long, hi: long, scope: str, depth: long, check_only: bool, out: [Tok]) -> void {
@@ -219,7 +345,8 @@ def gen_expand(st: GenState, ts: [Tok], lo: long, hi: long, scope: str, depth: l
         let t = ts[p];
         let q = p;
         if (t.t == K.id && p + 3 < hi && is_op(ts, p + 1, ".") && ts[p + 2].t == K.id) { q += 2; };
-        if (t.t != K.id || q + 1 >= hi || !is_op(ts, q + 1, "<") || (p > lo && is_op(ts, p - 1, "."))) {
+        let implicit = q + 1 < hi && is_punct(ts, q + 1, "(");
+        if (t.t != K.id || q + 1 >= hi || (!implicit && !is_op(ts, q + 1, "<")) || (p > lo && is_op(ts, p - 1, "."))) {
             out += t; p++; continue;
         };
         let nm = ts[q].v;
@@ -237,7 +364,12 @@ def gen_expand(st: GenState, ts: [Tok], lo: long, hi: long, scope: str, depth: l
         if (ix < 0 && p == q && ns != "") { ix = gen_lookup(st, "", nm); };
         if (ix < 0) { out += t; p++; continue; };
         let d = st.decls[ix];
-        let r = gen_args(st, ts, q + 1, hi);
+        if (implicit && (d.head.v != "def" || check_only)) { out += t; p++; continue; };
+        if (!d.library) {
+            let problem = private_member(import_file(d.id.line), d.name, t.line);
+            if (problem != "") { gen_error(st, t, problem); return; };
+        };
+        let r = if (implicit) { gen_inferred(st, d, ts, p, q + 1) } else { gen_args(st, ts, q + 1, hi) };
         let args: [[Tok]] = [];
         foreach (arg in r.args) {
             let inner: [Tok] = [];
@@ -338,4 +470,4 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
     { toks: out, inserts: inserts }
 };
 
-export { specialize, gen_named_type };
+export { specialize, gen_named_type, GenLibrary, GenericEnv };

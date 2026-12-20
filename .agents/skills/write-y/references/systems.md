@@ -1,0 +1,54 @@
+# Projects and systems
+
+## Modules and builds
+
+- Each import/export occupies its own line. Prefer `import util;` for sibling util.y with qualified `util.f`, `util.T`. Lookup checks package, sibling, project source roots, std. `import std.math as m;` bypasses local files. `import { gcd as common, isqrt } from std.math;` binds only selections.
+- `import { Point } from "./geo.y";` selects by relative path. `import geo from "./geo.y";` shares the file namespace and can collide. Modules initialize once before use. `export { Point, origin };` limits visibility, lists combine, default all. `embed HELP from "help.txt";` embeds a file as a str constant.
+- Minimal `y.toml` beside main.y, then `ycc build` → `build/demo`.
+
+```toml
+[package]
+name = "demo"
+
+[bin]
+demo = "main.y"
+```
+
+- Optional under `[package]` — `lib = "lib.y"`, `src = ["src"]`, `gc = "auto"`. Under `[dependencies]` use `tools = { path = "../tools" }` for a package named tools with a lib, then `import tools;`. Package globals are read-only to importers. `ycc vendor` copies dependencies. `ycc build --locked --offline` requires pinned Git deps available locally.
+- Linux default, `--arch=aarch64` for Linux ARM, `--target=win` for PE, `--target=web --web=single=true -o demo.html` for a page. If web assets are missing from the pack, provide matching `src/y/arch/` and `src/web/` beside ycc.
+- `target.os` and `target.arch` identify the build (e.g. "windows", "x64"). A sibling `mod.web.y` or `mod.windows.y` can replace mod.y functions with matching headers. `import std.web;` exposes `web.available()`, `param(name)` → str?, `log(s)`, `fetch(url)` → [byte]?. Freestanding `--target=kernel` uses std.kernel, no hosted I/O.
+
+## Lifetimes
+
+- Default checked mode automatically reclaims temporary work when provable. If rejected, inspect `ycc --dump=lifetime main.y` for repeated allocations, escaping references or unknown callbacks. Reuse storage. Scope an iteration's scratch, returning only scalars or already-owned references.
+
+```y
+let total = 0;
+for line in ["3 7", "8"] {
+    region {
+        for word in line.split(" ") { total += (word to long) ?? 0 }
+    }
+}
+print(total) // 18
+```
+
+- A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. Copy retained data there, including nested references. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains state until exit. For long-lived dynamic data consider `--gc=auto`. Close OS resources in either mode.
+- `clock_us()` monotonic intervals, `time_us()` epoch, `sleep(ms)`. Measure `heap_used()` deltas, `memstat.report()` for details.
+
+## Concurrency
+
+```y
+// --gc=auto
+let ready = sem(0);
+let t = spawn { post ready; 42 };
+wait ready;
+print(join t)
+```
+
+`spawn` shares captures. Join before program end. Guard shared mutations and reads via `let m = mutex();`, `lock m { ... }` or nonblocking `try_lock m { ... }` → bool. `wait_for(ready,ms)` → bool consumes a permit on success. For external programs see [process](io.md).
+
+## Layout and generation
+
+- Prefer [struct](data.md) for binary I/O. Use `type Header = packed { size: u32be, flags: u8 };` for inline wire layout in declaration order. `sizeof(Header)`, `offsetof(Header, flags)`. `type Flags = bits u8 { ready, mode: 3, _: 4 };` starts at low bit. Avoid managed references in packed memory.
+- `let p = &a[i];` gives `*T`, `*p` reads, `*p = v;` writes, `p + 1` steps one element. Never retain pointers across storage moves or return addresses of locals. Prefer checked std functions. `--no-raw` rejects direct raw operations, assembly declarations and meta in project code.
+- Meta runs Y at compile time. `const MODE = #{ ycc_quote(ycc_define("MODE") ?? "dev") }#;` uses `-D MODE=prod`. Result becomes source text, so quote strings. Keep outside def/type bodies in a declarations-only module. Top-level effects also run during generation. Inspect with `ycc --emit=source main.y`, disable with `--no-meta`.

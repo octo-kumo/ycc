@@ -12,13 +12,6 @@
 // another; grid_digest and grid_text below are that helper, given one
 // signature.
 //
-// WHAT IS AND IS NOT THE API.  The functions listed in the export block are the
-// module's surface, and they are the 104 agreed with the campaign. The rest of
-// this file -- emit_*, esc_*, sgr_*, set_cc, decode_esc, the capture readers --
-// are INTERNAL and are kept because the public functions call them: deleting
-// them does not compile, since there is no way to make a private helper in this
-// language. They are reachable, and they are not a contract.
-//
 // THE CLOCK IS NOT HERE.  rt.y already has y_clock_us, y_time_us and y_sleep,
 // and y_sleep_us is the sub-millisecond addition this change makes to it. Only
 // the pacer and the fps meter were terminal-shaped, so only those moved -- and
@@ -35,6 +28,8 @@
 // not fit, which is why examples/x11 carries its own byte buffer instead of
 // using this. Widening it is an allocation-policy decision, not an API one, and
 // it is out of scope for a merge.
+
+import utf8;
 
 let MAX_ROWS = 128;
 let MAX_COLS = 256;
@@ -448,6 +443,140 @@ def braille_put(s: Surface, row: long, col: long, vs: [long], thresh: long, fg: 
 };
 
 // ---------------------------------------------------------------- width ----
+
+embed CELL_PROPS from "tui.unicode";
+
+// Five-byte ranges from tools/tui_unicode.py, indexed by scalar value.
+def cell_props(cp: long) -> long {
+    if (cp >= 32 && cp < 127) { return 0; };
+    let lo = 0;
+    let hi = len(CELL_PROPS) / 5;
+    while (lo + 1 < hi) {
+        let mid = (lo + hi) / 2;
+        let i = mid * 5;
+        let start = CELL_PROPS[i] + 256 * CELL_PROPS[i + 1] + 65536 * CELL_PROPS[i + 2];
+        if (start <= cp) { lo = mid; } else { hi = mid; };
+    };
+    CELL_PROPS[lo * 5 + 3] + 256 * CELL_PROPS[lo * 5 + 4]
+};
+
+// CSI styling and OSC sequences (including hyperlinks) occupy no cells.
+def escape_end(text: str, start: long) -> long {
+    let i = start + 1;
+    if (i >= len(text)) { return i; };
+    let kind = text[i];
+    i++;
+    if (kind == 91) {
+        while (i < len(text)) {
+            let c = text[i];
+            i++;
+            if (c >= 64 && c <= 126) { break; };
+        };
+    } else if (kind == 93) {
+        while (i < len(text)) {
+            if (text[i] == 7) { return i + 1; };
+            if (text[i] == 27 && i + 1 < len(text) && text[i + 1] == 92) { return i + 2; };
+            i++;
+        };
+    };
+    i
+};
+
+// UAX #29 extended grapheme boundaries. The low two bits of the return
+// value are the cluster width, the rest are the next byte offset.
+def cell_next(text: str, start: long) -> long {
+    let prev = -1;
+    let regional = 0;
+    let emoji = false;
+    let joined = false;
+    let indic = 0;
+    let width = 0;
+    let i = start;
+    while (i < len(text)) {
+        if (text[i] == 27) { i = escape_end(text, i); continue; };
+        let code = utf8.decode_scalar(text, i);
+        if (code == 0) { code = 0xfffd * 8 + 1; };
+        let cp = code >> 3;
+        let flags = cell_props(cp);
+        let g = flags & 31;
+        let ic = (flags >> 5) & 3;
+        let pict = (flags & 128) != 0;
+        if (prev >= 0 && !(prev == 2 && g == 5)) {
+            if (prev == 1 || prev == 2 || prev == 5 || g == 1 || g == 2 || g == 5) { break; };
+            let hangul = (prev == 4 && (g == 4 || g == 9 || g == 6 || g == 7))
+                || ((prev == 6 || prev == 9) && (g == 9 || g == 8))
+                || ((prev == 7 || prev == 8) && g == 8);
+            if (!hangul && g != 3 && g != 17 && g != 10 && prev != 11
+                && !(ic == 1 && indic == 2) && !(joined && pict)
+                && !(g == 12 && regional == 1)) { break; };
+        };
+        if (g == 12) { regional++; } else { regional = 0; };
+        if (ic == 1) { indic = 1; }
+        else if (ic == 3 && indic > 0) { indic = 2; }
+        else if (ic == 0) { indic = 0; };
+        joined = g == 17 && emoji;
+        if (g != 3) { emoji = pict; };
+        if (cp == 0xfe0f || cp == 0x20e3) { if (width > 0) { width = 2; }; }
+        else if (g != 1 && g != 2 && g != 3 && g != 5 && g != 17 && g != 11) {
+            width = max(width, (flags & 256) == 0 ? 1 : 2);
+        };
+        prev = g;
+        i += code & 7;
+    };
+    i * 4 + width
+};
+
+/** Terminal cells occupied by text, ignoring formatting escapes. */
+def cell_width(text: str) -> long {
+    let i = 0;
+    let width = 0;
+    while (i < len(text)) {
+        let next = cell_next(text, i);
+        width += next & 3;
+        i = next >> 2;
+    };
+    width
+};
+
+// Retain styling transitions and resets from omitted text.
+def formatting(text: str, start: long, end: long) -> str {
+    let i = start;
+    let result = "";
+    while (i < end) {
+        if (text[i] == 27) {
+            let next = escape_end(text, i);
+            result += text[i:next];
+            i = next;
+        } else { i++; };
+    };
+    result
+};
+
+/** Drop whole clusters from the left until the suffix fits. */
+def clip_left(text: str, cells: long) -> str {
+    if (cells <= 0) { return ""; };
+    let excess = cell_width(text) - cells;
+    let i = 0;
+    while (excess > 0) {
+        let next = cell_next(text, i);
+        excess -= next & 3;
+        i = next >> 2;
+    };
+    if (i == 0) { text } else { formatting(text, 0, i) + text[i:] }
+};
+
+/** Keep the longest prefix that fits without splitting a cluster. */
+def clip_right(text: str, cells: long) -> str {
+    if (cells <= 0) { return ""; };
+    let i = 0;
+    while (i < len(text)) {
+        let next = cell_next(text, i);
+        cells -= next & 3;
+        if (cells < 0) { return text[:i] + formatting(text, i, len(text)); };
+        i = next >> 2;
+    };
+    text
+};
 
 def width_of(cp: long) -> long {
     // Columns a codepoint occupies: 0 do not advance (combining marks and
@@ -1979,6 +2108,7 @@ def cols(s: Surface) -> long { s.cols };
 def key_pending() -> long { buf_len() };
 
 export {
+    cell_width, clip_left, clip_right,
     Size, Surface, Pacer, Fps,
     DEFAULT, MAX_COLS, MAX_ROWS, TCGETS, TIOCGWINSZ,
     ECHO, ECHOE, ICANON, ICRNL, IEXTEN, IFLAG_RAW, ISIG, ISTRIP, IXON, LFLAG_RAW,

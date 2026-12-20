@@ -8,4 +8,4 @@ def area(s: Shape) -> long {
     match s { Circle c => 3 * c.r * c.r, Square q => q.side * q.side }
 };
 def unit() -> Shape { { c: origin(), r: 1 } };
-export { origin, area, unit };
+export { Pt, Shape, Circle, Square, origin, area, unit };

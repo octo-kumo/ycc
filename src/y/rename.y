@@ -208,6 +208,10 @@ def rn_reference(st: RnSt, name: str, line: long) -> str {
 
 def rn_id(st: RnSt, name: str, line: long, col: long) -> RnRes {
     let u = rn_reference(st, name, line);
+    if (u != "") {
+        let problem = private_member(parser.nameix_get(rn_top_files, u), u, line);
+        if (problem != "") { return {st: st, node: {k: K.err, msg: problem, line: line, col: col}}; };
+    };
     {st: st, node: {k: K.id, v: u == "" ? name : u, line: line, col: col}}
 };
 
@@ -223,6 +227,7 @@ def rn_prepass(stmts: [Node], st: RnSt) -> RnSt {
     st
 };
 
+let rn_has_nominals = false;
 def rn_prepass_one(s: Node, st: RnSt) -> RnSt {
     if (s.k == K.decl) {
         let decl = s as Decl;
@@ -232,6 +237,7 @@ def rn_prepass_one(s: Node, st: RnSt) -> RnSt {
         // A module's are its own: `m.T`, the names of its aliases in T
         // qualified the same way (rn_qual_type).
         let td = s as TypeDef;
+        if (td.typ.k == K.tdistinct) { rn_has_nominals = true; };
         rn_aliases += { line: s.line, local: len(st.scopes) > 2, resolved: { k: K.tnone } };
         let m = "";
         if (len(rn_mods) > 0) { m = rn_stmt_mod(s); };
@@ -291,22 +297,18 @@ def rn_qual_type(t: Type, m: str, line: long) -> Type {
 };
 
 def rn_type(st: RnSt, t: Type) -> Type {
-    if (len(st.tys) == 0) { t } else { rn_type_go(st, t, 0) }
+    rn_type_go(st, t, 0)
 };
 
 def rn_types(st: RnSt, ts: [Type]) -> [Type] {
-    if (len(st.tys) == 0) {
-        ts
-    } else {
-        let out: [Type] = [];
-        ts.foreach((e) => {
-            out += rn_type(st, e);
-        });
-        out
-    }
+    let out: [Type] = [];
+    foreach (t in ts) { out += rn_type(st, t); };
+    out
 };
 
 def rn_type_go(st: RnSt, t: Type, depth: long) -> Type {
+    if (t.k == K.treadonly) { return types.read_view(rn_type_go(st, (t as TOf).of, depth)); };
+    if (t.k == K.tdistinct) { return types.fresh_shape(rn_type_go(st, (t as TOf).of, depth)); };
     if (t.k == K.tname) {
         let name = t as TName;
         if (name.name == "json.Val") { rn_json_used = true; };
@@ -340,10 +342,11 @@ def rn_type_name(st: RnSt, name: str, t: Type, depth: long) -> Type {
         slot.resolved = resolved;
         // `type A = B` is transparent. A newly written shape, including
         // an array or a scalar representation, declares its own identity.
-        if (e.typ.k != K.tname && types.unfold(resolved).k != K.tnone) {
+        if (e.typ.k != K.tname && e.typ.k != K.treadonly && types.unfold(resolved).k != K.tnone) {
             let key = e.name;
-            if (rn_unit != "" && index_of(key, ".") < 0) { key = rn_unit + "." + key; };
+            if (rn_unit != "" && !key.starts_with(rn_unit + ".")) { key = rn_unit + "." + key; };
             if (slot.local) { key += "$" + found as str; };
+            if (e.typ.k == K.tdistinct) { key = "!" + key; };
             types.note_identity(resolved, key, slot.line);
         };
         resolved
@@ -385,7 +388,7 @@ def rn_alias_index(st: RnSt, name: str) -> long {
 // Alias definitions have already had their imports resolved at their
 // declaration site. Never re-interpret those names in the caller's scope.
 def rn_canonical_index(st: RnSt, name: str) -> long {
-    if (rn_mod != "" && index_of(name, ".") < 0) {
+    if (rn_mod != "") {
         let own = rn_alias_index_go(st, rn_mod + "." + name);
         if (own >= 0) { return own; };
     };
@@ -490,15 +493,15 @@ def rn_drop_typedefs(stmts: [Node], st: RnSt) -> [Node] {
 };
 
 def rn_typedef_err(s: TypeDef, st: RnSt) -> Node {
-    let un = rn_unknown_type(st, s.typ);
     let name: str = s.name;
     let id = rn_alias_index(st, name);
-    if (un != "") { rn_unknown_err(un, s.line, s.col) }
-    else if (id >= 0 && rn_reaches(st, id, true)) {
+    if (id >= 0 && rn_reaches(st, id, true)) {
         let err: Err = { k: K.err, msg: "type '" + name + "' refers to itself outside any record field, function type, array, option, map or pointer", line: s.line, col: s.col };
         let node: Node = err;
         node
     } else {
+        let un = rn_unknown_type(st, s.typ);
+        if (un != "") { return rn_unknown_err(un, s.line, s.col); };
         let bare: Bare = { k: K.void, line: s.line, col: s.col };
         let node: Node = bare;
         node
@@ -508,6 +511,9 @@ def rn_typedef_err(s: TypeDef, st: RnSt) -> Node {
 // ── unknown type names ───────────────────────────────────────────────────
 
 def rn_unknown_err(name: str, line: long, col: long) -> Node {
+    if (name.starts_with("equivalent union members") || name.starts_with("module does not export")) {
+        return { k: K.err, msg: name, line: line, col: col };
+    };
     { k: K.err, msg: "unknown type '" + name + "'", line: line, col: col }
 };
 
@@ -515,6 +521,27 @@ def rn_unknown_err(name: str, line: long, col: long) -> Node {
 def rn_unknown_type(st: RnSt, t: Type) -> str {
     if (t.k == K.tname) { let name = t as TName; return rn_alias_known(st, name.name); };
     if (t.k == K.tref || t.k == K.tinfer) { return ""; };
+    if (t.k == K.tunion) {
+        let resolved = rn_type_go(st, t, 0);
+        let parts = types.union_parts(resolved);
+        for i in 0..len(parts) {
+            for j in 0..i {
+                if (types.teq(parts[i], parts[j])) {
+                    let message = "equivalent union members " + (j + 1) as str + " and " + (i + 1) as str + " (" + types.tstr(parts[i]) + ")";
+                    let decls = (t as TList).ts;
+                    if (len(decls) == len(parts)) {
+                        for n in [j, i] {
+                            if (decls[n].k != K.tname) { continue; };
+                            let nm = (decls[n] as TName).name;
+                            let ix = rn_alias_index(st, nm);
+                            if (ix >= rn_seeds) { message += "\n  " + nm + " declared at " + import_location(rn_aliases[ix - rn_seeds].line); };
+                        };
+                    };
+                    return message;
+                };
+            };
+        };
+    };
     let unknown = "";
     if (type_any_child(t, (child: Type) => {
         unknown = rn_unknown_type(st, child);
@@ -524,7 +551,10 @@ def rn_unknown_type(st: RnSt, t: Type) -> str {
 
 // "" when `name` is an alias in scope, else the name itself.
 def rn_alias_known(st: RnSt, name: str) -> str {
-    if (rn_alias_index(st, name) >= 0) { "" } else { name }
+    let ix = rn_alias_index(st, name);
+    if (ix < 0) { return name; };
+    if (ix < rn_seeds) { return ""; };
+    private_member(import_file(rn_aliases[ix - rn_seeds].line), st.tys[ix].name, rn_line)
 };
 
 def rn_unknown_list(st: RnSt, ts: [Type]) -> str {
@@ -696,6 +726,20 @@ def rn_matchend(node: MatchEnd, st: RnSt) -> RnRes {
 };
 
 def rn_call(node: Call, st: RnSt) -> RnRes {
+    if (rn_has_nominals && len(node.args) == 1) {
+        let name = "";
+        if (node.callee.k == K.id) { name = (node.callee as Leaf).v; }
+        else if (node.callee.k == K.dot) {
+            let dot = node.callee as Dot;
+            name = rn_qualified(st, dot.obj, dot.key);
+        };
+        if (name != "") {
+            let ix = rn_alias_index(st, name);
+            if (ix >= 0 && (st.tys[ix].typ.k == K.tdistinct || (ix < rn_seeds && types.nominal(st.tys[ix].typ) != ""))) {
+                return rn_typed_e({ k: K.cast, typ: { k: K.tname, name: name }, e: node.args[0], line: node.line, col: node.col }, st);
+            };
+        };
+    };
     if (node.callee.k == K.id) {
         let id = node.callee as Leaf;
         if (id.v == "#json.encode" || id.v == "#json.decode") {
@@ -759,12 +803,19 @@ def rn_assign(node: Assign, st: RnSt) -> RnRes {
     let value = rn_node(node.v, st);
     let name = rn_reference(value.st, node.name, node.line);
     if (name == "") { name = node.name; };
+    let problem = private_member(parser.nameix_get(rn_top_files, name), name, node.line);
+    if (problem != "") { return {st: value.st, node: {k: K.err, msg: problem, line: node.line, col: node.col}}; };
     {st: value.st, node: {k: K.assign, name: name, v: value.node, line: node.line, col: node.col}}
 };
 
 // A module reference is qualified before its object is renamed.
 
 def rn_dot(node: Dot, st: RnSt) -> RnRes {
+    if (node.obj.k == K.id && (node.obj as Leaf).v == "target" && (node.key == "arch" || node.key == "os")
+        && rn_lookup(st, "target") == "") {
+        let value = if (node.key == "arch") { target_arch() } else { target_os() };
+        return { st: st, node: { k: K.str, v: value, line: node.line, col: node.col } };
+    };
     let q = rn_qualified(st, node.obj, node.key);
     if (q != "") {
         if (q.starts_with("json.") && q != "json.escape") { rn_json_used = true; };
@@ -910,7 +961,7 @@ def rn_func(node: Func, st: RnSt) -> RnRes {
 };
 
 def rename_program(ast: Block) -> Block {
-    import_begin(import_empty(), [], []);
+    import_begin(import_empty(), [], [], [], []);
     let none: [Dfl] = [];
     let nofile: [long] = [];
     let nomods: [str] = [];
@@ -936,7 +987,7 @@ def rn_import_exists(b: ImportBinding, stmts: [Node]) -> bool {
             if (s.k == K.decl) {
                 let decl = s as Decl;
                 if (visible && decl.name == b.member) { return true; };
-                if (parser.method_key(decl.name) == b.member) { method = true; };
+                if (visible && parser.method_key(decl.name) == b.member) { method = true; };
             } else if (visible && s.k == K.typedef) {
                 let td = s as TypeDef;
                 if (td.name == b.member) { return true; };
@@ -1126,8 +1177,10 @@ def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block
     // The aliases of the units this one was compiled against first: an alias is
     // visible to every annotation of the block (rn_prepass_one hoists them).
     let seed_n = len(rn_types_seed);
+    rn_has_nominals = false;
     let si = 0;
     while (si < len(rn_types_seed)) {
+        if (types.nominal(rn_types_seed[si].typ) != "") { rn_has_nominals = true; };
         st.tys += rn_types_seed[si];
         si = si + 1;
     };
@@ -1158,4 +1211,7 @@ def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], impor
     { ast: block, defs: rn_defs }
 };
 
-export { rename_program, rename_program_x, rename_program_x2, rn_set_unit, rn_def_site, rn_def_line, rn_def_col };
+export { rename_program, rename_program_x, rename_program_x2, rn_set_unit, rn_def_site, rn_def_line,
+    rn_def_col, RnSt, rn_assign, rn_call, rn_dot, rn_forrange, rn_id, rn_if, rn_node, rn_typed_e,
+    rn_types_out_get, rn_types_seed_set, RnRes, rn_blocknode, rn_decl, rn_dotassign, rn_foreach, rn_list,
+    rn_matchend, rn_func };

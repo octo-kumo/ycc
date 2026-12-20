@@ -153,7 +153,7 @@
       "patterns": [
         {
           "name": "keyword.control.flow.y",
-          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|defer|try|match|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|packed|bits|as|to|convert)\\b"
+          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|defer|try|match|distinct|enum|readonly|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|packed|bits|as|to|convert)\\b"
         },
         {
           "name": "keyword.control.region.y",
@@ -197,7 +197,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.y",
-          "match": "\\b(print|syscall|len|sizeof|offsetof|push|some|is_some|unwrap|values|trim|ord|byte_at|chr|index_of|mod|min|max|abs|clamp|prepend|last_index_of|join|split|puts|eputs|clock_us|time_us|sleep|heap_used|keys|spawn|fork|wait_pid|mutex|sem|lock|try_lock|post|wait|exit|argv|range|typeof|bytes|from_bytes|ptr_addr|ptr_from|os_call|jmp_at)\\b"
+          "match": "\\b(print|syscall|len|sizeof|offsetof|push|some|is_some|unwrap|values|trim|ord|byte_at|chr|index_of|mod|min|max|abs|clamp|prepend|last_index_of|join|split|puts|eputs|clock_us|time_us|sleep|heap_used|keys|spawn|fork|wait_pid|mutex|sem|lock|try_lock|post|wait|wait_for|exit|argv|range|typeof|bytes|from_bytes|ptr_addr|ptr_from|os_call|jmp_at)\\b"
         }
       ]
     },

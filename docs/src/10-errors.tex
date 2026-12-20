@@ -14,7 +14,7 @@ diagnostics it shares with the compiler.
 \subsection{Compile time}
 
 Static checking is fatal: a rejected program compiles to nothing.
-Diagnostics are one line each,
+Diagnostics go to standard error. The first line has the form
 
 \begin{center}
 \ic{line:col: error: message}
@@ -159,14 +159,14 @@ when an allocation can repeat without a proved region to reclaim it.
 The diagnostic names the expression or the call whose allocation effects
 reach the program. Keep temporary work in a \ic{region}, let automatic
 regions reclaim it, or explicitly permit GC with \ic{--gc=auto}.
-\ic{heap} blocks bypass regions and still count. \ic{--gc=never} and
-\ic{--gc=never} enforce the same rule as the default. \ic{--gc=stress} opts in
+\ic{heap} blocks bypass regions and still count. A call chain points to a contributing operation. For a
+process region, move unsafe operations outside that region. \ic{--gc=stress} opts in
 to collection for testing.
 
 \paragraph{Repeated allocations: the heap report}
 \label{sec:strictheap}
 
-\ic{ycc -W 1} (or \ic{--warnings=extra}) reports where a program allocates over and over with
+\ic{ycc -W heap} (also included in \ic{-W all}) reports where a program allocates over and over with
 nothing to free what it allocated: the allocations that, without the
 collector, would grow its memory for as long as it runs. An allocation is a
 record, array or map literal, \ic{[v; n]}, a slice, a \ic{+} (or a
@@ -201,7 +201,7 @@ warning it leaves the binary as it is and \ic{--warnings=none} silences it.
 
 \subsection{Run time}
 
-The compiled program traps --- writes a one-line message to stdout and
+The compiled program traps --- writes a one-line message to stderr and
 exits with status 1 --- on:
 
 \begin{center}
@@ -226,9 +226,8 @@ unbounded (non-tail) recursion & stack exhaustion: no limit, so the
 \end{tabular}
 \end{center}
 
-\noindent These messages go to \textbf{stdout} (the trap stubs use
-\ic{write(1, ...)} directly), so a program's real output stays
-recognizable; \ic{eputs} is the way to send diagnostics to stderr.
+\noindent Standard output stays available for program results. Use
+\ic{eputs} to send your own diagnostics to standard error.
 
 \noindent Fixed arrays trap exactly like heap arrays; slices never trap
 (they clamp). Fixed-width integer arithmetic wraps, as does an integer

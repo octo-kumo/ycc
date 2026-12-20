@@ -65,7 +65,7 @@ y_bitsf:
 # block correct on both -- and the shaker keeps them because this block
 # references them. Arguments go on the stack, count pushed last.
 y_int_trap:
-    mov $1, %rax
+    mov $2, %rax
     push %rax
     lea ystr_int(%rip), %rax
     push %rax

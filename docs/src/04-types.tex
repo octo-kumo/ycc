@@ -9,7 +9,10 @@ pointers, functions and \ic{void} --- and mostly structural.
 \label{sec:generics}
 
 A top-level \ic{type} or \ic{def} may bind a nonempty list of distinct
-type parameters. Write all the type arguments at each use, including
+type parameters. A call such as \ic{sort.asc([3, 1, 2])} can infer
+\ic{long} from the element type. Each parameter needs one consistent
+type from the arguments. Write the specialization explicitly when the
+arguments give insufficient information, when naming a generic type or
 when taking a function as a value. Arguments can themselves be record,
 array, function or generic types. In nested arguments \ic{>>} closes
 two lists; the shift operator in an expression is unchanged.
@@ -275,21 +278,61 @@ print(label to str);   // none: the active member is long
 print(label as str);   // 42: the decimal text of that long
 \end{lstlisting}
 
-A union value keeps the fields its members share at one place, whatever
-member it holds, so reading one is a single load: each member is laid
-out for the union it is held in. Going between a union and a member,
-either way, or between two unions, is therefore a cast that may copy the
-record: a write through the cast value is not seen through the union,
-nor the other way round, and whether a cast copies depends on the field
-names, so a program should not count on either. A \ic{match} arm's
-binding (\ic{Circle c}) is such a cast; a destructuring pattern
-(\ic{Rect \{ w, h \}}) reads the fields in place. To change a field only
-some members have, cast, write and store the record back:
+Each record type has one layout. Inserting a record into a union,
+casting between unions and binding a record in a match preserve its
+identity. After \ic{let r = s as Rect; r.w = 4.0;} the change is visible
+through \ic{s}. Reassigning \ic{s} leaves \ic{r} pointing to the original
+record. Primitive members retain their value semantics. Structurally
+equivalent members are an error, including aliases of the same type.
+
+\subsection{Distinct types and enum cases}
+
+Use \ic{distinct} when two values have the same representation but
+mixing them would be a mistake. Construct a value explicitly and use
+\ic{as} to convert it back. An ordinary alias of a distinct type
+retains the same identity.
 
 \begin{lstlisting}
-let r = s as Rect;
-r.w = 4.0;
-s = r;
+distinct type Fd = long;
+distinct type MountId = long;
+let file = Fd(7);
+let id = 4 as MountId;
+print(file as long, " ", id as long);
+\end{lstlisting}
+
+An enum gives each case a separate identity, even when the fields
+coincide. Exporting the enum exports its cases. As in other unions,
+cover every member or supply a wildcard.
+
+\begin{lstlisting}
+enum Item { Disk { id: long }, Mount { id: long } };
+let item = Item.Mount { id: 4 };
+match item {
+    Item.Disk d => print("disk ", d.id),
+    Item.Mount m => print("mount ", m.id)
+};
+\end{lstlisting}
+
+\paragraph{Read-only views.}
+A parameter declared \ic{xs: readonly [Item]} borrows the original
+array. Indexing, iteration, match bindings and aliases retain read-only
+access to nested data. A function or closure cannot use such a view
+to write a field or pass the record to a mutable parameter. A separate
+mutable owner can still update the record. The view sees those updates.
+
+\paragraph{Option guards and fallback.}
+A comparison with \ic{none} can establish that an unmodified,
+uncaptured local is present. Store a field or lookup in a local before
+testing it. The left operand of \ic{??} runs once. Its right operand
+runs only on absence.
+
+\begin{lstlisting}
+def value(x: long?) -> long {
+    if (x == none) { return -1; };
+    x
+}
+def fallback() -> long { print("using default"); 4 }
+print(some(2) ?? fallback());  // prints only 2
 \end{lstlisting}
 
 \subsection{Type aliases}

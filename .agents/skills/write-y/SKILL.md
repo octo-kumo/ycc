@@ -1,0 +1,38 @@
+---
+name: write-y
+description: Write, review, debug or test Y (.y) programs and y.toml projects with ycc. Use for idiomatic Y syntax, type inference, closures, error handling, lifetimes and standard library APIs.
+---
+
+# Write Y
+
+Read only the reference you need. Packed `ycc` includes std. Each Y block runs independently. Pass flags like `ycc run --gc=auto file.y` where marked.
+
+- [Types and functions](references/types.md) — records, methods, generics, match, enums, conversions, Result, defer
+- [Sequences and text](references/sequences.md) — arrays, maps, strings, formatting, utf8, regex
+- [Data and algorithms](references/data.md) — json, sort, collections, algo, math, random, bigint, struct, zlib
+- [CLI and I/O](references/io.md) — args, env, path, fs, io, linux, process, test
+- [Networking](references/network.md) — url, http, http_server, net, tls, ipc, crypto
+- [Graphics and sound](references/media.md) — img, draw, gui, tui, audio, snd
+- [Projects and systems](references/systems.md) — modules, builds, targets, web, regions, threads, pointers, meta
+
+## Start small
+
+Top-level statements run in order, no main required. Try `ycc run words.y -- one two one` → `one 2` then `two 1`.
+
+```y
+let counts: {str => long} = {};
+for w in argv()[1:] { counts[w] = (counts[w] ?? 0) + 1 }
+for w in counts { print(w, " ", counts[w]!) }
+```
+
+- `let` is mutable. `const` blocks writes through that name. **Omit inferable types** except useful contracts. Annotate ambiguous `[]`, `none`, empty maps, method receivers and forward returns. Named functions infer parameters from literal defaults, body literals or literal arguments. Standalone arrows may need `(x: long) => x + 1`.
+- Prefer `x => x + 1`, `(x, i) => x + i`, `() => { n++; n }` for closures. Prefer tail expressions (`def twice(x) { x * 2 }`), early `return` for guards, `self(...)` for recursion.
+- Separate statements with `;`. Newlines never separate statements. Omit after completed brace statements and at block end. **A trailing `;` inside discards the value**, even after an assignment or conditional. Keep one before a new `(`, `[` or `-` that could continue the expression. Never before `else`.
+- Use `ok ? a : b` or `if ok { a } else { b }` for values. Conditions take bool. `&&`, `||`, `??` short-circuit. Loop with `while ok { ... }`, `for i in 0..len(xs) { ... }` (exclusive end), `for x in xs { ... }` (elements, string bytes or map keys). Avoid resizing during traversal. `break i`/`continue i` target an outer range or collection loop.
+- `long` (signed 64), `float` (binary64), `bool`, `str`, `byte`, `[T]`, `T?`. Prefer `text to long` → `long?`, `if let some(n) = opt { ... }`, `opt ?? fallback`. Reserve `!` for proven presence. Use `as` for deliberate casts or formatting.
+- Arrays, records and maps alias. `xs += x` mutates, `xs + x` copies. `{name: "Y"}` is a record, `{"name": "Y"}` a map. Map reads `m[k]` yield options.
+- `print(a, b)` concatenates then adds LF. `puts(s)` and `eputs(s)` write stdout/stderr verbatim. `readline()` → `str?`, `argv()[0]` is the program. Put each `import std.fs;` on its own line, then call `fs.read_text(...)`. Use `//`, `/* ... */`, `/** hover docs */`. Avoid reserved `y_` names.
+
+## Verify
+
+Use `./ycc` for a local binary. `ycc check app.y` then `ycc run app.y -- args` or `ycc app.y -o app`. Try empty, invalid and normal input. Inspect `typeof(x)`, `ycc --dump=types app.y` or `--dump=lifetime`. Default `--gc=never` rejects unproved repeated allocations. Reuse buffers or scope scratch work in `region { ... }`. When allowed, use `--gc=auto` for allocation-heavy programs, consistently for check and run.

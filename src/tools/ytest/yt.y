@@ -654,7 +654,8 @@ def init() {
     COLOR = syscall(16, 1, 21505, &tio[0]) == 0 && env("NO_COLOR", "") == "";
 };
 
-export { Cmd, Res, Proc, start, reap, alive, kill, wait, Case, Done, case_excl, self_exe, scratch, tmp, tmp_dir, cleanup, environ, env, which,
-    cmd, raw_cmd, COMPILERS, run, exe, exe2, sh, q, read, write, concat, same_file, size, ls, files, num, le, bytes_of, have, hex, sleep_us, tree, clip, lines,
-    first_line, first_diff, par_map, words, has_line, cz, sleep_us, say, pass, fail, skip, check, case_of, run_cases, init, paint, getpid,
-    MEM_KB, SCALE, QUIET };
+export { Cmd, Res, Proc, start, reap, alive, kill, wait, Case, Done, case_excl, self_exe, scratch, tmp,
+    tmp_dir, cleanup, environ, env, which, cmd, raw_cmd, COMPILERS, run, exe, exe2, sh, q, read, write,
+    concat, same_file, size, ls, files, num, le, bytes_of, have, hex, sleep_us, tree, clip, lines,
+    first_line, first_diff, par_map, words, has_line, cz, say, pass, fail, skip, check, case_of,
+    run_cases, init, paint, getpid, MEM_KB, SCALE, QUIET, CASE_T, CASE_US, is_variant };

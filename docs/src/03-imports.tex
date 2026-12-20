@@ -18,8 +18,8 @@ in a package. The \ic{std.} prefix chooses the standard library even
 when a local source module has the same name.
 
 A selection can name a top-level function, type, constant or variable.
-An explicit \ic{export \{ ... \};} list limits what can be selected;
-multiple lists combine, and \ic{export \{\};} selects nothing. Without a
+An explicit \ic{export \{ ... \};} list restricts every import form.
+Multiple lists combine, and \ic{export \{\};} selects nothing. Without a
 list all top-level declarations are available. A selected function keeps
 its defaults. A selected variable is the original cell: writing through
 one spelling changes what the others read. Package globals remain

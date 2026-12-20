@@ -262,7 +262,7 @@ y_join_code:
     cmp %rax, %rdx
     je y_join_wait
     mov $1, %rax
-    mov $1, %rdi
+    mov $2, %rdi
     lea ystr_thread_foreign(%rip), %rsi
     mov $ystr_thread_foreign_end-ystr_thread_foreign, %rdx
     syscall
@@ -345,7 +345,7 @@ y_mutex_lock:
     cmp %rax, %rdx
     je y_mutex_lock_free
     mov $1, %rax
-    mov $1, %rdi
+    mov $2, %rdi
     lea ystr_mutex_foreign(%rip), %rsi
     mov $ystr_mutex_foreign_end-ystr_mutex_foreign, %rdx
     syscall
@@ -439,6 +439,81 @@ y_mutex_took:
     ret
 # a semaphore (%rax): its count at 0, guarded by the mutex at 8; a
 # wait sleeps on the count while it is 0
+# Read CLOCK_MONOTONIC into a thread-local stack buffer, in nanoseconds.
+ysem_now:
+    sub $16, %rsp
+    mov %rsp, %rdx
+    mov $1, %rax
+    push %rax
+    push %rdx
+    call y_os_clock_gettime
+    add $16, %rsp
+    mov 8(%rsp), %rax
+    mov (%rsp), %rcx
+    mov $1000000000, %rdx
+    imul %rdx, %rcx
+    add %rcx, %rax
+    add $16, %rsp
+    ret
+# Check the count and the deadline under the same lock. Keep the normal
+# semaphore's bounded sleep so a waiting thread reaches GC safepoints.
+y_sem_wait_for:
+    push %rbx
+    push %r12
+    mov 32(%rsp), %rbx
+    mov 24(%rsp), %r12
+    call ysem_now
+    test %r12, %r12
+    jle ysem_try
+    mov $9223372036854, %rcx
+    cmp %rcx, %r12
+    jg ysem_saturate
+    mov $1000000, %rcx
+    imul %rcx, %r12
+    add %rax, %r12
+    jns ysem_try
+ysem_saturate:
+    mov $9223372036854775807, %r12
+ysem_try:
+    lea 8(%rbx), %rax
+    call y_mutex_lock
+    mov (%rbx), %rcx
+    test %rcx, %rcx
+    jne ysem_take
+    call ysem_now
+    cmp %r12, %rax
+    jge ysem_expired
+    lea 8(%rbx), %rax
+    call y_mutex_unlock
+    call y_gc_block_begin
+    sub $16, %rsp
+    xor %eax, %eax
+    mov %rax, (%rsp)
+    mov $100000, %rax
+    mov %rax, 8(%rsp)
+    mov $202, %rax
+    mov %rbx, %rdi
+    mov $128, %rsi
+    xor %edx, %edx
+    mov %rsp, %r10
+    syscall
+    add $16, %rsp
+    call y_gc_block_end
+    jmp ysem_try
+ysem_take:
+    dec %rcx
+    mov %rcx, (%rbx)
+    mov $1, %r12
+    jmp ysem_release
+ysem_expired:
+    xor %r12d, %r12d
+ysem_release:
+    lea 8(%rbx), %rax
+    call y_mutex_unlock
+    mov %r12, %rax
+    pop %r12
+    pop %rbx
+    ret
 y_sem_wait:
     push %rbx
     mov %rax, %rbx

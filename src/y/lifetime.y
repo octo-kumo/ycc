@@ -28,7 +28,7 @@ let life_init = 0;
 def life_asm_bits(label: str) -> long {
     if (label == "y_bytes_zero") { L_ALLOC }
     else if (escape.numeric_runtime(label)) { 0 }
-    else if (label in ["y_host_machine", "y_copy_fwd", "y_to_int", "y_fbits", "y_bitsf", "y_sqrt", "y_int_trap", "y_len_stop",
+    else if (label in ["y_os_space", "y_host_machine", "y_copy_fwd", "y_to_int", "y_fbits", "y_bitsf", "y_sqrt", "y_int_trap", "y_len_stop",
         "y_sum", "y_dot", "y_scale", "y_axpy", "y_min_of", "y_max_of", "y_exp", "y_log", "y_sin", "y_cos", "y_pow",
         "y_mem_gc_all", "y_mem_gc_live", "y_mem_gc_last"]) { 0 }
     else { L_UNKNOWN }
@@ -370,7 +370,77 @@ def life_num(s: str) -> long {
     if (n == none) { L_UNKNOWN } else { unwrap(n) }
 };
 
-def life_analyze(stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
+// Follow only edges that can contribute an offending effect. The mask is
+// propagated backwards through region, heap and repetition boundaries.
+type LifeStep = { fn: long, mask: long, path: str };
+// Package effects retain a source witness for each independent cause.
+// A caller can discharge allocation effects while still propagating spawn.
+type LifeGraph = { origin: Origin, targets: [long], cyc: [bool], imported: [str], edges: [[long]] };
+let life_graph: LifeGraph? = none;
+
+def life_witness(st: LifeSt, graph: LifeGraph, target: long, mask: long) -> str {
+    let queue: [LifeStep] = [{ fn: target, mask: mask, path: "" }];
+    let seen: [long] = [];
+    let index = 0;
+    let best = "";
+    let distance = 9223372036854775807;
+    while (index < len(queue)) {
+        let step = queue[index];
+        index++;
+        let key = step.fn * 128 + step.mask;
+        if (key in seen) { continue; };
+        seen += key;
+        let depth = step.path.count(" → ");
+        if (depth >= distance) { continue; };
+        if (step.fn > 0 && step.fn <= len(graph.imported)) {
+            let fields = graph.imported[step.fn - 1].split("\t");
+            let bit = 1;
+            for j in 9..len(fields) {
+                if ((step.mask & bit) != 0 && fields[j] != "") {
+                    let candidate = step.path + fields[j];
+                    let size = candidate.count(" → ");
+                    if (size < distance) { best = candidate; distance = size; };
+                };
+                bit *= 2;
+            };
+        };
+        foreach (i in graph.edges[step.fn]) {
+            let u = st.uses[i];
+            let t = graph.targets[i];
+            let bits = if (t >= 0) { st.fns[t].bits } else if (u.name != "") { L_UNKNOWN } else { u.bits };
+            let next = life_inputs(u, graph.cyc[u.from] && (t < 0 || graph.cyc[t]), step.mask) & bits;
+            if (next == 0) { continue; };
+            let label = if (u.name != "") { life_disp(u.name) } else if (u.bits == L_THREAD) { "spawn" } else { u.what };
+            if (t >= 0 && (st.fns[t].body || (t > 0 && t <= len(graph.imported)))) {
+                queue += { fn: t, mask: next, path: step.path + label + " → " };
+            } else {
+                best = step.path + label + " at " + origin_at(graph.origin, u.line, false) + ":" + u.col as str;
+                distance = depth;
+                break;
+            };
+        };
+    };
+    best
+};
+
+def life_cause(st: LifeSt, graph: LifeGraph, root: LifeUse, target: long, bad: long) -> str {
+    if (target < 0) { return if (root.bits == L_THREAD) { "spawn" } else { root.what }; };
+    let path = life_disp(root.name);
+    let more = life_witness(st, graph, target, life_inputs(root, false, bad));
+    if (more == "") { path } else { path + " → " + more }
+};
+
+def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
+    let result = 0;
+    let bit = 1;
+    while (bit <= L_UNKNOWN) {
+        if ((life_map(bit, u, recursive) & mask) != 0) { result = result | bit; };
+        bit *= 2;
+    };
+    result
+};
+
+def life_analyze(origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
     let st: LifeSt = { fns: [{ name: "", bits: 0, body: false, params: [] }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
     life_init = 0;
     foreach (summary in import_inits) { life_init = life_init | life_decode_init(summary); };
@@ -403,6 +473,11 @@ def life_analyze(stmts: [Node], names: [str], fx: [str], import_inits: [str], ch
         if (t >= 0) { outs[u.from] += t; };
     };
     let cyc = lint.heap_sccs(outs);
+    let edges: [[long]] = [];
+    for i in 0..len(st.fns) { edges += [[]]; };
+    for i in 0..len(st.uses) { edges[st.uses[i].from] += i; };
+    let graph: LifeGraph = { origin: origin, targets: targets, cyc: cyc, imported: fx, edges: edges };
+    life_graph = some(graph);
     // Monotone bit sets: work backwards through the caller graph.
     let rev: [[long]] = [];
     let queue: [long] = [];
@@ -438,7 +513,15 @@ def life_analyze(stmts: [Node], names: [str], fx: [str], import_inits: [str], ch
             let t = if (len(u.name) > 0) { parser.nameix_get(st.ix, u.name) } else { -1 };
             let bits = if (t >= 0) { st.fns[t].bits } else if (len(u.name) > 0) { L_UNKNOWN } else { u.bits };
             if ((life_map(bits, u, false) & L_BAD) != 0) {
-                errors += err_at("lifetime: cannot prove reclamation for " + u.what + "; use a region for temporary allocations or opt in with --gc=auto", u.line, u.col, "Y103");
+                let bad = life_map(bits, u, false) & L_BAD;
+                let cause = life_cause(st, graph, u, t, bad);
+                let msg = "lifetime: cannot prove reclamation for " + u.what;
+                if (cause != "") { msg += "\n  " + cause; };
+                if ((bad & L_THREAD) != 0) { msg += "\n  spawned threads may outlive their enclosing region"; }
+                else { msg += "\n  " + life_effects(bad); };
+                if (u.process) { msg += "\nhelp: move this operation outside the region"; }
+                else { msg += "\nhelp: compile with --gc=auto"; };
+                errors += err_at(msg, u.line, u.col, "Y103");
             };
         };
     };
@@ -454,7 +537,19 @@ def life_analyze(stmts: [Node], names: [str], fx: [str], import_inits: [str], ch
 
 def life_export(name: str) -> str {
     let i = parser.nameix_get(life_state.ix, name);
-    "\tL5\t" + if (i >= 0) { life_state.fns[i].bits } else { L_UNKNOWN } as str + "\t" + life_init as str
+    let bits = if (i >= 0) { life_state.fns[i].bits } else { L_UNKNOWN };
+    let summary = "\tL5\t" + bits as str + "\t" + life_init as str;
+    if (i >= 0 && bits != 0 && life_graph != none) {
+        let bit = 1;
+        while (bit <= L_UNKNOWN && bit <= bits) {
+            summary += "\t";
+            if ((bits & bit) != 0) {
+                summary += life_witness(life_state, life_graph!, i, bit).replace("\t", " ").replace("\n", " ");
+            };
+            bit *= 2;
+        };
+    };
+    summary
 };
 
 def life_scratch() -> [str] {

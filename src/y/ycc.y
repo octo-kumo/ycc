@@ -44,11 +44,11 @@ def valid_obf_mode(m: str) -> bool {
 
 def pick_obf_mode(m: str) -> void {
     if (!valid_obf_mode(m)) {
-        puts("ycc: --ob wants off or full, got '" + m + "'\n");
+        eputs("ycc: --ob wants off or full, got '" + m + "'\n");
         exit(1);
     };
     if (obf.mode() != "off" && obf.mode() != m) {
-        puts("ycc: conflicting --ob modes\n");
+        eputs("ycc: conflicting --ob modes\n");
         exit(1);
     };
     obf.set_mode(m)
@@ -56,11 +56,11 @@ def pick_obf_mode(m: str) -> void {
 
 def pick_optimize(mode: str, selected: str) -> str {
     if (mode != "size" && mode != "speed") {
-        puts("ycc: --optimize wants speed or size, got '" + mode + "'\n");
+        eputs("ycc: --optimize wants speed or size, got '" + mode + "'\n");
         exit(1);
     };
     if (selected != "" && selected != mode) {
-        puts("ycc: size and speed optimizations are mutually exclusive\n");
+        eputs("ycc: size and speed optimizations are mutually exclusive\n");
         exit(1);
     };
     optim.set_goal(mode);
@@ -75,11 +75,11 @@ def pack_method_ok(m: str) -> bool {
 // learning/debugging view; --emit writes the actual compiler output.
 def pick_dump_stage(mode: str, selected: str) -> str {
     if (!(mode in ["tokens", "ast", "renamed", "types", "lifetime", "ir", "ir-opt"])) {
-        puts("ycc: --dump wants tokens, ast, renamed, types, lifetime, ir or ir-opt, got '" + mode + "'\n");
+        eputs("ycc: --dump wants tokens, ast, renamed, types, lifetime, ir or ir-opt, got '" + mode + "'\n");
         exit(1);
     };
     if (selected != "" && selected != mode) {
-        puts("ycc: choose one --dump stage, got '" + selected + "' and '" + mode + "'\n");
+        eputs("ycc: choose one --dump stage, got '" + selected + "' and '" + mode + "'\n");
         exit(1);
     };
     mode
@@ -89,11 +89,11 @@ def pick_dump_stage(mode: str, selected: str) -> str {
 // (the site on web) is the default.
 def pick_emit(mode: str, emit: str) -> str {
     if (!(mode in ["asm", "source", "wasm", "wat"])) {
-        puts("ycc: --emit wants asm, source, wasm or wat, got '" + mode + "'\n");
+        eputs("ycc: --emit wants asm, source, wasm or wat, got '" + mode + "'\n");
         exit(1);
     };
     if (emit != "" && emit != mode) {
-        puts("ycc: choose one output kind: asm, source, wasm or wat\n");
+        eputs("ycc: choose one output kind: asm, source, wasm or wat\n");
         exit(1);
     };
     mode
@@ -110,12 +110,14 @@ def pick_warnings(mode: str) -> WarnSel {
         out = { fix: false, nowarn: true, wlevel: 0 };
     } else if (mode == "default" || mode == "0") {
         out = { fix: false, nowarn: false, wlevel: 0 };
+    } else if (mode == "heap") {
+        out = { fix: false, nowarn: false, wlevel: 3 };
     } else if (mode == "extra" || mode == "1") {
         out = { fix: false, nowarn: false, wlevel: 1 };
     } else if (mode == "all" || mode == "2") {
         out = { fix: false, nowarn: false, wlevel: 2 };
     } else {
-        puts("ycc: --warnings wants none, default, extra, all or fix, got '" + mode + "'\n");
+        eputs("ycc: --warnings wants none, default, extra, heap, all or fix, got '" + mode + "'\n");
         exit(1);
     };
     out
@@ -141,7 +143,7 @@ def usage() -> void {
     puts("                           the site on web)\n");
     puts("      --dump=STAGE         print a compiler stage: tokens, ast, renamed,\n");
     puts("                           types, lifetime, ir or ir-opt\n");
-    puts("  -W, --warnings=LEVEL     none, default, extra, all or fix\n");
+    puts("  -W, --warnings=LEVEL     none, default, extra, heap, all or fix\n");
     puts("      ycc check FILE       check types, lifetimes and warnings without an executable\n");
     puts("      --diagnostics=json   emit source diagnostics as JSON lines on stderr\n");
     puts("      --no-meta            reject compile-time generators\n");
@@ -181,7 +183,7 @@ def usage() -> void {
 def parse_seed(v: str) -> long {
     let r = v to long;
     if (r == none) {
-        puts("ycc: --ob-seed wants a decimal number, got '" + v + "'\n");
+        eputs("ycc: --ob-seed wants a decimal number, got '" + v + "'\n");
         exit(1);
     };
     r!
@@ -226,12 +228,12 @@ def parse_define(v: str, on: bool, flag: str) -> Define {
     if (on) {
         if (eq >= 0) { nm = v[:eq]; val = v[eq + 1:]; };
     } else if (eq >= 0) {
-        puts("ycc: " + flag + " wants NAME, got '" + v + "'\n");
+        eputs("ycc: " + flag + " wants NAME, got '" + v + "'\n");
         exit(1);
     };
     if (!define_name_ok(nm)) {
-        if (on) { puts("ycc: " + flag + " wants NAME or NAME=VALUE, got '" + v + "'\n"); }
-        else { puts("ycc: " + flag + " wants NAME, got '" + v + "'\n"); };
+        if (on) { eputs("ycc: " + flag + " wants NAME or NAME=VALUE, got '" + v + "'\n"); }
+        else { eputs("ycc: " + flag + " wants NAME, got '" + v + "'\n"); };
         exit(1);
     };
     { name: nm, value: val, on: on }
@@ -246,7 +248,7 @@ let allow_raw_flag = true;
 
 def pick_gc(mode: str) -> void {
     if (mode != "auto" && mode != "always" && mode != "never" && mode != "stress") {
-        puts("ycc: --gc wants never, auto, always or stress, got '" + mode + "'\n");
+        eputs("ycc: --gc wants never, auto, always or stress, got '" + mode + "'\n");
         exit(1);
     };
     nativelib.set_gc_stress(mode == "stress");
@@ -256,7 +258,7 @@ def pick_gc(mode: str) -> void {
 def manifest_gc(mode: str) -> void {
     if (mode != "" && !cli_gc_set) {
         if (target_is_kernel() && mode != "never") {
-            puts("error: y.toml: kernel builds need gc = \"never\"\n");
+            eputs("error: y.toml: kernel builds need gc = \"never\"\n");
             exit(1);
         };
         pick_gc(mode);
@@ -292,11 +294,11 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         let a = argv[i];
         if (cli_value_option(a)) {
             if (i + 1 >= n || argv[i + 1].starts_with("-")) {
-                if (a == "--target") { puts("ycc: --target needs an OS (linux, win, kernel, web)\n"); }
-                else if (a == "--arch") { puts("ycc: --arch needs an arch (x64, aarch64)\n"); }
-                else if (a == "--one") { puts("ycc: --one needs a package name\n"); }
-                else if (a == "--std-pack") { puts("ycc: --std-pack needs a path\n"); }
-                else { puts("ycc: " + a + " needs a value\n"); };
+                if (a == "--target") { eputs("ycc: --target needs an OS (linux, win, kernel, web)\n"); }
+                else if (a == "--arch") { eputs("ycc: --arch needs an arch (x64, aarch64)\n"); }
+                else if (a == "--one") { eputs("ycc: --one needs a package name\n"); }
+                else if (a == "--std-pack") { eputs("ycc: --std-pack needs a path\n"); }
+                else { eputs("ycc: " + a + " needs a value\n"); };
                 exit(1);
             };
             i++;
@@ -304,7 +306,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         };
         if (a.starts_with("--output=")) {
             out = a[9:];
-            if (out == "") { puts("ycc: --output needs a path\n"); exit(1); };
+            if (out == "") { eputs("ycc: --output needs a path\n"); exit(1); };
         } else if (a.starts_with("--optimize=")) {
             selected_goal = pick_optimize(a[11:], selected_goal);
         } else if (a == "--ob") {
@@ -318,21 +320,21 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         } else if (a.starts_with("--ob-key-fd=")) {
             let fd = a[12:] to long;
             if (fd == none || fd! < 0) {
-                puts("ycc: --ob-key-fd wants a non-negative descriptor\n");
+                eputs("ycc: --ob-key-fd wants a non-negative descriptor\n");
                 exit(1);
             };
             obf_key_fd_flag = fd!;
         } else if (a.starts_with("--ob-key=")) {
             obf_key_file_path = a[9:];
             if (len(obf_key_file_path) == 0) {
-                puts("ycc: --ob-key needs a path\n");
+                eputs("ycc: --ob-key needs a path\n");
                 exit(1);
             };
             if (obf.mode() == "off") { pick_obf_mode("full"); };
         } else if (a.starts_with("--ob-map=")) {
             obf_map_path = a[9:];
             if (len(obf_map_path) == 0) {
-                puts("ycc: --ob-map needs a path\n");
+                eputs("ycc: --ob-map needs a path\n");
                 exit(1);
             };
         } else if (a.starts_with("--emit=")) {
@@ -345,7 +347,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             nowarn = ws.nowarn;
             wlevel = ws.wlevel;
         } else if (a == "-W") {
-            if (i + 1 >= n) { puts("ycc: -W needs LEVEL\n"); exit(1); };
+            if (i + 1 >= n) { eputs("ycc: -W needs LEVEL\n"); exit(1); };
             i++;
             let ws = pick_warnings(argv[i]);
             fix = ws.fix;
@@ -363,13 +365,13 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             wlevel = ws.wlevel;
         } else if (a.starts_with("--std=")) {
             let mode = a[6:];
-            if (mode != "pack" && mode != "source") { puts("ycc: --std wants pack or source, got '" + mode + "'\n"); exit(1); };
+            if (mode != "pack" && mode != "source") { eputs("ycc: --std wants pack or source, got '" + mode + "'\n"); exit(1); };
             std_src = mode == "source";
         } else if (a == "--pack") {
             pack = true;
         } else if (a.starts_with("--pack=")) {
             let m = a[7:];
-            if (!pack_method_ok(m)) { puts("ycc: --pack wants dynamic, store, fixed or lz, got '" + m + "'\n"); exit(1); };
+            if (!pack_method_ok(m)) { eputs("ycc: --pack wants dynamic, store, fixed or lz, got '" + m + "'\n"); exit(1); };
             pack = true;
             pack_method = m;
         } else if (a == "-o") {
@@ -380,16 +382,16 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
                     // an empty path used to be taken for "no -o", and the
                     // binary landed in ./a.out -- a silent write to the
                     // wrong place, which `make` scripts get wrong in turn
-                    puts("ycc: -o needs a path, got ''\n");
+                    eputs("ycc: -o needs a path, got ''\n");
                     exit(1);
                 };
             } else {
-                puts("ycc: -o needs an argument\n");
+                eputs("ycc: -o needs an argument\n");
                 exit(1);
             };
         } else if (a.starts_with("-o=")) {
             out = a[3:];
-            if (len(out) == 0) { puts("ycc: -o needs a path, got ''\n"); exit(1); };
+            if (len(out) == 0) { eputs("ycc: -o needs a path, got ''\n"); exit(1); };
         } else if (a.starts_with("-o") && len(a) > 2) {
             out = a[2:];
         } else if (a == "-O") {
@@ -409,12 +411,12 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             pack = true;
         } else if (a.starts_with("-p=")) {
             let m = a[3:];
-            if (!pack_method_ok(m)) { puts("ycc: --pack wants dynamic, store, fixed or lz, got '" + m + "'\n"); exit(1); };
+            if (!pack_method_ok(m)) { eputs("ycc: --pack wants dynamic, store, fixed or lz, got '" + m + "'\n"); exit(1); };
             pack = true;
             pack_method = m;
         } else if (a.starts_with("-p") && len(a) > 2) {
             let m = a[2:];
-            if (!pack_method_ok(m)) { puts("ycc: --pack wants dynamic, store, fixed or lz, got '" + m + "'\n"); exit(1); };
+            if (!pack_method_ok(m)) { eputs("ycc: --pack wants dynamic, store, fixed or lz, got '" + m + "'\n"); exit(1); };
             pack = true;
             pack_method = m;
         } else if (a.starts_with("--gc=")) {
@@ -438,7 +440,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         } else if (a[0:9] == "--target=") {
             let name = a[9:];
             if (target_set && res_target != name) {
-                puts("ycc: conflicting --target values (" + res_target + ", " + name + ")\n");
+                eputs("ycc: conflicting --target values (" + res_target + ", " + name + ")\n");
                 exit(1);
             };
             parse_target(name);
@@ -446,7 +448,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         } else if (a[0:7] == "--arch=") {
             let ar = a[7:];
             if (arch_set && res_arch != ar) {
-                puts("ycc: conflicting --arch values (" + res_arch + ", " + ar + ")\n");
+                eputs("ycc: conflicting --arch values (" + res_arch + ", " + ar + ")\n");
                 exit(1);
             };
             parse_arch(ar);
@@ -457,7 +459,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             let wkv = a[6:];
             let eq = index_of(wkv, "=");
             if (eq < 1) {
-                puts("ycc: --web wants KEY=VALUE, got '" + wkv + "'\n");
+                eputs("ycc: --web wants KEY=VALUE, got '" + wkv + "'\n");
                 exit(1);
             };
             // S13: one rule for the manifest and the command line.  env and
@@ -469,7 +471,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
                 why = "'" + wkey + "' is an inline table in y.toml";
             };
             if (why != "") {
-                puts("ycc: --web: " + why + "\n");
+                eputs("ycc: --web: " + why + "\n");
                 exit(1);
             };
             // the list outlives this compile's region (build_key reads it)
@@ -482,7 +484,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             debug = true;
         } else if (a.starts_with("--std-pack=")) {
             std_pack = a[11:];
-            if (len(std_pack) == 0) { puts("ycc: --std-pack needs a path\n"); exit(1); };
+            if (len(std_pack) == 0) { eputs("ycc: --std-pack needs a path\n"); exit(1); };
         } else if (a == "--help" || a == "-h") {
             usage();
         } else if (a == "--" && run) {
@@ -497,7 +499,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             };
         } else if (a == "-D" || a == "--define") {
             if (i + 1 >= n) {
-                puts("ycc: " + a + " wants NAME or NAME=VALUE\n");
+                eputs("ycc: " + a + " wants NAME or NAME=VALUE\n");
                 exit(1);
             };
             i++;
@@ -508,7 +510,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             defines += parse_define(a[9:], true, "-D");
         } else if (a == "-U" || a == "--undef") {
             if (i + 1 >= n) {
-                puts("ycc: " + a + " wants NAME\n");
+                eputs("ycc: " + a + " wants NAME\n");
                 exit(1);
             };
             i++;
@@ -518,11 +520,11 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         } else if (a.starts_with("--undef=")) {
             defines += parse_define(a[8:], false, "-U");
         } else if (a.starts_with("--one=")) {
-            if (!project) { puts("ycc: --one is only for ycc build\n"); exit(1); };
+            if (!project) { eputs("ycc: --one is only for ycc build\n"); exit(1); };
             one = a[6:];
-            if (len(one) == 0) { puts("ycc: --one needs a package name\n"); exit(1); };
+            if (len(one) == 0) { eputs("ycc: --one needs a package name\n"); exit(1); };
         } else if (a[0:1] == "-") {
-            puts("ycc: unknown flag '" + a + "' (see ycc -h)\n");
+            eputs("ycc: unknown flag '" + a + "' (see ycc -h)\n");
             exit(1);
         } else {
             files += a;
@@ -540,52 +542,52 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         else { res_arch = hostos.arch(); };
     };
     if (res_target == "web") {
-        if (arch_set) { puts("ycc: --target=web is wasm32 (--arch does not apply)\n"); exit(1); };
+        if (arch_set) { eputs("ycc: --target=web is wasm32 (--arch does not apply)\n"); exit(1); };
     } else if (res_target == "win" || res_target == "kernel") {
         if (res_arch != "x64") {
-            puts("ycc: --target=" + res_target + " is x64 only\n");
+            eputs("ycc: --target=" + res_target + " is x64 only\n");
             exit(1);
         };
     };
     if (emit == "wat" || emit == "wasm") {
         if (!target_is_web()) {
-            puts("ycc: --emit=" + emit + " is only for --target=web\n");
+            eputs("ycc: --emit=" + emit + " is only for --target=web\n");
             exit(1);
         };
     };
     if (dump_stage != "") {
         if (emit != "") {
-            puts("ycc: choose --dump or --emit, not both\n");
+            eputs("ycc: choose --dump or --emit, not both\n");
             exit(1);
         };
         if (run) {
-            puts("ycc: --dump writes no executable, so it cannot run one\n");
+            eputs("ycc: --dump writes no executable, so it cannot run one\n");
             exit(1);
         };
         if (fix) {
-            puts("ycc: --dump and --warnings=fix do not combine (one reads, one edits)\n");
+            eputs("ycc: --dump and --warnings=fix do not combine (one reads, one edits)\n");
             exit(1);
         };
         if (pack) {
-            puts("ycc: --dump writes no executable, so it cannot pack one\n");
+            eputs("ycc: --dump writes no executable, so it cannot pack one\n");
             exit(1);
         };
         if (len(out) > 0) {
-            puts("ycc: --dump writes to stdout; -o does not apply\n");
+            eputs("ycc: --dump writes to stdout; -o does not apply\n");
             exit(1);
         };
         if (obf.mode() != "off") {
-            puts("ycc: --dump shows the stages before obfuscation; it cannot combine with --ob\n");
+            eputs("ycc: --dump shows the stages before obfuscation; it cannot combine with --ob\n");
             exit(1);
         };
     };
     if (target_is_web()) {
         if (obf.mode() != "off") {
-            puts("ycc: --ob is not available for --target=web\n");
+            eputs("ycc: --ob is not available for --target=web\n");
             exit(1);
         };
         if (pack) {
-            puts("ycc: --pack is Linux ELF only (--target=web writes a wasm module)\n");
+            eputs("ycc: --pack is Linux ELF only (--target=web writes a wasm module)\n");
             exit(1);
         };
     };
@@ -602,7 +604,7 @@ def parse_target(name: str) -> void {
         if (name == "kernel") { nativelib.set_gc_mode(2); };
     }
     else {
-        puts("ycc: unknown target '" + name + "' (linux, win, kernel, web)\n");
+        eputs("ycc: unknown target '" + name + "' (linux, win, kernel, web)\n");
         exit(1);
     };
 };
@@ -610,7 +612,7 @@ def parse_target(name: str) -> void {
 // --arch=ARCH: the instruction set, independent of the target.
 def parse_arch(name: str) -> void {
     if (name != "x64" && name != "aarch64") {
-        puts("ycc: unknown arch '" + name + "' (x64, aarch64)\n");
+        eputs("ycc: unknown arch '" + name + "' (x64, aarch64)\n");
         exit(1);
     };
     res_arch = name;
@@ -748,11 +750,11 @@ def write_std_pack(path: str) -> void {
     let nd = len(pack) as str;
     while (len(nd) < 8) { nd = "0" + nd; };
     if (len(nd) > 8) {
-        puts("error: the std pack is too large (" + nd + " bytes)\n");
+        eputs("error: the std pack is too large (" + nd + " bytes)\n");
         exit(1);
     }
     if (!io.succeeded(fs.write_text(path, pack + nd + pack_magic()))) {
-        puts("error: writing '" + path + "' failed\n");
+        eputs("error: writing '" + path + "' failed\n");
         exit(1);
     }
 };
@@ -884,7 +886,7 @@ def compile_stub(path: str) -> [byte] {
     let ab = nasm.ycc_assemble(r.asm, false);
     obf.resume();
     if (!ab.ok) {
-        puts("error: assembling the pack stub: " + ab.error + "\n");
+        eputs("error: assembling the pack stub: " + ab.error + "\n");
         return [];
     };
     ab.bytes
@@ -940,7 +942,7 @@ def write_packed(payload: str, method: str, out_path: str) -> bool {
     // the other architecture. Never wrap a foreign payload with a host stub.
     if (len(payload) < 20 || payload[4] != 2 || payload[5] != 1 || payload[19] != 0
         || (payload[18] != 62 && payload[18] != 183)) {
-        puts("error: --pack needs a Linux x86-64 or AArch64 ELF64 executable\n");
+        eputs("error: --pack needs a Linux x86-64 or AArch64 ELF64 executable\n");
         return false;
     };
     let saved_target = res_target;
@@ -951,7 +953,7 @@ def write_packed(payload: str, method: str, out_path: str) -> bool {
     res_target = saved_target;
     res_arch = saved_arch;
     if (len(stub) == 0) {
-        puts("error: --pack: this compiler carries no pack stub and src/y/packstub.y is not beside it\n");
+        eputs("error: --pack: this compiler carries no pack stub and src/y/packstub.y is not beside it\n");
         exit(1);
     };
     let raw = pack_plain_if_ycc(payload);
@@ -1016,7 +1018,7 @@ def print_native_errors(all: [Diag], origin: Origin, bare: bool) -> void {
             if (diagnostic_json) {
                 let pos = origin_position(origin, e.line);
                 diagnostic_json_line(e.code, "error", e.msg, pos.file, pos.line, e.col);
-            } else { puts(at + ": error: " + e.msg + "\n"); }
+            } else { eputs(at + ": error: " + e.msg + "\n"); }
         }
     });
 };
@@ -1055,50 +1057,50 @@ def validate_obf(debug: bool, pack: bool, asm_only: bool, dump: bool,
         fix: bool, std_pack: str) -> void {
     if (obf.mode() == "off") {
         if (len(obf_map_path) > 0) {
-            puts("ycc: --ob-map needs --ob\n");
+            eputs("ycc: --ob-map needs --ob\n");
             exit(1);
         };
         if (obf.seed_set()) {
-            puts("ycc: --ob-seed needs --ob\n");
+            eputs("ycc: --ob-seed needs --ob\n");
             exit(1);
         };
         if (obf_key_fd_flag >= 0) {
-            puts("ycc: --ob-key-fd needs --ob\n");
+            eputs("ycc: --ob-key-fd needs --ob\n");
             exit(1);
         };
         return;
     };
     // There is one obfuscation level: full, with every layer at its strongest.
     if (debug) {
-        puts("ycc: -g cannot combine with --ob (symbols and line tables expose the layout)\n");
+        eputs("ycc: -g cannot combine with --ob (symbols and line tables expose the layout)\n");
         exit(1);
     };
     if (target_is_kernel()) {
-        puts("ycc: --ob is not supported with --target=kernel\n");
+        eputs("ycc: --ob is not supported with --target=kernel\n");
         exit(1);
     };
     if (obf.seal_on() && pack) {
-        puts("ycc: --pack cannot combine with --ob\n");
+        eputs("ycc: --pack cannot combine with --ob\n");
         exit(1);
     };
     if (obf.seal_on() && asm_only) {
-        puts("ycc: --emit=asm cannot combine with --ob (no plaintext listing)\n");
+        eputs("ycc: --emit=asm cannot combine with --ob (no plaintext listing)\n");
         exit(1);
     };
     if (obf.seal_on() && dump) {
-        puts("ycc: --emit=source cannot combine with --ob\n");
+        eputs("ycc: --emit=source cannot combine with --ob\n");
         exit(1);
     };
     if (dump || fix || len(std_pack) > 0) {
-        puts("ycc: --ob applies to executable generation only\n");
+        eputs("ycc: --ob applies to executable generation only\n");
         exit(1);
     };
     if (target_is_windows() && (len(obf_key_file_path) > 0 || obf_key_fd_flag >= 0)) {
-        puts("ycc: a PE seal uses the embedded key only (no --ob-key on --target=win)\n");
+        eputs("ycc: a PE seal uses the embedded key only (no --ob-key on --target=win)\n");
         exit(1);
     };
     if (obf_key_fd_flag >= 0 && len(obf_key_file_path) == 0) {
-        puts("ycc: --ob-key-fd needs --ob-key=PATH\n");
+        eputs("ycc: --ob-key-fd needs --ob-key=PATH\n");
         exit(1);
     };
     if (len(obf_key_file_path) > 0) {
@@ -1106,7 +1108,7 @@ def validate_obf(debug: bool, pack: bool, asm_only: bool, dump: bool,
         let kb: [byte] = [];
         if (kt != none) { kb = bytes(kt!); };
         if (len(kb) < 16) {
-            puts("ycc: --ob-key: cannot read 16 bytes from '" + obf_key_file_path + "'\n");
+            eputs("ycc: --ob-key: cannot read 16 bytes from '" + obf_key_file_path + "'\n");
             exit(1);
         };
         obf.set_external_key(seal.key_from_bytes(kb), obf_key_file_path);
@@ -1121,21 +1123,21 @@ def validate_obf(debug: bool, pack: bool, asm_only: bool, dump: bool,
 
 def build_args(cl: [str]) -> { dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bool, one: str, defines: [Define] } {
     let args = parse_cli_args([cl[0]] + cl[2:], true);
-    if (diagnostic_json) { puts("ycc: --diagnostics=json requires ycc check\n"); exit(1); };
+    if (diagnostic_json) { eputs("ycc: --diagnostics=json requires ycc check\n"); exit(1); };
     validate_obf(args.debug, args.pack, args.asm_only, args.dump, args.fix,
         args.std_pack);
     nasm.asm_map_enable(len(obf_map_path) > 0);
     if (len(args.out) > 0 || args.asm_only || args.dump || len(args.dump_stage) > 0
         || args.run || args.fix || len(args.emit) > 0
         || args.pack || len(args.std_pack) > 0 || args.timing) {
-        puts("ycc: " + cl[1] + " accepts executable build options only (see ycc --help)\n");
+        eputs("ycc: " + cl[1] + " accepts executable build options only (see ycc --help)\n");
         exit(1);
     };
     if (len(args.files) > 1) {
-        puts("error: ycc " + cl[1] + " takes one project directory\n"); exit(1);
+        eputs("error: ycc " + cl[1] + " takes one project directory\n"); exit(1);
     };
     if (package_plan && (cl[1] != "build" || args.one != "")) {
-        puts("error: --build-plan requires a full project build\n"); exit(1);
+        eputs("error: --build-plan requires a full project build\n"); exit(1);
     };
     let dir = if (len(args.files) == 0) { "." } else { args.files[0] };
     { dir: dir, debug: args.debug, nowarn: args.nowarn, wlevel: args.wlevel,
@@ -1147,7 +1149,7 @@ def build_args(cl: [str]) -> { dir: str, debug: bool, nowarn: bool, wlevel: long
 def build_resolve(path: str, pkgs: [str], roots: [str]) -> Resolved {
     let src = io.text_option(fs.read_text(path));
     if (src == none) {
-        puts("error: cannot read file '" + path + "'\n");
+        eputs("error: cannot read file '" + path + "'\n");
         exit(1);
     }
     // A meta pass per unit: a block in package A cannot see package B, so each
@@ -1337,7 +1339,7 @@ def build_child_flags(debug: bool, nowarn: bool, wlevel: long, defines: [Define]
     };
     if (debug) { out += " -g"; };
     if (nowarn) { out += " --warnings=none"; }
-    else if (wlevel > 0) { out = out + " --warnings=" + (if (wlevel == 1) { "extra" } else { "all" }); };
+    else if (wlevel > 0) { out = out + " --warnings=" + (if (wlevel == 1) { "extra" } else if (wlevel == 3) { "heap" } else { "all" }); };
     // The child re-reads the manifest's [defines]; forwarding the command
     // line in its own order makes its precedence the same as this run's.
     defines.foreach((d) => {
@@ -1378,7 +1380,7 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
     let odir = build_dir(dir) + "/obj";
     let target = pkg_index(pkgs, one);
     if (target < 0) {
-        puts("error: no package '" + one + "' in " + dir + "\n");
+        eputs("error: no package '" + one + "' in " + dir + "\n");
         exit(1);
     };
     let cid = pkg.pk_self_id();
@@ -1395,12 +1397,12 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
             let key = build_key(cid, p.name, (5000000000 + k * 1000000000), dep, units, ds, pkgs);
             let ot = io.text_option(fs.read_text(odir + "/" + p.name + ".yo"));
             if (ot == none) {
-                puts("error: package '" + p.name + "' was not compiled first\n");
+                eputs("error: package '" + p.name + "' was not compiled first\n");
                 exit(1);
             };
             let uo = nativelib.unit_unobj(unwrap(ot), key);
             if (!uo.ok) {
-                puts("error: package '" + p.name + "' has no current object\n");
+                eputs("error: package '" + p.name + "' has no current object\n");
                 exit(1);
             };
             units += uo.unit;
@@ -1419,7 +1421,7 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
     if (!pkg.pk_publish(warn_path(odir, p.name, key), warning_text(r.warnings, nr.origin, false))) { exit(1); };
     let op = odir + "/" + p.name + ".yo";
     if (!pkg.pk_publish(op, nativelib.unit_obj(r.unit, key))) {
-        puts("error: writing '" + op + "' failed\n");
+        eputs("error: writing '" + op + "' failed\n");
         exit(1);
     };
 };
@@ -1472,14 +1474,14 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     // mode. `-g` would expose exactly the layout the mode hides.
     if (len(g.obf) > 0 && obf.mode() == "off") {
         if (debug) {
-            puts("error: -g cannot combine with obfuscation (symbols and line tables expose the layout)\n");
+            eputs("error: -g cannot combine with obfuscation (symbols and line tables expose the layout)\n");
             exit(1);
         };
         pick_obf_mode(g.obf);
         if (len(g.obf_seed) > 0 && !obf.seed_set()) {
             let sv = g.obf_seed to long;
             if (sv == none) {
-                puts("error: y.toml: obfuscate_seed '" + g.obf_seed + "' is not a number\n");
+                eputs("error: y.toml: obfuscate_seed '" + g.obf_seed + "' is not a number\n");
                 exit(1);
             };
             obf.set_seed(sv!);
@@ -1489,7 +1491,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         };
         nasm.asm_map_enable(len(obf_map_path) > 0);
     } else if (len(g.obf) == 0 && len(g.obf_map) > 0) {
-        puts("error: y.toml: obfuscate_map needs obfuscate\n");
+        eputs("error: y.toml: obfuscate_map needs obfuscate\n");
         exit(1);
     };
     // the manifest's `subsystem`
@@ -1497,7 +1499,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     let bins = g.bins;
     let pkgs = g.pkgs;
     if (len(bins) == 0 && len(g.lib) == 0) {
-        puts("error: " + pkg.pk_join(dir, "y.toml") + " has no [bin] and no lib: nothing to build\n");
+        eputs("error: " + pkg.pk_join(dir, "y.toml") + " has no [bin] and no lib: nothing to build\n");
         exit(1);
     }
     let bdir = build_dir(dir);
@@ -1603,7 +1605,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                     print_native_warnings(r.warnings, nr.origin, false);
                 };
                 if (!pkg.pk_publish(opath, nativelib.unit_obj(r.unit, key))) {
-                    puts("error: writing '" + opath + "' failed\n");
+                    eputs("error: writing '" + opath + "' failed\n");
                     exit(1);
                 };
                 units += r.unit;
@@ -1652,7 +1654,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         print_obf_report();
         let ab = assemble_for_target(r.asm, debug, r.seal);
         if (!ab.ok) {
-            puts("error: assemble: " + ab.error + "\n");
+            eputs("error: assemble: " + ab.error + "\n");
             exit(1);
         }
         write_obf_map();
@@ -1663,7 +1665,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             let site = outp;
             if (!write_web_page(site, bn.name, g.name, ab.bytes, web_cfg, dir)) { exit(1); };
             if (!write_web_launcher(bdir + "/bin/" + bn.name, bn.name)) {
-                puts("error: writing '" + bdir + "/bin/" + bn.name + "' failed\n");
+                eputs("error: writing '" + bdir + "/bin/" + bn.name + "' failed\n");
                 exit(1);
             };
             if (web_get(web_cfg, "single", "false") == "true") {
@@ -1674,7 +1676,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         } else {
             if (target_is_windows()) { outp += ".exe"; };
             if (!io.succeeded(fs.write(outp, ab.bytes, 493))) {
-                puts("error: writing '" + outp + "' failed\n");
+                eputs("error: writing '" + outp + "' failed\n");
                 exit(1);
             };
             eputs("built " + outp + "\n");
@@ -1705,7 +1707,7 @@ def write_obf_map() -> void {
         "seed=" + obf.seed_value() as str + "\n" +
         nasm.asm_map_text();
     if (!io.succeeded(fs.write_text(obf_map_path, h))) {
-        puts("error: writing '" + obf_map_path + "' failed\n");
+        eputs("error: writing '" + obf_map_path + "' failed\n");
         exit(1);
     };
 };
@@ -1808,7 +1810,7 @@ def run_web_module(module: [byte], prog: [str]) -> long {
     let node = web_node_path();
     let host = web_host_path();
     if (node == "" || host == "") {
-        puts("ycc: running a web program needs node ≥ 22 (set NODE=/path/to/node)\n");
+        eputs("ycc: running a web program needs node ≥ 22 (set NODE=/path/to/node)\n");
         return 1;
     };
     let code = 0;
@@ -1819,12 +1821,12 @@ def run_web_module(module: [byte], prog: [str]) -> long {
     let pid = syscall(hostos.nr(39));
     let dir = tmp + "/yccweb-" + pid as str;
     if ((fs.make_dir(dir, 448) != none)) {
-        puts("ycc: cannot make a temporary directory for the web run ('" + dir + "')\n");
+        eputs("ycc: cannot make a temporary directory for the web run ('" + dir + "')\n");
         return 1;
     };
     let wpath = dir + "/prog.wasm";
     if (!io.succeeded(fs.write(wpath, module, 420))) {
-        puts("ycc: writing '" + wpath + "' failed\n");
+        eputs("ycc: writing '" + wpath + "' failed\n");
         fs.remove_dir(dir);
         return 1;
     };
@@ -1994,12 +1996,12 @@ def web_template_text(cfg: [str], base: str) -> str? {
     if (len(t) > 0 && t[:1] != "/") { p = pkg.pk_join(base, t); };
     if (len(t) == 0) { p = web_page_path(); };
     if (len(p) == 0) {
-        puts("ycc: cannot find src/web/page.html to write the page\n");
+        eputs("ycc: cannot find src/web/page.html to write the page\n");
         return none;
     };
     let text = io.text_option(fs.read_text(p));
     if (text == none) {
-        puts("ycc: cannot read the page template '" + p + "'\n");
+        eputs("ycc: cannot read the page template '" + p + "'\n");
         return none;
     };
     text
@@ -2092,14 +2094,14 @@ def web_walk(abs: str, rel: str, out: [str]) -> void {
     if (fs.is_dir(abs)) {
         let names = web_list_dir(abs);
         if (names == none) {
-            puts("ycc: [web] files: cannot read the directory '" + abs + "'\n");
+            eputs("ycc: [web] files: cannot read the directory '" + abs + "'\n");
             exit(1);
         };
         foreach (n in unwrap(names)) { web_walk(abs + "/" + n, rel + "/" + n, out); };
     } else if (fs.is_file(abs)) {
         out += rel;
     } else {
-        puts("ycc: [web] files: '" + abs + "' is not a file or a directory\n");
+        eputs("ycc: [web] files: '" + abs + "' is not a file or a directory\n");
         exit(1);
     };
 };
@@ -2134,7 +2136,7 @@ def web_bundle_bytes(files: [str], base: str) -> [byte] {
         let path = pkg.pk_join(base, rel);
         let data = web_read_bytes(path);
         if (data == none) {
-            puts("ycc: [web] files: cannot read '" + path + "'\n");
+            eputs("ycc: [web] files: cannot read '" + path + "'\n");
             exit(1);
         };
         let d = unwrap(data);
@@ -2299,13 +2301,13 @@ def web_clean_site(dir: str) -> void {
 def write_web_page(dir: str, name: str, id: str, module: [byte], cfg: [str], base: str) -> bool {
     let asset = web_asset_dir();
     if (asset == "") {
-        puts("ycc: cannot find src/web/yhost.js to write the page\n");
+        eputs("ycc: cannot find src/web/yhost.js to write the page\n");
         return false;
     };
     let tmpl = web_template_text(cfg, base);
     if (tmpl == none) { return false; };
     if ((fs.make_dirs(dir) != none) && !fs.is_dir(dir)) {
-        puts("ycc: cannot make the page directory '" + dir + "'\n");
+        eputs("ycc: cannot make the page directory '" + dir + "'\n");
         return false;
     };
     web_clean_site(dir);
@@ -2329,7 +2331,7 @@ def write_web_page(dir: str, name: str, id: str, module: [byte], cfg: [str], bas
     };
     html = web_inline_css(html, asset);
     ok = ok && io.succeeded(fs.write_text(dir + "/index.html", html));
-    if (!ok) { puts("ycc: writing the page under '" + dir + "' failed\n"); };
+    if (!ok) { eputs("ycc: writing the page under '" + dir + "' failed\n"); };
     ok
 };
 
@@ -2338,7 +2340,7 @@ def write_web_page(dir: str, name: str, id: str, module: [byte], cfg: [str], bas
 def write_web_html(path: str, name: str, id: str, module: [byte], cfg: [str], base: str) -> bool {
     let asset = web_asset_dir();
     if (asset == "") {
-        puts("ycc: cannot find src/web/yhost.js to write the page\n");
+        eputs("ycc: cannot find src/web/yhost.js to write the page\n");
         return false;
     };
     let tmpl = web_template_text(cfg, base);
@@ -2362,7 +2364,7 @@ def write_web_html(path: str, name: str, id: str, module: [byte], cfg: [str], ba
     };
     html = web_inline_css(html, asset);
     if (!io.succeeded(fs.write_text(path, html))) {
-        puts("ycc: writing '" + path + "' failed\n");
+        eputs("ycc: writing '" + path + "' failed\n");
         return false;
     };
     true
@@ -2404,10 +2406,10 @@ def main(cmdline: [str]) -> long {
     }
     let check_only = len(cmdline) > 1 && cmdline[1] == "check";
     let args = parse_cli_args(if (check_only) { [cmdline[0]] + cmdline[2:] } else { cmdline });
-    if (diagnostic_json && !check_only) { puts("ycc: --diagnostics=json requires ycc check\n"); exit(1); };
+    if (diagnostic_json && !check_only) { eputs("ycc: --diagnostics=json requires ycc check\n"); exit(1); };
     if (check_only && (args.out != "" || args.run || args.emit != "" || args.dump_stage != ""
         || args.pack || args.std_pack != "" || args.fix || args.timing || args.debug || obf.mode() != "off")) {
-        puts("ycc: check accepts source checking options only (see ycc --help)\n");
+        eputs("ycc: check accepts source checking options only (see ycc --help)\n");
         exit(1);
     };
     // A single-file web compile's page config is its --web list; a build
@@ -2424,18 +2426,18 @@ def main(cmdline: [str]) -> long {
     };
     nasm.asm_map_enable(len(obf_map_path) > 0);
     if (args.run && (args.asm_only || args.dump || len(args.dump_stage) > 0 || args.fix)) {
-        puts("ycc: run needs executable output\n"); exit(1);
+        eputs("ycc: run needs executable output\n"); exit(1);
     };
     // --pack writes a self-decompressing binary: a stub, a codec and a
     // trailer around the finished image. The flags that write no image, or
     // another format, are refused by name rather than silently ignored.
     if (args.pack) {
-        if (args.asm_only) { puts("ycc: --pack does not combine with --emit=asm\n"); exit(1); };
-        if (args.dump) { puts("ycc: --pack does not combine with --emit=source\n"); exit(1); };
-        if (args.run) { puts("ycc: --pack does not combine with run\n"); exit(1); };
-        if (len(args.std_pack) > 0) { puts("ycc: --pack does not combine with --std-pack\n"); exit(1); };
+        if (args.asm_only) { eputs("ycc: --pack does not combine with --emit=asm\n"); exit(1); };
+        if (args.dump) { eputs("ycc: --pack does not combine with --emit=source\n"); exit(1); };
+        if (args.run) { eputs("ycc: --pack does not combine with run\n"); exit(1); };
+        if (len(args.std_pack) > 0) { eputs("ycc: --pack does not combine with --std-pack\n"); exit(1); };
         if (target_is_windows() || target_is_kernel()) {
-            puts("ycc: --pack is Linux ELF only (--target=" + res_target + " is not packed)\n");
+            eputs("ycc: --pack is Linux ELF only (--target=" + res_target + " is not packed)\n");
             exit(1);
         };
     };
@@ -2443,14 +2445,14 @@ def main(cmdline: [str]) -> long {
         // -g is ELF64/DWARF64 and the kernel image is an ELF32 Multiboot
         // payload: a line table there is a feature nobody has needed yet,
         // and half of one would be worse than none.
-        puts("ycc: -g is not supported with --target=kernel\n");
+        eputs("ycc: -g is not supported with --target=kernel\n");
         exit(1);
     };
     if (target_is_kernel() && args.run) {
         // `ycc run` forks and execs the image it just wrote; an ELF32
         // Multiboot payload is entered by a boot loader in 32-bit protected
         // mode, which execve cannot do.  qemu -kernel is the way to run one.
-        puts("ycc: --target=kernel cannot run its image (boot it with 'qemu-system-x86_64 -kernel')\n");
+        eputs("ycc: --target=kernel cannot run its image (boot it with 'qemu-system-x86_64 -kernel')\n");
         exit(1);
     };
     let out = args.out;
@@ -2461,11 +2463,11 @@ def main(cmdline: [str]) -> long {
         exit(0);
         0
     } else if (len(files) == 0) {
-        puts("error: no input file (see ycc -h)\n");
+        eputs("error: no input file (see ycc -h)\n");
         exit(1);
         1
     } else if (len(files) > 1) {
-        puts("error: ycc compiles one program; use imports to combine files\n");
+        eputs("error: ycc compiles one program; use imports to combine files\n");
         exit(1);
         1
     } else {
@@ -2480,7 +2482,7 @@ def main(cmdline: [str]) -> long {
                 let op = out;
                 if (len(op) == 0) { op = "a.out"; };
                 if (!write_packed(unwrap(rb), args.pack_method, op)) {
-                    puts("error: writing '" + op + "' failed\n");
+                    eputs("error: writing '" + op + "' failed\n");
                     exit(1);
                 };
                 exit(0);
@@ -2591,7 +2593,7 @@ def main(cmdline: [str]) -> long {
                 let rasm = "";
                 if (target_is_aarch64()) {
                     let listing = nasm.a64_listing(r.asm, args.debug);
-                    if (!listing.ok) { puts("error: assemble: " + listing.error + "\n"); exit(1); };
+                    if (!listing.ok) { eputs("error: assemble: " + listing.error + "\n"); exit(1); };
                     rasm = listing.text;
                 } else { rasm = nativelib.link_text(r.asm); };
                 let wrote = true;
@@ -2613,7 +2615,7 @@ def main(cmdline: [str]) -> long {
                     print_counter("asm_bytes", len(rasm));
                 }
                 if (!(wrote)) {
-                    puts("error: writing '" + out + "' failed\n");
+                    eputs("error: writing '" + out + "' failed\n");
                     exit(1);
                     1
                 } else {
@@ -2637,7 +2639,7 @@ def main(cmdline: [str]) -> long {
                     dt += ae;
                 });
                 if (!ab.ok) {
-                    puts("error: assemble: " + ab.error + "\n");
+                    eputs("error: assemble: " + ab.error + "\n");
                     exit(1);
                     1
                 } else {
@@ -2648,7 +2650,7 @@ def main(cmdline: [str]) -> long {
                         av += args.prog;
                         let rr = meta.run_image(ab.bytes, av, false);
                         if (!rr.ok) {
-                            puts("error: " + rr.err + "\n");
+                            eputs("error: " + rr.err + "\n");
                             exit(1);
                         } else {
                             if (rr.sig > 0) { exit(128 + rr.sig); } else { exit(rr.status); };
@@ -2707,7 +2709,7 @@ def main(cmdline: [str]) -> long {
                         print_counter("out_bytes", len(abbytes));
                     }
                     if (!ok) {
-                        puts("error: writing '" + out_path + "' failed\n");
+                        eputs("error: writing '" + out_path + "' failed\n");
                         exit(1);
                         1
                     } else {

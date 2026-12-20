@@ -1,4 +1,4 @@
-// flags: --gc=auto -W 1
+// flags: --gc=auto -W heap
 import regex;
 // Loops whose allocations do not escape become regions (t433_auto_region.y);
 // these escape or run in an escaping def, so the report names them.

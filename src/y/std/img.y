@@ -16,7 +16,7 @@ import fs;
 import io;
 import path;
 
-export {
+export { copy, restore,
     Image, MAX_PIXELS, new_image, rgba, pixel, set_pixel, decode, load, save,
     encode_png, encode_bmp, encode_ppm, format, crop, flip_h, flip_v, resize,
     to_gray, fill, blend

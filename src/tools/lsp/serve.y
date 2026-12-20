@@ -1902,19 +1902,12 @@ def change_at(ch: json.Val, i: long) -> json.Val {
     out
 }
 
-export {
-    Doc, State, server_state, NO_VERSION,
-    E_PARSE, E_INVALID_REQUEST, E_METHOD_NOT_FOUND, E_INVALID_PARAMS,
-    E_INTERNAL, E_NOT_INITIALIZED, E_REQUEST_CANCELLED,
-    result_msg, error_msg, notify_msg,
-    doc_get, doc_has, doc_put, doc_drop, uri_path, doc_dir,
-    diag_json, publish_params, publish_for, path_uri, refresh,
-    sort_text,
-    note_open, note_change, note_close,
-    on_did_open, on_did_change, on_did_save, on_did_close, on_exit,
-    do_initialize, read_check_on_change, read_timing, do_shutdown, do_formatting,
-    do_document_symbols, numbers, symbols_json,
-    end_position, count_lines,
-    field_of, members_of, str_field, long_field, params_of,
-    change_count, change_at, inferred_at, type_at, none_type, before_dot_col, object_col, record_fields, field_item, field_name, field_type
-};
+export { xref_of, Doc, State, server_state, NO_VERSION, E_PARSE, E_INVALID_REQUEST, E_METHOD_NOT_FOUND,
+    E_INVALID_PARAMS, E_INTERNAL, E_NOT_INITIALIZED, E_REQUEST_CANCELLED, result_msg, error_msg,
+    notify_msg, doc_get, doc_has, doc_put, doc_drop, uri_path, doc_dir, diag_json, publish_params,
+    publish_for, path_uri, refresh, sort_text, note_open, note_change, note_close, on_did_open,
+    on_did_change, on_did_save, on_did_close, on_exit, do_initialize, read_check_on_change, read_timing,
+    do_shutdown, do_formatting, do_document_symbols, numbers, symbols_json, end_position, count_lines,
+    field_of, members_of, str_field, long_field, params_of, change_count, change_at, inferred_at,
+    type_at, none_type, before_dot_col, object_col, record_fields, field_item, field_name, field_type,
+    do_completion, do_definition, do_hover };

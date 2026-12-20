@@ -545,19 +545,14 @@ type WData = { sec: long, off: long, bytes: [byte], fix: [Fixup], size: long };
 // source position a .loc marker put there.
 type WLocRow = { func: long, at: long, file: long, line: long };
 
-export { VT_I32, VT_I64, VT_F64, VT_FUNCREF,
-    SEC_CUSTOM, SEC_TYPE, SEC_IMPORT, SEC_FUNC, SEC_TABLE, SEC_MEMORY,
-    SEC_GLOBAL, SEC_EXPORT, SEC_ELEMENT, SEC_CODE, SEC_DATA,
-    EK_FUNC, EK_TABLE, EK_MEMORY, EK_GLOBAL,
-    CTX_R0, CTX_X0, CTX_FS, CTX_PC, CTX_FOP, CTX_FSZ, CTX_FA, CTX_FB,
-    CTX_FR, CTX_FX, CTX_FY, CTX_FCF, CTX_RESERVED, CTX_SIZE,
-    wleb, wsleb, wle64, wstr,
-    wb_err_get, wb_set_err, wb_pos, wb_reset, wb_op, wb_raw, wb_u32, wb_s32, wb_s64,
-    wb_const_i32, wb_const_i64, wb_const_f64,
-    wb_local_get, wb_local_set, wb_local_tee, wb_global_get, wb_global_set,
-    wb_mem, wb_block, wb_loop, wb_if, wb_if_r, wb_else, wb_end, wb_depth,
-    wb_br, wb_br_if, wb_br_table, wb_call, wb_return_call, wb_call_indirect,
-    wb_return_call_indirect, wb_return, wb_unreachable, wb_drop, wb_finish,
-    we_reset, we_set_memory, we_set_table, we_type, we_import_func, we_func,
-    we_code, we_global_i32, we_global_i64, we_global_f64, we_export, we_data,
-    we_custom, we_custom_bytes, we_finish, wsec };
+export { VT_I32, VT_I64, VT_F64, VT_FUNCREF, SEC_CUSTOM, SEC_TYPE, SEC_IMPORT, SEC_FUNC, SEC_TABLE,
+    SEC_MEMORY, SEC_GLOBAL, SEC_EXPORT, SEC_ELEMENT, SEC_CODE, SEC_DATA, EK_FUNC, EK_TABLE, EK_MEMORY,
+    EK_GLOBAL, CTX_R0, CTX_X0, CTX_FS, CTX_PC, CTX_FOP, CTX_FSZ, CTX_FA, CTX_FB, CTX_FR, CTX_FX, CTX_FY,
+    CTX_FCF, CTX_RESERVED, CTX_SIZE, wleb, wsleb, wle64, wstr, wb_err_get, wb_set_err, wb_pos, wb_reset,
+    wb_op, wb_raw, wb_u32, wb_s32, wb_s64, wb_const_i32, wb_const_i64, wb_const_f64, wb_local_get,
+    wb_local_set, wb_local_tee, wb_global_get, wb_global_set, wb_mem, wb_block, wb_loop, wb_if, wb_if_r,
+    wb_else, wb_end, wb_depth, wb_br, wb_br_if, wb_br_table, wb_call, wb_return_call, wb_call_indirect,
+    wb_return_call_indirect, wb_return, wb_unreachable, wb_drop, wb_finish, we_reset, we_set_memory,
+    we_set_table, we_type, we_import_func, we_func, we_code, we_global_i32, we_global_i64, we_global_f64,
+    we_export, we_data, we_custom, we_custom_bytes, we_finish, wsec, WChunk, WCtx, WData, WItem, WLabel,
+    WLocRow };

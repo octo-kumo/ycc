@@ -16,9 +16,9 @@ import fs;                     // a module by name: fs.read_text(...)
 \noindent An \ic{export \{ a, b \}} clause, when present, lists what a
 file offers to importers; its list may run over several lines. It is
 \emph{by convention} the last statement of a file, but nothing enforces
-that: a clause anywhere in the file has the same effect. It controls
-selective imports and published package and standard-library interfaces;
-it does not restrict traditional qualified or flat source imports.
+that: a clause anywhere in the file has the same effect. Every import form respects the list, including qualified access, flat
+source imports, methods and generic specializations. Put executable code
+on a separate line after an import or export.
 Paths resolve relative to the
 importing file's directory, and \ic{.} and \ic{..} segments fold, so
 one file reached by two spellings --- \ic{"./m/sub/../m.y"} and
@@ -227,6 +227,8 @@ Git runs through \ic{/bin/sh} with the compiler's environment.
   |~& \ic{def}~\ty{receiver}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~[\ic{->}~\ty{type}]~\ty{block} \\
   |~& \ic{ndef}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~\ic{->}~\ty{type}~[\ic{=}~\ic{label}]~\ic{;} \\
   |~& \ic{convert}~\ty{type}~\ic{to}~\ty{type}~\ic{=}~\ty{name}~\ic{;} && \text{(top level)}\\
+  |~& \ic{distinct type}~\ty{name}~\ic{=}~\ty{type}~\ic{;} \\
+  |~& \ic{enum}~\ty{name}~\ic{\{}~\ty{case}~(\ic{,}~\ty{case})^*~\ic{\}}~[\ic{;}] \\
   |~& \ic{type}~\ty{name}~[\ty{typeParams}]~\ic{=}~\ty{type}~\ic{;} && \text{(alias)}\\
 \ty{receiver} ::={}& \ic{(}~\ty{name}~\ic{:}~[\ty{name}~\ic{.}]~\ty{name}~\ic{)} && \text{(Section~\ref{sec:methods})}\\
 \ty{typeParams} ::={}& \ic{<}~\ty{name}~\{,\ty{name}\}~\ic{>}\\
@@ -242,16 +244,14 @@ Return types are optional (inferred from the body,
 Section~\ref{sec:annotations}). A \ic{const} name cannot be rebound: \ic{=},
 the compound assignments and \ic{++}/\ic{--} on it are rejected
 (\ic{cannot assign to constant 'n'}, with the operator in parentheses
-for the compound forms). The \emph{value} is constant too: a store that
+for the compound forms). The restriction applies through this name. A store that
 reaches it through the name is refused as well, so \ic{a[i] = v},
 \ic{r.x = v}, \ic{m["k"] = v} and \ic{a[lo:hi] = v} are all errors
 (\ic{cannot modify 'a': it is a constant}), while the in-place
 \ic{+=}/\ic{*=} on a \ic{const} array is refused as a rebinding of the
-name (\ic{cannot assign to constant 'a' ('+=')}) --- a \ic{const} array, record
-or map is a value to read, not a shared buffer to hand out and keep
-patching. A pointer is the way to hand one out knowingly: \ic{\&a[0]} is a
-\ic{*long} and \ic{*p = 1} stores through it, which the checker does not
-follow.
+name (\ic{cannot assign to constant 'a' ('+=')}). Other names can still mutate shared data.
+For example, \ic{const xs = [1]; let ys = xs; ys += 2;} leaves
+\ic{xs} referring to the array \ic{[1, 2]}.
 
 A parameter may be \emph{optional}, written \ic{name?: T}: its type
 becomes \ty{T?} and a caller may leave the argument out, which is
@@ -342,6 +342,7 @@ print(hash2("abc", "abd") < 0);
   |~& [\ty{name}~\ic{.}]~\ty{name}~[\ty{typeArgs}] && \text{(alias)}\\
   |~& \ic{[}~\ty{type}~\ic{]}                    && \text{(heap array)}\\
   |~& \ic{[}~\ty{type}~\ic{;}~\ty{nat}~\ic{]}   && \text{(fixed array)}\\
+  |~& \ic{readonly}~\ty{type} \\
   |~& \ty{type}~\ic{?}                           && \text{(option)}\\
   |~& \ic{*}~\ty{type}                           && \text{(pointer)}\\
   |~& \ic{(}~[\ty{type}~\{,\ty{type}\}]~\ic{)}~\ic{->}~\ty{type}
@@ -355,6 +356,7 @@ print(hash2("abc", "abd") < 0);
   |~& \ic{packed}~\ic{\{}~\ldots~\ic{\}}
      \mid \ic{bits}~\ic{u8}~\ic{\{}~\ldots~\ic{\}}
                                                  && \text{(Section~\ref{sec:pointers})}\\
+\ty{case} ::={}& \ty{name}~\ic{\{}~[\ty{field}~\{,~\ty{field}\}]~\ic{\}}\\
 \ty{field} ::={}& \ty{name}~[\ic{?}]~\ic{:}~\ty{type} && \text{(\ic{?}: optional)}
 \end{align*}
 
@@ -458,9 +460,9 @@ no loop in it to leave. The \ic{;} may be left out before the
 
 \paragraph{Lexical cleanup.}
 \ic{defer close(file);} registers a call for the end of the current block.
-Use \ic{defer \{ ... \}} for several statements. Names bind at the
-\ic{defer}; the whole action, including argument evaluation, runs at
-exit and sees subsequent changes to those bindings. The action's value
+The callee and arguments are evaluated once at registration. An array
+or record argument still refers to the same object. A deferred block
+reads its bindings at exit. The action's value
 is discarded. A top-level action runs at the end of that unit's execution.
 
 Only actions reached on the current path run, most recent first. The
@@ -474,7 +476,8 @@ unwind blocks.
 \begin{lstlisting}
 def example() -> long {
     let n = 1;
-    defer print(n);      // prints 3
+    defer print(n);      // prints 1
+    defer { print(n); }  // prints 3
     defer { n += 1; }
     n = 2;
     return n;            // returns 2
@@ -689,13 +692,15 @@ level & operators & notes \\
 comparisons, so \ic{x \& 1 == 0} means \ic{(x \& 1) == 0}.
 
 \begin{align*}
-\ty{expr} ::={}& \ty{binary} \mid \ty{binary}~\ic{?}~\ty{expr}~\ic{:}~\ty{expr}
+\ty{expr} ::={}& \ty{binary} \mid \ty{binary}~\ic{??}~\ty{expr} \\
+  |~& \ty{binary}~\ic{?}~\ty{expr}~\ic{:}~\ty{expr}
 \end{align*}
 
 \noindent \ty{binary} combines \ty{convert} operands (row 12) with the
-operators in rows 1 to 11 above. The conditional
-\ic{c ? a : b} is the lowest-precedence form there is: it binds looser than
-every operator, so \ic{n < 5 ? "small" : "large"} needs no parentheses, and
+operators in rows 1 to 11 above. The fallback \ic{x ?? y} evaluates
+\ic{x} once and evaluates \ic{y} only if \ic{x} is absent. It associates
+to the right. The conditional \ic{c ? a : b} binds more loosely than
+the binary operators, so \ic{n < 5 ? "small" : "large"} needs no parentheses, and
 it is right-associative, so an arm may be another conditional written without
 any (\ic{c ? a : c ? b : d}). It is exactly
 \ic{if (c) \{ a \} else \{ b \}}, so \ic{c} is read once and arms that

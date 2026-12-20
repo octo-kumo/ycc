@@ -197,9 +197,6 @@ def repair(src: str) -> { text: str, bad: [Span] } {
     { text: text, bad: bad }
 }
 
-export {
-    Span, K_none, K_comment, K_string, K_bstring, K_char, K_fstring, K_number,
-    K_ident, K_keyword, K_contextual, K_operator, K_punct, K_error,
-    scan, scan_full, repair, kind_name, line_starts, off_at,
-    is_keyword, is_contextual
-};
+export { Span, K_none, K_comment, K_string, K_bstring, K_char, K_fstring, K_number, K_ident, K_keyword,
+    K_contextual, K_operator, K_punct, K_error, scan, scan_full, repair, kind_name, line_starts, off_at,
+    is_keyword, is_contextual, scan_import, sp };

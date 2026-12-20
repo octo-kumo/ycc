@@ -377,3 +377,31 @@ export { File, Opened, OpenResult, START, CURRENT, END,
     append, append_text, copy, exists, is_file, is_dir, size, mode, set_mode,
     rename, remove_file, remove_dir, remove_all, make_dir, make_dirs, list_dir,
     file_option };
+
+type Space = { total: long, used: long, avail: long };
+type SpaceInfo = { value: Space };
+type SpaceResult = SpaceInfo | io.Err;
+
+/** Convert block counters to bytes after checking their ranges. */
+def space_from_blocks(unit: long, blocks: long, free: long, avail: long) -> SpaceResult {
+    if (unit <= 0 || blocks < 0 || free < 0 || free > blocks || avail < 0 || avail > blocks) {
+        return io.error("space", io.INVALID);
+    };
+    if (blocks > 9223372036854775807 / unit) { return io.error("space", -75); };
+    let result: SpaceInfo = { value: { total: blocks * unit, used: (blocks - free) * unit, avail: avail * unit } };
+    result
+};
+
+// Bind the named os_call primitive directly so the bootstrap seed can
+// compile this unit before its intrinsic allowlist is regenerated.
+ndef raw_space(fd: long, counts: *long) -> long = "y_os_space";
+
+/** Borrow a file to query the capacity, used bytes and bytes available to callers. */
+def space(file: File) -> SpaceResult {
+    if (file.fd < 0) { return io.error("space", io.CLOSED); };
+    let counts: [long; 4] = [0; 4];
+    let status = raw_space(file.fd, &counts[0]);
+    if (status < 0) { return io.error("space", status); };
+    space_from_blocks(counts[0], counts[1], counts[2], counts[3])
+};
+export { Space, SpaceInfo, SpaceResult, space, space_from_blocks };

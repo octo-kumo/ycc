@@ -1,4 +1,4 @@
-// flags: --gc=auto -W 1
+// flags: --gc=auto -W heap
 import memstat;
 // A loop that allocates, and from which nothing a turn makes can be reached
 // after the turn, gets a region from the compiler (escape.y, `region$auto`):

@@ -1018,5 +1018,10 @@ def enc_lidt(buf: [byte], at: long, o: Operand) -> Encoded {
 
 // The types are exported too: enc_insn and enc_form take [Operand] and return
 // Encoded, so a caller that wants to name either needs the name.
-export { Operand, Fixup, Encoded, MemTail, r64, reg_num, reg_size, enc_insn,
-    enc_form, enc_branch_long, fixup, byte_of, scratch, le16, le32, le64 };
+
+export { Operand, Fixup, Encoded, MemTail, r64, reg_num, reg_size, enc_insn, enc_form, enc_branch_long,
+    fixup, byte_of, scratch, le16, le32, le64, enc_err, enc_mov, enc_push, need1, enc_dispatch_movb,
+    enc_pop, need2, enc_jmp, enc_movzbq, enc_call, enc_ldx, enc_lea, enc_dispatch_movl, enc_jcc,
+    enc_xchg, enc_dispatch_add, enc_dispatch_ret, enc_stx, put2, enc_bswap, enc_shift, enc_sse_arith,
+    enc_sqrtsd, enc_ucomisd, enc_cvtsi2sd, enc_cvttsd2si, enc_movq, enc_movsd, enc_imul, enc_bsr,
+    enc_unary, enc_setcc, put, enc_dispatch_cmpb, enc_ok, enc_outb, enc_inb, enc_lidt };

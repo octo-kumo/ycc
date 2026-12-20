@@ -124,7 +124,7 @@ def kelf_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long) -> 
     out = kput32(out, 6);
     out = kput32(out, 4096);
     if (len(out) != code_off) {
-        puts("error: kelf: header is " + len(out) as str + " bytes, not " + code_off as str + "\n");
+        eputs("error: kelf: header is " + len(out) as str + " bytes, not " + code_off as str + "\n");
         exit(1);
     };
     // The code and the rodata, then the trailer: the loader supplies the rest

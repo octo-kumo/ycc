@@ -324,7 +324,7 @@ padded):
 \label{sec:generic-collections}
 
 \ic{import collections;} provides the following generic operations.
-Each takes explicit type arguments (Section~\ref{sec:generics}).
+The signatures show explicit type arguments (Section~\ref{sec:generics}).
 
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[\ic{collections.heap\_new<T>(less)}] Returns an empty
@@ -1406,6 +1406,50 @@ Use \ic{io.succeeded} on count results if only success matters.
 \ic{io.strings\_option} and \ic{fs.file\_option} explicitly discard the
 error and return an option.
 
+\paragraph{Checking results.}
+This example uses \ic{--gc=auto}. The read and length operations
+have different success payloads but share the same error record,
+so \ic{try} can return that error unchanged. Use \ic{text\_option}
+only when every read failure should select the same fallback. Check
+the close result separately to catch errors reported on close.
+\ic{mul\_checked} returns \ic{none} on overflow.
+
+\begin{lstlisting}
+import std.fs;
+import std.io;
+import std.math;
+def length(path: str) -> io.CountResult {
+    let text = try fs.read_text(path, 4096);
+    { value: len(text) }
+}
+def finish(file: fs.File) {
+    if let some(e) = fs.close(file) {
+        eputs(e.operation + " failed " + (e.code as str) + "\n");
+    };
+}
+if let some(size) = math.mul_checked(4096, 8) {
+    print(size);
+};
+let title = io.text_option(fs.read_text("title.txt", 256)) ?? "untitled";
+print(title);
+\end{lstlisting}
+
+\paragraph{Linux mount statistics.}
+\ic{linux.open\_path(path)} returns an owned path-only file and
+rejects symlinks in any component. Borrow the same file for
+\ic{linux.mount\_id(file)} and \ic{fs.space(file)} to avoid resolving
+the path again. A successful space result holds \ic{total}, \ic{used}
+and \ic{avail} in bytes. The latter excludes reserved blocks.
+Errors carry an operation and code. Close the file on every exit.
+
+\paragraph{Target and timed waits.}
+\ic{target.arch} and \ic{target.os} are strings determined at compile
+time for the selected target. For example, a Linux AArch64 build sees
+\ic{"aarch64"} and \ic{"linux"} even when compiled on x86-64.
+\ic{wait\_for(s, timeout\_ms)} acquires one semaphore permit and returns
+\ic{true}, or returns \ic{false} at the monotonic deadline. Zero polls
+once. A timeout leaves the worker running under the caller's ownership.
+
 \paragraph{Byte streams.}
 \ic{io.Reader} has a \ic{read} function and \ic{io.Writer} a \ic{write}
 function. Each takes \ic{(buf: [byte], offset: long, count: long)} and
@@ -1794,6 +1838,12 @@ Four types come with it. \ic{Size} is a record of \ic{rows} and \ic{cols}. A
 frame clock and the frame meter.
 
 \begin{description}[style=nextline,leftmargin=5.2em]
+\item[\ic{tui.cell\_width(text)}] Display cells, accounting for wide
+  characters, combining marks, grapheme clusters and terminal escapes.
+  Invalid UTF-8 consumes one cell per invalid byte.
+\item[\ic{tui.clip\_right(text, cells)}, \ic{tui.clip\_left(text, cells)}]
+  Keep a prefix or suffix respectively, without splitting a cluster.
+  Existing byte-oriented string operations retain their usual meaning.
 \item[\ic{tui.is\_tty(fd)}] \ty{bool}: whether the output is a terminal. Every
   drawing program asks this first, because the answer decides whether to animate
   or to print something a diff can check.

@@ -2,10 +2,10 @@ defer print("last");
 
 def blocks(early: bool) -> long {
     let x = 1;
-    defer print("outer ", x);
+    defer { print("outer ", x); };
     defer { x += 10; };
     let y = {
-        defer print("inner ", x);
+        defer { print("inner ", x); };
         defer { x += 1; };
         x = 2;
         if (early) { return x; };

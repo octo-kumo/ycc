@@ -135,4 +135,4 @@ def bind_call(node: Call, name: str) -> Node {
     node
 };
 
-export { arg_begin, arg_register, bind_call, bind_parameters, arg_sites, arg_is_label };
+export { arg_begin, arg_register, bind_call, bind_parameters, arg_sites, arg_is_label, Dfl };

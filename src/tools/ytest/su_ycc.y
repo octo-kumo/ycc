@@ -145,9 +145,9 @@ def cli_errors() -> [[str]] {
      ["bad output kind", "ycc: --emit wants asm, source, wasm or wat, got 'bad'", "--emit=bad"],
      ["conflicting output kinds", "ycc: choose one output kind: asm, source, wasm or wat", "--emit=asm", "--emit=source"],
      ["run needs executable", "ycc: run needs executable output", "run", "--emit=asm"],
-     ["bad warnings", "ycc: --warnings wants none, default, extra, all or fix, got '3'", "--warnings=3"],
+     ["bad warnings", "ycc: --warnings wants none, default, extra, heap, all or fix, got '3'", "--warnings=3"],
      ["-W needs a level", "ycc: -W needs LEVEL", "-W"],
-     ["-W bad level", "ycc: --warnings wants none, default, extra, all or fix, got '3'", "-W", "3"],
+     ["-W bad level", "ycc: --warnings wants none, default, extra, heap, all or fix, got '3'", "-W", "3"],
      ["bad std", "ycc: --std wants pack or source, got 'bad'", "--std=bad"],
      ["empty named output", "ycc: --output needs a path", "--output="],
      ["build refuses assembly", "ycc: build accepts executable build options only (see ycc --help)", "build", "--emit=asm"],
@@ -236,7 +236,7 @@ def oom() {
         c.mem_kb = 409600;
         c.timeout = 120 * yt.SCALE;
         let r = yt.run(c);
-        if (r.code == 1 && r.out == "runtime error: out of memory\n" && r.err == "") {
+        if (r.code == 1 && r.err == "runtime error: out of memory\n" && r.out == "") {
             seen += 1;
         } else {
             yt.fail("OOM report (" + base(cc) + ")", "exit=" + r.code as str + ", out='" + yt.clip(r.out, 200) + "', err='"

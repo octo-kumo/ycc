@@ -284,4 +284,5 @@ def push_le64(out: [byte], v: long) -> [byte] {
     out
 };
 
-export { elf_build, elf_code_off, elf_bss_from_ro };
+export { elf_build, elf_code_off, elf_bss_from_ro, ElfSec, ElfSym, push_bytes, push_le16, push_le32,
+    push_le64, push_zeros };

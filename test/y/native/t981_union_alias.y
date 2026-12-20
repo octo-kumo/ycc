@@ -1,0 +1,21 @@
+type A = { a: long, z: long };
+type B = { b: long, z: long };
+type C = { c: long, a: long };
+type U = A | B;
+type V = A | C;
+let x: U = { a: 1, z: 2 };
+let y: V = { a: 1, z: 2 };
+match x { A m => { m.a = 6; }, B => {} };
+match y { A m => { m.a = 6; }, C => {} };
+print((x as A).a, " ", (y as A).a);
+type D = { z: long, zz: long };
+type W = A | B | D;
+def edit(w: W) { w.z = w.z + 1; }
+let orig = x as A;
+let ws: [W] = [x];
+let saved = () => orig.z;
+edit(ws[0]);
+x = { b: 0, z: 7 };
+let d: D = { z: 8, zz: 9 };
+edit(d);
+print(saved(), " ", ws[0].z, " ", x.z, " ", d.z);

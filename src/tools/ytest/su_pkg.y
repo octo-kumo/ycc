@@ -888,6 +888,28 @@ def named_arguments() -> void {
         changed.out.contains("unknown named argument 'factor'"), changed.out);
 };
 
+def qualified_types() -> void {
+    let app = D + "/app";
+    mk(D + "/devices/y.toml", "[package]\nname = \"devices\"\nlib = \"lib.y\"\n");
+    mk(D + "/devices/lib.y", yt.read(yc.ROOT + "/test/y/native/devices.y"));
+    mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n"
+        + "[dependencies]\ndevices = { path = \"../devices\" }\n");
+    let main = yt.read(yc.ROOT + "/test/y/native/t987_modules.y");
+    mk(app + "/main.y", "import devices;\n" + main[index_of(main, "\n") + 1:]);
+    let first = yb(ycc_bin(), app, []);
+    yt.check("qualified cases and readonly signatures", first.code == 0, first.out);
+    if (first.code != 0) { return; };
+    runs("case identity across packages", "9\n10", app + "/build/app", []);
+    edit(app + "/main.y", "devices.Fd(9)", "9");
+    let bad = yb(ycc_bin(), app, []);
+    yt.check("cached distinct type", bad.code != 0 && bad.out.contains("expected devices.Fd"), bad.out);
+    mk(D + "/devices/lib.y", "export { work };\ndef start() -> long { let t = spawn { 1 }; join t }\ndef work() -> long { start() }\n");
+    mk(app + "/main.y", "import devices;\ndef main() -> long { devices.work() }\nexit(main());\n");
+    let unsafe = yb(ycc_bin(), app, ["--gc=never"]);
+    yt.check("lifetime witness across packages", unsafe.code != 0 && unsafe.out.contains("main → devices.work → start → spawn") &&
+        unsafe.out.contains("lib.y:2:"), unsafe.out);
+};
+
 def in_work(body: () -> void) -> () -> void {
     () => {
         D = yt.tmp_dir("pkg");
@@ -906,6 +928,7 @@ def cases() -> [yt.Case] {
      yt.case_of(s, "windows", in_work(windows_build)), yt.case_of(s, "optimization", in_work(optimization_goals)),
      yt.case_of(s, "graph", in_work(graph)), yt.case_of(s, "y_ names", in_work(y_names)),
      yt.case_of(s, "git", in_work(git)), yt.case_of(s, "lifetime cache", in_work(lifetime_cache)),
+     yt.case_of(s, "qualified types", in_work(qualified_types)),
      yt.case_of(s, "transitive methods", in_work(transitive_methods)),
      yt.case_of(s, "named arguments", in_work(named_arguments)),
      yt.case_of(s, "manifest memory mode", in_work(project_gc)), yt.case_of(s, "obfuscation", in_work(project_obfuscation))]

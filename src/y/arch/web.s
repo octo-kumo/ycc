@@ -51,3 +51,18 @@ y_os_host_call:
     mov $22786, %eax          # Y_WEB_HOST_CALL
     syscall
     ret
+
+#=== replace: y_os_open_path ===
+y_os_open_path:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_mount_id ===
+y_os_mount_id:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_space ===
+y_os_space:
+    mov $-38, %rax
+    ret
