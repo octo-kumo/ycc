@@ -296,7 +296,13 @@ element (and, where it wants it, the index) as its parameters:
 => e + 1)} and \ic{a.map((e, i) => e + i)} are both the same kind of
 literal, and a missing parameter type is filled from the receiver --- the
 element for the first parameter, \ic{long} for the second
-(Section~\ref{sec:closures}). An empty array answers each method's
+(Section~\ref{sec:closures}). Each index counts elements at the input of
+that method. After a filter the first surviving element has index zero
+in the next map. The compiler can fuse simple scalar maps and filters
+with each other or a final reduction. Calls with observable effects
+retain their evaluation order.
+
+An empty array answers each method's
 identity: \ic{all} is true, \ic{some} is false, \ic{find} is \ic{none},
 \ic{index} is $-1$, and \ic{map}/\ic{filter}/\ic{flat} are empty.
 \ic{pop} and \ic{shift} on an empty array are a runtime error
@@ -314,6 +320,8 @@ A length-changing method (\ic{pop}, \ic{shift}, \ic{remove}, \ic{push},
 \ic{+=} is, because the length is part of its type
 (``cannot resize fixed array \ic{[long; 3]} with \ic{'.pop'}''); the
 read-only methods and \ic{sort}, which keeps the length, are fine.
+Filtering a fixed array returns a new growable \ic{[T]}. Its length
+depends on how many elements pass the predicate.
 
 \noindent \ic{len(a)} is still the builtin whose argument is an array
 \emph{as such}; \ic{join(xs, sep)} also takes an array but of any element

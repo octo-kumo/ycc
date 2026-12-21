@@ -216,44 +216,39 @@ def elf_img_ph(b: [byte], n: long) -> Img {
     let phoff = rd64(b, 32);
     let phentsize = rd16(b, 54);
     let phnum = rd16(b, 56);
-    if (phentsize < 56 || phoff + phentsize * phnum > n || phnum < 1) {
+    if (phentsize < 56 || phoff < 0 || phoff > n - phentsize * phnum || phnum < 1) {
         img_bad("the image's program headers are out of range")
     } else {
+        // Hardened images split the header, executable code and literals.
+        // Validate entry against an executable PT_LOAD, never GNU_STACK.
         let base = rd64(b, phoff + 16);
-        let filesz = rd64(b, phoff + 32);
-        let memsz = rd64(b, phoff + 40);
-        let eoff = entry - base;
-        if (filesz > n || memsz < filesz || eoff < 0 || eoff >= filesz) {
-            img_bad("the image's entry point is outside its own code")
-        } else if (phnum < 2) {
-            img_ok(0, 0, eoff, filesz, memsz)
-        } else {
-            elf_img_bss(b, n, phoff, phentsize, phnum, base, eoff, filesz, memsz)
+        let filesz = 0;
+        let memsz = 0;
+        let writable = 0;
+        let size = 0;
+        let found = false;
+        for k in 0..phnum {
+            let ph = phoff + k * phentsize;
+            if (rd32(b, ph) != 1) { continue; }
+            let flags = rd32(b, ph + 4);
+            let off = rd64(b, ph + 8);
+            let addr = rd64(b, ph + 16);
+            let file = rd64(b, ph + 32);
+            let mem = rd64(b, ph + 40);
+            if (off < 0 || file < 0 || file > n - off || mem < file || addr < base) {
+                return img_bad("the image's load segment is out of range");
+            }
+            if ((flags & 1) != 0 && entry >= addr && entry - addr < file) { found = true; }
+            if ((flags & 2) != 0) {
+                writable = addr - base;
+                size = mem;
+            } else {
+                filesz = off + file;
+                memsz = addr - base + mem;
+            }
         }
-    }
-};
-
-def elf_img_bss(b: [byte], n: long, phoff: long, phentsize: long, phnum: long,
-    base: long, eoff: long, filesz: long, memsz: long) -> Img {
-    let k = 1;
-    let found = false;
-    let vaddr = 0;
-    let msize = 0;
-    while (k < phnum && !found) {
-        let ph = phoff + k * phentsize;
-        if (rd32(b, ph + 4) == 6) {
-            found = true;
-            vaddr = rd64(b, ph + 16);
-            msize = rd64(b, ph + 40);
-        };
-        k++;
-    };
-    if (!found) {
-        img_ok(0, 0, eoff, filesz, memsz)
-    } else if (msize > 0 && vaddr >= base) {
-        img_ok(vaddr - base, msize, eoff, filesz, memsz)
-    } else {
-        img_bad("the image's .bss segment is out of range")
+        if (!found) { img_bad("the image's entry point is outside its own code") }
+        else { img_ok(writable, size, entry - base, filesz, memsz) }
     }
 };
 

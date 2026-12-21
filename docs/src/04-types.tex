@@ -13,7 +13,7 @@ type parameters. A call such as \ic{sort.asc([3, 1, 2])} can infer
 \ic{long} from the element type. Each parameter needs one consistent
 type from the arguments. Write the specialization explicitly when the
 arguments give insufficient information, when naming a generic type or
-when taking a function as a value. Arguments can themselves be record,
+when taking a generic function as a value without a signature hint. Arguments can themselves be record,
 array, function or generic types. In nested arguments \ic{>>} closes
 two lists; the shift operator in an expression is unchanged.
 
@@ -48,6 +48,46 @@ match first<long>([42]) {
     Err<str> e => print(e.error)
 };
 \end{lstlisting}
+
+\subsection{Record extension and constraints}
+
+Write \ic{extends} after a record shape. The whole expression is a type,
+so it works in an alias, a parameter, a return type or a variable
+annotation. Parent names can refer to declarations later in the file.
+Terminate an alias ending in a parent name with a semicolon.
+
+\begin{lstlisting}
+type Entity = { id: long }
+type Named = { name: str } extends Entity;
+type Tracked = { active: bool } extends Entity;
+type User = {} extends Named, Tracked;
+def label<T: Named>(x: T) { x.name }
+def label(x: long) { "ID " + (x as str) }
+let user: User = { id: 7, name: "Ada", active: true };
+print(label(user));
+print(label(7))
+\end{lstlisting}
+
+Both parents contribute \ic{id}. The resulting \ic{User} has three
+fields, including a single \ic{id}. Repeated fields must agree in type
+and optionality, including fields declared by the child. The compiler
+rejects conflicting fields and cycles through parent edges. A field may
+still refer recursively to its enclosing record. Parent lists consume
+consecutive names. Use parentheses to end a parent list before another
+named type in a tuple or type argument list.
+
+A constraint such as \ic{T: Named} accepts any record containing the
+required fields with matching types and optionality. This includes
+records written independently of \ic{Named}. The call keeps the argument's
+full type. An ordinary parameter \ic{x: Named} still requires the exact
+record shape. Extension composes fields only. Methods continue to use
+the receiver's declared identity.
+
+The constraints \ic{Integer}, \ic{Number} and \ic{Ordered} accept
+integer types including \ic{bigint}. \ic{Number} also admits \ic{float},
+and \ic{Ordered} admits numbers and strings. Constraints can appear on
+generic functions and type aliases. Specialization and overload selection
+both finish at compile time.
 
 \subsection{Scalar types}
 \label{sec:scalars}

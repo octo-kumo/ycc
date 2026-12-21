@@ -61,7 +61,7 @@
         foreach (method in methods) {
             if (n == 0 || !(method.name in ["flat", "index"])) {
                 let nodes = [quote.mq_decl("arr", "q.arr", "q.obj")];
-                if (method.callback) { nodes += quote.mq_decl("fn", "q.ft", quote.mq_block(["q.args[0]"])); };
+                if (method.callback) { nodes += quote.mq_decl("fn", "q.ft", "q.args[0]", "callback"); };
                 nodes += method.init;
                 nodes += quote.mq_decl("i", no_type, zero);
                 nodes += quote.mq_loop(quote.mq_bin("<", i, quote.mq_call(quote.mq_leaf("id", "len"), [a])),
@@ -83,7 +83,7 @@
             if (n >= 2) { comparator_args += keyval; };
             let name = "array_lower_" + key + n as str;
             let obj = key == "sort" ? "q.obj" : quote.mq_node("slice", ", arr: q.obj, lo: " + quote.mq_node("void") + ", hi: " + quote.mq_node("void"));
-            let nodes = [quote.mq_decl("arr", "q.arr", obj), quote.mq_decl("fn", "q.ft", quote.mq_block(["q.args[0]"])), quote.mq_decl("i", no_type, one),
+            let nodes = [quote.mq_decl("arr", "q.arr", obj), quote.mq_decl("fn", "q.ft", "q.args[0]", "callback"), quote.mq_decl("i", no_type, one),
                 quote.mq_loop(quote.mq_bin("<", i, quote.mq_call(quote.mq_leaf("id", "len"), [a])), [
                     quote.mq_decl("key", "q.elem", quote.mq_index(a, i)), quote.mq_decl("j", no_type, quote.mq_bin("-", i, one)),
                     quote.mq_loop(quote.mq_bin(">=", j, zero), [quote.mq_decl("value", "q.elem", quote.mq_index(a, j)),

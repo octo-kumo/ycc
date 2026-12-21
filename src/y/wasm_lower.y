@@ -827,6 +827,7 @@ def wl_cond_emit(cc: long) -> void {
     else if (cc == 10) { wl_fv_ucsf(); }
     else if (cc == 11) { wl_fv_ucsf(); wb_op("i32.eqz"); }
     else if (cc == 12) { wl_fv_ucpf(); }
+    else if (cc == 14) { wl_fv_of(); }
     else { wl_fv_ucpf(); wb_op("i32.eqz"); };
 };
 
@@ -1778,6 +1779,7 @@ def wl_jcc_cc(mn: str) -> WCC {
     else if (mn == "jns") { { ok: true, cc: 11 } }
     else if (mn == "jp") { { ok: true, cc: 12 } }
     else if (mn == "jnp") { { ok: true, cc: 13 } }
+    else if (mn == "jo") { { ok: true, cc: 14 } }
     else { { ok: false, cc: 0 } }
 };
 
@@ -1989,7 +1991,7 @@ def wl_item(ctx: WCtx, it: WItem) -> void {
         wl_trap(ctx, 4);
     } else if (mn == "int3") {
         wl_trap(ctx, 5);
-    } else if (mn == "nop" || mn == "pause" || mn == "cld") {
+    } else if (mn == "endbr64" || mn == "nop" || mn == "pause" || mn == "cld") {
         // nothing
     } else if (mn == "rep_stosq") {
         // rep stosq (F3 48 AB): [rdi] = rax, rcx times, rdi += 8 each.  The
@@ -2411,6 +2413,7 @@ def wl_cond_body() -> [byte] {
         else if (cc == 10) { wb_local_get(l_sf); }
         else if (cc == 11) { wb_local_get(l_sf); wb_op("i32.eqz"); }
         else if (cc == 12) { wb_local_get(l_pf); }
+        else if (cc == 14) { wb_local_get(l_of); }
         else { wb_local_get(l_pf); wb_op("i32.eqz"); };
         wb_op("i32.and");
         if (cc > 0) { wb_op("i32.or"); };

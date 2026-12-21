@@ -19,10 +19,11 @@
 //     loop kept next to it as `*_y`; `bench/y/fmath.y` measures them at 0.37
 //     ns an element against 1.26 for the Y loop.
 //
-// The named math functions have fixed signatures; the unqualified prelude
-// calls select the corresponding runtime helper by arithmetic promotion.
+// min, max, abs and clamp share the prelude overloads. The declarations
+// below supply their integer entry points and argument names. The checker
+// selects the matching implementation using arithmetic promotion.
 //
-// Nothing in this file allocates unless it says so: the array walks are
+// Bigint promotion and absolute value can allocate. The array walks are
 // index-by-index over the caller's own array, and the only heap use is the
 // `[long]` a caller passes in for the generators.
 

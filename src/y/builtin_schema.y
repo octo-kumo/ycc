@@ -43,7 +43,6 @@ const BUILTIN_LOWERINGS = [
     "trim|gen_trim(st, node)",
     "prepend|gen_prepend(st, node)",
     "mod|gen_mod(st, node)",
-    "min max abs clamp|gen_numeric(st, node, name)",
     "byte_at|gen_byte_at(st, node)",
     "ord|gen_ord(st, node)",
     "chr|gen_chr(st, node)",
@@ -69,7 +68,6 @@ const BUILTIN_LOWERINGS = [
 // Result types independent of arguments; fixed signatures above supply the rest.
 const BUILTIN_RESULTS = [
     "some unwrap opt$val|infer_option(st, node, name)",
-    "min max abs clamp|infer_numeric(st, node)",
     "join?len(node.args) == 1|infer_func_ret(infer(st, node.args[0]))",
     "lock|infer_func_ret(infer(st, node.args[len(node.args)-1]))",
     "spawn push prepend push$all|infer(st, node.args[0])",

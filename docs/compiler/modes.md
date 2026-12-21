@@ -4,6 +4,51 @@ Reference for the parts of `ycc` that change what a build carries or how it
 runs. The rules a change follows are in `AGENTS.md`; this is the detail behind
 them.
 
+## Native hardening
+
+Hardening is opt-in. `ycc --harden -o app app.y` selects `standard`.
+Set `harden = "standard"` in the root `[package]` table of `y.toml` for
+project builds. An explicit CLI specification replaces the manifest value.
+Use `--harden=none` to clear it. Package object keys include the resolved
+feature bits. A comma-separated list starts empty, a preset resets the set,
+and a leading minus removes a feature. For example,
+`--harden=standard,zero,-cet` adds clearing and omits hardware branch protection.
+
+| Feature | Effect |
+|---|---|
+| `standard` | Enables `nx,pie,relro,clash,canary,cet,no-seh`. |
+| `strict` | Adds `cfi,zero,heap,overflow,no-raw` and, on Linux, `mdwe`. |
+| `nx` | Separates executable code from read-only data. Linux also gets read-only headers and a non-executable GNU stack. Sealed pages are writable only while being decoded, then read-only for data or executable for code. |
+| `pie` | Emits a static position-independent ELF or a relocatable Windows image with unhinted heap mappings. Actual randomization depends on the OS. |
+| `relro` | Locks a startup page after initialization, including enabled secrets and Windows imports and API cache. Removes writable GC and region call targets. |
+| `clash` | Probes large Y frames in 4 KiB steps and reserves a 64 KiB thread guard on AArch64. |
+| `canary` | Checks a per-process random cookie on return from non-leaf Y frames and frames with addressed locals. `canary=all` also retains and protects leaf frames. |
+| `cet` | Adds x86-64 landing pads, or AArch64 BTI and return address signing. See [targets](../TARGETS.md) for enforcement limits. |
+| `no-seh` | Sets the Windows NO_SEH flag. Windows NX also sets this flag. Table-based unwind information is retained. |
+| `cfi` | Checks Y closures, including thread and fork callbacks, against a read-only table of allowed entries and argument byte counts. Same-arity targets remain interchangeable. Foreign calls and raw assembly fall outside this check. |
+| `zero` | Clears dead GC runs before linking them, Y frame storage and integer scratch registers on return. Live copies, arguments, foreign code and OS buffers can still retain data. |
+| `heap` | Guards both ends of allocator mappings, masks free-list links and verifies a keyed 16-bit check on block size and address. Guard pages cover mapping boundaries. Small objects share a mapping. |
+| `overflow` | Traps signed 64-bit addition, subtraction, multiplication, negation and minimum integer divided by −1. This changes programs that rely on wrapping. |
+| `no-raw` | Applies `--no-raw`, including its ban on compile-time generators. Use `strict,-no-raw` for trusted code requiring those operations. An explicit `--no-raw` still applies. |
+| `mdwe` | Requests Linux memory-deny-write-execute at startup. An unsupported request returning EINVAL is tolerated. Conflicts with `--ob`, which needs to restore executable permissions. |
+| `nodump` | Separately requests Linux non-dumpable mode, which can interfere with debugging. |
+
+The linker instruments optimized Y bodies from the program, packages and
+`YCCPACK1` together. The runtime pass works on the retained architecture blocks.
+Arithmetic checks are inserted earlier, during source lowering. **Packed std
+arithmetic still wraps.** Use `--std=source` to check std arithmetic too, and
+test code that intentionally uses wrapping. A failed canary check reports
+`stack smashing detected`. Integrity checks and checked overflow trap with
+`ud2` on x86-64 or `brk` on AArch64. These options do not sandbox a program.
+
+For Linux `--pack`, the compiler builds a matching launcher with the selected
+`nx`, `pie` and `cet` bits from an embedded launcher source. Packing an existing
+ELF preserves the inner executable as supplied. With `--ob` use `standard` or
+`strict,-mdwe`. Transforms that would obscure required frame or call sequences
+are disabled. On Windows, `fork` requires fixed addresses and an unguarded
+heap. Use `standard,-pie` or start a separate program with `process.spawn`.
+Web and kernel targets reject enabled hardening.
+
 ## The std pack
 
 `make ycc` builds `./ycc` with `cycc` and attaches the pack stub and the std
@@ -129,7 +174,7 @@ tracee, or lazy faults would go to the tracer).
 Obfuscation covers Linux ELF and Windows PE: a PE build gets the static pass, the
 flatten layer (the bytecode interpreter is SysV-flavoured, so `bytecode` means
 flatten there), a plaintext entry stub that decrypts code and `.rodata` in place
-in a writable `.text`, a keyed image hash and `IsDebuggerPresent`; its key is
+(in a writable `.text` by default, with separate permission changes under `nx`), a keyed image hash and `IsDebuggerPresent`; its key is
 embedded (no `--ob-key` on Windows), there are no lazy pages or per-page MACs,
 and anti-debug is a patchable speed bump. It refuses `-g` and also `--pack`,
 `--emit=asm`, `--emit=source` and `--target=kernel`. The meta generator, the pack

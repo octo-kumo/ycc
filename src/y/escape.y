@@ -152,7 +152,6 @@ def ety(node: Node) -> Type {
         if (callee.k == K.id) {
             let leaf = callee as Leaf;
             let n = leaf.v;
-            if (types.numeric_arity(n) != 0) { return types.heap_type(call.line, call.col, K.call); };
             if (n == "len" || n == "ord" || n == "byte_at" || n == "index_of" || n == "last_index_of" || n == "clock_us"
                 || n == "time_us" || n == "heap_used" || n == "wait_pid" || n == "sizeof" || n == "offsetof" || n == "is_some"
                 || n == "ptr_addr" || n == "syscall" || n == "os_call" || n == "opt$test" || n == "mod" || n == "print"
@@ -973,12 +972,6 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
         ev0()
     } else if (plain(ety(call))) {
         ev0()
-    } else if (types.numeric_arity(n) != 0) {
-        // Bigint comparisons return an operand. Only abs can also make a
-        // fresh result; bigint promotions were accounted for on each arg.
-        let b = ev_all(avs);
-        if (n == "abs") { b = b | es_alloc(es); };
-        evp(b, b)
     } else if (n == "ptr_from" || n == "jmp_at") {
         evp(E_GLOB | E_FRESH, E_GLOB | E_FRESH)
     } else if (types.bind_kind(n) == "" && !(n == "trim" || n == "join" || n == "split" || n == "keys"
@@ -1044,7 +1037,8 @@ def fx_of_def(d: EDef, rec: bool) -> Fx {
 // The std.math aliases of the word-only runtime helpers neither allocate
 // nor return references. Both lifetime analyses need this same boundary.
 def numeric_runtime(label: str) -> bool {
-    label in ["y_num_min", "y_num_max", "y_num_abs", "y_num_clamp", "y_num_fmin", "y_num_fmax", "y_num_fabs"]
+    label in ["y_num_min", "y_num_max", "y_num_abs", "y_num_clamp", "y_num_fmin", "y_num_fmax", "y_num_fabs",
+        "y_num_fclamp", "y_num_umin", "y_num_umax", "y_num_uclamp"]
 };
 
 // A ndef's body is not here to read. Unless audited, it may allocate
@@ -1052,6 +1046,10 @@ def numeric_runtime(label: str) -> bool {
 def fx_ndef(label: str) -> Fx {
     if (numeric_runtime(label)) {
         { g: false, p: 0, r: 0, a: false, cp: 0, why: "" }
+    } else if label in ["y_bigint_abs", "y_bigint_min", "y_bigint_max", "y_bigint_clamp"] {
+        let alloc = label == "y_bigint_abs";
+        let bits = alloc ? E_PARAMS | E_FRESH : E_PARAMS;
+        { g: false, p: 0, r: evp(bits, bits), a: alloc, cp: 0, why: "" }
     } else if (label == "y_bytes_zero") {
         { g: false, p: 0, r: E_FRESH, a: true, cp: 0, why: "" }
     } else {
@@ -1401,7 +1399,7 @@ def esc_functions(eligible: [str]) -> void {
                 inner += xs;
                 let ib: Node = { k: K.block, stmts: inner, line: body.line, col: body.col };
                 let rt = d.func.ret;
-                if (rt.k == K.tnone || rt.k == K.tinfer || rt.k == K.tunk) { rt = types.inferred_ret(d.func.line, d.func.col); };
+                if (rt.k == K.tnone || rt.k == K.tinfer || rt.k == K.tunk) { rt = types.inferred_ret(d.func.line, d.func.col, rt); };
                 let value: Node = ib;
                 if (rt.k != K.tvoid) { value = { k: K.ret, e: ib, line: body.line, col: body.col }; };
                 let args: [Node] = [value];
@@ -1435,4 +1433,77 @@ def fx_decode(s: str) -> Fx {
     }
 };
 
-export { esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };
+// A frame object lives only until its declaring block releases its slots.
+// Admit non-tail literal declarations, then revoke the proof on any use
+// that can expose the object itself. Reading a field/element can expose
+// its contents, which keep their own independent storage. Renamed names
+// are unique. The emitter supplies the complete set of captured bindings.
+def frame_walk(n: Node, candidates: {str => bool}) -> void {
+    let k = n.k;
+    if k == K.func { return }
+    if k == K.block {
+        let stmts = (n as Block).stmts;
+        for i in 0..len(stmts) {
+            let s = stmts[i];
+            if s.k == K.decl && i + 1 < len(stmts) {
+                let d = s as Decl;
+                if d.v.k == K.rec || d.v.k == K.array || d.v.k == K.arrrep || d.v.k == K.func {
+                    candidates[d.name] = true
+                }
+            }
+            self(s, candidates)
+        }
+        return
+    }
+    if k == K.id {
+        let name = (n as Leaf).v;
+        if name in candidates { candidates[name] = false }
+        return
+    }
+    if k == K.assign {
+        let name = (n as Assign).name;
+        if name in candidates { candidates[name] = false }
+    }
+    if k == K.addr {
+        // &a[i] and &r.field borrow storage, unlike ordinary reads.
+        let e = (n as Wrap).e;
+        if e.k == K.index || e.k == K.dot {
+            node_each_child(e, (child: Node) => frame_walk(child, candidates));
+            return
+        }
+    } else if k == K.dot {
+        let d = n as Dot;
+        if d.obj.k == K.id && d.key != "ptr" { return }
+    } else if k == K.dotassign {
+        let d = n as DotAssign;
+        if d.obj.k == K.id { self(d.v, candidates); return }
+    } else if k == K.index {
+        let a = n as Index;
+        if a.arr.k == K.id { self(a.idx, candidates); return }
+    } else if k == K.idxassign {
+        let a = n as IdxAssign;
+        if a.arr.k == K.id { self(a.idx, candidates); self(a.v, candidates); return }
+    } else if k == K.call {
+        let c = n as Call;
+        if c.callee.k == K.id {
+            // Calling a closure does not publish its record.
+            if (c.callee as Leaf).v == "len" && len(c.args) == 1 && c.args[0].k == K.id { return }
+        } else if c.callee.k == K.dot {
+            // A method may resize or retain its receiver. Visit it once,
+            // even for a long chain of method calls.
+            self((c.callee as Dot).obj, candidates)
+        } else { self(c.callee, candidates) }
+        for arg in c.args { self(arg, candidates) }
+        return
+    }
+    node_each_child(n, (child: Node) => frame_walk(child, candidates))
+}
+
+def frame_locals(body: Node, captured: [str]) -> {str => bool} {
+    let candidates: {str => bool} = {};
+    frame_walk(body, candidates);
+    for name in captured { if name in candidates { candidates[name] = false } }
+    candidates
+}
+
+export { frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };

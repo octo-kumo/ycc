@@ -8,7 +8,7 @@ import escape from "./escape.y";
 
 type LintVar = { name: str, kind: str, num: long, line: long, col: long, scal: bool, fresh: bool, strf: bool, top: bool, vec: bool, untyped: bool };
 type LintRet = { name: str, ret: Type, line: long, col: long, called: bool, used: bool, retval: bool, nested: bool, nestret: bool };
-type LintSt = { warns: [Diag], vars: [LintVar], tops: NameIx, flags: [long], rets: [LintRet], ridx: NameIx, self: str, wlevel: long, dropnext: bool, vused: bool, loops: long, logic: long, chain: long, voidfn: bool, tailflow: bool, reads: [long], rline: [long], rcol: [long] };
+type LintSt = { warns: [Diag], vars: [LintVar], tops: NameIx, flags: [long], rets: [LintRet], ridx: NameIx, self: str, wlevel: long, loops: long, logic: long, chain: long, voidfn: bool, tailflow: bool, reads: [long], rline: [long], rcol: [long] };
 type LintFix = { rule: str, line: long, col: long, a: str, b: str };
 type LintRoot = { typ: Type, line: long, col: long, alias: str, mod: str };
 type LintOcc = { key: str, typ: Type, line: long, col: long, parent: long, decl: bool, alias: str, rep: bool };
@@ -60,7 +60,7 @@ def lint_unit(ast: Block, ast3: Block, ofile: [long], fmods: [str], wlevel: long
     lint_fixes = [];
     lint_uses = [];
     lint_drops = [];
-    let st: LintSt = { warns: warns, vars: vars, tops: parser.nameix_new(256), flags: flags, rets: rets, ridx: parser.nameix_new(64), self: "", wlevel: wlevel, dropnext: false, vused: false, loops: 0, logic: 0, chain: 0, voidfn: false, tailflow: false, reads: [], rline: [], rcol: [] };
+    let st: LintSt = { warns: warns, vars: vars, tops: parser.nameix_new(256), flags: flags, rets: rets, ridx: parser.nameix_new(64), self: "", wlevel: wlevel, loops: 0, logic: 0, chain: 0, voidfn: false, tailflow: false, reads: [], rline: [], rcol: [] };
     if (wlevel >= 1) {
         lint_rets(st, ast3.stmts)
     };
@@ -402,9 +402,6 @@ def lint_note_param(st: LintSt, name: str, typ: Type, line: long, col: long) -> 
 // does: defs hoist).
 def lint_stmts(st: LintSt, stmts: [Node], used: bool, top: bool) -> void {
     let n = len(stmts);
-    // a flag for this list, if lint_loop_body marked it a dropped one
-    let drop = st.dropnext;
-    st.dropnext = false;
     let dead = false;
     let told = false;
     let wt = st.tailflow;
@@ -414,7 +411,6 @@ def lint_stmts(st: LintSt, stmts: [Node], used: bool, top: bool) -> void {
             lint_warn_start(st, "unreachable code", s);
             told = true;
         };
-        st.vused = !drop && i == n - 1;
         st.tailflow = wt && i == n - 1;
         if (st.wlevel >= 2) { lint_short_pair(st, stmts, i); };
         if (i == n - 1 && n > 1 && !used && lint_const_node(s)) {
@@ -3277,16 +3273,7 @@ def lint_loop_head(st: LintSt, n: Node, used: bool) -> void {
 };
 
 def lint_loop_body(st: LintSt, body: Node) -> void {
-    let was = st.dropnext;
-    let wv = st.vused;
-    let wl = st.loops;
-    st.dropnext = body.k == K.block;
-    st.vused = false;
-    st.loops = st.loops + 1;
-    lint_node(st, body, false);
-    st.dropnext = was;
-    st.vused = wv;
-    st.loops = wl;
+    lint_loop_head(st, body, false)
 };
 
 def lint_flat_body(body: Node) -> [Node] {
@@ -3430,7 +3417,7 @@ def lint_opassign(st: LintSt, node: OpAssign, used: bool) -> void {
     if ((op == "/" || op == "%") && lint_zero(v)) {
         lint_warn_at(st, "division by zero", node);
     };
-    if (st.loops > 0 && (used || st.vused) && op == "+" && t.k == K.id) {
+    if (st.loops > 0 && used && op == "+" && t.k == K.id) {
         let tid = t as Leaf;
         if (lint_var_str(st, tid.v)) {
             lint_warn_at(st, "this `+=` on a string copies the whole string, so a loop of them is quadratic -- add a `;` if nothing reads the value", node);
@@ -4214,6 +4201,10 @@ def heap_walk(hs: HeapSt, node: Node) -> void {
         let leaf = node as Leaf;
         if (hs.loops > 0) { hs.reads += leaf.v };
         heap_use(hs, leaf.v, false, node, types.t_unk());
+    } else if (k == K.dot && (node as Dot).key == "length" && (node as Dot).obj.k == K.id) {
+        // A length read still captures a variable, but cannot alias its buffer.
+        let id = (node as Dot).obj as Leaf;
+        heap_use(hs, id.v, false, id, types.t_unk());
     } else if (k == K.call) {
         let call = node as Call;
         heap_call(hs, call);
@@ -4311,7 +4302,10 @@ def heap_opassign(hs: HeapSt, node: OpAssign) -> void {
 def heap_call(hs: HeapSt, call: Call) -> void {
     let callee = call.callee;
     let rname = if (callee.k == K.id) { let rl = callee as Leaf; rl.v } else { "" };
-    if (rname == "region$" || rname == "region$auto" || rname == "heap$") {
+    if (rname == "len" && len(call.args) == 1 && call.args[0].k == K.id) {
+        let id = call.args[0] as Leaf;
+        heap_use(hs, id.v, false, id, types.t_unk());
+    } else if (rname == "region$" || rname == "region$auto" || rname == "heap$") {
         // `region { .. }` places what its block allocates, and so does a loop
         // body the compiler made a region (escape.y); `heap { .. }` takes its
         // block back out of every region.

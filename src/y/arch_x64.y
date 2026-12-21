@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // arch_x64.y — Linux x86_64 code emitters for the native backend (ycc).
 
 // The ELF32 Multiboot writer's layout constants (base, header size, where
@@ -98,8 +99,10 @@ def arch_text() -> str {
 type WImport = { dll: str, funcs: [str] };
 
 def w_imports() -> [WImport] {
+    let kernel = ["GetCurrentProcessId", "LoadLibraryA", "GetProcAddress", "IsDebuggerPresent"];
+    if (hard.enabled(hard.RELRO | hard.HEAP | hard.NX)) { kernel += "VirtualProtect"; };
     [
-        { dll: "KERNEL32.dll", funcs: ["GetCurrentProcessId", "LoadLibraryA", "GetProcAddress", "IsDebuggerPresent"] },
+        { dll: "KERNEL32.dll", funcs: kernel },
         { dll: "advapi32.dll", funcs: ["SystemFunction036"] }
     ]
 };
@@ -153,6 +156,7 @@ def arch_global_cell(label: str) -> str {
 };
 
 def arch_heap_cells() -> str {
+    let direct = hard.enabled(hard.RELRO | hard.CFI);
     let base = "y_heap:\n.zero 128\ny_heap_base:\n.zero 8\n" +
     "y_gc_stack_top:\n.zero 8\ny_gc_lo:\n.zero 8\ny_gc_hi:\n.zero 8\n" +
     "y_gc_all:\n.zero 8\ny_gc_tab:\n.zero 8\ny_gc_tabn:\n.zero 8\n" +
@@ -173,16 +177,16 @@ def arch_heap_cells() -> str {
     "y_gc_lk:\n.zero 8\ny_gc_mlk:\n.zero 8\n" +
     // The allocator's safepoint, as a pointer: only the thread runtime
     // installs one, so a program that never spawns carries no parking code.
-    "y_gc_safe_fn:\n.zero 8\n" +
+    (direct ? "" : "y_gc_safe_fn:\n.zero 8\n") +
     // The locked halves of the slow path, as pointers the thread runtime
     // installs: a program that never spawns calls the plain functions and
     // carries neither the locks nor their call sites.
-    "y_gc_free_fn:\n.zero 8\ny_gc_chunk_fn:\n.zero 8\n" +
+    (direct ? "" : "y_gc_free_fn:\n.zero 8\ny_gc_chunk_fn:\n.zero 8\n") +
     // The region runtime's cell (arch/regions.s): the innermost open region,
     // the `heap { .. }` suspensions, the root walk the first one installs, the
     // arena (top chunk, position, chunk cache, size); and the two hooks a
     // `heap { .. }` calls through, which the first region installs.
-    "y_region:\n.zero 80\ny_rg_henter:\n.zero 8\ny_rg_hleave:\n.zero 8\n";
+    "y_region:\n.zero 80\n" + (direct ? "" : "y_rg_henter:\n.zero 8\ny_rg_hleave:\n.zero 8\n");
     if (target_is_windows()) { base + arch_windows_cells() } else { base }
 };
 

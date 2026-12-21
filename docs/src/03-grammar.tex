@@ -52,20 +52,12 @@ prefix on a type, as above.
 
 \input{03-imports}
 
-A later top-level \ic{def} replaces an earlier one of the same name.
-Within one file that is deliberate (the last definition wins), and it is
-\emph{not} silent: declaring a name twice in one file is a warning that
-names the line the earlier declaration is on, because the case that
-matters is the one nobody notices --- an edit that left an old copy
-behind, shadowing the new one, where every read of the file shows the
-copy that is not the one called (\ic{'f' is declared more than once; the
-last declaration counts}). Across files it would silently hand one file's
-callers another file's function, so a \ic{def} that replaces one from
-another file is an error, reported at the later definition and naming the
-other (\ic{duplicate definition 'helper': m.y:4 defines it too}). The standard-library code the compiler
-splices in itself is the exception: a program's own \ic{readline}
-replaces the prelude's. Nested \ic{def}s and top-level \ic{let}s follow
-the usual scoping, as if the files were one text.
+Functions in one scope can share a name when their parameter types
+differ. Section~\ref{sec:functions} describes overload selection.
+Repeating the same signature in one file keeps the last definition and
+warns about the earlier one. Two files sharing a flat namespace still
+cannot define the same name. A program may supply its own
+\ic{readline} in place of the prelude's.
 
 A file's bytes can be compiled in as a string: on a line of its own,
 
@@ -231,7 +223,8 @@ Git runs through \ic{/bin/sh} with the compiler's environment.
   |~& \ic{enum}~\ty{name}~\ic{\{}~\ty{case}~(\ic{,}~\ty{case})^*~\ic{\}}~[\ic{;}] \\
   |~& \ic{type}~\ty{name}~[\ty{typeParams}]~\ic{=}~\ty{type}~\ic{;} && \text{(alias)}\\
 \ty{receiver} ::={}& \ic{(}~\ty{name}~\ic{:}~[\ty{name}~\ic{.}]~\ty{name}~\ic{)} && \text{(Section~\ref{sec:methods})}\\
-\ty{typeParams} ::={}& \ic{<}~\ty{name}~\{,\ty{name}\}~\ic{>}\\
+\ty{typeParams} ::={}& \ic{<}~\ty{param}~\{,\ty{param}\}~\ic{>}\\
+\ty{param} ::={}& \ty{name}~[\ic{:}~\ty{type}]\\
 \ty{typeArgs} ::={}& \ic{<}~\ty{type}~\{,\ty{type}\}~\ic{>}
 \end{align*}
 
@@ -349,13 +342,13 @@ print(hash2("abc", "abd") < 0);
                                                  && \text{(function)}\\
   |~& \ic{(}~\ty{type}~\ic{,}~\ty{type}~\{,\ty{type}\}~\ic{)}
                                                  && \text{(tuple)}\\
-  |~& \ic{\{}~[\ty{field}~\{,~\ty{field}\}]~\ic{\}}
-                                                 && \text{(record shape)}\\
+  |~& \ic{\{}~[\ty{field}~\{,~\ty{field}\}]~\ic{\}}~[\ic{extends}~\ty{parent}~\{,~\ty{parent}\}]\\
   |~& \ic{\{}~\ty{type}~\ic{=>}~\ty{type}~\ic{\}}  && \text{(map)}\\
   |~& \ty{type}~\ic{|}~\ty{type}                 && \text{(union)}\\
   |~& \ic{packed}~\ic{\{}~\ldots~\ic{\}}
      \mid \ic{bits}~\ic{u8}~\ic{\{}~\ldots~\ic{\}}
                                                  && \text{(Section~\ref{sec:pointers})}\\
+\ty{parent} ::={}& [\ty{name}~\ic{.}]~\ty{name}~[\ty{typeArgs}]\\
 \ty{case} ::={}& \ty{name}~\ic{\{}~[\ty{field}~\{,~\ty{field}\}]~\ic{\}}\\
 \ty{field} ::={}& \ty{name}~[\ic{?}]~\ic{:}~\ty{type} && \text{(\ic{?}: optional)}
 \end{align*}

@@ -696,8 +696,10 @@ def tstr_shape(t: Type) -> str {
             "(" + join(tparts, ", ") + ")"
         } else {
             let parts: [str] = [];
+            let parents: [str] = [];
             for i in 0..len(fs) {
                 let f = fs[i];
+                if f.name == "$extends" { parents += tstr_go(f.typ); continue }
                 let fname: str = f.name;
                 let ft: Type = f.typ;
                 if (f.opt && ft.k == K.topt) {
@@ -705,7 +707,7 @@ def tstr_shape(t: Type) -> str {
                     parts += fname + "?: " + tstr_go(fo.of);
                 } else { parts += fname + ": " + tstr_go(ft); };
             };
-            "{ " + join(parts, ", ") + " }"
+            "{ " + join(parts, ", ") + " }" + (len(parents) == 0 ? "" : " extends " + join(parents, ", "))
         }
     }
     else if (t.k == K.tpack) {
@@ -2135,6 +2137,9 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         tc_res(type_node({ k: K.tvoid }), st)
     } else if (k == K.id) {
         let id = node as Leaf;
+        if argbind.overloaded(id.v) || numeric_name(id.v) != "" {
+            return tc_res(t_unk(), fail(st, "overloaded function '" + disp(id.v) + "' needs a function type", id.line, id.col))
+        }
         let db = tc_dotbase;
         tc_dotbase = false;
         if (id.v == "self") {
@@ -2154,9 +2159,6 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
                 if (id.v == "none") {
                     // the empty option (type from context via unification)
                     tc_res(type_node({ k: K.topt, of: t_free() }), st)
-                } else if (numeric_arity(id.v) != 0) {
-                    st = fail(st, "'" + id.v + "' needs a call to select a numeric type; use a typed function or import one from std.math", id.line, id.col);
-                    tc_res(t_unk(), st)
                 } else {
                     st = fail(st, "undefined variable '" + id.v + "'", id.line, id.col);
                     tc_res(t_unk(), st)
@@ -3868,6 +3870,125 @@ def os_call_names() -> [str] {
         "y_os_gui_sym", "y_os_gui_call", "y_os_gui_wndproc", "y_os_host_sym", "y_os_host_call"]
 };
 
+// Resolve a group to a single ordinary function before escape analysis.
+// A function value needs an exact signature: no implicit adapter closure.
+def overload_value(st: TcSt, node: Node, want: Type, names: [str]) -> TcRes {
+    let id = node as Leaf;
+    let found = "";
+    for name in names {
+        let ft = lookup(st.bindings, name).typ;
+        if ft.k != K.tfunc || !teq(ft, want) { continue }
+        if found != "" {
+            if !found.contains("$candidate") && name.contains("$candidate") { continue }
+            return tc_res(t_unk(), fail(st, "ambiguous overload of '" + disp(id.v) + "'", id.line, id.col))
+        }
+        found = name
+    }
+    if found == "" {
+        return tc_res(t_unk(), fail(st, "no overload of '" + disp(id.v) + "' matches " + tstr(want), id.line, id.col))
+    }
+    if tc_index { tci_note(node, want) }
+    if tc_heap { tch_note(node, want) }
+    let chosen: Node = { ...id, v: found };
+    lower_site(node, chosen);
+    tc_res(want, st)
+}
+
+// Check a candidate without changing the argument list or emitting errors.
+// Lower scores prefer exact types, then fewer conversions and defaults.
+def overload_rank(call: Call, actual: [Type], ft: TFunc, sig: Dfl) -> long {
+    if len(actual) > len(ft.args) { return -1 }
+    let used: [long] = [];
+    let cost = len(ft.args) - len(actual);
+    for i in 0..len(actual) {
+        let j = i;
+        if len(call.names) > i && call.names[i] != "" {
+            j = 0;
+            while j < len(sig.params) && sig.params[j] != call.names[i] { j++ }
+            if j == len(sig.params) { return -1 }
+        }
+        if j >= len(ft.args) || j in used { return -1 }
+        used += j;
+        let want = ft.args[j];
+        if j < len(sig.vals) && sig.vals[j].k == K.optarg { want = (want as TOf).of }
+        let got = actual[i];
+        if got.k == K.tnone {
+            if want.k != K.tfunc { return -1 }
+        } else if !teq(got, want) {
+            if !tcompat(got, want) && !(got.k == K.tlong && is_num_kind(want) && constant_fits(call.args[i], want)) {
+                return -1
+            }
+            cost += 65536
+        }
+    }
+    for i in 0..len(ft.args) {
+        if !(i in used) && (i >= len(sig.vals) || sig.vals[i].k == K.void) { return -1 }
+    }
+    cost
+}
+
+def overload_call(st: TcSt, call: Call, original: Node, names: [str]) -> TcRes {
+    let actual: [Type] = [];
+    for arg in call.args {
+        if arg.k == K.func || (arg.k == K.id && (argbind.overloaded((arg as Leaf).v) || numeric_name((arg as Leaf).v) != "")) {
+            actual += { k: K.tnone }
+        } else {
+            let r = typeof_expr(st, arg);
+            st = r.st;
+            actual += r.typ
+        }
+    }
+    overload_select(st, call, original, names, actual)
+}
+
+def overload_select(st: TcSt, call: Call, original: Node, names: [str], actual: [Type]) -> TcRes {
+    let id = call.callee as Leaf;
+    let best = -1;
+    let chosen = "";
+    let tie = false;
+    for name in names {
+        let ft = lookup(st.bindings, name).typ;
+        if ft.k != K.tfunc { continue }
+        let score = overload_rank(call, actual, ft as TFunc, argbind.arg_signature(name));
+        if score < 0 { continue }
+        score = score * 2 + (name.contains("$candidate") ? 1 : 0);
+        if best < 0 || score < best {
+            best = score;
+            chosen = name;
+            tie = false
+        } else if score == best { tie = true }
+    }
+    if chosen == "" || tie {
+        let msg = tie ? "ambiguous overload of '" : "no matching overload of '";
+        return tc_res(t_unk(), fail(st, msg + disp(id.v) + "'", id.line, id.col))
+    }
+    let ft = lookup(st.bindings, chosen).typ;
+    if ret_pending(ft) {
+        return tc_res(t_unk(), fail(st, "'" + disp(chosen) + "' is used before its return type is known (annotate it)", id.line, id.col))
+    }
+    let target: Node = { ...id, v: chosen };
+    let selected: Call = { ...call, callee: target, args: call.args[:] };
+    let bound = argbind.bind_call(selected, chosen);
+    if bound.k == K.err { return typeof_expr(st, bound) }
+    lower_site(original, bound);
+    let final_call = bound as Call;
+    let func = ft as TFunc;
+    if tc_index { tci_arguments(final_call, func.args) }
+    for i in 0..len(func.args) {
+        let arg = final_call.args[i];
+        let want = func.args[i];
+        let source = 0;
+        while source < len(call.args) && call.args[source] != arg { source++ }
+        if source < len(actual) && actual[source].k != K.tnone {
+            heap_context(arg, actual[source], want)
+        } else {
+            let r = typeof_want(st, arg, want);
+            st = expect_arg(r.st, r.typ, want, arg, "'" + disp(chosen) + "' arg " + i as str, arg.line, arg.col)
+        }
+    }
+    tc_res(call_result(func), st)
+}
+
 def typeof_call(st: TcSt, node: Call, original: Node) -> TcRes {
     let r = typeof_call_go(st, node, original);
     if (tc_index) {
@@ -3893,6 +4014,10 @@ def arr_elem_of(t: Type) -> Type {
     else { t_unk() }
 };
 
+def filter_result(t: Type) -> Type {
+    if (t.k == K.tarrfix) { type_node({ k: K.tarr, of: arr_elem_of(t) }) } else { t }
+};
+
 def arr_is_heap(t: Type) -> bool { t.k == K.tarr };
 
 // A method that changes the length of its receiver needs a heap `[T]`.
@@ -3908,6 +4033,46 @@ def arr_fixed_guard(st: TcSt, at: Type, key: str, line: long, col: long) -> TcSt
 // reads the same ptypes); an annotated parameter must accept the expected
 // type. A non-literal closure is checked as an ordinary function value.
 def typeof_closure_want(st: TcSt, node: Node, ptypes: [Type]) -> TcRes {
+    // Array methods know the inputs, but infer the callback's return.
+    // The final index argument is optional for map/filter/foreach.
+    if node.k == K.id {
+        let name = (node as Leaf).v;
+        let op = numeric_name(name);
+        if op != "" {
+            let n = numeric_arity(op);
+            if n > len(ptypes) {
+                return tc_res(t_unk(), fail(st, "no matching overload of '" + op + "'", node.line, node.col))
+            }
+            let ft: Type = { k: K.tfunc, args: ptypes[:n], ret: ptypes[0] };
+            return typeof_want(st, node, ft)
+        }
+        if argbind.overloaded(name) {
+            let found: Type = { k: K.tnone };
+            let choices = argbind.alternatives(name);
+            let selected = "";
+            let tie = false;
+            for member in choices {
+                let ft = lookup(st.bindings, member).typ;
+                if ft.k != K.tfunc { continue }
+                let args = (ft as TFunc).args;
+                if len(args) > len(ptypes) || !args.all((t, i) => teq(ptypes[i], t)) { continue }
+                if selected != "" {
+                    if selected.contains("$candidate") == member.contains("$candidate") { tie = true; continue }
+                    if member.contains("$candidate") { continue }
+                }
+                found = ft;
+                selected = member;
+                tie = false
+            }
+            if tie {
+                return tc_res(t_unk(), fail(st, "ambiguous overload of '" + disp(name) + "'", node.line, node.col))
+            }
+            if found.k == K.tnone {
+                return tc_res(t_unk(), fail(st, "no matching overload of '" + disp(name) + "'", node.line, node.col))
+            }
+            return overload_value(st, node, found, [selected])
+        }
+    }
     if (node.k == K.func) {
         let f = node as Func;
         let i = 0;
@@ -4034,7 +4199,8 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
                 tc_res(type_node({ k: K.tarr, of: rt }), st)
             } else if (key == "filter") {
                 st = expect_type(st, rt, type_node({ k: K.tbool }), what + " predicate", node.line, node.col);
-                tc_res(at, st)
+                // The predicate decides the result length, even for [T; N].
+                tc_res(filter_result(at), st)
             } else if (key == "all" || key == "some") {
                 st = expect_type(st, rt, type_node({ k: K.tbool }), what + " predicate", node.line, node.col);
                 tc_res(type_node({ k: K.tbool }), st)
@@ -4084,8 +4250,46 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
     }
 };
 
-// Only unresolved, unqualified names reach here: lexical declarations and
-// imports already have unique or module-qualified names.
+// The prelude and std.math share numeric overloads. Declare only the
+// selected implementations, with their actual ABI and escape effects.
+let numeric_decls: [Node] = [];
+let numeric_imports: {str => str} = {};
+def numeric_definitions() -> [Node] { numeric_decls }
+def numeric_name(name: str) -> str {
+    if numeric_arity(name) != 0 { return name }
+    if len(numeric_imports) > 0 { return numeric_imports[name] ?? "" }
+    ""
+}
+def numeric_member(st: TcSt, op: str, t: Type) -> { st: TcSt, name: str } {
+    let prefix = "y_num_";
+    if unsigned_word(t) { prefix = "y_num_u" }
+    else if t.k == K.tfloat { prefix = "y_num_f" }
+    else if t.k == K.tbigint { prefix = "y_bigint_" }
+    let label = prefix + op;
+    let name = "$numeric_" + label;
+    if lookup(st.bindings, name).kind != "" { return { st, name } }
+    let args: [Type] = [];
+    let params: [str] = [];
+    for i in 0..numeric_arity(op) {
+        args += t;
+        params += name + "$p" + i as str
+    }
+    let body: [Node] = [];
+    let kind = "native";
+    if label == "y_num_uabs" {
+        // Unsigned absolute value is the identity.
+        kind = "def";
+        label = "";
+        body += { k: K.id, v: params[0], line: 0, col: 0 };
+        st = st_bind(st, params[0], t, "param", 0, 0)
+    }
+    let fn: Func = { k: K.func, params, ptypes: args, ret: t, defs: [], ppos: [], arrow: false,
+        label, body: { k: K.block, stmts: body, line: 0, col: 0 }, line: 0, col: 0 };
+    numeric_decls += { k: K.decl, kind, name, typ: { k: K.tnone }, v: fn, nline: 0, ncol: 0, line: 0, col: 0 };
+    let ft: Type = { k: K.tfunc, args, ret: t };
+    { st: st_bind(st, name, ft, "func", -1, -1), name }
+}
+
 def numeric_arity(name: str) -> long {
     if (name == "min" || name == "max") { 2 }
     else if (name == "abs") { 1 }
@@ -4096,11 +4300,12 @@ def numeric_arity(name: str) -> long {
 // Use arithmetic promotion, including for unary abs. Choose the type across
 // *all* arguments before checking any conversion: clamp(x, lo, hi) can widen
 // to bigint or float because of hi alone.
-def typeof_numeric(st: TcSt, node: Call, name: str, count: long) -> TcRes {
+def typeof_numeric(st: TcSt, node: Call, original: Node, name: str, count: long) -> TcRes {
     if (len(node.args) != count) {
         let noun = if (count == 1) { " argument" } else { " arguments" };
         return tc_res(t_unk(), fail(st, name + " takes exactly " + count as str + noun, node.line, node.col));
     };
+    let before = len(st.errors);
     let actual: [Type] = [];
     let result: Type = { k: K.tlong };
     foreach (arg in node.args) {
@@ -4123,10 +4328,9 @@ def typeof_numeric(st: TcSt, node: Call, name: str, count: long) -> TcRes {
             if (result.k == K.tbigint) { heap_context(arg, t, result); };
         };
     };
-    // Escape checking needs to distinguish bigint references from plain
-    // words even when the full heap report is disabled.
-    if (!tc_heap) { tch_note(node, result); };
-    tc_res(result, st)
+    if len(st.errors) > before { return tc_res(result, st) }
+    let member = numeric_member(st, name, result);
+    overload_select(member.st, node, original, [member.name], actual)
 };
 
 // Fixed signatures share arity checks, ordered evaluation and type checking.
@@ -4172,7 +4376,7 @@ def lower_expr(n: Node) -> Node {
     // Generated expressions and specializations can share a source span.
     // Use the line only as a bucket; compare the original union by identity.
     let line = n.line;
-    if (n.k == K.call || n.k == K.convert) {
+    if (n.k == K.call || n.k == K.convert || n.k == K.id) {
         let existing = lower_sites[line];
         if (existing != none) {
             let bucket = existing!;
@@ -4377,6 +4581,7 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
     } else {
         let id = callee as Leaf;
         let name = id.v;
+        if argbind.overloaded(name) { return overload_call(st, node, original, argbind.alternatives(name)) }
         let spec = builtin_spec(name);
         if (json_sites.value.k != K.tnone && len(cargs) == 1 && name in ["json.encode", "json.stringify", "json.checked_stringify"]) {
             let arg = typeof_expr(st, cargs[0]);
@@ -4389,8 +4594,8 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
             };
         };
         if (spec.valid) { return typeof_fixed(st, node, spec); };
-        let arity = numeric_arity(name);
-        if (arity != 0) { return typeof_numeric(st, node, name, arity); };
+        let op = numeric_name(name);
+        if op != "" { return typeof_numeric(st, node, original, op, numeric_arity(op)) }
         if (name == "#fmt") {
             typeof_fmt(st, node)
         } else if (name == "print") {
@@ -5067,6 +5272,20 @@ def typeof_want(st: TcSt, node: Node, want: Type) -> TcRes {
 
 def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
     let nk: long = node.k;
+    if nk == K.id && unfold(want).k == K.tfunc {
+        let name = (node as Leaf).v;
+        if argbind.overloaded(name) { return overload_value(st, node, unfold(want), argbind.alternatives(name)) }
+        let op = numeric_name(name);
+        if op != "" {
+            let ft = unfold(want) as TFunc;
+            let t = ft.ret;
+            if (t.k == K.tlong || t.k == K.tbigint || t.k == K.tfloat || unsigned_word(t)) && nominal(t) == "" {
+                let member = numeric_member(st, op, t);
+                return overload_value(member.st, node, want, [member.name])
+            }
+            return overload_value(st, node, want, [])
+        }
+    }
     if (nk == K.func && unfold(want).k == K.tfunc) {
         // Use the bound parameter's callback signature even when this
         // literal occurs at a different source argument index.
@@ -5275,11 +5494,9 @@ def check_irq_def(st: TcSt, node: Decl, ret: Type) -> TcSt {
         if (len(f.params) > 0) {
             st = fail(st, "an irq handler takes no parameters (it is called from the interrupt entry)", node.line, node.col);
         };
-        // The result: the annotation, or what the body inferred (typeof_def
-        // records an omitted return type in the side table rather than on
-        // the Func).  `ret` here is the FUNCTION type, so it is not read.
+        // The result is the annotation or the body's inferred type.
         let rt = f.ret;
-        if (rt.k == K.tnone) { rt = inferred_ret(f.line, f.col); };
+        if (rt.k == K.tnone) { rt = inferred_ret(f.line, f.col, f.ret); };
         if (rt.k != K.tvoid) {
             st = fail(st, "an irq handler returns void", node.line, node.col);
         };
@@ -5413,6 +5630,7 @@ def return_fits(note: RetNote, want: Type) -> bool {
 
 let inf_keys: [long] = [];
 let inf_typs: [Type] = [];
+let inf_sites: [Type] = [];
 let inf_bkts: [[long]] = [];
 
 def inf_reset() -> void {
@@ -5425,6 +5643,7 @@ def inf_reset() -> void {
     };
     inf_keys = keys;
     inf_typs = typs;
+    inf_sites = [];
     inf_bkts = bkts;
 };
 
@@ -5432,18 +5651,23 @@ def set_inferred_ret(func: Func, ret: Type) -> void {
     if (len(inf_bkts) == 0) { inf_reset(); };
     let key = func.line * 65536 + func.col;
     let bkt: [long] = inf_bkts[key % 1024];
+    // All instances of a generic share a source position. Each parsed
+    // function owns a distinct omitted annotation that survives lowering.
+    inf_sites += func.ret;
     inf_keys += key;
     inf_typs += ret;
     bkt += len(inf_keys) - 1;
 };
 
 // The return type inferred for the def at (line, col); tnone for none.
-def inferred_ret(line: long, col: long) -> Type {
+def inferred_ret(line: long, col: long, site?: Type) -> Type {
     let found: Type = { k: K.tnone };
     if (len(inf_bkts) > 0) {
         let key = line * 65536 + col;
         let bkt: [long] = inf_bkts[key % 1024];
-        foreach (ix in bkt) { if (inf_keys[ix] == key) { found = inf_typs[ix]; }; };
+        for ix in bkt {
+            if inf_keys[ix] == key && (site == none || inf_sites[ix] == site!) { found = inf_typs[ix] }
+        }
     };
     found
 };
@@ -5646,6 +5870,20 @@ let tc_none: Type = { k: K.tnone };
 // Implementation note: pass 1 binds top-level signatures (mutual recursion),
 // pass 2 checks statements and leaves the final flat binding table behind for
 // bind_type/expr_type.
+// Inference may propose several specializations for a call. Only a
+// selected instance requires a well-typed body. Follow the final, lowered
+// references transitively, including recursive and higher-order calls.
+type Candidate = { decl: Node, errors: [Diag], used: bool }
+def retain_candidates(n: Node, candidates: {str => Candidate}) -> void {
+    if n.k == K.id {
+        if let some(c) = candidates[(n as Leaf).v] {
+            if !c.used { c.used = true; self(c.decl, candidates) }
+        }
+        return
+    }
+    node_each_child(n, (child: Node) => retain_candidates(child, candidates))
+}
+
 def check_program(ast: Block, ext: [Sym]) -> [Diag] {
     // Escape checking needs implicit conversions even with GC enabled:
     // an explicit or automatic region must not free a boxed return value.
@@ -5654,6 +5892,8 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
         tch_ix = parser.nameix_new(2);
         tch_typs = [];
     };
+    numeric_decls = [];
+    numeric_imports = {};
     tc_saw_region = false;
     // the inferred-return table is made when first written (inf_reset)
     let nobkts: [[long]] = [];
@@ -5719,12 +5959,35 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
         let xk = "func";
         if (xe.label.starts_with("yg_")) { xk = "const"; }
         st = st_bind(st, xe.name, xe.typ, xk, 0 - 1, 0 - 1);
+        if xe.name.starts_with("math.") && xe.label.starts_with("y_num_") {
+            let op = xe.name[5:];
+            if numeric_arity(op) != 0 && xe.label == "y_num_" + op { numeric_imports[xe.name] = op }
+        }
         let pos = index_of(xe.name, CONVERTER_PREFIX);
         if (pos >= 0) { converter_import(xe, pos); };
     });
     defs.foreach((e) => {
         st = st_bind(st, e.name, e.typ, "func", 0 - 1, 0 - 1);
     });
+    for sig in defs {
+        if !argbind.overloaded(sig.name) { continue }
+        let group = argbind.alternatives(sig.name);
+        for i in 1..len(group) {
+            let ft = lookup(st.bindings, group[i]).typ;
+            if ft.k != K.tfunc { continue }
+            for j in 0..i {
+                let other = lookup(st.bindings, group[j]).typ;
+                if other.k == K.tfunc && teq_list((ft as TFunc).args, (other as TFunc).args, 0) {
+                    for n in pstmts {
+                        if n.k == K.decl && (n as Decl).name == sig.name {
+                            st = fail(st, "overloads of '" + disp(sig.name) + "' need distinct parameter types", n.line, n.col);
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
     if (has_registrations) {
         let kept: [Node] = [];
         foreach (s in pstmts) {
@@ -5737,14 +6000,38 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
     };
     if (len(tc_converters) > 1) { st = converter_conflicts(st); };
     st.errors += method_errors;
+    let candidates: {str => Candidate} = {};
     for i in 0..len(ast.stmts) {
         let stmt = ast.stmts[i];
+        let trial = stmt.k == K.decl && (stmt as Decl).name.contains("$candidate");
+        let saved = st.errors;
+        if trial { st = st_errors(st, []) }
         st = typeof_expr(st, stmt).st;
         if (len(lower_sites) > 0) {
             if (json_sites.value.k == K.tnone) { ast.stmts[i] = lower_expr(stmt); };
             lower_sites = {};
         };
+        if trial {
+            candidates[(stmt as Decl).name] = { decl: ast.stmts[i], errors: st.errors, used: false };
+            st = st_errors(st, saved)
+        }
     };
+    if len(candidates) > 0 && json_sites.value.k == K.tnone {
+        for stmt in ast.stmts {
+            if stmt.k != K.decl || !((stmt as Decl).name in candidates) { retain_candidates(stmt, candidates) }
+        }
+        let kept: [Node] = [];
+        for stmt in ast.stmts {
+            if stmt.k == K.decl {
+                if let some(c) = candidates[(stmt as Decl).name] {
+                    if !c.used { continue }
+                    st.errors += c.errors
+                }
+            }
+            kept += stmt
+        }
+        ast.stmts = kept
+    }
     tc_final = st.bindings;
     st.errors
 };
@@ -5788,9 +6075,9 @@ def def_sig(name: str, func: Func) -> Field {
     { name: name, opt: false, typ: type_node({ k: K.tfunc, args: args, ret: ret }) }
 };
 
-export { nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, ptr_math_kind, bind_type, bind_kind,
+export { numeric_definitions, is_num_kind, nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, ptr_math_kind, bind_type, bind_kind,
     saw_region, pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype,
-    pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares,
+    pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, filter_result,
     os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member,
     unfold, members, union_parts, try_parts, pat_members, lit_target, lit_elems_take, opt_wraps, t_mutex,
     t_sem, tcanon, tsig, inferred_ret, str_sorted, rec_names, type_names, member_fields,

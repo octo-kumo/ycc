@@ -9,7 +9,7 @@
 // expect-error: min takes exactly 2 arguments
 // expect-error: abs takes exactly 1 argument
 // expect-error: clamp takes exactly 3 arguments
-// expect-error: 'max' needs a call to select a numeric type; use a typed function or import one from std.math
+// expect-error: overloaded function 'max' needs a function type
 let n: long = 4;
 let u = -1 as u64;
 print(min(n, 1.5));

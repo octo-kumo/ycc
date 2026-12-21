@@ -7,6 +7,22 @@ import parser from "./parser.y";
 type Dfl = { name: str, params: [str], vals: [Node] };
 let arg_signatures: [Dfl] = [];
 let arg_index = parser.nameix_new(8);
+// Groups are keyed by lexical binding. Delay named-argument reordering
+// and default insertion until the checker has chosen one signature.
+let overloads: {str => [str]} = {};
+def overload_group(key: str, members: [str]) -> void { overloads[key] = members }
+def overloaded(name: str) -> bool { len(overloads) > 0 && name in overloads }
+def alternatives(name: str) -> [str] { overloads[name]! }
+def add_overload(group: str, member: str) -> void {
+    if !(group in overloads) { overloads[group] = [group] }
+    let members = overloads[group]!;
+    members += member
+}
+def arg_signature(name: str) -> Dfl {
+    let at = parser.nameix_get(arg_index, name);
+    if at >= 0 { return arg_signatures[at] }
+    { name, params: [], vals: [] }
+}
 let arg_editor = false;
 let arg_hints: { long => str } = {};
 
@@ -18,6 +34,7 @@ let arg_label_sites: { long => bool } = {};
 let arg_no_sites: [long] = [];
 
 def arg_begin(imports: [Dfl], editor: bool) -> void {
+    overloads = {};
     arg_index = parser.nameix_new(64);
     arg_signatures = [];
     arg_editor = editor;
@@ -152,4 +169,4 @@ def bind_call(node: Call, name: str) -> Node {
     node
 };
 
-export { arg_hint, arg_begin, arg_register, bind_call, bind_parameters, arg_sites, arg_is_label, Dfl };
+export { overload_group, overloaded, alternatives, add_overload, arg_signature, arg_hint, arg_begin, arg_register, bind_call, bind_parameters, arg_sites, arg_is_label, Dfl };

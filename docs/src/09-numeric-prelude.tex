@@ -34,9 +34,10 @@ zero and passes NaNs through. The ordered comparisons in \ic{clamp}
 preserve an in-range zero's sign, pass a NaN input through and ignore a
 NaN bound.
 
-These are call forms, not overloaded function values. A visible declaration
-or explicit import takes precedence, even if its arguments do not match.
-For example, \ic{import \{ min \} from std.math;} selects the fixed
-\ty{long} function, which can also be passed as a callback. Import it as
-another name to retain the prelude call. Other functions and constants,
-such as \ic{sqrt}, \ic{isqrt}, \ic{sin} and \ic{pi}, stay in \ic{math}.
+The same overloads are available through \ic{math.min}, \ic{math.max},
+\ic{math.abs} and \ic{math.clamp}. A function value needs a signature
+with all its arguments and its result of the same type, chosen from
+\ty{long}, \ty{u64}, \ty{float} and \ty{bigint}. For example,
+\ic{let pick: (long, long) -> long = max;} selects the signed integer
+implementation. A visible local declaration or explicit import still
+takes precedence over the prelude spelling.

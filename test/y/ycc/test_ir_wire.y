@@ -3,6 +3,7 @@ import wintgt from "../../../src/y/target.y";
 import tags from "../../../src/y/tags.y";
 import wiretest from "../../../src/y/native.y";
 import wir from "../../../src/y/ir.y";
+import assembler from "../../../src/y/asm.y";
 import lab from "../../../src/y/labels.y";
 
 def require(ok: bool, what: str) {
@@ -66,6 +67,22 @@ for f in 0..wir.ir_nforms() {
 let packed = wiretest.pack_ir(all);
 require(wiretest.unpack_body(packed) == all, "all forms round-trip");
 require(wiretest.blob_refs(packed) == wiretest.ir_refs(all), "all forms reference scan");
+
+// The native encoder reuses one set of operands for each form. A memory
+// operand can change addressing mode between instructions of the same form.
+let load = wir.F_MOV_D_R;
+let operands = assembler.ir_operands(load);
+let kinds = wir.ir_form(load).kinds;
+let based = [load, wir.R_RBP, wir.R_RCX, 8, -24, -1, wir.R_RAX, 64];
+let relative = [load, -1, -1, 1, 0, foo, wir.R_RDX, 32];
+assembler.ir_decode(based, 0, kinds, operands);
+assembler.ir_decode(relative, 0, kinds, operands);
+require(operands[0].rip && operands[0].lbl == "foo" && operands[0].disp == 0
+    && operands[1].size == 32, "relative address after indexed load");
+assembler.ir_decode(based, 0, kinds, operands);
+require(!operands[0].rip && operands[0].lbl == "" && operands[0].base == wir.R_RBP
+    && operands[0].idx == wir.R_RCX && operands[0].scale == 8 && operands[0].disp == -24
+    && operands[1].n == wir.R_RAX && operands[1].size == 64, "indexed address after relative load");
 
 let u = wiretest.unit_empty("probe");
 u.files = ["f.y"];

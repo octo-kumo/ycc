@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // pe.y — minimal Windows PE32+ writer for `ycc --target=win`.
 
 // A section, as this writer thinks of one before it is 40 bytes.
@@ -23,10 +24,8 @@ let PE_CH_TEXT = 1610612768;         // 0x60000020
 let PE_CH_TEXT_SEALED = 3758096416;  // 0xE0000020
 let PE_CH_BSS = 3221225600;          // 0xC0000080
 let PE_CH_R = 1073741888;            // 0x40000040
-// INITIALIZED_DATA|MEM_READ|MEM_WRITE (0xC0000040): the import section. It has
-// file bytes (the ILT, which is what a loader that does not resolve an import
-// leaves behind) and the loader WRITES the resolved addresses over the IAT in
-// the same pages, so it cannot be read-only.
+// INITIALIZED_DATA|MEM_READ|MEM_WRITE (0xC0000040) for the import section.
+// The IAT itself is at the head of .bss and writable during loading.
 let PE_CH_RW = 3221225536;
 // The main stack: 8 MB reserved, 64 KB committed.  Linux leaves the stack to
 // the kernel default (8 MB); a program that spawns a thread asks for its own
@@ -55,10 +54,11 @@ def pe_text_base() -> long {
 };
 
 // ── the section table ────────────────────────────────────────────────────
-def pe_sections(textlen: long, bss_len: long, pdata: [byte], xdata: [byte], dsecs: [PeSecHdr], sealed: bool) -> [PeSecHdr] {
+def pe_sections(textlen: long, rolen: long, bss_len: long, pdata: [byte], xdata: [byte], dsecs: [PeSecHdr], sealed: bool) -> [PeSecHdr] {
     let out: [PeSecHdr] = [];
     out += pe_sec(".text", textlen, PE_TEXT_RVA, 0,
-        if (sealed) { PE_CH_TEXT_SEALED } else { PE_CH_TEXT });
+        if (sealed && !hard.enabled(hard.NX)) { PE_CH_TEXT_SEALED } else { PE_CH_TEXT });
+    if (hard.enabled(hard.NX)) { out += pe_sec(".rdata", rolen, 0, 0, PE_CH_R); }
     if (bss_len > 0) {
         out += pe_sec(".bss", bss_len, 0, 0, PE_CH_BSS);
     };
@@ -235,7 +235,7 @@ def pe_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, pdata
     let codesz = len(code);
     let ro_len = len(rodata);
     let trailer: [byte] = [0, 0, 0, 0, 0, 0, 0, 0];
-    let textlen = codesz + ro_len + len(trailer);
+    let textlen = hard.enabled(hard.NX) ? codesz : codesz + ro_len + len(trailer);
     // The import section is placed with the rest, sized before its bytes can
     // be built (an RVA is only known after pe_place) and rebuilt after it.
     let dsecs2: [PeSecHdr] = [];
@@ -247,7 +247,12 @@ def pe_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, pdata
         dsecs2 += pe_sec(".idata", imp_sz, 0, 0, PE_CH_RW);
         ddata2 += pe_import_bytes(imp, 0, 0);
     };
-    let secs = pe_sections(textlen, bss_len, pdata, xdata, dsecs2, sealed);
+    if (hard.enabled(hard.PIE)) {
+        // RIP-relative image, one relocation block with no absolute sites.
+        dsecs2 += pe_sec(".reloc", 8, 0, 0, 0x42000040);
+        ddata2 += [pe_le32(PE_TEXT_RVA) + pe_le32(8)];
+    }
+    let secs = pe_sections(textlen, ro_len + 8, bss_len, pdata, xdata, dsecs2, sealed);
     let pdata2 = pe_fix_pdata(pdata, pe_find(secs, ".xdata").rva);
     if (imp_sz > 0) {
         let idr = pe_find(secs, ".idata").rva;
@@ -282,6 +287,10 @@ def pe_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, pdata
     let pd = pe_find(secs, ".pdata");
     let xd = pe_find(secs, ".xdata");
     out = pe_payload(out, t, code);
+    if (hard.enabled(hard.NX)) {
+        out = pe_pad(out, t.rawptr + t.rawsz);
+        t = pe_find(secs, ".rdata");
+    }
     out = pe_payload(out, t, rodata);
     out = pe_payload(out, t, trailer);
     out = pe_pad(out, t.rawptr + t.rawsz);
@@ -413,7 +422,7 @@ def pe_coff(out: [byte], nsec: long, symtab: [byte], symptr: long) -> [byte] {
         out = push_le32(out, 0);
     };
     out = push_le16(out, 240);          // SizeOfOptionalHeader (PE32+)
-    push_le16(out, PE_CHARS)
+    push_le16(out, hard.enabled(hard.PIE) ? PE_CHARS - 1 : PE_CHARS)
 };
 
 // The PE32+ optional header: the fixed fields, then 16 data directories of
@@ -453,10 +462,10 @@ def pe_optional(out: [byte], secs: [PeSecHdr], size_headers: long, size_image: l
     out = push_le32(out, 0);            // CheckSum: pe_seal fills it in
     out = push_le16(out, if (res_subsystem == 0) { 3 } else { res_subsystem });
     // DllCharacteristics NX_COMPAT (0x100) | TERMINAL_SERVER_AWARE (0x8000).
-    // No DYNAMIC_BASE: there is no .reloc for it to act on, and fork copies
-    // the heap (type descriptors, code pointers) into a child at the same
-    // addresses, which a moved image would break.
-    out = push_le16(out, 33024);
+    let dll = 33024;
+    if (hard.enabled(hard.PIE)) { dll |= 0x60; }
+    if (hard.enabled(hard.NO_SEH)) { dll |= 0x400; }
+    out = push_le16(out, dll);
     out = push_le64(out, PE_STACK_RESERVE);
     out = push_le64(out, PE_STACK_COMMIT);
     out = push_le64(out, 1048576);      // SizeOfHeapReserve
@@ -477,7 +486,9 @@ def pe_optional(out: [byte], secs: [PeSecHdr], size_headers: long, size_image: l
     out = push_le32(out, pd.rva);       // 3: Exception -- .pdata.  A loader
     out = push_le32(out, pd.vsz);       //   that cannot read this refuses the
     out = push_bytes(out, zero8);       // 4: Certificate   image, so it is
-    out = push_bytes(out, zero8);       // 5: BaseRelocation not optional
+    let reloc = pe_find(secs, ".reloc");
+    push_le32(out, reloc.rva);
+    push_le32(out, reloc.vsz);
     i = 6;
     while (i < 16) {
         out = push_bytes(out, zero8);

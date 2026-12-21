@@ -1364,6 +1364,15 @@ def parse_type_params(toks: [Tok], p: long) -> PType {
     }
 };
 
+// Parent lists are greedy. Parenthesize an extended type to end it
+// before another bare named type in a tuple or type argument list.
+def another_parent(toks: [Tok], comma: long) -> bool {
+    is_punct(toks, comma, ",") && tt(toks, comma + 1) == K.id
+        && !(tv(toks, comma + 1) in type_word_names())
+        && !is_punct(toks, comma + 2, ":")
+        && !(is_op(toks, comma + 2, "?") && is_punct(toks, comma + 3, ":"))
+}
+
 def parse_type_record(toks: [Tok], p: long) -> PType {
     // `{ f: T, ... }` is a record shape; `{ K => V }` is a map type.
     let fields: [Field] = [];
@@ -1402,6 +1411,21 @@ def parse_type_record(toks: [Tok], p: long) -> PType {
         };
     };
     let rc = tclose_res(toks, pos, "}", { k: K.trec, fields: fields });
+    // An unspellable field retains each parent until names are qualified.
+    // A comma before a labelled field or parameter belongs to the outer list.
+    if rc.node.k == K.trec && tv(toks, rc.pos) == "extends" && tt(toks, rc.pos + 1) == K.id {
+        let parents: [Field] = [];
+        pos = rc.pos;
+        while true {
+            let base = parse_type_name(toks, pos + 1, false);
+            if base.node.k != K.tname { return tres(terr_at(toks, pos + 1, "a named record parent"), base.pos) }
+            parents += { name: "$extends", opt: false, typ: base.node };
+            pos = base.pos;
+            if !another_parent(toks, pos) { break }
+        }
+        parents += fields;
+        return parse_type_tail(toks, pos, { k: K.trec, fields: parents })
+    }
     parse_type_tail(toks, rc.pos, rc.node)
 };
 
@@ -2898,5 +2922,5 @@ def nameix_get(m: NameIx, k: str) -> long {
     if (hs[s] < 0) { -1 } else { let vals = m.vals; vals[s] }
 };
 
-export { parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
+export { another_parent, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
     method_key, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err };

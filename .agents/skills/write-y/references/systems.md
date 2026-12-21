@@ -59,3 +59,10 @@ print(join t)
 - Prefer [struct](data.md) for binary I/O. Use `type Header = packed { size: u32be, flags: u8 };` for inline wire layout in declaration order. `sizeof(Header)`, `offsetof(Header, flags)`. `type Flags = bits u8 { ready, mode: 3, _: 4 };` starts at low bit. Avoid managed references in packed memory.
 - `let p = &a[i];` gives `*T`, `*p` reads, `*p = v;` writes, `p + 1` steps one element. Never retain pointers across storage moves or return addresses of locals. Prefer checked std functions. `--no-raw` rejects direct raw operations, assembly declarations and meta in project code.
 - Meta runs Y at compile time. `const MODE = #{ ycc_quote(ycc_define("MODE") ?? "dev") }#;` uses `-D MODE=prod`. Result becomes source text, so quote strings. Keep outside def/type bodies in a declarations-only module. Top-level effects also run during generation. Inspect with `ycc --emit=source main.y`, disable with `--no-meta`.
+
+## Native hardening
+
+- Opt in for hosted Linux or Windows with `ycc run --harden app.y` or `harden = "standard"` in the root `[package]` table. CLI settings replace the manifest value. `--harden=none` clears it.
+- Standard selects `nx,pie,relro,clash,canary,cet,no-seh`. Strict adds `cfi,zero,heap,overflow,no-raw` and Linux `mdwe`. To change features, use a comma-separated list such as `--harden=standard,canary=all,zero,-cet`. Linux `nodump` is optional.
+- `strict,-no-raw` permits trusted raw operations and meta. Signed overflow traps can change wrapping code. Packed std arithmetic keeps wrapping unless rebuilt from source with `--std=source`. Closure checks verify the entry and argument count.
+- Use `--harden=strict,-mdwe` for Linux `--ob`. On Windows use `--harden=standard,-pie` for `fork`, which requires fixed addresses and an unguarded heap. Web and kernel builds reject enabled hardening.

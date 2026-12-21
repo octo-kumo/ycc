@@ -1,5 +1,5 @@
-// expect-error: expected long, got float
+// expect-error: no overload of 'math.min' matches
 // expect-error: undefined function 'isqrt'
 import { min } from std.math;
-print(min(1.5, 2.5));
+let unsupported: (str, str) -> str = min;
 print(isqrt(9));

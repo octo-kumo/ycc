@@ -37,7 +37,7 @@ def scan_decl_end(ts: [Tok], start: long, kind: str, header: bool = false) -> lo
             if (depth != 0 || angles != 0 || t.v != "}") { continue; };
             if (body || kind == "export") { return i + 1; };
             let next = ts[i + 1];
-            if (alias && !(next.t == K.op && (next.v == "?" || next.v == "|" || next.v == "->"))) {
+            if (alias && next.v != "extends" && !(next.t == K.op && (next.v == "?" || next.v == "|" || next.v == "->"))) {
                 return i + 1;
             };
             if (binding) {

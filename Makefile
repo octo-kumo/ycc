@@ -310,6 +310,11 @@ valgrind: cycc
 	@d=$$(mktemp -d -t cycc-vg.XXXXXX) && \
 	  valgrind --error-exitcode=1 --quiet ./cycc --gc=auto -o $$d/out test/y/examples/helloworld.y; rc=$$?; rm -rf $$d; exit $$rc
 
+.PHONY: harden-test
+## harden-test inspect native hardening and exercise fault paths on Linux x86-64
+harden-test: ynew
+	python3 test/harden.py ./ynew
+
 ## asm-check   GNU as reads src/y/arch/*.s (fragments, so `$a-b` length
 ##             immediates are normalised first; undefined labels are not its job)
 asm-check:

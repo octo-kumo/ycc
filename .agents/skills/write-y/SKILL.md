@@ -1,13 +1,14 @@
 ---
 name: write-y
 description: Write, review, debug or test Y (.y) programs and y.toml projects with ycc. Use for idiomatic Y syntax, type inference, closures, error handling, lifetimes and standard library APIs.
+disable-model-invocation: true
 ---
 
 # Write Y
 
 Read only the reference you need. Packed `ycc` includes std. Each Y block runs independently. Pass flags like `ycc run --gc=auto file.y` where marked.
 
-- [Types and functions](references/types.md) — records, methods, generics, match, enums, conversions, Result, defer
+- [Types and functions](references/types.md) — records, extensions, overloads, generic constraints, methods, match, enums, conversions, Result, defer
 - [Sequences and text](references/sequences.md) — arrays, maps, strings, formatting, utf8, regex
 - [Data and algorithms](references/data.md) — json, sort, collections, algo, math, random, bigint, struct, zlib
 - [CLI and I/O](references/io.md) — args, env, path, fs, io, linux, process, test
@@ -30,9 +31,12 @@ for w in counts { print(w, " ", counts[w]!) }
 - Separate statements with `;`. Newlines never separate statements. Omit after completed brace statements and at block end. **A trailing `;` inside discards the value**, even after an assignment or conditional. Keep one before a new `(`, `[` or `-` that could continue the expression. Never before `else`.
 - Use `ok ? a : b` or `if ok { a } else { b }` for values. Conditions take bool. `&&`, `||`, `??` short-circuit. Loop with `while ok { ... }`, `for i in 0..len(xs) { ... }` (exclusive end), `for x in xs { ... }` (elements, string bytes or map keys). Avoid resizing during traversal. `break i`/`continue i` target an outer range or collection loop.
 - `long` (signed 64), `float` (binary64), `bool`, `str`, `byte`, `[T]`, `T?`. Prefer `text to long` → `long?`, `if let some(n) = opt { ... }`, `opt ?? fallback`. Reserve `!` for proven presence. Use `as` for deliberate casts or formatting.
+- Repeat `def` with distinct parameter types for overloads. Use `type User = { id: long } extends Named, Tracked;` to combine record fields. Use `T: Named` when a generic needs those fields and should accept extra ones. A callback such as `numbers.map(identity)` can infer generic arguments from the element type.
 - Arrays, records and maps alias. `xs += x` mutates, `xs + x` copies. `{name: "Y"}` is a record, `{"name": "Y"}` a map. Map reads `m[k]` yield options.
 - `print(a, b)` concatenates then adds LF. `puts(s)` and `eputs(s)` write stdout/stderr verbatim. `readline()` → `str?`, `argv()[0]` is the program. Put each `import std.fs;` on its own line, then call `fs.read_text(...)`. Use `//`, `/* ... */`, `/** hover docs */`. Avoid reserved `y_` names.
 
 ## Verify
+
+For hosted Linux or Windows builds, `ycc --harden app.y -o app` opts into standard hardening. `--harden=strict` also rejects raw access and meta and traps signed overflow. See [systems](references/systems.md#native-hardening) for feature choices and project defaults.
 
 Use `./ycc` for a local binary. Use `ycc fmt --check app.y` for a read-only formatting check, `ycc fmt app.y` to rewrite, and `ycc lsp` for editor support on Linux, including workspace search, rename, semantic highlighting, inlay hints and code actions. `ycc check app.y` then `ycc run app.y -- args` or `ycc app.y -o app`. Try empty, invalid and normal input. Inspect `typeof(x)`, `ycc --dump=types app.y` or `--dump=lifetime`. Default `--gc=never` rejects unproved repeated allocations. Reuse buffers or scope scratch work in `region { ... }`. When allowed, use `--gc=auto` for allocation-heavy programs, consistently for check and run.

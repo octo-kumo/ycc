@@ -151,5 +151,8 @@ const IR_FORMS = [
     "MOVL_R_R movl REG REG",
     "BSWAPQ_R bswapq REG",
     "BSWAPL_R bswapl REG",
+    "UD2 ud2",
+    "ENDBR64 endbr64",
+    "JO_L jo LBL",
 ];
 export { IR_FORMS, IR_OPERANDS };

@@ -21,7 +21,7 @@
 // bits, so iN and uN writers share one implementation).
 
 def low_byte(v: long) -> long {
-    if (v >= 0) { v % 256 } else { 255 - ((0 - v - 1) % 256) }
+    v & 255
 };
 
 def shr8(v: long) -> long {
@@ -175,7 +175,7 @@ def get_u64le(b: [byte], off: long) -> long {
     let i = 8;
     while (i > 0) {
         i = i - 1;
-        x = x * 256 + b[off + i];
+        x = (x << 8) | b[off + i];
     };
     x
 };
@@ -184,7 +184,7 @@ def get_u64be(b: [byte], off: long) -> long {
     let x = 0;
     let i = 0;
     while (i < 8) {
-        x = x * 256 + b[off + i];
+        x = (x << 8) | b[off + i];
         i = i + 1;
     };
     x

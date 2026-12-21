@@ -19,15 +19,16 @@ const L_BAD = 60;
 type LifeFn = { name: str, bits: long, body: bool, params: [str] };
 type LifeCall = { name: str, args: [Node] };
 type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, heap: bool, process: bool, line: long, col: long, what: str };
-type LifeSt = { fns: [LifeFn], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], cur: long, loops: long, regions: long, heap: bool, process: bool, closed: bool };
-let life_state: LifeSt = { fns: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: false };
+type LifeSt = { fns: [LifeFn], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, cur: long, loops: long, regions: long, heap: bool, process: bool, closed: bool };
+let life_state: LifeSt = { fns: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: false };
 let life_init = 0;
 
 // Audited runtime assembly primitives. All other ndefs require a proof the
 // source checker cannot obtain from a signature alone.
 def life_asm_bits(label: str) -> long {
     if (label == "y_bytes_zero") { L_ALLOC }
-    else if (escape.numeric_runtime(label)) { 0 }
+    else if label == "y_bigint_abs" { L_ALLOC }
+    else if escape.numeric_runtime(label) || label in ["y_bigint_min", "y_bigint_max", "y_bigint_clamp"] { 0 }
     else if (label in ["y_os_space", "y_host_machine", "y_copy_fwd", "y_to_int", "y_fbits", "y_bitsf", "y_sqrt", "y_int_trap", "y_len_stop",
         "y_sum", "y_dot", "y_scale", "y_axpy", "y_min_of", "y_max_of", "y_exp", "y_log", "y_sin", "y_cos", "y_pow",
         "y_mem_gc_all", "y_mem_gc_live", "y_mem_gc_last"]) { 0 }
@@ -127,7 +128,15 @@ def life_walk(st: LifeSt, node: Node) -> void {
             life_fn(st, f, d.name);
             // A nested def may capture. A top-level def has a static label.
             if (st.cur > 0) { life_alloc(st, node, "this closure"); };
-        } else { self(st, d.v); };
+        } else {
+            // A typed reference to a statically chosen function has that
+            // function's effects until the binding can be written through.
+            if d.typ.k == K.tfunc && d.v.k == K.id {
+                let target = (d.v as Leaf).v;
+                if types.bind_kind(target) == "func" { st.aliases[d.name] = target }
+            }
+            self(st, d.v)
+        }
     } else if (k == K.func) {
         let f = node as Func;
         life_fn(st, f, life_lambda(node));
@@ -152,6 +161,15 @@ def life_walk(st: LifeSt, node: Node) -> void {
         life_list(st, [f.lo, f.hi]);
         life_loop(st, [f.body]);
     } else {
+        if len(st.aliases) > 0 {
+            if k == K.assign {
+                let name = (node as Assign).name;
+                if name in st.aliases { st.aliases[name] = "" }
+            } else if k == K.addr && (node as Wrap).e.k == K.id {
+                let name = ((node as Wrap).e as Leaf).v;
+                if name in st.aliases { st.aliases[name] = "" }
+            }
+        }
         node_each_child(node, (child: Node) => life_walk(st, child));
         if (k == K.array || k == K.arrrep || k == K.rec || k == K.map || k == K.bstr || k == K.bignum || k == K.slice) {
             life_alloc(st, node, "this allocation");
@@ -265,9 +283,6 @@ def life_call(st: LifeSt, c: Call) -> void {
             || name == "bytes" || name == "from_bytes" || name == "join" || name == "split" || name == "chr" || name == "trim"
             || name == "index_of" || name == "last_index_of") {
             life_alloc(st, c, "the call to '" + name + "'");
-        } else if (types.numeric_arity(name) != 0) {
-            // min, max and clamp select an existing operand, even for bigints.
-            if (name == "abs" && life_type(c).k == K.tbigint) { life_alloc(st, c, "this bigint absolute value"); };
         } else if (name == "print" || name == "puts" || name == "eputs") {
             foreach (a in c.args) {
                 let t = life_type(a);
@@ -441,7 +456,7 @@ def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
 };
 
 def life_analyze(origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
-    let st: LifeSt = { fns: [{ name: "", bits: 0, body: false, params: [] }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
+    let st: LifeSt = { fns: [{ name: "", bits: 0, body: false, params: [] }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
     life_init = 0;
     foreach (summary in import_inits) { life_init = life_init | life_decode_init(summary); };
     for i in 0..len(names) {
@@ -450,6 +465,12 @@ def life_analyze(origin: Origin, stmts: [Node], names: [str], fx: [str], import_
         life_init = life_init | life_decode_init(fx[i]);
     };
     life_list(st, stmts);
+    for name in st.aliases {
+        let target = st.aliases[name]!;
+        if target == "" { continue }
+        let fi = parser.nameix_get(st.ix, target);
+        if fi >= 0 { parser.nameix_put(st.ix, name, fi) }
+    }
     if (len(stmts) > 0) { life_bind_callbacks(st, stmts[0]); };
     if (overrides) {
         // A reserved y_ body may replace a runtime call hidden in an

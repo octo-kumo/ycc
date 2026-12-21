@@ -36,6 +36,18 @@ generators in the file and its imports. \ic{--no-raw} also rejects direct
 pointer access, pointer conversion, system calls, native declarations and
 reserved runtime overrides in user source.
 
+On hosted Linux and Windows, \ic{--harden} opts into the standard binary
+layout, stack checks and hardware branch protection. Set
+\ic{harden = "standard"} under \ic{[package]} to use it for a project.
+The command line overrides the project, including \ic{--harden=none}.
+\ic{--harden=strict} adds closure checks, clearing, heap checks, signed
+overflow traps, \ic{--no-raw} and Linux memory permission restrictions.
+Packed standard library arithmetic still wraps. Use \ic{--std=source}
+to check it too. Features can be added or removed in order, as in
+\ic{--harden=standard,zero,-cet}. For Linux \ic{--ob} with strict checks
+use \ic{--harden=strict,-mdwe}. Windows \ic{fork} needs both \ic{pie}
+and \ic{heap} disabled, as in \ic{--harden=standard,-pie}.
+
 A project's \ic{[package]} table can set \ic{gc = "auto"} for hosted builds.
 An explicit \ic{--gc=MODE} takes precedence. \ic{ycc build --locked} requires a
 matching commit and tree digest in \ic{y.lock} for each Git dependency.

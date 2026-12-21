@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // seal.y -- the plaintext bootstrap page and the image cipher.
 //
 // A sealed ELF starts at y_obf_start, a page-aligned stub that is never
@@ -690,8 +691,12 @@ def bulk_text(key: long, key_file: str, key_fd: long, anti_debug: bool, path_key
     "    and $-4096, %rsi\n" +
     "    sub %rdi, %rsi\n" +
     "    mov $10, %rax\n" +
-    "    mov $5, %rdx\n" +
-    "    syscall\n" +
+    (if (hard.enabled(hard.NX)) {
+        "    lea y_obf_code_end(%rip), %rsi\n    sub %rdi, %rsi\n    mov $5, %rdx\n" +
+        "    syscall\n    test %rax, %rax\n    js y_obf_fail\n" +
+        "    lea y_obf_code_end(%rip), %rdi\n    lea y_obf_image_end(%rip), %rsi\n    sub %rdi, %rsi\n" +
+        "    mov $10, %rax\n    mov $1, %rdx\n    syscall\n    test %rax, %rax\n    js y_obf_fail\n"
+    } else { "    mov $5, %rdx\n    syscall\n" }) +
     magic_check_text(key) +
     "    jmp _start\n" +
     "y_obf_fail:\n" +
@@ -761,7 +766,7 @@ def lazy_text(key: long, key_file: str, key_fd: long, anti_debug: bool, path_key
     "    mov $10, %rax\n" +
     "    mov %r12, %rdi\n" +
     "    mov %r13, %rsi\n" +
-    "    mov $5, %rdx\n" +
+    (hard.enabled(hard.NX) ? "    mov $1, %rdx\n" : "    mov $5, %rdx\n") +
     "    syscall\n" +
     "    test %rax, %rax\n" +
     "    js y_obf_fail\n" +
@@ -894,7 +899,11 @@ def lazy_text(key: long, key_file: str, key_fd: long, anti_debug: bool, path_key
     "    mov %r13, %rdi\n" +
     "    mov $4096, %rsi\n" +
     "    mov $5, %rdx\n" +
+    (if (hard.enabled(hard.NX)) {
+        "    lea y_obf_code_end(%rip), %rcx\n    cmp %rcx, %rdi\n    jb y_obf_rx\n    mov $1, %rdx\ny_obf_rx:\n"
+    } else { "" }) +
     "    syscall\n" +
+    (hard.enabled(hard.NX) ? "    test %rax, %rax\n    js y_obf_bad\n" : "") +
     "    ret\n" +
     "y_obf_bad:\n" +
     "    mov $231, %rax\n" +
@@ -940,7 +949,23 @@ def stub_text(key: long, lazy: bool, key_file: str = "",
         text = text.replace("y_obf_dec_done:\n", "y_obf_dec_done:\n    a64_cache_end\n");
         text = text.replace("\ny_obf_lj_end:", "\n.align 4\ny_obf_lj_end:");
     };
+    if (hard.enabled(hard.CET)) {
+        for name in ["y_obf_start", "y_obf_fault", "y_obf_restorer"] {
+            text = text.replace(name + ":\n", name + ":\n    endbr64\n");
+        }
+    }
     text
+};
+
+def pe_protect(writable: bool) -> str {
+    if (!hard.enabled(hard.NX)) { return ""; }
+    let code = writable ? "4" : "32";
+    let data = writable ? "4" : "2";
+    "    lea y_pe_region(%rip), %rcx\n    lea y_obf_code_end(%rip), %rdx\n    sub %rcx, %rdx\n" +
+    "    mov $" + code + ", %r8d\n    call y_pe_protect\n" +
+    "    lea y_obf_code_end(%rip), %rcx\n    lea y_pe_region(%rip), %rdx\n    sub %rcx, %rdx\n" +
+    "    mov y_pe_len(%rip), %rax\n    add %rax, %rdx\n    add $8, %rdx\n" +
+    "    mov $" + data + ", %r8d\n    call y_pe_protect\n"
 };
 
 // The PE bootstrap: the Windows loader maps .text RWX for a sealed image, so
@@ -963,6 +988,7 @@ def pe_stub_text(key: long, anti_debug: bool = false) -> str {
     } else { "" };
     ".text\n" +
     "y_obf_start:\n" +
+    (hard.enabled(hard.CET) ? "    endbr64\n" : "") +
     guard +
     key_text(key, "") +
     "    lea y_pe_region(%rip), %rdi\n" +
@@ -972,19 +998,26 @@ def pe_stub_text(key: long, anti_debug: bool = false) -> str {
     "    mov y_obf_hash_expect(%rip), %rdx\n" +
     "    cmp %rdx, %rax\n" +
     "    jne y_obf_fail\n" +
+    pe_protect(true) +
     "    lea y_pe_region(%rip), %rdi\n" +
     "    mov y_pe_len(%rip), %rsi\n" +
     "    add %rdi, %rsi\n" +
     "    xor %r8, %r8\n" +
     key_text(key, "") +
     "    call y_obf_dec\n" +
+    pe_protect(false) +
     "    jmp _start\n" +
+    (if (hard.enabled(hard.NX)) {
+        "y_pe_protect:\n    sub $48, %rsp\n    lea 32(%rsp), %r9\n    mov y_iat_VirtualProtect(%rip), %rax\n" +
+        "    call *%rax\n    add $48, %rsp\n    test %eax, %eax\n    jz y_obf_fail\n    ret\n"
+    } else { "" }) +
     "y_obf_fail:\n" +
     "    .byte 15,11\n" +
     dec_text(r) +
     hash_text() +
     ".align 8\ny_obf_hash_expect:\n.quad 0\n" +
     "y_pe_len:\n.quad 0\n" +
+    (hard.enabled(hard.NX) ? ".align 4096\n" : "") +
     "y_pe_region:\n"
 };
 

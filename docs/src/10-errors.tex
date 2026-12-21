@@ -175,8 +175,9 @@ call into code the program does not define (a builtin, a standard unit, a
 function value) that hands back one of those, a record or an option ---
 \ic{some(v)} boxes its value, so it is one too --- a \ic{+=} that copies a
 string instead of appending in place (on a field or an element, on a variable
-a closure captures, or on one the same loop also reads), and a nested function that
-captures a local (its closure is made where it is written). Each one that
+a closure captures, or on one the same loop reads as a value). Checking
+\ic{len(s)} or \ic{s.length} alone does not make an append copy.
+Another allocation is a nested function that captures a local (its closure is made where it is written). Each one that
 \emph{repeats} draws
 
 \begin{center}

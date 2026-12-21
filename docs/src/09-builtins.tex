@@ -606,10 +606,11 @@ an \ic{io.Err}. Use the same \ic{net.reader}, \ic{net.writer},
 comparisons and constants, random numbers, and whole-array arithmetic over
 \ic{[float]}. Use the \ic{math} namespace or import individual names.
 
-Unlike the numeric prelude, each module function has a fixed signature:
-\ic{math.min}, \ic{math.max}, \ic{math.abs}, \ic{math.clamp} and \ic{math.sign}
-take \ty{long}s. The floating-point functions are \ic{math.fmin},
-\ic{math.fmax}, \ic{math.fabs} and \ic{math.fsign}.
+\ic{math.min}, \ic{math.max}, \ic{math.abs} and \ic{math.clamp} share
+the numeric prelude's overloads and promotion rules
+(Section~\ref{sec:numeric-prelude}). The names \ic{math.fmin},
+\ic{math.fmax} and \ic{math.fabs} have fixed floating-point signatures.
+Use \ic{math.sign} for a \ty{long} and \ic{math.fsign} for a \ty{float}.
 
 For the integer part of a float as a \ic{long}, write \ic{x as long}.
 For a checked conversion that rejects a fractional value, write
@@ -1033,7 +1034,7 @@ computed by squaring).
     three before it, and its intermediate probes are what located four bugs in an
     earlier version.
 \item[\ic{math.min(a, b)}, \ic{math.max(a, b)}] The smaller or larger of two
-  \ty{long}s.
+  numbers after promotion.
 \item[\ic{math.abs(x)}] \ic{|x|}. The most negative \ty{long} has no positive
   counterpart and comes back unchanged, as in C.
 \item[\ic{math.clamp(x, lo, hi)}, \ic{math.sign(x)}] \ty{x} moved into

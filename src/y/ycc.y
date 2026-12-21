@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // ycc — command-line driver for the native Y compiler.
 
 import hostos from "./host_linux.y";
@@ -151,6 +152,11 @@ def usage() -> void {
     puts("      ycc check FILE       check types, lifetimes and warnings without an executable\n");
     puts("      --diagnostics=json   emit source diagnostics as JSON lines on stderr\n");
     puts("      --no-meta            reject compile-time generators\n");
+    puts("      --harden[=SPEC]      standard, strict, none or comma-separated features (prefix - to remove)\n");
+    puts("                           standard enables nx,pie,relro,clash,canary,cet,no-seh\n");
+    puts("                           strict adds cfi,zero,heap,overflow,no-raw and Linux mdwe\n");
+    puts("                           Optional canary=all and Linux nodump. mdwe conflicts with --ob.\n");
+    puts("                           Packed std arithmetic wraps. Use --std=source to check it.\n");
     puts("      --no-raw             reject raw pointer access, syscalls, ndefs and meta\n");
     puts("      --locked             require matching Git pins in y.lock (build/vendor)\n");
     puts("      --offline            use local pinned dependencies without fetching\n");
@@ -249,6 +255,19 @@ let package_offline = false;
 let package_plan = false;
 let allow_meta_flag = true;
 let allow_raw_flag = true;
+let cli_harden = "";
+
+def pick_hardening(manifest: str) -> void {
+    let spec = len(cli_harden) > 0 ? cli_harden : manifest;
+    if (len(spec) > 0) { hard.select(hard.parse(spec)); }
+    hard.validate(obf.mode() != "off");
+    if (hard.enabled(hard.NO_RAW)) {
+        allow_raw_flag = false;
+        allow_meta_flag = false;
+        nativelib.set_allow_raw(false);
+        nativelib.set_allow_meta(false);
+    }
+};
 
 def pick_gc(mode: str) -> void {
     if (mode != "auto" && mode != "always" && mode != "never" && mode != "stress") {
@@ -423,6 +442,9 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             if (!pack_method_ok(m)) { eputs("ycc: --pack wants dynamic, store, fixed or lz, got '" + m + "'\n"); exit(1); };
             pack = true;
             pack_method = m;
+        } else if (a == "--harden" || a.starts_with("--harden=")) {
+            cli_harden = a == "--harden" ? "standard" : a[9:];
+            if (len(cli_harden) == 0) { hard.parse(cli_harden); }
         } else if (a.starts_with("--gc=")) {
             cli_gc_set = true;
             pick_gc(a[5:]);
@@ -595,6 +617,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             exit(1);
         };
     };
+    pick_hardening("");
     { out: out, files: files, asm_only: asm_only, timing: timing, debug: debug, nowarn: nowarn, wlevel: wlevel, std_src: std_src, std_pack: std_pack, run: run, dump: dump, dump_stage: dump_stage, prog: prog, fix: fix, pack: pack, pack_method: pack_method, one: one, defines: defines, emit: emit }
 };
 
@@ -872,22 +895,35 @@ def stub_source_path() -> str {
 
 // Compile the stub in this process, the way `ycc build` compiles package
 // after package: resolve, tokenize, parse, link the std units, emit, assemble.
+embed STUB_SOURCE from "packstub.y";
 def compile_stub(path: str) -> [byte] {
-    let src = io.text_option(fs.read_text(path));
-    if (src == none) { return []; };
+    let src = "";
+    if (hard.enabled(hard.NX | hard.PIE | hard.CET)) {
+        // A packed compiler can build a matching launcher without a source tree.
+        src = STUB_SOURCE.replace("import hostos from \"./host_linux.y\";", "")
+            .replace("hostos.is_arm()", target_is_aarch64() ? "true" : "false").replace("import zlib;", "import std.zlib;");
+    } else { src = io.text_option(fs.read_text(path)) ?? ""; }
+    if (len(src) == 0) { return []; }
     obf.suspend();
+    let policy = hard.mask;
+    hard.select(policy & (hard.NX | hard.PIE | hard.CET));
+    nativelib.set_allow_raw(true);
     let saved_gc = nativelib.gc_mode;
     nativelib.set_gc_mode(2);
     meta.meta_begin();
-    let nr = nativelib.native_resolve_x(unwrap(src), pkg.pk_dir_of(path), 0, path);
+    let nr = nativelib.native_resolve_x(src, pkg.pk_dir_of(path), 0, path);
     let su = nativelib.std_units(std_order(nr.std), self_pack());
     let r = nativelib.emit_program(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, false, 0, su, []);
     nativelib.set_gc_mode(saved_gc);
+    nativelib.set_allow_raw(allow_raw_flag);
     if (!r.ok) {
+        hard.select(policy);
+        obf.resume();
         print_native_errors(r.errors, nr.origin, true);
         return [];
     };
     let ab = nasm.ycc_assemble(r.asm, false);
+    hard.select(policy);
     obf.resume();
     if (!ab.ok) {
         eputs("error: assembling the pack stub: " + ab.error + "\n");
@@ -898,6 +934,7 @@ def compile_stub(path: str) -> [byte] {
 
 // The stub's bytes: the attached one, else compiled from source.
 def pack_stub() -> [byte] {
+    if (hard.enabled(hard.NX | hard.PIE | hard.CET)) { return compile_stub("packstub.y"); }
     let s = self_stub();
     if (s[:8] == "YCCSTB2!") {
         let n = s[8:16] to long;
@@ -1218,6 +1255,7 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
     pkg.pk_hash_str(h, wintgt.target_os());
     pkg.pk_hash_str(h, wintgt.target_arch());
     pkg.pk_hash_str(h, nativelib.gc_mode as str);
+    pkg.pk_hash_str(h, hard.mask as str);
     pkg.pk_hash_str(h, nativelib.gc_stress as str);
     pkg.pk_hash_str(h, allow_raw_flag as str);
     // The build's inputs are part of the key: a define or a meta argument
@@ -1328,6 +1366,7 @@ def build_child_flags(debug: bool, nowarn: bool, wlevel: long, defines: [Define]
         else if (nativelib.gc_mode == 0) { "auto" }
         else if (nativelib.gc_mode == 1) { "always" } else { "never" };
     out += " --gc=" + gcm;
+    if (len(cli_harden) > 0) { out += " --harden=" + cli_harden; }
     if (package_locked) { out += " --locked"; };
     if (package_offline) { out += " --offline"; };
     if (!allow_raw_flag) { out += " --no-raw"; }
@@ -1375,6 +1414,7 @@ def build_dir(dir: str) -> str {
 def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_src: bool, defines: [Define]) -> void {
     let g = pkg.pk_load(dir, package_locked, package_offline);
     manifest_gc(g.gc);
+    pick_hardening(g.harden);
     if (g.subsystem == "gui") { res_subsystem = 2; };
     heap { web_cfg = pkg.pk_web_merge(g.web, web_kv_list); };
     if (target_is_web()) { web_apply_stack(web_cfg); };
@@ -1468,6 +1508,7 @@ def build_dispatch_level(dir: str, pkgs: [PkNode], odir: str, lo: long, hi: long
 def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bool, defines: [Define]) -> void {
     let g = pkg.pk_load(dir, package_locked, package_offline);
     manifest_gc(g.gc);
+    pick_hardening(g.harden);
     heap { web_cfg = pkg.pk_web_merge(g.web, web_kv_list); };
     if (target_is_web()) { web_apply_stack(web_cfg); };
     let ds = defs_resolve(web_manifest_defines(g.defines, web_cfg), defines);
@@ -1498,6 +1539,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         eputs("error: y.toml: obfuscate_map needs obfuscate\n");
         exit(1);
     };
+    hard.validate(obf.mode() != "off");
     // the manifest's `subsystem`
     if (res_subsystem == 0 && g.subsystem == "gui") { res_subsystem = 2; }
     let bins = g.bins;

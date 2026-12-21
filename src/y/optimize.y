@@ -1,5 +1,6 @@
 // Final-link optimizations; packed units and cached objects stay mode-neutral.
 import insn from "./ir.y";
+import hard from "./harden.y";
 
 let optimize_goal = "speed";
 
@@ -14,7 +15,7 @@ def next_code(body: [long], at: long) -> long {
 def is_branch(f: long) -> bool {
     f == insn.F_JMP_L || (f >= insn.F_JE_L && f <= insn.F_JNS_L)
         || f == insn.F_JAE_L || f == insn.F_JP_L || f == insn.F_JBE_L
-        || f == insn.F_JA_L || f == insn.F_JNP_L
+        || f == insn.F_JA_L || f == insn.F_JNP_L || f == insn.F_JO_L
 };
 
 def terminates(f: long) -> bool {
@@ -253,17 +254,23 @@ def trivial_frame(body: [long], tail: long) -> long {
 
 def optimize(body: [long], mode: str) -> [long] {
     // One private buffer for both compactions; units keep their original IR.
-    let clean = cleanup(cleanup(body[:]));
+    let clean = cleanup(body[:]);
+    if (len(clean) != len(body)) { clean = cleanup(clean); };
     clean = fuse(clean);
     let tail = return_tail(clean);
-    let frame = if (mode == "size") { trivial_frame(clean, tail) } else { -1 };
+    let frame = if (mode == "size" && !hard.enabled(hard.ALL_FRAMES | hard.ZERO)) { trivial_frame(clean, tail) } else { -1 };
     let out: [long] = [];
+    // Keep unchanged runs in clean until a rewrite changes the length.
+    // Many functions need no second output buffer at all.
+    let start = 0;
     let at = 0;
     while (at < len(clean)) {
         let f = clean[at];
         let p = next_code(clean, at + insn.IR_W);
         if (frame >= 0 && (at == frame || at == tail)) {
+            for i in start..at { out += clean[i]; };
             at += 2 * insn.IR_W;
+            start = at;
             continue;
         };
         if (mode == "size" && f == insn.F_MOV_R_R && p < len(clean)
@@ -271,28 +278,38 @@ def optimize(body: [long], mode: str) -> [long] {
             && clean[p + 2] == 64 && clean[p + 4] == 64
             && clean[at + 1] == clean[p + 3] && clean[at + 3] == clean[p + 1]) {
             // mov a,b followed by mov b,a. Keep the first and any .loc.
-            for i in at..p { out += clean[i]; };
+            for i in start..p { out += clean[i]; };
             at = p + insn.IR_W;
+            start = at;
             continue;
         };
         if (f == insn.F_MOV_I_R && clean[at + 1] == 0 && clean[at + 3] == 64
             && p < len(clean) && kills_flags(clean[p])) {
             let r = clean[at + 2];
-            out = insn.ir_push(out, insn.F_XOR_R_R, r, 32, r, 32, 0, 0, 0);
+            clean[at] = insn.F_XOR_R_R;
+            clean[at + 1] = r;
+            clean[at + 2] = 32;
+            clean[at + 3] = r;
+            clean[at + 4] = 32;
+            for i in 5..insn.IR_W { clean[at + i] = 0; };
         } else if (mode == "size" && f == insn.F_MOV_I_R && clean[at + 3] == 64
             && clean[at + 2] != insn.R_RSP && clean[at + 1] >= -128 && clean[at + 1] <= 127) {
             // Three/four bytes instead of five to seven; flags are preserved.
             // Generated Y code has no red zone: all live slots are above rsp.
+            for i in start..at { out += clean[i]; };
+            start = at + insn.IR_W;
             out = insn.ir_push(out, insn.F_PUSH_I, clean[at + 1], 0, 0, 0, 0, 0, 0);
             out = insn.ir_push(out, insn.F_POP_R, clean[at + 2], 64, 0, 0, 0, 0, 0);
         } else if (mode == "speed" && tail >= 0 && f == insn.F_JMP_L
             && returns_to(clean, tail, clean[at + 1])) {
+            for i in start..at { out += clean[i]; };
+            start = at + insn.IR_W;
             for i in tail..len(clean) { out += clean[i]; };
-        } else {
-            for i in 0..insn.IR_W { out += clean[at + i]; };
         };
         at += insn.IR_W;
     };
+    if (start == 0) { return clean; };
+    for i in start..len(clean) { out += clean[i]; };
     out
 };
 

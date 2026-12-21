@@ -22,5 +22,6 @@ def fancy_func(other: (long, long -> str) -> str, snd: long) {
         a as str
     });
 };
-print(typeof(fancy_func));
-print(fancy_func);
+let selected: ((long, (long) -> str) -> str, long) -> void = fancy_func;
+print(typeof(selected));
+print(selected);

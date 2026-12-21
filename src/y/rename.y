@@ -233,6 +233,23 @@ def rn_reference(st: RnSt, name: str, line: long) -> str {
 
 def rn_id(st: RnSt, name: str, line: long, col: long, member_line: long = 0, member_col: long = 0) -> RnRes {
     let u = rn_reference(st, name, line);
+    if name.contains("$pick") {
+        let cut = index_of(name, "$pick");
+        let base = name[:cut];
+        let dot = last_index_of(base, ".");
+        let prefix = base[:dot + 1];
+        let target = name.contains("$pickExplicit") ? "" : rn_reference(st, base, line);
+        let members: [str] = [];
+        if argbind.overloaded(target) { members = argbind.alternatives(target)[:] }
+        else if target != "" { members += target }
+        let parts = split(name, ":");
+        for i in 1..len(parts) {
+            let member = rn_lookup(st, prefix + parts[i]);
+            if member != "" { members += member }
+        }
+        u = name + "$" + target;
+        argbind.overload_group(u, members)
+    }
     if rn_want_defs {
         if member_line > 0 { rn_site(u, member_line, member_col, false) }
         else { rn_site(u, line, col, false) }
@@ -244,17 +261,110 @@ def rn_id(st: RnSt, name: str, line: long, col: long, member_line: long = 0, mem
     {st: st, node: {k: K.id, v: u == "" ? name : u, line: line, col: col}}
 };
 
-// Pre-bind all def names (named defs + let-bound anonymous defs) in a
-// statement list so mutual recursion resolves.
+// Only inheritance edges participate in this DFS. Copy the raw fields
+// before resolving field types, so a parent may refer to its child through
+// an ordinary recursive field. Compare duplicate fields after flattening.
+type FieldCheck = { first: Field, next: Field, line: long };
+let rn_graph_errors: [Node] = [];
+def rn_parent_error(line: long, msg: str) -> void {
+    rn_graph_errors += { k: K.err, msg: msg, line: line, col: 1 }
+}
+
+def rn_check_field(line: long, first: Field, next: Field) -> void {
+    if first.opt != next.opt || !types.teq(first.typ, next.typ) {
+        rn_parent_error(line, "conflicting inherited field '" + first.name
+            + "' (" + types.tstr(first.typ) + " and " + types.tstr(next.typ) + ")")
+    }
+}
+
+def rn_has_parents(t: Type) -> bool {
+    if t.k != K.trec { return false }
+    let fs = (t as TRec).fields;
+    len(fs) > 0 && fs[0].name == "$extends"
+}
+
+def rn_parent(st: RnSt, ix: long, state: [long], checks: [FieldCheck]) -> Type {
+    if ix < 0 { return { k: K.tunk } }
+    let entry = st.tys[ix];
+    if ix < rn_seeds || state[ix] == 2 { return entry.typ }
+    let line = rn_aliases[ix - rn_seeds].line;
+    if state[ix] == 1 {
+        rn_parent_error(line, "cyclic record inheritance through '" + entry.name + "'");
+        return { k: K.tunk }
+    }
+    state[ix] = 1;
+    let t = entry.typ;
+    if t.k == K.tname {
+        let target = rn_alias_index_go(st, (t as TName).name);
+        let base = self(st, target, state, checks);
+        state[ix] = 0;
+        return base
+    }
+    if rn_has_parents(t) {
+        entry.typ = rn_merge_parents(st, (t as TRec).fields, line, state, checks)
+    }
+    state[ix] = 2;
+    entry.typ
+}
+
+// Named declarations use the DFS above. At an anonymous use site the
+// parent aliases and the fields in the expression are already resolved.
+def rn_merge_parents(st: RnSt, fs: [Field], line: long, state: [long], checks: [FieldCheck]) -> Type {
+    let merged: [Field] = [];
+    let seen: {str => long} = {};
+    for edge in fs {
+        let add = [edge];
+        if edge.name == "$extends" {
+            let base = edge.typ;
+            if len(state) > 0 {
+                let target = rn_alias_index_go(st, (base as TName).name);
+                base = rn_parent(st, target, state, checks)
+            }
+            base = types.unfold(base);
+            if base.k == K.tunk || base.k == K.tname { continue }
+            if base.k != K.trec {
+                rn_parent_error(line, "parent must be a record, got " + types.tstr(base));
+                continue
+            }
+            add = (base as TRec).fields
+        }
+        for field in add {
+            if let some(at) = seen[field.name] {
+                if len(state) == 0 { rn_check_field(line, merged[at], field) }
+                else { checks += { first: merged[at], next: field, line } }
+            } else {
+                seen[field.name] = len(merged);
+                merged += field
+            }
+        }
+    }
+    { k: K.trec, fields: merged }
+}
+
+// Hoist functions and aliases before resolving overloads and parent edges.
 def rn_prepass(stmts: [Node], st: RnSt) -> RnSt {
-    // NOTE: stmts elements are bare {k}-holes at the boundary (like res);
-    // pass each element as a BARE value (rn_prepass_one takes unannotated
-    // s) so field reads resolve via the tcompat law, not merged shapes.
-    stmts.foreach((e) => {
-        st = rn_prepass_one(e, st);
-    });
+    let first = len(st.tys);
+    for e in stmts { st = rn_prepass_one(e, st) }
+    for e in stmts {
+        if e.k != K.decl { continue }
+        let name = (e as Decl).name;
+        let cut = index_of(name, "$over");
+        if cut > 0 { argbind.add_overload(rn_lookup(st, name[:cut]), rn_lookup(st, name)) }
+    }
+    let state: [long] = [];
+    let checks: [FieldCheck] = [];
+    for i in first..len(st.tys) {
+        if !rn_has_parents(st.tys[i].typ) { continue }
+        if len(state) == 0 { for j in 0..len(st.tys) { state += 0 } }
+        rn_parent(st, i, state, checks);
+    }
+    for check in checks {
+        let a = rn_type_go(st, check.first.typ, 1);
+        let b = rn_type_go(st, check.next.typ, 1);
+        rn_check_field(check.line, { ...check.first, typ: a }, { ...check.next, typ: b })
+    }
     st
-};
+}
 
 let rn_has_nominals = false;
 def rn_prepass_one(s: Node, st: RnSt) -> RnSt {
@@ -266,6 +376,7 @@ def rn_prepass_one(s: Node, st: RnSt) -> RnSt {
         // A module's are its own: `m.T`, the names of its aliases in T
         // qualified the same way (rn_qual_type).
         let td = s as TypeDef;
+        if td.name.starts_with("$bound") { return st }
         if (td.typ.k == K.tdistinct) { rn_has_nominals = true; };
         rn_aliases += { line: s.line, local: len(st.scopes) > 2, resolved: { k: K.tnone } };
         let m = "";
@@ -345,6 +456,7 @@ def rn_type_go(st: RnSt, t: Type, depth: long) -> Type {
     };
     if (t.k == K.tref || t.k == K.tinfer) { return t; };
     let mapped = type_map_children(t, (child: Type) => rn_type_go(st, child, depth));
+    if rn_has_parents(mapped) { return rn_merge_parents(st, (mapped as TRec).fields, rn_line, [], []) }
     if (mapped.k == K.tunion) {
         let list = mapped as TList;
         let result: Type = { k: K.tunion, ts: rn_union_flat(list.ts) };
@@ -366,8 +478,11 @@ def rn_type_name(st: RnSt, name: str, t: Type, depth: long) -> Type {
         let slot = rn_aliases[found - rn_seeds];
         if (slot.resolved.k != K.tnone) { return slot.resolved; };
         let e = st.tys[found];
+        let previous = rn_line;
+        rn_line = slot.line;
         let resolved = if (rn_reaches_any(st, found)) { rn_tref(st, found, e.name) }
             else { rn_type_go(st, e.typ, depth + 1) };
+        rn_line = previous;
         slot.resolved = resolved;
         // `type A = B` is transparent. A newly written shape, including
         // an array or a scalar representation, declares its own identity.
@@ -503,6 +618,7 @@ def rn_union_flat(ts: [Type]) -> [Type] {
 
 def rn_drop_typedefs(stmts: [Node], st: RnSt) -> [Node] {
     let out: [Node] = [];
+    let excluded: [str] = [];
     stmts.foreach((s) => {
         let sk: long = s.k;
         if (sk == K.typedef) {
@@ -515,13 +631,43 @@ def rn_drop_typedefs(stmts: [Node], st: RnSt) -> [Node] {
             let te = rn_typedef_err(td, st);
             rn_line = line0;
             rn_mod = mod0;
-            if (te.k == K.err) { out += te; }
-        } else { out += s; };
+            if te.k == K.err {
+                if td.name.starts_with("$bound") && td.name.contains("$candidate") {
+                    excluded += import_qualified(rn_stmt_mod(s), td.name[6:index_of(td.name, ":")])
+                } else { out += te }
+            }
+        } else if len(excluded) == 0 || s.k != K.decl || !((s as Decl).name in excluded) { out += s; };
     });
     out
 };
 
+def rn_constraint(st: RnSt, td: TypeDef) -> Node {
+    let pair = td.typ as TFunc;
+    let bound = types.tstr(pair.ret);
+    let got = types.unfold(rn_type(st, pair.args[0]));
+    let ok = false;
+    if bound in ["Ordered", "Number", "Integer"] {
+        ok = (types.is_num_kind(got) && (bound != "Integer" || got.k != K.tfloat))
+            || (bound == "Ordered" && got.k == K.tstr)
+    } else {
+        let unknown = rn_unknown_type(st, pair.ret);
+        if unknown != "" { return rn_unknown_err(unknown, td.line, td.col) }
+        let need = types.unfold(rn_type(st, pair.ret));
+        ok = types.teq(got, need);
+        if need.k == K.trec && got.k == K.trec {
+            let fields = (got as TRec).fields;
+            ok = (need as TRec).fields.all(f => fields.some(g =>
+                f.name == g.name && f.opt == g.opt && types.teq(f.typ, g.typ)))
+        }
+    }
+    if ok { return { k: K.void, line: td.line, col: td.col } }
+    let param = td.name[index_of(td.name, ":") + 1:];
+    { k: K.err, msg: "type " + types.tstr(got) + " does not satisfy constraint '" + bound
+        + "' for '" + param + "'", line: td.line, col: td.col }
+}
+
 def rn_typedef_err(s: TypeDef, st: RnSt) -> Node {
+    if s.name.starts_with("$bound") { return rn_constraint(st, s) }
     let name: str = s.name;
     let id = rn_alias_index(st, name);
     if (id >= 0 && rn_reaches(st, id, true)) {
@@ -594,6 +740,23 @@ def rn_unknown_list(st: RnSt, ts: [Type]) -> str {
     out
 };
 
+// Preserve the existing last-definition warning for an identical
+// redeclaration. Distinct signatures remain visible as overloads.
+def rn_overload(stmts: [Node], names: [str], i: long) -> bool {
+    let d = stmts[i] as Decl;
+    if d.kind != "def" || parser.method_key(d.name) != "" { return false }
+    let f = d.v as Func;
+    for j in i + 1..len(stmts) {
+        if names[j] != d.name { continue }
+        let other = stmts[j] as Decl;
+        if other.kind != "def" { return false }
+        let g = other.v as Func;
+        if len(f.ptypes) != len(g.ptypes) || types.tstr(f.ret) != types.tstr(g.ret) { continue }
+        if f.ptypes.all((t, k) => types.tstr(t) == types.tstr(g.ptypes[k])) { return false }
+    }
+    true
+}
+
 def rn_shadow_dups(stmts: [Node]) -> [Node] {
     let names: [str] = [];
     let ndefs = 0;
@@ -610,7 +773,8 @@ def rn_shadow_dups(stmts: [Node]) -> [Node] {
         stmts.foreach((e, i) => {
             if (later[i]) {
                 let decl = e as Decl;
-                out += rn_rebuild_decl(decl, names[i] + "$shadow" + i as str);
+                let suffix = rn_overload(stmts, names, i) ? "$over" : "$shadow";
+                out += rn_rebuild_decl(decl, names[i] + suffix + i as str);
             } else { out += e; };
         });
         out
@@ -824,6 +988,7 @@ def rn_call(node: Call, st: RnSt) -> RnRes {
         if (id.v == "self") {
             return { st: a.st, node: argbind.bind_parameters(call, rn_self_params, rn_self_defs) };
         };
+        if argbind.overloaded(id.v) { return { st: a.st, node: call } }
         return { st: a.st, node: argbind.bind_call(call, id.v) };
     };
     // A method's signature is known only once the receiver has a type.
@@ -1247,7 +1412,9 @@ def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block
     };
     rn_types_seed = [];
     rn_ixn = 0;
+    rn_graph_errors = [];
     let top = rn_top(stmts, st);
+
     let mine: [Field] = [];
     let mod0 = rn_mod;
     rn_mod = "";
@@ -1260,6 +1427,7 @@ def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block
         mi = mi + 1;
     };
     rn_mod = mod0;
+    top.stmts += rn_graph_errors;
     rn_types_out = mine;
     { k: K.block, stmts: top.stmts, line: line, col: col }
 };

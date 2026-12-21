@@ -4,6 +4,26 @@ The compiler supports Linux x86-64 (`--target=linux`, the default), Linux
 AArch64 (`--target=linux --arch=aarch64`), Windows x86-64 (`--target=win`) and the
 freestanding x86-64 kernel target (`--target=kernel`).
 
+## Hosted hardening
+
+`--harden` selects the standard preset. The [feature list](compiler/modes.md#native-hardening)
+covers project defaults, deltas and compatibility.
+
+| Target | Position independence and permissions | Branch protection |
+|---|---|---|
+| Linux x86-64 | ET_DYN, PC-relative references, separate R/RX/R/RW loads and RW stack | ENDBR64 and GNU IBT property. The shadow-stack property is omitted for threaded or obfuscated images. |
+| Linux AArch64 | ET_DYN with ADRP + ADD, 64 KiB load alignment and thread guard | BTI JC accepts the backend's indirect branches. PACIASP and AUTIASP use matching stack depths around the x28 return slot. |
+| Windows x86-64 | DYNAMIC_BASE, HIGH_ENTROPY_VA, a relocation block with no absolute sites, read-only `.rdata` and NO_SEH | ENDBR64 and Y closure checks when selected. No Windows CFG registration. |
+
+GNU properties describe compatibility. Actual hardware enforcement depends on
+CPU, OS and loader support. A static ELF does not enable a shadow stack just
+by carrying the note. The Linux-only `mdwe` and `nodump` switches are unavailable
+on Windows. The Windows runtime uses VirtualProtect to seal imports after
+eager resolution and to change permissions for sealed images. Windows
+`fork` copies mappings to fixed addresses and rejects `pie` and `heap`.
+
+## Target descriptors
+
 `src/y/target_schema.y` describes the platform's object format, runtime source
 blocks, thread runtime and syscall ABI. `target_shapes.y` expands it into
 descriptors consumed by the driver, emitter and runtime selection. Changing an

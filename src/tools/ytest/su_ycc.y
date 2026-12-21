@@ -719,6 +719,34 @@ def lint_fix_safety() -> void {
 };
 
 
+// Check generated code as well as the observable results in native fixtures.
+def optimization_ir() -> void {
+    let d = yt.tmp_dir("opt-ir");
+    def listing(source: str) -> str {
+        yt.write(d + "/x.y", source);
+        let r = in_dir(d, [yc.YCC, "--gc=auto", "--dump=ir", "x.y"], 30);
+        yt.check("compile optimization probe", r.code == 0 && r.out.contains("# function"), yt.clip(r.out, 400));
+        r.out
+    }
+    let locals = listing("def local(x: long) { let r = { a: x, b: x + 1 }; let a = [r.a, r.b]; " +
+        "let b: [byte; 3] = [1; 3]; a[0] + b[1] }");
+    yt.check("local records and array storage fit in the frame", !locals.contains("call y_alloc"), locals);
+    let closure = listing("def call(n: long) { let inc = (x: long) => x + n; inc(1) }");
+    yt.check("only the shared capture cell needs allocation", closure.count("call y_alloc") == 1, closure);
+    let loop = listing("def scan(a: [long]) { for i in 0..len(a) { a[i] = a[i] + 1 } }");
+    yt.check("same-array range load and store", !loop.contains("y_oob"), loop);
+    let unsafe = listing("def scan(a: [long], b: [long]) { for i in 0..a.length { b[i] = a[i] } }");
+    yt.check("unrelated receiver retains bounds check", unsafe.contains("y_oob"), unsafe);
+    let written = listing("def scan(a: [long]) { for i in 0..a.length { i++; a[i] = 1 } }");
+    yt.check("written index retains bounds check", written.contains("y_oob"), written);
+    let fused = listing("def sum(xs: [long]) { xs.filter(x => x % 2 == 0).map(x => x*x).reduce((s,x) => s+x, 0) }");
+    yt.check("scalar fold has no intermediate arrays, closure calls or bounds traps",
+        !fused.contains("call y_alloc") && !fused.contains("y_arr_push") && !fused.contains("call *") && !fused.contains("y_oob"), fused);
+    let array = listing("def copy(xs: [long]) { xs.filter(x => x > 0).map((x,i) => x+i) }");
+    yt.check("only the final output is appended to", array.count("call y_arr_push") == 1, array);
+    fs.remove_all(d)
+}
+
 // The two goals preserve behavior, apply to packed and source std units, and
 // produce identical code through the generated seed and the native compiler.
 def optimization_modes() -> void {
@@ -854,6 +882,7 @@ def cases() -> [yt.Case] {
     foreach (p in SELF_HOSTED) { cs += yt.case_of(s, p, () => self_hosted(p)); };
     cs += yt.case_of(s, "ysh", ysh);
     cs += yt.case_of(s, "lint fix safety", lint_fix_safety);
+    cs += yt.case_of(s, "optimization IR", optimization_ir);
     cs += yt.case_of(s, "optimization modes", optimization_modes);
     cs += yt.case_of(s, "hosted configuration example", hosted_config);
     cs += yt.case_of(s, "Paint example", paint_example);

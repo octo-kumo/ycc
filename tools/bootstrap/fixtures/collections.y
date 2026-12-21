@@ -28,3 +28,11 @@ print(text.count("aa"), text.replace("aa", "b"));
 print(text.count(""), text.replace("", "z"));
 print("a\nb\n".count("\n"), "abcabc".replace("abc", "x"));
 print(text.count("z"), text.replace("a", ""));
+
+let groups: {str => [str]} = {};
+print("choice" in groups);
+groups["choice"] = ["first"];
+print("choice" in groups, "missing" in groups);
+let counts: {long => long} = {};
+counts[42] = 0;
+print(42 in counts, 0 in counts);

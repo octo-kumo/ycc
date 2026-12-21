@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // obf_vm.y -- the bytecode VM layer of --ob.
 //
 // A selected leaf function is replaced by a native wrapper that builds a VM
@@ -1382,17 +1383,26 @@ def interp_text() -> str {
         // so the dispatch chain is not a list of recognizable constants.
         let tab = idisp() + "_tab";
         out += "    lea " + tab + "(%rip), %r10\n";
-        out += "    mov (%r10,%rax,8), %r10\n";
+        if (hard.enabled(hard.PIE)) {
+            out += "    movslq (%r10,%rax,4), %rax\n    add %rax, %r10\n";
+        } else { out += "    mov (%r10,%rax,8), %r10\n"; }
         out += "    jmp *%r10\n";
         let o = sem_order();
-        for k in 0..S_COUNT { out += handler(o[k]); };
+        for k in 0..S_COUNT {
+            let h = handler(o[k]);
+            if (hard.enabled(hard.CET)) { h = h.replace(ih(o[k]) + ":\n", ih(o[k]) + ":\n    endbr64\n"); }
+            out += h;
+        }
         out += iepi() + ":\n    pop %r15\n    pop %r14\n    pop %r13\n    pop %r12\n    pop %rbx\n    ret\n";
-        out += ibad() + ":\n    jmp " + iepi() + "\n";
+        out += ibad() + ":\n" + (hard.enabled(hard.CET) ? "    endbr64\n" : "") + "    jmp " + iepi() + "\n";
         let slots: [str] = [];
         for i in 0..256 { slots += ibad(); };
         for s in 0..S_COUNT { slots[opcode(s)] = ih(s); };
         out += ".section .rodata\n.align 8\n" + tab + ":\n";
-        for i in 0..256 { out += ".quad " + slots[i] + "\n"; };
+        for i in 0..256 {
+            if (hard.enabled(hard.PIE)) { out += ".long " + slots[i] + "-" + tab + "\n"; }
+            else { out += ".quad " + slots[i] + "\n"; }
+        }
         out += ".text\n";
         out
     }

@@ -4,6 +4,12 @@ What each `./ytest` suite pins. `make test` runs the 15 fast suites, `make
 test-slow` the 16 slow suites, `make test-all` all 31; the workflow and the
 suites run by hand are in `AGENTS.md` ("Tests").
 
+Run `make harden-test` on Linux x86-64 with Python 3 and binutils. It checks
+the native hardening presets, project cache isolation, ELF and PE permissions,
+sealed and packed launchers, live mappings, overflow traps and threaded GC.
+GDB adds fault injection for canaries and closure checks. QEMU adds AArch64
+execution. Run `make pe-test pe-cycc` separately on the Windows guest.
+
 | suite | what it pins |
 |---|---|
 | port | every `test/y/**.y` compiles to identical bytes under `cycc` and the reference, with the same warnings |

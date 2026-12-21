@@ -27,7 +27,9 @@ foreach (mode in ["size", "speed"]) {
     require(optpass.optimize(jump + loc + label + ret, mode) == loc + label + ret, "fallthrough across locations");
     require(optpass.optimize(jump + imm + label + ret, mode) == label + ret, "dead code then fallthrough");
     require(optpass.optimize(ret + imm + raw + ret, mode) == ret + raw + ret, "raw text is a barrier");
-    let z = optpass.optimize(zero + loc + cmp + ret, mode);
+    let original = zero + loc + cmp + ret;
+    let z = optpass.optimize(original, mode);
+    require(original == zero + loc + cmp + ret, "optimization preserves the unit body");
     require(z[0] == wir.F_XOR_R_R && z[2] == 32 && z[4] == 32, "shared zero idiom");
     require(z[8:] == loc + cmp + ret, "zero idiom retains locations");
     let flags = optpass.optimize(cmp + zero + jz + ret, mode);
@@ -66,4 +68,8 @@ let back = [wir.F_MOV_R_R, wir.R_RCX, 64, wir.R_RAX, 64, 0, 0, 0];
 require(optpass.optimize(forward + loc + back + ret, "size") == forward + loc + ret, "redundant copy");
 require(optpass.optimize(forward + label + back + ret, "size") == forward + label + back + ret,
     "a branch may enter before the second move");
+let both = zero + loc + cmp + imm + loc + zero + cmp + ret;
+let xor = [wir.F_XOR_R_R, wir.R_RAX, 32, wir.R_RAX, 32, 0, 0, 0];
+require(optpass.optimize(both, "size") == xor + loc + cmp + small[:16] + loc + xor + cmp + ret,
+    "retain in-place rewrites on both sides of an expansion");
 print("optimizations: OK");

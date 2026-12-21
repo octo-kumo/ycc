@@ -101,7 +101,8 @@ def census() -> [long] {
         let go = true;
         while (go && p < end) {
             let h = rd(p);
-            let size = h & -8;
+            // The upper 16 bits may contain the hardened allocator's tag.
+            let size = h & 0x0000fffffffffff8;
             if (h == 0 || size < 16 || p + size > end) {
                 go = false;
             } else {

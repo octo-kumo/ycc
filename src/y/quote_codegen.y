@@ -8,8 +8,8 @@ def mq_name(name: str) -> str { "q.prefix + " + mq_string(name) };
 def mq_leaf(kind: str, value: str) -> str { mq_node(kind, ", v: " + mq_string(value)) };
 def mq_var(name: str) -> str { mq_node("id", ", v: " + mq_name(name)) };
 def mq_block(nodes: [str]) -> str { mq_node("block", ", stmts: [" + join(nodes, ", ") + "]") };
-def mq_decl(name: str, typ: str, value: str) -> str {
-    mq_node("decl", ", kind: \"let\", name: " + mq_name(name) + ", typ: " + typ + ", v: " + value + ", nline: q.line, ncol: q.col")
+def mq_decl(name: str, typ: str, value: str, kind: str = "let") -> str {
+    mq_node("decl", ", kind: " + mq_string(kind) + ", name: " + mq_name(name) + ", typ: " + typ + ", v: " + value + ", nline: q.line, ncol: q.col")
 };
 def mq_set(name: str, value: str) -> str { mq_node("assign", ", name: " + mq_name(name) + ", v: " + value) };
 def mq_bin(op: str, l: str, r: str) -> str { mq_node("bin", ", op: " + mq_string(op) + ", l: " + l + ", r: " + r) };

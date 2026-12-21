@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // elf.y — minimal ELF64 writer for ycc output.
 
 import elfenc from "./enc64.y";
@@ -14,7 +15,7 @@ def elf_page() -> long { if (target_is_aarch64()) { 65536 } else { 4096 } };
 // image starts its code on a page boundary, so the stub's labels and the
 // encrypted range are page-aligned in memory as well as in the section.
 def elf_code_off(bss_len: long, sealed: bool = false) -> long {
-    if (sealed) { elf_page() }
+    if (sealed || hard.enabled(hard.NX | hard.CET | hard.RELRO | hard.HEAP)) { elf_page() }
     else if (bss_len > 0) { 176 } else { 120 }
 };
 
@@ -39,6 +40,19 @@ def elf_bss_from_ro(code_len: long, ro_len: long) -> long {
     elf_mem_code(code_len, ro_len) + elf_page() - code_len
 };
 
+def elf_base() -> long { hard.enabled(hard.PIE) ? 0 : 4194304 };
+
+def phdr(out: [byte], kind: long, flags: long, off: long, addr: long, size: long, mem: long, align: long) -> void {
+    push_le32(out, kind);
+    push_le32(out, flags);
+    push_le64(out, off);
+    push_le64(out, addr);
+    push_le64(out, addr);
+    push_le64(out, size);
+    push_le64(out, mem);
+    push_le64(out, align);
+};
+
 // Compiler role: serialize the final image as an ELF64 executable.
 //
 // Implementation note: without -g this writes program headers but no section
@@ -46,16 +60,19 @@ def elf_bss_from_ro(code_len: long, ro_len: long) -> long {
 def elf_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, syms: [ElfSym], dsecs: [ElfSec],
         sealed: bool = false) -> [byte] {
     let code_off = elf_code_off(bss_len, sealed);
-    let base = 4194304;
+    let base = elf_base();
     let out: [byte] = [];
     let codesz = len(code);
     let ro_len = len(rodata);
     // What the file holds and what the loader maps. The difference is the
     // last page's zero-fill (elf_mem_code), and it is what the kernel used to
     // be handed as 7,727 literal zero bytes.
-    let filesz = code_off + codesz + ro_len + 8;
+    let split = hard.enabled(hard.NX);
+    let cet = hard.enabled(hard.CET);
+    let ro_off = code_off + hard.ro_offset(codesz);
+    let filesz = ro_off + ro_len + 8;
     let memsz = if (target_is_aarch64()) { filesz } else { elf_memsz(filesz) };
-    let bss_vaddr = base + elf_mem_code(codesz, ro_len) + elf_page();
+    let bss_vaddr = base + elf_mem_code(hard.ro_offset(codesz), ro_len) + elf_page();
     let entry = base + code_off + entry_off;
     // the .bss address is computed once, here, and handed down: the plain and
     // the -g build must not each have their own formula for it.
@@ -63,7 +80,7 @@ def elf_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, syms
     // EHDR
     let header: [byte] = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     out = push_bytes(out, header);
-    out = push_le16(out, 2);
+    out = push_le16(out, hard.enabled(hard.PIE) ? 3 : 2);
     out = push_le16(out, if (target_is_aarch64()) { 183 } else { 62 });
     out = push_le32(out, 1);
     out = push_le64(out, entry);
@@ -74,31 +91,36 @@ def elf_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, syms
     out = push_le16(out, 56);
     let phnum = 1;
     if (bss_len > 0) { phnum = 2; }
+    if (split) { phnum += 3; }
+    if (cet) { phnum += 2; }
     out = push_le16(out, phnum);
     out = dbg.shnum > 0 ? push_le16(out, 64) : push_le16(out, 0);
     out = push_le16(out, dbg.shnum);
     out = push_le16(out, dbg.shstrndx);
-    // PHDR: PT_LOAD, R+E
-    out = push_le32(out, 1);
-    out = push_le32(out, 5);
-    out = push_le64(out, 0);
-    out = push_le64(out, base);
-    out = push_le64(out, base);
-    out = push_le64(out, filesz);   // p_filesz: the bytes this file holds
-    out = push_le64(out, memsz);    // p_memsz: what is mapped, zero-filled
-    out = push_le64(out, elf_page());
+    let page = elf_page();
+    if (split) {
+        phdr(out, 1, 4, 0, base, page, page, page);
+        phdr(out, 1, 5, code_off, base + code_off, codesz, codesz, page);
+        phdr(out, 1, 4, ro_off, base + ro_off, ro_len + 8, ro_len + 8, page);
+    } else {
+        phdr(out, 1, 5, 0, base, filesz, memsz, page);
+    }
     if (bss_len > 0) {
-        out = push_le32(out, 1);
-        out = push_le32(out, 6);
-        out = push_le64(out, dbg.bss_foff);
-        out = push_le64(out, bss_vaddr);
-        out = push_le64(out, bss_vaddr);
-        out = push_le64(out, dbg.bss_fsz);
-        out = push_le64(out, code_off + bss_len);
-        out = push_le64(out, elf_page());
+        phdr(out, 1, 6, dbg.bss_foff, bss_vaddr, dbg.bss_fsz, code_off + bss_len, page);
+    }
+    if (split) { phdr(out, 0x6474e551, 6, 0, 0, 0, 0, 16); }
+    if (cet) {
+        let note = 64 + 56 * phnum;
+        phdr(out, 0x6474e553, 4, note, base + note, 32, 32, 8);
+        phdr(out, 4, 4, note, base + note, 32, 32, 8);
+        // NT_GNU_PROPERTY_TYPE_0, one aligned FEATURE_1_AND descriptor.
+        let kind = target_is_aarch64() ? 0xc0000000 : 0xc0000002;
+        let flags = target_is_aarch64() || hard.shadow_stack ? 3 : 1;
+        for word in [4, 16, 5, 0x00554e47, kind, 4, flags, 0] { push_le32(out, word); }
     }
     if (len(out) < code_off) { out = push_zeros(out, code_off - len(out)); };
     out = push_bytes(out, code);
+    out = push_zeros(out, ro_off - len(out));
     out = push_bytes(out, rodata);
     let trailer: [byte] = [0, 0, 0, 0, 0, 0, 0, 0];
     out = push_bytes(out, trailer);
@@ -111,8 +133,8 @@ def elf_debug(code_off: long, codesz: long, ro_len: long, filesz: long, bss_vadd
         let none_b: [byte] = [];
         { bytes: none_b, shoff: 0, shnum: 0, shstrndx: 0, bss_foff: 0, bss_fsz: 0 }
     } else {
-        let base = 4194304;
-        let ro_off = code_off + codesz;
+        let base = elf_base();
+        let ro_off = code_off + hard.ro_offset(codesz);
         // where the labels put the .bss (see the R+W PHDR in elf_build):
         // bss_vaddr already holds the base, and adding it again put every -g
         // .bss symbol 4 MiB away from its object
@@ -284,5 +306,5 @@ def push_le64(out: [byte], v: long) -> [byte] {
     out
 };
 
-export { elf_build, elf_code_off, elf_bss_from_ro, ElfSec, ElfSym, push_bytes, push_le16, push_le32,
+export { elf_base, elf_build, elf_code_off, elf_bss_from_ro, ElfSec, ElfSym, push_bytes, push_le16, push_le32,
     push_le64, push_zeros };

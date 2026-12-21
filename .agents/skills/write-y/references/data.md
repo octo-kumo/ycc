@@ -46,6 +46,7 @@ print(c.heap_pop<long>(h))
 
 ## Numbers
 
+- `math.min`, `math.max`, `math.abs` and `math.clamp` use the same promotion rules as the prelude. Select a callback with matching inputs and result, all `long`, `u64`, `float` or `bigint`.
 - `math.add_checked(a,b)` → long? (none on overflow), also sub/mul and `_saturating` variants. `gcd`, `lcm`, `isqrt`, `popcount`. Floats → `math.pi`, `sqrt`, `hypot`, `sin`, `cos`, `atan2(y,x)`, `exp`, `log`, `pow(x,y)`, `floor`, `ceil`, `round`, `is_finite`, `is_nan`. [float] → `fsum`, `fmean`, `fvariance`, `fdot(a,b)`.
 - `bigint.from_bytes_be(b)`, `to_bytes_be(x,n)` (low n magnitude bytes), `byte_len(x)`. Reproducible randomness via `let r = random.seeded(42);`, `random.below(r,n)` excludes n, `range(r,lo,hi)` includes hi, `chance(r,pct)` → bool.
 

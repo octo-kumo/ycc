@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // AArch64 lowering of the shared machine IR. The Y stack convention and value
 // layouts stay identical to packed units; x28 is its byte-addressed stack.
 // x16..x27 and x30 belong to lowering. Linux sees a separate aligned SP.
@@ -11,7 +12,10 @@ type A64Code = { bytes: [byte], fix: [Fixup], err: str };
 let a64_signals = false;
 def set_signals(on: bool) -> void { a64_signals = on; };
 def a64_sync_sp(c: A64Code) -> A64Code {
-    if (!a64_signals) { return c; };
+    if (!a64_signals) { return c; }
+    a64_stack_sp(c)
+};
+def a64_stack_sp(c: A64Code) -> A64Code {
     c = a64_imm(c, 27, 15);
     c = a64_word(c, 0x8a3b039b); // bic x27, x28, x27
     c = a64_word(c, 0xd104037b); // sub x27, x27, #256
@@ -48,6 +52,11 @@ def a64_imm(c: A64Code, d: long, v: long) -> A64Code {
     c
 };
 def a64_addr(c: A64Code, d: long, name: str) -> A64Code {
+    if (hard.enabled(hard.PIE)) {
+        c.fix += { off: len(c.bytes), kind: "a64adrp", lbl: name, lbl2: "" };
+        c = a64_word(c, 0x90000000 | d);
+        return a64_word(c, 0x91000000 | (d << 5) | d);
+    }
     c.fix += { off: len(c.bytes), kind: "a64addr", lbl: name, lbl2: "" };
     c = a64_word(c, 0xd2800000 | d);
     for i in 1..4 { c = a64_word(c, 0xf2800000 | (i << 21) | d); };
@@ -173,6 +182,12 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
         c = a64_mov(c, 7, 0);
         c = a64_mov(c, 6, 1);
         c = a64_addr(c, 16, "y_obf_restorer");
+        if (hard.enabled(hard.CET)) {
+            c = a64_mov(c, 30, 16);
+            c = a64_stack_sp(c);
+            c = a64_word(c, 0xd503233f);
+            c = a64_mov(c, 16, 30);
+        }
         c = a64_word(c, 0xf81f8f90);
         return a64_sync_sp(c);
     };
@@ -208,14 +223,20 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
     if (mn == "syscall") { return a64_branch(c, "y_a64_syscall", true); };
     if (mn == "nop" || mn == "pause") { return a64_word(c, 0xd503201f); };
     if (mn == "ud2" || mn == "int3") { return a64_word(c, 0xd4200000); };
+    if (mn == "endbr64") { return a64_word(c, 0xd50324df); } // bti jc (br and blr)
     if (mn == "ret") {
         c = a64_word(c, 0xf8408790); // ldr x16, [x28], #8
+        if (hard.enabled(hard.CET)) {
+            c = a64_mov(c, 30, 16);
+            c = a64_stack_sp(c);
+            c = a64_word(c, 0xd50323bf); // autiasp at the pre-call Y stack depth
+        }
         if (n > 0) {
             c = a64_imm(c, 17, ops[0].v);
             c = a64_word(c, 0x8b11039c);
         };
         c = a64_sync_sp(c);
-        return a64_word(c, 0xd61f0200);
+        return a64_word(c, hard.enabled(hard.CET) ? 0xd65f03c0 : 0xd61f0200);
     };
     if (mn == "push") {
         c = a64_load(c, ops[0], 16, 64);
@@ -230,8 +251,15 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
     if (mn == "call") {
         if (ops[0].name == "y_a64_raw_syscall") { return a64_branch(c, "y_a64_raw_syscall", true); };
         if (ops[0].k == K.ind) { c = a64_mov(c, 20, a64_reg(ops[0].n)); };
-        c = a64_word(c, if (a64_signals) { 0x100000f0 } else { 0x10000070 }); // adr x16, return PC
-        c = a64_word(c, 0xf81f8f90);
+        if (hard.enabled(hard.CET)) {
+            c = a64_stack_sp(c);
+            c = a64_word(c, a64_signals ? 0x1000011e : 0x1000009e); // adr x30, return PC
+            c = a64_word(c, 0xd503233f); // paciasp
+            c = a64_word(c, 0xf81f8f9e); // str x30, [x28, #-8]!
+        } else {
+            c = a64_word(c, if (a64_signals) { 0x100000f0 } else { 0x10000070 }); // adr x16, return PC
+            c = a64_word(c, 0xf81f8f90);
+        }
         c = a64_sync_sp(c);
         if (ops[0].k == K.ind) { return a64_word(c, 0xd61f0280); };
         return a64_branch(c, ops[0].name, false);
@@ -347,10 +375,19 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
         else if (mn == "xor") { op = 0xca000000; }
         else { op = 0x9b007c00; };
         if (size <= 32) { op &= 0x7fffffff; };
+        let wide = mn == "imul" && size == 64 && hard.enabled(hard.OVERFLOW);
+        if (wide) { c = a64_word(c, 0x9b507e91); } // smulh x17, x20, x16
         c = a64_word(c, op | (16 << 16) | (20 << 5) | 20);
         if (mn in ["or", "xor", "imul"]) {
             c = a64_word(c, (if (size <= 32) { 0x6a14029f } else { 0xea14029f }));
         };
+        if (wide) {
+            // V iff the high half differs from the sign extension of the low half.
+            c = a64_word(c, 0xeb94fe3f); // cmp x17, x20, asr #63
+            c = a64_word(c, 0x9a9f07f1); // cset x17, ne
+            c = a64_word(c, 0xd3648e31); // lsl x17, x17, #28
+            c = a64_word(c, 0xd51b4211); // msr nzcv, x17
+        }
         c = a64_mov(c, 25, 20);
         if (mn == "add") { c = a64_carry(c, 2); }
         else if (mn in ["sub", "cmp", "cmpq", "cmpb"]) { c = a64_carry(c, 3); }

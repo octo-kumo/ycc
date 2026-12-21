@@ -169,8 +169,13 @@ a unique name.
 [`rename.rename_program_x`](../../src/y/rename.y#L809) walks scopes once, gives
 each definition a name like `x$7`, rewrites every reference to that binding,
 resolves type aliases, drops `type` declarations that are no longer needed, and
-fills in default arguments at call sites. The checker and emitter can then use a
-flat name space and never re-implement lexical scope.
+fills in default arguments at unambiguous call sites. For overloads it keeps
+the candidates and their parameter names together until type checking.
+
+The renamer follows record parent edges after hoisting aliases. It merges
+fields before resolving recursive references, then checks duplicate fields
+for equal type and optionality. Generic constraints are checked against the
+resolved aliases of each specialization.
 
 Read: [`rename.y`](../../src/y/rename.y), and run
 `./ycc --dump=renamed file.y`.
@@ -184,8 +189,20 @@ of `Diag` errors and the checker's final binding table.
 first collects top-level signatures so mutual recursion works, then checks the
 program against those signatures. The checker is also where `none`, option
 narrowing, array homogeneity, record exactness, pointer rules and the
-`const`/place rules are enforced. It does not rewrite the tree; later phases ask
-the checker for types through `bind_type`/`expr_type`.
+`const`/place rules are enforced. Later phases ask the checker for types
+through `bind_type` and `expr_type`.
+
+[`generics.y`](../../src/y/generics.y) proposes specializations for generic
+overloads. The checker ranks the candidates, binds the winning argument
+list and rewrites each call or reference to one function. Only selected
+generic bodies and their dependencies survive. Array callback inputs come
+from the receiver, the optional index and the reduction seed. A typed
+function parameter can also supply callback inputs. Specializations share
+source locations, so the inferred return table also distinguishes each
+function's omitted return annotation by identity. Numeric helpers follow the
+same path after arithmetic promotion selects the comparison type. Their
+implementations have ordinary function signatures by the time the emitter
+sees them.
 
 Read: [`types.y`](../../src/y/types.y), and run
 `./ycc --dump=types file.y`.
@@ -200,6 +217,13 @@ inside an explicit `region` can escape it and wraps eligible loop bodies
 automatically. [`lifetime.life_analyze`](../../src/y/lifetime.y#L355) proves that
 repeated allocations can be reclaimed; with `--gc=never` (the default), an
 unproved reclamation is an error rather than a leak.
+
+The emitter also asks `escape.frame_locals` which literal bindings stay
+inside their declaring block. A direct element or field access and a direct
+closure call can use frame storage. Publishing the object, borrowing its
+address, capturing it or resizing an array prevents promotion. The emitter
+caps stack storage at 512 bytes per object and 1024 bytes per function.
+Shared capture cells retain their own lifetime.
 
 Read: the comments at the top of [`escape.y`](../../src/y/escape.y) and
 [`lifetime.y`](../../src/y/lifetime.y). This is the phase most readers should
@@ -234,6 +258,13 @@ collects globals, fixes return types, then calls
 emission goes through the generated dispatch in
 [`src/y/native_dispatch.y`](../../src/y/native_dispatch.y): check the node's `k`,
 cast to its exact shape, call `gen_bin`, `gen_call`, `gen_if`, and so on.
+
+For a nonnegative range ending at `len(xs)` or `xs.length`, `range_bound`
+checks index writes and possible changes to the receiver, including calls
+through aliases. `check_index` uses the proof only within the loop.
+`array_fused` lowers compatible scalar map, filter and reduce stages to a
+single traversal. It accepts simple expressions whose evaluation can be
+interleaved safely. Other callbacks use the ordinary method lowering.
 
 The IR is built by [`src/y/ir.y`](../../src/y/ir.y): every item is a form id plus
 seven operand words. The schema in

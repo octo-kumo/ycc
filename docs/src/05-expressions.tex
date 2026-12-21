@@ -114,16 +114,17 @@ lexicographically; \ic{==} compares contents.
 
 \subsection{Appending}
 \label{sec:str-append}
-\ic{s += t} means \ic{s = s + t}, but a loop of
-appends is linear, not quadratic: when \ic{s} is a variable whose
-address is never taken and that no closure captures, and \ic{s} still
-holds the string its own previous \ic{+=} built, the bytes of \ic{t} are
-written in place behind it (the buffer doubles when full). Any other
-use of \ic{s} --- a read, a copy into another binding, an element or
-argument --- ends that ownership, and the next append copies once, so
-an append never changes a string that anything else can see. Building
-a string with \ic{+=} costs amortized $O(1)$ per appended byte, like
-pushing onto an array.
+\ic{s += t} has the same result as \ic{s = s + t}. When the result
+is discarded, a variable can keep the buffer built by a previous append.
+This includes an append at the end of a discarded \ic{if} arm.
+The variable must have no address taken and no closure capturing it.
+The buffer doubles when full, giving amortized $O(1)$ cost per appended byte.
+
+Reading \ic{len(s)} or \ic{s.length} preserves the buffer for the next
+append. Saving the string in another binding, storing it in a collection
+or passing it as an argument ends ownership. The next append copies the
+bytes so that earlier values stay unchanged. Using the result of
+\ic{s += t} also makes that append copy the string.
 
 \subsection{Assignment}
 \label{sec:assignment}

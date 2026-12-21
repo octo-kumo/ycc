@@ -16,11 +16,10 @@
 // the emitter drops even without a `;`), and the same value-used append
 // outside a loop.
 //
-// A global, and the ledger's shape: the append is the value of an if arm
-// inside a loop, where one missing `;` turns 120 KB of output into 1.2 GB.
+// A discarded if arm can extend the global in place even without a trailing `;`.
 let out = "";
 let i = 0;
-while (i < 3) { out += "abcdefgh"; if (i % 2 == 0) { out += "ijklmnop" }; i = i + 1 }; // expect-warning: this `+=` on a string copies the whole string, so a loop of them is quadratic -- add a `;` if nothing reads the value
+while (i < 3) { out += "abcdefgh"; if (i % 2 == 0) { out += "ijklmnop" }; i = i + 1 };
 print(len(out));
 
 // a local inside a def, with the value wanted, in a loop of its own
@@ -29,7 +28,7 @@ def wanted(n: long) -> str {
     let i = 0;
     while (i < n) {
         let u = { s += "ab" }; // expect-warning: this `+=` on a string copies the whole string, so a loop of them is quadratic -- add a `;` if nothing reads the value
-        if (n > 1 && u == "") { s += "!" }; // expect-warning: this `+=` on a string copies the whole string, so a loop of them is quadratic -- add a `;` if nothing reads the value
+        if (n > 1 && u == "") { s += "!" };
         i = i + 1
     };
     s

@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // obfuscate.y -- opt-in, behaviour-preserving obfuscation of emitted bodies.
 //
 // The pass runs at final link, after optimize.cleanup has done its work (a
@@ -156,7 +157,7 @@ def is_jcc(f: long) -> bool {
         || f == insn.F_JLE_L || f == insn.F_JL_L || f == insn.F_JG_L
         || f == insn.F_JB_L || f == insn.F_JNS_L || f == insn.F_JAE_L
         || f == insn.F_JP_L || f == insn.F_JBE_L || f == insn.F_JA_L
-        || f == insn.F_JNP_L
+        || f == insn.F_JNP_L || f == insn.F_JO_L
 };
 
 def is_setcc(f: long) -> bool {
@@ -477,7 +478,7 @@ def opaque(ir: [long], name: str, txt: [str]) -> [long] {
         let n = 0;
         while (at < len(ir)) {
             let f = ir[at];
-            let guarded = f != insn.IR_LABEL && f != insn.IR_TEXT
+            let guarded = f != insn.IR_LABEL && f != insn.IR_TEXT && f != insn.F_ENDBR64
                 && f != insn.F_RET && f != insn.F_RET_I
                 && f != insn.F_JMP_L && f != insn.F_JMP_IND
                 && !reads_flags(f)
@@ -851,7 +852,8 @@ def substitute(ir: [long], out: [long], at: long) -> SubRes {
 def transform(ir: [long], txt: [str], name: str) -> ObfResult {
     obf_body_rng = mix64(obf_run_seed ^ str_hash(name) ^ 0xB0D1E5);
     obf_counts.bodies += 1;
-    let body = frame_shift(ir, name, txt);
+    // Frame layout, probe sizes and checked arithmetic flags are fixed.
+    let body = hard.enabled(hard.CLASH | hard.CANARY) ? ir : frame_shift(ir, name, txt);
     let out: [long] = [];
     let at = 0;
     while (at < len(body)) {
@@ -872,12 +874,14 @@ def transform(ir: [long], txt: [str], name: str) -> ObfResult {
         };
         at += insn.IR_W;
     };
-    out = indirect(out, name);
+    if (!hard.enabled(hard.CET | hard.CFI | hard.CLASH)) { out = indirect(out, name); }
     if (flatten_on()) {
         out = flatten(out, name, txt);
     } else {
         out = shuffle(out, name, txt);
     };
+    // Opaque blocks and junk bytes can invalidate Win64 unwind offsets.
+    if (target_is_windows() && hard.mask != 0) { return { ir: out, txt: txt }; }
     out = opaque(out, name, txt);
     junk_jumps(out, txt, name)
 };

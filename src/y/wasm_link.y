@@ -239,13 +239,9 @@ def wp_ir_part(ir: [long], txt: [str], fno: long) -> void {
             wp_textline(line, wp_lno);
         } else {
             let fo = insn.ir_form(f);
-            let kinds = fo.kinds;
-            let ops: [Operand] = [];
-            let wp = at + 1;
-            for ki in 0..len(kinds) {
-                ops += asm.ir_operand(ir, wp, kinds[ki]);
-                wp = wp + insn.ir_kind_words(kinds[ki]);
-            };
+            // Web lowering retains each instruction's operands for later passes.
+            let ops = asm.ir_operands(f);
+            asm.ir_decode(ir, at, fo.kinds, ops);
             wp_lno++;
             wp_ins(fo.mn, ops, wp_where());
         };

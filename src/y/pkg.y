@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // pkg.y -- packages: what `ycc build` builds (ycc.y build_project). A
 
 import hostos from "./host_linux.y";
@@ -14,7 +15,7 @@ import process;
 type PkEnt = { tab: str, n: long, key: str, line: long, k: long, s: str, keys: [str], items: [str] };
 type PkDep = { name: str, path: str, git: str, rev: str };
 type PkBin = { name: str, path: str };
-type PkMan = { file: str, name: str, lib: str, roots: [str], bins: [PkBin], deps: [PkDep], subsystem: str, gc: str,
+type PkMan = { file: str, name: str, lib: str, roots: [str], bins: [PkBin], deps: [PkDep], subsystem: str, gc: str, harden: str,
     defines: [str], web: [str],
     obf: str, obf_seed: str, obf_map: str };
 type PkPin = { commit: str, tree: str };
@@ -22,7 +23,7 @@ type PkLock = { name: str, git: str, rev: str, pin: PkPin };
 type PkNode = { name: str, dir: str, lib: str, roots: [str], deps: [str], git: str, rev: str, pin: PkPin };
 type PkDecl = { name: str, src: str, by: str, dep: PkDep, fdir: str };
 type PkSt = { root: str, rdir: str, decls: [PkDecl], didx: NameIx, done: NameIx, stack: [str], nodes: [PkNode], lock: [PkLock], locked: bool, offline: bool };
-type PkGraph = { dir: str, name: str, lib: str, roots: [str], bins: [PkBin], deps: [str], pkgs: [PkNode], subsystem: str, gc: str,
+type PkGraph = { dir: str, name: str, lib: str, roots: [str], bins: [PkBin], deps: [str], pkgs: [PkNode], subsystem: str, gc: str, harden: str,
     defines: [str], web: [str],
     obf: str, obf_seed: str, obf_map: str };
 // A git dependency's checkout and the commit it holds (pk_git_dir); a
@@ -555,7 +556,7 @@ def pk_manifest(dir: str) -> PkMan {
     let ents = pk_toml(unwrap(txt), file);
     let bins: [PkBin] = [];
     let deps: [PkDep] = [];
-    let m = { file: file, name: "", lib: "", roots: pk_nostrs(), bins: bins, deps: deps, subsystem: "", gc: "",
+    let m = { file: file, name: "", lib: "", roots: pk_nostrs(), bins: bins, deps: deps, subsystem: "", gc: "", harden: "",
         defines: pk_nostrs(), web: pk_nostrs(),
         obf: "", obf_seed: "", obf_map: "" };
     ents.foreach((e) => {
@@ -610,6 +611,9 @@ def pk_man_package(m: PkMan, e: PkEnt, at: str) -> void {
         let v = pk_want_str(e, at);
         if (v != "console" && v != "gui") { pk_die(at + "subsystem must be \"console\" or \"gui\", got '" + v + "'"); }
         m.subsystem = v;
+    } else if (key == "harden") {
+        m.harden = pk_want_str(e, at);
+        hard.parse(m.harden);
     } else if (key == "gc") {
         let mode = pk_want_str(e, at);
         if (mode != "never" && mode != "auto" && mode != "always" && mode != "stress") {
@@ -720,7 +724,7 @@ def pk_load(dir: str, locked: bool, offline: bool) -> PkGraph {
         bins += { name: b.name, path: pk_join(dir, b.path) };
         i++;
     };
-    { dir: dir, name: m.name, lib: lib, roots: roots, bins: bins, deps: pk_dep_names(ds), pkgs: st.nodes, subsystem: m.subsystem, gc: m.gc,
+    { dir: dir, name: m.name, lib: lib, roots: roots, bins: bins, deps: pk_dep_names(ds), pkgs: st.nodes, subsystem: m.subsystem, gc: m.gc, harden: m.harden,
         defines: m.defines, web: m.web,
         obf: m.obf, obf_seed: m.obf_seed, obf_map: m.obf_map }
 };

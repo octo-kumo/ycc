@@ -1,3 +1,4 @@
+import hard from "./harden.y";
 // asm.y — assemble the shared machine IR to x86-64 or AArch64.
 
 import hostos from "./host_linux.y";
@@ -590,6 +591,9 @@ def asm_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> AsmOutI 
     // Pass 1: every piece turned into items, in order -- the text parts a line
     // at a time, an IR part item by item.
     let st = asm_ir_st(0, [0, 0, 0], [], [], "", 0);
+    let operands: [[Operand]] = [];
+    for f in 0..insn.ir_nforms() { operands += ir_operands(f); };
+    let buf = enc.scratch();
     let err = "";
     pi = 0;
     while (pi < len(segs)) {
@@ -600,7 +604,7 @@ def asm_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> AsmOutI 
             if (len(sg.ir) > 0) {
                 let r = asm_ir_items(sg.ir, sg.txt, sg.fno, sg.loc, st.sec,
                     st.offs, st.items, st.labels, st.err,
-                    st.lno + 1);
+                    st.lno + 1, operands, buf);
                 st = asm_ir_st(r.sec, r.offs, r.items, r.labels, r.err, r.lno);
             } else {
                 let lines = sg.lines;
@@ -683,6 +687,13 @@ def asm_render_a64(items: [AsmItem], labels: [AsmLabel]) -> str {
                     if (fx.kind == "a64branch") {
                         out += (if ((it.bytes[at + 3] & 128) != 0) { "bl " } else { "b " }) + fx.lbl + "\n";
                         at += 4;
+                    } else if (fx.kind == "a64adrp") {
+                        let r = "x" + (it.bytes[at] & 31) as str;
+                        out += "adrp " + r + ", " + fx.lbl + "\nadd " + r + ", " + r + ", :lo12:" + fx.lbl + "\n";
+                        at += 8;
+                    } else if (fx.kind == "diff32" || fx.kind == "diff64") {
+                        out += (fx.kind == "diff32" ? ".long " : ".quad ") + fx.lbl + "-" + fx.lbl2 + "\n";
+                        at += fx.kind == "diff32" ? 4 : 8;
                     } else if (fx.kind == "a64addr" || fx.kind == "a64diff") {
                         let reg = (it.bytes[at] & 31) as str;
                         for k in 0..4 {
@@ -916,6 +927,15 @@ def asm_directive(line: str, lno: long, sec: long, offs: [long]) -> AsmContent {
         asm_strdata(line, lno, sec, offs, rest, false)
     } else if (dir == ".section") {
         asm_section(line, lno, sec, offs, rest)
+    } else if ((dir == ".quad" || dir == ".long") && index_of(rest, "-") > 0) {
+        let dash = index_of(rest, "-");
+        let size = dir == ".quad" ? 8 : 4;
+        let fx = fixup(0, size == 8 ? "diff64" : "diff32", trim(rest[:dash]), trim(rest[dash + 1:]));
+        let data: [byte] = [0,0,0,0,0,0,0,0];
+        let item: AsmItem = { sec: sec, off: offs[sec], len: size, kind: "data",
+            bytes: data[:size], fix: [fx], br: -1 };
+        offs[sec] += size;
+        { err: "", sec: sec, offs: offs, item: item }
     } else if (dir == ".quad") {
         asm_quad(line, lno, sec, offs, rest)
     } else if (dir == ".byte") {
@@ -1171,49 +1191,62 @@ def asm_a64_encode(mn: str, ops: [Operand], where: str, sec: long, offs: [long])
     let blen = len(r.bytes);
     let item: AsmItem = { sec: sec, off: offs[sec], len: blen, kind: "insn", bytes: r.bytes, fix: r.fix, br: -1 };
     offs[sec] += blen;
-    { err: if (r.err == "") { "" } else { where + ": " + r.err }, sec: sec, offs: offs, item: item }
+    { err: if (r.err == "" || where == "") { r.err } else { where + ": " + r.err }, sec: sec, offs: offs, item: item }
 };
 
 // ── the IR path: the emitter's items ─────────────────────────────────────
 
-// One operand of kind `k` at word `wp`, as the encoder's Operand: the same
-// shape parse_operand builds for the same instruction, so enc64 is unchanged.
-def ir_operand(ir: [long], wp: long, k: long) -> Operand {
-    if (k == insn.O_REG) {
-        { k: K.reg, n: ir[wp], size: ir[wp + 1], v: 0, a: "", b: "", name: "",
-            base: 0, idx: 0, scale: 0, disp: 0, rip: false, lbl: "" }
-    } else if (k == insn.O_IND) {
-        { k: K.ind, n: ir[wp], size: ir[wp + 1], v: 0, a: "", b: "", name: "",
-            base: 0, idx: 0, scale: 0, disp: 0, rip: false, lbl: "" }
+// One set of operand records per form for the duration of an assembly.
+// Encoders consume them synchronously. Only bytes and fixups survive a call.
+def ir_operands(f: long) -> [Operand] {
+    let ops: [Operand] = [];
+    for k in insn.ir_form(f).kinds {
+        let kind = K.mem;
+        if (k == insn.O_REG) { kind = K.reg; }
+        else if (k == insn.O_IND) { kind = K.ind; }
+        else if (k == insn.O_IMM) { kind = K.imm; }
+        else if (k == insn.O_LBL) { kind = K.lbl; }
+        else if (k == insn.O_DIFF) { kind = K.diff; }
+        else if (k == insn.O_FS) { kind = K.fs; };
+        ops += { k: kind, n: 0, size: k == insn.O_FS ? 64 : 0, v: 0, a: "", b: "", name: "",
+            base: 0, idx: 0, scale: 0, disp: 0, rip: false, lbl: "" };
+    };
+    ops
+};
+
+// The operand kind is fixed. Refresh every variable field, including when
+// the same memory form alternates between RIP-relative and base addressing.
+def ir_operand(ir: [long], wp: long, k: long, o: Operand) -> void {
+    if (k == insn.O_REG || k == insn.O_IND) {
+        o.n = ir[wp];
+        o.size = ir[wp + 1];
     } else if (k == insn.O_IMM) {
-        { k: K.imm, n: 0, size: 0, v: ir[wp], a: "", b: "", name: "", base: 0,
-            idx: 0, scale: 0, disp: 0, rip: false, lbl: "" }
+        o.v = ir[wp];
     } else if (k == insn.O_LBL) {
-        { k: K.lbl, n: 0, size: 0, v: 0, a: "", b: "",
-            name: lbl.lname(ir[wp]), base: 0, idx: 0, scale: 0, disp: 0,
-            rip: false, lbl: "" }
+        o.name = lbl.lname(ir[wp]);
     } else if (k == insn.O_DIFF) {
-        { k: K.diff, n: 0, size: 0, v: 0, a: lbl.lname(ir[wp]),
-            b: lbl.lname(ir[wp + 1]), name: "", base: 0, idx: 0, scale: 0,
-            disp: 0, rip: false, lbl: "" }
-    } else if (k == insn.O_MEM || k == insn.O_MEM0) {
-        let ml = ir[wp + 4];
-        if (ml >= 0) {
-            { k: K.mem, n: 0, size: 0, v: 0, a: "", b: "", name: "",
-                base: -1, idx: -1, scale: 1, disp: 0, rip: true,
-                lbl: lbl.lname(ml) }
-        } else {
-            let disp = ir[wp + 3];
-            if (k == insn.O_MEM0) { disp = 0; };
-            { k: K.mem, n: 0, size: 0, v: 0, a: "", b: "", name: "",
-                base: ir[wp], idx: ir[wp + 1], scale: ir[wp + 2],
-                disp: disp, rip: false, lbl: "" }
-        }
+        o.a = lbl.lname(ir[wp]);
+        o.b = lbl.lname(ir[wp + 1]);
+    } else if (k == insn.O_FS) {
+        o.disp = ir[wp];
     } else {
-        // O_FS: the %fs:N word (a thread's own heap block)
-        { k: K.fs, n: 0, size: 64, v: 0, a: "", b: "", name: "", base: 0,
-            idx: 0, scale: 0, disp: ir[wp], rip: false, lbl: "" }
-    }
+        let ml = ir[wp + 4];
+        o.rip = ml >= 0;
+        o.lbl = o.rip ? lbl.lname(ml) : "";
+        o.base = o.rip ? -1 : ir[wp];
+        o.idx = o.rip ? -1 : ir[wp + 1];
+        o.scale = o.rip ? 1 : ir[wp + 2];
+        o.disp = o.rip || k == insn.O_MEM0 ? 0 : ir[wp + 3];
+    };
+};
+
+def ir_decode(ir: [long], at: long, kinds: [long], ops: [Operand]) -> void {
+    let wp = at + 1;
+    for ki in 0..len(kinds) {
+        let kind = kinds[ki];
+        ir_operand(ir, wp, kind, ops[ki]);
+        wp = wp + insn.ir_kind_words(kind);
+    };
 };
 
 // Where an error in an item is reported: an item has no line of assembly text
@@ -1222,25 +1255,17 @@ def ir_where(lblname: str, n: long) -> str {
     if (lblname == "") { "item " + n as str } else { lblname + "+" + n as str }
 };
 
-def ir_enc_item(ir: [long], at: long, sec: long, offs: [long], where: str) -> AsmContent {
+def ir_enc_item(ir: [long], at: long, sec: long, offs: [long], ops: [Operand], buf: [byte]) -> AsmContent {
     let f = ir[at];
     let fo = insn.ir_form(f);
-    let kinds = fo.kinds;
-    let ops: [Operand] = [];
-    let wp = at + 1;
-    for ki in 0..len(kinds) {
-        let kind = kinds[ki];
-        ops += ir_operand(ir, wp, kind);
-        wp = wp + insn.ir_kind_words(kind);
-    };
-    if (target_is_aarch64()) { return asm_a64_encode(fo.mn, ops, where, sec, offs); };
+    ir_decode(ir, at, fo.kinds, ops);
+    if (target_is_aarch64()) { return asm_a64_encode(fo.mn, ops, "", sec, offs); };
     // The encoder writes into the same scratch the text path uses, and a
     // branch is asked for in the short form: asm_relax grows the ones that
     // turn out to be out of range.
-    let buf = enc.scratch();
     let r = enc.enc_form(buf, 0, f, fo.mn, ops, false);
     if (r.err != "") {
-        { err: where + ": " + r.err + " in '" + fo.mn + "'", sec: sec,
+        { err: r.err + " in '" + fo.mn + "'", sec: sec,
             offs: offs,
             item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
     } else {
@@ -1363,7 +1388,7 @@ def ir_same_as_line(item: [long], line: str) -> bool {
         let noi: [AsmItem] = [];
         let nol: [AsmLabel] = [];
         let st = asm_assemble_line([line], 0, 0, 0, [0, 0, 0], noi, nol, "");
-        let r = ir_enc_item(item, 0, 0, [0, 0, 0], "");
+        let r = ir_enc_item(item, 0, 0, [0, 0, 0], ir_operands(item[0]), enc.scratch());
         if (st.err != "" || r.err != "" || len(st.items) != 1 || len(st.labels) != 0) {
             false
         } else {
@@ -1408,7 +1433,7 @@ def asm_ir_loc(file: long, line: long, sec: long, offs: [long], fno: long) -> As
 // One part's items. `txt` holds the raw lines the IR_TEXT items index (the
 // emitter's comment lines), `lno` the assembly line counter, which an
 // IR_TEXT item's line error names as before.
-def asm_ir_items(ir: [long], txt: [str], fno: long, loc: bool, sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err: str, lno: long) -> IrSt {
+def asm_ir_items(ir: [long], txt: [str], fno: long, loc: bool, sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err: str, lno: long, operands: [[Operand]], buf: [byte]) -> IrSt {
     let at = 0;
     let n = 0;
     let cur = "";
@@ -1431,6 +1456,11 @@ def asm_ir_items(ir: [long], txt: [str], fno: long, loc: bool, sec: long, offs: 
             labels = asm_ir_label(ir[at + 1], sec, offs, items, labels);
             cur = lbl.lname(ir[at + 1]);
             if (target_is_aarch64() && cur == "_start" && !asm_a64_sealed) {
+                if (hard.enabled(hard.CET)) {
+                    let bti = asm_a64_encode("endbr64", [], "_start", sec, offs);
+                    offs = bti.offs;
+                    items += bti.item;
+                }
                 let entry = asm_a64_encode("a64_entry", [], "_start", sec, offs);
                 offs = entry.offs;
                 items += entry.item;
@@ -1457,10 +1487,10 @@ def asm_ir_items(ir: [long], txt: [str], fno: long, loc: bool, sec: long, offs: 
             err = st.err;
             lno++;
         } else {
-            let r = ir_enc_item(ir, at, sec, offs, ir_where(cur, n));
+            let r = ir_enc_item(ir, at, sec, offs, operands[f], buf);
             offs = r.offs;
             if (r.err != "") {
-                err = r.err;
+                err = ir_where(cur, n) + ": " + r.err;
             } else {
                 items += r.item;
             };
@@ -1714,14 +1744,14 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
     if (target_is_aarch64()) { asm_a64_base = asm_image_base(bss_len, seal_key != 0); };
     let labs: [AsmLabel] = [];
     if (bss_len > 0) {
-        labs += { name: "y_bss_lo", sec: 2, off: 0, at_item: 0 };
+        labs += { name: "y_bss_lo", sec: 2, off: hard.enabled(hard.RELRO | hard.HEAP) ? hard.page() : 0, at_item: 0 };
     };
     labs += labels;
     if (bss_len > 0) {
         labs += { name: "y_bss_hi", sec: 2, off: bss_len, at_item: len(items) };
     };
     if (bss_len > 0) {
-        let bshift = asm_bss_shift(code_len, ro_len, bss_len);
+        let bshift = asm_bss_shift(hard.ro_offset(code_len), ro_len, bss_len);
         let shifted: [AsmLabel] = [];
         foreach (lb in labs) {
             if (lb.sec == 2) { shifted += { name: lb.name, sec: 1, off: bshift + lb.off, at_item: lb.at_item }; }
@@ -1781,10 +1811,7 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
         { ok: false, bytes: [], error: "data or code in .bss",
             times: [ { name: "l:labmap", us: lt1 - lt0, heap: lh1 - lh0 } ] }
     } else {
-        // No padding between the code and the rodata (mirrors elf.y): the
-        // loader zero-fills the last page of the mapping instead, so a
-        // rodata label's offset is exactly code_len + its own offset.
-        let pad = 0;
+        let pad = hard.ro_offset(code_len) - code_len;
         let image_base = asm_image_base(bss_len, seal_key != 0);
         let code: [byte] = [];
         let ro: [byte] = [];
@@ -1917,7 +1944,7 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
 def asm_image_base(bss_len: long, sealed: bool = false) -> long {
     if (target_is_windows()) { pe.pe_text_base() }
     else if (target_is_kernel()) { kelf.kelf_base() + kelf.kelf_code_off() }
-    else { 4194304 + elf.elf_code_off(bss_len, sealed) }
+    else { elf.elf_base() + elf.elf_code_off(bss_len, sealed) }
 };
 
 // Where the .bss section starts, as an offset from the rodata's start.  The
@@ -1983,7 +2010,17 @@ def patch_item(code: [byte], it: AsmItem, lmap: [AsmLabel], code_len: long,
         let f = 0;
         while (f < len(it.fix) && err == "") {
             let fx = it.fix[f];
-            if (fx.kind == "abs64") {
+            if (fx.kind == "diff32" || fx.kind == "diff64") {
+                let a = label_addr(lmap, code_len, pad, fx.lbl);
+                let b = label_addr(lmap, code_len, pad, fx.lbl2);
+                let d = a.addr - b.addr;
+                if (!a.ok || !b.ok) { err = "undefined label in " + fx.lbl + "-" + fx.lbl2; }
+                else if (fx.kind == "diff64") { bytes = patch64(bytes, fx.off, d); }
+                else if (d < -2147483648 || d > 2147483647) { err = "label difference out of range"; }
+                else { bytes = patch32(bytes, fx.off, d); }
+            } else if (fx.kind == "abs64" && hard.enabled(hard.PIE)) {
+                err = "absolute relocation in PIE: " + fx.lbl;
+            } else if (fx.kind == "abs64") {
                 let t = label_addr(lmap, code_len, pad, fx.lbl);
                 if (!t.ok) {
                     err = "undefined label '" + fx.lbl + "'";
@@ -2037,11 +2074,12 @@ def pe_no_abs(kind: str) -> bool {
 
 def patch_item_kind2(lmap: [AsmLabel], code_len: long, pad: long, fx: Fixup, bytes: [byte], base: long, it: AsmItem, at: long, image_base: long) -> AsmBytes {
     // (split: non-rel32 kinds; `{bytes,err}` built ONLY here + callees.)
-    if (fx.kind == "a64branch" || fx.kind == "a64addr" || fx.kind == "a64diff") {
+    if (fx.kind == "a64branch" || fx.kind == "a64adrp" || fx.kind == "a64addr" || fx.kind == "a64diff") {
         patch_item_a64(lmap, code_len, pad, fx, bytes, base, at)
     } else if (fx.kind == "rip32") {
         patch_item_rel(lmap, code_len, pad, fx, bytes, base, it, at)
     } else if (fx.kind == "abs64") {
+        if (hard.enabled(hard.PIE)) { return { bytes: bytes, err: "absolute relocation in PIE: " + fx.lbl }; }
         patch_item_abs64(lmap, code_len, pad, fx, bytes, at, image_base)
     } else if (!pe_no_abs(fx.kind)) {
         // rel32 and rel8 never reach here (patch_item_loop handles them); what
@@ -2057,7 +2095,16 @@ def patch_item_a64(lmap: [AsmLabel], code_len: long, pad: long, fx: Fixup, bytes
     if (!t.ok) { return { bytes: bytes, err: "undefined label '" + fx.lbl + "'" }; };
     let v = t.addr;
     if (fx.kind == "a64addr") { v += asm_a64_base; };
-    if (fx.kind == "a64branch") {
+    if (fx.kind == "a64adrp") {
+        let addr = asm_a64_base + v;
+        let pages = (addr >> 12) - ((asm_a64_base + base + at) >> 12);
+        if (pages < -1048576 || pages >= 1048576) {
+            return { bytes: bytes, err: "ADRP out of range: " + fx.lbl };
+        }
+        let reg = bytes[at] & 31;
+        bytes = patch32(bytes, at, 0x90000000 | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5) | reg);
+        bytes = patch32(bytes, at + 4, 0x91000000 | ((addr & 4095) << 10) | (reg << 5) | reg);
+    } else if (fx.kind == "a64branch") {
         let d = v - (base + at);
         if (d % 4 != 0 || d < -134217728 || d >= 134217728) {
             return { bytes: bytes, err: "AArch64 branch out of range or unaligned: " + fx.lbl };
@@ -2182,7 +2229,13 @@ type PePro = { go: bool, fp: bool, fp_off: long, alloc: long, alloc_off: long, p
 
 // The two unwind sections, or two empty arrays when there is nothing to say.
 def pe_unwind(items: [AsmItem], labels: [AsmLabel]) -> PeUnwind {
-    pe_unwind_bytes(pe_frames(items, labels), 0)
+    let frames = pe_frames(items, labels);
+    if (hard.mask != 0 && len(frames) > 0) {
+        let end = 0;
+        for item in items { if (item.sec == 0) { end += item.len; } }
+        frames[len(frames)-1].end = end;
+    }
+    pe_unwind_bytes(frames, 0)
 };
 
 def pe_frames(items: [AsmItem], labels: [AsmLabel]) -> [PeFrame] {
@@ -2227,7 +2280,7 @@ def pe_prologue(items: [AsmItem], f: PeFrame, stop: long, last: long) -> PeFrame
     while (open && k < last) {
         let it = items[k];
         k = k + 1;
-        if (it.sec == 0) {
+        if (it.sec == 0 && !(hard.mask != 0 && it.len == 0)) {
             let r = pe_prologue_insn(it, at, fp, fp_off, alloc, alloc_off, pushes, prolog);
             if (r.go) {
                 fp = r.fp;
@@ -2263,6 +2316,11 @@ def pe_prologue_insn(it: AsmItem, off: long, fp: bool, fp_off: long, alloc: long
     let no = { go: false, fp: fp, fp_off: fp_off, alloc: alloc, alloc_off: alloc_off, pushes: pushes, prolog: prolog };
     if (n < 1) {
         no
+    } else if ((n == 4 && b[0] == 0xf3 && b[1] == 15 && b[2] == 30 && b[3] == 250)
+        || (hard.enabled(hard.CLASH) && ((n == 7 && b[0] == 0x49 && b[1] == 0xc7 && b[2] == 0xc3)
+        || (n == 6 && b[0] == 0x41 && b[1] == 0xbb)
+        || (n == 5 && b[0] == 0xe8 && len(it.fix) == 1 && it.fix[0].lbl == "y_chkstk")))) {
+        { ...no, go: true, prolog: done }
     } else if (b[0] == 0x55 || (b[0] >= 0x50 && b[0] <= 0x57)) {
         // push %reg (no REX: rax..rdi)
         pe_prologue_push(b[0] - 0x50, done, fp, fp_off, alloc, done, pushes, prolog)
@@ -2279,8 +2337,8 @@ def pe_prologue_insn(it: AsmItem, off: long, fp: bool, fp_off: long, alloc: long
         { go: true, fp: fp, fp_off: fp_off, alloc: alloc + b[3], alloc_off: done, pushes: pushes, prolog: done }
     } else if (n == 7 && b[0] == 0x48 && b[1] == 0x81 && b[2] == 0xec) {
         // sub $imm32,%rsp
-        let sz = enc.le32(b[3]);
-        let v = sz[0] + 256 * sz[1] + 65536 * sz[2] + 16777216 * sz[3];
+        // Keep the compact seed's unwind encoding for unprotected images.
+        let v = hard.mask == 0 ? b[3] as long : b[3] + 256 * b[4] + 65536 * b[5] + 16777216 * b[6];
         if (v < 0) { no } else { { go: true, fp: fp, fp_off: fp_off, alloc: alloc + v, alloc_off: done, pushes: pushes, prolog: done } }
     } else {
         no
@@ -2298,7 +2356,7 @@ def pe_prologue_push(reg: long, done: long, fp: bool, fp_off: long, alloc: long,
         // A nonvolatile push gets UWOP_PUSH_NONVOL, which ALREADY says RSP
         // went down by eight; counting it in the allocation as well would
         // describe the same eight bytes twice and unwind 8 bytes too far.
-        np = pushes + [(done + 1) * 16 + reg];
+        np = pushes + [(done + (hard.mask == 0 ? 1 : 0)) * 16 + reg];
     } else {
         // A volatile push has no code of its own (that is what MASM's
         // .allocstack 8 is for), so the allocation is what covers it.
@@ -2314,8 +2372,10 @@ def pe_unwind_bytes(frames: [PeFrame], xbase: long) -> PeUnwind {
     let pdata: [byte] = [];
     let xdata: [byte] = [];
     frames.foreach((f) => {
-        pdata = push_le32(pdata, f.start);
-        pdata = push_le32(pdata, f.end);
+        let base = hard.mask == 0 ? 0 : 4096;
+        if (f.start == f.end && base != 0) { return; }
+        pdata = push_le32(pdata, base + f.start);
+        pdata = push_le32(pdata, base + f.end);
         pdata = push_le32(pdata, xbase + len(xdata));
         xdata = pe_unwind_info(xdata, f);
     });
@@ -2330,14 +2390,17 @@ def pe_codes(f: PeFrame) -> [long] {
         let packed = f.pushes[i];
         g += [[(packed / 16) + (packed % 16) * 4096]];
     };
-    if (f.fp) { g += [[f.fp_off + 1 + 3 * 256]]; };
-    if (f.alloc > 0) { g += pe_alloc(f.alloc, f.alloc_off); };
+    let bias = hard.mask == 0 ? 1 : 0;
+    if (f.fp) { g += [[f.fp_off + bias + 3 * 256]]; }
+    if (f.alloc > 0) { g += pe_alloc(f.alloc, f.alloc_off + bias - 1); }
     pe_codes_sorted(g, 0)
 };
 
 def pe_alloc(size: long, off: long) -> [[long]] {
     if (size >= 8 && size <= 128) {
         [[off + 1 + (2 + (size / 8 - 1) * 16) * 256]]
+    } else if (size > 524280 && hard.mask != 0) {
+        [[off + 1 + 17 * 256, size & 65535, size >> 16]]
     } else if (size > 128) {
         [[off + 1 + 1 * 256, size / 8]]
     } else {
@@ -2403,7 +2466,7 @@ def pe_coff_syms(syms: [ElfSym]) -> [byte] {
 };
 
 def pe_coff_secnum(sec: long) -> long {
-    if (sec == 2) { 2 } else { 1 }
+    if (sec == 2) { hard.enabled(hard.NX) ? 3 : 2 } else { 1 }
 };
 
 // The 8-byte name field, zero-padded.  A name of 8 bytes or more goes in the
@@ -2547,5 +2610,5 @@ def asm_map_text() -> str { asm_obf_map };
 
 export { a64_listing, asm_assemble, ycc_assemble, part_ir, part_text, LinkPart, ir_parse_line,
     labmap_new, labmap_put, labmap_get, hash_str, asm_map_text, asm_map_enable, split_ops, parse_operand,
-    asm_directive, asm_strdata, asm_quad, asm_section, ir_operand, is_num_text, AsmLabel, AsmNum,
+    asm_directive, asm_strdata, asm_quad, asm_section, ir_operands, ir_decode, is_num_text, AsmLabel, AsmNum,
     AsmOutI, Timing, AsmBytes };

@@ -21,6 +21,23 @@ def fact(n: long) -> long {
 functions, and called through any of those (\ic{f(1)}, \ic{fs[0](1)},
 \ic{r.handler(1)}). Calling a non-function is a compile error.
 
+Several \ic{def}s with the same name form an overload set.
+The compiler checks the supplied arguments against each signature,
+including argument names and defaults. It prefers fewer implicit
+conversions, then fewer omitted arguments, then a concrete function over
+an equally good generic specialization. A tie is an error. The return
+type alone cannot distinguish overloads. Recursion via \ic{self} stays
+in the selected function.
+
+A function value needs an exact signature. For example,
+\ic{let lower: (float, float) -> float = min;} selects the floating-point
+implementation. A callback parameter can also supply this signature.
+Given \ic{def identity<T>(x: T) \{ x \}}, the call
+\ic{numbers.map(identity)} specializes \ic{identity} for the element
+type of \ic{numbers}. A reducer takes its first input type from the
+initial value and its second from the element type. Supply explicit
+type arguments when the inputs leave a type parameter unknown.
+
 An omitted parameter type may come from a literal default, a literal in
 a body expression, or literal arguments at calls to the resolved named
 function. Body hints take precedence. Compatible numeric call hints widen

@@ -18,6 +18,26 @@ print(fact(next())) // 24
 - The tail sets the inferred return type. Match early returns to it. Conditional arms with incompatible types yield void. Use `-> T` for forward calls, ambiguous recursion or to give literals context. `return;` exits a void function. Use `{ x++; }` for an effect, `{ x++ }` to return the old value. Assignments are statements but a final `x = v` yields v.
 - Top-level generics specialize per type. `type Box<T> = { item: T };` and `def box<T>(x: T) -> Box<T> { { item: x } }`. Infer `box(3)`, specify `box<str>` as a value or `box<[long]>([])` for missing hints. Each T must agree.
 
+## Overloads and record extension
+
+```y
+type Entity = { id: long }
+type Named = { name: str } extends Entity;
+type Tracked = { active: bool } extends Entity;
+type User = {} extends Named, Tracked;
+def label<T: Named>(x: T) { x.name }
+def label(x: long) { "ID " + (x as str) }
+let user: User = { id: 7, name: "Ada", active: true };
+print(label(user));
+print(label(7))
+```
+
+- `User` inherits one `id`. Matching fields merge, including through a diamond. Their types and optionality must agree. Parent cycles are errors. Methods still use the declared receiver.
+- The whole expression `{ city: str } extends Named, Tracked` is a type. Use it directly in a parameter or annotation. End an alias with `;` after the final parent. Parenthesize the expression before another bare named type in a list.
+- `T: Named` accepts any record with the required fields and preserves the actual type. A plain `x: Named` requires the exact shape. Constraints also work on generic aliases. Use `Integer` for integer types including bigint, `Number` to include floats, and `Ordered` for numbers and strings.
+- Repeat `def` in one scope with different parameter types. Overload selection prefers fewer implicit conversions, fewer defaults, then concrete over generic. Ties are errors. A return type alone cannot select a call. Use `self` to recurse on the current implementation.
+- Use an exact function type to select a reference, e.g. `let lower: (float, float) -> float = min;`. A typed callback parameter can supply the signature. For `def identity<T>(x: T) { x }`, `numbers.map(identity)` infers T from the element type. A reducer gets its accumulator type from the seed. Use explicit type arguments if the inputs leave any generic parameter unknown.
+
 ## Choose a shape
 
 ```y

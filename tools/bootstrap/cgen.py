@@ -94,6 +94,8 @@ class Generator:
         return 'CgEnv *parent=env;CgEnv *env __attribute__((cleanup(cg_env_drop)))=cg_scope(parent);'
 
     def binary(self, op, a, b, left, right):
+        if op == 'in' and right.get('tag') == 'tmap':
+            return f'yv_bool(yr_has({b},cg_map_key({a})))'
         if op == '+' and 'tstr' in (left.get('tag'), right.get('tag')):
             if left.get('tag') in {'tarr','tarrfix'}: return f'ya_push(ya_slice({a},0,yv_len({a})),{b})'
             if right.get('tag') in {'tarr','tarrfix'}: return f'cg_append(yav(1,{a}),{b})'
