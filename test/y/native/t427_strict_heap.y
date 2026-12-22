@@ -37,9 +37,11 @@ println(big);
 // A closure: a def that captures a local is made where it is written.
 def closures() -> long {
     let t = 0;
+    let bumps: [(long) -> long] = [];
     for i in 0..3 {
         def bump(x: long) -> long { x + i } // expect-warning: heap: this closure repeats in a loop, and nothing frees it
         def plain(x: long) -> long { x * 2 }
+        bumps.push(bump);
         t += bump(1) + plain(i);
     };
     t

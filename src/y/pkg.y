@@ -616,8 +616,8 @@ def pk_man_package(m: PkMan, e: PkEnt, at: str) -> void {
         hard.parse(m.harden);
     } else if (key == "gc") {
         let mode = pk_want_str(e, at);
-        if (mode != "never" && mode != "auto" && mode != "always" && mode != "stress") {
-            pk_die(at + "gc must be \"never\", \"auto\", \"always\" or \"stress\"");
+        if (mode != "never" && mode != "auto" && mode != "always" && mode != "stress" && mode != "poison") {
+            pk_die(at + "gc must be \"never\", \"auto\", \"always\", \"stress\" or \"poison\"");
         };
         m.gc = mode;
     } else if (key == "obfuscate") {

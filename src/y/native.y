@@ -39,6 +39,7 @@ import tov from "./target_overlay.y";
 import lint from "./lint.y";
 import escape from "./escape.y";
 import lifetime from "./lifetime.y";
+import own from "./own.y";
 import meta from "./meta.y";
 import dumper from "./dump.y";
 import fs;
@@ -66,6 +67,12 @@ def set_gc_mode(m: long) -> void { gc_mode = m; };
 def set_gc_stress(v: bool) -> void { gc_stress = v; };
 
 def stress_enabled() -> bool { gc_stress }
+
+// --gc=poison: checked like never, but a freed string is overwritten and its
+// memory never reused (arch/own.s). The ownership pass's own test.
+let gc_poison: bool = false;
+def set_gc_poison(v: bool) -> void { gc_poison = v; };
+def poison_enabled() -> bool { gc_poison }
 
 // --dump=STAGE: the program unit exits after printing one intermediate
 // stage. Empty on every normal compile. Set by the driver before
@@ -1821,11 +1828,19 @@ def uses_regions(refs: [str]) -> bool {
     while ((i < len(refs)) && (!found)) {
         let r: str = refs[i];
         let n = len(r);
-        found = (n == 14 && r == "y_region_enter") || (n == 19 && r == "y_region_auto_enter");
+        found = (n == 14 && r == "y_region_enter") || (n == 19 && r == "y_region_auto_enter")
+            || r in ["y_own_hold", "y_own_app", "y_own_appb"];
         i++;
     };
     found
 };
+
+// The owned strings' runtime (src/y/arch/own.s): only what own.y rewrote
+// names it.
+def uses_own(refs: [str]) -> bool {
+    for r in refs { if len(r) > 6 && r[:6] == "y_own_" { return true } }
+    false
+}
 
 def uses_math(refs: [str]) -> bool {
     let i = 0;
@@ -2394,6 +2409,12 @@ def gen_sappend(st: EmitSt, v: Node, var_lbl: long, var_disp: long,
     emit_insn(st, insn.F_MOV_R_P, insn.R_RAX, 64, ca[0], ca[1], ca[2], ca[3],
         ca[4])
 };
+
+// The strings own.y gave an owner: arch/own.s, arguments pushed in order.
+def gen_own(st: EmitSt, node: Call, name: str) -> EmitSt {
+    for a in node.args { st = gen_push_value(st, a) }
+    gen_runtime_call(st, "y_own_" + name[4:], 8 * len(node.args))
+}
 
 def gen_region(st: EmitSt, node: Call, name: str) -> EmitSt {
     let args: [Node] = node.args;
@@ -8253,12 +8274,15 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     times = pr.times; pt = pr.t; ph = pr.h;
     // -W heap selects allocation advice alongside the default warnings.
     let heap = strict_heap && wlevel >= 2 && (len(name) == 0 || pkg_base(base));
+    // Expression ids start over in each unit, and an editor checks many.
+    escape.esc_owned({}, {});
+    lifetime.life_own({});
     let process_region = false;
     foreach (n in ast3.stmts) { if (escape.esc_process_region(n, false)) { process_region = true; }; };
     let lifetime_dump = dump_stage == "lifetime" && len(name) == 0;
     let user_unit = len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base);
     let prove = user_unit && !target_is_kernel() && !gc_stress && (gc_mode == 2 || gc_mode == 0);
-    let lifetimes = lifetime_dump || len(name) > 0 || process_region || prove;
+    let lifetimes = lifetime_dump || dump_stage == "owned" || len(name) > 0 || process_region || prove;
     let result = types.check_unit(ast3, ext, numbered.max_eid);
     let cu = result.checked;
     let errors = result.errors;
@@ -8285,6 +8309,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         errors = dups;
     }
     let warnings: [Diag] = [];
+    let linted = false;
     if (len(errors) == 0) {
         errors = escape_unit(cu, ast3, defs, ext, xt.fx, auto_regions && user_unit && !target_is_kernel());
         if (len(errors) == 0 && lifetimes) {
@@ -8303,7 +8328,35 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             if calls && (len(name) > 0 || !lifetime.life_proven()) {
                 escape.esc_functions(lifetime.life_scratch());
                 errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
-                    checked, user_unit, len(name) == 0)
+                    checked, user_unit, len(name) == 0);
+                // Strings that outlive an iteration: give each an owner that
+                // frees it, then place the regions round what is left.
+                if checked && len(name) == 0 && len(errors) > 0 {
+                    escape.esc_undo();
+                    // Warn about what the user wrote, not what own.y makes of it.
+                    // Nothing for lint_heap: a program that passes frees it all.
+                    warnings = lint.lint_unit(cu, ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, false);
+                    linted = true;
+                    let two = own.own_program(cu, origin, ast3.stmts);
+                    if len(two) > 0 { errors = two }
+                    else {
+                        escape.esc_owned(own.lends, own.owned);
+                        lifetime.life_own(own.owned);
+                        defs = collect_from_block(ast3.stmts, []);
+                        // A copy the rewrite made can escape one of the program's own regions.
+                        let regions = escape_unit(cu, ast3, defs, ext, xt.fx, true);
+                        errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, true, user_unit, true);
+                        if len(regions) > 0 { errors = regions }
+                        else if len(errors) > 0 {
+                            escape.esc_functions(lifetime.life_scratch());
+                            errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, true, user_unit, true)
+                        }
+                    }
+                }
+            }
+            if dump_stage == "owned" && len(name) == 0 {
+                dumper.dump_owned(ast3);
+                if len(errors) == 0 { exit(0) }
             }
             if (lifetime_dump) {
                 lifetime.life_dump(origin);
@@ -8314,7 +8367,8 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         times = pr.times; pt = pr.t; ph = pr.h;
     };
     // Editors keep reporting warnings while a buffer has type errors.
-    if ((len(errors) == 0 || lint_errors) && (len(name) == 0 || pkg_base(base))) {
+    if linted { if len(errors) > 0 && !lint_errors { warnings = [] } }
+    else if ((len(errors) == 0 || lint_errors) && (len(name) == 0 || pkg_base(base))) {
         warnings = lint.lint_unit(cu, ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, heap);
         pr = phase_end(times, "lint", pt, ph);
         times = pr.times; pt = pr.t; ph = pr.h;
@@ -8882,10 +8936,10 @@ export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_packag
     unit_obj, unit_unobj, unit_iface, std_generic_digest, native_resolve, native_resolve_x, native_resolve_pk,
     parse_resolved, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text,
     is_intrinsic_name, intrinsic_names, set_dump_stage, DflCode, EmitSt, blob_refs, emit_insn, gc_mode,
-    gc_stress, gen_addr, gen_array, gen_assign, gen_biglit, gen_bin, gen_block, gen_bstr, gen_call,
+    gc_stress, set_gc_poison, poison_enabled, gen_addr, gen_array, gen_assign, gen_biglit, gen_bin, gen_block, gen_bstr, gen_call,
     gen_conversion, gen_decl_marked, gen_dotassign, gen_for, gen_foreach, gen_forrange, gen_heap_used,
     gen_if, gen_incdec, gen_index_of, gen_join, gen_len, gen_lit, gen_lock, gen_map_field,
-    gen_opassign, gen_print, gen_push, gen_push_all, gen_rectest, gen_region, gen_sizeof, gen_slice,
+    gen_opassign, gen_own, gen_print, gen_push, gen_push_all, gen_rectest, gen_region, gen_sizeof, gen_slice,
     gen_sliceassign, gen_special_node, gen_store, gen_str_const, gen_sync_new, gen_syscall, gen_un,
     gen_unwrap, gen_while, infer, infer_func_ret, infer_map_part, infer_option,
     meta_prepare, name_in, normnode, normtype, obj_list, pack_get, pack_get_exports, pack_get_strs,
@@ -8908,4 +8962,4 @@ export { ArrTy, frame_object_max, join_limit, is_global_slot, stress_enabled, ar
     n_call1, n_call2, n_id, n_num, next_loc, next_uid, rec_leaf_imm, reserve_object,
     runtime_base, scalar_string_helper, self_dir, st_slots, st_temp, std_base_name,
     std_pack_variants, std_unit_bound, std_unit_src, store_elem_type, ty_collision, tyset_add,
-    tyset_reset, uses_math, uses_regions, uses_threads };
+    tyset_reset, uses_math, uses_own, uses_regions, uses_threads };

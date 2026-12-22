@@ -803,7 +803,7 @@ def shake_prelude(pb: PBlocks, roots: [str]) -> PShake {
     { ir: ir, txt: txt, refs: out, bnames: knames, brefs: krefs }
 };
 
-def prelude_with(core: [PBlk], threads: bool, mathasm: bool, regions: bool, no_gc: bool = false) -> PBlocks {
+def prelude_with(core: [PBlk], threads: bool, mathasm: bool, regions: bool, own: bool, no_gc: bool = false) -> PBlocks {
     let out: [PBlk] = core;
     if (threads) { out = out + arch_set(target_info(res_target).threads); };
     if (mathasm) { out = out + arch_set("math"); };
@@ -817,6 +817,12 @@ def prelude_with(core: [PBlk], threads: bool, mathasm: bool, regions: bool, no_g
         };
         out = out + rs;
     };
+    if own {
+        let os = arch_set("own");
+        if !no_gc { os = arch_blocks_sub(os, arch.arch_own_gc_subs()) }
+        else if poison_enabled() { os = arch_blocks_sub(os, arch.arch_poison_subs()) }
+        out = out + os
+    }
     arch_index(out)
 };
 
@@ -1383,7 +1389,8 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     let thr = uses_threads(body_refs);
     let mth = uses_math(body_refs);
     let rgn = uses_regions(body_refs);
-    let pb = prelude_with(core_lines, thr, mth, rgn);
+    let own = uses_own(body_refs);
+    let pb = prelude_with(core_lines, thr, mth, rgn, own);
     let ps = shake_prelude(pb, body_refs);
     let reads: [str] = [];
     all.foreach((e, ri) => {
@@ -1450,7 +1457,7 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         body_refs = shaken.refs;
         if (hard.enabled(hard.CANARY | hard.HEAP)) { body_refs += "y_os_random"; }
         if (hard.enabled(hard.CANARY)) { body_refs += "y_os_write"; }
-        pb = prelude_with(core_lines, thr, mth, rgn);
+        pb = prelude_with(core_lines, thr, mth, rgn, own);
         ps = shake_prelude(pb, body_refs);
     };
     // A kept prelude block may call a Y helper (none does today): the
@@ -1464,11 +1471,12 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         body_refs = shaken.refs;
         if (hard.enabled(hard.CANARY | hard.HEAP)) { body_refs += "y_os_random"; }
         if (hard.enabled(hard.CANARY)) { body_refs += "y_os_write"; }
-        if ((!thr && uses_threads(body_refs)) || (!mth && uses_math(body_refs)) || (!rgn && uses_regions(body_refs))) {
+        if ((!thr && uses_threads(body_refs)) || (!mth && uses_math(body_refs)) || (!rgn && uses_regions(body_refs)) || (!own && uses_own(body_refs))) {
             if (uses_threads(body_refs)) { thr = true; };
             if (uses_math(body_refs)) { mth = true; };
             if (uses_regions(body_refs)) { rgn = true; };
-            pb = prelude_with(core_lines, thr, mth, rgn);
+            if uses_own(body_refs) { own = true }
+            pb = prelude_with(core_lines, thr, mth, rgn, own);
         };
         ps = shake_prelude(pb, body_refs);
         more = unkept_refs(ps.refs, bmap, keep);
@@ -1477,14 +1485,14 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     // stubs, so the registry, metadata arena, marker, sweeper and free lists go
     // unreachable and shake out. The allocator and heap_used() are untouched.
     if (!(gc_decide(gcmode, labels, refs, keep, all, allblob, ps, thr, proven))) {
-        core_lines = arch_blocks_sub(core_lines, arch.arch_nogc_subs());
-        pb = prelude_with(core_lines, thr, mth, rgn, true);
+        core_lines = arch_blocks_sub(core_lines, own && !poison_enabled() ? arch.arch_own_subs() : arch.arch_nogc_subs());
+        pb = prelude_with(core_lines, thr, mth, rgn, own, true);
         ps = shake_prelude(pb, body_refs);
     };
     // --gc=stress: every slow-path allocation runs a cycle.
     if (stress_enabled()) {
         core_lines = arch_blocks_sub(core_lines, arch.arch_gc_stress_subs());
-        pb = prelude_with(core_lines, thr, mth, rgn);
+        pb = prelude_with(core_lines, thr, mth, rgn, own);
         ps = shake_prelude(pb, body_refs);
     };
     // Everything the kept code can reach: the kept bodies' own references

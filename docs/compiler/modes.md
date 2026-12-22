@@ -88,14 +88,35 @@ anywhere. A lone `ycc --std=source` has nothing to compile from and says so.
 
 ## `--gc`, regions and the heap report
 
-`--gc=never|auto|always|stress` (default `never`): checked lifetimes, with no
+`--gc=never|auto|always|stress|poison` (default `never`): checked lifetimes, with no
 collector unless explicitly enabled. `lifetime.y` propagates allocation,
 repetition, heap-bypass and unknown-call effects through call cycles and
 callbacks; versioned effects travel in `Unit.fx`. Unproved reclamation is an
 error. Escape-proved loops and scratch-only functions get regions; finite setup
 allocations and geometric array growth are allowed. A return expression
 that cannot jump back into the loop runs at most once per invocation.
-Its own loops and repeated calls to the function still count. `--gc=auto` uses the
+Its own loops and repeated calls to the function still count.
+
+A whole program the proof still rejects goes through `own.y`, which gives every
+string kept past a loop turn one owner and frees it when that owner is
+overwritten, removed from its array or goes out of scope. The regions placed
+before are undone first (`escape.esc_undo`) and placed again on the rewritten
+tree, and the proof runs once more. `--dump=owned` prints that tree: `str$hold`
+stores a copy outside every region, `str$dup` copies for a borrower, `str$free`
+frees and `$own$x` is what the variable `x` has to free. Packages, `--gc=auto`,
+threaded programs, and records, maps, options and arrays of anything but
+strings keep the older rules, as does a program with a node kind the pass has
+no rule for. A program accepted without this pass never
+reaches it, and its bytes do not change.
+
+`--gc=poison` is `--gc=never` for debugging that pass: a freed string is
+overwritten and its block is not handed out again, so a use after free stops
+the program or prints nonsense every time. `./ytest fuzz --own [ITER] [SEED]`
+writes random string programs, computes what each must print with its own
+interpreter, and compares the collected, poisoned and default builds; it then
+counts the blocks still allocated after 100 and 2100 rounds to find leaks.
+
+`--gc=auto` uses the
 same proof to omit GC in single-threaded programs. Without a proof the
 linker checks for potentially repeating allocations in the reachable code.
 `--gc=always` and `--gc=stress` both force GC. Native compiler build

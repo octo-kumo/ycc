@@ -3,6 +3,7 @@
 import fs;
 import yt;
 import yc;
+import fzown;
 
 def probe(cc: str, name: str, src: str, flags: [str], want: str, accepted: bool, process_arena: bool = false, input: str = "") -> void {
     let d = yt.tmp_dir("lifetime");
@@ -55,7 +56,8 @@ def one(cc: str) -> void {
         let wrap = "def wrap<T>(x:T) -> T { " + body + " }; let s = \"\"; ";
         let loop = "for i in 0..100 { s = wrap(\"a\") }; ";
         for calls in ["let n = wrap(1); " + loop, loop + "let n = wrap(1); "] {
-            probe(cc, "specialized allocation", wrap + calls + "println(s,n)", ["--gc=never"], "", false)
+            probe(cc, "specialized allocation", wrap + calls + "println(s,n)", ["--gc=never"], "aa2\n", true);
+            probe(cc, "specialized array allocation", wrap.replace("let s = \"\"", "let s: [str] = []") + calls.replace("\"a\"", "[\"a\"]") + "println(s,n)", ["--gc=never"], "", false)
         }
     }
     probe(cc, "std generic allocation", "import std.sort;\nlet xs=[1]; for i in 0..100 { xs=sort.by(xs,(a,b)=>a<b) }; println(xs)", ["--gc=never"], "", false);
@@ -76,7 +78,8 @@ def one(cc: str) -> void {
     probe(cc, "line input loop", greeting, [], wanted, true, false, lines);
     probe(cc, "line input source", greeting, ["--std=source"], wanted, true, false, lines);
     probe(cc, "one line", "println(readline() ?? \"missing\")", [], "Ada\n", true, false, lines);
-    probe(cc, "retained lines", "let saved:[str]=[]; while true { let line=readline(); if line==none { break } saved += line! }; println(saved)", [], "", false);
+    probe(cc, "retained lines", "let saved:[str]=[]; while true { let line=readline(); if line==none { break } saved += line! }; println(saved)", [], "[Ada, , " + long_line + "]\n", true, false, lines);
+    probe(cc, "retained split lines", "let saved:[[str]]=[]; while true { let line=readline(); if line==none { break } saved += [line!] }; println(saved)", [], "", false);
     probe(cc, "decimal conversion", "import std.json;\nlet v=json.numtext(\"1.25\"); let s=0.0; for i in 0..4 { s+=json.as_float(v)!; s+=(\"0.5\" to float)! }; println(s==7.0);", [], "true\n", true);
     probe(cc, "in-place sort and queue", "let a=[3,1,2]; for i in 0..3 { a.sort((x,y)=>x-y); a.push(i); a.shift() }; println(a);", [], "[2, 3, 2]\n", true);
     probe(cc, "numeric print scratch", "for i in 0..3 { print(i); };", [], "012", true);
@@ -87,8 +90,10 @@ def one(cc: str) -> void {
     probe(cc, "push conversion", "type V=long|str; let kept:[V]=[]; for i in 0..3 { kept.push(i); }; println(kept.length);", [], "", false);
     probe(cc, "removed array scratch", "let a=[1,2,3]; for i in 0..3 { let b=a.remove(0,1); println(b.length); };", [], "1\n1\n1\n", true);
     probe(cc, "callback promotions", "let a=[1,2,3].map(def(n:bigint)->long { 1 }); println(a.length);", [], "", false);
-    probe(cc, "lock callback effects", "let m=mutex(); let kept:[str]=[]; lock(m, ()=>{ for i in 0..3 { kept += i as str; }; }); println(kept.length);", [], "", false);
-    probe(cc, "call arena cannot conceal loop garbage", "def work(n:long)->long { let s=\"\"; for i in 0..n { s=s+i as str; }; s.length }; println(work(10));", [], "", false);
+    probe(cc, "lock callback effects", "let m=mutex(); let kept:[[long]]=[]; lock(m, ()=>{ for i in 0..3 { kept += [i]; }; }); println(kept.length);", [], "", false);
+    probe(cc, "lock callback strings", "let m=mutex(); let kept:[str]=[]; lock(m, ()=>{ for i in 0..3 { kept += i as str; }; }); println(kept);", [], "[0, 1, 2]\n", true);
+    probe(cc, "call arena cannot conceal loop garbage", "def work(n:long)->long { let s=[0]; for i in 0..n { s=[i]; }; s[0] }; println(work(10));", [], "", false);
+    probe(cc, "string built in a loop", "def work(n:long)->long { let s=\"\"; for i in 0..n { s=s+i as str; }; s.length }; println(work(10));", [], "10\n", true);
     probe(cc, "one-shot", "let a = [1,2,3]; println(a[1]);", [], "2\n", true);
     probe(cc, "temporary loop", "let s=0; for i in 0..10000 { let a=[i,i+1]; s += a[0]; }; println(s);", [], "49995000\n", true);
     probe(cc, "scalar helper", "def size(i:long)->long { let a=[i,i+1]; a[0] }; let s=0; for i in 0..10 { s += size(i); }; println(s);", [], "45\n", true);
@@ -100,14 +105,15 @@ def one(cc: str) -> void {
     probe(cc, "cross-scope calls auto", helpers, ["--gc=auto"], "[1, 0, 0, 2, 1, 1, 3, 2, 2]\n", true);
     probe(cc, "caller consumes result auto", "def make(i:long)->[long] { [i] }; for i in 0..3 { println(make(i)[0]) }", ["--gc=auto"], "0\n1\n2\n", true);
     probe(cc, "later use keeps argument alive", "def put(dst:[long], v:long)->void { dst+=v }; let dst:[long]=[]; let keep=[0]; for i in 0..3 { let tmp=[i]; put(dst,tmp[0]); keep=tmp }; println(keep,dst)", [], "", false);
-    probe(cc, "pointer reads reassigned string", "def read()->str { let a=\"a\"; let p=&a; a+=\"b\"; *p }; let saved:[str]=[]; for i in 0..3 { saved+=read() }; println(saved)", [], "", false);
+    probe(cc, "pointer reads reassigned string", "def read()->str { let a=\"a\"; let p=&a; a+=\"b\"; *p }; let saved:[str]=[]; for i in 0..3 { saved+=read() }; println(saved)", [], "[ab, ab, ab]\n", true);
     probe(cc, "recursive caller retains result", "let kept:[[long]]=[]; def make(i:long)->[long] { [i] }; def f(n:long)->void { kept+=make(n); if n>0 { self(n-1) } }; f(3); println(kept)", [], "", false);
     probe(cc, "allocating condition", "let ticks=0; def step()->bool { ticks += 1; let s=ticks as str; s.length < 2 }; while(step()) { }; println(ticks);", [], "10\n", true);
     let find = "def pick(n:long)->[long] { for i in 0..n { if i==2 { return [i] } }; return [] }; ";
     probe(cc, "one return from loop", find + "println(pick(4));", [], "[2]\n", true);
     probe(cc, "repeated returned scratch", find + "for i in 0..4 { println(pick(i)); };", [], "[]\n[]\n[]\n[2]\n", true);
     probe(cc, "repeated retained returns", find + "let kept:[[long]]=[]; for i in 0..4 { kept+=pick(i); }; println(kept);", [], "", false);
-    probe(cc, "allocating loop inside return", "def f()->[str] { while true { return { let a:[str]=[]; for i in 0..3 { a+=i as str }; a } }; return [] }; println(f());", [], "", false);
+    probe(cc, "allocating loop inside return", "def f()->[str] { while true { return { let a:[str]=[]; for i in 0..3 { a+=i as str }; a } }; return [] }; println(f());", [], "[0, 1, 2]\n", true);
+    probe(cc, "allocating rows inside return", "def f()->[[long]] { while true { return { let a:[[long]]=[]; for i in 0..3 { a+=[i] }; a } }; return [] }; println(f());", [], "", false);
     probe(cc, "continue interrupts return", "def f()->[long] { let a:[[long]]=[]; for i in 0..3 { return { a+=[i]; if i<2 { continue }; a[2] } }; return [] }; println(f());", [], "", false);
     probe(cc, "scratch and escaping store", "let out:[long]=[]; let saved=[0]; for i in 0..4 { let a=[i]; saved=a; out+=a[0] }; println(saved,out);", [], "", false);
     probe(cc, "retained slice element", "let out:[[long]]=[]; let a=[1,2]; for i in 0..2 { out+=a[:i] }; println(out);", [], "", false);
@@ -122,14 +128,17 @@ def one(cc: str) -> void {
     probe(cc, "return unwinds", "def pick(i:long)->long { region { let a=[i;1000]; if(i>0){return a[999];}; }; -1 }; let s=0; for i in 0..100 { s += pick(i); }; println(s);", [], "4949\n", true);
     probe(cc, "unused unsafe def", "def unused()->[long] { let a:[long]=[]; for i in 0..10 { a=a+[i]; }; a }; println(7);", [], "7\n", true);
     let leak = "let a:[str]=[]; for i in 0..3 { a += i as str; }; println(a.length);";
-    probe(cc, "escaping loop", leak, [], "", false);
-    probe(cc, "explicit never", leak, ["--gc=never"], "", false);
+    probe(cc, "strings kept past the loop", leak, [], "3\n", true);
+    probe(cc, "explicit never", leak, ["--gc=never"], "3\n", true);
+    let rows = "let a:[[long]]=[]; for i in 0..3 { a += [i]; }; println(a.length);";
+    probe(cc, "escaping loop", rows, [], "", false);
     probe(cc, "recursive result", "def nest(n:long)->[long] { if(n==0){[n]}else{self(n-1)+[n]} }; println(nest(4));", [], "", false);
     probe(cc, "heap bypass", "for i in 0..3 { region { heap { let a=[i]; println(a[0]); } } };", [], "", false);
     probe(cc, "known scalar callback", "def invoke(f:()->long)->long { f() }; println(invoke(()=>1));", [], "1\n", true);
     probe(cc, "forwarded scalar callback", "def invoke(f:()->long)->long { f() }; def forward(f:()->long)->long { invoke(f) }; println(forward(()=>7));", [], "7\n", true);
     probe(cc, "recursive callback effects", "let kept:[str]=[]; def bad()->long { heap { kept += 1 as str; }; 1 }; def invoke(n:long,f:()->long)->long { if(n>0){self(0,bad)}else{f()} }; println(invoke(1,()=>7));", [], "", false);
-    probe(cc, "known callback keeps heap", "let kept:[str]=[]; def invoke(f:()->long)->long { f() }; for i in 0..3 {println(invoke(()=>{heap {kept += 1 as str;};1}));};", [], "", false);
+    probe(cc, "known callback keeps heap", "let kept:[[long]]=[]; def invoke(f:()->long)->long { f() }; for i in 0..3 {println(invoke(()=>{heap {kept += [1];};1}));};", [], "", false);
+    probe(cc, "known callback keeps strings", "let kept:[str]=[]; def invoke(f:()->long)->long { f() }; for i in 0..3 {println(invoke(()=>{heap {kept += 1 as str;};1}));}; println(kept);", [], "1\n1\n1\n[1, 1, 1]\n", true);
     probe(cc, "callback alias stays conservative", "def invoke(f:()->long)->long { let g=f; g() }; println(invoke(()=>1));", [], "", false);
     probe(cc, "function accepting callbacks escapes", "def invoke(f:()->long)->long { f() }; println(invoke(()=>1)); let a=[()=>2].map(invoke); println(a[0]);", [], "", false);
     probe(cc, "compound assignment return survives", "def add(a:[long])->[long] { a += 7 }; def make()->[long] { let a:[long]=[]; add(a) }; let a=make(); for i in 0..100 {let scratch=[i;100];}; println(a[0]);", [], "7\n", true);
@@ -142,7 +151,7 @@ def one(cc: str) -> void {
     probe(cc, "thread fallback", "let t=spawn(()=>{for i in 0..3 {println([i]);}}); join(t);", [], "", false);
     probe(cc, "callback allocations", "let a=[1,2,3].map((n:long)=>n as str); println(a.length);", [], "", false);
     probe(cc, "closure keeps scratch", "def make()->()->long { let a=[7]; ()=>a[0] }; let a:[()->long]=[]; for i in 0..3 { a += make(); }; println(a.length);", [], "", false);
-    probe(cc, "runtime replacement", "let kept:[str]=[]; def y_print_long(n:long)->long { heap { kept += n as str; }; 0 }; println(3);", [], "", false);
+    probe(cc, "runtime replacement", "let kept:[[long]]=[]; def y_print_long(n:long)->long { heap { kept += [n]; }; 0 }; println(3);", [], "", false);
 
     let d = yt.tmp_dir("lifetime-import");
     yt.write(d + "/helper.y", "def work(n:long)->long { let a=[n;100]; a[0] };\nexport { work };\n");
@@ -221,8 +230,36 @@ def package_checks(cc: str) -> void {
     fs.remove_all(d);
 };
 
+// The string fixtures once more under --gc=poison, which overwrites what is
+// freed and does not hand it out again: a string freed too early shows.
+def poison(cc: str) -> void {
+    let d = yt.tmp_dir("poison");
+    for f in ["t700_own_strings", "t701_own_runtime", "t702_closure_cells", "t703_own_borrows"] {
+        let src = yc.ROOT + "/test/y/native/" + f;
+        let c = yt.raw_cmd([cc, "--gc=poison", src + ".y", "-o", d + "/a"]);
+        c.merge = true;
+        let r = yt.run(c);
+        if r.code != 0 { yt.fail("poison " + f, yt.clip(r.out, 400)); continue }
+        let run = yc.run_bin(d + "/a", [], "", 20);
+        yt.check("poison " + f, run.code == 0 && run.out == yt.read(src + ".expected"), yt.clip(run.out, 400))
+    }
+    // The mode itself: reading a freed string stops the program.
+    yt.write(d + "/use.y", "ndef own_dup(s: str) -> str = \"y_own_dup\";\nndef own_free(s: str) -> long = \"y_own_free\";\n"
+        + "let a = own_dup(\"hello\");\nprintln(a);\nown_free(a);\nprintln((a + \"x\").length);\n");
+    let c = yt.raw_cmd([cc, "--gc=poison", d + "/use.y", "-o", d + "/a"]);
+    let built = yt.run(c);
+    let run = yc.run_bin(d + "/a", [], "", 20);
+    yt.check("poison catches a use after free", built.code == 0 && run.code != 0 && !run.out.contains("6"), yt.clip(run.out, 200));
+    fs.remove_all(d)
+}
+
+// ytest fuzz --own: 80 programs against the interpreter, always the same ones.
+def own_fuzz() -> void {
+    yt.check("fuzz --own: 80 programs keep and free the right strings", fzown.main(["80", "1"]) == 0, "see _check/fuzz/own-*")
+}
+
 def cases() -> [yt.Case] {
-    [yt.case_of("lifetime", "native", () => one(yc.YREF)), yt.case_of("lifetime", "cycc", () => one(yc.CYCC))]
+    [yt.case_of("lifetime", "poison", () => poison(yc.YCC)), yt.case_excl("lifetime", "fuzz --own", own_fuzz), yt.case_of("lifetime", "native", () => one(yc.YREF)), yt.case_of("lifetime", "cycc", () => one(yc.CYCC))]
 };
 
 export { cases };

@@ -14,6 +14,7 @@
 //   ytest profile BASE NEW          instructions per function, running each benchmark
 //   ytest fuzz [ITER] [SEED]        mutated programs against both compilers
 //   ytest fuzz --data [ITER] [SEED] mutated inputs for the std decoders (fzdata.y)
+//   ytest fuzz --own [ITER] [SEED]  random string programs against the ownership pass (fzown.y)
 //   ytest fmt / fmt-check           the formatter over src/y, std and the server
 //   ytest run-parity YCC [N]        `ycc run` == compile and execute (native t*.y)
 //   ytest meta-identity YCC [N]     --emit=source is the identity on a file with no block
@@ -26,6 +27,7 @@ import sort;
 import yt;
 import yc;
 import fzdata;
+import fzown;
 
 def jobs() -> long { yt.num(yt.env("YJOBS", cpus() as str), cpus()) };
 
@@ -739,6 +741,7 @@ def fz_compile(cc: str, src: str, bin: str) -> yt.Res {
 
 def main_fuzz(av: [str]) -> long {
     if (av.length > 0 && av[0] == "--data") { return fzdata.main(av[1:]); };
+    if (av.length > 0 && av[0] == "--own") { return fzown.main(av[1:]); };
     let iter = if (av.length > 0) { yt.num(av[0], 500) } else { 500 };
     let seed = if (av.length > 1) { yt.num(av[1], 1) } else { clock_us() % 32768 };
     let out = yc.abs_path(yt.env("FUZZ_OUT", "_check/fuzz"));

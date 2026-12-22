@@ -21,7 +21,7 @@ execution. Run `make pe-test pe-cycc` separately on the Windows guest.
 | port | every `test/y/**.y` compiles to identical bytes under `cycc` and the reference, with the same warnings |
 | pe-port | the same for `--target=win`, with and without `-g` |
 | native | `test/y/native/t*` (stdout, exit, warning markers) and `e*` (rejection messages) |
-| lifetime | checked no-GC default, allocation in generic specializations in both call orders, temporary loops/functions, recursive scratch, allocating conditions, callbacks, escaping values, explicit opt-in and large regions under a 64 MiB cap |
+| lifetime | checked no-GC default, allocation in generic specializations in both call orders, temporary loops/functions, recursive scratch, allocating conditions, callbacks, escaping values, explicit opt-in and large regions under a 64 MiB cap; strings freed by their owner, the same fixtures under `--gc=poison`, and 80 programs of `ytest fuzz --own` |
 | native-examples | every `test/y/examples/*.y` the built compiler accepts prints what the reference prints |
 | examples, audit, loops, comprehensive | the regression corpora and the inline edge cases |
 | ycc-units, ycc | `test/y/ycc/*`; IR equivalence and register liveness, target policies, 8,000-function chains in both orders on an 8 MiB stack, one-liners, warnings, driver failures; hosted examples including Paint's `--no-raw` build, headless input replay and rejection of a one-byte change to the decoded demo |
@@ -41,6 +41,19 @@ execution. Run `make pe-test pe-cycc` separately on the Windows guest.
 | kernel | `test/kernel/`: each fixture built with both engines (`--target=kernel`), images compared, booted under qemu, serial output and exit status checked (`src/tools/ytest/su_kernel.y`; needs `qemu-system-x86_64`) |
 | os | `test/os/`: Y-OS (`make os`) built by both compilers (identical images), then scripted shell sessions booted under qemu and compared with their transcripts (`src/tools/ytest/yos.y`, `ytest os-session`); a session with a sibling `NAME.wav` also asserts the recorded audio is not silent. The kernel modules are `os/kernel/*.y` (yunix: directories, pipes, threads, tty, AC97, AF_UNIX;) |
 | treeshake, std-suites | the unused-code cost ratchets, plus four checks a runtime addition must pass: a program that allocates nothing names no `y_alloc` and no collector block, `--gc=auto` omits the collector for a one-shot allocation while `always` keeps and `never` drops it (same output), `ytest deadcode` counts instructions the shake leaves unreachable (`test/treeshake/deadcode.txt`), and `test/treeshake/shapes.txt` records the size of the shapes a runtime change moves first; the `test/std/` self-test suites |
+
+## Ownership fuzzing
+
+`ytest fuzz --own [ITER] [SEED]` checks the pass that frees strings
+(`src/y/own.y`, `src/tools/ytest/fzown.y`). It writes random programs over
+strings and arrays of strings, works out with its own interpreter what each
+must print, and runs three builds: `--gc=always` (is the program itself right),
+`--gc=poison` (was something freed too early) and the default (is memory reused
+correctly). It then compares the blocks still allocated after 100 and 2100
+rounds, which finds leaks. Findings are reduced and saved under `_check/fuzz`.
+`FUZZ_SHOW=1` prints the program of one seed, `FUZZ_WHY=1` says why programs
+were refused. Run 2,000 programs (about 40 seconds) after changing `own.y`,
+`arch/own.s`, `escape.y` or `lifetime.y`.
 
 ## Data fuzzing
 

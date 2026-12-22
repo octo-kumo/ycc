@@ -312,6 +312,51 @@ call. A later use of the words keeps them live. With \ic{--gc=auto}, the
 linker also omits the collector when these proofs cover all repeated
 allocations in a single-threaded program.
 
+\paragraph{Strings that outlive a turn.} In a complete program compiled with
+\ic{--gc=never}, a string may be kept past the loop turn that made it. It then
+has an \emph{owner}, and is freed when the owner lets go of it:
+
+\begin{verbatim}
+let recent: [str] = [];
+let last = "";
+for i in 0..1000 {
+    last = "line " + i as str;               // frees the one before
+    recent.push(i as str);
+    if recent.length > 3 { recent.shift() }  // frees the one removed
+}
+println(recent, last);
+\end{verbatim}
+
+\noindent The owner is a variable declared outside the loop or an array of
+strings. Assigning to the variable or to an element, \ic{pop}, \ic{shift} and
+\ic{remove(i)} free the string that was there, and a function's own variables free
+theirs when it returns. An array nothing is ever taken out of keeps its strings
+until the program ends. Code that still uses a string when its owner frees it
+works on a copy the compiler makes, so freeing never changes what a program
+prints.
+
+A string has one owner. Storing it in a second place is an error if either of
+the two lets go of it:
+
+\begin{verbatim}
+last = "line " + i as str;
+all.push(last);        // error: this string would have two owners
+println(last);
+\end{verbatim}
+
+\noindent Store a copy, \ic{all.push(last[:])}, or permit the collector with
+\ic{--gc=auto}. Handing a string over is not sharing it: \ic{all.push(last);
+last = "";} is accepted, because \ic{last} is given a new string before anything
+reads it again. Two arrays that both keep everything may hold the same string.
+
+This covers strings in variables and in arrays of strings. A string kept in a
+record, a map or an option, other values kept past a turn (an array replaced by
+a new one, \ic{a = []}, or the array \ic{remove(i, n)} returns), an array of
+strings given to a function through a variable that holds the function, or
+emptied by \ic{defer xs.pop()}, programs that use
+\ic{spawn} or \ic{fork}, and strings a package keeps still need a region, a
+\ic{heap} block that runs once, or \ic{--gc=auto}.
+
 Allocation effects,
 including allocations hidden behind a scalar result and in \ic{heap}
 blocks, travel with standard and package units. Recursive call cycles and

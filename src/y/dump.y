@@ -418,8 +418,11 @@ def dump_node(n: Node, pre: str, last: bool, role: str, out: [str]) -> void {
     };
 };
 
-def dump_ast_go(ast: Block, renamed: bool) -> void {
-    if (renamed) {
+def dump_ast_go(ast: Block, renamed: bool, owned: bool = false) -> void {
+    if owned {
+        print("# stage: owned AST (after own.y and the regions of escape.y)\n");
+        print("# str$ calls hold, copy and free strings; region$auto reclaims an iteration's temporaries\n");
+    } else if (renamed) {
         print("# stage: renamed AST (after strip_ns and rename.rename_program_x)\n");
         print("# positions are line:col in the spliced source; every binding has a unique $N name\n");
     } else {
@@ -442,6 +445,8 @@ def dump_ast(ast: Block) -> void {
 def dump_renamed(ast: Block) -> void {
     dump_ast_go(ast, true)
 };
+
+def dump_owned(ast: Block) -> void { dump_ast_go(ast, true, true) }
 
 // ── types ────────────────────────────────────────────────────────────────
 
@@ -617,4 +622,4 @@ def dump_ir(bodies: [[long]], btext: [[str]], labels: [str], opt: bool) -> void 
     };
 };
 
-export { dump_tokens, dump_ast, dump_renamed, dump_types, dump_ir };
+export { dump_tokens, dump_ast, dump_renamed, dump_owned, dump_types, dump_ir };

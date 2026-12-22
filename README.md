@@ -61,6 +61,22 @@ This loop runs with the default `--gc=never`. A newline separates complete
 statements when the next line starts a new one. Calls, indexing and operators
 can still continue on the next line. Use `;` to force a boundary.
 
+Strings that outlive a loop turn need no collector either. The compiler frees
+one when the variable or array element holding it is overwritten or removed,
+or when its function returns:
+
+```y
+let recent: [str] = []
+for i in 0..1000 {
+    recent.push(i as str)
+    if recent.length > 3 { recent.shift() }
+}
+println(recent)
+```
+
+A string has one owner. Keeping it in two places, one of which lets go of it,
+is an error: store a copy with `s[:]`, or compile with `--gc=auto`.
+
 ## The language
 
 Y is deliberately small: `let`/`def`, structural records, maps, homogeneous
@@ -154,11 +170,11 @@ ycc vendor [DIR]
 | `--target=linux\|win\|kernel\|web` | the OS to build for (default `linux`) |
 | `--arch=x64\|aarch64` | the instruction set (default: the host's; Linux only) |
 | `--emit=asm\|source\|wasm\|wat` | assembly, expanded source, the wasm module, or a wasm listing (default: the executable; a site on web) |
-| `--dump=tokens\|ast\|renamed\|types\|lifetime\|ir\|ir-opt` | print a compiler stage to stdout (writes no executable) |
+| `--dump=tokens\|ast\|renamed\|types\|owned\|lifetime\|ir\|ir-opt` | print a compiler stage to stdout (writes no executable) |
 | `-O speed\|size` / `--optimize=` | the one optimization goal (speed by default) |
 | `-g` / `--debug` | symbols, DWARF line tables and section headers for gdb, perf and valgrind |
 | `-W`, `--warnings=none\|default\|extra\|all\|fix` | diagnostics, and safe lint fixes applied in place |
-| `--gc=never\|auto\|always\|stress` | checked lifetimes without a collector (default), or a collector |
+| `--gc=never\|auto\|always\|stress\|poison` | checked lifetimes without a collector (default), a collector, or the default with freed strings overwritten (`poison`, for debugging) |
 | `-p` / `--pack[=METHOD]` | a self-decompressing executable |
 | `--ob[=MODE]` | an obfuscated, sealed and encrypted executable (Linux and Windows) |
 | `--time` | a per-phase timing table |

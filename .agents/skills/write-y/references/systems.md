@@ -30,6 +30,7 @@ demo = "main.y"
 
 ## Lifetimes
 
+- By default a string kept past a loop turn is freed when its owner (an outer variable or a `[str]`) is overwritten, removed (`pop`, `shift`, `remove(i)`) or goes out of scope, so `xs.push(i as str)` in a loop needs no flag. "this string would have two owners": store a copy, `xs.push(last[:])`, or hand it over by assigning a new one before reading it again, `xs.push(cur); cur = ""`. Only strings in variables and string arrays of a whole program: records, maps, options, other arrays, replacing the array itself (`a = []`), packages and threads still follow the next rule. `--dump=owned` shows the frees; `--gc=poison` overwrites freed strings to debug one.
 - Default checked mode automatically reclaims temporary work when provable. If rejected, inspect `ycc --dump=lifetime main.y` for repeated allocations, escaping references or unknown callbacks. Reuse storage. Scope an iteration's scratch, returning only scalars or already-owned references.
 
 ```y

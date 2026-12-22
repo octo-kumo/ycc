@@ -87,11 +87,12 @@ def set_meta_build(root: str, out: str, ds: Defs, debug: bool) -> void {
 };
 
 def pick_gc(mode: str) -> void {
-    if (mode != "auto" && mode != "always" && mode != "never" && mode != "stress") {
-        eprint("ycc: --gc wants never, auto, always or stress, got '" + mode + "'\n");
+    if (mode != "auto" && mode != "always" && mode != "never" && mode != "stress" && mode != "poison") {
+        eprint("ycc: --gc wants never, auto, always, stress or poison, got '" + mode + "'\n");
         exit(1);
     };
     nativelib.set_gc_stress(mode == "stress");
+    nativelib.set_gc_poison(mode == "poison");
     nativelib.set_gc_mode(if (mode == "auto") { 0 } else if (mode == "always") { 1 } else { 2 });
 };
 

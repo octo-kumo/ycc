@@ -59,7 +59,7 @@ def arch_set_lines(which: str, texts: [str]) -> [str] {
     if (which == "win") { arch_windows_lines(texts[0], texts[1] + "\n" + texts[2] + "\n" + texts[3] + "\n" + texts[4] + "\n" + texts[5]) }
     else if (which == "web") { arch_replaced_lines(texts[0], texts[1], "src/y/arch/web.s") }
     else if (which == "kernel") { arch_kernel_lines(texts[0], texts[1]) }
-    else if (which == "linux" || which == "wselftest" || which == "threads" || which == "wthreads" || which == "math" || which == "regions") {
+    else if (which == "linux" || which == "wselftest" || which == "threads" || which == "wthreads" || which == "math" || which == "regions" || which == "own") {
         arch_asm_lines(texts[0])
     } else {
         eprint("ycc: internal error: no arch block set '" + which + "'\n");
@@ -361,6 +361,23 @@ def arch_nogc_subs() -> [[str]] {
     [["y_gc_maybe", "y_gc_maybe:", "    ret"],
      ["y_gc_alloc_free", "y_gc_alloc_free:", "    xor %eax, %eax", "    ret"],
      ["y_gc_chunk_add", "y_gc_chunk_add:", "    mov %rdi, %rax", "    ret"]]
+};
+
+// Without a collector but with owned strings (arch/own.s) the free lists and
+// the chunk registry stay: the slow path sweeps what was freed instead of
+// looking for what is unreachable.
+def arch_own_subs() -> [[str]] {
+    [["y_gc_maybe", "y_gc_maybe:", "    jmp y_own_maybe"]]
+};
+
+// --gc=poison: a freed string is overwritten and never handed out again.
+def arch_poison_subs() -> [[str]] {
+    [["y_own_free", "y_own_free:", "    jmp y_own_poison"]]
+};
+
+// A collector finds dead strings itself, and may still hold one conservatively.
+def arch_own_gc_subs() -> [[str]] {
+    [["y_own_free", "y_own_free:", "    ret"]]
 };
 
 def arch_gc_stress_subs() -> [[str]] {
@@ -913,5 +930,5 @@ def k_oct3(v: long) -> str {
 export { WImport, w_imports, w_iat_label, w_iat_term_label, w_iat_bss_lines, w_iat_offset, arch_id,
     arch_word, arch_sysno, arch_fn_label, arch_global_label, arch_loc_label, arch_str_label, arch_header,
     arch_rodata, arch_text, arch_bss, arch_global_cell, arch_heap_cells, arch_kernel_bss, arch_set_files,
-    arch_set_lines, arch_nogc_subs, arch_gc_stress_subs, arch_consts, arch_frame, arch_exit,
+    arch_set_lines, arch_nogc_subs, arch_own_subs, arch_poison_subs, arch_own_gc_subs, arch_gc_stress_subs, arch_consts, arch_frame, arch_exit,
     kernel_irq_text };

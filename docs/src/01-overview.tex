@@ -69,10 +69,11 @@ units and cached packages. Neither mode changes language semantics.
 module, or a wasm listing (the executable, or the site on web, is the default). \ic{--output=PATH} (or \ic{-o PATH})
 chooses an executable or assembly path; assembly and the wasm listing default
 to stdout, and expanded source goes to stdout.
-\ic{--dump=tokens|ast|renamed|types|lifetime|ir|ir-opt} prints one compiler stage to
+\ic{--dump=tokens|ast|renamed|types|owned|lifetime|ir|ir-opt} prints one compiler stage to
 stdout and writes no executable; it is the learning and debugging view, separate
 from \ic{--emit}. The lifetime stage shows source positions, call effects,
-and the regions around them. \ic{--target=linux|win|kernel|web}
+and the regions around them; the owned stage is the program with the copies
+and frees of its strings written out. \ic{--target=linux|win|kernel|web}
 names the OS and \ic{--arch=x64|aarch64} the instruction set (Linux only; the
 default arch is the host's). \ic{--debug} (or \ic{-g}) includes symbols and
 source lines.
@@ -109,7 +110,7 @@ It refuses \ic{-g}, \ic{--pack}, \ic{--emit=asm}, \ic{--emit=source} and \ic{--t
 dynamic analysis; it is not a cryptographic guarantee.
 \ic{-W LEVEL} (or \ic{--warnings=none|default|extra|all|fix}) selects diagnostics
 by name (\ic{fix} applies the safe shortenings in place; \ic{0}, \ic{1} and
-\ic{2} are accepted for the three levels). \ic{--gc=never|auto|always|stress} and
+\ic{2} are accepted for the three levels). \ic{--gc=never|auto|always|stress|poison} and
 \ic{--std=pack|source} control the collector and standard-unit sources;
 automatic regions and the heap report are always on. \ic{--pack[=METHOD]} writes a self-decompressing executable and
 \ic{--time} prints a phase table. Value options accept either
@@ -118,10 +119,13 @@ are the short forms. Build chooses its own output paths and accepts executable o
 only.
 
 The default is \ic{--gc=never}: executables contain no collector. The
-lifetime solver places temporary allocations in regions and rejects a
+lifetime solver places temporary allocations in regions, frees strings
+when their owner lets go of them, and rejects a
 program when it cannot prove reclamation for repeated allocations.
 \ic{--gc=auto} explicitly permits collection where needed;
 \ic{--gc=always} forces it; \ic{--gc=stress} runs a cycle at every allocation.
+\ic{--gc=poison} is the default mode for debugging: a freed string is
+overwritten and its memory is not used again.
 
 \subsection*{Notation}
 

@@ -1,0 +1,1 @@
+The 64 MiB cap is the test, and QEMU's own translation buffer is larger than that.

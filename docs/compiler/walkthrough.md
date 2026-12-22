@@ -418,6 +418,7 @@ page or Node launcher supplies the host functions through
 | type qualifiers | `Block` with normalized type annotations | `strip_ns` | `--dump=renamed` |
 | resolved names | `Block` with `$N` bindings and parameter hints | `rename.rename_program_x` | `--dump=renamed` |
 | checked program | diagnostics + binding table | `types.check_program` | `--dump=types` |
+| owned strings | `Block` with frees and copies, if the first proof fails | `own.own_program` | `--dump=owned` |
 | machine IR | `[long]`, eight words/item | `emit_one_fn` + `gen_go` | `--dump=ir` |
 | optimized IR | the same packed stream | `optim.optimize` at link | `--dump=ir-opt` |
 | linked parts | `[LinkPart]` | `link_units` | `--emit=asm` |

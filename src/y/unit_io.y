@@ -477,7 +477,7 @@ def std_pack(units: [Unit]) -> str {
 
 // Every arch block set the pack carries (arch_set).
 def arch_set_names() -> [str] {
-    ["linux", "win", "web", "kernel", "wselftest", "threads", "wthreads", "math", "regions"]
+    ["linux", "win", "web", "kernel", "wselftest", "threads", "wthreads", "math", "regions", "own"]
 };
 
 // A block set's fields: the count, then per block a tag and the block. Tag

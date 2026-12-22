@@ -423,7 +423,10 @@ def heap_op(block: str, line: str) -> str {
     }
     if (block == "ygfr_tab" && line == "mov %r8, 8(%r14)") { return link_mask("r14") + "\n" + line; }
     if (block == "ygaf_list" && line == "mov %r8, 8(%r11)") { return link_mask("r11") + "\n" + line; }
-    if (line.starts_with("and $-8, ") && block in ["ygr_found","ygp1_block","ygd_loop","ygc_sweep_block","ygaf_hi","ygaf_whole"]) {
+    // The owned strings' sweep and free (arch/own.s) read headers too.
+    if (block == "yown_sweep_size" && line == "mov %rax, %rsi") { return header_op("r13","",false,false) + "\n" + line; }
+    if (line.starts_with("and $-8, ") && block in ["ygr_found","ygp1_block","ygd_loop","ygc_sweep_block","ygaf_hi","ygaf_whole",
+        "yown_free_hdr","yown_poison_hdr","yown_sweep_size","yown_live_size"]) {
         let reg = line[9:];
         return "shl $16, " + reg + "\nshr $16, " + reg + "\n" + line;
     }

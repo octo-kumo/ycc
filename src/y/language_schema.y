@@ -28,7 +28,7 @@ const STRING_METHODS: [StringMethodSpec] = [
     { names: "byte_at", fn: "byte_at", params: ["long"], required: 1, result: "long", default: "", last: false },
 ];
 const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", "len", "sizeof", "offsetof", "push", "some", "is_some", "unwrap",
-    "opt$test", "opt$val", "region$", "region$auto", "heap$", "values",
+    "opt$test", "opt$val", "region$", "region$auto", "heap$", "str$hold", "str$keep", "str$dup", "str$app", "str$appb", "str$free", "values",
     "map$keys", "map$vals", "map$boxes", "map$zidx", "map$find", "map$note",
     "trim", "ord", "byte_at", "chr", "index_of",
     "mod", "min", "max", "abs", "clamp",

@@ -24,6 +24,9 @@ let ex_cu = facts.checked_new(0);
 let ex_ix: NameIx = parser.nameix_new(2);
 let ex_fx: [Fx] = [];
 let ex_defs: [EDef] = [];
+// Set for the run over a program own.y rewrote (esc_owned).
+let ex_lends: {long => bool} = {};
+let ex_lent: {long => bool} = {};
 // The loops wrapped this run.
 let ex_wrapped = 0;
 let ex_rounds = 0;
@@ -35,6 +38,9 @@ let ex_loops: [Node] = [];
 let ex_lme: [str] = [];
 // Definition owning a summary (-1 for an extern).
 let ex_dof: [long] = [];
+// The bindings some closure keeps: each lives in a cell of its own, made anew
+// whenever the binding is.
+let ex_caps: {str => bool} = {};
 
 def pbit(i: long) -> long {
     if (i < 14) { 8 << i } else { E_GLOB }
@@ -319,6 +325,7 @@ def ev_lit(es: ESt, func: Func, anon: bool) -> void {
     let ps = func.params;
     let i = 0;
     while (i < len(ps)) {
+        es_cell(es, ps[i]);
         es_bind(es, ps[i], evp(any, any));
         i++;
     };
@@ -506,6 +513,7 @@ def ev_node(es: ESt, node: Node) -> long {
             ev_lit(es, func, false);
         } else {
             let v = ev(es, d.v);
+            es_cell(es, d.name);
             es_bind(es, d.name, v);
         };
         ev0()
@@ -568,6 +576,7 @@ def ev_node(es: ESt, node: Node) -> long {
     } else if (k == K.kw_foreach) {
         let f = node as Foreach;
         let it = ev(es, f.iter);
+        es_cell(es, f.name);
         es_bind(es, f.name, evp(evc(it), evc(it)));
         ev(es, f.body);
         es_loop(es, node);
@@ -576,6 +585,7 @@ def ev_node(es: ESt, node: Node) -> long {
         let f = node as ForRange;
         ev(es, f.lo);
         ev(es, f.hi);
+        es_cell(es, f.name);
         ev(es, f.body);
         es_loop(es, node);
         ev0()
@@ -858,6 +868,10 @@ def ev_call(es: ESt, call: Call) -> long {
 
 // The builtins (native.y INTRINSICS) and anything else bound to no def.
 def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long {
+    if n.starts_with("str$") {
+        // own.y's: a string with an owner is outside every region
+        return n == "str$dup" || n == "str$keep" ? evp(es_alloc(es), 0) : n == "str$free" ? ev0() : evp(E_GLOB, 0)
+    }
     if (n == "spawn" || n == "fork") {
         es_fail(es, if (es.mode == 0) { "starts a thread or a process" } else if (es.explicit) { "'" + n + "' inside a region (a region is one thread's, and a forked child would not have it)" } else { "" }, call);
         ev0()
@@ -898,6 +912,27 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
     }
 };
 
+def es_cell(es: ESt, name: str) -> void { if len(ex_caps) > 0 && name in ex_caps { es_alloc(es) } }
+def esc_captured(name: str) -> bool { len(ex_caps) > 0 && name in ex_caps }
+
+// Fill ex_caps: names are unique, so a name bound in one function and read in
+// another is captured, unless the program's top level declares it.
+def find_caps(n: Node, fn: long, owner: {str => long}) -> void {
+    let k = n.k;
+    if k == K.id || k == K.assign {
+        let name = k == K.id ? (n as Leaf).v : (n as Assign).name;
+        if (owner[name] ?? fn) != fn { ex_caps[name] = true }
+        if k == K.id { return }
+    } else if k == K.func {
+        for p in (n as Func).params { owner[p] = n.eid }
+        self((n as Func).body, n.eid, owner);
+        return
+    } else if k == K.decl { if (n as Decl).v.k != K.func { owner[(n as Decl).name] = fn } }
+    else if k == K.kw_foreach { owner[(n as Foreach).name] = fn }
+    else if k == K.forrange { owner[(n as ForRange).name] = fn }
+    node_each_child(n, (c: Node) => find_caps(c, fn, owner))
+}
+
 // ── 1. summaries ─────────────────────────────────────────────────────────
 
 // Walk a scope until no binding changed after it was read (at most a few
@@ -935,6 +970,7 @@ def fx_of_def(d: EDef, rec: bool) -> Fx {
     };
     i = 0;
     while (i < len(ps)) {
+        es_cell(es, ps[i]);
         es_bind(es, ps[i], evp(pbit(i), pcbit(i)));
         i++;
     };
@@ -1173,6 +1209,27 @@ def auto_id(t: Type) -> long {
 
 def auto_void() -> long { auto_id({ k: K.tvoid }) }
 
+// Every placement replaces the statements of one block. Kept, so that own.y
+// can rewrite the program as it was written: a rewrite changes what functions
+// store, and with it what the placements were proved from.
+type AutoUndo = { body: Block, was: [Node] };
+let ex_undo: [AutoUndo] = [];
+def auto_put(body: Block, stmts: [Node]) -> void {
+    ex_undo += { body: body, was: body.stmts };
+    body.stmts = stmts
+}
+def esc_undo() -> void {
+    while len(ex_undo) > 0 {
+        let u = ex_undo.pop();
+        u.body.stmts = u.was
+    }
+}
+
+def auto_own(name: str, value: Node) -> Node {
+    { eid: auto_id({ k: K.tstr }), k: K.call, callee: { eid: auto_void(), k: K.id, v: name, line: value.line, col: value.col },
+        args: [value], names: [], order: [], line: value.line, col: value.col }
+}
+
 def auto_region(value: Node) -> Node {
     { eid: auto_void(), k: K.call, callee: { eid: auto_void(), k: K.id, v: "region$auto", line: value.line, col: value.col },
         args: [value], names: [], order: [], line: value.line, col: value.col }
@@ -1209,8 +1266,9 @@ def auto_append(body: Block) -> void {
     let arr = types.unfold(facts.checked_type(ex_cu, dest));
     if arr.k != K.tarr { return }
     let elem = (arr as TOf).of;
+    let lent = last.eid in ex_lends && types.unfold(elem).k == K.tstr;
     // Exclude bulk extension, boxing and every reference-valued element.
-    if !plain(elem) || !plain(facts.checked_type(ex_cu, value)) { return }
+    if !lent && (!plain(elem) || !plain(facts.checked_type(ex_cu, value))) { return }
     let name = (dest as Leaf).v;
     let prefix = xs[:end - 1];
     for stmt in prefix {
@@ -1220,7 +1278,7 @@ def auto_append(body: Block) -> void {
     }
     let push: Call = { eid: auto_id(arr), k: K.call, callee: { eid: auto_id({ k: K.tfunc, args: [arr, elem], ret: arr }), k: K.id, v: op, line: last.line, col: last.col },
         args: [dest, value], names: [], order: [], line: last.line, col: last.col };
-    auto_finish(body, prefix, push, [arr, elem], last.k == K.opassign ? name : "")
+    auto_finish(body, prefix, push, [arr, elem], last.k == K.opassign ? name : "", lent)
 }
 
 // A call that grows an argument can still consume temporary inputs. Save
@@ -1248,7 +1306,8 @@ def auto_call(body: Block, c: Call) -> void {
 // Save argument values outside the region. Checking the assignments as
 // outer stores proves that none of them can point into the freed memory.
 // Only += and *= write the original receiver back after the operation.
-def auto_finish(body: Block, prefix: [Node], c: Call, params: [Type], writeback: str) -> void {
+// A lent string leaves the region as a copy, for whoever holds the array.
+def auto_finish(body: Block, prefix: [Node], c: Call, params: [Type], writeback: str, lent: bool = false) -> void {
     let slots: [Node] = [];
     let args: [Node] = [];
     for i in 0..len(c.args) {
@@ -1259,16 +1318,23 @@ def auto_finish(body: Block, prefix: [Node], c: Call, params: [Type], writeback:
     }
     for i in 0..len(args) {
         let j = len(c.order) == 0 ? i : c.order[i];
-        prefix += { eid: auto_void(), k: K.assign, name: (args[j] as Leaf).v, v: c.args[j], line: c.line, col: c.col }
+        let slot = (args[j] as Leaf).v;
+        let value = c.args[j];
+        if lent && j == 1 {
+            value = auto_own("str$hold", value);
+            args[j] = auto_own("str$keep", args[j])
+        }
+        prefix += { eid: auto_void(), k: K.assign, name: slot, v: value, line: c.line, col: c.col }
     }
     let inner: Node = { ...body, eid: auto_void(), stmts: prefix };
     let es = region_check(inner, false);
     if es.esc || !es.a { return }
+    if lent { ex_lent[args[1].eid] = true }
     slots += auto_region(inner);
     let call: Node = { ...c, args: args };
     if writeback == "" { slots += call }
     else { slots += { eid: auto_void(), k: K.assign, name: writeback, v: call, line: c.line, col: c.col } }
-    body.stmts = slots;
+    auto_put(body, slots);
     ex_wrapped++
 }
 
@@ -1326,13 +1392,14 @@ def auto_groups(body: Block, dropped: bool) -> void {
         }
         first = i + 1
     }
-    body.stmts = out
+    auto_put(body, out)
 }
 
 def auto_loop(loop: Node) -> void {
     let k = loop.k;
     let parts: [Node] = [];
     let body = loop;
+    let name = "";
     if (k == K.kw_while) {
         let w = loop as While;
         parts += w.cond;
@@ -1344,20 +1411,22 @@ def auto_loop(loop: Node) -> void {
         body = f.body;
     } else if (k == K.kw_foreach) {
         let f = loop as Foreach;
+        name = f.name;
         body = f.body;
     } else if (k == K.forrange) {
         let f = loop as ForRange;
+        name = f.name;
         body = f.body;
     };
     if body.k != K.block { return }
     parts += body;
     let all: Node = { eid: 0, k: K.block, stmts: parts, line: body.line, col: body.col };
     let es = region_check(all, false);
-    if !es.esc && es.a {
+    if !es.esc && (es.a || esc_captured(name)) {
         ex_wrapped++;
         let blk = body as Block;
         let inner: Node = { ...blk, eid: auto_void() };
-        blk.stmts = [auto_region(inner)]
+        auto_put(blk, [auto_region(inner)])
     } else if es.esc {
         let before = ex_wrapped;
         auto_append(body as Block);
@@ -1411,6 +1480,7 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
     ex_errs = [];
     ex_self = "";
     ex_wrapped = 0;
+    ex_undo = [];
     let i = 0;
     while (i < len(xnames)) {
         parser.nameix_put(ex_ix, xnames[i], len(ex_fx));
@@ -1427,6 +1497,12 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
         ex_fx += if (len(func.label) > 0) { fx_ndef(func.label) } else { fx_new() };
         i++;
     };
+    ex_caps = {};
+    let owner: {str => long} = {};
+    for s in stmts {
+        // a top-level `let` is a static cell, closure or not
+        if s.k == K.decl { find_caps((s as Decl).v, 0, owner) } else { find_caps(s, 0, owner) }
+    }
     summarise();
     i = 0;
     while (ex_has_region && i < len(stmts)) {
@@ -1465,6 +1541,24 @@ def esc_export(name: str) -> str {
 
 def esc_wrapped() -> long { ex_wrapped };
 
+// Whether a call to the extern `name` may keep its argument `i`, or change
+// what it holds.
+def esc_keeps(name: str, i: long) -> bool {
+    let at = parser.nameix_get(ex_ix, name);
+    if at < 0 { return true }
+    let f = ex_fx[at];
+    f.g || (f.p & (pbit(i) | pcbit(i))) != 0
+}
+
+// The second run over a program own.y rewrote. `lends` holds the statements
+// that grow an array of strings which keeps them all: auto_append may hand it a
+// string made in the region. The strings it hands over, by expression, go to
+// `lent`.
+def esc_owned(lends: {long => bool}, lent: {long => bool}) -> void {
+    ex_lends = lends;
+    ex_lent = lent
+}
+
 // A call can have a shorter lifetime than its enclosing loop. Prefer one
 // region per invocation. A helper that grows caller-owned memory may still
 // have smaller groups of temporaries that die before the growth.
@@ -1481,7 +1575,7 @@ def esc_functions(eligible: NameIx) -> void {
             let ib: Node = { ...b, eid: auto_id(rt) };
             let value: Node = ib;
             if rt.k != K.tvoid { value = { eid: auto_void(), k: K.ret, e: ib, line: body.line, col: body.col } }
-            b.stmts = [auto_region(value)]
+            auto_put(b, [auto_region(value)])
         } else if f.g || f.p != 0 {
             ex_self = d.name;
             auto_groups(b, rt.k == K.tvoid);
@@ -1490,8 +1584,9 @@ def esc_functions(eligible: NameIx) -> void {
     }
 }
 
-// L6 includes writes through aliases and calls from recursive functions.
-const FX_VERSION = "L6";
+// L6 includes writes through aliases and calls from recursive functions, L7
+// the cells of captured bindings.
+const FX_VERSION = "L7";
 
 // g, p, r, a, cp and why, tab-separated.
 def fx_encode(f: Fx) -> str {
@@ -1589,4 +1684,4 @@ def frame_locals(body: Node, captured: [str]) -> {str => bool} {
     candidates
 }
 
-export { FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };
+export { esc_captured, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };

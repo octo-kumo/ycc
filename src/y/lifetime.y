@@ -28,6 +28,7 @@ let life_init = 0;
 // source checker cannot obtain from a signature alone.
 def life_asm_bits(label: str) -> long {
     if (label == "y_bytes_zero") { L_ALLOC }
+    else if label.starts_with("y_own_") { 0 } // the caller frees what they return
     else if label == "y_bigint_abs" { L_ALLOC }
     else if escape.numeric_runtime(label) || label in ["y_bigint_min", "y_bigint_max", "y_bigint_clamp"] { 0 }
     else if (label in ["y_os_space", "y_host_machine", "y_copy_fwd", "y_to_int", "y_fbits", "y_bitsf", "y_sqrt", "y_int_trap", "y_len_stop",
@@ -47,7 +48,18 @@ def life_use(st: LifeSt, node: Node, name: str, bits: long, what: str) -> void {
     st.uses += { from: st.cur, name: name, bits: bits, repeat: st.loops > 0, region: st.regions > 0, heap: st.heap, process: st.process, line: node.line, col: node.col, what: what };
 };
 
-def life_alloc(st: LifeSt, node: Node, what: str) -> void { life_use(st, node, "", L_ALLOC, what); };
+// Strings own.y gave an owner, by expression: freed by it, or held as long as
+// the array that holds them.
+let life_owned: {long => bool} = {};
+def life_own(owned: {long => bool}) -> void { life_owned = owned }
+
+def life_alloc(st: LifeSt, node: Node, what: str) -> void {
+    if len(life_owned) == 0 || !(node.eid in life_owned) { life_use(st, node, "", L_ALLOC, what) }
+};
+
+def life_cell(st: LifeSt, node: Node, name: str) -> void {
+    if escape.esc_captured(name) { life_alloc(st, node, "the variable '" + life_disp(name) + "', which a closure uses") }
+}
 
 def life_list(st: LifeSt, nodes: [Node]) -> void {
     foreach (n in nodes) { life_walk(st, n); };
@@ -71,7 +83,10 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     st.regions = 0;
     st.heap = false;
     st.process = false;
-    if (len(func.label) == 0) { life_walk(st, func.body); };
+    if (len(func.label) == 0) {
+        for p in func.params { life_cell(st, func.body, p) }
+        life_walk(st, func.body);
+    };
     // Defaults are evaluated at a call too.
     life_list(st, func.defs);
     st.cur = cur;
@@ -113,13 +128,14 @@ def life_callback_args(st: LifeSt, arg: Node, actual: [Type], at: Node) -> void 
     };
 };
 
-def life_loop(st: LifeSt, nodes: [Node]) -> void {
+def life_loop(st: LifeSt, nodes: [Node], at: Node, name: str) -> void {
     st.loops++;
     // The loop marker lives in the body, but the same region covers the
     // condition and step. Initialization and range bounds run before entry.
     let region_count = st.regions;
     let heap = st.heap;
     if escape.auto_is(nodes[len(nodes) - 1]) { st.regions++; st.heap = false }
+    life_cell(st, at, name);
     life_list(st, nodes);
     st.regions = region_count;
     st.heap = heap;
@@ -143,6 +159,7 @@ def life_walk(st: LifeSt, node: Node) -> void {
                 let target = (d.v as Leaf).v;
                 if types.bind_kind(target) == "func" { st.aliases[d.name] = target }
             }
+            life_cell(st, node, d.name);
             self(st, d.v)
         }
     } else if (k == K.func) {
@@ -166,19 +183,19 @@ def life_walk(st: LifeSt, node: Node) -> void {
         node_each_child(a.v, (child: Node) => life_walk(st, child))
     } else if (k == K.kw_while) {
         let w = node as While;
-        life_loop(st, [w.cond, w.body]);
+        life_loop(st, [w.cond, w.body], node, "");
     } else if (k == K.kw_for) {
         let f = node as For;
         self(st, f.init);
-        life_loop(st, [f.cond, f.step, f.body]);
+        life_loop(st, [f.cond, f.step, f.body], node, "");
     } else if (k == K.kw_foreach) {
         let f = node as Foreach;
         self(st, f.iter);
-        life_loop(st, [f.body]);
+        life_loop(st, [f.body], node, f.name);
     } else if (k == K.forrange) {
         let f = node as ForRange;
         life_list(st, [f.lo, f.hi]);
-        life_loop(st, [f.body]);
+        life_loop(st, [f.body], node, f.name);
     } else {
         if len(st.aliases) > 0 {
             if k == K.assign {
@@ -252,6 +269,11 @@ def life_call(st: LifeSt, c: Call) -> void {
     };
     if (len(c.order) == 0) { life_list(st, c.args); }
     else { foreach (slot in c.order) { life_walk(st, c.args[slot]); }; };
+    if name.starts_with("str$") {
+        if name == "str$dup" { life_alloc(st, c, "this borrowed string's copy") }
+        else if name == "str$keep" { life_alloc(st, c, "this string") }
+        return
+    }
     if (callee.k == K.dot) {
         let d = callee as Dot;
         life_walk(st, d.obj);
@@ -657,4 +679,4 @@ def life_dump(origin: Origin) -> void {
     };
 };
 
-export { life_analyze, life_export, life_proven, life_scratch, life_dump };
+export { life_own, life_analyze, life_export, life_proven, life_scratch, life_dump };

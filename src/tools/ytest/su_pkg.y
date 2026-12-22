@@ -791,7 +791,7 @@ def lifetime_cache() -> void {
     mk(root + "/middle/y.toml", "[package]\nname = \"middle\"\nlib = \"lib.y\"\n[dependencies]\nleaf = { path = \"../leaf\" }\n");
     mk(root + "/middle/lib.y", "import leaf;\ndef text(s: str) -> str { leaf.text(s) };\n");
     mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\nmiddle = { path = \"../middle\" }\n");
-    mk(app + "/main.y", "import middle;\nlet kept: [str] = [];\nfor i in 0..3 { kept += middle.text(\"value\"); };\nprintln(kept[0]);\n");
+    mk(app + "/main.y", "import middle;\nlet kept = { s: \"\" };\nfor i in 0..3 { kept.s = middle.text(\"value\"); };\nprintln(kept.s);\n");
     let flags = ["--gc=never"];
     let first = yb(ycc_bin(), app, flags);
     yt.check("the initial allocation-free package chain builds", first.code == 0, first.out);
@@ -815,7 +815,7 @@ def lifetime_cache() -> void {
 def project_gc() -> void {
     let app = D + "/gc";
     mk(app + "/y.toml", "[package]\nname = \"app\"\ngc = \"auto\"\n[bin]\napp = \"main.y\"\n");
-    mk(app + "/main.y", "let a: [str] = [];\nfor i in 0..3 { a += i as str; };\nprintln(a[2]);\n");
+    mk(app + "/main.y", "let a: [[long]] = [];\nfor i in 0..3 { a += [i]; };\nprintln(a[2][0]);\n");
     let plain = yt.raw_cmd([ycc_bin(), "build"]);
     plain.cwd = app;
     plain.merge = true;
@@ -830,7 +830,7 @@ def project_gc() -> void {
     yt.check("a kernel manifest rejects the collector", kernel.code != 0 &&
         kernel.out.contains("y.toml: kernel builds need gc = \"never\""), kernel.out);
     edit(app + "/y.toml", "gc = \"auto\"", "gc = \"unknown\"");
-    fails("an invalid manifest memory mode", "error: y.toml:3: gc must be \"never\", \"auto\", \"always\" or \"stress\"", app, []);
+    fails("an invalid manifest memory mode", "error: y.toml:3: gc must be \"never\", \"auto\", \"always\", \"stress\" or \"poison\"", app, []);
 };
 
 // Inherent methods follow a factory result even when the caller does not

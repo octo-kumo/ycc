@@ -215,7 +215,7 @@ def import_depth() {
     cli_error("import depth", "error: native import depth exceeded (cycle?)", ["-o", d + "/a.out", d + "/main.y"]);
     let g = d + "/p.y";
     yt.write(g, "println(1);\n");
-    cli_error("gc mode", "ycc: --gc wants never, auto, always or stress, got 'bogus'", ["--gc=bogus", "-o", d + "/a.out", g]);
+    cli_error("gc mode", "ycc: --gc wants never, auto, always, stress or poison, got 'bogus'", ["--gc=bogus", "-o", d + "/a.out", g]);
     fs.remove_all(d);
 };
 
@@ -365,7 +365,7 @@ def dump_cli_errors() {
     let d = yt.tmp_dir("dump-cli");
     let t01 = yc.ROOT + "/test/y/native/t01_arith.y";
     let rows: [DumpCli] = [
-        { name: "unknown stage", want: "ycc: --dump wants tokens, ast, renamed, types, lifetime, ir or ir-opt, got 'nope'", args: ["--dump=nope", t01] },
+        { name: "unknown stage", want: "ycc: --dump wants tokens, ast, renamed, types, owned, lifetime, ir or ir-opt, got 'nope'", args: ["--dump=nope", t01] },
         { name: "two stages", want: "ycc: choose one --dump stage, got 'ast' and 'tokens'", args: ["--dump=ast", "--dump=tokens", t01] },
         { name: "dump and emit", want: "ycc: choose --dump or --emit, not both", args: ["--dump=ast", "--emit=asm", t01] },
         { name: "dump and -o", want: "ycc: --dump writes to stdout; -o does not apply", args: ["--dump=ast", "-o", d + "/out", t01] },

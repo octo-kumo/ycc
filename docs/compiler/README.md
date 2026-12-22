@@ -226,6 +226,14 @@ automatically. [`lifetime.life_analyze`](../../src/y/lifetime.y) proves that
 repeated allocations can be reclaimed; with `--gc=never` (the default), an
 unproved reclamation is an error rather than a leak.
 
+When that proof fails for a whole program, [`own.own_program`](../../src/y/own.y)
+rewrites it so that strings kept past a loop turn are freed by their owner:
+the variable or array holding them. Storing one string with two owners, one of
+which lets go of it, is an error here. The two analyses then run again on the
+result (`--dump=owned`). The comments at the top of the file explain owners,
+array classes, loans and drops. [`arch/own.s`](../../src/y/arch/own.s) holds
+the runtime calls it inserts.
+
 The [iterative SCC traversal](../../src/y/scc.y) shared with lint orders function summaries without consuming one stack frame per call edge.
 
 The emitter also asks `escape.frame_locals` which literal bindings stay

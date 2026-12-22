@@ -78,8 +78,8 @@ def pack_method_ok(m: str) -> bool {
 // --dump: a human-readable compiler stage, printed to stdout. This is the
 // learning/debugging view; --emit writes the actual compiler output.
 def pick_dump_stage(mode: str, selected: str) -> str {
-    if (!(mode in ["tokens", "ast", "renamed", "types", "lifetime", "ir", "ir-opt"])) {
-        eprint("ycc: --dump wants tokens, ast, renamed, types, lifetime, ir or ir-opt, got '" + mode + "'\n");
+    if (!(mode in ["tokens", "ast", "renamed", "types", "owned", "lifetime", "ir", "ir-opt"])) {
+        eprint("ycc: --dump wants tokens, ast, renamed, types, owned, lifetime, ir or ir-opt, got '" + mode + "'\n");
         exit(1);
     };
     if (selected != "" && selected != mode) {
@@ -148,7 +148,7 @@ def usage() -> void {
     print("      --emit=KIND          asm, source, wasm or wat (default: the executable;\n");
     print("                           the site on web)\n");
     print("      --dump=STAGE         print a compiler stage: tokens, ast, renamed,\n");
-    print("                           types, lifetime, ir or ir-opt\n");
+    print("                           types, owned, lifetime, ir or ir-opt\n");
     print("  -W, --warnings=LEVEL     none, default, extra, heap, all or fix\n");
     print("      ycc check FILE       check types, lifetimes and warnings without an executable\n");
     print("      --diagnostics=json   emit source diagnostics as JSON lines on stderr\n");
@@ -162,7 +162,7 @@ def usage() -> void {
     print("      --locked             require matching Git pins in y.lock (build/vendor)\n");
     print("      --offline            use local pinned dependencies without fetching\n");
     print("      --build-plan         print resolved build inputs and object-cache decisions\n");
-    print("      --gc=MODE            never (default, checked), auto, always or stress\n");
+    print("      --gc=MODE            never (default, checked), auto, always, stress or poison\n");
     print("      --std=pack|source    bundled std units (default) or compile sources\n");
     print("  -D, --define NAME[=VALUE]  define a build input a meta block reads\n");
     print("  -U, --undef NAME         remove a define, including one from y.toml\n");
@@ -1189,6 +1189,7 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
     pkg.pk_hash_str(h, nativelib.gc_mode as str);
     pkg.pk_hash_str(h, hard.mask as str);
     pkg.pk_hash_str(h, nativelib.gc_stress as str);
+    if nativelib.poison_enabled() { pkg.pk_hash_str(h, "poison") }
     pkg.pk_hash_str(h, allow_raw_flag as str);
     // The build's inputs are part of the key: a define or a meta argument
     // that changes must recompile even when the source text is the same.
@@ -1292,6 +1293,7 @@ def self_exe() -> str {
 def build_child_flags(debug: bool, nowarn: bool, wlevel: long, defines: [Define]) -> str {
     let out = " --optimize=" + optim.goal();
     let gcm = if (nativelib.gc_stress) { "stress" }
+        else if (nativelib.poison_enabled()) { "poison" }
         else if (nativelib.gc_mode == 0) { "auto" }
         else if (nativelib.gc_mode == 1) { "always" } else { "never" };
     out += " --gc=" + gcm;
