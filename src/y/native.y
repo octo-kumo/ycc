@@ -1753,7 +1753,7 @@ def shake_prelude(pb: PBlocks, roots: [str]) -> PShake {
     { ir: ir, txt: txt, refs: out, bnames: knames, brefs: krefs }
 };
 
-def prelude_with(core: [PBlk], threads: bool, mathasm: bool, regions: bool) -> PBlocks {
+def prelude_with(core: [PBlk], threads: bool, mathasm: bool, regions: bool, no_gc: bool = false) -> PBlocks {
     let out: [PBlk] = core;
     if (threads) { out = out + arch_set(target_info(res_target).threads); };
     if (mathasm) { out = out + arch_set("math"); };
@@ -1761,7 +1761,7 @@ def prelude_with(core: [PBlk], threads: bool, mathasm: bool, regions: bool) -> P
         let rs = arch_set("regions");
         // Without a collector automatic arenas must keep reclaiming even
         // after their usual 32 MiB spill threshold.
-        if (gc_mode == 2 && !gc_stress) {
+        if no_gc {
             rs = arch_blocks_sub(rs, [["y_region_spill", "y_region_spill:", "    xor %eax, %eax", "    ret"],
                 ["y_region_roots", "y_region_roots:", "    ret"]]);
         };
@@ -3781,22 +3781,9 @@ def gen_scope_end(st: EmitSt, mark: long, last: Node) -> EmitSt {
     st
 };
 
-def auto_is(body: Node) -> bool {
-    if (body.k == K.block) {
-        let b = body as Block;
-        if (len(b.stmts) > 0 && b.stmts[0].k == K.call) {
-            let c = b.stmts[0] as Call;
-            if (c.callee.k == K.id) {
-                let leaf = c.callee as Leaf;
-                leaf.v == "region$auto"
-            } else { false }
-        } else { false }
-    } else { false }
-};
-
 // The body a loop runs: the block inside `region$auto` when it has one.
 def auto_inner(body: Node) -> Node {
-    if (auto_is(body)) {
+    if (escape.auto_is(body)) {
         let b = body as Block;
         let c = b.stmts[0] as Call;
         c.args[0]
@@ -3804,7 +3791,7 @@ def auto_inner(body: Node) -> Node {
 };
 
 def gen_rg_loop_enter(st: EmitSt, body: Node) -> EmitSt {
-    if (auto_is(body)) {
+    if (escape.auto_is(body)) {
         let s0 = st.slots;
         let off = (s0 + 8) * -8;
         st = { ...st, slots: s0 + 8 };
@@ -3818,14 +3805,14 @@ def gen_rg_loop_enter(st: EmitSt, body: Node) -> EmitSt {
 };
 
 def gen_rg_tick(st: EmitSt, body: Node) -> EmitSt {
-    if (auto_is(body)) {
+    if (escape.auto_is(body)) {
         st = emit_insn(st, insn.F_LEA_D_R, insn.R_RBP, -1, 1, rg_offs[len(rg_offs) - 1], -1, insn.R_RDI, 64);
         emit_insn(st, insn.F_CALL_L, lbl_new("y_region_tick"), 0, 0, 0, 0, 0, 0)
     } else { st }
 };
 
 def gen_rg_loop_leave(st: EmitSt, body: Node) -> EmitSt {
-    if (auto_is(body)) {
+    if (escape.auto_is(body)) {
         let off = rg_offs[len(rg_offs) - 1];
         rg_kinds = rg_kinds[0:len(rg_kinds) - 1];
         rg_offs = rg_offs[0:len(rg_offs) - 1];
@@ -9004,15 +8991,60 @@ def gen_push(st: EmitSt, node: Call) -> EmitSt {
     gen_runtime_call(st, "y_arr_push", (len(node.args) * 8 + 8))
 };
 
+// A same-element bulk append consumes the slice synchronously. Keep the
+// source rooted and pass y_arr_extend a temporary header pointing into it.
+// Even for self-append the source ends at or before the old destination end.
+def gen_extend_slice(st: EmitSt, dest: Node, s: Slice, stride: long) -> EmitSt {
+    st = gen_push_value(st, dest);
+    st = gen_slice_bounds(st, s.arr, s.lo, s.hi);
+    st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RSP, -1, 1, -1, -1, insn.R_RAX, 64);
+    // lo = max(0, lo), hi = min(len(src), hi). Compare before subtraction
+    // so extreme, reversed bounds cannot overflow into a positive length.
+    let low = next_loc(st);
+    let high = next_loc(st);
+    let done = next_loc(st);
+    st = emit_insn(st, insn.F_CMP_I_R, 0, insn.R_RCX, 64, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_JGE_L, low, 0, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_XOR_R_R, insn.R_RCX, 32, insn.R_RCX, 32, 0, 0, 0);
+    st = emit_label(st, low);
+    st = emit_insn(st, insn.F_CMP_M_R, insn.R_RAX, -1, 1, 0, -1, insn.R_RDX, 64);
+    st = emit_insn(st, insn.F_JLE_L, high, 0, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RDX, 64);
+    st = emit_label(st, high);
+    st = emit_insn(st, insn.F_CMP_R_R, insn.R_RCX, 64, insn.R_RDX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JLE_L, done, 0, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_SUB_R_R, insn.R_RCX, 64, insn.R_RDX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, 16, -1, insn.R_RAX, 64);
+    st = emit_insn(st, insn.F_LEA_M_R, insn.R_RAX, insn.R_RCX, stride, 0, -1, insn.R_RAX, 64);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RSP, 64, insn.R_RCX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RSP, -1, 1, 32, -1, insn.R_RAX, 64);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
+    st = emit_push_imm(st, stride);
+    st = gen_runtime_call(st, "y_arr_extend", 48);
+    st = emit_label(st, done);
+    st = emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RSP, 64, 0, 0, 0, 0);
+    emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0)
+}
+
 // `arr += other` with one element type (gen_opassign_arr makes the call,
 // a name no program can write): y_arr_extend appends other's elements in
 // bulk.
 def gen_push_all(st: EmitSt, node: Call) -> EmitSt {
     let pargs: [Node] = node.args;
     let pesz = arr_elem_bytes(infer(st, pargs[0]));
-    st = gen_push_args_as(st, node, []);
-    st = emit_push_imm(st, pesz);
-    st = gen_runtime_call(st, "y_arr_extend", 24);
+    if pargs[1].k == K.slice {
+        st = gen_extend_slice(st, pargs[0], pargs[1] as Slice, pesz)
+    } else {
+        st = gen_push_args_as(st, node, []);
+        st = emit_push_imm(st, pesz);
+        st = gen_runtime_call(st, "y_arr_extend", 24)
+    }
     mark_pf_arr(st, arr_elem_of(infer(st, pargs[0])))
 };
 
@@ -10414,7 +10446,7 @@ def unit_exports(stmts: [Node], hdefs: [FnDef], fns: [Sym]) -> [Sym] {
 
 // What compile_unit gives: ok, or the errors; the warnings (lint.y); the
 // phase times; the unit.
-type UnitRes = { ok: bool, errors: [Diag], warnings: [Diag], times: [Timing], unit: Unit };
+type UnitRes = { ok: bool, errors: [Diag], warnings: [Diag], times: [Timing], unit: Unit, proven: bool };
 
 def unit_prep(xt: Externs) {
     let seeds: [Field] = [];
@@ -10514,7 +10546,9 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let process_region = false;
     foreach (n in ast3.stmts) { if (escape.esc_process_region(n, false)) { process_region = true; }; };
     let lifetime_dump = dump_stage == "lifetime" && len(name) == 0;
-    let lifetimes = lifetime_dump || len(name) > 0 || process_region || (gc_mode == 2 && !gc_stress && !target_is_kernel());
+    let user_unit = len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base);
+    let prove = user_unit && !target_is_kernel() && !gc_stress && (gc_mode == 2 || gc_mode == 0);
+    let lifetimes = lifetime_dump || len(name) > 0 || process_region || prove;
     if (heap || lifetimes) { types.heap_index_on(); };
     let errors = types.check_program(ast3, ext);
     if (!allow_raw && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
@@ -10541,7 +10575,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     }
     let warnings: [Diag] = [];
     if (len(errors) == 0) {
-        errors = escape_unit(ast3, defs, ext, xt.fx, auto_regions && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base)) && !target_is_kernel());
+        errors = escape_unit(ast3, defs, ext, xt.fx, auto_regions && user_unit && !target_is_kernel());
         if (len(errors) == 0 && lifetimes) {
             let xnames: [str] = [];
             let xfx: [str] = [];
@@ -10549,16 +10583,17 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                 xnames += ext[xi].name;
                 xfx += if (xi < len(xt.fx)) { xt.fx[xi] } else { "" };
             };
-            if (gc_mode == 2 && !gc_stress && auto_regions && !target_is_kernel()
-                && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
-                // A whole-call arena must not conceal an unplaced allocating
-                // loop inside the callee. Prove those effects before wrapping.
-                lifetime.life_analyze(origin, ast3.stmts, xnames, xfx, xt.init_fx, false, false, len(name) == 0);
+            // Check unplaced loops before introducing call regions. If the
+            // complete program already has a proof, no more work is needed.
+            let calls = prove && auto_regions;
+            let checked = prove && gc_mode == 2;
+            errors = lifetime.life_analyze(origin, ast3.stmts, xnames, xfx, xt.init_fx,
+                checked && !calls, user_unit, len(name) == 0);
+            if calls && (len(name) > 0 || !lifetime.life_proven()) {
                 escape.esc_functions(lifetime.life_scratch());
-            };
-            errors = lifetime.life_analyze(origin, ast3.stmts, xnames, xfx, xt.init_fx, gc_mode == 2 && !gc_stress && !target_is_kernel()
-                && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base)),
-                len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base), len(name) == 0);
+                errors = lifetime.life_analyze(origin, ast3.stmts, xnames, xfx, xt.init_fx,
+                    checked, user_unit, len(name) == 0)
+            }
             if (lifetime_dump) {
                 lifetime.life_dump(origin);
                 if (len(errors) == 0) { exit(0); };
@@ -10574,10 +10609,10 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         times = pr.times; pt = pr.t; ph = pr.h;
     };
     if (len(errors) > 0) {
-        { ok: false, errors: errors, warnings: warnings, times: times, unit: unit_empty(name) }
+        { ok: false, errors: errors, warnings: warnings, times: times, unit: unit_empty(name), proven: false }
     } else {
         if (check_only) {
-            return { ok: true, errors: errors, warnings: warnings, times: times, unit: unit_empty(name) };
+            return { ok: true, errors: errors, warnings: warnings, times: times, unit: unit_empty(name), proven: false };
         };
         fold_consts(ast3.stmts);
         let gdecls = global_decls(ast3.stmts);
@@ -10793,7 +10828,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             init: init, bodies: ubodies, btext: ubtext, blob: [],
             labels: blabels, refs: brefs, rodata: st.rodata, globals: glabels,
             dfl: udfl, tys: out_types, fx: ufx };
-        { ok: true, errors: errors, warnings: warnings, times: times, unit: unit }
+        { ok: true, errors: errors, warnings: warnings, times: times, unit: unit, proven: prove && lifetime.life_proven() }
     }
 };
 
@@ -11235,11 +11270,14 @@ def gc_recursive(labels: [str], refs: [[str]], keep: [bool], users: [str]) -> bo
 
 // auto (0): link the collector only when an allocation can repeat. always (1)
 // and never (2) say so outright.
-def gc_decide(mode: long, labels: [str], refs: [[str]], keep: [bool], all: [[long]], allblob: [str], ps: PShake, threads: bool) -> bool {
+def gc_decide(mode: long, labels: [str], refs: [[str]], keep: [bool], all: [[long]], allblob: [str], ps: PShake, threads: bool, proven: bool) -> bool {
     if (gc_stress) { true }
     else if (mode == 1) { true }
     else if (mode == 2) { false }
     else if (threads) { true }
+    // A back edge can reach y_alloc even when the caller reclaims every
+    // allocation. Only fall back to the IR heuristic for unproved programs.
+    else if proven { false }
     else {
         let users = gc_users(labels, refs, keep, ps);
         // a kept body with a loop that can reach y_alloc
@@ -11274,7 +11312,7 @@ def gc_decide(mode: long, labels: [str], refs: [[str]], keep: [bool], all: [[lon
 // Implementation note: prune first (unreachable bodies cost nothing), then
 // relabel, optimize each kept body, apply obfuscation, and append the arch
 // prelude/text. The order is part of the output's determinism.
-def link_units(std: [Unit], deps: [Unit], prog: Unit, gcmode: long, seal_key: long) -> [LinkPart] {
+def link_units(std: [Unit], deps: [Unit], prog: Unit, gcmode: long, seal_key: long, proven: bool) -> [LinkPart] {
     let units: [Unit] = [];
     units += std;
     units += deps;
@@ -11483,9 +11521,9 @@ def link_units(std: [Unit], deps: [Unit], prog: Unit, gcmode: long, seal_key: lo
     // --gc: when the collector cannot be needed, its three entry points become
     // stubs, so the registry, metadata arena, marker, sweeper and free lists go
     // unreachable and shake out. The allocator and heap_used() are untouched.
-    if (!(gc_decide(gcmode, labels, refs, keep, all, allblob, ps, thr))) {
+    if (!(gc_decide(gcmode, labels, refs, keep, all, allblob, ps, thr, proven))) {
         core_lines = arch_blocks_sub(core_lines, arch.arch_nogc_subs());
-        pb = prelude_with(core_lines, thr, mth, rgn);
+        pb = prelude_with(core_lines, thr, mth, rgn, true);
         ps = shake_prelude(pb, body_refs);
     };
     // --gc=stress: every slow-path allocation runs a cycle.
@@ -13568,7 +13606,7 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
         dup_y_label(deps, r.unit);
         let pt = clock_us();
         let ph = heap_used();
-        let parts = link_units(std, deps, r.unit, gc_mode, seal_key);
+        let parts = link_units(std, deps, r.unit, gc_mode, seal_key, r.proven);
         let pr = phase_end(times, "asm_parts", pt, ph);
         { ok: true, asm: parts, errors: r.errors, warnings: r.warnings,
             times: pr.times, seal: seal_key }

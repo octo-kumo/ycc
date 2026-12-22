@@ -113,10 +113,17 @@ def life_callback_args(st: LifeSt, arg: Node, actual: [Type], at: Node) -> void 
 };
 
 def life_loop(st: LifeSt, nodes: [Node]) -> void {
-    st.loops = st.loops + 1;
+    st.loops++;
+    // The loop marker lives in the body, but the same region covers the
+    // condition and step. Initialization and range bounds run before entry.
+    let region_count = st.regions;
+    let heap = st.heap;
+    if escape.auto_is(nodes[len(nodes) - 1]) { st.regions++; st.heap = false }
     life_list(st, nodes);
-    st.loops = st.loops - 1;
-};
+    st.regions = region_count;
+    st.heap = heap;
+    st.loops--
+}
 
 def life_walk(st: LifeSt, node: Node) -> void {
     if (types.heap_alloc(node)) { life_alloc(st, node, "this implicit allocating conversion"); };
@@ -145,13 +152,24 @@ def life_walk(st: LifeSt, node: Node) -> void {
     } else if (k == K.call) {
         let c = node as Call;
         life_call(st, c);
+    } else if k == K.ret && st.loops > 0 && escape.no_jump((node as Wrap).e) {
+        // A return expression runs at most once per invocation. Loops in
+        // the expression and repeated or recursive callers still count.
+        let loops = st.loops;
+        st.loops = 0;
+        self(st, (node as Wrap).e);
+        st.loops = loops
+    } else if k == K.opassign && escape.extend_slice(node as OpAssign) {
+        let a = node as OpAssign;
+        self(st, a.tgt);
+        node_each_child(a.v, (child: Node) => life_walk(st, child))
     } else if (k == K.kw_while) {
         let w = node as While;
         life_loop(st, [w.cond, w.body]);
     } else if (k == K.kw_for) {
         let f = node as For;
         self(st, f.init);
-        life_loop(st, [f.cond, f.body, f.step]);
+        life_loop(st, [f.cond, f.step, f.body]);
     } else if (k == K.kw_foreach) {
         let f = node as Foreach;
         self(st, f.iter);
@@ -368,16 +386,16 @@ def life_map(bits: long, u: LifeUse, recursive: bool) -> long {
     b
 };
 
-// Versions before L5 lack compound-assignment result provenance. An old pack must never silently
-// make an unknown call safe. The first six fields remain escape.y's format.
+// An old pack must never silently make an unknown call safe.
+// The first six fields remain escape.y's format.
 def life_decode(s: str) -> long {
     let p = split(s, "\t");
-    if (len(p) >= 9 && p[6] == "L5") { life_num(p[7]) } else { L_UNKNOWN }
+    if (len(p) >= 9 && p[6] == escape.FX_VERSION) { life_num(p[7]) } else { L_UNKNOWN }
 };
 
 def life_decode_init(s: str) -> long {
     let parts = split(s, "\t");
-    if (len(parts) >= 9 && parts[6] == "L5") { life_num(parts[8]) } else { L_UNKNOWN }
+    if (len(parts) >= 9 && parts[6] == escape.FX_VERSION) { life_num(parts[8]) } else { L_UNKNOWN }
 };
 
 def life_num(s: str) -> long {
@@ -423,7 +441,7 @@ def life_witness(st: LifeSt, graph: LifeGraph, target: long, mask: long) -> str 
             let u = st.uses[i];
             let t = graph.targets[i];
             let bits = if (t >= 0) { st.fns[t].bits } else if (u.name != "") { L_UNKNOWN } else { u.bits };
-            let next = life_inputs(u, graph.cyc[u.from] && (t < 0 || graph.cyc[t]), step.mask) & bits;
+            let next = life_inputs(u, graph.cyc[u.from], step.mask) & bits;
             if (next == 0) { continue; };
             let label = if (u.name != "") { life_disp(u.name) } else if (u.bits == L_THREAD) { "spawn" } else { u.what };
             if (t >= 0 && (st.fns[t].body || (t > 0 && t <= len(graph.imported)))) {
@@ -521,7 +539,7 @@ def life_analyze(origin: Origin, stmts: [Node], names: [str], fx: [str], import_
         foreach (i in rev[t]) {
             let u = st.uses[i];
             let f = st.fns[u.from];
-            let b = f.bits | life_map(st.fns[t].bits, u, cyc[u.from] && cyc[t]);
+            let b = f.bits | life_map(st.fns[t].bits, u, cyc[u.from]);
             if (b != f.bits) {
                 f.bits = b;
                 if (!queued[u.from]) { queued[u.from] = true; queue += u.from; };
@@ -559,7 +577,7 @@ def life_analyze(origin: Origin, stmts: [Node], names: [str], fx: [str], import_
 def life_export(name: str) -> str {
     let i = parser.nameix_get(life_state.ix, name);
     let bits = if (i >= 0) { life_state.fns[i].bits } else { L_UNKNOWN };
-    let summary = "\tL5\t" + bits as str + "\t" + life_init as str;
+    let summary = "\t" + escape.FX_VERSION + "\t" + bits as str + "\t" + life_init as str;
     if (i >= 0 && bits != 0 && life_graph != none) {
         let bit = 1;
         while (bit <= L_UNKNOWN && bit <= bits) {
@@ -573,11 +591,43 @@ def life_export(name: str) -> str {
     summary
 };
 
-def life_scratch() -> [str] {
-    let names: [str] = [];
-    foreach (f in life_state.fns) { if ((f.bits & L_LOOP) == 0) { names += f.name; }; };
+// Includes imported initializers and the transitive effects of the entry
+// point. The linker can use the same proof as the checked build.
+def life_proven() -> bool { (life_init & L_BAD) == 0 }
+
+// Only introduce call regions along paths that can actually repeat
+// outside a region. An exported function may also have unseen callers.
+def life_scratch() -> NameIx {
+    let st = life_state;
+    let graph = life_graph!;
+    let names = parser.nameix_new(64);
+    let queue: [long] = [];
+    // 0 unseen, 1 reached once, 2 reached on a repeating path. A
+    // recursive component called only inside a loop region is covered.
+    let visits: [long] = [];
+    for i in 0..len(st.fns) {
+        visits += st.closed ? 0 : 2;
+        if !st.closed { queue += i }
+    }
+    if st.closed { visits[0] = 1; queue += 0 }
+    let head = 0;
+    while head < len(queue) {
+        let i = queue[head];
+        head++;
+        let f = st.fns[i];
+        if visits[i] == 2 && (f.bits & (L_ALLOC | L_LOOP)) == L_ALLOC {
+            parser.nameix_put(names, f.name, i)
+        }
+        for edge in graph.edges[i] {
+            let t = graph.targets[edge];
+            let u = st.uses[edge];
+            if t < 0 || u.region || visits[t] == 2 { continue }
+            let count = u.repeat || graph.cyc[t] ? 2 : visits[i];
+            if count > visits[t] { visits[t] = count; queue += t }
+        }
+    }
     names
-};
+}
 
 def life_effects(bits: long) -> str {
     let names: [str] = [];
@@ -606,4 +656,4 @@ def life_dump(origin: Origin) -> void {
     };
 };
 
-export { life_analyze, life_export, life_scratch, life_dump };
+export { life_analyze, life_export, life_proven, life_scratch, life_dump };

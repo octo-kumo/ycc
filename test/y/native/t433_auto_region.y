@@ -39,12 +39,11 @@ def first_long(xs: [str]) -> long {
 }
 println(first_long(["a", "b:cc", "d"]) + first_long(["stop", "e:f"]));
 
-// An empty body whose condition allocates: no statement to put the region in,
-// so the loop stays the collector's (this once indexed an empty list).
+// An empty loop can still reclaim its condition's allocations.
 let ticks = 0;
 def step() -> bool {
     ticks += 1;
-    ("t" + ticks as str).length < 4 // expect-warning: heap: this string concatenation repeats: 'step' is called in a loop // expect-warning: heap: this conversion repeats: 'step' is called in a loop
+    ("t" + ticks as str).length < 4
 }
 while (step()) { }
 println(ticks);

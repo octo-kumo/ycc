@@ -65,6 +65,9 @@ def exporter_source():
                     let t = v as TInt;
                     out += ",\\\"w\\\":" + (t.w as str) + ",\\\"sg\\\":" + (t.sg as str);
                 };
+                if (v.k == K.tmap) {
+                    out += ",\\\"key\\\":" + quoted(ktag(checked.unfold((v as TMap).key).k));
+                };
                 if (v.k == K.tarr || v.k == K.tarrfix || v.k == K.topt) {
                     let elem = if (v.k == K.tarrfix) { (v as TFix).of } else { (v as TOf).of };
                     if (v.k != K.topt) { out += ",\\\"element\\\":" + quoted(ktag(elem.k)); };

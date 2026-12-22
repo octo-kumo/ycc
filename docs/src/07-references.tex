@@ -285,24 +285,42 @@ the compiler: what its turns allocate comes from the region, and goes back to
 the start of the region each time 64 KiB of it has piled up (between two
 turns) and when the loop ends, with no collection. The test is the one above,
 applied to the body together with the condition and the step, which run inside
-the region; so a loop that keeps what it makes (\ic{out += line}) stays as it
-is and requires a lifetime proof or \ic{--gc=auto}. When GC is enabled,
+the region even for an empty body. If a loop ends by appending a scalar
+to an outer array, the compiler can release temporary storage just before
+the append. For example, after splitting a line into \ic{words}, a final
+\ic{counts += words.length} needs only the count. Keeping the words
+themselves requires a separate lifetime proof or \ic{--gc=auto}.
+
+When GC is enabled,
 automatic regions that grow past 32 MiB without reaching a turn's end hand
 their memory to the collector and stay off for the rest of the run. In a
 checked build they keep reclaiming their memory, including large turns.
 The transformation is always on.
 
-In checked builds a function can also get a region for its entire call.
+A repeatedly called function can also get a region for its entire call.
 Its summary must prove that no reference to its scratch allocations is
 returned, stored outside the call, or kept by a callee. All return paths
 close this region; scalar-returning helpers and allocating loop conditions
 therefore need no collector when this proof succeeds. A whole-call region
 cannot conceal unplaced allocating loops inside the function or its callees.
+
+A loop or helper that also grows a caller's array can reclaim temporary
+data after its last use. For example, a helper can split a line into words
+and pass their count to a second helper that appends it. The compiler saves
+the arguments in source order and releases the words before the second
+call. A later use of the words keeps them live. With \ic{--gc=auto}, the
+linker also omits the collector when these proofs cover all repeated
+allocations in a single-threaded program.
+
 Allocation effects,
 including allocations hidden behind a scalar result and in \ic{heap}
 blocks, travel with standard and package units. Recursive call cycles and
 callbacks that repeat allocations are included in the check. Finite setup
 allocations and geometric array-capacity growth are permitted.
+A return expression that always exits its loop runs at most once per
+invocation. Its own loops and repeated calls to the function still count.
+For matching element types, a bulk append such as \ic{out += buf[:n]}
+copies the elements directly without allocating a temporary slice.
 Implicit bigint promotions, union boxing, callback argument conversions and
 numeric output formatting count as allocations too. The packed launcher uses
 an explicit temporary region and also contains no collector.

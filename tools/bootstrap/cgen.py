@@ -271,6 +271,20 @@ class Generator:
             out += f'result={self.expr(n)};'
         return out+'result;})'
 
+    def iteration_value(self, iterable, value):
+        typ = self.type_of(iterable)
+        if typ.get('tag') != 'tmap':
+            return f'cg_index({value},yv_long(i))'
+        # Maps use record storage. Iterate its insertion-ordered keys and
+        # undo cg_map_key's conversion to text for non-string keys.
+        key = f'{value}->u.r.keys[i]'
+        tag = typ['key']
+        if tag == 'tstr': return f'ys_cstr({key})'
+        if tag == 'tbool': return f'yv_bool(strcmp({key},"true")==0)'
+        if tag == 'tfloat': return f'yv_float(strtod({key},NULL))'
+        if tag in {'tlong', 'tbyte', 'tint'}: return f'yv_long(strtoll({key},NULL,10))'
+        raise ValueError('unsupported map key type: ' + tag)
+
     def expr(self,n):
         k = kind(n)
         if k in {'str','bstr','char'}:
@@ -326,7 +340,11 @@ class Generator:
             return self.seq([self.expr(n['lo']),self.expr(n['hi'])],lambda x:f'for(ylong i=yv_l({x[0]}),end=yv_l({x[1]});i<end;++i){{{scope}{bind};{sync}{self.expr(n["body"])};}}yv_none()')
         if k=='foreach':
             scope = self.scope() if n['name'] in self.captured else ''
-            return self.seq([self.expr(n['iter'])],lambda x:f'for(ylong i=0;i<yv_len({x[0]});++i){{{scope}{self.store(n["name"],f"cg_index({x[0]},yv_long(i))",True)};{self.expr(n["body"])};}}yv_none()')
+            def loop(values):
+                source = values[0]
+                bind = self.store(n['name'], self.iteration_value(n['iter'], source), True)
+                return f'for(ylong i=0;i<yv_len({source});++i){{{scope}{bind};{self.expr(n["body"])};}}yv_none()'
+            return self.seq([self.expr(n['iter'])], loop)
         if k in {'array','arrrep'}: return self.array(n)
         if k in {'rec','map'}:
             if '...' in n['keys']:

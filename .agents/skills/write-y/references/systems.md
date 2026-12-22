@@ -40,6 +40,19 @@ for line in ["3 7", "8"] {
 println(total) // 18
 ```
 
+- The checker follows calls inside loops. A helper can use temporary data and pass a scalar to a second helper that grows an outer array. Here the split words die before the append. Keeping the words in the outer array would extend their lifetime. With `--gc=auto`, a proved single-threaded program also omits the collector.
+
+```y
+def save(counts: [long], n: long) -> void { counts += n }
+def count_line(counts: [long], line: str) -> void {
+    let words = line.split(" ");
+    save(counts, words.length)
+}
+let counts: [long] = [];
+for line in ["red blue", "green"] { count_line(counts, line) }
+println(counts) // [2, 1]
+```
+
 - A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. Copy retained data there, including nested references. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains state until exit. For long-lived dynamic data consider `--gc=auto`. Close OS resources in either mode.
 - `clock_us()` monotonic intervals, `time_us()` epoch, `sleep(ms)`. Measure `heap_used()` deltas, `memstat.report()` for details.
 

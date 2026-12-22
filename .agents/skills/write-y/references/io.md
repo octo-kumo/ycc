@@ -13,10 +13,9 @@ while true {
 }
 ```
 
-Import each module used directly, e.g. `import std.io;` to name `io.Err`. Prefer bounded reads. Run the example with `ycc run --gc=auto lines.y -- lines.y`. Keep error details until the CLI boundary.
+Import each module used directly, e.g. `import std.io;` to name `io.Err`. Prefer bounded reads. Run the example with `ycc run lines.y -- lines.y`. Keep error details until the CLI boundary.
 
 ```y
-// --gc=auto
 import std.fs;
 import std.io;
 def lines(path: str) -> io.CountResult {

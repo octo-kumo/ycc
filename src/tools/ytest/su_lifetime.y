@@ -81,7 +81,29 @@ def one(cc: str) -> void {
     probe(cc, "one-shot", "let a = [1,2,3]; println(a[1]);", [], "2\n", true);
     probe(cc, "temporary loop", "let s=0; for i in 0..10000 { let a=[i,i+1]; s += a[0]; }; println(s);", [], "49995000\n", true);
     probe(cc, "scalar helper", "def size(i:long)->long { let a=[i,i+1]; a[0] }; let s=0; for i in 0..10 { s += size(i); }; println(s);", [], "45\n", true);
+    let helpers = "def row(i:long)->[long] { [i,i+1] }; def put(dst:[long],v:long)->void { dst+=v }; "
+        + "def add(dst:[long],i:long)->void { let a=row(i); put(dst,a[1]); dst+=i }; "
+        + "def forward(dst:[long],i:long)->void { add(dst,i) }; let dst:[long]=[]; "
+        + "for i in 0..3 { forward(dst,i); put(dst,row(i)[0]) }; println(dst)";
+    probe(cc, "cross-scope calls", helpers, [], "[1, 0, 0, 2, 1, 1, 3, 2, 2]\n", true);
+    probe(cc, "cross-scope calls auto", helpers, ["--gc=auto"], "[1, 0, 0, 2, 1, 1, 3, 2, 2]\n", true);
+    probe(cc, "caller consumes result auto", "def make(i:long)->[long] { [i] }; for i in 0..3 { println(make(i)[0]) }", ["--gc=auto"], "0\n1\n2\n", true);
+    probe(cc, "later use keeps argument alive", "def put(dst:[long], v:long)->void { dst+=v }; let dst:[long]=[]; let keep=[0]; for i in 0..3 { let tmp=[i]; put(dst,tmp[0]); keep=tmp }; println(keep,dst)", [], "", false);
+    probe(cc, "pointer reads reassigned string", "def read()->str { let a=\"a\"; let p=&a; a+=\"b\"; *p }; let saved:[str]=[]; for i in 0..3 { saved+=read() }; println(saved)", [], "", false);
+    probe(cc, "recursive caller retains result", "let kept:[[long]]=[]; def make(i:long)->[long] { [i] }; def f(n:long)->void { kept+=make(n); if n>0 { self(n-1) } }; f(3); println(kept)", [], "", false);
     probe(cc, "allocating condition", "let ticks=0; def step()->bool { ticks += 1; let s=ticks as str; s.length < 2 }; while(step()) { }; println(ticks);", [], "10\n", true);
+    let find = "def pick(n:long)->[long] { for i in 0..n { if i==2 { return [i] } }; return [] }; ";
+    probe(cc, "one return from loop", find + "println(pick(4));", [], "[2]\n", true);
+    probe(cc, "repeated returned scratch", find + "for i in 0..4 { println(pick(i)); };", [], "[]\n[]\n[]\n[2]\n", true);
+    probe(cc, "repeated retained returns", find + "let kept:[[long]]=[]; for i in 0..4 { kept+=pick(i); }; println(kept);", [], "", false);
+    probe(cc, "allocating loop inside return", "def f()->[str] { while true { return { let a:[str]=[]; for i in 0..3 { a+=i as str }; a } }; return [] }; println(f());", [], "", false);
+    probe(cc, "continue interrupts return", "def f()->[long] { let a:[[long]]=[]; for i in 0..3 { return { a+=[i]; if i<2 { continue }; a[2] } }; return [] }; println(f());", [], "", false);
+    probe(cc, "scratch and escaping store", "let out:[long]=[]; let saved=[0]; for i in 0..4 { let a=[i]; saved=a; out+=a[0] }; println(saved,out);", [], "", false);
+    probe(cc, "retained slice element", "let out:[[long]]=[]; let a=[1,2]; for i in 0..2 { out+=a[:i] }; println(out);", [], "", false);
+    probe(cc, "retained slice bound", "let out:[long]=[]; let a=[1,2]; let saved=[0]; for i in 0..2 { out+=a[:{saved=[i]; i}] }; println(saved,out);", [], "", false);
+    let read = "import std.fs;\nimport std.io;\nmatch fs.read(argv()[0]) { io.Bytes t => println(len(t.value)>0), io.Err => println(\"missing\") }";
+    probe(cc, "file read", read, [], "true\n", true);
+    probe(cc, "file read source", read, ["--std=source"], "true\n", true);
     probe(cc, "recursive scratch", "def sum(n:long)->long { let a=[n]; if(n==0){a[0]}else{a[0]+self(n-1)} }; println(sum(100));", [], "5050\n", true);
     probe(cc, "array growth", "let a:[long]=[]; for i in 0..100 { a += i; }; println(a.length);", [], "100\n", true);
     probe(cc, "pure callback", "let a=[1,2,3].map((n:long)=>n*2); println(a[2]);", [], "6\n", true);
@@ -127,6 +149,8 @@ def one(cc: str) -> void {
         let r = yt.run(opt);
         yt.check("lifetime opt-in " + flag, r.code == 0 && yc.run_bin(d + "/a", [], "", 10).out == "3\n", yt.clip(r.out, 300));
     };
+    let retained = yt.run(yt.raw_cmd([cc, "--gc=auto", "--emit=asm", d + "/main.y"]));
+    yt.check("lifetime auto keeps collector for escaping data", retained.code == 0 && retained.out.contains("y_gc_collect:"), yt.clip(retained.out, 200));
     yt.write(d + "/main.y", "println(7);\n");
     let packed = yt.raw_cmd([cc, "--pack", d + "/main.y", "-o", d + "/packed"]);
     packed.merge = true;
@@ -134,13 +158,23 @@ def one(cc: str) -> void {
     yt.check("lifetime checked program runs packed", packed_result.code == 0 && yc.run_bin(d + "/packed", [], "", 10).out == "7\n", yt.clip(packed_result.out, 300));
     // More than 32 MiB per turn used to permanently turn automatic regions
     // off. Under a 64 MiB cap, three turns distinguish that leak from reuse.
-    yt.write(d + "/main.y", "let s=0; for i in 0..3 { let a=[i;5000000]; s += a[4999999]; }; println(s);\n");
-    let large = yt.run(yt.raw_cmd([cc, d + "/main.y", "-o", d + "/a"]));
-    let run = yt.raw_cmd([d + "/a"]);
-    run.mem_kb = 65536;
-    run.merge = true;
-    let result = if (large.code == 0) { yt.run(run) } else { large };
-    yt.check("lifetime large automatic region remains bounded", large.code == 0 && result.code == 0 && result.out == "3\n", yt.clip(result.out + result.err, 300));
+    let cross = "def row(i:long)->[long;5000000] { [i;5000000] }; def add(out:[long],i:long)->void { let a=row(i); out+=a[4999999] }; "
+        + "let out:[long]=[]; for i in 0..3 { add(out,i) }; println(out[0]+out[1]+out[2])";
+    for sample in [
+        { name: "calls", src: cross },
+        { name: "calls auto", src: cross },
+        { name: "sum", src: "let s=0; for i in 0..3 { let a=[i;5000000]; s += a[4999999]; }; println(s);" },
+        { name: "append", src: "let out:[long]=[]; for i in 0..3 { let a=[i;5000000]; out += a[4999999]; }; println(out[0]+out[1]+out[2]);" }
+    ] {
+        yt.write(d + "/main.y", sample.src);
+        let mode = sample.name == "calls auto" ? "--gc=auto" : "--gc=never";
+        let large = yt.run(yt.raw_cmd([cc, mode, d + "/main.y", "-o", d + "/a"]));
+        let run = yt.raw_cmd([d + "/a"]);
+        run.mem_kb = 65536;
+        run.merge = true;
+        let result = if (large.code == 0) { yt.run(run) } else { large };
+        yt.check("lifetime large automatic region remains bounded for " + sample.name, large.code == 0 && result.code == 0 && result.out == "3\n", yt.clip(result.out + result.err, 300));
+    }
     fs.remove_all(d);
     package_checks(cc);
 };

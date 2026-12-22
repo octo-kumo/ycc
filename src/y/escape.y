@@ -14,7 +14,7 @@ const E_PARAMS = 4294967288;   // bits 3..31
 type Fx = { g: bool, p: long, r: long, a: bool, cp: long, why: str };
 // A def to summarise: its name, its function, its summary's index.
 type EDef = { name: str, func: Func, fx: long };
-type ESt = { mode: long, ix: NameIx, vs: [long], vc: [long], rd: [bool], again: bool, heap: long, lit: long, me: str, allp: long,
+type ESt = { mode: long, ix: NameIx, vs: [long], vc: [long], rd: [bool], again: bool, heap: long, lit: long, me: str, allp: long, fresh_write: bool,
     g: bool, p: long, r: long, a: bool, cp: long, why: str, esc: bool, explicit: bool, errs: [Diag], calls: [long], pl: [bool], anon: long, rec: bool, nobox: bool };
 
 // The summaries by name: the defs of this unit and the externs it calls.
@@ -65,7 +65,7 @@ def evc(v: long) -> long { v >>> 32 };
 def fx_new() -> Fx { { g: false, p: 0, r: 0, a: false, cp: 0, why: "" } };
 
 def es_new(mode: long) -> ESt {
-    { mode: mode, ix: parser.nameix_new(16), vs: [], vc: [], rd: [], again: false, heap: 0, lit: 0, me: "", allp: 0,
+    { mode: mode, ix: parser.nameix_new(16), vs: [], vc: [], rd: [], again: false, heap: 0, lit: 0, me: "", allp: 0, fresh_write: false,
         g: false, p: 0, r: 0, a: false, cp: 0, why: "", esc: false, explicit: false, errs: [], calls: [], pl: [], anon: 0, rec: false, nobox: false }
 };
 
@@ -293,7 +293,17 @@ def es_kept(es: ESt, v: long) -> bool {
     if (es.mode == 0) { (b & (E_FRESH | E_PARAMS)) != 0 } else { (b & E_FRESH) != 0 }
 };
 
+// Fresh objects share a provenance bit, so a write through one alias
+// must also reach reads through the others, including across a loop edge.
+def es_write(es: ESt, obj: long, bits: long) -> void {
+    if !es.fresh_write && (obj & bits & E_FRESH) != 0 {
+        es.fresh_write = true;
+        es.again = true
+    }
+}
+
 def es_store(es: ESt, obj: long, v: long, node: Node) -> void {
+    es_write(es, obj, evs(v) | evc(v));
     if (es_kept(es, v)) {
         es_hit(es, obj, node, if (es.mode == 0) { "stores a reference into memory it was given or a global" } else { "a reference made in this region is stored into memory that outlives it" });
     };
@@ -427,6 +437,9 @@ def ev_lit(es: ESt, func: Func, anon: bool) -> void {
 
 def ev(es: ESt, node: Node) -> long {
     let v = ev_node(es, node);
+    if es.fresh_write && (evs(v) & E_FRESH) != 0 {
+        v = v | evp(0, E_FRESH)
+    }
     if (types.heap_alloc(node)) { evp(es_alloc(es), evs(v) | evc(v)) } else { v }
 };
 
@@ -553,8 +566,11 @@ def ev_node(es: ESt, node: Node) -> long {
         evp(E_FRESH | E_GLOB | evs(v) | evc(v), evc(v))
     } else if (k == K.deref) {
         let w = node as Wrap;
-        ev(es, w.e);
-        if (plain(ety(node))) { ev0() } else { evp(E_GLOB, E_GLOB) }
+        // An address can refer to a local whose value changed after the
+        // address was taken. A reference read through it can be fresh.
+        let ptr = ev(es, w.e);
+        let reach = E_GLOB | evs(ptr) | evc(ptr);
+        if plain(ety(node)) { ev0() } else { evp(reach, reach) }
     } else if (k == K.dot) {
         let d = node as Dot;
         let o = ev(es, d.obj);
@@ -841,6 +857,10 @@ def ev_apply(es: ESt, f: Fx, fname: str, args: [Node], avs: [long], node: Node) 
             let obj = 0;
             if ((f.p & bit) != 0) { obj = evs(avs[i]); };
             if ((f.p & cbit) != 0) { obj = obj | evc(avs[i]); };
+            // The summary records the destination but not which inputs
+            // were stored. Include every possible source, even through
+            // an alias that was bound before this call.
+            es_write(es, obj, ev_all(avs) | (f.a ? E_FRESH : 0));
             es_hit(es, obj, node, msg);
         };
         if ((f.cp & (bit | cbit)) != 0) { es_fnval(es, args[i], avs[i], node); };
@@ -1179,18 +1199,20 @@ def is_named(node: Node, n: str) -> bool {
     } else { false }
 };
 
-// A region whose only statement exits the process has no observer after its
-// lifetime ends. Its callees may keep scratch in globals until that exit.
-// Keep this syntactic: a user function named exit may return normally.
-def esc_process_arg(node: Node) -> bool {
+// Evaluation cannot transfer control out of the expression. Nested
+// functions have their own return and loop targets.
+def no_jump(node: Node) -> bool {
     if (node.k == K.func) { return true; };
     if (node.k == K.ret || node.k == K.kw_break || node.k == K.kw_continue) { return false; };
     if (node.k == K.un) { let u = node as Un; if (u.op == "try") { return false; }; };
     let safe = true;
-    node_each_child(node, (child: Node) => { if (!esc_process_arg(child)) { safe = false; }; });
+    node_each_child(node, (child: Node) => { if (!no_jump(child)) { safe = false; }; });
     safe
 };
 
+// A region whose only statement exits the process has no observer after its
+// lifetime ends. Its callees may keep scratch in globals until that exit.
+// Keep this syntactic: a user function named exit may return normally.
 def esc_process_region(node: Node, bound: bool = true) -> bool {
     if (node.k != K.call) { return false; };
     let c = node as Call;
@@ -1201,7 +1223,7 @@ def esc_process_region(node: Node, bound: bool = true) -> bool {
     let e = b.stmts[0] as Call;
     let kind = types.bind_kind("exit");
     is_named(e.callee, "exit") && (!bound || kind == "intrinsic" || kind == "")
-        && len(e.args) == 1 && esc_process_arg(e.args[0])
+        && len(e.args) == 1 && no_jump(e.args[0])
 };
 
 def check_regions(node: Node, top: bool = false) -> void {
@@ -1229,12 +1251,180 @@ def check_regions(node: Node, top: bool = false) -> void {
 
 // ── 3. automatic regions ─────────────────────────────────────────────────
 
-def block_len(node: Node) -> long {
-    if (node.k == K.block) {
-        let b = node as Block;
-        len(b.stmts)
-    } else { -1 }
-};
+// Match gen_opassign_arr's bulk path. Only the temporary slice header
+// disappears. The source and both bounds still have their usual effects.
+def extend_slice(a: OpAssign) -> bool {
+    if a.op != "+" || a.v.k != K.slice || a.tgt.k != K.id { return false }
+    let s = a.v as Slice;
+    if s.arr.k != K.id { return false }
+    let dst = types.bind_type((a.tgt as Leaf).v);
+    let src = types.bind_type((s.arr as Leaf).v);
+    dst.k == K.tarr && (src.k == K.tarr || src.k == K.tarrfix)
+        && types.teq(types.arr_elem_of(dst), types.arr_elem_of(src))
+}
+
+// The emitter opens a loop region before the first condition and closes
+// it after the last test. Keep its marker in sync with lifetime.y.
+def auto_is(body: Node) -> bool {
+    if body.k != K.block { return false }
+    let xs = (body as Block).stmts;
+    len(xs) > 0 && xs[0].k == K.call && is_named((xs[0] as Call).callee, "region$auto")
+}
+
+def auto_region(value: Node) -> Node {
+    { k: K.call, callee: { k: K.id, v: "region$auto", line: value.line, col: value.col },
+        args: [value], names: [], order: [], line: value.line, col: value.col }
+}
+
+// When an iteration finishes by growing an outer array, only the array
+// buffer has to survive. Evaluate the prefix, receiver and scalar in order,
+// then close the region before the push. The two slots live outside it.
+def auto_append(body: Block) -> void {
+    let xs = body.stmts;
+    let end = len(xs);
+    while end > 0 && xs[end - 1].k == K.void { end-- }
+    if end == 0 { return }
+    let last = xs[end - 1];
+    let dest = last;
+    let value = last;
+    let op = "push";
+    if last.k == K.opassign {
+        let a = last as OpAssign;
+        dest = a.tgt;
+        value = a.v;
+        if a.op == "*" { op = "prepend" }
+        else if a.op != "+" { return }
+    } else if last.k == K.call {
+        let c = last as Call;
+        if c.callee.k != K.dot || len(c.args) != 1 { return }
+        let d = c.callee as Dot;
+        if d.key == "unshift" { op = "prepend" }
+        else if d.key != "push" { return }
+        dest = d.obj;
+        value = c.args[0]
+    } else { return }
+    if dest.k != K.id { return }
+    let arr = types.unfold(ety(dest));
+    if arr.k != K.tarr { return }
+    let elem = (arr as TOf).of;
+    // Exclude bulk extension, boxing and every reference-valued element.
+    if !plain(elem) || !plain(types.heap_type(value.line, value.col, value.k)) { return }
+    let name = (dest as Leaf).v;
+    let prefix = xs[:end - 1];
+    for stmt in prefix {
+        // These actions must run after the push, in the original scope.
+        if stmt.k == K.un && (stmt as Un).op == "defer" { return }
+        if stmt.k == K.decl && (stmt as Decl).name == name { return }
+    }
+    let push: Call = { k: K.call, callee: { k: K.id, v: op, line: last.line, col: last.col },
+        args: [dest, value], names: [], order: [], line: last.line, col: last.col };
+    auto_finish(body, prefix, push, [arr, elem], last.k == K.opassign ? name : "")
+}
+
+// A call that grows an argument can still consume temporary inputs. Save
+// its arguments in evaluation order, then invoke it after releasing the
+// scratch. Limit this to direct calls with exact argument types so no
+// implicit allocation or default argument crosses the boundary.
+def auto_call(body: Block, c: Call) -> void {
+    if c.callee.k != K.id || len(c.args) == 0 { return }
+    let name = (c.callee as Leaf).v;
+    if types.bind_kind(name) != "func" || parser.nameix_get(ex_ix, name) < 0 { return }
+    let ft = types.unfold(types.bind_type(name));
+    if ft.k != K.tfunc { return }
+    let params = (ft as TFunc).args;
+    if len(params) != len(c.args) { return }
+    if len(c.order) != 0 && len(c.order) != len(c.args) { return }
+    for i in 0..len(c.args) {
+        let arg = c.args[i];
+        let t = params[i];
+        if !plain(t) && (arg.k != K.id || types.unfold(t).k != K.tarr) { return }
+        if !types.teq(t, types.heap_type(arg.line, arg.col, arg.k)) || types.heap_alloc(arg) { return }
+    }
+    auto_finish(body, body.stmts[:len(body.stmts) - 1], c, params, "")
+}
+
+// Save argument values outside the region. Checking the assignments as
+// outer stores proves that none of them can point into the freed memory.
+// Only += and *= write the original receiver back after the operation.
+def auto_finish(body: Block, prefix: [Node], c: Call, params: [Type], writeback: str) -> void {
+    let slots: [Node] = [];
+    let args: [Node] = [];
+    for i in 0..len(c.args) {
+        let id = "$arg" + ex_wrapped as str + "_" + i as str;
+        slots += { k: K.decl, kind: "let", name: id, typ: params[i],
+            v: { k: K.num, v: "0", line: c.line, col: c.col }, line: c.line, col: c.col, nline: c.line, ncol: c.col };
+        args += { k: K.id, v: id, line: c.line, col: c.col }
+    }
+    for i in 0..len(args) {
+        let j = len(c.order) == 0 ? i : c.order[i];
+        prefix += { k: K.assign, name: (args[j] as Leaf).v, v: c.args[j], line: c.line, col: c.col }
+    }
+    let inner: Node = { ...body, stmts: prefix };
+    let es = region_check(inner, false);
+    if es.esc || !es.a { return }
+    slots += auto_region(inner);
+    let call: Node = { ...c, args: args };
+    if writeback == "" { slots += call }
+    else { slots += { k: K.assign, name: writeback, v: call, line: c.line, col: c.col } }
+    body.stmts = slots;
+    ex_wrapped++
+}
+
+// Names are unique after renaming. Count writes and closure captures as
+// uses too. A block split must never shorten a live binding's frame slot.
+def last_uses(node: Node, at: long, ends: {str => long}) -> void {
+    if node.k == K.id { ends[(node as Leaf).v] = at; return }
+    if node.k == K.assign { ends[(node as Assign).name] = at }
+    node_each_child(node, (child: Node) => last_uses(child, at, ends))
+}
+
+// When the whole scope cannot be reclaimed, try contiguous groups ending
+// after the last use of all their declarations. Recheck each group with
+// the rest of the function treated as outside memory. Keep the function's
+// tail value and the registration scope of deferred actions intact.
+def auto_groups(body: Block, dropped: bool) -> void {
+    let xs = body.stmts;
+    let ends: {str => long} = {};
+    for i in 0..len(xs) {
+        let s = xs[i];
+        if s.k == K.un && (s as Un).op == "defer" { return }
+        if s.k == K.decl && (s as Decl).v.k == K.func { return }
+        last_uses(s, i, ends)
+    }
+    let out: [Node] = [];
+    let first = 0;
+    let end = 0;
+    for i in 0..len(xs) {
+        let s = xs[i];
+        if s.k == K.decl {
+            let last = ends[(s as Decl).name] ?? i;
+            if last > end { end = last }
+        }
+        if i < end { continue }
+        let group: Block = { ...body, stmts: xs[first:i + 1] };
+        let discard = dropped || i + 1 < len(xs);
+        let es = region_check(group, false);
+        if !es.esc && es.a && discard {
+            // Keep this distinct from the marker for a whole loop, which
+            // also covers its condition and step.
+            out += { ...group, stmts: [auto_region(group)] };
+            ex_wrapped++
+        } else {
+            if es.esc {
+                if discard && s.k == K.kw_if {
+                    let branch = s as If;
+                    if branch.then.k == K.block { self(branch.then as Block, true) }
+                    if branch.has_else && branch.els.k == K.block { self(branch.els as Block, true) }
+                } else if discard && s.k == K.block { self(s as Block, true) }
+                else if s.k == K.call && (s as Call).callee.k == K.id { auto_call(group, s as Call) }
+                else if discard || s.k == K.opassign { auto_append(group) }
+            }
+            out += group.stmts
+        }
+        first = i + 1
+    }
+    body.stmts = out
+}
 
 def auto_loop(loop: Node) -> void {
     let k = loop.k;
@@ -1256,32 +1446,21 @@ def auto_loop(loop: Node) -> void {
         let f = loop as ForRange;
         body = f.body;
     };
-    // an empty body has no statement to put the region in (the condition may
-    // still allocate: it stays the collector's)
-    if (block_len(body) > 0) {
-        parts += body;
-        let all: Node = { k: K.block, stmts: parts, line: body.line, col: body.col };
-        let es = region_check(all, false);
-        if (!es.esc && es.a) {
-            ex_wrapped++;
-            let blk = body as Block;
-            let xs = blk.stmts;
-            let inner: [Node] = [];
-            inner += xs;
-            let ib: Node = { k: K.block, stmts: inner, line: body.line, col: body.col };
-            let args: [Node] = [ib];
-            let c: Node = { k: K.call, callee: { k: K.id, v: "region$auto", line: body.line, col: body.col }, args: args, names: [], order: [], line: body.line, col: body.col };
-            // the region where the first statement was, and the rest emptied
-            xs[0] = c;
-            let i = 1;
-            while (i < len(xs)) {
-                let vd: Node = { k: K.void, line: body.line, col: body.col };
-                xs[i] = vd;
-                i++;
-            };
-        };
-    };
-};
+    if body.k != K.block { return }
+    parts += body;
+    let all: Node = { k: K.block, stmts: parts, line: body.line, col: body.col };
+    let es = region_check(all, false);
+    if !es.esc && es.a {
+        ex_wrapped++;
+        let blk = body as Block;
+        let inner: Node = { ...blk };
+        blk.stmts = [auto_region(inner)]
+    } else if es.esc {
+        let before = ex_wrapped;
+        auto_append(body as Block);
+        if ex_wrapped == before { auto_groups(body as Block, true) }
+    }
+}
 
 // The top level's loops (a def's are kept by es_loop), not into the defs.
 def auto_loops(node: Node) -> void {
@@ -1382,33 +1561,33 @@ def esc_export(name: str) -> str {
 
 def esc_wrapped() -> long { ex_wrapped };
 
-// A call can have a shorter lifetime than its enclosing loop. In checked
-// builds, reclaim a def's scratch space on every return when its summary
-// proves that neither its result nor any outside memory can retain it. This
-// also handles allocating loop conditions and scalar-returning helpers.
-def esc_functions(eligible: [str]) -> void {
+// A call can have a shorter lifetime than its enclosing loop. Prefer one
+// region per invocation. A helper that grows caller-owned memory may still
+// have smaller groups of temporaries that die before the growth.
+def esc_functions(eligible: NameIx) -> void {
     foreach (d in ex_defs) {
         let f = ex_fx[d.fx];
         let body = d.func.body;
-        if (d.name in eligible && len(d.func.label) == 0 && body.k == K.block && f.a && !f.g && f.p == 0 && f.cp == 0
-            && ((evs(f.r) | evc(f.r)) & E_FRESH) == 0) {
-            let b = body as Block;
-            let xs = b.stmts;
-            if (len(xs) > 0) {
-                let inner: [Node] = [];
-                inner += xs;
-                let ib: Node = { k: K.block, stmts: inner, line: body.line, col: body.col };
-                let rt = d.func.ret;
-                if (rt.k == K.tnone || rt.k == K.tinfer || rt.k == K.tunk) { rt = types.inferred_ret(d.func.line, d.func.col, rt); };
-                let value: Node = ib;
-                if (rt.k != K.tvoid) { value = { k: K.ret, e: ib, line: body.line, col: body.col }; };
-                let args: [Node] = [value];
-                xs[0] = { k: K.call, callee: { k: K.id, v: "region$auto", line: body.line, col: body.col }, args: args, names: [], order: [], line: body.line, col: body.col };
-                for i in 1..len(xs) { xs[i] = { k: K.void, line: body.line, col: body.col }; };
-            };
-        };
-    };
-};
+        if !f.a || body.k != K.block || len(d.func.label) > 0 || parser.nameix_get(eligible, d.name) < 0 { continue }
+        let b = body as Block;
+        if len(b.stmts) == 0 { continue }
+        let rt = d.func.ret;
+        if rt.k == K.tnone || rt.k == K.tinfer || rt.k == K.tunk { rt = types.inferred_ret(d.func.line, d.func.col, rt) }
+        if !f.g && f.p == 0 && f.cp == 0 && ((evs(f.r) | evc(f.r)) & E_FRESH) == 0 {
+            let ib: Node = { ...b };
+            let value: Node = ib;
+            if rt.k != K.tvoid { value = { k: K.ret, e: ib, line: body.line, col: body.col } }
+            b.stmts = [auto_region(value)]
+        } else if f.g || f.p != 0 {
+            ex_self = d.name;
+            auto_groups(b, rt.k == K.tvoid);
+            ex_self = ""
+        }
+    }
+}
+
+// L6 includes writes through aliases and calls from recursive functions.
+const FX_VERSION = "L6";
 
 // g, p, r, a, cp and why, tab-separated.
 def fx_encode(f: Fx) -> str {
@@ -1425,8 +1604,8 @@ def fx_decode(s: str) -> Fx {
     let ps = split(s, "\t");
     if (len(ps) == 5) { ps += ""; };
     // Older result proofs must not justify an arena even in a GC-enabled
-    // caller: their assignment results may have lost reference provenance.
-    if (len(ps) < 9 || ps[6] != "L5") {
+    // caller. They can miss references written through a different alias.
+    if (len(ps) < 9 || ps[6] != FX_VERSION) {
         { g: true, p: 0, r: evp(E_GLOB, E_GLOB), a: true, cp: 0, why: "is not known to the region check" }
     } else {
         { g: ps[0] == "1", p: num_of(ps[1]), r: num_of(ps[2]), a: ps[3] == "1", cp: num_of(ps[4]), why: ps[5] }
@@ -1506,4 +1685,4 @@ def frame_locals(body: Node, captured: [str]) -> {str => bool} {
     candidates
 }
 
-export { frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };
+export { FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };

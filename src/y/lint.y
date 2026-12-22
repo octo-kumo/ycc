@@ -4179,7 +4179,10 @@ def heap_list(hs: HeapSt, nodes: [Node]) -> void {
 def heap_loop(hs: HeapSt, nodes: [Node]) -> void {
     let mark = len(hs.reads);
     hs.loops += 1;
+    let regions = hs.regions;
+    if escape.auto_is(nodes[len(nodes) - 1]) { hs.regions++ }
     heap_list(hs, nodes);
+    hs.regions = regions;
     foreach (a in hs.apps) {
         if (!a.done && a.fn == hs.cur && a.depth == hs.loops) {
             let read = false;
@@ -4223,6 +4226,11 @@ def heap_walk(hs: HeapSt, node: Node) -> void {
             heap_walk(hs, decl.v);
             heap_bind(hs, decl.name);
         };
+    } else if k == K.ret && hs.loops > 0 && escape.no_jump((node as Wrap).e) {
+        let loops = hs.loops;
+        hs.loops = 0;
+        heap_walk(hs, (node as Wrap).e);
+        hs.loops = loops
     } else if (k == K.kw_while) {
         let loop = node as While;
         heap_loop(hs, [loop.cond, loop.body]);
@@ -4293,7 +4301,9 @@ def heap_opassign(hs: HeapSt, node: OpAssign) -> void {
         heap_walk(hs, tgt);
         if (sapp) { heap_site(hs, "this copying string append", node) };
     };
-    heap_walk(hs, node.v);
+    if escape.extend_slice(node) {
+        node_each_child(node.v, (child: Node) => heap_walk(hs, child))
+    } else { heap_walk(hs, node.v) }
 };
 
 // A call by name is resolved once every def is known (lint_heap). `spawn(f)`

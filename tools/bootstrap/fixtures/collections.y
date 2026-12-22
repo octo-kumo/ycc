@@ -33,6 +33,18 @@ let groups: {str => [str]} = {};
 println("choice" in groups);
 groups["choice"] = ["first"];
 println("choice" in groups, "missing" in groups);
+groups["0"] = ["second"];
+groups["choice"] = ["updated"];
+for key in groups { println(key, groups[key]!) }
 let counts: {long => long} = {};
 counts[42] = 0;
 println(42 in counts, 0 in counts);
+counts[-7] = 5;
+for key in counts { println(key + 1, counts[key]!) }
+let flags: {bool => long} = {};
+flags[false] = 3;
+flags[true] = 4;
+for key in flags { println(!key, flags[key]!) }
+let weights: {float => long} = {};
+weights[1.25] = 8;
+for key in weights { println(key * 2.0, weights[key]!) }

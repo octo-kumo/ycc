@@ -93,9 +93,12 @@ collector unless explicitly enabled. `lifetime.y` propagates allocation,
 repetition, heap-bypass and unknown-call effects through call cycles and
 callbacks; versioned effects travel in `Unit.fx`. Unproved reclamation is an
 error. Escape-proved loops and scratch-only functions get regions; finite setup
-allocations and geometric array growth are allowed. `--gc=auto` opts in and
-omits GC where no repeated allocation is possible; `always` forces it;
-`--gc=never` is checked, and `--gc=stress` is its own mode. Native compiler build
+allocations and geometric array growth are allowed. A return expression
+that cannot jump back into the loop runs at most once per invocation.
+Its own loops and repeated calls to the function still count. `--gc=auto` uses the
+same proof to omit GC in single-threaded programs. Without a proof the
+linker checks for potentially repeating allocations in the reachable code.
+`--gc=always` and `--gc=stress` both force GC. Native compiler build
 recipes use `--gc=never`; its process-ending entry region owns shared pass state
 until exit, with temporary inner regions. Tool recipes still use `--gc=auto`.
 The legacy test corpus does too (`yt.cmd`, `yc.compile`); the `lifetime` suite
@@ -123,8 +126,23 @@ releases its memory.
 escape.y checks that nothing made in a region outlives it (per-def summaries,
 std's in the pack: `Unit.fx`) and wraps every loop body that passes in
 `region$auto`; with GC enabled an automatic arena past 32 MiB is handed to the
-collector (`y_region_spill`). Checked builds disable this fallback and keep
-reclaiming large turns.
+collector (`y_region_spill`). Builds without a collector disable this fallback and keep
+reclaiming large turns. The loop region covers the condition and step,
+even with an empty body.
+
+When a whole loop or repeatedly called helper cannot use one region,
+`escape.y` groups statements through the last use of their local bindings
+and checks each group separately. A scalar append or direct call can
+save its arguments in frame slots in source order, release scratch,
+then grow the array or invoke the callee. Every saved argument must
+survive the release. A later use, including a capture, keeps the binding
+live. Deferred actions keep their original scope. L6 summaries account
+for writes through aliases and calls from recursive functions. Rebuild
+older packages to use their proofs.
+
+Direct bulk appends such as
+`dst += src[lo:hi]` with matching element types pass a temporary header
+to `y_arr_extend`. The source stays rooted until the copy completes.
 
 ## `--ob`
 
