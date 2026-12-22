@@ -20,7 +20,7 @@ def cleanup_jump(n: Node, base: long, loops: long) -> Node {
         };
     };
     if (word != "") {
-        return { k: K.err, msg: "'" + word + "' cannot leave a deferred action", line: n.line, col: n.col };
+        return { eid: 0, k: K.err, msg: "'" + word + "' cannot leave a deferred action", line: n.line, col: n.col };
     };
     let body = n;
     if (k == K.kw_while) { let w = n as While; body = w.body; }

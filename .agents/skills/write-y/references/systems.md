@@ -23,6 +23,8 @@ demo = "main.y"
 ```
 
 - Optional under `[package]` — `lib = "lib.y"`, `src = ["src"]`, `gc = "auto"`. Under `[dependencies]` use `tools = { path = "../tools" }` for a package named tools with a lib, then `import tools;`. Package globals are read-only to importers. `ycc vendor` copies dependencies. `ycc build --locked --offline` requires pinned Git deps available locally.
+- `ycc build` replays warnings from cached package objects. Changing the warning level, a consumed std interface or a std generic template invalidates the affected objects. Use `--build-plan` to see cache decisions and `--std=source` to work with local std sources.
+- `--optimize=speed` is the default. `--optimize=size` selects size-oriented rewrites for the output architecture at link time. Use `--dump=ir-opt` to inspect the result.
 - Linux default, `--arch=aarch64` for Linux ARM, `--target=win` for PE, `--target=web --web=single=true -o demo.html` for a page. If web assets are missing from the pack, provide matching `src/y/arch/` and `src/web/` beside ycc.
 - `target.os` and `target.arch` identify the build (e.g. "windows", "x64"). A sibling `mod.web.y` or `mod.windows.y` can replace mod.y functions with matching headers. `import std.web;` exposes `web.available()`, `param(name)` → str?, `log(s)`, `fetch(url)` → [byte]?. Freestanding `--target=kernel` uses std.kernel, no hosted I/O.
 

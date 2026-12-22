@@ -2,6 +2,21 @@
 import insn from "./ir.y";
 import hard from "./harden.y";
 
+type OptPolicy = {
+    goal: str, arch: str, compact_small_imm: bool, zero_via_xor: bool,
+    omit_trivial_frame: bool, share_return_tail: bool
+};
+
+def policy_for(arch: str, mode: str) -> OptPolicy {
+    let x64 = arch == "x86-64";
+    { goal: mode, arch, compact_small_imm: x64 && mode == "size", zero_via_xor: x64,
+        omit_trivial_frame: mode == "size", share_return_tail: mode == "size" }
+}
+
+def opt_arch() -> str {
+    if target_is_web() { "wasm" } else if target_is_aarch64() { "aarch64" } else { "x86-64" }
+}
+
 let optimize_goal = "speed";
 
 def set_goal(goal: str) -> void { optimize_goal = goal; };
@@ -52,18 +67,6 @@ def cleanup(body: [long]) -> [long] {
     body
 };
 
-// A zero idiom is smaller and breaks a register dependency. Only use it
-// when the very next instruction overwrites every arithmetic flag it sets.
-def kills_flags(f: long) -> bool {
-    f == insn.F_CMP_I_R || f == insn.F_CMP_R_R || f == insn.F_CMP_M_R
-        || f == insn.F_TEST_R_R || f == insn.F_TEST_I_R
-        || f == insn.F_ADD_I_R || f == insn.F_ADD_R_R
-        || f == insn.F_SUB_I_R || f == insn.F_SUB_R_R
-        || f == insn.F_AND_I_R || f == insn.F_AND_R_R
-        || f == insn.F_OR_I_R || f == insn.F_OR_R_R
-        || f == insn.F_XOR_I_R || f == insn.F_XOR_R_R
-};
-
 // A generated function's shared return sequence, if it has one. Copying
 // this at early returns trades code bytes for one fewer taken branch.
 def return_tail(body: [long]) -> long {
@@ -97,24 +100,6 @@ def same_mem(body: [long], a: long, b: long) -> bool {
         i = i + 1;
     };
     true
-};
-
-// Whether the instruction at `at` writes %rax before reading it, so the value
-// a removed `mov ..., %rax` produced is dead. A call writes it (its return
-// value); a label or anything else is treated as live, which only loses a
-// fusion.
-def overwrites_rax(body: [long], at: long) -> bool {
-    let n = len(body);
-    if (at >= n) { return true; };
-    let f = body[at];
-    if (f == insn.F_CALL_L) { return true; };
-    if (f == insn.F_MOV_I_R || f == insn.F_MOV_D_R || f == insn.F_LEA_D_R
-        || f == insn.F_LEA_M_R || f == insn.F_LEA_P_R) {
-        return body[at + 6] == insn.R_RAX;
-    };
-    if (f == insn.F_MOV_R_R || f == insn.F_XOR_R_R) { return body[at + 3] == insn.R_RAX; };
-    if (f == insn.F_POP_R) { return body[at + 1] == insn.R_RAX; };
-    false
 };
 
 // The `.loc` items between two code items, moved down to wp (the compaction
@@ -155,7 +140,7 @@ def fuse(body: [long]) -> [long] {
             && body[at + 1] != insn.R_RSP && body[at + 2] != insn.R_RSP
             && body[b2] == insn.F_PUSH_R
             && body[b2 + 1] == body[at + 6] && body[b2 + 2] == 64
-            && overwrites_rax(body, next_code(body, b2 + w))) {
+            && b3 < n && insn.ir_kills_reg(body, b3, insn.R_RAX)) {
             // mov slot, %rax; push %rax -> push slot
             let m0 = body[at + 1];
             let m1 = body[at + 2];
@@ -176,7 +161,7 @@ def fuse(body: [long]) -> [long] {
             && body[at + 2] == insn.R_RAX && body[at + 3] == 64
             && body[b2] == insn.F_PUSH_R && body[b2 + 1] == insn.R_RAX && body[b2 + 2] == 64
             && body[at + 1] >= -2147483648 && body[at + 1] <= 2147483647
-            && overwrites_rax(body, next_code(body, b2 + w))) {
+            && b3 < n && insn.ir_kills_reg(body, b3, insn.R_RAX)) {
             // mov $imm, %rax; push %rax -> push $imm
             let imm = body[at + 1];
             wp = copy_locs(body, at + w, b2, wp);
@@ -188,15 +173,17 @@ def fuse(body: [long]) -> [long] {
         } else if (f == insn.F_MOV_D_R && b2 + w <= n
             && body[at + 7] == 64 && body[b2] == insn.F_MOV_R_D
             && body[b2 + 1] == body[at + 6] && body[b2 + 2] == 64
+            && body[at + 1] != body[at + 6] && body[at + 2] != body[at + 6]
             && same_mem(body, at + 1, b2 + 3)) {
             // a load immediately written back to the same slot: the store
             // changes nothing, so it goes and the load (and %rax, which the
             // next instruction may read) stays.
-            wp = copy_locs(body, at + w, b2, wp);
             for i in 0..w { body[wp + i] = body[at + i]; };
             wp += w;
+            wp = copy_locs(body, at + w, b2, wp);
             fused = 2;
-        } else if (f == insn.F_MOV_R_R && b3 + 4 <= n
+        } else if (f == insn.F_MOV_R_R && b3 + w < n
+            && insn.ir_kills_reg(body, b3 + w, insn.R_RCX)
             && body[at + 1] == insn.R_RAX && body[at + 2] == 64
             && body[at + 3] == insn.R_RCX && body[at + 4] == 64
             && body[b2] == insn.F_POP_R && body[b2 + 1] == insn.R_RAX && body[b2 + 2] == 64
@@ -253,12 +240,16 @@ def trivial_frame(body: [long], tail: long) -> long {
 };
 
 def optimize(body: [long], mode: str) -> [long] {
+    optimize_with(body, policy_for("x86-64", mode))
+}
+
+def optimize_with(body: [long], policy: OptPolicy) -> [long] {
     // One private buffer for both compactions; units keep their original IR.
     let clean = cleanup(body[:]);
     if (len(clean) != len(body)) { clean = cleanup(clean); };
     clean = fuse(clean);
     let tail = return_tail(clean);
-    let frame = if (mode == "size" && !hard.enabled(hard.ALL_FRAMES | hard.ZERO)) { trivial_frame(clean, tail) } else { -1 };
+    let frame = if (policy.omit_trivial_frame && !hard.enabled(hard.ALL_FRAMES | hard.ZERO)) { trivial_frame(clean, tail) } else { -1 };
     let out: [long] = [];
     // Keep unchanged runs in clean until a rewrite changes the length.
     // Many functions need no second output buffer at all.
@@ -273,7 +264,7 @@ def optimize(body: [long], mode: str) -> [long] {
             start = at;
             continue;
         };
-        if (mode == "size" && f == insn.F_MOV_R_R && p < len(clean)
+        if (policy.goal == "size" && f == insn.F_MOV_R_R && p < len(clean)
             && clean[p] == insn.F_MOV_R_R && clean[at + 2] == 64 && clean[at + 4] == 64
             && clean[p + 2] == 64 && clean[p + 4] == 64
             && clean[at + 1] == clean[p + 3] && clean[at + 3] == clean[p + 1]) {
@@ -283,8 +274,8 @@ def optimize(body: [long], mode: str) -> [long] {
             start = at;
             continue;
         };
-        if (f == insn.F_MOV_I_R && clean[at + 1] == 0 && clean[at + 3] == 64
-            && p < len(clean) && kills_flags(clean[p])) {
+        if (policy.zero_via_xor && f == insn.F_MOV_I_R && clean[at + 1] == 0 && clean[at + 3] == 64
+            && p < len(clean) && insn.ir_kills_flags(clean[p])) {
             let r = clean[at + 2];
             clean[at] = insn.F_XOR_R_R;
             clean[at + 1] = r;
@@ -292,7 +283,14 @@ def optimize(body: [long], mode: str) -> [long] {
             clean[at + 3] = r;
             clean[at + 4] = 32;
             for i in 5..insn.IR_W { clean[at + i] = 0; };
-        } else if (mode == "size" && f == insn.F_MOV_I_R && clean[at + 3] == 64
+        } else if !policy.zero_via_xor && f == insn.F_XOR_R_R && insn.ir_self_xor(clean, at, clean[at + 1])
+            && p < len(clean) && insn.ir_kills_flags(clean[p]) {
+            clean[at] = insn.F_MOV_I_R
+            clean[at + 2] = clean[at + 1]
+            clean[at + 1] = 0
+            clean[at + 3] = 64
+            clean[at + 4] = 0
+        } else if (policy.compact_small_imm && f == insn.F_MOV_I_R && clean[at + 3] == 64
             && clean[at + 2] != insn.R_RSP && clean[at + 1] >= -128 && clean[at + 1] <= 127) {
             // Three/four bytes instead of five to seven; flags are preserved.
             // Generated Y code has no red zone: all live slots are above rsp.
@@ -300,7 +298,7 @@ def optimize(body: [long], mode: str) -> [long] {
             start = at + insn.IR_W;
             out = insn.ir_push(out, insn.F_PUSH_I, clean[at + 1], 0, 0, 0, 0, 0, 0);
             out = insn.ir_push(out, insn.F_POP_R, clean[at + 2], 64, 0, 0, 0, 0, 0);
-        } else if (mode == "speed" && tail >= 0 && f == insn.F_JMP_L
+        } else if (!policy.share_return_tail && tail >= 0 && f == insn.F_JMP_L
             && returns_to(clean, tail, clean[at + 1])) {
             for i in start..at { out += clean[i]; };
             start = at + insn.IR_W;
@@ -313,4 +311,4 @@ def optimize(body: [long], mode: str) -> [long] {
     out
 };
 
-export { set_goal, goal, optimize };
+export { set_goal, goal, optimize, optimize_with, policy_for, opt_arch, OptPolicy };

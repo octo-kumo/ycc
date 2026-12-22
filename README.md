@@ -35,6 +35,9 @@ $ ./ycc run hello.y
 hello, world
 ```
 
+Run `make clean-bootstrap-check` in a Git checkout to verify an offline build
+from the tracked seed in a temporary archive of HEAD.
+
 A built `ycc` is self-contained: the standard library and the runtime travel
 precompiled inside the binary, so you can copy it anywhere.
 

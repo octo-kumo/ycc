@@ -1161,7 +1161,25 @@ def build_dependencies(direct: [str], pkgs: [PkNode]) -> [str] {
     want
 };
 
-def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: Defs, pkgs: [PkNode]) -> str {
+// Compile and hash the same canonical dependency closure in both the
+// parent and the worker. Siblings must not add methods or type aliases.
+def package_inputs(nr: Resolved, pkgs: [PkNode], units: [Unit], su: [Unit], imports: {str => [str]}) -> { std: [Unit], deps: [Unit] } {
+    let reach = build_dependencies(nr.pkgs, pkgs);
+    let needs = nr.std[:];
+    let deps: [Unit] = [];
+    for u in units {
+        if u.name in reach {
+            deps += u
+            needs += imports[u.name]!
+        }
+    }
+    let names = std_order(needs);
+    let std: [Unit] = [];
+    for u in su { if u.name in names { std += u } }
+    { std, deps }
+}
+
+def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: Defs, su: [Unit], wlevel: long, pack: str) -> str {
     let h = pkg.pk_hash_new();
     pkg.pk_hash_str(h, cid);
     pkg.pk_hash_str(h, name);
@@ -1203,15 +1221,18 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
     pkg.pk_hash_str(h, join(nr.std, ","));
     let ps = nr.pkgs;
     pkg.pk_hash_str(h, join(ps, ","));
-    let reach: [str] = [];
-    foreach (u in units) {
-        if (!pkg.pk_has(ps, u.name)) {
-            if (len(ps) == 0 || !u.exports.some((x) => parser.method_key(x.name) != "")) { continue; };
-            if (len(reach) == 0) { reach = build_dependencies(ps, pkgs); };
-            if (!pkg.pk_has(reach, u.name)) { continue; };
-        };
-        pkg.pk_hash_str(h, nativelib.unit_iface(u));
-    };
+    pkg.pk_hash_str(h, "warn=" + wlevel as str);
+    pkg.pk_hash_str(h, nativelib.std_generic_digest(nr.std, pack));
+    for u in su {
+        pkg.pk_hash_str(h, u.name)
+        pkg.pk_hash_str(h, nativelib.unit_iface(u))
+    }
+    for u in units {
+        if u.name in ps || u.exports.some(x => parser.method_key(x.name) != "") {
+            pkg.pk_hash_str(h, u.name)
+            pkg.pk_hash_str(h, nativelib.unit_iface(u))
+        }
+    }
     pkg.pk_hash_text(h)
 };
 
@@ -1256,12 +1277,6 @@ let BUILD_JOBS = 4;
 // `s` quoted for sh (pkg.y's pk_q, which is not exported, does the same).
 def build_q(s: str) -> str {
     "'" + join(split(s, "'"), "'\\''") + "'"
-};
-
-// Where a dispatched child's warnings wait: one file per object, so a
-// leftover from another key is never read.
-def warn_path(odir: str, name: str, key: str) -> str {
-    odir + "/" + name + "." + key + ".warn"
 };
 
 // This compiler's own path, which is what the children run: /proc/self/exe is
@@ -1347,12 +1362,24 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
     let want = build_dependencies(pkgs[target].deps, pkgs);
     let needs: [str] = [];
     let units: [Unit] = [];
+    let imports: {str => [str]} = {};
+    let resolved: {str => Resolved} = {};
+    for k in 0..target + 1 {
+        let p = pkgs[k];
+        if k == target || p.name in want {
+            let dep = build_resolve(p.lib, p.deps, p.roots);
+            resolved[p.name] = dep
+            imports[p.name] = dep.std
+            needs += dep.std
+        }
+    }
+    let su = nativelib.std_units(std_order(needs), pack);
     for k in 0..target {
         let p = pkgs[k];
-        if (pkg.pk_has(want, p.name)) {
-            let dep = build_resolve(p.lib, p.deps, p.roots);
-            needs += dep.std;
-            let key = build_key(cid, p.name, (5000000000 + k * 1000000000), dep, units, ds, pkgs);
+        if p.name in want {
+            let dep = resolved[p.name]!;
+            let inputs = package_inputs(dep, pkgs, units, su, imports);
+            let key = build_key(cid, p.name, 5000000000 + k * 1000000000, dep, inputs.deps, ds, inputs.std, wlevel, pack);
             let ot = io.text_option(fs.read_text(odir + "/" + p.name + ".yo"));
             if (ot == none) {
                 eprint("error: package '" + p.name + "' was not compiled first\n");
@@ -1367,18 +1394,17 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
         };
     };
     let p = pkgs[target];
-    let nr = build_resolve(p.lib, p.deps, p.roots);
+    let nr = resolved[p.name]!;
     let base = 5000000000 + target * 1000000000;
-    needs += nr.std;
-    let key = build_key(cid, p.name, base, nr, units, ds, pkgs);
-    let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, (nativelib.std_units(std_order(needs), pack)), units);
+    let inputs = package_inputs(nr, pkgs, units, su, imports);
+    let key = build_key(cid, p.name, base, nr, inputs.deps, ds, inputs.std, wlevel, pack);
+    let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, inputs.std, inputs.deps);
     if (!r.ok) {
         print_native_errors(r.errors, nr.origin, false);
         exit(1);
     };
-    if (!pkg.pk_publish(warn_path(odir, p.name, key), warning_text(r.warnings, nr.origin, false))) { exit(1); };
     let op = odir + "/" + p.name + ".yo";
-    if (!pkg.pk_publish(op, nativelib.unit_obj(r.unit, key))) {
+    if (!pkg.pk_publish(op, nativelib.unit_obj(r.unit, key, r.warnings))) {
         eprint("error: writing '" + op + "' failed\n");
         exit(1);
     };
@@ -1470,10 +1496,12 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     // every unit's text: the packages' (each importing its own
     // dependencies), then the bins' (the project's, and its lib)
     let nrs: [Resolved] = [];
+    let imports: {str => [str]} = {};
     let k = 0;
     while (k < len(pkgs)) {
         let p = pkgs[k];
         nrs += build_resolve(p.lib, p.deps, p.roots);
+        imports[p.name] = nrs[k].std;
         k++;
     };
     let bdeps: [str] = [];
@@ -1529,13 +1557,18 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             let p = pkgs[k];
             let nr = nrs[k];
             let base = 5000000000 + k * 1000000000;
-            let key = build_key(cid, p.name, base, nr, units, ds, pkgs);
+            let inputs = package_inputs(nr, pkgs, units, su, imports);
+            let key = build_key(cid, p.name, base, nr, inputs.deps, ds, inputs.std, wlevel, pack);
             let opath = odir + "/" + p.name + ".yo";
             let hit = false;
             let ot = io.text_option(fs.read_text(opath));
             if (ot != none) {
                 let uo = nativelib.unit_unobj(unwrap(ot), key);
-                if (uo.ok) { units += uo.unit; hit = true; };
+                if uo.ok {
+                    units += uo.unit
+                    hit = true
+                    if !nowarn { print_native_warnings(uo.warnings, nr.origin, false) }
+                }
             };
             if (package_plan) {
                 let deps = nr.pkgs;
@@ -1546,17 +1579,9 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                     else if (ot == none) { "miss (no object)" } else { "miss (incompatible or invalid object)" };
                 eprint("plan " + p.name + " cache " + decision + " " + key + "\n");
             };
-            if (hit) {
-                // a dispatched child's warnings, in package order like the rest
-                let wp = warn_path(odir, p.name, key);
-                let wt = io.text_option(fs.read_text(wp));
-                if (wt != none) {
-                    if (!nowarn) { eprint(unwrap(wt)); };
-                    fs.remove_file(wp);
-                };
-            } else {
+            if !hit {
                 eprint("compiling " + p.name + "\n");
-                let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, su, units);
+                let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, inputs.std, inputs.deps);
                 if (!r.ok) {
                     print_native_errors(r.errors, nr.origin, false);
                     exit(1);
@@ -1564,7 +1589,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                 if (!nowarn) {
                     print_native_warnings(r.warnings, nr.origin, false);
                 };
-                if (!pkg.pk_publish(opath, nativelib.unit_obj(r.unit, key))) {
+                if (!pkg.pk_publish(opath, nativelib.unit_obj(r.unit, key, r.warnings))) {
                     eprint("error: writing '" + opath + "' failed\n");
                     exit(1);
                 };

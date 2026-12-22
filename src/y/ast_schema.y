@@ -1,4 +1,4 @@
-// Every Node has k, line and col. The remaining fields define its shape.
+// Every Node has k, line, col and eid. The remaining fields define its shape.
 // nline/ncol locate a member or binding name; Func.ppos packs parameter
 // positions as line * 65536 + col (an empty array means unavailable).
 const AST_SHAPES = [

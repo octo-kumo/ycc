@@ -174,7 +174,7 @@ def hosted() {
     };
     foreach (gen in ["two", "three"]) {
         let cmd = yt.cmd([emulator(), cc, "--gc=never", yc.ROOT + "/src/y/ycc.y", "-o", dir + "/" + gen]);
-        cmd.timeout = 60;
+        cmd.timeout = 60 * yt.SCALE;
         let r = yt.run(cmd);
         yt.check("AArch64 self-compile " + gen, r.code == 0 && yt.same_file(bare, dir + "/" + gen), yt.clip(r.out + r.err, 300));
         if (r.code != 0) { break; };

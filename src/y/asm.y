@@ -1517,15 +1517,14 @@ def asm_ir_st(sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err
 let RELAX_ROUNDS = 8;
 
 def asm_relax(items: [AsmItem], labels: [AsmLabel], debug: bool) -> void {
-    let lens: [long] = [];
-    let secs: [long] = [];
+    // Relaxation updates each item in place. Read section and length
+    // from the item rather than maintaining parallel copies of both.
     let brs: [long] = [];
     items.foreach((e, i) => {
-        lens += e.len;
-        secs += e.sec;
         if (e.br >= 0 && e.sec == 0) { brs += i; };
     });
     let cum: [long] = [];
+    for i in 0..(len(items) + 1) { cum += 0; }
     let rlmap = relax_map(labels);
     let rounds = 0;
     let again = true;
@@ -1534,14 +1533,14 @@ def asm_relax(items: [AsmItem], labels: [AsmLabel], debug: bool) -> void {
         // Round 1 has nothing to place: pass 1 laid the items and the labels
         // out with every branch short, which is exactly this round's frozen
         // layout.
-        again = relax_round(items, labels, rlmap, lens, secs, brs, cum, rounds == 1);
+        again = relax_round(items, labels, rlmap, brs, cum, rounds == 1);
     };
-    if (again) { relax_all_long(items, labels, lens); };
+    if (again) { relax_all_long(items, labels); };
     // One last placement, at the final lengths: the rounds place the labels
     // from the lengths they started with, so the last round's growers leave
     // every label stale by what they added -- and every label-relative fixup
     // (rel32, rip32, imm32diff) is measured against these.
-    relax_place(items, labels, lens, secs, debug);
+    relax_place(items, labels, debug);
     rounds
 };
 
@@ -1560,15 +1559,16 @@ def relax_map(labels: [AsmLabel]) -> [AsmLabel] {
 // One round: place the .text labels (unless `first`, when pass 1's offsets
 // are already this round's), then grow every short branch whose target is out
 // of range. Returns true if anything grew.
-def relax_round(items: [AsmItem], labels: [AsmLabel], rlmap: [AsmLabel], lens: [long], secs: [long], brs: [long], cum: [long], first: bool) -> bool {
+def relax_round(items: [AsmItem], labels: [AsmLabel], rlmap: [AsmLabel], brs: [long], cum: [long], first: bool) -> bool {
     if (!first) {
         // cum[k] is where item k starts in .text at the current lengths; the
         // label before item `at_item` is therefore at cum[at_item].
         let at = 0;
-        lens.foreach((e, i) => {
-            if (i < len(cum)) { cum[i] = at; } else { cum += at; };
-            if (secs[i] == 0) { at += e; };
+        items.foreach((e, i) => {
+            cum[i] = at;
+            if (e.sec == 0) { at += e.len; };
         });
+        cum[len(items)] = at;
         for j in 0..len(labels) {
             let lb = labels[j];
             if (lb.sec == 0) {
@@ -1579,7 +1579,7 @@ def relax_round(items: [AsmItem], labels: [AsmLabel], rlmap: [AsmLabel], lens: [
     let grew = false;
     brs.foreach((i) => {
         // len 2 is the short form; a grower is already long.
-        if (lens[i] == 2) {
+        if (items[i].len == 2) {
             let it = items[i];
             let fx = it.fix[0];
             let li = relax_target(rlmap, fx.lbl);
@@ -1591,11 +1591,11 @@ def relax_round(items: [AsmItem], labels: [AsmLabel], rlmap: [AsmLabel], lens: [
             if (li >= 0 && labels[li].sec == 0) {
                 let d = labels[li].off - (here + 2);
                 if (d < -128 || d > 127) {
-                    relax_grow(items, i, lens, fx.lbl);
+                    relax_grow(items, i, fx.lbl);
                     grew = true;
                 };
             } else {
-                relax_grow(items, i, lens, fx.lbl);
+                relax_grow(items, i, fx.lbl);
                 grew = true;
             };
         };
@@ -1611,22 +1611,20 @@ def relax_target(rlmap: [AsmLabel], lbl: str) -> long {
 
 // Re-encode item `i` in the long form, from what it recorded (`br`) and what
 // its fixup names. Returns the new length.
-def relax_grow(items: [AsmItem], i: long, lens: [long], lbl: str) -> void {
+def relax_grow(items: [AsmItem], i: long, lbl: str) -> void {
     let it = items[i];
     let buf = enc.scratch();
     let r = enc.enc_branch_long(buf, 0, it.br, lbl);
     items[i] = { sec: it.sec, off: it.off, len: r.at, kind: it.kind, bytes: buf[0:r.at], fix: r.fix, br: it.br };
-    lens[i] = r.at;
     r.at
 };
 
 // The bound case: every branch long, which is the pre-relaxation encoding.
-def relax_all_long(items: [AsmItem], labels: [AsmLabel], lens: [long]) -> void {
+def relax_all_long(items: [AsmItem], labels: [AsmLabel]) -> void {
     let n = 0;
-    lens.foreach((e, i) => {
-        let it = items[i];
-        if (it.sec == 0 && it.br >= 0 && e != 2) {
-            relax_grow(items, i, lens, it.fix[0].lbl);
+    items.foreach((it, i) => {
+        if (it.sec == 0 && it.br >= 0 && it.len == 2) {
+            relax_grow(items, i, it.fix[0].lbl);
             n++;
         };
     });
@@ -1637,23 +1635,23 @@ def relax_all_long(items: [AsmItem], labels: [AsmLabel], lens: [long]) -> void {
 // measures every fixup against them), and the item offsets too, but only for
 // -g: they are one record rebuild per item, and the line table is their only
 // reader.
-def relax_place(items: [AsmItem], labels: [AsmLabel], lens: [long], secs: [long], debug: bool) -> void {
+def relax_place(items: [AsmItem], labels: [AsmLabel], debug: bool) -> void {
     let offs: [long] = [0, 0, 0];
     let i = 0;
     let j = 0;
-    while (i < len(lens)) {
+    while (i < len(items)) {
         while (j < len(labels) && labels[j].at_item <= i) {
             let lb = labels[j];
             labels[j] = { name: lb.name, sec: lb.sec, off: offs[lb.sec], at_item: lb.at_item };
             j++;
         };
-        let s = secs[i];
+        let s = items[i].sec;
         if (s >= 0) {
             if (debug) {
                 let it = items[i];
                 items[i] = { sec: it.sec, off: offs[s], len: it.len, kind: it.kind, bytes: it.bytes, fix: it.fix, br: it.br };
             };
-            offs[s] = offs[s] + lens[i];
+            offs[s] = offs[s] + items[i].len;
         };
         i++;
     };
@@ -1708,10 +1706,7 @@ def seal_pad(items: [AsmItem], labels: [AsmLabel], name: str, page: long) -> Sea
         if (a >= at) { a += 1; };
         nl += { name: lb.name, sec: lb.sec, off: lb.off, at_item: a };
     };
-    let lens: [long] = [];
-    let secs: [long] = [];
-    for j in 0..len(ni) { lens += ni[j].len; secs += ni[j].sec; };
-    relax_place(ni, nl, lens, secs, false);
+    relax_place(ni, nl, false);
     { items: ni, labels: nl }
 };
 

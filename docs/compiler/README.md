@@ -40,9 +40,9 @@ The main native path is:
         v
   Block (bindings, aliases and parameter hints)      rename.y, infer_params.y
         |
-        |  types.check_program
+        |  checked.assign_eids, then types.check_unit
         v
-  diagnostics + the checker's binding table           types.y
+  diagnostics + CheckedUnit                         checked.y, types.y
         |
         |  escape.esc_unit, then lifetime.life_analyze
         v
@@ -58,7 +58,7 @@ The main native path is:
         |
         |  link_units: prune, relabel, optimize, obfuscate
         v
-  linked [LinkPart] (IR or text + relocations)        native.y, asm.y
+  linked [LinkPart] (IR or text + relocations)        linker.y, asm.y
         |
         |  asm.y / enc64.y (x86-64) or enc_a64.y (AArch64)
         v
@@ -102,17 +102,17 @@ imports, the std units to link, and an `Origin` map from expanded lines back to
 files.
 
 The driver reads the root file, then calls
-[`native_resolve_x`](../../src/y/resolve.y#L59). That calls
-[`resolve_unit`](../../src/y/resolve.y#L77), which:
+[`native_resolve_x`](../../src/y/resolve.y). That calls
+[`resolve_unit`](../../src/y/resolve.y), which:
 
 1. handles a `NAME.TARGET.y` overlay,
-2. runs [`meta_prepare`](../../src/y/native.y#L127), which invokes the meta pass
+2. runs [`meta_prepare`](../../src/y/native.y), which invokes the meta pass
    in [`src/y/meta.y`](../../src/y/meta.y) and splices imports,
 3. records which std units the program names (`fs`, `json`, ...),
 4. returns a `Resolved { src, imports, origin, std, pkgs, ogen }`.
 
-Read: [`native_resolve_x`](../../src/y/resolve.y#L59),
-[`meta_prepare`](../../src/y/native.y#L127), and then
+Read: [`native_resolve_x`](../../src/y/resolve.y),
+[`meta_prepare`](../../src/y/native.y), and then
 [`meta.y`](../../src/y/meta.y). `--emit=source` prints this stage. The rest of
 `resolve.y` is the source overlay, the word scan that decides which std units a
 program names, and the origin map; the meta pass itself is in `native.y`.
@@ -122,7 +122,7 @@ program names, and the origin map; the meta pass itself is in `native.y`.
 **Input:** expanded source text. **Output:** `[Tok]`, where
 `Tok = { t, v, line, col, off, end }`.
 
-[`lexer.tokenize`](../../src/y/lexer.y#L535) drops comments, decodes string,
+[`lexer.tokenize`](../../src/y/lexer.y) drops comments, decodes string,
 byte-string, character and f-string literals, and turns a malformed literal into
 a `ferr` token so the parser can report it at the right place. The language
 server uses `tokenize_lsp`, which keeps comments and spans.
@@ -134,7 +134,7 @@ Read: [`lexer.y`](../../src/y/lexer.y), then inspect a tiny stream with
 
 **Input:** `[Tok]`. **Output:** `Block`, whose `stmts` are `Node`s.
 
-[`parser.parse_program`](../../src/y/parser.y#L2536) is a hand-written
+[`parser.parse_program`](../../src/y/parser.y) is a hand-written
 recursive-descent parser. It handles declarations, statements, expressions,
 types, match arms and the desugarings for `?.`, `!`, arrow functions and
 `spawn { ... }`. The AST shape names (`Bin`, `Call`, `Decl`, `Func`, ...) come
@@ -166,7 +166,7 @@ member. `./ycc --dump=renamed file.y` displays the result.
 **Input:** `Block` from `strip_ns`. **Output:** `Block` in which every binding has
 a unique name.
 
-[`rename.rename_program_x`](../../src/y/rename.y#L809) walks scopes once, gives
+[`rename.rename_program_x`](../../src/y/rename.y) walks scopes once, gives
 each definition a name like `x$7`, rewrites every reference to that binding,
 resolves type aliases, drops `type` declarations that are no longer needed, and
 fills in default arguments at unambiguous call sites. For overloads it keeps
@@ -183,14 +183,22 @@ Read: [`rename.y`](../../src/y/rename.y), and run
 ### 5. Type checking
 
 **Input:** renamed `Block` and the symbols of imported units. **Output:** a list
-of `Diag` errors and the checker's final binding table.
+of `Diag` errors and a [`CheckedUnit`](../../src/y/checked.y).
 
-[`types.check_program`](../../src/y/types.y#L4785) is the static checker. It
+After renaming, `assign_eids` numbers each syntax occurrence in the unit.
+Two specializations of a generic can have the same source position. Each
+gets its own IDs, including separate occurrences of shared default arguments.
+Zero is reserved for unnumbered syntax. The JSON prepass has a separate
+numbering and publishes its shape choices to the second rename pass.
+
+[`types.check_unit`](../../src/y/types.y) is the static checker. It
 first collects top-level signatures so mutual recursion works, then checks the
 program against those signatures. The checker is also where `none`, option
 narrowing, array homogeneity, record exactness, pointer rules and the
-`const`/place rules are enforced. Later phases ask the checker for types
-through `bind_type` and `expr_type`.
+`const`/place rules are enforced. The checked unit owns expression types, allocating conversions and
+their contexts, inferred returns, binding types, and receiver choices. Escape
+analysis, lifetime checks, lint and code generation all consume that unit.
+The editor can request a separate source-position index for hover.
 
 [`generics.y`](../../src/y/generics.y) proposes specializations for generic
 overloads. The checker ranks the candidates, binds the winning argument
@@ -212,11 +220,13 @@ Read: [`types.y`](../../src/y/types.y), and run
 **Input:** checked `Block`. **Output:** region/lifetime diagnostics and the
 summaries used by later units.
 
-[`escape.esc_unit`](../../src/y/escape.y#L1203) proves whether references made
+[`escape.esc_unit`](../../src/y/escape.y) proves whether references made
 inside an explicit `region` can escape it and wraps eligible loop bodies
-automatically. [`lifetime.life_analyze`](../../src/y/lifetime.y#L355) proves that
+automatically. [`lifetime.life_analyze`](../../src/y/lifetime.y) proves that
 repeated allocations can be reclaimed; with `--gc=never` (the default), an
 unproved reclamation is an error rather than a leak.
+
+The [iterative SCC traversal](../../src/y/scc.y) shared with lint orders function summaries without consuming one stack frame per call edge.
 
 The emitter also asks `escape.frame_locals` which literal bindings stay
 inside their declaring block. A direct element or field access and a direct
@@ -233,7 +243,7 @@ treat as "advanced" and come back to after the core pipeline is clear.
 
 **Input:** checked `Block` plus the checker's bindings. **Output:** warnings.
 
-[`lint.lint_unit`](../../src/y/lint.y#L52) produces warnings only; it never
+[`lint.lint_unit`](../../src/y/lint.y) produces warnings only; it never
 changes the bytes. It is also the source of `--warnings=fix`'s safe edits.
 
 Read: [`lint.y`](../../src/y/lint.y) when you need a diagnostic, not while
@@ -241,20 +251,26 @@ learning the pipeline.
 
 ## The back end, step by step
 
-`native.y` is still the backend's main file: it owns unit preparation,
-emission and linking. Source resolution and overlays were the first split out
-(`resolve.y`); the top of `native.y` has a section map, and the steps below say
-which part owns each transition. There is no need to finish a directory
-reorganization before reading it.
+[`native.y`](../../src/y/native.y) coordinates unit preparation and emission.
+[`emit_collections.y`](../../src/y/emit_collections.y) handles array fusion,
+string helpers and dynamic maps. [`unit_io.y`](../../src/y/unit_io.y) reads
+and writes type descriptors, IR bodies, package objects and std packs.
+[`pack_codec.y`](../../src/y/pack_codec.y) handles LZ and Deflate byte streams.
+
+The package object version is `ycc-unit 10`. Each object stores diagnostics
+in its checksummed body. Both the parent and package worker compute the key
+from the package's inputs, including its warning level, dependency interfaces,
+transitive std interfaces and consumed generic templates. A cache hit replays
+warnings using the current origin map. Old or invalid objects rebuild.
 
 ### 8. Emission to machine IR
 
 **Input:** checked, named `Block`. **Output:** `EmitSt`, whose `bodies` are
 `[[long]]` IR streams and whose `labels` name the functions.
 
-[`compile_unit`](../../src/y/native.y#L10047) hoists functions, assigns labels,
+[`compile_unit`](../../src/y/native.y) hoists functions, assigns labels,
 collects globals, fixes return types, then calls
-[`emit_one_fn`](../../src/y/native.y#L9186) for each function. Expression
+[`emit_one_fn`](../../src/y/native.y) for each function. Expression
 emission goes through the generated dispatch in
 [`src/y/native_dispatch.y`](../../src/y/native_dispatch.y): check the node's `k`,
 cast to its exact shape, call `gen_bin`, `gen_call`, `gen_if`, and so on.
@@ -276,18 +292,31 @@ Read: [`native.y`](../../src/y/native.y), [`ir.y`](../../src/y/ir.y), the
 `./ycc --dump=ir file.y`. The generated
 [`ir.md`](generated/ir.md) is the complete form list.
 
+`UnitCtx` shares the checked facts, source map, function definitions, name
+index and reusable IR buffers across emission of a unit. Every function or
+closure gets a new `FuncCtx` with its own frame budget, loop and cleanup
+stacks, index bounds, boxing and append decisions. Nested functions borrow
+separate buffers. The unit retains each finished body and returns its scratch
+buffer to the pool for the next function.
+
 ### 9. Linking the units and optimizing
 
 **Input:** the program's `Unit`, the linked std/package units, and the target
 settings. **Output:** `[LinkPart]`, the final mixture of IR and raw text.
 
-[`link_units`](../../src/y/native.y#L10837) computes the reachable bodies,
-relabels, applies [`optim.optimize`](../../src/y/optimize.y#L232) to each body,
+[`link_units`](../../src/y/linker.y) computes the reachable bodies,
+relabels, applies [`optim.optimize_with`](../../src/y/optimize.y) to each body,
 optionally runs the obfuscation layer, and adds the architecture's prelude/text
 blocks. The std pack already contains compiled `Unit`s; the runtime assembly is
 stored as IR/text blocks in `src/y/arch/*.s` and decoded by `arch_blocks`.
 
-Read: [`link_units`](../../src/y/native.y#L10837),
+The linker and `--dump=ir-opt` derive the same `OptPolicy` from architecture
+and optimization goal. Small immediate push/pop pairs are x86-64 size folds.
+The IR schema describes operand access, implicit reads and flag effects so
+folds can check whether the next instruction kills a register or observes it.
+The wire representation remains eight words per item.
+
+Read: [`link_units`](../../src/y/linker.y),
 [`optimize.y`](../../src/y/optimize.y), and the top of
 [`src/y/arch_x64.y`](../../src/y/arch_x64.y). `--dump=ir-opt` shows one unit's
 bodies after this optimization.
@@ -296,8 +325,8 @@ bodies after this optimization.
 
 **Input:** `[LinkPart]`. **Output:** machine-code bytes and relocation results.
 
-For x86-64, [`asm.ycc_assemble`](../../src/y/asm.y#L2532) drives
-[`asm_assemble`](../../src/y/asm.y#L564): it classifies parts, lays out sections,
+For x86-64, [`asm.ycc_assemble`](../../src/y/asm.y) drives
+[`asm_assemble`](../../src/y/asm.y): it classifies parts, lays out sections,
 fixes labels, and calls the encoder in
 [`src/y/enc64.y`](../../src/y/enc64.y). AArch64 uses
 [`src/y/enc_a64.y`](../../src/y/enc_a64.y) and `a64_listing`.
@@ -310,11 +339,11 @@ Read: [`asm.y`](../../src/y/asm.y) and just enough of
 **Input:** code bytes, rodata, bss length, symbols and debug sections. **Output:**
 a file.
 
-[`asm_assemble`](../../src/y/asm.y#L564) selects the writer:
+[`asm_assemble`](../../src/y/asm.y) selects the writer:
 
-* [`elf.elf_build`](../../src/y/elf.y#L46) for Linux ELF,
-* [`pe.pe_build`](../../src/y/pe.y#L234) for Windows PE32+,
-* [`kelf.kelf_build`](../../src/y/kelf.y#L69) for a kernel image.
+* [`elf.elf_build`](../../src/y/elf.y) for Linux ELF,
+* [`pe.pe_build`](../../src/y/pe.y) for Windows PE32+,
+* [`kelf.kelf_build`](../../src/y/kelf.y) for a kernel image.
 
 `-g` adds symbols, DWARF (via [`dwarf.y`](../../src/y/dwarf.y)) and section
 headers. Without `-g`, the ELF still has program headers but deliberately no
@@ -327,7 +356,7 @@ the same handoff.
 
 **Input:** the same `[LinkPart]`. **Output:** a `.wasm` module plus a site.
 
-[`wasm_link.wasm_assemble`](../../src/y/wasm_link.y#L626) classifies code and
+[`wasm_link.wasm_assemble`](../../src/y/wasm_link.y) classifies code and
 data labels, chunks the program, and lowers IR forms through
 [`src/y/wasm_lower.y`](../../src/y/wasm_lower.y); the module is encoded by
 [`src/y/wasm_enc.y`](../../src/y/wasm_enc.y). The JavaScript side is
@@ -346,7 +375,8 @@ Read: [`wasm_link.y`](../../src/y/wasm_link.y) and
 | `Node` | generated by [`ast_nodes.y`](../../src/y/ast_nodes.y) from [`ast_schema.y`](../../src/y/ast_schema.y) | exact-record union for every AST shape |
 | `Type` | generated by [`type_nodes.y`](../../src/y/type_nodes.y) from [`type_schema.y`](../../src/y/type_schema.y) | exact-record union for every type shape |
 | `Origin` | [`resolve.y`](../../src/y/resolve.y) | expanded-line -> source-file/line map used by diagnostics |
-| `Unit` | [`native.y`](../../src/y/native.y) | a compiled unit: exports, bodies, labels, rodata, summaries |
+| `CheckedUnit` | [`checked.y`](../../src/y/checked.y) | semantic facts indexed by expression ID or resolved name |
+| `Unit` | [`unit_codec.y`](../../src/y/unit_codec.y) | a compiled unit: exports, bodies, labels, rodata, summaries |
 | `EmitSt` | [`native.y`](../../src/y/native.y) | emitter state: current body, label table, frame, functions |
 | `[long]` IR | [`ir.y`](../../src/y/ir.y) | flat instruction stream, 8 words per item |
 | `LinkPart` | [`asm.y`](../../src/y/asm.y) | one linked piece: IR + text, or raw assembly text |

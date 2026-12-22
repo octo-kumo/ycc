@@ -77,20 +77,21 @@ def built_lines(s: str) -> str {
 // ycc and the C copy; the rest must not).
 def obj_body(path: str) -> [byte] {
     let b = yt.bytes_of(path);
-    if (b.length <= 11) { return []; };
-    let t = b[11:];
-    let i = 0;
-    while (i < t.length && t[i] >= 48 && t[i] <= 57) { i += 1; };
-    if (i < t.length && t[i] == 58) {
-        let j = i + 1;
-        while (j < t.length && t[j] >= 48 && t[j] <= 57) { j += 1; };
-        if (j < t.length && t[j] == 45) {
-            let k = j + 1;
-            while (k < t.length && t[k] >= 48 && t[k] <= 57) { k += 1; };
-            return t[k:];
-        };
-    };
-    t
+    // The version line can grow. Skip exactly the length-prefixed key,
+    // leaving the version, serialized fields, diagnostics and checksum.
+    let start = 0;
+    while start < b.length && b[start] != 10 { start++ }
+    if start == b.length { return b }
+    start++;
+    let i = start;
+    let size = 0;
+    while i < b.length && b[i] >= 48 && b[i] <= 57 {
+        size = size * 10 + b[i] - 48
+        if size > b.length { return b }
+        i++
+    }
+    if i == start || i >= b.length || b[i] != 58 || i + 1 + size > b.length { return b }
+    b[:start] + b[i + 1 + size:]
 };
 
 // A fresh build by ycc and one by the C copy print the same and write the
@@ -377,15 +378,14 @@ def inside() {
     } else {
         yt.skip("-g: a package's code maps to its file", "no addr2line");
     };
-    // warnings: a package's when it compiles (one built from its object prints
-    // none), naming its file; a bin's on every build; --warnings=none drops them
+    // warnings: a package and bin on every build, naming its file; --warnings=none drops them
     append(q + "/u/src/helper.y", "def warned() -> long { let w = 1; 2 };\n");
     append(app + "/main.y", "def main_w() -> long { let z = 3; 0 };\n");
     same_text("warnings name their files, and the build goes on",
         "compiling u\n../u/src/helper.y:2:24: warning: unused variable 'w'\ncompiling app\nmain.y:5:24: warning: unused variable 'z'\nbuilt build/app",
         yb(ycc_bin(), app, []).out);
-    same_text("a package built from its object warns no more, a bin still does",
-        "main.y:5:24: warning: unused variable 'z'\nbuilt build/app", yb(ycc_bin(), app, []).out);
+    same_text("a warm object replays package warnings in order",
+        "../u/src/helper.y:2:24: warning: unused variable 'w'\nmain.y:5:24: warning: unused variable 'z'\nbuilt build/app", yb(ycc_bin(), app, []).out);
     fs.remove_all(app + "/build");
     same_text("-w drops the warnings", "compiling u\ncompiling app\nbuilt build/app", yb(ycc_bin(), app, ["--warnings=none"]).out);
     agree("warnings", app, []);
@@ -393,7 +393,7 @@ def inside() {
 
 // ── 4b. a wide level: its packages compile in parallel ──────────────────
 // One wide level exercises the wave cap (BUILD_JOBS), the child mode a wave
-// spawns (`ycc build --one`), and the sidecar a dispatched package's warnings
+// spawns (`ycc build --one`), and the object a dispatched package's warnings
 // ride back in -- none of which the bytes may depend on.
 def wide() {
     let w = D + "/wide";
@@ -424,7 +424,7 @@ def wide() {
     same_text("ycc build --one compiles one package and says nothing", "", yb(ycc_bin(), app, ["--one", "p3"]).out);
     same_text("and the object it wrote is current", "built build/app", yb(ycc_bin(), app, []).out);
     fails("ycc build --one with no such package", "error: no package 'zz' in .", app, ["--one", "zz"]);
-    // a dispatched package's warnings come back in a sidecar and print where
+    // a dispatched package's warnings come back in the object and print where
     // the serial loop would have printed them: in package order, once
     append(w + "/p2/lib.y", "def extra2() -> long { let w = 9; 2 };\n");
     fs.remove_all(app + "/build");
@@ -918,9 +918,34 @@ def in_work(body: () -> void) -> () -> void {
     }
 };
 
+def std_cache() -> void {
+    let app = D + "/cache";
+    let std = app + "/src/y/std/";
+    mk(app + "/y.toml", "[package]\nname = \"demo\"\nlib = \"lib.y\"\n[bin]\ndemo = \"main.y\"\n");
+    mk(app + "/main.y", "import demo;\nprintln(demo.foo())\n");
+    mk(app + "/lib.y", "import std.zlib;\nimport std.sort;\ndef foo() -> long { if false { return 4 }; zlib.adler32(b\"\") + sort.by([2,1], (a,b) => a < b)[0] }\n");
+    for file in ["zlib.y", "sort.y", "sort.generic.y"] { mk(std + file, yt.read(yc.ROOT + "/src/y/std/" + file)) }
+    let args = ["--offline", "--std=source", "."];
+    for phase in 0..4 {
+        if phase == 1 { edit(std + "zlib.y", "adler: long = 1", "adler: long = 7") }
+        if phase == 2 { edit(std + "sort.generic.y", "if (n < 2)", "if (n < 3)") }
+        let build = yb(ycc_bin(), app, args);
+        yt.check("std cache phase " + phase as str, build.code == 0 && build.out.contains("compiling demo") == (phase < 3), build.out);
+        runs("std cache result", ["2", "8", "9", "9"][phase], app + "/build/demo", [])
+    }
+    let flags = ["--warnings=extra"] + args;
+    let extra = yb(ycc_bin(), app, flags);
+    let warning = "the condition is always false";
+    yt.check("warning level invalidates the object", extra.code == 0 && extra.out.contains("compiling demo") && extra.out.contains(warning), extra.out);
+    let warm = yb(ycc_bin(), app, flags);
+    yt.check("warm extra warnings", warm.code == 0 && !warm.out.contains("compiling demo") && warm.out.count(warning) == 1, warm.out);
+    let normal = yb(ycc_bin(), app, args);
+    yt.check("default level clears extra warnings", normal.code == 0 && normal.out.contains("compiling demo") && !normal.out.contains(warning), normal.out)
+}
+
 def cases() -> [yt.Case] {
     let s = "pkg";
-    [yt.case_of(s, "diamond", in_work(diamond)), yt.case_of(s, "recursive", in_work(recursive)),
+    [yt.case_of(s, "std cache", in_work(std_cache)), yt.case_of(s, "diamond", in_work(diamond)), yt.case_of(s, "recursive", in_work(recursive)),
      yt.case_of(s, "optional", in_work(optional_fields)), yt.case_of(s, "inside", in_work(inside)),
      yt.case_of(s, "public names", in_work(public_names)),
      yt.case_of(s, "selected names", in_work(selected_names)),

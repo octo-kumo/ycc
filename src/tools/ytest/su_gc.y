@@ -40,6 +40,20 @@ def one(tag: str, cc: str) {
     let want = "7088890\n7088890\n";
     let b = yt.tmp("thr");
     let mib = (cap() / 1024) as str;
+    // The outer loop opens an automatic region. A 16 MiB string cannot
+    // become a free run in the GC's table of sizes up to 4 MiB. Under
+    // stress, dead strings must be returned as dedicated mappings.
+    let spill = b + ".spill.y";
+    yt.write(spill, "def turn(n: long) -> long {\n" +
+        "    let s = \"\"\n" +
+        "    for i in 0..8 { s = \"x\".repeat(n + i) }\n" +
+        "    s.length + s[0] as long\n" +
+        "}\nlet total = 0\n" +
+        "for i in 0..1 { total += turn(16777216 + i) }\nprintln(total)\n");
+    let large = compile(cc, ["--gc=stress"], spill, b + ".spill", 60);
+    let result = if large { run_mem(b + ".spill", 60, 98304) } else { "compile failed" };
+    yt.check("gc [" + tag + "] large automatic region allocations fit in 96 MiB",
+        result == "16777343\n", yt.clip(result, 200));
     if (!compile(cc, [], thr, b, 60)) {
         yt.fail("gc [" + tag + "] compiles the threaded allocation fixture", "");
         return;

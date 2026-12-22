@@ -9,6 +9,7 @@
 
 // For its AST and type aliases.
 import tags from "./tags.y";
+import facts from "./checked.y";
 import parser from "./parser.y";
 import wordspec from "./language_schema.y";
 import rnshapes from "./rn_shapes.y";
@@ -38,7 +39,7 @@ let rn_aliases: [RnAlias] = [];
 def rn_set_unit(name: str) -> void { rn_unit = name; };
 
 let rn_ext: [Sym] = [];
-let rn_json: JsonSites = { value: { k: K.tnone }, keys: parser.nameix_new(8), shapes: [] };
+let rn_json: JsonSites = { value: { k: K.tnone }, sites: [], shapes: [] };
 let rn_json_used = false;
 
 def rn_types_seed_set(xs: [Field], ext: [Sym]) {
@@ -48,7 +49,7 @@ def rn_types_seed_set(xs: [Field], ext: [Sym]) {
 
 def rn_json_site(n: Node) -> long {
     if (len(rn_json.shapes) == 0) { return -1; };
-    parser.nameix_get(rn_json.keys, n.line as str + ":" + n.col as str + ":" + n.k as str)
+    if n.eid > 0 && n.eid < len(rn_json.sites) { rn_json.sites[n.eid] } else { -1 }
 };
 
 def rn_types_out_get() -> [Field] {
@@ -78,23 +79,20 @@ def rn_fresh(st: RnSt, orig: str) -> { st: RnSt, name: str } {
 
 def rn_push(st: RnSt) -> RnSt {
     st.scopes += [[]];
-    let scopes: [[RnBind]] = st.scopes;
-    {...st, scopes: scopes}
+    st
 };
 
-// Copy the retained scope stack: nested renames may still share the old frames.
+// Push and pop mutate the same scope stack, preserving outer bindings.
 def rn_pop(st: RnSt) -> RnSt {
-    let old = st.scopes;
-    let scopes: [[RnBind]] = old[0:len(old) - 1];
-    {...st, scopes: scopes}
+    st.scopes.pop();
+    st
 };
 
 def rn_define(st: RnSt, orig: str, uniq: str) -> RnSt {
     let scopes = st.scopes;
     let top = scopes[len(scopes) - 1];
     top += { orig: orig, uniq: uniq };
-    scopes[len(scopes) - 1] = top;
-    {...st, scopes: scopes}
+    st
 };
 
 def rn_lookup(st: RnSt, name: str) -> str {
@@ -264,9 +262,9 @@ def rn_id(st: RnSt, name: str, line: long, col: long, member_line: long = 0, mem
     }
     if (u != "") {
         let problem = rn_private(u, line);
-        if (problem != "") { return {st: st, node: {k: K.err, msg: problem, line: line, col: col}}; };
+        if (problem != "") { return {st: st, node: {eid: 0, k: K.err, msg: problem, line: line, col: col}}; };
     };
-    {st: st, node: {k: K.id, v: u == "" ? name : u, line: line, col: col}}
+    {st: st, node: {eid: 0, k: K.id, v: u == "" ? name : u, line: line, col: col}}
 };
 
 // Only inheritance edges participate in this DFS. Copy the raw fields
@@ -275,7 +273,7 @@ def rn_id(st: RnSt, name: str, line: long, col: long, member_line: long = 0, mem
 type FieldCheck = { first: Field, next: Field, line: long };
 let rn_graph_errors: [Node] = [];
 def rn_parent_error(line: long, msg: str) -> void {
-    rn_graph_errors += { k: K.err, msg: msg, line: line, col: 1 }
+    rn_graph_errors += { eid: 0, k: K.err, msg: msg, line: line, col: 1 }
 }
 
 def rn_check_field(line: long, first: Field, next: Field) -> void {
@@ -668,9 +666,9 @@ def rn_constraint(st: RnSt, td: TypeDef) -> Node {
                 f.name == g.name && f.opt == g.opt && types.teq(f.typ, g.typ)))
         }
     }
-    if ok { return { k: K.void, line: td.line, col: td.col } }
+    if ok { return { eid: 0, k: K.void, line: td.line, col: td.col } }
     let param = td.name[index_of(td.name, ":") + 1:];
-    { k: K.err, msg: "type " + types.tstr(got) + " does not satisfy constraint '" + bound
+    { eid: 0, k: K.err, msg: "type " + types.tstr(got) + " does not satisfy constraint '" + bound
         + "' for '" + param + "'", line: td.line, col: td.col }
 }
 
@@ -679,13 +677,13 @@ def rn_typedef_err(s: TypeDef, st: RnSt) -> Node {
     let name: str = s.name;
     let id = rn_alias_index(st, name);
     if (id >= 0 && rn_reaches(st, id, true)) {
-        let err: Err = { k: K.err, msg: "type '" + name + "' refers to itself outside any record field, function type, array, option, map or pointer", line: s.line, col: s.col };
+        let err: Err = { eid: 0, k: K.err, msg: "type '" + name + "' refers to itself outside any record field, function type, array, option, map or pointer", line: s.line, col: s.col };
         let node: Node = err;
         node
     } else {
         let un = rn_unknown_type(st, s.typ);
         if (un != "") { return rn_unknown_err(un, s.line, s.col); };
-        let bare: Bare = { k: K.void, line: s.line, col: s.col };
+        let bare: Bare = { eid: 0, k: K.void, line: s.line, col: s.col };
         let node: Node = bare;
         node
     }
@@ -695,9 +693,9 @@ def rn_typedef_err(s: TypeDef, st: RnSt) -> Node {
 
 def rn_unknown_err(name: str, line: long, col: long) -> Node {
     if (name.starts_with("equivalent union members") || name.starts_with("module does not export")) {
-        return { k: K.err, msg: name, line: line, col: col };
+        return { eid: 0, k: K.err, msg: name, line: line, col: col };
     };
-    { k: K.err, msg: "unknown type '" + name + "'", line: line, col: col }
+    { eid: 0, k: K.err, msg: "unknown type '" + name + "'", line: line, col: col }
 };
 
 // The first unknown name in annotation t ("" when every name resolves).
@@ -862,11 +860,11 @@ def rn_rebuild_decl(s: Decl, newname: str) -> Decl {
 };
 
 def rn_rebuild_def(s: Decl, newname: str) -> Decl {
-    { k: K.decl, kind: "def", name: newname, typ: s.typ, v: s.v, line: s.line, col: s.col, nline: s.nline, ncol: s.ncol }
+    { eid: 0, k: K.decl, kind: "def", name: newname, typ: s.typ, v: s.v, line: s.line, col: s.col, nline: s.nline, ncol: s.ncol }
 };
 
 def rn_rebuild_let(s: Decl, newname: str) -> Decl {
-    { k: K.decl, kind: s.kind, name: newname, typ: s.typ, v: s.v, line: s.line, col: s.col, nline: s.nline, ncol: s.ncol }
+    { eid: 0, k: K.decl, kind: s.kind, name: newname, typ: s.typ, v: s.v, line: s.line, col: s.col, nline: s.nline, ncol: s.ncol }
 };
 
 def rn_block(stmts: [Node], st: RnSt) -> RnStmts {
@@ -891,15 +889,15 @@ def rn_node(node: Node, st: RnSt) -> RnRes {
             if (node.k == K.dot) {
                 let dot = node as Dot;
                 args += dot.obj;
-                args += { k: K.str, v: dot.key, line: node.line, col: node.col };
+                args += { eid: 0, k: K.str, v: dot.key, line: node.line, col: node.col };
             } else {
                 let ix = node as Index;
                 args += ix.arr;
                 args += ix.idx;
             };
             let name = if (rn_json.shapes[site].k == K.tstr) { "json.field" } else { "json.index" };
-            let callee: Node = { k: K.id, v: name, line: node.line, col: node.col };
-            node = { k: K.call, callee: callee, args: args, names: [], order: [], line: node.line, col: node.col };
+            let callee: Node = { eid: 0, k: K.id, v: name, line: node.line, col: node.col };
+            node = { eid: 0, k: K.call, callee: callee, args: args, names: [], order: [], line: node.line, col: node.col };
         };
     };
     let r = rn_node_go(node, st);
@@ -913,7 +911,7 @@ def rn_typed_e(node: Narrow, st: RnSt) -> RnRes {
     let e = rn_node(node.e, st);
     let un = rn_unknown_type(e.st, node.typ);
     if (un == "") {
-        let narrowed: Narrow = { k: node.k, e: e.node, typ: rn_type(e.st, node.typ), line: node.line, col: node.col };
+        let narrowed: Narrow = { eid: 0, k: node.k, e: e.node, typ: rn_type(e.st, node.typ), line: node.line, col: node.col };
         let result: Node = narrowed;
         { st: e.st, node: result }
     } else {
@@ -923,7 +921,7 @@ def rn_typed_e(node: Narrow, st: RnSt) -> RnRes {
 
 def rn_matchend(node: MatchEnd, st: RnSt) -> RnRes {
     let e = rn_node(node.e, st);
-    { st: e.st, node: { k: K.matchend, e: e.node, cover: rn_types(e.st, node.cover), vals: node.vals, line: node.line, col: node.col } }
+    { st: e.st, node: { eid: 0, k: K.matchend, e: e.node, cover: rn_types(e.st, node.cover), vals: node.vals, line: node.line, col: node.col } }
 };
 
 def rn_call(node: Call, st: RnSt) -> RnRes {
@@ -937,7 +935,7 @@ def rn_call(node: Call, st: RnSt) -> RnRes {
         if (name != "") {
             let ix = rn_alias_index(st, name);
             if (ix >= 0 && (st.tys[ix].typ.k == K.tdistinct || (ix < rn_seeds && types.nominal(st.tys[ix].typ) != ""))) {
-                return rn_typed_e({ k: K.cast, typ: { k: K.tname, name: name }, e: node.args[0], line: node.line, col: node.col }, st);
+                return rn_typed_e({ eid: 0, k: K.cast, typ: { k: K.tname, name: name }, e: node.args[0], line: node.line, col: node.col }, st);
             };
         };
     };
@@ -964,7 +962,7 @@ def rn_call(node: Call, st: RnSt) -> RnRes {
                 };
                 let arg = rn_node(value, c.st);
                 if (id.v == "json.encode") { return arg; };
-                return { st: arg.st, node: { k: K.call, callee: c.node, args: [arg.node], names: [], order: [], line: node.line, col: node.col } };
+                return { st: arg.st, node: { eid: 0, k: K.call, callee: c.node, args: [arg.node], names: [], order: [], line: node.line, col: node.col } };
             };
         };
     };
@@ -1021,12 +1019,12 @@ def rn_if(node: If, st: RnSt) -> RnRes {
     let t = rn_node(node.then, c.st);
     let e: RnRes = {st: t.st, node: node.els};
     if (node.has_else) { e = rn_node(node.els, t.st); };
-    {st: e.st, node: {k: K.kw_if, cond: c.node, then: t.node, els: e.node, has_else: node.has_else, line: node.line, col: node.col}}
+    {st: e.st, node: {eid: 0, k: K.kw_if, cond: c.node, then: t.node, els: e.node, has_else: node.has_else, line: node.line, col: node.col}}
 };
 
 def rn_blocknode(node: Block, st: RnSt) -> RnRes {
     let b = rn_block(node.stmts, st);
-    { st: b.st, node: { k: K.block, stmts: b.stmts, line: node.line, col: node.col } }
+    { st: b.st, node: { eid: 0, k: K.block, stmts: b.stmts, line: node.line, col: node.col } }
 };
 
 def rn_assign(node: Assign, st: RnSt) -> RnRes {
@@ -1035,8 +1033,8 @@ def rn_assign(node: Assign, st: RnSt) -> RnRes {
     if rn_want_defs { rn_site(name, node.line, node.col, false) }
     if (name == "") { name = node.name; };
     let problem = rn_private(name, node.line);
-    if (problem != "") { return {st: value.st, node: {k: K.err, msg: problem, line: node.line, col: node.col}}; };
-    {st: value.st, node: {k: K.assign, name: name, v: value.node, line: node.line, col: node.col}}
+    if (problem != "") { return {st: value.st, node: {eid: 0, k: K.err, msg: problem, line: node.line, col: node.col}}; };
+    {st: value.st, node: {eid: 0, k: K.assign, name: name, v: value.node, line: node.line, col: node.col}}
 };
 
 // A module reference is qualified before its object is renamed.
@@ -1045,7 +1043,7 @@ def rn_dot(node: Dot, st: RnSt) -> RnRes {
     if (node.obj.k == K.id && (node.obj as Leaf).v == "target" && (node.key == "arch" || node.key == "os")
         && rn_lookup(st, "target") == "") {
         let value = if (node.key == "arch") { target_arch() } else { target_os() };
-        return { st: st, node: { k: K.str, v: value, line: node.line, col: node.col } };
+        return { st: st, node: { eid: 0, k: K.str, v: value, line: node.line, col: node.col } };
     };
     let q = rn_qualified(st, node.obj, node.key);
     if (q != "") {
@@ -1053,7 +1051,7 @@ def rn_dot(node: Dot, st: RnSt) -> RnRes {
         rn_id(st, q, node.line, node.col, node.nline, node.ncol)
     } else {
         let o = rn_node(node.obj, st);
-        let dot: Dot = { k: K.dot, obj: o.node, key: node.key, line: node.line, col: node.col, nline: node.nline, ncol: node.ncol };
+        let dot: Dot = { eid: node.eid, k: K.dot, obj: o.node, key: node.key, line: node.line, col: node.col, nline: node.nline, ncol: node.ncol };
         let out: Node = dot;
         { st: o.st, node: out }
     }
@@ -1092,11 +1090,11 @@ def rn_qualified(st: RnSt, obj: Node, key: str, read: bool = true) -> str {
 def rn_dotassign(node: DotAssign, st: RnSt) -> RnRes {
     let q = rn_qualified(st, node.obj, node.key, false);
     if (q != "") {
-        return rn_assign({k: K.assign, name: q, v: node.v, line: node.line, col: node.col}, st);
+        return rn_assign({eid: 0, k: K.assign, name: q, v: node.v, line: node.line, col: node.col}, st);
     } else {
         let obj = rn_node(node.obj, st);
         let value = rn_node(node.v, obj.st);
-        return {st: value.st, node: {k: K.dotassign, obj: obj.node, key: node.key, v: value.node, line: node.line, col: node.col, nline: node.nline, ncol: node.ncol}};
+        return {st: value.st, node: {eid: 0, k: K.dotassign, obj: obj.node, key: node.key, v: value.node, line: node.line, col: node.col, nline: node.nline, ncol: node.ncol}};
     }
 };
 
@@ -1105,7 +1103,7 @@ def rn_foreach(node: Foreach, st: RnSt) -> RnRes {
     let iter = rn_node(node.iter, st);
     let binding = rn_bind(rn_push(iter.st), node.name, node.line, node.col);
     let body = rn_node(node.body, binding.st);
-    {st: rn_pop(body.st), node: {k: K.kw_foreach, name: binding.uniq, iter: iter.node, body: body.node, line: node.line, col: node.col}}
+    {st: rn_pop(body.st), node: {eid: 0, k: K.kw_foreach, name: binding.uniq, iter: iter.node, body: body.node, line: node.line, col: node.col}}
 };
 
 def rn_forrange(node: ForRange, st: RnSt) -> RnRes {
@@ -1113,14 +1111,14 @@ def rn_forrange(node: ForRange, st: RnSt) -> RnRes {
     let hi = rn_node(node.hi, lo.st);
     let binding = rn_bind(rn_push(hi.st), node.name, node.line, node.col);
     let body = rn_node(node.body, binding.st);
-    {st: rn_pop(body.st), node: {k: K.forrange, name: binding.uniq, lo: lo.node, hi: hi.node, body: body.node, line: node.line, col: node.col}}
+    {st: rn_pop(body.st), node: {eid: 0, k: K.forrange, name: binding.uniq, lo: lo.node, hi: hi.node, body: body.node, line: node.line, col: node.col}}
 };
 
 // Function names are visible in their own body; value bindings start after
 // their initializer. Prebound functions retain the name assigned by rn_prepass.
 def rn_decl(node: Decl, st: RnSt) -> RnRes {
     if (len(st.scopes) > 2 && node.kind == "def" && parser.method_key(node.name) != "") {
-        let err: Node = { k: K.err, msg: "methods must be declared at module scope", line: node.nline, col: node.ncol };
+        let err: Node = { eid: 0, k: K.err, msg: "methods must be declared at module scope", line: node.nline, col: node.ncol };
         return { st: st, node: err };
     };
     let value: Node = node.v;
@@ -1135,7 +1133,7 @@ def rn_decl(node: Decl, st: RnSt) -> RnRes {
         };
         if (node.kind == "native") {
             let f = value as Func;
-            value = {k: K.func, params: f.params, ptypes: rn_types(st, f.ptypes), ret: rn_type(st, f.ret), body: f.body, defs: f.defs, label: f.label, line: f.line, col: f.col, ppos: f.ppos, arrow: f.arrow};
+            value = {eid: 0, k: K.func, params: f.params, ptypes: rn_types(st, f.ptypes), ret: rn_type(st, f.ret), body: f.body, defs: f.defs, label: f.label, line: f.line, col: f.col, ppos: f.ppos, arrow: f.arrow};
         } else {
             if (node.kind == "def") { typ = rn_type(st, typ); };
             let outer = rn_enclosing;
@@ -1161,11 +1159,11 @@ def rn_decl(node: Decl, st: RnSt) -> RnRes {
         let unknown = rn_unknown_type(st, typ);
         if (unknown != "") {
             let errors: [Node] = [rn_unknown_err(unknown, node.line, node.col), value];
-            value = {k: K.block, stmts: errors, line: node.line, col: node.col};
+            value = {eid: 0, k: K.block, stmts: errors, line: node.line, col: node.col};
         };
     };
     if (node.kind != "def") { typ = rn_type(st, typ); };
-    {st: st, node: {k: K.decl, kind: node.kind, name: name, typ: typ, v: value, line: node.line, col: node.col, nline: node.nline, ncol: node.ncol}}
+    {st: st, node: {eid: 0, k: K.decl, kind: node.kind, name: name, typ: typ, v: value, line: node.line, col: node.col, nline: node.nline, ncol: node.ncol}}
 };
 
 // Rename a function, preserving parameter positions and binding order.
@@ -1198,7 +1196,7 @@ def rn_func(node: Func, st: RnSt) -> RnRes {
     let body: [Node] = [];
     if (un != "") { body += rn_unknown_err(un, node.line, node.col); };
     body += b.stmts;
-    { st: st, node: { k: K.func, params: params, ptypes: rn_types(st, node.ptypes), ret: rn_type(st, node.ret), body: { k: K.block, stmts: body, line: node.line, col: node.col }, line: node.line, col: node.col, defs: [], label: "", ppos: node.ppos, arrow: node.arrow } }
+    { st: st, node: { eid: 0, k: K.func, params: params, ptypes: rn_types(st, node.ptypes), ret: rn_type(st, node.ret), body: { eid: 0, k: K.block, stmts: body, line: node.line, col: node.col }, line: node.line, col: node.col, defs: [], label: "", ppos: node.ppos, arrow: node.arrow } }
 };
 
 def rename_program(ast: Block) -> Block {
@@ -1241,12 +1239,12 @@ def rn_import_exists(b: ImportBinding, stmts: [Node]) -> bool {
 def rn_import_errors(stmts: [Node]) -> [Node] {
     let errors: [Node] = [];
     foreach (e in import_info.issues) {
-        errors += { k: K.err, msg: e.msg, line: e.line, col: e.col };
+        errors += { eid: 0, k: K.err, msg: e.msg, line: e.line, col: e.col };
     };
     if (!import_advanced) { return errors; };
     foreach (b in import_info.bindings) {
         if (b.member != "" && !rn_import_exists(b, stmts)) {
-            errors += { k: K.err, msg: "module does not export '" + b.member + "'", line: b.line, col: b.member_col };
+            errors += { eid: 0, k: K.err, msg: "module does not export '" + b.member + "'", line: b.line, col: b.member_col };
             continue;
         };
         let conflict = false;
@@ -1271,7 +1269,7 @@ def rn_import_errors(stmts: [Node]) -> [Node] {
             };
         };
         if (conflict) {
-            errors += { k: K.err, msg: "conflicting import '" + b.local + "'", line: b.line, col: b.col };
+            errors += { eid: 0, k: K.err, msg: "conflicting import '" + b.local + "'", line: b.line, col: b.col };
         };
     };
     errors
@@ -1291,16 +1289,21 @@ def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], import
         rn_unit = "";
         return {...ast, stmts: errors};
     };
+    let limit = 0;
+    if "json" in packages {
+        let raw = facts.assign_eids(ast);
+        ast = raw.ast; limit = raw.max_eid
+    }
     let result = rn_program_pass(ast, dfl, ofile, fmods, imports, packages);
     if (rn_json_used && "json" in packages) {
         foreach (seed in seeds) {
             if (seed.name == "json.Val") {
-                rn_json = types.json_infer(result, rn_ext, seed.typ);
+                rn_json = types.json_infer(result, rn_ext, seed.typ, limit);
                 if (len(rn_json.shapes) > 0) {
                     rn_types_seed = seeds;
                     result = rn_program_pass(ast, dfl, ofile, fmods, imports, packages);
                 };
-                rn_json = { value: { k: K.tnone }, keys: parser.nameix_new(8), shapes: [] };
+                rn_json = { value: { k: K.tnone }, sites: [], shapes: [] };
                 break;
             };
         };
@@ -1467,7 +1470,7 @@ def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block
     rn_mod = mod0;
     top.stmts += rn_graph_errors;
     rn_types_out = mine;
-    { k: K.block, stmts: top.stmts, line: line, col: col }
+    { eid: 0, k: K.block, stmts: top.stmts, line: line, col: col }
 };
 
 def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> { ast: Block, defs: NameIx } {

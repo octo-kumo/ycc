@@ -112,6 +112,12 @@ def diff_one(base: str, new: str, f: str) -> str {
         } else {
             let stdin = f[0:f.length - 2] + ".stdin";
             let inp = if (fs.is_file(stdin)) { stdin } else { "" };
+            // Match the native fixture's memory contract on both sides.
+            // An out-of-memory probe otherwise races the wall-clock limit.
+            let memory = yc.PROG_MEM_KB;
+            for line in yt.lines(yt.read(f)) {
+                if line.starts_with("// memory-kb: ") { memory = yt.num(line[14:], memory) }
+            }
             // run where a file the program writes cannot land in the repository
             def go(bin: str) -> str {
                 let c = yt.cmd([bin]);
@@ -119,7 +125,7 @@ def diff_one(base: str, new: str, f: str) -> str {
                 c.stdin = inp;
                 c.merge = true;
                 c.timeout = 10;
-                c.mem_kb = yc.PROG_MEM_KB;
+                c.mem_kb = memory;
                 let r = yt.run(c);
                 r.out + "exit " + r.code as str
             };

@@ -61,11 +61,11 @@ def arg_is_label(line: long, col: long) -> bool {
 };
 
 def arg_value(value: Node, line: long, col: long) -> Node {
-    { k: K.call, callee: { k: K.id, v: "some", line: line, col: col }, args: [value], names: [], order: [], line: line, col: col }
+    { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "some", line: line, col: col }, args: [value], names: [], order: [], line: line, col: col }
 };
 
 def arg_default(value: Node, line: long, col: long) -> Node {
-    if (value.k == K.optarg) { return { k: K.id, v: "none", line: line, col: col }; };
+    if (value.k == K.optarg) { return { eid: 0, k: K.id, v: "none", line: line, col: col }; };
     value
 };
 
@@ -111,13 +111,13 @@ def bind_parameters(node: Call, params: [str], vals: [Node]) -> Node {
                 msg = if (node.names[slots[slot]] == "") { "argument '" + label + "' already supplied by position" }
                     else { "repeated named argument '" + label + "'" };
             };
-            if (msg != "") { return { k: K.err, msg: msg, line: site / 65536, col: site % 65536 }; };
+            if (msg != "") { return { eid: 0, k: K.err, msg: msg, line: site / 65536, col: site % 65536 }; };
             if (arg_editor) {
                 sites[slot] = site;
                 arg_label_sites[site] = true;
             };
         } else if (slot >= len(params)) {
-            return { k: K.err, msg: "too many positional arguments", line: node.args[i].line, col: node.args[i].col };
+            return { eid: 0, k: K.err, msg: "too many positional arguments", line: node.args[i].line, col: node.args[i].col };
         };
         slots[slot] = i;
         order += slot;
@@ -128,7 +128,7 @@ def bind_parameters(node: Call, params: [str], vals: [Node]) -> Node {
         let source = slots[i];
         if (source < 0) {
             if (i >= len(vals) || vals[i].k == K.void) {
-                return { k: K.err, msg: "missing required argument '" + params[i] + "'", line: node.line, col: node.col };
+                return { eid: 0, k: K.err, msg: "missing required argument '" + params[i] + "'", line: node.line, col: node.col };
             };
             order += i;
             args += arg_default(vals[i], node.line, node.col);
@@ -164,7 +164,7 @@ def bind_call(node: Call, name: str) -> Node {
     };
     if (len(node.names) > 0) {
         let site = node.order[0];
-        return { k: K.err, msg: "named arguments require a declaration with parameter names", line: site / 65536, col: site % 65536 };
+        return { eid: 0, k: K.err, msg: "named arguments require a declaration with parameter names", line: site / 65536, col: site % 65536 };
     };
     node
 };

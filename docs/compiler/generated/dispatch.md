@@ -29,7 +29,7 @@ Rows are `KIND[ KIND...]|BINDING: SHAPE|CALL`. The kind column names `tags.y` co
 | `K.incdec` | `IncDec` as `incdec` | `gen_incdec(st, incdec, false)` |
 | `K.opassign` | `OpAssign` as `assign` | `gen_opassign(st, assign, false)` |
 | `K.slice` | `Slice` as `slice` | `gen_slice(st, slice)` |
-| `K.char` | `Leaf` as `lit` | `gen_lit(st, { k: K.num, v: lit.v, line: lit.line, col: lit.col })` |
+| `K.char` | `Leaf` as `lit` | `gen_lit(st, { eid: 0, k: K.num, v: lit.v, line: lit.line, col: lit.col })` |
 | `K.rectest` | `Narrow` as `test` | `gen_rectest(st, test)` |
 | `K.cast` | `Narrow` as `conversion` | `gen_conversion(st, conversion)` |
 | `K.convert` | `Narrow` as `conversion` | `gen_conversion(st, conversion)` |

@@ -313,8 +313,6 @@ def bn_cmp_mag_long(a: long, v: long) -> long {
   bn_cmp_mag(a, b)
 }
 
-def bn_eq(a: long, b: long) -> bool { bn_cmp(a, b) == 0 }
-
 // ── add and subtract ───────────────────────────────────────────────────────
 //
 // Magnitude first, then the sign.  That is more code than the signed form

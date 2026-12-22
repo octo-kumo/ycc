@@ -57,4 +57,7 @@ os/build/
 /ycc-aarch64
 
 # new files under bootstrap/ are generated scratch (the seed itself is tracked)
-bootstrap/
+bootstrap/*
+/tools/bootstrap/fixtures/
+!/bootstrap/ycc.c
+!/bootstrap/sources.json

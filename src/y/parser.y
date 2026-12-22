@@ -125,7 +125,7 @@ def tok_desc(toks: [Tok], p: long) -> str {
 
 // "expected WHAT, got 'x'" at token p.
 def expect_err(toks: [Tok], p: long, what: str) -> Err {
-    { k: K.err, msg: "expected " + what + ", got " + tok_desc(toks, p), line: tline(toks, p), col: tcol(toks, p) }
+    { eid: 0, k: K.err, msg: "expected " + what + ", got " + tok_desc(toks, p), line: tline(toks, p), col: tcol(toks, p) }
 };
 
 // `node` followed by `closer` at p: the node, past the closer -- or, when
@@ -192,8 +192,8 @@ def json_sigil_at(toks: [Tok], p: long, opener: str) -> bool {
 };
 
 def json_callee(name: str, ln: long, cl: long) -> Node {
-    let obj: Node = { k: K.id, v: "#json", line: ln, col: cl };
-    let dot: Dot = { k: K.dot, obj: obj, key: name, line: ln, col: cl, nline: ln, ncol: cl };
+    let obj: Node = { eid: 0, k: K.id, v: "#json", line: ln, col: cl };
+    let dot: Dot = { eid: 0, k: K.dot, obj: obj, key: name, line: ln, col: cl, nline: ln, ncol: cl };
     let node: Node = dot;
     node
 };
@@ -214,7 +214,7 @@ def json_call1(name: str, arg: Node, ln: long, cl: long) -> Node {
 };
 
 def json_err(msg: str, ln: long, cl: long) -> Node {
-    let e: Node = { k: K.err, msg: msg, line: ln, col: cl };
+    let e: Node = { eid: 0, k: K.err, msg: msg, line: ln, col: cl };
     e
 };
 
@@ -224,15 +224,15 @@ def parse_json_value(toks: [Tok], p: long) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
     if (t == K.str) {
-        res(json_call1("str", { k: K.str, v: v, line: ln, col: cl }, ln, cl), p + 1)
+        res(json_call1("str", { eid: 0, k: K.str, v: v, line: ln, col: cl }, ln, cl), p + 1)
     } else if (t == K.num) {
-        res(json_call1("numtext", { k: K.str, v: v, line: ln, col: cl }, ln, cl), p + 1)
+        res(json_call1("numtext", { eid: 0, k: K.str, v: v, line: ln, col: cl }, ln, cl), p + 1)
     } else if (is_op(toks, p, "-") && tt(toks, p + 1) == K.num) {
-        res(json_call1("numtext", { k: K.str, v: "-" + tv(toks, p + 1), line: ln, col: cl }, ln, cl), p + 2)
+        res(json_call1("numtext", { eid: 0, k: K.str, v: "-" + tv(toks, p + 1), line: ln, col: cl }, ln, cl), p + 2)
     } else if (is_kw(toks, p, "true")) {
-        res(json_call1("boolean", { k: K.bool, v: "true", line: ln, col: cl }, ln, cl), p + 1)
+        res(json_call1("boolean", { eid: 0, k: K.bool, v: "true", line: ln, col: cl }, ln, cl), p + 1)
     } else if (is_kw(toks, p, "false")) {
-        res(json_call1("boolean", { k: K.bool, v: "false", line: ln, col: cl }, ln, cl), p + 1)
+        res(json_call1("boolean", { eid: 0, k: K.bool, v: "false", line: ln, col: cl }, ln, cl), p + 1)
     } else if (t == K.id && v == "null") {
         res(json_call0("nul", ln, cl), p + 1)
     } else if (is_punct(toks, p, "{")) {
@@ -263,7 +263,7 @@ def parse_json_object(toks: [Tok], p: long) -> Parsed {
     let keys: [str] = [];
     let vals: [Node] = [];
     let pos = p + 1;  // skip '{'
-    let bad: Node = { k: K.void, line: ln, col: cl };
+    let bad: Node = { eid: 0, k: K.void, line: ln, col: cl };
     while (true) {
         if (is_punct(toks, pos, "}")) {
             pos = pos + 1;
@@ -303,7 +303,7 @@ def parse_json_object(toks: [Tok], p: long) -> Parsed {
     } else if (len(keys) == 0) {
         res(json_call0("obj", ln, cl), pos)
     } else {
-        res({ k: K.map, keys: keys, vals: vals, line: ln, col: cl }, pos)
+        res({ eid: 0, k: K.map, keys: keys, vals: vals, line: ln, col: cl }, pos)
     }
 };
 
@@ -314,7 +314,7 @@ def parse_json_array(toks: [Tok], p: long) -> Parsed {
     let cl = tcol(toks, p);
     let elems: [Node] = [];
     let pos = p + 1;  // skip '['
-    let bad: Node = { k: K.void, line: ln, col: cl };
+    let bad: Node = { eid: 0, k: K.void, line: ln, col: cl };
     while (true) {
         if (is_punct(toks, pos, "]")) {
             pos = pos + 1;
@@ -339,7 +339,7 @@ def parse_json_array(toks: [Tok], p: long) -> Parsed {
     } else if (len(elems) == 0) {
         res(json_call0("arr", ln, cl), pos)
     } else {
-        res({ k: K.array, elems: elems, line: ln, col: cl }, pos)
+        res({ eid: 0, k: K.array, elems: elems, line: ln, col: cl }, pos)
     }
 };
 
@@ -369,10 +369,10 @@ def parse_json_codec(toks: [Tok], p: long) -> Parsed {
         return res(expect_err(toks, tp.pos, "'>(' after the JSON type"), tp.pos);
     };
     let arg = parse_expr(toks, tp.pos + 2);
-    let typed: Narrow = { k: K.narrow, e: arg.node, typ: tp.node, line: ln, col: cl };
+    let typed: Narrow = { eid: 0, k: K.narrow, e: arg.node, typ: tp.node, line: ln, col: cl };
     let args: [Node] = [];
     args += typed;
-    let callee: Node = { k: K.id, v: "#json." + tv(toks, p + 2), line: ln, col: cl };
+    let callee: Node = { eid: 0, k: K.id, v: "#json." + tv(toks, p + 2), line: ln, col: cl };
     close_res(toks, arg.pos, ")", mk_call(callee, args, ln, cl))
 };
 
@@ -460,7 +460,7 @@ def parse_arrow_func(toks: [Tok], p: long) -> Parsed {
         pos = p + 1;
     };
     let body = parse_expr(toks, pos + 1);
-    let f: Func = { k: K.func, params: names, ptypes: ptypes, ret: { k: K.tnone }, body: block1(body.node, ln, cl), defs: [], label: "", line: ln, col: cl, ppos: ppos, arrow: true };
+    let f: Func = { eid: 0, k: K.func, params: names, ptypes: ptypes, ret: { k: K.tnone }, body: block1(body.node, ln, cl), defs: [], label: "", line: ln, col: cl, ppos: ppos, arrow: true };
     let node: Node = f;
     res(node, body.pos)
 };
@@ -480,26 +480,26 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
     if (t == K.num) {
-        res({ k: K.num, v: v, line: ln, col: cl }, p + 1)
+        res({ eid: 0, k: K.num, v: v, line: ln, col: cl }, p + 1)
     } else if (t == K.bigint) {
         // 1000n -- an arbitrary-precision integer literal.
-        res({ k: K.bignum, v: v, line: ln, col: cl }, p + 1)
+        res({ eid: 0, k: K.bignum, v: v, line: ln, col: cl }, p + 1)
     } else if (t == K.str) {
-        res({ k: K.str, v: v, line: ln, col: cl }, p + 1)
+        res({ eid: 0, k: K.str, v: v, line: ln, col: cl }, p + 1)
     } else if (t == K.bstr) {
         // b"..." / b'...' -- a [byte] literal
-        res({ k: K.bstr, v: v, line: ln, col: cl }, p + 1)
+        res({ eid: 0, k: K.bstr, v: v, line: ln, col: cl }, p + 1)
     } else if (t == K.char) {
         // 'a' -- one byte, typed `byte`; v holds its code in decimal
         if (len(v) == 1) {
-            res({ k: K.char, v: ord(v) as str, line: ln, col: cl }, p + 1)
+            res({ eid: 0, k: K.char, v: ord(v) as str, line: ln, col: cl }, p + 1)
         } else {
-            res({ k: K.err, msg: "character literal must be exactly one byte, got " + len(v) as str, line: ln, col: cl }, p + 1)
+            res({ eid: 0, k: K.err, msg: "character literal must be exactly one byte, got " + len(v) as str, line: ln, col: cl }, p + 1)
         }
     } else if (t == K.ferr) {
         // a malformed literal (a broken f-string, `0x` without digits):
         // the lexer's message, where it found the fault
-        res({ k: K.err, msg: v, line: ln, col: cl }, p + 1)
+        res({ eid: 0, k: K.err, msg: v, line: ln, col: cl }, p + 1)
     } else if (t == K.id) {
         if (is_op(toks, p + 1, ".") && tt(toks, p + 2) == K.id) {
             let end = p + 3;
@@ -507,10 +507,10 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
             if (is_punct(toks, end, "{") && (is_punct(toks, end + 1, "}") || tv(toks, end + 2) == ":")) {
                 let name = parse_type_name(toks, p, false);
                 let payload = parse_map(toks, end);
-                let variant: Node = { k: K.cast, typ: name.node, e: payload.node, line: ln, col: cl };
+                let variant: Node = { eid: 0, k: K.cast, typ: name.node, e: payload.node, line: ln, col: cl };
                 let full = (name.node as TName).name;
                 let parent: Type = { k: K.tname, name: full[:last_index_of(full, ".")] };
-                return res({ k: K.cast, typ: parent, e: variant, line: ln, col: cl }, payload.pos);
+                return res({ eid: 0, k: K.cast, typ: parent, e: variant, line: ln, col: cl }, payload.pos);
             };
         };
         if (json_sigil_at(toks, p, "{") || json_sigil_at(toks, p, "[")) {
@@ -526,7 +526,7 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
             let b = parse_block(toks, p + 1);
             let args: [Node] = [];
             args += block_func(b.node, ln, cl);
-            res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, b.pos)
+            res({ eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, b.pos)
         } else if ((v == "lock" || v == "try_lock") && tt(toks, p + 1) == K.id) {
             // `lock m { ... }`: the mutex, then the block
             let m = parse_postfix(toks, p + 1);
@@ -534,33 +534,33 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
             args += m.node;
             if (!is_punct(toks, m.pos, "{")) {
                 args += expect_err(toks, m.pos, "'{' (the block " + v + " runs)");
-                res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, m.pos)
+                res({ eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, m.pos)
             } else {
                 let b = parse_block(toks, m.pos);
                 args += block_func(b.node, ln, cl);
-                res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, b.pos)
+                res({ eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, b.pos)
             }
         } else if ((v in ["join", "post", "wait"]) && tt(toks, p + 1) == K.id) {
             // `join t`, `post s`, `wait s`: the builtin on the operand
             let e = parse_postfix(toks, p + 1);
             let args: [Node] = [];
             args += e.node;
-            res({ k: K.call, callee: { k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, e.pos)
+            res({ eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, e.pos)
         } else if (is_op(toks, p + 1, "=>")) {
             parse_arrow_func(toks, p)
         } else {
-            res({ k: K.id, v: v, line: ln, col: cl }, p + 1)
+            res({ eid: 0, k: K.id, v: v, line: ln, col: cl }, p + 1)
         }
     } else if (is_kw(toks, p, "true")) {
-        res({ k: K.bool, v: "true", line: ln, col: cl }, p + 1)
+        res({ eid: 0, k: K.bool, v: "true", line: ln, col: cl }, p + 1)
     } else if (is_kw(toks, p, "false")) {
-        res({ k: K.bool, v: "false", line: ln, col: cl }, p + 1)
+        res({ eid: 0, k: K.bool, v: "false", line: ln, col: cl }, p + 1)
     } else if (is_punct(toks, p, "(")) {
         if (arrow_params_at(toks, p)) {
             parse_arrow_func(toks, p)
         } else if (is_punct(toks, p + 1, ")")) {
             // `()` is the void value (nothing computed)
-            res({ k: K.void, line: ln, col: cl }, p + 2)
+            res({ eid: 0, k: K.void, line: ln, col: cl }, p + 2)
         } else {
             let inner = parse_expr(toks, p + 1);
             if (is_punct(toks, inner.pos, ",")) {
@@ -589,7 +589,7 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
                     };
                 };
                 if (is_punct(toks, pos, ")")) {
-                    res({ k: K.rec, keys: keys, vals: vals, line: ln, col: cl }, pos + 1)
+                    res({ eid: 0, k: K.rec, keys: keys, vals: vals, line: ln, col: cl }, pos + 1)
                 } else {
                     res(expect_err(toks, pos, "',' or ')'"), pos)
                 }
@@ -645,7 +645,7 @@ def sync_type(nm: str) -> Type {
 
 // A block as a function of no parameters, its return type inferred.
 def block_func(body: Node, ln: long, cl: long) -> Node {
-    let f: Func = { k: K.func, params: [], ptypes: [], ret: { k: K.tnone }, body: body, defs: [], label: "", line: ln, col: cl, ppos: [], arrow: false };
+    let f: Func = { eid: 0, k: K.func, params: [], ptypes: [], ret: { k: K.tnone }, body: body, defs: [], label: "", line: ln, col: cl, ppos: [], arrow: false };
     let node: Node = f;
     node
 };
@@ -675,11 +675,11 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
                 node = te;
                 pos = skip_close(toks, after, ")");
             } else {
-                let nar: Narrow = { k: K.narrow, e: { k: K.void, line: tline(toks, pos), col: tcol(toks, pos) }, typ: tp.node, line: tline(toks, pos), col: tcol(toks, pos) };
+                let nar: Narrow = { eid: 0, k: K.narrow, e: { eid: 0, k: K.void, line: tline(toks, pos), col: tcol(toks, pos) }, typ: tp.node, line: tline(toks, pos), col: tcol(toks, pos) };
                 let targs: [Node] = [];
                 targs += nar;
                 if (is_id_named(node, "offsetof") && is_punct(toks, after, ",") && is_name_tok(toks, after + 1)) {
-                    targs += { k: K.str, v: tv(toks, after + 1), line: tline(toks, after + 1), col: tcol(toks, after + 1) };
+                    targs += { eid: 0, k: K.str, v: tv(toks, after + 1), line: tline(toks, after + 1), col: tcol(toks, after + 1) };
                     after = after + 2;
                 };
                 node = mk_call(node, targs, tline(toks, pos), tcol(toks, pos));
@@ -688,7 +688,7 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
         } else if (is_punct(toks, pos, "(")) {
             let a = parse_args(toks, pos + 1);
             if (len(a.names) > 0) {
-                node = { k: K.call, callee: node, args: a.args, names: a.names, order: a.sites, line: tline(toks, pos), col: tcol(toks, pos) };
+                node = { eid: 0, k: K.call, callee: node, args: a.args, names: a.names, order: a.sites, line: tline(toks, pos), col: tcol(toks, pos) };
             } else {
                 node = mk_call(node, a.args, tline(toks, pos), tcol(toks, pos));
             };
@@ -700,12 +700,12 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
             if (is_punct(toks, pos + 1, ":")) {
                 if (is_punct(toks, pos + 2, "]")) {
                     // arr[:] — full slice
-                    node = { k: K.slice, arr: node, lo: { k: K.void, line: bln, col: bcl }, hi: { k: K.void, line: bln, col: bcl }, line: bln, col: bcl };
+                    node = { eid: 0, k: K.slice, arr: node, lo: { eid: 0, k: K.void, line: bln, col: bcl }, hi: { eid: 0, k: K.void, line: bln, col: bcl }, line: bln, col: bcl };
                     pos = pos + 3;  // skip '[', ':', ']'
                 } else {
                     // arr[:hi] — no lo
                     let second = parse_expr(toks, pos + 2);
-                    let c1 = close_res(toks, second.pos, "]", { k: K.slice, arr: node, lo: { k: K.void, line: bln, col: bcl }, hi: second.node, line: bln, col: bcl });
+                    let c1 = close_res(toks, second.pos, "]", { eid: 0, k: K.slice, arr: node, lo: { eid: 0, k: K.void, line: bln, col: bcl }, hi: second.node, line: bln, col: bcl });
                     node = c1.node;
                     pos = c1.pos;
                 };
@@ -714,18 +714,18 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
                 if (is_punct(toks, first.pos, ":")) {
                     if (is_punct(toks, first.pos + 1, "]")) {
                         // arr[lo:] — no hi
-                        node = { k: K.slice, arr: node, lo: first.node, hi: { k: K.void, line: bln, col: bcl }, line: bln, col: bcl };
+                        node = { eid: 0, k: K.slice, arr: node, lo: first.node, hi: { eid: 0, k: K.void, line: bln, col: bcl }, line: bln, col: bcl };
                         pos = first.pos + 2;  // skip ':' and ']'
                     } else {
                         // arr[lo:hi]
                         let second = parse_expr(toks, first.pos + 1);
-                        let c2 = close_res(toks, second.pos, "]", { k: K.slice, arr: node, lo: first.node, hi: second.node, line: bln, col: bcl });
+                        let c2 = close_res(toks, second.pos, "]", { eid: 0, k: K.slice, arr: node, lo: first.node, hi: second.node, line: bln, col: bcl });
                         node = c2.node;
                         pos = c2.pos;
                     };
                 } else {
                     // arr[i] — index
-                    let c3 = close_res(toks, first.pos, "]", { k: K.index, arr: node, idx: first.node, line: bln, col: bcl });
+                    let c3 = close_res(toks, first.pos, "]", { eid: 0, k: K.index, arr: node, idx: first.node, line: bln, col: bcl });
                     node = c3.node;
                     pos = c3.pos;
                 };
@@ -734,13 +734,13 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
             if (node.k == K.err) { go = false; }
         } else if (is_op(toks, pos, ".")) {
             if (is_name_tok(toks, pos + 1)) {
-                node = { k: K.dot, obj: node, key: (tv(toks, pos + 1)), line: tline(toks, pos), col: tcol(toks, pos), nline: tline(toks, pos + 1), ncol: tcol(toks, pos + 1) };
+                node = { eid: 0, k: K.dot, obj: node, key: (tv(toks, pos + 1)), line: tline(toks, pos), col: tcol(toks, pos), nline: tline(toks, pos + 1), ncol: tcol(toks, pos + 1) };
                 pos = pos + 2;
             } else if (tt(toks, pos + 1) == K.num) {
                 // `t.0` / `t.1`: tuple element access. The key is the tuple's
                 // hidden positional field name; a non-tuple record simply has
                 // no such field and the checker reports it.
-                node = { k: K.dot, obj: node, key: (tuple_key(size_lit(tv(toks, pos + 1)))), line: tline(toks, pos), col: tcol(toks, pos), nline: tline(toks, pos + 1), ncol: tcol(toks, pos + 1) };
+                node = { eid: 0, k: K.dot, obj: node, key: (tuple_key(size_lit(tv(toks, pos + 1)))), line: tline(toks, pos), col: tcol(toks, pos), nline: tline(toks, pos + 1), ncol: tcol(toks, pos + 1) };
                 pos = pos + 2;
             } else {
                 node = expect_err(toks, pos + 1, "a field name after '.'");
@@ -751,7 +751,7 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
             // x! -- postfix unwrap, exactly unwrap(x) (traps on none).
             let ua: [Node] = [];
             ua += node;
-            node = { k: K.call, callee: { k: K.id, v: "unwrap", line: tline(toks, pos), col: tcol(toks, pos) }, args: ua, names: no_arg_names, order: no_arg_order, line: tline(toks, pos), col: tcol(toks, pos) };
+            node = { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "unwrap", line: tline(toks, pos), col: tcol(toks, pos) }, args: ua, names: no_arg_names, order: no_arg_order, line: tline(toks, pos), col: tcol(toks, pos) };
             pos = pos + 1;
         } else if (is_op(toks, pos, "?.") && (is_name_tok(toks, pos + 1) || is_punct(toks, pos + 1, "["))) {
             let pln = tline(toks, pos);
@@ -766,15 +766,15 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
             if (len(props) > 0) {
                 let ra: [Node] = [];
                 ra += node;
-                recv = { k: K.call, callee: { k: K.id, v: "opt$val", line: pln, col: pcl }, args: ra, names: no_arg_names, order: no_arg_order, line: pln, col: pcl };
+                recv = { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "opt$val", line: pln, col: pcl }, args: ra, names: no_arg_names, order: no_arg_order, line: pln, col: pcl };
             };
             props += { tmp: tmp, recv: recv, line: pln, col: pcl };
-            ua += { k: K.id, v: tmp, line: pln, col: pcl };
-            node = { k: K.call, callee: { k: K.id, v: "unwrap", line: pln, col: pcl }, args: ua, names: no_arg_names, order: no_arg_order, line: pln, col: pcl };
+            ua += { eid: 0, k: K.id, v: tmp, line: pln, col: pcl };
+            node = { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "unwrap", line: pln, col: pcl }, args: ua, names: no_arg_names, order: no_arg_order, line: pln, col: pcl };
             if (is_name_tok(toks, pos + 1)) {
                 // The name belongs to the `?.`, not to the loop's own `.`
                 // branch: `x?.y` is one operator, like `x[y]`.
-                node = { k: K.dot, obj: node, key: tv(toks, pos + 1), line: pln, col: pcl, nline: tline(toks, pos + 1), ncol: tcol(toks, pos + 1) };
+                node = { eid: 0, k: K.dot, obj: node, key: tv(toks, pos + 1), line: pln, col: pcl, nline: tline(toks, pos + 1), ncol: tcol(toks, pos + 1) };
                 pos = pos + 2;
             } else {
                 pos = pos + 1;  // the loop's `[` branch takes the subscript
@@ -787,11 +787,11 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
         } else if (is_op(toks, pos, "++")) {
             // x++ — postfix: the OLD value is the expression's value, and
             // the target is evaluated once (a[f()]++ calls f once).
-            node = { k: K.incdec, op: "++", pre: false, tgt: node, line: tline(toks, pos), col: tcol(toks, pos) };
+            node = { eid: 0, k: K.incdec, op: "++", pre: false, tgt: node, line: tline(toks, pos), col: tcol(toks, pos) };
             pos = pos + 1;
             go = false;
         } else if (is_op(toks, pos, "--")) {
-            node = { k: K.incdec, op: "--", pre: false, tgt: node, line: tline(toks, pos), col: tcol(toks, pos) };
+            node = { eid: 0, k: K.incdec, op: "--", pre: false, tgt: node, line: tline(toks, pos), col: tcol(toks, pos) };
             pos = pos + 1;
             go = false;
         } else {
@@ -803,15 +803,15 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
         while (pi >= 0) {
             let pc: PropCtx = props[pi];
             let cargs: [Node] = [];
-            cargs += { k: K.id, v: pc.tmp, line: pc.line, col: pc.col };
-            let test: Node = { k: K.call, callee: { k: K.id, v: "opt$test", line: pc.line, col: pc.col }, args: cargs, names: no_arg_names, order: no_arg_order, line: pc.line, col: pc.col };
+            cargs += { eid: 0, k: K.id, v: pc.tmp, line: pc.line, col: pc.col };
+            let test: Node = { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "opt$test", line: pc.line, col: pc.col }, args: cargs, names: no_arg_names, order: no_arg_order, line: pc.line, col: pc.col };
             let vargs: [Node] = [];
             vargs += node;
-            let val: Node = { k: K.call, callee: { k: K.id, v: "opt$val", line: pc.line, col: pc.col }, args: vargs, names: no_arg_names, order: no_arg_order, line: pc.line, col: pc.col };
+            let val: Node = { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "opt$val", line: pc.line, col: pc.col }, args: vargs, names: no_arg_names, order: no_arg_order, line: pc.line, col: pc.col };
             let stmts: [Node] = [];
             stmts += let_node(pc.tmp, pc.recv, pc.line, pc.col);
-            stmts += { k: K.kw_if, cond: test, then: block1(val, pc.line, pc.col), els: block1({ k: K.id, v: "none", line: pc.line, col: pc.col }, pc.line, pc.col), has_else: true, line: pc.line, col: pc.col };
-            node = { k: K.block, stmts: stmts, line: pc.line, col: pc.col };
+            stmts += { eid: 0, k: K.kw_if, cond: test, then: block1(val, pc.line, pc.col), els: block1({ eid: 0, k: K.id, v: "none", line: pc.line, col: pc.col }, pc.line, pc.col), has_else: true, line: pc.line, col: pc.col };
+            node = { eid: 0, k: K.block, stmts: stmts, line: pc.line, col: pc.col };
             pi = pi - 1;
         };
     };
@@ -839,7 +839,7 @@ def parse_args(toks: [Tok], p: long) -> ParsedArgs {
         let r = parse_expr(toks, pos);
         pos = r.pos;
         if (!labeled && len(names) > 0) {
-            args += { k: K.err, msg: "positional argument after named argument", line: tline(toks, start), col: tcol(toks, start) };
+            args += { eid: 0, k: K.err, msg: "positional argument after named argument", line: tline(toks, start), col: tcol(toks, start) };
             names += "";
         } else {
             args += r.node;
@@ -848,7 +848,7 @@ def parse_args(toks: [Tok], p: long) -> ParsedArgs {
             pos++;
         } else {
             if (!is_punct(toks, pos, ")")) {
-                args += { k: K.err, msg: "unexpected " + tok_desc(toks, pos) + " (expected ',' or ')')", line: tline(toks, pos), col: tcol(toks, pos) };
+                args += { eid: 0, k: K.err, msg: "unexpected " + tok_desc(toks, pos) + " (expected ',' or ')')", line: tline(toks, pos), col: tcol(toks, pos) };
                 if (len(names) > 0) { names += ""; };
             };
             break;
@@ -869,20 +869,20 @@ def mk_call(callee: Node, args: [Node], ln: long, cl: long) -> Node {
         if (spec.v == "") { return str_cast(args[0], ln, cl); };
     };
     if (len(args) == 0 && (is_id_named(callee, "println") || is_id_named(callee, "eprintln"))) {
-        args = [{ k: K.str, v: "", line: ln, col: cl }];
+        args = [{ eid: 0, k: K.str, v: "", line: ln, col: cl }];
     };
     if (len(args) > 1 && callee.k == K.id && output_name((callee as Leaf).v)) {
         let cat: Node = str_cast(args[0], ln, cl);
         for i in 1..len(args) {
-            cat = { k: K.bin, op: "+", l: cat, r: str_cast(args[i], ln, cl), line: ln, col: cl };
+            cat = { eid: 0, k: K.bin, op: "+", l: cat, r: str_cast(args[i], ln, cl), line: ln, col: cl };
         };
         args = [cat];
     };
-    { k: K.call, callee: callee, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }
+    { eid: 0, k: K.call, callee: callee, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }
 };
 
 def str_cast(arg: Node, ln: long, cl: long) -> Narrow {
-    { k: K.cast, e: arg, typ: { k: K.tstr }, line: ln, col: cl }
+    { eid: 0, k: K.cast, e: arg, typ: { k: K.tstr }, line: ln, col: cl }
 };
 
 def is_id_named(node: Node, name: str) -> bool {
@@ -907,7 +907,7 @@ def parse_binary(toks: [Tok], p: long, min_prec: long) -> Parsed {
         let err = type_err(tp.node);
         if (err.k == K.err) { return res(err, tp.pos); };
         let kind = if (tv(toks, pos) == "as") { K.cast } else { K.convert };
-        let converted: Narrow = { k: kind, e: left, typ: tp.node, line: tline(toks, pos), col: tcol(toks, pos) };
+        let converted: Narrow = { eid: 0, k: kind, e: left, typ: tp.node, line: tline(toks, pos), col: tcol(toks, pos) };
         let tail = parse_postfix_tail(toks, converted, tp.pos);
         left = tail.node;
         pos = tail.pos;
@@ -933,7 +933,7 @@ def parse_binary(toks: [Tok], p: long, min_prec: long) -> Parsed {
                 next_min = prec;
             }
             let right_r = parse_binary(toks, pos + 1, next_min);
-            left = { k: K.bin, op: op, l: left, r: right_r.node, line: tline(toks, pos), col: tcol(toks, pos) };
+            left = { eid: 0, k: K.bin, op: op, l: left, r: right_r.node, line: tline(toks, pos), col: tcol(toks, pos) };
             pos = right_r.pos;
         };
     };
@@ -946,32 +946,32 @@ def parse_unary(toks: [Tok], p: long) -> Parsed {
         if (nest > MAX_NEST) { too_deep("an expression", tline(toks, p), tcol(toks, p)); };
         let inner = parse_unary(toks, p + 1);
         nest--;
-        res({ k: K.un, op: "try", e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
+        res({ eid: 0, k: K.un, op: "try", e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
     } else if (is_op(toks, p, "-")) {
         let inner = parse_unary(toks, p + 1);
-        res({ k: K.un, op: tv(toks, p), e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
+        res({ eid: 0, k: K.un, op: tv(toks, p), e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
     } else if (is_op(toks, p, "!")) {
         let inner = parse_unary(toks, p + 1);
-        res({ k: K.un, op: tv(toks, p), e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
+        res({ eid: 0, k: K.un, op: tv(toks, p), e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
     } else if (is_op(toks, p, "~")) {
         // bitwise not: ~x
         let inner = parse_unary(toks, p + 1);
-        res({ k: K.un, op: tv(toks, p), e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
+        res({ eid: 0, k: K.un, op: tv(toks, p), e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
     } else if (is_op(toks, p, "&")) {
         // address-of: &x
         let inner = parse_unary(toks, p + 1);
-        res({ k: K.addr, e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
+        res({ eid: 0, k: K.addr, e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
     } else if (is_op(toks, p, "*")) {
         // dereference: *p
         let inner = parse_unary(toks, p + 1);
-        res({ k: K.deref, e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
+        res({ eid: 0, k: K.deref, e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
     } else if (is_op(toks, p, "++")) {
         // ++x — prefix: the NEW value is the expression's value
         let inner = parse_unary(toks, p + 1);
-        res({ k: K.incdec, op: "++", pre: true, tgt: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
+        res({ eid: 0, k: K.incdec, op: "++", pre: true, tgt: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
     } else if (is_op(toks, p, "--")) {
         let inner = parse_unary(toks, p + 1);
-        res({ k: K.incdec, op: "--", pre: true, tgt: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
+        res({ eid: 0, k: K.incdec, op: "--", pre: true, tgt: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
     } else {
         parse_postfix(toks, p)
     }
@@ -995,16 +995,16 @@ def parse_expr_go(toks: [Tok], p: long) -> Parsed {
         let ln = tline(toks, c.pos);
         let cl = tcol(toks, c.pos);
         let name = "$fallback" + ln as str + "_" + cl as str;
-        let id: Node = { k: K.id, v: name, line: ln, col: cl };
+        let id: Node = { eid: 0, k: K.id, v: name, line: ln, col: cl };
         let right = parse_expr(toks, c.pos + 1);
-        let test = mk_call({ k: K.id, v: "is_some", line: ln, col: cl }, [id], ln, cl);
-        let val = mk_call({ k: K.id, v: "unwrap", line: ln, col: cl }, [id], ln, cl);
+        let test = mk_call({ eid: 0, k: K.id, v: "is_some", line: ln, col: cl }, [id], ln, cl);
+        let val = mk_call({ eid: 0, k: K.id, v: "unwrap", line: ln, col: cl }, [id], ln, cl);
         let stmts: [Node] = [let_node(name, c.node, ln, cl)];
-        stmts += { k: K.kw_if, cond: test, then: block1(val, ln, cl), els: block1(right.node, ln, cl), has_else: true, line: ln, col: cl };
-        res({ k: K.block, stmts: stmts, line: ln, col: cl }, right.pos)
+        stmts += { eid: 0, k: K.kw_if, cond: test, then: block1(val, ln, cl), els: block1(right.node, ln, cl), has_else: true, line: ln, col: cl };
+        res({ eid: 0, k: K.block, stmts: stmts, line: ln, col: cl }, right.pos)
     } else if (is_op(toks, c.pos, "?")) {
         if (is_punct(toks, c.pos + 1, "[") && tcol(toks, c.pos + 1) == tcol(toks, c.pos) + 1) {
-            res({ k: K.err, msg: "'?[' is not a conditional: write '?.[' to propagate into a subscript (x?.[i])", line: tline(toks, c.pos), col: tcol(toks, c.pos) }, c.pos)
+            res({ eid: 0, k: K.err, msg: "'?[' is not a conditional: write '?.[' to propagate into a subscript (x?.[i])", line: tline(toks, c.pos), col: tcol(toks, c.pos) }, c.pos)
         } else {
             parse_ternary(toks, c.node, c.pos)
         }
@@ -1022,9 +1022,9 @@ def parse_ternary(toks: [Tok], cond: Node, q: long) -> Parsed {
     let apos = a.pos;
     if (is_punct(toks, apos, ":")) {
         let b = parse_expr(toks, apos + 1);
-        res({ k: K.kw_if, cond: cond, then: block1(a.node, ln, cl), els: block1(b.node, ln, cl), has_else: true, line: ln, col: cl }, b.pos)
+        res({ eid: 0, k: K.kw_if, cond: cond, then: block1(a.node, ln, cl), els: block1(b.node, ln, cl), has_else: true, line: ln, col: cl }, b.pos)
     } else {
-        res({ k: K.err, msg: "expected ':' in conditional expression, got '" + tv(toks, apos) + "'", line: tline(toks, apos), col: tcol(toks, apos) }, apos)
+        res({ eid: 0, k: K.err, msg: "expected ':' in conditional expression, got '" + tv(toks, apos) + "'", line: tline(toks, apos), col: tcol(toks, apos) }, apos)
     }
 };
 
@@ -1032,7 +1032,7 @@ def parse_ternary(toks: [Tok], cond: Node, q: long) -> Parsed {
 def block1(e: Node, ln: long, cl: long) -> Block {
     let one: [Node] = [];
     one += e;
-    { k: K.block, stmts: one, line: ln, col: cl }
+    { eid: 0, k: K.block, stmts: one, line: ln, col: cl }
 };
 
 // ── compound literals ────────────────────────────────────────────────────
@@ -1071,7 +1071,7 @@ def parse_array(toks: [Tok], p: long) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
     if (is_punct(toks, p + 1, "]")) {
-        res({ k: K.array, elems: [], line: ln, col: cl }, p + 2)
+        res({ eid: 0, k: K.array, elems: [], line: ln, col: cl }, p + 2)
     } else {
         let first = parse_expr(toks, p + 1);
         let pos = first.pos;
@@ -1082,7 +1082,7 @@ def parse_array(toks: [Tok], p: long) -> Parsed {
             let n = -1;
             if (tt(toks, at) == K.num) { n = size_lit(tv(toks, at)); };
             if (n >= 0) {
-                close_res(toks, at + 1, "]", { k: K.arrrep, v: first.node, n: n, line: ln, col: cl })
+                close_res(toks, at + 1, "]", { eid: 0, k: K.arrrep, v: first.node, n: n, line: ln, col: cl })
             } else {
                 close_res(toks, (parse_expr(toks, at)).pos, "]", expect_err(toks, at, "an array size (an integer literal from 0 to 2147483647)"))
             }
@@ -1106,9 +1106,9 @@ def parse_array(toks: [Tok], p: long) -> Parsed {
             // means the stream is malformed, and dropping it silently would
             // compile `[1, 2 zzz]` as `[1, 2]`.
             if (!(is_punct(toks, pos, "]"))) {
-                elems += { k: K.err, msg: "unexpected " + tok_desc(toks, pos) + " (expected ',' or ']')", line: tline(toks, pos), col: tcol(toks, pos) };
+                elems += { eid: 0, k: K.err, msg: "unexpected " + tok_desc(toks, pos) + " (expected ',' or ']')", line: tline(toks, pos), col: tcol(toks, pos) };
             };
-            res({ k: K.array, elems: elems, line: ln, col: cl }, skip_close(toks, pos, "]"))
+            res({ eid: 0, k: K.array, elems: elems, line: ln, col: cl }, skip_close(toks, pos, "]"))
         }
     }
 };
@@ -1205,8 +1205,8 @@ def parse_map(toks: [Tok], p: long) -> Parsed {
 
 // `{a: 1}` is a record ({k: K.rec}), `{"a": 1}` a map ({k: K.map}).
 def maplit_node(is_map: bool, keys: [str], vals: [Node], ln: long, cl: long) -> RecLit {
-    if (is_map) { { k: K.map, keys: keys, vals: vals, line: ln, col: cl } }
-    else { { k: K.rec, keys: keys, vals: vals, line: ln, col: cl } }
+    if (is_map) { { eid: 0, k: K.map, keys: keys, vals: vals, line: ln, col: cl } }
+    else { { eid: 0, k: K.rec, keys: keys, vals: vals, line: ln, col: cl } }
 };
 
 // ── type parsing ─────────────────────────────────────────────────────────
@@ -1265,7 +1265,7 @@ def parse_type_array(toks: [Tok], p: long, packed_field: bool = false) -> PType 
 // the annotation turns it into an `err` node (type_err below), so the
 // checker never sees a terr.
 def terr_at(toks: [Tok], p: long, what: str) -> Err {
-    { k: K.terr, msg: "expected " + what + " in a type, got " + tok_desc(toks, p), line: tline(toks, p), col: tcol(toks, p) }
+    { eid: 0, k: K.terr, msg: "expected " + what + " in a type, got " + tok_desc(toks, p), line: tline(toks, p), col: tcol(toks, p) }
 };
 
 // close_res for types.
@@ -1283,7 +1283,7 @@ def type_err(t: Type) -> Node {
     let k: long = t.k;
     if (k == K.terr) {
         let e = t as Err;
-        let node: Node = { k: K.err, msg: e.msg, line: e.line, col: e.col };
+        let node: Node = { eid: 0, k: K.err, msg: e.msg, line: e.line, col: e.col };
         node
     }
     else if (k == K.tptr) {
@@ -1323,7 +1323,7 @@ def type_err(t: Type) -> Node {
         type_err_list(list.ts)
     }
     else {
-        let node: Node = { k: K.void, line: 1, col: 1 };
+        let node: Node = { eid: 0, k: K.void, line: 1, col: 1 };
         node
     }
 };
@@ -1334,7 +1334,7 @@ def type_err_then(first: Node, t: Type) -> Node {
 };
 
 def type_err_list(ts: [Type]) -> Node {
-    let out: Node = { k: K.void, line: 1, col: 1 };
+    let out: Node = { eid: 0, k: K.void, line: 1, col: 1 };
     ts.foreach((e) => {
         if (out.k == K.void) { out = type_err(e); }
     });
@@ -1342,7 +1342,7 @@ def type_err_list(ts: [Type]) -> Node {
 };
 
 def type_err_fields(fs: [Field]) -> Node {
-    let out: Node = { k: K.void, line: 1, col: 1 };
+    let out: Node = { eid: 0, k: K.void, line: 1, col: 1 };
     for i in 0..len(fs) {
         if (out.k == K.void) { out = type_err(fs[i].typ); }
     };
@@ -1457,7 +1457,7 @@ def parse_pack_body(toks: [Tok], p: long) -> PType {
             let dup = false;
             foreach (f in fields) { if (f.name == fname) { dup = true; }; };
             if (dup) {
-                bad += { k: K.terr, msg: "duplicate field '" + fname + "' in a packed record", line: tline(toks, pos), col: tcol(toks, pos) };
+                bad += { eid: 0, k: K.terr, msg: "duplicate field '" + fname + "' in a packed record", line: tline(toks, pos), col: tcol(toks, pos) };
                 badpos = pos;
             } else {
                 fields += { name: fname, opt: false, typ: ft.node };
@@ -1499,13 +1499,13 @@ def parse_bits_body(toks: [Tok], p: long, bk: long) -> PType {
             let dup = false;
             if (fname != "_") { foreach (f in fields) { if (f.name == fname) { dup = true; }; }; };
             if (w < 1 || w > 64) {
-                bad += { k: K.terr, msg: "a bit width from 1 to 64", line: tline(toks, np), col: tcol(toks, np) };
+                bad += { eid: 0, k: K.terr, msg: "a bit width from 1 to 64", line: tline(toks, np), col: tcol(toks, np) };
                 badpos = np;
             } else if (dup) {
-                bad += { k: K.terr, msg: "duplicate bit '" + fname + "'", line: tline(toks, pos), col: tcol(toks, pos) };
+                bad += { eid: 0, k: K.terr, msg: "duplicate bit '" + fname + "'", line: tline(toks, pos), col: tcol(toks, pos) };
                 badpos = pos;
             } else if (used + w > bk * 8) {
-                bad += { k: K.terr, msg: "the bits overflow the " + (bk * 8) as str + "-bit backing integer", line: tline(toks, pos), col: tcol(toks, pos) };
+                bad += { eid: 0, k: K.terr, msg: "the bits overflow the " + (bk * 8) as str + "-bit backing integer", line: tline(toks, pos), col: tcol(toks, pos) };
                 badpos = pos;
             } else {
                 let wi: TInt = { k: K.tint, w: w, sg: false, be: false };
@@ -1615,7 +1615,7 @@ def parse_type_name(toks: [Tok], p: long, storage: bool) -> PType {
         // Test the spelling: a little-endian qualifier has already been
         // canonicalized away in sz (including i64le -> long).
         else if (len(nm) > 3 && (!storage || is_op(toks, p + 1, "?") || is_op(toks, p + 1, "->"))) {
-            let bad: Err = { k: K.terr, msg: nm + " is a storage type; use it as a pointer target or in a packed record", line: tline(toks, p), col: tcol(toks, p) };
+            let bad: Err = { eid: 0, k: K.terr, msg: nm + " is a storage type; use it as a pointer target or in a packed record", line: tline(toks, p), col: tcol(toks, p) };
             tres(bad, p + 1)
         } else { tres(sz, p + 1) }
     }
@@ -1696,9 +1696,9 @@ def parse_irq_def(toks: [Tok], p: long) -> Parsed {
     if let some(n) = num { v = n; };
     let pos = p + 2;
     if (v < 0 || v > 15) {
-        res({ k: K.err, msg: "an irq line is 0..15 (the 8259's lines, remapped to IDT vectors 32..47)", line: ln, col: cl }, pos)
+        res({ eid: 0, k: K.err, msg: "an irq line is 0..15 (the 8259's lines, remapped to IDT vectors 32..47)", line: ln, col: cl }, pos)
     } else if (!is_kw(toks, pos, "def")) {
-        res({ k: K.err, msg: "expected 'def' after 'irq N': an irq handler is 'irq N def name() -> void { ... }'", line: ln, col: cl }, pos)
+        res({ eid: 0, k: K.err, msg: "expected 'def' after 'irq N': an irq handler is 'irq N def name() -> void { ... }'", line: ln, col: cl }, pos)
     } else {
         parse_irq_finish(parse_func(toks, pos, false), v, ln, cl)
     }
@@ -1720,7 +1720,7 @@ def parse_irq_record(f: Parsed, v: long, ln: long, cl: long) -> Parsed {
     if (d.kind != "def" || len(d.name) == 0) {
         res(f.node, f.pos)
     } else if (kernel_irq_line(d.name) >= 0) {
-        res({ k: K.err, msg: "'" + d.name + "' is declared for irq line " + kernel_irq_line(d.name) as str + " twice", line: ln, col: cl }, f.pos)
+        res({ eid: 0, k: K.err, msg: "'" + d.name + "' is declared for irq line " + kernel_irq_line(d.name) as str + " twice", line: ln, col: cl }, f.pos)
     } else {
         // An index loop, not foreach: a foreach closure comparing its element
         // to a captured value is broken in this compiler (see the bug note in
@@ -1732,7 +1732,7 @@ def parse_irq_record(f: Parsed, v: long, ln: long, cl: long) -> Parsed {
             i++;
         };
         if (dup) {
-            res({ k: K.err, msg: "irq line " + v as str + " already has a handler", line: ln, col: cl }, f.pos)
+            res({ eid: 0, k: K.err, msg: "irq line " + v as str + " already has a handler", line: ln, col: cl }, f.pos)
         } else {
             res_irqs += { line: v, name: d.name };
             res(f.node, f.pos)
@@ -1774,10 +1774,10 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         let r = parse_type_name(toks, p + 4, false);
         receiver = r.node;
         if (receiver.k != K.tname) {
-            derrs += { k: K.err, msg: "a method receiver must have a declared type name", line: tline(toks, p + 4), col: tcol(toks, p + 4) };
+            derrs += { eid: 0, k: K.err, msg: "a method receiver must have a declared type name", line: tline(toks, p + 4), col: tcol(toks, p + 4) };
         };
         if (tv(toks, p + 2) == "self") {
-            derrs += { k: K.err, msg: "'self' names the function, not its receiver", line: tline(toks, p + 2), col: tcol(toks, p + 2) };
+            derrs += { eid: 0, k: K.err, msg: "'self' names the function, not its receiver", line: tline(toks, p + 2), col: tcol(toks, p + 2) };
         };
         pos = r.pos + 1;
     };
@@ -1814,7 +1814,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         names += tv(toks, p + 2);
         ppos += tline(toks, p + 2) * 65536 + tcol(toks, p + 2);
         ptypes += receiver;
-        defs += { k: K.void, line: ln, col: cl };
+        defs += { eid: 0, k: K.void, line: ln, col: cl };
     };
     let optname = "";
     if (!hbad && !is_punct(toks, pos, ")")) {
@@ -1826,7 +1826,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
             } else {
                 let nm = tv(toks, pos);
                 if (method && nm == names[0]) {
-                    derrs += { k: K.err, msg: "parameter '" + nm + "' repeats the method receiver", line: tline(toks, pos), col: tcol(toks, pos) };
+                    derrs += { eid: 0, k: K.err, msg: "parameter '" + nm + "' repeats the method receiver", line: tline(toks, pos), col: tcol(toks, pos) };
                 };
                 names += nm;
                 ppos += tline(toks, pos) * 65536 + tcol(toks, pos);
@@ -1836,7 +1836,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
                     isopt = true;
                     pos = pos + 1;
                     if (!is_punct(toks, pos, ":")) {
-                        derrs += { k: K.err, msg: "optional parameter '" + nm + "' needs a type ('" + nm + "?: T')", line: tline(toks, pos), col: tcol(toks, pos) };
+                        derrs += { eid: 0, k: K.err, msg: "optional parameter '" + nm + "' needs a type ('" + nm + "?: T')", line: tline(toks, pos), col: tcol(toks, pos) };
                     };
                 };
                 let pt: Type = { k: K.tnone };
@@ -1851,7 +1851,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
                         hbad = true;
                     }
                 };
-                let dv: Node = { k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
+                let dv: Node = { eid: 0, k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
                 if (is_op(toks, pos, "=")) {
                     // `name = literal`: callers may leave it out; without an
                     // annotation the literal also gives the parameter its type.
@@ -1859,21 +1859,21 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
                     pos = dr.pos;
                     let dt = litt.lit_type(dr.node);
                     if (dt.k == K.tnone) {
-                        derrs += { k: K.err, msg: "default value of parameter '" + nm + "' must be a literal", line: tline(toks, pos), col: tcol(toks, pos) };
+                        derrs += { eid: 0, k: K.err, msg: "default value of parameter '" + nm + "' must be a literal", line: tline(toks, pos), col: tcol(toks, pos) };
                     } else {
                         dv = dr.node;
                         if (pt.k == K.tnone) { pt = dt; };
                     };
                     if (isopt) {
-                        derrs += { k: K.err, msg: "optional parameter '" + nm + "' cannot have a default (it is none when left out)", line: tline(toks, pos), col: tcol(toks, pos) };
+                        derrs += { eid: 0, k: K.err, msg: "optional parameter '" + nm + "' cannot have a default (it is none when left out)", line: tline(toks, pos), col: tcol(toks, pos) };
                     };
                 };
                 if (isopt) {
                     if (pt.k != K.tnone) { pt = topt_of(pt); };
-                    dv = { k: K.optarg, line: tline(toks, pos), col: tcol(toks, pos) };
+                    dv = { eid: 0, k: K.optarg, line: tline(toks, pos), col: tcol(toks, pos) };
                     optname = nm;
                 } else if (optname != "" && dv.k == K.void) {
-                    derrs += { k: K.err, msg: "required parameter '" + nm + "' cannot follow optional parameter '" + optname + "' (optional parameters come last)", line: tline(toks, pos), col: tcol(toks, pos) };
+                    derrs += { eid: 0, k: K.err, msg: "required parameter '" + nm + "' cannot follow optional parameter '" + optname + "' (optional parameters come last)", line: tline(toks, pos), col: tcol(toks, pos) };
                 };
                 ptypes += pt;
                 defs += dv;
@@ -1914,7 +1914,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
                 let slit = lr.node as Leaf;
                 label = slit.v;
             } else {
-                derrs += { k: K.err, msg: "the label after '=' must be a string", line: tline(toks, pos), col: tcol(toks, pos) };
+                derrs += { eid: 0, k: K.err, msg: "the label after '=' must be a string", line: tline(toks, pos), col: tcol(toks, pos) };
             };
         };
         // no body: the declaration ends at the ';', which the statement loop
@@ -1924,9 +1924,9 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         };
         // the body holds only the header's errors, if any: a native has none
         // of its own, and the checker reads them so they are reported once
-        let bnode: Block = { k: K.block, stmts: derrs, line: ln, col: cl };
-        let func: Func = { k: K.func, params: names, ptypes: ptypes, ret: ret, body: bnode, line: ln, col: cl, defs: defs, label: label, ppos: ppos, arrow: false };
-        res({ k: K.decl, kind: "native", name: fname, typ: { k: K.tnone }, v: func, line: ln, col: cl, nline: nln, ncol: ncl }, pos)
+        let bnode: Block = { eid: 0, k: K.block, stmts: derrs, line: ln, col: cl };
+        let func: Func = { eid: 0, k: K.func, params: names, ptypes: ptypes, ret: ret, body: bnode, line: ln, col: cl, defs: defs, label: label, ppos: ppos, arrow: false };
+        res({ eid: 0, k: K.decl, kind: "native", name: fname, typ: { k: K.tnone }, v: func, line: ln, col: cl, nline: nln, ncol: ncl }, pos)
     } else {
         let saved_loops = ploop_names;
         let no_loops: [str] = [];
@@ -1939,13 +1939,13 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
             let nst: [Node] = [];
             nst += derrs;
             nst += bst;
-            bnode = { k: K.block, stmts: nst, line: bnode.line, col: bnode.col };
+            bnode = { eid: 0, k: K.block, stmts: nst, line: bnode.line, col: bnode.col };
         };
-        let func: Func = { k: K.func, params: names, ptypes: ptypes, ret: ret, body: bnode, line: ln, col: cl, defs: defs, label: "", ppos: ppos, arrow: false };
+        let func: Func = { eid: 0, k: K.func, params: names, ptypes: ptypes, ret: ret, body: bnode, line: ln, col: cl, defs: defs, label: "", ppos: ppos, arrow: false };
         if (fname == "") {
             res(func, body.pos)
         } else {
-            res({ k: K.decl, kind: "def", name: fname, typ: { k: K.tnone }, v: func, line: ln, col: cl, nline: nln, ncol: ncl }, body.pos)
+            res({ eid: 0, k: K.decl, kind: "def", name: fname, typ: { k: K.tnone }, v: func, line: ln, col: cl, nline: nln, ncol: ncl }, body.pos)
         }
     }
 };
@@ -1968,7 +1968,7 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
         // the stray token is parsed by whatever comes next.
         let one: [Node] = [];
         one += expect_err(toks, p, "'{'");
-        return res({ k: K.block, stmts: one, line: ln, col: cl }, p);
+        return res({ eid: 0, k: K.block, stmts: one, line: ln, col: cl }, p);
     };
     let pos = p + 1;  // skip '{'
     let stmts: [Node] = [];
@@ -1981,7 +1981,7 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
         if (is_punct(toks, pos, "}")) {
             go = false;
         } else if (tt(toks, pos) == K.eof) {
-            stmts += { k: K.err, msg: "unclosed '{' (no matching '}' before end of input)", line: ln, col: cl };
+            stmts += { eid: 0, k: K.err, msg: "unclosed '{' (no matching '}' before end of input)", line: ln, col: cl };
             go = false;
         } else {
             let s = parse_stmt(toks, pos);
@@ -1991,9 +1991,9 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
         };
     };
     if (last_semi && !stmt_diverges(stmts[len(stmts) - 1])) {
-        stmts += { k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
+        stmts += { eid: 0, k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
     }
-    res({ k: K.block, stmts: stmts, line: ln, col: cl }, skip_close(toks, pos, "}"))
+    res({ eid: 0, k: K.block, stmts: stmts, line: ln, col: cl }, skip_close(toks, pos, "}"))
 };
 
 // Expression parsing has first claim on else, calls, indexing, casts and
@@ -2055,22 +2055,22 @@ def parse_defer(toks: [Tok], p: long, clause: bool) -> Parsed {
     let block = is_punct(toks, pos, "{");
     let body = block ? parse_block(toks, pos) : parse_expr(toks, pos);
     if (clause) {
-        return res({ k: K.err, msg: "'defer' belongs in a block, not a for clause", line: ln, col: cl }, body.pos);
+        return res({ eid: 0, k: K.err, msg: "'defer' belongs in a block, not a for clause", line: ln, col: cl }, body.pos);
     };
     if (body.node.k == K.err) { return body; };
     if (!block && body.node.k != K.call) {
-        return res({ k: K.err, msg: "'defer' needs a call or a block", line: ln, col: cl }, body.pos);
+        return res({ eid: 0, k: K.err, msg: "'defer' needs a call or a block", line: ln, col: cl }, body.pos);
     };
     let checked = cleanup.cleanup_jump(body.node, len(ploop_names), 0);
     if (checked.k == K.err) { return res(checked, body.pos); };
-    res({ k: K.un, op: "defer", e: checked, line: ln, col: cl }, body.pos)
+    res({ eid: 0, k: K.un, op: "defer", e: checked, line: ln, col: cl }, body.pos)
 };
 
 def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
     if (is_kw(toks, p, "defer")) { parse_defer(toks, p, clause) }
     else if (is_punct(toks, p, ";")) {
         // An empty statement; the caller steps over the `;`.
-        res({ k: K.void, line: tline(toks, p), col: tcol(toks, p) }, p)
+        res({ eid: 0, k: K.void, line: tline(toks, p), col: tcol(toks, p) }, p)
     }
     else if (target_is_kernel() && tt(toks, p) == K.id && tv(toks, p) == "irq" && tt(toks, p + 1) == K.num) { parse_irq_def(toks, p) }
     else if (is_kw(toks, p, "let")) { parse_decl(toks, p) }
@@ -2079,7 +2079,7 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
         let parsed = parse_typedef(toks, p + 1);
         if (parsed.node.k == K.err) { return parsed; };
         let td = parsed.node as TypeDef;
-        res({ k: K.typedef, name: td.name, typ: { k: K.tdistinct, of: td.typ }, line: td.line, col: td.col }, parsed.pos)
+        res({ eid: 0, k: K.typedef, name: td.name, typ: { k: K.tdistinct, of: td.typ }, line: td.line, col: td.col }, parsed.pos)
     }
     else if (is_typedef_start(toks, p)) { parse_typedef(toks, p) }
     else if (is_kw(toks, p, "def") && (tt(toks, p + 1) == K.id || method_start(toks, p))) {
@@ -2096,7 +2096,7 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
         // is an ordinary identifier now, so without this the error is
         // "undefined variable 'native'" followed by "expected ';', got 'def'"
         // -- two errors that never mention the spelling that works.
-        let bad: Node = { k: K.err, msg: "'native def' is 'ndef' now: write 'ndef name(...) -> T;'", line: tline(toks, p), col: tcol(toks, p) };
+        let bad: Node = { eid: 0, k: K.err, msg: "'native def' is 'ndef' now: write 'ndef name(...) -> T;'", line: tline(toks, p), col: tcol(toks, p) };
         res(bad, p + 2)
     }
     else if (is_kw(toks, p, "ndef")) {
@@ -2110,7 +2110,7 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
         let cl = tcol(toks, p);
         let body = parse_block(toks, p + 1);
         let args: [Node] = [body.node];
-        res({ k: K.call, callee: { k: K.id, v: tv(toks, p) + "$", line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, body.pos)
+        res({ eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: tv(toks, p) + "$", line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, body.pos)
     }
     else if (is_kw(toks, p, "break") || is_kw(toks, p, "continue")) {
         let kind = 0;
@@ -2122,7 +2122,7 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
             pos = pos + 1;
         };
         label = loop_resolve(label);
-        res({ k: kind, v: label, line: tline(toks, p), col: tcol(toks, p) }, pos)
+        res({ eid: 0, k: kind, v: label, line: tline(toks, p), col: tcol(toks, p) }, pos)
     }
     else if (is_kw(toks, p, "return")) {
         // A return value can start on the next line. Only a statement
@@ -2132,10 +2132,10 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
             next.v in ["let", "const", "ndef", "return", "defer", "break", "continue"]) ||
             is_typedef_start(toks, p + 1));
         if (bare || is_punct(toks, p + 1, ";") || is_punct(toks, p + 1, "}") || next.t == K.eof) {
-            res({ k: K.ret, e: { k: K.void, line: tline(toks, p), col: tcol(toks, p) }, line: tline(toks, p), col: tcol(toks, p) }, p + 1)
+            res({ eid: 0, k: K.ret, e: { eid: 0, k: K.void, line: tline(toks, p), col: tcol(toks, p) }, line: tline(toks, p), col: tcol(toks, p) }, p + 1)
         } else {
             let e = parse_expr(toks, p + 1);
-            res({ k: K.ret, e: e.node, line: tline(toks, p), col: tcol(toks, p) }, e.pos)
+            res({ eid: 0, k: K.ret, e: e.node, line: tline(toks, p), col: tcol(toks, p) }, e.pos)
         }
     } else {
         let e = parse_expr(toks, p);
@@ -2175,9 +2175,9 @@ def parse_conversion_decl(toks: [Tok], p: long) -> Parsed {
     if (tt(toks, at) != K.id) {
         return res(expect_err(toks, at, "a converter def name"), sync_stmt(toks, at));
     };
-    let fn: Node = { k: K.id, v: tv(toks, at), line: tline(toks, at), col: tcol(toks, at) };
+    let fn: Node = { eid: 0, k: K.id, v: tv(toks, at), line: tline(toks, at), col: tcol(toks, at) };
     let sig: TFunc = { k: K.tfunc, args: [src.node], ret: topt_of(dst.node) };
-    res({ k: K.convdef, e: fn, typ: sig, line: tline(toks, p), col: tcol(toks, p) }, at + 1)
+    res({ eid: 0, k: K.convdef, e: fn, typ: sig, line: tline(toks, p), col: tcol(toks, p) }, at + 1)
 };
 
 // `type Name = T;` -- a type alias (`type` is a keyword only here, so it
@@ -2192,7 +2192,7 @@ def parse_typedef(toks: [Tok], p: long) -> Parsed {
     if (te.k == K.err) {
         res(te, sync_stmt(toks, r.pos))
     } else {
-        res({ k: K.typedef, name: tv(toks, p + 1), typ: r.node, line: tline(toks, p), col: tcol(toks, p) }, r.pos)
+        res({ eid: 0, k: K.typedef, name: tv(toks, p + 1), typ: r.node, line: tline(toks, p), col: tcol(toks, p) }, r.pos)
     }
 };
 
@@ -2218,7 +2218,7 @@ def parse_stmt_opassign(toks: [Tok], p: long, tgt: Node, epos: long) -> Parsed {
     let rhs = parse_expr(toks, epos + 1);
     // Every compound op is `X=`, so the binary op is all but its last
     // character (`>>>=` is `>>>`).
-    res({ k: K.opassign, op: (op[0:len(op) - 1]), tgt: tgt, v: rhs.node, line: tline(toks, epos), col: tcol(toks, epos) }, rhs.pos)
+    res({ eid: 0, k: K.opassign, op: (op[0:len(op) - 1]), tgt: tgt, v: rhs.node, line: tline(toks, epos), col: tcol(toks, epos) }, rhs.pos)
 };
 
 // Parse the value once, then construct the assignment for the target's shape.
@@ -2228,21 +2228,21 @@ def parse_stmt_assign(toks: [Tok], p: long, tgt: Node, epos: long) -> Parsed {
     let cl = tcol(toks, p);
     if (tgt.k == K.index) {
         let index = tgt as Index;
-        return res({k: K.idxassign, arr: index.arr, idx: index.idx, v: rhs.node, line: ln, col: cl}, rhs.pos);
+        return res({eid: 0, k: K.idxassign, arr: index.arr, idx: index.idx, v: rhs.node, line: ln, col: cl}, rhs.pos);
     } else if (tgt.k == K.dot) {
         let dot = tgt as Dot;
-        return res({k: K.dotassign, obj: dot.obj, key: dot.key, v: rhs.node, line: ln, col: cl, nline: dot.nline, ncol: dot.ncol}, rhs.pos);
+        return res({eid: 0, k: K.dotassign, obj: dot.obj, key: dot.key, v: rhs.node, line: ln, col: cl, nline: dot.nline, ncol: dot.ncol}, rhs.pos);
     } else if (tgt.k == K.deref) {
         let ptr = tgt as Wrap;
-        return res({k: K.store, p: ptr.e, v: rhs.node, line: ln, col: cl}, rhs.pos);
+        return res({eid: 0, k: K.store, p: ptr.e, v: rhs.node, line: ln, col: cl}, rhs.pos);
     } else if (tgt.k == K.slice) {
         let slice = tgt as Slice;
-        return res({k: K.sliceassign, arr: slice.arr, lo: slice.lo, hi: slice.hi, v: rhs.node, line: ln, col: cl}, rhs.pos);
+        return res({eid: 0, k: K.sliceassign, arr: slice.arr, lo: slice.lo, hi: slice.hi, v: rhs.node, line: ln, col: cl}, rhs.pos);
     } else if (tgt.k == K.id) {
         let id = tgt as Leaf;
-        return res({k: K.assign, name: id.v, v: rhs.node, line: ln, col: cl}, rhs.pos);
+        return res({eid: 0, k: K.assign, name: id.v, v: rhs.node, line: ln, col: cl}, rhs.pos);
     } else if (tgt.k == K.err) { return res(tgt, rhs.pos); };
-    res({k: K.err, msg: "cannot assign to this expression", line: ln, col: cl}, rhs.pos)
+    res({eid: 0, k: K.err, msg: "cannot assign to this expression", line: ln, col: cl}, rhs.pos)
 };
 
 def parse_decl(toks: [Tok], p: long) -> Parsed {
@@ -2271,14 +2271,14 @@ def parse_decl(toks: [Tok], p: long) -> Parsed {
         if (te.k == K.err) {
             // The name stays bound (untyped), so its later uses do not
             // pile up "undefined" errors behind this one.
-            return res({ k: K.decl, kind: kind, name: name, typ: { k: K.tnone }, v: te, line: ln, col: cl, nline: nln, ncol: ncl }, sync_stmt(toks, pos));
+            return res({ eid: 0, k: K.decl, kind: kind, name: name, typ: { k: K.tnone }, v: te, line: ln, col: cl, nline: nln, ncol: ncl }, sync_stmt(toks, pos));
         };
     };
     if (!is_op(toks, pos, "=")) {
-        return res({ k: K.decl, kind: kind, name: name, typ: { k: K.tnone }, v: expect_err(toks, pos, "'='"), line: ln, col: cl, nline: nln, ncol: ncl }, sync_stmt(toks, pos));
+        return res({ eid: 0, k: K.decl, kind: kind, name: name, typ: { k: K.tnone }, v: expect_err(toks, pos, "'='"), line: ln, col: cl, nline: nln, ncol: ncl }, sync_stmt(toks, pos));
     };
     let e = parse_expr(toks, pos + 1);
-    res({ k: K.decl, kind: kind, name: name, typ: typ, v: e.node, line: ln, col: cl, nline: nln, ncol: ncl }, e.pos)
+    res({ eid: 0, k: K.decl, kind: kind, name: name, typ: typ, v: e.node, line: ln, col: cl, nline: nln, ncol: ncl }, e.pos)
 };
 
 // Past a broken statement: to the next `;` or the `}` closing the
@@ -2321,7 +2321,7 @@ def parse_if(toks: [Tok], p: long) -> Parsed {
     let cond = parse_expr(toks, p + 1);
     let then_b = parse_block(toks, cond.pos);
     let pos = then_b.pos;
-    let else_b: Node = { k: K.void, line: ln, col: cl };
+    let else_b: Node = { eid: 0, k: K.void, line: ln, col: cl };
     let has_else = false;
     // The optional else branch updates the AST bookkeeping.
     if (is_kw(toks, pos, "else")) {
@@ -2336,7 +2336,7 @@ def parse_if(toks: [Tok], p: long) -> Parsed {
         };
         has_else = true;
     };
-    res({ k: K.kw_if, cond: cond.node, then: then_b.node, els: else_b, has_else: has_else, line: ln, col: cl }, pos)
+    res({ eid: 0, k: K.kw_if, cond: cond.node, then: then_b.node, els: else_b, has_else: has_else, line: ln, col: cl }, pos)
 };
 
 def parse_if_let(toks: [Tok], p: long) -> Parsed {
@@ -2346,12 +2346,12 @@ def parse_if_let(toks: [Tok], p: long) -> Parsed {
     let pr = parse_pattern(toks, p + 2, tmp);
     let pos = pr.pos;
     if (!is_op(toks, pos, "=")) {
-        return res({ k: K.err, msg: "expected '=' after the pattern of 'if let', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) }, pos);
+        return res({ eid: 0, k: K.err, msg: "expected '=' after the pattern of 'if let', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) }, pos);
     };
     let subj = parse_expr(toks, pos + 1);
     let then_b = parse_block(toks, subj.pos);
     pos = then_b.pos;
-    let else_b: Node = { k: K.void, line: ln, col: cl };
+    let else_b: Node = { eid: 0, k: K.void, line: ln, col: cl };
     let has_else = false;
     if (is_kw(toks, pos, "else")) {
         let eb = parse_block(toks, pos + 1);
@@ -2371,9 +2371,9 @@ def parse_if_let(toks: [Tok], p: long) -> Parsed {
         // (it may compute something), and an else can never run.
         stmts += then_b.node;
     } else {
-        stmts += { k: K.kw_if, cond: pr.test, then: { k: K.block, stmts: ts, line: ln, col: cl }, els: else_b, has_else: has_else, line: ln, col: cl };
+        stmts += { eid: 0, k: K.kw_if, cond: pr.test, then: { eid: 0, k: K.block, stmts: ts, line: ln, col: cl }, els: else_b, has_else: has_else, line: ln, col: cl };
     };
-    res({ k: K.block, stmts: stmts, line: ln, col: cl }, pos)
+    res({ eid: 0, k: K.block, stmts: stmts, line: ln, col: cl }, pos)
 };
 
 def parse_while(toks: [Tok], p: long) -> Parsed {
@@ -2381,7 +2381,7 @@ def parse_while(toks: [Tok], p: long) -> Parsed {
     loop_push("");
     let body = parse_block(toks, cond.pos);
     loop_pop();
-    res({ k: K.kw_while, cond: cond.node, body: body.node, line: tline(toks, p), col: tcol(toks, p) }, body.pos)
+    res({ eid: 0, k: K.kw_while, cond: cond.node, body: body.node, line: tline(toks, p), col: tcol(toks, p) }, body.pos)
 };
 
 def parse_foreach(toks: [Tok], p: long) -> Parsed {
@@ -2403,7 +2403,7 @@ def parse_foreach(toks: [Tok], p: long) -> Parsed {
     loop_push(name);
     let body = parse_block(toks, it.pos + 1);  // skip ')'
     loop_pop();
-    res({ k: K.kw_foreach, name: name, iter: it.node, body: body.node, line: tline(toks, p), col: tcol(toks, p) }, body.pos)
+    res({ eid: 0, k: K.kw_foreach, name: name, iter: it.node, body: body.node, line: tline(toks, p), col: tcol(toks, p) }, body.pos)
 };
 
 def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
@@ -2421,13 +2421,13 @@ def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
             loop_push(name);
             let body = parse_block(toks, lo.pos);
             loop_pop();
-            return res({ k: K.kw_foreach, name: name, iter: lo.node, body: body.node, line: ln, col: cl }, body.pos);
+            return res({ eid: 0, k: K.kw_foreach, name: name, iter: lo.node, body: body.node, line: ln, col: cl }, body.pos);
         };
         let hi = parse_expr(toks, lo.pos + 1);
         loop_push(name);
         let body = parse_block(toks, hi.pos);
         loop_pop();
-        res({ k: K.forrange, name: name, lo: lo.node, hi: hi.node, body: body.node, line: ln, col: cl }, body.pos)
+        res({ eid: 0, k: K.forrange, name: name, lo: lo.node, hi: hi.node, body: body.node, line: ln, col: cl }, body.pos)
     } else {
         // C-style for
         // The init and step clauses are optional; only present clauses
@@ -2436,7 +2436,7 @@ def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
             return res(expect_err(toks, p + 1, "'(' or a loop variable after 'for'"), sync_stmt(toks, p + 1));
         };
         let pos = p + 2;  // skip 'for' '('
-        let init: Node = { k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
+        let init: Node = { eid: 0, k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
         if (!is_punct(toks, pos, ";")) {
             let ir = parse_stmt(toks, pos, true);
             init = ir.node;
@@ -2447,7 +2447,7 @@ def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
         };
         pos = pos + 1;  // ';'
         // No condition loops forever, as in C (a `return` leaves).
-        let cond: Node = { k: K.bool, v: "true", line: tline(toks, pos), col: tcol(toks, pos) };
+        let cond: Node = { eid: 0, k: K.bool, v: "true", line: tline(toks, pos), col: tcol(toks, pos) };
         if (!is_punct(toks, pos, ";")) {
             let cr = parse_expr(toks, pos);
             cond = cr.node;
@@ -2457,7 +2457,7 @@ def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
             return res(clause_err(toks, pos, cond, "';'"), sync_stmt(toks, p + 1));
         };
         pos = pos + 1;  // ';'
-        let step: Node = { k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
+        let step: Node = { eid: 0, k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
         if (!is_punct(toks, pos, ")")) {
             let sr = parse_stmt(toks, pos, true);
             step = sr.node;
@@ -2470,7 +2470,7 @@ def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
         loop_push("");
         let body = parse_block(toks, pos);
         loop_pop();
-        res({ k: K.kw_for, init: init, cond: cond, step: step, body: body.node, line: ln, col: cl }, body.pos)
+        res({ eid: 0, k: K.kw_for, init: init, cond: cond, step: step, body: body.node, line: ln, col: cl }, body.pos)
     }
 };
 
@@ -2491,7 +2491,7 @@ def parse_match_try(toks: [Tok], p: long) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
     let nt = tt(toks, p + 1);
-    let plain = { k: K.id, v: "match", line: ln, col: cl };
+    let plain = { eid: 0, k: K.id, v: "match", line: ln, col: cl };
     if (nt == K.op || nt == K.eof) {
         res(plain, p + 1)
     } else if (nt == K.punct && !is_punct(toks, p + 1, "(") && !is_punct(toks, p + 1, "[") && !is_punct(toks, p + 1, "{")) {
@@ -2512,7 +2512,7 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
     let thens: [Node] = [];
     let covers: [Type] = [];
     let nvals = 0;
-    let fallback: Node = { k: K.void, line: ln, col: cl };
+    let fallback: Node = { eid: 0, k: K.void, line: ln, col: cl };
     let has_wild = false;
     let pos = bpos + 1;
     let go = true;
@@ -2520,23 +2520,23 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
         if (is_punct(toks, pos, "}")) {
             go = false;
         } else if (tt(toks, pos) == K.eof) {
-            tests += { k: K.err, msg: "unclosed match (no '}' before end of input)", line: ln, col: cl };
-            thens += block1({ k: K.void, line: ln, col: cl }, ln, cl);
+            tests += { eid: 0, k: K.err, msg: "unclosed match (no '}' before end of input)", line: ln, col: cl };
+            thens += block1({ eid: 0, k: K.void, line: ln, col: cl }, ln, cl);
             go = false;
         } else {
             let pr = parse_pattern(toks, pos, tmp);
             pos = pr.pos;
-            let body: Node = { k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
+            let body: Node = { eid: 0, k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
             if (is_op(toks, pos, "=>")) {
                 let br = parse_arm_body(toks, pos + 1);
                 pos = br.pos;
                 body = br.node;
             } else {
-                body = { k: K.err, msg: "expected '=>' after a match pattern, got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
+                body = { eid: 0, k: K.err, msg: "expected '=>' after a match pattern, got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
                 go = false;
             };
             if (has_wild) {
-                fallback = { k: K.err, msg: "unreachable match arm after wildcard", line: pr.test.line, col: pr.test.col };
+                fallback = { eid: 0, k: K.err, msg: "unreachable match arm after wildcard", line: pr.test.line, col: pr.test.col };
             } else if (pr.wild) {
                 has_wild = true;
                 fallback = body;
@@ -2546,7 +2546,7 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
                 let ts: [Node] = [];
                 ts += pb;
                 ts += body;
-                thens += { k: K.block, stmts: ts, line: ln, col: cl };
+                thens += { eid: 0, k: K.block, stmts: ts, line: ln, col: cl };
                 let pc = pr.cover;
                 if (pc.k == K.tnone) { nvals++; } else { covers += pc; };
             };
@@ -2555,28 +2555,28 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
                     pos = pos + 1;
                 } else if (is_punct(toks, pos, "}")) {
                 } else {
-                    tests += { k: K.err, msg: "expected ',' or '}' after a match arm, got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
-                    thens += block1({ k: K.void, line: ln, col: cl }, ln, cl);
+                    tests += { eid: 0, k: K.err, msg: "expected ',' or '}' after a match arm, got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
+                    thens += block1({ eid: 0, k: K.void, line: ln, col: cl }, ln, cl);
                     go = false;
                 };
             };
         };
     };
-    let chain: Node = block1({ k: K.matchend, e: { k: K.id, v: tmp, line: ln, col: cl }, cover: covers, vals: nvals, line: ln, col: cl }, ln, cl);
+    let chain: Node = block1({ eid: 0, k: K.matchend, e: { eid: 0, k: K.id, v: tmp, line: ln, col: cl }, cover: covers, vals: nvals, line: ln, col: cl }, ln, cl);
     if (has_wild) {
         chain = block1(fallback, ln, cl);
     };
     let i = len(tests) - 1;
     while (i >= 0) {
-        chain = { k: K.kw_if, cond: tests[i], then: thens[i], els: chain, has_else: true, line: ln, col: cl };
+        chain = { eid: 0, k: K.kw_if, cond: tests[i], then: thens[i], els: chain, has_else: true, line: ln, col: cl };
         i = i - 1;
     };
     let stmts: [Node] = [];
-    stmts += { k: K.decl, kind: "let", name: tmp, typ: { k: K.tnone }, v: subj, line: ln, col: cl, nline: ln, ncol: cl };
+    stmts += { eid: 0, k: K.decl, kind: "let", name: tmp, typ: { k: K.tnone }, v: subj, line: ln, col: cl, nline: ln, ncol: cl };
     stmts += chain;
     let endp = pos;
     if (is_punct(toks, pos, "}")) { endp = pos + 1; };
-    res({ k: K.block, stmts: stmts, line: ln, col: cl }, endp)
+    res({ eid: 0, k: K.block, stmts: stmts, line: ln, col: cl }, endp)
 };
 
 // An arm is any expression; `{}` there is the empty block (void), not an
@@ -2584,7 +2584,7 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
 def parse_arm_body(toks: [Tok], p: long) -> Parsed {
     if (is_punct(toks, p, "{") && is_punct(toks, p + 1, "}")) {
         let none: [Node] = [];
-        res({ k: K.block, stmts: none, line: tline(toks, p), col: tcol(toks, p) }, p + 2)
+        res({ eid: 0, k: K.block, stmts: none, line: tline(toks, p), col: tcol(toks, p) }, p + 2)
     } else {
         parse_expr(toks, p)
     }
@@ -2595,7 +2595,7 @@ def pat_res(test: Node, binds: [Node], cover: Type, wild: bool, pos: long) -> Pa
 };
 
 def let_node(name: str, v: Node, ln: long, cl: long) -> Decl {
-    { k: K.decl, kind: "let", name: name, typ: { k: K.tnone }, v: v, line: ln, col: cl, nline: ln, ncol: cl }
+    { eid: 0, k: K.decl, kind: "let", name: name, typ: { k: K.tnone }, v: v, line: ln, col: cl, nline: ln, ncol: cl }
 };
 
 def parse_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
@@ -2603,14 +2603,14 @@ def parse_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
     let cl = tcol(toks, p);
     let t = tt(toks, p);
     let v = tv(toks, p);
-    let subj = { k: K.id, v: tmp, line: ln, col: cl };
+    let subj = { eid: 0, k: K.id, v: tmp, line: ln, col: cl };
     let nob: [Node] = [];
     if (t == K.id && v == "_") {
-        pat_res({ k: K.void, line: ln, col: cl }, nob, { k: K.tnone }, true, p + 1)
+        pat_res({ eid: 0, k: K.void, line: ln, col: cl }, nob, { k: K.tnone }, true, p + 1)
     } else if (t == K.id && v == "some" && is_punct(toks, p + 1, "(")) {
         parse_some_pattern(toks, p, tmp)
     } else if (t == K.id && v == "none") {
-        pat_res({ k: K.bin, op: "==", l: subj, r: { k: K.id, v: "none", line: ln, col: cl }, line: ln, col: cl }, nob, { k: K.tvoid }, false, p + 1)
+        pat_res({ eid: 0, k: K.bin, op: "==", l: subj, r: { eid: 0, k: K.id, v: "none", line: ln, col: cl }, line: ln, col: cl }, nob, { k: K.tvoid }, false, p + 1)
     } else if (t == K.id && v != "none") {
         parse_type_pattern(toks, p, tmp)
     } else if (is_punct(toks, p, "{")) {
@@ -2621,7 +2621,7 @@ def parse_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
         parse_value_pattern(toks, rp.node, rp.pos, tmp, ln, cl)
     } else {
         let ru = parse_unary(toks, p);
-        pat_res({ k: K.bin, op: "==", l: subj, r: ru.node, line: ln, col: cl }, nob, { k: K.tnone }, false, ru.pos)
+        pat_res({ eid: 0, k: K.bin, op: "==", l: subj, r: ru.node, line: ln, col: cl }, nob, { k: K.tnone }, false, ru.pos)
     }
 };
 
@@ -2632,34 +2632,34 @@ def parse_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
 def parse_some_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
-    let subj = { k: K.id, v: tmp, line: ln, col: cl };
+    let subj = { eid: 0, k: K.id, v: tmp, line: ln, col: cl };
     let cargs: [Node] = [];
     cargs += subj;
-    let test: Node = { k: K.call, callee: { k: K.id, v: "is_some", line: ln, col: cl }, args: cargs, names: no_arg_names, order: no_arg_order, line: ln, col: cl };
+    let test: Node = { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "is_some", line: ln, col: cl }, args: cargs, names: no_arg_names, order: no_arg_order, line: ln, col: cl };
     let binds: [Node] = [];
     let pos = p + 2;  // past `some` and `(`
     if (!is_punct(toks, pos, ")")) {
         if (tt(toks, pos) == K.id) {
             let uargs: [Node] = [];
             uargs += subj;
-            binds += let_node(tv(toks, pos), { k: K.call, callee: { k: K.id, v: "unwrap", line: ln, col: cl }, args: uargs, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, ln, cl);
+            binds += let_node(tv(toks, pos), { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "unwrap", line: ln, col: cl }, args: uargs, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, ln, cl);
             pos = pos + 1;
         } else {
-            binds += { k: K.err, msg: "expected a name to bind in 'some(', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
+            binds += { eid: 0, k: K.err, msg: "expected a name to bind in 'some(', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
             pos = pos + 1;
         };
         if (is_punct(toks, pos, ",")) {
             // One payload fits: name it once and skip the rest of the list,
             // so the ')' below closes the pattern instead of reporting a
             // second error on the same mistake.
-            binds += { k: K.err, msg: "'some' binds exactly one name", line: tline(toks, pos), col: tcol(toks, pos) };
+            binds += { eid: 0, k: K.err, msg: "'some' binds exactly one name", line: tline(toks, pos), col: tcol(toks, pos) };
             while (!is_punct(toks, pos, ")") && tt(toks, pos) != K.eof) { pos = pos + 1; };
         };
     };
     if (is_punct(toks, pos, ")")) {
         pos = pos + 1;
     } else {
-        binds += { k: K.err, msg: "expected ')' to close 'some(', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
+        binds += { eid: 0, k: K.err, msg: "expected ')' to close 'some(', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
     };
     // Its cover is the marker `unk`: a payload of any type, bound by the name.
     pat_res(test, binds, { k: K.tunk }, false, pos)
@@ -2671,7 +2671,7 @@ def parse_type_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
     let atom = parse_type_node(toks, p);
     let ty: Type = atom.node;
     let pos = atom.pos;
-    let subj = { k: K.id, v: tmp, line: ln, col: cl };
+    let subj = { eid: 0, k: K.id, v: tmp, line: ln, col: cl };
     let binds: [Node] = [];
     let bad = type_err(ty);
     if (bad.k == K.err) { return pat_res(bad, binds, { k: K.tnone }, false, pos); };
@@ -2686,24 +2686,24 @@ def parse_type_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
                 bname = tv(toks, pos + 1);
                 pos = pos + 2;
             };
-            let fread: Node = { k: K.dot, obj: { k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, key: fname, line: ln, col: cl, nline: ln, ncol: cl };
+            let fread: Node = { eid: 0, k: K.dot, obj: { eid: 0, k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, key: fname, line: ln, col: cl, nline: ln, ncol: cl };
             binds += let_node(bname, fread, ln, cl);
             if (is_punct(toks, pos, ",")) { pos = pos + 1; go = !is_punct(toks, pos, "}"); } else { go = false; };
         };
         if (is_punct(toks, pos, "}")) { pos = pos + 1; } else {
-            binds += { k: K.err, msg: "expected '}' to close the field list, got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
+            binds += { eid: 0, k: K.err, msg: "expected '}' to close the field list, got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
         };
     } else if (tt(toks, pos) == K.id) {
-        binds += let_node(tv(toks, pos), { k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, ln, cl);
+        binds += let_node(tv(toks, pos), { eid: 0, k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, ln, cl);
         pos = pos + 1;
     };
-    pat_res({ k: K.rectest, e: subj, typ: ty, line: ln, col: cl }, binds, ty, false, pos)
+    pat_res({ eid: 0, k: K.rectest, e: subj, typ: ty, line: ln, col: cl }, binds, ty, false, pos)
 };
 
 // A parsed value pattern: a record literal matches by its fields, any
 // other expression by equality. An identifier after it binds the subject.
 def parse_value_pattern(toks: [Tok], node: Node, pos: long, tmp: str, ln: long, cl: long) -> PatRes {
-    let subj = { k: K.id, v: tmp, line: ln, col: cl };
+    let subj = { eid: 0, k: K.id, v: tmp, line: ln, col: cl };
     let binds: [Node] = [];
     let k: long = node.k;
     if (k == K.rec) {
@@ -2711,18 +2711,18 @@ def parse_value_pattern(toks: [Tok], node: Node, pos: long, tmp: str, ln: long, 
         let keys: [str] = rec.keys;
         let vals: [Node] = rec.vals;
         let ty: Type = { k: K.tpat, names: keys };
-        let test: Node = { k: K.rectest, e: subj, typ: ty, line: ln, col: cl };
+        let test: Node = { eid: 0, k: K.rectest, e: subj, typ: ty, line: ln, col: cl };
         keys.foreach((key, i) => {
             if (key == "...") {
-                test = { k: K.err, msg: "'...' is not allowed in a match pattern", line: ln, col: cl };
+                test = { eid: 0, k: K.err, msg: "'...' is not allowed in a match pattern", line: ln, col: cl };
             } else {
-                let fread: Node = { k: K.dot, obj: { k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, key: key, line: ln, col: cl, nline: ln, ncol: cl };
-                test = { k: K.bin, op: "&&", l: test, r: { k: K.bin, op: "==", l: fread, r: vals[i], line: ln, col: cl }, line: ln, col: cl };
+                let fread: Node = { eid: 0, k: K.dot, obj: { eid: 0, k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, key: key, line: ln, col: cl, nline: ln, ncol: cl };
+                test = { eid: 0, k: K.bin, op: "&&", l: test, r: { eid: 0, k: K.bin, op: "==", l: fread, r: vals[i], line: ln, col: cl }, line: ln, col: cl };
             };
         });
         let np = pos;
         if (tt(toks, pos) == K.id) {
-            binds += let_node(tv(toks, pos), { k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, ln, cl);
+            binds += let_node(tv(toks, pos), { eid: 0, k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, ln, cl);
             np = pos + 1;
         };
         pat_res(test, binds, { k: K.tnone }, false, np)
@@ -2732,7 +2732,7 @@ def parse_value_pattern(toks: [Tok], node: Node, pos: long, tmp: str, ln: long, 
             binds += let_node(tv(toks, pos), subj, ln, cl);
             np = pos + 1;
         };
-        pat_res({ k: K.bin, op: "==", l: subj, r: node, line: ln, col: cl }, binds, { k: K.tnone }, false, np)
+        pat_res({ eid: 0, k: K.bin, op: "==", l: subj, r: node, line: ln, col: cl }, binds, { k: K.tnone }, false, np)
     }
 };
 
@@ -2765,7 +2765,7 @@ def parse_enum(toks: [Tok], p: long, stmts: [Node]) -> long {
         } else {
             seen += member;
             cases += { k: K.tname, name: member };
-            stmts += { k: K.typedef, name: member, typ: { k: K.tdistinct, of: payload.node }, line: tline(toks, pos), col: tcol(toks, pos) };
+            stmts += { eid: 0, k: K.typedef, name: member, typ: { k: K.tdistinct, of: payload.node }, line: tline(toks, pos), col: tcol(toks, pos) };
         };
         pos = payload.pos;
         if (is_punct(toks, pos, ",")) { pos++; }
@@ -2775,7 +2775,7 @@ def parse_enum(toks: [Tok], p: long, stmts: [Node]) -> long {
         };
         if (is_punct(toks, pos, "}")) { break; };
     };
-    stmts += { k: K.typedef, name: name, typ: { k: K.tunion, ts: cases }, line: tline(toks, p), col: tcol(toks, p) };
+    stmts += { eid: 0, k: K.typedef, name: name, typ: { k: K.tunion, ts: cases }, line: tline(toks, p), col: tcol(toks, p) };
     pos++;
     if (is_punct(toks, pos, ";")) { pos++; };
     pos
@@ -2826,7 +2826,7 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
                     if (os.k == K.decl) {
                         let odec = os as Decl;
                         if (co != ci && odec.name == cdec.name) {
-                            clash += { k: K.err, msg: "'" + cdec.name + "' is a ndef and is declared again at the top level (a ndef cannot share a name)", line: cdec.line, col: cdec.col };
+                            clash += { eid: 0, k: K.err, msg: "'" + cdec.name + "' is a ndef and is declared again at the top level (a ndef cannot share a name)", line: cdec.line, col: cdec.col };
                         };
                     };
                 });
@@ -2836,7 +2836,7 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
     let all: [Node] = [];
     all += clash;
     all += stmts;
-    { k: K.block, stmts: all, line: 1, col: 1 }
+    { eid: 0, k: K.block, stmts: all, line: 1, col: 1 }
 };
 
 

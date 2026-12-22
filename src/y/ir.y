@@ -179,3 +179,56 @@ def ir_render_all(ir: [long], txt: [str], locs: bool, fno: long) -> str {
     };
     join(out, "\n")
 };
+
+// Offsets include the form word. Memory operands always read their
+// addressing registers, even when the referenced storage is write-only.
+def ir_op_off(f: long, i: long) -> long { ir_form(f).offsets[i] }
+def ir_op_kind(f: long, i: long) -> long { ir_form(f).kinds[i] }
+
+def ir_reads_reg(body: [long], at: long, reg: long) -> bool {
+    let f = body[at];
+    if f >= IR_LABEL { return f == IR_TEXT }
+    let form = ir_form(f);
+    if (form.implicit & (1 << reg)) != 0 { return true }
+    for i in 0..len(form.kinds) {
+        let p = at + form.offsets[i];
+        let k = form.kinds[i];
+        if k == O_MEM || k == O_MEM0 {
+            if body[p] == reg || body[p + 1] == reg { return true }
+        } else if (k == O_REG || k == O_IND) && form.access[i] != "w" && body[p + 1] != 128 && body[p] == reg {
+            return true
+        }
+    }
+    false
+}
+
+def ir_self_xor(body: [long], at: long, reg: long) -> bool {
+    if body[at] != F_XOR_R_R { return false }
+    let a = at + ir_op_off(F_XOR_R_R, 0);
+    let b = at + ir_op_off(F_XOR_R_R, 1);
+    body[a] == reg && body[b] == reg && body[a + 1] == body[b + 1] && (body[b + 1] == 32 || body[b + 1] == 64)
+}
+
+def ir_writes_reg_full(body: [long], at: long, reg: long) -> bool {
+    let f = body[at];
+    if f >= IR_LABEL { return false }
+    if f == F_XOR_R_R { return ir_self_xor(body, at, reg) }
+    let form = ir_form(f);
+    for i in 0..len(form.kinds) {
+        if form.kinds[i] != O_REG || form.access[i] != "w" { continue }
+        let p = at + form.offsets[i];
+        if body[p] == reg && (body[p + 1] == 32 || body[p + 1] == 64) { return true }
+    }
+    false
+}
+
+def ir_kills_reg(body: [long], at: long, reg: long) -> bool {
+    ir_writes_reg_full(body, at, reg) && (body[at] == F_XOR_R_R || !ir_reads_reg(body, at, reg))
+}
+
+def ir_kills_flags(f: long) -> bool { f < IR_LABEL && ir_form(f).flags == "fs" }
+def ir_reads_flags(f: long) -> bool {
+    if f >= IR_LABEL { return f != IR_LOC }
+    let flags = ir_form(f).flags;
+    flags == "fu" || flags == "fb" || flags == "fc"
+}

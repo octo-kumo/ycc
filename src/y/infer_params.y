@@ -98,7 +98,7 @@ def infer_missing(fn: Func) -> bool {
     !fn.arrow && fn.ptypes.some((t) => t.k == K.tnone)
 };
 
-def infer_collect(n: Node, ix: NameIx, defs: [InferFunc]) -> void {
+def infer_collect(n: Node) -> void {
     if (n.k == K.func) {
         let fn = n as Func;
         if (infer_missing(fn)) {
@@ -107,7 +107,9 @@ def infer_collect(n: Node, ix: NameIx, defs: [InferFunc]) -> void {
             infer_apply(fn, hints);
         };
     };
-    node_each_child(n, (child: Node) => infer_collect(child, ix, defs));
+};
+
+def infer_decl(n: Node, ix: NameIx, defs: [InferFunc]) -> void {
     if (n.k == K.decl) {
         let d = n as Decl;
         if (d.kind == "def" && d.v.k == K.func) {
@@ -145,15 +147,16 @@ def infer_calls(n: Node, ix: NameIx, defs: [InferFunc]) -> void {
             };
         };
     };
-    node_each_child(n, (child: Node) => infer_calls(child, ix, defs));
+
 };
 
 def infer_program(ast: Block) -> Block {
     let ix = parser.nameix_new(16);
     let defs: [InferFunc] = [];
-    foreach (n in ast.stmts) { infer_collect(n, ix, defs); };
+    node_walk(ast, (n: Node) => { infer_collect(n); true });
+    node_walk(ast, (n: Node) => { infer_decl(n, ix, defs); true });
     if (len(defs) > 0) {
-        foreach (n in ast.stmts) { infer_calls(n, ix, defs); };
+        node_walk(ast, (n: Node) => { infer_calls(n, ix, defs); true });
         foreach (d in defs) { infer_apply(d.fn, d.hints); };
     };
     ast

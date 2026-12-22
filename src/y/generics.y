@@ -42,7 +42,7 @@ def gen_scope(env: GenericEnv, t: Tok) -> str {
 };
 
 def gen_error(st: GenState, t: Tok, msg: str) -> void {
-    if (len(st.errors) == 0) { st.errors += { k: K.err, msg: msg, line: t.line, col: t.col }; };
+    if (len(st.errors) == 0) { st.errors += { eid: 0, k: K.err, msg: msg, line: t.line, col: t.col }; };
 };
 
 // Split a list only at its own commas. In this context >> and >>> close
@@ -194,7 +194,7 @@ def gen_argument(st: GenState, ts: [Tok], at: Tok) -> str {
         let bad = type_err(r.node);
         if (bad.k == K.err) { st.errors += bad; return ""; };
         if (r.pos != len(ts) - 1) { gen_error(st, ts[tclamp(ts, r.pos)], "expected a generic type argument"); return ""; };
-        st.aliases += { k: K.typedef, name: "$arg" + ix as str, typ: r.node, line: at.line, col: at.col };
+        st.aliases += { eid: 0, k: K.typedef, name: "$arg" + ix as str, typ: r.node, line: at.line, col: at.col };
     };
     (scope == "" ? "" : scope + ".") + "$arg" + ix as str
 };
@@ -408,7 +408,7 @@ def gen_inferred(st: GenState, d: GenTemplate, ts: [Tok], start: long, open: lon
 // A single ordinary declaration can provide either a function parameter
 // or a mapper result. Leave ambiguous names for overload resolution.
 def gen_named_function(ts: [Tok], name: str) -> Node {
-    let absent: Node = { k: K.void, line: 0, col: 0 };
+    let absent: Node = { eid: 0, k: K.void, line: 0, col: 0 };
     let start = -1;
     for i in 1..len(ts) - 2 {
         if ts[i].v != name || ts[i - 1].v != "def" || !is_punct(ts, i + 1, "(") { continue }
@@ -716,7 +716,7 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
             // Resolve both aliases in the same module as the specialization.
             let arg: Type = { k: K.tname, name: job.args[i].arg };
             let bound = d.bounds[i];
-            d.nodes += { k: K.typedef, name: "$bound" + job.name + ":" + d.params[i],
+            d.nodes += { eid: 0, k: K.typedef, name: "$bound" + job.name + ":" + d.params[i],
                 typ: { k: K.tfunc, args: [arg], ret: bound }, line: d.id.line, col: d.id.col }
         }
         d.nodes += gen_parse_decl(st, d, job.name, job.at, job.depth + 1, false);

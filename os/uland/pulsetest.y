@@ -49,7 +49,7 @@ def open_stream(path: str, rate: long, ch: long) -> snd.Stream? {
     let n = call(fd, snd.name_packet(1, "pulsetest"));
     let r = call(fd, snd.create_packet(2, rate, ch, "pulsetest"));
     if (a == none || n == none || r == none || be32(r!, 1) != 2 || len(r!) < 25) { net.close(fd); return none; };
-    let s: snd.Stream = { socket: peer, device: 0, chan: be32(r!, 11), avail: be32(r!, 21), tag: 3, ok: true, rate: rate, channels: ch };
+    let s: snd.Stream = { socket: some(fd), device: 0, chan: be32(r!, 11), avail: be32(r!, 21), tag: 3, ok: true, rate: rate, channels: ch };
     some(s)
 };
 

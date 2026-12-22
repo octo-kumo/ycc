@@ -2,6 +2,7 @@
 // A caller's region discharges ordinary allocations, including repeated ones;
 // heap blocks bypass it. Effects travel with Unit.fx in the std/package pack.
 import tags from "./tags.y";
+import facts from "./checked.y";
 import parser from "./parser.y";
 import types from "./types.y";
 import lint from "./lint.y";
@@ -19,8 +20,8 @@ const L_BAD = 60;
 type LifeFn = { name: str, bits: long, body: bool, params: [str] };
 type LifeCall = { name: str, args: [Node] };
 type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, heap: bool, process: bool, line: long, col: long, what: str };
-type LifeSt = { fns: [LifeFn], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, cur: long, loops: long, regions: long, heap: bool, process: bool, closed: bool };
-let life_state: LifeSt = { fns: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: false };
+type LifeSt = { cu: CheckedUnit, fns: [LifeFn], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, cur: long, loops: long, regions: long, heap: bool, process: bool, closed: bool };
+let life_state: LifeSt = { cu: facts.checked_new(0), fns: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: false };
 let life_init = 0;
 
 // Audited runtime assembly primitives. All other ndefs require a proof the
@@ -35,7 +36,7 @@ def life_asm_bits(label: str) -> long {
     else { L_UNKNOWN }
 };
 
-def life_type(node: Node) -> Type { types.unfold(types.heap_type(node.line, node.col, node.k)) };
+def life_type(st: LifeSt, node: Node) -> Type { types.unfold(facts.checked_type(st.cu, node)) };
 
 def life_ref(t: Type) -> bool {
     let k = t.k;
@@ -81,7 +82,7 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     fi
 };
 
-def life_lambda(node: Node) -> str { "$life" + node.line as str + ":" + node.col as str };
+def life_lambda(node: Node) -> str { "$life$" + node.eid as str };
 
 def life_callback(st: LifeSt, arg: Node, at: Node, repeated: bool) -> void {
     let old = st.loops;
@@ -94,7 +95,7 @@ def life_callback(st: LifeSt, arg: Node, at: Node, repeated: bool) -> void {
 // Array lowering passes elements/indexes to the callback using its declared
 // parameter types. Those calls may box or promote an argument per element.
 def life_callback_args(st: LifeSt, arg: Node, actual: [Type], at: Node) -> void {
-    let ft = life_type(arg);
+    let ft = life_type(st, arg);
     if (arg.k == K.func) {
         let f = arg as Func;
         ft = { k: K.tfunc, args: f.ptypes, ret: f.ret };
@@ -126,7 +127,7 @@ def life_loop(st: LifeSt, nodes: [Node]) -> void {
 }
 
 def life_walk(st: LifeSt, node: Node) -> void {
-    if (types.heap_alloc(node)) { life_alloc(st, node, "this implicit allocating conversion"); };
+    if (facts.checked_alloc(st.cu, node)) { life_alloc(st, node, "this implicit allocating conversion"); };
     let k = node.k;
     if (k == K.decl) {
         let d = node as Decl;
@@ -199,29 +200,29 @@ def life_walk(st: LifeSt, node: Node) -> void {
                 let u = node as Un;
                 if (u.op == "try" || u.op == "defer") { return; };
             };
-            if (life_ref(life_type(node))) { life_alloc(st, node, "this allocating expression"); };
+            if (life_ref(life_type(st, node))) { life_alloc(st, node, "this allocating expression"); };
             if (k == K.bin) {
                 let b = node as Bin;
-                if ((life_type(b.l).k == K.tbigint) != (life_type(b.r).k == K.tbigint)) { life_alloc(st, node, "this bigint promotion"); };
-                if (b.op == "in" && life_type(b.r).k == K.tstr) { life_alloc(st, node, "this string membership test"); };
+                if ((life_type(st, b.l).k == K.tbigint) != (life_type(st, b.r).k == K.tbigint)) { life_alloc(st, node, "this bigint promotion"); };
+                if (b.op == "in" && life_type(st, b.r).k == K.tstr) { life_alloc(st, node, "this string membership test"); };
             };
         } else if (k == K.incdec) {
             let a = node as IncDec;
-            if (life_type(a.tgt).k == K.tbigint) { life_alloc(st, node, "this bigint increment"); };
+            if (life_type(st, a.tgt).k == K.tbigint) { life_alloc(st, node, "this bigint increment"); };
         } else if (k == K.opassign) {
             let a = node as OpAssign;
-            let t = life_type(a.tgt);
+            let t = life_type(st, a.tgt);
             // Array buffers double their capacity: all obsolete buffers
             // together are bounded by the live capacity. They need no GC.
             if (life_ref(t) && t.k != K.tarr && t.k != K.tarrfix) { life_alloc(st, node, "this growing or copying assignment"); };
         } else if (k == K.idxassign) {
             let a = node as IdxAssign;
-            if (life_type(a.arr).k == K.tmap) { life_alloc(st, node, "this map insertion"); };
+            if (life_type(st, a.arr).k == K.tmap) { life_alloc(st, node, "this map insertion"); };
         } else if (k == K.index) {
             let a = node as Index;
-            if (life_type(a.arr).k == K.tmap) { life_alloc(st, node, "this map read's option box"); };
+            if (life_type(st, a.arr).k == K.tmap) { life_alloc(st, node, "this map read's option box"); };
         } else if (k == K.id) {
-            if (life_type(node).k == K.tfunc) {
+            if (life_type(st, node).k == K.tfunc) {
                 let l = node as Leaf;
                 st.values += l.v;
                 life_alloc(st, node, "this function value");
@@ -254,10 +255,10 @@ def life_call(st: LifeSt, c: Call) -> void {
     if (callee.k == K.dot) {
         let d = callee as Dot;
         life_walk(st, d.obj);
-        let t = life_type(d.obj);
+        let t = life_type(st, d.obj);
         if (t.k == K.tstr) {
             // Scalar string methods can hide work (KMP's failure array).
-            if (life_ref(life_type(c)) || d.key == "count" || d.key == "contains" || d.key == "index_of" || d.key == "last_index_of") {
+            if (life_ref(life_type(st, c)) || d.key == "count" || d.key == "contains" || d.key == "index_of" || d.key == "last_index_of") {
                 life_alloc(st, c, "the string method '" + d.key + "'");
             };
         } else if (t.k == K.tarr || t.k == K.tarrfix) {
@@ -265,12 +266,12 @@ def life_call(st: LifeSt, c: Call) -> void {
             if (d.key == "remove" && len(c.args) == 2) { life_alloc(st, c, "this removed array"); };
             // Callbacks can run once per element, even if the result is scalar.
             foreach (a in c.args) {
-                if (life_type(a).k == K.tfunc || a.k == K.func) {
+                if (life_type(st, a).k == K.tfunc || a.k == K.func) {
                     life_callback(st, a, c, true);
                     let elem = if (t.k == K.tarr) { let ar = t as TOf; ar.of } else { let ar = t as TFix; ar.of };
                     let actual: [Type] = [elem, { k: K.tlong }];
                     if (d.key == "sort" || d.key == "sorted") { actual = [elem, elem]; };
-                    if (d.key == "reduce" && len(c.args) > 1) { actual = [life_type(c.args[1]), elem]; };
+                    if (d.key == "reduce" && len(c.args) > 1) { actual = [life_type(st, c.args[1]), elem]; };
                     life_callback_args(st, a, actual, c);
                 };
             };
@@ -290,7 +291,7 @@ def life_call(st: LifeSt, c: Call) -> void {
         }
         else if (name == "lock" || (name == "join" && len(c.args) == 1)) {
             foreach (a in c.args) {
-                if (a.k == K.func || life_type(a).k == K.tfunc) { life_callback(st, a, c, false); };
+                if (a.k == K.func || life_type(st, a).k == K.tfunc) { life_callback(st, a, c, false); };
             };
         } else if (name == "jmp_at") { life_use(st, c, "", L_UNKNOWN, "this indirect jump"); }
         else if (name == "os_call" || name == "syscall") {
@@ -303,12 +304,12 @@ def life_call(st: LifeSt, c: Call) -> void {
             life_alloc(st, c, "the call to '" + name + "'");
         } else if (parser.output_name(name)) {
             foreach (a in c.args) {
-                let t = life_type(a);
+                let t = life_type(st, a);
                 if (types.output_alloc(name, t)) {
                     life_alloc(st, c, "this value's formatting");
                 };
             };
-        } else if (life_ref(life_type(c)) && name != "unwrap" && name != "opt$val" && name != "argv" && name != "ptr_from" && name != "push" && name != "prepend") {
+        } else if (life_ref(life_type(st, c)) && name != "unwrap" && name != "opt$val" && name != "argv" && name != "ptr_from" && name != "push" && name != "prepend") {
             life_alloc(st, c, "the call to '" + name + "'");
         };
     } else {
@@ -473,8 +474,8 @@ def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
     result
 };
 
-def life_analyze(origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
-    let st: LifeSt = { fns: [{ name: "", bits: 0, body: false, params: [] }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
+def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
+    let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [] }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
     life_init = 0;
     foreach (summary in import_inits) { life_init = life_init | life_decode_init(summary); };
     for i in 0..len(names) {

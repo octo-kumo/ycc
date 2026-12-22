@@ -876,6 +876,26 @@ def paint_example() -> void {
     fs.remove_all(dir);
 };
 
+def deep_chain() -> void {
+    let dir = yt.tmp_dir("chain");
+    let lines = ["def f0(x:long)->long { x }"];
+    for i in 1..8000 {
+        lines += "def f" + i as str + "(x:long)->long { f" + (i-1) as str + "(x) }"
+    }
+    for order in ["callee", "caller"] {
+        let file = dir + "/chain.y";
+        yt.write(file, join(lines, "\n") + "\nprintln(f7999(1))\n");
+        let c = yt.raw_cmd(["sh", "-c", "ulimit -s 8192 && exec " + yt.q(yc.YCC) + " check " + yt.q(file)]);
+        c.merge = true;
+        let r = yt.run(c);
+        yt.check("8 MiB stack " + order + " first", r.code == 0, yt.clip(r.out, 400));
+        let rev: [str] = [];
+        for i in 0..len(lines) { rev += lines[len(lines) - 1 - i] }
+        lines = rev
+    }
+    fs.remove_all(dir)
+}
+
 def cases() -> [yt.Case] {
     let s = "ycc";
     let cs: [yt.Case] = [];
@@ -903,6 +923,7 @@ def cases() -> [yt.Case] {
     // before the dump), and one with a MID-TOKEN block
     cs += yt.case_of(s, "meta dump", () => meta_dump(nat + "t197_meta_field_name_ok.y", "--emit=source dump of a meta file"));
     cs += yt.case_of(s, "mid-token dump", () => meta_dump(nat + "t200_meta_mid_token.y", "--emit=source dump of a mid-token meta file"));
+    cs += yt.case_of(s, "deep chain", deep_chain);
     cs += yt.case_of(s, "dumps", dump_stages);
     cs += yt.case_of(s, "dump CLI", dump_cli_errors);
     cs += yt.case_of(s, "meta targets", meta_targets);

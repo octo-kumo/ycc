@@ -26,7 +26,7 @@
         let name = parts[0];
         let typ = parts[1];
         out += "def rn_" + name + "(node: " + typ + ", st: RnSt) -> RnRes {\n";
-        let fields = "k: node.k, line: node.line, col: node.col";
+        let fields = "eid: node.eid, k: node.k, line: node.line, col: node.col";
         let state = "st";
         for i in 2..len(parts) {
             let field = parts[i];

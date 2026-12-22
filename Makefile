@@ -38,7 +38,7 @@ PACK = ./$(1) --std-pack $(2).pack && cat $(1) $(2).pack > $(2) && chmod 755 $(2
 # Each stub is src/y/packstub.y compiled by BIN itself; the std pack keeps the
 # last 16 bytes so self_pack and --std-pack are untouched. Only a compiler that
 # can --pack carries one (ycc, ynew, the rebless artifact).
-PACKSTUB = ./$(1) --target=linux --gc=never -o $(2).xstub src/y/packstub.y && ./$(1) --target=linux --arch=aarch64 --gc=never -o $(2).astub src/y/packstub.y && printf 'YCCSTB2!%08d' $$(stat -c%s $(2).xstub) > $(2).stub && cat $(2).xstub $(2).astub >> $(2).stub && ./$(1) --std-pack $(2).pack && n=$$(stat -c%s $(2).stub) && printf '%08dYCCSTUB1' $$n > $(2).stub.len && cat $(if $(3),$(3),$(1)) $(2).stub $(2).stub.len $(2).pack > $(2) && chmod 755 $(2) && rm -f $(2).pack $(2).stub $(2).stub.len $(2).xstub $(2).astub
+PACKSTUB = ./$(1) --target=linux --gc=never -o $(2).xstub src/y/packstub.y && ./$(1) --target=linux --arch=aarch64 --gc=never -o $(2).astub src/y/packstub.y && printf 'YCCSTB2!%08d' $$(stat -c%s $(2).xstub) > $(2).stub && cat $(2).xstub $(2).astub >> $(2).stub && ./$(1) --std-pack $(2).pack && n=$$(stat -c%s $(2).stub) && printf '%08dYCCSTUB1' $$n > $(2).stub.len && cat $(if $(3),$(3),$(1)) $(2).stub $(2).stub.len $(2).pack > $(2).next && chmod 755 $(2).next && mv -f $(2).next $(2) && rm -f $(2).pack $(2).stub $(2).stub.len $(2).xstub $(2).astub
 
 all: cycc
 
@@ -56,6 +56,17 @@ BOOT_LIBS = -l:libgc.so.1 -lm
 cycc: bootstrap/ycc.c $(BOOT_RUNTIME) $(BOOT_HEADERS)
 	$(GCC) $(BOOT_FLAGS) bootstrap/ycc.c $(BOOT_RUNTIME) $(BOOT_LIBS) -o cycc
 	@echo "cycc built from generated C ($$(stat -c%s cycc) bytes)"
+
+## clean-bootstrap-check build all generations from the committed archive offline
+.PHONY: clean-bootstrap-check
+ARCHIVE_REF ?= HEAD
+clean-bootstrap-check:
+	@set -eu; d=$$(mktemp -d -t ycc-clean.XXXXXXXX); trap 'rm -rf "$$d"' EXIT; \
+	  git archive --format=tar "$(ARCHIVE_REF)" > "$$d/source.tar"; \
+	  tar -xf "$$d/source.tar" -C "$$d"; \
+	  test ! -e "$$d/refs"; \
+	  $(MAKE) -C "$$d" BOOT=./cycc cycc ycc ynew </dev/null; \
+	  cmp "$$d/ycc" "$$d/ynew"
 
 ## c-bootstrap generate a hosted C compiler from Y (experimental, not the default)
 ## c-bootstrap-test compare the C backend's supported constructs with native Y

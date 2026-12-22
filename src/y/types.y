@@ -9,6 +9,7 @@
 
 // For its aliases Field, Node and Type.
 import tags from "./tags.y";
+import facts from "./checked.y";
 import dispatch from "./check_dispatch.y";
 import ktgt from "./target.y";
 import parser from "./parser.y";
@@ -1050,7 +1051,7 @@ def is_hash_key(t: Type) -> bool {
 // all -- an intrinsic, or a name the program links against from another unit.
 type Binding = { name: str, typ: Type, kind: str, fdepth: long, line: long, col: long };
 type Lookup = { typ: Type, kind: str, fdepth: long };
-type TcSt = { bindings: [Binding], errors: [Diag], ret: Type, self: Type, fdepth: long, loops: long, loop_fd: long };
+type TcSt = { cu: CheckedUnit, lower: {long => Node}, json: JsonSites, bindings: [Binding], errors: [Diag], ret: Type, self: Type, fdepth: long, loops: long, loop_fd: long };
 type TcRes = { typ: Type, st: TcSt };
 
 def tc_res(typ: Type, st: TcSt) -> TcRes {
@@ -1066,12 +1067,6 @@ let tc_ixn = 0;
 // `name.field` read is checked, which is not such a read.
 let tc_esc: [str] = [];
 let tc_dotbase = false;
-
-// Whether the program checked last has a `region { .. }` (escape.y skips the
-// walk that checks them when it has none).
-let tc_saw_region = false;
-
-def saw_region() -> bool { tc_saw_region };
 
 def escaped() -> [str] { tc_esc };
 
@@ -1284,7 +1279,7 @@ def formattable(t: Type) -> bool {
 };
 
 let tc_index: bool = false;
-let tc_heap: bool = false;
+
 
 // Registration and use share this predicate: extending `to` cannot change
 // the interpretation of a built-in pair (including aliases of that pair).
@@ -1428,12 +1423,13 @@ def typeof_conversion(st: TcSt, node: Narrow, original: Node) -> TcRes {
         if (checked) {
             foreach (c in tc_converters) {
                 if (!converter_type(r.typ, c.src) || !converter_type(node.typ, c.dst) || !converter_visible(c, node.line)) { continue; };
-                let callee: Node = { k: K.id, v: c.fn, line: node.line, col: node.col };
-                let call: Call = { k: K.call, callee: callee, args: [node.e], names: [], order: [], line: node.line, col: node.col };
-                lower_site(original, call);
+                let callee: Node = { eid: facts.fresh_eid(st.cu), k: K.id, v: c.fn, line: node.line, col: node.col };
+                let call: Call = { eid: original.eid, k: K.call, callee: callee, args: [node.e], names: [], order: [], line: node.line, col: node.col };
+                facts.checked_set_type(st.cu, callee, lookup(st.bindings, c.fn).typ);
+                lower_site(st, original, call);
                 mvis.import_use(node.line, c.module, c.member, c.line);
                 let result: Type = { k: K.topt, of: node.typ };
-                if (tc_heap) { tch_note(call, result); };
+
                 return tc_res(result, st);
             };
         };
@@ -1904,56 +1900,6 @@ def type_index_on() -> void {
 
 def type_index_off() -> void { tc_index = false };
 
-let tch_ix: NameIx = parser.nameix_new(2);
-let tch_typs: [Type] = [];
-let tch_alloc: [[long]] = [];
-
-def heap_index_on() -> void {
-    tc_heap = true;
-    tc_index = true;
-    tch_ix = parser.nameix_new(1024);
-    tch_typs = [];
-    // Not the position table: its buckets are sized for one file in an editor.
-    let none: [[long]] = [];
-    tci_bkts = none;
-};
-
-def heap_index_off() -> void {
-    tc_heap = false;
-    tc_index = false;
-};
-
-def tch_key(line: long, col: long, k: long) -> str {
-    ((line * 65536 + col) * 128 + k) as str
-};
-
-def tch_note(node: Node, t: Type) -> void {
-    let k = node.k;
-    if (k == K.call || k == K.bin || k == K.id || k == K.dot || k == K.index || k == K.un || k == K.narrow || k == K.cast || k == K.convert
-        || k == K.array || k == K.arrrep || k == K.str || k == K.num || k == K.bool || k == K.char || k == K.func) {
-        let key = tch_key(node.line, node.col, k);
-        if (parser.nameix_get(tch_ix, key) < 0) {
-            parser.nameix_put(tch_ix, key, len(tch_typs));
-            tch_typs += t;
-        };
-    };
-};
-
-// The type the checker gave the node of kind k at (line, col), or tunk().
-def heap_type(line: long, col: long, k: long) -> Type {
-    let i = parser.nameix_get(tch_ix, tch_key(line, col, k));
-    if (i < 0) { t_unk() } else { tch_typs[i] }
-};
-
-// A contextual conversion can allocate although its source is a plain word:
-// bigint promotion or primitive union boxing.
-def heap_alloc(node: Node) -> bool {
-    if (len(tch_alloc) == 0) { false } else {
-        let key = (node.line * 65536 + node.col) * 128 + node.k;
-        key in tch_alloc[key % 1021]
-    }
-};
-
 def alloc_conversion(got0: Type, want0: Type, literal: bool) -> bool {
     if (got0 == want0) { return false; };
     let got = unfold(got0);
@@ -1962,16 +1908,11 @@ def alloc_conversion(got0: Type, want0: Type, literal: bool) -> bool {
         || (!literal && want.k == K.tunion && is_boxable_type(got))
 };
 
-def heap_context(node: Node, got: Type, want: Type) -> void {
-    if (alloc_conversion(got, want, node.k == K.rec)) {
-        if (len(tch_alloc) == 0) {
-            for i in 0..1021 { let b: [long] = []; tch_alloc += b; };
-        };
-        let key = (node.line * 65536 + node.col) * 128 + node.k;
-        let b = tch_alloc[key % 1021];
-        if (!(key in b)) { b += key; };
-    };
-};
+def heap_context(st: TcSt, node: Node, got: Type, want: Type) -> void {
+    if alloc_conversion(got, want, node.k == K.rec) {
+        facts.checked_set_alloc(st.cu, node, unfold(want).k == K.tbigint ? 1 : 2)
+    }
+}
 
 def output_alloc(name: str, t: Type) -> bool {
     let k = unfold(t).k;
@@ -2009,7 +1950,7 @@ def tci_note_key(key: long, t: Type) -> void {
 // not a call. Measured: testing it inside made the call itself the cost, and
 // the call is per EXPRESSION, which is the checker's hottest path.
 def tci_note(node: Node, t: Type) -> void {
-    if (tc_heap) { tch_note(node, t) };
+
     if (len(tci_bkts) > 0) {
         if (node.line > 0 && node.col >= 0) {
             tci_note_key(node.line * 65536 + node.col, t);
@@ -2049,30 +1990,27 @@ def expr_type(line: long, col: long) -> Type {
 
 // The JSON inference pass records only expressions that need lowering.
 // The ordinary checker sees the resulting calls, never a dynamic Y type.
-type JsonSites = { value: Type, keys: NameIx, shapes: [Type] };
-let json_sites: JsonSites = { value: { k: K.tnone }, keys: parser.nameix_new(8), shapes: [] };
-
-def json_site(n: Node, shape: Type) -> void {
-    let key = n.line as str + ":" + n.col as str + ":" + n.k as str;
-    parser.nameix_put(json_sites.keys, key, len(json_sites.shapes));
-    json_sites.shapes += shape;
+type JsonSites = { value: Type, sites: [long], shapes: [Type] };
+def json_site(st: TcSt, n: Node, shape: Type) -> void {
+    if n.eid == 0 { return }
+    st.cu.json_shape[n.eid] = len(st.json.shapes);
+    st.json.shapes += shape;
 };
 
-def json_receiver(t: Type) -> bool {
-    json_sites.value.k != K.tnone && unfold(t).k == K.tunion && teq(t, json_sites.value)
+def json_receiver(st: TcSt, t: Type) -> bool {
+    st.json.value.k != K.tnone && unfold(t).k == K.tunion && teq(t, st.json.value)
 };
 
 def json_subscript(st: TcSt, index: Index) -> TcRes {
     let key = typeof_expr(st, index.idx);
-    json_site(index, key.typ);
-    tc_res(type_node({ k: K.topt, of: json_sites.value }), key.st)
+    json_site(st, index, key.typ);
+    tc_res(type_node({ k: K.topt, of: st.json.value }), key.st)
 };
 
-def json_infer(tree: Block, ext: [Sym], value: Type) -> JsonSites {
-    json_sites = { value: value, keys: parser.nameix_new(16), shapes: [] };
-    check_program(tree, ext);
-    let result = json_sites;
-    json_sites = { value: { k: K.tnone }, keys: parser.nameix_new(8), shapes: [] };
+def json_infer(tree: Block, ext: [Sym], value: Type, max_eid: long) -> JsonSites {
+    let cu = facts.checked_new(max_eid);
+    let result: JsonSites = { value, sites: cu.json_shape, shapes: [] };
+    check_tree(tree, ext, cu, result);
     result
 };
 
@@ -2082,6 +2020,7 @@ def typeof_expr(st: TcSt, node: Node) -> TcRes {
     let r = typeof_expr_go(st, node);
     nest--;
     let t: Type = r.typ;
+    facts.checked_set_type(st.cu, node, unfold(t));
     if (t.k == K.tref) {
         let out = tc_res(unfold(t), r.st);
         // the UNWRAPPED type: a tref is the checker's own recursive-alias
@@ -2155,6 +2094,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             }
         } else {
             let got = lookup(st.bindings, id.v);
+            facts.checked_set_type(st.cu, id, got.typ);
             if (got.kind == "") {
                 if (id.v == "none") {
                     // the empty option (type from context via unification)
@@ -2164,7 +2104,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
                     if sm.fn != "" && !sm.last {
                         let member = string_member(st, id.v, sm);
                         let chosen: Node = { ...id, v: member.name };
-                        lower_site(node, chosen);
+                        lower_site(st, node, chosen);
                         return tc_res(lookup(member.st.bindings, member.name).typ, member.st)
                     }
                     st = fail(st, "undefined variable '" + id.v + "'", id.line, id.col);
@@ -2227,6 +2167,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             let id = addr.e as Leaf;
             if (id.v != "self") {
                 let got = lookup(st.bindings, id.v);
+                facts.checked_set_type(st.cu, id, got.typ);
                 if (got.kind == "const") { tc_esc += id.v; };
                 if (got.kind == "") {
                     st = fail(st, "undefined variable '" + id.v + "'", addr.line, addr.col);
@@ -2252,6 +2193,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             if (arr.k == K.id) {
                 let id = arr as Leaf;
                 let got = lookup(st.bindings, id.v);
+                facts.checked_set_type(st.cu, id, got.typ);
                 if (got.kind == "") {
                     st = fail(st, "undefined variable '" + id.v + "'", addr.line, addr.col);
                     tc_res(t_unk(), st)
@@ -2263,6 +2205,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
                     st = r.st;
                     st = expect_type(st, r.typ, type_node({ k: K.tlong }), "array index", addr.line, addr.col);
                     let elem = arr_elem_of(got.typ);
+                    facts.checked_set_type(st.cu, index, elem);
                     tc_res(type_node({ k: K.tptr, to: elem }), st)
                 } else {
                     st = fail(st, "cannot index " + tstr(got.typ) + " (only arrays)", addr.line, addr.col);
@@ -2278,6 +2221,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
                     st = r.st;
                     st = expect_type(st, r.typ, type_node({ k: K.tlong }), "array index", addr.line, addr.col);
                     let elem = arr_elem_of(br.typ);
+                    facts.checked_set_type(st.cu, index, elem);
                     tc_res(type_node({ k: K.tptr, to: elem }), st)
                 } else {
                     st = fail(st, "cannot index " + tstr(br.typ) + " (only arrays)", addr.line, addr.col);
@@ -2619,9 +2563,9 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         let dkey = dot.key;
         tc_dotbase = dobj.k == K.id;
         let r = typeof_expr(st, dobj);
-        if (json_receiver(r.typ)) {
-            json_site(node, type_node({ k: K.tstr }));
-            return tc_res(type_node({ k: K.topt, of: json_sites.value }), r.st);
+        if (json_receiver(st, r.typ)) {
+            json_site(st, node, type_node({ k: K.tstr }));
+            return tc_res(type_node({ k: K.topt, of: st.json.value }), r.st);
         };
         typeof_field(r.st, r.typ, dkey, dot.line, dot.col)
     } else if (k == K.func) {
@@ -2648,10 +2592,11 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         if (index.arr.k == K.id) {
             let id = index.arr as Leaf;
             let got = lookup(st.bindings, id.v);
+            facts.checked_set_type(st.cu, id, got.typ);
             if (got.kind == "") {
                 st = fail(st, "undefined variable '" + id.v + "'", index.line, index.col);
                 tc_res(t_unk(), st)
-            } else if (json_receiver(got.typ)) {
+            } else if (json_receiver(st, got.typ)) {
                 json_subscript(st, index)
             } else if (unfold(got.typ).k == K.tarrfix || unfold(got.typ).k == K.tarr) {
                 st = check_visible(st, got, id.v, index.line, index.col);
@@ -2690,7 +2635,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             let barr = index.arr;
             let br = typeof_expr(st, barr);
             st = br.st;
-            if (json_receiver(br.typ)) { return json_subscript(st, index); };
+            if (json_receiver(st, br.typ)) { return json_subscript(st, index); };
             if (unfold(br.typ).k == K.tarrfix || unfold(br.typ).k == K.tarr) {
                 let ri = typeof_expr(st, index.idx);
                 st = ri.st;
@@ -2763,6 +2708,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         if (assign.obj.k == K.id) {
             let id = assign.obj as Leaf;
             let got = lookup(st.bindings, id.v);
+            facts.checked_set_type(st.cu, id, got.typ);
             if (got.kind == "") {
                 st = fail(st, "undefined variable '" + id.v + "'", assign.line, assign.col);
                 tc_res(t_unk(), st)
@@ -2820,6 +2766,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         if (assign.arr.k == K.id) {
             let id = assign.arr as Leaf;
             let got = lookup(st.bindings, id.v);
+            facts.checked_set_type(st.cu, id, got.typ);
             if (got.kind == "") {
                 st = fail(st, "undefined variable '" + id.v + "'", assign.line, assign.col);
                 tc_res(t_unk(), st)
@@ -2896,6 +2843,11 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             } else if (r0.typ.k == K.tname) {
                 tc_res(type_node({ k: K.tarr, of: t_unk() }), st)
             } else if (r0.typ.k != K.tunk && t_poisoned(r0.typ)) {
+                // An empty first row can contain a free type without errors.
+                // Later rows still need checking and their own expression facts.
+                if len(st.errors) == 0 {
+                    for i in 1..len(elems) { st = typeof_expr(st, elems[i]).st }
+                }
                 // A nested literal that already reported its own error: its
                 // type is [[<error>]], and checking later elements against it
                 // would only echo that error back. Report once, here.
@@ -3913,9 +3865,9 @@ def overload_value(st: TcSt, node: Node, want: Type, names: [str]) -> TcRes {
         return tc_res(t_unk(), fail(st, "no overload of '" + disp(id.v) + "' matches " + tstr(want), id.line, id.col))
     }
     if tc_index { tci_note(node, want) }
-    if tc_heap { tch_note(node, want) }
+    facts.checked_set_type(st.cu, node, want)
     let chosen: Node = { ...id, v: found };
-    lower_site(node, chosen);
+    lower_site(st, node, chosen);
     tc_res(want, st)
 }
 
@@ -3997,17 +3949,18 @@ def overload_select(st: TcSt, call: Call, original: Node, names: [str], actual: 
     let selected: Call = { ...call, callee: target, args: call.args[:] };
     let bound = argbind.bind_call(selected, chosen);
     if bound.k == K.err { return typeof_expr(st, bound) }
-    lower_site(original, bound);
+    lower_site(st, original, bound);
     let final_call = bound as Call;
+    facts.checked_set_type(st.cu, final_call.callee, ft);
     let func = ft as TFunc;
     if tc_index { tci_arguments(final_call, func.args) }
     for i in 0..len(func.args) {
         let arg = final_call.args[i];
         let want = func.args[i];
         let source = 0;
-        while source < len(call.args) && call.args[source] != arg { source++ }
+        while source < len(call.args) && call.args[source].eid != arg.eid { source++ }
         if source < len(actual) && actual[source].k != K.tnone {
-            heap_context(arg, actual[source], want)
+            heap_context(st, arg, actual[source], want)
         } else {
             let r = typeof_want(st, arg, want);
             st = expect_arg(r.st, r.typ, want, arg, "'" + disp(chosen) + "' arg " + i as str, arg.line, arg.col)
@@ -4158,7 +4111,7 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
         } else {
             let r = typeof_expr(st, args[0]);
             st = r.st;
-            heap_context(args[0], r.typ, elem);
+            heap_context(st, args[0], r.typ, elem);
             st = expect_value(st, r.typ, elem, args[0], what + " arg", node.line, node.col);
         };
         tc_res(type_node({ k: K.tlong }), st)
@@ -4173,7 +4126,7 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
             st = expect_type(st, ri.typ, type_node({ k: K.tlong }), what + " index", node.line, node.col);
             let rv = typeof_expr(st, args[1]);
             st = rv.st;
-            heap_context(args[1], rv.typ, elem);
+            heap_context(st, args[1], rv.typ, elem);
             st = expect_value(st, rv.typ, elem, args[1], what + " value", node.line, node.col);
         };
         tc_res(type_node({ k: K.tvoid }), st)
@@ -4208,7 +4161,7 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
         } else {
             let r = typeof_expr(st, args[0]);
             st = r.st;
-            heap_context(args[0], r.typ, elem);
+            heap_context(st, args[0], r.typ, elem);
             st = expect_value(st, r.typ, elem, args[0], what + " value", node.line, node.col);
         };
         tc_res(type_node({ k: K.tlong }), st)
@@ -4321,13 +4274,16 @@ def builtin_member(st: TcSt, name: str, label: str, args: [Type], t: Type) -> Bu
         // Unsigned absolute value is the identity.
         kind = "def";
         label = "";
-        body += { k: K.id, v: params[0], line: 0, col: 0 };
+        body += { eid: facts.fresh_eid(st.cu), k: K.id, v: params[0], line: 0, col: 0 };
+        facts.checked_set_type(st.cu, body[0], t);
         st = st_bind(st, params[0], t, "param", 0, 0)
     }
-    let fn: Func = { k: K.func, params, ptypes: args, ret: t, defs: [], ppos: [], arrow: false,
-        label, body: { k: K.block, stmts: body, line: 0, col: 0 }, line: 0, col: 0 };
-    builtin_decls += { k: K.decl, kind, name, typ: { k: K.tnone }, v: fn, nline: 0, ncol: 0, line: 0, col: 0 };
+    let fn: Func = { eid: facts.fresh_eid(st.cu), k: K.func, params, ptypes: args, ret: t, defs: [], ppos: [], arrow: false,
+        label, body: { eid: facts.fresh_eid(st.cu), k: K.block, stmts: body, line: 0, col: 0 }, line: 0, col: 0 };
+    builtin_decls += { eid: facts.fresh_eid(st.cu), k: K.decl, kind, name, typ: { k: K.tnone }, v: fn, nline: 0, ncol: 0, line: 0, col: 0 };
     let ft: Type = { k: K.tfunc, args, ret: t };
+    facts.checked_set_type(st.cu, fn, ft);
+    facts.checked_set_type(st.cu, fn.body, t);
     { st: st_bind(st, name, ft, "func", -1, -1), name }
 }
 
@@ -4366,7 +4322,7 @@ def typeof_numeric(st: TcSt, node: Call, original: Node, name: str, count: long)
             if (!tcompat(t, result)) {
                 st = expect_value(st, t, result, arg, name + " argument " + (i + 1) as str, arg.line, arg.col);
             };
-            if (result.k == K.tbigint) { heap_context(arg, t, result); };
+            if (result.k == K.tbigint) { heap_context(st, arg, t, result); };
         };
     };
     if len(st.errors) > before { return tc_res(result, st) }
@@ -4400,36 +4356,17 @@ def typeof_fixed(st: TcSt, node: Call, spec: BuiltinSpec) -> TcRes {
 // Casts out of Node can copy. Record checked replacements, then rebuild
 // only statements that contain them. All later passes see ordinary calls,
 // including nested calls in a receiver or in an argument.
-type LowerSite = { original: Node, replacement: Node };
-let lower_sites: { long => [LowerSite] } = {};
+// A replacement denotes the original expression. Keep its ID so
+// conversions recorded by the enclosing expression remain attached.
+def lower_site(st: TcSt, original: Node, replacement: Node) -> void {
+    if original.eid == 0 { return }
+    st.lower[original.eid] = replacement
+}
 
-def lower_site(original: Node, replacement: Node) -> void {
-    let site: LowerSite = { original: original, replacement: replacement };
-    let line = original.line;
-    let existing = lower_sites[line];
-    if (existing != none) {
-        let bucket = existing!;
-        bucket += site;
-    } else { lower_sites[line] = [site]; };
-};
-
-def lower_expr(n: Node) -> Node {
-    // Generated expressions and specializations can share a source span.
-    // Use the line only as a bucket; compare the original union by identity.
-    let line = n.line;
-    if (n.k == K.call || n.k == K.convert || n.k == K.id) {
-        let existing = lower_sites[line];
-        if (existing != none) {
-            let bucket = existing!;
-            let i = len(bucket) - 1;
-            while (i >= 0) {
-                if (bucket[i].original == n) { n = bucket[i].replacement; break; };
-                i--;
-            };
-        };
-    };
-    node_map_children(n, (child: Node) => lower_expr(child))
-};
+def lower_expr(st: TcSt, n: Node) -> Node {
+    if let some(r) = st.lower[n.eid] { n = r }
+    node_map_children(n, child => lower_expr(st, child))
+}
 
 type ReceiverMethod = { identity: str, key: str, name: str, module: str, line: long, own: bool };
 let tc_methods: [ReceiverMethod] = [];
@@ -4529,11 +4466,12 @@ def typeof_receiver(st: TcSt, node: Call, original: Node, dot: Dot, method: Rece
     args += node.args;
     let names: [str] = [];
     if (len(node.names) > 0) { names += ""; names += node.names; };
-    let callee: Node = { k: K.id, v: method.name, line: dot.nline, col: dot.ncol };
+    let callee: Node = { eid: facts.fresh_eid(st.cu), k: K.id, v: method.name, line: dot.nline, col: dot.ncol };
     let call: Call = { ...node, callee: callee, args: args, names: names };
     let bound = argbind.bind_call(call, method.name);
     if (bound.k == K.err) { return typeof_expr(st, bound); };
-    lower_site(original, bound);
+    lower_site(st, original, bound);
+    st.cu.method_target[original.eid] = method.name;
     if (tc_index) {
         let site = dot.nline * 65536 + dot.ncol;
         method_sites[site] = method.name;
@@ -4587,6 +4525,7 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
             cf = typeof_expr(st, ccal);
         };
         st = cf.st;
+        facts.checked_set_type(st.cu, ccal, cf.typ);
         if (tc_index && ccal.k == K.dot && !smeth) {
             let cdot = ccal as Dot;
             if (cdot.nline > 0 && cdot.ncol > 0) { tci_note_key(cdot.nline * 65536 + cdot.ncol, cf.typ); };
@@ -4624,10 +4563,10 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
         let name = id.v;
         if argbind.overloaded(name) { return overload_call(st, node, original, argbind.alternatives(name)) }
         let spec = builtin_spec(name);
-        if (json_sites.value.k != K.tnone && len(cargs) == 1 && name in ["json.encode", "json.stringify", "json.checked_stringify"]) {
+        if (st.json.value.k != K.tnone && len(cargs) == 1 && name in ["json.encode", "json.stringify", "json.checked_stringify"]) {
             let arg = typeof_expr(st, cargs[0]);
-            if (name == "json.encode" || !json_receiver(arg.typ)) { json_site(node, arg.typ); };
-            if (name == "json.encode") { return tc_res(json_sites.value, arg.st); };
+            if (name == "json.encode" || !json_receiver(st, arg.typ)) { json_site(st, node, arg.typ); };
+            if (name == "json.encode") { return tc_res(st.json.value, arg.st); };
             let got = lookup(arg.st.bindings, name);
             if (got.typ.k == K.tfunc) {
                 let fn = got.typ as TFunc;
@@ -4744,7 +4683,7 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                 }
             }
         } else if (name == "region$" || name == "heap$") {
-            if (name == "region$") { tc_saw_region = true; };
+            if (name == "region$") { st.cu.saw_region = true; };
             let br = typeof_expr(st, cargs[0]);
             st = br.st;
             tc_res(type_node({ k: K.tvoid }), st)
@@ -5036,10 +4975,10 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                         let args = cargs[:];
                         if len(args) == sm.nreq + 1 && sm.nreq < len(sm.params) {
                             let k = sm.params[sm.nreq].k == K.tlong ? K.num : K.str;
-                            args += { k, v: sm.dflt, line: node.line, col: node.col }
+                            args += { eid: facts.fresh_eid(st.cu), k, v: sm.dflt, line: node.line, col: node.col }
                         }
                         let call: Call = { ...node, callee: target, args };
-                        lower_site(original, call);
+                        lower_site(st, original, call);
                         return typeof_call_go(member.st, call, call)
                     }
                     fterr = "undefined function '" + disp(name) + "'";
@@ -5054,6 +4993,7 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                     fterr = "'" + disp(name) + "' is not a function";
                 };
             };
+            facts.checked_set_type(st.cu, callee, ft);
             if (fterr != "") {
                 st = fail(st, fterr, node.line, node.col);
                 tc_res(t_unk(), st)
@@ -5203,7 +5143,7 @@ def option_unsafe(n: Node, name: str, hidden: bool) -> bool {
 
 def option_present(st: TcSt, n: Node, name: str) -> Node {
     if (n.k == K.id && (n as Leaf).v == name) {
-        return { k: K.call, callee: { k: K.id, v: "unwrap", line: n.line, col: n.col },
+        return { eid: facts.fresh_eid(st.cu), k: K.call, callee: { eid: facts.fresh_eid(st.cu), k: K.id, v: "unwrap", line: n.line, col: n.col },
             args: [n], names: [], order: [], line: n.line, col: n.col };
     };
     if (n.k == K.call) {
@@ -5232,7 +5172,7 @@ def option_present(st: TcSt, n: Node, name: str) -> Node {
     node_map_children(n, (child: Node) => option_present(st, child, name))
 };
 
-let option_body: Node = { k: K.void, line: 0, col: 0 };
+let option_body: Node = { eid: 0, k: K.void, line: 0, col: 0 };
 
 def option_flow(st: TcSt, stmts: [Node], i: long) -> void {
     if (st.fdepth == 0 || stmts[i].k != K.kw_if) { return; };
@@ -5264,6 +5204,7 @@ def typeof_block(st: TcSt, node: Block) -> TcRes {
         st = r.st;
         last = r.typ;
     });
+    facts.checked_set_type(st.cu, node, last);
     tc_res(last, check_match_arms(st, bstmts))
 };
 
@@ -5281,6 +5222,7 @@ def typeof_block_want(st: TcSt, node: Block, want: Type) -> TcRes {
         st = rr.st;
         last = rr.typ;
     });
+    facts.checked_set_type(st.cu, node, last);
     tc_res(last, check_match_arms(st, bstmts))
 };
 
@@ -5291,7 +5233,8 @@ def typeof_block_want(st: TcSt, node: Block, want: Type) -> TcRes {
 // else is typeof_expr.
 def typeof_want(st: TcSt, node: Node, want: Type) -> TcRes {
     let r = typeof_want_go(st, node, want);
-    heap_context(node, r.typ, want);
+    facts.checked_set_type(st.cu, node, unfold(r.typ));
+    heap_context(st, node, r.typ, want);
     r
 };
 
@@ -5521,7 +5464,7 @@ def check_irq_def(st: TcSt, node: Decl, ret: Type) -> TcSt {
         };
         // The result is the annotation or the body's inferred type.
         let rt = f.ret;
-        if (rt.k == K.tnone) { rt = inferred_ret(f.line, f.col, f.ret); };
+        if (rt.k == K.tnone) { rt = facts.checked_ret(st.cu, f); };
         if (rt.k != K.tvoid) {
             st = fail(st, "an irq handler returns void", node.line, node.col);
         };
@@ -5651,50 +5594,6 @@ def ret_note(rl: TInfer, typ: Type, ret: Wrap) -> void {
 
 def return_fits(note: RetNote, want: Type) -> bool {
     tcompat(note.typ, want) || (note.value != none && integer_fits(note.value!, want))
-};
-
-let inf_keys: [long] = [];
-let inf_typs: [Type] = [];
-let inf_sites: [Type] = [];
-let inf_bkts: [[long]] = [];
-
-def inf_reset() -> void {
-    let keys: [long] = [];
-    let typs: [Type] = [];
-    let bkts: [[long]] = [];
-    for i in 0..1024 {
-        let b: [long] = [];
-        bkts += b;
-    };
-    inf_keys = keys;
-    inf_typs = typs;
-    inf_sites = [];
-    inf_bkts = bkts;
-};
-
-def set_inferred_ret(func: Func, ret: Type) -> void {
-    if (len(inf_bkts) == 0) { inf_reset(); };
-    let key = func.line * 65536 + func.col;
-    let bkt: [long] = inf_bkts[key % 1024];
-    // All instances of a generic share a source position. Each parsed
-    // function owns a distinct omitted annotation that survives lowering.
-    inf_sites += func.ret;
-    inf_keys += key;
-    inf_typs += ret;
-    bkt += len(inf_keys) - 1;
-};
-
-// The return type inferred for the def at (line, col); tnone for none.
-def inferred_ret(line: long, col: long, site?: Type) -> Type {
-    let found: Type = { k: K.tnone };
-    if (len(inf_bkts) > 0) {
-        let key = line * 65536 + col;
-        let bkt: [long] = inf_bkts[key % 1024];
-        for ix in bkt {
-            if inf_keys[ix] == key && (site == none || inf_sites[ix] == site!) { found = inf_typs[ix] }
-        }
-    };
-    found
 };
 
 def ret_inferred_hint(rt: Type) -> str {
@@ -5856,7 +5755,7 @@ def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: lo
             ft = type_node({ k: K.tfunc, args: args, ret: br });
             st = st_bind(st, name, ft, "func", nline, ncol);
             if (br.k != K.tunk) {
-                set_inferred_ret(func, br);
+                facts.checked_set_ret(st.cu, func, br);
             }
         }
         if (isnat) {
@@ -5873,6 +5772,7 @@ def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: lo
         st = st_self(st, saved_self);
         st = st_ret(st, saved_ret);
         if (ok) {
+            facts.checked_set_type(st.cu, func, ft);
             tc_res(ft, st)
         } else {
             // poison the binding so follow-on errors don't cascade weirdly
@@ -5910,29 +5810,27 @@ def retain_candidates(n: Node, candidates: {str => Candidate}) -> void {
 }
 
 def check_program(ast: Block, ext: [Sym]) -> [Diag] {
-    // Escape checking needs implicit conversions even with GC enabled:
-    // an explicit or automatic region must not free a boxed return value.
-    tch_alloc = [];
-    if (!tc_heap && len(tch_typs) > 0) {
-        tch_ix = parser.nameix_new(2);
-        tch_typs = [];
-    };
+    let numbered = facts.assign_eids(ast);
+    check_unit(numbered.ast, ext, numbered.max_eid).errors
+}
+
+def check_unit(ast: Block, ext: [Sym], max_eid: long) -> { errors: [Diag], checked: CheckedUnit } {
+    let cu = facts.checked_new(max_eid);
+    let json: JsonSites = { value: { k: K.tnone }, sites: [], shapes: [] };
+    let errors = check_tree(ast, ext, cu, json);
+    { errors, checked: cu }
+}
+
+def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites) -> [Diag] {
     builtin_decls = [];
     numeric_imports = {};
-    tc_saw_region = false;
-    // the inferred-return table is made when first written (inf_reset)
-    let nobkts: [[long]] = [];
-    inf_bkts = nobkts;
-    // Only when it is on: emptying the editor buckets on every compile of every
-    // program would be a cost paid for a feature no compiler run uses.
-    if (tc_index && !tc_heap) { tci_reset(); };
+    if tc_index { tci_reset() }
     tc_ixn = 0;
     let constants: {str => long} = {};
     tc_constants = constants;
     tc_esc = [];
     tc_methods = [];
     method_sites = {};
-    lower_sites = {};
     let method_errors: [Diag] = [];
     foreach (x in ext) { register_method(x.name, x.typ, 0, 0, method_errors); };
     // pass 1: collect top-level def signatures (allows mutual recursion).
@@ -5961,7 +5859,7 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
         }
     });
     // pass 2: check everything in order (depth 0 = top level)
-    let st: TcSt = { bindings: [], errors: [], ret: type_node({ k: K.tnone }), self: type_node({ k: K.tnone }), fdepth: 0, loops: 0, loop_fd: -1 };
+    let st: TcSt = { cu, json, lower: {}, bindings: [], errors: [], ret: type_node({ k: K.tnone }), self: type_node({ k: K.tnone }), fdepth: 0, loops: 0, loop_fd: -1 };
     // top-level defs are visible at top level
     let print_type: Type = type_node({ k: K.tfunc, args: [type_node({ k: K.tlong })], ret: type_node({ k: K.tvoid }) });
     // The intrinsics and the externs below have no position: the first two are the
@@ -6022,7 +5920,7 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
             else { kept += s; };
         };
         // The JSON pre-pass may return this same tree for the real check.
-        if (json_sites.value.k != K.tnone) { ast = { ...ast, stmts: kept }; }
+        if (st.json.value.k != K.tnone) { ast = { ...ast, stmts: kept }; }
         else { ast.stmts = kept; };
     };
     if (len(tc_converters) > 1) { st = converter_conflicts(st); };
@@ -6034,16 +5932,16 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
         let saved = st.errors;
         if trial { st = st_errors(st, []) }
         st = typeof_expr(st, stmt).st;
-        if (len(lower_sites) > 0) {
-            if (json_sites.value.k == K.tnone) { ast.stmts[i] = lower_expr(stmt); };
-            lower_sites = {};
+        if (len(st.lower) > 0) {
+            if (st.json.value.k == K.tnone) { ast.stmts[i] = lower_expr(st, stmt); };
+            st.lower = {};
         };
         if trial {
             candidates[(stmt as Decl).name] = { decl: ast.stmts[i], errors: st.errors, used: false };
             st = st_errors(st, saved)
         }
     };
-    if len(candidates) > 0 && json_sites.value.k == K.tnone {
+    if len(candidates) > 0 && st.json.value.k == K.tnone {
         for stmt in ast.stmts {
             if stmt.k != K.decl || !((stmt as Decl).name in candidates) { retain_candidates(stmt, candidates) }
         }
@@ -6060,6 +5958,7 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
         ast.stmts = kept
     }
     tc_final = st.bindings;
+    for b in st.bindings { if b.name != "" { cu.fn_types[b.name] = b.typ } }
     st.errors
 };
 
@@ -6103,13 +6002,13 @@ def def_sig(name: str, func: Func) -> Field {
 };
 
 export { builtin_definitions, is_num_kind, nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, ptr_math_kind, bind_type, bind_kind,
-    saw_region, pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype,
+    pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype,
     pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, filter_result,
     os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member,
     unfold, members, union_parts, try_parts, pat_members, lit_target, lit_elems_take, opt_wraps, t_mutex,
-    t_sem, tcanon, tsig, inferred_ret, str_sorted, rec_names, type_names, member_fields,
+    t_sem, tcanon, tsig, str_sorted, rec_names, type_names, member_fields,
     member_field_type, is_prim_type, is_boxable_type, box_field_name, str_method, fmt_spec, fmt_kind,
-    expr_type, type_index_on, type_index_off, heap_index_on, heap_index_off, heap_type, heap_alloc,
+    expr_type, type_index_on, type_index_off, check_unit,
     output_alloc, alloc_conversion, Sym, method_unit_set, note_identity, type_identity, method_at,
     method_choices, Diag, FmtSpec, JsonSites, StrMethod, TcSt, arr_elem_of, arr_plus_kind,
     converter_exports, disp, err_at, json_infer, sm_mk, t_unk, teq_fields, teq_list, teq_ordered,

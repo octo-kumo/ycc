@@ -607,7 +607,7 @@ def dump_ir(bodies: [[long]], btext: [[str]], labels: [str], opt: bool) -> void 
     print("# this listing uses ir.y's mnemonic renderer, not the packed numbers.\n");
     for i in 0..len(bodies) {
         let body = bodies[i];
-        if (opt) { body = optim.optimize(body, optim.goal()); };
+        if (opt) { body = optim.optimize_with(body, optim.policy_for(optim.opt_arch(), optim.goal())); };
         let txt: [str] = [];
         if (i < len(btext)) { txt = btext[i]; };
         let name = "?";

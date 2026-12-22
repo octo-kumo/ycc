@@ -26,7 +26,7 @@ const NATIVE_DISPATCH = [
     "incdec|incdec: IncDec|gen_incdec(st, incdec, false)",
     "opassign|assign: OpAssign|gen_opassign(st, assign, false)",
     "slice|slice: Slice|gen_slice(st, slice)",
-    "char|lit: Leaf|gen_lit(st, { k: K.num, v: lit.v, line: lit.line, col: lit.col })",
+    "char|lit: Leaf|gen_lit(st, { eid: 0, k: K.num, v: lit.v, line: lit.line, col: lit.col })",
     "rectest|test: Narrow|gen_rectest(st, test)",
     "cast convert|conversion: Narrow|gen_conversion(st, conversion)",
     "sliceassign|assign: SliceAssign|gen_sliceassign(st, assign)",

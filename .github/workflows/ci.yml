@@ -13,18 +13,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
       - name: Dependencies
         run: sudo apt-get update && sudo apt-get install -y gcc make libgc1 libgc-dev python3
-      - name: Bootstrap
-        run: tools/ci-bootstrap.sh
+      - name: Offline archive bootstrap
+        run: make clean-bootstrap-check
+      - name: Build from the tracked C seed
+        run: make cycc ycc ynew ytest </dev/null
       - name: Fast suites
-        run: make test BOOT="$BOOT" </dev/null
+        run: CYCC="$PWD/cycc" YCC="$PWD/ycc" YREF="$PWD/ynew" YPORT_SELF=0 make test-fast </dev/null
       - name: Package checks with the C seed and native compiler
         run: |
           CYCC="$PWD/cycc" YREF="$PWD/ynew" YCC="$PWD/ynew" timeout -k 5s 120s ./ytest -j4 pkg </dev/null
       - name: Independent native and web semantics
-        run: timeout -k 5s 120s make semantic-oracle BOOT="$BOOT" </dev/null
+        run: timeout -k 5s 120s make semantic-oracle </dev/null

@@ -235,7 +235,8 @@ incorrect or unsafe. For each, forking is the whole fix.
    |---|---|
    | `types.y` | `teq_unfolds`, `tcanon_named`, `inf_keys`/`inf_typs` |
    | `rename.y` | `rn_tref_ids`, `rn_tref_nodes`, `rn_reach_memo`, `rn_reach_n` |
-   | `native.y` | `tcode_refs`, `tdec_encs`, `tdec_refs`, `tdec_n`, `ty_sig_*`, `ush_nodes`/`ush_vals` |
+   | `unit_io.y` | `tcode_refs`, `tdec_encs`, `tdec_refs`, `tdec_n` |
+   | `native.y` | `ty_sig_*`, `ush_nodes`/`ush_vals` |
 
    Whether each is a harmless cache or a real cross-document leak is not
    established, and the emitter's record-hashing check (*two record types hash
@@ -692,8 +693,9 @@ return type rather than inventing one. `t018_reported` pins all of these beside
 the positions that must still answer nothing.
 
 **R4.2** Function hover shows the full signature: parameter names, parameter
-types, return type. The return type comes from `types.inferred_ret(line, col)`
-(`types.inferred_ret`), which is **already exported** and needs no compiler change.
+types, return type. The editor can query a checked signature through
+`types.expr_type` at an indexed use of the function. The compiler keeps
+inferred return types in the checked unit, keyed by expression ID.
 
 **R4.3** Types come from the checker's own inference, recorded as it runs
 (§9.2). The server never re-derives a type. A re-implemented resolver would be
@@ -767,9 +769,9 @@ the `.`, a `Call` at the `(` (the parser's `Call` site, `407-408`, `447`, `1649-
 > are the other half of R6.1 and are not claimed. Mixing the two would be worse
 > than offering neither, since the user reads the list as "these go here".
 >
-> `native.unit_iface` is the third table and is still not offered, and reading
+> `unit_io.unit_iface` is the third table and is still not offered, and reading
 > what it actually is is what settles it. It does not enumerate anything:
-> `pack_iface` (native.y 11315) packs `len(exports)`, then per export a
+> `pack_iface` (unit_codec.y) packs `len(exports)`, then per export a
 > name / label / type-code triple, then the parameter defaults — an
 > order-dependent blob built to be COMPARED for equality, which is what the std
 > pack and `build/obj` staleness use it for. Asking it for "the std unit exports"
@@ -823,8 +825,8 @@ with a bare `math.` and a bare `z.`, which do not parse.
 **R6.2** Global items need no compiler change and come from the compiler's own
 tables: `native.is_intrinsic_name` (`native.is_intrinsic_name`) for builtins —
 **delivered**, as `intrinsic_names()`; `types.str_method` (`types.str_method`)
-for the string methods — **delivered**, as `strm.y`; `native.unit_iface`
-(`native.unit_iface`) for std unit exports — **not**, see the status note above;
+for the string methods — **delivered**, as `strm.y`; `unit_io.unit_iface`
+(`unit_io.unit_iface`) for std unit exports — **not**, see the status note above;
 and `nr.pkgs` for package-qualified names — **not**, same reason. Local scope is
 the only part needing §9.2.
 
@@ -1111,8 +1113,7 @@ rejected: it made `mk` hover as `{ a: long, b: str }`, the record its *call*
 produces, which reads as though `mk` were that record.
 
 **A3 — the def sites.** A SECOND `parser.NameIx` beside the `types.tc_ix` that
-already indexes bindings, not a new container, and the packing is the one
-`inferred_ret` already keys its table by. `rename_program_x` is now a thin wrapper
+already indexes bindings. It packs source positions as `line * 65536 + col`. `rename_program_x` is now a thin wrapper
 returning `ast`, so `ycc.y`, `native.y` and `pkg.y` do not change.
 
 > **A3 has no consumer, and the reason is measured, not guessed.** The obvious one
@@ -1126,9 +1127,9 @@ returning `ast`, so `ycc.y`, `native.y` and `pkg.y` do not change.
 > is not dressed up as something it is not.
 
 **A2 — the expression types**, which is the whole of R4.1 and R6.1. The table is
-shaped exactly like `inferred_ret`'s — 1024 buckets, parallel key/type arrays,
-`line * 65536 + col` — because that table is read by `native.y` on every compile
-and the shape is therefore proven *at this scale in this codebase*.
+an optional editor index with parallel keys and types, bucketed by
+`line * 65536 + col`. Compilation uses dense IDs because multiple generic
+instances may share the same source position.
 `expr_type` returns `tunk()` when nothing is indexed, **not** `tnone`: `tnone` is
 a type a program can write, and a consumer must be able to tell "the checker says
 none" from "there is nothing here", or it prints a type the checker never gave it.
@@ -2112,7 +2113,7 @@ Reusable as-is, no compiler change:
 | `parser.parse_program(toks) -> Block` (`parser.parse_program`'s export list) | error-recovering; plants `err` nodes, syncs at `;` and `}` (`parser.sync_stmt`). |
 | `types.check_program(ast, ext) -> [Diag]` (`types.check_program`) | all errors at once, via the `tunk` poison (`types.t_unk`, `teq` `:224`). |
 | `lint.lint_unit(ast, ast3, ofile, fmods, wlevel, ogen) -> [Diag]` | all warnings, sorted and deduped. `ogen` is the meta pass's "this file has a block" flag, so `lint_meta_top` can warn about a top-level statement that runs twice. |
-| `types.inferred_ret(line, col)` (`types.inferred_ret`) | exported already; function return types free. |
+| `types.expr_type(line, col)` | Editor lookup of an indexed expression, including function signatures. |
 | `resolve.native_resolve_x(src, base_dir, …)` (`resolve.native_resolve_x`) | takes **text**; the unsaved-buffer seam. |
 | `resolve.origin_file` / `origin_at` | spliced line → file + line. |
 | `native.strip_ns` (`native.strip_ns`), `rename.rename_program_x` (`rename.rename_program_x`) | the pipeline, in order. |

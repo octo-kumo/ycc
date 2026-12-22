@@ -125,8 +125,10 @@ leave. Deferred actions run in reverse order before the enclosing block
 releases its memory.
 escape.y checks that nothing made in a region outlives it (per-def summaries,
 std's in the pack: `Unit.fx`) and wraps every loop body that passes in
-`region$auto`; with GC enabled an automatic arena past 32 MiB is handed to the
-collector (`y_region_spill`). Builds without a collector disable this fallback and keep
+`region$auto`. With GC enabled, the allocator hands an automatic arena to the
+collector (`y_region_spill`) once it reaches 32 MiB or before a single allocation
+needs a chunk larger than 4 MiB. The collector can then give that allocation
+its own mapping. Builds without a collector disable this fallback and keep
 reclaiming large turns. The loop region covers the condition and step,
 even with an empty body.
 

@@ -1,6 +1,8 @@
 // escape.y -- what may outlive a region.
 
+import graph from "./scc.y";
 import tags from "./tags.y";
+import facts from "./checked.y";
 import types from "./types.y";
 import parser from "./parser.y";
 
@@ -15,9 +17,10 @@ type Fx = { g: bool, p: long, r: long, a: bool, cp: long, why: str };
 // A def to summarise: its name, its function, its summary's index.
 type EDef = { name: str, func: Func, fx: long };
 type ESt = { mode: long, ix: NameIx, vs: [long], vc: [long], rd: [bool], again: bool, heap: long, lit: long, me: str, allp: long, fresh_write: bool,
-    g: bool, p: long, r: long, a: bool, cp: long, why: str, esc: bool, explicit: bool, errs: [Diag], calls: [long], pl: [bool], anon: long, rec: bool, nobox: bool };
+    g: bool, p: long, r: long, a: bool, cp: long, why: str, esc: bool, explicit: bool, errs: [Diag], pl: [bool], anon: long, rec: bool, nobox: bool };
 
 // The summaries by name: the defs of this unit and the externs it calls.
+let ex_cu = facts.checked_new(0);
 let ex_ix: NameIx = parser.nameix_new(2);
 let ex_fx: [Fx] = [];
 let ex_defs: [EDef] = [];
@@ -30,18 +33,8 @@ let ex_has_region = false;
 // The loops es_loop kept, and the def each is in.
 let ex_loops: [Node] = [];
 let ex_lme: [str] = [];
-// The summaries the last fx_of_def read (summarise's dependencies), and per
-// summary the def it belongs to (-1: an extern's).
-let ex_calls: [long] = [];
+// Definition owning a summary (-1 for an extern).
 let ex_dof: [long] = [];
-
-// The few types ety answers with, made once.
-let T_UNK: Type = { k: K.tunk };
-let T_LONG: Type = { k: K.tlong };
-let T_FLOAT: Type = { k: K.tfloat };
-let T_BOOL: Type = { k: K.tbool };
-let T_STR: Type = { k: K.tstr };
-let T_OPT: Type = { k: K.topt };
 
 def pbit(i: long) -> long {
     if (i < 14) { 8 << i } else { E_GLOB }
@@ -66,7 +59,7 @@ def fx_new() -> Fx { { g: false, p: 0, r: 0, a: false, cp: 0, why: "" } };
 
 def es_new(mode: long) -> ESt {
     { mode: mode, ix: parser.nameix_new(16), vs: [], vc: [], rd: [], again: false, heap: 0, lit: 0, me: "", allp: 0, fresh_write: false,
-        g: false, p: 0, r: 0, a: false, cp: 0, why: "", esc: false, explicit: false, errs: [], calls: [], pl: [], anon: 0, rec: false, nobox: false }
+        g: false, p: 0, r: 0, a: false, cp: 0, why: "", esc: false, explicit: false, errs: [], pl: [], anon: 0, rec: false, nobox: false }
 };
 
 // ── types: only "can a value of this type hold a reference" matters ──────
@@ -75,103 +68,6 @@ def es_new(mode: long) -> ESt {
 def plain(t: Type) -> bool {
     let k = types.unfold(t).k;
     k == K.tlong || k == K.tbool || k == K.tbyte || k == K.tfloat || k == K.tvoid || k == K.tint
-};
-
-def esc_field_of(t: Type, key: str) -> Type {
-    let u = types.unfold(t);
-    let found = T_UNK;
-    if (u.k == K.trec) {
-        found = types.member_field_type(u, key);
-    } else if (u.k == K.tunion) {
-        let ms = types.members(u);
-        let i = 0;
-        while (i < len(ms)) {
-            let ft = types.member_field_type(ms[i], key);
-            if (ft.k != K.tnone) { found = ft; i = len(ms); } else { i++; };
-        };
-    };
-    found
-};
-
-// The static type of a name, a member or element read, a dereference or a
-// call -- enough to tell a plain value; tunk where it does not know.
-def ety(node: Node) -> Type {
-    let k = node.k;
-    let unk = T_UNK;
-    if (k == K.id) {
-        let leaf = node as Leaf;
-        types.bind_type(leaf.v)
-    } else if (k == K.num) {
-        let leaf = node as Leaf;
-        if (index_of(leaf.v, ".") >= 0) { T_FLOAT } else { T_LONG }
-    } else if (k == K.dot) {
-        let dot = node as Dot;
-        let ot = types.unfold(self(dot.obj));
-        if (dot.key == "length" && (ot.k == K.tarr || ot.k == K.tarrfix || ot.k == K.tstr)) {
-            T_LONG
-        } else { esc_field_of(ot, dot.key) }
-    } else if (k == K.index) {
-        let ix = node as Index;
-        let at = types.unfold(self(ix.arr));
-        if (at.k == K.tarr) {
-            let a = at as TOf;
-            a.of
-        } else if (at.k == K.tarrfix) {
-            let a = at as TFix;
-            a.of
-        } else if (at.k == K.tstr) {
-            T_LONG
-        } else if (at.k == K.tmap) {
-            T_OPT
-        } else { unk }
-    } else if (k == K.str) {
-        T_STR
-    } else if (k == K.bool) {
-        T_BOOL
-    } else if (k == K.cast) {
-        let conv = node as Narrow;
-        conv.typ
-    } else if (k == K.convert) {
-        T_OPT
-    } else if (k == K.bin) {
-        let b = node as Bin;
-        if (b.op == "+") {
-            let lt = self(b.l);
-            if (lt.k == K.tunk) { self(b.r) } else { lt }
-        } else { unk }
-    } else if (k == K.deref) {
-        let w = node as Wrap;
-        let pt = types.unfold(self(w.e));
-        if (pt.k == K.tptr) {
-            let p = pt as TPtr;
-            p.to
-        } else { unk }
-    } else if (k == K.call) {
-        let call = node as Call;
-        let callee = call.callee;
-        if (callee.k == K.id) {
-            let leaf = callee as Leaf;
-            let n = leaf.v;
-            if (n == "len" || n == "ord" || n == "byte_at" || n == "index_of" || n == "last_index_of" || n == "clock_us"
-                || n == "time_us" || n == "heap_used" || n == "wait_pid" || n == "sizeof" || n == "offsetof" || n == "is_some"
-                || n == "ptr_addr" || n == "syscall" || n == "os_call" || n == "opt$test" || n == "mod" || parser.output_name(n)
-                || n == "sleep" || n == "exit" || n == "lock" || n == "try_lock" || n == "post"
-                || n == "wait" || n == "wait_for") {
-                T_LONG
-            } else {
-                let ft = types.unfold(types.bind_type(n));
-                if (ft.k == K.tfunc) {
-                    let f = ft as TFunc;
-                    f.ret
-                } else { unk }
-            }
-        } else if (callee.k == K.dot) {
-            let dot = callee as Dot;
-            if (types.unfold(self(dot.obj)).k == K.tstr) {
-                types.str_method(dot.key).ret
-            } else { unk }
-        } else { unk }
-    } else { unk }
 };
 
 // ── the scope's bindings ─────────────────────────────────────────────────
@@ -344,8 +240,6 @@ def es_fnval(es: ESt, arg: Node, av: long, node: Node) -> void {
     } else if (arg.k == K.id && fx_named(es, arg) >= 0) {
         let leaf = arg as Leaf;
         let fi = fx_named(es, arg);
-        es.calls += fi;
-        fx_need(fi);
         let f = ex_fx[fi];
         if (f.g || f.p != 0 || f.cp != 0) {
             let msg = "";
@@ -440,7 +334,7 @@ def ev(es: ESt, node: Node) -> long {
     if es.fresh_write && (evs(v) & E_FRESH) != 0 {
         v = v | evp(0, E_FRESH)
     }
-    if (types.heap_alloc(node)) { evp(es_alloc(es), evs(v) | evc(v)) } else { v }
+    if (facts.checked_alloc(ex_cu, node)) { evp(es_alloc(es), evs(v) | evc(v)) } else { v }
 };
 
 // Explicit return and the error branch of try both transfer the original
@@ -469,7 +363,7 @@ def conversion_alloc(n: Narrow) -> bool {
     if (n.k == K.convert) { return true; };
     let dst = types.unfold(n.typ);
     if (plain(dst)) { return false; };
-    cast_alloc(dst, types.unfold(types.heap_type(n.e.line, n.e.col, n.e.k)))
+    cast_alloc(dst, types.unfold(facts.checked_type(ex_cu, n.e)))
 };
 
 def ev_conversion(es: ESt, n: Narrow) -> long {
@@ -479,7 +373,7 @@ def ev_conversion(es: ESt, n: Narrow) -> long {
         if (n.k == K.convert) { return evp(es_alloc(es), 0); };
         return ev0();
     };
-    let src = types.unfold(ety(n.e));
+    let src = types.unfold(facts.checked_type(ex_cu, n.e));
     let dst = types.unfold(n.typ);
     let fresh = if (cast_alloc(dst, src)) { es_alloc(es) } else { 0 };
     // Formatting and numeric promotion produce independent values. A
@@ -533,17 +427,17 @@ def ev_node(es: ESt, node: Node) -> long {
         es.nobox = cmpn;
         let r = ev(es, b.r);
         es.nobox = false;
-        let lb = types.unfold(ety(b.l)).k == K.tbigint;
-        let rb = types.unfold(ety(b.r)).k == K.tbigint;
+        let lb = types.unfold(facts.checked_type(ex_cu, b.l)).k == K.tbigint;
+        let rb = types.unfold(facts.checked_type(ex_cu, b.r)).k == K.tbigint;
         if (lb != rb) { es_alloc(es); };
-        if (op == "in" && types.unfold(ety(b.r)).k == K.tstr) { es_alloc(es); };
-        let tk = types.unfold(ety(node)).k;
+        if (op == "in" && types.unfold(facts.checked_type(ex_cu, b.r)).k == K.tstr) { es_alloc(es); };
+        let tk = types.unfold(facts.checked_type(ex_cu, node)).k;
         if (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" || op == "&&" || op == "||" || op == "in") {
             ev0()
         } else if (tk == K.tptr && (op == "+" || op == "-")) {
             // Offsetting an address preserves its owner without allocating.
             l | r
-        } else if (op == "-" && types.unfold(ety(b.l)).k == K.tptr) {
+        } else if (op == "-" && types.unfold(facts.checked_type(ex_cu, b.l)).k == K.tptr) {
             ev0()
         } else if (tk != K.tstr && tk != K.tarr && (evs(l) | evc(l) | evs(r) | evc(r)) == 0 && b.l.k != K.str && b.r.k != K.str) {
             ev0()
@@ -558,7 +452,7 @@ def ev_node(es: ESt, node: Node) -> long {
         let v = ev(es, u.e);
         if (u.op == "try") {
             ev_return(es, node, v);
-            if (plain(ety(node))) { ev0() } else { evp(evc(v), evc(v)) }
+            if (plain(facts.checked_type(ex_cu, node))) { ev0() } else { evp(evc(v), evc(v)) }
         } else if (u.op == "defer" || u.op == "!" || (evs(v) | evc(v)) == 0) { ev0() } else { evp(es_alloc(es), 0) }
     } else if (k == K.addr) {
         let w = node as Wrap;
@@ -570,18 +464,18 @@ def ev_node(es: ESt, node: Node) -> long {
         // address was taken. A reference read through it can be fresh.
         let ptr = ev(es, w.e);
         let reach = E_GLOB | evs(ptr) | evc(ptr);
-        if plain(ety(node)) { ev0() } else { evp(reach, reach) }
+        if plain(facts.checked_type(ex_cu, node)) { ev0() } else { evp(reach, reach) }
     } else if (k == K.dot) {
         let d = node as Dot;
         let o = ev(es, d.obj);
-        if (plain(ety(node))) { ev0() } else if (d.key == "ptr") { evp(evs(o) | evc(o), evc(o)) } else { evp(evc(o), evc(o)) }
+        if (plain(facts.checked_type(ex_cu, node))) { ev0() } else if (d.key == "ptr") { evp(evs(o) | evc(o), evc(o)) } else { evp(evc(o), evc(o)) }
     } else if (k == K.index) {
         let x = node as Index;
         let nobox = es.nobox;
         es.nobox = false;
         let a = ev(es, x.arr);
         ev(es, x.idx);
-        let at = types.unfold(ety(x.arr));
+        let at = types.unfold(facts.checked_type(ex_cu, x.arr));
         if (at.k == K.tmap && !nobox) {
             // a read `m[k]` boxes the entry and keeps the box in the map
             // (native.y gen_map_get "opt"): a store into the map
@@ -589,7 +483,7 @@ def ev_node(es: ESt, node: Node) -> long {
                 es_hit(es, evs(a), node, if (es.mode == 0) { "keeps a map read's box in a map it was given or a global" } else { "this map read keeps a box of the entry in a map made outside the region (read it with '!' or test it with is_some)" });
             };
         };
-        if (at.k == K.tmap) { evp(es_alloc(es) | evc(a), evc(a)) } else if (plain(ety(node))) { ev0() } else { evp(evc(a), evc(a)) }
+        if (at.k == K.tmap) { evp(es_alloc(es) | evc(a), evc(a)) } else if (plain(facts.checked_type(ex_cu, node))) { ev0() } else { evp(evc(a), evc(a)) }
     } else if (k == K.slice) {
         let x = node as Slice;
         // always a new array or string (native.y gen_slice)
@@ -694,9 +588,9 @@ def ev_node(es: ESt, node: Node) -> long {
     } else if (k == K.incdec) {
         let i = node as IncDec;
         let old = ev(es, i.tgt);
-        if (types.unfold(ety(i.tgt)).k == K.tbigint) {
-            let a: OpAssign = { k: K.opassign, tgt: i.tgt, op: if (i.op == "++") { "+" } else { "-" },
-                v: { k: K.num, v: "1", line: i.line, col: i.col }, line: i.line, col: i.col };
+        if (types.unfold(facts.checked_type(ex_cu, i.tgt)).k == K.tbigint) {
+            let a: OpAssign = { eid: 0, k: K.opassign, tgt: i.tgt, op: if (i.op == "++") { "+" } else { "-" },
+                v: { eid: 0, k: K.num, v: "1", line: i.line, col: i.col }, line: i.line, col: i.col };
             ev_opassign(es, a);
             if (i.pre) { evp(es_alloc(es), 0) } else { old }
         } else { ev0() }
@@ -705,7 +599,7 @@ def ev_node(es: ESt, node: Node) -> long {
         let o = ev(es, a.arr);
         ev(es, a.idx);
         let v = ev(es, a.v);
-        let at = types.unfold(ety(a.arr));
+        let at = types.unfold(facts.checked_type(ex_cu, a.arr));
         if (at.k == K.tmap) {
             es_grow(es, evs(o), node);
         };
@@ -765,7 +659,7 @@ def ev_node(es: ESt, node: Node) -> long {
 def ev_opassign(es: ESt, node: OpAssign) -> void {
     let tgt = node.tgt;
     let v = ev(es, node.v);
-    let t = ety(tgt);
+    let t = facts.checked_type(ex_cu, tgt);
     if (types.unfold(t).k == K.tptr) {
         // += and -= move the address within the same storage.
         ev(es, tgt);
@@ -874,7 +768,7 @@ def ev_call(es: ESt, call: Call) -> long {
     let args = call.args;
     if (callee.k == K.dot) {
         let dot = callee as Dot;
-        let ok = types.unfold(ety(dot.obj)).k;
+        let ok = types.unfold(facts.checked_type(ex_cu, dot.obj)).k;
         let o = ev(es, dot.obj);
         let avs = ev_list(es, args);
         let key = dot.key;
@@ -894,7 +788,7 @@ def ev_call(es: ESt, call: Call) -> long {
                 ev0()
             } else if (key == "pop" || key == "shift" || key == "remove") {
                 if (key == "remove" && len(args) == 2) { evp(es_alloc(es), evc(o)) }
-                else if (plain(ety(call))) { ev0() } else { evp(evc(o), evc(o)) }
+                else if (plain(facts.checked_type(ex_cu, call))) { ev0() } else { evp(evc(o), evc(o)) }
             } else {
                 // the iterating methods call what they are given
                 let i = 0;
@@ -938,28 +832,25 @@ def ev_call(es: ESt, call: Call) -> long {
                 let cv = es_name(es, n);
                 es_fnval(es, callee, cv, call);
                 let any = E_FRESH | E_GLOB | es.allp;
-                if (plain(ety(call))) { ev0() } else { evp(any, any) }
+                if (plain(facts.checked_type(ex_cu, call))) { ev0() } else { evp(any, any) }
             } else if (n == "self") {
                 let si = parser.nameix_get(ex_ix, es.me);
-                if (si >= 0) { es.calls += si; };
                 if (es.lit > 0 || si < 0) {
                     let any = E_FRESH | E_GLOB | es.allp;
-                    if (plain(ety(call))) { ev0() } else { evp(any, any) }
+                    if (plain(facts.checked_type(ex_cu, call))) { ev0() } else { evp(any, any) }
                 } else {
                     let r = ev_apply(es, ex_fx[si], es.me, args, avs, call);
-                    if (plain(ety(call))) { ev0() } else { r }
+                    if (plain(facts.checked_type(ex_cu, call))) { ev0() } else { r }
                 }
             } else if (parser.nameix_get(ex_ix, n) >= 0) {
                 let fi = parser.nameix_get(ex_ix, n);
-                es.calls += fi;
-                fx_need(fi);
                 let r = ev_apply(es, ex_fx[fi], n, args, avs, call);
-                if (plain(ety(call))) { ev0() } else { r }
+                if (plain(facts.checked_type(ex_cu, call))) { ev0() } else { r }
             } else if (types.bind_kind(n) == "intrinsic" || types.bind_kind(n) == "" ) {
                 ev_intrinsic(es, n, args, avs, call)
             } else {
                 es_fnval(es, callee, evp(E_GLOB, 0), call);
-                if (plain(ety(call))) { ev0() } else { evp(E_FRESH | E_GLOB, E_FRESH | E_GLOB) }
+                if (plain(facts.checked_type(ex_cu, call))) { ev0() } else { evp(E_FRESH | E_GLOB, E_FRESH | E_GLOB) }
             }
         }
     }
@@ -980,17 +871,17 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
     } else if (n == "argv") {
         evp(E_GLOB, E_GLOB)
     } else if (n == "unwrap" || n == "opt$val") {
-        if (len(avs) > 0 && !plain(ety(call))) { evp(evc(avs[0]), evc(avs[0])) } else { ev0() }
+        if (len(avs) > 0 && !plain(facts.checked_type(ex_cu, call))) { evp(evc(avs[0]), evc(avs[0])) } else { ev0() }
     } else if (n == "some") {
         let b = ev_all(avs);
         evp(es_alloc(es), b)
     } else if (parser.output_name(n)) {
-        foreach (arg in args) { if (types.output_alloc(n, ety(arg))) { es_alloc(es); }; };
+        foreach (arg in args) { if (types.output_alloc(n, facts.checked_type(ex_cu, arg))) { es_alloc(es); }; };
         ev0()
     } else if (n == "index_of" || n == "last_index_of") {
         es_alloc(es);
         ev0()
-    } else if (plain(ety(call))) {
+    } else if (plain(facts.checked_type(ex_cu, call))) {
         ev0()
     } else if (n == "ptr_from" || n == "jmp_at") {
         evp(E_GLOB | E_FRESH, E_GLOB | E_FRESH)
@@ -1048,7 +939,6 @@ def fx_of_def(d: EDef, rec: bool) -> Fx {
         i++;
     };
     let v = es_run(es, func.body);
-    ex_calls = es.calls;
     let r = es.r | v;
     if (plain(func.ret) && func.ret.k != K.tinfer && func.ret.k != K.tunk) { r = 0; };
     { g: es.g, p: es.p, r: r, a: es.a, cp: es.cp, why: es.why }
@@ -1097,87 +987,88 @@ def walk_kids(node: Node, what: long) -> void {
     };
 };
 
-let ex_state: [long] = [];     // per def: 0 not yet, 1 being made, 2 made
-let ex_callers: [[long]] = [];
-let ex_queued: [bool] = [];
-let ex_queue: [long] = [];
-
-def fx_need(fi: long) -> void {
-    let d = ex_dof[fi];
-    if (d >= 0 && ex_state[d] == 0) { fx_make(d); };
-};
-
-def fx_make(d: long) -> void {
-    let first = ex_state[d] == 0;
-    ex_state[d] = 1;
-    let def0 = ex_defs[d];
-    let f = fx_of_def(def0, first);
-    let cs = ex_calls;
-    let j = 0;
-    while (j < len(cs)) {
-        let dd = ex_dof[cs[j]];
-        if (dd >= 0) {
-            let cl = ex_callers[dd];
-            if (len(cl) == 0 || cl[len(cl) - 1] != d) { cl += d; };
-        };
-        j++;
-    };
-    ex_state[d] = 2;
-    ex_rounds++;
-    if (!fx_same(f, ex_fx[def0.fx])) {
-        ex_fx[def0.fx] = f;
-        let cl = ex_callers[d];
-        j = 0;
-        while (j < len(cl)) {
-            if (!ex_queued[cl[j]]) {
-                ex_queued[cl[j]] = true;
-                ex_queue += cl[j];
-            };
-            j++;
-        };
-    };
-};
+// Include named callbacks as well as direct calls. ev_apply may read the
+// summary of a function passed as a value, even through a recursive call.
+def ex_collect_callees(d: long, seen: [long]) -> [long] {
+    let todo: [Node] = [ex_defs[d].func.body];
+    let edges: [long] = [];
+    let push = (child: Node) => { todo += child; };
+    while len(todo) > 0 {
+        let n = todo.pop();
+        if n.k == K.id {
+            let name = (n as Leaf).v;
+            let fi = name == "self" ? ex_defs[d].fx : parser.nameix_get(ex_ix, name);
+            if fi >= 0 {
+                let to = ex_dof[fi];
+                if to >= 0 && seen[to] != d {
+                    edges += to
+                    seen[to] = d
+                }
+            }
+        } else { node_each_child(n, push) }
+    }
+    edges
+}
 
 def summarise() -> void {
     let n = len(ex_defs);
-    ex_state = [];
-    ex_callers = [];
-    ex_queued = [];
-    ex_queue = [];
+    let seen: [long] = [];
+    let edges: [[long]] = [];
+    let callers: [[long]] = [];
+    let queued: [bool] = [];
+    let first: [bool] = [];
+    for i in 0..n {
+        let empty: [long] = [];
+        callers += empty
+        seen += -1
+        first += true
+        queued += false
+    }
+    for d in 0..n { edges += ex_collect_callees(d, seen) }
     ex_rounds = 0;
-    let i = 0;
-    while (i < n) {
-        let none: [long] = [];
-        ex_callers += none;
-        let nd = len(ex_defs[i].func.label) == 0;
-        ex_state += if (nd) { 0 } else { 2 };
-        ex_queued += false;
-        i++;
-    };
-    i = 0;
-    while (i < n) {
-        if (ex_state[i] == 0) { fx_make(i); };
-        i++;
-    };
-    let qi = 0;
-    let budget = 30 * n + 100;
-    while (qi < len(ex_queue) && ex_rounds < budget) {
-        let d = ex_queue[qi];
-        qi++;
-        ex_queued[d] = false;
-        fx_make(d);
-    };
-    if (qi < len(ex_queue)) {
-        // did not settle: nothing is vouched for
-        i = 0;
-        while (i < n) {
-            let f = ex_fx[ex_defs[i].fx];
-            f.g = true;
-            f.why = "is too tangled for the region check";
-            i++;
-        };
-    };
-};
+    for group in graph.components(edges) {
+        let root = group[0];
+        if len(group) == 1 && !(root in edges[root]) {
+            let item = ex_defs[root];
+            if item.func.label == "" {
+                ex_fx[item.fx] = fx_of_def(item, true)
+                ex_rounds++
+            }
+            continue
+        }
+        // Only intra-component edges can require re-evaluation.
+        let work = group[:];
+        for d in group { seen[d] = n; queued[d] = true }
+        for d in group {
+            for to in edges[d] { if seen[to] == n { callers[to] += d } }
+        }
+        for d in group { seen[d] = -1 }
+        let head = 0;
+        while head < len(work) {
+            if ex_rounds >= 30 * n + 100 {
+                for item in ex_defs {
+                    let f = ex_fx[item.fx];
+                    f.g = true
+                    f.why = "is too tangled for the region check"
+                }
+                return
+            }
+            let d = work[head];
+            head++
+            queued[d] = false
+            let item = ex_defs[d];
+            let f = fx_of_def(item, first[d]);
+            first[d] = false
+            ex_rounds++
+            if !fx_same(f, ex_fx[item.fx]) {
+                ex_fx[item.fx] = f
+                for caller in callers[d] {
+                    if !queued[caller] { queued[caller] = true; work += caller }
+                }
+            }
+        }
+    }
+}
 
 // ── 2. the explicit regions ──────────────────────────────────────────────
 
@@ -1271,8 +1162,18 @@ def auto_is(body: Node) -> bool {
     len(xs) > 0 && xs[0].k == K.call && is_named((xs[0] as Call).callee, "region$auto")
 }
 
+// Region insertion happens after checking. Never reuse the enclosing
+// block's identity for a newly synthesized expression.
+def auto_id(t: Type) -> long {
+    let id = facts.fresh_eid(ex_cu);
+    ex_cu.expr_type[id] = t;
+    id
+}
+
+def auto_void() -> long { auto_id({ k: K.tvoid }) }
+
 def auto_region(value: Node) -> Node {
-    { k: K.call, callee: { k: K.id, v: "region$auto", line: value.line, col: value.col },
+    { eid: auto_void(), k: K.call, callee: { eid: auto_void(), k: K.id, v: "region$auto", line: value.line, col: value.col },
         args: [value], names: [], order: [], line: value.line, col: value.col }
 }
 
@@ -1304,11 +1205,11 @@ def auto_append(body: Block) -> void {
         value = c.args[0]
     } else { return }
     if dest.k != K.id { return }
-    let arr = types.unfold(ety(dest));
+    let arr = types.unfold(facts.checked_type(ex_cu, dest));
     if arr.k != K.tarr { return }
     let elem = (arr as TOf).of;
     // Exclude bulk extension, boxing and every reference-valued element.
-    if !plain(elem) || !plain(types.heap_type(value.line, value.col, value.k)) { return }
+    if !plain(elem) || !plain(facts.checked_type(ex_cu, value)) { return }
     let name = (dest as Leaf).v;
     let prefix = xs[:end - 1];
     for stmt in prefix {
@@ -1316,7 +1217,7 @@ def auto_append(body: Block) -> void {
         if stmt.k == K.un && (stmt as Un).op == "defer" { return }
         if stmt.k == K.decl && (stmt as Decl).name == name { return }
     }
-    let push: Call = { k: K.call, callee: { k: K.id, v: op, line: last.line, col: last.col },
+    let push: Call = { eid: auto_id(arr), k: K.call, callee: { eid: auto_id({ k: K.tfunc, args: [arr, elem], ret: arr }), k: K.id, v: op, line: last.line, col: last.col },
         args: [dest, value], names: [], order: [], line: last.line, col: last.col };
     auto_finish(body, prefix, push, [arr, elem], last.k == K.opassign ? name : "")
 }
@@ -1338,7 +1239,7 @@ def auto_call(body: Block, c: Call) -> void {
         let arg = c.args[i];
         let t = params[i];
         if !plain(t) && (arg.k != K.id || types.unfold(t).k != K.tarr) { return }
-        if !types.teq(t, types.heap_type(arg.line, arg.col, arg.k)) || types.heap_alloc(arg) { return }
+        if !types.teq(t, facts.checked_type(ex_cu, arg)) || facts.checked_alloc(ex_cu, arg) { return }
     }
     auto_finish(body, body.stmts[:len(body.stmts) - 1], c, params, "")
 }
@@ -1351,21 +1252,21 @@ def auto_finish(body: Block, prefix: [Node], c: Call, params: [Type], writeback:
     let args: [Node] = [];
     for i in 0..len(c.args) {
         let id = "$arg" + ex_wrapped as str + "_" + i as str;
-        slots += { k: K.decl, kind: "let", name: id, typ: params[i],
-            v: { k: K.num, v: "0", line: c.line, col: c.col }, line: c.line, col: c.col, nline: c.line, ncol: c.col };
-        args += { k: K.id, v: id, line: c.line, col: c.col }
+        slots += { eid: auto_void(), k: K.decl, kind: "let", name: id, typ: params[i],
+            v: { eid: auto_id({ k: K.tlong }), k: K.num, v: "0", line: c.line, col: c.col }, line: c.line, col: c.col, nline: c.line, ncol: c.col };
+        args += { eid: auto_id(params[i]), k: K.id, v: id, line: c.line, col: c.col }
     }
     for i in 0..len(args) {
         let j = len(c.order) == 0 ? i : c.order[i];
-        prefix += { k: K.assign, name: (args[j] as Leaf).v, v: c.args[j], line: c.line, col: c.col }
+        prefix += { eid: auto_void(), k: K.assign, name: (args[j] as Leaf).v, v: c.args[j], line: c.line, col: c.col }
     }
-    let inner: Node = { ...body, stmts: prefix };
+    let inner: Node = { ...body, eid: auto_void(), stmts: prefix };
     let es = region_check(inner, false);
     if es.esc || !es.a { return }
     slots += auto_region(inner);
     let call: Node = { ...c, args: args };
     if writeback == "" { slots += call }
-    else { slots += { k: K.assign, name: writeback, v: call, line: c.line, col: c.col } }
+    else { slots += { eid: auto_void(), k: K.assign, name: writeback, v: call, line: c.line, col: c.col } }
     body.stmts = slots;
     ex_wrapped++
 }
@@ -1407,7 +1308,8 @@ def auto_groups(body: Block, dropped: bool) -> void {
         if !es.esc && es.a && discard {
             // Keep this distinct from the marker for a whole loop, which
             // also covers its condition and step.
-            out += { ...group, stmts: [auto_region(group)] };
+            group.eid = auto_void();
+            out += { ...group, eid: auto_void(), stmts: [auto_region(group)] };
             ex_wrapped++
         } else {
             if es.esc {
@@ -1448,12 +1350,12 @@ def auto_loop(loop: Node) -> void {
     };
     if body.k != K.block { return }
     parts += body;
-    let all: Node = { k: K.block, stmts: parts, line: body.line, col: body.col };
+    let all: Node = { eid: 0, k: K.block, stmts: parts, line: body.line, col: body.col };
     let es = region_check(all, false);
     if !es.esc && es.a {
         ex_wrapped++;
         let blk = body as Block;
-        let inner: Node = { ...blk };
+        let inner: Node = { ...blk, eid: auto_void() };
         blk.stmts = [auto_region(inner)]
     } else if es.esc {
         let before = ex_wrapped;
@@ -1496,11 +1398,12 @@ def auto_loops(node: Node) -> void {
 // (fx_decode), `tops` the names of its top-level defs. Returns the errors of
 // its explicit regions; when `auto` is on, the loop bodies that qualify are
 // wrapped in place; esc_exports then gives the top-level defs' summaries.
-def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], has_region: bool, xnames: [str], xfx: [str], auto: bool) -> [Diag] {
+def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnames: [str], xfx: [str], auto: bool) -> [Diag] {
     ex_ix = parser.nameix_new(256);
     ex_fx = [];
     ex_defs = [];
-    ex_has_region = has_region;
+    ex_cu = cu;
+    ex_has_region = cu.saw_region;
     ex_loops = [];
     ex_lme = [];
     ex_dof = [];
@@ -1572,11 +1475,11 @@ def esc_functions(eligible: NameIx) -> void {
         let b = body as Block;
         if len(b.stmts) == 0 { continue }
         let rt = d.func.ret;
-        if rt.k == K.tnone || rt.k == K.tinfer || rt.k == K.tunk { rt = types.inferred_ret(d.func.line, d.func.col, rt) }
+        if rt.k == K.tnone || rt.k == K.tinfer || rt.k == K.tunk { rt = facts.checked_ret(ex_cu, d.func) }
         if !f.g && f.p == 0 && f.cp == 0 && ((evs(f.r) | evc(f.r)) & E_FRESH) == 0 {
-            let ib: Node = { ...b };
+            let ib: Node = { ...b, eid: auto_id(rt) };
             let value: Node = ib;
-            if rt.k != K.tvoid { value = { k: K.ret, e: ib, line: body.line, col: body.col } }
+            if rt.k != K.tvoid { value = { eid: auto_void(), k: K.ret, e: ib, line: body.line, col: body.col } }
             b.stmts = [auto_region(value)]
         } else if f.g || f.p != 0 {
             ex_self = d.name;

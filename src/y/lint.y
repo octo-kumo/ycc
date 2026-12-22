@@ -1,9 +1,11 @@
 // lint.y — warnings: what looks like a mistake in a program that
 
 import tags from "./tags.y";
+import facts from "./checked.y";
 import dispatch from "./lint_dispatch.y";
 import types from "./types.y";
 import parser from "./parser.y";
+import graph from "./scc.y";
 import escape from "./escape.y";
 
 type LintVar = { name: str, kind: str, num: long, line: long, col: long, scal: bool, fresh: bool, strf: bool, top: bool, vec: bool, untyped: bool };
@@ -50,7 +52,7 @@ def lint_fix(st: LintSt, rule: str, line: long, col: long, a: str, b: str) -> vo
 // checked), sorted by position; ofile and fmods say which lines are a
 // module's. `ogen` says which lines a meta block generated (see lint_meta_top);
 // it is empty when the unit has no blocks.
-def lint_unit(ast: Block, ast3: Block, ofile: [long], fmods: [str], wlevel: long, ogen: [bool], unused: [Diag], heap: bool) -> [Diag] {
+def lint_unit(cu: CheckedUnit, ast: Block, ast3: Block, ofile: [long], fmods: [str], wlevel: long, ogen: [bool], unused: [Diag], heap: bool) -> [Diag] {
     lint_ofile = ofile;
     lint_fmods = fmods;
     let warns: [Diag] = [];
@@ -108,7 +110,7 @@ def lint_unit(ast: Block, ast3: Block, ofile: [long], fmods: [str], wlevel: long
         };
     };
     // strict-heap (native.y strict_heap): the allocations that repeat.
-    if (heap) { lint_heap(st, ast3.stmts) };
+    if (heap) { lint_heap(cu, st, ast3.stmts) };
     lint_sorted(st.warns)
 };
 
@@ -1092,7 +1094,7 @@ def lint_chain_leaves(node: Node, out: [Node]) -> void {
 def lint_single_stmt(block: Node) -> Node {
     if (block.k == K.block) {
         let b = block as Block;
-        let found: Node = { k: K.void, line: block.line, col: block.col };
+        let found: Node = { eid: 0, k: K.void, line: block.line, col: block.col };
         let n = 0;
         for i in 0..len(b.stmts) {
             if (b.stmts[i].k != K.void) {
@@ -1102,7 +1104,7 @@ def lint_single_stmt(block: Node) -> Node {
         };
         if (n == 1) { return found; };
     };
-    { k: K.void, line: block.line, col: block.col }
+    { eid: 0, k: K.void, line: block.line, col: block.col }
 };
 
 // 1 for `true`, 0 for `false`, -1 for anything else.
@@ -1374,7 +1376,7 @@ def lint_first_stmt(block: Node) -> Node {
             if (b.stmts[i].k != K.void) { return b.stmts[i]; };
         };
     };
-    { k: K.void, line: block.line, col: block.col }
+    { eid: 0, k: K.void, line: block.line, col: block.col }
 };
 
 def lint_find(node: Node, name: str, mask: long) -> bool {
@@ -1485,7 +1487,7 @@ def lint_resize_method(key: str) -> bool {
 def lint_step_one(body: Node, iv: str) -> bool {
     if (body.k != K.block) { return false; };
     let b = body as Block;
-    let last: Node = { k: K.void, line: body.line, col: body.col };
+    let last: Node = { eid: 0, k: K.void, line: body.line, col: body.col };
     for i in 0..len(b.stmts) {
         if (b.stmts[i].k != K.void) { last = b.stmts[i]; };
     };
@@ -3471,7 +3473,7 @@ def lint_vars(st: LintSt) -> void {
             // Rule 2.10: read exactly once, in the statement after its
             // `let`, and never assigned again. Inline it there.
             if (st.wlevel >= 2 && v.kind == "let" && v.untyped && f & 1 != 0 && f & 6 == 0 && v.num < len(st.reads) && st.reads[v.num] == 1 && st.rline[v.num] == v.line + 1) {
-                lint_warn_at(st, "'" + v.name + "' is read once; write its value where it is used", { k: K.err, msg: "", line: v.line, col: v.col });
+                lint_warn_at(st, "'" + v.name + "' is read once; write its value where it is used", { eid: 0, k: K.err, msg: "", line: v.line, col: v.col });
                 lint_fix(st, "2.10", v.line, v.col, v.name, "");
             };
             if (f & 1 != 0) {
@@ -3911,11 +3913,11 @@ type HeapSite = { fn: long, inloop: bool, what: str, line: long, col: long };
 type HeapEdge = { from: long, to: long, inloop: bool, reg: bool };
 // A string `+=` on a variable in a loop, settled when the loop ends (heap_loop).
 type HeapApp = { name: str, fn: long, depth: long, line: long, col: long, done: bool };
-type HeapSt = { fns: [HeapFn], ix: NameIx, owner: NameIx, uses: [HeapUse], sites: [HeapSite], edges: [HeapEdge], cur: long, loops: long, regions: long, reads: [str], apps: [HeapApp], capd: NameIx };
+type HeapSt = { cu: CheckedUnit, fns: [HeapFn], ix: NameIx, owner: NameIx, uses: [HeapUse], sites: [HeapSite], edges: [HeapEdge], cur: long, loops: long, regions: long, reads: [str], apps: [HeapApp], capd: NameIx };
 
-def lint_heap(st: LintSt, stmts: [Node]) -> void {
+def lint_heap(cu: CheckedUnit, st: LintSt, stmts: [Node]) -> void {
     let fns: [HeapFn] = [{ name: "", parent: -1, line: 0, col: 0, inloop: false, reg: false, caps: false, rep: false, why: "", placed: false, val: false }];
-    let hs: HeapSt = { fns: fns, ix: parser.nameix_new(256), owner: parser.nameix_new(1024), uses: [], sites: [], edges: [], cur: 0, loops: 0, regions: 0, reads: [], apps: [], capd: parser.nameix_new(64) };
+    let hs: HeapSt = { cu, fns: fns, ix: parser.nameix_new(256), owner: parser.nameix_new(1024), uses: [], sites: [], edges: [], cur: 0, loops: 0, regions: 0, reads: [], apps: [], capd: parser.nameix_new(64) };
     heap_list(hs, stmts);
     // A captured string never appends in place.
     foreach (a in hs.apps) {
@@ -3993,75 +3995,13 @@ def lint_heap(st: LintSt, stmts: [Node]) -> void {
 // explicit stack (a deep call chain would be a deep recursion here), a node
 // counting when its component has two nodes or it calls itself.
 def heap_sccs(outs: [[long]]) -> [bool] {
-    let n = len(outs);
-    let idx: [long] = [];
-    let low: [long] = [];
-    let on: [bool] = [];
-    let cyc: [bool] = [];
-    let stk: [long] = [];
-    let cs: [long] = [];
-    let cp: [long] = [];
-    for i in 0..n {
-        idx += -1;
-        low += 0;
-        on += false;
-        cyc += false;
-        stk += 0;
-        cs += 0;
-        cp += 0;
-    };
-    let next = 0;
-    let sp = 0;
-    for s in 0..n {
-        if (idx[s] < 0) {
-            idx[s] = next;
-            low[s] = next;
-            next++;
-            stk[sp] = s;
-            sp++;
-            on[s] = true;
-            cs[0] = s;
-            cp[0] = 0;
-            let d = 1;
-            while (d > 0) {
-                let v = cs[d - 1];
-                let o = outs[v];
-                if (cp[d - 1] < len(o)) {
-                    let t = o[cp[d - 1]];
-                    cp[d - 1] += 1;
-                    if (idx[t] < 0) {
-                        idx[t] = next;
-                        low[t] = next;
-                        next++;
-                        stk[sp] = t;
-                        sp++;
-                        on[t] = true;
-                        cs[d] = t;
-                        cp[d] = 0;
-                        d++;
-                    } else if (on[t] && idx[t] < low[v]) {
-                        low[v] = idx[t];
-                    };
-                } else {
-                    d--;
-                    if (d > 0 && low[v] < low[cs[d - 1]]) { low[cs[d - 1]] = low[v]; };
-                    if (low[v] == idx[v]) {
-                        let first = sp;
-                        while (stk[first - 1] != v) { first--; };
-                        first--;
-                        let loop = sp - first > 1 || heap_has(o, v);
-                        while (sp > first) {
-                            sp--;
-                            on[stk[sp]] = false;
-                            cyc[stk[sp]] = loop;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    cyc
-};
+    let cyclic: [bool] = [];
+    for i in 0..len(outs) { cyclic += false }
+    for group in graph.components(outs) {
+        for v in group { cyclic[v] = len(group) > 1 || v in outs[v] }
+    }
+    cyclic
+}
 
 // A def is placed when every call of it is inside a region, or in a def that
 // is placed itself: its allocations land in the caller's region. Greatest
@@ -4085,14 +4025,6 @@ def heap_placed(hs: HeapSt, n: long) -> void {
             };
         };
     };
-};
-
-def heap_has(a: [long], v: long) -> bool {
-    let r = false;
-    foreach (x in a) {
-        if (x == v) { r = true; };
-    };
-    r
 };
 
 def heap_rep(f: HeapFn, why: str) -> void {
@@ -4260,7 +4192,7 @@ def heap_walk(hs: HeapSt, node: Node) -> void {
     } else if (k == K.bin) {
         let bin = node as Bin;
         heap_list(hs, [bin.l, bin.r]);
-        let t = types.heap_type(node.line, node.col, K.bin);
+        let t = facts.checked_type(hs.cu, node);
         if (heap_kind(t)) {
             let what = if (t.k == K.tstr) { "this string concatenation" } else if (t.k == K.tbigint) { "this bigint arithmetic" } else { "this array concatenation" };
             heap_site(hs, what, node);
@@ -4290,7 +4222,7 @@ def heap_walk(hs: HeapSt, node: Node) -> void {
 def heap_opassign(hs: HeapSt, node: OpAssign) -> void {
     let tgt = node.tgt;
     let tk = tgt.k;
-    let sapp = node.op == "+" && types.heap_type(tgt.line, tgt.col, tk).k == K.tstr;
+    let sapp = node.op == "+" && facts.checked_type(hs.cu, tgt).k == K.tstr;
     if (sapp && tk == K.id) {
         let leaf = tgt as Leaf;
         heap_local(hs, leaf.v);
@@ -4330,7 +4262,7 @@ def heap_call(hs: HeapSt, call: Call) -> void {
 
 def heap_call_go(hs: HeapSt, call: Call) -> void {
     let callee = call.callee;
-    let typ = types.heap_type(call.line, call.col, K.call);
+    let typ = facts.checked_type(hs.cu, call);
     let name = "";
     if (callee.k == K.id) {
         let leaf = callee as Leaf;
@@ -4338,7 +4270,7 @@ def heap_call_go(hs: HeapSt, call: Call) -> void {
         if (types.numeric_arity(name) != 0 && name != "abs") {
             // A selection itself never allocates; a bigint promotion can.
             foreach (arg in call.args) {
-                if (types.heap_alloc(arg)) { heap_site(hs, "this bigint promotion", arg); };
+                if (facts.checked_alloc(hs.cu, arg)) { heap_site(hs, "this bigint promotion", arg); };
             };
         } else {
             heap_use(hs, name, true, call, typ);

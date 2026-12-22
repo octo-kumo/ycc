@@ -9,7 +9,8 @@ const FIXED = 16;
 let a = syscall(9, 0, 3 * 4096, 3, ANON, 0 - 1, 0);
 check("mmap", a > 0 && a % 4096 == 0);
 let p: *long = ptr_from(a);
-check("zeroed", *p == 0 && *(p + 1536) == 0);
+// Three pages hold 1536 longs. Check the last word inside the mapping.
+check("zeroed", *p == 0 && *(p + 1535) == 0);
 *p = 111;
 *(p + 1024) = 222;
 *(p + 1534) = 333;

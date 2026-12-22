@@ -1,34 +1,17 @@
-// native.y — the native backend: typed AST -> machine IR, linked parts and
-// the final image description. The file is long because it owns the whole
-// backend, not because every reader needs all of it. Read it in sections:
+// Native pipeline and AST emission. The compiler uses path imports to
+// share the emitter's types and helpers across these modules.
 //
-//   0. import resolution and source overlays live in resolve.y now
-//        native_resolve_x, resolve_unit, source_read
-//   1. the meta pass
-//        meta_prepare, the generator's compile/run path
-//   2. what a target can import, embed and shake
-//        std_lib_names, kernel_import_ok, embed expansion, prune_bodies
-//   3. emitter state and environments
-//        EmitSt, st_new, env_define, lookup
-//   4. AST -> IR expressions
-//        gen_go (native_dispatch.y) and the gen_* functions; infer_* is the
-//        emitter's small print-dispatch type view, not the checker
-//   5. AST -> IR for calls, closures, records, loops and builtins
-//   6. one compilation unit
-//        compile_unit: strip_ns, rename, typecheck, escape/lifetime, lint,
-//        hoist, emit_one_fn
-//   7. linking and optimization
-//        link_units, prune_bodies, optim.optimize
-//   8. the std pack / package wire formats
-//        pack_*, unit_obj, unit_unobj, unit_iface
-//   9. entry points
-//        emit_program, compile_package, unit_externs, std_units
-//
-// The learner's map of this file is docs/compiler/README.md; the generated
-// dispatch table is docs/compiler/generated/dispatch.md.
+// resolve.y and the meta pass below prepare the expanded source.
+// compile_unit runs rename, numbering, checking, escape, lifetime and lint.
+// emit_one_fn owns the current function, including nested closures.
+// emit_collections.y lowers arrays, strings and maps.
+// unit_io.y frames packages and std units. pack_codec.y compresses bytes.
+// linker.y selects bodies and architecture blocks and applies optimization.
+// See docs/compiler/README.md for the complete pass map.
 
 import hostos from "./host_linux.y";
 import tags from "./tags.y";
+import facts from "./checked.y";
 import dispatch from "./native_dispatch.y";
 import arch from "./arch_x64.y";
 // For its aliases AsmLabel and AsmNum.
@@ -45,8 +28,6 @@ import obfvm from "./obf_vm.y";
 import recipes from "./emit_recipes.y";
 import arlower from "./array_lower.y";
 import builtins from "./builtin_native.y";
-import codec from "./type_codec.y";
-import unitwire from "./unit_codec.y";
 import labels from "./labels.y";
 import wordspec from "./language_schema.y";
 import types from "./types.y";
@@ -62,10 +43,28 @@ import dumper from "./dump.y";
 import fs;
 import io;
 import resolve from "./resolve.y";
+import packcodec from "./pack_codec.y";
+import unitio from "./unit_io.y";
+import linker from "./linker.y";
+import emitcollections from "./emit_collections.y";
 
 // Collection is opt in; never is checked by lifetime.y.
 let gc_mode: long = 2;
 let gc_stress: bool = false;
+
+// 0 = auto (decide from the program), 1 = always, 2 = never: the --gc switch,
+// set by the driver before compiling. Auto keeps the collector whenever an
+// allocation could happen more than once -- a loop or a recursion that
+// reaches the allocator -- because a wrong "no" is an unbounded heap.
+
+def set_gc_mode(m: long) -> void { gc_mode = m; };
+
+// --gc=stress: link the collector and run a cycle at every allocating slow
+// path (arch_gc_stress_lines). A debugging switch, not a mode to ship.
+
+def set_gc_stress(v: bool) -> void { gc_stress = v; };
+
+def stress_enabled() -> bool { gc_stress }
 
 // --dump=STAGE: the program unit exits after printing one intermediate
 // stage. Empty on every normal compile. Set by the driver before
@@ -80,18 +79,9 @@ def set_dump_stage(stage: str) -> void {
 // What an environment entry (Slot) is. A number, so a test is an integer compare
 // and a misspelt kind is an undefined name, not a silently different kind.
 const SK = { none: 0, local: 1, param: 2, global: 3, func: 4, capture: 5, box: 6, own: 7,
-    frame: 8, boxmark: 10, appmark: 11, fnty: 12, env: 13, temp: 14, closure: 15 };
+    fnty: 12, env: 13, temp: 14, closure: 15 };
 
-let dbg_lines = false;
-let dbg_file: [long] = [];
-let dbg_line: [long] = [];
 
-// tcode's and tdecode's recursive aliases (trefs) being spelled out and
-// read back, and the count behind the unit ids tdecode gives them.
-let tcode_refs: [str] = [];
-let tdec_encs: [str] = [];
-let tdec_refs: [TRef] = [];
-let tdec_n = 0;
 // The record-type descriptors emitted so far (ty_desc; link_units reuses
 // it for the whole program): an open-addressing set of their labels, with
 // each label's canonical form beside it ("" = an empty slot). compile_unit
@@ -102,27 +92,8 @@ let ty_count = 0;
 let ty_sig_keys: [str] = [];
 let ty_sig_ids: [long] = [];
 let ty_sig_bkts: [[long]] = [];
-let brk_label: long = 0 - 1;
-let cont_label: long = 0 - 1;
 // Each active proof is scoped to one function and one loop body.
 type IndexBound = { index: str, array: str, limit: long };
-let index_bounds: [IndexBound] = [];
-
-// One entry per enclosing loop while a body is emitted: the loop variable's
-// name ("" for `while`/C-style `for`), and the jump targets `break` and
-// `continue` name. A labelled break searches this from the innermost outward;
-// an unknown label falls back to the outermost loop.
-let loop_names: [str] = [];
-let loop_brks: [long] = [];
-let loop_conts: [long] = [];
-// Lexical cleanups, innermost last. For region (0), automatic region (1)
-// and heap (2), the offset locates the frame record. A defer (3) uses the
-// index of its action instead. Only entries inside the jump target unwind.
-let rg_kinds: [long] = [];
-let rg_offs: [long] = [];
-let rg_loops: [long] = [];
-let deferred: [Node] = [];
-let defer_label_delta = 0;
 
 // ── the meta pass ──────────────────────────────────────────────────────
 let allow_meta = true;
@@ -185,9 +156,6 @@ def meta_run_generator(src: str, base_dir: str, root: str,
     let spk = res_pkgs;
     let sro = res_roots;
     let su = res_used;
-    let sdl = dbg_lines;
-    let sdf: [long] = dbg_file;
-    let sdn: [long] = dbg_line;
     let mf: [str] = [root];
     mf += first.seen;
     meta.mg_setup(root, mf, base_dir, spk, sro);
@@ -204,9 +172,6 @@ def meta_run_generator(src: str, base_dir: str, root: str,
     res_pkgs = spk;
     res_roots = sro;
     res_used = su;
-    dbg_lines = sdl;
-    dbg_file = sdf;
-    dbg_line = sdn;
     0
 };
 
@@ -547,14 +512,22 @@ def directive_text(lines: [str], start: long) -> str {
     text
 };
 
-def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods: [str], fid: long, self_path: str, fpath: str, offset: long = 0) -> SrcLines {
+def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods: [str], fid: long, self_path: str, fpath: str) -> SrcLines {
+    let out: SrcLines = { lines: [], seen, smods, ofile: [], oline: [], ogen: [] };
+    resolve_into(src, base_dir, depth, seen, smods, fid, self_path, fpath, out);
+    out
+}
+
+// All imports append to one output in splice order. The current length is
+// already the absolute offset, even when a file imports a large subtree.
+def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str], fid: long, self_path: str, fpath: str, out: SrcLines) -> void {
     if (fid == 0) { res_imports = import_empty(); };
     if (depth > 32) {
         // Fatal, like a missing module: carrying on compiled the program
         // without the rest of the chain and exited 0.
         let msg = "native import depth exceeded (cycle?)";
         diagnostic_fatal("Y106", msg, "error: " + msg, fpath);
-        { lines: [], seen: seen, smods: smods, ofile: [], oline: [], ogen: [] }
+        return;
     } else {
         if (depth == 0 && !res_in_std) { res_unused = []; };
         let sc = meta_meta_scan(src, base_dir, fid);
@@ -640,10 +613,10 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                 mgen += el.gen;
             });
         };
-        let out_lines: [str] = [];
-        let ofile: [long] = [];
-        let oline: [long] = [];
-        let ogen: [bool] = [];
+        let out_lines = out.lines;
+        let ofile = out.ofile;
+        let oline = out.oline;
+        let ogen = out.ogen;
         let i = 0;
         let n = len(lines);
         while (i < n) {
@@ -653,7 +626,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             let ln = 0;
             if (i < len(mline)) { ln = mline[i]; };
             let trimmed = trim(line);
-            if (trimmed[:7] == "import " || trimmed[:7] == "import\t" || trimmed[:7] == "import{") {
+            if (trimmed.starts_with("import ") || trimmed.starts_with("import\t") || trimmed.starts_with("import{")) {
                 let from_file = if (lf > 0 && lf <= len(seen)) { seen[lf - 1] } else { fpath };
                 let directive = directive_text(lines, i);
                 let spec = import_parse(directive);
@@ -663,7 +636,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                     ofile += lf;
                     oline += ln;
                     ogen += gen_at(mgen, i);
-                    res_imports.issues += { msg: spec.error, line: offset + len(out_lines), col: spec.col };
+                    res_imports.issues += { msg: spec.error, line: len(out_lines), col: spec.col };
                     i = import_end + 1;
                     continue;
                 };
@@ -753,15 +726,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                         };
                         // mod_src is str? (read_file returns none on missing
                         // file); the none case exited above, so unwrap here.
-                        let sub = native_resolve_seen(unwrap(mod_src), mod_dir, depth + 1, seen, smods, target, self_path, full, offset + len(out_lines));
-                        seen = sub.seen;
-                        smods = sub.smods;
-                        // splice the module text inline (its own imports
-                        // first), and its lines' origins with it
-                        out_lines += sub.lines;
-                        ofile += sub.ofile;
-                        oline += sub.oline;
-                        ogen += sub.ogen;
+                        resolve_into(unwrap(mod_src), mod_dir, depth + 1, seen, smods, target, self_path, full, out);
                     } else if (target > 0) {
                         target = res_imports.owners[target];
                         if (flat) { smods[target - 1] = ""; }
@@ -779,7 +744,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                     ofile += lf;
                     oline += ln;
                     ogen += gen_at(mgen, i);
-                    at = offset + len(out_lines);
+                    at = len(out_lines);
                 };
                 foreach (item in spec.items) {
                     res_imports.bindings += { owner: fid, target: target, module: name,
@@ -801,7 +766,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             } else {
                 // The empty marker distinguishes export {}
                 // from a file with no export list.
-                if (trimmed[:7] != "export " && trimmed[:7] != "export\t" && trimmed[:7] != "export{") {
+                if (!trimmed.starts_with("export ") && !trimmed.starts_with("export\t") && !trimmed.starts_with("export{")) {
                     out_lines += line;
                     ofile += lf;
                     oline += ln;
@@ -822,7 +787,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                                 ofile += mfid[site];
                                 oline += mline[site];
                                 ogen += gen_at(mgen, site);
-                                res_imports.issues += { msg: "unexpected code after export", line: offset + len(out_lines), col: tok.col };
+                                res_imports.issues += { msg: "unexpected code after export", line: len(out_lines), col: tok.col };
                                 break;
                             };
                             if (tok.v == "}") { done = true; };
@@ -836,14 +801,13 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
             };
             i++;
         };
-        { lines: out_lines, seen: seen, smods: smods,
-            ofile: ofile, oline: oline, ogen: ogen }
+
     }
 };
 
 // ── embed ──────────────────────────────────────────────────────────────
 def is_embed_decl(trimmed: str) -> bool {
-    if (trimmed[:6] == "embed ") {
+    if (trimmed.starts_with("embed ")) {
         index_of(trimmed, " from \"") > 6
     } else {
         false
@@ -907,460 +871,6 @@ def quote_text(s: str) -> str {
     join(out, "")
 };
 
-// ── tree shaking ────────────────────────────────────────────────────────
-
-def is_id_b(c: long) -> bool {
-    // letters, digits, `_`, `$` and `.` (a module's names are qualified:
-    // `yfn_12_fs.exists$3`); most bytes are lowercase, decided first
-    if (c >= 'a') { c <= 'z' }
-    else if (c >= 'A') { c <= 'Z' || c == '_' }
-    else if (c >= '0') { c <= '9' }
-    else { c == '$' || c == '.' }
-};
-
-// First non-blank offset in [i, hi); blank means space (the asm dialect
-// indents with spaces) or end of range.
-def skip_sp(b: [byte], i: long, hi: long) -> long {
-    let p = i;
-    while (true) {
-        if (p >= hi) {
-            break;
-        } else {
-            if (b[p] == ' ') {
-                p = p + 1;
-            } else {
-                break;
-            };
-        };
-    };
-    p
-};
-
-// End of the identifier at offset `i` (a leading `$` — an assembly
-// immediate like `$ystr_end-ystr` — is not part of the name).
-def tok_end_b(b: [byte], i: long, hi: long) -> long {
-    let p = i;
-    if (p < hi) {
-        if (b[p] == '$') { p = p + 1; }
-    }
-    while (true) {
-        if (p >= hi) {
-            break;
-        } else {
-            if (is_id_b(b[p])) {
-                p = p + 1;
-            } else {
-                break;
-            };
-        };
-    };
-    p
-};
-
-// The identifier at offset `i`, or "".
-def tok_at_b(text: str, b: [byte], i: long, hi: long) -> str {
-    let s = i;
-    if (s < hi) {
-        if (b[s] == '$') { s = s + 1; }
-    }
-    let e = tok_end_b(b, i, hi);
-    if (e > s) { text[s:e] } else { "" }
-};
-
-def tok_push(out: [str], t: str) -> [str] {
-    if (len(t) == 0) { out } else { out += t }
-};
-
-def sse_mnemonic(w: str) -> bool {
-    let n = len(w);
-    if (n < 5) {
-        false
-    } else {
-        let a = w[n - 2];
-        let b = w[n - 1];
-        (a == 115 && b == 100) || (a == 100 && b == 115)
-    }
-};
-
-// Every symbol one line [lo, hi) references: call/lea/jump operands and
-// both labels of a computed immediate (`mov $A-B, ...`). Dispatch on the
-// mnemonic — this walks every line of the emitted text, so no searching.
-def line_refs_b(text: str, b: [byte], lo: long, hi: long, out: [str], want_jumps: bool) -> [str] {
-    let p = skip_sp(b, lo, hi);
-    if (p >= hi) {
-        out
-    } else {
-        let w = tok_at_b(text, b, p, hi);
-        let op = skip_sp(b, (tok_end_b(b, p, hi)), hi);
-        if (w == "call") {
-            out = tok_push(out, tok_at_b(text, b, op, hi));
-        } else if (w == "lea") {
-            out = tok_push(out, tok_at_b(text, b, op, hi));
-        } else if (w == "mov" || sse_mnemonic(w)) {
-            let q = p;
-            while (true) {
-                if (q >= hi) {
-                    break;
-                } else {
-                    if (b[q] == '$') {
-                        break;
-                    } else {
-                        q = q + 1;
-                    };
-                };
-            };
-            if (q < hi) {
-                out = tok_push(out, (tok_at_b(text, b, q, hi)));
-                let after = tok_end_b(b, q, hi);
-                if (after < hi) {
-                    if (b[after] == '-') {
-                        out = tok_push(out, tok_at_b(text, b, after + 1, hi));
-                    }
-                }
-            };
-            if (w != "mov") {
-                let t1 = tok_at_b(text, b, op, hi);
-                if (t1 != "") {
-                    out = tok_push(out, t1);
-                };
-                let q2 = op;
-                let seen = false;
-                while (q2 < hi && !seen) {
-                    if (b[q2] == ',' || b[q2] == '$') {
-                        seen = true;
-                    } else {
-                        q2 = q2 + 1;
-                    };
-                };
-                if (seen && b[q2] == ',') {
-                    let t2 = tok_at_b(text, b, skip_sp(b, q2 + 1, hi), hi);
-                    if (t2 != "") {
-                        out = tok_push(out, t2);
-                    }
-                }
-            }
-        } else {
-            if (want_jumps) {
-                if (w[:1] == "j") {
-                    out = tok_push(out, tok_at_b(text, b, op, hi));
-                }
-            }
-        };
-        out
-    }
-};
-
-// Every symbol a byte range references, line by line.
-def refs_range(text: str, b: [byte], lo: long, hi: long, out: [str], want_jumps: bool) -> [str] {
-    let ls = lo;
-    let i = lo;
-    let res = out;
-    while (i < hi) {
-        if (b[i] == '\n') {
-            if (!directive_line_b(b, ls)) {
-                res = line_refs_b(text, b, ls, i, res, want_jumps);
-            };
-            ls = i + 1;
-        }
-        i = i + 1;
-    };
-    if (ls < hi) {
-        if (!directive_line_b(b, ls)) {
-            res = line_refs_b(text, b, ls, hi, res, want_jumps);
-        };
-    }
-    res
-};
-
-def directive_line_b(b: [byte], ls: long) -> bool {
-    if (ls < len(b)) { b[ls] == '.' } else { false }
-};
-
-// `text_refs` (the text scan that answered this over a body's text) is gone:
-// the items say all of it, and asking twice was the same answer twice. The
-// text scans below stay, because arch_consts and the arch asm are still text.
-
-// ── the same three questions, asked of a body's ITEMS ────────────────────
-
-// Every symbol the items `ir` reference. A `mov lbl(%rip), %rax` names a
-// label too, but it did not when the answer came out of the text (the `mov`
-// arm only looks for `$A-B`), and the difference is what the shake prunes
-// with -- so the mnemonic decides, as it did.
-def ir_refs(ir: [long]) -> [str] {
-    let out: [str] = [];
-    let at = 0;
-    while (at < len(ir)) {
-        if (ir[at] < insn.IR_LABEL) {
-            // a form: walk its operands by kind
-            out = ir_refs_item(ir, at, out);
-        };
-        at += insn.IR_W;
-    };
-    out
-};
-
-def ir_refs_item(ir: [long], at: long, out: [str]) -> [str] {
-    let wire = insn.ir_layout(ir[at]);
-    for w in 0..len(wire) {
-        if (wire[w] == 'l') { out = ir_refs_push(out, lname(ir[at + 1 + w])); };
-    };
-    out
-};
-
-// ── dead global initializers ────────────────────────────────────────────
-def cell_reads(ir: [long], out: [str]) -> [str] {
-    let at = 0;
-    while (at < len(ir)) {
-        let f = ir[at];
-        if (f < insn.IR_LABEL) {
-            let form = insn.ir_form(f);
-            let kinds = form.kinds;
-            let wp = at + 1;
-            for i in 0..len(kinds) {
-                let k = kinds[i];
-                if (k == insn.O_MEM || k == insn.O_MEM0) {
-                    if (!((i == len(kinds) - 1) && form.mn == "mov")) {
-                        let nm = lname(ir[wp + 4]);
-                        if (len(nm) > 0) { out += nm; };
-                    };
-                } else if (k == insn.O_LBL) {
-                    if (!((i == len(kinds) - 1) && form.mn == "mov")) {
-                        let nm = lname(ir[wp]);
-                        if (len(nm) > 0) { out += nm; };
-                    };
-                };
-                wp = wp + insn.ir_kind_words(k);
-            };
-        };
-        at += insn.IR_W;
-    };
-    out
-};
-
-// The cell an initializer mark names, or "" for a label that is not a mark.
-// `start` picks the opening one.
-def mark_cell(nm: str, start: bool) -> str {
-    let pre = start ? "ygiS_" : "ygiE_";
-    if (len(nm) > len(pre) && nm[:len(pre)] == pre) { nm[len(pre):] } else { "" }
-};
-
-def mark_end(ir: [long], a: long, cell: str) -> long {
-    let at = a + insn.IR_W;
-    let out = -1;
-    while (at < len(ir) && out < 0) {
-        if (ir[at] == insn.IR_LABEL) {
-            if (mark_cell(lname(ir[at + 1]), false) == cell) { out = at; };
-        };
-        at = at + insn.IR_W;
-    };
-    out
-};
-
-def range_is_pure(ir: [long], a: long, b: long, cell: str) -> bool {
-    let ok = true;
-    let at = a;
-    while (at <= b && ok) {
-        let f = ir[at];
-        if (f == insn.IR_TEXT) { ok = false; }
-        else if (f < insn.IR_LABEL) {
-            let form = insn.ir_form(f);
-            let kinds = form.kinds;
-            if (form.mn == "call") {
-                if (lname(ir[at + 1]) != "y_alloc") { ok = false; };
-            } else if (len(kinds) > 0 && form.mn == "mov" && kinds[len(kinds) - 1] == insn.O_MEM) {
-                let wp = at + 1;
-                for i in 0..len(kinds) - 1 { wp = wp + insn.ir_kind_words(kinds[i]); };
-                let nm = lname(ir[wp + 4]);
-                if (len(nm) > 0 && nm != cell) { ok = false; };
-            } else if (len(kinds) > 0 && form.mn == "mov" && kinds[len(kinds) - 1] == insn.O_LBL) {
-                let wp = at + 1;
-                for i in 0..len(kinds) - 1 { wp = wp + insn.ir_kind_words(kinds[i]); };
-                let nm = lname(ir[wp]);
-                if (len(nm) > 0 && nm != cell) { ok = false; };
-            };
-        };
-        at = at + insn.IR_W;
-    };
-    ok
-};
-
-def ir_drop_inits(ir: [long], dead: [str]) -> [long] {
-    if (target_is_kernel()) { return ir; };
-
-    let out: [long] = [];
-    let at = 0;
-    let keep_from = 0;
-    let skipping = "";
-    let dropped = false;
-    while (at < len(ir)) {
-        if (ir[at] == insn.IR_LABEL) {
-            let nm = lname(ir[at + 1]);
-            let s0 = mark_cell(nm, true);
-            let e0 = mark_cell(nm, false);
-            if (len(s0) > 0 && len(skipping) == 0 && name_in(dead, s0)) {
-                let e_at = mark_end(ir, at, s0);
-                if (e_at >= 0 && range_is_pure(ir, at, e_at, s0)) {
-                    // keep the run before the mark, then skip to its pair
-                    out += ir[keep_from:at];
-                    skipping = s0;
-                    dropped = true;
-                };
-            } else if (len(e0) > 0 && e0 == skipping) {
-                skipping = "";
-                keep_from = at + insn.IR_W;
-            };
-        };
-        at += insn.IR_W;
-    };
-    // The runs are copied by SLICE and appended with `+=`: appending word by
-    // word is what the rodata comment above calls out -- each append copies
-    // the whole accumulator, and on a self-compilation that is 1.4MB of items
-    // copied 175,000 times, which runs the compiler out of memory.
-    if (!dropped) { return ir; };
-    if (len(skipping) == 0) { out += ir[keep_from:len(ir)]; };
-    out
-};
-
-// tok_push's rule (an empty token is no name) -- which is how the text scans
-// dropped the pseudo-operands a non-label `lea` used to contribute.
-def ir_refs_push(out: [str], nm: str) -> [str] {
-    if (len(nm) == 0) { out } else { out += nm }
-};
-
-// Point a body's `lea` at the label its literal's text ended up with (see
-// rodata_intern). Only the `lea <label>(%rip)` form can name a literal, so
-// that is the only field this rewrites -- the label of an O_MEM operand under
-// a `lea`.
-def ir_relabel(ir: [long], m: [AsmLabel], dup_new: [str]) -> [long] {
-    let at = 0;
-    while (at < len(ir)) {
-        let f = ir[at];
-        if (f < insn.IR_LABEL) {
-            let kinds = insn.ir_form(f).kinds;
-            let wp = at + 1;
-            for ki in 0..len(kinds) {
-                let k = kinds[ki];
-                if (k == insn.O_LBL) {
-                    ir[wp] = ir_relabel_one(ir[wp], m, dup_new);
-                } else if (k == insn.O_DIFF) {
-                    ir[wp] = ir_relabel_one(ir[wp], m, dup_new);
-                    ir[wp + 1] = ir_relabel_one(ir[wp + 1], m, dup_new);
-                } else if (k == insn.O_MEM || k == insn.O_MEM0) {
-                    if (insn.ir_form(f).mn == "lea") {
-                        ir[wp + 4] = ir_relabel_one(ir[wp + 4], m, dup_new);
-                    };
-                };
-                wp = wp + insn.ir_kind_words(k);
-            };
-        };
-        at += insn.IR_W;
-    };
-    ir
-};
-
-def ir_relabel_one(id: long, m: [AsmLabel], dup_new: [str]) -> long {
-    // The label's own length is what is cut out: the winner's label is what
-    // gets longer or shorter.
-    let g = asm.labmap_get(m, lname(id));
-    if (g.sec > 0) { lbl_new(dup_new[g.off]) } else { id }
-};
-
-// A unit's bodies as the pack carries them: the items (pack_body), one
-// blob each.
-def pack_bodies(u: Unit) -> [str] {
-    let out: [str] = [];
-    for b in 0..len(u.bodies) {
-        out += pack_body(u, b);
-    };
-    out
-};
-
-// The label a line [lo, hi) defines, or "".
-def label_at(text: str, b: [byte], lo: long, hi: long) -> str {
-    let p = skip_sp(b, lo, hi);
-    let e = tok_end_b(b, p, hi);
-    let lab = "";
-    if (e > p) {
-        if (e < hi) {
-            if (b[e] == ':') {
-                let s = p;
-                if (b[s] == '$') { s = s + 1; }
-                lab = text[s:e];
-            }
-        }
-    }
-    lab
-};
-
-// A line that is data, not code: blank lines, directives, or a bare label
-// (possibly followed by data on the same line).
-def is_data_line_b(text: str, b: [byte], lo: long, hi: long) -> bool {
-    let lab = label_at(text, b, lo, hi);
-    let p = skip_sp(b, lo, hi);
-    if (len(lab) > 0) {
-        p = skip_sp(b, p + 1 + len(lab), hi);
-    }
-    if (p >= hi) {
-        true
-    } else {
-        b[p] == '.'
-    }
-};
-
-// Does a block [lo, hi) run into the next one? Only when its last
-// instruction is not a transfer; `ret`/`jmp`/`syscall` end the block (the
-// trap stubs end in an exit syscall and must not drag the file along).
-def block_falls_b(text: str, b: [byte], lo: long, hi: long) -> bool {
-    let end = hi;
-    let falls = true;
-    let go = true;
-    while (go) {
-        // start of the last line in [lo, end)
-        let p = lo;
-        for i in lo..end {
-            if (b[i] == '\n') {
-                p = i + 1;
-            }
-        };
-        let s = skip_sp(b, p, end);
-        if (s >= end) {
-            // blank line: drop it and look at the line before
-            if (p > lo) {
-                end = p - 1;
-            } else {
-                go = false;
-            };
-        } else {
-            go = false;
-            let w = tok_at_b(text, b, s, end);
-            if (w == "ret") { falls = false; }
-            else if (w == "jmp") { falls = false; }
-            else if (w == "syscall") { falls = false; }
-
-        };
-    };
-    falls
-};
-
-// ── name -> index, for the tree shaker ───────────────────────────────────
-
-def namemap_build(names: [str]) -> [AsmLabel] {
-    let m = asm.labmap_new(len(names) * 2 + 16);
-    names.foreach((e, i) => {
-        let nm: str = e;
-        if (len(nm) > 0) {
-            // First insert wins, as a scan for the first match did.
-            m = (asm.labmap_put(m, nm, i, 0)).map;
-        }
-    });
-    m
-};
-
-// Index of `name` among the names it was built from, or -1.
-def namemap_get(m: [AsmLabel], name: str) -> long {
-    (asm.labmap_get(m, name)).sec
-};
-
 type FnTab = { syms: [Sym], ix: [AsmLabel], ids: [long] };
 
 def fntab_of(syms: [Sym], ids: [long]) -> FnTab {
@@ -1383,575 +893,6 @@ def fntab_ids(syms: [Sym]) -> [long] {
         ids += lbl_new(e.label);
     });
     ids
-};
-
-// Mark every names[i] some entry of `roots` points at, then close over kept
-// blocks: their own references and (for code that runs into the next block)
-// their successor. `falls[i]` says block i falls through to block i+1.
-def shake_keep(names: [str], refs: [[str]], falls: [bool], keep: [bool], roots: [str]) -> [bool] {
-    let n = len(names);
-    let map = namemap_build(names);
-    roots.foreach((e) => {
-        let idx = namemap_get(map, e);
-        if (idx >= 0) { keep[idx] = true; }
-    });
-    let scanned: [bool] = [];
-    for i in 0..n {
-        scanned += false;
-    };
-    let more = true;
-    while (more) {
-        more = false;
-        for b in 0..n {
-            if (keep[b]) {
-                if (!(scanned[b])) {
-                    scanned[b] = true;
-                    more = true;
-                    if (falls[b]) {
-                        if (b + 1 < n) {
-                            if (!(keep[b + 1])) { keep[b + 1] = true; }
-                        }
-                    }
-                    refs[b].foreach((e) => {
-                        let idx = namemap_get(map, e);
-                        if (idx >= 0) {
-                            if (!(keep[idx])) { keep[idx] = true; }
-                        }
-                    });
-                }
-            }
-        };
-    };
-    keep
-};
-
-// Keep only the blocks of `text` that `root_refs` (the program's own
-// references) or another kept block reaches. Output order matches input.
-def shake_refs(text: str, root_refs: [str]) -> str {
-    let b = bytes(text);
-    let n = len(b);
-    // every label starts a block; lines before the first label (directives)
-    // form a head block that is always kept
-    let names: [str] = [];
-    let starts: [long] = [];
-    let i = 0;
-    let ls = 0;
-    while (i < n) {
-        if (b[i] == '\n') {
-            let lab = label_at(text, b, ls, i);
-            if (len(lab) > 0) {
-                names += lab;
-                starts += ls;
-            } else {
-                if (len(starts) == 0) {
-                    names += "";
-                    starts += 0;
-                }
-            };
-            ls = i + 1;
-        }
-        i++;
-    };
-    if (ls < n) {
-        let lab = label_at(text, b, ls, n);
-        if (len(lab) > 0) {
-            names += lab;
-            starts += ls;
-        } else {
-            if (len(starts) == 0) {
-                names += "";
-                starts += 0;
-            }
-        };
-    }
-    let nb = len(starts);
-    if (nb == 0) {
-        text
-    } else {
-        // per-block references + fall-through flags
-        let refs: [[str]] = [];
-        let falls: [bool] = [];
-        let k = 0;
-        while (k < nb) {
-            let lo = starts[k];
-            let hi = n;
-            if (k + 1 < nb) { hi = starts[k + 1]; }
-            refs += [refs_range(text, b, lo, hi, [], true)];
-            // A message and its length label form one data block. An
-            // empty end label must never pull in the next diagnostic.
-            if (names[k].starts_with("ystr_") && names[k].ends_with("_end")) {
-                falls += false;
-                if (k > 0 && names[k] == names[k - 1] + "_end") {
-                    refs[k - 1] += names[k];
-                    refs[k] += names[k - 1];
-                };
-            } else if (block_falls_b(text, b, lo, hi)) {
-                if (is_data_line_b(text, b, lo, hi)) {
-                    falls += false;
-                } else {
-                    falls += true;
-                };
-            } else {
-                falls += false;
-            };
-            k++;
-        };
-        let keep: [bool] = [];
-        k = 0;
-        while (k < nb) {
-            if (len(names[k]) == 0) {
-                keep += true;
-            } else {
-                keep += false;
-            };
-            k++;
-        };
-        keep = shake_keep(names, refs, falls, keep, root_refs);
-        // reassemble kept blocks (their byte ranges), in order
-        let pieces: [str] = [];
-        k = 0;
-        while (k < nb) {
-            if (keep[k]) {
-                let lo = starts[k];
-                let hi = n;
-                if (k + 1 < nb) { hi = starts[k + 1]; }
-                pieces += text[lo:hi];
-            }
-            k++;
-        };
-        join(pieces, "")
-    }
-};
-
-// ── the arch prelude, shaken by blocks ──────────────────────────────────
-type PBlk = { name: str, falls: bool, refs: [str], ir: [long], blob: str, txt: [str] };
-type PBlocks = { blks: [PBlk], ix: [AsmLabel] };
-// The kept prelude: its items (and the raw lines their IR_TEXT items index),
-// every reference the kept blocks make, and the per-block [name, direct refs]
-// the --gc analysis closes over.
-type PShake = { ir: [long], txt: [str], refs: [str], bnames: [str], brefs: [[str]] };
-
-def check_os_call_names(blks: [PBlk], which: str) -> [PBlk] {
-    let labels: [str] = [];
-    blks.foreach((e) => {
-        let bk: PBlk = e;
-        if (bk.name != "") { labels += bk.name; };
-    });
-    types.os_call_names().foreach((e) => {
-        let found = false;
-        for k in 0..len(labels) {
-            if (labels[k] == e) { found = true; };
-        };
-        if (!found) {
-            eprint("error: os_call_names lists '" + e
-            + "', which the arch lines do not define ("
-            + (if (which == "win") { "src/y/arch/wsys.s, wproc.s, wnet.s, wcon.s" } else if (which == "kernel") { "src/y/arch/prelude.s, kernel.s" } else { "src/y/arch/prelude.s" })
-            + ")\n");
-            exit(1);
-        };
-    });
-    blks
-};
-
-def arch_label_name(l: str) -> str {
-    if (len(l) < 2) { "" }
-    else if (l[len(l) - 1] != 58) { "" }
-    else {
-        let nm = l[0:len(l) - 1];
-        let ok = true;
-        for i in 0..len(nm) {
-            let c = nm[i];
-            if (c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { } else { ok = false; };
-        };
-        if (ok) { nm } else { "" }
-    }
-};
-
-// `lines` (one per element, labels at column 0) as blocks.
-def arch_blocks(lines: [str]) -> [PBlk] {
-    let starts: [long] = [];
-    let names: [str] = [];
-    lines.foreach((e, i) => {
-        let l: str = e;
-        let lab = "";
-        if (len(l) > 0 && l[0] != 32) {
-            let lb = bytes(l);
-            lab = label_at(l, lb, 0, len(lb));
-        };
-        if (len(lab) > 0) {
-            names += lab;
-            starts += i;
-        } else if (len(starts) == 0) {
-            names += "";
-            starts += 0;
-        };
-    });
-    let out: [PBlk] = [];
-    let nb = len(starts);
-    for b in 0..nb {
-        let lo = starts[b];
-        let hi = len(lines);
-        if (b + 1 < nb) { hi = starts[b + 1]; };
-        let nm: str = names[b];
-        let ir: [long] = [];
-        let txt: [str] = [];
-        for i in lo..hi {
-            let l: str = lines[i];
-            if (i == lo && nm != "" && arch_label_name(l) == nm) {
-                ir = insn.ir_push(ir, insn.IR_LABEL, labels.lbl_new(nm), 0, 0, 0, 0, 0, 0);
-            } else {
-                let it = asm.ir_parse_line(l);
-                if (len(it) > 0) {
-                    ir += it;
-                } else {
-                    txt += l;
-                    ir = insn.ir_push(ir, insn.IR_TEXT, len(txt) - 1, 0, 0, 0, 0, 0, 0);
-                };
-            };
-        };
-        out += { name: nm, falls: lines_fall(lines, lo, hi), refs: lines_refs(lines, lo, hi), ir: ir, blob: "", txt: txt };
-    };
-    out
-};
-
-def arch_index(blks: [PBlk]) -> PBlocks {
-    let names: [str] = [];
-    blks.foreach((e) => {
-        let bk: PBlk = e;
-        names += bk.name;
-    });
-    { blks: blks, ix: namemap_build(names) }
-};
-
-// `blks` with each block a substitution names replaced by the blocks of its
-// lines (`subs`: [name, line, line, ...] each) -- the --gc stubs and the
-// --gc=stress cycle (arch_x64.y).
-def arch_blocks_sub(blks: [PBlk], subs: [[str]]) -> [PBlk] {
-    let out: [PBlk] = [];
-    blks.foreach((e) => {
-        let bk: PBlk = e;
-        let at = -1;
-        subs.foreach((sb, si) => {
-            if (sb[0] == bk.name) { at = si; };
-        });
-        if (at < 0) {
-            out += bk;
-        } else {
-            let sl = subs[at];
-            out += arch_blocks(sl[1:len(sl)]);
-        };
-    });
-    out
-};
-
-// Every reference the lines [lo, hi) make.
-def lines_refs(lines: [str], lo: long, hi: long) -> [str] {
-    let out: [str] = [];
-    for i in lo..hi {
-        let l: str = lines[i];
-        let lb = bytes(l);
-        out = line_refs_b(l, lb, 0, len(lb), out, true);
-    };
-    out
-};
-
-// Does the block of lines [lo, hi) run into the next one? block_falls_b
-// and is_data_line_b on its lines.
-def lines_fall(lines: [str], lo: long, hi: long) -> bool {
-    let falls = true;
-    let i = hi - 1;
-    let go = true;
-    while (go && i >= lo) {
-        let l: str = lines[i];
-        let lb = bytes(l);
-        let s = skip_sp(lb, 0, len(lb));
-        if (s < len(lb)) {
-            go = false;
-            let tk = tok_at_b(l, lb, s, len(lb));
-            if (tk == "ret" || tk == "jmp" || tk == "syscall") { falls = false; };
-        };
-        i = i - 1;
-    };
-    if (falls) {
-        let l0: str = lines[lo];
-        let b0 = bytes(l0);
-        let lab = label_at(l0, b0, 0, len(b0));
-        let p = skip_sp(b0, 0, len(b0));
-        if (len(lab) > 0) { p = skip_sp(b0, p + 1 + len(lab), len(b0)); };
-        if (p < len(b0)) {
-            if (b0[p] == '.') { falls = false; }
-        };
-    };
-    falls
-};
-
-// Keep the blocks `roots` (the kept bodies' references) or a kept block
-// reaches, as shake_keep does, scanning only those.
-def shake_prelude(pb: PBlocks, roots: [str]) -> PShake {
-    let blks = pb.blks;
-    let nb = len(blks);
-    let keep: [bool] = [];
-    let scanned: [bool] = [];
-    let k = 0;
-    while (k < nb) {
-        let bk: PBlk = blks[k];
-        keep += len(bk.name) == 0;
-        scanned += false;
-        k++;
-    };
-    roots.foreach((e) => {
-        let idx = namemap_get(pb.ix, e);
-        if (idx >= 0) { keep[idx] = true; };
-    });
-    let more = true;
-    while (more) {
-        more = false;
-        for b in 0..nb {
-            if (keep[b] && !(scanned[b])) {
-                scanned[b] = true;
-                more = true;
-                let bk: PBlk = blks[b];
-                if (b + 1 < nb && bk.falls) { keep[b + 1] = true; };
-                bk.refs.foreach((e) => {
-                    let idx = namemap_get(pb.ix, e);
-                    if (idx >= 0) { keep[idx] = true; };
-                });
-            };
-        };
-    };
-    let ir: [long] = [];
-    let txt: [str] = [];
-    let out: [str] = [];
-    let knames: [str] = [];
-    let krefs: [[str]] = [];
-    k = 0;
-    while (k < nb) {
-        if (keep[k]) {
-            let bk: PBlk = blks[k];
-            // the block's IR_TEXT items index its own lines: moved past the
-            // lines already taken
-            let base = len(txt);
-            txt += bk.txt;
-            let bir = bk.ir;
-            if (len(bir) == 0 && len(bk.blob) > 0) { bir = unpack_body(bk.blob); };
-            let at = 0;
-            while (at < len(bir)) {
-                let f = bir[at];
-                if (f == insn.IR_TEXT) {
-                    ir = insn.ir_push(ir, f, bir[at + 1] + base, 0, 0, 0, 0, 0, 0);
-                } else {
-                    ir = insn.ir_push(ir, f, bir[at + 1], bir[at + 2], bir[at + 3], bir[at + 4], bir[at + 5], bir[at + 6], bir[at + 7]);
-                };
-                at += insn.IR_W;
-            };
-            out += bk.refs;
-            knames += bk.name;
-            krefs += [bk.refs];
-        };
-        k++;
-    };
-    { ir: ir, txt: txt, refs: out, bnames: knames, brefs: krefs }
-};
-
-def prelude_with(core: [PBlk], threads: bool, mathasm: bool, regions: bool, no_gc: bool = false) -> PBlocks {
-    let out: [PBlk] = core;
-    if (threads) { out = out + arch_set(target_info(res_target).threads); };
-    if (mathasm) { out = out + arch_set("math"); };
-    if (regions) {
-        let rs = arch_set("regions");
-        // Without a collector automatic arenas must keep reclaiming even
-        // after their usual 32 MiB spill threshold.
-        if no_gc {
-            rs = arch_blocks_sub(rs, [["y_region_spill", "y_region_spill:", "    xor %eax, %eax", "    ret"],
-                ["y_region_roots", "y_region_roots:", "    ret"]]);
-        };
-        out = out + rs;
-    };
-    arch_index(out)
-};
-
-// The block set `which` -- "linux", "win" or "kernel" (the prelude for that
-// target), "wselftest", "threads" ("wthreads" on Windows), "math", "regions" -- from the std pack when this
-// compile read one (arch_pack), else built from the assembly text. Built once
-// per process either way.
-let arch_pack = "";
-let arch_cache_names: [str] = [];
-let arch_cache_sets: [[PBlk]] = [];
-
-def arch_set(which: str) -> [PBlk] {
-    let at = -1;
-    let i = 0;
-    while (i < len(arch_cache_names)) {
-        if (arch_cache_names[i] == which) { at = i; };
-        i++;
-    };
-    if (at >= 0) {
-        arch_cache_sets[at]
-    } else {
-        let got = arch_unpack(arch_pack, "arch." + which);
-        let blks: [PBlk] = [];
-        if (got.ok) {
-            blks = got.blks;
-        } else {
-            blks = arch_blocks(arch_lines_of(which));
-            // the names are checked where a prelude is built from text, once: the
-            // pack writer checks the ones the pack carries, so a compile that reads
-            // the pack does not pay for it (it was names x labels on every compile)
-            if (which == "linux" || which == "win" || which == "kernel" || which == "web") { blks = check_os_call_names(blks, which); };
-        };
-        arch_cache_names += which;
-        arch_cache_sets += [blks];
-        blks
-    }
-};
-
-// The lines of block set `which`, from its files on disk (arch_src): only a
-// compile with no std pack, or the one writing the pack, reads them.
-def arch_lines_of(which: str) -> [str] {
-    let texts: [str] = [];
-    arch.arch_set_files(which).foreach((f) => {
-        texts += arch_src(f);
-    });
-    arch.arch_set_lines(which, texts)
-};
-
-// src/y/arch/<name>.s, searched like a std source (std_lib_path): in the
-// working directory's checkout, then beside the compiler. None is a hard
-// error: no program links without the runtime.
-def arch_src(name: str) -> str {
-    let cands: [str] = [];
-    cands += "src/y/arch/" + name + ".s";
-    let d = self_dir();
-    if (len(d) > 0) {
-        cands += d + "/arch/" + name + ".s";
-        cands += d + "/src/y/arch/" + name + ".s";
-        cands += d + "/../src/y/arch/" + name + ".s";
-    };
-    let out = "";
-    let found = false;
-    let i = 0;
-    while (!found && i < len(cands)) {
-        let t = io.text_option(fs.read_text(cands[i]));
-        if (!(t == none)) {
-            out = unwrap(t);
-            found = true;
-        };
-        i = i + 1;
-    };
-    if (!found) {
-        eprint("error: the arch runtime '" + name + ".s': not in this compiler's std pack, and no src/y/arch/" + name + ".s beside it or in the working directory\n");
-        exit(1);
-    };
-    out
-};
-
-// This target's prelude (its os_call names were checked when it was built, arch_set).
-def arch_core() -> [PBlk] {
-    let core: [PBlk] = [];
-    if (target_is_windows()) {
-        core = arch_set("win");
-        // the NT syscall self-test (arch/wselftest.s), which _start calls
-        core = core + arch_set("wselftest");
-    } else if (target_is_web()) {
-        core = arch_set("web");
-    } else if (target_is_kernel()) {
-        core = arch_set("kernel");
-    } else {
-        core = arch_set("linux");
-    };
-    if (target_is_aarch64()) {
-        core = arch_blocks_sub(core, [["y_host_machine", "y_host_machine:", "    mov $183, %rax", "    ret"]]);
-        core = a64_raw_gc_blocks(core);
-    };
-    core
-};
-
-// Raw AArch64 syscall numbers need the same collector parking protocol as
-// named runtime calls. Derive that wrapper from the shared runtime IR so its
-// register saves and stop-the-world transitions cannot drift apart.
-def a64_raw_gc_blocks(core: [PBlk]) -> [PBlk] {
-    let names = ["y_gc_syscall", "ygsc_threaded", "ygsc_check", "ygsc_go", "ygsc_out"];
-    let renamed: [str] = [];
-    let m = asm.labmap_new(16);
-    for i in 0..len(names) {
-        renamed += "y_a64_raw_" + names[i];
-        m = asm.labmap_put(m, names[i], 1, i).map;
-    };
-    let extra: [PBlk] = [];
-    foreach (b in core) {
-        let ent = asm.labmap_get(m, b.name);
-        if (ent.sec < 0) { continue; };
-        let body = b.ir;
-        if (len(body) == 0) { body = unpack_body(b.blob); };
-        let ir: [long] = [];
-        ir += body;
-        ir = ir_relabel(ir, m, renamed);
-        let at = 0;
-        while (at < len(ir)) {
-            if (ir[at] == insn.IR_LABEL) {
-                ir[at + 1] = ir_relabel_one(ir[at + 1], m, renamed);
-            } else if (ir[at] == insn.F_SYSCALL) {
-                ir[at] = insn.F_CALL_L;
-                ir[at + 1] = lbl_new("y_a64_raw_syscall");
-            };
-            at += insn.IR_W;
-        };
-        let refs: [str] = [];
-        foreach (r in b.refs) {
-            let v = asm.labmap_get(m, r);
-            refs += if (v.sec > 0) { renamed[v.off] } else { r };
-        };
-        refs += "y_a64_raw_syscall";
-        extra += { name: renamed[ent.off], falls: b.falls, refs: refs, ir: ir, blob: "", txt: b.txt };
-    };
-    core + extra
-};
-
-// The references (a kept prelude's) that name a body not kept.
-def unkept_refs(refs: [str], bmap: [AsmLabel], keep: [bool]) -> [str] {
-    let out: [str] = [];
-    refs.foreach((e) => {
-        let idx = namemap_get(bmap, e);
-        if (idx >= 0) {
-            if (!(keep[idx])) { out += e; };
-        };
-    });
-    out
-};
-
-def prune_bodies(labels: [str], refs: [[str]], extra_roots: [str]) -> { refs: [str], keep: [bool] } {
-    let nb = len(labels);
-    let keep: [bool] = [];
-    let falls: [bool] = [];
-    let i = 0;
-    while (i < nb) {
-        keep += false;
-        falls += false;
-        i++;
-    };
-    let roots: [str] = [];
-    roots += extra_roots;
-    if ((namemap_get(namemap_build(labels), "_start")) >= 0) {
-        roots += "_start";
-    }
-    // A kernel image has no `_start` among the program's bodies: that name
-    // belongs to the 32-bit trampoline in the header, and the program's top
-    // level is `y_kernel_main`, which the trampoline calls.
-    if ((namemap_get(namemap_build(labels), "y_kernel_main")) >= 0) {
-        roots += "y_kernel_main";
-    }
-    keep = shake_keep(labels, refs, falls, keep, roots);
-    let outrefs: [str] = [];
-    i = 0;
-    while (i < nb) {
-        if (keep[i]) {
-            refs[i].foreach((e) => {
-                outrefs += e;
-            });
-        }
-        i++;
-    };
-    { refs: outrefs, keep: keep }
 };
 
 // ── runtime helper labels ──────────────────────────────────────────────
@@ -2069,7 +1010,7 @@ def strip_ns(node: Node, imports: [str]) -> Node {
         let func = node as Func;
         // `ppos` through: stripping a namespace rewrites names and types, never
         // positions, and a parameter's position is where an editor points at it.
-        normnode({ k: K.func, params: func.params, ptypes: strip_type_list(func.ptypes, imports), ret: strip_type(func.ret, imports), body: strip_ns(func.body, imports), line: func.line, col: func.col, defs: func.defs, label: func.label, ppos: func.ppos, arrow: func.arrow })
+        normnode({ eid: 0, k: K.func, params: func.params, ptypes: strip_type_list(func.ptypes, imports), ret: strip_type(func.ret, imports), body: strip_ns(func.body, imports), line: func.line, col: func.col, defs: func.defs, label: func.label, ppos: func.ppos, arrow: func.arrow })
     } else if (k == K.cast || k == K.convert || k == K.convdef || k == K.rectest || k == K.narrow) {
         let n = node as Narrow;
         normnode({...n, e: strip_ns(n.e, imports), typ: strip_type(n.typ, imports)})
@@ -2083,9 +1024,9 @@ def strip_ns(node: Node, imports: [str]) -> Node {
 
 def strip_decl(node: Decl, imports: [str]) -> Node {
     if (node.kind == "def") {
-        normnode({ k: K.decl, kind: "def", name: node.name, typ: normtype({ k: K.tnone }), v: strip_ns(node.v, imports), line: node.line, col: node.col, nline: node.nline, ncol: node.ncol })
+        normnode({ eid: 0, k: K.decl, kind: "def", name: node.name, typ: normtype({ k: K.tnone }), v: strip_ns(node.v, imports), line: node.line, col: node.col, nline: node.nline, ncol: node.ncol })
     } else {
-        normnode({ k: K.decl, kind: node.kind, name: node.name, typ: strip_type(node.typ, imports), v: strip_ns(node.v, imports), line: node.line, col: node.col, nline: node.nline, ncol: node.ncol })
+        normnode({ eid: 0, k: K.decl, kind: node.kind, name: node.name, typ: strip_type(node.typ, imports), v: strip_ns(node.v, imports), line: node.line, col: node.col, nline: node.nline, ncol: node.ncol })
     }
 };
 
@@ -2094,17 +1035,43 @@ type Slot = { name: str, kind: long, off: long, label: long, mark: str, typ: Typ
 type ArrTy = TOf | TFix;
 type EmitMain = { params: [str], ptypes: [Type], ret: Type, body: Node, line: long, col: long };
 type EmitFunc = Func | EmitMain;
-type EmitSt = { ir: [long], txt: [str], rodata: [[str]], uid: long, fuid: long, loc: long, env: [Slot], slots: long, temp: long, self_label: long, end_label: long, fns: FnTab, bodies: [[long]], btext: [[str]], blabels: [str] };
+// Each closure has a fresh loop stack, cleanup stack and frame budget.
+// rg_offs holds frame offsets for region/heap entries and action indices
+// for deferred calls. Only entries inside a jump target unwind.
+type FuncCtx = {
+    frame_max: long, brk_label: long, cont_label: long,
+    loop_names: [str], loop_brks: [long], loop_conts: [long],
+    defer_label_delta: long, deferred: [Node], rg_kinds: [long], rg_offs: [long], rg_loops: [long],
+    index_bounds: [IndexBound], frame_candidates: {str => bool}, frame_bytes: long,
+    box_set: {str => bool}, app_set: {str => bool}
+};
+
+def func_context() -> FuncCtx {
+    { frame_max: 0, brk_label: -1, cont_label: -1, loop_names: [], loop_brks: [], loop_conts: [],
+        defer_label_delta: 0, deferred: [], rg_kinds: [], rg_offs: [], rg_loops: [],
+        index_bounds: [], frame_candidates: {}, frame_bytes: 0, box_set: {}, app_set: {} }
+}
+
+type UnitCtx = {
+    checked: CheckedUnit, dbg_lines: bool, dbg_file: [long], dbg_line: [long],
+    array_defs: [FnDef], env_ix: [AsmLabel], env_ix_id: long, env_id: long, ir_pool: [[long]]
+};
+
+def unit_context(cu: CheckedUnit, debug: bool, origin: Origin) -> UnitCtx {
+    { checked: cu, dbg_lines: debug, dbg_file: origin.file, dbg_line: origin.line,
+        array_defs: [], env_ix: [], env_ix_id: 0, env_id: 0, ir_pool: [] }
+}
+
+type EmitSt = { fn: FuncCtx, unit: UnitCtx, ir: [long], txt: [str], rodata: [[str]], uid: long, fuid: long, loc: long, env: [Slot], slots: long, temp: long, self_label: long, end_label: long, fns: FnTab, bodies: [[long]], btext: [[str]], blabels: [str] };
 // The state after making a label (next_loc, ty_desc), and the label's id.
 type StLbl = { st: EmitSt, label: long };
 
-def st_new() -> EmitSt {
-    { ir: [], txt: [], rodata: [], uid: 1, fuid: 0, loc: 1, env: [],
+def st_new(unit: UnitCtx) -> EmitSt {
+    { fn: func_context(), unit, ir: [], txt: [], rodata: [], uid: 1, fuid: 0, loc: 1, env: [],
         slots: 0, temp: 0, self_label: -1, end_label: -1, fns: fntab_of([], []), bodies: [], btext: [],
         blabels: [] }
 };
 
-let frame_max = 0;
 const JOIN_LIMIT = 32;
 def st_with(st: EmitSt, b: [long], txt: [str]) -> EmitSt {
     { ...st, ir: b, txt: txt }
@@ -2121,7 +1088,7 @@ def st_slots(st: EmitSt, n: long) -> EmitSt {
         st
     } else {
         let deep = st.slots + st.temp;
-        if (deep > frame_max) { frame_max = deep; };
+        if (deep > st.fn.frame_max) { st.fn.frame_max = deep; };
         { ...st, slots: n }
     }
 };
@@ -2136,7 +1103,7 @@ def st_temp(st: EmitSt, n: long) -> EmitSt {
         st
     } else {
         let deep = st.slots + st.temp;
-        if (deep > frame_max) { frame_max = deep; };
+        if (deep > st.fn.frame_max) { st.fn.frame_max = deep; };
         { ...st, temp: n }
     }
 };
@@ -2522,27 +1489,24 @@ const ENV_SCAN_MAX = 64;
 const ENV_SCAN_BACK = 8;
 
 // The index (a labmap: name -> slot), and the env id it describes.
-let env_ix: [AsmLabel] = [];
-let env_ix_id = 0;
-let env_id = 0;
 
 // Open a fresh env: the sentinel that carries its id (its off field).
-def env_open(env: [Slot]) -> [Slot] {
-    env_id++;
-    env += { name: "", kind: SK.env, off: env_id, label: -1, mark: "", typ: normtype({ k: K.tnone }) };
+def env_open(st: EmitSt, env: [Slot]) -> [Slot] {
+    st.unit.env_id++;
+    env += { name: "", kind: SK.env, off: st.unit.env_id, label: -1, mark: "", typ: normtype({ k: K.tnone }) };
     env
 };
 
-def env_index_all(env: [Slot], grow: bool) -> void {
+def env_index_all(st: EmitSt, env: [Slot], grow: bool) -> void {
     let cap = len(env) * 2 + 16;
     // twice the old table, but only while it is this env's: a fresh env sizes
     // its own (or a unit with two wide units would inherit the first's)
-    if (grow && env[0].off == env_ix_id && cap < len(env_ix) * 2) { cap = len(env_ix) * 2; };
+    if (grow && env[0].off == st.unit.env_ix_id && cap < len(st.unit.env_ix) * 2) { cap = len(st.unit.env_ix) * 2; };
     let m = asm.labmap_new(cap);
     let i = len(env) - 1;
     while (i >= 0) {
         let e = env[i];
-        // the unnamed entries (the sentinel, a function's frame/fnty/boxmark
+        // the unnamed entries (the sentinel, a function's fnty
         // marks) are no name and no lookup can ask for one -- and indexing
         // them would rebuild on every one of them, since they repeat
         if (len(e.name) > 0) {
@@ -2550,24 +1514,24 @@ def env_index_all(env: [Slot], grow: bool) -> void {
         };
         i = i - 1;
     };
-    env_ix = m;
-    env_ix_id = env[0].off;
+    st.unit.env_ix = m;
+    st.unit.env_ix_id = env[0].off;
 };
 
-def env_index_add(env: [Slot]) -> void {
-    if (env[0].off != env_ix_id || len(env) == ENV_SCAN_MAX + 1 || len(env) * 2 > len(env_ix)) {
-        env_index_all(env, true);
+def env_index_add(st: EmitSt, env: [Slot]) -> void {
+    if (env[0].off != st.unit.env_ix_id || len(env) == ENV_SCAN_MAX + 1 || len(env) * 2 > len(st.unit.env_ix)) {
+        env_index_all(st, env, true);
     } else if (len(env) > ENV_SCAN_MAX) {
         let e = env[len(env) - 1];
-        let g = asm.labmap_get(env_ix, e.name);
+        let g = asm.labmap_get(st.unit.env_ix, e.name);
         if (len(e.name) == 0) {
             0
         } else if (g.sec >= 0) {
             // a re-bound name: the table keeps the first insert, so the
             // newest slot needs the rebuild (which walks backwards)
-            env_index_all(env, false)
+            env_index_all(st, env, false)
         } else {
-            env_ix = (asm.labmap_put(env_ix, e.name, len(env) - 1, 0)).map;
+            st.unit.env_ix = (asm.labmap_put(st.unit.env_ix, e.name, len(env) - 1, 0)).map;
         };
     };
 };
@@ -2589,8 +1553,8 @@ def env_find(st: EmitSt, name: str) -> Slot {
         i = i - 1;
     };
     // the rest by index, once the env is wide and the index is this env's
-    if (at < 0 && n > ENV_SCAN_MAX && env[0].off == env_ix_id && n < len(env_ix)) {
-        let g = asm.labmap_get(env_ix, name);
+    if (at < 0 && n > ENV_SCAN_MAX && env[0].off == st.unit.env_ix_id && n < len(st.unit.env_ix)) {
+        let g = asm.labmap_get(st.unit.env_ix, name);
         if (g.sec >= 0 && g.sec < n && env[g.sec].name == name) {
             at = g.sec;
         } else if (g.sec < 0) {
@@ -2621,261 +1585,66 @@ def env_find(st: EmitSt, name: str) -> Slot {
 
 def env_define(st: EmitSt, name: str, kind: long, off: long, label: long, mark: str, typ: Type) -> EmitSt {
     let env = st.env;
-    if (len(env) == 0) { env = env_open(env); };
+    if (len(env) == 0) { env = env_open(st, env); };
     st.env += { name: name, kind: kind, off: off, label: label, mark: mark, typ: typ };
-    env_index_add(env);
+    env_index_add(st, env);
     let env = st.env;
     { ...st, env: env }
 };
 
-// ── mini type inference (for print dispatch) ───────────────────────────
-// The checker already validated everything; this mirrors it just enough to
-// pick y_print_long / y_print_bool / y_print_cstr.
-
-// The static type of an expression (infer_go), a recursive alias unfolded
-// (types.y unfold): the emitter looks into it.
+// Source expressions are authoritative after checking. Lowered instructions
+// can introduce temporaries after binding, so resolve those against this frame.
 def infer(st: EmitSt, node: Node) -> Type {
-    let t = infer_go(st, node);
-    if (t.k == K.tref) {
-        let unfolded: Type = types.unfold(t);
-        unfolded
-    } else { t }
-};
+    if node.eid > 0 { return types.unfold(facts.checked_type(st.unit.checked, node)) }
+    types.unfold(lowered_type(st, node))
+}
 
-def infer_go(st: EmitSt, node: Node) -> Type {
+// Only the forms constructed by the lowering helpers reach this path.
+def lowered_type(st: EmitSt, node: Node) -> Type {
     let k = node.k;
-    if (k == K.bignum) {
-        normtype({ k: K.tbigint })
+    if k == K.id {
+        let name = (node as Leaf).v;
+        if name == "self" { return cur_fn_type(st) }
+        if name == "none" { return { k: K.topt, of: types.t_unk() } }
+        return env_find(st, name).typ
     }
-    else if (k == K.num) {
-        let leaf = node as Leaf;
-        if (lit_is_float(leaf.v)) { normtype({ k: K.tfloat }) } else { normtype({ k: K.tlong }) }
+    if k == K.num { return { k: lit_is_float((node as Leaf).v) ? K.tfloat : K.tlong } }
+    if k == K.str { return { k: K.tstr } }
+    if k == K.char { return { k: K.tbyte } }
+    if k == K.bool { return { k: K.tbool } }
+    if k == K.void { return { k: K.tvoid } }
+    if k == K.bin {
+        let b = node as Bin;
+        return types.binary_result(b.op, infer(st, b.l), infer(st, b.r))
     }
-    else if (k == K.str) { normtype({ k: K.tstr }) }
-    else if (k == K.bstr) { normtype({ k: K.tarr, of: normtype({ k: K.tbyte }) }) }
-    else if (k == K.bool) { normtype({ k: K.tbool }) }
-    else if (k == K.void) { normtype({ k: K.tvoid }) }
-    else if (k == K.id) {
-        let id = node as Leaf;
-        if (id.v == "self") { normtype(cur_fn_type(st)) } else {
-            let e = env_find(st, id.v);
-            if (e.kind == SK.none) {
-                if (id.v == "none") { normtype({ k: K.topt, of: normtype({ k: K.tunk }) }) } else { normtype({ k: K.tunk }) }
-            } else { e.typ }
-        }
-    } else if (k == K.un) {
-        let un = node as Un;
-        if (un.op == "-") {
-            // negating a byte is long arithmetic (types.y): -b leaves 0..255
-            let ut = infer(st, un.e);
-            if (ut.k == K.tbyte || (ut.k == K.tint && !types.unsigned_word(ut))) { normtype({ k: K.tlong }) } else { ut }
-        } else if (un.op == "~") {
-            let ut = infer(st, un.e);
-            if (types.unsigned_word(ut)) { ut } else { normtype({ k: K.tlong }) }
-        }
-        else if (un.op == "try") { types.try_parts(infer(st, un.e)).ok }
-        else if (un.op == "defer") { normtype({ k: K.tvoid }) }
-        else { normtype({ k: K.tbool }) }
-    } else if (k == K.bin) {
-        let bin = node as Bin;
-        types.binary_result(bin.op, infer(st, bin.l), infer(st, bin.r))
-    } else if (k == K.func) {
-        let func = node as Func;
-        normtype(func_type_in(st, func))
-    } else if (k == K.addr) {
-        let addr = node as Wrap;
-        normtype({ k: K.tptr, to: infer(st, addr.e) })
-    } else if (k == K.arrrep) {
-        let rep = node as ArrRep;
-        normtype({ k: K.tarrfix, of: infer(st, rep.v), n: rep.n })
-    } else if (k == K.array) {
-        let array = node as ArrLit;
-        let elems: [Node] = array.elems;
-        if (len(elems) == 0) {
-            normtype({ k: K.tarr, of: normtype({ k: K.tunk }) })
-        } else {
-            normtype({ k: K.tarr, of: infer(st, elems[0]) })
-        }
-    } else if (k == K.index) {
-        // checker guarantees an array base (any expression); the element
-        // type is the base type's `of`.
-        let index = node as Index;
-        let bt = infer(st, index.arr);
-        if (bt.k == K.tarrfix || bt.k == K.tarr) {
-            let arr = bt as ArrTy;
-            arr.of
-        } else if (unfold(bt).k == K.tmap) {
-            // m[k] is always optional: V? for any V
-            let map = bt as TMap;
-            normtype({ k: K.topt, of: map.of })
-        } else if (bt.k == K.tstr) {
-            normtype({ k: K.tbyte })
-        } else {
-            normtype({ k: K.tunk })
-        }
-    } else if (k == K.slice) {
-        // arr[lo:hi] keeps the element type but is always a heap [T].
-        let slice = node as Slice;
-        let ts = infer(st, slice.arr);
-        if (ts.k == K.tarr) {
-            let arr = ts as TOf;
-            normtype({ k: K.tarr, of: arr.of })
-        }
-        else if (ts.k == K.tarrfix) {
-            let arr = ts as TFix;
-            normtype({ k: K.tarr, of: arr.of })
-        }
-        else if (ts.k == K.tstr) { normtype({ k: K.tstr }) }
-        else { normtype({ k: K.tunk }) }
-    } else if (k == K.char) {
-        normtype({ k: K.tbyte })
-    } else if (k == K.rectest) {
-        normtype({ k: K.tbool })
-    } else if (k == K.cast || k == K.convert) {
-        let c = node as Narrow;
-        if (k == K.cast) { c.typ } else { normtype({ k: K.topt, of: c.typ }) }
-    } else if (k == K.narrow) {
-        let narrow = node as Narrow;
-        types.narrow_type(infer(st, narrow.e), narrow.typ)
-    } else if (k == K.sliceassign) {
-        normtype({ k: K.tvoid })
-    } else if (k == K.deref) {
-        let deref = node as Wrap;
-        let t = infer(st, deref.e);
-        if (t.k == K.tptr) {
-            let ptr = t as TPtr;
-            types.pointee_value(ptr.to)
-        } else { normtype({ k: K.tunk }) }
-    } else if (k == K.call) {
-        let call = node as Call;
-        infer_call(st, call)
-    } else if (k == K.kw_if) {
-        let branch = node as If;
-        infer(st, branch.then)
-    } else if (k == K.block) {
-        let block = node as Block;
-        infer_block(st, block)
-    } else if (k == K.decl) {
-        let decl = node as Decl;
-        infer_decl(st, decl)
-    } else if (k == K.assign) {
-        let assign = node as Assign;
-        infer(st, assign.v)
-    } else if (k == K.incdec) {
-        let incdec = node as IncDec;
-        infer(st, incdec.tgt)
-    } else if (k == K.opassign) {
-        let assign = node as OpAssign;
-        infer(st, assign.tgt)
-    } else if (k == K.rec) {
-        // record literal: field types from the values (checker validated).
-        let rec = node as RecLit;
-        let melems: [Node] = rec.vals;
-        let mkeys: [str] = rec.keys;
-        if (len(melems) == 0) {
-            let fields: [Field] = [];
-            normtype({ k: K.trec, fields: fields })
-        } else {
-            // `...` spread entries merge the source's fields (static
-            // union: first appearance keeps the position, later wins the
-            // value) -- the same rule as types.y's rec arm.
-            let mfields: [Field] = [];
-            melems.foreach((el, mi) => {
-                let mf = infer(st, el);
-                // mk is read twice: the `...` test, then the merge.
-                let mk = mkeys[mi];
-                if (mk == "...") {
-                    if (mf.k == K.trec) {
-                        let rec = mf as TRec;
-                        let msfs: [Field] = rec.fields;
-                        msfs.foreach((msf) => {
-                            mfields = types.field_merge(mfields, msf.name, msf.typ);
-                        });
-                    }
-                } else {
-                    mfields = types.field_merge(mfields, mk, mf);
-                };
-            });
-            normtype({ k: K.trec, fields: mfields })
-        }
-    } else if (k == K.map) {
-        // map literal: {keys, vals, boxes} record at runtime; the static
-        // type is tmap (quoted keys are strings; the values share one type).
-        let map = node as RecLit;
-        let glvals: [Node] = map.vals;
-        if (len(glvals) == 0) {
-            normtype({ k: K.tmap, key: normtype({ k: K.tstr }), of: normtype({ k: K.tunk }) })
-        } else {
-            normtype({ k: K.tmap, key: normtype({ k: K.tstr }), of: infer(st, glvals[0]) })
-        }
-    } else if (k == K.dot) {
-        // field read: static index into the trec (checker validated).
-        let dot = node as Dot;
-        let dt = infer(st, dot.obj);
-        let dpk = types.pack_of(dt);
-        if (dpk.k == K.tpack) {
-            let dpf = types.pack_ftype(dpk, dot.key);
-            if (dpf.k == K.tnone) { normtype({ k: K.tunk }) } else { types.pack_value_type(dpk, dpf) }
-        } else if (dt.k == K.trec) {
-            let found = false;
-            let ftyp: Type = normtype({ k: K.tunk });
-            let rec = dt as TRec;
-            let dfs: [Field] = rec.fields;
-            dfs.foreach((df) => {
-                // NOTE: :str binding (see teq note in types.y): df flows
-                // from bare values (tunk), so a direct `==` would compare
-                // string POINTERS; annotated let forces content compare.
-                let dfn: str = df.name;
-                if (dfn == dot.key) {
-                    found = true;
-                    ftyp = df.typ;
-                }
-            });
-            if (found) { ftyp } else { normtype({ k: K.tunk }) }
-        } else if (dt.k == K.tunion) {
-            // types.y union_field: the type the field has in every member
-            let uft = rec_field_type(dt, dot.key);
-            if (uft.k == K.tnone) { normtype({ k: K.tunk }) } else { uft }
-        } else if (unfold(dt).k == K.tmap) {
-            let map = dt as TMap;
-            // `m.k` is the entry (types.y typeof_dot);
-            // `m.length` is the count, as for an array or a string. The map's
-            // own three fields are NOT reachable by dot -- `map$field` reads
-            // those (see map_field).
-            if (dot.key == "length") { normtype({ k: K.tlong }) }
-            else { normtype(map.of) }
-        } else if (dt.k == K.tarr || dt.k == K.tarrfix) {
-            // built-in properties (types.y typeof_prop; gen_prop)
-            if (dot.key == "length") { normtype({ k: K.tlong }) }
-            else {
-                let arr = dt as ArrTy;
-                normtype({ k: K.tptr, to: arr.of })
-            }
-        } else if (dt.k == K.tstr) {
-            if (dot.key == "length") { normtype({ k: K.tlong }) }
-            else { normtype({ k: K.tptr, to: normtype({ k: K.tbyte }) }) }
-        } else {
-            normtype({ k: K.tunk })
-        }
-    } else if (k == K.store) {
-        let store = node as Store;
-        infer(st, store.v)
-    } else if (k == K.kw_while) {
-        normtype({ k: K.tvoid })
-    } else if (k == K.kw_break || k == K.kw_continue) {
-        normtype({ k: K.tvoid })
-    } else if (k == K.ret) {
-        // As in the checker, a return arm has the enclosing result type
-        // after conversion, even if its literal names just one variant.
-        let rt = cur_fn_ret(st);
-        if (rt.k == K.tnone || rt.k == K.tunk) {
-            let ret = node as Wrap;
-            infer(st, ret.e)
-        } else { rt }
-    } else {
-        normtype({ k: K.tunk })
+    if k == K.un { return { k: K.tbool } }
+    if k == K.call { return lowered_call(st, node as Call) }
+    if k == K.array {
+        let elems = (node as ArrLit).elems;
+        return { k: K.tarr, of: len(elems) == 0 ? types.t_unk() : infer(st, elems[0]) }
     }
-};
+    if k == K.index {
+        let t = infer(st, (node as Index).arr);
+        if t.k == K.tstr { return { k: K.tbyte } }
+        if t.k == K.tmap { return { k: K.topt, of: (t as TMap).of } }
+        return arr_elem_type(t)
+    }
+    if k == K.rec {
+        let r = node as RecLit;
+        let fields: [Field] = [];
+        for i in 0..len(r.keys) { fields += { name: r.keys[i], opt: false, typ: infer(st, r.vals[i]) } }
+        return { k: K.trec, fields }
+    }
+    if k == K.dot {
+        let d = node as Dot;
+        let t = infer(st, d.obj);
+        if t.k == K.trec || t.k == K.tunion { return rec_field_type(t, d.key) }
+        if d.key == "length" { return { k: K.tlong } }
+        if t.k == K.tmap { return (t as TMap).of }
+        if d.key == "ptr" { return { k: K.tptr, to: arr_elem_type(t) } }
+    }
+    types.t_unk()
+}
 
 def infer_arr_method(st: EmitSt, node: Call, key: str, at: Type) -> Type {
     let elem = arr_elem_type(at);
@@ -2909,7 +1678,7 @@ def infer_func_ret(t: Type) -> Type {
     type_node({ k: K.tunk })
 };
 
-def infer_call(st: EmitSt, node: Call) -> Type {
+def lowered_call(st: EmitSt, node: Call) -> Type {
     let callee = node.callee;
     if (callee.k == K.id) {
         let id = callee as Leaf;
@@ -2947,42 +1716,6 @@ def infer_map_part(st: EmitSt, node: Call, name: str) -> Type {
     type_node({k: K.tarr, of: element})
 };
 
-def infer_block(st: EmitSt, node: Block) -> Type {
-    let stmts: [Node] = node.stmts;
-    if (len(stmts) == 0) {
-        normtype({ k: K.tvoid })
-    } else {
-        stmts.foreach((s) => {
-            if (s.k == K.decl) {
-                let d = s as Decl;
-                if ((d.kind == "let" || d.kind == "const") && env_find(st, d.name).kind == SK.none) {
-                    if (len(st.env) == 0) { st.env = env_open(st.env); };
-                    // A member literal can initialize a union. The block
-                    // sees the declared union, not that one member's type.
-                    st.env += { name: d.name, kind: SK.temp, off: 0, label: -1, mark: "", typ: infer_decl(st, d) };
-                    env_index_add(st.env);
-                };
-            };
-        });
-        infer(st, stmts[len(stmts) - 1])
-    }
-};
-
-def infer_decl(st: EmitSt, node: Decl) -> Type {
-    if (node.kind == "def") {
-        normtype({ k: K.tfunc, args: [], ret: normtype({ k: K.tvoid }) })
-    } else {
-        // an annotated `let` takes the declared type; otherwise infer the
-        // initializer's
-        if (node.typ.k == K.tnone) {
-            infer(st, node.v)
-        } else {
-            node.typ
-        }
-    }
-};
-
-// ── feature-use scan (for conditional prologue) ───────────────────────
 def uses_argv(stmts: [Node]) -> bool {
     let reads: [str] = [];
     stmts.foreach((e) => {
@@ -3004,11 +1737,15 @@ let fv_note = false;
 let fv_funcs: [Node] = [];
 
 def native_scan(node: Node, names: [str], defs: [FnDef], mode: long, deep: bool) -> void {
+    node_walk(node, (child: Node) => scan_visit(child, names, defs, mode, deep))
+}
+
+def scan_visit(node: Node, names: [str], defs: [FnDef], mode: long, deep: bool) -> bool {
     let k = node.k;
     if (k == K.id) {
         let leaf = node as Leaf;
         if (mode == SCAN_READS && deep) { names += leaf.v; };
-        return;
+        return false;
     };
     if (mode == SCAN_DEFS && k == K.decl) {
         let decl = node as Decl;
@@ -3034,7 +1771,7 @@ def native_scan(node: Node, names: [str], defs: [FnDef], mode: long, deep: bool)
         else if (k == K.opassign) { let a = node as OpAssign; note_write(a.tgt, names); }
         else if (k == K.addr) { let a = node as Wrap; note_write(a.e, names); };
     } else if (mode == SCAN_APPENDS) {
-        if (k == K.func && !deep) { return; };
+        if (k == K.func && !deep) { return false; };
         if (k == K.opassign) {
             let assign = node as OpAssign;
             if (assign.op == "+" && assign.tgt.k == K.id) { let leaf = assign.tgt as Leaf; names += leaf.v; };
@@ -3044,13 +1781,13 @@ def native_scan(node: Node, names: [str], defs: [FnDef], mode: long, deep: bool)
         };
     };
     if (k == K.func) {
-        if (mode == SCAN_READS) { if (fv_note) { fv_funcs += node; }; deep = true; };
-        let func = node as Func;
-        native_scan(func.body, names, defs, mode, deep);
-    } else {
-        node_each_child(node, (child: Node) => native_scan(child, names, defs, mode, deep));
-    };
-};
+        if (mode == SCAN_READS && fv_note) { fv_funcs += node; };
+        // Default arguments have already been lowered at each call site.
+        native_scan((node as Func).body, names, defs, mode, deep || mode == SCAN_READS);
+        return false
+    }
+    true
+}
 
 def native_scan_list(nodes: [Node], names: [str], defs: [FnDef], mode: long, deep: bool) -> void {
     foreach (node in nodes) { native_scan(node, names, defs, mode, deep); };
@@ -3165,16 +1902,16 @@ def fn_captures(func: EmitFunc, ex: [AsmLabel], extra: str) -> [str] {
     let bound = fv_bind_params(func.params, fv_binds(func.body, []));
     let reads = fv_ids(func.body, []);
     let caps: [str] = [];
-    reads.foreach((e) => {
-        let n: str = e;
-        if (name_in(bound, n)) { }
-        else if (n == extra || namemap_get(ex, n) >= 0) { }
-        else if (is_intrinsic_name(n)) { }
-        else if (name_in(caps, n)) { }
-        else {
-            caps += n;
-        };
-    });
+    let wide = len(bound) > 16 || len(reads) > 16;
+    let seen: {str => bool} = {};
+    if wide { for name in bound { seen[name] = true } }
+    for n in reads {
+        if wide {
+            if n in seen { continue }
+            seen[n] = true
+        } else if n in bound || n in caps { continue }
+        if n != extra && namemap_get(ex, n) < 0 && !is_intrinsic_name(n) { caps += n }
+    }
     caps
 };
 
@@ -3350,17 +2087,17 @@ def gen_special_node(st: EmitSt, node: Node) -> EmitSt {
     } else if (k == K.kw_break || k == K.kw_continue) {
         let leaf = node as Leaf;
         let label: str = leaf.v;
-        let target = cont_label;
-        if (k == K.kw_break) { target = brk_label; };
-        let tdepth = len(loop_brks) - 1;
+        let target = st.fn.cont_label;
+        if (k == K.kw_break) { target = st.fn.brk_label; };
+        let tdepth = len(st.fn.loop_brks) - 1;
         if (label != "") {
             // The parser resolved the label to a loop depth (outermost is 0)
             // before rename.y could change the variable's name. A malformed
             // label only reaches here in a program the checker rejects.
-            let depth = (label to long)! + defer_label_delta;
-            if (depth >= 0 && depth < len(loop_brks)) {
-                if (k == K.kw_break) { target = loop_brks[depth]; }
-                else { target = loop_conts[depth]; };
+            let depth = (label to long)! + st.fn.defer_label_delta;
+            if (depth >= 0 && depth < len(st.fn.loop_brks)) {
+                if (k == K.kw_break) { target = st.fn.loop_brks[depth]; }
+                else { target = st.fn.loop_conts[depth]; };
                 tdepth = depth;
             };
         };
@@ -3381,10 +2118,10 @@ def gen_bstr(st: EmitSt, node: Leaf) -> EmitSt {
     let bv: str = node.v;
     let elems: [Node] = [];
     for bi in 0..len(bv) {
-        let bnum: Leaf = { k: K.num, v: bv[bi] as str, line: node.line, col: node.col };
+        let bnum: Leaf = { eid: 0, k: K.num, v: bv[bi] as str, line: node.line, col: node.col };
         elems += bnum;
     };
-    let barr: ArrLit = { k: K.array, elems: elems, line: node.line, col: node.col };
+    let barr: ArrLit = { eid: 0, k: K.array, elems: elems, line: node.line, col: node.col };
     gen_array_esz(st, barr, 1, { k: K.tnone })
 };
 
@@ -3507,7 +2244,7 @@ def box_capture(st: EmitSt, name: str) -> EmitSt {
     if (e.kind == SK.box || e.kind == SK.capture) {
         st
     } else {
-        st = gen_id(st, { k: K.id, v: name, line: 0, col: 0 });
+        st = gen_id(st, { eid: 0, k: K.id, v: name, line: 0, col: 0 });
         st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
         st = emit_insn(st, insn.F_MOV_I_R, 8, insn.R_RDI, 64, 0, 0, 0, 0);
         st = emit_insn(st, insn.F_CALL_L, lbl_new("y_alloc"), 0, 0, 0, 0, 0, 0);
@@ -3539,25 +2276,10 @@ def box_names(func: EmitFunc) -> [str] {
     out
 };
 
-// Called right after `name` is bound: a captured name moves into its
-// cell now (see box_capture). Scans back to this function's "frame".
+// A captured binding moves into its cell as soon as it is defined.
 def box_bound(st: EmitSt, name: str) -> EmitSt {
-    let env = st.env;
-    let i = len(env) - 1;
-    let want = false;
-    let more = true;
-    while (more && i >= 0) {
-        let e = env[i];
-        if (e.kind == SK.frame) {
-            more = false;
-        } else if (e.kind == SK.boxmark && e.mark == name) {
-            want = true;
-            more = false;
-        }
-        i = i - 1;
-    };
-    if (want) { box_capture(st, name) } else { st }
-};
+    if len(st.fn.box_set) > 0 && name in st.fn.box_set { box_capture(st, name) } else { st }
+}
 
 // ── owned strings: `s += x` in place ──────────────────────────────────
 
@@ -3581,24 +2303,8 @@ def app_names(node: Node, deep: bool, skip: [str]) -> [str] {
     out
 };
 
-// Before a str variable is bound: does this function append to it (an
-// "appmark" past its "frame", see emit_one_fn)?
 def own_wanted(st: EmitSt, name: str) -> bool {
-    let env = st.env;
-    let i = len(env) - 1;
-    let want = false;
-    let more = true;
-    while (more && i >= 0) {
-        let e = env[i];
-        if (e.kind == SK.frame) {
-            more = false;
-        } else if (e.kind == SK.appmark && e.mark == name) {
-            want = true;
-            more = false;
-        }
-        i = i - 1;
-    };
-    want
+    len(st.fn.app_set) > 0 && name in st.fn.app_set
 };
 
 // Bind an appendable str to the value in %rax: the value slot, and its
@@ -3707,13 +2413,13 @@ def gen_region(st: EmitSt, node: Call, name: str) -> EmitSt {
         st = emit_insn(st, insn.F_LEA_D_R, insn.R_RBP, -1, 1, off, -1, insn.R_RDI, 64);
         st = emit_insn(st, insn.F_CALL_L, lbl_new(if (kind == 1) { "y_region_auto_enter" } else { "y_region_enter" }), 0, 0, 0, 0, 0, 0);
     };
-    rg_kinds += kind;
-    rg_offs += off;
-    rg_loops += len(loop_brks);
+    st.fn.rg_kinds += kind;
+    st.fn.rg_offs += off;
+    st.fn.rg_loops += len(st.fn.loop_brks);
     st = gen_stmt(st, args[0]);
-    rg_kinds = rg_kinds[0:len(rg_kinds) - 1];
-    rg_offs = rg_offs[0:len(rg_offs) - 1];
-    rg_loops = rg_loops[0:len(rg_loops) - 1];
+    st.fn.rg_kinds = st.fn.rg_kinds[0:len(st.fn.rg_kinds) - 1];
+    st.fn.rg_offs = st.fn.rg_offs[0:len(st.fn.rg_offs) - 1];
+    st.fn.rg_loops = st.fn.rg_loops[0:len(st.fn.rg_loops) - 1];
     st = gen_rg_leave(st, kind, off);
     st_slots(st, s0)
 };
@@ -3737,24 +2443,24 @@ def gen_rg_leave(st: EmitSt, kind: long, off: long) -> EmitSt {
 // Emit an exit path without changing the lexical stack: the next branch
 // still sees the same active scopes. Preserve the block or return value.
 def gen_unwind(st: EmitSt, mark: long) -> EmitSt {
-    let i = len(rg_kinds);
+    let i = len(st.fn.rg_kinds);
     if (i == mark) { return st; };
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
     while (i > mark) {
         i--;
-        if (rg_kinds[i] == 3) {
+        if (st.fn.rg_kinds[i] == 3) {
             // An exit inside a deeper loop can emit this action. A label
             // inside the action still counts from its declaration site.
-            let saved = defer_label_delta;
-            defer_label_delta += len(loop_brks) - rg_loops[i];
+            let saved = st.fn.defer_label_delta;
+            st.fn.defer_label_delta += len(st.fn.loop_brks) - st.fn.rg_loops[i];
             let temp = st.temp;
-            let action = deferred[rg_offs[i]];
+            let action = st.fn.deferred[st.fn.rg_offs[i]];
             st = gen_loc_stmt(st, action);
             st = gen_stmt(st, action);
             st = st_temp(st, temp);
-            defer_label_delta = saved;
+            st.fn.defer_label_delta = saved;
         } else {
-            st = gen_rg_leave(st, rg_kinds[i], rg_offs[i]);
+            st = gen_rg_leave(st, st.fn.rg_kinds[i], st.fn.rg_offs[i]);
         };
     };
     emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0)
@@ -3763,8 +2469,8 @@ def gen_unwind(st: EmitSt, mark: long) -> EmitSt {
 // A jump to loop `depth` (-1 for a function exit) crosses every entry
 // opened inside that loop's body, in reverse registration order.
 def gen_rg_leave_to(st: EmitSt, depth: long) -> EmitSt {
-    let mark = len(rg_kinds);
-    while (mark > 0 && rg_loops[mark - 1] > depth) { mark--; };
+    let mark = len(st.fn.rg_kinds);
+    while (mark > 0 && st.fn.rg_loops[mark - 1] > depth) { mark--; };
     gen_unwind(st, mark)
 };
 
@@ -3774,10 +2480,10 @@ def gen_scope_end(st: EmitSt, mark: long, last: Node) -> EmitSt {
     if (last.k != K.ret && last.k != K.kw_break && last.k != K.kw_continue) {
         st = gen_unwind(st, mark);
     };
-    deferred = deferred[0:rg_offs[mark]];
-    rg_kinds = rg_kinds[0:mark];
-    rg_offs = rg_offs[0:mark];
-    rg_loops = rg_loops[0:mark];
+    st.fn.deferred = st.fn.deferred[0:st.fn.rg_offs[mark]];
+    st.fn.rg_kinds = st.fn.rg_kinds[0:mark];
+    st.fn.rg_offs = st.fn.rg_offs[0:mark];
+    st.fn.rg_loops = st.fn.rg_loops[0:mark];
     st
 };
 
@@ -3797,26 +2503,26 @@ def gen_rg_loop_enter(st: EmitSt, body: Node) -> EmitSt {
         st = { ...st, slots: s0 + 8 };
         st = emit_insn(st, insn.F_LEA_D_R, insn.R_RBP, -1, 1, off, -1, insn.R_RDI, 64);
         st = emit_insn(st, insn.F_CALL_L, lbl_new("y_region_auto_enter"), 0, 0, 0, 0, 0, 0);
-        rg_kinds += 1;
-        rg_offs += off;
-        rg_loops += len(loop_brks);
+        st.fn.rg_kinds += 1;
+        st.fn.rg_offs += off;
+        st.fn.rg_loops += len(st.fn.loop_brks);
         st
     } else { st }
 };
 
 def gen_rg_tick(st: EmitSt, body: Node) -> EmitSt {
     if (escape.auto_is(body)) {
-        st = emit_insn(st, insn.F_LEA_D_R, insn.R_RBP, -1, 1, rg_offs[len(rg_offs) - 1], -1, insn.R_RDI, 64);
+        st = emit_insn(st, insn.F_LEA_D_R, insn.R_RBP, -1, 1, st.fn.rg_offs[len(st.fn.rg_offs) - 1], -1, insn.R_RDI, 64);
         emit_insn(st, insn.F_CALL_L, lbl_new("y_region_tick"), 0, 0, 0, 0, 0, 0)
     } else { st }
 };
 
 def gen_rg_loop_leave(st: EmitSt, body: Node) -> EmitSt {
     if (escape.auto_is(body)) {
-        let off = rg_offs[len(rg_offs) - 1];
-        rg_kinds = rg_kinds[0:len(rg_kinds) - 1];
-        rg_offs = rg_offs[0:len(rg_offs) - 1];
-        rg_loops = rg_loops[0:len(rg_loops) - 1];
+        let off = st.fn.rg_offs[len(st.fn.rg_offs) - 1];
+        st.fn.rg_kinds = st.fn.rg_kinds[0:len(st.fn.rg_kinds) - 1];
+        st.fn.rg_offs = st.fn.rg_offs[0:len(st.fn.rg_offs) - 1];
+        st.fn.rg_loops = st.fn.rg_loops[0:len(st.fn.rg_loops) - 1];
         gen_rg_leave(st, 1, off)
     } else { st }
 };
@@ -3831,7 +2537,7 @@ def app_cells(gl: [Sym], stmts: [Node]) -> [Sym] {
         if (ge.typ.k == K.tstr) { anystr = true; }
     });
     if (anystr) {
-        let names = app_names({ k: K.block, stmts: stmts, line: 1, col: 1 }, true, []);
+        let names = app_names({ eid: 0, k: K.block, stmts: stmts, line: 1, col: 1 }, true, []);
         let out: [Sym] = [];
         out += gl;
         gl.foreach((g2) => {
@@ -3847,20 +2553,18 @@ def app_cells(gl: [Sym], stmts: [Node]) -> [Sym] {
 
 // Keep promotion bounded even in a large function or a recursive call.
 // Slots are released by the same block as the binding itself.
-let frame_candidates: {str => bool} = {};
-let frame_bytes = 0;
 
-def frame_local(name: str) -> bool { frame_candidates[name] ?? false }
+def frame_local(st: EmitSt, name: str) -> bool { st.fn.frame_candidates[name] ?? false }
 
 const FRAME_OBJECT_MAX = 512;
 def frame_fits(st: EmitSt, bytes: long) -> bool {
-    bytes > 0 && bytes <= FRAME_OBJECT_MAX && frame_bytes + ((bytes + 7) & -8) <= 1024 && st.temp == 0
+    bytes > 0 && bytes <= FRAME_OBJECT_MAX && st.fn.frame_bytes + ((bytes + 7) & -8) <= 1024 && st.temp == 0
 }
 
 def reserve_object(st: EmitSt, bytes: long, local: bool) -> EmitSt {
     if local && frame_fits(st, bytes) {
         let size = (bytes + 7) & -8;
-        frame_bytes += size;
+        st.fn.frame_bytes += size;
         st = { ...st, slots: st.slots + size / 8 };
         return emit_insn(st, insn.F_LEA_D_R, insn.R_RBP, -1, 1, -8 * st.slots, -1, insn.R_RAX, 64)
     }
@@ -3894,43 +2598,6 @@ def gen_range(st: EmitSt, node: Call) -> EmitSt {
     // time a cycle walks past it (unlike marking per PUSH, which costs five
     // instructions per element).
     mark_pf_arr(st, type_node({ k: K.tlong }))
-};
-
-// Push a slice's source, lower bound and upper bound in evaluation order.
-// Missing bounds are zero and the source length (array and string headers agree).
-def gen_slice_bounds(st: EmitSt, arr: Node, lo: Node, hi: Node) -> EmitSt {
-    st = gen_push_value(st, arr);
-    st = lo.k == K.void ? emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0) : gen(st, lo);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    if (hi.k == K.void) {
-        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RSP, -1, 1, 8, -1, insn.R_RAX, 64);
-        st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64);
-    } else { st = gen(st, hi); };
-    emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0)
-};
-
-// Half-open, clamped slices allocate a new array or substring.
-def gen_slice(st: EmitSt, node: Slice) -> EmitSt {
-    let typ = infer(st, node.arr);
-    let string = typ.k == K.tstr;
-    st = gen_slice_bounds(st, node.arr, node.lo, node.hi);
-    if (!string) {
-        st = emit_push_imm(st, arr_elem_bytes(typ));
-    };
-    st = gen_runtime_call(st, string ? "y_str_slice" : "y_arr_slice", string ? 24 : 32);
-    if (string) { st } else { mark_pf_arr(st, arr_elem_of(typ)) }
-};
-
-// a[lo:hi] = src: y_arr_setslice (rt.y) checks the range and the
-// length, then copies src's elements in. Evaluation order: a, lo, hi, src.
-def gen_sliceassign(st: EmitSt, node: SliceAssign) -> EmitSt {
-    let at = infer(st, node.arr);
-    st = gen_slice_bounds(st, node.arr, node.lo, node.hi);
-    st = gen_as(st, node.v, at);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = emit_push_imm(st, arr_elem_bytes(at));
-    st = gen_runtime_call(st, "y_arr_setslice", 40);
-    emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
 };
 
 def gen_rectest(st: EmitSt, node: Narrow) -> EmitSt {
@@ -4071,7 +2738,7 @@ def save_print_args(st: EmitSt, value: Node, base: str) -> { st: EmitSt, expr: N
 // Save values in the declaring frame. Reference values keep their identity.
 // Named arguments have already been bound, but still run in source order.
 def save_defer_call(st: EmitSt, call: Call) -> EmitSt {
-    let base = "$defer" + len(deferred) as str + "_";
+    let base = "$defer" + len(st.fn.deferred) as str + "_";
     let callee = call.callee;
     let direct = false;
     let params: [Type] = [];
@@ -4115,18 +2782,18 @@ def save_defer_call(st: EmitSt, call: Call) -> EmitSt {
         args[i] = n_id(name, arg.line, arg.col);
     };
     let action: Call = {...call, callee: callee, args: args, order: []};
-    deferred += action;
+    st.fn.deferred += action;
     st
 };
 
 def gen_un(st: EmitSt, node: Un) -> EmitSt {
     if (node.op == "defer") {
-        let index = len(deferred);
+        let index = len(st.fn.deferred);
         if (node.e.k == K.call) { st = save_defer_call(st, node.e as Call); }
-        else { deferred += node.e; };
-        rg_kinds += 3;
-        rg_offs += index;
-        rg_loops += len(loop_brks);
+        else { st.fn.deferred += node.e; };
+        st.fn.rg_kinds += 3;
+        st.fn.rg_offs += index;
+        st.fn.rg_loops += len(st.fn.loop_brks);
         return st;
     };
     if (node.op == "try") { return gen_try(gen(st, node.e)); };
@@ -4188,7 +2855,7 @@ def check_index(st: EmitSt, bt: Type, arr: Node, idx: Node, base: long) -> EmitS
     }
     if idx.k == K.id {
         let name = (idx as Leaf).v;
-        for bound in index_bounds {
+        for bound in st.fn.index_bounds {
             if bound.index != name { continue }
             if bound.limit > 0 && bt.k == K.tarrfix && bound.limit <= (bt as TFix).n { return st }
             if arr.k == K.id && (arr as Leaf).v == bound.array { return st }
@@ -4299,10 +2966,10 @@ def in_chain(node: Bin) -> Node {
     let es = a.elems;
     let ln = node.line;
     let cl = node.col;
-    let out: Node = { k: K.bin, op: "==", l: node.l, r: es[0], line: ln, col: cl };
+    let out: Node = { eid: 0, k: K.bin, op: "==", l: node.l, r: es[0], line: ln, col: cl };
     for i in 1..len(es) {
-        let eq: Node = { k: K.bin, op: "==", l: node.l, r: es[i], line: ln, col: cl };
-        out = { k: K.bin, op: "||", l: out, r: eq, line: ln, col: cl };
+        let eq: Node = { eid: 0, k: K.bin, op: "==", l: node.l, r: es[i], line: ln, col: cl };
+        out = { eid: 0, k: K.bin, op: "||", l: out, r: eq, line: ln, col: cl };
     };
     out
 };
@@ -4317,17 +2984,17 @@ def gen_in(st: EmitSt, node: Bin) -> EmitSt {
     if (rt.k == K.tmap) {
         // `"k" in m` is the map read's own scan, in its "has" mode): the key is on the left, so the Index node carries them
         // swapped from what gen_map_get expects.
-        let ix: Index = { k: K.index, arr: node.r, idx: node.l, line: ln, col: cl };
+        let ix: Index = { eid: 0, k: K.index, arr: node.r, idx: node.l, line: ln, col: cl };
         gen_map_get(st, ix, "has")
     } else if (rt.k == K.tstr) {
         let needle = node.l;
         if (unfold(infer(st, node.l)).k == K.tbyte) {
-            needle = { k: K.call, callee: n_id("chr", ln, cl), args: [node.l], names: [], order: [], line: ln, col: cl };
+            needle = { eid: 0, k: K.call, callee: n_id("chr", ln, cl), args: [node.l], names: [], order: [], line: ln, col: cl };
         };
-        let call: Bin = { k: K.bin, op: ">=", l: n_call2("index_of", node.r, needle, ln, cl), r: zero, line: ln, col: cl };
+        let call: Bin = { eid: 0, k: K.bin, op: ">=", l: n_call2("index_of", node.r, needle, ln, cl), r: zero, line: ln, col: cl };
         gen_bin(st, call)
     } else {
-        let call: Bin = { k: K.bin, op: ">=", l: { k: K.call, callee: n_dot(node.r, "index", ln, cl), args: [node.l], names: [], order: [], line: ln, col: cl }, r: zero, line: ln, col: cl };
+        let call: Bin = { eid: 0, k: K.bin, op: ">=", l: { eid: 0, k: K.call, callee: n_dot(node.r, "index", ln, cl), args: [node.l], names: [], order: [], line: ln, col: cl }, r: zero, line: ln, col: cl };
         gen_bin(st, call)
     }
 };
@@ -5365,7 +4032,7 @@ def gen_named_special(st: EmitSt, node: Call, name: str) -> EmitSt {
     if (name == "join" && len(node.args) == 1) {
         // join t: t is a thread's function; calling it waits
         let ja: [Node] = node.args;
-        let jc: Call = { k: K.call, callee: ja[0], args: [], names: [], order: [], line: node.line, col: node.col };
+        let jc: Call = { eid: 0, k: K.call, callee: ja[0], args: [], names: [], order: [], line: node.line, col: node.col };
         gen_indirect(st, jc, ja[0])
     } else if (name == "spawn" || name == "fork") {
         let sa: [Node] = node.args;
@@ -5395,14 +4062,14 @@ def gen_named_special(st: EmitSt, node: Call, name: str) -> EmitSt {
         let kargs: [Node] = node.args;
         let ln = node.line;
         let cl = node.col;
-        let whole: Slice = { k: K.slice, arr: map_field(kargs[0], "keys", ln, cl), lo: { k: K.void, line: ln, col: cl }, hi: { k: K.void, line: ln, col: cl }, line: ln, col: cl };
+        let whole: Slice = { eid: 0, k: K.slice, arr: map_field(kargs[0], "keys", ln, cl), lo: { eid: 0, k: K.void, line: ln, col: cl }, hi: { eid: 0, k: K.void, line: ln, col: cl }, line: ln, col: cl };
         gen_slice(st, whole)
     } else if (name == "values") {
         // a copy of the map's values array, in the same order as keys(m)
         let vargs: [Node] = node.args;
         let ln = node.line;
         let cl = node.col;
-        let whole: Slice = { k: K.slice, arr: map_field(vargs[0], "vals", ln, cl), lo: { k: K.void, line: ln, col: cl }, hi: { k: K.void, line: ln, col: cl }, line: ln, col: cl };
+        let whole: Slice = { eid: 0, k: K.slice, arr: map_field(vargs[0], "vals", ln, cl), lo: { eid: 0, k: K.void, line: ln, col: cl }, hi: { eid: 0, k: K.void, line: ln, col: cl }, line: ln, col: cl };
         gen_slice(st, whole)
     } else if (name == "bytes") {
         let args: [Node] = node.args;
@@ -5441,215 +4108,6 @@ def gen_named_special(st: EmitSt, node: Call, name: str) -> EmitSt {
     } else { gen_direct(st, node, name) }
 };
 
-
-// Whether an array of this element type can hold a reference. A long, int,
-// bool or float element cannot, and neither can a packed [byte], so the
-// collector may skip the data block's payload (y_alloc_pf's bit 2).
-def elem_pf(t: Type) -> bool {
-    t.k == K.tlong || t.k == K.tbool || t.k == K.tfloat || t.k == K.tbyte || t.k == K.tint
-};
-
-// The array header is in %rax: mark the block its data pointer names as
-// pointer-free. The header keeps the data pointer in word 2, and that block's
-// own header word (the one before its payload) carries the flags, so bit 2 is
-// where y_gc_drain looks. Only for element types that cannot hold a reference.
-def mark_pf_arr(st: EmitSt, t: Type) -> EmitSt {
-    if (elem_pf(t)) {
-        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, 16, -1, insn.R_RDX, 64);
-        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, -8, -1, insn.R_RCX, 64);
-        st = emit_insn(st, insn.F_MOV_I_R, 4, insn.R_R8, 64, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_OR_R_R, insn.R_R8, 64, insn.R_RCX, 64, 0, 0, 0);
-        emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RDX, -1, 1, -8, -1)
-    } else {
-        st
-    }
-};
-
-def gen_arr_insert_method(st: EmitSt, node: Call) -> EmitSt {
-    let dot = node.callee as Dot;
-    let elem = arr_elem_of(infer(st, dot.obj));
-    let esz = elem_bytes(elem);
-    let args: [Node] = node.args;
-    st = gen_push_value(st, dot.obj);
-    st = gen_push_value(st, args[0]);
-    st = gen_as(st, args[1], elem);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = emit_push_imm(st, esz);
-    st = gen_runtime_call(st, "y_arr_insert", 32);
-    st = emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0);
-    st
-};
-
-// Hoisted bodies are in the same order as the leading entries of st.fns.
-// This lets a specialized generic or a named callback use the same proof
-// as a literal. External functions have no body available here.
-let array_defs: [FnDef] = [];
-
-def fusion_scalar(t: Type) -> bool {
-    t.k == K.tlong || t.k == K.tbool || t.k == K.tbyte || t.k == K.tint || t.k == K.tfloat
-}
-
-// Fusion interleaves formerly separate passes. Only move total scalar
-// expressions with no calls, allocation, writes or observable traps.
-def fusion_expr(n: Node, params: [str]) -> bool {
-    if n.k == K.id { return name_in(params, (n as Leaf).v) }
-    if n.k == K.num || n.k == K.bool || n.k == K.char { return true }
-    if n.k == K.un {
-        let u = n as Un;
-        return u.op in ["!", "-", "~"] && self(u.e, params)
-    }
-    if n.k != K.bin { return false }
-    let b = n as Bin;
-    if b.op == "/" || b.op == "%" {
-        if imm_lit(b.r) <= 0 { return false }
-    } else if !(b.op in ["+", "-", "*", "&", "|", "^", "==", "!=", "<", "<=", ">", ">=", "&&", "||"]) {
-        return false
-    }
-    self(b.l, params) && self(b.r, params)
-}
-
-def fusion_callback(st: EmitSt, n: Node) -> Node {
-    if n.k == K.id {
-        let i = namemap_get(st.fns.ix, (n as Leaf).v);
-        if i >= 0 && i < len(array_defs) { return array_defs[i].func }
-    }
-    n
-}
-
-// The consumer and each producer share one traversal. A filter can skip
-// the rest of the body, so advance each index at entry to its own stage.
-def array_fused(st: EmitSt, node: Call, q: ArrayLowerCtx) -> Node {
-    let no: Node = { k: K.void, line: q.line, col: q.col };
-    if hard.enabled(hard.OVERFLOW) || q.obj.k != K.call { return no }
-    let stages: [Call] = [node];
-    let src = q.obj;
-    while src.k == K.call {
-        let c = src as Call;
-        if c.callee.k != K.dot { break }
-        let d = c.callee as Dot;
-        if d.key != "filter" && d.key != "map" { break }
-        if len(c.args) != 1 { return no }
-        stages += c;
-        src = d.obj
-    }
-    if len(stages) < 2 { return no }
-    let at = infer(st, src);
-    if at.k != K.tarr && at.k != K.tarrfix { return no }
-    let elem = arr_elem_type(at);
-    if !fusion_scalar(elem) { return no }
-    let reduce = (node.callee as Dot).key == "reduce";
-    let ln = q.line;
-    let cl = q.col;
-    let arr = n_id(q.prefix + "arr", ln, cl);
-    let i = n_id(q.prefix + "i", ln, cl);
-    let out = n_id(q.prefix + "out", ln, cl);
-    let zero = n_num("0", ln, cl);
-    let one = n_num("1", ln, cl);
-    let init: Node = { k: K.array, elems: [], line: ln, col: cl };
-    if reduce {
-        init = node.args[1];
-        if !fusion_scalar(q.result) || !(init.k == K.id || fusion_expr(init, [])) { return no }
-    }
-    let setup: [Node] = [n_decl_typ(arr.v, src, at, ln, cl), n_decl_typ(out.v, init, q.result, ln, cl),
-        n_decl(i.v, zero, ln, cl)];
-    let value = n_id(q.prefix + "el", ln, cl);
-    let body: [Node] = [n_decl_typ(value.v, n_idx(arr, i, ln, cl), elem, ln, cl)];
-    let j = len(stages);
-    while j > 0 {
-        j--;
-        let stage = stages[j];
-        let key = (stage.callee as Dot).key;
-        let fn = fusion_callback(st, stage.args[0]);
-        if fn.k != K.func { return no }
-        let f = fn as Func;
-        if f.label != "" || f.body.k != K.block || len(f.params) > 2 { return no }
-        let stmts = (f.body as Block).stmts;
-        if len(stmts) != 1 || !fusion_expr(stmts[0], f.params) { return no }
-        let signature = infer(st, stage.args[0]);
-        if signature.k != K.tfunc { return no }
-        let ft = signature as TFunc;
-        if !fusion_scalar(ft.ret) || !ft.args.all(t => fusion_scalar(t)) { return no }
-        let first = j == len(stages) - 1;
-        let idx = i;
-        if !first && key != "reduce" && len(f.params) == 2 {
-            idx = n_id(q.prefix + "idx" + j as str, ln, cl);
-            setup += n_decl(idx.v, zero, ln, cl)
-        }
-        // Use typed bindings to preserve argument conversions, including
-        // byte promotion. Renaming has made the parameter names unique.
-        let args = key == "reduce" ? args2(out, value) : args2(value, idx);
-        for p in 0..len(f.params) { body += n_decl_typ(f.params[p], args[p], ft.args[p], ln, cl) }
-        if first || (key != "reduce" && len(f.params) == 2) {
-            body += n_assign(idx.v, n_bin("+", idx, one, ln, cl), ln, cl)
-        }
-        if key == "filter" {
-            let skip: Node = { k: K.kw_continue, v: "", line: ln, col: cl };
-            let reject: Node = { k: K.un, op: "!", e: stmts[0], line: ln, col: cl };
-            body += n_if(reject, skip, no, ln, cl)
-        } else if key == "map" {
-            value = n_id(q.prefix + "v" + j as str, ln, cl);
-            body += n_decl_typ(value.v, stmts[0], ft.ret, ln, cl)
-        } else {
-            body += n_assign(out.v, stmts[0], ln, cl)
-        }
-    }
-    if !reduce { body += { k: K.opassign, op: "+", tgt: out, v: value, line: ln, col: cl } }
-    let cond = n_bin("<", i, n_call1("len", arr, ln, cl), ln, cl);
-    setup += n_while(cond, block_of(body, ln, cl), ln, cl);
-    setup += out;
-    block_of(setup, ln, cl)
-}
-
-def gen_arr_method(st: EmitSt, node: Call) -> EmitSt {
-    let dot = node.callee as Dot;
-    let key = dot.key;
-    if (key == "insert") { return gen_arr_insert_method(st, node); };
-    let at = infer(st, dot.obj);
-    let ft = normtype({ k: K.tnone });
-    if (key in ["foreach", "map", "filter", "all", "some", "find", "reduce", "sort", "sorted"]) { ft = infer(st, node.args[0]); };
-    let nargs = 0;
-    if (ft.k == K.tfunc) { let f = ft as TFunc; nargs = len(f.args); };
-    let elem = arr_elem_type(at);
-    let arr = normtype({ k: K.tarr, of: elem });
-    let result = infer_arr_method(st, node, key, at);
-    let fresh = next_uid(st);
-    st = fresh.st;
-    let q: ArrayLowerCtx = { prefix: "~arr" + fresh.uid as str + "_", line: node.line, col: node.col,
-        obj: dot.obj, args: node.args, arr: arr, ft: ft, result: result, elem: elem };
-    if key == "filter" || key == "map" || key == "reduce" {
-        let fused = array_fused(st, node, q);
-        if fused.k != K.void { return gen(st, fused) }
-    }
-    gen(st, array_lower(key, nargs, q))
-};
-
-def gen_method(st: EmitSt, node: Call) -> EmitSt {
-    let mcal = node.callee as Dot;
-    let mobj = mcal.obj;
-    let sm = types.str_method(mcal.key);
-    let margs: [Node] = node.args;
-    let args: [Node] = [];
-    if (!sm.last) { args += mobj; };
-    margs.foreach((e) => {
-        args += e;
-    });
-    if (len(margs) < len(sm.params)) {
-        let want: Type = sm.params[len(margs)];
-        if (want.k == K.tlong) {
-            args += n_num(sm.dflt, node.line, node.col);
-        } else {
-            args += n_str(sm.dflt, node.line, node.col);
-        };
-    };
-    if (sm.last) { args += mobj; };
-    let fname = sm.fn;
-    if (len(runtime_base(fname)) > 0) {
-        st = gen_push_args(st, args);
-        gen_runtime_call(st, fname, len(args) * 8)
-    } else {
-        gen_call(st, { k: K.call, callee: { k: K.id, v: fname, line: node.line, col: node.col }, args: args, names: [], order: [], line: node.line, col: node.col })
-    }
-};
 
 def gen_print(st: EmitSt, node: Call, name: str) -> EmitSt {
     let args: [Node] = node.args;
@@ -5747,83 +4205,6 @@ def gen_rec_str_rax(st: EmitSt, t: Type, lay: [str], path: [Type]) -> EmitSt {
     st = gen_acc_cat_const(st, "}");
     st = emit_insn(st, insn.F_MOV_0_R, insn.R_RSP, -1, 1, -1, -1, insn.R_RAX, 64);
     emit_insn(st, insn.F_ADD_I_R, 16, insn.R_RSP, 64, 0, 0, 0, 0)
-};
-
-// `x :: a` -- cons: a NEW array with x prepended as exactly ONE element
-// (types.y typeof_cons keeps even array-typed elements whole).
-def gen_cons(st: EmitSt, node: Bin) -> EmitSt {
-    let ln = node.line;
-    let cl = node.col;
-    let crt = infer(st, node.r);
-    let cesz = arr_elem_bytes(crt);
-    st = gen_array_esz(st, ({ k: K.array, elems: args1(node.l), line: ln, col: cl }), cesz, store_elem_type(crt, cesz));
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = gen_push_value(st, node.r);
-    st = emit_push_imm(st, cesz);
-    st = gen_runtime_call(st, "y_arr_cat", 24);
-    mark_pf_arr(st, crt)
-};
-
-def gen_cat_conv(st: EmitSt, node: Bin, lt: Type) -> EmitSt {
-    let ln = node.line;
-    let cl = node.col;
-    let r = next_uid(st);
-    st = r.st;
-    let t1 = "y_t" + r.uid as str;
-    let noelems: [Node] = [];
-    let da: Decl = { k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "l", v: node.l, line: ln, col: cl, nline: ln, ncol: cl };
-    let db: Decl = { k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "r", v: node.r, line: ln, col: cl, nline: ln, ncol: cl };
-    let arr_type = lt as ArrTy;
-    let dc: Decl = { k: K.decl, kind: "let", typ: type_node({ k: K.tarr, of: arr_type.of }), name: t1 + "c", v: { k: K.array, elems: noelems, line: ln, col: cl }, line: ln, col: cl, nline: ln, ncol: cl };
-    let pa: OpAssign = { k: K.opassign, tgt: n_id(t1 + "c", ln, cl), op: "+", v: n_id(t1 + "l", ln, cl), line: ln, col: cl };
-    let pb: OpAssign = { k: K.opassign, tgt: n_id(t1 + "c", ln, cl), op: "+", v: n_id(t1 + "r", ln, cl), line: ln, col: cl };
-    let panode: Node = pa;
-    let pbnode: Node = pb;
-    gen(st, block6(da, db, dc, panode, pbnode, n_id(t1 + "c", ln, cl), ln, cl))
-};
-
-def gen_cat_arr(st: EmitSt, node: Bin, lt: Type, rt: Type) -> EmitSt {
-    let ln = node.line;
-    let cl = node.col;
-    let lk: long = lt.k;
-    let rk: long = rt.k;
-    let lisarr = lk == K.tarr || lk == K.tarrfix;
-    let risarr = rk == K.tarr || rk == K.tarrfix;
-    let how = "elem";
-    if (lisarr && risarr) { how = types.arr_plus_kind(lt, rt); };
-    if (how == "cat") {
-        let la = lt as ArrTy;
-        let ra = rt as ArrTy;
-        if (!types.teq(la.of, ra.of)) {
-            return gen_cat_conv(st, node, lt);
-        };
-    };
-    let larr = lisarr && how != "prepend";
-    let esz = 8;
-    let ety: Type = { k: K.tnone };
-    if (larr) {
-        esz = arr_elem_bytes(lt);
-        ety = store_elem_type(lt, esz);
-    } else {
-        esz = arr_elem_bytes(rt);
-        ety = store_elem_type(rt, esz);
-    };
-    let one = { k: K.array, elems: args1(node.r), line: ln, col: cl };
-    if (!(larr)) {
-        one = { k: K.array, elems: args1(node.l), line: ln, col: cl };
-    };
-    if (larr) {
-        st = gen_push_value(st, node.l);
-        st = how == "cat" ? gen(st, node.r) : gen_array_esz(st, one, esz, ety);
-    } else {
-        st = gen_array_esz(st, one, esz, ety);
-        st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-        st = gen(st, node.r);
-    };
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = emit_push_imm(st, esz);
-    st = gen_runtime_call(st, "y_arr_cat", 24);
-    mark_pf_arr(st, ety)
 };
 
 // acc = acc + <constant>, with the layout above still in place.
@@ -6112,13 +4493,13 @@ def gen_while(st: EmitSt, node: While) -> EmitSt {
     };
     // A `while` has no step, so "the next turn" IS the head: continue goes to
     // r1 and nothing else is needed.
-    let saved_brk = brk_label;
-    let saved_cont = cont_label;
-    brk_label = r2;
-    cont_label = r1;
-    loop_names += "";
-    loop_brks += brk_label;
-    loop_conts += cont_label;
+    let saved_brk = st.fn.brk_label;
+    let saved_cont = st.fn.cont_label;
+    st.fn.brk_label = r2;
+    st.fn.cont_label = r1;
+    st.fn.loop_names += "";
+    st.fn.loop_brks += st.fn.brk_label;
+    st.fn.loop_conts += st.fn.cont_label;
     st = gen_rg_tick(st, node.body);
     // Array lowering uses private nonnegative counters. The generated
     // read is immediately after the live length test, before any callback.
@@ -6128,18 +4509,18 @@ def gen_while(st: EmitSt, node: While) -> EmitSt {
         if cond.op == "<" && cond.l.k == K.id && (cond.l as Leaf).v.starts_with("~arr") {
             let name = length_name(cond.r);
             if name != "" {
-                index_bounds += { index: (cond.l as Leaf).v, array: name, limit: 0 };
+                st.fn.index_bounds += { index: (cond.l as Leaf).v, array: name, limit: 0 };
                 proved = true
             }
         }
     }
     st = gen_stmt(st, auto_inner(node.body));
-    if proved { index_bounds.pop(); }
-    loop_names = loop_names[0:len(loop_names) - 1];
-    loop_brks = loop_brks[0:len(loop_brks) - 1];
-    loop_conts = loop_conts[0:len(loop_conts) - 1];
-    brk_label = saved_brk;
-    cont_label = saved_cont;
+    if proved { st.fn.index_bounds.pop(); }
+    st.fn.loop_names = st.fn.loop_names[0:len(st.fn.loop_names) - 1];
+    st.fn.loop_brks = st.fn.loop_brks[0:len(st.fn.loop_brks) - 1];
+    st.fn.loop_conts = st.fn.loop_conts[0:len(st.fn.loop_conts) - 1];
+    st.fn.brk_label = saved_brk;
+    st.fn.cont_label = saved_cont;
     st = gen_loc_loop(st, node);
     st = emit_insn(st, insn.F_JMP_L, r1, 0, 0, 0, 0, 0, 0);
     st = emit_label(st, r2);
@@ -6174,20 +4555,20 @@ def gen_for(st: EmitSt, node: For) -> EmitSt {
     // variable where it was -- `for (i = 0; i < n; i++) { continue; }` would
     // never end. So a third label sits between the body and the step.
     let r3 = next_loc(st);
-    let saved_brk = brk_label;
-    let saved_cont = cont_label;
-    brk_label = r2;
-    cont_label = r3;
-    loop_names += "";
-    loop_brks += brk_label;
-    loop_conts += cont_label;
+    let saved_brk = st.fn.brk_label;
+    let saved_cont = st.fn.cont_label;
+    st.fn.brk_label = r2;
+    st.fn.cont_label = r3;
+    st.fn.loop_names += "";
+    st.fn.loop_brks += st.fn.brk_label;
+    st.fn.loop_conts += st.fn.cont_label;
     st = gen_rg_tick(st, node.body);
     st = gen_stmt(st, auto_inner(node.body));
-    loop_names = loop_names[0:len(loop_names) - 1];
-    loop_brks = loop_brks[0:len(loop_brks) - 1];
-    loop_conts = loop_conts[0:len(loop_conts) - 1];
-    brk_label = saved_brk;
-    cont_label = saved_cont;
+    st.fn.loop_names = st.fn.loop_names[0:len(st.fn.loop_names) - 1];
+    st.fn.loop_brks = st.fn.loop_brks[0:len(st.fn.loop_brks) - 1];
+    st.fn.loop_conts = st.fn.loop_conts[0:len(st.fn.loop_conts) - 1];
+    st.fn.brk_label = saved_brk;
+    st.fn.cont_label = saved_cont;
     st = emit_label(st, r3);
     st = gen_loc_loop(st, node);
     st = gen(st, node.step);
@@ -6228,8 +4609,8 @@ def range_bound(st: EmitSt, node: ForRange) -> bool {
     let writes: [str] = [];
     native_scan(node.body, writes, [], SCAN_WRITES, true);
     if name_in(writes, node.name) { return false }
-    if name != "" && (name_in(writes, name) || (name_in(writes, "*") && !frame_local(name))) { return false }
-    index_bounds += { index: node.name, array: name, limit: limit };
+    if name != "" && (name_in(writes, name) || (name_in(writes, "*") && !frame_local(st, name))) { return false }
+    st.fn.index_bounds += { index: node.name, array: name, limit: limit };
     true
 }
 
@@ -6251,23 +4632,23 @@ def gen_forrange(st: EmitSt, node: ForRange) -> EmitSt {
     st = emit_insn(st, insn.F_CMP_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0);
     st = emit_insn(st, insn.F_JGE_L, r2, 0, 0, 0, 0, 0, 0);
     let r3 = next_loc(st);
-    let saved_brk = brk_label;
-    let saved_cont = cont_label;
-    brk_label = r2;
-    cont_label = r3;
-    loop_names += node.name;
-    loop_brks += brk_label;
-    loop_conts += cont_label;
+    let saved_brk = st.fn.brk_label;
+    let saved_cont = st.fn.cont_label;
+    st.fn.brk_label = r2;
+    st.fn.cont_label = r3;
+    st.fn.loop_names += node.name;
+    st.fn.loop_brks += st.fn.brk_label;
+    st.fn.loop_conts += st.fn.cont_label;
     st = gen_rg_tick(st, node.body);
     st = box_bound(st, node.name);
     let proved = range_bound(st, node);
     st = gen_stmt(st, auto_inner(node.body));
-    if proved { index_bounds.pop(); }
-    loop_names = loop_names[0:len(loop_names) - 1];
-    loop_brks = loop_brks[0:len(loop_brks) - 1];
-    loop_conts = loop_conts[0:len(loop_conts) - 1];
-    brk_label = saved_brk;
-    cont_label = saved_cont;
+    if proved { st.fn.index_bounds.pop(); }
+    st.fn.loop_names = st.fn.loop_names[0:len(st.fn.loop_names) - 1];
+    st.fn.loop_brks = st.fn.loop_brks[0:len(st.fn.loop_brks) - 1];
+    st.fn.loop_conts = st.fn.loop_conts[0:len(st.fn.loop_conts) - 1];
+    st.fn.brk_label = saved_brk;
+    st.fn.cont_label = saved_cont;
     st = emit_label(st, r3);
     st = gen_loc_loop(st, node);
     // the counter in place: one instruction, not a load, an inc and a store
@@ -6336,21 +4717,21 @@ def gen_foreach(st: EmitSt, node: Foreach) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RBP, -1, 1, voff, -1);
     // continue -> just before the increment, for the reason in gen_forrange
     let r3 = next_loc(st);
-    let saved_brk = brk_label;
-    let saved_cont = cont_label;
-    brk_label = r2;
-    cont_label = r3;
-    loop_names += node.name;
-    loop_brks += brk_label;
-    loop_conts += cont_label;
+    let saved_brk = st.fn.brk_label;
+    let saved_cont = st.fn.cont_label;
+    st.fn.brk_label = r2;
+    st.fn.cont_label = r3;
+    st.fn.loop_names += node.name;
+    st.fn.loop_brks += st.fn.brk_label;
+    st.fn.loop_conts += st.fn.cont_label;
     st = gen_rg_tick(st, node.body);
     st = box_bound(st, node.name);
     st = gen_stmt(st, auto_inner(node.body));
-    loop_names = loop_names[0:len(loop_names) - 1];
-    loop_brks = loop_brks[0:len(loop_brks) - 1];
-    loop_conts = loop_conts[0:len(loop_conts) - 1];
-    brk_label = saved_brk;
-    cont_label = saved_cont;
+    st.fn.loop_names = st.fn.loop_names[0:len(st.fn.loop_names) - 1];
+    st.fn.loop_brks = st.fn.loop_brks[0:len(st.fn.loop_brks) - 1];
+    st.fn.loop_conts = st.fn.loop_conts[0:len(st.fn.loop_conts) - 1];
+    st.fn.brk_label = saved_brk;
+    st.fn.cont_label = saved_cont;
     st = emit_label(st, r3);
     st = gen_loc_loop(st, node);
     // the counter in place: one instruction, not a load, an inc and a store
@@ -6404,9 +4785,9 @@ def gen_tail_call(st: EmitSt, node: Call) -> EmitSt {
 def gen_tail(st: EmitSt, node: Node) -> EmitSt {
     let k = node.k;
     // Pending cleanups make a call non-tail: this frame must survive it.
-    if (len(rg_kinds) > 0 && k == K.ret) {
+    if (len(st.fn.rg_kinds) > 0 && k == K.ret) {
         gen(st, node)
-    } else if (len(rg_kinds) > 0 && k == K.call) {
+    } else if (len(st.fn.rg_kinds) > 0 && k == K.call) {
         gen_as(st, node, cur_fn_ret(st))
     } else if (k == K.ret) {
         let ret = node as Wrap;
@@ -6433,7 +4814,7 @@ def gen_tail(st: EmitSt, node: Node) -> EmitSt {
     } else if (k == K.block) {
         let block = node as Block;
         let tl: [Node] = block.stmts;
-        let mark = len(rg_kinds);
+        let mark = len(st.fn.rg_kinds);
         let m = len(tl);
         // a trailing `;` (void) leaves the statement before it in tail
         // position: the block's value is void either way
@@ -6448,7 +4829,7 @@ def gen_tail(st: EmitSt, node: Node) -> EmitSt {
             let lastn = tl[m - 1];
             st = gen_loc_stmt(st, lastn);
             st = gen_tail(st, lastn);
-            if (len(rg_kinds) > mark) { st = gen_scope_end(st, mark, lastn); };
+            if (len(st.fn.rg_kinds) > mark) { st = gen_scope_end(st, mark, lastn); };
         }
         st
     } else if (k == K.kw_if) {
@@ -6498,7 +4879,7 @@ def gen_block_as(st: EmitSt, node: Block, dropped: bool) -> EmitSt {    // No sc
     } else {
         let depth = st.slots;
         let tdepth = st.temp;
-        let mark = len(rg_kinds);
+        let mark = len(st.fn.rg_kinds);
         let m = len(stmts);
         if (m > 1 && is_void_node(stmts[m - 1])) { m = m - 1; }
         for i in 0..m {
@@ -6508,7 +4889,7 @@ def gen_block_as(st: EmitSt, node: Block, dropped: bool) -> EmitSt {    // No sc
             // statement this block sits in are not, hence the depth and not 0.
             st = st_temp(st, tdepth);
         };
-        if (len(rg_kinds) > mark) { st = gen_scope_end(st, mark, stmts[m - 1]); };
+        if (len(st.fn.rg_kinds) > mark) { st = gen_scope_end(st, mark, stmts[m - 1]); };
         st_slots(st, depth)
     }
 };
@@ -6518,14 +4899,14 @@ def is_void_node(n: Node) -> bool {
     k == K.void
 };
 
-// ── -g: line markers (see dbg_lines) ──────────────────────────────────
+// ── -g: line markers (see st.unit.dbg_lines) ──────────────────────────────────
 
 // The marker for line `ln` of the spliced program: its origin file's
 // `.file` number (the index + 1) and its line there, counted on past the
 // end of the map like origin_at. Line 0 is DWARF's "no source line".
-def loc_pos(ln: long) -> { file: long, line: long } {
-    let f = dbg_file;
-    let l = dbg_line;
+def loc_pos(st: EmitSt, ln: long) -> { file: long, line: long } {
+    let f = st.unit.dbg_file;
+    let l = st.unit.dbg_line;
     let n = len(f);
     if (ln < 1 || n == 0) {
         { file: 1, line: ln }
@@ -6540,21 +4921,21 @@ def loc_pos(ln: long) -> { file: long, line: long } {
 // out of the text (link_locs renumbered a `.loc` per body by splitting the
 // string; that goes with stage 2b).
 def emit_loc(st: EmitSt, ln: long) -> EmitSt {
-    let p = loc_pos(ln);
+    let p = loc_pos(st, ln);
     emit_insn(st, insn.IR_LOC, p.file, p.line, 0, 0, 0, 0, 0)
 };
 
 // The marker as an IR item appended to a buffer (the body assembled around the
 // function's own items, in emit_one_fn).
-def ir_loc(body: [long], ln: long) -> [long] {
-    let p = loc_pos(ln);
+def ir_loc(st: EmitSt, body: [long], ln: long) -> [long] {
+    let p = loc_pos(st, ln);
     insn.ir_push(body, insn.IR_LOC, p.file, p.line, 0, 0, 0, 0, 0)
 };
 
 // A statement's marker, before its code. A bare `;` has no position (and
 // no code).
 def gen_loc_stmt(st: EmitSt, node: Node) -> EmitSt {
-    if (dbg_lines) {
+    if (st.unit.dbg_lines) {
         if (is_void_node(node)) { st } else { emit_loc(st, node.line) }
     } else {
         st
@@ -6564,7 +4945,7 @@ def gen_loc_stmt(st: EmitSt, node: Node) -> EmitSt {
 // An `else if` gets a marker of its own: its test would otherwise count
 // as the last line of the branch before it.
 def gen_loc_elif(st: EmitSt, els: Node) -> EmitSt {
-    if (dbg_lines) {
+    if (st.unit.dbg_lines) {
         let k: long = els.k;
         if (k == K.kw_if) { emit_loc(st, els.line) } else { st }
     } else {
@@ -6575,7 +4956,7 @@ def gen_loc_elif(st: EmitSt, els: Node) -> EmitSt {
 // A loop's back edge (its step, the counter's increment, the jump to the
 // test) belongs to the loop's own line, not to the body's last one.
 def gen_loc_loop(st: EmitSt, node: Node) -> EmitSt {
-    if (dbg_lines) { emit_loc(st, node.line) } else { st }
+    if (st.unit.dbg_lines) { emit_loc(st, node.line) } else { st }
 };
 
 // The `.file N "path"` table the markers number into: one per origin
@@ -7120,12 +5501,12 @@ def gen_closure_binding(st: EmitSt, name: str, func: Func, caps: [str]) -> EmitS
         let bcn: str = e;
         st = box_capture(st, bcn);
     });
-    st = gen_make_closure(st, lbl, caps, frame_local(name));
+    st = gen_make_closure(st, lbl, caps, frame_local(st, name));
     // a NAME (let f = ...), so its slot lives to the end of the block
     let coff = (st.slots + 1) * -8;
     st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, coff, -1);
     let st3 = { ...st, slots: st.slots + 1 };
-    st3 = env_define(st3, name, SK.closure, coff, -1, "", func_type_in(st3, func));
+    st3 = env_define(st3, name, SK.closure, coff, -1, "", func_type(st3, func));
     box_bound(st3, name)
 };
 
@@ -7135,7 +5516,7 @@ def gen_decl_marked(st: EmitSt, node: Decl) -> EmitSt {
     if (ge.kind != SK.global) {
         gen_decl(st, node)
     } else {
-        if node.name in frame_candidates { frame_candidates[node.name] = false }
+        if node.name in st.fn.frame_candidates { st.fn.frame_candidates[node.name] = false }
         let cell = lname(ge.label);
         st = emit_label(st, lbl_new("ygiS_" + cell));
         st = gen_decl(st, node);
@@ -7198,7 +5579,7 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
                 st = emit_insn(st, insn.F_LEA_D_R, insn.R_RAX, -1, 1, arr_header_size(), -1, insn.R_RDX, 64);
                 st = emit_insn(st, insn.F_MOV_R_D, insn.R_RDX, 64, insn.R_RAX, -1, 1, 16, -1);
             } else {
-                st = gen_arrrep_esz(st, rep, rsz, store_elem_type(t, rsz), frame_local(node.name));
+                st = gen_arrrep_esz(st, rep, rsz, store_elem_type(t, rsz), frame_local(st, node.name));
             };
             if (types.unfold(t).k == K.tunion) {
                 st = gen_convert(st, infer(st, rep), t, true);
@@ -7214,7 +5595,7 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
                 t = infer(st, array);
             };
             let asz = arr_elem_bytes(t);
-            st = gen_array_esz(st, array, asz, store_elem_type(t, asz), frame_local(node.name));
+            st = gen_array_esz(st, array, asz, store_elem_type(t, asz), frame_local(st, node.name));
             if (types.unfold(t).k == K.tunion) {
                 st = gen_convert(st, infer(st, array), t, true);
             };
@@ -7228,7 +5609,7 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
             if kind == K.tmap && len(rec.keys) == 0 {
                 st = gen_maplit(st, rec, map_hashed(map_key_of(node.typ)))
             } else if kind == K.trec || kind == K.tnone {
-                st = gen_reclit(st, rec, node.typ, frame_local(node.name))
+                st = gen_reclit(st, rec, node.typ, frame_local(st, node.name))
             } else { st = gen_as(st, rec, node.typ) }
             let t: Type = node.typ;
             if (t.k == K.tnone) {
@@ -7282,51 +5663,6 @@ def gen_assign(st: EmitSt, node: Assign) -> EmitSt {
     } else {
         emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, e.off, -1)
     }
-};
-
-// Fill n frame slots (base = lowest address) with the value in %rax.
-
-// Heap-array fill: the header is in %rdx, the fill value in %rax. Writes
-// data[i] for i = n-1 .. 0 (data starts at header+16).
-def gen_fill_heap(st: EmitSt, n: long, esz: long) -> EmitSt {
-    if (n == 0) {
-        st
-    } else {
-        let r = next_loc(st);
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_R10, 64, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOV_I_R, n, insn.R_RCX, 64, 0, 0, 0, 0);
-        st = emit_label(st, r);
-        st = emit_insn(st, insn.F_DEC_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-        st = elem_store_rdx(st, esz, insn.R_R10, insn.R_RCX);
-        st = emit_insn(st, insn.F_JNZ_L, r, 0, 0, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_R10, 64, insn.R_RDX, 64, 0, 0, 0);
-        st
-    }
-};
-
-// [v; n] as a first-class expression: allocate a heap header
-// {len, cap, data...}, fill every slot with v, leave the address in %rax.
-// Usable anywhere (let, assign, call argument, return), not just `let`.
-def gen_arrrep(st: EmitSt, node: ArrRep) -> EmitSt {
-    gen_arrrep_esz(st, node, elem_bytes(infer(st, node.v)), type_node({ k: K.tnone }))
-};
-
-// Same, with the element width supplied by the declaration (`let b:
-// [byte; 4] = [0; 4]` — the literal's own elements infer as long), and
-// `ety` the element type the fill value converts to (store_elem_type).
-def gen_arrrep_esz(st: EmitSt, node: ArrRep, esz: long, ety: Type, local: bool = false) -> EmitSt {
-    let n = node.n;
-    st = gen_as(st, node.v, ety);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = reserve_array(st, n, esz, insn.R_RDX, local);
-    st = emit_insn(st, insn.F_MOV_I_0, n, insn.R_RAX, -1, 1, -1, -1, 0);
-    st = emit_insn(st, insn.F_MOV_I_D, n, insn.R_RAX, -1, 1, 8, -1, 0);
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RDX, 64, insn.R_RAX, -1, 1, 16, -1);
-    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = gen_fill_heap(st, n, esz);
-    emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_RAX, 64, 0, 0, 0)
 };
 
 // Radix literals (0x../0b..) reach the emitter as their source text; the
@@ -7986,7 +6322,7 @@ def gen_dotassign(st: EmitSt, node: DotAssign) -> EmitSt {
             st = emit_insn(st, insn.F_CALL_L, lbl_new("y_match_fail"), 0, 0, 0, 0, 0, 0);
             return emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
         };
-        let asg: IdxAssign = { k: K.idxassign, arr: dobj, idx: n_str(dkey, node.line, node.col), v: node.v, line: node.line, col: node.col };
+        let asg: IdxAssign = { eid: 0, k: K.idxassign, arr: dobj, idx: n_str(dkey, node.line, node.col), v: node.v, line: node.line, col: node.col };
         return gen_map_set(st, asg)
     };
     let idx = rec_field_idx(dt, dkey);
@@ -8007,11 +6343,11 @@ def place_value_type(t: Type) -> Type {
 };
 
 def n_num(v: str, line: long, col: long) -> Leaf {
-    { k: K.num, v: v, line: line, col: col }
+    { eid: 0, k: K.num, v: v, line: line, col: col }
 };
 
 def n_id(v: str, line: long, col: long) -> Leaf {
-    { k: K.id, v: v, line: line, col: col }
+    { eid: 0, k: K.id, v: v, line: line, col: col }
 };
 
 def args1(a: Node) -> [Node] {
@@ -8028,18 +6364,18 @@ def args2(a: Node, b: Node) -> [Node] {
 };
 
 def n_call1(name: str, a0: Node, line: long, col: long) -> Call {
-    { k: K.call, callee: n_id(name, line, col), args: args1(a0), names: [], order: [], line: line, col: col }
+    { eid: 0, k: K.call, callee: n_id(name, line, col), args: args1(a0), names: [], order: [], line: line, col: col }
 };
 
 def n_call2(name: str, a0: Node, a1: Node, line: long, col: long) -> Call {
-    { k: K.call, callee: n_id(name, line, col), args: args2(a0, a1), names: [], order: [], line: line, col: col }
+    { eid: 0, k: K.call, callee: n_id(name, line, col), args: args2(a0, a1), names: [], order: [], line: line, col: col }
 };
 
 def block2(a: Node, b: Node, ln: long, cl: long) -> Block {
     let st: [Node] = [];
     st += a;
     st += b;
-    { k: K.block, stmts: st, line: ln, col: cl }
+    { eid: 0, k: K.block, stmts: st, line: ln, col: cl }
 };
 
 // `first` (a place binding, which is a BLOCK for a nested place) then
@@ -8060,7 +6396,7 @@ def block_bind(first: Node, rest: [Node], ln: long, cl: long) -> Block {
     rest.foreach((e) => {
         st += [e];
     });
-    { k: K.block, stmts: st, line: ln, col: cl }
+    { eid: 0, k: K.block, stmts: st, line: ln, col: cl }
 };
 
 def block6(a: Node, b: Node, c: Node, d: Node, e: Node, f: Node, ln: long, cl: long) -> Block {
@@ -8071,7 +6407,7 @@ def block6(a: Node, b: Node, c: Node, d: Node, e: Node, f: Node, ln: long, cl: l
     st += d;
     st += e;
     st += f;
-    { k: K.block, stmts: st, line: ln, col: cl }
+    { eid: 0, k: K.block, stmts: st, line: ln, col: cl }
 };
 
 def inplace_slot(st: EmitSt, node: Node) -> long {
@@ -8135,14 +6471,14 @@ def gen_incdec_desugar(st: EmitSt, node: IncDec, dropped: bool) -> EmitSt {
     let place: Node = gen_place_read(tgt, t1, ln, cl);
     if (node.pre) {
         // ++x -> { bind; let v = x + 1; x = v; v }
-        let nv: Bin = { k: K.bin, op: binop, l: place, r: one, line: ln, col: cl };
-        let d2: Decl = { k: K.decl, kind: "let", typ: place_value_type(infer(st, tgt)), name: t1 + "v", v: nv, line: ln, col: cl, nline: ln, ncol: cl };
+        let nv: Bin = { eid: 0, k: K.bin, op: binop, l: place, r: one, line: ln, col: cl };
+        let d2: Decl = { eid: 0, k: K.decl, kind: "let", typ: place_value_type(infer(st, tgt)), name: t1 + "v", v: nv, line: ln, col: cl, nline: ln, ncol: cl };
         let asg: Node = gen_place_assign(tgt, n_id(t1 + "v", ln, cl), t1, ln, cl);
         gen_incdec_end(st, bind, d2, asg, dropped, ln, cl)
     } else {
         // x++ -> { bind; let v = x; x = v + 1; v }
-        let d2: Decl = { k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "v", v: place, line: ln, col: cl, nline: ln, ncol: cl };
-        let nv: Bin = { k: K.bin, op: binop, l: n_id(t1 + "v", ln, cl), r: one, line: ln, col: cl };
+        let d2: Decl = { eid: 0, k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "v", v: place, line: ln, col: cl, nline: ln, ncol: cl };
+        let nv: Bin = { eid: 0, k: K.bin, op: binop, l: n_id(t1 + "v", ln, cl), r: one, line: ln, col: cl };
         let asg: Node = gen_place_assign(tgt, nv, t1, ln, cl);
         gen_incdec_end(st, bind, d2, asg, dropped, ln, cl)
     }
@@ -8243,8 +6579,8 @@ def gen_opassign_desugar(st: EmitSt, node: OpAssign, dropped: bool) -> EmitSt {
     let t1 = "y_t" + r.uid as str;
     let bind: Node = gen_place_bind(tgt, t1, ln, cl);
     let rd: Node = gen_place_read(tgt, t1, ln, cl);
-    let bin: Bin = { k: K.bin, op: op, l: rd, r: node.v, line: ln, col: cl };
-    let d2: Decl = { k: K.decl, kind: "let", typ: place_value_type(infer(st, tgt)), name: t1 + "v", v: bin, line: ln, col: cl, nline: ln, ncol: cl };
+    let bin: Bin = { eid: 0, k: K.bin, op: op, l: rd, r: node.v, line: ln, col: cl };
+    let d2: Decl = { eid: 0, k: K.decl, kind: "let", typ: place_value_type(infer(st, tgt)), name: t1 + "v", v: bin, line: ln, col: cl, nline: ln, ncol: cl };
     let asg: Node = gen_place_assign(tgt, n_id(t1 + "v", ln, cl), t1, ln, cl);
     let rest: [Node] = [];
     rest += d2;
@@ -8272,27 +6608,27 @@ def gen_place_read(tgt: Node, name: str, ln: long, cl: long) -> Node {
         return n_id(id.v, ln, cl);
     } else if (tgt.k == K.index) {
         let index = tgt as Index;
-        return {k: K.index, arr: place_arr(index, name, ln, cl), idx: n_id(name, ln, cl), line: ln, col: cl};
+        return {eid: 0, k: K.index, arr: place_arr(index, name, ln, cl), idx: n_id(name, ln, cl), line: ln, col: cl};
     };
     let dot = tgt as Dot;
-    {k: K.dot, obj: n_id(name, ln, cl), key: dot.key, line: ln, col: cl, nline: ln, ncol: cl}
+    {eid: 0, k: K.dot, obj: n_id(name, ln, cl), key: dot.key, line: ln, col: cl, nline: ln, ncol: cl}
 };
 
 def gen_place_assign(tgt: Node, value: Node, name: str, ln: long, cl: long) -> Node {
     if (tgt.k == K.id) {
         let id = tgt as Leaf;
-        return {k: K.assign, name: id.v, v: value, line: ln, col: cl};
+        return {eid: 0, k: K.assign, name: id.v, v: value, line: ln, col: cl};
     } else if (tgt.k == K.index) {
         let index = tgt as Index;
-        return {k: K.idxassign, arr: place_arr(index, name, ln, cl), idx: n_id(name, ln, cl), v: value, line: ln, col: cl};
+        return {eid: 0, k: K.idxassign, arr: place_arr(index, name, ln, cl), idx: n_id(name, ln, cl), v: value, line: ln, col: cl};
     };
     let dot = tgt as Dot;
-    {k: K.dotassign, obj: n_id(name, ln, cl), key: dot.key, v: value, line: ln, col: cl, nline: dot.nline, ncol: dot.ncol}
+    {eid: 0, k: K.dotassign, obj: n_id(name, ln, cl), key: dot.key, v: value, line: ln, col: cl, nline: dot.nline, ncol: dot.ncol}
 };
 
 // Capture a target's evaluated base/index; an id needs no synthetic binding.
 def gen_place_bind(tgt: Node, name: str, ln: long, cl: long) -> Node {
-    if (tgt.k == K.id) { return {k: K.block, stmts: [], line: ln, col: cl}; };
+    if (tgt.k == K.id) { return {eid: 0, k: K.block, stmts: [], line: ln, col: cl}; };
     if (tgt.k == K.index) {
         let index = tgt as Index;
         let idx = n_decl(name, index.idx, ln, cl);
@@ -8332,13 +6668,13 @@ def gen_opassign_arr(st: EmitSt, node: OpAssign, dropped: bool) -> EmitSt {
         // { let tv = v; let ti = 0; let tn = len(tv);
         //   while (ti < tn) { place += tv[ti]; ti = ti + 1 }
         //   place }
-        let tv: Decl = { k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "v", v: v, line: ln, col: cl, nline: ln, ncol: cl };
-        let ti: Decl = { k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "i", v: n_num("0", ln, cl), line: ln, col: cl, nline: ln, ncol: cl };
-        let tn: Decl = { k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "n", v: n_call1("len", n_id(t1 + "v", ln, cl), ln, cl), line: ln, col: cl, nline: ln, ncol: cl };
-        let elem: Index = { k: K.index, arr: n_id(t1 + "v", ln, cl), idx: n_id(t1 + "i", ln, cl), line: ln, col: cl };
+        let tv: Decl = { eid: 0, k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "v", v: v, line: ln, col: cl, nline: ln, ncol: cl };
+        let ti: Decl = { eid: 0, k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "i", v: n_num("0", ln, cl), line: ln, col: cl, nline: ln, ncol: cl };
+        let tn: Decl = { eid: 0, k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "n", v: n_call1("len", n_id(t1 + "v", ln, cl), ln, cl), line: ln, col: cl, nline: ln, ncol: cl };
+        let elem: Index = { eid: 0, k: K.index, arr: n_id(t1 + "v", ln, cl), idx: n_id(t1 + "i", ln, cl), line: ln, col: cl };
         let put: Node = gen_place_assign(tgt, n_call2("push", gen_place_read(tgt, t1, ln, cl), elem, ln, cl), t1, ln, cl);
-        let step: Assign = { k: K.assign, name: t1 + "i", v: { k: K.bin, op: "+", l: n_id(t1 + "i", ln, cl), r: n_num("1", ln, cl), line: ln, col: cl }, line: ln, col: cl };
-        let loop: While = { k: K.kw_while, cond: { k: K.bin, op: "<", l: n_id(t1 + "i", ln, cl), r: n_id(t1 + "n", ln, cl), line: ln, col: cl }, body: block2(put, step, ln, cl), line: ln, col: cl };
+        let step: Assign = { eid: 0, k: K.assign, name: t1 + "i", v: { eid: 0, k: K.bin, op: "+", l: n_id(t1 + "i", ln, cl), r: n_num("1", ln, cl), line: ln, col: cl }, line: ln, col: cl };
+        let loop: While = { eid: 0, k: K.kw_while, cond: { eid: 0, k: K.bin, op: "<", l: n_id(t1 + "i", ln, cl), r: n_id(t1 + "n", ln, cl), line: ln, col: cl }, body: block2(put, step, ln, cl), line: ln, col: cl };
         let rest: [Node] = [];
         rest += tv;
         rest += ti;
@@ -8436,99 +6772,6 @@ def gen_acc_cat_rax(st: EmitSt, aoff: long) -> EmitSt {
     emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, aoff, -1)
 };
 
-def gen_map_repr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
-    let moff = (st.slots + st.temp + 1) * -8;
-    let aoff = (st.slots + st.temp + 2) * -8;
-    let ioff = (st.slots + st.temp + 3) * -8;
-    let koff = (st.slots + st.temp + 4) * -8;
-    st = st_temp(st, st.temp + 4);
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, moff, -1);
-    st = gen_str_const(st, "{");
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, aoff, -1);
-    st = emit_zero_slot(st, ioff);
-    let r1 = next_loc(st);
-    let r2 = next_loc(st);
-    let r3 = next_loc(st);
-    let map = t as TMap;
-    st = emit_label(st, r1);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, moff, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 8, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RDX, -1, 1, -1, -1, insn.R_RCX, 64);
-    st = emit_slot_bound(st, ioff, r2);
-    st = emit_jz(st, r3);
-    st = gen_acc_cat_slot(st, aoff, ", ");
-    st = emit_label(st, r3);
-    // the key, quoted when it is a str
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, moff, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 8, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
-    st = elem_load(st, map.key, insn.R_RDX, insn.R_RCX, insn.R_RAX);
-    if (map.key.k == K.tstr) {
-        // The key goes to a slot first: appending the opening quote is a call
-        // that leaves its result in %rax, so a key still living there would be
-        // appended twice over instead.
-        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, koff, -1);
-        st = gen_acc_cat_slot(st, aoff, "\"");
-        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, koff, -1, insn.R_RAX, 64);
-        st = gen_acc_cat_rax(st, aoff);
-        st = gen_acc_cat_slot(st, aoff, "\"");
-    } else {
-        st = gen_val_tostr_rax(st, map.key, path + t);
-        st = gen_acc_cat_rax(st, aoff);
-    };
-    st = gen_acc_cat_slot(st, aoff, ": ");
-    // the value
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, moff, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 16, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
-    st = elem_load(st, map.of, insn.R_RDX, insn.R_RCX, insn.R_RAX);
-    st = gen_val_tostr_rax(st, map.of, path + t);
-    st = gen_acc_cat_rax(st, aoff);
-    // the counter in place: one instruction, not a load, an inc and a store
-    st = emit_loop_next(st, ioff, r1);
-    st = emit_label(st, r2);
-    st = gen_acc_cat_slot(st, aoff, "}");
-    emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, aoff, -1, insn.R_RAX, 64)
-};
-
-// Array header in %rax -> "[e0, e1, ...]" in %rax, the same form `as str`
-// gives. Slots: [src][acc][i].
-def gen_arr_tostr_rax(st: EmitSt, elty: Type, path: [Type]) -> EmitSt {
-    let soff = (st.slots + st.temp + 1) * -8;
-    let aoff = (st.slots + st.temp + 2) * -8;
-    let ioff = (st.slots + st.temp + 3) * -8;
-    st = st_temp(st, st.temp + 3);
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, soff, -1);
-    st = gen_str_const(st, "[");
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, aoff, -1);
-    st = emit_zero_slot(st, ioff);
-    let r1 = next_loc(st);
-    let r2 = next_loc(st);
-    let r3 = next_loc(st);
-    st = emit_label(st, r1);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, soff, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RDX, -1, 1, -1, -1, insn.R_RCX, 64);
-    st = emit_slot_bound(st, ioff, r2);
-    st = emit_jz(st, r3);
-    st = gen_acc_cat_slot(st, aoff, ", ");
-    st = emit_label(st, r3);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, soff, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
-    st = elem_load(st, elty, insn.R_RDX, insn.R_RCX, insn.R_RAX);
-    st = gen_val_tostr_rax(st, elty, path);
-    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
-    st = emit_push_slot(st, aoff);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
-    st = gen_runtime_call(st, "y_str_cat", 16);
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, aoff, -1);
-    // the counter in place: one instruction, not a load, an inc and a store
-    st = emit_loop_next(st, ioff, r1);
-    st = emit_label(st, r2);
-    st = gen_acc_cat_slot(st, aoff, "]");
-    emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, aoff, -1, insn.R_RAX, 64)
-};
-
-// slot(%rbp) = slot(%rbp) + <constant>.
 def gen_acc_cat_slot(st: EmitSt, off: long, s: str) -> EmitSt {
     st = emit_push_slot(st, off);
     st = gen_str_const(st, s);
@@ -8629,59 +6872,6 @@ def gen_ptr_store(st: EmitSt, pt: Type) -> EmitSt {
 // the index register, `dst` the result (all register numbers). Headers are
 // {len, cap, data} with the elements in a separate block, so the data pointer
 // rides through %dst.
-def elem_load(st: EmitSt, elem: Type, base: long, idx: long, dst: long) -> EmitSt {
-    st = emit_insn(st, insn.F_MOV_D_R, base, -1, 1, 16, -1, dst, 64);
-    let width = types.int_width(elem);
-    let op = insn.F_MOV_M_R;
-    if (width == 8) { op = insn.F_MOVZBQ_M_R; }
-    else if (width == -8) { op = insn.F_MOVSBQ_M_R; }
-    else if (width == 16) { op = insn.F_MOVZWQ_M_R; }
-    else if (width == -16) { op = insn.F_MOVSWQ_M_R; }
-    else if (width == 32) { op = insn.F_MOVL_M_R; }
-    else if (width == -32) { op = insn.F_MOVSLQ_M_R; };
-    emit_insn(st, op, dst, idx, elem_bytes(elem), 0, -1, dst, width == 32 ? 32 : 64)
-};
-
-def elem_store(st: EmitSt, esz: long, base: long, idx: long, offset: long, src: long) -> EmitSt {
-    let op = insn.F_MOV_R_M;
-    if (esz == 1) { op = insn.F_MOVB_R_M; }
-    else if (esz == 2) { op = insn.F_MOVW_R_M; }
-    else if (esz == 4) { op = insn.F_MOVL_R_M; };
-    emit_insn(st, op, src, 8 * esz, base, idx, idx == -1 ? 1 : esz, offset, -1)
-};
-
-def elem_store_rdx(st: EmitSt, esz: long, base: long, idx: long) -> EmitSt {
-    st = emit_insn(st, insn.F_MOV_D_R, base, -1, 1, 16, -1, insn.R_R11, 64);
-    elem_store(st, esz, insn.R_R11, idx, 0, insn.R_RDX)
-};
-
-// Return the header in rax and data in dr. A frame array has no
-// allocator metadata before its data, so it must never receive a GC mark.
-def reserve_array(st: EmitSt, n: long, esz: long, dr: long, local: bool) -> EmitSt {
-    let size = arr_header_size() + arr_alloc_size(esz, n);
-    if local && n >= 0 && n <= FRAME_OBJECT_MAX && frame_fits(st, size) {
-        st = reserve_object(st, size, true);
-        st = emit_insn(st, insn.F_MOV_I_D, 0, insn.R_RAX, -1, 1, 24, -1, 0);
-        return emit_insn(st, insn.F_LEA_D_R, insn.R_RAX, -1, 1, arr_header_size(), -1, dr, 64)
-    }
-    st = emit_insn(st, insn.F_MOV_I_R, arr_alloc_size(esz, n), insn.R_RDI, 64, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_CALL_L, lbl_new("y_alloc"), 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_I_R, arr_header_size(), insn.R_RDI, 64, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_CALL_L, lbl_new("y_alloc"), 0, 0, 0, 0, 0, 0);
-    emit_insn(st, insn.F_POP_R, dr, 64, 0, 0, 0, 0, 0)
-}
-
-def arr_alloc_size(esz: long, n: long) -> long {
-    let b = n * esz;
-    if (b < 8) { 8 } else { b }
-};
-
-// Bytes to allocate for the header itself: {len, cap, data, front}.
-def arr_header_size() -> long {
-    32
-};
-
 // Field read rec.field: the checker guarantees a trec with that field.
 // Records are heap addresses; field k lives at addr+8k. Static index via
 // infer (checker validated). Works for locals, params, and call results
@@ -8725,7 +6915,7 @@ def gen_dot(st: EmitSt, node: Dot) -> EmitSt {
 // message (a typo must not read as a missing entry). The checker typed the
 // value; the scan code is gen_map_get's.
 def gen_dot_map(st: EmitSt, obj: Node, dkey: str, ln: long, cl: long) -> EmitSt {
-    let idx: Node = { k: K.index, arr: obj, idx: n_str(dkey, ln, cl), line: ln, col: cl };
+    let idx: Node = { eid: 0, k: K.index, arr: obj, idx: n_str(dkey, ln, cl), line: ln, col: cl };
     gen_map_get(st, idx as Index, "dot")
 };
 
@@ -8828,69 +7018,6 @@ def rec_field_idx(t: Type, key: str) -> long {
     idx
 };
 
-// map$keys / map$vals / map$boxes: the slot read `m.keys` used to be, now
-// that a dot on a map is an entry (see map_field). The map is a record of
-// boxes, keys, vals in that order.
-def gen_map_field(st: EmitSt, node: Call, name: str) -> EmitSt {
-    let args: [Node] = node.args;
-    st = gen(st, args[0]);
-    let slot = 0;
-    if (name == "map$keys") { slot = 1 } else if (name == "map$vals") { slot = 2 } else if (name == "map$zidx") { slot = 3 };
-    gen_slot_move(st, slot, false)
-};
-
-// Whether a map keyed by kt carries the hash index (zidx): str, long and float
-// keys. A byte or bool key has at most 256 or 2 distinct values, which the
-// inline scan covers in a few compares; those maps stay on it.
-def map_key_of(t: Type) -> Type {
-    let mt = unfold(t) as TMap;
-    mt.key
-};
-
-def map_hashed(kt: Type) -> bool {
-    let k: long = unfold(kt).k;
-    k == K.tstr || k == K.tlong || k == K.tfloat
-};
-
-// The runtime probe/index helpers for a hashed key type.
-def map_helper(kt: Type, what: str) -> str {
-    let k: long = unfold(kt).k;
-    if (k == K.tstr) { "y_map_" + what + "_str" }
-    else if (k == K.tfloat) { "y_map_" + what + "_float" }
-    else { "y_map_" + what + "_long" }
-};
-
-// map$find(m, k): the entry index of key k in map m, or len(m) when absent.
-// The runtime helper (rt.y) probes the hash index once the map has one and
-// scans the keys before that.
-def gen_map_find(st: EmitSt, node: Call) -> EmitSt {
-    let args: [Node] = node.args;
-    let m = args[0];
-    let ln = node.line;
-    let cl = node.col;
-    let mt = unfold(infer(st, m)) as TMap;
-    let pushed: [Node] = [];
-    pushed += map_field(m, "keys", ln, cl);
-    pushed += map_field(m, "zidx", ln, cl);
-    pushed += args[1];
-    st = gen_push_args(st, pushed);
-    gen_runtime_call(st, map_helper(mt.key, "find"), 24)
-};
-
-// map$note(m): keep the hash index in step after a key was pushed.
-def gen_map_note(st: EmitSt, node: Call) -> EmitSt {
-    let args: [Node] = node.args;
-    let m = args[0];
-    let ln = node.line;
-    let cl = node.col;
-    let mt = unfold(infer(st, m)) as TMap;
-    let pushed: [Node] = [];
-    pushed += map_field(m, "keys", ln, cl);
-    pushed += map_field(m, "zidx", ln, cl);
-    st = gen_push_args(st, pushed);
-    gen_runtime_call(st, map_helper(mt.key, "note"), 16)
-};
-
 // Static type of field `key` in trec type t (tnone when there is none);
 // in a union, the type the field has in every member (types.y
 // union_field).
@@ -8910,142 +7037,6 @@ def rec_field_type(t: Type, key: str) -> Type {
         };
     }
     ft
-};
-
-// Heap array literal [v, ...]: a data block of arr_alloc_size(esz, n) and a
-// separate arr_header_size() header {len, cap, data}; the values are stored
-// into the data block through the header's pointer. The header address (an
-// 8-byte value like any other) is the expression value.
-def gen_array(st: EmitSt, node: ArrLit) -> EmitSt {
-    let at = infer(st, node);
-    let gsz = arr_elem_bytes(at);
-    gen_array_esz(st, node, gsz, store_elem_type(at, gsz))
-};
-
-def gen_array_esz(st: EmitSt, node: ArrLit, esz: long, ety: Type, local: bool = false) -> EmitSt {
-    let elems: [Node] = node.elems;
-    let ek = ety.k;
-    let imms: [long] = [];
-    foreach (e in elems) {
-        let im = if (ek == K.tlong || ek == K.tbyte || ek == K.tbool) { rec_leaf_imm(e) } else { -1 };
-        imms += im;
-        if (im < 0) {
-            st = gen_as(st, e, ety);
-            st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-        };
-    };
-    let n = len(elems);
-    let dr = n > 0 ? insn.R_R11 : insn.R_RDX;
-    let depth = st.slots;
-    st = reserve_array(st, n, esz, dr, local);
-    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_R10, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_I_0, n, insn.R_R10, -1, 1, -1, -1, 0);
-    st = emit_insn(st, insn.F_MOV_I_D, n, insn.R_R10, -1, 1, 8, -1, 0);
-    st = emit_insn(st, insn.F_MOV_R_D, dr, 64, insn.R_R10, -1, 1, 16, -1);
-    let k = n - 1;
-    while (k >= 0) {
-        let im = imms[k];
-        if (im >= 0) {
-            st = esz == 1 ? emit_insn(st, insn.F_MOVB_I_D, im, insn.R_R11, -1, 1, k, -1, 0)
-                : emit_insn(st, insn.F_MOV_I_D, im, insn.R_R11, -1, 1, k * 8, -1, 0);
-        } else {
-            st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
-            st = elem_store(st, esz, insn.R_R11, -1, k * esz, insn.R_RDX);
-        };
-        k = k - 1;
-    };
-    // pointer-free data: the block's own header word, bit 2 (mark_pf_arr)
-    if (depth == st.slots && elem_pf(ety)) { st = emit_insn(st, insn.F_OR_I_D, 4, dr, -1, 1, -8, -1, 0); };
-    emit_insn(st, insn.F_MOV_R_R, insn.R_R10, 64, insn.R_RAX, 64, 0, 0, 0)
-};
-
-def gen_len(st: EmitSt, node: Call) -> EmitSt {
-    let arg = node.args[0];
-    if (arg.k == K.str || arg.k == K.bstr) {
-        return emit_insn(st, insn.F_MOV_I_R, len((arg as Leaf).v), insn.R_RAX, 64, 0, 0, 0, 0);
-    };
-    let at = infer(st, arg);
-    if (at.k == K.tmap) {
-        return gen(st, n_call1("len", map_field(arg, "keys", node.line, node.col), node.line, node.col));
-    };
-    // A global read keeps its initializer live at link time. Evaluate
-    // other receivers as usual to preserve calls, traps and side effects.
-    if (at.k == K.tarrfix && arg.k == K.id && env_find(st, (arg as Leaf).v).kind != SK.global) {
-        return emit_insn(st, insn.F_MOV_I_R, (at as TFix).n, insn.R_RAX, 64, 0, 0, 0, 0);
-    };
-    st = at.k == K.tstr && arg.k == K.id ? gen_id(st, arg as Leaf, true) : gen(st, arg);
-    emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64)
-};
-
-// arr += v: Y calling convention straight into the prelude helper.
-// Returns the (possibly reallocated) header — rebind it: `a += v`.
-def gen_push(st: EmitSt, node: Call) -> EmitSt {
-    let pargs: [Node] = node.args;
-    let pat = infer(st, pargs[0]);
-    let pesz = arr_elem_bytes(pat);
-    let ptypes: [Type] = [];
-    ptypes += type_node({ k: K.tnone });
-    ptypes += store_elem_type(pat, pesz);
-    st = gen_push_args_as(st, node, ptypes);
-    st = emit_push_imm(st, pesz);
-    gen_runtime_call(st, "y_arr_push", (len(node.args) * 8 + 8))
-};
-
-// A same-element bulk append consumes the slice synchronously. Keep the
-// source rooted and pass y_arr_extend a temporary header pointing into it.
-// Even for self-append the source ends at or before the old destination end.
-def gen_extend_slice(st: EmitSt, dest: Node, s: Slice, stride: long) -> EmitSt {
-    st = gen_push_value(st, dest);
-    st = gen_slice_bounds(st, s.arr, s.lo, s.hi);
-    st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RSP, -1, 1, -1, -1, insn.R_RAX, 64);
-    // lo = max(0, lo), hi = min(len(src), hi). Compare before subtraction
-    // so extreme, reversed bounds cannot overflow into a positive length.
-    let low = next_loc(st);
-    let high = next_loc(st);
-    let done = next_loc(st);
-    st = emit_insn(st, insn.F_CMP_I_R, 0, insn.R_RCX, 64, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_JGE_L, low, 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_XOR_R_R, insn.R_RCX, 32, insn.R_RCX, 32, 0, 0, 0);
-    st = emit_label(st, low);
-    st = emit_insn(st, insn.F_CMP_M_R, insn.R_RAX, -1, 1, 0, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_JLE_L, high, 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RDX, 64);
-    st = emit_label(st, high);
-    st = emit_insn(st, insn.F_CMP_R_R, insn.R_RCX, 64, insn.R_RDX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_JLE_L, done, 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_SUB_R_R, insn.R_RCX, 64, insn.R_RDX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, 16, -1, insn.R_RAX, 64);
-    st = emit_insn(st, insn.F_LEA_M_R, insn.R_RAX, insn.R_RCX, stride, 0, -1, insn.R_RAX, 64);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RSP, 64, insn.R_RCX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RSP, -1, 1, 32, -1, insn.R_RAX, 64);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-    st = emit_push_imm(st, stride);
-    st = gen_runtime_call(st, "y_arr_extend", 48);
-    st = emit_label(st, done);
-    st = emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RSP, 64, 0, 0, 0, 0);
-    emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0)
-}
-
-// `arr += other` with one element type (gen_opassign_arr makes the call,
-// a name no program can write): y_arr_extend appends other's elements in
-// bulk.
-def gen_push_all(st: EmitSt, node: Call) -> EmitSt {
-    let pargs: [Node] = node.args;
-    let pesz = arr_elem_bytes(infer(st, pargs[0]));
-    if pargs[1].k == K.slice {
-        st = gen_extend_slice(st, pargs[0], pargs[1] as Slice, pesz)
-    } else {
-        st = gen_push_args_as(st, node, []);
-        st = emit_push_imm(st, pesz);
-        st = gen_runtime_call(st, "y_arr_extend", 24)
-    }
-    mark_pf_arr(st, arr_elem_of(infer(st, pargs[0])))
 };
 
 // some(v): box v in 8 heap bytes; the box address (nonzero) is the value.
@@ -9104,41 +7095,6 @@ def gen_unwrap(st: EmitSt, node: Call) -> EmitSt {
 // Every helper takes header addresses via the Y calling convention
 // (args pushed left-to-right, first arg deepest) and returns a header
 // address (or long) in %rax. Caller cleans the stack.
-
-def gen_trim(st: EmitSt, node: Call) -> EmitSt {
-    st = gen_push_args(st, node.args);
-    gen_runtime_call(st, "y_str_trim", 8)
-};
-
-// arr *= v -> arr: in-place insert at the front (the header never
-// moves, so every alias sees it). The `*=` operator desugars to this.
-def gen_prepend(st: EmitSt, node: Call) -> EmitSt {
-    let pargs: [Node] = node.args;
-    let pat = infer(st, pargs[0]);
-    let pesz = arr_elem_bytes(pat);
-    let ptypes: [Type] = [];
-    ptypes += type_node({ k: K.tnone });
-    ptypes += store_elem_type(pat, pesz);
-    st = gen_push_args_as(st, node, ptypes);
-    st = emit_push_imm(st, pesz);
-    gen_runtime_call(st, "y_arr_prepend", (len(node.args) * 8 + 8))
-};
-
-// byte_at(s, i): byte i of string s, trapped when out of bounds. This is
-// the primitive every string helper is built on — reading one byte must
-// not copy the string the way bytes() does. Inline, four instructions,
-// because scanning loops call it per character.
-def gen_byte_at(st: EmitSt, node: Call) -> EmitSt {
-    let args: [Node] = node.args;
-    st = gen_push_value(st, args[0]);
-    st = gen(st, args[1]);
-    st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_TEST_R_R, insn.R_RAX, 64, insn.R_RAX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_JS_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_CMP_M_R, insn.R_RCX, -1, 1, 0, -1, insn.R_RAX, 64);
-    st = emit_insn(st, insn.F_JGE_L, lbl_new("y_oob"), 0, 0, 0, 0, 0, 0);
-    emit_insn(st, insn.F_MOVZBQ_M_R, insn.R_RCX, insn.R_RAX, 1, 8, -1, insn.R_RAX, 64)
-};
 
 def gen_mod(st: EmitSt, node: Call) -> EmitSt {
     let args: [Node] = node.args;
@@ -9322,116 +7278,6 @@ def fmt_push(st: EmitSt, v: long) -> EmitSt {
     emit_push_imm(st, v)
 };
 
-def gen_index_of(st: EmitSt, node: Call, last: bool) -> EmitSt {
-    st = gen_push_args(st, node.args);
-    if (len(node.args) < 3) {
-        st = gen_push_value(st, n_num(default_offset(last), node.line, node.col));
-    };
-    st = last ? emit_insn(st, insn.F_CALL_L, lbl_new("y_str_lastidx"), 0, 0, 0, 0, 0, 0) : emit_insn(st, insn.F_CALL_L, lbl_new("y_str_index"), 0, 0, 0, 0, 0, 0);
-    emit_insn(st, insn.F_ADD_I_R, 24, insn.R_RSP, 64, 0, 0, 0, 0)
-};
-
-// The offset a two-argument index_of/last_index_of means: 0 for the forward
-// scan (at or after the start) and LONG_MAX for the backward one, which the
-// runtime clamps to the last place a match can begin -- "search anywhere".
-def default_offset(last: bool) -> str {
-    if (last) { "9223372036854775807" } else { "0" }
-};
-
-// y_str_join only borrows the array. Bound the frame cost and reserve
-// real slots across nested calls and local declarations (as in gen_arg_slots).
-def gen_stack_join(st: EmitSt, parts: [Node], sep: Node, concat: bool) -> EmitSt {
-    let depth = st.slots;
-    let temps = st.temp;
-    let n = len(parts);
-    let data = -8 * (depth + temps + n);
-    st = { ...st, slots: depth + temps + n, temp: 0 };
-    for i in 0..n {
-        let e = parts[i];
-        st = concat ? gen_cat_operand(st, e, infer(st, e)) : gen(st, e);
-        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, data + i * 8, -1);
-    };
-    // Evaluate the separator last. Push the borrowed {len, cap, data, front}
-    // header below the frame, followed by the two arguments.
-    st = gen(st, sep);
-    st = emit_insn(st, insn.F_LEA_D_R, insn.R_RBP, -1, 1, data, -1, insn.R_RCX, 64);
-    st = emit_insn(st, insn.F_PUSH_I, 0, 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_I, n, 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_I, n, 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RSP, 64, insn.R_RCX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = gen_runtime_call(st, "y_str_join", arr_header_size() + 16);
-    st_temp(st_slots(st, depth), temps)
-};
-
-def gen_join(st: EmitSt, node: Call) -> EmitSt {
-    let jargs: [Node] = node.args;
-    let at: Type = infer(st, jargs[0]);
-    let eltyp: Type = type_node({ k: K.tunk });
-    if (at.k == K.tarr) { let arr = at as TOf; eltyp = arr.of; }
-    if (at.k == K.tarrfix) { let arr = at as TFix; eltyp = arr.of; }
-    let ek = eltyp.k;
-    if (ek == K.tstr && jargs[0].k == K.array && len((jargs[0] as ArrLit).elems) <= JOIN_LIMIT) {
-        gen_stack_join(st, (jargs[0] as ArrLit).elems, jargs[1], false)
-    } else if (ek == K.tlong || ek == K.tint || ek == K.tbyte || ek == K.tbool || ek == K.tfloat || ek == K.tbigint) {
-        gen_join_conv(st, node, eltyp)
-    } else {
-        st = gen_push_args(st, node.args);
-        gen_runtime_call(st, "y_str_join", 16)
-    }
-};
-
-// Slots: [src][dst][i]. Builds dst = [tostr(src[0]), ...] then joins it.
-def gen_join_conv(st: EmitSt, node: Call, elem: Type) -> EmitSt {
-    let soff = (st.slots + st.temp + 1) * -8;
-    let doff = (st.slots + st.temp + 2) * -8;
-    let ioff = (st.slots + st.temp + 3) * -8;
-    st = st_temp(st, st.temp + 3);
-    let jargs: [Node] = node.args;
-    st = gen_save_value(st, jargs[0], soff);
-    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RDI, 64);
-    st = emit_insn(st, insn.F_SHL_I_R, 3, insn.R_RDI, 64, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_CALL_L, lbl_new("y_alloc"), 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_I_R, arr_header_size(), insn.R_RDI, 64, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_CALL_L, lbl_new("y_alloc"), 0, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, doff, -1);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, soff, -1, insn.R_RCX, 64);
-    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RCX, -1, 1, -1, -1, insn.R_RCX, 64);
-    st = emit_insn(st, insn.F_MOV_R_0, insn.R_RCX, 64, insn.R_RAX, -1, 1, -1, -1);
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RAX, -1, 1, 8, -1);
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RDX, 64, insn.R_RAX, -1, 1, 16, -1);
-    st = emit_zero_slot(st, ioff);
-    let r1 = next_loc(st);
-    let r2 = next_loc(st);
-    st = emit_label(st, r1);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, soff, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RDX, -1, 1, -1, -1, insn.R_RCX, 64);
-    st = emit_slot_bound(st, ioff, r2);
-    st = elem_load(st, elem, insn.R_RDX, insn.R_RAX, insn.R_RCX);
-    st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-    st = gen_runtime_call(st, scalar_string_helper(elem), 8);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, doff, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 16, -1, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_MOV_R_M, insn.R_RAX, 64, insn.R_RDX, insn.R_RCX, 8, 0, -1);
-    st = emit_insn(st, insn.F_INC_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RBP, -1, 1, ioff, -1);
-    st = emit_insn(st, insn.F_JMP_L, r1, 0, 0, 0, 0, 0, 0);
-    st = emit_label(st, r2);
-    st = emit_push_slot(st, doff);
-    st = gen_push_value(st, jargs[1]);
-    gen_runtime_call(st, "y_str_join", 16)
-};
-
-def gen_split(st: EmitSt, node: Call) -> EmitSt {
-    st = gen_push_args(st, node.args);
-    gen_runtime_call(st, "y_str_split", 16)
-};
-
 def gen_clock_us(st: EmitSt, node: Call) -> EmitSt {
     // clock_us() -> long (monotonic microseconds, via clock_gettime).
     emit_insn(st, insn.F_CALL_L, lbl_new("y_clock_us"), 0, 0, 0, 0, 0, 0)
@@ -9457,7 +7303,7 @@ def gen_sync_new(st: EmitSt, node: Call) -> EmitSt {
         vals += n_num("0", ln, cl);
         keys += "$o";
         vals += n_num("0", ln, cl);
-        let rec: RecLit = { k: K.rec, keys: keys, vals: vals, line: ln, col: cl };
+        let rec: RecLit = { eid: 0, k: K.rec, keys: keys, vals: vals, line: ln, col: cl };
         gen_reclit(st, rec, types.t_mutex())
     } else {
         let sargs: [Node] = node.args;
@@ -9467,7 +7313,7 @@ def gen_sync_new(st: EmitSt, node: Call) -> EmitSt {
         vals += n_num("0", ln, cl);
         keys += "$o";
         vals += n_num("0", ln, cl);
-        let rec: RecLit = { k: K.rec, keys: keys, vals: vals, line: ln, col: cl };
+        let rec: RecLit = { eid: 0, k: K.rec, keys: keys, vals: vals, line: ln, col: cl };
         gen_reclit(st, rec, types.t_sem())
     }
 };
@@ -9560,65 +7406,29 @@ def gen_store(st: EmitSt, node: Store) -> EmitSt {
 // the frame, walks the body through gen_go and appends the body to
 // EmitSt.bodies under `label`.
 def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bool, want_argv: bool, captypes: [Type], selfname: str) -> EmitSt {
-    let prev_max = frame_max;
-    frame_max = 0;
-    // No loop encloses this body: any loop the closure was made inside is in
-    // the CALLER's function, and a jump out of one into another is what the
-    // checker's function-boundary rule refuses. Clearing here makes the emitter
-    // right on its own terms rather than relying on that check in another file.
-    let prev_brk = brk_label;
-    let prev_cont = cont_label;
-    let prev_loop_names = loop_names;
-    let prev_loop_brks = loop_brks;
-    let prev_loop_conts = loop_conts;
-    brk_label = 0 - 1;
-    cont_label = 0 - 1;
-    let no_names: [str] = [];
-    let no_brks: [long] = [];
-    let no_conts: [long] = [];
-    loop_names = no_names;
-    loop_brks = no_brks;
-    loop_conts = no_conts;
-    let prev_delta = defer_label_delta;
-    defer_label_delta = 0;
-    let prev_rg_kinds = rg_kinds;
-    let prev_rg_offs = rg_offs;
-    let prev_rg_loops = rg_loops;
-    rg_kinds = [];
-    rg_offs = [];
-    rg_loops = [];
-    let f: EmitSt = { ir: [], txt: [], rodata: st.rodata, uid: st.uid,
+    // Nested functions borrow distinct buffers. Only the finished body is
+    // retained by the unit, so siblings can reuse the largest allocation.
+    let pool = st.unit.ir_pool;
+    let scratch: [long] = [];
+    if len(pool) > 0 { scratch = pool[len(pool) - 1]; pool.pop(); }
+    let f: EmitSt = { fn: func_context(), unit: st.unit, ir: scratch, txt: [], rodata: st.rodata, uid: st.uid,
         fuid: fuid, loc: 1, env: [], slots: 0, temp: 0,
         self_label: label, end_label: lbl_new(arch.arch_loc_label(fuid, 0)),
         fns: st.fns, bodies: st.bodies, btext: st.btext, blabels: st.blabels };
-    // The names nested functions capture (see box_names / box_bound).
-    f = env_define(f, "", SK.frame, 0, -1, "", type_node({ k: K.tnone }));
     // This function's type, for the conversions at its returns and its
     // self calls (cur_fn_type).
-    let ftype: Type = type_node({ k: K.tfunc, args: func.ptypes, ret: fn_ret(func) });
+    let ftype: Type = type_node({ k: K.tfunc, args: func.ptypes, ret: fn_ret(st, func) });
     f = env_define(f, "", SK.fnty, 0, -1, "", ftype);
     let bnames = box_names(func);
-    let prev_bounds = index_bounds;
-    index_bounds = [];
-    let prev_candidates = frame_candidates;
-    let prev_bytes = frame_bytes;
-    frame_candidates = escape.frame_locals(func.body, bnames);
-    frame_bytes = 0;
-    bnames.foreach((e) => {
-        let bnm: str = e;
-        f = env_define(f, "", SK.boxmark, 0, -1, bnm, type_node({ k: K.tnone }));
-    });
-    // The names this body appends to (see own_wanted), the same way.
-    (app_names(func.body, false, bnames)).foreach((e) => {
-        let anm: str = e;
-        f = env_define(f, "", SK.appmark, 0, -1, anm, type_node({ k: K.tnone }));
-    });
+    f.fn.frame_candidates = escape.frame_locals(func.body, bnames);
+    for name in bnames { f.fn.box_set[name] = true }
+    for name in app_names(func.body, false, bnames) { f.fn.app_set[name] = true }
     // A capturing named function is not in that table (see
     // capturing_defs): bind its own name to this body, so a call by name
     // passes the record along (gen_direct) and a value is the record.
     if (selfname != "") {
         let func_node = func as Func;
-        f = env_define(f, selfname, SK.func, 0, label, "", func_type_in(st, func_node));
+        f = env_define(f, selfname, SK.func, 0, label, "", func_type(st, func_node));
     }
     // bind params. Caller pushes args left-to-right, so the LAST arg sits
     // at rbp+16 and param k lives at rbp+16+8*(n-1-k) (arity-dependent).
@@ -9663,29 +7473,16 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
         }
     };
     f = gen_tail(f, func.body);
-    if (f.slots + f.temp > frame_max) { frame_max = f.slots + f.temp; };
-    let frame = arch.arch_frame(frame_max);
-    frame_max = prev_max;
-    index_bounds = prev_bounds;
-    frame_candidates = prev_candidates;
-    frame_bytes = prev_bytes;
-    brk_label = prev_brk;
-    cont_label = prev_cont;
-    loop_names = prev_loop_names;
-    loop_brks = prev_loop_brks;
-    loop_conts = prev_loop_conts;
-    defer_label_delta = prev_delta;
-    rg_kinds = prev_rg_kinds;
-    rg_offs = prev_rg_offs;
-    rg_loops = prev_rg_loops;
+    if (f.slots + f.temp > f.fn.frame_max) { f.fn.frame_max = f.slots + f.temp; };
+    let frame = arch.arch_frame(f.fn.frame_max);
     // The body is one IR stream: the prologue, what the body emitted, the
     // epilogue (see ir.y). The text the linker and -S read is rendered from
     // it, so nothing here is spelled twice.
     let body: [long] = [];
     body = insn.ir_push(body, insn.IR_LABEL, label, 0, 0, 0, 0, 0, 0);
     // -g: the prologue is the def's line; `_start` has none (line 0)
-    if (dbg_lines) {
-        body = is_main ? ir_loc(body, 0) : ir_loc(body, func.line);
+    if (st.unit.dbg_lines) {
+        body = is_main ? ir_loc(st, body, 0) : ir_loc(st, body, func.line);
     }
     if (is_main) {
         // The collector scans the stack for roots, so the process entry has to
@@ -9727,7 +7524,8 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
     if (frame > 0) {
         body = insn.ir_push(body, insn.F_SUB_I_R, frame, insn.R_RSP, 64, 0, 0, 0, 0);
     }
-    body = body + push_fold(f.ir);
+    let prologue = body;
+    body = push_fold(f.ir);
     body = insn.ir_push(body, insn.IR_LABEL, f.end_label, 0, 0, 0, 0, 0, 0);
     if (is_main) {
         body = ir_terminate(body);
@@ -9740,7 +7538,10 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
             body = insn.ir_push(body, insn.F_RET, 0, 0, 0, 0, 0, 0, 0);
         };
     };
-    f.bodies += body;
+    let finished = prologue + body;
+    while len(body) > 0 { body.pop(); }
+    pool += [body];
+    f.bodies += finished;
     // The raw lines this body's IR_TEXT items index are this function's own
     // (f.txt is fresh per function), so they go with the body.
     f.btext += f.txt;
@@ -9751,40 +7552,22 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
     { ...st, rodata: f.rodata, uid: f.uid, bodies: bodies, btext: btext, blabels: blabels }
 };
 
-def infer_fn_ret(st: EmitSt, func: Func) -> Type {
-    let f: EmitSt = { ...st, ir: [], txt: [], fuid: 0, loc: 1, env: [], slots: 0, temp: 0, self_label: -1, end_label: -1 };
-    let params: [str] = func.params;
-    let ptypes: [Type] = func.ptypes;
-    let n = len(params);
-    for i in 0..n {
-        f = env_define(f, params[i], SK.param, 16 + (n - 1 - i) * 8, -1, "", ptypes[i]);
-    };
-    infer(f, func.body)
-};
-
 // A function's type node.
 type FuncTy = TFunc;
 
 // A def's return type: as written, or as the checker inferred it
-// (types.y inferred_ret); tnone when neither.
-def fn_ret(func: EmitFunc) -> Type {
-    let r: Type = func.ret;
-    if (r.k == K.tnone) { types.inferred_ret(func.line, func.col, r) } else { r }
+// (CheckedUnit.inferred_ret); tnone when neither.
+def fn_ret(st: EmitSt, func: EmitFunc) -> Type {
+    if func.ret.k != K.tnone { return func.ret }
+    let f = func as Func;
+    let checked = facts.checked_ret(st.unit.checked, f);
+    if checked.k != K.tnone { return checked }
+    let t = facts.checked_type(st.unit.checked, f);
+    if t.k == K.tfunc { (t as TFunc).ret } else { func.ret }
 };
 
-def func_type(func: Func) -> FuncTy {
-    { k: K.tfunc, args: func.ptypes, ret: fn_ret(func) }
-};
-
-// Same, but with an unannotated return type resolved from the body — the
-// checker infers it too, so a literal's call sites must agree (whether `+`
-// stringifies, which print arm runs, ...).
-def func_type_in(st: EmitSt, func: Func) -> FuncTy {
-    let r: Type = fn_ret(func);
-    if (r.k == K.tnone) {
-        r = infer_fn_ret(st, func);
-    }
-    { k: K.tfunc, args: func.ptypes, ret: r }
+def func_type(st: EmitSt, func: Func) -> FuncTy {
+    { k: K.tfunc, args: func.ptypes, ret: fn_ret(st, func) }
 };
 
 def find_dup(stmts: [Node], origin: Origin) -> [Diag] {
@@ -9895,15 +7678,11 @@ def decl_name(d: Decl) -> str {
 };
 
 def global_entries(st: EmitSt, gdecls: [Node], gbase: long) -> [Sym] {
-    let f: EmitSt = { ...st, ir: [], txt: [], fuid: 0, loc: 1, env: [], slots: 0, temp: 0, self_label: -1, end_label: -1 };
     let out: [Sym] = [];
     gdecls.foreach((e, i) => {
         let d = e as Decl;
         let gn = decl_name(d);
-        let t: Type = decl_type(d);
-        if (t.k == K.tnone) {
-            t = infer(f, decl_value(d));
-        }
+        let t = st.unit.checked.fn_types[gn] ?? d.typ;
         let lbl = arch.arch_global_label(gbase + i, gn);
         // Only the main program (base zero). Standard units travel in
         // a target-independent pack. Keep the byte count in the
@@ -9917,7 +7696,7 @@ def global_entries(st: EmitSt, gdecls: [Node], gbase: long) -> [Sym] {
             };
         };
         out += { name: gn, label: lbl, typ: t };
-        f = env_define(f, gn, SK.global, 0, lbl_new(lbl), "", t);
+
     });
     out
 };
@@ -9930,100 +7709,33 @@ def decl_value(d: Decl) -> Node {
     d.v
 };
 
-def capturing_defs(defs: [FnDef], gnames: [str]) -> [str] {
-    let fnames: [str] = [];
-    let i = 0;
-    while (i < len(defs)) {
-        fnames += defs[i].name;
-        i++;
-    };
-    let caps: [[str]] = [];
-    let out: [str] = [];
+def capturing_defs(defs: [FnDef], gnames: [str]) -> {str => bool} {
+    let ix: {str => long} = {};
+    let users: [[long]] = [];
+    let work: [long] = [];
+    let out: {str => bool} = {};
     let exm = namemap_build(gnames);
-    let fnm = namemap_build(fnames);
-    i = 0;
-    while (i < len(defs)) {
+    for i in 0..len(defs) {
+        ix[defs[i].name] = i
+        let empty: [long] = [];
+        users += empty
+    }
+    for i in 0..len(defs) {
         let d = defs[i];
-        let cs = fn_captures(d.func, exm, d.name);
-        caps += [cs];
-        let j = 0;
-        let reads_var = false;
-        while (j < len(cs)) {
-            let cn: str = cs[j];
-            if (!(namemap_get(fnm, cn) >= 0)) { reads_var = true; };
-            j++;
-        };
-        if (reads_var) { out += d.name; }
-        i++;
-    };
-    let changed = true;
-    while (changed) {
-        changed = false;
-        i = 0;
-        while (i < len(defs)) {
-            let d = defs[i];
-            if (!(name_in(out, d.name))) {
-                let cs = caps[i];
-                let j = 0;
-                let hit = false;
-                while (j < len(cs)) {
-                    let cn: str = cs[j];
-                    if (name_in(out, cn)) { hit = true; }
-                    j++;
-                };
-                if (hit) {
-                    out += d.name;
-                    changed = true;
-                }
-            };
-            i++;
-        };
-    };
-    out
-};
-
-// The hoisted defs' types (st.fns order) with every omitted return type
-// inferred from the body (see infer_fn_ret). With `only` non-empty, just
-// the bodies reading one of those names are re-inferred; the rest keep
-// their st.fns entry.
-def fix_fn_types(st: EmitSt, hdefs: [FnDef], only: [str]) -> [Sym] {
-    let out: [Sym] = [];
-    let ftab = st.fns.syms;
-    hdefs.foreach((d, fx) => {
-        let fe0 = ftab[fx];
-        let redo = ret_omitted(d.func);
-        if (redo && len(only) > 0) {
-            redo = reads_any(d.func, only);
+        for name in fn_captures(d.func, exm, d.name) {
+            if let some(j) = ix[name] { users[j] += i }
+            else { if !(d.name in out) { out[d.name] = true; work += i } }
         }
-        if (redo) {
-            out += { name: fe0.name, label: fe0.label,
-                typ: type_node({ k: K.tfunc, args: fn_ptypes(d.func), ret: infer_fn_ret(st, d.func) }) };
-        } else {
-            out += fe0;
-        };
-    });
+    }
+    while len(work) > 0 {
+        let i = work.pop();
+        for j in users[i] {
+            let name = defs[j].name;
+            if !(name in out) { out[name] = true; work += j }
+        }
+    }
     out
-};
-
-def ret_omitted(func: Func) -> bool {
-    fn_ret(func).k == K.tnone
-};
-
-def fn_ptypes(func: Func) -> [Type] {
-    func.ptypes
-};
-
-def reads_any(func: Func, names: [str]) -> bool {
-    let reads = fv_ids(func.body, []);
-    let i = 0;
-    let found = false;
-    while (i < len(reads)) {
-        let n: str = reads[i];
-        if (name_in(names, n)) { found = true; }
-        i++;
-    };
-    found
-};
+}
 
 // ── phase timing ───────────────────────────────────────────────────────
 // Every phase records elapsed microseconds and heap bytes consumed, so
@@ -10038,7 +7750,6 @@ def phase_end(times: [Timing], name: str, t0: long, h0: long) -> { times: [Timin
 };
 
 // ── compilation units ──────────────────────────────────────────────────
-type DflCode = { name: str, params: [str], vals: [str] };
 type Externs = { ext: [Sym], dfl: [Dfl], pkgs: [str], inits: [str], argv: bool, tys: [str], fx: [str], init_fx: [str] };
 
 // No externs at all (a std unit compiled on its own).
@@ -10503,9 +8214,6 @@ def check_raw(node: Node, errors: [Diag]) -> void {
 // Output: UnitRes (errors/warnings/times, or a Unit).
 def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel: long, name: str, base: long, xt: Externs, ogen: [bool], check_only: bool = false, lint_errors: bool = false) -> UnitRes {
     tyset_reset();
-    dbg_lines = debug;
-    dbg_file = origin.file;
-    dbg_line = origin.line;
     import_begin(origin.scope, origin.file, origin.mods, origin.files, origin.line);
     let ext = xt.ext;
     let inits = xt.inits;
@@ -10519,7 +8227,8 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     // Static name resolution: every binding gets a unique name, so neither
     // the checker nor the emitter deals with scopes or shadowing.
     rename.rn_set_unit(name);
-    let ast3: Block = rename.rename_program_x(ast2, xt.dfl, origin.file, origin.mods, imports, xt.pkgs);
+    let numbered = facts.assign_eids(rename.rename_program_x(ast2, xt.dfl, origin.file, origin.mods, imports, xt.pkgs));
+    let ast3 = numbered.ast;
     if (dump_stage == "renamed" && len(name) == 0) {
         dumper.dump_renamed(ast3);
         exit(0);
@@ -10549,12 +8258,13 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let user_unit = len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base);
     let prove = user_unit && !target_is_kernel() && !gc_stress && (gc_mode == 2 || gc_mode == 0);
     let lifetimes = lifetime_dump || len(name) > 0 || process_region || prove;
-    if (heap || lifetimes) { types.heap_index_on(); };
-    let errors = types.check_program(ast3, ext);
+    let result = types.check_unit(ast3, ext, numbered.max_eid);
+    let cu = result.checked;
+    let errors = result.errors;
     if (!allow_raw && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
         check_raw(ast3, errors);
     };
-    if (heap || lifetimes) { types.heap_index_off(); };
+
     if (dump_stage == "types" && len(name) == 0 && len(errors) == 0) {
         dumper.dump_types(ast3);
         exit(0);
@@ -10575,7 +8285,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     }
     let warnings: [Diag] = [];
     if (len(errors) == 0) {
-        errors = escape_unit(ast3, defs, ext, xt.fx, auto_regions && user_unit && !target_is_kernel());
+        errors = escape_unit(cu, ast3, defs, ext, xt.fx, auto_regions && user_unit && !target_is_kernel());
         if (len(errors) == 0 && lifetimes) {
             let xnames: [str] = [];
             let xfx: [str] = [];
@@ -10587,11 +8297,11 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             // complete program already has a proof, no more work is needed.
             let calls = prove && auto_regions;
             let checked = prove && gc_mode == 2;
-            errors = lifetime.life_analyze(origin, ast3.stmts, xnames, xfx, xt.init_fx,
+            errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
                 checked && !calls, user_unit, len(name) == 0);
             if calls && (len(name) > 0 || !lifetime.life_proven()) {
                 escape.esc_functions(lifetime.life_scratch());
-                errors = lifetime.life_analyze(origin, ast3.stmts, xnames, xfx, xt.init_fx,
+                errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
                     checked, user_unit, len(name) == 0)
             }
             if (lifetime_dump) {
@@ -10604,7 +8314,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     };
     // Editors keep reporting warnings while a buffer has type errors.
     if ((len(errors) == 0 || lint_errors) && (len(name) == 0 || pkg_base(base))) {
-        warnings = lint.lint_unit(ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, heap);
+        warnings = lint.lint_unit(cu, ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, heap);
         pr = phase_end(times, "lint", pt, ph);
         times = pr.times; pt = pr.t; ph = pr.h;
     };
@@ -10642,7 +8352,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let hdefs: [FnDef] = [];
         // assign labels + env entries (also pre-binds for calls); the
         // unit's uids count from its base
-        let st = st_new();
+        let st = st_new(unit_context(cu, debug, origin));
         st = { ...st, uid: base + 1 };
         st = next_uid(st).st;
         let hsyms: [Sym] = [];
@@ -10650,7 +8360,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let i = 0;
         while (i < len(defs)) {
             let d = defs[i];
-            if (!(name_in(capdefs, d.name))) {
+            if (!(d.name in capdefs)) {
                 hdefs += d;
                 let rl = next_uid(st);
                 st = rl.st;
@@ -10666,63 +8376,19 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                     if (il >= 0) { kernel_irq_stub(il, label); };
                 };
                 let lid = lbl_new(label);
-                hsyms += { name: d.name, label: label, typ: func_type(d.func) };
+                hsyms += { name: d.name, label: label, typ: func_type(st, d.func) };
                 hids += lid;
-                st = env_define(st, d.name, SK.func, 0, lid, "", func_type(d.func));
+                st = env_define(st, d.name, SK.func, 0, lid, "", func_type(st, d.func));
             };
             i++;
         };
-        // The externs go after the hoisted defs (fix_fn_types and the
-        // emission loop read those by position), the globals after both
-        // (see fns_kind).
-        let fns0: [Sym] = [];
-        fns0 += hsyms;
-        fns0 += xfns;
-        let ids0: [long] = [];
-        ids0 += hids;
-        ids0 += xids;
-        st = { ir: st.ir, txt: st.txt, rodata: st.rodata, uid: st.uid,
-            fuid: st.fuid, loc: st.loc, env: st.env, slots: st.slots, temp: st.temp,
-            self_label: st.self_label, end_label: st.end_label,
-            fns: fntab_of(fns0, ids0), bodies: st.bodies, btext: st.btext, blabels: st.blabels };
-        // Fill in the return type of every unannotated def, so call sites
-        // know what a call yields; then type the globals with those, and
-        // redo the defs that read a global (they now know its type).
-        let fixed1 = fix_fn_types(st, hdefs, []);
-        let fns1: [Sym] = [];
-        fns1 += fixed1;
-        fns1 += xfns;
-        st = { ir: st.ir, txt: st.txt, rodata: st.rodata, uid: st.uid,
-            fuid: st.fuid, loc: st.loc, env: st.env, slots: st.slots, temp: st.temp,
-            self_label: st.self_label, end_label: st.end_label,
-            fns: fntab_of(fns1, ids0), bodies: st.bodies, btext: st.btext, blabels: st.blabels };
+        // Checked signatures are complete before emission. Keep hoisted
+        // definitions first because the emission loop indexes them directly.
         let gl = app_cells(global_entries(st, gdecls, base), ast3.stmts);
-        let fixedfns: [Sym] = [];
-        fixedfns += fixed1;
-        fixedfns += xfns;
-        fixedfns += gl;
-        let gids = fntab_ids(gl);
-        let idsA: [long] = [];
-        idsA += ids0;
-        idsA += gids;
-        if (len(gl) > 0) {
-            st = { ir: st.ir, txt: st.txt, rodata: st.rodata, uid: st.uid,
-                fuid: st.fuid, loc: st.loc, env: st.env, slots: st.slots, temp: st.temp,
-                self_label: st.self_label, end_label: st.end_label,
-                fns: fntab_of(fixedfns, idsA), bodies: st.bodies,
-                btext: st.btext, blabels: st.blabels };
-            let fixed2 = fix_fn_types(st, hdefs, gnames);
-            fixedfns = [];
-            fixedfns += fixed2;
-            fixedfns += xfns;
-            fixedfns += gl;
-        }
-        st = { ir: st.ir, txt: st.txt, rodata: st.rodata, uid: st.uid,
-            fuid: st.fuid, loc: st.loc, env: st.env, slots: st.slots, temp: st.temp,
-            self_label: st.self_label, end_label: st.end_label,
-            fns: fntab_of(fixedfns, idsA), bodies: st.bodies,
-            btext: st.btext, blabels: st.blabels };
-        array_defs = hdefs;
+        let syms = hsyms + xfns + gl;
+        let ids = hids + xids + fntab_ids(gl);
+        st = { ...st, fns: fntab_of(syms, ids) };
+        st.unit.array_defs = hdefs;
         // emit each hoisted body. A ndef has none: its label names
         // assembly that is already in the output, so emitting anything under
         // that label would duplicate it.
@@ -10749,7 +8415,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let noargs: [Node] = [];
         inits.foreach((e) => {
             let cl: str = e;
-            let call: Call = { k: K.call, callee: { k: K.id, v: cl, line: 0, col: 0 }, args: noargs, names: [], order: [], line: 0, col: 0 };
+            let call: Call = { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: cl, line: 0, col: 0 }, args: noargs, names: [], order: [], line: 0, col: 0 };
             main_stmts += call;
         });
         let pstmts: [Node] = ast3.stmts;
@@ -10758,11 +8424,11 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             if (s.k == K.decl) {
                 let decl = s as Decl;
                 if (decl.kind == "def") {
-                    if (name_in(capdefs, decl.name)) {
+                    if (decl.name in capdefs) {
                         main_stmts += decl;
                     }
                 } else if (decl.v.k == K.func) {
-                    if (name_in(capdefs, decl.name)) {
+                    if (decl.name in capdefs) {
                         main_stmts += decl;
                     }
                 } else {
@@ -10787,12 +8453,12 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                 want_argv = false;
                 mlab = "y_kernel_main";
             };
-            let main_body: Block = { k: K.block, stmts: main_stmts, line: 0, col: 0 };
+            let main_body: Block = { eid: 0, k: K.block, stmts: main_stmts, line: 0, col: 0 };
             let start_fn: EmitMain = { params: [], ptypes: [], ret: type_node({ k: K.tvoid }), body: main_body, line: 0, col: 0 };
             st = emit_one_fn(st, lbl_new(mlab), rm.uid, start_fn, true, want_argv, [], "");
         } else if (len(main_stmts) > 0) {
             init = arch.arch_fn_label(rm.uid, "init");
-            let init_body: Block = { k: K.block, stmts: main_stmts, line: 0, col: 0 };
+            let init_body: Block = { eid: 0, k: K.block, stmts: main_stmts, line: 0, col: 0 };
             let init_fn: EmitMain = { params: [], ptypes: [], ret: type_node({ k: K.tvoid }), body: init_body, line: 0, col: 0 };
             st = emit_one_fn(st, lbl_new(init), rm.uid, init_fn, false, false, [], "");
         }
@@ -10834,7 +8500,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
 
 // The escape pass over a checked unit (escape.y): `fx` holds the externs'
 // summaries in `ext`'s order (Externs.fx).
-def escape_unit(ast3: Block, defs: [FnDef], ext: [Sym], fx: [str], auto: bool) -> [Diag] {
+def escape_unit(cu: CheckedUnit, ast3: Block, defs: [FnDef], ext: [Sym], fx: [str], auto: bool) -> [Diag] {
     let xnames: [str] = [];
     let xfx: [str] = [];
     let i = 0;
@@ -10853,7 +8519,7 @@ def escape_unit(ast3: Block, defs: [FnDef], ext: [Sym], fx: [str], auto: bool) -
         dfuncs += defs[i].func;
         i++;
     };
-    escape.esc_unit(ast3.stmts, dnames, dfuncs, types.saw_region(), xnames, xfx, auto)
+    escape.esc_unit(ast3.stmts, dnames, dfuncs, cu, xnames, xfx, auto)
 };
 
 // The region summaries of a unit's exports, in their order ("" for one that
@@ -11003,2050 +8669,13 @@ def lit_neg_text(d: Un) -> str {
 def lit_decode(c: str) -> Node {
     let t = c[:1];
     let v = c[1:];
-    if (t == "v") { normnode({ k: K.void, line: 0, col: 0 }) }
-    else if (t == "o") { normnode({ k: K.optarg, line: 0, col: 0 }) }
-    else if (t == "n") { normnode({ k: K.num, v: v, line: 0, col: 0 }) }
-    else if (t == "s") { normnode({ k: K.str, v: v, line: 0, col: 0 }) }
-    else if (t == "b") { normnode({ k: K.bool, v: v, line: 0, col: 0 }) }
-    else if (t == "c") { normnode({ k: K.char, v: v, line: 0, col: 0 }) }
-    else { normnode({ k: K.un, op: "-", e: { k: K.num, v: v, line: 0, col: 0 }, line: 0, col: 0 }) }
-};
-
-// A linked unit's body's `.loc` markers (std_compile and compile_package
-// always emit them, numbering the unit's own files from 1) moved by
-// `off` to the unit's place in the program's `.file` table under -g,
-// dropped otherwise.
-def link_locs(b: str, off: long) -> str {
-    let parts = split(b, "\n.loc ");
-    if (len(parts) == 1) {
-        b
-    } else {
-        let out: [str] = [];
-        out += parts[0];
-        for i in 1..len(parts) {
-            let p: str = parts[i];
-            if (dbg_lines) {
-                let sp = index_of(p, " ");
-                out += "\n.loc " + (leading_long(p[:sp]) + off) as str + p[sp:];
-            } else {
-                let nl = index_of(p, "\n");
-                if (nl >= 0) { out += p[nl:]; }
-            };
-        };
-        join(out, "")
-    }
-};
-
-def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str], dup_old: [str], dup_new: [str] } {
-    let m = asm.labmap_new(len(refs) * 2 + 64);
-    refs.foreach((e) => {
-        m = (asm.labmap_put(m, e, 1, 0)).map;
-    });
-    let nall = len(allrod);
-    // text -> the index of the winner in `win`, plus loser pairs
-    let texts = asm.labmap_new(nall * 2 + 64);
-    let win: [str] = [];
-    let dup_old: [str] = [];
-    let dup_new: [str] = [];
-    for s2 in 0..nall {
-        let pair = allrod[s2];
-        let lbl: str = pair[0];
-        if (len(pair) == 3) {
-            if (asm.labmap_get(m, lbl).sec > 0) {
-                // the key is the escaped text: the 8-byte length is derived
-                // from it, so two blocks with one text are one block's worth
-                // of bytes
-                let text: str = pair[2];
-                let seen = asm.labmap_get(texts, text);
-                if (seen.sec > 0) {
-                    dup_old += lbl;
-                    dup_new += win[seen.off];
-                } else {
-                    texts = (asm.labmap_put(texts, text, 1, len(win))).map;
-                    win += lbl;
-                    pieces += lbl + ":\n.quad " + pair[1] as str + "\n.string \"" + text + "\"\n";
-                };
-            }
-        } else {
-            let form: str = pair[1];
-            let added = tyset_add(lbl, form);
-            if (added < 0) { ty_collision(lbl, form); };
-            if (added > 0 && asm.labmap_get(m, lbl).sec > 0) {
-                // a descriptor's address is its type's tag: one byte
-                // makes it an address of its own
-                pieces += lbl + ":\n.zero 1\n";
-            }
-        };
-    };
-    { pieces: pieces, dup_old: dup_old, dup_new: dup_new }
-};
-
-def dup_y_label(deps: [Unit], prog: Unit) -> void {
-    let nu = len(deps);
-    if (nu > 0) {
-        let m = asm.labmap_new((nu + 1) * 2 + 16);
-        for i in 0..nu + 1 {
-            let u: Unit = if (i < nu) { deps[i] } else { prog };
-            let labs = u.labels;
-            for k in 0..len(labs) {
-                let lb: str = labs[k];
-                if (lb[:2] == "y_") {
-                    let g = asm.labmap_get(m, lb);
-                    if (g.sec > 0) {
-                        let f = g.sec - 1;
-                        let first: str = if (f < nu) { deps[f].name } else { prog.name };
-                        eprint("error: duplicate y_ name '" + lb + "': '" + first + "' and '" + u.name + "' both define it -- a y_ name is a fixed label generated code calls by, not a name in a namespace, so only one body could be linked; rename one\n");
-                        exit(1);
-                    } else {
-                        m = (asm.labmap_put(m, lb, i + 1, 0)).map;
-                    };
-                };
-            };
-        };
-    };
-};
-
-// 0 = auto (decide from the program), 1 = always, 2 = never: the --gc switch,
-// set by the driver before compiling. Auto keeps the collector whenever an
-// allocation could happen more than once -- a loop or a recursion that
-// reaches the allocator -- because a wrong "no" is an unbounded heap.
-
-def set_gc_mode(m: long) -> void { gc_mode = m; };
-
-// --gc=stress: link the collector and run a cycle at every allocating slow
-// path (arch_gc_stress_lines). A debugging switch, not a mode to ship.
-
-def set_gc_stress(v: bool) -> void { gc_stress = v; };
-
-// ── the --gc decision ───────────────────────────────────────────────────
-def ir_has_loop(ir: [long]) -> bool {
-    let lid: [long] = [];
-    let lpos: [long] = [];
-    let at = 0;
-    while (at < len(ir)) {
-        if (ir[at] == insn.IR_LABEL) {
-            lid += ir[at + 1];
-            lpos += at;
-        };
-        at += insn.IR_W;
-    };
-    let found = false;
-    at = 0;
-    while (at < len(ir)) {
-        let f = ir[at];
-        if (f < insn.IR_LABEL) {
-            let form = insn.ir_form(f);
-            if (form.mn[0:1] == "j") {
-                let wp = at + 1;
-                form.kinds.foreach((k) => {
-                    if (k == insn.O_LBL) {
-                        let t = ir[wp];
-                        let i = 0;
-                        while (i < len(lid)) {
-                            if (lid[i] == t && lpos[i] < at) { found = true; };
-                            i++;
-                        };
-                    };
-                    wp = wp + insn.ir_kind_words(k);
-                });
-            };
-        };
-        at += insn.IR_W;
-    };
-    found
-};
-
-// Every label that can reach y_alloc, over kept bodies and kept prelude
-// blocks: the reverse closure of y_alloc. Plain loops, not closures: a lambda
-// here captures a dozen bindings, and this file is compiler source.
-def gc_users(labels: [str], refs: [[str]], keep: [bool], ps: PShake) -> [str] {
-    let names: [str] = [];
-    let edges: [[str]] = [];
-    let i = 0;
-    while (i < len(labels)) {
-        if (keep[i]) {
-            names += labels[i];
-            edges += refs[i];
-        };
-        i++;
-    };
-    let bn = ps.bnames;
-    let br = ps.brefs;
-    i = 0;
-    while (i < len(bn)) {
-        names += bn[i];
-        edges += br[i];
-        i++;
-    };
-    let rev: [[str]] = [];
-    i = 0;
-    while (i < len(names)) {
-        let none: [str] = [];
-        rev += [none];
-        i++;
-    };
-    let ix = namemap_build(names);
-    i = 0;
-    while (i < len(names)) {
-        let es = edges[i];
-        let j = 0;
-        while (j < len(es)) {
-            let k = namemap_get(ix, es[j]);
-            if (k >= 0) { rev[k] += names[i]; };
-            j++;
-        };
-        i++;
-    };
-    // A breadth-first walk up the reverse edges from y_alloc, in the order it
-    // reaches them. `seen` is by the name's index, and `out` doubles as the
-    // queue (`wi` its head): a name list searched per edge was quadratic, 3.7%
-    // of a self-compile.
-    let out: [str] = [];
-    let a0 = namemap_get(ix, "y_alloc");
-    if (a0 >= 0) {
-        let seen: [bool] = [];
-        i = 0;
-        while (i < len(names)) {
-            seen += false;
-            i++;
-        };
-        seen[a0] = true;
-        out += "y_alloc";
-        let wi = 0;
-        while (wi < len(out)) {
-            let j = namemap_get(ix, out[wi]);
-            wi++;
-            if (j >= 0) {
-                let rs = rev[j];
-                let k = 0;
-                while (k < len(rs)) {
-                    let m = namemap_get(ix, rs[k]);
-                    if (!(seen[m])) {
-                        seen[m] = true;
-                        out += rs[k];
-                    };
-                    k++;
-                };
-            };
-        };
-    };
-    out
-};
-
-// A body that calls back into itself, directly or through a cycle, and can
-// reach y_alloc. Only consulted when nothing has a loop, so the walk is over
-// a handful of nodes.
-def gc_recursive(labels: [str], refs: [[str]], keep: [bool], users: [str]) -> bool {
-    let ix = namemap_build(labels);
-    let found = false;
-    let i = 0;
-    while (i < len(labels) && !found) {
-        if (keep[i] && name_in(users, labels[i])) {
-            let stack: [str] = [];
-            let rs = refs[i];
-            let j = 0;
-            while (j < len(rs)) { stack += rs[j]; j++; };
-            let seen: [str] = [];
-            while (len(stack) > 0 && !found) {
-                let w = stack[len(stack) - 1];
-                stack = stack[0:len(stack) - 1];
-                if (w == labels[i]) {
-                    found = true;
-                } else if (!(name_in(seen, w))) {
-                    seen += w;
-                    let k = namemap_get(ix, w);
-                    if (k >= 0 && keep[k]) {
-                        let ks = refs[k];
-                        let m = 0;
-                        while (m < len(ks)) { stack += ks[m]; m++; };
-                    };
-                };
-            };
-        };
-        i++;
-    };
-    found
-};
-
-// auto (0): link the collector only when an allocation can repeat. always (1)
-// and never (2) say so outright.
-def gc_decide(mode: long, labels: [str], refs: [[str]], keep: [bool], all: [[long]], allblob: [str], ps: PShake, threads: bool, proven: bool) -> bool {
-    if (gc_stress) { true }
-    else if (mode == 1) { true }
-    else if (mode == 2) { false }
-    else if (threads) { true }
-    // A back edge can reach y_alloc even when the caller reclaims every
-    // allocation. Only fall back to the IR heuristic for unproved programs.
-    else if proven { false }
-    else {
-        let users = gc_users(labels, refs, keep, ps);
-        // a kept body with a loop that can reach y_alloc
-        let loops = false;
-        let i = 0;
-        while (i < len(labels) && !loops) {
-            if (keep[i] && name_in(users, labels[i])) {
-                let bd: [long] = all[i];
-                if (len(bd) == 0) { bd = unpack_body(allblob[i]); };
-                if (len(bd) > 0 && ir_has_loop(bd)) { loops = true; };
-            };
-            i++;
-        };
-        if (loops) { true } else {
-            // a kept prelude block other than the allocator's own that can
-            // reach y_alloc: the helpers loop, and their asm is not parsed
-            let pu = false;
-            let bn = ps.bnames;
-            i = 0;
-            while (i < len(bn) && !pu) {
-                if (!(bn[i][0:7] == "y_alloc") && name_in(users, bn[i])) { pu = true; };
-                i++;
-            };
-            if (pu) { true } else { gc_recursive(labels, refs, keep, users) }
-        }
-    }
-};
-
-// Compiler role: turn the program's Unit plus the linked std/package units
-// into the final list of IR/text parts.
-//
-// Implementation note: prune first (unreachable bodies cost nothing), then
-// relabel, optimize each kept body, apply obfuscation, and append the arch
-// prelude/text. The order is part of the output's determinism.
-def link_units(std: [Unit], deps: [Unit], prog: Unit, gcmode: long, seal_key: long, proven: bool) -> [LinkPart] {
-    let units: [Unit] = [];
-    units += std;
-    units += deps;
-    let nu = len(units);
-    // -g: the program's files, then the linked units' -- the last linked
-    // first (the order the std chunks were numbered in when they were
-    // spliced into the program's text). offs[j]: what unit j's own file
-    // numbers (from 1) move by.
-    let files: [str] = [];
-    files += prog.files;
-    let offs: [long] = [];
-    let k = 0;
-    while (k < nu) {
-        offs += 0;
-        k++;
-    };
-    k = nu - 1;
-    while (k >= 0) {
-        let uk = units[k];
-        offs[k] = len(files);
-        files += uk.files;
-        k--;
-    };
-    // The runtime labels the program and the packages define (every
-    // runtime label starts `y_`): they replace the std units' own.
-    let plabels: [str] = [];
-    for ou in len(std)..nu + 1 {
-        let olab: [str] = [];
-        if (ou < nu) { let du = units[ou]; olab = du.labels; } else { olab = prog.labels; };
-        olab.foreach((e) => {
-            let pl: str = e;
-            if (pl[:2] == "y_") { plabels += pl; }
-        });
-    };
-    // Every body, with its label, its references, and the `.loc` offset
-    // of its unit (-1: the program's own, numbered as they are). A body's
-    // ITEMS for a unit compiled in this run (and the raw lines they index),
-    // or the TEXT a pack carries, in `btext`.
-    let all: [[long]] = [];
-    let alltxt: [[str]] = [];
-    let all_user: [bool] = [];
-    // A pack unit's body, still packed (empty items); decoded in the parts
-    // loop below, once the shake has said it is kept.
-    let allblob: [str] = [];
-    let labels: [str] = [];
-    let refs: [[str]] = [];
-    let fno: [long] = [];
-    for j in 0..nu {
-        let u = units[j];
-        let f = offs[j];
-        let ub = u.bodies;
-        let ubl = u.blob;
-        let ul = u.labels;
-        let ur = u.refs;
-        ul.foreach((e, b) => {
-            let lb: str = e;
-            let drop = false;
-            if (j < len(std) && len(plabels) > 0) {
-                if (lb[:2] == "y_") { drop = name_in(plabels, lb); }
-            }
-            if (!drop) {
-                if (len(ub) > 0) {
-                    all += [ub[b]];
-                    allblob += "";
-                } else {
-                    all += [[]];
-                    allblob += ubl[b];
-                };
-                alltxt += [u.btext[b]];
-                all_user += (j >= len(std));
-                labels += lb;
-                refs += [ur[b]];
-                fno += f;
-            }
-        });
-    };
-    let plab = prog.labels;
-    let pbodies = prog.bodies;
-    let prefs = prog.refs;
-    pbodies.foreach((e, pb2) => {
-        all += [e];
-        allblob += "";
-        alltxt += [prog.btext[pb2]];
-        all_user += true;
-        labels += plab[pb2];
-        refs += [prefs[pb2]];
-        fno += -1;
-    });
-    // Body-level tree shaking comes first: its output is also the root
-    // set for shaking the arch prelude, and the kept prelude's references
-    // shake the rodata constants.
-    let extra: [str] = [];
-    // An `irq N def` handler has no caller in the program: the generated
-    // stub (a text part the shaker never sees) is what calls it, so it is a
-    // root here or its body is shaken away and the stub names nothing.
-    if (target_is_kernel()) {
-        res_irq_stubs.foreach((e) => {
-            extra += e.label;
-        });
-        extra += "y_kernel_trap";
-        extra += "y_kernel_pf";
-        extra += "y_kernel_user_fault";
-    };
-    let shaken = prune_bodies(labels, refs, extra);
-    let keep = shaken.keep;
-    let body_refs = shaken.refs;
-    if (hard.enabled(hard.CANARY | hard.HEAP)) { body_refs += "y_os_random"; }
-    if (hard.enabled(hard.CANARY)) { body_refs += "y_os_write"; }
-    // The target's prelude (on Windows with the NT syscall self-test, which
-    // the _start prologue calls: it goes through the prelude so the shaker sees
-    // what it references).
-    let core_lines = arch_core();
-    let thr = uses_threads(body_refs);
-    let mth = uses_math(body_refs);
-    let rgn = uses_regions(body_refs);
-    let pb = prelude_with(core_lines, thr, mth, rgn);
-    let ps = shake_prelude(pb, body_refs);
-    let reads: [str] = [];
-    all.foreach((e, ri) => {
-        if (keep[ri]) {
-            let bd: [long] = e;
-            if (len(bd) == 0) { bd = unpack_body(allblob[ri]); };
-            if (len(bd) > 0) {
-                reads = cell_reads(bd, reads)
-            } else {
-                // No blob: the refs are all that can be seen and they include
-                // the stores, so this body's cells look read. Conservative on
-                // purpose -- a cell dropped while a body reads it is an
-                // undefined label at assembly.
-                reads += refs[ri]
-            };
-        };
-    });
-    reads += ps.refs;
-    let cells: [str] = [];
-    units.foreach((u) => {
-        cells += u.globals;
-    });
-    cells += prog.globals;
-    let dead_cells: [str] = [];
-    // Every cell against every read was 3.5% of a self-compile: past a
-    // million comparisons the CELLS are indexed (there are far fewer of them
-    // than reads, and an index costs a record a name) and each read marks
-    // its cell. Below that the scan is cheaper than any hashing.
-    if (len(cells) * len(reads) > 1000000) {
-        let cix = namemap_build(cells);
-        let read: [bool] = [];
-        cells.foreach((cell) => { read += false; });
-        reads.foreach((r) => {
-            let k = namemap_get(cix, r);
-            if (k >= 0) { read[k] = true; };
-        });
-        cells.foreach((cell) => {
-            let k = namemap_get(cix, cell);
-            if (k < 0 || !read[k]) { dead_cells += [cell]; };
-        });
-    } else {
-        cells.foreach((cell) => {
-            if (!name_in(reads, cell)) { dead_cells += [cell]; };
-        });
-    };
-    if (len(dead_cells) > 0) {
-        all.foreach((_el, dj) => {
-            if (keep[dj]) {
-                let bd: [long] = all[dj];
-                if (len(bd) == 0) { bd = unpack_body(allblob[dj]); };
-                if (len(bd) > 0) {
-                    let ni = ir_drop_inits(bd, dead_cells);
-                    if (len(ni) != len(bd)) {
-                        all[dj] = ni;
-                        refs[dj] = ir_refs(ni);
-                    };
-                };
-            };
-        });
-        // The CELLS stay: a dead cell is one `.bss` slot, which costs no file
-        // bytes, and keeping it is the conservative half of this pass.
-        shaken = prune_bodies(labels, refs, extra);
-        keep = shaken.keep;
-        body_refs = shaken.refs;
-        if (hard.enabled(hard.CANARY | hard.HEAP)) { body_refs += "y_os_random"; }
-        if (hard.enabled(hard.CANARY)) { body_refs += "y_os_write"; }
-        pb = prelude_with(core_lines, thr, mth, rgn);
-        ps = shake_prelude(pb, body_refs);
-    };
-    // A kept prelude block may call a Y helper (none does today): the
-    // helper is kept too, and everything shaken again from there.
-    let bmap = namemap_build(labels);
-    let more = unkept_refs(ps.refs, bmap, keep);
-    while (len(more) > 0) {
-        extra += more;
-        shaken = prune_bodies(labels, refs, extra);
-        keep = shaken.keep;
-        body_refs = shaken.refs;
-        if (hard.enabled(hard.CANARY | hard.HEAP)) { body_refs += "y_os_random"; }
-        if (hard.enabled(hard.CANARY)) { body_refs += "y_os_write"; }
-        if ((!thr && uses_threads(body_refs)) || (!mth && uses_math(body_refs)) || (!rgn && uses_regions(body_refs))) {
-            if (uses_threads(body_refs)) { thr = true; };
-            if (uses_math(body_refs)) { mth = true; };
-            if (uses_regions(body_refs)) { rgn = true; };
-            pb = prelude_with(core_lines, thr, mth, rgn);
-        };
-        ps = shake_prelude(pb, body_refs);
-        more = unkept_refs(ps.refs, bmap, keep);
-    };
-    // --gc: when the collector cannot be needed, its three entry points become
-    // stubs, so the registry, metadata arena, marker, sweeper and free lists go
-    // unreachable and shake out. The allocator and heap_used() are untouched.
-    if (!(gc_decide(gcmode, labels, refs, keep, all, allblob, ps, thr, proven))) {
-        core_lines = arch_blocks_sub(core_lines, arch.arch_nogc_subs());
-        pb = prelude_with(core_lines, thr, mth, rgn, true);
-        ps = shake_prelude(pb, body_refs);
-    };
-    // --gc=stress: every slow-path allocation runs a cycle.
-    if (gc_stress) {
-        core_lines = arch_blocks_sub(core_lines, arch.arch_gc_stress_subs());
-        pb = prelude_with(core_lines, thr, mth, rgn);
-        ps = shake_prelude(pb, body_refs);
-    };
-    // Everything the kept code can reach: the kept bodies' own references
-    // plus the kept prelude's. Computed before the rodata, which uses it as
-    // its reachability set.
-    let const_refs: [str] = [];
-    const_refs += ps.refs;
-    body_refs.foreach((e) => {
-        const_refs += [e];
-    });
-    // The rodata first, because it decides the labels the bodies use: one
-    // block per distinct literal text, the losers recorded.
-    tyset_reset();
-    let allrod: [[str]] = [];
-    let gls: [str] = [];
-    for ju in 0..nu {
-        let u = units[ju];
-        allrod += u.rodata;
-        gls += u.globals;
-    };
-    // Which cells the kept code reads, and the drop of a dead cell's
-    // initializer range, ran above -- before the prelude was shaken, because
-    // the range's own references (y_alloc, and through it the collector) are
-    // what the prelude's roots are built from.
-    allrod += prog.rodata;
-    gls += prog.globals;
-    let interned = rodata_intern([], allrod, const_refs);
-    let rodpieces = interned.pieces;
-    if (obf.on() && len(rodpieces) > 1) {
-        // Literals are addressed by label, so their order is free; shuffling
-        // removes the source-order signature a reader would otherwise see.
-        let ro = obf.shuffle_order(len(rodpieces));
-        let sh: [str] = [];
-        foreach (i in ro) { sh += rodpieces[i]; };
-        rodpieces = sh;
-    };
-    let dup_old = interned.dup_old;
-    // loser label -> index into dup_new, so a body's refs can be relabelled
-    // in one probe each.
-    let dupmap = asm.labmap_new(len(dup_old) * 2 + 64);
-    dup_old.foreach((e, di) => {
-        dupmap = (asm.labmap_put(dupmap, e, 1, di)).map;
-    });
-    let parts: [LinkPart] = [];
-    // The bytecode interpreter is x86-64 machine code; AArch64 keeps the
-    // static layers and the seal, without a VM body layer.
-    let vm_bc = obf.vm_on() && !target_is_windows() && !target_is_aarch64();
-    if (vm_bc) { obfvm.vm_begin(obf.program_seed(), obf.diversity_high()); };
-    let vm_ros: [str] = [];
-    let head = arch.arch_header();
-    if (dbg_lines) {
-        head = file_dirs(files) + head;
-    }
-    parts += [part_text(head + arch.arch_text())];
-    if (seal_key != 0) {
-        if (target_is_windows()) {
-            parts += [part_text(seal.pe_stub_text(seal_key, obf.anti_debug()))];
-        } else {
-            parts += [part_text(seal.stub_text(seal_key, obf.lazy_on(),
-                obf.key_file(), obf.anti_debug(), obf.key_fd(),
-                obf.path_key()))];
-        };
-    };
-    // the kept prelude blocks, as items
-    if (target_is_windows() && hard.enabled(hard.PIE | hard.HEAP) && "y_w_fork" in ps.bnames) {
-        eprint("ycc: fork() on Windows requires fixed image addresses and an unguarded, fixed heap. Use --harden=standard,-pie or process.spawn\n");
-        exit(1);
-    }
-    hard.set_shadow_stack(!thr && seal_key == 0 && !obf.on());
-    let apis = "";
-    if (target_is_windows() && hard.enabled(hard.RELRO | hard.HEAP)) { apis = protect.win_apis(ps.ir, ps.txt); }
-    let pre = protect.runtime(ps.ir, ps.txt, ps.bnames);
-    parts += [part_ir(pre, ps.txt, 0, false)];
-    if (hard.mask != 0) { parts += [part_text(protect.helpers(apis, "y_alloc_map" in ps.bnames))]; }
-    if (target_is_kernel()) {
-        // Whether some unit defines the trap handler decides whether the
-        // generated stubs call it or fall back to a halt.
-        let has_trap = namemap_get(namemap_build(labels), "y_kernel_trap") >= 0;
-        let has_pf = namemap_get(namemap_build(labels), "y_kernel_pf") >= 0;
-        let has_uf = namemap_get(namemap_build(labels), "y_kernel_user_fault") >= 0;
-        parts += [part_text(arch.kernel_irq_text(has_trap, has_pf, has_uf))];
-    };
-    // The bodies, kept, as parts: their items, with the `.loc` markers moved
-    // to the unit's place in the program's file table. Every body is items
-    // now -- a unit read from a pack came with them (pack_body).
-    let bparts: [LinkPart] = [];
-    let regions = hard.mask != 0 && "y_heapblk_enter" in ps.bnames;
-    let body_start = len(parts);
-    let targets: {str => bool} = {};
-    let signatures: {str => str} = {};
-    if (hard.enabled(hard.CFI) && "y_join_code" in ps.bnames) {
-        targets["y_join_code"] = true;
-        signatures["y_join_code"] = protect.cfi_entry("y_join_code", []);
-    }
-    all.foreach((e, ab) => {
-        if (keep[ab]) {
-            let kb: [long] = e;
-            if (len(kb) == 0) { kb = unpack_body(allblob[ab]); };
-            let kf = fno[ab];
-            if (len(dup_old) > 0) {
-                kb = ir_relabel(kb, dupmap, interned.dup_new);
-            };
-            let off = 0;
-            if (kf >= 0) { off = kf; };
-            let opt = optim.optimize(kb, optim.goal());
-            if (hard.enabled(hard.CFI)) {
-                protect.cfi_collect(opt, targets);
-                signatures[labels[ab]] = protect.cfi_entry(labels[ab], opt);
-            }
-            if (obf.on() && (all_user[ab] || obf.std_on()) && !dbg_lines) {
-                let done = false;
-                // The bytecode VM is for the program's own helpers; a std
-                // body keeps the native static pass so the runtime keeps its
-                // own shape and the VM's leaf subset does not change it.
-                if (vm_bc && all_user[ab]) {
-                    let vf = obfvm.compile(opt, alltxt[ab], labels[ab]);
-                    if (vf.ok) {
-                        bparts += [part_ir(protect.instrument(vf.ir, labels[ab], regions), [], off, false)];
-                        vm_ros += [vf.ro];
-                        done = true;
-                    };
-                };
-                if (!done) {
-                    let ob = obf.transform(protect.instrument(opt, labels[ab], regions), alltxt[ab], labels[ab]);
-                    bparts += [part_ir(ob.ir, ob.txt, off, false)];
-                };
-            } else {
-                if (hard.mask != 0) { opt = protect.instrument(opt, labels[ab], regions); }
-                bparts += [part_ir(opt, alltxt[ab], off, dbg_lines)];
-            };
-        }
-    });
-    if (obf.layout_shuffle()) {
-        let order = obf.shuffle_order(len(bparts));
-        let k = 0;
-        while (k < len(order)) { parts += [bparts[order[k]]]; k += 1; };
-    } else {
-        parts += bparts;
-    };
-    let body_end = len(parts);
-    if (obf.on()) {
-        let seqs = obf.junk_bodies();
-        seqs.foreach((sq) => {
-            parts += [part_ir(sq.ir, sq.txt, 0, false)];
-        });
-        parts += [part_text(obf.junk_bytes())];
-    };
-    if (vm_bc) {
-        let it = obfvm.interp_text();
-        if (len(it) > 0) { parts += [part_text((if (target_is_aarch64()) { ".align 4\n" } else { "" }) + it)]; };
-    };
-    if (seal_key != 0 && target_is_windows() && hard.enabled(hard.NX)) {
-        parts += [part_text(".align 4096\ny_obf_code_end:\n")];
-    }
-    if (seal_key != 0 && !target_is_windows()) {
-        // A page-aligned marker between code and its contiguous .rodata: the
-        // lazy stub decrypts the data side eagerly (a syscall reading a
-        // PROT_NONE page gets EFAULT, never SIGSEGV) and leaves only code lazy.
-        parts += [part_text(if (target_is_aarch64()) { ".align 65536\ny_obf_code_end:\n" } else { ".align 4096\ny_obf_code_end:\n" })];
-        parts += [part_text(seal.magic_text(seal_key))];
-    };
-    // The rodata, then the .bss cells: text.
-    parts += [part_text(arch.arch_rodata() + (shake_refs(arch.arch_consts(), const_refs)))];
-    if (hard.enabled(hard.CFI)) {
-        let table = ["y_cfi_targets:\n"];
-        // The runtime precedes the Y bodies. Walk final layout order so
-        // the relative target offsets are sorted even after shuffling.
-        if ("y_join_code" in targets) { table += signatures["y_join_code"] ?? ""; }
-        for i in body_start..body_end {
-            let b = parts[i].ir;
-            if (len(b) == 0 || b[0] != insn.IR_LABEL) { continue; }
-            let name = lname(b[1]);
-            if (name in targets) { table += signatures[name] ?? ""; }
-        }
-        parts += [part_text(join(table, "") + "y_cfi_end:\n")];
-    }
-    if (seal_key != 0 && obf.lazy_on()) {
-        // The runtime messages above stay eager; literals from here on are
-        // decrypted a page at a time on first use.
-        parts += [part_text(if (target_is_aarch64()) { ".align 65536\ny_obf_data_start:\n" } else { ".align 4096\ny_obf_data_start:\n" })];
-    };
-    if (obf.on() && len(gls) > 1) {
-        let go = obf.shuffle_order(len(gls));
-        let sg: [str] = [];
-        foreach (i in go) { sg += gls[i]; };
-        gls = sg;
-    };
-    parts += [part_text(join(rodpieces, ""))];
-    if (len(vm_ros) > 0) { parts += [part_text(join(vm_ros, ""))]; };
-    // .bss: the allocator's cells when the kept prelude still uses
-    // them, then one cell per global.
-    let heap_text = shake_refs(arch.arch_heap_cells(), const_refs);
-    let lazy = seal_key != 0 && obf.lazy_on();
-    let keyfile = seal_key != 0 && len(obf.key_file()) > 0;
-    if (hard.enabled(hard.RELRO | hard.HEAP) && target_is_windows()) {
-        heap_text = heap_text.replace("yw_apis:\n.zero 1024\n", "");
-    }
-    if (protect.needs_init() || len(gls) > 0 || len(heap_text) > 0 || target_is_windows() || target_is_kernel() || lazy || keyfile) {
-        let gpieces: [str] = [];
-        gpieces += arch.arch_bss();
-        let lock = hard.enabled(hard.RELRO | hard.HEAP);
-        if (lock) { gpieces += "y_roinit_lo:\n"; }
-        // The kernel's own cells -- the IDT, the stack, the heap arena --
-        // come first, then the allocator's and the globals'.
-        if (target_is_kernel()) {
-            gpieces += arch.arch_kernel_bss();
-        };
-        if (target_is_windows()) {
-            let wl = arch.w_iat_bss_lines();
-            for wj in 0..len(wl) { gpieces += wl[wj]; };
-        };
-        if (hard.enabled(hard.CANARY | hard.HEAP)) { gpieces += "y_stack_canary:\n.zero 8\ny_heap_secret:\n.zero 8\n"; }
-        if (lock) {
-            if (target_is_windows()) { gpieces += "yw_apis:\n.zero 1024\n"; }
-            gpieces += ".zero 8\n.align " + hard.page() as str + "\ny_roinit_hi:\n";
-        }
-        if (lazy) { gpieces += seal.bss_text(); }
-        else if (keyfile) { gpieces += seal.key_bss_text(); }
-        gpieces += heap_text;
-        gls.foreach((e) => {
-            gpieces += arch.arch_global_cell(e);
-        });
-        parts += [part_text(join(gpieces, ""))];
-    };
-    if (seal_key != 0 && !target_is_windows()) {
-        // The label is the end of the sealed range. Switching back to .rodata
-        // emits no bytes; .align 8 pads the last literal block to a word.
-        parts += [part_text(".section .rodata\n.align 8\ny_obf_image_end:\n")];
-    };
-    parts
-};
-
-// The parts as assembly text, what -S prints: the items rendered back to the
-// text they replace (ir_render_all), the text parts as they are.
-def link_text(parts: [LinkPart]) -> str {
-    let pieces: [str] = [];
-    parts.foreach((p) => {
-        if (len(p.ir) > 0) {
-            // the render has no newline of its own, so the line is closed here
-            pieces += insn.ir_render_all(p.ir, p.txt, p.loc, p.fno);
-            pieces += "\n";
-        } else {
-            // a text part already ends its lines (the arch text does; a body
-            // the pack carried does not, and gets one here)
-            let t = p.text;
-            if (len(t) > 0 && t[len(t) - 1:] != "\n") {
-                pieces += t + "\n";
-            } else {
-                pieces += t;
-            };
-        };
-    });
-    join(pieces, "")
-};
-
-// ── the std pack and package objects ──────────────────────────────────
-
-def pack_version() -> str {
-    "ycc-std-pack 15\n"
-};
-
-def pack_put(out: [str], s: str) -> [str] {
-    out += len(s) as str;
-    out += ":";
-    out += s;
-    out
-};
-
-def pack_strs(out: [str], xs: [str]) -> [str] {
-    out = pack_put(out, len(xs) as str);
-    xs.foreach((e) => {
-        out = pack_put(out, e);
-    });
-    out
-};
-
-// A list of lists (a unit's bodies' raw lines): each item a count and its
-// own items, so a reader walks one body's lines without another's.
-def pack_strss(out: [str], xss: [[str]]) -> [str] {
-    out = pack_put(out, len(xss) as str);
-    xss.foreach((e) => {
-        out = pack_strs(out, e);
-    });
-    out
-};
-
-// ── a body's ITEMS, as a pack or an object carries them ──────────────────
-def pack_word(out: [str], v: long) -> [str] {
-    if (v >= 0 && v < 126) {
-        out += chr(v);
-    } else if (v < 0 && v > -65536) {
-        let u = 65536 + v;
-        out += chr(127);
-        out += chr(u & 255);
-        out += chr((u >> 8) & 255);
-    } else if (v >= 0 && v <= 65535) {
-        // v >= 0 matters: without it every value below -65535 landed here (it is
-        // <= 65535 too), was written as two bytes, and read back as a small
-        // POSITIVE number -- a silent corruption of every large negative
-        // immediate. A packed crypto unit is what finally exercised it.
-        out += chr(126);
-        out += chr(v & 255);
-        out += chr((v >> 8) & 255);
-    } else {
-        out += chr(255);
-        let sh = 0;
-        for i in 0..8 {
-            out += chr((v >> sh) & 255);
-            sh += 8;
-        };
-    };
-    out
-};
-
-def pack_lbl(out: [str], id: long) -> [str] {
-    if (id < 0) {
-        out += chr(0);
-    } else {
-        let nm = lname(id);
-        out += chr(1);
-        out = pack_word(out, len(nm));
-        out += nm;
-    };
-    out
-};
-
-// One body as the pack carries it: the items above, item by item.
-def pack_body(u: Unit, b: long) -> str {
-    pack_ir(u.bodies[b])
-};
-
-// Wire layouts come from the operand schema; unused IR fields remain zero.
-def pack_ir(ir: [long]) -> str {
-    let out: [str] = [];
-    let at = 0;
-    while (at < len(ir)) {
-        let f = ir[at];
-        out += chr(f & 255);
-        let wire = insn.ir_layout(f);
-        for w in 0..len(wire) {
-            let v = ir[at + 1 + w];
-            out = wire[w] == 'l' ? pack_lbl(out, v) : pack_word(out, v);
-        };
-        at += insn.IR_W;
-    };
-    join(out, "")
-};
-
-type IrCursor = { data: [byte], at: long };
-
-def ir_read(cur: IrCursor, label: bool) -> long {
-    let at = cur.at;
-    cur.at += label ? lbl_w(cur.data, at) : word_w(cur.data, at);
-    label ? unpack_lbl(cur.data, at) : unpack_word(cur.data, at)
-};
-
-// Decode kept bodies only; the cursor owns the byte position for both field kinds.
-def unpack_body(blob: str) -> [long] {
-    let cur: IrCursor = { data: bytes(blob), at: 0 };
-    let ir: [long] = [];
-    while (cur.at < len(cur.data)) {
-        let f = cur.data[cur.at];
-        cur.at++;
-        ir += f;
-        let wire = insn.ir_layout(f);
-        for w in 0..insn.IR_W - 1 {
-            ir += w < len(wire) ? ir_read(cur, wire[w] == 'l') : 0;
-        };
-    };
-    ir
-};
-
-// How many bytes the word at `at` takes: its tag byte says (see pack_word).
-def word_w(b: [byte], at: long) -> long {
-    let t = b[at];
-    if (t < 126) { 1 } else if (t == 255) { 9 } else { 3 }
-};
-
-def unpack_word(b: [byte], at: long) -> long {
-    let t = b[at];
-    let v = 0;
-    if (t < 126) {
-        v = t;
-    } else if (t == 255) {
-        let sh = 0;
-        for i in 0..8 {
-            v += b[at + 1 + i] * (1 << sh);
-            sh += 8;
-        };
-    } else {
-        v = b[at + 1] + b[at + 2] * 256;
-        if (t == 127) { v -= 65536; };
-    };
-    v
-};
-
-// A label field: none (tag 0) or a name -- an id of this run, interned as the
-// text path interned `call y_alloc`'s operand.
-def unpack_lbl(b: [byte], at: long) -> long {
-    if (b[at] == 0) {
-        -1
-    } else {
-        lbl_new(from_bytes(b[at + 1 + word_w(b, at + 1):at + 1 + word_w(b, at + 1) + (unpack_word(b, at + 1))]))
-    }
-};
-
-// How many bytes the label field at `at` takes.
-def lbl_w(b: [byte], at: long) -> long {
-    if (b[at] == 0) { 1 } else { 1 + word_w(b, at + 1) + unpack_word(b, at + 1) }
-};
-
-def blob_refs(blob: str) -> [str] {
-    let b = bytes(blob);
-    let out: [str] = [];
-    let at = 0;
-    while (at < len(b)) {
-        let f = b[at];
-        at++;
-        let wire = insn.ir_layout(f);
-        for w in 0..len(wire) {
-            if (wire[w] == 'l') {
-                at = blob_ref(blob, b, at, out, f != insn.IR_LABEL);
-            } else {
-                at += word_w(b, at);
-            };
-        };
-    };
-    out
-};
-
-// The label field at `at` of a packed body (b is blob's bytes): its name
-// appended to out when it has one and `keep`, sliced once out of the blob; the
-// position after the field.
-def blob_ref(blob: str, b: [byte], at: long, out: [str], keep: bool) -> long {
-    if (b[at] == 0) { at + 1 } else {
-        let s = at + 1 + word_w(b, at + 1);
-        let e = s + unpack_word(b, at + 1);
-        if (keep && e > s) { out += blob[s:e]; };
-        e
-    }
-};
-
-// A type as text (for a pack or an object): a letter per kind, then its
-// parts -- names as netstrings, lists as a count and their items. Unlike
-// types.tstr it spells every type a unit may export (none, unknown and
-// the like too) and reads back exactly (tdecode).
-def tcode(t: Type) -> str {
-    tcode_refs = [];
-    let out: [str] = [];
-    out = tcode_go(out, t);
-    join(out, "")
-};
-
-def tcode_go(out: [str], t: Type) -> [str] {
-    let k: long = t.k;
-    // A declaration identity is interface metadata, not a layout or a
-    // runtime type tag. Recursive references carry it on the unfolded type.
-    if (k != K.tref) {
-        let identity = types.type_identity(t);
-        if (identity != "") { out += "A"; out = pack_put(out, identity); };
-    };
-    if (tcode_simple(out, t)) { out }
-    else if (k == K.tref) {
-        let ref = t as TRef;
-        // a recursive alias: spelled out where it is met first, "q" and
-        // its unit id inside (tcode_refs: the trefs being spelled out)
-        let tmp: str = ref.tmp;
-        if (name_in(tcode_refs, tmp)) {
-            out += "q";
-            pack_put(out, tmp)
-        } else {
-            out += "Q";
-            out = pack_put(out, ref.name);
-            out = pack_put(out, tmp);
-            tcode_refs += tmp;
-            out = tcode_go(out, ref.to);
-            tcode_refs = tcode_refs[0:len(tcode_refs) - 1];
-            out
-        }
-    }
-    else if (k == K.trec) {
-        let rec = t as TRec;
-        out += "R";
-        let fs: [Field] = rec.fields;
-        out = pack_put(out, len(fs) as str);
-        for i in 0..len(fs) {
-            let f = fs[i];
-            // an optional field is `name?` (tdecode_go)
-            let fname: str = f.name;
-            if (f.opt) { fname += "?"; };
-            out = pack_put(out, fname);
-            out = tcode_go(out, f.typ);
-        };
-        out
-    }
-    else if (k == K.tpack) {
-        // K, the backing bytes, the field count, then each field: its name and
-        // its type (a bitmap's field: its width in bits)
-        let pk = t as TPack;
-        out += "K";
-        out = pack_put(out, pk.bk as str);
-        let pfs: [Field] = pk.fields;
-        out = pack_put(out, len(pfs) as str);
-        for i in 0..len(pfs) {
-            let pf = pfs[i];
-            let pfname: str = pf.name;
-            out = pack_put(out, pfname);
-            if (pk.bk > 0) {
-                let pw = pf.typ as TInt;
-                out = pack_put(out, pw.w as str);
-            } else {
-                out = tcode_go(out, pf.typ);
-            };
-        };
-        out
-    }
-    else {
-        eprint("ycc: internal error: no code for type kind " + ktag(k) + "\n");
-        exit(1);
-        out
-    }
-};
-
-def tcode_list(out: [str], ts: [Type]) -> [str] {
-    out = pack_put(out, len(ts) as str);
-    ts.foreach((e) => {
-        out = tcode_go(out, e);
-    });
-    out
-};
-
-def tdecode(s: str) -> Type {
-    tdecode_go({ s: s, p: 0 })
-};
-
-def tdecode_special(cur: Cursor, c: str) -> Type {
-    if (c == "A") {
-        let name = pack_get(cur);
-        let t = tdecode_go(cur);
-        types.note_identity(t, name, 0);
-        return t;
-    };
-    if (c == "Q") {
-        // a tref (tcode): a fresh unit id, `to` read with the "q"s inside
-        // it pointing back at it (tdec_encs/tdec_refs)
-        let name = pack_get(cur);
-        let enc = pack_get(cur);
-        tdec_n++;
-        let tref: TRef = { k: K.tref, name: name, tmp: "~" + tdec_n as str, to: type_node({ k: K.tnone }) };
-        tdec_encs += enc;
-        tdec_refs += tref;
-        tref.to = tdecode_go(cur);
-        tdec_encs = tdec_encs[0:len(tdec_encs) - 1];
-        tdec_refs = tdec_refs[0:len(tdec_refs) - 1];
-        normtype(tref)
-    }
-    else if (c == "q") {
-        let enc = pack_get(cur);
-        let i = len(tdec_encs) - 1;
-        while (i > 0 && tdec_encs[i] != enc) { i = i - 1; };
-        normtype(tdec_refs[i])
-    }
-    else if (c == "K") {
-        let pbk = pack_num(cur);
-        let pfields: [Field] = [];
-        for i in 0..pack_num(cur) {
-            let pfname = pack_get(cur);
-            if (pbk > 0) {
-                let bw: TInt = { k: K.tint, w: pack_num(cur), sg: false, be: false };
-                let bt: Type = bw;
-                pfields += { name: pfname, opt: false, typ: bt };
-            } else {
-                pfields += { name: pfname, opt: false, typ: tdecode_go(cur) };
-            };
-        };
-        let pk: TPack = { k: K.tpack, fields: pfields, bk: pbk };
-        let pr: Type = pk;
-        pr
-    }
-    else {
-        let fields: [Field] = [];
-        for i in 0..pack_num(cur) {
-            let fname = pack_get(cur);
-            // `name?`: an optional field (tcode_go)
-            let fopt = len(fname) > 0 && fname[len(fname) - 1] == '?';
-            if (fopt) { fname = fname[0:len(fname) - 1]; };
-            fields += { name: fname, opt: fopt, typ: tdecode_go(cur) };
-        };
-        normtype({ k: K.trec, fields: fields })
-    }
-};
-
-def tdecode_list(cur: Cursor) -> [Type] {
-    let out: [Type] = [];
-    for i in 0..pack_num(cur) {
-        out += tdecode_go(cur);
-    };
-    out
-};
-
-def pack_exports(out: [str], xs: [Sym]) -> [str] {
-    out = pack_put(out, len(xs) as str);
-    foreach (x in xs) {
-        out = pack_put(out, x.name);
-        out = pack_put(out, x.label);
-        out = pack_put(out, tcode(x.typ));
-    };
-    out
-};
-
-def pack_get_exports(cur: Cursor, bound: bool) -> [Sym] {
-    let xs: [Sym] = [];
-    for i in 0..pack_num(cur) {
-        let name = pack_get(cur);
-        let label = pack_get(cur);
-        let tc = pack_get(cur);
-        xs += { name: name, label: label, typ: bound ? tdecode(tc) : normtype({ k: K.tnone }) };
-    };
-    xs
-};
-
-def pack_defaults(out: [str], ds: [DflCode]) -> [str] {
-    out = pack_put(out, len(ds) as str);
-    foreach (d in ds) {
-        out = pack_put(out, d.name);
-        out = pack_strs(out, d.params);
-        out = pack_strs(out, d.vals);
-    };
-    out
-};
-
-def pack_get_defaults(cur: Cursor) -> [DflCode] {
-    let ds: [DflCode] = [];
-    for i in 0..pack_num(cur) { ds += { name: pack_get(cur), params: pack_get_strs(cur), vals: pack_get_strs(cur) }; };
-    ds
-};
-
-// ── the pack's LZ codec ─────────────────────────────────────────────────
-def pack_plain(raw: str) -> str {
-    if (len(raw) == 0 || raw[0] >= 48) { raw } else if (raw[0] == 2) { lz_decode(raw) } else { "" }
-};
-
-// Method 2: lz, the decoded length in the four bytes after this one.
-def lz_method() -> str {
-    chr(2)
-};
-
-// n as four bytes, least significant first.
-def le32_str(n: long) -> str {
-    chr(n & 255) + chr((n >> 8) & 255) + chr((n >> 16) & 255) + chr((n >> 24) & 255)
-};
-
-// 12 bits of a Knuth multiplier over four bytes: 4096 slots, first match wins,
-// the table always holds the most recent position.
-def lz_hash(b: [byte], at: long) -> long {
-    let v = b[at] + b[at + 1] * 256 + b[at + 2] * 65536 + b[at + 3] * 16777216;
-    ((v * 2654435761) >> 12) & 4095
-};
-
-// The 15+ extension of a length: 255s while it lasts, then the remainder.
-def lz_more(out: [str], v: long) -> [str] {
-    let left = v;
-    while (left >= 255) {
-        out += chr(255);
-        left = left - 255;
-    };
-    out += chr(left);
-    out
-};
-
-def lz_encode(s: str) -> str {
-    let b = bytes(s);
-    let n = len(b);
-    let out: [str] = [];
-    let tab: [long] = [];
-    let i = 0;
-    while (i < 4096) {
-        tab += -1;
-        i = i + 1;
-    };
-    let at = 0;
-    let lit = 0;
-    while (at < n) {
-        let hit = false;
-        let mlen = 0;
-        let moff = 0;
-        if (at + 4 <= n) {
-            let h = lz_hash(b, at);
-            let cand = tab[h];
-            tab[h] = at;
-            if (cand >= 0 && at - cand <= 65535) {
-                let k = 0;
-                while (at + k < n && b[cand + k] == b[at + k]) {
-                    k = k + 1;
-                };
-                if (k >= 4) {
-                    hit = true;
-                    mlen = k;
-                    moff = at - cand;
-                };
-            };
-        };
-        if (hit) {
-            let ll = at - lit;
-            let lh = ll;
-            if (lh > 15) { lh = 15; };
-            let mh = mlen - 4;
-            if (mh > 15) { mh = 15; };
-            out += chr(lh * 16 + mh);
-            if (ll >= 15) { out = lz_more(out, ll - 15); };
-            let q = lit;
-            while (q < at) {
-                out += chr(b[q]);
-                q = q + 1;
-            };
-            out += chr(moff & 255);
-            out += chr((moff >> 8) & 255);
-            if (mh == 15) { out = lz_more(out, mlen - 4 - 15); };
-            at = at + mlen;
-            lit = at;
-        } else {
-            at = at + 1;
-        };
-    };
-    // The last run is literals only, which is how the reader knows to stop.
-    let ll = n - lit;
-    let lh = ll;
-    if (lh > 15) { lh = 15; };
-    out += chr(lh * 16);
-    if (ll >= 15) { out = lz_more(out, ll - 15); };
-    let q = lit;
-    while (q < n) {
-        out += chr(b[q]);
-        q = q + 1;
-    };
-    join(out, "")
-};
-
-def lz_decode(s: str) -> str {
-    let b = bytes(s);
-    let n = len(b);
-    if (n < 5) { return ""; };
-    let tot = b[1] + b[2] * 256 + b[3] * 65536 + b[4] * 16777216;
-    if (tot > 16777216) { return ""; };
-    let out = zero_bytes(tot);
-    let sp = b.ptr;
-    let dp = out.ptr;
-    let at = 5;
-    let w = 0;
-    let ok = true;
-    while (ok && at < n) {
-        let t = b[at];
-        at = at + 1;
-        let ll = t >> 4;
-        let mh = t & 15;
-        if (ll == 15) {
-            let more = true;
-            while (more && ok) {
-                if (at >= n) {
-                    ok = false;
-                } else {
-                    let x = b[at];
-                    at = at + 1;
-                    ll = ll + x;
-                    if (x != 255) { more = false; };
-                };
-            };
-        };
-        if (ok && (at + ll > n || w + ll > tot)) { ok = false; };
-        if (ok) {
-            y_copy_fwd(dp + w, sp + at, ll);
-            at = at + ll;
-            w = w + ll;
-        };
-        // A match follows unless this was the final literal run.
-        if (ok && at < n) {
-            if (at + 2 > n) {
-                ok = false;
-            } else {
-                let moff = b[at] + b[at + 1] * 256;
-                at = at + 2;
-                let mlen = mh + 4;
-                if (mh == 15) {
-                    let more = true;
-                    while (more && ok) {
-                        if (at >= n) {
-                            ok = false;
-                        } else {
-                            let x = b[at];
-                            at = at + 1;
-                            mlen = mlen + x;
-                            if (x != 255) { more = false; };
-                        };
-                    };
-                };
-                if (ok && (moff == 0 || moff > w || w + mlen > tot)) { ok = false; };
-                if (ok) {
-                    y_copy_fwd(dp + w, dp + (w - moff), mlen);
-                    w = w + mlen;
-                };
-            };
-        };
-    };
-    if (ok && w == tot) { from_bytes(out) } else { "" }
-};
-
-// n zero bytes: one allocation and one word loop (prelude.s). Doubling a
-// block by slices copied every byte about three times.
-ndef y_bytes_zero(n: long) -> [byte] = "y_bytes_zero";
-
-def zero_bytes(n: long) -> [byte] {
-    y_bytes_zero(n)
-};
-
-// n bytes front to back (prelude.s): a source that starts less than n bytes
-// before the destination repeats what was just written, which is what an lz
-// match with an offset shorter than its length means.
-ndef y_copy_fwd(dst: *byte, src: *byte, n: long) -> long = "y_copy_fwd";
-
-// The payload as it is stored: compressed when that is smaller, method byte
-// first. A plain pack starts with the version line's `y`, so the two cannot be
-// confused and an older reader sees a pack it does not know (and falls back).
-def pack_store(s: str) -> str {
-    let z = lz_encode(s);
-    if (len(z) + 5 < len(s)) { lz_method() + le32_str(len(s)) + z } else { s }
-};
-
-def pack_plain_frame(raw: str) -> str {
-    let ver = pack_version();
-    if (len(raw) <= len(ver) || raw[:len(ver)] != ver) { return ""; };
-    let cur: Cursor = { s: raw, p: len(ver) };
-    let n = pack_num(cur);
-    let out: [str] = [ver];
-    out = pack_put(out, n as str);
-    let i = 0;
-    let bad = false;
-    while (!bad && i < n) {
-        let nm = pack_get(cur);
-        let body = pack_get(cur);
-        let plain = pack_plain(body);
-        if (len(body) > 0 && len(plain) == 0) { bad = true; } else {
-            out = pack_put(out, nm);
-            out = pack_put(out, plain);
-        };
-        i = i + 1;
-    };
-    if (bad) { "" } else { join(out, "") }
-};
-
-// ── the pack's deflate encoders ─────────────────────────────────────────
-
-// The bit writer (zlib.y Out/put/put_code).
-type DzOut = { b: [byte], acc: long, n: long };
-
-// `bits` low bits of `v`, least significant first.
-def dz_put(o: DzOut, v: long, bits: long) -> long {
-    if (bits > 0) {
-        o.acc = o.acc | (v << o.n);
-        o.n = o.n + bits;
-    };
-    while (o.n >= 8) {
-        o.b += o.acc as byte;
-        o.acc = o.acc >>> 8;
-        o.n = o.n - 8;
-    };
-    0
-};
-
-// A Huffman code travels most significant bit first.
-def dz_put_code(o: DzOut, code: long, bits: long) -> long {
-    let r = 0;
-    let i = 0;
-    while (i < bits) {
-        r = (r << 1) | ((code >> i) & 1);
-        i = i + 1;
-    };
-    dz_put(o, r, bits)
-};
-
-// The fixed literal/length code (RFC 1951 3.2.6).
-def dz_put_lit(o: DzOut, sym: long) -> long {
-    if (sym < 144) { dz_put_code(o, 48 + sym, 8) }
-    else if (sym < 256) { dz_put_code(o, 400 + sym - 144, 9) }
-    else if (sym < 280) { dz_put_code(o, sym - 256, 7) }
-    else { dz_put_code(o, 192 + sym - 280, 8) }
-};
-
-let DZ_LBASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
-let DZ_LEXT = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
-let DZ_DBASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
-let DZ_DEXT = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
-
-def dz_len_sym(len: long) -> long {
-    let s = 28;
-    while (DZ_LBASE[s] > len) { s = s - 1; };
-    s
-};
-
-def dz_dist_sym(d: long) -> long {
-    let s = 29;
-    while (DZ_DBASE[s] > d) { s = s - 1; };
-    s
-};
-
-// The data as deflate's "no compression" blocks: 5 bytes each 65535, five
-// for an empty stream.
-def dz_stored(data: [byte]) -> [byte] {
-    let out: [byte] = [];
-    let n = data.length;
-    let p = 0;
-    if (n == 0) {
-        out += 1;
-        out += 0;
-        out += 0;
-        out += 255;
-        out += 255;
-        return out;
-    };
-    while (p < n) {
-        let m = if (n - p > 65535) { 65535 } else { n - p };
-        out += if (p + m >= n) { 1 } else { 0 };
-        out += m as byte;
-        out += (m >> 8) as byte;
-        out += ((m ^ 65535) & 255) as byte;
-        out += ((m ^ 65535) >> 8) as byte;
-        let k = 0;
-        while (k < m) {
-            out += data[p + k];
-            k = k + 1;
-        };
-        p = p + m;
-    };
-    out
-};
-
-// The LZ77 parse as two parallel arrays: `len[i]` is 0 for a literal (its
-// value in `other[i]`) or the match length, `other[i]` the match distance.
-type DzTokens = { len: [long], other: [long] };
-
-// One position's best match: `len` 0 means none.
-type DzMatch = { len: long, other: long };
-
-// A match at least this long ends the chain search: chasing further
-// candidates to lengthen an already good match costs time and buys almost
-// nothing. It is zlib's `nice_match`; 258 (the maximum length) means never
-// stop early.
-let DZ_NICE = 64;
-
-// A match at least this long makes the lazy lookahead's chain search short:
-// the current match is already good, so only a much longer one at the next
-// position would change the choice. zlib cuts the chain the same way.
-let DZ_GOOD = 32;
-
-// The lazy lookahead searches at most this fraction of the main chain: it only
-// has to find a strictly longer match one byte on, and that search is the
-// single biggest cost of the parse (measured: uncapped it is 120 ms of a
-// 256 ms pack of ycc's 3 MB payload, for 36 KB of output).
-let DZ_LAZY_DIV = 4;
-
-def dz_find(data: [byte], head: [long], prev: [long], p: long, effort: long, floor: long) -> DzMatch {
-    let n = data.length;
-    let best = floor;
-    let bestd = 0;
-    if (p + 2 < n) {
-        let h = ((data[p] << 8) ^ (data[p + 1] << 4) ^ data[p + 2]) & 65535;
-        let cand = head[h];
-        let tries = 0;
-        while (cand >= 0 && p - cand <= 32768 && tries < effort && best < DZ_NICE) {
-            if (p + best >= n) {
-                // no match from here can beat `best`: the chain is over
-                cand = -1;
-            } else {
-                if (data[cand + best] == data[p + best]) {
-                    let l = 0;
-                    while (l < 258 && p + l < n && data[cand + l] == data[p + l]) { l = l + 1; };
-                    if (l > best) {
-                        best = l;
-                        bestd = p - cand;
-                    };
-                };
-                cand = prev[cand];
-                tries = tries + 1;
-            };
-        };
-    };
-    { len: best, other: bestd }
-};
-
-// `p` joins its hash chain (the most recent position first).
-def dz_insert(data: [byte], head: [long], prev: [long], p: long) -> long {
-    let n = data.length;
-    if (p + 2 < n) {
-        let h = ((data[p] << 8) ^ (data[p + 1] << 4) ^ data[p + 2]) & 65535;
-        prev[p] = head[h];
-        head[h] = p;
-    };
-    0
-};
-
-def dz_tokens(data: [byte], effort: long) -> DzTokens {
-    let n = data.length;
-    let len: [long] = [];
-    let other: [long] = [];
-    let head: [long] = [];
-    let i = 0;
-    while (i < 65536) {
-        head += -1;
-        i = i + 1;
-    };
-    let prev: [long] = [];
-    i = 0;
-    while (i < n) {
-        prev += -1;
-        i = i + 1;
-    };
-    let p = 0;
-    let have = false;   // `best` was found for this `p` by the lookahead
-    let best = 0;
-    let bestd = 0;
-    while (p < n) {
-        if (!have) {
-            let m = dz_find(data, head, prev, p, effort, 0);
-            best = m.len;
-            bestd = m.other;
-        };
-        if (best >= 3 && best < DZ_NICE && p + 1 < n) {
-            dz_insert(data, head, prev, p);
-            let le = effort / DZ_LAZY_DIV;
-            if (best >= DZ_GOOD && le > 4) { le = le / 2; };
-            if (le < 4) { le = 4; };
-            let m1 = dz_find(data, head, prev, p + 1, le, best);
-            if (m1.len > best) {
-                len += 0;
-                other += data[p];
-                p = p + 1;
-                best = m1.len;
-                bestd = m1.other;
-                have = true;
-                continue;
-            };
-            let q = p + 1;
-            while (q < p + best) {
-                dz_insert(data, head, prev, q);
-                q = q + 1;
-            };
-            len += best;
-            other += bestd;
-            p = p + best;
-            have = false;
-            best = 0;
-        } else if (best >= 3) {
-            let q = p;
-            while (q < p + best) {
-                dz_insert(data, head, prev, q);
-                q = q + 1;
-            };
-            len += best;
-            other += bestd;
-            p = p + best;
-            have = false;
-            best = 0;
-        } else {
-            dz_insert(data, head, prev, p);
-            len += 0;
-            other += data[p];
-            p = p + 1;
-            have = false;
-            best = 0;
-        };
-    };
-    { len: len, other: other }
-};
-
-/** `data` as a raw deflate stream: one fixed-Huffman block over LZ77 matches
-found along hash chains (`effort` candidates per position), or stored blocks
-when those are not smaller. */
-def deflate_pack(data: str, effort: long) -> str {
-    let d = bytes(data);
-    let n = d.length;
-    let tk = dz_tokens(d, effort);
-    let o: DzOut = { b: [], acc: 0, n: 0 };
-    dz_put(o, 1, 1);
-    dz_put(o, 1, 2);
-    let i = 0;
-    while (i < tk.len.length) {
-        if (tk.len[i] == 0) {
-            dz_put_lit(o, tk.other[i]);
-        } else {
-            let ls = dz_len_sym(tk.len[i]);
-            dz_put_lit(o, 257 + ls);
-            dz_put(o, tk.len[i] - DZ_LBASE[ls], DZ_LEXT[ls]);
-            let ds = dz_dist_sym(tk.other[i]);
-            dz_put_code(o, ds, 5);
-            dz_put(o, tk.other[i] - DZ_DBASE[ds], DZ_DEXT[ds]);
-        };
-        i = i + 1;
-    };
-    dz_put_lit(o, 256);
-    if (o.n > 0) { dz_put(o, 0, 8 - o.n); };
-    if (o.b.length >= n + 5 + 5 * (n / 65535)) { return from_bytes(dz_stored(d)); };
-    from_bytes(o.b)
-};
-
-def dz_heap_less(weight: [long], a: long, b: long) -> bool {
-    weight[a] < weight[b] || (weight[a] == weight[b] && a < b)
-};
-
-def dz_heap_push(h: [long], hs: long, weight: [long], v: long) -> long {
-    let i = hs;
-    h[i] = v;
-    while (i > 0) {
-        let par = (i - 1) / 2;
-        if (!dz_heap_less(weight, h[i], h[par])) { break; };
-        let t = h[par];
-        h[par] = h[i];
-        h[i] = t;
-        i = par;
-    };
-    hs + 1
-};
-
-// The root goes into `top[0]`; the new size is the answer.
-def dz_heap_pop(h: [long], hs: long, weight: [long], top: [long]) -> long {
-    top[0] = h[0];
-    let size = hs - 1;
-    h[0] = h[size];
-    let i = 0;
-    while (true) {
-        let l = 2 * i + 1;
-        let r = l + 1;
-        let m = i;
-        if (l < size && dz_heap_less(weight, h[l], h[m])) { m = l; };
-        if (r < size && dz_heap_less(weight, h[r], h[m])) { m = r; };
-        if (m == i) { break; };
-        let t = h[m];
-        h[m] = h[i];
-        h[i] = t;
-        i = m;
-    };
-    size
-};
-
-// One unrestricted Huffman build over `n` symbols whose weights are `w`
-// (0 = absent). Two or more present symbols give a complete tree; one present
-// symbol gets length 1, which inflate accepts as its one-code case.
-def dz_huff_once(w: [long], n: long) -> [long] {
-    let weight: [long] = [];
-    let parent: [long] = [];
-    let live = 0;
-    let i = 0;
-    while (i < n) {
-        weight += w[i];
-        parent += -1;
-        if (w[i] > 0) { live = live + 1; };
-        i = i + 1;
-    };
-    let lens: [long] = [];
-    i = 0;
-    while (i < n) {
-        lens += 0;
-        i = i + 1;
-    };
-    if (live == 0) { return lens; };
-    if (live == 1) {
-        i = 0;
-        while (i < n) {
-            if (w[i] > 0) { lens[i] = 1; };
-            i = i + 1;
-        };
-        return lens;
-    };
-    let h: [long] = [];
-    i = 0;
-    while (i < live) {
-        h += 0;
-        i = i + 1;
-    };
-    let hs = 0;
-    i = 0;
-    while (i < n) {
-        if (w[i] > 0) { hs = dz_heap_push(h, hs, weight, i); };
-        i = i + 1;
-    };
-    let top: [long] = [0];
-    let total = n;
-    while (hs > 1) {
-        let a = h[0];
-        hs = dz_heap_pop(h, hs, weight, top);
-        let b = h[0];
-        hs = dz_heap_pop(h, hs, weight, top);
-        weight += weight[a] + weight[b];
-        parent += -1;
-        parent[a] = total;
-        parent[b] = total;
-        hs = dz_heap_push(h, hs, weight, total);
-        total = total + 1;
-    };
-    i = 0;
-    while (i < n) {
-        if (w[i] > 0) {
-            let dep = 0;
-            let q = i;
-            while (parent[q] >= 0) {
-                q = parent[q];
-                dep = dep + 1;
-            };
-            lens[i] = dep;
-        };
-        i = i + 1;
-    };
-    lens
-};
-
-// Lengths capped at `maxbits`: halve every weight and rebuild, which keeps
-// every present symbol present and converges because all-equal weights give a
-// balanced tree under 15 for these alphabets.
-def dz_huff_lengths(w: [long], n: long, maxbits: long) -> [long] {
-    let t: [long] = [];
-    let i = 0;
-    while (i < n) {
-        t += w[i];
-        i = i + 1;
-    };
-    let lens: [long] = [];
-    let go = true;
-    while (go) {
-        lens = dz_huff_once(t, n);
-        let mx = 0;
-        i = 0;
-        while (i < n) {
-            if (lens[i] > mx) { mx = lens[i]; };
-            i = i + 1;
-        };
-        if (mx <= maxbits) { go = false; } else {
-            i = 0;
-            while (i < n) {
-                t[i] = (t[i] + 1) / 2;
-                i = i + 1;
-            };
-        };
-    };
-    lens
-};
-
-// The canonical code of every symbol with a length: the decoder builds the
-// same table (zlib.y build), so the codes agree by construction.
-def dz_huff_codes(lens: [long], n: long) -> [long] {
-    let bl: [long] = [];
-    let i = 0;
-    while (i <= 15) {
-        bl += 0;
-        i = i + 1;
-    };
-    i = 0;
-    while (i < n) {
-        if (lens[i] > 0) { bl[lens[i]] = bl[lens[i]] + 1; };
-        i = i + 1;
-    };
-    let next: [long] = [];
-    i = 0;
-    while (i <= 15) {
-        next += 0;
-        i = i + 1;
-    };
-    let code = 0;
-    i = 1;
-    while (i <= 15) {
-        code = (code + bl[i - 1]) << 1;
-        next[i] = code;
-        i = i + 1;
-    };
-    let out: [long] = [];
-    i = 0;
-    while (i < n) {
-        if (lens[i] > 0) {
-            out += next[lens[i]];
-            next[lens[i]] = next[lens[i]] + 1;
-        } else {
-            out += 0;
-        };
-        i = i + 1;
-    };
-    out
-};
-
-// 286 literal/length frequencies (256 is end-of-block) and 30 distance ones,
-// over the tokens `[lo, hi)` -- one deflate block's worth.
-def dz_freqs(tk: DzTokens, lo: long, hi: long) -> { lit: [long], dist: [long] } {
-    let lit: [long] = [];
-    let i = 0;
-    while (i < 286) {
-        lit += 0;
-        i = i + 1;
-    };
-    let dist: [long] = [];
-    i = 0;
-    while (i < 30) {
-        dist += 0;
-        i = i + 1;
-    };
-    i = lo;
-    while (i < hi) {
-        if (tk.len[i] == 0) {
-            lit[tk.other[i]] = lit[tk.other[i]] + 1;
-        } else {
-            let ls = dz_len_sym(tk.len[i]);
-            lit[257 + ls] = lit[257 + ls] + 1;
-            let ds = dz_dist_sym(tk.other[i]);
-            dist[ds] = dist[ds] + 1;
-        };
-        i = i + 1;
-    };
-    lit[256] = lit[256] + 1;
-    { lit: lit, dist: dist }
-};
-
-// The code lengths of one tree as the 19-symbol code-length alphabet: 16
-// repeats the previous length 3..6 times (2 bits), 17 sends 3..10 zeros
-// (3 bits), 18 sends 11..138 zeros (7 bits).
-def dz_cl_encode(lens: [long]) -> { csym: [long], extra: [long], bits: [long] } {
-    let sym: [long] = [];
-    let extra: [long] = [];
-    let bits: [long] = [];
-    let i = 0;
-    while (i < lens.length) {
-        let l = lens[i];
-        let run = 1;
-        while (i + run < lens.length && lens[i + run] == l) { run = run + 1; };
-        if (l == 0) {
-            let left = run;
-            while (left >= 11) {
-                let take = if (left > 138) { 138 } else { left };
-                sym += 18;
-                extra += take - 11;
-                bits += 7;
-                left = left - take;
-            };
-            while (left >= 3) {
-                let take = if (left > 10) { 10 } else { left };
-                sym += 17;
-                extra += take - 3;
-                bits += 3;
-                left = left - take;
-            };
-            while (left > 0) {
-                sym += 0;
-                extra += 0;
-                bits += 0;
-                left = left - 1;
-            };
-        } else {
-            sym += l;
-            extra += 0;
-            bits += 0;
-            let left = run - 1;
-            while (left >= 3) {
-                let take = if (left > 6) { 6 } else { left };
-                sym += 16;
-                extra += take - 3;
-                bits += 2;
-                left = left - take;
-            };
-            while (left > 0) {
-                sym += l;
-                extra += 0;
-                bits += 0;
-                left = left - 1;
-            };
-        };
-        i = i + run;
-    };
-    { csym: sym, extra: extra, bits: bits }
-};
-
-// The order the code-length code lengths travel in (RFC 1951).
-let DZ_CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
-
-// How many input bytes one dynamic block covers before the next block builds
-// its own trees. A whole 3 MB binary in ONE block pays for one global symbol
-// distribution and loses wherever the data changes character (code, rodata,
-// the pack); 64 KiB blocks win a few per cent, at ~60 bytes of header each.
-let DZ_BLOCK = 65536;
-
-// One dynamic-Huffman block: its own trees over tokens `[lo, hi)`, the header
-// that carries them, then the symbols. `last` is BFINAL.
-def dz_block(o: DzOut, tk: DzTokens, lo: long, hi: long, last: bool) -> long {
-    let fq = dz_freqs(tk, lo, hi);
-    let ll = dz_huff_lengths(fq.lit, 286, 15);
-    let dl = dz_huff_lengths(fq.dist, 30, 15);
-    // HLIT/HDIST: the last symbol with a code, and at least 257 + 1 entries.
-    // A block with no matches at all still needs one distance code, and the
-    // decoder accepts a single one-bit code (its incomplete-tree case).
-    let nlen = 286;
-    while (nlen > 257 && ll[nlen - 1] == 0) { nlen = nlen - 1; };
-    let ndist = 30;
-    while (ndist > 1 && dl[ndist - 1] == 0) { ndist = ndist - 1; };
-    let dused = false;
-    let du = 0;
-    while (du < 30) {
-        if (fq.dist[du] > 0) { dused = true; };
-        du = du + 1;
-    };
-    if (!dused) { dl[0] = 1; };
-    let all: [long] = [];
-    let i = 0;
-    while (i < nlen) {
-        all += ll[i];
-        i = i + 1;
-    };
-    i = 0;
-    while (i < ndist) {
-        all += dl[i];
-        i = i + 1;
-    };
-    let cl = dz_cl_encode(all);
-    let clfreq: [long] = [];
-    i = 0;
-    while (i < 19) {
-        clfreq += 0;
-        i = i + 1;
-    };
-    i = 0;
-    while (i < cl.csym.length) {
-        clfreq[cl.csym[i]] = clfreq[cl.csym[i]] + 1;
-        i = i + 1;
-    };
-    // the code-length tree must be complete (inflate refuses an incomplete one
-    // here), so a single distinct symbol gets a second, unused one
-    let cllive = 0;
-    i = 0;
-    while (i < 19) {
-        if (clfreq[i] > 0) { cllive = cllive + 1; };
-        i = i + 1;
-    };
-    if (cllive < 2) {
-        i = 0;
-        while (i < 19 && clfreq[i] > 0) { i = i + 1; };
-        clfreq[i] = 1;
-    };
-    let cll = dz_huff_lengths(clfreq, 19, 7);
-    let clc = dz_huff_codes(cll, 19);
-    let lc = dz_huff_codes(ll, 286);
-    let dc = dz_huff_codes(dl, 30);
-    dz_put(o, if (last) { 1 } else { 0 }, 1);
-    dz_put(o, 2, 2);
-    dz_put(o, nlen - 257, 5);
-    dz_put(o, ndist - 1, 5);
-    let hclen = 19;
-    while (hclen > 4 && cll[DZ_CL_ORDER[hclen - 1]] == 0) { hclen = hclen - 1; };
-    dz_put(o, hclen - 4, 4);
-    i = 0;
-    while (i < hclen) {
-        dz_put(o, cll[DZ_CL_ORDER[i]], 3);
-        i = i + 1;
-    };
-    i = 0;
-    while (i < cl.csym.length) {
-        dz_put_code(o, clc[cl.csym[i]], cll[cl.csym[i]]);
-        if (cl.bits[i] > 0) { dz_put(o, cl.extra[i], cl.bits[i]); };
-        i = i + 1;
-    };
-    i = lo;
-    while (i < hi) {
-        if (tk.len[i] == 0) {
-            let s = tk.other[i];
-            dz_put_code(o, lc[s], ll[s]);
-        } else {
-            let l = tk.len[i];
-            let ls = dz_len_sym(l);
-            dz_put_code(o, lc[257 + ls], ll[257 + ls]);
-            if (DZ_LEXT[ls] > 0) { dz_put(o, l - DZ_LBASE[ls], DZ_LEXT[ls]); };
-            let dd = tk.other[i];
-            let ds = dz_dist_sym(dd);
-            dz_put_code(o, dc[ds], dl[ds]);
-            if (DZ_DEXT[ds] > 0) { dz_put(o, dd - DZ_DBASE[ds], DZ_DEXT[ds]); };
-        };
-        i = i + 1;
-    };
-    dz_put_code(o, lc[256], ll[256]);
-    0
-};
-
-/** `data` as a raw deflate stream of dynamic-Huffman blocks (DZ_BLOCK input
-bytes each) over the LZ77 parse of deflate_pack, or stored blocks when that
-is not smaller. */
-def deflate_dynamic(data: str, effort: long) -> str {
-    let d = bytes(data);
-    let n = d.length;
-    let tk = dz_tokens(d, effort);
-    let nt = tk.len.length;
-    // the token index each block starts at, ending with nt; an empty stream is
-    // one empty block, so the fallback below still sees a valid stream
-    let bs: [long] = [0];
-    let i = 0;
-    let span = 0;
-    while (i < nt) {
-        span += if (tk.len[i] == 0) { 1 } else { tk.len[i] };
-        i = i + 1;
-        if (span >= DZ_BLOCK) {
-            bs += i;
-            span = 0;
-        };
-    };
-    if (bs[bs.length - 1] != nt) { bs += nt; };
-    let o: DzOut = { b: [], acc: 0, n: 0 };
-    let k = 0;
-    while (k + 1 < bs.length) {
-        dz_block(o, tk, bs[k], bs[k + 1], bs[k + 1] == nt);
-        k = k + 1;
-    };
-    if (o.n > 0) { dz_put(o, 0, 8 - o.n); };
-    // stored blocks are the data itself plus 5 bytes each 65535, five for an
-    // empty stream
-    let sl = 5;
-    if (n > 0) { sl = n + 5 * ((n + 65534) / 65535); };
-    if (o.b.length >= sl) { return from_bytes(dz_stored(d)); };
-    from_bytes(o.b)
+    if (t == "v") { normnode({ eid: 0, k: K.void, line: 0, col: 0 }) }
+    else if (t == "o") { normnode({ eid: 0, k: K.optarg, line: 0, col: 0 }) }
+    else if (t == "n") { normnode({ eid: 0, k: K.num, v: v, line: 0, col: 0 }) }
+    else if (t == "s") { normnode({ eid: 0, k: K.str, v: v, line: 0, col: 0 }) }
+    else if (t == "b") { normnode({ eid: 0, k: K.bool, v: v, line: 0, col: 0 }) }
+    else if (t == "c") { normnode({ eid: 0, k: K.char, v: v, line: 0, col: 0 }) }
+    else { normnode({ eid: 0, k: K.un, op: "-", e: { eid: 0, k: K.num, v: v, line: 0, col: 0 }, line: 0, col: 0 }) }
 };
 
 // The pack's NAME@T entries (S14): NAME.y together with NAME.T.y, compiled
@@ -13076,49 +8705,19 @@ def std_pack_variants(units: [Unit]) -> [Unit] {
     all
 };
 
-// A polymorphic std definition is compiled in the consuming unit. Store
-// its lexical tokens, not source text or a fixed list of instantiations.
-def std_generic_names() -> [str] { ["sort", "collections"] };
-
-def std_generic_pack(name: str) -> str {
-    let ts = lexer.tokenize(std_unit_src(name + ".generic"));
-    let out: [str] = [];
-    out = pack_put(out, len(ts) as str);
-    foreach (t in ts) {
-        // Generic bodies are relocated to their use site. Keep statement
-        // boundaries independently of their diagnostic coordinates.
-        out = pack_put(out, t.t as str);
-        out = pack_put(out, t.newline ? "1" : "0");
-        out = pack_put(out, t.v);
-    };
-    join(out, "")
-};
-
 def std_generic_tokens(name: str) -> [Tok] {
-    let ver = pack_version();
-    if (meta_pack.starts_with(ver)) {
-        let cur = { s: meta_pack, p: len(ver) };
-        let n = pack_num(cur);
-        for i in 0..n {
-            let nm = pack_get(cur);
-            let size = pack_len(cur);
-            if (nm == "generic." + name) {
-                let c = { s: pack_plain(meta_pack[cur.p:cur.p + size]), p: 0 };
-                let count = pack_num(c);
-                let ts: [Tok] = [];
-                for j in 0..count {
-                    let kind = pack_num(c);
-                    let newline = pack_num(c) != 0;
-                    let v = pack_get(c);
-                    ts += { t: kind, v: v, line: 1, col: 1, off: 0, end: 0, newline: newline };
-                };
-                return ts;
-            };
-            cur.p += size;
-        };
-    };
-    lexer.tokenize(std_unit_src(name + ".generic"))
-};
+    if meta_pack == "" { return lexer.tokenize(std_unit_src(name + ".generic")) }
+    let c = { s: std_generic_data(name, meta_pack), p: 0 };
+    let count = pack_num(c);
+    let ts: [Tok] = [];
+    for j in 0..count {
+        let kind = pack_num(c);
+        let newline = pack_num(c) != 0;
+        let v = pack_get(c);
+        ts += { t: kind, v, line: 1, col: 1, off: 0, end: 0, newline }
+    }
+    ts
+}
 
 def parse_resolved(toks: [Tok], nr: Resolved) -> Block {
     import_begin(nr.origin.scope, nr.origin.file, nr.origin.mods, nr.origin.files, nr.origin.line);
@@ -13142,348 +8741,6 @@ def parse_resolved(toks: [Tok], nr: Resolved) -> Block {
     };
     let env: GenericEnv = { files: nr.origin.file, mods: nr.origin.mods, flat: nr.imports, libs: libs };
     parser.parse_program(toks, env)
-};
-
-def std_pack(units: [Unit]) -> str {
-    let out: [str] = [];
-    out += pack_version();
-    let sets = arch_set_names();
-    let us = std_pack_variants(units);
-    let templates = std_generic_names();
-    out = pack_put(out, (len(us) + len(templates) + len(sets)) as str);
-    us.foreach((u) => {
-        out = pack_put(out, u.name);
-        out = pack_put(out, pack_store(pack_unit_fields(u)));
-    });
-    foreach (name in templates) {
-        out = pack_put(out, "generic." + name);
-        out = pack_put(out, pack_store(std_generic_pack(name)));
-    };
-    let linux = arch_blocks(arch_lines_of("linux"));
-    let none: [PBlk] = [];
-    sets.foreach((w) => {
-        out = pack_put(out, "arch." + w);
-        if (w == "linux") {
-            out = pack_put(out, pack_store(arch_pack_set(check_os_call_names(linux, w), none)));
-        } else if (w == "win" || w == "kernel" || w == "web") {
-            out = pack_put(out, pack_store(arch_pack_set(check_os_call_names(arch_blocks(arch_lines_of(w)), w), linux)));
-        } else {
-            out = pack_put(out, pack_store(arch_pack_set(arch_blocks(arch_lines_of(w)), none)));
-        };
-    });
-    join(out, "")
-};
-
-// Every arch block set the pack carries (arch_set).
-def arch_set_names() -> [str] {
-    ["linux", "win", "web", "kernel", "wselftest", "threads", "wthreads", "math", "regions"]
-};
-
-// A block set's fields: the count, then per block a tag and the block. Tag
-// "b": the block -- its name, whether it falls through, its references, its
-// items and the raw lines their IR_TEXT items index. Tag "r": block N of
-// `base` (the Linux prelude, for the Windows one), given by N alone.
-def arch_pack_set(blks: [PBlk], base: [PBlk]) -> str {
-    let bkeys: [str] = [];
-    base.foreach((e) => {
-        let bb: PBlk = e;
-        bkeys += arch_block_key(bb);
-    });
-    let out: [str] = [];
-    out = pack_put(out, len(blks) as str);
-    blks.foreach((e) => {
-        let bk: PBlk = e;
-        let key = arch_block_key(bk);
-        let at = -1;
-        let i = 0;
-        while (at < 0 && i < len(bkeys)) {
-            if (bkeys[i] == key) { at = i; };
-            i++;
-        };
-        if (at >= 0) {
-            out = pack_put(out, "r");
-            out = pack_put(out, at as str);
-        } else {
-            out = pack_put(out, "b");
-            out = pack_put(out, bk.name);
-            out = pack_put(out, bk.falls ? "1" : "0");
-            out = pack_strs(out, bk.refs);
-            out = pack_put(out, arch_block_items(bk));
-            out = pack_strs(out, bk.txt);
-        };
-    });
-    join(out, "")
-};
-
-// A block's items as the pack carries them, whether it holds them decoded or
-// still packed.
-def arch_block_items(bk: PBlk) -> str {
-    if (len(bk.ir) == 0 && len(bk.blob) > 0) { bk.blob } else { pack_ir(bk.ir) }
-};
-
-// Everything a block is, as one string: two blocks with the same key are the
-// same block.
-def arch_block_key(bk: PBlk) -> str {
-    let out: [str] = [];
-    out = pack_put(out, bk.name);
-    out = pack_put(out, bk.falls ? "1" : "0");
-    out = pack_strs(out, bk.refs);
-    out = pack_put(out, arch_block_items(bk));
-    out = pack_strs(out, bk.txt);
-    join(out, "")
-};
-
-type ArchGot = { ok: bool, blks: [PBlk] };
-
-// Entry `entry` of `pack` as blocks; ok is false when the pack is not this
-// version's, lacks the entry, or does not decode (the caller builds the
-// blocks from the text).
-def arch_unpack(pack: str, entry: str) -> ArchGot {
-    let blks: [PBlk] = [];
-    let ok = false;
-    let ver = pack_version();
-    if (len(pack) > 0 && pack[:len(ver)] == ver) {
-        let cur = { s: pack, p: len(ver) };
-        let n = pack_num(cur);
-        let i = 0;
-        while (!ok && i < n) {
-            let nm = pack_get(cur);
-            let ul = pack_len(cur);
-            let at = cur.p;
-            if (nm == entry) {
-                let raw = pack[at:at + ul];
-                raw = pack_plain(raw);
-                if (len(raw) > 0) {
-                    let c = { s: raw, p: 0 };
-                    let nb = pack_num(c);
-                    // a Windows block shared with the Linux prelude is a
-                    // reference to it (arch_pack_set)
-                    let base: [PBlk] = [];
-                    if (entry == "arch.win" || entry == "arch.kernel") { base = arch_set("linux"); };
-                    ok = true;
-                    for b in 0..nb {
-                        if (pack_get(c) == "r") {
-                            let k = pack_num(c);
-                            if (k >= 0 && k < len(base)) { blks += base[k]; } else { ok = false; };
-                        } else {
-                            let bn = pack_get(c);
-                            let bf = pack_get(c) == "1";
-                            let br = pack_get_strs(c);
-                            let bb = pack_get(c);
-                            let bt = pack_get_strs(c);
-                            let noir: [long] = [];
-                            blks += { name: bn, falls: bf, refs: br, ir: noir, blob: bb, txt: bt };
-                        };
-                    };
-                };
-            };
-            cur.p = at + ul;
-            i++;
-        };
-    };
-    { ok: ok, blks: blks }
-};
-
-// Reading a pack: `cur` is the text and the position in it. pack_len
-// reads a netstring's length, leaving the cursor at its text.
-def pack_len(cur: Cursor) -> long {
-    let s = cur.s;
-    let p = cur.p;
-    let n = 0;
-    // The bound FIRST: a cut-off object (ycc build's cache) can end right
-    // after a complete field, and reading the next byte was past the end. With
-    // no ':' the cursor stops at the end, where every later read is empty.
-    let end = len(s);
-    let c = if (p < end) { s[p] } else { ':' };
-    while (c != ':') {
-        n = n * 10 + c - '0';
-        p = p + 1;
-        c = if (p < end) { s[p] } else { ':' };
-    };
-    cur.p = if (p < end) { p + 1 } else { p };
-    n
-};
-
-def pack_get(cur: Cursor) -> str {
-    let n = pack_len(cur);
-    let p = cur.p;
-    let s = cur.s;
-    cur.p = p + n;
-    s[p:p + n]
-};
-
-def pack_num(cur: Cursor) -> long {
-    leading_long(pack_get(cur))
-};
-
-def pack_get_strs(cur: Cursor) -> [str] {
-    let n = pack_num(cur);
-    let out: [str] = [];
-    for i in 0..n {
-        out += pack_get(cur);
-    };
-    out
-};
-
-def pack_get_strss(cur: Cursor) -> [[str]] {
-    let out: [[str]] = [];
-    for i in 0..pack_num(cur) { out += [pack_get_strs(cur)]; };
-    out
-};
-
-// The units `names` from a pack, in that order; [] for a pack of another
-// version, or one missing any of them.
-def std_unpack(pack: str, names: [str]) -> [Unit] {
-    let out: [Unit] = [];
-    let ver = pack_version();
-    if (pack[:len(ver)] == ver) {
-        let cur = { s: pack, p: len(ver) };
-        let n = pack_num(cur);
-        let got: [Unit] = [];
-        let bad = false;
-        for i in 0..n {
-            let nm = pack_get(cur);
-            let ul = pack_len(cur);
-            let at = cur.p;
-            if (name_in(names, nm)) {
-                // Stored compressed? The method byte says so (a unit's plain
-                // fields start with a digit); a failed decode leaves "", and
-                // the pack is then not used -- the caller compiles from source
-                // rather than reading a corrupt stream.
-                let raw = pack[at:at + ul];
-                raw = pack_plain(raw);
-                if (len(raw) == 0) {
-                    bad = true;
-                } else {
-                    // A NAME@T entry is the base unit compiled for T: it is
-                    // linked (and named) as NAME.
-                    let bn = std_base_name(nm);
-                    got += unit_read({ s: raw, p: 0 }, bn, std_unit_bound(bn));
-                };
-            };
-            cur.p = at + ul;
-        };
-        if (bad) { got = []; };
-        names.foreach((el) => {
-            let want: str = std_base_name(el);
-            got.foreach((u) => {
-                if (u.name == want) { out += u; }
-            });
-        });
-        if (len(out) != len(names)) { out = []; }
-    }
-    out
-};
-
-// A package's object (`ycc build` keeps one per package): its unit's
-// fields, after a version line and the key it was compiled under (ycc.y
-// build_key) -- an object of another key, or a cut-off one, is no hit.
-def obj_version() -> str {
-    "ycc-unit 9\n"
-};
-
-def unit_obj(u: Unit, key: str) -> str {
-    let out: [str] = [];
-    out += obj_version();
-    out = pack_put(out, key);
-    let at_fields = len(join(out, ""));
-    out = pack_put(out, u.name);
-    out = pack_put(out, pack_unit_fields(u));
-    let body = join(out, "");
-    out = pack_put(out, asm.hash_str(body[at_fields:len(body)]) as str);
-    join(out, "")
-};
-
-// Read a cache field length without overflow and within its enclosing frame.
-def obj_len(cur: Cursor, end: long) -> long {
-    let at = cur.p;
-    let i = at;
-    let size = 0;
-    while (i < end && cur.s[i] != 58) {
-        let digit = cur.s[i] - 48;
-        if (digit < 0 || digit > 9 || size > (end - digit) / 10) { return -1; };
-        size = size * 10 + digit;
-        i++;
-    };
-    if (i == at || i >= end || size > end - i - 1) { return -1; };
-    cur.p = i + 1;
-    size
-};
-
-def obj_fields(cur: Cursor, end: long, count: long) -> bool {
-    for i in 0..count {
-        let size = obj_len(cur, end);
-        if (size < 0) { return false; };
-        cur.p += size;
-    };
-    true
-};
-
-def obj_count(cur: Cursor, end: long) -> long {
-    let size = obj_len(cur, end);
-    if (size <= 0) { return -1; };
-    let from = cur.p;
-    cur.p += size;
-    let count = 0;
-    let max = (end - cur.p) / 2;
-    for i in from..cur.p {
-        let digit = cur.s[i] - 48;
-        if (digit < 0 || digit > 9 || digit > max || count > (max - digit) / 10) { return -1; };
-        count = count * 10 + digit;
-    };
-    count
-};
-
-def obj_list(cur: Cursor, end: long, fields: long) -> bool {
-    let count = obj_count(cur, end);
-    count >= 0 && count <= (end - cur.p) / 2 / fields && obj_fields(cur, end, count * fields)
-};
-
-def obj_lists(cur: Cursor, end: long, named: bool) -> bool {
-    let count = obj_count(cur, end);
-    if (count < 0) { return false; };
-    for i in 0..count {
-        if (named && (!obj_fields(cur, end, 1) || !obj_list(cur, end, 1))) { return false; };
-        if (!obj_list(cur, end, 1)) { return false; };
-    };
-    true
-};
-
-def unit_unobj(text: str, key: str) -> { ok: bool, unit: Unit } {
-    let miss = { ok: false, unit: unit_empty("") };
-    let ver = obj_version();
-    if (text[:len(ver)] != ver) { return miss; };
-    let cur = { s: text, p: len(ver) };
-    let end = len(text);
-    let key_len = obj_len(cur, end);
-    if (key_len != len(key) || text[cur.p:cur.p + key_len] != key) { return miss; };
-    cur.p += key_len;
-    let body_at = cur.p;
-    let name_len = obj_len(cur, end);
-    if (name_len <= 0) { return miss; };
-    let name = text[cur.p:cur.p + name_len];
-    cur.p += name_len;
-    let size = obj_len(cur, end);
-    if (size <= 0) { return miss; };
-    let body = cur.p;
-    let body_end = body + size;
-    cur.p = body_end;
-    let checksum_len = obj_len(cur, end);
-    if (checksum_len <= 0 || cur.p + checksum_len != end) { return miss; };
-    if (text[cur.p:] != asm.hash_str(text[body_at:body_end]) as str) { return miss; };
-    cur.p = body;
-    if (!check_unit_fields(cur, body_end) || cur.p != body_end) { return miss; };
-    cur.p = body;
-    let unit = unit_read(cur, name, true);
-    { ok: cur.p == body_end, unit: unit }
-};
-
-// What a unit importing `u` is compiled against: exports, parameter defaults
-// and the escape and lifetime effects checked across that boundary.
-def unit_iface(u: Unit) -> str {
-    let out: [str] = [];
-    out = pack_iface(out, u);
-    join(out, "")
 };
 
 // ── entry points ───────────────────────────────────────────────────────
@@ -13606,7 +8863,7 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
         dup_y_label(deps, r.unit);
         let pt = clock_us();
         let ph = heap_used();
-        let parts = link_units(std, deps, r.unit, gc_mode, seal_key, r.proven);
+        let parts = link_units(debug, std, deps, r.unit, gc_mode, seal_key, r.proven);
         let pr = phase_end(times, "asm_parts", pt, ph);
         { ok: true, asm: parts, errors: r.errors, warnings: r.warnings,
             times: pr.times, seal: seal_key }
@@ -13616,247 +8873,12 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
     }
 };
 
-// is_intrinsic_name is exported for the language server's completion list: it
-// needs to KNOW whether a word is a builtin, and the list it keeps of them is
-// the one this predicate tests. Inert like the rest of the names here -- the
-// splicer deletes the export line, so nothing reaches codegen (LSP.md 9.1).
-
-
-// ── maps: dynamic {K => V} ────────────────────────────────────────────
-
-def n_str(v: str, line: long, col: long) -> Leaf {
-    { k: K.str, v: v, line: line, col: col }
-};
-
-def n_dot(obj: Node, key: str, line: long, col: long) -> Dot {
-    { k: K.dot, obj: obj, key: key, line: line, col: col, nline: line, ncol: col }
-};
-
-def n_idx(arr: Node, idx: Node, line: long, col: long) -> Index {
-    { k: K.index, arr: arr, idx: idx, line: line, col: col }
-};
-
-def n_bin(op: str, l: Node, r: Node, line: long, col: long) -> Bin {
-    { k: K.bin, op: op, l: l, r: r, line: line, col: col }
-};
-
-def n_if(c: Node, t: Node, e: Node, ln: long, cl: long) -> If {
-    { k: K.kw_if, cond: c, then: t, els: e, has_else: true, line: ln, col: cl }
-};
-
-def n_while(c: Node, b: Node, ln: long, cl: long) -> While {
-    { k: K.kw_while, cond: c, body: b, line: ln, col: cl }
-};
-
-def n_decl(name: str, v: Node, ln: long, cl: long) -> Decl {
-    { k: K.decl, kind: "let", typ: type_node({ k: K.tnone }), name: name, v: v, line: ln, col: cl, nline: ln, ncol: cl }
-};
-
-// n_decl with a declared type, for a synthetic binding whose value needs the
-// context to be created right (an EMPTY `{}` under a map type is the map, not
-// an empty record -- gen_decl's rule; see gen_map_set).
-def n_decl_typ(name: str, v: Node, typ: Type, ln: long, cl: long) -> Decl {
-    { k: K.decl, kind: "let", typ: typ, name: name, v: v, line: ln, col: cl, nline: ln, ncol: cl }
-};
-
-def n_assign(name: str, v: Node, ln: long, cl: long) -> Assign {
-    { k: K.assign, name: name, v: v, line: ln, col: cl }
-};
-
-def block_of(sts: [Node], ln: long, cl: long) -> Block {
-    { k: K.block, stmts: sts, line: ln, col: cl }
-};
-
-def gen_maplit(st: EmitSt, node: RecLit, hashed: bool) -> EmitSt {
-    let ln = node.line;
-    let cl = node.col;
-    let mkeys: [str] = node.keys;
-    let mvals: [Node] = node.vals;
-    let keys: [str] = [];
-    let vals: [Node] = [];
-    mkeys.foreach((el, mi) => {
-        let mk: str = el;
-        let mv = mvals[mi];
-        let found = false;
-        keys.foreach((e, fi) => {
-            let kk: str = e;
-            if (kk == mk) {
-                vals[fi] = mv;
-                found = true;
-            }
-        });
-        if (!(found)) {
-            keys += mk;
-            vals += mv;
-        };
-    });
-    let knodes: [Node] = [];
-    let bnodes: [Node] = [];
-    keys.foreach((e) => {
-        let ks: str = e;
-        knodes += n_str(ks, ln, cl);
-        bnodes += n_id("none", ln, cl);
-    });
-    let keysarr: ArrLit = { k: K.array, elems: knodes, line: ln, col: cl };
-    let valsarr: ArrLit = { k: K.array, elems: vals, line: ln, col: cl };
-    let boxesarr: ArrLit = { k: K.array, elems: bnodes, line: ln, col: cl };
-    let rkeys: [str] = [];
-    rkeys += "keys";
-    rkeys += "vals";
-    rkeys += "boxes";
-    let rvals: [Node] = [];
-    rvals += keysarr;
-    rvals += valsarr;
-    rvals += boxesarr;
-    if (hashed) {
-        // the hash index (rt.y y_map_note_*): empty until the map outgrows the scan
-        let zarr: ArrLit = { k: K.array, elems: [], line: ln, col: cl };
-        rkeys += "zidx";
-        rvals += zarr;
-    };
-    let rec: RecLit = { k: K.rec, keys: rkeys, vals: rvals, line: ln, col: cl };
-    gen(st, rec)
-};
-
-// m[k] read or test (is_map_read): m[k] on a map value.
-def is_map_read(st: EmitSt, e: Node) -> bool {
-    if (e.k == K.index) { let index = e as Index; unfold(infer(st, index.arr)).k == K.tmap } else { false }
-};
-
-def is_none_id(e: Node) -> bool {
-    if (e.k == K.id) { let id = e as Leaf; id.v == "none" } else { false }
-};
-
-def map_scan(t: str, ln: long, cl: long) -> While {
-    let i: Node = n_id(t + "i", ln, cl);
-    let key: Node = n_idx(n_id(t + "ks", ln, cl), i, ln, cl);
-    let hit: [Node] = [];
-    hit += n_assign(t + "j", i, ln, cl);
-    hit += n_num("0", ln, cl);
-    let step: [Node] = [];
-    step += n_assign(t + "i", n_bin("+", i, n_num("1", ln, cl), ln, cl), ln, cl);
-    step += n_num("0", ln, cl);
-    let body: [Node] = [];
-    body += n_if(n_bin("==", key, n_id(t + "k", ln, cl), ln, cl), block_of(hit, ln, cl), block_of(step, ln, cl), ln, cl);
-    n_while(n_bin("<", i, n_id(t + "j", ln, cl), ln, cl), block_of(body, ln, cl), ln, cl)
-};
-
-// The statements that find key t+"k" in map t+"m" (both bound by the caller):
-// t+"i" is its entry index, t+"n" the entry count, and t+"i" == t+"n" a miss.
-// A str, long or float key goes through the runtime probe (map$find), which uses the
-// hash index once the map has one; any other key scans inline (map_scan).
-def map_locate(st: EmitSt, marr: Node, t: str, sts: [Node], ln: long, cl: long) -> [Node] {
-    let m: Node = n_id(t + "m", ln, cl);
-    if (map_hashed(map_key_of(infer(st, marr)))) {
-        sts += n_decl(t + "n", n_call1("len", map_field(m, "keys", ln, cl), ln, cl), ln, cl);
-        sts += n_decl(t + "i", n_call2("map$find", m, n_id(t + "k", ln, cl), ln, cl), ln, cl);
-    } else {
-        sts += n_decl(t + "ks", map_field(m, "keys", ln, cl), ln, cl);
-        sts += n_decl(t + "i", n_num("0", ln, cl), ln, cl);
-        sts += n_decl(t + "n", n_call1("len", n_id(t + "ks", ln, cl), ln, cl), ln, cl);
-        sts += n_decl(t + "j", n_id(t + "n", ln, cl), ln, cl);
-        sts += map_scan(t, ln, cl);
-    };
-    sts
-};
-
-def gen_map_get(st: EmitSt, node: Index, mode: str) -> EmitSt {
-    let ln = node.line;
-    let cl = node.col;
-    let r = next_uid(st);
-    st = r.st;
-    let t = "y_t" + r.uid as str;
-    let m: Node = n_id(t + "m", ln, cl);
-    let i: Node = n_id(t + "i", ln, cl);
-    let n: Node = n_id(t + "n", ln, cl);
-    let sts: [Node] = [];
-    sts += n_decl(t + "m", node.arr, ln, cl);
-    sts += n_decl(t + "k", node.idx, ln, cl);
-    sts = map_locate(st, node.arr, t, sts, ln, cl);
-    if (mode == "has") {
-        sts += n_bin("<", i, n, ln, cl);
-    } else if (mode == "none") {
-        sts += n_bin("==", i, n, ln, cl);
-    } else if (mode == "val") {
-        let miss: [Node] = [];
-        miss += n_call1("unwrap", n_id("none", ln, cl), ln, cl);
-        let hit: [Node] = [];
-        hit += n_num("0", ln, cl);
-        sts += n_if(n_bin("==", i, n, ln, cl), block_of(miss, ln, cl), block_of(hit, ln, cl), ln, cl);
-        sts += n_idx(map_field(m, "vals", ln, cl), i, ln, cl);
-    } else if (mode == "dot") {
-        // `m.k`: the entry, or stop with the key in the
-        // message -- the checker has already said this read is V, not V?.
-        let msg: Node = n_bin("+", n_bin("+", n_str("runtime error: no entry '", ln, cl), n_id(t + "k", ln, cl), ln, cl), n_str("' in this map\n", ln, cl), ln, cl);
-        let miss: [Node] = [];
-        miss += n_call1("eprint", msg, ln, cl);
-        miss += n_call1("exit", n_num("1", ln, cl), ln, cl);
-        let hit: [Node] = [];
-        hit += n_num("0", ln, cl);
-        sts += n_if(n_bin("==", i, n, ln, cl), block_of(miss, ln, cl), block_of(hit, ln, cl), ln, cl);
-        sts += n_idx(map_field(m, "vals", ln, cl), i, ln, cl);
-    } else {
-        let b: Node = n_id(t + "b", ln, cl);
-        let fill: [Node] = [];
-        fill += n_assign(t + "b", n_call1("some", n_idx(map_field(m, "vals", ln, cl), i, ln, cl), ln, cl), ln, cl);
-        fill += { k: K.idxassign, arr: map_field(m, "boxes", ln, cl), idx: i, v: b, line: ln, col: cl };
-        fill += n_num("0", ln, cl);
-        let kept: [Node] = [];
-        kept += n_num("0", ln, cl);
-        let hit: [Node] = [];
-        hit += n_decl(t + "b", n_idx(map_field(m, "boxes", ln, cl), i, ln, cl), ln, cl);
-        hit += n_if(n_call1("is_some", b, ln, cl), block_of(kept, ln, cl), block_of(fill, ln, cl), ln, cl);
-        hit += b;
-        let miss: [Node] = [];
-        miss += n_id("none", ln, cl);
-        sts += n_if(n_bin("<", i, n, ln, cl), block_of(hit, ln, cl), block_of(miss, ln, cl), ln, cl);
-    };
-    gen(st, block_of(sts, ln, cl))
-};
-
-def map_field(m: Node, field: str, ln: long, cl: long) -> Node {
-    let name = "map$" + field;
-    n_call1(name, m, ln, cl)
-};
-
-def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
-    let ln = node.line;
-    let cl = node.col;
-    let r = next_uid(st);
-    st = r.st;
-    let t = "y_t" + r.uid as str;
-    let m: Node = n_id(t + "m", ln, cl);
-    let k: Node = n_id(t + "k", ln, cl);
-    let i: Node = n_id(t + "i", ln, cl);
-    let n: Node = n_id(t + "n", ln, cl);
-    let v: Node = n_id(t + "v", ln, cl);
-    let mt = unfold(infer(st, node.arr));
-    let vt: Type = type_node({ k: K.tunk });
-    if (mt.k == K.tmap) { let mm = mt as TMap; vt = mm.of; };
-    let sts: [Node] = [];
-    sts += n_decl(t + "m", node.arr, ln, cl);
-    sts += n_decl(t + "k", node.idx, ln, cl);
-    sts += n_decl_typ(t + "v", node.v, vt, ln, cl);
-    sts = map_locate(st, node.arr, t, sts, ln, cl);
-    let hit: [Node] = [];
-    hit += { k: K.idxassign, arr: map_field(m, "vals", ln, cl), idx: i, v: v, line: ln, col: cl };
-    hit += { k: K.idxassign, arr: map_field(m, "boxes", ln, cl), idx: i, v: n_id("none", ln, cl), line: ln, col: cl };
-    hit += n_num("0", ln, cl);
-    let grow: [Node] = [];
-    grow += n_call2("push", map_field(m, "keys", ln, cl), k, ln, cl);
-    grow += n_call2("push", map_field(m, "vals", ln, cl), v, ln, cl);
-    grow += n_call2("push", map_field(m, "boxes", ln, cl), n_id("none", ln, cl), ln, cl);
-    if (map_hashed(map_key_of(mt))) { grow += n_call1("map$note", m, ln, cl); };
-    grow += n_num("0", ln, cl);
-    sts += n_if(n_bin("<", i, n, ln, cl), block_of(hit, ln, cl), block_of(grow, ln, cl), ln, cl);
-    sts += v;
-    gen(st, block_of(sts, ln, cl))
-};
+// Public entry points for tools and the driver.
 
 export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_package, set_meta_pack,
     set_source_overlay, set_editor_sources, source_read, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names,
     std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic,
-    unit_obj, unit_unobj, unit_iface, native_resolve, native_resolve_x, native_resolve_pk,
+    unit_obj, unit_unobj, unit_iface, std_generic_digest, native_resolve, native_resolve_x, native_resolve_pk,
     parse_resolved, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text,
     is_intrinsic_name, intrinsic_names, set_dump_stage, DflCode, EmitSt, blob_refs, emit_insn, gc_mode,
     gc_stress, gen_addr, gen_array, gen_assign, gen_biglit, gen_bin, gen_block, gen_bstr, gen_call,
@@ -13873,3 +8895,16 @@ export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_packag
     gen_chr, gen_fmt, gen_map_find, gen_prepend, pack_strss, gen_byte_at, gen_map_note,
     gen_sleep, gen_exit, gen_argv };
 export { ir_refs, pack_ir, pack_version, pack_word, unpack_body, unpack_word, word_w };
+
+def is_global_slot(slot: Slot) -> bool { slot.kind == SK.global }
+def frame_object_max() -> long { FRAME_OBJECT_MAX }
+def join_limit() -> long { JOIN_LIMIT }
+
+export { ArrTy, frame_object_max, join_limit, is_global_slot, stress_enabled, args1, args2, arr_elem_bytes, arr_elem_type,
+    block6, elem_bytes, emit_label, env_find, file_dirs, frame_fits, gen, gen_acc_cat_rax,
+    gen_acc_cat_slot, gen_as, gen_cat_operand, gen_id, gen_push_args, gen_push_args_as,
+    gen_push_value, gen_runtime_call, gen_save_value, gen_slot_move, gen_val_tostr_rax, imm_lit,
+    n_call1, n_call2, n_id, n_num, next_loc, next_uid, rec_leaf_imm, reserve_object,
+    runtime_base, scalar_string_helper, self_dir, st_slots, st_temp, std_base_name,
+    std_pack_variants, std_unit_bound, std_unit_src, store_elem_type, ty_collision, tyset_add,
+    tyset_reset, uses_math, uses_regions, uses_threads };

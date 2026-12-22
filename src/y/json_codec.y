@@ -127,7 +127,7 @@ def codec_decode(c: Codec, t: Type, x: str, path: str) -> str {
 
 def codec_call(t: Type, arg: Node, decode: bool, ln: long, col: long) -> Node {
     if (!codec_supported(t, 0)) {
-        return { k: K.err, msg: "unsupported JSON conversion type: " + types.tstr(t), line: ln, col: col };
+        return { eid: 0, k: K.err, msg: "unsupported JSON conversion type: " + types.tstr(t), line: ln, col: col };
     };
     let c: Codec = { code: [], seq: 0 };
     let ty = types.tstr(t);
@@ -150,7 +150,7 @@ def codec_call(t: Type, arg: Node, decode: bool, ln: long, col: long) -> Node {
         if (token.t == K.id && token.v == "json" && tokens[i + 1].v == ".") { token.v = "#json"; };
     };
     let fn = parser.parse_expr(tokens, 0);
-    { k: K.call, callee: fn.node, args: [arg], names: [], order: [], line: ln, col: col }
+    { eid: 0, k: K.call, callee: fn.node, args: [arg], names: [], order: [], line: ln, col: col }
 };
 
 export { codec_call };

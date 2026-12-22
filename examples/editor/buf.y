@@ -1445,7 +1445,7 @@ export {
     text, nbytes, nlines, line_at, replace_text, path, set_path, dirty, gutter,
     // the cursor and the viewport
     cursor_line, cursor_col, clamp_cursor, goto, viewport, textw, scroll_page,
-    top, hcol, view_rows,
+    top, hcol, view_rows, scroll_fix, numbers_on, digits_of,
     // the change log
     begin_change, end_change, reset_history, undo, redo, undo_depth, redo_depth,
     undo_max,

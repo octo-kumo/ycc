@@ -51,6 +51,15 @@ def stream(cc: str) -> void {
 };
 
 def one(cc: str) -> void {
+    for body in ["x + x", "let add = () => x + x; add()"] {
+        let wrap = "def wrap<T>(x:T) -> T { " + body + " }; let s = \"\"; ";
+        let loop = "for i in 0..100 { s = wrap(\"a\") }; ";
+        for calls in ["let n = wrap(1); " + loop, loop + "let n = wrap(1); "] {
+            probe(cc, "specialized allocation", wrap + calls + "println(s,n)", ["--gc=never"], "", false)
+        }
+    }
+    probe(cc, "std generic allocation", "import std.sort;\nlet xs=[1]; for i in 0..100 { xs=sort.by(xs,(a,b)=>a<b) }; println(xs)", ["--gc=never"], "", false);
+
     stream(cc);
     let stub = yt.raw_cmd([cc, "--gc=never", "--emit=asm", yc.ROOT + "/src/y/packstub.y"]);
     stub.merge = true;

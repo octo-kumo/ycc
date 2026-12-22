@@ -539,6 +539,6 @@ def last_frame_len() -> long { OUTLEN };
 
 export {
     MAXR, MAXC, A_CUR,
-    winsize, rows, cols, render, render_capture, emit_plain, plain_at,
+    winsize, rows, cols, render, render_capture, emit_plain, emit_ansi, plain_at,
     plain_len, plain_row_start, plain_row_len, digits_of, build_grid, cell_attr
 };

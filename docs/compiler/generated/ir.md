@@ -49,151 +49,151 @@ print names while the packed stream stays numeric.
 
 ## Forms
 
-| id | constant | mnemonic | operands | wire |
-|---:|---|---|---|---|
-| 0 | `F_PUSH_R` | `push` | `REG` | `ww` |
-| 1 | `F_POP_R` | `pop` | `REG` | `ww` |
-| 2 | `F_CALL_L` | `call` | `LBL` | `l` |
-| 3 | `F_CALL_IND` | `call` | `IND` | `ww` |
-| 4 | `F_JMP_L` | `jmp` | `LBL` | `l` |
-| 5 | `F_RET` | `ret` |  | `` |
-| 6 | `F_JE_L` | `je` | `LBL` | `l` |
-| 7 | `F_JNE_L` | `jne` | `LBL` | `l` |
-| 8 | `F_JZ_L` | `jz` | `LBL` | `l` |
-| 9 | `F_JNZ_L` | `jnz` | `LBL` | `l` |
-| 10 | `F_JS_L` | `js` | `LBL` | `l` |
-| 11 | `F_JGE_L` | `jge` | `LBL` | `l` |
-| 12 | `F_JLE_L` | `jle` | `LBL` | `l` |
-| 13 | `F_JL_L` | `jl` | `LBL` | `l` |
-| 14 | `F_JG_L` | `jg` | `LBL` | `l` |
-| 15 | `F_JB_L` | `jb` | `LBL` | `l` |
-| 16 | `F_JNS_L` | `jns` | `LBL` | `l` |
-| 17 | `F_SETE_R` | `sete` | `REG` | `ww` |
-| 18 | `F_SETNE_R` | `setne` | `REG` | `ww` |
-| 19 | `F_SETL_R` | `setl` | `REG` | `ww` |
-| 20 | `F_SETG_R` | `setg` | `REG` | `ww` |
-| 21 | `F_SETGE_R` | `setge` | `REG` | `ww` |
-| 22 | `F_SETLE_R` | `setle` | `REG` | `ww` |
-| 23 | `F_SETA_R` | `seta` | `REG` | `ww` |
-| 24 | `F_SETAE_R` | `setae` | `REG` | `ww` |
-| 25 | `F_SETNP_R` | `setnp` | `REG` | `ww` |
-| 26 | `F_SETP_R` | `setp` | `REG` | `ww` |
-| 27 | `F_MOV_R_R` | `mov` | `REG`, `REG` | `wwww` |
-| 28 | `F_MOV_R_D` | `mov` | `REG`, `MEM` | `wwwwwwl` |
-| 29 | `F_MOV_R_P` | `mov` | `REG`, `MEM` | `wwwwwwl` |
-| 30 | `F_MOV_R_0` | `mov` | `REG`, `MEM0` | `wwwwwwl` |
-| 31 | `F_MOV_R_M` | `mov` | `REG`, `MEM` | `wwwwwwl` |
-| 32 | `F_MOV_D_R` | `mov` | `MEM`, `REG` | `wwwwlww` |
-| 33 | `F_MOV_P_R` | `mov` | `MEM`, `REG` | `wwwwlww` |
-| 34 | `F_MOV_0_R` | `mov` | `MEM0`, `REG` | `wwwwlww` |
-| 35 | `F_MOV_M_R` | `mov` | `MEM`, `REG` | `wwwwlww` |
-| 36 | `F_MOV_I_R` | `mov` | `IMM`, `REG` | `www` |
-| 37 | `F_MOV_I_D` | `mov` | `IMM`, `MEM` | `wwwwwl` |
-| 38 | `F_MOV_I_0` | `mov` | `IMM`, `MEM0` | `wwwwwl` |
-| 39 | `F_MOV_I_M` | `mov` | `IMM`, `MEM` | `wwwwwl` |
-| 40 | `F_MOV_X_R` | `mov` | `DIFF`, `REG` | `llww` |
-| 41 | `F_MOVB_R_D` | `movb` | `REG`, `MEM` | `wwwwwwl` |
-| 42 | `F_MOVB_R_0` | `movb` | `REG`, `MEM0` | `wwwwwwl` |
-| 43 | `F_MOVB_R_M` | `movb` | `REG`, `MEM` | `wwwwwwl` |
-| 44 | `F_MOVB_I_D` | `movb` | `IMM`, `MEM` | `wwwwwl` |
-| 45 | `F_MOVB_I_0` | `movb` | `IMM`, `MEM0` | `wwwwwl` |
-| 46 | `F_MOVB_I_M` | `movb` | `IMM`, `MEM` | `wwwwwl` |
-| 47 | `F_MOVQ_R_R` | `movq` | `REG`, `REG` | `wwww` |
-| 48 | `F_MOVZBQ_R_R` | `movzbq` | `REG`, `REG` | `wwww` |
-| 49 | `F_MOVZBQ_D_R` | `movzbq` | `MEM`, `REG` | `wwwwlww` |
-| 50 | `F_MOVZBQ_0_R` | `movzbq` | `MEM0`, `REG` | `wwwwlww` |
-| 51 | `F_MOVZBQ_M_R` | `movzbq` | `MEM`, `REG` | `wwwwlww` |
-| 52 | `F_LEA_D_R` | `lea` | `MEM`, `REG` | `wwwwlww` |
-| 53 | `F_LEA_M_R` | `lea` | `MEM`, `REG` | `wwwwlww` |
-| 54 | `F_LEA_P_R` | `lea` | `MEM`, `REG` | `wwwwlww` |
-| 55 | `F_ADD_I_R` | `add` | `IMM`, `REG` | `www` |
-| 56 | `F_ADD_R_R` | `add` | `REG`, `REG` | `wwww` |
-| 57 | `F_ADD_I_D` | `add` | `IMM`, `MEM` | `wwwwwl` |
-| 58 | `F_SUB_I_R` | `sub` | `IMM`, `REG` | `www` |
-| 59 | `F_SUB_R_R` | `sub` | `REG`, `REG` | `wwww` |
-| 60 | `F_SUB_I_D` | `sub` | `IMM`, `MEM` | `wwwwwl` |
-| 61 | `F_XOR_I_R` | `xor` | `IMM`, `REG` | `www` |
-| 62 | `F_XOR_R_R` | `xor` | `REG`, `REG` | `wwww` |
-| 63 | `F_XOR_I_D` | `xor` | `IMM`, `MEM` | `wwwwwl` |
-| 64 | `F_AND_I_R` | `and` | `IMM`, `REG` | `www` |
-| 65 | `F_AND_R_R` | `and` | `REG`, `REG` | `wwww` |
-| 66 | `F_AND_I_D` | `and` | `IMM`, `MEM` | `wwwwwl` |
-| 67 | `F_OR_R_R` | `or` | `REG`, `REG` | `wwww` |
-| 68 | `F_OR_I_D` | `or` | `IMM`, `MEM` | `wwwwwl` |
-| 69 | `F_SHL_I_R` | `shl` | `IMM`, `REG` | `www` |
-| 70 | `F_SHL_R_R` | `shl` | `REG`, `REG` | `wwww` |
-| 71 | `F_SAR_I_R` | `sar` | `IMM`, `REG` | `www` |
-| 72 | `F_SAR_R_R` | `sar` | `REG`, `REG` | `wwww` |
-| 73 | `F_SHR_I_R` | `shr` | `IMM`, `REG` | `www` |
-| 74 | `F_SHR_R_R` | `shr` | `REG`, `REG` | `wwww` |
-| 75 | `F_CMP_I_R` | `cmp` | `IMM`, `REG` | `www` |
-| 76 | `F_CMP_R_R` | `cmp` | `REG`, `REG` | `wwww` |
-| 77 | `F_TEST_R_R` | `test` | `REG`, `REG` | `wwww` |
-| 78 | `F_IMUL_R_R` | `imul` | `REG`, `REG` | `wwww` |
-| 79 | `F_IDIV_R` | `idiv` | `REG` | `ww` |
-| 80 | `F_DIV_R` | `div` | `REG` | `ww` |
-| 81 | `F_NEG_R` | `neg` | `REG` | `ww` |
-| 82 | `F_NOT_R` | `not` | `REG` | `ww` |
-| 83 | `F_INC_R` | `inc` | `REG` | `ww` |
-| 84 | `F_INC_D` | `inc` | `MEM` | `wwwwl` |
-| 85 | `F_DEC_R` | `dec` | `REG` | `ww` |
-| 86 | `F_DEC_D` | `dec` | `MEM` | `wwwwl` |
-| 87 | `F_XCHG_R_D` | `xchg` | `REG`, `MEM` | `wwwwwwl` |
-| 88 | `F_SYSCALL` | `syscall` |  | `` |
-| 89 | `F_CQO` | `cqo` |  | `` |
-| 90 | `F_MOV_F_R` | `mov` | `FS`, `REG` | `www` |
-| 91 | `F_CVTSI2SD_R_R` | `cvtsi2sd` | `REG`, `REG` | `wwww` |
-| 92 | `F_DIVSD_R_R` | `divsd` | `REG`, `REG` | `wwww` |
-| 93 | `F_MULSD_R_R` | `mulsd` | `REG`, `REG` | `wwww` |
-| 94 | `F_ADDSD_R_R` | `addsd` | `REG`, `REG` | `wwww` |
-| 95 | `F_SUBSD_R_R` | `subsd` | `REG`, `REG` | `wwww` |
-| 96 | `F_UCOMISD_R_R` | `ucomisd` | `REG`, `REG` | `wwww` |
-| 97 | `F_JMP_IND` | `jmp` | `IND` | `ww` |
-| 98 | `F_JAE_L` | `jae` | `LBL` | `l` |
-| 99 | `F_JP_L` | `jp` | `LBL` | `l` |
-| 100 | `F_JBE_L` | `jbe` | `LBL` | `l` |
-| 101 | `F_JA_L` | `ja` | `LBL` | `l` |
-| 102 | `F_JNP_L` | `jnp` | `LBL` | `l` |
-| 103 | `F_TEST_I_R` | `test` | `IMM`, `REG` | `www` |
-| 104 | `F_OR_I_R` | `or` | `IMM`, `REG` | `www` |
-| 105 | `F_CMP_I_D` | `cmp` | `IMM`, `MEM` | `wwwwwl` |
-| 106 | `F_XCHG_R_0` | `xchg` | `REG`, `MEM0` | `wwwwwwl` |
-| 107 | `F_TEST_R_R_ANY` | `test` | `REG`, `REG` | `wwww` |
-| 108 | `F_MOVSD_R_R` | `movsd` | `REG`, `REG` | `wwww` |
-| 109 | `F_MOVSD_D_R` | `movsd` | `MEM`, `REG` | `wwwwlww` |
-| 110 | `F_MOVSD_0_R` | `movsd` | `MEM0`, `REG` | `wwwwlww` |
-| 111 | `F_MOVSD_R_D` | `movsd` | `REG`, `MEM` | `wwwwwwl` |
-| 112 | `F_MOVSD_R_0` | `movsd` | `REG`, `MEM0` | `wwwwwwl` |
-| 113 | `F_ADDSD_D_R` | `addsd` | `MEM`, `REG` | `wwwwlww` |
-| 114 | `F_ADDSD_0_R` | `addsd` | `MEM0`, `REG` | `wwwwlww` |
-| 115 | `F_SUBSD_D_R` | `subsd` | `MEM`, `REG` | `wwwwlww` |
-| 116 | `F_SUBSD_0_R` | `subsd` | `MEM0`, `REG` | `wwwwlww` |
-| 117 | `F_MULSD_D_R` | `mulsd` | `MEM`, `REG` | `wwwwlww` |
-| 118 | `F_MULSD_0_R` | `mulsd` | `MEM0`, `REG` | `wwwwlww` |
-| 119 | `F_DIVSD_D_R` | `divsd` | `MEM`, `REG` | `wwwwlww` |
-| 120 | `F_DIVSD_0_R` | `divsd` | `MEM0`, `REG` | `wwwwlww` |
-| 121 | `F_UCOMISD_D_R` | `ucomisd` | `MEM`, `REG` | `wwwwlww` |
-| 122 | `F_UCOMISD_0_R` | `ucomisd` | `MEM0`, `REG` | `wwwwlww` |
-| 123 | `F_CVTTSD2SI_R_R` | `cvttsd2si` | `REG`, `REG` | `wwww` |
-| 124 | `F_SQRTSD_R_R` | `sqrtsd` | `REG`, `REG` | `wwww` |
-| 125 | `F_PUSH_I` | `push` | `IMM` | `w` |
-| 126 | `F_PUSH_M` | `push` | `MEM` | `wwwwl` |
-| 127 | `F_RET_I` | `ret` | `IMM` | `w` |
-| 128 | `F_CMP_M_R` | `cmp` | `MEM`, `REG` | `wwwwlww` |
-| 129 | `F_MOVZWQ_M_R` | `movzwq` | `MEM`, `REG` | `wwwwlww` |
-| 130 | `F_MOVSBQ_M_R` | `movsbq` | `MEM`, `REG` | `wwwwlww` |
-| 131 | `F_MOVSWQ_M_R` | `movswq` | `MEM`, `REG` | `wwwwlww` |
-| 132 | `F_MOVSLQ_M_R` | `movslq` | `MEM`, `REG` | `wwwwlww` |
-| 133 | `F_MOVL_M_R` | `movl` | `MEM`, `REG` | `wwwwlww` |
-| 134 | `F_MOVW_R_M` | `movw` | `REG`, `MEM` | `wwwwwwl` |
-| 135 | `F_MOVL_R_M` | `movl` | `REG`, `MEM` | `wwwwwwl` |
-| 136 | `F_MOVZWQ_R_R` | `movzwq` | `REG`, `REG` | `wwww` |
-| 137 | `F_MOVSBQ_R_R` | `movsbq` | `REG`, `REG` | `wwww` |
-| 138 | `F_MOVSWQ_R_R` | `movswq` | `REG`, `REG` | `wwww` |
-| 139 | `F_MOVSLQ_R_R` | `movslq` | `REG`, `REG` | `wwww` |
-| 140 | `F_MOVL_R_R` | `movl` | `REG`, `REG` | `wwww` |
-| 141 | `F_BSWAPQ_R` | `bswapq` | `REG` | `ww` |
-| 142 | `F_BSWAPL_R` | `bswapl` | `REG` | `ww` |
-| 143 | `F_UD2` | `ud2` |  | `` |
-| 144 | `F_ENDBR64` | `endbr64` |  | `` |
-| 145 | `F_JO_L` | `jo` | `LBL` | `l` |
+| id | constant | mnemonic | operands | wire | access | flags | implicit read mask |
+|---:|---|---|---|---|---|---|---|
+| 0 | `F_PUSH_R` | `push` | `REG` | `ww` | r | fn | 16 |
+| 1 | `F_POP_R` | `pop` | `REG` | `ww` | w | fn | 16 |
+| 2 | `F_CALL_L` | `call` | `LBL` | `l` | n | fb | -1 |
+| 3 | `F_CALL_IND` | `call` | `IND` | `ww` | r | fb | -1 |
+| 4 | `F_JMP_L` | `jmp` | `LBL` | `l` | n | fb | 0 |
+| 5 | `F_RET` | `ret` |  | `` |  | fb | -1 |
+| 6 | `F_JE_L` | `je` | `LBL` | `l` | n | fu | 0 |
+| 7 | `F_JNE_L` | `jne` | `LBL` | `l` | n | fu | 0 |
+| 8 | `F_JZ_L` | `jz` | `LBL` | `l` | n | fu | 0 |
+| 9 | `F_JNZ_L` | `jnz` | `LBL` | `l` | n | fu | 0 |
+| 10 | `F_JS_L` | `js` | `LBL` | `l` | n | fu | 0 |
+| 11 | `F_JGE_L` | `jge` | `LBL` | `l` | n | fu | 0 |
+| 12 | `F_JLE_L` | `jle` | `LBL` | `l` | n | fu | 0 |
+| 13 | `F_JL_L` | `jl` | `LBL` | `l` | n | fu | 0 |
+| 14 | `F_JG_L` | `jg` | `LBL` | `l` | n | fu | 0 |
+| 15 | `F_JB_L` | `jb` | `LBL` | `l` | n | fu | 0 |
+| 16 | `F_JNS_L` | `jns` | `LBL` | `l` | n | fu | 0 |
+| 17 | `F_SETE_R` | `sete` | `REG` | `ww` | w | fu | 0 |
+| 18 | `F_SETNE_R` | `setne` | `REG` | `ww` | w | fu | 0 |
+| 19 | `F_SETL_R` | `setl` | `REG` | `ww` | w | fu | 0 |
+| 20 | `F_SETG_R` | `setg` | `REG` | `ww` | w | fu | 0 |
+| 21 | `F_SETGE_R` | `setge` | `REG` | `ww` | w | fu | 0 |
+| 22 | `F_SETLE_R` | `setle` | `REG` | `ww` | w | fu | 0 |
+| 23 | `F_SETA_R` | `seta` | `REG` | `ww` | w | fu | 0 |
+| 24 | `F_SETAE_R` | `setae` | `REG` | `ww` | w | fu | 0 |
+| 25 | `F_SETNP_R` | `setnp` | `REG` | `ww` | w | fu | 0 |
+| 26 | `F_SETP_R` | `setp` | `REG` | `ww` | w | fu | 0 |
+| 27 | `F_MOV_R_R` | `mov` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 28 | `F_MOV_R_D` | `mov` | `REG`, `MEM` | `wwwwwwl` | r,w | fn | 0 |
+| 29 | `F_MOV_R_P` | `mov` | `REG`, `MEM` | `wwwwwwl` | r,w | fn | 0 |
+| 30 | `F_MOV_R_0` | `mov` | `REG`, `MEM0` | `wwwwwwl` | r,w | fn | 0 |
+| 31 | `F_MOV_R_M` | `mov` | `REG`, `MEM` | `wwwwwwl` | r,w | fn | 0 |
+| 32 | `F_MOV_D_R` | `mov` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 33 | `F_MOV_P_R` | `mov` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 34 | `F_MOV_0_R` | `mov` | `MEM0`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 35 | `F_MOV_M_R` | `mov` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 36 | `F_MOV_I_R` | `mov` | `IMM`, `REG` | `www` | n,w | fn | 0 |
+| 37 | `F_MOV_I_D` | `mov` | `IMM`, `MEM` | `wwwwwl` | n,w | fn | 0 |
+| 38 | `F_MOV_I_0` | `mov` | `IMM`, `MEM0` | `wwwwwl` | n,w | fn | 0 |
+| 39 | `F_MOV_I_M` | `mov` | `IMM`, `MEM` | `wwwwwl` | n,w | fn | 0 |
+| 40 | `F_MOV_X_R` | `mov` | `DIFF`, `REG` | `llww` | n,w | fn | 0 |
+| 41 | `F_MOVB_R_D` | `movb` | `REG`, `MEM` | `wwwwwwl` | r,w | fn | 0 |
+| 42 | `F_MOVB_R_0` | `movb` | `REG`, `MEM0` | `wwwwwwl` | r,w | fn | 0 |
+| 43 | `F_MOVB_R_M` | `movb` | `REG`, `MEM` | `wwwwwwl` | r,w | fn | 0 |
+| 44 | `F_MOVB_I_D` | `movb` | `IMM`, `MEM` | `wwwwwl` | n,w | fn | 0 |
+| 45 | `F_MOVB_I_0` | `movb` | `IMM`, `MEM0` | `wwwwwl` | n,w | fn | 0 |
+| 46 | `F_MOVB_I_M` | `movb` | `IMM`, `MEM` | `wwwwwl` | n,w | fn | 0 |
+| 47 | `F_MOVQ_R_R` | `movq` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 48 | `F_MOVZBQ_R_R` | `movzbq` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 49 | `F_MOVZBQ_D_R` | `movzbq` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 50 | `F_MOVZBQ_0_R` | `movzbq` | `MEM0`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 51 | `F_MOVZBQ_M_R` | `movzbq` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 52 | `F_LEA_D_R` | `lea` | `MEM`, `REG` | `wwwwlww` | a,w | fn | 0 |
+| 53 | `F_LEA_M_R` | `lea` | `MEM`, `REG` | `wwwwlww` | a,w | fn | 0 |
+| 54 | `F_LEA_P_R` | `lea` | `MEM`, `REG` | `wwwwlww` | a,w | fn | 0 |
+| 55 | `F_ADD_I_R` | `add` | `IMM`, `REG` | `www` | n,rw | fs | 0 |
+| 56 | `F_ADD_R_R` | `add` | `REG`, `REG` | `wwww` | r,rw | fs | 0 |
+| 57 | `F_ADD_I_D` | `add` | `IMM`, `MEM` | `wwwwwl` | n,rw | fs | 0 |
+| 58 | `F_SUB_I_R` | `sub` | `IMM`, `REG` | `www` | n,rw | fs | 0 |
+| 59 | `F_SUB_R_R` | `sub` | `REG`, `REG` | `wwww` | r,rw | fs | 0 |
+| 60 | `F_SUB_I_D` | `sub` | `IMM`, `MEM` | `wwwwwl` | n,rw | fs | 0 |
+| 61 | `F_XOR_I_R` | `xor` | `IMM`, `REG` | `www` | n,rw | fs | 0 |
+| 62 | `F_XOR_R_R` | `xor` | `REG`, `REG` | `wwww` | r,rw | fs | 0 |
+| 63 | `F_XOR_I_D` | `xor` | `IMM`, `MEM` | `wwwwwl` | n,rw | fs | 0 |
+| 64 | `F_AND_I_R` | `and` | `IMM`, `REG` | `www` | n,rw | fs | 0 |
+| 65 | `F_AND_R_R` | `and` | `REG`, `REG` | `wwww` | r,rw | fs | 0 |
+| 66 | `F_AND_I_D` | `and` | `IMM`, `MEM` | `wwwwwl` | n,rw | fs | 0 |
+| 67 | `F_OR_R_R` | `or` | `REG`, `REG` | `wwww` | r,rw | fs | 0 |
+| 68 | `F_OR_I_D` | `or` | `IMM`, `MEM` | `wwwwwl` | n,rw | fs | 0 |
+| 69 | `F_SHL_I_R` | `shl` | `IMM`, `REG` | `www` | n,rw | fc | 0 |
+| 70 | `F_SHL_R_R` | `shl` | `REG`, `REG` | `wwww` | r,rw | fc | 0 |
+| 71 | `F_SAR_I_R` | `sar` | `IMM`, `REG` | `www` | n,rw | fc | 0 |
+| 72 | `F_SAR_R_R` | `sar` | `REG`, `REG` | `wwww` | r,rw | fc | 0 |
+| 73 | `F_SHR_I_R` | `shr` | `IMM`, `REG` | `www` | n,rw | fc | 0 |
+| 74 | `F_SHR_R_R` | `shr` | `REG`, `REG` | `wwww` | r,rw | fc | 0 |
+| 75 | `F_CMP_I_R` | `cmp` | `IMM`, `REG` | `www` | n,r | fs | 0 |
+| 76 | `F_CMP_R_R` | `cmp` | `REG`, `REG` | `wwww` | r,r | fs | 0 |
+| 77 | `F_TEST_R_R` | `test` | `REG`, `REG` | `wwww` | r,r | fs | 0 |
+| 78 | `F_IMUL_R_R` | `imul` | `REG`, `REG` | `wwww` | r,rw | fc | 0 |
+| 79 | `F_IDIV_R` | `idiv` | `REG` | `ww` | r | fc | 5 |
+| 80 | `F_DIV_R` | `div` | `REG` | `ww` | r | fc | 5 |
+| 81 | `F_NEG_R` | `neg` | `REG` | `ww` | rw | fs | 0 |
+| 82 | `F_NOT_R` | `not` | `REG` | `ww` | rw | fn | 0 |
+| 83 | `F_INC_R` | `inc` | `REG` | `ww` | rw | fc | 0 |
+| 84 | `F_INC_D` | `inc` | `MEM` | `wwwwl` | rw | fc | 0 |
+| 85 | `F_DEC_R` | `dec` | `REG` | `ww` | rw | fc | 0 |
+| 86 | `F_DEC_D` | `dec` | `MEM` | `wwwwl` | rw | fc | 0 |
+| 87 | `F_XCHG_R_D` | `xchg` | `REG`, `MEM` | `wwwwwwl` | rw,rw | fn | 0 |
+| 88 | `F_SYSCALL` | `syscall` |  | `` |  | fb | -1 |
+| 89 | `F_CQO` | `cqo` |  | `` |  | fn | 1 |
+| 90 | `F_MOV_F_R` | `mov` | `FS`, `REG` | `www` | r,w | fn | 0 |
+| 91 | `F_CVTSI2SD_R_R` | `cvtsi2sd` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 92 | `F_DIVSD_R_R` | `divsd` | `REG`, `REG` | `wwww` | r,rw | fn | 0 |
+| 93 | `F_MULSD_R_R` | `mulsd` | `REG`, `REG` | `wwww` | r,rw | fn | 0 |
+| 94 | `F_ADDSD_R_R` | `addsd` | `REG`, `REG` | `wwww` | r,rw | fn | 0 |
+| 95 | `F_SUBSD_R_R` | `subsd` | `REG`, `REG` | `wwww` | r,rw | fn | 0 |
+| 96 | `F_UCOMISD_R_R` | `ucomisd` | `REG`, `REG` | `wwww` | r,r | fs | 0 |
+| 97 | `F_JMP_IND` | `jmp` | `IND` | `ww` | r | fb | 0 |
+| 98 | `F_JAE_L` | `jae` | `LBL` | `l` | n | fu | 0 |
+| 99 | `F_JP_L` | `jp` | `LBL` | `l` | n | fu | 0 |
+| 100 | `F_JBE_L` | `jbe` | `LBL` | `l` | n | fu | 0 |
+| 101 | `F_JA_L` | `ja` | `LBL` | `l` | n | fu | 0 |
+| 102 | `F_JNP_L` | `jnp` | `LBL` | `l` | n | fu | 0 |
+| 103 | `F_TEST_I_R` | `test` | `IMM`, `REG` | `www` | n,r | fs | 0 |
+| 104 | `F_OR_I_R` | `or` | `IMM`, `REG` | `www` | n,rw | fs | 0 |
+| 105 | `F_CMP_I_D` | `cmp` | `IMM`, `MEM` | `wwwwwl` | n,r | fs | 0 |
+| 106 | `F_XCHG_R_0` | `xchg` | `REG`, `MEM0` | `wwwwwwl` | rw,rw | fn | 0 |
+| 107 | `F_TEST_R_R_ANY` | `test` | `REG`, `REG` | `wwww` | r,r | fs | 0 |
+| 108 | `F_MOVSD_R_R` | `movsd` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 109 | `F_MOVSD_D_R` | `movsd` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 110 | `F_MOVSD_0_R` | `movsd` | `MEM0`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 111 | `F_MOVSD_R_D` | `movsd` | `REG`, `MEM` | `wwwwwwl` | r,w | fn | 0 |
+| 112 | `F_MOVSD_R_0` | `movsd` | `REG`, `MEM0` | `wwwwwwl` | r,w | fn | 0 |
+| 113 | `F_ADDSD_D_R` | `addsd` | `MEM`, `REG` | `wwwwlww` | r,rw | fn | 0 |
+| 114 | `F_ADDSD_0_R` | `addsd` | `MEM0`, `REG` | `wwwwlww` | r,rw | fn | 0 |
+| 115 | `F_SUBSD_D_R` | `subsd` | `MEM`, `REG` | `wwwwlww` | r,rw | fn | 0 |
+| 116 | `F_SUBSD_0_R` | `subsd` | `MEM0`, `REG` | `wwwwlww` | r,rw | fn | 0 |
+| 117 | `F_MULSD_D_R` | `mulsd` | `MEM`, `REG` | `wwwwlww` | r,rw | fn | 0 |
+| 118 | `F_MULSD_0_R` | `mulsd` | `MEM0`, `REG` | `wwwwlww` | r,rw | fn | 0 |
+| 119 | `F_DIVSD_D_R` | `divsd` | `MEM`, `REG` | `wwwwlww` | r,rw | fn | 0 |
+| 120 | `F_DIVSD_0_R` | `divsd` | `MEM0`, `REG` | `wwwwlww` | r,rw | fn | 0 |
+| 121 | `F_UCOMISD_D_R` | `ucomisd` | `MEM`, `REG` | `wwwwlww` | r,r | fs | 0 |
+| 122 | `F_UCOMISD_0_R` | `ucomisd` | `MEM0`, `REG` | `wwwwlww` | r,r | fs | 0 |
+| 123 | `F_CVTTSD2SI_R_R` | `cvttsd2si` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 124 | `F_SQRTSD_R_R` | `sqrtsd` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 125 | `F_PUSH_I` | `push` | `IMM` | `w` | n | fn | 16 |
+| 126 | `F_PUSH_M` | `push` | `MEM` | `wwwwl` | r | fn | 16 |
+| 127 | `F_RET_I` | `ret` | `IMM` | `w` | n | fb | -1 |
+| 128 | `F_CMP_M_R` | `cmp` | `MEM`, `REG` | `wwwwlww` | r,r | fs | 0 |
+| 129 | `F_MOVZWQ_M_R` | `movzwq` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 130 | `F_MOVSBQ_M_R` | `movsbq` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 131 | `F_MOVSWQ_M_R` | `movswq` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 132 | `F_MOVSLQ_M_R` | `movslq` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 133 | `F_MOVL_M_R` | `movl` | `MEM`, `REG` | `wwwwlww` | r,w | fn | 0 |
+| 134 | `F_MOVW_R_M` | `movw` | `REG`, `MEM` | `wwwwwwl` | r,w | fn | 0 |
+| 135 | `F_MOVL_R_M` | `movl` | `REG`, `MEM` | `wwwwwwl` | r,w | fn | 0 |
+| 136 | `F_MOVZWQ_R_R` | `movzwq` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 137 | `F_MOVSBQ_R_R` | `movsbq` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 138 | `F_MOVSWQ_R_R` | `movswq` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 139 | `F_MOVSLQ_R_R` | `movslq` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 140 | `F_MOVL_R_R` | `movl` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 141 | `F_BSWAPQ_R` | `bswapq` | `REG` | `ww` | rw | fn | 0 |
+| 142 | `F_BSWAPL_R` | `bswapl` | `REG` | `ww` | rw | fn | 0 |
+| 143 | `F_UD2` | `ud2` |  | `` |  | fb | -1 |
+| 144 | `F_ENDBR64` | `endbr64` |  | `` |  | fn | 0 |
+| 145 | `F_JO_L` | `jo` | `LBL` | `l` | n | fu | 0 |

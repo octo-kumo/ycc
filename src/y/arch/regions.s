@@ -49,9 +49,16 @@ y_region_more:
     mov 0(%r12), %rdx
     mov %rdx, 16(%rax)
 yrm_nohi:
+# Spilled chunks become ordinary GC chunks. Their free runs must fit
+# the collector's 4 MiB size table. Hand off before mapping an oversized
+# chunk (32 bytes of arena header), so the GC owns the large allocation
+# as a dedicated mapping. Explicit regions still decline the handoff.
+    cmp $4194272, %rbx
+    ja yrm_spill
     mov y_region+64(%rip), %rax
     cmp $33554432, %rax
     jb yrm_take
+yrm_spill:
     call y_region_spill
     test %rax, %rax
     jnz yam_noreg

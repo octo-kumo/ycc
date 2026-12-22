@@ -2,7 +2,7 @@
 // external nodes and types are supplied through its lowering context.
 def mq_string(s: str) -> str { "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" };
 def mq_node(kind: str, fields: str = "") -> str {
-    "normnode({ k: K." + kind + ", line: q.line, col: q.col" + fields + " })"
+    "normnode({ eid: 0, k: K." + kind + ", line: q.line, col: q.col" + fields + " })"
 };
 def mq_name(name: str) -> str { "q.prefix + " + mq_string(name) };
 def mq_leaf(kind: str, value: str) -> str { mq_node(kind, ", v: " + mq_string(value)) };

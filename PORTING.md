@@ -18,7 +18,7 @@ A compiler from immediately before the output rename needs an intermediate
 parser to read the new calls and newline separators. In a full checkout,
 run the following with a packed compiler from that revision. The script
 builds in a temporary directory using the previous sources from Git.
-CI runs this step automatically when needed.
+Current checkouts and CI build directly from the tracked C seed.
 
 ```sh
 mkdir -p _check bootstrap
@@ -28,6 +28,10 @@ make ycc
 ```
 
 ## Targets
+
+- `make clean-bootstrap-check` exports HEAD with `git archive`, builds `cycc`,
+  `ycc` and `ynew` offline and compares the packed executables. It needs Git,
+  tar, GNU make, GCC and libgc.so.1. It leaves `refs/` alone.
 
 - `make cycc` — GCC builds the seed. Needs `libgc.so.1` (Boehm GC); no Y
   executable is required. Build it at `-O1`: at `-O0` GCC keeps enough boxed

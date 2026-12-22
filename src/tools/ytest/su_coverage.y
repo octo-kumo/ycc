@@ -272,6 +272,7 @@ def expect_err_lit(l: str) -> bool {
 
 def scan_file(d: Diag, path: str) {
     let f = path[(yc.ROOT + "/src/y/").length:];
+    let backend = f in ["native.y", "linker.y", "emit_collections.y", "unit_io.y", "pack_codec.y"];
     let infmt = false;
     let ln = 0;
     foreach (l in yt.read(path).split("\n")) {
@@ -304,8 +305,8 @@ def scan_file(d: Diag, path: str) {
             } else if (f == "types.y" && l.contains("err = \"")) { site(d, f, ln, l, tmpl(l, l.index_of("= \"") + 2)); }
             else if (f == "types.y" && infmt && l.contains("{ \"")) { site(d, f, ln, l, tmpl(l, l.index_of("{ \"") + 2)); }
             else if (f == "types.y" && infmt && l[lead:].starts_with("\"")) { site(d, f, ln, l, tmpl(l, l.index_of("\""))); }
-            else if (f == "native.y" && l.contains("print(\"error: ")) { site(d, f, ln, l, tmpl(l, l.index_of("print(") + len("print("))); }
-            else if (f == "native.y" && l.contains("{ msg: \"") && !l.contains("{ msg: \"\"")) {
+            else if (backend && l.contains("print(\"error: ")) { site(d, f, ln, l, tmpl(l, l.index_of("print(") + len("print("))); }
+            else if (backend && l.contains("{ msg: \"") && !l.contains("{ msg: \"\"")) {
                 site(d, f, ln, l, tmpl(l, l.index_of("msg: ") + 5));
             } else if ((f == "ycc.y" || f == "build_settings.y") && (l.contains("print(\"error: ") || l.contains("print(\"ycc: "))) {
                 site(d, f, ln, l, tmpl(l, l.index_of("print(") + len("print(")));
@@ -352,7 +353,8 @@ def diagnostics() -> Diag {
         };
     };
     let y = yc.ROOT + "/src/y/";
-    foreach (n in ["lexer", "parser", "rename", "types", "native", "ycc", "build_settings", "pkg", "lint", "meta", "arch_x64", "tags", "labels",
+    foreach (n in ["lexer", "parser", "rename", "types", "native", "linker", "emit_collections", "unit_io", "pack_codec",
+                   "ycc", "build_settings", "pkg", "lint", "meta", "arch_x64", "tags", "labels",
                    "ir", "elf", "pe", "target", "asm", "enc64", "dwarf", "obfuscate", "seal", "obf_vm"]) {
         scan_file(d, y + n + ".y");
     };

@@ -60,7 +60,7 @@ let VM_WANT = "5 16 8\n";
 
 let FLOAT_SRC = "def mixf(a: float, b: float) -> float { a * b + a / b - 1.25 };\n" +
     "def quot(a: long, b: long) -> long { a / b };\n" +
-    "def conv(a: long, f: float) -> float { let x: float = a; x + f };\n" +
+    "def conv(a: long, f: float) -> float { let x = a as float; x + f };\n" +
     "def main() -> long { println(mixf(1.5, 2.5) as str + \" \" + quot(17, 5) as str + \" \" + conv(3, 0.5) as str); 0 };\n" +
     "let r = main();\n";
 let FLOAT_WANT = "3.100000 3 3.500000\n";

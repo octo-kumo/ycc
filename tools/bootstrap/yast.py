@@ -41,7 +41,8 @@ def exporter_source():
             f'import resolver from "{ROOT}/src/y/rename.y";',
             f'import nativelib from "{ROOT}/src/y/native.y";',
             f'import meta from "{ROOT}/src/y/meta.y";',
-            f'import checked from "{ROOT}/src/y/types.y";', 'import json;', 'import fs;', 'import io;',
+            f'import facts from "{ROOT}/src/y/checked.y";',
+            f'import checked from "{ROOT}/src/y/types.y";', 'import json;', 'import fs;', 'import io;', 'let cu = facts.checked_new(0);',
             'def quoted(s: str) -> str { "\\\"" + json.escape(s) + "\\\"" };']
 
     def encode(expr, typ):
@@ -96,7 +97,7 @@ def exporter_source():
                     return text[:len(text)-1] + ",\\\"members\\\":[" + join(ms, ",") + "]}";
                 };
                 if (n.k == K.convert && u.k == K.tstr) {
-                    let s = checked.unfold(checked.heap_type(n.e.line, n.e.col, n.e.k));
+                    let s = checked.unfold(facts.checked_type(cu, n.e));
                     if (s.k == K.tunion && checked.members(s).some((m) => m.k == K.tstr)) {
                         return text[:len(text)-1] + ",\\\"member\\\":true}";
                     };
@@ -106,7 +107,7 @@ def exporter_source():
         elif name in unions:
             arms = ',\n'.join(f'{part} v => dump_{part}(v)' for part in unions[name].split(' | '))
             if name == 'Node':
-                code.append(f'def dump_Node(v: Node) -> str {{ let text = match v {{ {arms} }}; text[:len(text)-1] + ",\\\"inferred\\\":" + dump_Type(checked.heap_type(v.line,v.col,v.k)) + "}}" }};')
+                code.append(f'def dump_Node(v: Node) -> str {{ let text = match v {{ {arms} }}; text[:len(text)-1] + ",\\\"inferred\\\":" + dump_Type(facts.checked_type(cu, v)) + "}}" }};')
             else:
                 code.append(f'def dump_{name}(v: {name}) -> str {{ match v {{ {arms} }} }};')
         else:
@@ -139,8 +140,11 @@ def exporter_source():
              'nativelib.unit_prep(ext);',
              'let stripped = nativelib.strip_ns(parsed, nr.imports) as Block;',
              'let tree = resolver.rename_program_x(stripped, ext.dfl, nr.origin.file, nr.origin.mods, nr.imports, ext.pkgs);',
-             'checked.heap_index_on();',
-             'let errors = checked.check_program(tree, ext.ext);',
+             'let numbered = facts.assign_eids(tree);',
+             'tree = numbered.ast;',
+             'let result = checked.check_unit(tree, ext.ext, numbered.max_eid);',
+             'cu = result.checked;',
+             'let errors = result.errors;',
              'if (len(errors) > 0) { foreach (e in errors) { eprint(e.msg); }; exit(1); };',
              'let root: Node = tree;',
              'print(dump_Node(root));']
