@@ -151,35 +151,142 @@ def y_str_tolong(s: str) -> long? {
     y_parse_int(s, -64)
 };
 
+// ── decimal to binary64, rounded once ────────────────────────────────────
+//
+// The decimal D * 10^e10 is compared exactly with the midpoint between two
+// neighbouring doubles. D keeps at most 800 digits: no midpoint has more
+// significant ones, so a nonzero tail only has to break a tie. Dividing the
+// common powers of two out leaves either side below 2^2800, that is 88 limbs
+// of 32 bits.
+
+// a = a * m + c, on n limbs (least significant first). The new limb count.
+def y_dec_muladd(a: [long; 96], n: long, m: long, c: long) -> long {
+    for i in 0..n {
+        let v = a[i] * m + c;
+        a[i] = v & 4294967295;
+        c = v >>> 32;
+    };
+    if (c != 0) { a[n] = c; n++; };
+    n
+};
+
+// a = a * 5^p5 * 2^p2.
+def y_dec_scale(a: [long; 96], n: long, p5: long, p2: long) -> long {
+    while (p5 >= 13) { n = y_dec_muladd(a, n, 1220703125, 0); p5 -= 13; };
+    while (p5 > 0) { n = y_dec_muladd(a, n, 5, 0); p5--; };
+    while (p2 >= 30) { n = y_dec_muladd(a, n, 1 << 30, 0); p2 -= 30; };
+    if (p2 > 0) { n = y_dec_muladd(a, n, 1 << p2, 0); };
+    n
+};
+
+// The sign of (the digits s[from:stop]) * 10^e10 less the midpoint between
+// the finite double with these bits and the next one up. `count` is how many
+// significant digits there are.
+def y_dec_cmp(s: str, from: long, stop: long, count: long, e10: long, bits: long) -> long {
+    let a: [long; 96] = [0; 96];
+    let na = 0;
+    let taken = 0;
+    let sticky = false;
+    for i in from..stop {
+        let c = s[i];
+        if (c >= 48 && c <= 57 && (taken > 0 || c != 48)) {
+            if (taken < 800) {
+                na = y_dec_muladd(a, na, 10, c - 48);
+                taken++;
+            } else if (c != 48) { sticky = true; break; };
+        };
+    };
+    e10 += count - taken;
+    let exp = bits >>> 52;
+    let m = bits & 4503599627370495;
+    if (exp == 0) { exp = 1; } else { m |= 1 << 52; };
+    // the midpoint is (2m + 1) * 2^(exp - 1076)
+    let b: [long; 96] = [0; 96];
+    m = 2 * m + 1;
+    b[0] = m & 4294967295;
+    b[1] = m >>> 32;
+    let nb = if (b[1] != 0) { 2 } else { 1 };
+    let e2 = e10 - (exp - 1076);
+    na = y_dec_scale(a, na, if (e10 > 0) { e10 } else { 0 }, if (e2 > 0) { e2 } else { 0 });
+    nb = y_dec_scale(b, nb, if (e10 < 0) { -e10 } else { 0 }, if (e2 < 0) { -e2 } else { 0 });
+    if (na != nb) { return if (na > nb) { 1 } else { -1 }; };
+    let i = na - 1;
+    while (i >= 0) {
+        if (a[i] != b[i]) { return if (a[i] > b[i]) { 1 } else { -1 }; };
+        i--;
+    };
+    if (sticky) { 1 } else { 0 }
+};
+
+// (the digits s[from:stop], where one byte may be a dot) * 10^e10, to the
+// nearest double, ties to even: infinity past the range, 0.0 below it. The
+// callers have checked the spelling and keep e10 far from overflow.
+def y_decimal(s: str, from: long, stop: long, e10: long) -> float {
+    let mant = 0;
+    let count = 0;
+    let kept = 0;
+    let dot = false;
+    for i in from..stop {
+        let c = s[i];
+        if (c == 46) { dot = true; }
+        else {
+            if (dot) { e10--; };
+            if (count > 0 || c != 48) {
+                count++;
+                if (kept < 18) { mant = mant * 10 + (c - 48); kept++; };
+            };
+        };
+    };
+    if (count == 0 || e10 + count < -323) { return 0.0; };
+    if (e10 + count > 309) { return y_bits_float(9218868437227405312); };
+    let x = mant as float;
+    let e = e10 + count - kept;
+    // Both operands exactly representable: one operation, one rounding.
+    let exact = kept == count && mant <= 9007199254740992 && e >= -22 && e <= 22;
+    while (e >= 22) { x *= 1e22; e -= 22; };
+    while (e <= -22) { x /= 1e22; e += 22; };
+    let scale = 1.0;
+    let steps = if (e < 0) { -e } else { e };
+    for _ in 0..steps { scale *= 10.0; };
+    if (e < 0) { x /= scale; } else { x *= scale; };
+    if (exact) { return x; };
+    // x is within a few units in the last place: walk to the right one.
+    let bits = y_float_bits(x);
+    let top = 9218868437227405311;          // the largest finite double
+    if (bits > top) { bits = top; };
+    while (bits <= top) {
+        let d = y_dec_cmp(s, from, stop, count, e10, bits);
+        if (d < 0 || (d == 0 && (bits & 1) == 0)) { break; };
+        bits++;
+    };
+    while (bits > 0) {
+        let d = y_dec_cmp(s, from, stop, count, e10, bits - 1);
+        if (d > 0 || (d == 0 && (bits & 1) == 0)) { break; };
+        bits--;
+    };
+    y_bits_float(bits)
+};
+
 // Decimal integer or fraction, with at least one digit and no exponent.
 def y_str_tofloat(s: str) -> float? {
     let n = len(s);
     let i = y_skip_space(s, 0);
     let neg = i < n && s[i] == '-';
-    if (neg || (i < n && s[i] == '+')) { i = i + 1; };
-    let acc = 0.0;
-    let scale = 0.1;
+    if (neg || (i < n && s[i] == '+')) { i++; };
+    let from = i;
     let dot = false;
     let digits = 0;
-    let go = true;
-    while (i < n && go) {
-        let c = byte_at(s, i);
-        if (c >= 48 && c <= 57) {
-            if (dot) {
-                acc = acc + ((c - 48) as float) * scale;
-                scale = scale * 0.1;
-            } else {
-                acc = acc * 10.0 + ((c - 48) as float);
-            };
-            digits = digits + 1;
-            i = i + 1;
-        } else if (c == 46 && !dot) {
-            dot = true;
-            i = i + 1;
-        } else { go = false; };
+    while (i < n) {
+        let c = s[i];
+        if (c >= 48 && c <= 57) { digits++; }
+        else if (c == 46 && !dot) { dot = true; }
+        else { break; };
+        i++;
     };
-    if (digits == 0 || y_skip_space(s, i) != n || (y_float_bits(acc) >>> 52) == 2047) { return none; };
-    if (neg) { some(-acc) } else { some(acc) }
+    if (digits == 0 || y_skip_space(s, i) != n) { return none; };
+    let x = y_decimal(s, from, i, 0);
+    if ((y_float_bits(x) >>> 52) == 2047) { return none; };
+    if (neg) { some(-x) } else { some(x) }
 };
 
 ndef trunc_to_long(x: float) -> long = "y_to_int";

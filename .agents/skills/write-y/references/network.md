@@ -27,4 +27,4 @@ if len(argv()) == 2 { println(fetch(argv()[1])) }
 ## Streams
 
 - `net.connect(host,port,timeout: 5)` (IPv4, seconds), `net.listen(port)` (all interfaces), `net.accept(listener)`, `ipc.connect(path)` (local socket) → net.Connected | io.Err. Own .value, `defer net.close(s);`. `net.reader(s)`, `net.writer(s)` borrow. `net.wait_readable(s,ms)` → net.Ready (.value bool) | io.Err. `net.serve(port,handler)` loans each socket sequentially, false stops.
-- `tls.connect(host,443)` → tls.Connected | io.Err. Use `tls.reader(c)`, `tls.writer(c)`, `tls.close(c)`. `crypto.hex(crypto.sha256(data))` takes bytes. `crypto.random_bytes(n)` → crypto.Bytes | crypto.Failure.
+- `tls.connect(host,443)` → tls.Connected | io.Err. Use `tls.reader(c)`, `tls.writer(c)`, `tls.close(c)`. Certificates are checked against the system roots, including key usage and name constraints, not revocation. `crypto.hex(crypto.sha256(data))` takes bytes. `crypto.random_bytes(n)` → crypto.Bytes | crypto.Failure.

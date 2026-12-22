@@ -10,9 +10,13 @@
 // good when some path leads from that certificate to a trust anchor
 // (the system bundle, or anchors of the caller's), each certificate
 // signed by the next (RSA PKCS #1 v1.5 or ECDSA on P-256/P-384, SHA-2),
-// each in its validity period, each issuer a CA; and the first one names
-// the host (its subjectAltName DNS names, `*.` matching one label).
-// Not checked: revocation, name constraints, policies, key usage.
+// each in its validity period; and the first one names the host (its
+// subjectAltName DNS names, `*.` matching one label) and may serve TLS (key
+// usage, extended key usage). Each issuer is a CA that may sign certificates
+// for this purpose, at this depth, and for the names below it (basic
+// constraints, key usage, extended key usage, name constraints). An extension
+// marked critical that is not understood refuses its certificate.
+// Not checked: revocation, policies.
 import crypto;
 import fs;
 import io;
@@ -149,7 +153,26 @@ type Cert = {
     ok: bool, der: [byte], tbs: [byte], sig_alg: str, sig: [byte],
     issuer: [byte], subject: [byte], not_before: long, not_after: long,
     key_alg: str, key_curve: str, key: [byte], is_ca: bool, dns: [str],
-    ips: [[byte]]
+    ips: [[byte]], ext: Ext
+};
+
+// A GeneralName: its context tag (0x82 dNSName, 0x87 iPAddress, 0xa4
+// directoryName, ...) and contents.
+type Name = { tag: long, value: [byte] };
+
+// The extensions that limit what a certificate is good for. path_len is -1
+// for no limit; usage is keyUsage's first byte (0x80 digitalSignature ...
+// 0x04 keyCertSign), -1 when absent; server is false when extKeyUsage is
+// there without serverAuth; refused names a critical extension that is
+// unknown, or one that is malformed.
+type Ext = {
+    seen: [str], basic: bool, ca: bool, path_len: long, usage: long, server: bool,
+    names: [Name], permitted: [Name], excluded: [Name], refused: str
+};
+
+def no_ext() -> Ext {
+    { seen: [], basic: false, ca: false, path_len: -1, usage: -1, server: true,
+        names: [], permitted: [], excluded: [], refused: "" }
 };
 
 let OID_RSA = "2a864886f70d010101";
@@ -161,8 +184,93 @@ def bad_cert(der: [byte]) -> Cert {
     {
         ok: false, der: der, tbs: [], sig_alg: "", sig: [], issuer: [], subject: [],
         not_before: 0, not_after: -1, key_alg: "", key_curve: "", key: [], is_ca: false, dns: [],
-        ips: []
+        ips: [], ext: no_ext()
     }
+};
+
+// NameConstraints' GeneralSubtrees; false when malformed. A minimum or a
+// maximum (RFC 5280 allows neither) counts as malformed.
+def read_subtrees(b: [byte], e: Tlv, out: [Name]) -> bool {
+    foreach (tree in kids(b, e)) {
+        let parts = kids(b, tree);
+        if (tree.tag != 0x30 || len(parts) != 1) { return false; };
+        let size = parts[0].end - parts[0].at;
+        if (parts[0].tag == 0x87 && size != 8 && size != 32) { return false; };
+        out += { tag: parts[0].tag, value: content(b, parts[0]) };
+    };
+    true
+};
+
+// Extension id's value into x; false when it is not one of these.
+def read_ext(b: [byte], id: str, val: Tlv, x: Ext) -> bool {
+    let inner = tlv(b, val.at, val.end);
+    let ok = inner.end == val.end;
+    if (id == "551d13") {                       // basicConstraints
+        let bc = kids(b, inner);
+        ok = ok && inner.tag == 0x30;
+        x.basic = true;
+        let i = 0;
+        if (len(bc) > 0 && bc[0].tag == 0x01) {
+            x.ca = bc[0].end > bc[0].at && b[bc[0].at] != 0;
+            i = 1;
+        };
+        if (i < len(bc)) {
+            let size = bc[i].end - bc[i].at;
+            ok = ok && bc[i].tag == 0x02 && size > 0 && b[bc[i].at] < 128;
+            // more than one byte is a limit no path here can reach
+            x.path_len = 1 << 30;
+            if (size == 1) { x.path_len = b[bc[i].at]; };
+        };
+    } else if (id == "551d0f") {                // keyUsage
+        ok = ok && inner.tag == 0x03 && inner.end - inner.at >= 1;
+        x.usage = 0;
+        if (ok && inner.end - inner.at >= 2) { x.usage = b[inner.at + 1]; };
+    } else if (id == "551d25") {                // extKeyUsage
+        ok = ok && inner.tag == 0x30;
+        x.server = false;
+        foreach (k in kids(b, inner)) {
+            let use = crypto.hex(content(b, k));
+            // serverAuth, anyExtendedKeyUsage
+            if (use == "2b06010505070301" || use == "551d2500") { x.server = true; };
+        };
+    } else if (id == "551d11") {                // subjectAltName
+        ok = ok && inner.tag == 0x30;
+        foreach (gn in kids(b, inner)) { x.names += { tag: gn.tag, value: content(b, gn) }; };
+    } else if (id == "551d1e") {                // nameConstraints
+        ok = ok && inner.tag == 0x30;
+        foreach (part in kids(b, inner)) {
+            if (part.tag == 0xa0) { ok = ok && read_subtrees(b, part, x.permitted); }
+            else if (part.tag == 0xa1) { ok = ok && read_subtrees(b, part, x.excluded); }
+            else { ok = false; };
+        };
+    } else if (id != "551d20") {
+        // certificatePolicies, the one let through, limits nothing unless a
+        // policy is asked for
+        return false;
+    };
+    if (!ok) { x.refused = id; };
+    true
+};
+
+// Every extension of the [3] element e.
+def read_exts(b: [byte], e: Tlv) -> Ext {
+    let x = no_ext();
+    let exts = kids(b, e);
+    if (len(exts) != 1 || exts[0].tag != 0x30) { x.refused = "extensions"; return x; };
+    foreach (ext in kids(b, exts[0])) {
+        let ek = kids(b, ext);
+        let n = len(ek);
+        if (n < 2 || n > 3 || ek[0].tag != 0x06 || ek[n - 1].tag != 0x04 || (n == 3 && ek[1].tag != 0x01)) {
+            x.refused = "extensions";
+            return x;
+        };
+        let id = crypto.hex(content(b, ek[0]));
+        let critical = n == 3 && ek[1].end > ek[1].at && b[ek[1].at] != 0;
+        if (id in x.seen) { x.refused = id; };  // at most one of each
+        x.seen += id;
+        if (!read_ext(b, id, ek[n - 1], x) && critical) { x.refused = id; };
+    };
+    x
 };
 
 // The certificate whose DER is b; ok false when it is malformed.
@@ -188,45 +296,26 @@ def parse_cert(b: [byte]) -> Cert {
     if (len(ka) > 1 && ka[1].tag == 0x06) { curve = crypto.hex(content(b, ka[1])); };
     let keybits = content(b, spki[1]);
     if (len(keybits) < 1) { return bad_cert(b); };
-    let is_ca = false;
+    // the algorithm inside the signed part is the one it is signed with
+    if (!crypto.bytes_eq(element(b, t[i + 1]), element(b, parts[1]))) { return bad_cert(b); };
+    let ext = no_ext();
+    for j in i + 6..len(t) {
+        if (t[j].tag == 0xa3) { ext = read_exts(b, t[j]); };
+    };
     let dns: [str] = [];
     let ips: [[byte]] = [];
-    let j = i + 6;
-    while (j < len(t)) {
-        if (t[j].tag == 0xa3) {
-            let exts = kids(b, t[j]);
-            if (len(exts) == 1 && exts[0].tag == 0x30) {
-                foreach (ext in kids(b, exts[0])) {
-                    let ek = kids(b, ext);
-                    if (len(ek) >= 2 && ek[0].tag == 0x06) {
-                        let id = crypto.hex(content(b, ek[0]));
-                        let val = ek[len(ek) - 1];
-                        if (val.tag == 0x04) {
-                            let inner = tlv(b, val.at, val.end);
-                            if (id == "551d13" && inner.tag == 0x30) {
-                                let bc = kids(b, inner);
-                                if (len(bc) > 0 && bc[0].tag == 0x01 && bc[0].end > bc[0].at && b[bc[0].at] != 0) { is_ca = true; };
-                            } else if (id == "551d11" && inner.tag == 0x30) {
-                                foreach (gn in kids(b, inner)) {
-                                    if (gn.tag == 0x82) { dns += from_bytes(content(b, gn)); }
-                                    // GeneralName 7 is iPAddress: 4 bytes for
-                                    // IPv4, 16 for IPv6 (RFC 5280 4.2.1.6).
-                                    else if (gn.tag == 0x87) { ips += content(b, gn); };
-                                };
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        j = j + 1;
+    foreach (n in ext.names) {
+        if (n.tag == 0x82) { dns += from_bytes(n.value); }
+        // GeneralName 7 is iPAddress: 4 bytes for IPv4, 16 for IPv6 (RFC
+        // 5280 4.2.1.6).
+        else if (n.tag == 0x87) { ips += n.value; };
     };
     {
         ok: true, der: b, tbs: element(b, parts[0]), sig_alg: crypto.hex(content(b, sa[0])),
         sig: sigbits[1:len(sigbits)], issuer: element(b, t[i + 2]), subject: element(b, t[i + 4]),
         not_before: asn1_time(b, validity[0]), not_after: asn1_time(b, validity[1]),
         key_alg: crypto.hex(content(b, ka[0])), key_curve: curve, key: keybits[1:len(keybits)],
-        is_ca: is_ca, dns: dns, ips: ips
+        is_ca: ext.ca, dns: dns, ips: ips, ext: ext
     }
 };
 
@@ -416,20 +505,133 @@ def names_host(c: Cert, host: str) -> bool {
     ok
 };
 
-// "" when cur leads to a trust anchor through pool: an anchor or a CA of
-// pool that is cur's issuer, in its period and with a good signature on
-// cur, then on from there (depth: certificates so far).
-def path_from(cur: Cert, pool: [Cert], anchors: [Cert], now: long, depth: long) -> str {
-    foreach (a in anchors) {
-        if (crypto.bytes_eq(a.subject, cur.issuer) && in_period(a, now) && signed_by(cur, a)) { return ""; };
-    };
-    if (depth >= 8) { return "the chain is too long"; };
-    foreach (c in pool) {
-        if (c.is_ca && crypto.bytes_eq(c.subject, cur.issuer) && !crypto.bytes_eq(c.der, cur.der) && in_period(c, now) && signed_by(cur, c)) {
-            if (path_from(c, pool, anchors, now, depth + 1) == "") { return ""; };
+// ── what an issuer may sign ──────────────────────────────────────────────
+
+// A distinguished name (the DER of its SEQUENCE) as one comparable string per
+// attribute: string type, case and repeated spaces do not tell names apart
+// (RFC 5280 7.1).
+def dn_parts(der: [byte]) -> [str] {
+    let out: [str] = [];
+    foreach (rdn in kids(der, tlv(der, 0, len(der)))) {
+        foreach (atv in kids(der, rdn)) {
+            let kv = kids(der, atv);
+            if (len(kv) == 2) {
+                let words = from_bytes(content(der, kv[1])).lower().split(" ").filter((w) => len(w) > 0);
+                out += crypto.hex(content(der, kv[0])) + "=" + join(words, " ");
+            } else { out += "?"; };
         };
     };
-    "certificate signed by an unknown authority"
+    out
+};
+
+// host is the constraint or below it. A leading dot asks for below only.
+def dns_within(host: str, limit: str) -> bool {
+    if (limit == "" || host == limit) { return true; };
+    let tail = if (limit[0] == '.') { limit } else { "." + limit };
+    len(host) > len(tail) && host.ends_with(tail)
+};
+
+// Name n is in the subtree `limit` (of the same kind). `excluded` says which
+// way to err: a wildcard covers every name one label down, so it meets an
+// excluded subtree that starts there.
+def name_within(n: Name, limit: Name, excluded: bool) -> bool {
+    if (n.tag == 0x82) {
+        let host = from_bytes(n.value).lower();
+        let l = from_bytes(limit.value).lower();
+        if (dns_within(host, l)) { return true; };
+        if (!excluded || !host.starts_with("*.")) { return false; };
+        let bare = if (l[0] == '.') { l[1:] } else { l };
+        let dot = index_of(bare, ".");
+        return dot >= 0 && bare[dot:] == host[1:];
+    };
+    if (n.tag == 0x87) {
+        let size = len(n.value);
+        if (len(limit.value) != 2 * size) { return false; };
+        for i in 0..size {
+            let mask = limit.value[size + i];
+            if ((n.value[i] & mask) != (limit.value[i] & mask)) { return false; };
+        };
+        return true;
+    };
+    if (n.tag == 0xa4) {
+        let name = dn_parts(n.value);
+        let head = dn_parts(limit.value);
+        return len(head) <= len(name) && name[0:len(head)] == head;
+    };
+    excluded                                    // a kind not understood
+};
+
+// Certificate c breaks no name constraint of the issuer extensions x.
+def names_allowed(c: Cert, x: Ext) -> bool {
+    if (len(x.permitted) == 0 && len(x.excluded) == 0) { return true; };
+    let names = c.ext.names[:];
+    if (len(kids(c.subject, tlv(c.subject, 0, len(c.subject)))) > 0) { names += { tag: 0xa4, value: c.subject }; };
+    foreach (n in names) {
+        foreach (e in x.excluded) {
+            if (e.tag == n.tag && name_within(n, e, true)) { return false; };
+        };
+        let limited = false;
+        let inside = false;
+        foreach (p in x.permitted) {
+            if (p.tag == n.tag) {
+                limited = true;
+                if (name_within(n, p, false)) { inside = true; };
+            };
+        };
+        if (limited && !inside) { return false; };
+    };
+    true
+};
+
+// Why `by` may not issue the last certificate of path (the leaf first), "" when
+// it may. The signature is checked apart.
+def issuer_refused(by: Cert, path: [Cert], anchor: bool) -> str {
+    let x = by.ext;
+    if (x.refused != "") { return "an issuer has a critical or malformed extension that is not supported"; };
+    // a trust anchor may predate basicConstraints
+    if (!x.ca && (x.basic || !anchor)) { return "an issuer is not a certificate authority"; };
+    if (x.usage >= 0 && (x.usage & 4) == 0) { return "an issuer may not sign certificates"; };
+    if (!x.server) { return "an issuer may not sign for TLS servers"; };
+    let below = 0;
+    for i in 0..len(path) {
+        // a CA's certificate for itself (a key change) neither counts nor is limited
+        if (i == 0 || !crypto.bytes_eq(path[i].subject, path[i].issuer)) {
+            if (i > 0) { below++; };
+            if (!names_allowed(path[i], x)) { return "a name is outside an issuer's name constraints"; };
+        };
+    };
+    if (x.path_len >= 0 && below > x.path_len) { return "the chain is longer than an issuer allows"; };
+    ""
+};
+
+// A path search. At most MAX_CHECKS signatures are checked: certificates that
+// all sign each other would otherwise make it try every order.
+const MAX_CHECKS = 100;
+const MAX_DEPTH = 8;
+type Search = { pool: [Cert], anchors: [Cert], now: long, checks: long, why: str };
+
+// "" when the last certificate of path (the leaf first) leads to a trust
+// anchor: an anchor, or a certificate of the pool, that is its issuer, in its
+// period, allowed to issue the path and with a good signature on it; then on
+// from there.
+def path_from(s: Search, path: [Cert]) -> str {
+    let cur = path[len(path) - 1];
+    foreach (anchor in [true, false]) {
+        let group = if (anchor) { s.anchors } else { s.pool };
+        if (!anchor && len(path) >= MAX_DEPTH) { return "the chain is too long"; };
+        foreach (c in group) {
+            if (!crypto.bytes_eq(c.subject, cur.issuer) || !in_period(c, s.now)) { continue; };
+            // the same authority twice only lengthens a path
+            if (!anchor && path.some((p) => crypto.bytes_eq(p.subject, c.subject) && crypto.bytes_eq(p.key, c.key))) { continue; };
+            let why = issuer_refused(c, path, anchor);
+            if (why != "") { s.why = why; continue; };
+            if (s.checks >= MAX_CHECKS) { return "the chain is too complex"; };
+            s.checks++;
+            if (!signed_by(cur, c)) { continue; };
+            if (anchor || path_from(s, path + [c]) == "") { return ""; };
+        };
+    };
+    if (s.why != "") { s.why } else { "certificate signed by an unknown authority" }
 };
 
 // "" when chain (DER, the server's certificate first) is good for host at
@@ -440,6 +642,9 @@ def verify_chain_with(chain: [[byte]], host: str, now: long, anchors: [Cert]) ->
     if (!leaf.ok) { return "malformed certificate"; };
     if (!in_period(leaf, now)) { return "certificate has expired or is not yet valid"; };
     if (!names_host(leaf, host)) { return "certificate is not valid for " + host; };
+    if (leaf.ext.refused != "") { return "certificate has a critical or malformed extension that is not supported"; };
+    // digitalSignature, keyEncipherment or keyAgreement
+    if (!leaf.ext.server || (leaf.ext.usage >= 0 && (leaf.ext.usage & 0xa8) == 0)) { return "certificate is not for a TLS server"; };
     foreach (a in anchors) {
         if (crypto.bytes_eq(a.der, leaf.der)) { return ""; };
     };
@@ -450,7 +655,7 @@ def verify_chain_with(chain: [[byte]], host: str, now: long, anchors: [Cert]) ->
         if (c.ok) { pool += c; };
         i = i + 1;
     };
-    path_from(leaf, pool, anchors, now, 1)
+    path_from({ pool: pool, anchors: anchors, now: now, checks: 0, why: "" }, [leaf])
 };
 
 // verify_chain_with the system's trust anchors.
@@ -458,4 +663,4 @@ def verify_chain(chain: [[byte]], host: str, now: long) -> str {
     verify_chain_with(chain, host, now, system_roots())
 };
 
-export { parse_cert, pem_certs, b64_decode, verify_chain, verify_chain_with, anchors_pem, system_roots, verify_signed, name_matches, days_from_civil };
+export { Cert, parse_cert, names_host, pem_certs, b64_decode, verify_chain, verify_chain_with, anchors_pem, system_roots, verify_signed, name_matches, days_from_civil };

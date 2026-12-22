@@ -263,11 +263,10 @@ def body() {
         yt.skip("GNU as on --emit=asm -g", "binutils not installed");
     };
     // An integer literal is emitted as its value, so an --emit=asm listing says what the
-    // program runs: one wider than 64 bits (which runs as its low 64 bits) was
-    // once written out as itself, which GNU as cannot read. Hex and binary keep
-    // their value, including one that wraps (0xFFFFFFFFFFFFFFFF runs as -1).
+    // program runs: a u64 past the longs is its 64 bits as a signed number,
+    // which GNU as can read, and so is a hex pattern (0xFFFFFFFFFFFFFFFF is -1).
     if (yt.have("as")) {
-        yt.write(D + "/lit.y", "println(0xff, 0b1010, 255, -7, 4294967296, 0xFFFFFFFFFFFFFFFF, 18446744073709551616, 99999999999999999999999);\n");
+        yt.write(D + "/lit.y", "println(0xff, 0b1010, 255, -7, 4294967296, 0xFFFFFFFFFFFFFFFF, 18446744073709551615, 9223372036854775808);\n");
         let ls = tool([yc.YCC, "--emit=asm", D + "/lit.y"]);
         let wide = false;
         foreach (l in ls.out.split("\n")) {
@@ -282,10 +281,10 @@ def body() {
         yt.write(D + "/lit.s", ls.out);
         let as_ = tool(["as", "-o", D + "/lit.o", D + "/lit.s"]);
         let lb = build(yc.YCC, [], "lit.bin", "lit.y");
-        // 255 10 255 -7 4294967296 -1 0 200376420520689663, with no separator
+        // 255 10 255 -7 4294967296 -1 18446744073709551615 9223372036854775808, with no separator
         let run = if (lb.code == 0) { yc.run_bin(D + "/lit.bin", [], "", 10).out } else { "" };
         yt.check("-S emits a literal as its value, and GNU as assembles it",
-            ls.code == 0 && !wide && as_.code == 0 && run == "25510255-74294967296-10200376420520689663\n",
+            ls.code == 0 && !wide && as_.code == 0 && run == "25510255-74294967296-1184467440737095516159223372036854775808\n",
             "run '" + run + "' " + yt.clip(ls.err + as_.err, 300));
     } else {
         yt.skip("-S emits a literal as its value", "binutils not installed");

@@ -94,5 +94,5 @@ match address("8080") {
 
 ## Numeric choices
 
-- `long` wraps, division truncates toward zero, `%` follows dividend, `mod(i, n)` follows divisor. `0xff`, `0o755`, `0b11`, `42n` (bigint), `1.5e3`. `i8/u8` through `i64/u64`, `byte` = `u8`. Narrow arithmetic promotes to long, compound stores wrap. `>>` sign-fills even u64, `>>>` zero-fills. Use builtins `abs`, `min`, `max`, `clamp(x, lo, hi)`.
+- `long` wraps, division truncates toward zero, `%` follows dividend, `mod(i, n)` follows divisor. `0xff`, `0o755`, `0b11`, `42n` (bigint), `1.5e3`. A decimal literal from 2^63 to 2^64-1 is `u64`; wider than 64 bits is an error. `i8/u8` through `i64/u64`, `byte` = `u8`. Narrow arithmetic promotes to long, compound stores wrap. `>>` sign-fills even u64, `>>>` zero-fills. Use builtins `abs`, `min`, `max`, `clamp(x, lo, hi)`.
 - Implicit numeric conversions are lossless. `300 as byte` → 44, `300 to byte` → none. Use `n as float` to accept rounding, `n to float` for exactness. Text parses the whole trimmed decimal, no suffixes, radix or exponent. `v as str` formats. For unions `v to T` probes, `v as T` asserts (except formatting to str). Register exact custom checks with module-level `convert S to T = parse;` for a function `(S) -> T?`.

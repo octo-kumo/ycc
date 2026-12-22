@@ -26,6 +26,7 @@ def examples() -> [yt.Case] {
 // Inputs both copies must refuse; anything else in test/y/audit is parity.
 let REJECT = [
     "t04_unterminated_str.y",
+    "t03_int_overflow.y",     // a literal wider than 64 bits is a compile-time rejection
     "t22_map_missing_key.y",  // a missing dynamic key is a compile-time rejection
     "t50_cons_nonarr.y",      // '::' needs an array on the right (static)
     "t62_chained_idx.y",      // chained index into a non-array stays a static error

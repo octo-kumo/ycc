@@ -181,112 +181,30 @@ def as_long(v: Val) -> long? {
     none
 };
 
-def power(base: bigint, n: long) -> bigint {
-    let value = 1n;
-    while (n > 0) {
-        if ((n & 1) != 0) { value = value * base; };
-        n >>= 1;
-        if (n > 0) { base = base * base; };
-    };
-    value
-};
-
-// With more than 53 bits of precision, convert the decimal as an exact
-// rational. No binary64 rounding boundary has 800 significant decimal
-// digits (even the smallest step is 2^-1075). Beyond that only whether
-// the tail is nonzero matters. This bounds the cost even for big inputs.
-def rounded_float(s: str, exponent: long) -> float? {
-    let numerator = 0n;
-    let count = 0;
-    let sticky = false;
-    for i in 0..len(s) {
-        let c = s[i];
-        if (c == 69 || c == 101) { break; };
-        if (c >= 48 && c <= 57 && (count > 0 || c != 48)) {
-            if (count < 800) {
-                numerator = numerator * 10n + (c - 48);
-                count++;
-            } else if (c != 48) { sticky = true; break; };
-        };
-    };
-    let denominator = 1n;
-    let exp10 = exponent + 1 - count;
-    if (exp10 > 0) { numerator = numerator * power(10n, exp10); }
-    else if (exp10 < 0) { denominator = power(10n, -exp10); };
-    // A lower bound on the binary exponent, leaving a guard bit, but
-    // never below half a subnormal. The quotient fits in a signed long.
-    let exp2 = exponent * 3322 / 1000 - 55;
-    if (exp2 < -1075) { exp2 = -1075; };
-    if (exp2 > 0) { denominator = denominator * power(2n, exp2); }
-    else if (exp2 < 0) { numerator = numerator * power(2n, -exp2); };
-    let q = ((numerator / denominator) to long)!;
-    sticky = sticky || numerator != denominator * q;
-    while (q >= 18014398509481984) {
-        sticky = sticky || (q & 1) != 0;
-        q >>= 1;
-        exp2++;
-    };
-    let up = (q & 1) != 0 && (sticky || (q & 2) != 0);
-    q >>= 1;
-    exp2++;
-    if (up) { q++; };
-    if (q == 0 || exp2 > 971 || (exp2 == 971 && q == 9007199254740992)) { return none; };
-    let value = q as float;
-    // Exact power-of-two scaling, including the last subnormal step.
-    while (exp2 < -32) { value /= 4294967296.0; exp2 += 32; };
-    while (exp2 > 32) { value *= 4294967296.0; exp2 -= 32; };
-    if (exp2 < 0) { value /= (1 << -exp2) as float; } else { value *= (1 << exp2) as float; };
-    some(value)
-};
+// The runtime's correctly rounded decimal conversion (rt.y).
+ndef y_decimal(s: str, from: long, stop: long, e10: long) -> float = "y_decimal";
 
 def decimal_float(s: str) -> float? {
     let neg = s[0] == 45;
-    let i = if (neg) { 1 } else { 0 };
-    let dot = false;
+    let from = if (neg) { 1 } else { 0 };
+    let stop = from;
+    let zero = true;
+    while (stop < len(s) && s[stop] != 69 && s[stop] != 101) {
+        if (s[stop] >= 49 && s[stop] <= 57) { zero = false; };
+        stop++;
+    };
     let exponent = 0;
-    let count = 0;
-    let mant = 0;
-    while (i < len(s)) {
-        let c = s[i];
-        if (c == 69 || c == 101) { break; };
-        if (c == 46) { dot = true; }
-        else {
-            if (dot) { exponent--; };
-            if (c != 48 || count > 0) {
-                if (count < 16) { mant = mant * 10 + (c - 48); };
-                count++;
-            };
-        };
-        i++;
-    };
-    if (count == 0) {
-        if (neg) { return some(-1.0 * 0.0); };
-        return some(0.0);
-    };
-    if (i < len(s)) {
-        i++;
+    if (stop < len(s) && !zero) {
+        let i = stop + 1;
         let minus = s[i] == 45;
         if (minus || s[i] == 43) { i++; };
-        let e = 0;
-        while (i < len(s) && e <= len(s) + 324) { e = e * 10 + (s[i] - 48); i++; };
-        if (minus) { exponent -= e; } else { exponent += e; };
+        // Past this the digits cannot bring the value back into range.
+        while (i < len(s) && exponent <= len(s) + 324) { exponent = exponent * 10 + (s[i] - 48); i++; };
+        if (minus) { exponent = -exponent; };
     };
-    let scientific = exponent + count - 1;
-    if (scientific > 308 || scientific < -324) { return none; };
-    let value = 0.0;
-    // Both operands exactly representable: one floating operation, one rounding.
-    if (count <= 16 && mant <= 9007199254740992 && exponent >= -22 && exponent <= 22) {
-        let scale = 1.0;
-        let steps = if (exponent < 0) { -exponent } else { exponent };
-        for _ in 0..steps { scale *= 10.0; };
-        value = mant as float;
-        if (exponent < 0) { value /= scale; } else { value *= scale; };
-    } else {
-        let rounded = rounded_float(s, scientific);
-        if (rounded == none) { return none; };
-        value = rounded!;
-    };
-    if (neg) { value = -value; };
+    let value = y_decimal(s, from, stop, exponent);
+    if (!zero && (value == 0.0 || value * 0.5 == value)) { return none; };
+    if (neg) { value = -1.0 * value; };
     some(value)
 };
 

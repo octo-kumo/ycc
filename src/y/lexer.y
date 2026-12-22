@@ -87,6 +87,39 @@ def lex_int_value(txt: str, radix: long) -> long {
     v
 };
 
+// What an integer literal's text can be: 0 a long, 1 only a u64 (a decimal
+// from 2^63 to 2^64 - 1), 2 wider than 64 bits. A radix literal spells the
+// bits themselves, so any pattern of at most 64 of them is a long.
+def int_lit_class(s: str) -> long {
+    let radix = radix_of(s);
+    let v = 0;
+    if (radix != 0) {
+        let bits = if (radix == 16) { 4 } else if (radix == 8) { 3 } else { 1 };
+        for i in 2..len(s) {
+            if (s[i] != '_') {
+                if ((v >>> (64 - bits)) != 0) { return 2; };
+                v = (v << bits) | lex_digit_val(s[i]);
+            };
+        };
+        return 0;
+    };
+    foreach (c in s) {
+        if (c != '_') {
+            let d = c - '0';
+            // 2^64 - 1 = 1844674407370955161 * 10 + 5
+            if (v < 0 || v > 1844674407370955161 || (v == 1844674407370955161 && d > 5)) { return 2; };
+            v = v * 10 + d;
+        };
+    };
+    if (v < 0) { 1 } else { 0 }
+};
+
+// The value of a `b`-suffixed literal's digits, -1 when it is no byte.
+def lex_byte_value(txt: str, radix: long) -> long {
+    let v = lex_int_value(txt, radix);
+    if (int_lit_class(txt) != 0 || v < 0 || v > 255) { -1 } else { v }
+};
+
 // A space, tab, newline or carriage return.
 def is_blank_byte(c: byte) -> bool {
     c == ' ' || c == '\t' || c == '\n' || c == '\r'
@@ -604,8 +637,8 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                 } else if (src[i:i + 1] == "b" && !lex_word_slice(src[i + 1:i + 2])) {
                     i++;
                     col++;
-                    let bv = lex_int_value(src[start:i - 1], radix);
-                    if (bv > 255) {
+                    let bv = lex_byte_value(src[start:i - 1], radix);
+                    if (bv < 0) {
                         err = "byte literal '" + src[start:i] + "' does not fit in a byte";
                     } else {
                         bval = bv;
@@ -688,8 +721,8 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                 if (index_of(txt, ".") >= 0 || index_of(txt, "e") >= 0 || index_of(txt, "E") >= 0) {
                     toks += mktok(K.ferr, "byte literal '" + src[start:i] + "' is a float; a byte is a whole number", line, startcol, start, i);
                 } else {
-                    let bv = lex_int_value(txt, radix);
-                    if (bv > 255) {
+                    let bv = lex_byte_value(txt, radix);
+                    if (bv < 0) {
                         toks += mktok(K.ferr, "byte literal '" + src[start:i] + "' does not fit in a byte", line, startcol, start, i);
                     } else {
                         toks += mktok(K.char, chr(bv), line, startcol, start, i);
@@ -911,4 +944,4 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
 };
 
 export { lex_reserved, lex_contextual, tokenize, tokenize_lsp, fstr_walk, lit_end, Cursor, Tok,
-    is_blank_byte, is_ident_continue, lex_int_value, radix_of };
+    is_blank_byte, is_ident_continue, lex_int_value, int_lit_class, radix_of };

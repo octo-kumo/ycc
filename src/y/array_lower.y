@@ -1,7 +1,7 @@
 // Array methods reuse ordinary values, places, calls and control flow.
 #{
     import quote from "./quote_codegen.y";
-    let out = "type ArrayLowerCtx = { prefix: str, line: long, col: long, obj: Node, args: [Node], arr: Type, ft: Type, result: Type, elem: Type };\n";
+    let out = "type ArrayLowerCtx = { prefix: str, line: long, col: long, obj: Node, args: [Node], arr: Type, ft: Type, result: Type, elem: Type, esz: long };\n";
     let dispatch = "def array_lower(key: str, nargs: long, q: ArrayLowerCtx) -> Node {\n";
     let a = quote.mq_var("arr");
     let i = quote.mq_var("i");
@@ -76,24 +76,67 @@
     let j = quote.mq_var("j");
     let value = quote.mq_var("value");
     let keyval = quote.mq_var("key");
-    foreach (key in ["sort", "sorted"]) {
-        for n in 0..3 {
-            let comparator_args: [str] = [];
-            if (n >= 1) { comparator_args += value; };
-            if (n >= 2) { comparator_args += keyval; };
-            let name = "array_lower_" + key + n as str;
-            let obj = key == "sort" ? "q.obj" : quote.mq_node("slice", ", arr: q.obj, lo: " + quote.mq_node("void") + ", hi: " + quote.mq_node("void"));
-            let nodes = [quote.mq_decl("arr", "q.arr", obj), quote.mq_decl("fn", "q.ft", "q.args[0]", "callback"), quote.mq_decl("i", no_type, one),
-                quote.mq_loop(quote.mq_bin("<", i, quote.mq_call(quote.mq_leaf("id", "len"), [a])), [
-                    quote.mq_decl("key", "q.elem", quote.mq_index(a, i)), quote.mq_decl("j", no_type, quote.mq_bin("-", i, one)),
-                    quote.mq_loop(quote.mq_bin(">=", j, zero), [quote.mq_decl("value", "q.elem", quote.mq_index(a, j)),
-                        quote.mq_if(quote.mq_bin("<=", quote.mq_call(fn, comparator_args), zero), [stop]),
-                        quote.mq_put(a, quote.mq_bin("+", j, one), value), quote.mq_op("-", j, one)]),
-                    quote.mq_put(a, quote.mq_bin("+", j, one), keyval), quote.mq_op("+", i, one)]), a];
-            out += "def " + name + "(q: ArrayLowerCtx) -> Node { " + quote.mq_block(nodes) + " };\n";
-            dispatch += "if (key == \"" + key + "\"" + (n == 2 ? " && nargs >= " : " && nargs == ") + n as str + ") { return " + name + "(q); };\n";
-        };
-    };
+    // One builder serves both methods and every comparator arity: the tree is
+    // large, and so is the code that builds it.
+    let obj = "(key == \"sort\" ? q.obj : " + quote.mq_node("slice", ", arr: q.obj, lo: " + quote.mq_node("void") + ", hi: " + quote.mq_node("void")) + ")";
+    out += "def array_lower_cmp(nargs: long, q: ArrayLowerCtx) -> [Node] { let args: [Node] = []; if (nargs >= 1) { args += "
+        + value + "; }; if (nargs >= 2) { args += " + keyval + "; }; args };\n";
+    // Stable, in place and without allocation: runs of 16 by insertion,
+    // then doubling widths merged by symmetric rotation (Kim and
+    // Kutzner's SymMerge), O(n log^2 n) moves at worst and one compare
+    // for a pair of runs already in order. Pending halves go on `todo`;
+    // each split halves the range, so 64 levels of three words suffice.
+    let v = (name: str) => quote.mq_var(name);
+    let num = (value: long) => quote.mq_leaf("num", value as str);
+    let let_ = (name: str, value: str) => quote.mq_decl(name, no_type, value);
+    let bin = (op: str, x: str, y: str) => quote.mq_bin(op, x, y);
+    let read = (name: str, index: str) => quote.mq_decl(name, "q.elem", quote.mq_index(a, index));
+    // f(value, key) compared with zero
+    let cmp = (op: str) => bin(op, quote.mq_node("call", ", callee: " + fn + ", args: array_lower_cmp(nargs, q), names: [], order: []"), zero);
+    let push3 = (x: str, y: str, z: str) => quote.mq_block([x, y, z].map((e, k) => quote.mq_put(v("todo"), bin("+", v("sp"), num(k)), e))
+        + [quote.mq_op("+", v("sp"), num(3))]);
+    // reverse arr[from .. to)
+    let reverse = (from: str, to: str) => quote.mq_block([let_("p", from), let_("r", bin("-", to, one)),
+        quote.mq_loop(bin("<", v("p"), v("r")), [read("value", v("p")), quote.mq_put(a, v("p"), quote.mq_index(a, v("r"))),
+            quote.mq_put(a, v("r"), v("value")), quote.mq_op("+", v("p"), one), quote.mq_op("-", v("r"), one)])]);
+    let insertion = [read("key", i), let_("j", bin("-", i, one)),
+        quote.mq_loop(bin(">=", j, v("lo")), [read("value", j), quote.mq_if(cmp("<="), [stop]),
+            quote.mq_put(a, bin("+", j, one), value), quote.mq_op("-", j, one)]),
+        quote.mq_put(a, bin("+", j, one), keyval), quote.mq_op("+", i, one)];
+    let min_n = (name: str) => quote.mq_if(bin(">", v(name), v("n")), [quote.mq_set(name, v("n"))]);
+    let half = (x: str, y: str) => bin(">>", bin("+", x, y), one);
+    // Merge arr[lo..mid) with arr[mid..hi).
+    let merge = [quote.mq_op("-", v("sp"), num(3)),
+        let_("lo", quote.mq_index(v("todo"), v("sp"))), let_("mid", quote.mq_index(v("todo"), bin("+", v("sp"), one))),
+        let_("hi", quote.mq_index(v("todo"), bin("+", v("sp"), num(2)))),
+        quote.mq_if(bin("&&", bin("<", v("lo"), v("mid")), bin("<", v("mid"), v("hi"))), [
+            quote.mq_block([read("value", bin("-", v("mid"), one)), read("key", v("mid")),
+                quote.mq_if(cmp("<="), [quote.mq_leaf("kw_continue", "")])]),
+            let_("centre", half(v("lo"), v("hi"))), let_("sum", bin("+", v("centre"), v("mid"))),
+            let_("start", v("lo")), let_("stop", v("mid")),
+            quote.mq_if(bin(">", v("mid"), v("centre")), [quote.mq_set("start", bin("-", v("sum"), v("hi"))), quote.mq_set("stop", v("centre"))]),
+            quote.mq_loop(bin("<", v("start"), v("stop")), [let_("c", half(v("start"), v("stop"))),
+                read("value", v("c")), read("key", bin("-", bin("-", v("sum"), one), v("c"))), let_("after", cmp(">")),
+                quote.mq_if(v("after"), [quote.mq_set("stop", v("c"))]),
+                quote.mq_if(quote.mq_un("!", v("after")), [quote.mq_set("start", bin("+", v("c"), one))])]),
+            let_("end", bin("-", v("sum"), v("start"))),
+            quote.mq_if(bin("&&", bin("<", v("start"), v("mid")), bin("<", v("mid"), v("end"))),
+                [reverse(v("start"), v("mid")), reverse(v("mid"), v("end")), reverse(v("start"), v("end"))]),
+            push3(v("lo"), v("start"), v("centre")), push3(v("centre"), v("end"), v("hi"))])];
+    let nodes = [quote.mq_decl("arr", "q.arr", obj), quote.mq_decl("fn", "q.ft", "q.args[0]", "callback"),
+        let_("n", quote.mq_call(quote.mq_leaf("id", "len"), [a])), let_("lo", zero),
+        quote.mq_loop(bin("<", v("lo"), v("n")), [let_("hi", bin("+", v("lo"), num(16))), min_n("hi"), let_("i", bin("+", v("lo"), one)),
+            quote.mq_loop(bin("<", i, v("hi")), insertion), quote.mq_set("lo", v("hi"))]),
+        quote.mq_if(bin(">", v("n"), num(16)), [
+            quote.mq_decl("todo", "normtype({ k: K.tarrfix, of: normtype({ k: K.tlong }), n: 192 })", quote.mq_node("arrrep", ", v: " + zero + ", n: 192")),
+            let_("sp", zero), let_("width", num(16)),
+            quote.mq_loop(bin("<", v("width"), v("n")), [let_("at", zero),
+                quote.mq_loop(bin("<", bin("+", v("at"), v("width")), v("n")), [let_("top", bin("+", v("at"), bin("*", v("width"), num(2)))), min_n("top"),
+                    push3(v("at"), bin("+", v("at"), v("width")), v("top")),
+                    quote.mq_loop(bin(">", v("sp"), zero), merge), quote.mq_set("at", v("top"))]),
+                quote.mq_op("*", v("width"), num(2))])]), a];
+    out += "def array_lower_sort(key: str, nargs: long, q: ArrayLowerCtx) -> Node { " + quote.mq_block(nodes) + " };\n";
+    dispatch += "if (key == \"sort\" || key == \"sorted\") { return array_lower_sort(key, nargs, q); };\n";
     let header = "normtype({ k: K.tptr, to: normtype({ k: K.tlong }) })";
     foreach (key in ["pop", "shift", "remove"]) {
         for n in 1..(key == "remove" ? 3 : 2) {
@@ -112,12 +155,29 @@
             let removed = n == 2 ? quote.mq_node("slice", ", arr: " + a + ", lo: " + ix + ", hi: " + quote.mq_bin("+", ix, ci)) : quote.mq_index(a, ix);
             nodes += quote.mq_decl("out", "q.result", removed);
             nodes += quote.mq_decl("end", no_type, quote.mq_bin("-", limit, ci));
-            if (key != "pop") {
+            let word = (name: str, off: long) => quote.mq_decl(name, header, quote.mq_call(quote.mq_leaf("id", "ptr_from"),
+                [quote.mq_bin("+", quote.mq_call(quote.mq_leaf("id", "ptr_addr"), [quote.mq_var("header")]), quote.mq_leaf("num", off as str))]));
+            let bump = (name: str, op: str, by: str) => quote.mq_node("store", ", p: " + quote.mq_var(name) + ", v: "
+                + quote.mq_bin(op, quote.mq_node("deref", ", e: " + quote.mq_var(name)), by));
+            if (key == "remove") {
                 nodes += quote.mq_decl("i", no_type, ix);
                 nodes += quote.mq_loop(quote.mq_bin("<", i, end), [quote.mq_put(a, i, quote.mq_index(a, quote.mq_bin("+", i, ci))), quote.mq_op("+", i, one)]);
             };
             nodes += quote.mq_decl("header", header, quote.mq_node("narrow", ", e: " + a + ", typ: " + header));
             nodes += quote.mq_node("store", ", p: " + quote.mq_var("header") + ", v: " + end);
+            if (key == "shift") {
+                // {len, cap, data, front}: the first slot joins the room in
+                // front (y_arr_prepend, y_arr_push), so nothing moves.
+                nodes += word("cap", 8);
+                nodes += bump("cap", "-", one);
+                nodes += word("data", 16);
+                // A reference left there would keep its block alive.
+                let slot = quote.mq_decl("slot", header, quote.mq_call(quote.mq_leaf("id", "ptr_from"), [quote.mq_node("deref", ", e: " + quote.mq_var("data"))]));
+                nodes += "(q.esz == 8 ? " + quote.mq_block([slot, quote.mq_node("store", ", p: " + quote.mq_var("slot") + ", v: " + zero)]) + " : " + quote.mq_node("void") + ")";
+                nodes += bump("data", "+", "normnode({ eid: 0, k: K.num, line: q.line, col: q.col, v: q.esz as str })");
+                nodes += word("front", 24);
+                nodes += bump("front", "+", one);
+            };
             nodes += result;
             let name = "array_lower_" + key + n as str;
             out += "def " + name + "(q: ArrayLowerCtx) -> Node { " + quote.mq_block(nodes) + " };\n";

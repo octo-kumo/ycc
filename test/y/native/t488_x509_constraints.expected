@@ -1,0 +1,21 @@
+good two: accepted
+inter CA false: an issuer is not a certificate authority
+inter no certsign: an issuer may not sign certificates
+inter eku client: an issuer may not sign for TLS servers
+leaf eku client: certificate is not for a TLS server
+leaf unknown critical=True: certificate has a critical or malformed extension that is not supported
+leaf unknown critical=False: accepted
+inter unknown critical=True: an issuer has a critical or malformed extension that is not supported
+pathlen 0 deeper: the chain is longer than an issuer allows
+pathlen 1 deeper: accepted
+nc permit ok: accepted
+nc permit bad: a name is outside an issuer's name constraints
+nc permit suffix trick: a name is outside an issuer's name constraints
+nc exclude hit: a name is outside an issuer's name constraints
+nc ip permit ok: accepted
+nc ip permit bad: a name is outside an issuer's name constraints
+nc dn permit ok: accepted
+nc dn permit bad: a name is outside an issuer's name constraints
+nc root: a name is outside an issuer's name constraints
+cross loop, good exit: accepted (OpenSSL differs)
+blowup same key 8: certificate signed by an unknown authority

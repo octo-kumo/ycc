@@ -1454,8 +1454,7 @@ def rsa_verify_pkcs1(nb: [byte], eb: [byte], digest: [byte], sig: [byte]) -> boo
 
 // The signing half of rsa_verify_pkcs1: em = 00 01 FF... 00 DigestInfo digest,
 // signed with the private exponent through the Montgomery path. `nb` is the
-// modulus and `db` the private exponent; both are big-endian bytes. This is
-// used by tools/keyserver for the pinned-server handshake.
+// modulus and `db` the private exponent; both are big-endian bytes.
 def rsa_sign_pkcs1(nb: [byte], db: [byte], digest: [byte]) -> [byte] {
     let n = strip0(nb);
     let k = len(n);

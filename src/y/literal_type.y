@@ -35,12 +35,16 @@ def lit_type_neg(node: Un) -> Type {
     } else { let ty: Type = { k: K.tnone }; ty }
 };
 
+def u64_type() -> Type { let ty: Type = { k: K.tint, w: 8, sg: false, be: false }; ty };
+
 // float when the literal has a fraction or an exponent (radix literals
-// like 0xE1 never do).
+// like 0xE1 never do), u64 for a decimal only that holds.
 def num_lit_type(s: str) -> Type {
+    if (len(s) > 18 && lexer.radix_of(s) == 0 && !s.contains(".") && !s.contains("e") && !s.contains("E")
+        && lexer.int_lit_class(s) == 1) { return u64_type(); };
     if (lexer.radix_of(s) != 0) { { k: K.tlong } }
     else if (index_of(s, ".") >= 0 || index_of(s, "e") >= 0 || index_of(s, "E") >= 0) { { k: K.tfloat } }
     else { { k: K.tlong } }
 };
 
-export { lit_type, lit_type_neg, num_lit_type };
+export { lit_type, lit_type_neg, num_lit_type, u64_type };

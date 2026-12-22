@@ -8,6 +8,7 @@
 // The reader's route is docs/compiler/README.md.
 
 // For its aliases Field, Node and Type.
+import litt from "./literal_type.y";
 import tags from "./tags.y";
 import facts from "./checked.y";
 import dispatch from "./check_dispatch.y";
@@ -1183,10 +1184,22 @@ def expect_type(st: TcSt, got: Type, want: Type, what: str, line: long, col: lon
 // participate; a variable's initializer never relaxes its declared range.
 let tc_constants: {str => long} = {};
 
+// -9223372036854775808, whose digits alone are one past the longs.
+def long_min_literal(u: Un) -> bool {
+    if (u.op != "-" || u.e.k != K.num) { return false; };
+    let s = (u.e as Leaf).v;
+    radix_of(s) == 0 && !num_is_float(s) && int_lit_class(s) == 1 && lex_int_value(s, 0) == 1 << 63
+};
+
+// A decimal literal from 2^63 to 2^64 - 1, whose type is u64.
+def wide_literal(e: Node) -> bool {
+    e.k == K.num && !num_is_float((e as Leaf).v) && int_lit_class((e as Leaf).v) == 1
+};
+
 def integer_constant(e: Node) -> long? {
     if (e.k == K.num || e.k == K.char) {
         let lit = e as Leaf;
-        if (num_is_float(lit.v)) { return none; };
+        if (num_is_float(lit.v) || int_lit_class(lit.v) != 0) { return none; };
         return some(lex_int_value(lit.v, radix_of(lit.v)));
     };
     if (e.k == K.id) {
@@ -1195,6 +1208,7 @@ def integer_constant(e: Node) -> long? {
     };
     if (e.k == K.un) {
         let u = e as Un;
+        if (long_min_literal(u)) { return some(1 << 63); };
         let x = self(u.e);
         if (x == none) { return none; };
         if (u.op == "-") { return some(0 - x!); };
@@ -1238,6 +1252,13 @@ def constant_fits(e: Node, want: Type) -> bool {
         let b = e as If;
         return b.has_else && self(b.then, want) && self(b.els, want);
     };
+    if (e.k == K.num && len(qualified_types) == 0) {
+        let s = (e as Leaf).v;
+        // a double holds the ones with 53 significant bits
+        if (wide_literal(e)) { return want.k == K.tfloat && (lex_int_value(s, 0) & 2047) == 0; };
+        // the 64 bits as written, not the long they also spell
+        if (radix_of(s) != 0 && int_lit_class(s) == 0 && int_width(want) == 64) { return true; };
+    };
     let n = integer_constant(e);
     n != none && integer_fits(n!, want)
 };
@@ -1264,7 +1285,7 @@ def expect_value(st: TcSt, got: Type, want: Type, e: Node, what: str, line: long
     if (tcompat(got, want)) { return st; };
     let g = unfold(got);
     let w = unfold(want);
-    if (g.k == K.tlong && is_num_kind(w) && constant_fits(e, w)) { return st; };
+    if ((g.k == K.tlong || wide_literal(e)) && is_num_kind(w) && constant_fits(e, w)) { return st; };
     if ((is_num_kind(g) && is_num_kind(w)) || (g.k == K.tunion && union_accepts(w, g))) {
         let target = tstr(want);
         let hint = if (g.k == K.tunion) { "use 'as' or 'to' to narrow a union" }
@@ -2051,7 +2072,11 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             };
             tc_res(type_node({ k: K.tfloat }), st)
         } else {
-            tc_res(type_node({ k: K.tlong }), st)
+            let size = int_lit_class(lit.v);
+            if (size == 2) {
+                st = fail(st, "integer literal '" + lit.v + "' does not fit in 64 bits; add 'n' for a bigint", lit.line, lit.col);
+            };
+            tc_res(if (size == 1) { type_node(litt.u64_type()) } else { type_node({ k: K.tlong }) }, st)
         }
     } else if (k == K.str) {
         tc_res(type_node({ k: K.tstr }), st)
@@ -2121,8 +2146,17 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         }
     } else if (k == K.un) {
         let un = node as Un;
+        if (long_min_literal(un)) {
+            facts.checked_set_type(st.cu, un.e, type_node({ k: K.tlong }));
+            return tc_res(type_node({ k: K.tlong }), st);
+        };
         let r = typeof_expr(st, un.e);
         st = r.st;
+        if (un.op == "-" && wide_literal(un.e)) {
+            let lit = un.e as Leaf;
+            st = fail(st, "integer literal '-" + lit.v + "' does not fit in a long; add 'n' for a bigint", un.line, un.col);
+            return tc_res(type_node({ k: K.tlong }), st);
+        };
         if (un.op == "defer") {
             tc_res(type_node({ k: K.tvoid }), st)
         } else if (un.op == "try") {

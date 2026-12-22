@@ -15,7 +15,7 @@ println(squares.reduce(max, 0)) // 16
 - `len(a)` or `a.length`. Zero-based `a[i]` traps out of bounds. `a[lo:hi]` copies a clamped half-open range. `a[:]` shallow-copies even fixed arrays to growable arrays. `a[i:j] = b` needs an in-bounds span of exactly len(b).
 - `a += x` pushes one, `a += xs` extends, `a *= x` prepends one. `rows += [1, 2]` adds one row to `[[long]]`. `a + b`, `a + x`, `x :: a` allocate. `a.push(x)`/`unshift(x)` give new length. `insert(i,x)`, `remove(i)` → element, `remove(i,n)` → removed slice. Guard empty `pop()`/`shift()`.
 - `map`, `filter`, `foreach`, `all`, `some`, `find` take `x => ...` or `(x,i) => ...`. `filter` returns a new growable `[T]` even for a fixed `[T; N]` input. `find` → T?, `index(x)` → -1 on miss. `flat()` removes one level. `x in a` tests membership. The compiler can combine consecutive `filter` and `map` calls and a final `reduce` into one loop for simple scalar expressions. Indices count inputs to each stage. Callbacks with observable effects keep their original order.
-- `a.sort(cmp)` mutates, `a.sorted(cmp)` copies. Negative puts first before second. For longs avoid overflow with `(x,y) => x < y ? -1 : x > y ? 1 : 0`. For stable order see [std.sort](data.md).
+- `a.sort(cmp)` mutates, `a.sorted(cmp)` copies. Negative puts first before second. For longs avoid overflow with `(x,y) => x < y ? -1 : x > y ? 1 : 0`. Both are stable. `push`, `pop` and `shift` are constant time, so an array works as a queue.
 
 ## Maps
 

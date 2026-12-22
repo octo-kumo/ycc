@@ -944,11 +944,12 @@ def fx_of_def(d: EDef, rec: bool) -> Fx {
     { g: es.g, p: es.p, r: r, a: es.a, cp: es.cp, why: es.why }
 };
 
-// The std.math aliases of the word-only runtime helpers neither allocate
-// nor return references. Both lifetime analyses need this same boundary.
+// The std aliases of the scalar runtime helpers neither allocate, keep an
+// argument nor return a reference. Both lifetime analyses need this same
+// boundary.
 def numeric_runtime(label: str) -> bool {
     label in ["y_num_min", "y_num_max", "y_num_abs", "y_num_clamp", "y_num_fmin", "y_num_fmax", "y_num_fabs",
-        "y_num_fclamp", "y_num_umin", "y_num_umax", "y_num_uclamp"]
+        "y_num_fclamp", "y_num_umin", "y_num_umax", "y_num_uclamp", "y_decimal"]
 };
 
 // A ndef's body is not here to read. Unless audited, it may allocate

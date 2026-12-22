@@ -164,19 +164,7 @@ out of the binary; a missing or wrong key fails before `_start`. `--ob-key-fd=N`
 reads that key from descriptor N, so a launcher can pass an anonymous pipe
 instead of a path.
 
-`tools/keyserver/` is a server/launcher prototype that hands a sealed binary its
-key (X25519, direction-separated ChaCha20-Poly1305 with AEAD-encrypted licence
-proofs, per-user licence HMACs, a pinned RSA server signature, binary-hash
-allowlist, persistent client-nonce store, connection timeouts and a global
-failure rate limit); it also has an optional TPM 2.0 quote path
-(`tpm2_checkquote`, PCR allowlist, client nonce), verified with `swtpm`; it is
-not TLS and hardware TPM/SEV/TDX verification needs the deployment host.
-`tools/remote/` is a remote-execution prototype (token-authenticated argv/stdin
-with per-argument quoting, multi-token files, persistent nonce replay refusal,
-CPU/address-space/file limits, a 15 s timeout and 60 KiB input/output caps; no OS
-isolation yet). Each tool's usage is in the header comment of its
-`server.y`/`client.y`; `tools/keyserver/selftest.y` runs the protocol end to
-end. `tools/obf-audit/audit.py` is the external checker behind `make obf-audit`
+`tools/obf-audit/audit.py` is the external checker behind `make obf-audit`
 (`scan`, `tamper`, `gdb`).
 
 `--ob-seed=N` is reproducible; `--ob-report` prints a build id and counts;

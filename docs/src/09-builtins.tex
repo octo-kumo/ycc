@@ -1786,7 +1786,13 @@ from \ic{crypto.p256()} or \ic{crypto.p384()}. Other byte helpers are
 \ic{import x509;} reads certificates: \ic{x509.verify\_chain(chain,
 host, now)} is \ic{""} when the DER certificates \ty{chain} (the
 server's first) reach a system trust anchor and name \ty{host} at
-\ty{now} (Unix seconds), else why not. \ic{x509.verify\_chain\_with} takes
+\ty{now} (Unix seconds), else why not. Beyond signatures, dates and the host
+name it enforces the extensions that limit a certificate: each issuer must be
+a certificate authority allowed to sign certificates (basic constraints and
+its path length, key usage) for the names below it (name constraints) and for
+TLS servers (extended key usage), the server's own certificate must be for a
+TLS server, and a critical extension it does not know refuses the certificate.
+Revocation and policies are not checked. \ic{x509.verify\_chain\_with} takes
 the anchors (\ic{x509.anchors\_pem(text)}), and \ic{x509.pem\_certs(text)}
 splits a PEM file while \ic{x509.system\_roots()} answers the system's own
 roots as \ic{[x509.Cert]}.

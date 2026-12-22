@@ -207,7 +207,7 @@ def gen_arr_method(st: EmitSt, node: Call) -> EmitSt {
     let fresh = next_uid(st);
     st = fresh.st;
     let q: ArrayLowerCtx = { prefix: "~arr" + fresh.uid as str + "_", line: node.line, col: node.col,
-        obj: dot.obj, args: node.args, arr: arr, ft: ft, result: result, elem: elem };
+        obj: dot.obj, args: node.args, arr: arr, ft: ft, result: result, elem: elem, esz: elem_bytes(elem) };
     if key == "filter" || key == "map" || key == "reduce" {
         let fused = array_fused(st, node, q);
         if fused.k != K.void { return gen(st, fused) }

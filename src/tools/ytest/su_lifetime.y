@@ -77,6 +77,8 @@ def one(cc: str) -> void {
     probe(cc, "line input source", greeting, ["--std=source"], wanted, true, false, lines);
     probe(cc, "one line", "println(readline() ?? \"missing\")", [], "Ada\n", true, false, lines);
     probe(cc, "retained lines", "let saved:[str]=[]; while true { let line=readline(); if line==none { break } saved += line! }; println(saved)", [], "", false);
+    probe(cc, "decimal conversion", "import std.json;\nlet v=json.numtext(\"1.25\"); let s=0.0; for i in 0..4 { s+=json.as_float(v)!; s+=(\"0.5\" to float)! }; println(s==7.0);", [], "true\n", true);
+    probe(cc, "in-place sort and queue", "let a=[3,1,2]; for i in 0..3 { a.sort((x,y)=>x-y); a.push(i); a.shift() }; println(a);", [], "[2, 3, 2]\n", true);
     probe(cc, "numeric print scratch", "for i in 0..3 { print(i); };", [], "012", true);
     probe(cc, "string membership scratch", "let s=0; for i in 0..3 { if (\"a\" in \"abcd\") {s+=1;}; }; println(s);", [], "3\n", true);
     probe(cc, "retained bigint promotion", "let kept:bigint=0; for i in 0..3 { kept=i; }; println(kept);", [], "", false);

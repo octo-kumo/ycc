@@ -290,7 +290,14 @@ call & returns & meaning \\
 \end{tabular}
 \end{center}
 
-\noindent A sort comparator or a predicate is an ordinary closure with the
+\noindent \ic{sort} and \ic{sorted} are stable and make O($n \log n$)
+comparisons on typical input, O($n \log^2 n$) moves at worst; \ic{sort} works
+in place and allocates nothing. \ic{shift}, \ic{pop} and \ic{push} take
+constant time (amortized for \ic{push}), so an array serves as a queue, and one
+of steady length does not grow. \ic{remove} and \ic{insert} move the elements
+after \ic{i}.
+
+A sort comparator or a predicate is an ordinary closure with the
 element (and, where it wants it, the index) as its parameters:
 \ic{f(a, b) < 0} puts \ic{a} first. The index is optional, so \ic{a.map(e
 => e + 1)} and \ic{a.map((e, i) => e + i)} are both the same kind of

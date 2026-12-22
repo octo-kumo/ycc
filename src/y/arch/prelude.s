@@ -2880,7 +2880,10 @@ yaput8:
 # aliases, `arr += v` is truly in place, and the returned header is
 # the one the caller passed in. Capacity doubles when reached (8
 # first), matching yv.c's ya_push; a grown block has no room in
-# front, so front becomes 0 (y_arr_prepend).
+# front, so front becomes 0 (y_arr_prepend). When shifts have left
+# at least len free slots in front, the elements slide back over
+# them instead: a queue of steady length neither grows nor
+# allocates, and each slide is paid for by the shifts before it.
 # A free slot at the back (len < cap) is the common case: stored without a
 # frame, in %rax %rcx %rdx alone. Assembly callers (y_str_split, the insert
 # helper) keep their own registers across the call, %r9 (the element size
@@ -2931,6 +2934,26 @@ yap_full:
     mov 16(%rbp), %r9
     mov (%rbx), %rcx
     mov 8(%rbx), %rdx
+    mov 24(%rbx), %r13
+    test %r13, %r13
+    jz yap_grow
+    cmp %rcx, %r13
+    jb yap_grow
+    add %r13, %rdx
+    mov %rdx, 8(%rbx)
+    mov 16(%rbx), %rsi
+    imul %r9, %r13
+    mov %rsi, %rdi
+    sub %r13, %rdi
+    mov %rdi, 16(%rbx)
+    mov %rdi, %r14
+    xor %edx, %edx
+    mov %rdx, 24(%rbx)
+    push %rcx
+    imul %r9, %rcx
+    call y_mem_copy
+    jmp yap_moved
+yap_grow:
     mov %rdx, %r13
     shl $1, %r13
     cmp $8, %r13
@@ -2961,6 +2984,7 @@ yap_ok:
     mov %r14, %rdi
     imul %r9, %rcx
     call y_mem_copy
+yap_moved:
     pop %rcx
     mov %rcx, %rax
     imul %r9, %rax

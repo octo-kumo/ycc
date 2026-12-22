@@ -264,11 +264,14 @@ are errors (\ic{binary literal '0b2' has no digits}, \ic{octal literal
 word.
 A leading zero with no \ic{o} is decimal, so \ic{017} is seventeen;
 \ic{0o755} is four hundred and ninety-three, which is what a file mode is
-written as. All integer
-literals are \ty{long} (64-bit) unless they end in \ic{n}, which makes one
+written as. An integer
+literal is a \ty{long} (64-bit) unless it ends in \ic{n}, which makes one
 an arbitrary-precision \ic{bigint} (Section~\ref{sec:type-bigint}): \ic{255n}
-is a bigint holding 255, and \ic{9223372036854775808n} is $2^{63}$ rather
-than the \ic{-9223372036854775808} the 64 bits would spell. \ic{n} attaches
+is a bigint holding 255. A decimal literal from $2^{63}$ to $2^{64}-1$ is
+past every \ty{long} and is a \ty{u64}, so
+\ic{let x: u64 = 18446744073709551615;} needs no cast while the same literal
+where a \ty{long} is wanted is a type error.
+\ic{-9223372036854775808} is the smallest \ty{long}. \ic{n} attaches
 to the decimal and the radix forms alike (\ic{0xFFn}, \ic{0b1010n},
 \ic{0o17n}), \ic{\_} groups digits there too, and a literal with a fraction
 or an exponent cannot be a bigint --- \ic{1.5n} and \ic{1e3n} are
@@ -276,8 +279,10 @@ or an exponent cannot be a bigint --- \ic{1.5n} and \ic{1e3n} are
 radix literal spells the 64 bits
 themselves, so a mask may set the top bit:
 \ic{0xFFFF\_FFFF\_FFFF\_FFFF} is \ic{-1} and
-\ic{0x8000\_0000\_0000\_0000} the smallest \ty{long}; digits past 64
-bits wrap away (modulo $2^{64}$).
+\ic{0x8000\_0000\_0000\_0000} the smallest \ty{long}. Where a \ty{u64} is
+wanted the same bits are the unsigned number. A literal of either form that
+needs more than 64 bits is an error (\ic{integer literal
+'18446744073709551616' does not fit in 64 bits; add 'n' for a bigint}).
 
 \paragraph{Floats.} A digit sequence with a decimal point and/or an
 exponent: \ic{1.5}, \ic{1.5e+3}, \ic{2.0e-1}. \ic{\_} may group digits

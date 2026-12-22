@@ -270,7 +270,7 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | `docs/` | the manual (LaTeX), `TARGETS.md` (target ABIs) and `compiler/` (the compiler tour) |
 | `examples/` | example programs |
 | `test/`, `bench/` | test corpora and benchmarks |
-| `tools/` | obfuscation audit, key server and remote-execution prototypes |
+| `tools/` | obfuscation audit, bootstrap helpers and the semantic oracle |
 
 ## Building and testing
 

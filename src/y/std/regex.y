@@ -143,7 +143,7 @@ type Run = {
     nxt_pc: [long], nxt_cap: [[long]], nxt_n: long,
     seen: [long], gen: long, wpc: [long], wcap: [[long]],
     base: [long], hit: [long], hit_end: long, want_end: long,
-    free: [[long]], free_n: long,
+    all: [[long]], free: [[long]], free_n: long, mark: long,
     ok: bool, matched: bool, look: long, subs: [Run]
 };
 
@@ -1268,8 +1268,8 @@ def new_run(re: Re, s: str) -> Run {
         // both buffers start at their full width: the group-free match path
         // writes hit's two slots directly rather than copying into a vector that
         // has to grow first
-        base: [], hit: blank_caps([], ncap), hit_end: 0, want_end: -1,
-        free: [], free_n: 0,
+        base: blank_caps(ncap + 1), hit: blank_caps(ncap), hit_end: 0, want_end: -1,
+        all: [], free: [], free_n: 0, mark: 0,
         ok: false, matched: false, look: 0, subs: [] }
 };
 
@@ -1284,87 +1284,55 @@ def new_sub(r: Run, depth: long) -> Run {
         ninst: r.ninst, ncap: r.ncap,
         cur_pc: [], cur_cap: [], cur_n: 0, nxt_pc: [], nxt_cap: [], nxt_n: 0,
         seen: seen, gen: 1, wpc: [], wcap: [],
-        base: [], hit: blank_caps([], r.ncap), hit_end: 0, want_end: -1,
-        free: [], free_n: 0,
+        base: blank_caps(r.ncap + 1), hit: blank_caps(r.ncap), hit_end: 0, want_end: -1,
+        all: [], free: [], free_n: 0, mark: 0,
         ok: false, matched: false, look: depth, subs: r.subs }
 };
 
-// n slots of "took no part", into dst (which grows once and is then reused).
-def blank_caps(dst: [long], n: long) -> [long] {
-    let dl = len(dst);
-    let i = 0;
-    while (i < n) {
-        if (i < dl) { dst[i] = -1; } else { dst += -1; dl = dl + 1; };
-        i = i + 1;
-    };
-    dst
+// n slots of "took no part".
+def blank_caps(n: long) -> [long] {
+    let out: [long] = [];
+    for _ in 0..n { out += -1; };
+    out
 };
 
-// src's captures into a vector off the pool (a new one when the pool is dry).
-// This is what a SAVE needs and what a match costs: on a heap with no free, a
-// fresh vector per capture group per step is most of the memory a scan of a
-// large subject takes.
-def take_caps(r: Run, src: [long], n: long) -> [long] {
+// Capture vectors are pooled: on a heap with no free, a fresh one per group
+// per step is most of the memory a scan of a large subject takes. A vector has
+// one slot past its captures, the mark of the last reclaim that found a thread
+// holding it.
+def take_caps(r: Run, src: [long]) -> [long] {
+    let n = r.ncap;
+    let got = r.base;
     if (r.free_n > 0) {
         r.free_n = r.free_n - 1;
-        let got = r.free[r.free_n];
-        copy_caps(got, src, n);
-        got
+        got = r.free[r.free_n];
     } else {
-        clone_caps(src, n)
-    }
-};
-
-// A vector no thread holds any more, back to the pool.
-def drop_caps(r: Run, c: [long]) -> long {
-    if (len(c) > 0) {
-        if (r.free_n == len(r.free)) { r.free += c; } else { r.free[r.free_n] = c; };
-        r.free_n = r.free_n + 1;
+        got = blank_caps(n + 1);
+        r.all += got;
     };
-    0
+    copy_caps(got, src, n);
+    got
 };
 
-// How many entries of xs hold c itself (by address: two vectors with equal
+// Between steps only the threads of cur hold a vector: mark theirs, and every
+// other one is free. Called when the pool is dry, so a pass over all of them
+// is paid for by the vectors handed out since the last one.
+def reclaim_caps(r: Run) -> void {
+    r.mark++;
+    let n = r.ncap;
+    for i in 0..r.cur_n { r.cur_cap[i][n] = r.mark; };
+    r.free_n = 0;
+    foreach (c in r.all) {
+        if (c[n] != r.mark) {
+            if (r.free_n == len(r.free)) { r.free += c; } else { r.free[r.free_n] = c; };
+            r.free_n++;
+        };
+    };
+};
 
-// The recycle's question — c is held by exactly one thread of cur and by none of
-// nxt — in one pass over each list. Two count_holding calls per thread became
-// one call and one pass, which on a group-heavy pattern is a tenth of the scan.
-def last_holder(cur: [[long]], ncur: long, nxt: [[long]], nnxt: long, c: [long]) -> bool {
-    let a = ptr_addr(c.ptr);
-    let mine = 0;
+def copy_caps(dst: [long], src: [long], n: long) -> void {
     let i = 0;
-    while (i < ncur) {
-        if (ptr_addr(cur[i].ptr) == a) { mine = mine + 1; };
-        i = i + 1;
-    };
-    if (mine != 1) { return false; };
-    let j = 0;
-    while (j < nnxt) {
-        if (ptr_addr(nxt[j].ptr) == a) { return false; };
-        j = j + 1;
-    };
-    true
-};
-
-// src's captures into dst (which grows once and is then reused).
-def copy_caps(dst: [long], src: [long], n: long) -> long {
-    if (len(dst) == n && len(src) == n) {
-        // both already the right width: no slot needs a length test, which is
-        // most of what the general loop below spends
-        let i = 0;
-        while (i < n) { dst[i] = src[i]; i = i + 1; };
-        return 0;
-    };
-    let dl = len(dst);
-    let sl = len(src);
-    let i = 0;
-    while (i < n) {
-        let v = -1;
-        if (i < sl) { v = src[i]; };
-        if (i < dl) { dst[i] = v; } else { dst += v; dl = dl + 1; };
-        i = i + 1;
-    };
-    0
+    while (i < n) { dst[i] = src[i]; i++; };
 };
 
 def clone_caps(c: [long], n: long) -> [long] {
@@ -1425,7 +1393,7 @@ def add(r: Run, pc0: long, pos: long, caps: [long]) -> long {
                 n1 = r.prog[pc + 1];
                 n2 = r.prog[pc + 2];
             } else if (op == 4) {
-                let c2 = take_caps(r, c, r.ncap);
+                let c2 = take_caps(r, c);
                 c2[r.prog[pc + 1]] = pos;
                 n1 = pc + 3;
                 c1 = c2;
@@ -1478,7 +1446,12 @@ def add(r: Run, pc0: long, pos: long, caps: [long]) -> long {
 // is what makes a greedy `x+` take the longer run). Only when r.nxt runs dry is
 // the recorded match the answer, so the thread count is what says whether the
 // match can go on at all.
-def step(r: Run, pos: long) -> long {
+//
+// `start` adds one more thread behind all of those, a match that begins at
+// pos + 1. An earlier start outranks a later one, and a state both could be in
+// is only kept for the earlier: a search is one pass, however many starts fail.
+def step(r: Run, pos: long, start: bool) -> long {
+    if (r.free_n == 0 && len(r.all) > 0) { reclaim_caps(r); };
     r.gen = r.gen + 1;
     r.nxt_n = 0;
     r.ok = false;
@@ -1520,26 +1493,10 @@ def step(r: Run, pos: long) -> long {
         };
         i = i + 1;
     };
-    // A capture vector this step's threads were the last holders of goes back to
-    // the pool: no queued thread took it, and this step's list is about to be
-    // the write buffer. Only a pattern with groups has any, so a group-free scan
-    // pays nothing for the check.
-    //
-    // A capture vector this step's threads were the last holders of goes back to
-    // the pool: one thread holds it alone (count 1) and no queued thread took
-    // it. Only a pattern with groups has any, so a group-free scan pays nothing
-    // for the check.
-    if (r.ncap > 2) {
-        let j = 0;
-        let cur = r.cur_cap;
-        let ncur = r.cur_n;
-        let nxt = r.nxt_cap;
-        let nnxt = r.nxt_n;
-        while (j < ncur) {
-            let c = cur[j];
-            if (last_holder(cur, ncur, nxt, nnxt, c)) { drop_caps(r, c); };
-            j = j + 1;
-        };
+    if (start && !r.matched) {
+        let base = take_caps(r, r.base);
+        base[0] = pos + 1;
+        add(r, 0, pos + 1, base);
     };
     // This step's list becomes the next one's input, and the list just read
     // becomes the buffer to write: the two SWAP rather than alias, because queue
@@ -1568,17 +1525,19 @@ def step(r: Run, pos: long) -> long {
 // means one seen[] serves every start position a search tries.
 def run_from(r: Run, from: long, at: long, want_end: long) -> bool {
     if (at > r.end) { return false; };          // nothing to match past the end
+    open_run(r, from, at, want_end);
+    let pos = at;
+    while (r.cur_n > 0 && step(r, pos, false) != 0) { pos++; };
+    r.matched
+};
+
+// The closure of `from` at `at` as the first step's list.
+def open_run(r: Run, from: long, at: long, want_end: long) -> void {
     r.want_end = want_end;
-    r.gen = r.gen + 1;                          // this run's own stamp (see below)
-    // the captures a fresh match starts from: r.base, refilled rather than
-    // reallocated, since no SAVE writes into it (the first one clones)
+    r.gen = r.gen + 1;                          // this run's own stamp
+    // the captures a fresh match starts from; no SAVE writes into them
     let base = r.base;
-    if (len(base) == r.ncap) {
-        let i = 0;
-        while (i < r.ncap) { base[i] = -1; i = i + 1; };
-    } else {
-        base = blank_caps(base, r.ncap);
-    };
+    for i in 0..r.ncap { base[i] = -1; };
     base[0] = at;
     r.ok = false;
     r.matched = false;
@@ -1591,16 +1550,6 @@ def run_from(r: Run, from: long, at: long, want_end: long) -> bool {
     r.cur_n = r.nxt_n;
     r.nxt_pc = old_pc;
     r.nxt_cap = old_cap;
-    let pos = at;
-    let go = r.cur_n > 0;
-    while (go) {
-        if (step(r, pos) == 0) {
-            go = false;
-        } else {
-            pos = pos + 1;
-        };
-    };
-    r.matched
 };
 
 def run(r: Run, at: long) -> bool { run_from(r, 0, at, -1) };
@@ -1733,10 +1682,11 @@ def first_byte(re: Re) -> long {
     if (re.first < 0) { -1 } else { class_one(re.classes, re.first) }
 };
 
-// The next position at or after `from` where a match could begin, -1 when there
-// is none: skip what cannot start one, then run the machine there. This is
-// where the leftmost of leftmost-first comes from — the first position that
-// matches wins, and within it the machine's priority order decides.
+// Where the leftmost match at or after `from` begins, -1 when there is none.
+// With no thread alive, skip to the next position a match could begin at and
+// open a run there. While threads are alive, each later position that could
+// begin one joins them behind the earlier starts (see step), so a start that
+// fails after a long way costs no second walk over the same bytes.
 def seek(re: Re, r: Run, s: str, from: long, one: long) -> long {
     let n = len(s);
     let first = re.first;
@@ -1779,12 +1729,22 @@ def seek(re: Re, r: Run, s: str, from: long, one: long) -> long {
             if (at2 < 0) { go = false; } else { pos = at2; };
         };
         if (go) {
-            if (run(r, pos)) { out = pos; go = false; }
-            else if (anchored) { go = false; }
-            else {
-                pos = pos + 1;
-                if (pos > last) { go = false; };
+            open_run(r, 0, pos, -1);
+            let live = r.cur_n > 0;
+            while (live) {
+                let next = pos + 1;
+                let start = !anchored && next <= last;
+                if (start && first >= 0) {
+                    let c = byte_at(s, next);
+                    start = (classes[k32 + (c >> 3)] & (1 << (c & 7))) != 0;
+                };
+                live = step(r, pos, start) != 0;
+                pos = next;
             };
+            // every start up to and including pos has been tried
+            pos++;
+            if (r.matched) { out = r.hit[0]; go = false; }
+            else if (anchored || pos > last) { go = false; };
         };
     };
     out

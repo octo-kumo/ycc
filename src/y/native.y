@@ -10,6 +10,7 @@
 // See docs/compiler/README.md for the complete pass map.
 
 import hostos from "./host_linux.y";
+import litt from "./literal_type.y";
 import tags from "./tags.y";
 import facts from "./checked.y";
 import dispatch from "./native_dispatch.y";
@@ -1608,7 +1609,7 @@ def lowered_type(st: EmitSt, node: Node) -> Type {
         if name == "none" { return { k: K.topt, of: types.t_unk() } }
         return env_find(st, name).typ
     }
-    if k == K.num { return { k: lit_is_float((node as Leaf).v) ? K.tfloat : K.tlong } }
+    if k == K.num { return litt.num_lit_type((node as Leaf).v) }
     if k == K.str { return { k: K.tstr } }
     if k == K.char { return { k: K.tbyte } }
     if k == K.bool { return { k: K.tbool } }
