@@ -146,7 +146,7 @@ let ast2 = strip_ns(ast, nr.imports) as Block;
 let ast3: Block = rename_program_x(ast2, [], nr.origin.file, nr.origin.mods, nr.imports, nr.pkgs);
 let x = xref.tops_of(ast3);
 
-print("-- what the spliced program's top level actually holds");
+println("-- what the spliced program's top level actually holds");
 let kinds = "";
 let ki = 0;
 while (ki < len(ast3.stmts)) {
@@ -157,9 +157,9 @@ while (ki < len(ast3.stmts)) {
     kinds = kinds + "[" + ktag(kn.k) + knm + "]";
     ki = ki + 1;
 };
-print("top level: " + kinds);
+println("top level: " + kinds);
 
-print("-- rename's naming scheme, which everything here rests on");
+println("-- rename's naming scheme, which everything here rests on");
 // A renamed binding is `orig$N`. If this ever stops being true the cross-file
 // pairing has nothing to pair on, so it is asserted rather than assumed.
 let renamed = 0;
@@ -174,32 +174,32 @@ while (i < len(tops)) {
     };
     i = i + 1;
 };
-print("top-level declarations: " + len(tops) as str + ", renamed " + renamed as str +
+println("top-level declarations: " + len(tops) as str + ", renamed " + renamed as str +
       ", not renamed " + plain as str);
 
-print("-- an imported module's declarations are TOP LEVEL of the spliced program");
-print("helper found: " + is_some(xref.top_decl(x, "helper")) as str);
-print("TOP found: " + is_some(xref.top_decl(x, "TOP")) as str);
+println("-- an imported module's declarations are TOP LEVEL of the spliced program");
+println("helper found: " + is_some(xref.top_decl(x, "helper")) as str);
+println("TOP found: " + is_some(xref.top_decl(x, "TOP")) as str);
 // `Pair` is ABSENT, and that is not an oversight in xref.y: `rn_drop_typedefs`
 // removes every top-level `typedef` from the statement list, because an alias has
 // no value and nothing to emit -- the alias survives in the checker's `st.tys`,
 // not as a node. So a tree walk cannot see it.
-print("Pair (a `type` alias, hoisted out of the tree by rename): " +
+println("Pair (a `type` alias, hoisted out of the tree by rename): " +
       is_some(xref.top_decl(x, "Pair")) as str);
-print("both found: " + is_some(xref.top_decl(x, "both")) as str);
+println("both found: " + is_some(xref.top_decl(x, "both")) as str);
 // And the SPLICE order: the import comes first, so the module's lines are
 // before the buffer's own. This is what makes origin.file a usable map.
 let h = xref.top_decl(x, "helper")!;
 let t = xref.top_decl(x, "TOP")!;
-print("helper is on spliced line " + h.line as str + ", TOP on " + t.line as str);
-print("mod.y's lines come before main.y's: " + (t.line > h.line) as str);
+println("helper is on spliced line " + h.line as str + ", TOP on " + t.line as str);
+println("mod.y's lines come before main.y's: " + (t.line > h.line) as str);
 
-print("-- the origin map sends each of them back to the right file");
-print("helper's file: " + diag.file_of(nr.origin, h.line));
-print("TOP's file: " + diag.file_of(nr.origin, t.line));
-print("v is the buffer's own: " + diag.file_of(nr.origin, xref.top_decl(x, "v")!.line));
+println("-- the origin map sends each of them back to the right file");
+println("helper's file: " + diag.file_of(nr.origin, h.line));
+println("TOP's file: " + diag.file_of(nr.origin, t.line));
+println("v is the buffer's own: " + diag.file_of(nr.origin, xref.top_decl(x, "v")!.line));
 
-print("-- one name, two files: the pairing itself");
+println("-- one name, two files: the pairing itself");
 // The use of TOP in main.y is at line 3. Read the spliced program at that line
 // and the renamed AST must carry the SAME unique name the declaration does.
 // This is the claim that replaces the compiler change.
@@ -215,7 +215,7 @@ while (si2 < len(src_lines)) {
     if (src_lines[si2] == use_text) { use_line = si2 + 1; };
     si2 = si2 + 1;
 };
-print("the use is on source line " + diag.line_in_file(nr.origin, use_line) as str + ": " + src_lines[use_line - 1]);
+println("the use is on source line " + diag.line_in_file(nr.origin, use_line) as str + ": " + src_lines[use_line - 1]);
 let same = false;
 let use_name = "";
 let aj = 0;
@@ -233,9 +233,9 @@ while (aj < len(ast3.stmts)) {
     };
     aj = aj + 1;
 };
-print("the use carries the declaration's own unique name " + t.uniq + ": " + same as str);
+println("the use carries the declaration's own unique name " + t.uniq + ": " + same as str);
 
-print("-- what the server answers");
+println("-- what the server answers");
 // The real thing, through the dispatcher, against a live open buffer.
 let st = fresh();
 serve.note_open(st, did_open(MAIN_URI, main_text, 1));
@@ -243,11 +243,11 @@ serve.note_open(st, did_open(MAIN_URI, main_text, 1));
 // main.y line 2 is `let v = helper.helper(3);` -- `helper` at 14, the member
 // name at 21. Line 3 is `print(helper.TOP + v);` -- `helper` at 6, `TOP` at 13.
 let d1 = ask(st, 1, "textDocument/definition", at(MAIN_URI, 2, 21));
-print("definition of helper.helper -> " + loc_str(d1));
+println("definition of helper.helper -> " + loc_str(d1));
 let d2 = ask(st, 2, "textDocument/definition", at(MAIN_URI, 3, 13));
-print("definition of helper.TOP -> " + loc_str(d2));
+println("definition of helper.TOP -> " + loc_str(d2));
 let d3 = ask(st, 3, "textDocument/definition", at(MAIN_URI, 3, 20));
-print("definition of v (the buffer's own) -> " + loc_str(d3));
+println("definition of v (the buffer's own) -> " + loc_str(d3));
 
 // ── the same module imported BY NAME: the names keep their namespace ──────
 //
@@ -257,21 +257,21 @@ print("definition of v (the buffer's own) -> " + loc_str(d3));
 // passes for the wrong reason, so the two that matter are asserted by content too.
 serve.note_open(st, did_open(MAIN3_URI, join(MAIN3, "\n"), 1));
 let n1 = ask(st, 4, "textDocument/definition", at(MAIN3_URI, 2, 10));
-print("definition of mod.TOP -> " + loc_str(n1));
+println("definition of mod.TOP -> " + loc_str(n1));
 let n2 = ask(st, 5, "textDocument/definition", at(MAIN3_URI, 2, 20));
-print("definition of mod.helper -> " + loc_str(n2));
+println("definition of mod.helper -> " + loc_str(n2));
 // And the hover carries the SIGNATURE, not just the call's return type -- which is
 // what "hovering bn_from_long shows long instead of the header" was.
 let n3 = ask(st, 6, "textDocument/hover", at(MAIN3_URI, 2, 20));
-print("hover of mod.helper carries the signature: " + (index_of(hover_str(n3), "helper(n: long) -> long") >= 0) as str);
+println("hover of mod.helper carries the signature: " + (index_of(hover_str(n3), "helper(n: long) -> long") >= 0) as str);
 
 let selected_uri = "file://" + WS + "/selected.y";
 serve.note_open(st, did_open(selected_uri, "import { helper as twice } from \"./mod.y\";\nimport mod as M;\nprint(twice(M.TOP));\n", 1));
-print("definition of twice -> " + loc_str(ask(st, 7, "textDocument/definition", at(selected_uri, 2, 6))));
-print("definition of M.TOP -> " + loc_str(ask(st, 8, "textDocument/definition", at(selected_uri, 2, 14))));
+println("definition of twice -> " + loc_str(ask(st, 7, "textDocument/definition", at(selected_uri, 2, 6))));
+println("definition of M.TOP -> " + loc_str(ask(st, 8, "textDocument/definition", at(selected_uri, 2, 14))));
 
 let h1 = ask(st, 4, "textDocument/hover", at(MAIN_URI, 2, 21));
-print("hover on helper.helper: " + hover_str(h1));
+println("hover on helper.helper: " + hover_str(h1));
 // A cross-file hover shows a TYPE as well as the declaration, and that is not
 // extra: the checker indexes by the SPLICED line, so getting `long` here means
 // `Prepared.mine` mapped this buffer's line to the right line of the spliced
@@ -280,13 +280,13 @@ print("hover on helper.helper: " + hover_str(h1));
 // returning the next line's type. See xref.own_lines; client-check.js pins the
 // symptom.
 let h2 = ask(st, 5, "textDocument/hover", at(MAIN_URI, 3, 13));
-print("hover on helper.TOP: " + hover_str(h2));
+println("hover on helper.TOP: " + hover_str(h2));
 
-print("-- and what it refuses");
-print("a name no file declares: " +
+println("-- and what it refuses");
+println("a name no file declares: " +
       is_null(ask(st, 6, "textDocument/definition", at(MAIN_URI, 1, 0))) as str);
 
-print("done");
+println("done");
 
 // ── helpers ──────────────────────────────────────────────────────────────
 

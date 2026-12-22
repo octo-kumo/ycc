@@ -1,2 +1,2 @@
 let x = -0.5;
-print(x)
+println(x)

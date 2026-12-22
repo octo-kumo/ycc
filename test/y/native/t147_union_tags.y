@@ -13,12 +13,12 @@ let us: [U] = [];
 us += { name: "a", x: 1 };
 us += { y: 2, name: "b", z: 3 };
 foreach (u in us) {
-    print(u.name);
+    println(u.name);
     match u {
-        A a => print("A ", a.x),
-        B b => print("B ", b.y + b.z)
+        A a => println("A ", a.x),
+        B b => println("B ", b.y + b.z)
     };
-    print(u);
+    println(u);
 };
 
 // name sorts first in A and B, second in C; held in V, it is first in all
@@ -29,16 +29,16 @@ vs += { y: 2, name: "b", z: 3 };
 vs += { id: 7, name: "c" };
 foreach (v in vs) {
     v.name = v.name + "!";
-    print(v.name, " ", v);
+    println(v.name, " ", v);
 };
 
 // a record pattern narrows to the member with its fields, or to the
 // union of the members that have them
 match vs[2] {
-    { id: 7 } c => print("id 7: ", c.name),
-    _ => print("other")
+    { id: 7 } c => println("id 7: ", c.name),
+    _ => println("other")
 };
 match vs[0] {
-    { name: "a!" } n => print("named: ", n.name),
-    _ => print("other")
+    { name: "a!" } n => println("named: ", n.name),
+    _ => println("other")
 };

@@ -5,10 +5,10 @@
 ```y
 def identity<T>(x: T) { x }
 let xs: [long; 4] = [1, 2, 3, 4];
-print(xs.map(identity)); // [1, 2, 3, 4]
+println(xs.map(identity)); // [1, 2, 3, 4]
 let squares = xs.filter(x => x % 2 == 0).map(x => x * x);
-print(squares.reduce((sum, x) => sum + x, 0)); // 20
-print(squares.reduce(max, 0)) // 16
+println(squares.reduce((sum, x) => sum + x, 0)); // 20
+println(squares.reduce(max, 0)) // 16
 ```
 
 - `[T]` grows. `let xs: [str] = [];` supplies missing context. `[v; 8]` repeats a value, `[T; 8]` fixes length. `range(n)` allocates indices. Use `0..n` in loops.
@@ -27,6 +27,7 @@ print(squares.reduce(max, 0)) // 16
 - Build with local `s += part`, `s += byte` (character), `join(xs, ",")` (formats elements), `f"{{{n:04x}}} {x:.2f} {name:>8}"` (double braces escape). Float default is six decimals.
 - Discard the result of `s += part` for amortized growth, including inside a discarded `if` arm. Checking `len(s)` or `s.length` keeps the buffer reusable. Saving a snapshot makes the next append copy.
 - `s.trim()`, `trim_start()`, `trim_end()`, ASCII `lower()`/`upper()`, `lines()` (LF/CRLF), `split(sep)` (drops one trailing empty, empty input → []). `sub in s`, `starts_with(p)`, `ends_with(p)`, `count(p)`, `replace(p,r)`, `repeat(n)`, `pad_left(w,fill)`, `pad_right`, `center`. `index_of(sub,start)`/`last_index_of(sub,from)` accept optional byte offsets, miss → -1.
+- Fixed-signature string methods also work as free functions or callbacks, e.g. `upper(s)` or `words.map(trim).map(lower)`. Supply the full argument list through a function value, including defaults. `join(xs, sep)` keeps the separator last.
 - `import std.utf8;` for code points. `utf8.chr(cp)`, `codes(s)` → [long] with replacements, `codes_strict(s)` → [long]?, `invalid_at(s)` → -1 if valid. For display cells use `tui.cell_width(s)`.
 
 ## Byte regex
@@ -35,7 +36,7 @@ print(squares.reduce(max, 0)) // 16
 // --gc=auto
 import std.regex;
 if let some(re) = regex.compile("id=(\\d+)") {
-    for m in regex.find(re, "id=42 id=7") { print(regex.group(m, 1)!) }
+    for m in regex.find(re, "id=42 id=7") { println(regex.group(m, 1)!) }
 }
 ```
 

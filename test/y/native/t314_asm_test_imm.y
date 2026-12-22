@@ -24,7 +24,7 @@ def show(n: long) -> void {
     // CF is printed because it is always 0 and always being 0 is the point:
     // TEST is an AND and clears it, where CMP on the same operands would set it
     // (0 < 257), so the column says the instruction is the one that was meant.
-    print(f"n={n:<8} and={r:<5} ZF={zf} SF={sf} CF={cf} PF={pf}   (n&257={n & 257}, n even={(1 - (n & 1))})");
+    println(f"n={n:<8} and={r:<5} ZF={zf} SF={sf} CF={cf} PF={pf}   (n&257={n & 257}, n even={(1 - (n & 1))})");
 };
 // bit 8 of n set: the 64-bit form sees it, the 8-bit form cannot
 show(256);

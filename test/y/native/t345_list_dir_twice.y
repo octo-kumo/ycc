@@ -6,13 +6,13 @@ import io;
 let a = io.strings_option(fs.list_dir("."));
 let b = io.strings_option(fs.list_dir("."));
 let same = a == b;
-print(same);
+println(same);
 let c = io.strings_option(fs.list_dir("."));
-print(a == c);
+println(a == c);
 // A failed directory open does not affect the next successful listing.
-print(io.strings_option(fs.list_dir("no such directory here")) == none);
+println(io.strings_option(fs.list_dir("no such directory here")) == none);
 let d = io.strings_option(fs.list_dir("."));
-print(d != none);
+println(d != none);
 
 // Inspect the contents rather than just counting entries. Threads reading
 // different directories must never see each other's names.
@@ -30,4 +30,4 @@ fs.write_text("second/beta", "");
 fs.write_text("second/gamma", "");
 let left = spawn { check_names("first", ["alpha"]) };
 let right = spawn { check_names("second", ["beta", "gamma"]) };
-print(join left, " ", join right);
+println(join left, " ", join right);

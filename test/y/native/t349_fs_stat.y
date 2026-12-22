@@ -8,12 +8,12 @@
 // change with fs.y.
 import fs;
 import io;
-print(fs.exists("src"));
-print(fs.is_dir("src"));
-print(fs.is_file("src/y/std/fs.y"));
-print(fs.is_dir("src/y/std/fs.y"));
-print((io.count_option(fs.mode("src/y/std/fs.y"))! & 61440) == 32768);
-print(io.count_option(fs.size("src/y/std/fs.y"))! > 1000);
-print(fs.exists("no-such-path-here-at-all"));
-print(fs.exists("src/no-such-child"));
-print(io.count_option(fs.size("no-such-path-here-at-all")) == none);
+println(fs.exists("src"));
+println(fs.is_dir("src"));
+println(fs.is_file("src/y/std/fs.y"));
+println(fs.is_dir("src/y/std/fs.y"));
+println((io.count_option(fs.mode("src/y/std/fs.y"))! & 61440) == 32768);
+println(io.count_option(fs.size("src/y/std/fs.y"))! > 1000);
+println(fs.exists("no-such-path-here-at-all"));
+println(fs.exists("src/no-such-child"));
+println(io.count_option(fs.size("no-such-path-here-at-all")) == none);

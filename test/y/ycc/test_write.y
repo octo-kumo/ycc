@@ -1,5 +1,5 @@
 import fs;
-print("before write");
+println("before write");
 // /dev/null: the write path is the point, not a file left in the tree
 fs.write_text("/dev/null", "hello world");
-print("after write");
+println("after write");

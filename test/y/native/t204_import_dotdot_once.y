@@ -13,4 +13,4 @@ import direct from "./m168/shared.y";
 import via from "./m168/sub/other.y";
 
 // both names are the same binding's module, reached two ways
-print(direct.value() + via.doubled());
+println(direct.value() + via.doubled());

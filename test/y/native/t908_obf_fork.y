@@ -3,5 +3,5 @@
 let pid = fork(def () -> long { 7 });
 if (pid > 0) {
     wait_pid(pid);
-    print("parent reaped");
+    println("parent reaped");
 };

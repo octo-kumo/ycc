@@ -2,8 +2,8 @@
 //
 //     import zlib;
 //     let z = zlib.compress(bytes("hello hello hello"));
-//     print(zlib.decompress(z)!.length);                   // 17
-//     print(zlib.crc32(bytes("123456789")));                // 3421780262
+//     println(zlib.decompress(z)!.length);                   // 17
+//     println(zlib.crc32(bytes("123456789")));                // 3421780262
 //
 // Everything works on `[byte]`. The readers answer `none` for data that is not
 // a valid stream (a bad header, a code that decodes to nothing, a distance that

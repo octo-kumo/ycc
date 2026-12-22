@@ -19,7 +19,7 @@ def main() {
     let i = 0;
     while (i < n) { let m = regex.search(re, s); if (m != none) { acc++; }; i++; };
     let d = heap_used() - h0;
-    print("s09_regex_loop n=" + n as str + " acc=" + acc as str +
+    println("s09_regex_loop n=" + n as str + " acc=" + acc as str +
         " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

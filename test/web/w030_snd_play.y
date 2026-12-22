@@ -31,23 +31,23 @@ def peak_nonzero(d: [byte]) -> { peak: long, nonzero: long } {
 
 let path = argv()[1];
 let s = audio.tone(22050, 440.0, 400);
-print("devs ", snd.available());
-print("play ", snd.play(s));
-print("rate ", s.rate, " channels ", s.channels);
-print("frames ", audio.frames(s), " ms ", audio.frames(s) * 1000 / s.rate);
-print("bytes ", s.pcm.length);
+println("devs ", snd.available());
+println("play ", snd.play(s));
+println("rate ", s.rate, " channels ", s.channels);
+println("frames ", audio.frames(s), " ms ", audio.frames(s) * 1000 / s.rate);
+println("bytes ", s.pcm.length);
 
 let b = io.bytes_option(fs.read(path));
 if (b == none) {
-    print("wav missing");
+    println("wav missing");
 } else {
     let d = b!;
     let stats = peak_nonzero(d);
-    print("wav riff ", d[0] == 82 && d[1] == 73 && d[2] == 70 && d[3] == 70);
-    print("wav size ok ", le32(d, 4) == d.length - 8);
-    print("wav rate ", le32(d, 24), " channels ", le16(d, 22));
-    print("wav data ", le32(d, 40), " file ", d.length - 44);
-    print("wav ms ", le32(d, 40) * 1000 / (le32(d, 24) * le16(d, 22) * 2));
-    print("wav nonsilent ", stats.nonzero > 0, " peak ", stats.peak);
-    print("wav remove ", (fs.remove_file(path) == none));
+    println("wav riff ", d[0] == 82 && d[1] == 73 && d[2] == 70 && d[3] == 70);
+    println("wav size ok ", le32(d, 4) == d.length - 8);
+    println("wav rate ", le32(d, 24), " channels ", le16(d, 22));
+    println("wav data ", le32(d, 40), " file ", d.length - 44);
+    println("wav ms ", le32(d, 40) * 1000 / (le32(d, 24) * le16(d, 22) * 2));
+    println("wav nonsilent ", stats.nonzero > 0, " peak ", stats.peak);
+    println("wav remove ", (fs.remove_file(path) == none));
 };

@@ -5,7 +5,7 @@ def fib(n: long) -> long {
     if (n < 2) { n } else { self(n - 1) + self(n - 2) }
 };
 def main() -> long {
-    print(fib(10) as str + " " + fib(15) as str);
+    println(fib(10) as str + " " + fib(15) as str);
     0
 };
 let r = main();

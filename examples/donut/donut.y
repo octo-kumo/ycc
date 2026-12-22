@@ -219,27 +219,27 @@ def hud(s: tui.Surface, row: long, frame: long, fps: long) -> void {
 // delta is the load-bearing number: it is the frame loop's whole memory
 // behaviour, measured rather than asserted.
 def report(n: long, bytes: long, fps: long, h0: long, h1: long) -> void {
-    eputs("donut: ");
-    eputs(n as str);
-    eputs(" frames, ");
-    eputs((bytes / 1024) as str);
-    eputs(" KiB of ANSI in total, ");
-    eputs(if (n > 0) { bytes / n } else { 0 } as str);
-    eputs(" bytes a frame, measured ");
-    eputs(fps as str);
-    eputs(" fps, heap_used ");
-    eputs(h0 as str);
-    eputs(" -> ");
-    eputs(h1 as str);
-    eputs(" delta ");
-    eputs((h1 - h0) as str);
-    eputs("\n")
+    eprint("donut: ");
+    eprint(n as str);
+    eprint(" frames, ");
+    eprint((bytes / 1024) as str);
+    eprint(" KiB of ANSI in total, ");
+    eprint(if (n > 0) { bytes / n } else { 0 } as str);
+    eprint(" bytes a frame, measured ");
+    eprint(fps as str);
+    eprint(" fps, heap_used ");
+    eprint(h0 as str);
+    eprint(" -> ");
+    eprint(h1 as str);
+    eprint(" delta ");
+    eprint((h1 - h0) as str);
+    eprint("\n")
 };
 
 def die(msg: str) -> void {
-    eputs("donut: ");
-    eputs(msg);
-    eputs("\ndonut: try --help\n");
+    eprint("donut: ");
+    eprint(msg);
+    eprint("\ndonut: try --help\n");
     exit(1)
 };
 
@@ -314,24 +314,24 @@ def load_dumps(s: str, last: long) -> void {
 // ─────────────────────────────────────────────────────────────── the run ───
 
 def show_help(text: str) {
-    puts(text);
-    puts("\ncolor modes (as in examples/badapple):\n");
-    puts("  mono   classic white-on-black, shape carried by the glyph ramp (default)\n");
-    puts("  gray   the same luminance fit on neutral grey, so edges read soft\n");
-    puts("  green / amber / ice   the same fit on a phosphor tint\n");
-    puts("\nglyph modes:\n");
-    puts("  ascii    ' .:-=+*#@' by luminance -- the classic donut ramp (default)\n");
-    puts("  blocks   tui's shade-block ramp by luminance, 5 levels\n");
-    puts("  half     tui's half-block ramp by luminance, 4 levels\n");
-    puts("  braille  U+2800+mask by coverage: the honest 2x4 dots of each cell\n");
-    puts("\nkeys, interactive:  q or Escape quit, +/- spin speed, space pause, r reset\n");
+    print(text);
+    print("\ncolor modes (as in examples/badapple):\n");
+    print("  mono   classic white-on-black, shape carried by the glyph ramp (default)\n");
+    print("  gray   the same luminance fit on neutral grey, so edges read soft\n");
+    print("  green / amber / ice   the same fit on a phosphor tint\n");
+    print("\nglyph modes:\n");
+    print("  ascii    ' .:-=+*#@' by luminance -- the classic donut ramp (default)\n");
+    print("  blocks   tui's shade-block ramp by luminance, 5 levels\n");
+    print("  half     tui's half-block ramp by luminance, 4 levels\n");
+    print("  braille  U+2800+mask by coverage: the honest 2x4 dots of each cell\n");
+    print("\nkeys, interactive:  q or Escape quit, +/- spin speed, space pause, r reset\n");
     exit(0)
 };
 let parser = args.parser("donut", "Andy Sloane's spinning torus, in a terminal, at 30 fps.", OPTS);
 let result = args.parse(parser, argv());
 match result {
     args.Help h => show_help(h.text),
-    args.Failure f => { eputs("donut: " + f.error.message + "\ndonut: try --help\n"); exit(1); },
+    args.Failure f => { eprint("donut: " + f.error.message + "\ndonut: try --help\n"); exit(1); },
     _ => {}
 };
 let parsed = result as args.Success;
@@ -460,25 +460,25 @@ if (NOTTY != 0) {
         let el = t1 - t0;
         let per = el / FRAMES;
         let x100 = if (per > 0) { 10000000 / per } else { 0 };
-        eputs("donut: ");
-        eputs(FRAMES as str);
-        eputs(" frames in ");
-        eputs(el as str);
-        eputs(" us = ");
-        eputs((el / 1000) as str);
-        eputs(" ms -> ");
-        eputs((x100 / 100) as str);
-        eputs(".");
+        eprint("donut: ");
+        eprint(FRAMES as str);
+        eprint(" frames in ");
+        eprint(el as str);
+        eprint(" us = ");
+        eprint((el / 1000) as str);
+        eprint(" ms -> ");
+        eprint((x100 / 100) as str);
+        eprint(".");
         let frac = x100 % 100;
-        eputs(frac as str);
-        if (frac < 10) { eputs("0") };
-        eputs(" fps\ndonut: heap_used before=");
-        eputs(h0 as str);
-        eputs(" after=");
-        eputs(h1 as str);
-        eputs(" delta=");
-        eputs((h1 - h0) as str);
-        eputs("\n");
+        eprint(frac as str);
+        if (frac < 10) { eprint("0") };
+        eprint(" fps\ndonut: heap_used before=");
+        eprint(h0 as str);
+        eprint(" after=");
+        eprint(h1 as str);
+        eprint(" delta=");
+        eprint((h1 - h0) as str);
+        eprint("\n");
     };
     exit(0)
 };
@@ -490,7 +490,7 @@ if (NOTTY != 0) {
 // call to tui.restore_all_exit() -- there is no path out of this loop that
 // does not go through it.
 if (!tui.raw_mode()) {
-    eputs("donut: not a terminal; try --frames N --no-tty\n");
+    eprint("donut: not a terminal; try --frames N --no-tty\n");
     exit(1)
 };
 tui.enter_screen();

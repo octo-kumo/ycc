@@ -52,8 +52,8 @@ let xs: [float] = [1.0e15, 1.0e16, 1.0e17, 1.0e18, 1.0e19, 2.0e19, 1.0e20,
 
 let i = 0;
 while (i < len(xs)) {
-    print("sin ", math.fbits(math.sin(xs[i])), " at index ", i);
-    print("cos ", math.fbits(math.cos(xs[i])), " at index ", i);
+    println("sin ", math.fbits(math.sin(xs[i])), " at index ", i);
+    println("cos ", math.fbits(math.cos(xs[i])), " at index ", i);
     i = i + 1
 }
 // ── tan cannot return an infinity, and the two branches that would are dead ──
@@ -114,18 +114,18 @@ while (k < 200001) {
     if (t == math.inf || t == (0.0 - math.inf)) { infs = infs + 1 };
     k = k + 1
 };
-print("exact zeros in sin_cos_k's cosine over the reduced range: ", zeros);
-print("  its smallest magnitude there: ", lo);
-print("  infinities tan returned over 200001 arguments across the pole: ", infs);
-print("  and the pole, which is FINITE and matches libm:");
-print("    tan(pi/2)          ", math.tan(pi_over_2));
-print("    tan(-pi/2)         ", math.tan(0.0 - pi_over_2));
-print("    tan(pi/2 + 1e-300) ", math.tan(pi_over_2 + 1e-300));
+println("exact zeros in sin_cos_k's cosine over the reduced range: ", zeros);
+println("  its smallest magnitude there: ", lo);
+println("  infinities tan returned over 200001 arguments across the pole: ", infs);
+println("  and the pole, which is FINITE and matches libm:");
+println("    tan(pi/2)          ", math.tan(pi_over_2));
+println("    tan(-pi/2)         ", math.tan(0.0 - pi_over_2));
+println("    tan(pi/2 + 1e-300) ", math.tan(pi_over_2 + 1e-300));
 // cos(pi/2) at a precision that SHOWS it. as str and a bare f-string both give
 // 0.000000 -- six decimals -- which is the very thing the comment above says it is
 // not, and a reader seeing "0.000000" beside a claim of 6.1e-17 would be right to
 // stop believing the claim. The bits are exact but unreadable; .17e is both.
-print("    cos(pi/2)          ", f"{math.cos(pi_over_2):.17e}");
-print("      its bits          ", math.fbits(math.cos(pi_over_2)));
-print("    tan(1e300) is the QUADRANT guard, not the pole: ", math.tan(1e300));
-print("  and -0.0 through the same path: ", math.tan(nz));
+println("    cos(pi/2)          ", f"{math.cos(pi_over_2):.17e}");
+println("      its bits          ", math.fbits(math.cos(pi_over_2)));
+println("    tan(1e300) is the QUADRANT guard, not the pole: ", math.tan(1e300));
+println("  and -0.0 through the same path: ", math.tan(nz));

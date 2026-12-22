@@ -9,4 +9,4 @@ while (i < len(a)) {
     if (i + 1 < len(a)) { out += " "; };
     i = i + 1;
 };
-print(out + "\n");
+println(out + "\n");

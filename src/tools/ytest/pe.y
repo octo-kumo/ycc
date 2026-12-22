@@ -36,10 +36,10 @@ import path;
 import yt;
 import yc;
 
-def say(s: str) { print("pe: " + s); };
+def say(s: str) { println("pe: " + s); };
 
 def bad(s: str) -> long {
-    print("pe-gate: FAIL (" + s + ")");
+    println("pe-gate: FAIL (" + s + ")");
     1
 };
 
@@ -237,12 +237,12 @@ def packinv(av: [str]) -> long {
             ok += 1;
         } else {
             differ += 1;
-            print("DIFF  " + f);
+            println("DIFF  " + f);
         };
         fs.remove_file(a);
         fs.remove_file(b);
     };
-    print("pe-packinv: " + ok as str + " same, " + differ as str + " different, " + skipped as str + " not compiled by both");
+    println("pe-packinv: " + ok as str + " same, " + differ as str + " different, " + skipped as str + " not compiled by both");
     if (differ == 0) { 0 } else { 1 }
 };
 
@@ -264,7 +264,7 @@ type Vm = {
 def vm_conf() -> Vm? {
     let path = yt.env("PE_VM_CONF", yc.ROOT + "/.pe-vm.conf");
     if (!fs.is_file(path)) {
-        eputs("no " + path + ": copy pe-vm.conf.example there and describe the Windows machine");
+        eprint("no " + path + ": copy pe-vm.conf.example there and describe the Windows machine");
         return none;
     };
     let vm: Vm = { ssh: [], local: false, share_local: "", share_remote: "", user: "", pass: "", drive: "Z", timeout: 30 };
@@ -287,11 +287,11 @@ def vm_conf() -> Vm? {
         else if (k == "timeout") { vm.timeout = yt.num(v, 30); };
     };
     if (vm.share_local == "") {
-        eputs(path + ": share_local is not set");
+        eprint(path + ": share_local is not set");
         return none;
     };
     if (!vm.local && (vm.ssh.length == 0 || vm.share_remote == "")) {
-        eputs(path + ": backend ssh needs `ssh` and `share_remote`");
+        eprint(path + ": backend ssh needs `ssh` and `share_remote`");
         return none;
     };
     some(vm)
@@ -373,7 +373,7 @@ def vm_prepare(vm: Vm) -> str {
 // must not wedge the rest.
 def fixtures(av: [str]) -> long {
     if (av.length == 0) {
-        eputs("usage: ytest pe-fixtures YCC [fixture...]");
+        eprint("usage: ytest pe-fixtures YCC [fixture...]");
         return 2;
     };
     let vmo = vm_conf();
@@ -402,7 +402,7 @@ def fixtures(av: [str]) -> long {
         let dir = path.dirname(src);
         if (fs.is_file(dir + "/" + base + ".skip.win")) {
             skipped += 1;
-            print("SKIP " + base.pad_right(34) + " " + yt.first_line(yt.read(dir + "/" + base + ".skip.win")));
+            println("SKIP " + base.pad_right(34) + " " + yt.first_line(yt.read(dir + "/" + base + ".skip.win")));
             continue;
         };
         let pr = probe(src);
@@ -418,7 +418,7 @@ def fixtures(av: [str]) -> long {
     say("running " + names.length as str + " fixtures on the Windows machine");
     let run = vm_run(vm, d, "run.ps1", "-Timeout " + vm.timeout as str);
     if (!fs.is_file(d + "/res/DONE")) {
-        print("the run on the Windows machine did not finish:\n" + yt.clip(run.out, 1500));
+        println("the run on the Windows machine did not finish:\n" + yt.clip(run.out, 1500));
         return 1;
     };
     let pass = 0;
@@ -440,11 +440,11 @@ def fixtures(av: [str]) -> long {
         else if (yt.num(got_code, -999) != ec) { why = "exit " + got_code + ", want " + ec as str; };
         if (why == "") { pass += 1; } else {
             rows += base.pad_right(34) + " " + why;
-            print("FAIL " + base.pad_right(34) + " " + why);
+            println("FAIL " + base.pad_right(34) + " " + why);
         };
     };
-    print("\n=== " + files.length as str + " fixtures: " + pass as str + " PASS on Windows, " + skipped as str + " skipped (Windows has no counterpart), " + rows.length as str + " failures ===");
-    foreach (r in rows) { print("  " + r); };
+    println("\n=== " + files.length as str + " fixtures: " + pass as str + " PASS on Windows, " + skipped as str + " skipped (Windows has no counterpart), " + rows.length as str + " failures ===");
+    foreach (r in rows) { println("  " + r); };
     if (yt.env("PE_KEEP", "") == "") { fs.remove_all(d); };
     if (rows.length == 0) { 0 } else { 1 }
 };
@@ -458,7 +458,7 @@ def cycc_win(av: [str]) -> long {
     let lin = yc.abs_path(yt.env("LIN", "cycc"));
     let win = yc.abs_path(yt.env("WIN", "cycc.exe"));
     if (!fs.is_file(win)) {
-        eputs("no cycc.exe at " + win + " -- run make cycc.exe");
+        eprint("no cycc.exe at " + win + " -- run make cycc.exe");
         return 2;
     };
     let vmo = vm_conf();
@@ -497,7 +497,7 @@ def cycc_win(av: [str]) -> long {
         expand.cwd = yc.ROOT;
         let r = yt.run(expand);
         if (r.code != 0 || !io.succeeded(fs.write_text(d + "/root/" + rel, r.out))) {
-            eputs("cycc-win: cannot stage " + rel + "\n" + r.out + r.err);
+            eprint("cycc-win: cannot stage " + rel + "\n" + r.out + r.err);
             fs.remove_all(d);
             return 1;
         };
@@ -511,7 +511,7 @@ def cycc_win(av: [str]) -> long {
     say("compiling " + files.length as str + " programs with cycc.exe on the Windows machine");
     let run = vm_run(vm, d, "cycc.ps1", "-Timeout 180");
     if (!fs.is_file(d + "/res/DONE")) {
-        print("the run on the Windows machine did not finish:\n" + yt.clip(run.out, 1500));
+        println("the run on the Windows machine did not finish:\n" + yt.clip(run.out, 1500));
         return 1;
     };
     let t = yt.tmp_dir("cyccwin");
@@ -531,7 +531,7 @@ def cycc_win(av: [str]) -> long {
             else { "" };
         if (why == "") { same += 1; } else {
             differ += 1;
-            print("DIFF  " + f + " (" + why + ")");
+            println("DIFF  " + f + " (" + why + ")");
         };
         n += 1;
     };
@@ -544,13 +544,13 @@ def cycc_win(av: [str]) -> long {
         let err = yt.read(d + "/res/" + n as str + ".err").replace("\r\n", "\n");
         if (l.code == code && l.err == err && l.out == w) { same += 1; } else {
             differ += 1;
-            print("DIFF  " + f + " (-S listing)");
+            println("DIFF  " + f + " (-S listing)");
         };
         n += 1;
     };
     fs.remove_all(t);
     if (yt.env("PE_KEEP", "") == "") { fs.remove_all(d); };
-    print("\ncycc-win: " + same as str + " same, " + differ as str + " different, over " + files.length as str
+    println("\ncycc-win: " + same as str + " same, " + differ as str + " different, over " + files.length as str
         + " files (+ " + sfiles.length as str + " -S), " + nmeta as str + " with meta blocks left out");
     if (differ == 0) { 0 } else { 1 }
 };
@@ -565,7 +565,7 @@ def cycc_win(av: [str]) -> long {
 def w_sysno(av: [str]) -> long {
     let d = yt.bytes_of(yt.env("NTDLL", ""));
     if (d.length < 64) {
-        eputs("w-sysno: set NTDLL to a copy of a Windows machine's ntdll.dll");
+        eprint("w-sysno: set NTDLL to a copy of a Windows machine's ntdll.dll");
         return 2;
     };
     let pe = yt.le(d, 60, 4);
@@ -603,7 +603,7 @@ def w_sysno(av: [str]) -> long {
             let fr = yt.le(d, off(aaddr) + 4 * oi, 4);
             let s = off(fr);
             let num = if (d[s + 3] == 184) { yt.le(d, s + 4, 4) as str } else { "not a syscall stub" };
-            print(nm.pad_right(32) + " num=" + num + "   rva=" + yt.hex(fr));
+            println(nm.pad_right(32) + " num=" + num + "   rva=" + yt.hex(fr));
         };
     };
     0

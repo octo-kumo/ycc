@@ -9,10 +9,10 @@ p, at its use: ```y|{ a: long, b: str }|```||```y|p: P|```
 name, a parameter of show: str
 f, a parameter typed as a FUNCTION: () -> long
 -- 2. a BUILTIN answers
-clock_us: long
-clock_us, in the subtraction: long
-len: long
-print: void
+clock_us: ```y|clock_us() -> long|```||Read a monotonic clock in microseconds.
+clock_us, in the subtraction: ```y|clock_us() -> long|```||Read a monotonic clock in microseconds.
+len: ```y|len(value: T) -> long|```||Count elements in a collection or bytes in a string.
+print: ```y|print(values...) -> void|```||Write values to stdout without separators or a trailing newline.
 -- 5. the TextMate grammar orders strings before comments
 #strings comes before #comments: true
 at 178 and 219

@@ -16,17 +16,17 @@ def document() -> json.Val {
 def show(v: json.Val) -> void {
     match json.decode<Envelope>(v) {
         Decoded {value} => {
-            print(value.data[0].name, " ", value.data[0].enabled, " ", value.note == none);
+            println(value.data[0].name, " ", value.data[0].enabled, " ", value.note == none);
             let encoded = json.encode<Envelope>(value);
-            print(json.as_str(encoded.data![0]!["name"]!)!);
-            print(json.stringify(value));
-            print(json.stringify(json.encode(value)) == json.stringify(encoded));
+            println(json.as_str(encoded.data![0]!["name"]!)!);
+            println(json.stringify(value));
+            println(json.stringify(json.encode(value)) == json.stringify(encoded));
         },
-        Failed {error} => print(error.path, " expected ", error.expected)
+        Failed {error} => println(error.path, " expected ", error.expected)
     };
 };
 show(document());
-print(calls);
+println(calls);
 show(json{data: [{name: "a", enabled: 1}], counts: {}});
 show(json{data: [{enabled: false}], counts: {}});
 show(json{data: [], counts: {units: 256}});

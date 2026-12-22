@@ -40,4 +40,4 @@ let r = { let q = #{ lit("99") }#; q.length };
 let b = [10, 20, 30];
 // the generated call has to come after the lets it uses, and after the def
 // whose name the mid-token block generated
-#{ "print(assembledmid(), tag, v, tailend, a, b[1], r);\n" }#
+#{ "println(assembledmid(), tag, v, tailend, a, b[1], r);\n" }#

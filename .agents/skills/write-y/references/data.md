@@ -9,11 +9,11 @@ Use `import std.json;` etc. Calls under a module heading take that prefix.
 import std.json;
 type User = { name: str, active?: bool }
 match json.parse("{\"name\":\"Ada\"}", 4096) {
-    json.Failure {error} => eputs(f"{error.start} {error.message}\n"),
+    json.Failure {error} => eprint(f"{error.start} {error.message}\n"),
     json.Document doc => {
         match json.decode<User>(doc.value) {
-            Ok<User> {value} => print(value.name),
-            Err<json.DecodeError> {error} => eputs(f"{error.path} expected {error.expected}\n")
+            Ok<User> {value} => println(value.name),
+            Err<json.DecodeError> {error} => eprint(f"{error.path} expected {error.expected}\n")
         }
     }
 }
@@ -30,10 +30,10 @@ match json.parse("{\"name\":\"Ada\"}", 4096) {
 import std.sort;
 import std.collections as c;
 let rows = [{score: 1}, {score: 3}];
-print(sort.by(rows, (a,b) => a.score > b.score));
+println(sort.by(rows, (a,b) => a.score > b.score));
 let h = c.heap_new<long>((a,b) => a < b);
 c.heap_push<long>(h, 4);
-print(c.heap_pop<long>(h))
+println(c.heap_pop<long>(h))
 ```
 
 - `sort.asc(xs)`, `desc(xs)`, `by(xs,less)` make stable copies. Supply a strict **bool** comparison here. Heap `heap_peek<T>(h)` and `heap_pop<T>(h)` return T?. Keep ordering fixed.

@@ -19,13 +19,13 @@ let src = got!;
 let out = fmt.fmt(src);
 
 if (out == none) {
-    print("REFUSED");
+    println("REFUSED");
 } else {
     let o = out!;
     if (o == src) {
-        print("SAME");
+        println("SAME");
     } else {
-        print("DIFFERS");
+        println("DIFFERS");
         fs.write_text(argv()[2], o);
     }
 }

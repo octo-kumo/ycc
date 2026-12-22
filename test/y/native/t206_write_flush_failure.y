@@ -8,11 +8,11 @@ import fs;
 import io;
 
 // the std function itself, both writers
-print(io.succeeded(fs.write_text("/dev/full", "hello\n")));
-print(io.succeeded(fs.write("/dev/full", b"hello")));
+println(io.succeeded(fs.write_text("/dev/full", "hello\n")));
+println(io.succeeded(fs.write("/dev/full", b"hello")));
 
 // and the ordinary case, so the check is not simply refusing everything
 let p = "ynative_t206.txt";
-print(io.succeeded(fs.write_text(p, "hello\n")), " ", io.text_option(fs.read_text(p))!);
-print(io.succeeded(fs.write(p + ".bin", b"\x00\x01")), " ", io.bytes_option(fs.read(p + ".bin"))!);
-print((fs.remove_file(p) == none), " ", (fs.remove_file(p + ".bin") == none));
+println(io.succeeded(fs.write_text(p, "hello\n")), " ", io.text_option(fs.read_text(p))!);
+println(io.succeeded(fs.write(p + ".bin", b"\x00\x01")), " ", io.bytes_option(fs.read(p + ".bin"))!);
+println((fs.remove_file(p) == none), " ", (fs.remove_file(p + ".bin") == none));

@@ -92,7 +92,7 @@ def read_or_empty(path: str) -> str {
 
 let args = argv();
 if (len(args) != 5) {
-    eputs("usage: mutate SEED OTHER RNG OUT\n");
+    eprint("usage: mutate SEED OTHER RNG OUT\n");
     exit(2);
 };
 rng[0] = (args[3] to long)!;
@@ -102,6 +102,6 @@ foreach (m in range(1 + rand(4))) {
     s = mutate_once(s, other);
 };
 if (!io.succeeded(fs.write_text(args[4], s))) {
-    eputs("mutate: cannot write " + args[4] + "\n");
+    eprint("mutate: cannot write " + args[4] + "\n");
     exit(1);
 };

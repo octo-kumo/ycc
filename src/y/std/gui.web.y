@@ -269,7 +269,7 @@ def backend_name(b: long) -> str {
     else { "headless" }
 };
 
-def present(w: Window) -> void {
+def (w: Window) present() -> void {
     if (w.dx0 >= w.dx1 || w.dy0 >= w.dy1) { return; };
     if (!w.alive) { clean(w); return; };
     if (web_is(w.backend)) { web_present(w, w.dx0, w.dy0, w.dx1, w.dy1); }
@@ -284,7 +284,7 @@ def pump(w: Window) -> void {
     else if (w.backend == X11) { x_pump(w); };
 };
 
-def wait(w: Window, ms: long) -> void {
+def (w: Window) wait(ms: long) -> void {
     if (w.evr < w.evw || !w.alive) { return; };
     if (web_is(w.backend)) { web_wait(w, ms); }
     else if (w.backend == WIN32) {
@@ -301,7 +301,7 @@ def wait(w: Window, ms: long) -> void {
     };
 };
 
-def set_title(w: Window, t: str) -> void {
+def (w: Window) set_title(t: str) -> void {
     w.title = t;
     if (web_is(w.backend)) { web_set_title(w, t); }
     else if (w.backend == WIN32) {
@@ -313,7 +313,7 @@ def set_title(w: Window, t: str) -> void {
     };
 };
 
-def resize(w: Window, nw: long, nh: long) -> void {
+def (w: Window) resize(nw: long, nh: long) -> void {
     if (web_is(w.backend)) { web_resize(w, nw, nh); }
     else if (w.backend == WIN32) {
         W32_RC[0] = 0;
@@ -348,14 +348,14 @@ def resize(w: Window, nw: long, nh: long) -> void {
     };
 };
 
-def read_back(w: Window) -> [byte]? {
+def (w: Window) read_back() -> [byte]? {
     if (web_is(w.backend)) { return web_read_back(w); };
     if (w.backend == WIN32) { return w32_read_back(w); };
     if (w.backend == X11) { return x_read_back(w); };
     some(w.pixels[0:w.width * w.height * 4])
 };
 
-def verify_present(w: Window) -> bool {
+def (w: Window) verify_present() -> bool {
     if (web_is(w.backend)) { return web_verify(w); };
     if (w.backend == WIN32) { return w32_verify(w); };
     if (w.backend == X11) {
@@ -367,7 +367,7 @@ def verify_present(w: Window) -> bool {
     true
 };
 
-def close(w: Window) -> void {
+def (w: Window) close() -> void {
     if (web_is(w.backend)) { web_close(w); }
     else if (w.backend == WIN32) {
         let i = w.win32;

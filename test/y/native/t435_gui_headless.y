@@ -10,7 +10,7 @@ let FAILS = 0;
 def check(name: str, ok: bool) -> void {
     if (!ok) {
         FAILS += 1;
-        print("FAIL " + name);
+        println("FAIL " + name);
     };
 };
 
@@ -141,7 +141,7 @@ gui.cell(w3, 7, 3, 0x28ff, 0x80ff80, 0x101820);
 gui.cell(w3, 8, 3, 0x2593, 0xffffff, 0x000000);
 gui.cell(w3, 9, 3, 0x41, 0xffffff, 0x000000, 1);
 gui.present(w3);
-print("digest " + gui.checksum(w3) as str);
+println("digest " + gui.checksum(w3) as str);
 check("read back", gui.checksum_of(gui.read_back(w3)!, 320 * 96) == gui.checksum(w3));
 check("verify", gui.verify_present(w3));
 gui.close(w3);
@@ -149,6 +149,6 @@ check("closed", !w3.alive);
 // the platform questions: a Windows process or not, and standard error to a file
 check("on_windows answers", gui.on_windows() || !gui.on_windows());
 check("redirect_stderr", gui.redirect_stderr("err.log"));
-eputs("to the file");
+eprint("to the file");
 check("the file has it", io.text_option(fs.read_text("err.log")) != none);
-if (FAILS == 0) { print("gui headless: ok"); } else { print("gui headless: " + FAILS as str + " failed"); };
+if (FAILS == 0) { println("gui headless: ok"); } else { println("gui headless: " + FAILS as str + " failed"); };

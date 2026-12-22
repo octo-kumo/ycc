@@ -30,6 +30,6 @@ let a = saved(3);
 let b = saved(10);
 let xs = grow(4);
 let r = returned(11);
-print(local(4), " ", calls(3));
-print(a(), " ", b(), " ", a());
-print(xs, " ", r.id)
+println(local(4), " ", calls(3));
+println(a(), " ", b(), " ", a());
+println(xs, " ", r.id)

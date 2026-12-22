@@ -72,7 +72,7 @@ def le32(b: [byte], p: long) -> long {
 let ins = inputs();
 let blob = io.bytes_option(fs.read("test/data/zlib/fixtures.bin"))!;
 
-print("decode");
+println("decode");
 let p = 0;
 while (p < blob.length) {
     let nl = blob[p];
@@ -84,22 +84,22 @@ while (p < blob.length) {
     let which = (name[1:name.index_of("_")] to long)!;
     let out = if (kind == 0) { zlib.decompress(stream) } else if (kind == 1) { zlib.inflate(stream) } else { zlib.gunzip(stream) };
     if (out == none) {
-        print(name, " ", kind, " ", n, " none");
+        println(name, " ", kind, " ", n, " none");
     } else {
-        print(name, " ", kind, " ", n, " ", out! == ins[which], " ", out!.length, " ", zlib.crc32(out!));
+        println(name, " ", kind, " ", n, " ", out! == ins[which], " ", out!.length, " ", zlib.crc32(out!));
     };
 };
 
-print("checksums");
+println("checksums");
 let none0: [byte] = [];
-print(zlib.crc32(bytes("123456789")), " ", zlib.crc32(none0), " ", zlib.adler32(bytes("Wikipedia")), " ", zlib.adler32(none0));
+println(zlib.crc32(bytes("123456789")), " ", zlib.crc32(none0), " ", zlib.adler32(bytes("Wikipedia")), " ", zlib.adler32(none0));
 let msg = bytes("The quick brown fox jumps over the lazy dog");
-print(zlib.crc32(msg), " ", zlib.adler32(msg));
-print(zlib.crc32(msg[20:], zlib.crc32(msg[0:20])) == zlib.crc32(msg), " ", zlib.adler32(msg[20:], zlib.adler32(msg[0:20])) == zlib.adler32(msg));
+println(zlib.crc32(msg), " ", zlib.adler32(msg));
+println(zlib.crc32(msg[20:], zlib.crc32(msg[0:20])) == zlib.crc32(msg), " ", zlib.adler32(msg[20:], zlib.adler32(msg[0:20])) == zlib.adler32(msg));
 let ff: [byte] = [255];
-print(zlib.adler32(repeat(ff, 70000)), " ", zlib.crc32(repeat(ff, 70000)));
+println(zlib.adler32(repeat(ff, 70000)), " ", zlib.crc32(repeat(ff, 70000)));
 
-print("corrupt");
+println("corrupt");
 let hdr: [byte] = [31, 139];
 let b7: [byte] = [7];
 let b3: [byte] = [1, 5, 0, 250, 255];
@@ -108,27 +108,27 @@ let text = ins[4];
 let good = zlib.compress(text);
 let gz = zlib.gzip(text);
 let rawd = zlib.deflate(text);
-print(zlib.decompress(good) != none, " ", zlib.inflate(rawd) != none, " ", zlib.gunzip(gz) != none);
-print(zlib.decompress(good[0:good.length / 2]), " ", zlib.inflate(rawd[0:rawd.length / 2]) == none);
+println(zlib.decompress(good) != none, " ", zlib.inflate(rawd) != none, " ", zlib.gunzip(gz) != none);
+println(zlib.decompress(good[0:good.length / 2]), " ", zlib.inflate(rawd[0:rawd.length / 2]) == none);
 let bad = repeat(good, 1);
 bad[bad.length - 1] = (bad[bad.length - 1] ^ 1) as byte;
-print(zlib.decompress(bad));
+println(zlib.decompress(bad));
 bad = repeat(good, 1);
 bad[0] = 121;
-print(zlib.decompress(bad));
+println(zlib.decompress(bad));
 bad = repeat(good, 1);
 bad[1] = (bad[1] | 32) as byte;
-print(zlib.decompress(bad));
+println(zlib.decompress(bad));
 bad = repeat(gz, 1);
 bad[bad.length - 6] = (bad[bad.length - 6] ^ 1) as byte;
-print(zlib.gunzip(bad));
-print(zlib.gunzip(good), " ", zlib.decompress(gz), " ", zlib.decompress(empty), " ", zlib.gunzip(hdr));
-print(zlib.decompress(good, text.length - 1), " ", zlib.decompress(good, text.length) != none, " ", zlib.inflate(zlib.deflate(ins[2]), 99999), " ", zlib.inflate(zlib.deflate(ins[2]), 100000) != none);
-print(zlib.inflate(b7), " ", zlib.inflate(empty), " ", zlib.inflate(b3));
+println(zlib.gunzip(bad));
+println(zlib.gunzip(good), " ", zlib.decompress(gz), " ", zlib.decompress(empty), " ", zlib.gunzip(hdr));
+println(zlib.decompress(good, text.length - 1), " ", zlib.decompress(good, text.length) != none, " ", zlib.inflate(zlib.deflate(ins[2]), 99999), " ", zlib.inflate(zlib.deflate(ins[2]), 100000) != none);
+println(zlib.inflate(b7), " ", zlib.inflate(empty), " ", zlib.inflate(b3));
 
-print("encode");
-print(crypto.hex(zlib.deflate(bytes("hello"))));
-print(crypto.hex(zlib.stored(bytes("hello"))), " ", crypto.hex(zlib.stored(none0)));
+println("encode");
+println(crypto.hex(zlib.deflate(bytes("hello"))));
+println(crypto.hex(zlib.stored(bytes("hello"))), " ", crypto.hex(zlib.stored(none0)));
 foreach (k in [0, 1, 2, 3, 4, 5, 6, 7]) {
     let x = ins[k];
     let z = zlib.compress(x);
@@ -137,7 +137,7 @@ foreach (k in [0, 1, 2, 3, 4, 5, 6, 7]) {
     let r1 = zlib.inflate(zlib.deflate(x, 1));
     let r64 = zlib.inflate(zlib.deflate(x, 64));
     let st = zlib.inflate(zlib.stored(x));
-    print(k, " ", back! == x, " ", g! == x, " ", r1! == x, " ", r64! == x, " ", st! == x, " ", z.length <= zlib.stored(x).length + 6,
+    println(k, " ", back! == x, " ", g! == x, " ", r1! == x, " ", r64! == x, " ", st! == x, " ", z.length <= zlib.stored(x).length + 6,
         " ", zlib.deflate(x, 64).length <= zlib.deflate(x, 1).length);
 };
-print(zlib.compress(ins[2]).length < 700, " ", zlib.compress(ins[4]).length < ins[4].length / 2, " ", zlib.compress(ins[3]).length <= 2500 + 11 + 6);
+println(zlib.compress(ins[2]).length < 700, " ", zlib.compress(ins[4]).length < ins[4].length / 2, " ", zlib.compress(ins[3]).length <= 2500 + 11 + 6);

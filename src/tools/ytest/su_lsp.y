@@ -454,8 +454,8 @@ def schema_evolution() {
     };
     let probe = dir + "/src/y/lsp/test/probe.y";
     fs.write_text(probe, "import scan from \"../scan.y\";\nimport strm from \"../strm.y\";\n"
-        + "print(scan.scan(\"schema_word\")[0].kind == scan.K_keyword);\n"
-        + "print(strm.sig(\"schema_trim\"));\n");
+        + "println(scan.scan(\"schema_word\")[0].kind == scan.K_keyword);\n"
+        + "println(strm.sig(\"schema_trim\"));\n");
     foreach (cc in [yc.CYCC, yc.YREF]) {
         let bin = dir + "/probe";
         let built = yc.compile(cc, [], probe, bin, 120);
@@ -499,14 +499,14 @@ def cases() -> [yt.Case] {
 def main_refs(av: [str]) -> long {
     LSP = yc.ROOT + "/src/tools/lsp";
     let ok = [false];
-    print(refs(av.length > 0 && av[0] == "-v", ok));
+    println(refs(av.length > 0 && av[0] == "-v", ok));
     if (ok[0]) { 0 } else { 1 }
 };
 
 def main_names(av: [str]) -> long {
     LSP = yc.ROOT + "/src/tools/lsp";
     let ok = [false];
-    print(names(ok));
+    println(names(ok));
     if (ok[0]) { 0 } else { 1 }
 };
 

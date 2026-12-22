@@ -7,7 +7,7 @@ import echo from "./input.y";
 
 let w = gui.open("ytest gui x11 input", 320, 200);
 if (w == none) {
-    print("no window");
+    println("no window");
     exit(1);
 };
 echo.trace(w!);

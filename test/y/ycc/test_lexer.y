@@ -5,6 +5,6 @@ let toks = lexer.tokenize(src);
 let i = 0;
 while (i < len(toks)) {
     let tk = toks[i];
-    print(tk.t + " : " + tk.v);
+    println(tk.t + " : " + tk.v);
     i = i + 1;
 };

@@ -15,7 +15,7 @@ for i in 0..4000 {
         n += a[0] % 2;
     }
 }
-print(n);
+println(n);
 
 // `return` from inside nested regions and a heap block: all three are left,
 // and the value survives (it is a long).
@@ -37,8 +37,8 @@ def pick(i: long) -> long {
 }
 let s = 0;
 for i in 0..4000 { s += pick(i); }
-print(s);
-print(kept);
+println(s);
+println(kept);
 
 // A labelled jump to an outer loop leaves every region opened inside it.
 let m = 0;
@@ -51,11 +51,11 @@ for i in 0..2000 {
         }
     }
 }
-print(m);
+println(m);
 let rss = memstat.rss_kb();
-print(rss < 65536);
+println(rss < 65536);
 
 // After all that, the allocator is the collector's again: this is outside any
 // region and survives.
 let after = [1, 2, 3] + [4];
-print(after);
+println(after);

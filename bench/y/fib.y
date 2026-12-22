@@ -8,4 +8,4 @@ def fib(n: long) -> long {
     }
 };
 
-print(fib(35));
+println(fib(35));

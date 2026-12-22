@@ -56,48 +56,48 @@ let empty: [float] = [];
 let one: [float] = [2.5];
 let two: [float] = [2.5, 3.5];
 
-print("── the empty array ──");
-print("fsum(empty)        ", bits(math.fsum(empty)));
-print("fsum_kahan(empty)  ", bits(math.fsum_kahan(empty)));
-print("fdot(empty,empty)  ", bits(math.fdot(empty, empty)));
-print("fmean(empty)       ", bits(math.fmean(empty)));
-print("fvariance(empty)   ", bits(math.fvariance(empty)));
-print("fmin_of(empty)     ", bits(math.fmin_of(empty)));
-print("fmax_of(empty)     ", bits(math.fmax_of(empty)));
+println("── the empty array ──");
+println("fsum(empty)        ", bits(math.fsum(empty)));
+println("fsum_kahan(empty)  ", bits(math.fsum_kahan(empty)));
+println("fdot(empty,empty)  ", bits(math.fdot(empty, empty)));
+println("fmean(empty)       ", bits(math.fmean(empty)));
+println("fvariance(empty)   ", bits(math.fvariance(empty)));
+println("fmin_of(empty)     ", bits(math.fmin_of(empty)));
+println("fmax_of(empty)     ", bits(math.fmax_of(empty)));
 
-print("── one element: the case a `len < 2` guard and a `len == 0` guard differ on ──");
-print("fsum(one)          ", bits(math.fsum(one)));
-print("fmean(one)         ", bits(math.fmean(one)));
-print("fvariance(one)     ", bits(math.fvariance(one)));
-print("  and the values themselves, so the bits above can be read:");
-print("    fsum(one)      ", f"{math.fsum(one):.17e}");
-print("    fmean(one)     ", f"{math.fmean(one):.17e}");
-print("    fvariance(two) ", f"{math.fvariance(two):.17e}");
+println("── one element: the case a `len < 2` guard and a `len == 0` guard differ on ──");
+println("fsum(one)          ", bits(math.fsum(one)));
+println("fmean(one)         ", bits(math.fmean(one)));
+println("fvariance(one)     ", bits(math.fvariance(one)));
+println("  and the values themselves, so the bits above can be read:");
+println("    fsum(one)      ", f"{math.fsum(one):.17e}");
+println("    fmean(one)     ", f"{math.fmean(one):.17e}");
+println("    fvariance(two) ", f"{math.fvariance(two):.17e}");
 
-print("── a single-element array is a sum of itself, and its mean is itself ──");
-print("  fsum(one)  == 2.5   ", math.fsum(one) == 2.5);
-print("  fmean(one) == 2.5   ", math.fmean(one) == 2.5);
-print("  fsum(two)  == 6.0   ", math.fsum(two) == 6.0);
-print("  fmean(two) == 3.0   ", math.fmean(two) == 3.0);
+println("── a single-element array is a sum of itself, and its mean is itself ──");
+println("  fsum(one)  == 2.5   ", math.fsum(one) == 2.5);
+println("  fmean(one) == 2.5   ", math.fmean(one) == 2.5);
+println("  fsum(two)  == 6.0   ", math.fsum(two) == 6.0);
+println("  fmean(two) == 3.0   ", math.fmean(two) == 3.0);
 
-print("── the NaN these produce carries its sign bit, and it does not matter ──");
-print("  math.nan          ", f"{math.nan:.6f}");
-print("  its bits          ", bits(math.nan));
-print("  fmean(empty)      ", f"{math.fmean(empty):.6f}");
-print("  0.0 / 0.0         ", f"{0.0 / 0.0:.6f}");
-print("  all three the same NaN: ",
+println("── the NaN these produce carries its sign bit, and it does not matter ──");
+println("  math.nan          ", f"{math.nan:.6f}");
+println("  its bits          ", bits(math.nan));
+println("  fmean(empty)      ", f"{math.fmean(empty):.6f}");
+println("  0.0 / 0.0         ", f"{0.0 / 0.0:.6f}");
+println("  all three the same NaN: ",
     bits(math.nan) == bits(math.fmean(empty)) && bits(math.nan) == bits(0.0 / 0.0));
-print("  and the sign never escapes: 1/nan is a NaN, not an infinity: ",
+println("  and the sign never escapes: 1/nan is a NaN, not an infinity: ",
     math.is_nan(1.0 / math.nan));
 
-print("── in place, where there is no sum to get wrong ──");
+println("── in place, where there is no sum to get wrong ──");
 let dst: [float] = [1.0, 2.0];
 let src: [float] = [10.0, 20.0];
 math.fscale(dst, 3.0);
 math.faxpy(dst, 2.0, src);
-print("  after fscale and faxpy: ", dst[0] as str, " ", dst[1] as str);
+println("  after fscale and faxpy: ", dst[0] as str, " ", dst[1] as str);
 let e2: [float] = [];
 let s2: [float] = [];
 math.fscale(e2, 5.0);
 math.faxpy(e2, 5.0, s2);
-print("  and both on an empty pair leave it empty: ", len(e2));
+println("  and both on an empty pair leave it empty: ", len(e2));

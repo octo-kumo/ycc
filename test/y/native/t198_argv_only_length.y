@@ -8,18 +8,18 @@
 //
 // Every line prints a fact about argv that holds however the program was
 // invoked: there is always at least argv[0].
-print("dot ", argv().length >= 1);
+println("dot ", argv().length >= 1);
 
 // the same field read, as an argument of a call
-print("arg ", argv().length + 0 >= 1);
+println("arg ", argv().length + 0 >= 1);
 
 // bound to a name -- still the field read that the scan missed
 let a = argv().length;
-print("let ", a >= 1);
+println("let ", a >= 1);
 
 // two reads, both the length: the initialiser has to survive both
 let b = argv().length;
-print("twice ", b >= 1);
+println("twice ", b >= 1);
 
 // and the two agree, which is the only thing a length is for
-print("same ", a == b);
+println("same ", a == b);

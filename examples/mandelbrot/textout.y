@@ -7,7 +7,7 @@
 // depend on how a string happened to grow or where a map happened to order
 // its keys.
 //
-// WHY NOT puts() AND f-strings.  Both would be correct and both would be a
+// WHY NOT print() AND f-strings.  Both would be correct and both would be a
 // per-call allocation on the frame loop, and the acceptance gate for this
 // example is that heap_used() does not move across the render.  A buffer of
 // bytes plus an integer formatter is the way to write a header and a table of

@@ -154,14 +154,14 @@ def labels(st: State, id: long, line: long, col: long) -> str {
 let st = fresh();
 serve.note_open(st, did_open());
 
-print("-- the columns this file asks about, so a wrong one is visible");
-print("p on line 10: " + col_of(10, "p", 0) as str);
-print("p.a on line 7: " + col_of(7, "p.a", 0) as str + ", the `a`: " + (col_of(7, ".a", 0) + 1) as str);
-print("p.b on line 8: " + col_of(8, "p.b", 0) as str + ", the `b`: " + (col_of(8, ".b", 0) + 1) as str);
-print("1 on line 9: " + col_of(9, "1 + 2", 0) as str);
-print("after p. on line 7: " + (col_of(7, ".a", 0) + 2) as str);
-print("split on line 11: " + col_of(11, "split", 0) as str);
-print("a needle the buffer does not have: " + col_of(12, "zzz", 0) as str);
+println("-- the columns this file asks about, so a wrong one is visible");
+println("p on line 10: " + col_of(10, "p", 0) as str);
+println("p.a on line 7: " + col_of(7, "p.a", 0) as str + ", the `a`: " + (col_of(7, ".a", 0) + 1) as str);
+println("p.b on line 8: " + col_of(8, "p.b", 0) as str + ", the `b`: " + (col_of(8, ".b", 0) + 1) as str);
+println("1 on line 9: " + col_of(9, "1 + 2", 0) as str);
+println("after p. on line 7: " + (col_of(7, ".a", 0) + 2) as str);
+println("split on line 11: " + col_of(11, "split", 0) as str);
+println("a needle the buffer does not have: " + col_of(12, "zzz", 0) as str);
 
 // READ and BOUND are the SAME name at two positions, and both answer. That is the
 // point of the pair: a `Decl` node sits at the KEYWORD, so the name's own position
@@ -169,32 +169,32 @@ print("a needle the buffer does not have: " + col_of(12, "zzz", 0) as str);
 // a server that records only the node's own line gives the same name two different
 // answers depending on where the cursor is -- `long` at the use and nothing at all
 // at the declaration, which is what this used to do.
-print("-- a hover shows the type the checker inferred");
-print("p, where it is READ: " + hover1(st, 1, 10, col_of(10, "p", 0)));
-print("p, where it is BOUND: " + hover1(st, 2, 6, col_of(6, "p", 0)));
+println("-- a hover shows the type the checker inferred");
+println("p, where it is READ: " + hover1(st, 1, 10, col_of(10, "p", 0)));
+println("p, where it is BOUND: " + hover1(st, 2, 6, col_of(6, "p", 0)));
 // `mk` is a FUNCTION, and its declaration already IS its signature, so the hover
 // shows the signature once and not the type above it. Recording the call's RETURN
 // type at the callee's position instead made this read
 // `{ a: long, b: str }`, which is the record `mk(1, "x")` produces -- an answer that
 // is not wrong about anything and wrong about what `mk` is.
-print("mk: " + hover1(st, 3, 6, col_of(6, "mk", 0)));
-print("named argument b: " + hover1(st, 33, 15, col_of(15, "b:", 0)));
+println("mk: " + hover1(st, 3, 6, col_of(6, "mk", 0)));
+println("named argument b: " + hover1(st, 33, 15, col_of(15, "b:", 0)));
 
-print("-- an expression that is not a name still has a type");
-print("the 1 of 1 + 2: " + hover1(st, 4, 9, col_of(9, "1 + 2", 0)));
+println("-- an expression that is not a name still has a type");
+println("the 1 of 1 + 2: " + hover1(st, 4, 9, col_of(9, "1 + 2", 0)));
 
-print("-- a record's own fields, which are types and are NOT bindings");
-print("the `a` of p.a: " + hover1(st, 5, 7, col_of(7, ".a", 0) + 1));
-print("the `b` of p.b: " + hover1(st, 6, 8, col_of(8, ".b", 0) + 1));
+println("-- a record's own fields, which are types and are NOT bindings");
+println("the `a` of p.a: " + hover1(st, 5, 7, col_of(7, ".a", 0) + 1));
+println("the `b` of p.b: " + hover1(st, 6, 8, col_of(8, ".b", 0) + 1));
 
-print("-- what a hover answers with no range, because there is no word");
-print("a bare string literal: " + hover1(st, 7, 11, col_of(11, "\"a,b\"", 0)));
+println("-- what a hover answers with no range, because there is no word");
+println("a bare string literal: " + hover1(st, 7, 11, col_of(11, "\"a,b\"", 0)));
 
-print("-- and what it refuses");
-print("whitespace: " + is_null(ask(st, 8, "textDocument/hover", at(1, 0))) as str);
-print("past the end: " + is_null(ask(st, 9, "textDocument/hover", at(999, 0))) as str);
+println("-- and what it refuses");
+println("whitespace: " + is_null(ask(st, 8, "textDocument/hover", at(1, 0))) as str);
+println("past the end: " + is_null(ask(st, 9, "textDocument/hover", at(999, 0))) as str);
 
-print("-- completion after a `.` is the object's OWN members");
+println("-- completion after a `.` is the object's OWN members");
 // There is no case here for a record's fields UNFILTERED, and that is not an
 // oversight: a member access has to be followed by a name for the line to
 // typecheck, so a buffer that has one always has a prefix, and the prefix filters
@@ -202,18 +202,18 @@ print("-- completion after a `.` is the object's OWN members");
 // saying here because its absence would otherwise look like a bug. (An UNTERMINATED
 // `p.` does not typecheck either, so it does not get there: no Dot node, no
 // type, and the Stage A string-method fallback -- which t014_strm pins at 26.)
-print("p. with `a` typed offers: " + labels(st, 20, 7, col_of(7, ".a", 0) + 2));
-print("p. with `b` typed offers: " + labels(st, 21, 8, col_of(8, ".b", 0) + 2));
-print("a str offers the methods: " + labels(st, 22, 11, col_of(11, "split", 0)));
+println("p. with `a` typed offers: " + labels(st, 20, 7, col_of(7, ".a", 0) + 2));
+println("p. with `b` typed offers: " + labels(st, 21, 8, col_of(8, ".b", 0) + 2));
+println("a str offers the methods: " + labels(st, 22, 11, col_of(11, "split", 0)));
 // `g` is a `[str]`, and an array's member is not a field of a record: the answer
 // is NOTHING, and specifically not the 26 string methods. This is the line that
 // keeps the fallback honest -- a wrong entry in a completion list reads as a fact
 // about the language.
-print("an array offers not the string methods: " + labels(st, 23, 13, col_of(13, ".length", 0) + 7));
-print("the string methods would have been: " + labels(st, 24, 11, col_of(11, "split", 0)));
+println("an array offers not the string methods: " + labels(st, 23, 13, col_of(13, ".length", 0) + 7));
+println("the string methods would have been: " + labels(st, 24, 11, col_of(11, "split", 0)));
 
 // Same spelling as a string method and as an unrelated record method.
-print("P.count: " + hover1(st, 25, 19, col_of(19, "count", 0) + 1));
-print("p.co offers: " + labels(st, 26, 19, col_of(19, "count", 0) + 2));
+println("P.count: " + hover1(st, 25, 19, col_of(19, "count", 0) + 1));
+println("p.co offers: " + labels(st, 26, 19, col_of(19, "count", 0) + 2));
 
-print("done");
+println("done");

@@ -5,7 +5,7 @@ import gui;
 
 let w = gui.open("ytest web gui grid", 320, 96);
 if (w == none) {
-    print("no window");
+    println("no window");
     exit(1);
 };
 let win = w!;
@@ -27,15 +27,15 @@ gui.grid_put(gh, 5, 1, 0x2500, 0xffffff, 0x203040);
 gui.grid_put(gh, 6, 1, 0x28ff, 0x80ff80, 0x101820);
 gui.grid_text(gh, 0, 2, "Hello, w\xc3\xb6rld", 0xe8d8a0, 0x101820);
 
-print("flush web ", gui.grid_flush(win, gw));
-print("flush headless ", gui.grid_flush(head, gh));
-print("again web ", gui.grid_flush(win, gw));
-print("again headless ", gui.grid_flush(head, gh));
+println("flush web ", gui.grid_flush(win, gw));
+println("flush headless ", gui.grid_flush(head, gh));
+println("again web ", gui.grid_flush(win, gw));
+println("again headless ", gui.grid_flush(head, gh));
 gui.present(win);
 let a = gui.checksum(win);
 let b = gui.checksum(head);
-print("web ", a, " headless ", b, " same ", (a == b) as str);
+println("web ", a, " headless ", b, " same ", (a == b) as str);
 let rb = gui.read_back(win);
-print("read back same ", (rb != none && gui.checksum_of(rb!, 320 * 96) == a) as str);
+println("read back same ", (rb != none && gui.checksum_of(rb!, 320 * 96) == a) as str);
 gui.close(win);
-print("closed ", !win.alive as str);
+println("closed ", !win.alive as str);

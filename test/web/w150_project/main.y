@@ -1,1 +1,1 @@
-puts("project\n");
+print("project\n");

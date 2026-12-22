@@ -18,18 +18,18 @@ utf8.push_cp(sb, 0x1F600);
 utf8.push_cp(sb, -1);
 utf8.push_cp(sb, 0x110000);
 let s = utf8.build(sb);
-print(s);
-print(s == "x=0 " + (-9223372036854775807 - 1) as str + " 9223372036854775807 -105!A" + utf8.chr(0xe9) + utf8.chr(0x2588) + utf8.chr(0x1F600));
-print(len(s));
+println(s);
+println(s == "x=0 " + (-9223372036854775807 - 1) as str + " 9223372036854775807 -105!A" + utf8.chr(0xe9) + utf8.chr(0x2588) + utf8.chr(0x1F600));
+println(len(s));
 utf8.push_str(sb, "!");
-print(len(utf8.build(sb)));
+println(len(utf8.build(sb)));
 utf8.reset(sb);
-print(len(utf8.build(sb)));
+println(len(utf8.build(sb)));
 // 100k glyphs: the buffer grows by doubling, so the heap grows by about the
 // final size, not by a string per push
 let big = utf8.builder();
 let h0 = heap_used();
 for i in 0..100000 { utf8.push_cp(big, 0x2588); utf8.push_long(big, i % 10); };
 let grown = heap_used() - h0;
-print(len(utf8.build(big)));
-print(grown < 3000000);
+println(len(utf8.build(big)));
+println(grown < 3000000);

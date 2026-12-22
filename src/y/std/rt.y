@@ -26,17 +26,13 @@ def y_bool_tostr(b: bool) -> str {
 
 // The print/put/eput family: every value becomes a string first,
 // so the only output primitive is a byte write above.
-// print(<integer>) formats into a stack buffer through the arch layer
+// println(<integer>) formats into a stack buffer through the arch layer
 // (y_os_print_int), so it allocates nothing: a program that only prints
 // numbers never links the allocator -- or the collector behind it. A
-// program may still shadow this def to intercept print(int).
+// program may still shadow this def to intercept println(int).
 def y_print_long(v: long) -> long { os_call("y_os_print_int", v) };
 def y_print_bool(b: bool) -> long { y_print_hstr(y_bool_tostr(b)) };
 def y_print_float(f: float) -> long { y_print_hstr(f as str) };
-def y_put_long(v: long) -> long { y_put_hstr(v as str) };
-def y_put_bool(b: bool) -> long { y_put_hstr(y_bool_tostr(b)) };
-def y_eput_long(v: long) -> long { y_eput_hstr(v as str) };
-def y_eput_bool(b: bool) -> long { y_eput_hstr(y_bool_tostr(b)) };
 
 // ord(s) = code of the first byte, -1 when empty. chr(n) is its
 // inverse. Both work through the [byte] bridge.

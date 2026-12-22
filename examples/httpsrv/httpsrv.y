@@ -67,17 +67,17 @@ let page_served = -1;      // the number read out of the HTML page
 def ok(cond: bool, name: str, detail: str) -> bool {
     checks = checks + 1;
     if (cond) {
-        puts("ok   " + name + "  " + detail + "\n");
+        print("ok   " + name + "  " + detail + "\n");
         true
     } else {
         failures = failures + 1;
-        puts("FAIL " + name + "  " + detail + "\n");
+        print("FAIL " + name + "  " + detail + "\n");
         false
     }
 };
 
 def note(s: str) {
-    puts("     " + s + "\n");
+    print("     " + s + "\n");
 };
 
 // column padding for the transcript. These build strings, so they are for
@@ -110,7 +110,7 @@ def padr(t: str, w0: long) -> str {
     spaces(w1) + t
 };
 
-// the frame, written straight out of dash's buffer: puts() would copy it
+// the frame, written straight out of dash's buffer: print() would copy it
 def put_frame(k: long) {
     let left = 0;
     while (left < k) {
@@ -350,10 +350,10 @@ def route(port: long, path: str, method: str, want: long, ctype: str) -> long {
 };
 
 def selftest(port: long, seed: long) -> long {
-    puts("-- httpsrv property check -------------------------------------------------\n");
-    puts("   a golden file proves the run is deterministic; it cannot tell a right\n");
-    puts("   answer from a wrong one. Every line below is an assertion about the\n");
-    puts("   behaviour, checked against the live server on loopback.\n\n");
+    print("-- httpsrv property check -------------------------------------------------\n");
+    print("   a golden file proves the run is deterministic; it cannot tell a right\n");
+    print("   answer from a wrong one. Every line below is an assertion about the\n");
+    print("   behaviour, checked against the live server on loopback.\n\n");
 
     // (a) + (b) every route, its status, and its declared length
     let c_home = route(port, "/", "GET", 200, "text/html; charset=utf-8");
@@ -362,7 +362,7 @@ def selftest(port: long, seed: long) -> long {
     let c_health = route(port, "/healthz", "GET", 200, "text/plain; charset=utf-8");
     let c_404 = route(port, "/nope", "GET", 404, "application/json");
     let c_405 = route(port, "/api/stats", "POST", 405, "application/json");
-    puts("");
+    print("");
 
     // a wrong path must not hand back a 200 body
     let wrong404 = httpc.request(port, "GET", "/nope/deeper?x=1");
@@ -407,7 +407,7 @@ def selftest(port: long, seed: long) -> long {
        codes as str + " requests over 4 routes, 0 short or long bodies");
     ok(c_home + c_stats + c_hist + c_health + c_404 + c_405 == 6,
        "all six routes answered as specified", "200 200 200 200 404 405");
-    puts("");
+    print("");
 
     // (c) the JSON parses back, field by field
     let code = pull(port, "/api/stats");
@@ -456,7 +456,7 @@ def selftest(port: long, seed: long) -> long {
        "predicted " + want_arrived as str + " requests over " + (srv.WN + srv_ticks) as str +
        " draws, server says " + srv_arrived as str);
     ok(base > 0, "the counter is alive", "served " + base as str + " after the route sweep");
-    puts("");
+    print("");
 
     // (d) it strictly increases
     let prev = st.served;
@@ -471,7 +471,7 @@ def selftest(port: long, seed: long) -> long {
     };
     ok(grew == steps, "served strictly increases",
        grew as str + "/" + steps as str + " successive fetches moved the counter forward, now " + prev as str);
-    puts("");
+    print("");
 
     // the page and the API are the same numbers, one request apart
     let j1 = pull(port, "/api/stats");
@@ -488,7 +488,7 @@ def selftest(port: long, seed: long) -> long {
        httpc.body_len as str + " bytes, has a doctype and the live tiles");
     ok(page_code == 200 && httpc.header("Content-Type") && httpc.clen == httpc.body_len,
        "the page's length is right too", "declared " + httpc.clen as str + ", received " + httpc.body_len as str);
-    puts("");
+    print("");
 
     // allocation, both ends
     let sh0 = 0;
@@ -538,7 +538,7 @@ def selftest(port: long, seed: long) -> long {
     note("What makes that true: the digit scratch in w_num()/w()/n() is a module-level");
     note("[byte; 24], not a literal built per call. A literal inside a function that runs");
     note("per request cost 64 bytes a call here, and the arena never frees it.");
-    puts("");
+    print("");
 
     // and the std client, for the record: it agrees, and it is expensive
     let url = "http://127.0.0.1:" + port as str + "/api/stats";
@@ -580,18 +580,18 @@ def selftest(port: long, seed: long) -> long {
          ((hs1 - hs0) / 20) as str + " bytes a request, on top of this program's own.");
     note("The fixed-buffer client in httpc.y costs 0 for the same 200 requests above, which");
     note("is why the polling path uses it and std http.get is only the cross-check.");
-    puts("");
+    print("");
 
     // the shutdown
     let code2 = stop_server();
     ok(code2 == 143, "the server stops cleanly",
        "SIGTERM -> wait_pid " + code2 as str + " (128+15), not a crash");
 
-    puts("");
+    print("");
     if (failures == 0) {
-        puts("PASS " + checks as str + " checks, 0 failed\n");
+        print("PASS " + checks as str + " checks, 0 failed\n");
     } else {
-        puts("FAIL " + failures as str + " of " + checks as str + " checks failed\n");
+        print("FAIL " + failures as str + " of " + checks as str + " checks failed\n");
     };
     failures
 };
@@ -623,23 +623,23 @@ def stop_server() -> long {
 // ── the deterministic transcript ───────────────────────────────────────
 
 def transcript(port: long, samples: long, seed: long, ephemeral: bool) -> long {
-    puts("== httpsrv -- an HTTP server with a live dashboard, on loopback ==\n");
+    print("== httpsrv -- an HTTP server with a live dashboard, on loopback ==\n");
     if (ephemeral) {
-        puts("   server 127.0.0.1:<ephemeral>  -- any free port, so two copies never collide\n");
+        print("   server 127.0.0.1:<ephemeral>  -- any free port, so two copies never collide\n");
     } else {
-        puts("   server 127.0.0.1:" + port as str + "\n");
+        print("   server 127.0.0.1:" + port as str + "\n");
     };
-    puts("   model: seeded, no clock; the same requests give the same bytes\n");
-    puts("   forked: the server is a process, so SIGTERM is how it stops\n\n");
+    print("   model: seeded, no clock; the same requests give the same bytes\n");
+    print("   forked: the server is a process, so SIGTERM is how it stops\n\n");
 
     // the route table
-    puts("-- routes ------------------------------------------------------------\n");
+    print("-- routes ------------------------------------------------------------\n");
     // left-aligned labels over left-aligned values, right-aligned numbers
     // over right-aligned numbers -- otherwise the header sits a field's
     // width away from the column it names
     // every column but the last carries its own trailing gap, so the
     // header and the values line up without a separator string
-    puts(" " + padr("ok", 4) + " " + padl("route", 19) + " " + padl("method", 7) + " " +
+    print(" " + padr("ok", 4) + " " + padl("route", 19) + " " + padl("method", 7) + " " +
          padr("status", 7) + " " + padr("declared", 9) + " " + padr("actual", 8) +
          "  content-type\n");
     let i = 0;
@@ -660,18 +660,18 @@ def transcript(port: long, samples: long, seed: long, ephemeral: bool) -> long {
         };
         let mark = "ok";
         if (code != want || httpc.clen != httpc.body_len) { mark = "!!"; bad = bad + 1; };
-        puts(" " + padr(mark, 4) + " " + padl(path, 19) + " " + padl(method, 7) + " " +
+        print(" " + padr(mark, 4) + " " + padl(path, 19) + " " + padl(method, 7) + " " +
              padr(code as str, 7) + " " + padr(httpc.clen as str, 9) + " " +
              padr(httpc.body_len as str, 8) + "  " + ct + "\n");
         i = i + 1;
     };
-    puts("\n   " + (6 - bad) as str + " of 6 had a Content-Length equal to the bytes that actually\n");
-    puts("   arrived. The server counts its own body with a byte writer as it builds it\n");
-    puts("   and the client counts what it received; neither trusts the other's number.\n\n");
+    print("\n   " + (6 - bad) as str + " of 6 had a Content-Length equal to the bytes that actually\n");
+    print("   arrived. The server counts its own body with a byte writer as it builds it\n");
+    print("   and the client counts what it received; neither trusts the other's number.\n\n");
 
     // the live poll
-    puts("-- live poll: " + samples as str + " fetches of /api/stats --------------------\n");
-    puts("   " + padr("#", 2) + padr("served", 9) + padr("rate", 8) + padr("avg", 8) +
+    print("-- live poll: " + samples as str + " fetches of /api/stats --------------------\n");
+    print("   " + padr("#", 2) + padr("served", 9) + padr("rate", 8) + padr("avg", 8) +
          padr("peak", 8) + padr("trough", 8) + padr("arrived", 10) + padr("errors", 8) +
          padr("bytes", 9) + "\n");
     // (the labels are right-aligned because the numbers under them are)
@@ -684,28 +684,28 @@ def transcript(port: long, samples: long, seed: long, ephemeral: bool) -> long {
     while (i < samples) {
         let code = pull(port, "/api/stats");
         if (code != 200) {
-            puts(" fetch failed: " + why + "\n");
+            print(" fetch failed: " + why + "\n");
             stop_server();
             return 1;
         };
         if (st.served > prev) { grew = grew + 1; };
         prev = st.served;
-        puts(f"{i + 1:>3}{st.served:>9}{st.rate:>8}{st.avg:>8}{st.peak:>8}{st.trough:>8}{st.arrived:>10}{st.errors:>8}{st.bytes:>9}\n");
+        print(f"{i + 1:>3}{st.served:>9}{st.rate:>8}{st.avg:>8}{st.peak:>8}{st.trough:>8}{st.arrived:>10}{st.errors:>8}{st.bytes:>9}\n");
         i = i + 1;
     };
-    puts("\n   the counter moved forward on " + grew as str + " of " + samples as str + " polls.\n\n");
+    print("\n   the counter moved forward on " + grew as str + " of " + samples as str + " polls.\n\n");
 
     // the dashboard the client renders -- the same data, as the terminal
     // view draws it
-    puts("-- the dashboard, as the client renders it ----------------------------\n");
+    print("-- the dashboard, as the client renders it ----------------------------\n");
     put_frame(dash.render(st, true));
-    puts("\n");
+    print("\n");
 
-    puts("-- stop ---------------------------------------------------------------\n");
+    print("-- stop ---------------------------------------------------------------\n");
     let code = stop_server();
-    puts("   SIGTERM -> wait_pid " + code as str + "  (128 + 15), so it stopped and did\n");
-    puts("   not crash.  `--live` shows the same frame updating in place; `--self-test`\n");
-    puts("   is the property check, which has no golden file behind it.\n");
+    print("   SIGTERM -> wait_pid " + code as str + "  (128 + 15), so it stopped and did\n");
+    print("   not crash.  `--live` shows the same frame updating in place; `--self-test`\n");
+    print("   is the property check, which has no golden file behind it.\n");
     0
 };
 
@@ -713,9 +713,9 @@ def transcript(port: long, samples: long, seed: long, ephemeral: bool) -> long {
 
 def live(port: long, poll_ms: long) -> long {
     if (!tui.is_tty(1)) {
-        eputs("httpsrv --live: stdout is not a terminal.\n");
-        eputs("httpsrv: the default run prints the same frame as text, and\n");
-        eputs("httpsrv: --self-test checks the server it would have drawn.\n");
+        eprint("httpsrv --live: stdout is not a terminal.\n");
+        eprint("httpsrv: the default run prints the same frame as text, and\n");
+        eprint("httpsrv: --self-test checks the server it would have drawn.\n");
         stop_server();
         return 1;
     };
@@ -748,7 +748,7 @@ def live(port: long, poll_ms: long) -> long {
             if (code != 200) {
                 // say why, once: a frame with rate 0 and no explanation is
                 // exactly the sort of thing a dashboard hides
-                if (misses == 0) { eputs("httpsrv: first poll failed: " + why + "\n"); };
+                if (misses == 0) { eprint("httpsrv: first poll failed: " + why + "\n"); };
                 misses = misses + 1;
                 st.rate = 0;
                 st.errors = st.errors + 1;
@@ -769,14 +769,14 @@ def live(port: long, poll_ms: long) -> long {
     // strings for its own text, and the loop must not be charged for them
     let h1 = heap_used();
     tui.leave_screen();
-    puts("\n");
-    puts(tui.fps_line(meter) + "\n");
-    puts("  frames " + tui.fps_frames(meter) as str + ", dropped " + tui.pacer_dropped(pacer) as str +
+    print("\n");
+    print(tui.fps_line(meter) + "\n");
+    print("  frames " + tui.fps_frames(meter) as str + ", dropped " + tui.pacer_dropped(pacer) as str +
          ", worst lag " + (worst / 1000) as str + " ms, polls that failed " + misses as str + "\n");
-    puts("  heap over the loop: " + h0 as str + " -> " + h1 as str +
+    print("  heap over the loop: " + h0 as str + " -> " + h1 as str +
          " (delta " + (h1 - h0) as str + " for " + tui.fps_frames(meter) as str + " frames)\n");
     let code = stop_server();
-    puts("  server stopped: wait_pid " + code as str + "\n");
+    print("  server stopped: wait_pid " + code as str + "\n");
     // The view's own exit code, NOT the server's 143 -- a SIGTERMed server
     // is how this program stops it, so 143 here would report a clean quit
     // as a failure. restore_exit puts the terminal back and then exits, so
@@ -791,8 +791,8 @@ def main() -> void {
     let parser = args.parser("httpsrv", "an HTTP server with a live dashboard, on loopback", OPTS);
     let result = args.parse(parser, argv());
     match result {
-        args.Help h => { puts(h.text); exit(0); },
-        args.Failure f => { eputs("httpsrv: " + f.error.message + "\n"); exit(2); },
+        args.Help h => { print(h.text); exit(0); },
+        args.Failure f => { eprint("httpsrv: " + f.error.message + "\n"); exit(2); },
         _ => {}
     };
     let parsed = result as args.Success;
@@ -805,30 +805,30 @@ def main() -> void {
     let live_mode = args.has(cli, "live");
     let serve_only = args.has(cli, "serve");
     if (port_wanted < 0 || port_wanted > 65535) {
-        eputs("httpsrv: --port must be 0 (any free port) or 1..65535\n");
+        eprint("httpsrv: --port must be 0 (any free port) or 1..65535\n");
         exit(2);
     };
     if (samples < 1 || samples > 4096) {
-        eputs("httpsrv: --samples must be 1..4096\n");
+        eprint("httpsrv: --samples must be 1..4096\n");
         exit(2);
     };
     if (seed < 0 || seed > 2147483647) {
         // the model is a Lehmer generator mod 2^31: a seed outside that is
         // not a smaller run, it is a different (and, unfixed, a negative)
         // one -- so say so rather than quietly reduce it
-        eputs("httpsrv: --seed must be 0..2147483647 (the model's modulus is 2^31)\n");
+        eprint("httpsrv: --seed must be 0..2147483647 (the model's modulus is 2^31)\n");
         exit(2);
     };
     if (poll_ms < 10 || poll_ms > 2000) {
-        eputs("httpsrv: --poll-ms must be 10..2000\n");
+        eprint("httpsrv: --poll-ms must be 10..2000\n");
         exit(2);
     };
     if (live_mode && self_test) {
-        eputs("httpsrv: --live and --self-test are two different jobs; pick one\n");
+        eprint("httpsrv: --live and --self-test are two different jobs; pick one\n");
         exit(2);
     };
     if (live_mode && serve_only) {
-        eputs("httpsrv: --serve has no client, so --live would have nothing to draw\n");
+        eprint("httpsrv: --serve has no client, so --live would have nothing to draw\n");
         exit(2);
     };
     if (serve_only) {
@@ -842,7 +842,7 @@ def main() -> void {
     if (live_mode) { mode = srv.REAL; };
     let port = srv.start(port_wanted, mode, seed);
     if (port <= 0) {
-        eputs("httpsrv: cannot start the server on port " + port_wanted as str +
+        eprint("httpsrv: cannot start the server on port " + port_wanted as str +
               " (errno " + srv.spawn_err as str + ")\n");
         exit(1);
     };

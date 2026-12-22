@@ -5,25 +5,25 @@ import gui;
 
 let w = gui.open("ytest web gui present", 320, 200);
 if (w == none) {
-    print("no window");
+    println("no window");
     exit(1);
 };
 let win = w!;
-print("backend ", gui.backend_name(gui.backend(win)), " ", win.width, "x", win.height);
+println("backend ", gui.backend_name(gui.backend(win)), " ", win.width, "x", win.height);
 gui.clear(win, 0x102030);
 gui.fill(win, 10, 20, 30, 40, 0xffffff);
 gui.text(win, 2, 2, "web", 0xffcc00, 0x102030);
 gui.present(win);
 let sum = gui.checksum(win);
-print("checksum ", sum);
+println("checksum ", sum);
 let rb = gui.read_back(win);
 if (rb == none) {
-    print("no read back");
+    println("no read back");
     exit(1);
 };
 let rsum = gui.checksum_of(rb!, win.width * win.height);
-print("read back ", rsum);
-print("same ", (rsum == sum) as str);
-print("verify ", gui.verify_present(win) as str);
+println("read back ", rsum);
+println("same ", (rsum == sum) as str);
+println("verify ", gui.verify_present(win) as str);
 gui.close(win);
-print("closed ", !win.alive as str, " ", win.web);
+println("closed ", !win.alive as str, " ", win.web);

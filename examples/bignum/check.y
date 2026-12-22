@@ -56,19 +56,19 @@ let cur_group: str = "";
 def group(name: str) {
   n_group = n_group + 1;
   cur_group = name;
-  print("[", n_group as str, "] ", name, "\n")
+  println("[", n_group as str, "] ", name, "\n")
 }
 
 def ok(label: str, cond: bool, detail: str) {
   n_checks = n_checks + 1;
   if (cond) {
-    if (verbose != 0) { print("    ok   ", label, "\n") }
+    if (verbose != 0) { println("    ok   ", label, "\n") }
   } else {
     n_fail = n_fail + 1;
     if (quiet_fail != 0) {
-      print("    deliberate (harness self-test): ", label, ": ", detail, "\n")
+      println("    deliberate (harness self-test): ", label, ": ", detail, "\n")
     } else {
-      print("    FAIL ", label, ": ", detail, "\n")
+      println("    FAIL ", label, ": ", detail, "\n")
     }
   }
 }
@@ -273,7 +273,7 @@ def t_native_oracle() {
   };
   count_floor("the oracle group really compared things",
               n_cmp - before, 10000);
-  print("    ", (n_cmp - before) as str, " comparisons against the machine's own arithmetic, ",
+  println("    ", (n_cmp - before) as str, " comparisons against the machine's own arithmetic, ",
         len(v) as str, " x ", len(v) as str, " value pairs\n")
 }
 
@@ -517,7 +517,7 @@ def t_identities() {
     }
   };
   count_floor("the identity group really compared things", prop_made, 3900);
-  print("    ", prop_made as str, " algebraic identities over ",
+  println("    ", prop_made as str, " algebraic identities over ",
         len(prop_pool) as str, " values of up to 78 digits\n")
 }
 
@@ -563,7 +563,7 @@ def t_times_ten() {
     bi = bi + 1
   };
   count_floor("the times-ten group really compared things", made, 100);
-  print("    ", made as str, " products, up to 10^24 x a 66-digit value\n")
+  println("    ", made as str, " products, up to 10^24 x a 66-digit value\n")
 }
 
 // bn_from_pow(s, base, k) -- s = base^k, exact.  The base goes in its own
@@ -789,7 +789,7 @@ def t_real_work() {
   eq_bb("2^560 mod 561 by 560 doublings", bn.S_E, bn.S_D);
 
   count_floor("the real-work group really compared things", work_made, 12);
-  print("    ", work_made as str, " assertions over values a native long cannot hold\n")
+  println("    ", work_made as str, " assertions over values a native long cannot hold\n")
 }
 
 // ── (E) division by zero: a message and a non-zero exit, on every path ─────
@@ -950,7 +950,7 @@ def t_error_paths() -> long {
   };
   count_floor("the error-path group really ran children", made,
               len(cases) + 2 * len(good));
-  print("    ", made as str, " forked children: ", len(cases) as str,
+  println("    ", made as str, " forked children: ", len(cases) as str,
         " refusals and ", len(good) as str, " inputs that must be accepted\n");
   n_fail
 }
@@ -1014,12 +1014,12 @@ def t_harness_can_fail() {
 def run_check(inject: long, verb: long) -> long {
   n_inject = inject;
   verbose = verb;
-  print("bignum --check");
-  print("  limb base      2^28");
-  print("  limbs          ", bn.NLIMB as str, " (",
+  println("bignum --check");
+  println("  limb base      2^28");
+  println("  limbs          ", bn.NLIMB as str, " (",
         (bn.NLIMB * 28) as str, " bits, at most ",
         (bn.NLIMB * 28 * 302 / 1000 + 1) as str, " decimal digits)");
-  print("  injected defect ", (inject == 0 ? "none" : inject as str));
+  println("  injected defect ", (inject == 0 ? "none" : inject as str));
   // Both endpoints AND the delta.  `heap_used()` counts the argument vector,
   // which the kernel allocated before this first sample, so either absolute
   // moves with the length of `argv[0]` -- the demo's figure was a golden that
@@ -1035,7 +1035,7 @@ def run_check(inject: long, verb: long) -> long {
   // `demo` reads no argv at all, which is why ITS delta is identical by every
   // path.
   HB0 = heap_used();
-  print("  heap before    ", HB0 as str, " bytes");
+  println("  heap before    ", HB0 as str, " bytes");
   let c0 = n_cmp;
   t_harness_can_fail();
   t_native_oracle();
@@ -1045,19 +1045,19 @@ def run_check(inject: long, verb: long) -> long {
   t_real_work();
   let e = t_error_paths();
   if (e != 0) { };
-  print("");
-  print("  assertions   ", n_checks as str);
-  print("  comparisons  ", (n_cmp - c0) as str);
-  print("  refused      ", n_refused as str, "  (an absent value is never compared)");
-  print("  groups       ", n_group as str);
-  print("  heap after   ", heap_used() as str, " bytes");
-  print("  heap delta   ", (heap_used() - HB0) as str, " bytes  (before->after; still path-dependent here, because the battery re-reads argv per child)");
+  println("");
+  println("  assertions   ", n_checks as str);
+  println("  comparisons  ", (n_cmp - c0) as str);
+  println("  refused      ", n_refused as str, "  (an absent value is never compared)");
+  println("  groups       ", n_group as str);
+  println("  heap after   ", heap_used() as str, " bytes");
+  println("  heap delta   ", (heap_used() - HB0) as str, " bytes  (before->after; still path-dependent here, because the battery re-reads argv per child)");
   if (n_fail == 0) {
-    print("");
-    print("CHECK PASS");
+    println("");
+    println("CHECK PASS");
     return 0
   };
-  print("");
-  print("CHECK FAIL: ", n_fail as str, " of ", n_checks as str, " assertions failed");
+  println("");
+  println("CHECK FAIL: ", n_fail as str, " of ", n_checks as str, " assertions failed");
   1
 }

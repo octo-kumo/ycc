@@ -329,14 +329,14 @@ def main() -> long {
     let parser = args.parser("editor", "a Vi-style modal terminal editor, in Y", OPTS, "[file]");
     let result = args.parse(parser, argv());
     match result {
-        args.Help h => { puts(h.text); return 0; },
-        args.Failure f => { eputs("editor: " + f.error.message + "\n"); return 2; },
+        args.Help h => { print(h.text); return 0; },
+        args.Failure f => { eprint("editor: " + f.error.message + "\n"); return 2; },
         _ => {}
     };
     let parsed = result as args.Success;
     let cli = parsed.value;
     if (args.has(cli, "version")) {
-        puts(VERSION + "\n");
+        print(VERSION + "\n");
         return 0
     };
     if (args.has(cli, "check")) {
@@ -355,11 +355,11 @@ def main() -> long {
     if (args.has(cli, "rows")) { rows = args.get_long(cli, "rows", 12) };
     if (args.has(cli, "cols")) { cols = args.get_long(cli, "cols", 44) };
     if (rows < 4 || rows > screen.MAXR) {
-        eputs("editor: --rows wants 4.." + screen.MAXR as str + ", got " + rows as str + "\n");
+        eprint("editor: --rows wants 4.." + screen.MAXR as str + ", got " + rows as str + "\n");
         return 2
     };
     if (cols < 12 || cols > screen.MAXC) {
-        eputs("editor: --cols wants 12.." + screen.MAXC as str + ", got " + cols as str + "\n");
+        eprint("editor: --cols wants 12.." + screen.MAXC as str + ", got " + cols as str + "\n");
         return 2
     };
     let script_err = 0;
@@ -367,21 +367,21 @@ def main() -> long {
         script_err = modes.script_decode(args.get_str(cli, "keys", ""))
     };
     if (script_err != 0) {
-        eputs("editor: --keys: " + modes.SCRIPT_ERR + "\n");
+        eprint("editor: --keys: " + modes.SCRIPT_ERR + "\n");
         return 2
     };
     if (args.has(cli, "keys") && !no_tty) {
-        eputs("editor: --keys needs --no-tty; there is no way to type a script into a real terminal\n");
+        eprint("editor: --keys needs --no-tty; there is no way to type a script into a real terminal\n");
         return 2
     };
     if (no_tty && !args.has(cli, "keys")) {
         // With no script there is nothing to drive the editor with.  Rather than
         // sit in a loop reading </dev/null forever, say so.
-        eputs("editor: --no-tty needs --keys \"...\"\n");
+        eprint("editor: --no-tty needs --keys \"...\"\n");
         return 2
     };
     if (len(ops) > 1) {
-        eputs("editor: one file at a time; got " + len(ops) as str + "\n");
+        eprint("editor: one file at a time; got " + len(ops) as str + "\n");
         return 2
     };
     // args's has() cannot tell "not given" from "given as false", so a BOOL
@@ -414,7 +414,7 @@ def main() -> long {
         // are no golden bytes to mistake for a result.  check.y's group (g)
         // runs this exact invocation and asserts all three of those.
         if (!buf.load(path)) {
-            eputs("editor: cannot read " + path + "\n");
+            eprint("editor: cannot read " + path + "\n");
             return 1
         };
         buf.msg("\"" + path + "\" " + buf.nlines() as str + "L, " + buf.nbytes() as str + "B")
@@ -429,7 +429,7 @@ def main() -> long {
     if (args.has(cli, "bench")) {
         let frames = args.get_long(cli, "bench", 2000);
         if (frames < 1 || frames > 1000000) {
-            eputs("editor: --bench wants 1..1000000, got " + frames as str + "\n");
+            eprint("editor: --bench wants 1..1000000, got " + frames as str + "\n");
             return 2
         };
         DLEN = 0;
@@ -448,7 +448,7 @@ def main() -> long {
 
     // --- interactive: tui's pattern, verbatim -------------------------
     if (!tui.raw_mode()) {
-        eputs("editor: standard input is not a terminal; try --no-tty --keys \"...\"\n");
+        eprint("editor: standard input is not a terminal; try --no-tty --keys \"...\"\n");
         return 1
     };
     tui.enter_screen();

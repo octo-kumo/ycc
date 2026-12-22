@@ -3,7 +3,8 @@
 
 Declare a method at module scope by putting a receiver before its name.
 The receiver has an explicit, declared type name, optionally qualified by
-its module. The method and a free function may have the same name.
+its module. The same declaration supplies a function whose first parameter
+is the receiver.
 
 \begin{lstlisting}
 type Rectangle = { width: long, height: long };
@@ -13,19 +14,30 @@ def (r: Rectangle) widen(by: long = 1) -> void { r.width += by; };
 let r: Rectangle = { width: 2, height: 3 };
 let alias = r;
 alias.widen();
-print(r.area());                 // 9
+println(r.area());                 // 9
+println(area(r));                  // 9
+let measure = area;
+println(measure(r));               // 9
+def apply(r: Rectangle, f: (Rectangle) -> long) { f(r) }
+println(apply(r, area));           // 9
 \end{lstlisting}
 
 \noindent A method call is a direct function call. The receiver is evaluated
 once, before the written arguments, and passed as the first parameter.
 The call itself needs no allocation, record copy or runtime dispatch.
 Use \ic{self(r, ...)} for recursion, including the receiver just like any
-other parameter. A method is not a field: \ic{r.area} does not create a
-bound function. Real fields (including non-callable ones), properties and
-built-in methods take precedence over declared methods.
+other parameter. Both direct spellings accept named arguments and defaults.
+The function value takes the full parameter list by position. For example,
+\ic{let grow = widen;} requires both arguments in \ic{grow(r, 1)}.
+The expression \ic{r.area} does not create a bound function.
 
-Only method lookup uses the declared receiver identity. Assignability
-remains structural. Two separate declarations with the same fields have
+Fields, properties and built-in methods take precedence after the dot.
+An explicit free function or intrinsic keeps its ordinary name if it
+coexists with a method. Otherwise methods with the same name form an
+overload set for free calls and typed callbacks. When signatures match
+equally well, the declared receiver identity breaks a tie.
+
+Assignability remains structural. Two separate declarations with the same fields have
 separate method sets; an explicit binding annotation chooses which set to
 use. A direct alias such as \ic{type Box = Rectangle;} shares the original
 identity. A binding inferred from an existing value, or from a function
@@ -48,10 +60,11 @@ def (r: shapes.Rectangle) perimeter() -> long {
 
 \noindent Import \ic{geometry} directly to enable all its extensions.
 \ic{import \{ perimeter \} from geometry;} enables only extensions named
-\ic{perimeter}. Selection uses the original name even with an import alias;
-the spelling after the dot never changes. Methods are available without
-listing them as free functions in an export list, and do not introduce a
-bare function binding. A transitive import does not enable extensions.
+\ic{perimeter}. With a module import, use \ic{geometry.perimeter(r)} or
+pass \ic{geometry.perimeter} as a callback. With
+\ic{import \{ perimeter as measure \} from geometry;}, use \ic{measure(r)}
+or \ic{r.perimeter()}. An export list controls both uses by the original
+method name. A transitive import does not enable extensions.
 An inherent method wins over an extension. Two visible extensions of the
 same name on one receiver make the call ambiguous, regardless of argument
 count or import order. A module cannot declare the same method twice for

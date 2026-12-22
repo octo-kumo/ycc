@@ -5,7 +5,7 @@
 // expect-error: 16:5: error: join takes exactly 2 arguments (array, delimiter)
 // expect-error: 17:6: error: split takes exactly 2 arguments (string, delimiter)
 // expect-error: 18:6: error: range takes exactly 1 argument
-// expect-error: 19:6: error: eputs takes exactly 1 argument
+// expect-error: 19:7: error: eprint takes at least 1 argument
 // expect-error: 20:9: error: clock_us takes no arguments
 // expect-error: 21:10: error: heap_used takes no arguments
 // expect-error: 22:6: error: sleep takes exactly 1 argument (milliseconds)
@@ -16,7 +16,7 @@ last_index_of("");
 join();
 split();
 range();
-eputs();
+eprint();
 clock_us(1);
 heap_used(1);
 sleep();

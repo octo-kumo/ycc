@@ -21,13 +21,13 @@ while (i < len(a)) {
                 };
                 k = k + 1;
             };
-            if (!ulib.is_dir(path)) { puts("mkdir: cannot create " + path + "\n"); bad = 1; };
+            if (!ulib.is_dir(path)) { print("mkdir: cannot create " + path + "\n"); bad = 1; };
         } else if (ulib.mkdir(path) < 0) {
-            puts("mkdir: cannot create " + path + "\n");
+            print("mkdir: cannot create " + path + "\n");
             bad = 1;
         };
     };
     i = i + 1;
 };
-if (n == 0) { puts("usage: mkdir [-p] <dir>...\n"); exit(1); };
+if (n == 0) { print("usage: mkdir [-p] <dir>...\n"); exit(1); };
 exit(bad);

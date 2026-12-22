@@ -16,7 +16,7 @@ a runtime error (Section~\ref{sec:errors}).
   in the same insertion order, each an array of its own (\ic{[K]} and
   \ic{[V]}; growing one leaves the map alone), so
   \ic{keys(m)[i]} and \ic{values(m)[i]} are the same entry:
-  \ic{foreach (k in keys(m)) \{ print(k, m[k]!); \};}.
+  \ic{foreach (k in keys(m)) \{ println(k, m[k]!); \};}.
 \item[\ic{range(n)}] \ic{[0, 1, ..., n-1]}.
 \item[\ic{trim(s)}] Strip leading/trailing space, tab, CR, LF.
 \item[\ic{join(xs, sep)}] Concatenate an array with a separator. The
@@ -61,6 +61,13 @@ call (argument count and types). Method names are not reserved: a
 function, a variable or a record field may share one, and \ic{r.f(x)} on
 a record still calls the field. \ic{s.length} is a property, so
 \ic{s.length()} is an error. Widths and positions count bytes.
+
+String methods with a fixed receiver-first signature also work as free
+functions and callbacks. For example, \ic{upper("hi")} returns \ic{"HI"}
+and \ic{[" a ", " b "].map(trim)} returns \ic{["a", "b"]}. A function
+value takes all parameters, including the fill string for \ic{pad\_left}
+or the starting offset for \ic{index\_of}. The polymorphic \ic{join}
+keeps its array-first calling convention.
 
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[Builtins as methods] \ic{s.split(sep)}, \ic{s.trim()} (also
@@ -140,7 +147,7 @@ let too_big = "65536" to u16;        // none
 let tail = "12px" to long;           // none, not some(12)
 let price = "3.14" to float;         // some(3.14)
 let count = "3.14" to long;          // none
-if let long n = "42" to long { print(n + 1); };
+if let long n = "42" to long { println(n + 1); };
 \end{lstlisting}
 
 \subsection{Remainder and type inspection}
@@ -301,9 +308,9 @@ unsigned as its name says, and an offset past the end of the array
 \begin{lstlisting}
 import struct;
 let hdr = struct.pack("u32be,i16le,pad,fill", [0x01020304, -2, 3, 65]);
-print(hdr);                 // b'\x01\x02\x03\x04\xfe\xff\x00\x00\x00A'
-print(struct.unpack("u32be,i16le", hdr));      // [16909060, -2]
-print(struct.get_u8(hdr, 9));                  // 65 -- the fill's byte, by offset
+println(hdr);                 // b'\x01\x02\x03\x04\xfe\xff\x00\x00\x00A'
+println(struct.unpack("u32be,i16le", hdr));      // [16909060, -2]
+println(struct.get_u8(hdr, 9));                  // 65 -- the fill's byte, by offset
 \end{lstlisting}
 \end{description}
 
@@ -369,7 +376,7 @@ type Job = { priority: long, name: str };
 let jobs: [Job] = [{priority: 2, name: "later"}, {priority: 1, name: "now"}];
 let ordered = sort.by<Job>(jobs,
     def (a: Job, b: Job) -> bool { a.priority < b.priority });
-print(ordered[0].name);  // now
+println(ordered[0].name);  // now
 \end{lstlisting}
 
 \subsection{Algorithms and data structures (the algo module)}
@@ -1193,28 +1200,21 @@ computed by squaring).
 \label{sec:builtin-io}
 
 \begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{print(x)}] Print a value followed by a newline to stdout. Any
-  value may be printed, \ic{void} excepted; a function prints as its
-  type, spelled out:
+\item[\ic{print(a, ...)} and \ic{println(a, ...)}] Write to stdout.
+  Arguments use their default display form and run together without spaces.
+  For example, \ic{println(7, " ", [1, 2])} writes \ic{7 [1, 2]} and a
+  newline. The \ic{print} form requires at least one argument and leaves
+  the line open. The \ic{println} form appends one newline for the whole
+  call, so \ic{println()} writes a blank line. Values of type \ic{void}
+  cannot be printed. A function displays its type.
 
 \begin{lstlisting}
 def add(a: long, b: long) -> long { return a + b; };
-print(add);      // <function (long, long) -> long>
+println(add);      // <function (long, long) -> long>
 \end{lstlisting}
-\item[\ic{print(a, b, ...)}] Several arguments are allowed: each is
-  written in its default form and they are concatenated with no
-  separator, so \ic{print(n, " ", xs)} prints \ic{7 [1, 2]}. A call with
-  no argument at all is an error (\ic{print takes exactly 1 argument}).
-  \ic{print} is the only builtin that ends the line: it appends one
-  \ic{\bs n} for the whole call, whatever the argument count.
-\item[\ic{puts(s)}] Write to stdout with NO newline added --- the
-  contrast is \ic{print}, not a convention you can guess, so a call that
-  ends a line carries its own \ic{"\bs n"}. A \ic{long},
-  \ic{bool} or \ic{float} is written as with \ic{as str}.
-\item[\ic{eputs(s)}] Same, to stderr (keeps \ic{--time} output and
-  program output apart); the same three numeric types as \ic{puts}, and
-  the same rule: no newline of its own, which is why two diagnostics
-  written without one run together on a single line.
+\item[\ic{eprint(a, ...)} and \ic{eprintln(a, ...)}] Write to stderr
+  using the same formatting and newline rules. Use \ic{eprintln()} for
+  a blank line on stderr.
 \item[\ic{readline()}] One line from stdin without its newline, or
   \ic{none} at end of input (\ic{str?}). Stdin is buffered (16\,KB per
   \ic{read(2)}); before \ic{process.run} starts a child, the unread part is
@@ -1269,11 +1269,11 @@ import process;
 let cmd = process.command("sort", []);
 match process.capture(cmd, bytes("pear\napple\n")) {
     process.Captured ok => {
-        puts(from_bytes(ok.value.stdout));
-        eputs(from_bytes(ok.value.stderr));
-        print(ok.value.status.code);
+        print(from_bytes(ok.value.stdout));
+        eprint(from_bytes(ok.value.stderr));
+        println(ok.value.status.code);
     },
-    process.CaptureFailed e => print(e.error.operation, " ", e.error.code)
+    process.CaptureFailed e => println(e.error.operation, " ", e.error.code)
 };
 \end{lstlisting}
 
@@ -1314,10 +1314,10 @@ for i in 1..5 {
     ts += spawn { let n = i * 1000; lock m { total += n; }; n };
 };
 foreach (t in ts) { join t; };
-print(total);                                    // 10000
-print(ts[3]());                                  // 4000
-let pid = fork { print("child"); exit(3); };
-print(wait_pid(pid));                            // 3
+println(total);                                    // 10000
+println(ts[3]());                                  // 4000
+let pid = fork { println("child"); exit(3); };
+println(wait_pid(pid));                            // 3
 \end{lstlisting}
 
 \begin{description}[style=nextline,leftmargin=5.2em]
@@ -1390,10 +1390,10 @@ import fs;
 import io;
 
 match fs.read_text("message.txt", 65536) {
-    io.Text text => puts(text.value),
+    io.Text text => print(text.value),
     io.Err failure => {
         let e = failure.error;
-        eputs(e.operation + " failed: " + (e.code as str) + "\n");
+        eprint(e.operation + " failed: " + (e.code as str) + "\n");
     }
 };
 \end{lstlisting}
@@ -1425,14 +1425,14 @@ def length(path: str) -> io.CountResult {
 }
 def finish(file: fs.File) {
     if let some(e) = fs.close(file) {
-        eputs(e.operation + " failed " + (e.code as str) + "\n");
+        eprint(e.operation + " failed " + (e.code as str) + "\n");
     };
 }
 if let some(size) = math.mul_checked(4096, 8) {
-    print(size);
+    println(size);
 };
 let title = io.text_option(fs.read_text("title.txt", 256)) ?? "untitled";
-print(title);
+println(title);
 \end{lstlisting}
 
 \paragraph{Linux mount statistics.}
@@ -1495,9 +1495,9 @@ match fs.open("message.txt") {
         let file = opened.value;
         let sent = io.copy(fs.stdout(), fs.reader(file));
         let closed = fs.close(file);
-        if (!io.succeeded(sent) || closed != none) { eputs("copy failed\n"); };
+        if (!io.succeeded(sent) || closed != none) { eprint("copy failed\n"); };
     },
-    io.Err => { eputs("cannot open message.txt\n"); }
+    io.Err => { eprint("cannot open message.txt\n"); }
 };
 \end{lstlisting}
 
@@ -1573,7 +1573,7 @@ inverse of \ic{ord}, and \ic{ord} reads a \emph{byte} --- so
 \ic{chr(9608)} is one byte, \ic{0x88}, and not the block character
 U+2588 that it looks like. \ic{utf8.chr} is the one that makes the glyph,
 and it builds a \ic{str}, so a frame of text can be assembled with
-\ic{+=} and printed with \ic{puts}.
+\ic{+=} and printed with \ic{print}.
 
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[\ic{utf8.chr(cp)}] The UTF-8 encoding of \ty{cp} as a \ic{str}:
@@ -1616,13 +1616,13 @@ import io;
 match http.get("https://example.com/") {
     http.Received ok => {
         let res = ok.value;
-        print(res.status, " ", res.headers["content-type"]);
+        println(res.status, " ", res.headers["content-type"]);
         match http.text(res, 1048576) {
-            io.Text t => print(t.value),
-            io.Err e => print("body: ", e.error)
+            io.Text t => println(t.value),
+            io.Err e => println("body: ", e.error)
         };
     },
-    io.Err e => print("request: ", e.error)
+    io.Err e => println("request: ", e.error)
 };
 \end{lstlisting}
 
@@ -1666,8 +1666,8 @@ import io;
 let s = http.session({ base: "https://api.example.com",
                        headers: {"Authorization": "Bearer t0ken"} });
 match s.post("/users", "{\"name\": \"ann\"}") {
-    http.Received ok => { print(ok.value.status); ok.value.close(); },
-    io.Err e => print(e.error)
+    http.Received ok => { println(ok.value.status); ok.value.close(); },
+    io.Err e => println(e.error)
 };
 s.close();
 \end{lstlisting}
@@ -1715,12 +1715,12 @@ import io;
 
 def echo(peer: net.Socket) -> bool {
     if let io.Err err = io.copy(net.writer(peer), net.reader(peer)) {
-        print(err.error.operation, ": ", err.error.code);
+        println(err.error.operation, ": ", err.error.code);
     };
     true
 };
 if let some(err) = net.serve(8080, echo) {
-    print(err.operation, ": ", err.code);
+    println(err.operation, ": ", err.code);
 };
 \end{lstlisting}
 
@@ -2020,12 +2020,12 @@ let p = args.parser("demo", "list files", [
 ], "[file...]");
 match args.parse(p, argv()) {
     args.Success ok => {
-        print(args.get_long(ok.value, "limit", 10));
-        print(ok.value.positional);
+        println(args.get_long(ok.value, "limit", 10));
+        println(ok.value.positional);
     },
-    args.Help h => puts(h.text),
+    args.Help h => print(h.text),
     args.Failure f => {
-        eputs(f.error.program + ": " + f.error.message + "\n");
+        eprint(f.error.program + ": " + f.error.message + "\n");
         exit(2);
     }
 };
@@ -2234,12 +2234,12 @@ asserting that its root is an object:
 import json;
 
 let request = json{"method": "hover", "params": [3, null]};
-print(json.stringify(request));
+println(json.stringify(request));
 
 def show(s: str) {
     match json.parse(s, 4096) {
-        json.Document doc => print(json.pretty(doc.value, 2, true)),
-        json.Failure f => print(f.error.start, ": ", f.error.message)
+        json.Document doc => println(json.pretty(doc.value, 2, true)),
+        json.Failure f => println(f.error.start, ": ", f.error.message)
     };
 };
 show("[1, true, null]");

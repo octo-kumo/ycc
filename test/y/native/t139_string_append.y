@@ -7,9 +7,9 @@
 let h = heap_used();
 let s = "";
 for i in 0..5000 { s += "ab"; };
-print(len(s));
-print(heap_used() - h <= 16 * 2 * 5000);
-print(s[0:6] + "|" + s[9994:10000]);
+println(len(s));
+println(heap_used() - h <= 16 * 2 * 5000);
+println(s[0:6] + "|" + s[9994:10000]);
 
 // a local, the same
 def build(n: long) -> str {
@@ -23,7 +23,7 @@ def build(n: long) -> str {
     out += f"<{n}>";
     out
 };
-print(build(12));
+println(build(12));
 
 // an alias taken before an append keeps the old value
 def alias() -> str {
@@ -34,7 +34,7 @@ def alias() -> str {
     b += "!";
     a + " " + b
 };
-print(alias());
+println(alias());
 
 // a parameter appends to its own copy; the caller's string is untouched
 def suffix(p: str, n: long) -> str {
@@ -42,8 +42,8 @@ def suffix(p: str, n: long) -> str {
     p
 };
 let base = "base";
-print(suffix(base, 3));
-print(base);
+println(suffix(base, 3));
+println(base);
 
 // an array keeps each value as it was
 def keep() -> [str] {
@@ -55,7 +55,7 @@ def keep() -> [str] {
     };
     saved
 };
-print(keep());
+println(keep());
 def mixed() -> bool {
     let m = "";
     let snaps: [str] = [];
@@ -71,7 +71,7 @@ def mixed() -> bool {
     };
     ok
 };
-print(mixed());
+println(mixed());
 
 // s += s doubles; an append inside the right operand is overwritten,
 // exactly as by s = s + v
@@ -82,7 +82,7 @@ def nest() -> str {
     t += "d";
     t
 };
-print(nest());
+println(nest());
 
 // a global a function in the right operand appends to or reads
 let g = "g";
@@ -93,10 +93,10 @@ def bump() -> str {
 g += "1";
 g += bump();
 g += "2";
-print(g);
+println(g);
 def glen() -> long { len(g) };
 g += glen() as str;
-print(g);
+println(g);
 
 // the statement's value, when used, is the new string
 def used() -> str {
@@ -106,14 +106,14 @@ def used() -> str {
     u += "x";
     r + "/" + u
 };
-print(used());
+println(used());
 
 // a loop body's last statement is a statement too; "" appends nothing
 let z = "";
 let zi = 0;
 while (zi < 3) { zi = zi + 1; z += "z" };
 z += "";
-print(z + " " + len(z) as str);
+println(z + " " + len(z) as str);
 
 // a captured or address-taken string still appends (by copying)
 def capt() -> str {
@@ -123,14 +123,14 @@ def capt() -> str {
     c += "=";
     f()
 };
-print(capt());
+println(capt());
 def addr() -> str {
     let a = "a";
     let p = &a;
     a += "b";
     *p
 };
-print(addr());
+println(addr());
 
 // tail recursion binds the parameter afresh each round
 def rep(n: long, acc: str) -> str {
@@ -139,4 +139,4 @@ def rep(n: long, acc: str) -> str {
         rep(n - 1, acc)
     }
 };
-print(rep(4, ""));
+println(rep(4, ""));

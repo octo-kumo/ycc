@@ -3,6 +3,7 @@ import json;
 import serve from "./serve.y";
 import pos from "./pos.y";
 import scan from "./scan.y";
+import lexer from "../lexer.y";
 import scope from "./scope.y";
 import nav from "./nav.y";
 import argbind from "../arguments.y";
@@ -36,6 +37,41 @@ def semantic_class(kind: long) -> long {
     else { 0 }
 }
 
+// The normal editor scanner keeps a whole f-string as one span for
+// formatting and scope indexing. Expose only the embedded expressions to
+// semantic highlighting. The lexer separates format specs and doubled braces.
+def field_spans(text: str, spans: [Span]) -> [Span] {
+    let out: [Span] = [];
+    let start = 0;
+    for i in 0..len(spans) {
+        let s = spans[i];
+        if s.kind != scan.K_fstring { continue }
+        out += spans[start:i + 1];
+        start = i + 1;
+        let fields = lexer.fstr_walk(text, s.off + 1).fields;
+        let line = s.line;
+        let col = s.col;
+        let at = s.off;
+        let j = 0;
+        while j < len(fields) {
+            let lo = fields[j];
+            while at < lo {
+                if text[at] == '\n' { line++; col = 1 } else { col++ }
+                at++
+            }
+            let expr = text[lo:fields[j + 1]];
+            for token in self(expr, scan.scan(expr)) {
+                out += { ...token, off: lo + token.off, end: lo + token.end,
+                    line: line + token.line - 1, col: token.line == 1 ? col + token.col - 1 : token.col }
+            }
+            j += 4
+        }
+    }
+    if start == 0 { return spans }
+    out += spans[start:];
+    out
+}
+
 def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
     let data: [json.Val] = [];
     let opened = feature_doc(st, p);
@@ -51,7 +87,7 @@ def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
     let selection = request_range(p);
     let last_line = 0;
     let last_ch = 0;
-    let spans = serve.doc_spans(d);
+    let spans = field_spans(d.text, serve.doc_spans(d));
     for i in 0..len(spans) {
         let s = spans[i];
         if s.kind != scan.K_ident { continue }
@@ -78,7 +114,7 @@ def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 kind = if i > 1 && d.text[spans[i - 2].off:spans[i - 2].end] in idx.imports { 1 } else { 5 }
             }
         } else if name in primitives { kind = 3; flags = 4 }
-        else if is_intrinsic_name(name) { kind = 1; flags = 4 }
+        else if is_intrinsic_name(name) || name == "readline" { kind = 1; flags = 4 }
         else if sl > 0 && expr_type(sl, s.col).k == K.tfunc { kind = 1 }
         else if sl == 0 || expr_type(sl, s.col).k == K.tunk { continue }
         data += json.num(line - last_line);

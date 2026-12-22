@@ -7,6 +7,6 @@ import fs; // expect-warning: unused import 'fs'
 import math;
 import sort; // expect-warning: unused import 'sort'
 // math.sqrt in a comment is not a use, but the line below is
-print(math.sqrt(16.0));
+println(math.sqrt(16.0));
 let xfs = 1;
-print(xfs + 1);
+println(xfs + 1);

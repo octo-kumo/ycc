@@ -5,9 +5,9 @@ def text(a) -> str { a + "!" };
 def pair(a, b) -> long { a + b };
 
 let n = 2;
-print(body(n));
-print(text("x"));
-print(pair(3, 4));
+println(body(n));
+println(text("x"));
+println(pair(3, 4));
 
-print(forward(5));
+println(forward(5));
 def forward(a) -> long { a };

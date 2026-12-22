@@ -2,10 +2,10 @@
 // comes back through the parent's suspended syscall frame.
 let pid = syscall(57);
 if (pid == 0) {
-    puts("child\n");
+    print("child\n");
     exit(3);
 };
-puts("parent\n");
+print("parent\n");
 let st: [long; 1] = [0];
 let reaped = syscall(61, pid, ptr_addr(&st[0]), 0, 0);
-print("reaped " + reaped as str + " status " + (st[0] >> 8) as str);
+println("reaped " + reaped as str + " status " + (st[0] >> 8) as str);

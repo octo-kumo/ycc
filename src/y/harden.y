@@ -22,7 +22,7 @@ def select(bits: long) -> void { mask = bits; };
 
 def parse(spec: str) -> long {
     if (len(spec) == 0 || spec.starts_with(",") || spec.ends_with(",") || spec.contains(",,")) {
-        eputs("ycc: --harden requires a non-empty feature at each position\n");
+        eprint("ycc: --harden requires a non-empty feature at each position\n");
         exit(1);
     }
     let bits = 0;
@@ -40,7 +40,7 @@ def parse(spec: str) -> long {
         let name = remove ? word[1:] : word;
         let bit = 0;
         for i in 0..len(FEATURES) { if (FEATURES[i] == name) { bit = 1 << i; } }
-        if (bit == 0) { eputs("ycc: unknown --harden feature '" + word + "'\n"); exit(1); }
+        if (bit == 0) { eprint("ycc: unknown --harden feature '" + word + "'\n"); exit(1); }
         if (bit == CANARY) { bits &= ~ALL_FRAMES; }
         if (remove) { bits &= ~bit; }
         else {
@@ -54,13 +54,13 @@ def parse(spec: str) -> long {
 
 def validate(ob: bool) -> void {
     if (mask != 0 && (target_is_web() || target_is_kernel())) {
-        eputs("ycc: --harden requires a hosted Linux or Windows target\n"); exit(1);
+        eprint("ycc: --harden requires a hosted Linux or Windows target\n"); exit(1);
     }
     if (target_is_windows() && enabled(MDWE | NODUMP)) {
-        eputs("ycc: --harden=mdwe and nodump require Linux\n"); exit(1);
+        eprint("ycc: --harden=mdwe and nodump require Linux\n"); exit(1);
     }
     if (ob && enabled(MDWE)) {
-        eputs("ycc: --harden=mdwe conflicts with --ob (use -mdwe)\n"); exit(1);
+        eprint("ycc: --harden=mdwe conflicts with --ob (use -mdwe)\n"); exit(1);
     }
 };
 

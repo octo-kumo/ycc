@@ -46,7 +46,7 @@ def eval(node, scope) {
     } else if (k == "id") {
         let v = scope_get(scope, node.v);
         if (v == null) {
-            print("runtime error: undefined variable '" + node.v + "'");
+            println("runtime error: undefined variable '" + node.v + "'");
         };
         v
     } else if (k == "array") {
@@ -119,7 +119,7 @@ def eval_bin(node, scope) {
         else if (op == ">") { l > r }
         else if (op == "<=") { l <= r }
         else if (op == ">=") { l >= r }
-        else { print("runtime error: unknown operator '" + op + "'"); null }
+        else { println("runtime error: unknown operator '" + op + "'"); null }
     }
 };
 
@@ -164,12 +164,12 @@ def eval_call(node, scope) {
     if (ct[:1] == "{") {
         // Map type — check if it's a closure
         if (callee.k == "closure") { call_closure(callee, argv) }
-        else { print("runtime error: calling a non-function"); null }
+        else { println("runtime error: calling a non-function"); null }
     } else if (index_of(ct, "->") >= 0) {
         // Function type: (<inferred>)-><inferred> or similar
         call_native(callee, argv)
     } else {
-        print("runtime error: calling a non-function (typeof = " + ct + ")");
+        println("runtime error: calling a non-function (typeof = " + ct + ")");
         null
     }
 };
@@ -203,7 +203,7 @@ def call_native(fn, argv) {
     else if (n == 1) { fn(argv[0]) }
     else if (n == 2) { fn(argv[0], argv[1]) }
     else if (n == 3) { fn(argv[0], argv[1], argv[2]) }
-    else { print("runtime error: too many args to builtin"); null }
+    else { println("runtime error: too many args to builtin"); null }
 };
 
 // ── statement execution ──────────────────────────────────────────────────

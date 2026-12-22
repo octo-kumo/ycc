@@ -22,9 +22,9 @@
             foreach (op in forms.IR_OPERANDS) {
                 if (op.name == parts[i]) { wire += op.wire; found = true; };
             };
-            if (!found) { eputs("unknown operand kind in IR form: " + row); exit(1); };
+            if (!found) { eprint("unknown operand kind in IR form: " + row); exit(1); };
         };
-        if (len(wire) > 7) { eputs("IR form exceeds seven operand fields: " + row); exit(1); };
+        if (len(wire) > 7) { eprint("IR form exceeds seven operand fields: " + row); exit(1); };
         entries += "{id: " + id as str + ", mn: \"" + parts[1] + "\", kinds: [" + kinds +
             "], wire: \"" + wire + "\"},\n";
     };

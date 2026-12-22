@@ -9,7 +9,7 @@ def also() -> long { 8 };
 def shared() -> long { 9 };
 def reads_it() -> long { shared() + 1 };
 def drops_it() -> long { shared(); 0 };
-def nothing() -> void { puts("void\n") };
+def nothing() -> void { print("void\n") };
 def inferred() { 3 };
 def go() -> long {
     never();       // expect-warning: the value of 'never()' is not used
@@ -19,4 +19,4 @@ def go() -> long {
     len("abcd");
     reads_it() + drops_it()
 };
-print(go() as str);
+println(go() as str);

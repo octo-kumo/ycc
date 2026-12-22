@@ -17,7 +17,7 @@ def dump(n: long) -> void {
         s += " " + buf[i] as str;
         i = i + 1;
     };
-    puts(s + "\n");
+    print(s + "\n");
 };
 
 let a = argv();
@@ -32,20 +32,20 @@ if (mode == "canon") {
     tm[17 + 6] = 1;
     set();
     // two canonical lines, then ^D at the start of a line
-    puts("$ ");
+    print("$ ");
     let n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
-    puts("$ ");
+    print("$ ");
     n = syscall(0, 0, ptr_addr(&buf[0]), 3);
     dump(n);
     n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
-    puts("$ ");
+    print("$ ");
     n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
     n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
-    puts("$ ");
+    print("$ ");
     n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
     n = syscall(0, 0, ptr_addr(&buf[0]), 100);
@@ -57,7 +57,7 @@ if (mode == "canon") {
     tm[17 + 6] = 4;
     tm[17 + 5] = 0;
     set();
-    puts("$ ");
+    print("$ ");
     let n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
 } else if (mode == "poll0") {
@@ -77,11 +77,11 @@ if (mode == "canon") {
     tm[12] = (tm[12] & 244) as byte;
     tm[17 + 6] = 1;
     set();
-    puts("$ ");
+    print("$ ");
     let n = syscall(0, 0, ptr_addr(&buf[0]), 1);
     let k: [long; 1] = [0 - 1; 1];
     syscall(16, 0, 21531, ptr_addr(&k[0]));
-    puts("nread " + (k[0] & 4294967295) as str + "\n");
+    print("nread " + (k[0] & 4294967295) as str + "\n");
     n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
 } else if (mode == "isig") {
@@ -89,17 +89,17 @@ if (mode == "canon") {
     tm[12] = (tm[12] & 244) as byte;
     tm[17 + 6] = 2;
     set();
-    puts("$ ");
+    print("$ ");
     let n = syscall(0, 0, ptr_addr(&buf[0]), 100);
     dump(n);
 } else if (mode == "pgrp") {
     let g: [long; 1] = [0; 1];
     let r = syscall(16, 0, 21519, ptr_addr(&g[0]));
-    puts("tiocgpgrp " + r as str + " " + (g[0] & 4294967295 > 0) as str + "\n");
+    print("tiocgpgrp " + r as str + " " + (g[0] & 4294967295 > 0) as str + "\n");
     g[0] = 77;
     r = syscall(16, 0, 21520, ptr_addr(&g[0]));
     g[0] = 0;
     syscall(16, 0, 21519, ptr_addr(&g[0]));
-    puts("tiocspgrp " + r as str + " " + (g[0] & 4294967295) as str + "\n");
+    print("tiocspgrp " + r as str + " " + (g[0] & 4294967295) as str + "\n");
 };
 syscall(16, 0, 21506, ptr_addr(&orig[0]));

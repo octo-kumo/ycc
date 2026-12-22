@@ -8,9 +8,9 @@
 // (This used to exec itself forever and ended only when the kernel ran out of
 // pages, because exec freed nothing. It frees now, so "forever" is forever.)
 let a = argv();
-print("marker\n");
+println("marker\n");
 if (len(a) > 1) {
-    print("again\n");
+    println("again\n");
 } else {
     let p: [byte] = [];
     let s = "/prog";
@@ -32,5 +32,5 @@ if (len(a) > 1) {
     ptrs += ptr_addr(&a1[0]);
     ptrs += 0;
     let r = syscall(59, ptr_addr(&p[0]), ptr_addr(&ptrs[0]), 0);
-    print("execve returned " + r as str + "\n");
+    println("execve returned " + r as str + "\n");
 };

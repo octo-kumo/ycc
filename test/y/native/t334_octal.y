@@ -6,21 +6,21 @@
 // 493, which is what std/fs.y's mode arguments have been spelling the long way
 // round. A leading zero with no `o` stays decimal -- `017` is 17 -- so no
 // existing program changes meaning.
-print(0o644);
-print(0o755);
-print(0o7_5_5);
-print(0O17);
-print(0o0);
-print(0o777);
+println(0o644);
+println(0o755);
+println(0o7_5_5);
+println(0O17);
+println(0o0);
+println(0o777);
 // the radix literals it shares the prefix test with
-print(0x1f);
-print(0b101);
+println(0x1f);
+println(0b101);
 // and a leading-zero decimal, unchanged
-print(017);
+println(017);
 // in arithmetic and as a fixed-array size, the two other readers of a literal
-print(0o10 + 0o10);
+println(0o10 + 0o10);
 let a: [long; 0o4] = [1, 2, 3, 4];
-print(len(a));
+println(len(a));
 // the formatter's own output reads back: {420:o} is 644
-print(f"{0o644:o}");
-print(f"{0o755:#o}");
+println(f"{0o644:o}");
+println(f"{0o755:#o}");

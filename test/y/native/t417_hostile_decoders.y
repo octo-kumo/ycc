@@ -33,9 +33,9 @@ let s32: [byte] = [0x93, 0x4c, 0xc9, 0x7e, 0x93, 0x4c, 0xc9, 0xfe];
 let d32 = float_wav(4, s32);
 let a = audio.decode(d64);
 let b = audio.decode(d32);
-print(a != none, " ", b != none);
-if let some(s) = a { print(s.pcm[0] | (s.pcm[1] << 8), " ", s.pcm[2] | (s.pcm[3] << 8)); };
-if let some(s) = b { print(s.pcm[0] | (s.pcm[1] << 8), " ", s.pcm[2] | (s.pcm[3] << 8)); };
+println(a != none, " ", b != none);
+if let some(s) = a { println(s.pcm[0] | (s.pcm[1] << 8), " ", s.pcm[2] | (s.pcm[3] << 8)); };
+if let some(s) = b { println(s.pcm[0] | (s.pcm[1] << 8), " ", s.pcm[2] | (s.pcm[3] << 8)); };
 
 // a BMP cut at every header boundary, and one that claims a 124-byte header
 let im = img.new_image(3, 2);
@@ -50,4 +50,4 @@ big[14] = 124;
 big[15] = 0;
 big[16] = 0;
 big[17] = 0;
-print(ok, " ", img.decode(big) == none);
+println(ok, " ", img.decode(big) == none);

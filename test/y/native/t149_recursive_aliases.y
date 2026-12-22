@@ -8,9 +8,9 @@ def sum(l: L) -> long {
     if (t == none) { l.head } else { l.head + sum(t!) }
 };
 let l: L = { head: 1, tail: some({ head: 2, tail: some({ head: 3, tail: none }) }) };
-print(sum(l));
-print(l);
-print(typeof(l));
+println(sum(l));
+println(l);
+println(typeof(l));
 
 type Tree = { v: long, kids: [Tree] };
 def total(t: Tree) -> long {
@@ -21,7 +21,7 @@ def total(t: Tree) -> long {
 let kids: [Tree] = [];
 kids += { v: 2, kids: [] };
 kids += { v: 3, kids: [] };
-print(total({ v: 1, kids: kids }));
+println(total({ v: 1, kids: kids }));
 
 // mutual recursion through a union; the literals are its members
 type Expr = Num | Add;
@@ -34,15 +34,15 @@ def ev(e: Expr) -> long {
     }
 };
 let e: Expr = { l: { n: 1 }, r: { l: { n: 2 }, r: { n: 3 } } };
-print(ev(e));
-print(e);
+println(ev(e));
+println(e);
 
 // two aliases of one structure are one type
 type M = { head: long, tail: M? };
 let m: M = l;
-print(sum(m));
+println(sum(m));
 
 // a function type that returns itself
 type F = (long) -> F;
-def f(x: long) -> F { print(x); f };
+def f(x: long) -> F { println(x); f };
 f(1)(2)(3);

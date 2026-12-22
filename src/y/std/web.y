@@ -138,7 +138,7 @@ def eval(js: str) -> str? {
 };
 
 /** Writes 's' to the host console: console.log in the page; the Node host
-puts it on the program's stdout with one newline, so the order with puts
+puts it on the program's stdout with one newline, so the order with print
 holds. Nothing off the web. */
 def log(s: str) -> void {
     let h = sym("web.log");

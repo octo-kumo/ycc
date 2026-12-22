@@ -12,7 +12,7 @@
 // std/math.y uses for its float kernels.  `y_` is the reserved prefix, so
 // these keep their bare label names however a program refers to them.
 //
-// Output needs nothing from this file: `print`/`puts` reach `y_os_write`,
+// Output needs nothing from this file: `println`/`print` reach `y_os_write`,
 // which in a kernel IS the serial port (arch/kernel.s replaces it), so the
 // ordinary std formatting works unchanged.
 
@@ -141,7 +141,7 @@ def idle() -> void {
 };
 
 // One byte out (waiting for the transmitter), one byte in (waiting for the
-// receiver).  `print`/`puts` are the bulk output path.
+// receiver).  `println`/`print` are the bulk output path.
 def putc(c: long) -> void {
     y_serial_putb(c);
 };
@@ -704,13 +704,12 @@ def vm_new_dir() -> long {
 // name.  (Not while this file is linked, which also defines it -- the
 // override is a bare kernel program's, or a fork of this file's.)
 def y_kernel_trap(vec: long, err: long) -> void {
-    // Built with as str, not print: `print` ends its value with a newline,
-    // and the report is one line.  No allocation beyond the message, so a
-    // trap that fires while the allocator is the problem still reports.
+    // Assemble the whole report before writing it. No allocation beyond
+    // the message, so an allocator fault can still be reported.
     let msg = "\ntrap vector=" + vec as str + " err=" + err as str;
     if (vec == 14) { msg = msg + " cr2=" + y_cr2_get() as str; };
     if (vec == 13) { msg = msg + " (general protection)"; };
-    puts(msg + "\n");
+    print(msg + "\n");
     y_kernel_halt();
 };
 
@@ -1019,7 +1018,7 @@ def y_kernel_user_fault(vec: long, err: long) -> long {
     if (vec == 0 || vec == 7 || vec == 16 || vec == 19) { sig = 8; }
     else if (vec == 6) { sig = 4; }
     else if (vec == 1 || vec == 3) { sig = 5; }
-    else if (vec == 14) { puts("\nfault: task " + tasks[cur_task].pid as str + " cr2=" + y_cr2_get() as str + "\n"); };
+    else if (vec == 14) { print("\nfault: task " + tasks[cur_task].pid as str + " cr2=" + y_cr2_get() as str + "\n"); };
     sys_exit_group(128 + sig)
 };
 

@@ -13,7 +13,7 @@ def arg_n(dflt: long) -> long {
     } else { dflt }
 };
 def rate(tag: str, n: long, d: long) {
-    print(tag + " n=" + n as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
+    println(tag + " n=" + n as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 def acc_all(s: str, xs: [str]) -> str {
     foreach (x in xs) { s += x; };
@@ -61,6 +61,6 @@ def main() {
     i = 0;
     while (i < n) { acc += match sh { Circle { aaa: v } => v, Square { bbb: w } => w }; i++; };
     rate("c07_union_destructure", n, heap_used() - h0g);
-    print("acc=" + acc as str + " s=" + s.length as str + " out=" + out.length as str);
+    println("acc=" + acc as str + " s=" + s.length as str + " out=" + out.length as str);
 };
 main();

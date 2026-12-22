@@ -3,8 +3,8 @@
 // y_region_enter). A spawn inside a region is refused at compile time
 // (escape.y); a loop body the compiler would make a region simply stays the
 // collector's once threads run (y_region_auto_enter).
-def worker() { print("worker"); }
-print("before");
+def worker() { println("worker"); }
+println("before");
 let t = spawn(worker);
 join(t);
 let total = 0;
@@ -12,8 +12,8 @@ for i in 0..3 {
     let s = "x" + i as str;
     total += s.length;
 }
-print(total);
+println(total);
 region {
-    print("never");
+    println("never");
 }
-print("after");
+println("after");

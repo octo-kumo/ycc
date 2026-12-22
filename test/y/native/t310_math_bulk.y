@@ -18,7 +18,7 @@ def check(name: str, got: float, want: float) -> long {
     if (eq_bits(got, want)) {
         0
     } else {
-        print(f"{name}: got {fbits_hex(got)}, want {fbits_hex(want)}");
+        println(f"{name}: got {fbits_hex(got)}, want {fbits_hex(want)}");
         1
     }
 };
@@ -137,7 +137,7 @@ while (si < len(scales)) {
     math.fscale(a1, k);
     math.fscale_y(a2, k);
     if (!same(a1, a2)) {
-        print(f"scale {fbits_hex(k)}: differs");
+        println(f"scale {fbits_hex(k)}: differs");
         bad = bad + 1;
     };
     let y1 = mixed();
@@ -145,7 +145,7 @@ while (si < len(scales)) {
     math.faxpy(y1, k, mixed());
     math.faxpy_y(y2, k, mixed());
     if (!same(y1, y2)) {
-        print(f"axpy {fbits_hex(k)}: differs");
+        println(f"axpy {fbits_hex(k)}: differs");
         bad = bad + 1;
     };
     // a long one, so the pointer walk is walked a long way
@@ -153,12 +153,12 @@ while (si < len(scales)) {
     let b2 = corpus(1000);
     math.fscale(b1, k);
     math.fscale_y(b2, k);
-    if (!same(b1, b2)) { print("scale long differs"); bad = bad + 1; };
+    if (!same(b1, b2)) { println("scale long differs"); bad = bad + 1; };
     let c1 = corpus(1000);
     let c2 = corpus(1000);
     math.faxpy(c1, k, corpus(1000));
     math.faxpy_y(c2, k, corpus(1000));
-    if (!same(c1, c2)) { print("axpy long differs"); bad = bad + 1; };
+    if (!same(c1, c2)) { println("axpy long differs"); bad = bad + 1; };
     si = si + 1;
 };
 
@@ -166,6 +166,6 @@ while (si < len(scales)) {
 // corpus(n) appends two elements per iteration, so divide by len and not by n
 let mean_a = corpus(13);
 bad += check("mean", math.fmean(mean_a), math.fsum(mean_a) / len(mean_a) as float);
-print(f"fmin_of empty {fbits_hex(math.fmin_of(empty))}");
-print(f"fmax_of empty {fbits_hex(math.fmax_of(empty))}");
-print(bad);
+println(f"fmin_of empty {fbits_hex(math.fmin_of(empty))}");
+println(f"fmax_of empty {fbits_hex(math.fmax_of(empty))}");
+println(bad);

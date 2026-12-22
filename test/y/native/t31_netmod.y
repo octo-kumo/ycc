@@ -3,11 +3,11 @@ import http_server;
 import net;
 
 let r = http_server.response(200, "hello");
-print(len(r));
-print(r[:15]);
-print(r[len(r) - 5:]);
+println(len(r));
+println(r[:15]);
+println(r[len(r) - 5:]);
 let r404 = http_server.response(404, "x");
-print(r404[:22]);
-print(net.is_quad("127.0.0.1"));
-print(net.is_quad("127.0.0.256"));
+println(r404[:22]);
+println(net.is_quad("127.0.0.1"));
+println(net.is_quad("127.0.0.256"));
 exit(0);

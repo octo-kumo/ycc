@@ -14,4 +14,4 @@ q += 0;
 let r = syscall(264, -100, ptr_addr(&p[0]), -100, ptr_addr(&q[0]));
 let g = syscall(257, -100, ptr_addr(&p[0]), 0);
 let h = syscall(257, -100, ptr_addr(&q[0]), 0);
-print("mv old=" + f as str + " ren=" + r as str + " gone=" + g as str + " new=" + h as str + "\n");
+println("mv old=" + f as str + " ren=" + r as str + " gone=" + g as str + " new=" + h as str + "\n");

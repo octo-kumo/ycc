@@ -48,5 +48,5 @@ let n = yfs.yfs_read(found, 0, out, 4);
 // CONTRAST -- the name resolved a moment ago and must not now.
 let rm = yfs.yfs_unlink("new");
 let gone = yfs.yfs_lookup_path("/new");
-print("unlink rm=" + rm as str + " gone=" + gone as str + " "); print("create ok=" + ok as str + " made=" + made as str + " w=" + w as str + " found=" + found as str + " n=" + n as str + " text=" + kernel.peek_va8(out) as str + kernel.peek_va8(out + 1) as str + kernel.peek_va8(out + 2) as str + kernel.peek_va8(out + 3) as str + "\n");
+println("unlink rm=" + rm as str + " gone=" + gone as str + " "); println("create ok=" + ok as str + " made=" + made as str + " w=" + w as str + " found=" + found as str + " n=" + n as str + " text=" + kernel.peek_va8(out) as str + kernel.peek_va8(out + 1) as str + kernel.peek_va8(out + 2) as str + kernel.peek_va8(out + 3) as str + "\n");
 kernel.kexit(9);

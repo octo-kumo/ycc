@@ -4,7 +4,7 @@
 //
 //     import crypto;
 //     let d = crypto.sha256(bytes("abc"));
-//     print(crypto.hex(d));
+//     println(crypto.hex(d));
 //
 // Byte strings are [byte]. Words are longs: a 32-bit word is kept below
 // 2^32 by masking, a 64-bit one wraps as a long does (`>>>` is the

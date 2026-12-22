@@ -45,7 +45,7 @@ def generations() {
     // a bit-stable compiler still has to work
     yt.write(d + "/probe.y", "def fib(n: long) -> long { if (n < 2) { n } else { self(n - 1) + self(n - 2) } };\n"
         + "let xs: [long] = [];\nlet i = 0;\nwhile (i < 8) { xs += fib(i); i = i + 1; };\n"
-        + "print(len(xs));\nprint(xs[7]);\nputs(\"ok\\n\");\n");
+        + "println(len(xs));\nprintln(xs[7]);\nprint(\"ok\\n\");\n");
     let c = capped([packed, "-o", d + "/probe_bin", d + "/probe.y"], 60);
     if (c.code == 0) {
         let o = yc.run_bin(d + "/probe_bin", [], "", 30);
@@ -62,7 +62,7 @@ def generations() {
 def std_clean() {
     let d = yt.tmp_dir("fpstd");
     yt.write(d + "/std.y", "import fs;\nimport net;\nimport struct;\nimport crypto;\nimport x509;\nimport tls;\n"
-        + "import http;\nimport regex;\nimport json;\nputs(\"ok\\n\");\n");
+        + "import http;\nimport regex;\nimport json;\nprint(\"ok\\n\");\n");
     let bad = "";
     foreach (f in [d + "/std.y"] + yt.files(yc.ROOT + "/src/y/std", "", ".y")) {
         if (yt.is_variant(f)) { } else {

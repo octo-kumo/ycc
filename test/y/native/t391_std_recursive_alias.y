@@ -16,6 +16,6 @@ def wrap(v: json.Val) -> str {
     json.stringify(json.object(m))
 }
 
-print(wrap(json.num(3)));
+println(wrap(json.num(3)));
 let a: [json.Val] = [json.num(1), json.str("two")];
-print(wrap(json.array(a)));
+println(wrap(json.array(a)));

@@ -24,16 +24,16 @@ def main_oom(av: [str]) -> long {
         if (name.starts_with("s") && (prog == "" || prog == name)) {
             let c = yc.compile(yc.YCC, [], dir + "/" + f, d + "/" + name, 300);
             if (c.code != 0) {
-                print(name + ": COMPILE FAILED");
-                foreach (l in yt.lines(c.out)) { print("    " + l); };
+                println(name + ": COMPILE FAILED");
+                foreach (l in yt.lines(c.out)) { println("    " + l); };
             } else {
                 if (c.out != "") {
-                    print(name + ": compiler diagnostics:");
-                    foreach (l in yt.lines(c.out)) { print("    " + l); };
+                    println(name + ": compiler diagnostics:");
+                    foreach (l in yt.lines(c.out)) { println("    " + l); };
                 };
                 let r = yc.run_bin(d + "/" + name, if (n != "") { [n] } else { [] }, "", 120);
-                foreach (l in yt.lines(r.out)) { if (l != "") { print(name + ": " + l); }; };
-                if (r.code != 0) { print(name + ": exit " + r.code as str + " (heap cap " + yc.PROG_MEM_KB as str + " KB)"); };
+                foreach (l in yt.lines(r.out)) { if (l != "") { println(name + ": " + l); }; };
+                if (r.code != 0) { println(name + ": exit " + r.code as str + " (heap cap " + yc.PROG_MEM_KB as str + " KB)"); };
             };
         };
     };
@@ -61,23 +61,23 @@ def main_oom(av: [str]) -> long {
 
 let DRY = false;
 
-def say(s: str) { print(s); };
+def say(s: str) { println(s); };
 
-def step(s: str) { print("\n== " + s); };
+def step(s: str) { println("\n== " + s); };
 
 // one command, shown; under --dry-run only shown
 def run(argv: [str]) -> bool {
     if (DRY) {
-        print("   would run: " + join(argv, " "));
+        println("   would run: " + join(argv, " "));
         return true;
     };
-    print("   $ " + join(argv, " "));
+    println("   $ " + join(argv, " "));
     let c = yt.cmd(argv);
     c.mem_kb = 0;
     c.timeout = 1800;
     c.merge = true;
     let r = yt.run(c);
-    foreach (l in yt.lines(r.out)) { if (l != "") { print("     " + l); }; };
+    foreach (l in yt.lines(r.out)) { if (l != "") { println("     " + l); }; };
     r.code == 0
 };
 

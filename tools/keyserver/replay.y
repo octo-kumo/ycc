@@ -9,14 +9,14 @@ import proto;
 def main() -> long {
     let a = argv();
     if (len(a) < 7) {
-        eputs("usage: replay HOST PORT RELEASE USER HASHHEX NONCEHEX\n");
+        eprint("usage: replay HOST PORT RELEASE USER HASHHEX NONCEHEX\n");
         return 1;
     };
     let port = (a[2] to long)!;
     let nonce = crypto.unhex(a[6]);
     let hash = crypto.unhex(a[5]);
     let random = crypto.random_bytes(32);
-    if let crypto.Failure err = random { eputs(err.error.message + "\n"); return 2; };
+    if let crypto.Failure err = random { eprint(err.error.message + "\n"); return 2; };
     let entropy = random as crypto.Bytes;
     let hello: [byte] = [];
     hello = proto.put_str(hello, a[3]);
@@ -33,8 +33,8 @@ def main() -> long {
     if (!proto.send_msg(c.value, hello)) { net.close(c.value); return 3; };
     let r = proto.recv_msg(c.value);
     net.close(c.value);
-    if (r == none) { print("NO REPLY\n"); return 4; };
-    print(from_bytes(r!) + "\n");
+    if (r == none) { println("NO REPLY\n"); return 4; };
+    println(from_bytes(r!) + "\n");
     0
 };
 let r = main();

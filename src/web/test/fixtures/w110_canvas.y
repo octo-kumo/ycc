@@ -6,10 +6,10 @@
 // partial present proves the host keeps the whole frame for read_back.
 import gui;
 
-puts("start\n");
+print("start\n");
 region {
     let ww = gui.open("w110 canvas", 96, 64);
-    if (ww == none) { puts("no window\n"); exit(1); };
+    if (ww == none) { print("no window\n"); exit(1); };
     let w = unwrap(ww);
     // Fit mode: the page's size arrives as the first Resize.
     while (w.poll() != none) { };
@@ -37,10 +37,10 @@ region {
     gui.fill(w, 5, 5, 6, 4, 0xabcdef);
     gui.present(w);
     let rb = gui.read_back(w);
-    if (rb == none) { puts("no read_back\n"); exit(2); };
-    puts("size " + W as str + " " + H as str + "\n");
-    puts("checksum " + gui.checksum_of(unwrap(rb), W * H) as str + "\n");
-    puts("verify " + gui.verify_present(w) as str + "\n");
+    if (rb == none) { print("no read_back\n"); exit(2); };
+    print("size " + W as str + " " + H as str + "\n");
+    print("checksum " + gui.checksum_of(unwrap(rb), W * H) as str + "\n");
+    print("verify " + gui.verify_present(w) as str + "\n");
     gui.close(w);
 };
-puts("done\n");
+print("done\n");

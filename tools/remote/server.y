@@ -109,26 +109,26 @@ def serve(fd: net.Socket, cmd: str, tokens: [[byte]], nonce_path: str,
 
 def main() -> long {
     let a = argv();
-    if (len(a) < 4) { eputs("usage: server PORT COMMAND TOKENFILE [NONCEFILE]\n"); return 1; };
+    if (len(a) < 4) { eprint("usage: server PORT COMMAND TOKENFILE [NONCEFILE]\n"); return 1; };
     let port = a[1] to long;
-    if (port == none) { eputs("bad port\n"); return 1; };
+    if (port == none) { eprint("bad port\n"); return 1; };
     let tk = store.load_tokens(a[3]);
-    if (!tk.ok) { eputs("remote: " + tk.err + "\n"); return 1; };
+    if (!tk.ok) { eprint("remote: " + tk.err + "\n"); return 1; };
     let tokens = tk.tokens;
     let nonce_path = if (len(a) >= 5) { a[4] } else { "" };
     let seen: [str] = [];
     if (nonce_path != "") {
         let ns = store.load_nonces(nonce_path, 4096);
-        if (ns.err != "") { eputs("remote: " + ns.err + "\n"); return 1; };
+        if (ns.err != "") { eprint("remote: " + ns.err + "\n"); return 1; };
         seen = ns.seen;
     };
-    eputs("remote: listening on " + port! as str + " with "
+    eprint("remote: listening on " + port! as str + " with "
         + len(tokens) as str + " token(s)\n");
     let problem = net.serve(port!, def (peer: net.Socket) -> bool {
         serve(peer, a[2], tokens, nonce_path, seen);
         true
     }, 20);
-    if (problem != none) { eputs(problem!.operation + ": " + problem!.code as str + "\n"); return 1; };
+    if (problem != none) { eprint(problem!.operation + ": " + problem!.code as str + "\n"); return 1; };
     0
 };
 

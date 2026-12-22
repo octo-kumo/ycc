@@ -6,15 +6,15 @@
 // change what this checks.
 import gui;
 
-puts("start\n");
+print("start\n");
 region {
     let ww = gui.open("w112 resize", 320, 200);
-    if (ww == none) { puts("no window\n"); exit(1); };
+    if (ww == none) { print("no window\n"); exit(1); };
     let w = unwrap(ww);
     while (w.poll() != none) { };
     let baseW = w.width;
     let baseH = w.height;
-    puts("size " + baseW as str + " " + baseH as str + "\n");
+    print("size " + baseW as str + " " + baseH as str + "\n");
     gui.clear(w, 0x203040);
     gui.present_all(w);
     let seen = false;
@@ -24,7 +24,7 @@ region {
             idle = 0;
             if let gui.Resize r = ev {
                 if (r.width != baseW || r.height != baseH) {
-                    puts("resize " + r.width as str + " " + r.height as str + "\n");
+                    print("resize " + r.width as str + " " + r.height as str + "\n");
                     seen = true;
                 };
             };
@@ -33,7 +33,7 @@ region {
             gui.wait(w, 20);
         };
     };
-    puts("final " + w.width as str + " " + w.height as str + "\n");
+    print("final " + w.width as str + " " + w.height as str + "\n");
     gui.close(w);
 };
-puts("done\n");
+print("done\n");

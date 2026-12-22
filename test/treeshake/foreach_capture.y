@@ -5,7 +5,7 @@ def leak() -> long {
     a.foreach((x) => { t += x; });
     t
 };
-print(leak());
+println(leak());
 def f() -> long {
     let t = 0;
     let a: [long] = [1, 2, 3];
@@ -15,5 +15,5 @@ def f() -> long {
 let g: [long] = [1, 2, 3];
 let out = 0;
 g.foreach((x) => { let h = () => x + 1; out += h(); });
-print(f());
-print(out);
+println(f());
+println(out);

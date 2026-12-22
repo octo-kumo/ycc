@@ -23,11 +23,11 @@ def VALUE() -> long { 7 }
 
 import back from "./m316/circ.y";
 
-print("value = " + VALUE() as str);
+println("value = " + VALUE() as str);
 // Across the cycle both ways. The module's `prog.VALUE` has to reach this def, in
 // the same flat namespace, with strip_ns flattening the qualifier -- and that is
 // what the already-spliced branch records the namespace name for. Without it the
 // module's `prog.` is left standing and every use of VALUE reports "undefined
 // variable 'VALUE'", which is the same message the double splice produced.
-print("round trip = " + back.seen(VALUE()) as str);
-print("and from the other side = " + back.side() as str);
+println("round trip = " + back.seen(VALUE()) as str);
+println("and from the other side = " + back.side() as str);

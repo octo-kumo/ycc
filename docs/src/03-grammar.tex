@@ -320,7 +320,7 @@ has to be kept by hand.
 ndef hash2(a: str, b: str) -> long = "y_str_cmp";  // a promise
 ndef heap_used() -> long;                          // means y_heap_used
 
-print(hash2("abc", "abd") < 0);
+println(hash2("abc", "abd") < 0);
 \end{lstlisting}
 
 \subsection{Types}
@@ -469,8 +469,8 @@ unwind blocks.
 \begin{lstlisting}
 def example() -> long {
     let n = 1;
-    defer print(n);      // prints 1
-    defer { print(n); }  // prints 3
+    defer println(n);      // prints 1
+    defer { println(n); }  // prints 3
     defer { n += 1; }
     n = 2;
     return n;            // returns 2
@@ -647,8 +647,8 @@ type Decoded = { value: User };
 type Failed = { error: json.DecodeError };
 let doc = json{name: "Ada", id: 42};
 match json.decode<User>(doc) {
-    Decoded {value} => print(json.stringify(json.encode<User>(value))),
-    Failed {error} => eputs(error.path + ": expected " + error.expected)
+    Decoded {value} => println(json.stringify(json.encode<User>(value))),
+    Failed {error} => eprint(error.path + ": expected " + error.expected)
 };
 \end{verbatim}
 

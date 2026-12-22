@@ -15,6 +15,6 @@ while (i < 200) {
     keep += b;
     i = i + 1;
 };
-print(keep.length);
-print(keep[199].length);
-print(keep[0][1000]);
+println(keep.length);
+println(keep[199].length);
+println(keep[0][1000]);

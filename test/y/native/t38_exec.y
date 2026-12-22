@@ -5,8 +5,8 @@ import io;
 def run_shell(script: str) -> void {
     region {
         match process.run(process.shell(script)) {
-            process.Exited done => print(done.value.code),
-            io.Err err => print(err.error.operation)
+            process.Exited done => println(done.value.code),
+            io.Err err => println(err.error.operation)
         };
     }
 };
@@ -16,7 +16,7 @@ run_shell("true");
 run_shell("false");
 let word = "world";
 run_shell("echo hello " + word);
-puts("before\n");
+print("before\n");
 run_shell("echo middle");
-puts("after\n");
+print("after\n");
 run_shell("definitely-not-a-real-command-xyz 2>/dev/null");

@@ -11,10 +11,10 @@ def quot(a: long, b: long) -> long { a / b };
 def rem(a: long, b: long) -> long { a % b };
 def conv(a: long, f: float) -> float { let x = a as float; x + f };
 def main() -> long {
-    print(mixf(1.5, 2.5) as str);
-    print(cmp(1.5, 2.5) as str + " " + cmp(3.0, 2.0) as str + " " + cmp(2.0, 2.0) as str);
-    print(quot(17, 5) as str + " " + rem(17, 5) as str + " " + quot(-17, 5) as str + " " + rem(-17, 5) as str);
-    print(conv(3, 0.5) as str);
+    println(mixf(1.5, 2.5) as str);
+    println(cmp(1.5, 2.5) as str + " " + cmp(3.0, 2.0) as str + " " + cmp(2.0, 2.0) as str);
+    println(quot(17, 5) as str + " " + rem(17, 5) as str + " " + quot(-17, 5) as str + " " + rem(-17, 5) as str);
+    println(conv(3, 0.5) as str);
     0
 };
 let r = main();

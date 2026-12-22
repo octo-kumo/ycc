@@ -4,7 +4,7 @@
 // (blocks, if arms, loop bodies, a function body), so a def that reached the
 // assembler from anywhere else was never hoisted and never emitted:
 //
-//     if ({ def g() -> bool { true }; g() }) { print(1); } else { print(2); }
+//     if ({ def g() -> bool { true }; g() }) { println(1); } else { println(2); }
 //     error: assemble: undefined label 'y_missing_g$3'
 //
 // Eight of the nine positions this fixture covers failed that way, one after
@@ -92,4 +92,4 @@ def all_positions() -> long {
 // The two positions' worth of numbers spelled out, so a regression that
 // breaks one of them says which: every arm contributes, so a wrong total is
 // a wrong def somewhere.
-print(all_positions());
+println(all_positions());

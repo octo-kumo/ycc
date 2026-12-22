@@ -5,12 +5,12 @@
 // Y layer checks and traps (src/y/arch/math.s's y_int_trap).
 
 let which = 1;
-print("before");
+println("before");
 
 if (which == 1) {
-    print((1.0 / 0.0) as long);           // +inf
+    println((1.0 / 0.0) as long);           // +inf
 } else if (which == 2) {
-    print((0.0 / 0.0) as long);           // NaN
+    println((0.0 / 0.0) as long);           // NaN
 } else {
-    print(1.0e300 as long);             // far past 2^63
+    println(1.0e300 as long);             // far past 2^63
 };

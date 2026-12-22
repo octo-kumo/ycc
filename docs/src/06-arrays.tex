@@ -233,10 +233,10 @@ escaped, \ic{\bs n} \ic{\bs r} \ic{\bs t} as escapes, and every other
 byte as \ic{\bs xHH}:
 
 \begin{lstlisting}
-print(b"\x7fELF");     // b'\x7fELF'
+println(b"\x7fELF");     // b'\x7fELF'
 let hdr = b"AB" + b"\x00";
-print(hdr);              // b'AB\x00'
-print(hdr[0:2]);         // b'AB'
+println(hdr);              // b'AB\x00'
+println(hdr[0:2]);         // b'AB'
 \end{lstlisting}
 
 \noindent \ic{\bs{std/struct.y}} builds on this with pack/unpack

@@ -2,5 +2,5 @@
 import kernel;
 
 kernel.init();
-puts("exiting 7\n");
+print("exiting 7\n");
 kernel.kexit(7);

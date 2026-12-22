@@ -125,7 +125,7 @@ if (syscall(49, ufd, &a[0], 16) != 0) { exit(2); };
 let opened = net.listen(port, 4);
 if let io.Err _ = opened { exit(2); };
 let listener = opened as net.Connected;
-puts("ready\n");
+print("ready\n");
 while (true) {
     let buf: [byte; 512] = [0; 512];
     let from: [byte; 16] = [0; 16];

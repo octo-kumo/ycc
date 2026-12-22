@@ -44,7 +44,7 @@ def run_exec() -> void {
     b1.close(out[1]);
     let text = b1.rd_all(out[0]);
     b1.wait4(c, 0);
-    puts(text);
+    print(text);
     b1.eq("child status", b1.wstatus(), 9 * 256);
     b1.close(keep[1]);
     b1.close(gone[1]);
@@ -71,5 +71,5 @@ def run_exec() -> void {
     let c4 = start("/no/such/prog");
     b1.wait4(c4, 0);
     b1.eq("exec of a missing file", 100 - (b1.wstatus() / 256), 0 - 2);
-    puts("done\n");
+    print("done\n");
 };

@@ -5,27 +5,27 @@ def factorial(n: long, acc = 1) {
     }
     return factorial(n - 1, n * acc);
 }
-print(factorial(20));
-print(factorial(5, 2));
+println(factorial(20));
+println(factorial(5, 2));
 
 // a million-deep self call runs in constant stack
 def count(n: long, acc: long) -> long {
     if (n == 0) { acc } else { count(n - 1, acc + 1) }
 }
-print(count(3000000, 0));
+println(count(3000000, 0));
 
 def greet(name: str, greeting = "hello", punct: str = "!") -> str {
     greeting + ", " + name + punct
 }
-print(greet("y"));
-print(greet("y", "hi"));
-print(greet("y", "hi", "?"));
+println(greet("y"));
+println(greet("y", "hi"));
+println(greet("y", "hi", "?"));
 
 def scale(x: float, k = 2.5) -> float { x * k }
-print(scale(2.0));
+println(scale(2.0));
 
 def neg(x: long, d = -3) -> long { x + d }
-print(neg(10));
+println(neg(10));
 
-def flag(b = false, c = 'z') { print(b, " ", c) }
+def flag(b = false, c = 'z') { println(b, " ", c) }
 flag();

@@ -34,18 +34,18 @@ let ms = 300;
 if (len(a) > 1) { hz = num(a[1], 440); };
 if (len(a) > 2) { ms = num(a[2], 300); };
 if (hz < 20 || hz > 10000 || ms < 1 || ms > 10000) {
-    puts("usage: beep [hz [ms]]\n");
+    print("usage: beep [hz [ms]]\n");
     exit(1);
 };
 let fd = ulib.open("/dev/dsp", 1);
 if (fd < 0) {
-    puts("beep: cannot open /dev/dsp\n");
+    print("beep: cannot open /dev/dsp\n");
     exit(1);
 };
 ioctl_int(fd, SNDCTL_DSP_SETFMT, 16);
 ioctl_int(fd, SNDCTL_DSP_CHANNELS, 1);
 ioctl_int(fd, SNDCTL_DSP_SPEED, RATE);
-puts("beep: " + hz as str + " Hz " + ms as str + " ms\n");
+print("beep: " + hz as str + " Hz " + ms as str + " ms\n");
 let n = RATE * ms / 1000;
 let pcm: [byte] = [];
 let i = 0;
@@ -68,11 +68,11 @@ let base = ptr_addr(&pcm[0]);
 while (off < total) {
     let k = syscall(1, fd, base + off, total - off);
     if (k <= 0) {
-        puts("beep: write failed\n");
+        print("beep: write failed\n");
         exit(1);
     };
     off = off + k;
 };
 syscall(16, fd, SNDCTL_DSP_SYNC, 0);
 ulib.close(fd);
-puts("beep: done\n");
+print("beep: done\n");

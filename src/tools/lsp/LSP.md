@@ -20,6 +20,12 @@ commands and settings. GitHub releases include the VSIX and its checksum.
   one active document. Edits that preserve code tokens and their coordinates
   can reuse those tables. Switching compilation units or changing code in
   the unit still requires a fresh parse and type check.
+- The diagnostic child reads the nearest `y.toml` for package source roots,
+  GC mode, hardening and build defines. It uses the compiler manifest parser
+  without fetching dependencies. A watched manifest change invalidates the
+  cached project settings and refreshes open documents.
+- Builtin completion, signature help and hover share `builtin_help.y`.
+  Semantic tokens classify expressions inside interpolated strings.
 - `diag.y` uses the check-only path in `native.emit_program`, including
   escape and lifetime analysis. The editor requests lint even on type errors.
   An isolated child returns diagnostics and the resolved dependencies, so
@@ -938,10 +944,9 @@ frame, and the header must be scanned byte-wise for the blank line.
 Zero means EOF; a negative status also ends the loop. `fs.write_all`
 writes the header and body together, retrying short writes.
 
-Nothing is ever written to stdout that is not a frame. The compiler's own
-`puts("error: …")` calls write to **stdout** (the error printer in `ycc.y`), which is why
-process isolation matters and why `scan.repair` must close an unterminated
-literal before the compiler is reached.
+The server reserves stdout for frames. The diagnostic child captures both
+output streams so a compiler error can become a diagnostic even if the
+compiler exits early.
 
 ---
 

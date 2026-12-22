@@ -322,7 +322,7 @@ def paint_scene(im: img.Image) -> void {
 
 def expect(name: str, ok: bool) -> long {
     if (!ok) {
-        eputs("FAIL: " + name + "\n");
+        eprint("FAIL: " + name + "\n");
         1
     } else {
         0
@@ -331,7 +331,7 @@ def expect(name: str, ok: bool) -> long {
 
 def verify_scene(im: img.Image, verbose: bool) -> long {
     if (im.w != CV_W || im.h != CV_H) {
-        eputs("FAIL: image is " + im.w as str + "x" + im.h as str + ", expected " + CV_W as str + "x" + CV_H as str + "\n");
+        eprint("FAIL: image is " + im.w as str + "x" + im.h as str + ", expected " + CV_W as str + "x" + CV_H as str + "\n");
         return 1;
     };
     let nonwhite = 0;
@@ -402,7 +402,7 @@ def verify_scene(im: img.Image, verbose: bool) -> long {
         y += 3;
     };
     if (verbose) {
-        print("paint verify: " + im.w as str + "x" + im.h as str
+        println("paint verify: " + im.w as str + "x" + im.h as str
             + " distinct " + distinct as str
             + " nonwhite " + nonwhite as str
             + " sky " + sky_blue as str
@@ -414,7 +414,7 @@ def verify_scene(im: img.Image, verbose: bool) -> long {
             + " brown " + browns as str
             + " pink " + pinks as str
             + " grey " + greys as str);
-        print("paint verify: regions sun " + sun_region as str
+        println("paint verify: regions sun " + sun_region as str
             + " roof " + roof_region as str
             + " wall " + wall_region as str
             + " window " + window_region as str
@@ -447,7 +447,7 @@ def verify_scene(im: img.Image, verbose: bool) -> long {
 def verify_png(path: str, verbose: bool) -> long {
     let loaded = img.load(path);
     if (loaded == none) {
-        eputs("FAIL: cannot load PNG " + path + "\n");
+        eprint("FAIL: cannot load PNG " + path + "\n");
         return 1;
     };
     let fails = verify_scene(loaded!, verbose);
@@ -455,9 +455,9 @@ def verify_png(path: str, verbose: bool) -> long {
         fails += expect("decoded demo matches original RGBA pixels", hex(sha256(loaded!.px)) == DEMO_RGBA);
     };
     if (fails == 0) {
-        print("paint verify: " + path + " ok");
+        println("paint verify: " + path + " ok");
     } else {
-        eputs("paint verify: " + path + " FAILED (" + fails as str + ")\n");
+        eprint("paint verify: " + path + " FAILED (" + fails as str + ")\n");
     };
     fails
 };
@@ -740,7 +740,7 @@ def pump(w: gui.Window, canvas: img.Image) -> void {
 def ck(name: str, ok: bool) -> void {
     if (!ok) {
         CHECK_FAILS += 1;
-        eputs("FAIL: " + name + "\n");
+        eprint("FAIL: " + name + "\n");
     };
 };
 
@@ -890,7 +890,7 @@ def selftest_tools(w: gui.Window, canvas: img.Image, save_path: str) -> void {
 def open_paint_window(title: str) -> gui.Window {
     let opt = gui.open(title, WIN_W, WIN_H);
     if (opt == none) {
-        eputs("paint: no display available; using a headless window\n");
+        eprint("paint: no display available; using a headless window\n");
         return gui.open_headless(WIN_W, WIN_H);
     };
     opt!
@@ -904,9 +904,9 @@ def run_demo(path: str) -> long {
     render(w, canvas);
     let ok = canvas.save(path);
     if (ok) {
-        print("paint: demo scene " + CV_W as str + "x" + CV_H as str + " saved to " + path);
+        println("paint: demo scene " + CV_W as str + "x" + CV_H as str + " saved to " + path);
     } else {
-        eputs("paint: could not save " + path + "\n");
+        eprint("paint: could not save " + path + "\n");
     };
     gui.close(w);
     if (ok) { 0 } else { 1 }
@@ -954,13 +954,13 @@ def run_check(out_path: str, live: bool) -> long {
     CHECK_FAILS = 0;
     let opened = check_window(live);
     if (opened == none) {
-        eputs("FAIL: --check-live requires a visible window\n");
+        eprint("FAIL: --check-live requires a visible window\n");
         return 1;
     };
     let w: gui.Window = opened!;
     let canvas = img.new_image(CV_W, CV_H);
     let backend = gui.backend_name(gui.backend(w));
-    print("paint check: window backend " + backend);
+    println("paint check: window backend " + backend);
     paint_scene(canvas);
     render(w, canvas);
     check_display(w, canvas);
@@ -984,21 +984,21 @@ def run_check(out_path: str, live: bool) -> long {
     gui.close(hw);
 
     if (CHECK_FAILS == 0) {
-        print("paint check: ok");
+        println("paint check: ok");
         0
     } else {
-        eputs("paint check: " + CHECK_FAILS as str + " failure(s)\n");
+        eprint("paint check: " + CHECK_FAILS as str + " failure(s)\n");
         1
     }
 };
 
 def usage() -> void {
-    eputs("usage: paint [--out PATH] [--demo PATH | --verify PATH | --check | --check-live]\n");
-    eputs("  (no mode)     interactive paint window on the desktop display\n");
-    eputs("  --demo PATH   paint the complex scene in a window and save it as PNG\n");
-    eputs("  --verify PATH compare decoded pixels against the original demo\n");
-    eputs("  --check       verify the displayed canvas and saved demo and tool PNGs headlessly\n");
-    eputs("  --check-live  also require a real display and verify full and partial updates\n");
+    eprint("usage: paint [--out PATH] [--demo PATH | --verify PATH | --check | --check-live]\n");
+    eprint("  (no mode)     interactive paint window on the desktop display\n");
+    eprint("  --demo PATH   paint the complex scene in a window and save it as PNG\n");
+    eprint("  --verify PATH compare decoded pixels against the original demo\n");
+    eprint("  --check       verify the displayed canvas and saved demo and tool PNGs headlessly\n");
+    eprint("  --check-live  also require a real display and verify full and partial updates\n");
 };
 
 def main(args: [str]) -> long {
@@ -1026,7 +1026,7 @@ def main(args: [str]) -> long {
             usage();
             return 0;
         } else {
-            eputs("paint: unknown option " + a + "\n");
+            eprint("paint: unknown option " + a + "\n");
             usage();
             return 2;
         };
@@ -1043,7 +1043,7 @@ def main(args: [str]) -> long {
     let canvas = new_canvas();
     let opt = gui.open("Y Paint", WIN_W, WIN_H);
     if (opt == none) {
-        eputs("paint: no display available (run under a desktop or the agui display)\n");
+        eprint("paint: no display available (run under a desktop or the agui display)\n");
         return 1;
     };
     let w = opt!;

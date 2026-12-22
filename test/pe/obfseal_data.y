@@ -7,8 +7,8 @@ def main() -> long {
     xs += 4;
     let m: { str => long } = { "alpha": 1, "beta": 2 };
     let c = def (x: long) -> long { x * 2 };
-    print(fact(6) as str + " " + xs[3] as str + " " + m["beta"]! as str + " " + c(21) as str);
-    print("data seal ok");
+    println(fact(6) as str + " " + xs[3] as str + " " + m["beta"]! as str + " " + c(21) as str);
+    println("data seal ok");
     0
 };
 let r = main();

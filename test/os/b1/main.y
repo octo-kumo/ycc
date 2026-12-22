@@ -16,4 +16,4 @@ else if (which == "sig") { t_sig.run_sig(); }
 else if (which == "poll") { t_poll.run_poll(); }
 else if (which == "exec") { t_exec.run_exec(); }
 else if (which == "child") { t_child.run_child(); }
-else { puts("usage: b1 pipe|fd|sig|poll|exec\n"); };
+else { print("usage: b1 pipe|fd|sig|poll|exec\n"); };

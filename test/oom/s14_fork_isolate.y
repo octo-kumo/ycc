@@ -26,7 +26,7 @@ def main() {
         i++;
     };
     let d = heap_used() - h0;
-    print("s14_fork_isolate n=" + n as str + " tasks=" + acc as str +
+    println("s14_fork_isolate n=" + n as str + " tasks=" + acc as str +
         " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

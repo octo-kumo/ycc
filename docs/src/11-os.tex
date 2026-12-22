@@ -28,7 +28,7 @@ code that builds paging, sets PAE/LME/PG and far-jumps into long mode,
 because that is the mode a Multiboot loader starts an image in --- the one
 step the in-tree assembler cannot express, whose encoder is x86-64 only. The
 image is linked at 1\,MB, the serial port COM1 is its output, and \ic{print}
-and \ic{puts} work there unchanged (\ic{y\_os\_write} is replaced by a COM1
+and \ic{println} work there unchanged (\ic{y\_os\_write} is replaced by a COM1
 writer). There is no libc, no Linux and no \ic{/bin}.
 
 \paragraph{What a kernel can use.} The runtime is the same prelude with the

@@ -49,20 +49,20 @@ let failed = 0;
 def check(c: bool, name: str) {
     checks = checks + 1;
     if (c) {
-        print("ok   " + name);
+        println("ok   " + name);
     } else {
         failed = failed + 1;
-        print("FAIL " + name);
+        println("FAIL " + name);
     }
 };
 
 def check_long(got: long, want: long, name: str) {
     checks = checks + 1;
     if (got == want) {
-        print("ok   " + name + ": got " + got as str);
+        println("ok   " + name + ": got " + got as str);
     } else {
         failed = failed + 1;
-        print("FAIL " + name + ": got " + got as str + ", want " + want as str);
+        println("FAIL " + name + ": got " + got as str + ", want " + want as str);
     }
 };
 
@@ -382,7 +382,7 @@ def test_no_alloc() {
     };
     check(ctl == 19900, "the allocation control computes the right sum: "
           + ctl as str);
-    print("     (control: a [0; 4] literal per iteration moved heap_used by "
+    println("     (control: a [0; 4] literal per iteration moved heap_used by "
           + (heap_used() - h4) as str + " bytes, so heap_used() does see "
           + "per-iteration allocation)");
 }
@@ -396,11 +396,11 @@ test_restart();
 test_meter();
 test_no_alloc();
 
-print("");
-print((checks - failed) as str + " of " + checks as str + " checks passed");
+println("");
+println((checks - failed) as str + " of " + checks as str + " checks passed");
 if (failed == 0) {
-    print("RESULT: PASS");
+    println("RESULT: PASS");
 } else {
-    print("RESULT: FAIL");
+    println("RESULT: FAIL");
     exit(1);
 };

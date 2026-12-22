@@ -776,7 +776,7 @@ y_os_exit:
 
 #=== replace: y_os_write ===
 # y_os_write(fd, buf, len) -> len.  Stdout and stderr both mean COM1; there
-# is nowhere else for them to go.  This is what makes `print`/`puts` work in
+# is nowhere else for them to go.  This is what makes `println`/`print` work in
 # a kernel without a line of std changing.
 y_os_write:
     mov 8(%rsp), %rdx

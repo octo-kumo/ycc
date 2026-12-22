@@ -7,21 +7,21 @@ import process;
 // ── helpers ──────────────────────────────────────────────────────────────
 
 def banner() {
-    puts("ysh 0.1 — type 'help' for commands\n");
+    print("ysh 0.1 — type 'help' for commands\n");
 };
 
 def show_help() {
-    puts("commands:\n");
-    puts("  help              show this help\n");
-    puts("  echo <args...>    print arguments\n");
-    puts("  calc <expr...>    calculator: infix math -> RPN -> stack eval\n");
-    puts("                    e.g. calc 3 + 4 * 2  ->  11\n");
-    puts("                    supports + - * / % ( )\n");
-    puts("  rev <args...>     reverse argument order\n");
-    puts("  count <args...>   count arguments\n");
-    puts("  seq <n>           print 1..n\n");
-    puts("  exit              quit the shell\n");
-    puts("  <anything else>   run as system command\n");
+    print("commands:\n");
+    print("  help              show this help\n");
+    print("  echo <args...>    print arguments\n");
+    print("  calc <expr...>    calculator: infix math -> RPN -> stack eval\n");
+    print("                    e.g. calc 3 + 4 * 2  ->  11\n");
+    print("                    supports + - * / % ( )\n");
+    print("  rev <args...>     reverse argument order\n");
+    print("  count <args...>   count arguments\n");
+    print("  seq <n>           print 1..n\n");
+    print("  exit              quit the shell\n");
+    print("  <anything else>   run as system command\n");
 };
 
 // ── operator precedence for shunting-yard ────────────────────────────────
@@ -158,7 +158,7 @@ def cmd_echo(args: [str]) {
         out = out + args[i];
         i = i + 1;
     };
-    puts(out + "\n");
+    print(out + "\n");
 };
 
 def cmd_calc(args: [str]) {
@@ -173,7 +173,7 @@ def cmd_calc(args: [str]) {
         i = i + 1;
     };
     let result = calc(expr);
-    puts(result as str + "\n");
+    print(result as str + "\n");
 };
 
 def cmd_rev(args: [str]) {
@@ -187,21 +187,21 @@ def cmd_rev(args: [str]) {
         out = out + args[i];
         i = i - 1;
     };
-    puts(out + "\n");
+    print(out + "\n");
 };
 
 def cmd_count(args: [str]) {
-    puts((len(args) - 1) as str + "\n");
+    print((len(args) - 1) as str + "\n");
 };
 
 def cmd_seq(args: [str]) {
     if (len(args) < 2) {
-        puts("usage: seq <n>\n");
+        print("usage: seq <n>\n");
     } else {
         let n = (args[1] to long)!;
         let i = 1;
         while (i <= n) {
-            puts(i as str + "\n");
+            print(i as str + "\n");
             i = i + 1;
         };
     };
@@ -244,7 +244,7 @@ def dispatch(line: str) -> long {
                 _ => 127
             };
             if (code != 0) {
-                puts("exit code: " + code as str + "\n");
+                print("exit code: " + code as str + "\n");
             };
             0
         }
@@ -256,10 +256,10 @@ def dispatch(line: str) -> long {
 banner();
 let running = true;
 while (running) {
-    puts("y> ");
+    print("y> ");
     let line = readline();
     if (line == none) {
-        puts("\n");
+        print("\n");
         running = false;
     } else {
         // unwrap(): readline() is typed str?, and the native checker is

@@ -689,9 +689,9 @@ def run(port_wanted: long, mode_wanted: long, seed_wanted: long, wr: long) -> lo
     let banner = wr <= 2;
     if (wr > 2) { syscall(3, wr); };
     if (banner) {
-        puts("httpsrv: serving http://127.0.0.1:" + port as str + "/  (seed " + seed_wanted as str +
+        print("httpsrv: serving http://127.0.0.1:" + port as str + "/  (seed " + seed_wanted as str +
              ", " + (if (mode_wanted == REAL) { "real clock" } else { "virtual clock" }) + ")\n");
-        puts("httpsrv: ^C or SIGTERM to stop; routes / /api/stats /api/history /healthz\n");
+        print("httpsrv: ^C or SIGTERM to stop; routes / /api/stats /api/history /healthz\n");
     };
     let go = true;
     while (go) {

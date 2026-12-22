@@ -1,1 +1,1 @@
-print("\xFF\x00\x80");
+println("\xFF\x00\x80");

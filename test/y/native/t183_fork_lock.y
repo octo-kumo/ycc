@@ -9,26 +9,26 @@
 let held = mutex();
 
 def child() -> long {
-    lock held { print("child: got the lock (should not happen)"); 0 };
+    lock held { println("child: got the lock (should not happen)"); 0 };
     0
 };
 
 lock held {
-    let free = try_lock held { print("child: not it"); 0 };
-    print("parent: try_lock while holding gives ", free);
+    let free = try_lock held { println("child: not it"); 0 };
+    println("parent: try_lock while holding gives ", free);
     let pid = fork(child);
     if (pid > 0) { wait_pid(pid); }
 };
-print("parent: released");
+println("parent: released");
 
 // The child's own mutex works as usual, and one it took and released is free
 // again.
 let mine = mutex();
 let pid2 = fork(def () -> long {
-    lock mine { print("child: my own lock works"); 0 };
-    let again = try_lock mine { print("child: took it again"); 0 };
-    print("child: after my lock, try_lock gives ", again);
+    lock mine { println("child: my own lock works"); 0 };
+    let again = try_lock mine { println("child: took it again"); 0 };
+    println("child: after my lock, try_lock gives ", again);
     0
 });
 if (pid2 > 0) { wait_pid(pid2); };
-print("done");
+println("done");

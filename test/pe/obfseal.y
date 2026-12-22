@@ -3,8 +3,8 @@
 // before _start. The literal is checked twice so the data side is exercised.
 let msg = "PE SEAL OK";
 def main() -> long {
-    print(msg + " " + len(msg) as str);
-    print("second literal survives");
+    println(msg + " " + len(msg) as str);
+    println("second literal survives");
     0
 };
 let r = main();

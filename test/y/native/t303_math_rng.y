@@ -8,23 +8,23 @@ import math;
 // SplitMix64, seeded with 0. The first number below is the published test
 // vector 0xE220A8397B1DCDAF, written as a signed decimal.
 let s0: [long] = [0];
-print(math.splitmix64(s0));
-print(math.splitmix64(s0));
-print(math.splitmix64(s0));
+println(math.splitmix64(s0));
+println(math.splitmix64(s0));
+println(math.splitmix64(s0));
 
 // SplitMix64, seeded with 1 — the first value alone pins the gamma add
 let s1: [long] = [1];
-print(math.splitmix64(s1));
+println(math.splitmix64(s1));
 
 // xoshiro256** / +, seeded from 42
 let x: [long] = [0; 4];
-print(math.seed_xoshiro256(x, 42));
-print(x[0]);
-print(x[1]);
-print(x[2]);
-print(x[3]);
-print(math.xoshiro256pp(x));
-print(math.xoshiro256ss(x));
+println(math.seed_xoshiro256(x, 42));
+println(x[0]);
+println(x[1]);
+println(x[2]);
+println(x[3]);
+println(math.xoshiro256pp(x));
+println(math.xoshiro256ss(x));
 
 // the same seed gives the same first output; a different seed does not
 let w: [long] = [0; 4];
@@ -33,8 +33,8 @@ let first_w = math.xoshiro256pp(w);
 let v: [long] = [0; 4];
 math.seed_xoshiro256(v, 43);
 let first_v = math.xoshiro256pp(v);
-print(first_w == first_w);
-print(first_v != first_w);
+println(first_w == first_w);
+println(first_v != first_w);
 
 // rand_unit and rand_range drive xoshiro, so they want a FOUR-element state
 // (a shorter one traps, which is the documented contract)
@@ -46,7 +46,7 @@ while (k < 2000) {
     if (u < 0.0 || u >= 1.0) { inrange = false; };
     k = k + 1;
 };
-print(inrange);
+println(inrange);
 
 // rand_range covers [0, n) and never leaves it
 let r: [long] = [9; 4];
@@ -59,7 +59,7 @@ while (j < 4000) {
     seen[v] = true;
     j = j + 1;
 };
-print(inbounds);
-print(seen[0] && seen[1] && seen[2] && seen[3] && seen[4] && seen[5] && seen[6]);
-print(math.rand_range(r, 0));
-print(math.rand_range(r, 1));
+println(inbounds);
+println(seen[0] && seen[1] && seen[2] && seen[3] && seen[4] && seen[5] && seen[6]);
+println(math.rand_range(r, 0));
+println(math.rand_range(r, 1));

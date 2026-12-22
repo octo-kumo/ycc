@@ -11,7 +11,7 @@ import proto;
 import process;
 import store;
 
-def die(s: str) -> long { eputs("keyserver: " + s + "\n"); 1 };
+def die(s: str) -> long { eprint("keyserver: " + s + "\n"); 1 };
 
 // The failure path sleeps without a dependency on the terminal unit; it is a
 // rate limit, so a few burned microseconds are fine.
@@ -38,7 +38,7 @@ def note_failure() -> void {
 };
 
 def refuse(fd: net.Socket, why: str) -> long {
-    eputs("keyserver: refused: " + why + "\n");
+    eprint("keyserver: refused: " + why + "\n");
     let e: [byte] = bytes("ERR refused");
     proto.send_msg(fd, e);
     note_failure();
@@ -205,10 +205,10 @@ def main() -> long {
         let encrypted = sealed as crypto.Bytes;
         let ok = proto.send_msg(fd, nonce + encrypted.value);
         fails = 0;
-        if (!ok) { eputs("keyserver: short key reply\n"); };
+        if (!ok) { eprint("keyserver: short key reply\n"); };
         0
     };
-    eputs("keyserver: listening on " + port! as str + "\n");
+    eprint("keyserver: listening on " + port! as str + "\n");
     let problem = net.serve(port!, def (peer: net.Socket) -> bool { serve(peer); true });
     if (problem != none) { return die(problem!.operation + ": " + problem!.code as str); };
     0

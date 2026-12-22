@@ -7,7 +7,7 @@ import assembler from "../../../src/y/asm.y";
 import lab from "../../../src/y/labels.y";
 
 def require(ok: bool, what: str) {
-    if (!ok) { print("IR wire: " + what); exit(1); };
+    if (!ok) { println("IR wire: " + what); exit(1); };
 };
 
 def octets(xs: [long]) -> str {
@@ -117,4 +117,4 @@ let unbound = wiretest.unit_read({ s: unit_blob, p: 0 }, "probe", false);
 require(unbound.exports[0].typ.k == K.tnone, "unbound export type");
 let frame = wiretest.pack_version() + "1:21:a1:x1:b0:";
 require(wiretest.pack_plain_frame(frame) == frame, "transcoded frame retains its unit count");
-print("IR wire: all forms, label roles and numeric boundaries passed");
+println("IR wire: all forms, label roles and numeric boundaries passed");

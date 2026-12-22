@@ -3,7 +3,7 @@
 // would not do -- a Y string is length-prefixed, so its first byte is a count, not a
 // character, and the kernel would read a one-letter argument.
 let a = argv();
-print("sh n=" + len(a) as str + " a1=" + a[1] + "\n");
+println("sh n=" + len(a) as str + " a1=" + a[1] + "\n");
 if (len(a) >= 3) {
     let p: [byte] = [];
     let s = "/prog";
@@ -25,7 +25,7 @@ if (len(a) >= 3) {
     ptrs += ptr_addr(&a1[0]);
     ptrs += 0;
     let r = syscall(59, ptr_addr(&p[0]), ptr_addr(&ptrs[0]));
-    print("exec failed " + r as str + "\n");
+    println("exec failed " + r as str + "\n");
 } else {
-    print("done\n");
+    println("done\n");
 };

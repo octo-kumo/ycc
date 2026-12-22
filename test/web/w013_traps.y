@@ -5,7 +5,7 @@
 // trap.)
 let a = [1, 2, 3];
 let i = 0;
-while (i < 3) { print(a[i], " "); i = i + 1; };
-print("\n");
-print(a[5], "\n");
-print("not reached\n");
+while (i < 3) { println(a[i], " "); i = i + 1; };
+println("\n");
+println(a[5], "\n");
+println("not reached\n");

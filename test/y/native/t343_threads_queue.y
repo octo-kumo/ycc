@@ -67,10 +67,10 @@ for c in 0..2 {
 let sum = 0;
 foreach (t in consumers) { sum = sum + join t; };
 foreach (t in producers) { join t; };
-print(sum);
+println(sum);
 let all = true;
 for i in 0..ITEMS { if (seen[i] != 1) { all = false; }; };
-print(all);
-print(q.count);
-print(q.head);
-print(q.tail);
+println(all);
+println(q.count);
+println(q.head);
+println(q.tail);

@@ -198,19 +198,19 @@
 import math;
 
 
-print("1.0", "  ->  ", math.log2(1.0));
-print("2.0", "  ->  ", math.log2(2.0));
-print("0.5", "  ->  ", math.log2(0.5));
-print("4503599627370496 (2^52)", "  ->  ", math.log2(4503599627370496.0));
-print("8.98846567431158e307 (2^1023)", "  ->  ", math.log2(8.98846567431158e307));
-print("5e-324 (2^-1074, the smallest subnormal)", "  ->  ", math.log2(5e-324));
-print("1e-320", "  ->  ", math.log2(1.0e-320));
-print("88.0", "  ->  ", math.log2(88.0));
-print("1e300", "  ->  ", math.log2(1.0e300));
-print("1.0", "  ->  ", math.log10(1.0));
-print("10.0", "  ->  ", math.log10(10.0));
-print("0.1", "  ->  ", math.log10(0.1));
-print("1e300", "  ->  ", math.log10(1.0e300));
-print("5e-324", "  ->  ", math.log10(5e-324));
-print("100.0", "  ->  ", math.log10(100.0));
-print("ldexp(1, 1000), which is 2^1000", "  ->  ", math.log10(math.ldexp(1.0, 1000)));
+println("1.0", "  ->  ", math.log2(1.0));
+println("2.0", "  ->  ", math.log2(2.0));
+println("0.5", "  ->  ", math.log2(0.5));
+println("4503599627370496 (2^52)", "  ->  ", math.log2(4503599627370496.0));
+println("8.98846567431158e307 (2^1023)", "  ->  ", math.log2(8.98846567431158e307));
+println("5e-324 (2^-1074, the smallest subnormal)", "  ->  ", math.log2(5e-324));
+println("1e-320", "  ->  ", math.log2(1.0e-320));
+println("88.0", "  ->  ", math.log2(88.0));
+println("1e300", "  ->  ", math.log2(1.0e300));
+println("1.0", "  ->  ", math.log10(1.0));
+println("10.0", "  ->  ", math.log10(10.0));
+println("0.1", "  ->  ", math.log10(0.1));
+println("1e300", "  ->  ", math.log10(1.0e300));
+println("5e-324", "  ->  ", math.log10(5e-324));
+println("100.0", "  ->  ", math.log10(100.0));
+println("ldexp(1, 1000), which is 2^1000", "  ->  ", math.log10(math.ldexp(1.0, 1000)));

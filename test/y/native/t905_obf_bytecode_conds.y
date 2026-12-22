@@ -17,7 +17,7 @@ def loop(n: long) -> long {
     s
 };
 def main() -> long {
-    print(ops(3, 3) as str + " " + ops(2, 5) as str + " " + ops(7, 1) as str + " " + bits(6) as str + " " + loop(5) as str);
+    println(ops(3, 3) as str + " " + ops(2, 5) as str + " " + ops(7, 1) as str + " " + bits(6) as str + " " + loop(5) as str);
     0
 };
 let r = main();

@@ -27,13 +27,13 @@ const STRING_METHODS: [StringMethodSpec] = [
     { names: "ord", fn: "ord", params: [], required: 0, result: "long", default: "", last: false },
     { names: "byte_at", fn: "byte_at", params: ["long"], required: 1, result: "long", default: "", last: false },
 ];
-const INTRINSICS: [str] = ["print", "syscall", "len", "sizeof", "offsetof", "push", "some", "is_some", "unwrap",
+const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", "len", "sizeof", "offsetof", "push", "some", "is_some", "unwrap",
     "opt$test", "opt$val", "region$", "region$auto", "heap$", "values",
     "map$keys", "map$vals", "map$boxes", "map$zidx", "map$find", "map$note",
     "trim", "ord", "byte_at", "chr", "index_of",
     "mod", "min", "max", "abs", "clamp",
     "prepend",
-    "last_index_of", "join", "split", "puts", "eputs", "clock_us",
+    "last_index_of", "join", "split", "clock_us",
     "time_us", "sleep", "heap_used", "keys", "spawn", "fork", "wait_pid",
     "mutex", "sem", "lock", "try_lock", "post", "wait", "wait_for", "exit", "argv", "range", "typeof", "bytes",
     "from_bytes", "ptr_addr", "ptr_from", "os_call", "jmp_at", "self", "none", "#fmt"];

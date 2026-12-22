@@ -27,42 +27,42 @@ let high: long = 0x8000000000000000;
 
 // The identity at every multiple of 64, and 0 and 64 in particular -- the two
 // the old form got right by accident rather than by construction.
-print(same(math.rotl(x, 0), x));
-print(same(math.rotl(x, 64), x));
-print(same(math.rotl(x, 128), x));
-print(same(math.rotl(x, 0 - 64), x));
-print(same(math.rotl(x, 0 - 128), x));
+println(same(math.rotl(x, 0), x));
+println(same(math.rotl(x, 64), x));
+println(same(math.rotl(x, 128), x));
+println(same(math.rotl(x, 0 - 64), x));
+println(same(math.rotl(x, 0 - 128), x));
 
 // A single set bit moves to its own position, which is the clearest statement
 // of what a rotation is: bit k goes to bit (k + n) mod 64.
-print(math.rotl(one, 1));
-print(math.rotl(one, 63));
-print(math.rotl(one, 64));
-print(math.rotl(one, 65));
-print(math.rotl(high, 1));
-print(math.rotl(high, 63));
+println(math.rotl(one, 1));
+println(math.rotl(one, 63));
+println(math.rotl(one, 64));
+println(math.rotl(one, 65));
+println(math.rotl(high, 1));
+println(math.rotl(high, 63));
 
 // Rotating left by n then right by n is the identity, for n on both sides of
 // the word and for counts that needed reducing.
-print(same(math.rotl(math.rotl(x, 17), 0 - 17), x));
-print(same(math.rotl(math.rotl(x, 17), 47), x));
-print(same(math.rotl(math.rotl(x, 63), 1), x));
+println(same(math.rotl(math.rotl(x, 17), 0 - 17), x));
+println(same(math.rotl(math.rotl(x, 17), 47), x));
+println(same(math.rotl(math.rotl(x, 63), 1), x));
 
 // A rotation of the whole word by 32 is its own inverse, and for a word whose
 // halves differ it is the swap of them.
-print(math.rotl(x, 32));
-print(math.rotl(inv, 32));
+println(math.rotl(x, 32));
+println(math.rotl(inv, 32));
 
 // The counts that used to kill the program, and their neighbours: 65 and -1
 // both reduce, and reduce to the right thing.
-print(math.rotl(x, 65));
-print(math.rotl(x, 129));
-print(math.rotl(x, 0 - 1));
-print(math.rotl(x, 0 - 65));
-print(same(math.rotl(x, 65), math.rotl(x, 1)));
-print(same(math.rotl(x, 0 - 1), math.rotl(x, 63)));
+println(math.rotl(x, 65));
+println(math.rotl(x, 129));
+println(math.rotl(x, 0 - 1));
+println(math.rotl(x, 0 - 65));
+println(same(math.rotl(x, 65), math.rotl(x, 1)));
+println(same(math.rotl(x, 0 - 1), math.rotl(x, 63)));
 
 // And the shape the module's own generators depend on: 7 and 45 are the two
 // xoshiro256 rotations, and they must be untouched by any of this.
-print(math.rotl(x, 7));
-print(math.rotl(x, 45));
+println(math.rotl(x, 7));
+println(math.rotl(x, 45));

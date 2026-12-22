@@ -6,7 +6,7 @@ import tui;
 // fixed output buffer, one write(2) when it fills or when asked, no `str` and
 // no formatting library, so nothing depends on how a string happens to grow.
 //
-// WHY NOT puts() AND f-strings.  Both would be correct and both would be a
+// WHY NOT print() AND f-strings.  Both would be correct and both would be a
 // per-call allocation on the frame loop, and the acceptance gate for this
 // example is heap_used() unchanged across 300 frames.
 // A buffer of longs plus tui.utf8_byte is the only way to write a frame of

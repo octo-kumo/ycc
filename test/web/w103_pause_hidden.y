@@ -6,11 +6,11 @@ def sleep_ms(ms: long) -> void {
     os_call("y_os_nanosleep", &ts[0]);
 };
 let a = clock_us();
-puts("A " + a as str + "\n");
+print("A " + a as str + "\n");
 sleep_ms(150);
 let b = clock_us();
-puts("B " + b as str + "\n");
+print("B " + b as str + "\n");
 sleep_ms(1200);
 let c = clock_us();
-puts("C " + c as str + "\n");
-puts("D " + (c - b) as str + "\n");
+print("C " + c as str + "\n");
+print("D " + (c - b) as str + "\n");

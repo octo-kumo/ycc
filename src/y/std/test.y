@@ -34,8 +34,8 @@ let n_failed: long = 0;
 // group(name) -- a labelled section.  A blank line first, so the sections read
 // as sections rather than as one undifferentiated list of lines.
 def group(name: str) {
-    print("");
-    print(name);
+    println("");
+    println(name);
 };
 
 // ck(name, ok, detail) -> bool -- the one assertion.
@@ -47,12 +47,12 @@ def group(name: str) {
 def ck(name: str, ok: bool, detail: str) -> bool {
     n_checks = n_checks + 1;
     if (ok) {
-        print("  ok    " + name);
-        if (detail != "") { print("          " + detail); };
+        println("  ok    " + name);
+        if (detail != "") { println("          " + detail); };
     } else {
         n_failed = n_failed + 1;
-        print("  FAIL  " + name);
-        print("          " + detail);
+        println("  FAIL  " + name);
+        println("          " + detail);
     };
     ok
 };
@@ -122,8 +122,8 @@ def failures() -> long { n_failed };
 // report() -> long -- "N of M checks passed"; 0 if all passed, 1 otherwise.
 // The return value is what a `check=` command exits on.
 def report() -> long {
-    print("");
-    print((n_checks - n_failed) as str + " of " + n_checks as str
+    println("");
+    println((n_checks - n_failed) as str + " of " + n_checks as str
         + " checks passed");
     if (n_failed > 0) { 1 } else { 0 }
 };

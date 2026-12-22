@@ -6,5 +6,5 @@ def f(a: [long]) -> long {
     });
     s
 };
-def main() -> long { print(f([1, 2, 3])); 0 };
+def main() -> long { println(f([1, 2, 3])); 0 };
 exit(main());

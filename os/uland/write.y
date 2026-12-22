@@ -3,7 +3,7 @@
 import ulib;
 let a = argv();
 if (len(a) < 3) {
-    puts("usage: write <file> <words>...\n");
+    print("usage: write <file> <words>...\n");
     exit(1);
 };
 let text = "";
@@ -16,7 +16,7 @@ while (i < len(a)) {
 ulib.unlink(a[1]);
 let fd = ulib.open(a[1], ulib.O_CREATE);
 if (fd < 0) {
-    puts("write: cannot create " + a[1] + "\n");
+    print("write: cannot create " + a[1] + "\n");
     exit(1);
 };
 ulib.write(fd, text + "\n");

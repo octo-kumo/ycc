@@ -30,8 +30,8 @@ for w in 0..N {
 };
 let total = 0;
 foreach (t in ts) { total = total + join t; };
-print(total);
-print(phase);
+println(total);
+println(phase);
 
 // A one-slot mailbox is not one semaphore either: the producer would overwrite
 // the slot before the consumer read it, and the consumer would then read the
@@ -64,8 +64,8 @@ while (j < 100) {
     j = j + 1;
 };
 join producer;
-print(got);
-print(last);
+println(got);
+println(last);
 
 // Two mutexes, taken in the same order by every thread: no deadlock, and both
 // counters agree at the end.
@@ -86,5 +86,5 @@ for k in 0..6 {
     };
 };
 foreach (t in ms) { join t; };
-print(ca);
-print(cb);
+println(ca);
+println(cb);

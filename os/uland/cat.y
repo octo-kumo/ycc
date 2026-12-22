@@ -19,7 +19,7 @@ while (i < len(a)) {
     } else {
         let fd = ulib.open(a[i], 0);
         if (fd < 0) {
-            puts("cat: " + a[i] + ": no such file\n");
+            print("cat: " + a[i] + ": no such file\n");
             bad = 1;
         } else {
             copy_fd(fd);

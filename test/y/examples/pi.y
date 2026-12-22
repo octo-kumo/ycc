@@ -13,4 +13,4 @@ const pi = 4*left_fold(indices, 0.0, def(s:float, i:long) {
     let v = s + sign / denom;
     v
 });
-print("pi = "+pi);
+println("pi = "+pi);

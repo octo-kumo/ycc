@@ -9,9 +9,9 @@ def oneop(c: byte) -> bool {
     c == '+' || c == '-' || c == '*' || c == '/' // expect-warning: these equalities test one value against a set; write one membership test
 };
 def main() -> long {
-    print(two("=="));
-    print(digit('5'));
-    print(oneop('+'));
+    println(two("=="));
+    println(digit('5'));
+    println(oneop('+'));
     0
 };
 exit(main());

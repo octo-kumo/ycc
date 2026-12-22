@@ -12,6 +12,21 @@ by hand; regenerate it with `make bootstrap-update`.
 | `src/c/` | the seed's boxed value runtime (`yv.c`, `yv.h`, `ylong.h`) and host shim (`host.c`, `host.h`) |
 | `tools/bootstrap/` | the generator (`cgen.py`, `yast.py`), closures and syscall buffers (`runtime.h`), the collector glue (`gc.h`) and its fixtures |
 
+## Building across the print change
+
+A compiler from immediately before the output rename needs an intermediate
+parser to read the new calls and newline separators. In a full checkout,
+run the following with a packed compiler from that revision. The script
+builds in a temporary directory using the previous sources from Git.
+CI runs this step automatically when needed.
+
+```sh
+mkdir -p _check bootstrap
+tools/bootstrap-print.sh /path/to/previous/ycc _check/transition
+make bootstrap-update BOOT="$PWD/_check/transition"
+make ycc
+```
+
 ## Targets
 
 - `make cycc` — GCC builds the seed. Needs `libgc.so.1` (Boehm GC); no Y

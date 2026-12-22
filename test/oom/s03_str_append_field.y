@@ -17,7 +17,7 @@ def main() {
     let i = 0;
     while (i < n) { b.s += "a"; i++; };
     let d = heap_used() - h0;
-    print("s03_str_append_field n=" + n as str + " len=" + b.s.length as str +
+    println("s03_str_append_field n=" + n as str + " len=" + b.s.length as str +
         " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

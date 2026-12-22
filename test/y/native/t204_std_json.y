@@ -10,7 +10,7 @@ const PRETTY = "{\n  \"id\": 7,\n  \"name\": \"ada\",\n  \"ok\": true,"
 
 def parsed(s: str) -> json.Val {
     if let json.Document doc = json.parse(s) { return doc.value; };
-    eputs("could not parse " + s + "\n");
+    eprint("could not parse " + s + "\n");
     exit(1);
     json.nul()
 };

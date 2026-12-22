@@ -10,7 +10,7 @@ import proto;
 import process;
 import store;
 
-def die(s: str) -> long { eputs("unseal: " + s + "\n"); 1 };
+def die(s: str) -> long { eprint("unseal: " + s + "\n"); 1 };
 
 def main() -> long {
     let a = argv();

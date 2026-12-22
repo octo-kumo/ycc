@@ -10,15 +10,15 @@ foreach (w in words) {
     let b = w in ["push", "pop"];
     if (b) { n += 100; };
 };
-print(n);
+println(n);
 let c = 98;
-print(c in [97, 98, 99]);
-print(c in [1, 2]);
+println(c in [97, 98, 99]);
+println(c in [1, 2]);
 let x = 0.0;
-print(x in [1.5, 0.0]);
+println(x in [1.5, 0.0]);
 let s = "hello";
 for i in 0..s.length {
     if (s.byte_at(i) in [101, 111]) { n += 1000; }; // expect-warning: this array literal is built again on every iteration of the loop -- bind it once before the loop
 };
-print(n);
-print(3 in [1, 2, 3] && !("z" in ["a"]));
+println(n);
+println(3 in [1, 2, 3] && !("z" in ["a"]));

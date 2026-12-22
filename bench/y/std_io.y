@@ -51,4 +51,4 @@ def run() -> long {
     checksum
 };
 
-print(run());
+println(run());

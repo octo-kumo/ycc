@@ -5,10 +5,10 @@ def report(command: process.Command, input: [byte], limit: long = 1048576) -> vo
     match process.capture(command, input, limit) {
         process.Captured ok => {
             let out = ok.value;
-            print(out.status.code, "/", out.status.signal, " [", from_bytes(out.stdout), "] [", from_bytes(out.stderr), "]");
+            println(out.status.code, "/", out.status.signal, " [", from_bytes(out.stdout), "] [", from_bytes(out.stderr), "]");
         },
         process.CaptureFailed e => {
-            print(e.error.operation, " ", e.error.code, " reaped=", e.error.status != none);
+            println(e.error.operation, " ", e.error.code, " reaped=", e.error.status != none);
         }
     };
 };
@@ -28,13 +28,13 @@ match process.start(process.shell("read x; echo got:$x")) {
     process.Started started => {
         let child = started.value;
         let writer = child.stdin;
-        print(io.count_option(io.write_all(writer, bytes("hi\n")))!);
+        println(io.count_option(io.write_all(writer, bytes("hi\n")))!);
         child.close_input();
-        print("[", from_bytes(io.bytes_option(io.read_all(child.stdout))!), "]");
-        print(process.succeeded(process.close(child)), " ", process.succeeded(process.close(child)));
-        print(writer.write(bytes("x"), 0, 1) == io.CLOSED);
+        println("[", from_bytes(io.bytes_option(io.read_all(child.stdout))!), "]");
+        println(process.succeeded(process.close(child)), " ", process.succeeded(process.close(child)));
+        println(writer.write(bytes("x"), 0, 1) == io.CLOSED);
     },
-    io.Err e => print(e.error.operation)
+    io.Err e => println(e.error.operation)
 };
 
 // Each stream exceeds pipe capacity. The child fills both outputs before
@@ -44,9 +44,9 @@ let flood = process.shell("head -c 524288 /dev/zero; head -c 524288 /dev/zero >&
 match process.capture(flood, data) {
     process.Captured ok => {
         let out = ok.value;
-        print(out.status.code, " ", len(out.stdout), " ", len(out.stderr), " ", out.stdout[len(out.stdout) - 1] == 'x');
+        println(out.status.code, " ", len(out.stdout), " ", len(out.stderr), " ", out.stdout[len(out.stdout) - 1] == 'x');
     },
-    process.CaptureFailed e => print(e.error.operation)
+    process.CaptureFailed e => println(e.error.operation)
 };
 // Only write after the child confirms it closed fd 0, so this is EPIPE
 // rather than a race with a successful write into an empty socket buffer.
@@ -55,9 +55,9 @@ match process.start(process.shell("exec 0<&-; printf ready")) {
         let child = ok.value;
         let ready = io.bytes_option(io.read_exact(child.stdout, 5))!;
         match process.communicate(child, ready) {
-            process.CaptureFailed e => print(e.error.operation, " ", e.error.code, " reaped=", e.error.status != none),
-            process.Captured => print("write succeeded")
+            process.CaptureFailed e => println(e.error.operation, " ", e.error.code, " reaped=", e.error.status != none),
+            process.Captured => println("write succeeded")
         };
     },
-    io.Err e => print(e.error.operation)
+    io.Err e => println(e.error.operation)
 };

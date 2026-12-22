@@ -5,11 +5,11 @@ import gui;
 
 let w = gui.open("ytest web gui resize", 320, 200);
 if (w == none) {
-    print("no window");
+    println("no window");
     exit(1);
 };
 let win = w!;
-print("start ", win.width, "x", win.height, " pixels ", win.pixels.length);
+println("start ", win.width, "x", win.height, " pixels ", win.pixels.length);
 gui.present(win);
 
 let got = false;
@@ -17,13 +17,13 @@ let i = 0;
 while (!got && i < 200) {
     if let some(ev) = win.poll() {
         if let gui.Resize r = ev {
-            print("event ", r.width, "x", r.height, " pixels ", win.pixels.length);
+            println("event ", r.width, "x", r.height, " pixels ", win.pixels.length);
             got = true;
         };
     };
     if (!got) { gui.wait(win, 20); i += 1; };
 };
-print("size ", win.width, "x", win.height, " pixels ", win.pixels.length);
+println("size ", win.width, "x", win.height, " pixels ", win.pixels.length);
 
 gui.resize(win, 500, 320);
 let got2 = false;
@@ -31,12 +31,12 @@ i = 0;
 while (!got2 && i < 200) {
     if let some(ev) = win.poll() {
         if let gui.Resize r = ev {
-            print("resize ", r.width, "x", r.height, " pixels ", win.pixels.length);
+            println("resize ", r.width, "x", r.height, " pixels ", win.pixels.length);
             got2 = true;
         };
     };
     if (!got2) { gui.wait(win, 20); i += 1; };
 };
-print("final ", win.width, "x", win.height, " pixels ", win.pixels.length);
+println("final ", win.width, "x", win.height, " pixels ", win.pixels.length);
 gui.close(win);
-print("closed ", !win.alive as str);
+println("closed ", !win.alive as str);

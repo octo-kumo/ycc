@@ -3,22 +3,22 @@
 def show(a: long, b?: long) -> str {
     if (is_some(b)) { a as str + "+" + unwrap(b) as str } else { a as str }
 };
-print(show(1));
-print(show(1, 2));
+println(show(1));
+println(show(1, 2));
 def greet(name: str, greeting?: str, punct = "!") -> str {
     let g = "hello";
     if (is_some(greeting)) { g = unwrap(greeting); };
     g + " " + name + punct
 };
-print(greet("bob"));
-print(greet("bob", "hi"));
-print(greet("bob", "hi", "?"));
+println(greet("bob"));
+println(greet("bob", "hi"));
+println(greet("bob", "hi", "?"));
 def opts(a?: long, b?: [long]) -> long {
     let n = 0;
     if (is_some(a)) { n = n + unwrap(a); };
     if (is_some(b)) { n = n + len(unwrap(b)); };
     n
 };
-print(opts());
-print(opts(5));
-print(opts(5, [1, 2, 3]));
+println(opts());
+println(opts(5));
+println(opts(5, [1, 2, 3]));

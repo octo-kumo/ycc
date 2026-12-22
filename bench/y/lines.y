@@ -35,4 +35,4 @@ def count_lines() -> { lines: long, bytes: long } {
 
 make_input("/tmp/_ybench_lines_" + syscall(39) as str + ".txt", 100000);
 let r = count_lines();
-print(r.lines as str + " lines, " + r.bytes as str + " bytes");
+println(r.lines as str + " lines, " + r.bytes as str + " bytes");

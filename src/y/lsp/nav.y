@@ -72,7 +72,7 @@ def ident_at(sps: [Span], src: str, off: long) -> Hit? {
 //   or after the open and at or before the close. Both ends matter, and leaving
 //   out the close is not a harmless imprecision: with only the open, a `let`
 //   inside one function stayed visible for the rest of the file, and since the
-//   inner declaration is the DEEPER one it won -- so `print(shared)` after a
+//   inner declaration is the DEEPER one it won -- so `println(shared)` after a
 //   function with its own `shared` resolved to that function's variable.
 //
 //   ORDER. A `let` is only visible after its own line; Y has no hoisting for
@@ -80,7 +80,6 @@ def ident_at(sps: [Span], src: str, off: long) -> Hit? {
 //   (that is what makes mutual recursion work), so a def may be used before it
 //   is written and must be offered there.
 def in_scope(idx: FileIdx, d: IdxDecl, line: long, ch: long) -> bool {
-    if (d.kind == scope.D_METHOD) { return d.line == line && d.ch == ch; };
     let here = scope.pos_key(line, ch);
     let there = scope.pos_key(d.line, d.ch);
     let opened = true;
@@ -114,6 +113,7 @@ def in_scope(idx: FileIdx, d: IdxDecl, line: long, ch: long) -> bool {
 // candidate at all (in_scope).
 def better(a: IdxDecl, b: IdxDecl, line: long, ch: long) -> bool {
     if (a.depth != b.depth) { a.depth > b.depth }
+    else if a.kind != b.kind && (a.kind == scope.D_METHOD || b.kind == scope.D_METHOD) { a.kind != scope.D_METHOD }
     else { scope.pos_key(a.line, a.ch) > scope.pos_key(b.line, b.ch) }
 };
 
@@ -236,12 +236,13 @@ def find_decl_named(idx: FileIdx, name: str) -> IdxDecl? {
     let i = 0;
     while (i < len(idx.decls)) {
         let d = idx.decls[i];
-        if (d.name == name && d.kind != D_PARAM && d.kind != scope.D_METHOD) {
+        if (d.name == name && d.kind != D_PARAM) {
             if (best == none) {
                 best = some(d);
             } else {
                 let b: IdxDecl = best !;
-                if (d.depth < b.depth || (d.depth == b.depth && d.line < b.line)) { best = some(d); };
+                if d.depth < b.depth || (d.depth == b.depth && (b.kind == scope.D_METHOD && d.kind != scope.D_METHOD
+                    || d.kind == b.kind && d.line < b.line)) { best = some(d) }
             };
         };
         i = i + 1;

@@ -143,7 +143,7 @@ let APP_OUT = "init c\ninit a\ninit b\nmain\n42\n3 1\nhello world/hello b\nhello
 def diamond() {
     let p = D + "/p1";
     mk(p + "/c/y.toml", "[package]\nname = \"c\"\nlib = \"lib.y\"\n");
-    mk(p + "/c/lib.y", "puts(\"init c\\n\");\nlet greeting = \"hello\";\nlet count = 3;\ntype Pt = { x: long, y: long };\n"
+    mk(p + "/c/lib.y", "print(\"init c\\n\");\nlet greeting = \"hello\";\nlet count = 3;\ntype Pt = { x: long, y: long };\n"
         + "def mkpt(x: long, y: long) -> Pt { { x: x, y: y } };\ndef norm1(p: Pt) -> long { p.x + p.y };\n"
         + "def adder(n: long) -> (long) -> long { def(x: long) -> long { x + n } };\n"
         + "def greet(who: str = \"world\") -> str { greeting + \" \" + who };\n"
@@ -153,20 +153,20 @@ def diamond() {
         + "    let os = \"-\";\n    if (o != none) { os = unwrap(o) as str; 0; } else { 0; };\n"
         + "    a as str + s + b as str + ch as str + fl as str + os\n};\n");
     mk(p + "/a/y.toml", "[package]\nname = \"a\"\nlib = \"a.y\"   # a comment\n\n[dependencies]\nc = { path = \"../c\" }\n");
-    mk(p + "/a/a.y", "import c;\nputs(\"init a\\n\");\nlet doubled = c.count * 2;\n"
+    mk(p + "/a/a.y", "import c;\nprint(\"init a\\n\");\nlet doubled = c.count * 2;\n"
         + "def twice(n: long) -> long { c.adder(n)(n) };\ndef pt() -> { x: long, y: long } { c.mkpt(1, 2) };\n");
     mk(p + "/b/y.toml", "[package]\nname = 'b'\nlib = \"b.y\"\n[dependencies]\nc = { path = \"../c/\" }\n");
-    mk(p + "/b/b.y", "import c;\nputs(\"init b\\n\");\ndef hi() -> str { c.greet() + \"/\" + c.greet(\"b\") };\n");
+    mk(p + "/b/b.y", "import c;\nprint(\"init b\\n\");\ndef hi() -> str { c.greet() + \"/\" + c.greet(\"b\") };\n");
     mk(p + "/app/y.toml", "# the app\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[bin]\napp = \"main.y\"\ntool = \"tool.y\"\n\n"
         + "[dependencies]\na = { path = \"../a\" }\nb = { path = \"../b\" }\nc = { path = \"../c\" }\n");
-    mk(p + "/app/main.y", "import a;\nimport b;\nimport c;\nputs(\"main\\n\");\nputs(a.twice(21) as str + \"\\n\");\n"
-        + "let p = a.pt();\nputs(c.norm1(p) as str + \" \" + p.x as str + \"\\n\");\nputs(b.hi() + \"\\n\");\n"
-        + "puts(c.greeting + \" \" + c.count as str + \"\\n\");\nlet m = c.maybe(5);\n"
-        + "if (m != none) { puts(\"some \" + unwrap(m) as str + \"\\n\"); } else { puts(\"none\\n\"); };\n"
+    mk(p + "/app/main.y", "import a;\nimport b;\nimport c;\nprint(\"main\\n\");\nprint(a.twice(21) as str + \"\\n\");\n"
+        + "let p = a.pt();\nprint(c.norm1(p) as str + \" \" + p.x as str + \"\\n\");\nprint(b.hi() + \"\\n\");\n"
+        + "print(c.greeting + \" \" + c.count as str + \"\\n\");\nlet m = c.maybe(5);\n"
+        + "if (m != none) { print(\"some \" + unwrap(m) as str + \"\\n\"); } else { print(\"none\\n\"); };\n"
         + "def sq(x: long) -> long { x * x * x };\n"
-        + "puts(sq(2) as str + \" \" + c.sq(2) as str + \" \" + a.doubled as str + \"\\n\");\n"
-        + "puts(c.dfl() + \"|\" + c.dfl(1, \"s\", false, 'y', 2.5, 9) + \"\\n\");\n");
-    mk(p + "/app/tool.y", "import c;\nputs(\"tool \" + c.shout(c.greet(\"t\")) + \"\\n\");\n");
+        + "print(sq(2) as str + \" \" + c.sq(2) as str + \" \" + a.doubled as str + \"\\n\");\n"
+        + "print(c.dfl() + \"|\" + c.dfl(1, \"s\", false, 'y', 2.5, 9) + \"\\n\");\n");
+    mk(p + "/app/tool.y", "import c;\nprint(\"tool \" + c.shout(c.greet(\"t\")) + \"\\n\");\n");
     let app = p + "/app";
     let all = "compiling c\ncompiling a\ncompiling b\nbuilt build/app\nbuilt build/tool";
     let r = yb(ycc_bin(), app, []);
@@ -262,8 +262,8 @@ def recursive() {
     mk(r + "/app/main.y", "import ast;\ntype E = N | A;\ntype N = { n: long };\ntype A = { l: E, r: E };\n"
         + "def depth(e: E) -> long {\n    match e { N => 1, A a => 1 + depth(a.l) }\n};\n"
         + "let e = ast.add(ast.num(1), ast.add(ast.num(2), ast.num(3)));\n"
-        + "puts(ast.ev(e) as str + \" \" + depth(e) as str + \"\\n\");\n"
-        + "let mine: E = { l: { n: 4 }, r: { n: 5 } };\nputs(ast.ev(mine) as str + \"\\n\");\n");
+        + "print(ast.ev(e) as str + \" \" + depth(e) as str + \"\\n\");\n"
+        + "let mine: E = { l: { n: 4 }, r: { n: 5 } };\nprint(ast.ev(mine) as str + \"\\n\");\n");
     let b = yb(ycc_bin(), r + "/app", []);
     yt.check("a package's recursive types build", b.code == 0, yt.clip(b.out, 300));
     runs("recursive types cross a package: one type, one tag", "6 2\n9", r + "/app/build/app", []);
@@ -280,8 +280,8 @@ def optional_fields() {
         + "        path + \" \" + o.url + \" \" + o.timeout as str + \" \" + o.tag as str\n    } else { path }\n};\n"
         + "def show(o: Opts) -> str { o.url + \" \" + o.timeout as str };\n");
     mk(o + "/app/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\nhttp = { path = \"../http\" }\n");
-    mk(o + "/app/main.y", "import http;\nputs(http.get(\"a\") + \"\\n\");\nputs(http.get(\"b\", { url: \"u\", timeout: 5 }) + \"\\n\");\n"
-        + "puts(http.show({ url: \"v\" }) + \" | \" + http.show({ url: \"w\", timeout: none, tag: \"t\" }) + \"\\n\");\n");
+    mk(o + "/app/main.y", "import http;\nprint(http.get(\"a\") + \"\\n\");\nprint(http.get(\"b\", { url: \"u\", timeout: 5 }) + \"\\n\");\n"
+        + "print(http.show({ url: \"v\" }) + \" | \" + http.show({ url: \"w\", timeout: none, tag: \"t\" }) + \"\\n\");\n");
     let b = yb(ycc_bin(), o + "/app", []);
     yt.check("a package's optional fields build", b.code == 0, yt.clip(b.out, 300));
     runs("optional record fields cross a package", "a\nb u 5 none\nv none | w none", o + "/app/build/app", []);
@@ -301,8 +301,8 @@ def public_names() {
     let app = r + "/app";
     mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\ndims = { path = \"../dims\" }\n");
     mk(app + "/main.y", "import dims as D;\nimport { Size as S, make as box } from dims;\n"
-        + "let s = \"x\" to S;\nprint(s!.scaled(plus: 3));\n"
-        + "print(box(n: 4).scaled(plus: 1, by: 3));\nprint(D.make(8).scaled());\n");
+        + "let s = \"x\" to S;\nprintln(s!.scaled(plus: 3));\n"
+        + "println(box(n: 4).scaled(plus: 1, by: 3));\nprintln(D.make(8).scaled());\n");
     let b = yb(ycc_bin(), app, []);
     yt.check("public names build", b.code == 0, yt.clip(b.out, 500));
     if (b.code != 0) { return; };
@@ -317,13 +317,13 @@ def public_names() {
 def selected_names() {
     let r = D + "/selected";
     mk(r + "/data/y.toml", "[package]\nname = \"data\"\nlib = \"lib.y\"\n");
-    mk(r + "/data/lib.y", "print(\"init\");\ntype Item = { n: long };\nlet count = 3;\n"
+    mk(r + "/data/lib.y", "println(\"init\");\ntype Item = { n: long };\nlet count = 3;\n"
         + "const LIMIT = 10;\ndef private() -> long { 5 };\n"
         + "def make(n: long = 7) -> Item { { n: n } };\nexport { Item, count, LIMIT, make };\n");
     let app = r + "/app";
     mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\ndata = { path = \"../data\" }\n");
     mk(app + "/main.y", "import data as D;\nimport { Item as I, count as n, LIMIT, make } from data;\n"
-        + "let it: I = make();\nprint(it.n + n + LIMIT + D.count);\n");
+        + "let it: I = make();\nprintln(it.n + n + LIMIT + D.count);\n");
     let b = yb(ycc_bin(), app, []);
     yt.check("selected package exports", b.code == 0, yt.clip(b.out, 500));
     if (b.code != 0) { return; };
@@ -353,7 +353,7 @@ def inside() {
     mk(q + "/app/y.toml", "[package]\nname = \"app\"\nlib = \"lib/app.y\"\n[bin]\napp = \"main.y\"\n[dependencies]\nu = { path = \"../u\" }\n");
     mk(q + "/app/lib/app.y", "import u;\ndef total() -> long { u.h() + 1 };\n");
     mk(q + "/app/main.y", "import u;\nimport app;\n"
-        + "puts(u.first_arg() + \" \" + u.h() as str + \" \" + app.total() as str + \" \" + u.packed() as str + \"\\n\");\n"
+        + "print(u.first_arg() + \" \" + u.h() as str + \" \" + app.total() as str + \" \" + u.packed() as str + \"\\n\");\n"
         + "u.run(\"echo ran\");\n");
     let app = q + "/app";
     let b = yb(ycc_bin(), app, []);
@@ -413,7 +413,7 @@ def wide() {
         sum += " + " + n + ".w" + k + "()";
     };
     mk(w + "/app/y.toml", toml);
-    mk(w + "/app/main.y", main + "puts((" + sum + ") as str + \"\\n\");\n");
+    mk(w + "/app/main.y", main + "print((" + sum + ") as str + \"\\n\");\n");
     let app = w + "/app";
     let all = "compiling p0\ncompiling p1\ncompiling p2\ncompiling p3\ncompiling p4\ncompiling p5\nbuilt build/app";
     same_text("a wide level compiles, in waves of four", all, yb(ycc_bin(), app, []).out);
@@ -527,7 +527,7 @@ def subsystem_of(path: str) -> long {
 def windows_build() {
     let p = D + "/win";
     mk(p + "/y.toml", "[package]\nname = \"w\"\nsubsystem = \"gui\"\n[bin]\nw = \"main.y\"\n");
-    mk(p + "/main.y", "puts(\"hi\\n\");\n");
+    mk(p + "/main.y", "print(\"hi\\n\");\n");
     let exe = p + "/build/win/w.exe";
     let a = yb(ycc_bin(), p, ["--target=win"]);
     yt.check("a Windows build", a.code == 0 && fs.is_file(exe) && !fs.is_file(p + "/build/w"), yt.clip(a.out, 300));
@@ -556,7 +556,7 @@ def graph() {
     mk(g + "/nolib/y.toml", "[package]\nname = \"nolib\"\n[bin]\nx = \"x.y\"\n");
     mk(g + "/cy1/y.toml", "[package]\nname = \"cy1\"\nlib = \"l.y\"\n[dependencies]\ncy2 = { path = \"../cy2\" }\n");
     mk(g + "/cy2/y.toml", "[package]\nname = \"cy2\"\nlib = \"l.y\"\n[dependencies]\ncy1 = { path = \"../cy1\" }\n");
-    mk(g + "/app/main.y", "import a;\nimport b;\nputs((a.av() * 10 + b.bv()) as str + \"\\n\");\n");
+    mk(g + "/app/main.y", "import a;\nimport b;\nprint((a.av() * 10 + b.bv()) as str + \"\\n\");\n");
     let app = g + "/app";
     let head = "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\n";
     foreach (t in [["a missing dependency", "error: cannot read '../nowhere/y.toml'", "x = { path = \"../nowhere\" }"],
@@ -592,7 +592,7 @@ def y_names() {
         mk(p + "/" + n + "/y.toml", "[package]\nname = \"" + n + "\"\nlib = \"" + n + ".y\"\n");
         mk(p + "/" + n + "/" + n + ".y", "export { who };\ndef who() -> str { y_who() };\ndef y_who() -> str { \"from " + n + "\" };\n");
     };
-    mk(p + "/app/main.y", "import aa;\nimport bb;\nprint(aa.who(), \" \", bb.who());\n");
+    mk(p + "/app/main.y", "import aa;\nimport bb;\nprintln(aa.who(), \" \", bb.who());\n");
     foreach (o in [["aa", "bb"], ["bb", "aa"]]) {
         mk(p + "/app/y.toml", "[package]\nname = \"app\"\n\n[dependencies]\n" + o[0] + " = { path = \"../" + o[0] + "\" }\n"
             + o[1] + " = { path = \"../" + o[1] + "\" }\n\n[bin]\napp = \"main.y\"\n");
@@ -609,7 +609,7 @@ def y_names() {
     mk(s + "/solo/y.toml", "[package]\nname = \"solo\"\nlib = \"solo.y\"\n");
     mk(s + "/solo/solo.y", "export { go };\ndef y_solo_marker() -> long { 9 };\ndef go() -> long { y_solo_marker() };\n");
     mk(s + "/soloapp/y.toml", "[package]\nname = \"soloapp\"\n\n[dependencies]\nsolo = { path = \"../solo\" }\n\n[bin]\nsoloapp = \"main.y\"\n");
-    mk(s + "/soloapp/main.y", "import solo;\nprint(solo.go());\n");
+    mk(s + "/soloapp/main.y", "import solo;\nprintln(solo.go());\n");
     let r = yb(ycc_bin(), s + "/soloapp", ["."]);
     let o = yc.run_bin(s + "/soloapp/build/soloapp", [], "", 10).out;
     yt.check("a package's own y_ name is not a collision", o == "9\n", "built: " + yt.clip(r.out, 150) + " / run '" + o + "'");
@@ -644,7 +644,7 @@ def git() {
     gitc(r, ["commit", "--quiet", "-am", "two"]);
     let c2 = chomp(yt.exe(["git", "-C", r, "rev-parse", "HEAD"]).out);
     mk(w + "/y.toml", "[package]\nname = \"gp\"\n[bin]\ngp = \"main.y\"\n[dependencies]\ngl = { git = \"" + r + "\" }\n");
-    mk(w + "/main.y", "import gl;\nputs(gl.v() as str + \"\\n\");\n");
+    mk(w + "/main.y", "import gl;\nprint(gl.v() as str + \"\\n\");\n");
     let fetched = "fetching gl (" + r + ")\ncompiling gl\nbuilt build/gp";
     fails("locked: require a pin before fetching", "error: Git dependency 'gl' has no matching pin in y.lock", w, ["--locked"]);
     yt.check("locked: a missing pin leaves the lockfile absent", !fs.exists(w + "/y.lock"), "");
@@ -737,7 +737,7 @@ def optimization_goals() -> void {
     mk(D + "/dep/y.toml", "[package]\nname = \"dep\"\nlib = \"lib.y\"\n");
     mk(D + "/dep/lib.y", "def f(x: long) -> long { if (x < 0) { return 42; }; x + 7 };\nexport { f };\n");
     mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\ndep = { path = \"../dep\" }\n");
-    mk(app + "/main.y", "import dep;\nprint(dep.f(-1));\n");
+    mk(app + "/main.y", "import dep;\nprintln(dep.f(-1));\n");
     let fast = in_dir(ycc_bin(), D, ["build", "--optimize", "speed", "run"]);
     let fast_bytes = yt.bytes_of(app + "/build/app");
     let obj = yt.bytes_of(app + "/build/obj/dep.yo");
@@ -758,7 +758,7 @@ def optimization_goals() -> void {
 def project_obfuscation() -> void {
     let app = D + "/obf";
     mk(app + "/y.toml", "[package]\nname = \"po\"\nobfuscate = \"full\"\nobfuscate_seed = \"13\"\nobfuscate_map = \"map.txt\"\n[bin]\npo = \"main.y\"\n");
-    mk(app + "/main.y", "print(\"PKG_OBF \" + (6 * 7) as str);\n");
+    mk(app + "/main.y", "println(\"PKG_OBF \" + (6 * 7) as str);\n");
     let b = yb(ycc_bin(), app, []);
     yt.check("obf manifest builds", b.code == 0, b.out);
     runs("obf manifest output", "PKG_OBF 42", app + "/build/po", []);
@@ -791,7 +791,7 @@ def lifetime_cache() -> void {
     mk(root + "/middle/y.toml", "[package]\nname = \"middle\"\nlib = \"lib.y\"\n[dependencies]\nleaf = { path = \"../leaf\" }\n");
     mk(root + "/middle/lib.y", "import leaf;\ndef text(s: str) -> str { leaf.text(s) };\n");
     mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\nmiddle = { path = \"../middle\" }\n");
-    mk(app + "/main.y", "import middle;\nlet kept: [str] = [];\nfor i in 0..3 { kept += middle.text(\"value\"); };\nprint(kept[0]);\n");
+    mk(app + "/main.y", "import middle;\nlet kept: [str] = [];\nfor i in 0..3 { kept += middle.text(\"value\"); };\nprintln(kept[0]);\n");
     let flags = ["--gc=never"];
     let first = yb(ycc_bin(), app, flags);
     yt.check("the initial allocation-free package chain builds", first.code == 0, first.out);
@@ -815,7 +815,7 @@ def lifetime_cache() -> void {
 def project_gc() -> void {
     let app = D + "/gc";
     mk(app + "/y.toml", "[package]\nname = \"app\"\ngc = \"auto\"\n[bin]\napp = \"main.y\"\n");
-    mk(app + "/main.y", "let a: [str] = [];\nfor i in 0..3 { a += i as str; };\nprint(a[2]);\n");
+    mk(app + "/main.y", "let a: [str] = [];\nfor i in 0..3 { a += i as str; };\nprintln(a[2]);\n");
     let plain = yt.raw_cmd([ycc_bin(), "build"]);
     plain.cwd = app;
     plain.merge = true;
@@ -850,7 +850,7 @@ def transitive_methods() -> void {
     mk(D + "/client/lib.y", "import factory;\ndef read() -> long { factory.make().add() };\n");
     mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n"
         + "[dependencies]\nclient = { path = \"../client\" }\n");
-    mk(app + "/main.y", "import client;\nprint(client.read());\n");
+    mk(app + "/main.y", "import client;\nprintln(client.read());\n");
     let first = yb(ycc_bin(), app, []);
     yt.check("transitive factory build", first.code == 0, first.out);
     if (first.code != 0) { return; };
@@ -873,11 +873,11 @@ def named_arguments() -> void {
         + "def (item: Item) total(factor = 2, bias = 0, plus = 0) -> long { item.value * factor + bias + plus };\n");
     mk(D + "/middle/y.toml", "[package]\nname = \"middle\"\nlib = \"lib.y\"\n"
         + "[dependencies]\nitems = { path = \"../items\" }\n");
-    mk(D + "/middle/lib.y", "import items;\ndef mark(n: long) -> long { print(n); n };\n"
+    mk(D + "/middle/lib.y", "import items;\ndef mark(n: long) -> long { println(n); n };\n"
         + "def value() -> long { items.make(value: mark(1)).total(plus: mark(3), factor: mark(4)) };\n");
     mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n"
         + "[dependencies]\nmiddle = { path = \"../middle\" }\n");
-    mk(app + "/main.y", "import middle;\nprint(middle.value());\n");
+    mk(app + "/main.y", "import middle;\nprintln(middle.value());\n");
     let first = yb(ycc_bin(), app, []);
     yt.check("named method arguments across packages", first.code == 0, first.out);
     if (first.code != 0) { return; };

@@ -9,8 +9,8 @@ import store;
 let bad = 0;
 
 def check(name: str, ok: bool) -> void {
-    if (ok) { print("PASS " + name); }
-    else { bad += 1; print("FAIL " + name); };
+    if (ok) { println("PASS " + name); }
+    else { bad += 1; println("FAIL " + name); };
 };
 
 def main() -> long {
@@ -100,8 +100,8 @@ def main() -> long {
     check("wipe", b[0] == 0 && b[3] == 0);
 
     fs.remove_all(dir);
-    if (bad == 0) { print("keyserver selftest: OK"); }
-    else { print("keyserver selftest: " + bad as str + " failure(s)"); };
+    if (bad == 0) { println("keyserver selftest: OK"); }
+    else { println("keyserver selftest: " + bad as str + " failure(s)"); };
     bad
 };
 

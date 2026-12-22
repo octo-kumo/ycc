@@ -41,13 +41,13 @@ def check(x: float) -> void {
     if (!same(a, b)) {
         bad = bad + 1;
         if (bad < 12) {
-            print(f"sin x={x:<24.17} asm {pat(a)} y {pat(b)}");
+            println(f"sin x={x:<24.17} asm {pat(a)} y {pat(b)}");
         }
     };
     if (!same(c, d)) {
         bad = bad + 1;
         if (bad < 12) {
-            print(f"cos x={x:<24.17} asm {pat(c)} y {pat(d)}");
+            println(f"cos x={x:<24.17} asm {pat(c)} y {pat(d)}");
         }
     }
 };
@@ -137,16 +137,16 @@ while (i < 5000) {
 // Bit-identity with the Y is only half the promise; the Y is checked against the
 // platform's libm in test/math/ulp_table.txt. These are the identities an
 // implementation can only pass by being right.
-print(f"sin(pi/6) - 0.5 = {math.sin(0.52359877559829887308) - 0.5:.3e}");
-print(f"cos(pi/3) - 0.5 = {math.cos(1.04719755119659774615) - 0.5:.3e}");
-print(f"sin(1e6)       = {math.sin(1000000.0):.17}");
-print(f"cos(1e6)       = {math.cos(1000000.0):.17}");
-print(f"sin(0)         = {math.sin(0.0):.17}");
-print(f"sin(-0.0)      = {math.sin(0.0 - 0.0):.17}");
+println(f"sin(pi/6) - 0.5 = {math.sin(0.52359877559829887308) - 0.5:.3e}");
+println(f"cos(pi/3) - 0.5 = {math.cos(1.04719755119659774615) - 0.5:.3e}");
+println(f"sin(1e6)       = {math.sin(1000000.0):.17}");
+println(f"cos(1e6)       = {math.cos(1000000.0):.17}");
+println(f"sin(0)         = {math.sin(0.0):.17}");
+println(f"sin(-0.0)      = {math.sin(0.0 - 0.0):.17}");
 // sin^2 + cos^2 == 1 to the last bit the products allow, at arguments where the
 // reduction has already run: the two kernels are independent, so this only holds
 // if both are right
 let t = 7.0;
 let r = math.sin(t) * math.sin(t) + math.cos(t) * math.cos(t) - 1.0;
-print(f"sin^2+cos^2-1 at 7.0 = {r:.3e}");
-print(f"{n} arguments, {bad} differing");
+println(f"sin^2+cos^2-1 at 7.0 = {r:.3e}");
+println(f"{n} arguments, {bad} differing");

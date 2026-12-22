@@ -82,7 +82,7 @@ def framing() {
         if (l.contains("=")) { nfields += 1; };
     };
     yt.check("the pack decodes and parses field by field (" + nfields as str + " field totals)",
-        ok[0] && st.contains("version ycc-std-pack 14") && st.contains(" units, 9 arch sets")
+        ok[0] && st.contains("version ycc-std-pack 15") && st.contains(" units, 9 arch sets")
         && st.contains("\ngui@web ") && st.contains("\ndraw ") && st.contains("\nprocess ") && st.contains("\njson "), yt.clip(st, 160));
 };
 
@@ -177,10 +177,10 @@ def markers() {
 // `let`s, inlined at _start (a shake root) into every importer. The ratchet is
 // the gap between a program that never hashes and one that does.
 def crypto_tables() {
-    yt.write(D + "/cryi.y", "import crypto;\nprint(\"hi\");\n");
-    yt.write(D + "/cry0.y", "import crypto;\nmatch crypto.random_bytes(16) { crypto.Bytes b => print(len(b.value)), crypto.Failure f => eputs(f.error.message) };\n");
-    yt.write(D + "/hi.y", "print(\"hi\");\n");
-    yt.write(D + "/cry1.y", "import crypto;\ndef u(s: str) -> [byte] { crypto.unhex(s) };\nprint(crypto.hex(crypto.sha256(bytes(\"abc\"))));\n");
+    yt.write(D + "/cryi.y", "import crypto;\nprintln(\"hi\");\n");
+    yt.write(D + "/cry0.y", "import crypto;\nmatch crypto.random_bytes(16) { crypto.Bytes b => println(len(b.value)), crypto.Failure f => eprint(f.error.message) };\n");
+    yt.write(D + "/hi.y", "println(\"hi\");\n");
+    yt.write(D + "/cry1.y", "import crypto;\ndef u(s: str) -> [byte] { crypto.unhex(s) };\nprintln(crypto.hex(crypto.sha256(bytes(\"abc\"))));\n");
     let err = "";
     foreach (n in ["cryi", "cry0", "hi", "cry1"]) {
         let r = cc([ycc_bin(), D + "/" + n + ".y", "-o", D + "/" + n]);
@@ -222,12 +222,12 @@ def lone() {
     fs.make_dirs(run);
     fs.copy(ycc_bin(), bin + "/ycc");
     fs.set_mode(bin + "/ycc", 0o755);
-    yt.write(run + "/m.y", "import math;\nprint(math.pi);\n");
+    yt.write(run + "/m.y", "import math;\nprintln(math.pi);\n");
     let a = in_dir(run, [bin + "/ycc", "m.y", "-o", "m"]);
     let o = if (a.code == 0) { in_dir(run, ["./m"]).out } else { a.out };
     yt.check("lone ycc: a std import resolves with no std/ on disk", o == "3.141593\n", yt.clip(o, 120));
     // a meta block's generator links the std from the compiler's own pack
-    yt.write(run + "/mb.y", "let n = 6 * 7;\n#{ \"print(\\\"\" + n as str + \" from a block\\\");\\n\" }#\n");
+    yt.write(run + "/mb.y", "let n = 6 * 7;\n#{ \"println(\\\"\" + n as str + \" from a block\\\");\\n\" }#\n");
     let b = in_dir(run, [bin + "/ycc", "mb.y", "-o", "mb"]);
     let ob = if (b.code == 0) { in_dir(run, ["./mb"]).out } else { b.out };
     yt.check("lone ycc: a meta block's generator links the std from the pack", ob == "42 from a block\n", yt.clip(ob, 160));
@@ -251,7 +251,7 @@ def no_arch() {
     yt.sh("cp -R " + yt.q(yc.ROOT + "/src/y/std") + " " + yt.q(d + "/src/y/std"));
     fs.copy(yc.CYCC, d + "/bin/cycc");
     fs.set_mode(d + "/bin/cycc", 0o755);
-    yt.write(d + "/p.y", "print(1);\n");
+    yt.write(d + "/p.y", "println(1);\n");
     let r = in_dir(d, [d + "/bin/cycc", "--std=source", "-o", "p", "p.y"]);
     yt.check("a pack-less compiler with no src/y/arch names the missing runtime file",
         r.code == 1 && r.out.contains("error: the arch runtime 'prelude.s': not in this compiler's std pack, and no src/y/arch/prelude.s beside it or in the working directory"),
@@ -261,8 +261,8 @@ def no_arch() {
 def body() {
     D = yt.tmp_dir("link");
     // An imported library with dependencies plus readline, str and rt.
-    yt.write(D + "/all.y", "import process;\nlet line = readline();\nregion { process.run(process.shell(\"echo hi\")); }\nlet s = \"a,b,c\";\nputs(s.upper() + \"\\n\");\n"
-        + "print(len(s.split(\",\")));\nif (line == none) { puts(\"eof\\n\"); } else { puts(\"line\\n\"); };\n");
+    yt.write(D + "/all.y", "import process;\nlet line = readline();\nregion { process.run(process.shell(\"echo hi\")); }\nlet s = \"a,b,c\";\nprint(s.upper() + \"\\n\");\n"
+        + "println(len(s.split(\",\")));\nif (line == none) { print(\"eof\\n\"); } else { print(\"line\\n\"); };\n");
     framing();
     // programs that use a library module link it as a pack unit: math (no
     // imports), sort (math's importer), crypto (whose Hash type tls names)
@@ -278,9 +278,9 @@ def body() {
     fallback();
     // 5. a program's own y_ helper replaces the runtime's -- for every caller
     runs_as("a program's y_print_long replaces the runtime's",
-        "def y_print_long(n: long) -> long { puts(\"<\" + n as str + \">\\n\"); 0 };\nprint(42);\n", "<42>\n");
+        "def y_print_long(n: long) -> long { print(\"<\" + n as str + \">\\n\"); 0 };\nprintln(42);\n", "<42>\n");
     runs_as("a program's readline replaces the prelude's",
-        "def readline() -> str? { some(\"mine\") };\nputs(unwrap(readline()) + \"\\n\");\n", "mine\n");
+        "def readline() -> str? { some(\"mine\") };\nprint(unwrap(readline()) + \"\\n\");\n", "mine\n");
     markers();
     crypto_tables();
     pack_errors();

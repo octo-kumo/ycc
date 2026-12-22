@@ -85,15 +85,15 @@ def size_edges(cc: str, flag: str, tag: str, w: str) {
     let zero = "runtime error: division by zero\n";
     let bounds = "runtime error: index out of bounds\n";
     let cases = [
-        ["variable divisor", "let x = syscall(39); print(1 / (x - x));", zero],
-        ["zero remainder", "print(5 % 0);", zero],
-        ["negative index", pair + "print(a[-1]);", bounds],
-        ["upper bound", pair + "let p = &a[2]; print(*p);", bounds],
-        ["empty", "let a: [byte; 0] = [0; 0]; print(a[0]);", bounds],
-        ["aliased counter", pair + "for i in 0..2 { let p = &i; *p = 2; print(a[i]); };", bounds],
+        ["variable divisor", "let x = syscall(39); println(1 / (x - x));", zero],
+        ["zero remainder", "println(5 % 0);", zero],
+        ["negative index", pair + "println(a[-1]);", bounds],
+        ["upper bound", pair + "let p = &a[2]; println(*p);", bounds],
+        ["empty", "let a: [byte; 0] = [0; 0]; println(a[0]);", bounds],
+        ["aliased counter", pair + "for i in 0..2 { let p = &i; *p = 2; println(a[i]); };", bounds],
         ["assigned counter", pair + "for i in 0..2 { i += 2; a[i] = 3; };", bounds],
         ["cast", yt.read(yc.ROOT + "/test/y/native/t153_union_cast.y"), yt.read(yc.ROOT + "/test/y/native/t153_union_cast.expected")],
-        ["overflow", "let n = 0; def f() -> long { n++; 0x8000000000000000 }; print(f() / -1); print(f() % -1); print(n);",
+        ["overflow", "let n = 0; def f() -> long { n++; 0x8000000000000000 }; println(f() / -1); println(f() % -1); println(n);",
             "-9223372036854775808\n0\n2\n"]
     ];
     foreach (row in cases) {
@@ -132,9 +132,10 @@ def size_probes(cc: str, tag: str, w: str) {
             ratchet(what, n, yt.num(row[if (mode == "speed") { 1 } else { 2 }], 0), " bytes", "size/limits.txt");
             let asm = yt.run(yt.raw_cmd([cc, flag, "--emit=asm", src]));
             let kept = matching(asm.out, ["y_div_zero:", "y_oob:", "ystr_cast:", "y_region_auto_enter:", "y_alloc:"]);
+            // The fixed array in visit lives in its stack frame. Only the region helper remains.
             let local = name == "local";
-            yt.check(what + " helpers", asm.code == 0 && kept.length == (local ? 2 : 0)
-                && (!local || ("y_alloc:" in kept && "y_region_auto_enter:" in kept)), asm.err + join(kept, " "));
+            yt.check(what + " helpers", asm.code == 0 && kept.length == (local ? 1 : 0)
+                && (!local || "y_region_auto_enter:" in kept), asm.err + join(kept, " "));
             let proc = yt.start(yt.raw_cmd([bin]));
             let run = yt.wait(proc);
             let code = 42;
@@ -163,7 +164,7 @@ def one(cc: str) {
     let base = yt.size(w + "/min");
     let min_labels = labels(listing(cc, min, []));
     // 1. an import whose functions are never called adds no FUNCTION
-    yt.write(w + "/imports.y", "import math;\nimport regex;\nimport fs;\nprint(7);\n");
+    yt.write(w + "/imports.y", "import math;\nimport regex;\nimport fs;\nprintln(7);\n");
     if (compile(cc, w + "/imports.y", w + "/imports").code != 0) {
         yt.fail(tag + " imports compiles", "");
     } else {
@@ -176,7 +177,7 @@ def one(cc: str) {
     };
     // 2. each unit's recorded cost
     foreach (row in table("costs.txt")) {
-        yt.write(w + "/one.y", "import " + row[0] + ";\nprint(7);\n");
+        yt.write(w + "/one.y", "import " + row[0] + ";\nprintln(7);\n");
         let r = compile(cc, w + "/one.y", w + "/one");
         if (r.code != 0) {
             yt.fail(tag + " import " + row[0] + " compiles", yt.clip(r.out, 200));
@@ -200,7 +201,7 @@ def one(cc: str) {
         yt.fail(tag + " dead.y compiles", "");
     };
     // 4. feature absence: hello.y allocates nothing, so no allocator call and no
-    // collector block; print("literal") needs no string helper
+    // collector block; println("literal") needs no string helper
     let hello = listing(cc, TS + "/hello.y", []);
     let gcs = matching(hello, ["call y_alloc", "jmp y_alloc", "y_gc_collect:", "y_gc_maybe:", "collector:"]);
     yt.check(tag + " hello.y carries no allocator and no collector", gcs.length == 0, yt.clip(join(gcs, " "), 300));
@@ -212,7 +213,7 @@ def one(cc: str) {
     let local = compile(cc, TS + "/foreach_local.y", w + "/local");
     let total = if (local.code == 0) { yc.run_bin(w + "/local", [], "", 10).out } else { "" };
     yt.check(tag + " foreach updates its captured accumulator", total == "10\n", yt.clip(total, 200));
-    yt.check(tag + " print(variable) still links the string helper",
+    yt.check(tag + " println(variable) still links the string helper",
         listing(cc, TS + "/print_var.y", []).contains("y_print_hstr"), "");
     // 4b. --gc: one allocation outside any loop needs no collector under auto
     let once = TS + "/alloc_once.y";

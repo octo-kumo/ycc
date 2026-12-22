@@ -1,22 +1,22 @@
 let src = "let x = \"hi\\n\";";
-print("src = " + src);
-print("len = " + len(src) as str);
+println("src = " + src);
+println("len = " + len(src) as str);
 let i = 8;
 let n = len(src);
-print("starting at i=" + i as str + " char=" + src[i:i + 1]);
+println("starting at i=" + i as str + " char=" + src[i:i + 1]);
 i = i + 1;
 let buf = "";
 let open = true;
 while (open && i < n) {
     let ch = src[i:i + 1];
-    print("i=" + i as str + " ch=" + ch);
+    println("i=" + i as str + " ch=" + ch);
     if (ch == "\\") {
         let esc = src[i + 1:i + 2];
-        print("  escape: " + esc);
+        println("  escape: " + esc);
         if (esc == "n") { buf = buf + "\n"; i = i + 2; }
         else { buf = buf + esc; i = i + 2; };
     } else if (ch == "\"") {
-        print("  closing quote");
+        println("  closing quote");
         i = i + 1;
         open = false;
         0;
@@ -25,5 +25,5 @@ while (open && i < n) {
         i = i + 1;
     };
 };
-print("buf = " + buf);
-print("done");
+println("buf = " + buf);
+println("done");

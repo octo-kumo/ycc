@@ -53,27 +53,27 @@ def bits(x: float) -> long {
 
 let neg_one = 0 - 1;
 
-print("── the six non-negative powers of ten: exact integers ──");
-print("log10(1)     ", bits(math.log10(1.0)));
-print("log10(10)    ", bits(math.log10(10.0)), "   want ", bits(1.0));
-print("log10(100)   ", bits(math.log10(100.0)), "   want ", bits(2.0));
-print("log10(1e10)  ", bits(math.log10(1e10)), "   want ", bits(10.0));
-print("log10(1e100) ", bits(math.log10(1e100)), "   want ", bits(100.0));
-print("log10(1e300) ", bits(math.log10(1e300)), "   want ", bits(300.0));
+println("── the six non-negative powers of ten: exact integers ──");
+println("log10(1)     ", bits(math.log10(1.0)));
+println("log10(10)    ", bits(math.log10(10.0)), "   want ", bits(1.0));
+println("log10(100)   ", bits(math.log10(100.0)), "   want ", bits(2.0));
+println("log10(1e10)  ", bits(math.log10(1e10)), "   want ", bits(10.0));
+println("log10(1e100) ", bits(math.log10(1e100)), "   want ", bits(100.0));
+println("log10(1e300) ", bits(math.log10(1e300)), "   want ", bits(300.0));
 
-print("");
-print("── and why no negative one is: 1e-323 is 2^-1073, not 10^-323 ──");
-print("log10(1e-323) ", math.log10(1e-323) as str);
-print("  and -1073*log10(2) ", (0 - 1073.0 * math.log10(2.0)) as str);
-print("  which is the SAME number, so the module is right: ",
+println("");
+println("── and why no negative one is: 1e-323 is 2^-1073, not 10^-323 ──");
+println("log10(1e-323) ", math.log10(1e-323) as str);
+println("  and -1073*log10(2) ", (0 - 1073.0 * math.log10(2.0)) as str);
+println("  which is the SAME number, so the module is right: ",
     math.log10(1e-323) == 0 - 1073.0 * math.log10(2.0));
-print("log10(1e-315) ", math.log10(1e-315) as str, "   not -315 exactly");
-print("  and the literal is 202402253 subnormal units: ", bits(1e-315) < 4503599627370496);
-print("  so its exact log10 is -315.00000000065938, not -315: ",
+println("log10(1e-315) ", math.log10(1e-315) as str, "   not -315 exactly");
+println("  and the literal is 202402253 subnormal units: ", bits(1e-315) < 4503599627370496);
+println("  so its exact log10 is -315.00000000065938, not -315: ",
     math.log10(1e-315) != 0 - 315.0);
 
-print("");
-print("── the residual itself: 5 of 14 arguments in [1, 2) ──");
+println("");
+println("── the residual itself: 5 of 14 arguments in [1, 2) ──");
 let ms: [float] = [1.0, 1.0000000000000002, 1.1, 1.5, 1.7071067811865476, 1.9, 1.99,
                    1.3, 1.7, 1.05, 1.25, 1.4142135623730951, 1.7320508075688772,
                    1.618033988749895];
@@ -84,13 +84,13 @@ let i = 0;
 while (i < len(ms)) {
     let g = bits(math.log10(ms[i])) - wants[i];
     if (g != 0) { one_out = one_out + 1 };
-    print("log10(" + ms[i] as str + ")  off by " + g as str);
+    println("log10(" + ms[i] as str + ")  off by " + g as str);
     i = i + 1
 };
-print("  arguments off by an ulp: ", one_out, " of 14");
+println("  arguments off by an ulp: ", one_out, " of 14");
 
-print("");
-print("── and ln(m) itself, which is never worse than one ulp ──");
+println("");
+println("── and ln(m) itself, which is never worse than one ulp ──");
 let more: [float] = [1.0, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.41,
                     1.4142135623730951, 1.15, 1.2, 1.25, 1.3, 1.35];
 let ln_wants: [long] = [0, 4587192224721324016, 4591532242907186892, 4594203474943346153, 4595736846652446325, 4597207614006925858, 4598397954332670428, 4599077823640831990, 4599732964875777167, 4599861181776543876, 4599914934686071280, 4594203474943346153, 4595736846652446325, 4597207614006925858, 4598397954332670428, 4599077823640831990];
@@ -110,5 +110,5 @@ while (i < len(more)) {
     if (d == 0) { ln_exact = ln_exact + 1 };
     i = i + 1
 };
-print("  ln(m) over 16 arguments in [1, sqrt2): worst ", ln_worst, " ulp, exactly rounded ", ln_exact, " of 16");
-print("  and 60 more gave worst 1, exactly rounded 34 -- so never worse than one");
+println("  ln(m) over 16 arguments in [1, sqrt2): worst ", ln_worst, " ulp, exactly rounded ", ln_exact, " of 16");
+println("  and 60 more gave worst 1, exactly rounded 34 -- so never worse than one");

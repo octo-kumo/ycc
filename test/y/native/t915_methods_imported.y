@@ -3,8 +3,8 @@ import { scale } from method_scale;
 
 let p: Parcel = new_box(4);
 let alias = p;
-print(p.scale().read());
-print(alias.read());
-print(new_box(5).scale(factor: 3).read());
+println(p.scale().read());
+println(alias.read());
+println(new_box(5).scale(factor: 3).read());
 let boxes: [Parcel] = [p];
-print(boxes[0].read());
+println(boxes[0].read());

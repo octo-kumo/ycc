@@ -129,5 +129,5 @@
         out += "def array_lower_" + key + "(q: ArrayLowerCtx) -> Node { " + quote.mq_call(quote.mq_leaf("id", "len"), [call]) + " };\n";
         dispatch += "if (key == \"" + key + "\") { return array_lower_" + key + "(q); };\n";
     };
-    out + dispatch + "eputs(\"internal error: no lowering for array.\" + key); exit(1); q.obj };\n"
+    out + dispatch + "eprint(\"internal error: no lowering for array.\" + key); exit(1); q.obj };\n"
 }#

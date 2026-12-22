@@ -8,11 +8,11 @@ while (go) {
     } else {
         let s = unwrap(line);
         n = n + 1;
-        print(n as str + ": [" + s + "] len=" + len(s) as str);
+        println(n as str + ": [" + s + "] len=" + len(s) as str);
     };
 };
-print("lines=" + n as str);
+println("lines=" + n as str);
 
 // EOF is not latched, so asking again is legal (and none here: stdin is done)
 let again = readline();
-if (again == none) { print("eof again"); } else { print("unexpected"); };
+if (again == none) { println("eof again"); } else { println("unexpected"); };

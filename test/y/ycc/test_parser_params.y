@@ -4,13 +4,13 @@ import ren from "../../../src/y/rename.y";
 import tags from "../../../src/y/tags.y";
 
 let src = "def f(a: long) { a };";
-print("tokenizing...");
+println("tokenizing...");
 let toks = lexer.tokenize(src);
-print("tokens = " + len(toks) as str);
-print("parsing...");
+println("tokens = " + len(toks) as str);
+println("parsing...");
 let ast = parser.parse_program(toks);
-print("parsed, kind = " + ast.k);
-print("stmts = " + len(ast.stmts) as str);
+println("parsed, kind = " + ast.k);
+println("stmts = " + len(ast.stmts) as str);
 
 // Parsing leaves omitted parameters for inference after name resolution.
 def first_func(src: str) -> Func {
@@ -23,17 +23,17 @@ def first_func(src: str) -> Func {
 
 let body = first_func("def f(a) -> long { a + 1 };");
 if (body.ptypes[0].k != K.tlong) {
-    print("FAIL: body hint did not infer long");
+    println("FAIL: body hint did not infer long");
     exit(1);
 };
 let call = first_func("def f(a) -> long { a }; print(f(2));");
 if (call.ptypes[0].k != K.tlong) {
-    print("FAIL: call-site hint did not infer long");
+    println("FAIL: call-site hint did not infer long");
     exit(1);
 };
 let annotated = first_func("def f(a: byte) -> long { a };");
 if (annotated.ptypes[0].k != K.tbyte) {
-    print("FAIL: an annotation was overwritten");
+    println("FAIL: an annotation was overwritten");
     exit(1);
 };
 
@@ -44,7 +44,7 @@ let astmts = aa.stmts;
 let ad = astmts[0] as Decl;
 let af = ad.v as Func;
 if (!af.arrow || af.ptypes[0].k != K.tnone) {
-    print("FAIL: an arrow's parameter should stay untyped before checking");
+    println("FAIL: an arrow's parameter should stay untyped before checking");
     exit(1);
 };
-print("PARAM INFERENCE CHECKS PASSED");
+println("PARAM INFERENCE CHECKS PASSED");

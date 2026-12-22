@@ -1,7 +1,7 @@
 // sleep SECONDS -- wait (fractions work: sleep 0.5).
 import ulib;
 let a = argv();
-if (len(a) != 2) { puts("usage: sleep <seconds>\n"); exit(1); };
+if (len(a) != 2) { print("usage: sleep <seconds>\n"); exit(1); };
 let t = a[1];
 let whole = 0;
 let frac = 0;
@@ -18,7 +18,7 @@ while (i < len(t)) {
             frac = frac * 10 + (c - 48);
         };
     } else {
-        puts("sleep: bad time " + t + "\n");
+        print("sleep: bad time " + t + "\n");
         exit(1);
     };
     i = i + 1;

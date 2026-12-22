@@ -7,7 +7,7 @@ def view(values: [long]) -> View? {
 };
 let data = [10];
 let v = (data to View)!;
-print(data[0]);
+println(data[0]);
 v.values[0] = 42;
 let empty: [long] = [];
-print(data[0], " ", empty to View == none);
+println(data[0], " ", empty to View == none);

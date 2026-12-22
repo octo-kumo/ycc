@@ -12,7 +12,7 @@ def arg_n(dflt: long) -> long {
     } else { dflt }
 };
 def rate(tag: str, n: long, d: long) {
-    print(tag + " n=" + n as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
+    println(tag + " n=" + n as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 def main() {
     let n = arg_n(200000);
@@ -43,6 +43,6 @@ def main() {
     h0 = heap_used();
     while (i < n) { let a: [long; 4] = [0; 4]; acc += a[0]; i++; };
     rate("s10e_fixed_array", n, heap_used() - h0);
-    print("acc=" + acc as str);
+    println("acc=" + acc as str);
 };
 main();

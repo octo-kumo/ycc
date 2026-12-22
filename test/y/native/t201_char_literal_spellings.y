@@ -4,25 +4,25 @@
 let q: long = 'q';
 let nl: long = '\n';
 let bs: long = '\\';
-print(q, " ", nl, " ", bs);
+println(q, " ", nl, " ", bs);
 
 // a character literal is a byte, so it compares against a long directly and
 // needs an annotation to become one
 def is_quit(k: long) -> bool { if (k == 'q') { true } else { false } };
-print(is_quit(113));
+println(is_quit(113));
 
 // a byte string is [byte]
 let bs2: [byte] = b'ab';
-print(len(bs2), " ", bs2[0] as str);
+println(len(bs2), " ", bs2[0] as str);
 
 // an apostrophe where one is allowed: a comment, and a double-quoted string
 // the caller's palette, and Y's heap is an arena
 let s = "it's fine";
-print(s);
+println(s);
 
 // and an apostrophe inside a double-quoted f-string field
 let name = "ann";
-print(f"it's {name}");
+println(f"it's {name}");
 
 // the removed spelling, as an ERROR (its own fixture keeps the message)
 // c'q' is no longer a character literal: an identifier c, then a literal

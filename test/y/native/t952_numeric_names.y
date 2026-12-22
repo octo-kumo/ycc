@@ -8,6 +8,6 @@ def local(x: long) -> long {
 
 // Resolve the imported overload by its callback signature.
 let pick: (long, long) -> long = min;
-print(min(1, 9), " ", pick(2, 8), " ", abs("local"), " ", local(4));
-print(bound(8, 1, 6), " ", clamp(8.0, 1, 6), " ", max(3.5, 4.5));
-print(sqrt(9.0), " ", isqrt(9));
+println(min(1, 9), " ", pick(2, 8), " ", abs("local"), " ", local(4));
+println(bound(8, 1, 6), " ", clamp(8.0, 1, 6), " ", max(3.5, 4.5));
+println(sqrt(9.0), " ", isqrt(9));

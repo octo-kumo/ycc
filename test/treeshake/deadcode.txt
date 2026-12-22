@@ -2,7 +2,7 @@
 # (src/tools/ytest/deadcode.y, `ytest deadcode`). A ratchet: growth fails, shrinkage is reported so the
 # numbers can be brought down deliberately.
 #
-# hello.y and minimal.y allocate nothing (print(<int>) formats on the stack),
+# hello.y and minimal.y allocate nothing (println(<int>) formats on the stack),
 # so no trap stub or collector block is linked and nothing is unreachable; the
 # loop pair is clean too. dead.y carries deliberate dead code; final-link
 # control-flow cleanup now removes the instructions after its transfers.

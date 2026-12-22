@@ -63,5 +63,5 @@ def run_poll() -> void {
     rs[0] = 1 << q[0];
     b1.eq("select readable", b1.sc5(23, q[1] + 1, ptr_addr(&rs[0]), 0, 0, ptr_addr(&tv[0])), 1);
     b1.eq("select set bit", rs[0], 1 << q[0]);
-    puts("done\n");
+    print("done\n");
 };

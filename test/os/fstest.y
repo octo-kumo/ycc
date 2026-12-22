@@ -24,9 +24,9 @@ const ENOTEMPTY = -39;
 let fails = 0;
 
 def check(name: str, got: long, want: long) -> void {
-    if (got == want) { puts("ok " + name + "\n"); } else {
+    if (got == want) { print("ok " + name + "\n"); } else {
         fails = fails + 1;
-        puts("FAIL " + name + " got=" + got as str + " want=" + want as str + "\n");
+        print("FAIL " + name + " got=" + got as str + " want=" + want as str + "\n");
     };
 };
 
@@ -127,21 +127,21 @@ def scenario_dirs() -> void {
     check("rmdir non-empty", rmdir("/a/b"), ENOTEMPTY);
     check("rmdir a file", rmdir("/a/b/f"), ENOTDIR);
     check("unlink a dir", sunlink("/a/b"), EISDIR);
-    puts("ls /a/b: " + join_names("/a/b") + "\n");
+    print("ls /a/b: " + join_names("/a/b") + "\n");
     check("chdir /a/b", chdir("/a/b"), 0);
-    puts("cwd " + getcwd() + "\n");
+    print("cwd " + getcwd() + "\n");
     checkb("relative read", slurp("f") == "hello\n");
     checkb("dotted read", slurp("./c/../f") == "hello\n");
     check("chdir ..", chdir(".."), 0);
-    puts("cwd " + getcwd() + "\n");
+    print("cwd " + getcwd() + "\n");
     check("chdir ../..", chdir("../.."), 0);
-    puts("cwd " + getcwd() + "\n");
+    print("cwd " + getcwd() + "\n");
     check("chdir above root", chdir(".."), 0);
-    puts("cwd " + getcwd() + "\n");
+    print("cwd " + getcwd() + "\n");
     check("chdir a/b/c", chdir("a/b/c"), 0);
-    puts("cwd " + getcwd() + "\n");
+    print("cwd " + getcwd() + "\n");
     check("relative create", put("g", "x"), 0);
-    puts("ls .: " + join_names(".") + "\n");
+    print("ls .: " + join_names(".") + "\n");
     check("chdir to file", chdir("g"), ENOTDIR);
     check("chdir missing", chdir("/nope"), ENOENT);
     check("access g", access("g"), 0);
@@ -203,7 +203,7 @@ def scenario_flags() -> void {
     let fd = sopen("/x", O_WRONLY | O_APPEND);
     ulib.write(fd, "def");
     ulib.close(fd);
-    puts("append: " + slurp("/x") + "\n");
+    print("append: " + slurp("/x") + "\n");
     fd = sopen("/x", O_WRONLY | O_TRUNC);
     ulib.close(fd);
     check("trunc size", size_of("/x"), 0);
@@ -225,7 +225,7 @@ def scenario_flags() -> void {
     syscall(77, fd, 4);
     ulib.close(fd);
     check("ftruncate shrink", size_of("/y"), 4);
-    puts("after shrink: " + slurp("/y") + "\n");
+    print("after shrink: " + slurp("/y") + "\n");
     fd = sopen("/y", O_RDWR);
     syscall(77, fd, 8);
     ulib.close(fd);
@@ -248,20 +248,20 @@ def scenario_rename() -> void {
     check("rename in dir", srename("/d1/f", "/d1/g"), 0);
     check("old name gone", access("/d1/f"), ENOENT);
     check("across dirs", srename("/d1/g", "/d2/h"), 0);
-    puts("d2: " + slurp("/d2/h") + "\n");
+    print("d2: " + slurp("/d2/h") + "\n");
     check("put d1/k", put("/d1/k", "two"), 0);
     check("onto existing", srename("/d1/k", "/d2/h"), 0);
-    puts("d2/h: " + slurp("/d2/h") + "\n");
+    print("d2/h: " + slurp("/d2/h") + "\n");
     check("missing source", srename("/d1/zz", "/d1/yy"), ENOENT);
     check("dir rename", srename("/d2", "/d3"), 0);
-    puts("d3: " + join_names("/d3") + "\n");
+    print("d3: " + join_names("/d3") + "\n");
     check("old dir gone", access("/d2"), ENOENT);
     check("dir into itself", srename("/d3", "/d3/sub"), EINVAL);
     check("mkdir d3/s", mkdir("/d3/s"), 0);
     check("move dir under d1", srename("/d3/s", "/d1/s"), 0);
     check("chdir d1/s", chdir("/d1/s"), 0);
     check("dotdot after move", chdir(".."), 0);
-    puts("cwd " + getcwd() + "\n");
+    print("cwd " + getcwd() + "\n");
     check("file onto dir", srename("/d3/h", "/d1/s"), EISDIR);
     check("dir onto file", srename("/d1/s", "/d3/h"), ENOTDIR);
     check("dir onto non-empty", srename("/d1", "/d3"), ENOTEMPTY);
@@ -406,7 +406,7 @@ def sum_file(p: str, show: bool) -> void {
     ulib.close(fd);
     check("image file " + p + " consistent", s1, s2);
     checkb("image file " + p + " is non-empty", total > 0);
-    if (show) { puts("sum " + s1 as str + " size " + total as str + "\n"); };
+    if (show) { print("sum " + s1 as str + " size " + total as str + "\n"); };
 };
 
 def scenario_image(show: bool) -> void {
@@ -450,19 +450,19 @@ def scenario_fdops() -> void {
     ulib.write(fd, "abc");
     ulib.close(fd);
     check("created inside q", size_of("/q/f"), 3);
-    puts("getdents: " + listing(dfd) + "\n");
+    print("getdents: " + listing(dfd) + "\n");
     check("fchdir", syscall(81, dfd), 0);
-    puts("cwd " + getcwd() + "\n");
+    print("cwd " + getcwd() + "\n");
     check("relative to fchdir", size_of("f"), 3);
     check("lseek dir back", syscall(8, dfd, 0, 0), 0);
-    puts("again: " + listing(dfd) + "\n");
+    print("again: " + listing(dfd) + "\n");
     ulib.close(dfd);
     check("chdir /", chdir("/"), 0);
     let a1 = sopen("/q/f", O_WRONLY | O_APPEND);
     ulib.write(a1, "def");
     ulib.write(a1, "ghi");
     ulib.close(a1);
-    puts("append: " + slurp("/q/f") + "\n");
+    print("append: " + slurp("/q/f") + "\n");
     checkb("read on write-only", len(ulib.read(sopen("/q/f", O_WRONLY), 4)) == 0);
     let w = sopen("/q/f", O_RDONLY);
     check("write on read-only", ulib.write(w, "x"), EBADF);
@@ -504,7 +504,7 @@ def num(s: str) -> long {
 
 let a = argv();
 if (len(a) < 2) {
-    puts("usage: fstest dirs|many|flags|rename|big|inodes\n");
+    print("usage: fstest dirs|many|flags|rename|big|inodes\n");
     exit(2);
 };
 if (a[1] == "dirs") { scenario_dirs(); }
@@ -516,5 +516,5 @@ else if (a[1] == "inodes") { scenario_inodes(); }
 else if (a[1] == "fdops") { scenario_fdops(); }
 else if (a[1] == "stress") { scenario_stress(if (len(a) > 2) { num(a[2]) } else { 100000 }, len(a) > 3); }
 else if (a[1] == "image") { scenario_image(len(a) > 2); }
-else { puts("fstest: unknown scenario\n"); exit(2); };
-puts("done fails=" + fails as str + "\n");
+else { print("fstest: unknown scenario\n"); exit(2); };
+print("done fails=" + fails as str + "\n");

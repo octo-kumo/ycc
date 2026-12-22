@@ -19,9 +19,9 @@ if (len(t) > 0) {
     t[23] = 1;
     ulib.tty_set(0, t);
 };
-puts(esc + "[?1000h");
-if (sgr) { puts(esc + "[?1006h"); };
-puts("mousedemo: move, click or scroll over the terminal; q quits\n");
+print(esc + "[?1000h");
+if (sgr) { print(esc + "[?1006h"); };
+print("mousedemo: move, click or scroll over the terminal; q quits\n");
 
 def next() -> long {
     let b = ulib.read(0, 1);
@@ -31,7 +31,7 @@ def next() -> long {
 
 def report(b: long, col: long, row: long, press: bool) -> void {
     let kind = if (b >= 64) { "wheel" } else if (press) { "press" } else { "release" };
-    puts("mouse " + kind + " button=" + b as str + " col=" + col as str + " row=" + row as str + "\n");
+    print("mouse " + kind + " button=" + b as str + " col=" + col as str + " row=" + row as str + "\n");
 };
 
 let go = true;
@@ -65,5 +65,5 @@ while (go) {
         };
     };
 };
-puts(esc + "[?1000l" + esc + "[?1006l");
+print(esc + "[?1000l" + esc + "[?1006l");
 if (len(saved) > 0) { ulib.tty_set(0, saved); };

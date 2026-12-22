@@ -45,10 +45,10 @@ def tokenize(src: str) -> [{ t: str, v: str }] {
     let toks: [{ t: str, v: str }] = [];
     let i = 0;
     let n = len(src);
-    print("tokenize: n=" + n as str);
+    println("tokenize: n=" + n as str);
     while (i < n) {
         let c = src[i:i + 1];
-        print("i=" + i as str + " c=" + c);
+        println("i=" + i as str + " c=" + c);
         if (is_space(c)) {
             i = i + 1;
         } else if (c == "/" && src[i + 1:i + 2] == "/") {
@@ -91,16 +91,16 @@ def tokenize(src: str) -> [{ t: str, v: str }] {
             toks += mk_tok(ty, word);
             0;
         } else if (c == "\"") {
-            print("  string literal start");
+            println("  string literal start");
             i = i + 1;
             let buf = "";
             let open = true;
             while (open && i < n) {
                 let ch = src[i:i + 1];
-                print("  str i=" + i as str + " ch=" + ch);
+                println("  str i=" + i as str + " ch=" + ch);
                 if (ch == "\\") {
                     let esc = src[i + 1:i + 2];
-                    print("    escape: " + esc);
+                    println("    escape: " + esc);
                     if (esc == "n") { buf = buf + "\n"; i = i + 2; }
                     else if (esc == "t") { buf = buf + "\t"; i = i + 2; }
                     else if (esc == "r") { buf = buf + "\r"; i = i + 2; }
@@ -108,7 +108,7 @@ def tokenize(src: str) -> [{ t: str, v: str }] {
                     else if (esc == "\"") { buf = buf + "\""; i = i + 2; }
                     else { buf = buf + esc; i = i + 2; };
                 } else if (ch == "\"") {
-                    print("    closing quote");
+                    println("    closing quote");
                     i = i + 1;
                     open = false;
                     0;
@@ -140,6 +140,6 @@ def tokenize(src: str) -> [{ t: str, v: str }] {
 };
 
 let src = "let x = \"hi\\n\";";
-print("calling tokenize...");
+println("calling tokenize...");
 let toks = tokenize(src);
-print("done, count = " + len(toks) as str);
+println("done, count = " + len(toks) as str);

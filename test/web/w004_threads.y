@@ -9,7 +9,7 @@ def work(n: long) -> long {
 };
 let t1 = spawn { work(1000) };
 let t2 = spawn { work(2000) };
-print(join t1, " ", join t2, " ", t1());
+println(join t1, " ", join t2, " ", t1());
 let counter = 0;
 let m = mutex();
 let ts: [() -> long] = [];
@@ -23,7 +23,7 @@ while (k < 4) {
     k = k + 1;
 };
 foreach (t in ts) { join t; };
-print(counter);
+println(counter);
 let items: [long] = [];
 let full = sem(0);
 let guard = mutex();
@@ -35,4 +35,4 @@ let p = spawn {
 let j = 0;
 while (j < 8) { wait full; j = j + 1; };
 join p;
-lock guard { print(join(items, ",")); };
+lock guard { println(join(items, ",")); };

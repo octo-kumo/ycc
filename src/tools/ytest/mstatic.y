@@ -983,7 +983,7 @@ def math_y() -> str { yc.ROOT + "/src/y/std/math.y" };
 
 def run_one(f: ([bool]) -> str) -> long {
     let ok = [false];
-    print(f(ok));
+    println(f(ok));
     if (ok[0]) { 0 } else { 1 }
 };
 
@@ -995,7 +995,7 @@ def main(what: str, av: [str]) -> long {
     if (what == "coverage") { return run_one((ok: [bool]) => coverage_report(path, ok)); };
     if (what == "unroll") {
         if (av.length > 0 && av[av.length - 1] == "--write") {
-            puts(unroll_text(math_y()));
+            print(unroll_text(math_y()));
             return 0;
         };
         return run_one((ok: [bool]) => unroll_report(path, ok));

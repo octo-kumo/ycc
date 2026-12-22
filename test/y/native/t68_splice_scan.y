@@ -3,17 +3,17 @@
    call after it, and the readline() below failed to compile with
    "undefined function 'readline'". */
 let first = readline();
-print(first!);
+println(first!);
 // A `//` inside a string literal is not a comment: the method call later
 // on the same line still splices std/str.y.
-print("http://example.com/a/b".count("/"));
+println("http://example.com/a/b".count("/"));
 // Blanks and comments may sit between the dot, the name and the paren.
 let s = "abc";
-print(s . /* dot */ upper /* paren */ ());
-print(s.
+println(s . /* dot */ upper /* paren */ ());
+println(s.
     pad_left // the width comes next
     (5, "."));
 // A trigger name inside a literal or as a plain variable is just text.
 let count = 2;
-print("s.repeat(", count, ")");
-print("ab".repeat(count));
+println("s.repeat(", count, ")");
+println("ab".repeat(count));

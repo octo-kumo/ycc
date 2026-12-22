@@ -18,4 +18,4 @@ while (n > 0) {
     n = syscall(0, f, ptr_addr(&buf[0]), 512);
     if (n > 0) { total = total + n; };
 };
-print("wc " + path + " bytes_ok=" + (total as str == a[2]) as str + "\n");
+println("wc " + path + " bytes_ok=" + (total as str == a[2]) as str + "\n");

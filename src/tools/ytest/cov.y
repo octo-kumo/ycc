@@ -11,11 +11,11 @@ def sh(cmd: str) -> Res {
     let script = process.shell("export PATH=/usr/bin:/bin; " + cmd);
     match process.capture(script, []) {
         process.Captured ok => {
-            if (len(ok.value.stderr) > 0) { eputs(from_bytes(ok.value.stderr)); };
+            if (len(ok.value.stderr) > 0) { eprint(from_bytes(ok.value.stderr)); };
             { status: ok.value.status.code, out: from_bytes(ok.value.stdout) }
         },
         process.CaptureFailed err => {
-            eputs(err.error.operation + ": " + err.error.code as str + "\n");
+            eprint(err.error.operation + ": " + err.error.code as str + "\n");
             { status: -1, out: "" }
         }
     }
@@ -64,7 +64,7 @@ def make_proj() -> long {
     fs.make_dirs(COV + "/proj");
     fs.write_text(COV + "/proj/y.toml",
                         "[package]\nname = \"proj\"\nbin = \"main.y\"\n");
-    fs.write_text(COV + "/proj/main.y", "print(\"cov\");\n");
+    fs.write_text(COV + "/proj/main.y", "println(\"cov\");\n");
     0
 };
 
@@ -77,7 +77,7 @@ def cov_corpus(argv: [str]) -> [str] {
         while (i < len(argv)) {
             // Validate the path before adding compiler arguments.
             if (!fs.exists(argv[i])) {
-                eputs("ytest: no such program: " + argv[i]);
+                eprint("ytest: no such program: " + argv[i]);
             } else {
                 out += argv[i] + " -o " + COV + "/out";
             };
@@ -145,20 +145,20 @@ def coverage(argv: [str]) -> long {
     // a directory of its own (mktemp -t honours $TMPDIR), removed at the end
     COV = trim(sh("mktemp -d -t ytest-cov.XXXXXX").out);
     if (COV == "") {
-        eputs("ytest: cannot make a scratch directory");
+        eprint("ytest: cannot make a scratch directory");
         return 1;
     };
     let build = "gcc --coverage -std=gnu99 -O1 -DYV_GC -include tools/bootstrap/gc.h -Itools/bootstrap -Isrc/c -o " + COV + "/cycc-cov bootstrap/ycc.c src/c/yv.c src/c/host.c -l:libgc.so.1 -lm";
-    print("== coverage: building the instrumented C seed ==");
+    println("== coverage: building the instrumented C seed ==");
     let b = sh(build);
     if (b.status != 0) {
-        print("build failed:");
-        print(b.out);
+        println("build failed:");
+        println(b.out);
         sh("rm -rf " + COV);
         return 1;
     };
     make_proj();
-    print("== coverage: running " + len(corpus) as str + " program(s) ==");
+    println("== coverage: running " + len(corpus) as str + " program(s) ==");
     // Reject an empty corpus rather than reporting a misleading percentage.
     let c = 0;
     while (c < len(corpus)) {
@@ -167,12 +167,12 @@ def coverage(argv: [str]) -> long {
         c = c + 1;
     };
     if (len(corpus) == 0) {
-        eputs("ytest: nothing to measure -- every corpus path was missing");
+        eprint("ytest: nothing to measure -- every corpus path was missing");
         sh("rm -rf " + COV);
         return 1;
     };
     let names = c_sources();
-    print("== coverage: gcov over " + len(names) as str + " source files ==");
+    println("== coverage: gcov over " + len(names) as str + " source files ==");
     let seen = 0;
     let sum_e = 0;
     let sum_t = 0;
@@ -183,16 +183,16 @@ def coverage(argv: [str]) -> long {
             seen = seen + 1;
             sum_e = sum_e + cv.executed;
             sum_t = sum_t + cv.total;
-            print(pad_right(cv.name, 14) + pad_left(fmt_pct(cv.pct), 7)
+            println(pad_right(cv.name, 14) + pad_left(fmt_pct(cv.pct), 7)
                 + "  " + cv.executed as str + "/" + cv.total as str);
         } else {
-            print(pad_right(cv.name, 14) + "   (no data)");
+            println(pad_right(cv.name, 14) + "   (no data)");
         };
         i = i + 1;
     };
     let whole = 0.0;
     if (sum_t > 0) { whole = 100.0 * (sum_e to float)! / (sum_t to float)!; };
-    print("coverage: " + sum_e as str + "/" + sum_t as str + " lines = "
+    println("coverage: " + sum_e as str + "/" + sum_t as str + " lines = "
         + fmt_pct(whole) + " over " + seen as str + " files");
     sh("rm -rf " + COV);
     0

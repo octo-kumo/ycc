@@ -51,10 +51,10 @@ import math;
 
 def show(label: str, v: float) -> void {
     let t = v as str;
-    print(label + " " + t + "  (" + t.length as str + " chars)");
+    println(label + " " + t + "  (" + t.length as str + " chars)");
 };
 
-print("── the six-decimal seam: 5e-7 is BELOW it, one step up is above ──");
+println("── the six-decimal seam: 5e-7 is BELOW it, one step up is above ──");
 show("4.9999999999999998e-07 ", 4.9999999999999998e-07);
 show("5e-07                   ", 5e-07);
 show("5.0000000000000008e-07  ", 5.0000000000000008e-07);
@@ -63,7 +63,7 @@ show("-4.9999999999999998e-07 ", 0.0 - 4.9999999999999998e-07);
 show("-5e-07                  ", 0.0 - 5e-07);
 show("-5.0000000000000008e-07 ", 0.0 - 5.0000000000000008e-07);
 
-print("── the rule degenerates: every float under 5e-7 is 0.000000 ──");
+println("── the rule degenerates: every float under 5e-7 is 0.000000 ──");
 show("1e-07                   ", 1e-07);
 show("1e-08                   ", 1e-08);
 show("1e-300                  ", 1e-300);
@@ -71,44 +71,44 @@ show("5e-324 least subnormal  ", 5e-324);
 show("2.2250738585072014e-308  ", 2.2250738585072014e-308);
 show("-1e-300                  ", 0.0 - 1e-300);
 
-print("── and at the top it stops being a decimal ──");
+println("── and at the top it stops being a decimal ──");
 show("1e15                    ", 1e15);
 show("1e16                    ", 1e16);
 show("1e22                    ", 1e22);
 show("12345678901234567890.0  ", 12345678901234567890.0);
 show("1.7976931348623157e308  ", 1.7976931348623157e308);
 
-print("── half rounding at .0f is half AWAY FROM ZERO, not to even ──");
+println("── half rounding at .0f is half AWAY FROM ZERO, not to even ──");
 let halves: [float] = [0.5, 1.5, 2.5, 3.5, 0.05, 0.15, 0.25, 2.4999999999999996,
                        0.0 - 0.5, 0.0 - 2.5, 0.0 - 3.5];
 let i = 0;
 while (i < len(halves)) {
     let v = halves[i];
-    print("  " + f"{v:.6f}" + "  ->  .0f " + f"{v:.0f}" + "   .1f " + f"{v:.1f}"
+    println("  " + f"{v:.6f}" + "  ->  .0f " + f"{v:.0f}" + "   .1f " + f"{v:.1f}"
         + "   .2f " + f"{v:.2f}");
     i = i + 1
 };
 
-print("── the sign of a zero survives into the text ──");
+println("── the sign of a zero survives into the text ──");
 // -0.0, which no literal spells: 0.0 - 0.0 is +0.0 by IEEE, so it is built by
 // multiplying. Getting this wrong is how the line above was wrong first.
 let nz: float = 0.0 * (0.0 - 1.0);
-print("  bits                 " + math.fbits(nz) as str);
-print("  as str               " + nz as str);
-print("  f\"{nz}\"                " + f"{nz}");
-print("  f\"{nz:.6f}\"            " + f"{nz:.6f}");
-print("  f\"{nz:.1f}\"            " + f"{nz:.1f}");
-print("  f\"{nz:.0f}\"            " + f"{nz:.0f}");
-print("  f\"{nz:e}\"              " + f"{nz:e}");
-print("  and +0.0 for contrast " + 0.0 as str + "  " + f"{0.0:.0f}");
-print("  f\"{nz}\" == nz as str   " + (f"{nz}" == nz as str));
+println("  bits                 " + math.fbits(nz) as str);
+println("  as str               " + nz as str);
+println("  f\"{nz}\"                " + f"{nz}");
+println("  f\"{nz:.6f}\"            " + f"{nz:.6f}");
+println("  f\"{nz:.1f}\"            " + f"{nz:.1f}");
+println("  f\"{nz:.0f}\"            " + f"{nz:.0f}");
+println("  f\"{nz:e}\"              " + f"{nz:e}");
+println("  and +0.0 for contrast " + 0.0 as str + "  " + f"{0.0:.0f}");
+println("  f\"{nz}\" == nz as str   " + (f"{nz}" == nz as str));
 
-print("── the manual's own examples ──");
-print("  f\"{2.5}\"                 " + f"{2.5}");
-print("  f\"{0.125:.2f}\"           " + f"{0.125:.2f}");
-print("  f\"{0.1:.20f}\"            " + f"{0.1:.20f}");
+println("── the manual's own examples ──");
+println("  f\"{2.5}\"                 " + f"{2.5}");
+println("  f\"{0.125:.2f}\"           " + f"{0.125:.2f}");
+println("  f\"{0.1:.20f}\"            " + f"{0.1:.20f}");
 
-print("── a field with no spec IS as str ──");
+println("── a field with no spec IS as str ──");
 let same = 0;
 let vs: [float] = [0.0, 0.0 * (0.0 - 1.0), 1.0, 0.0 - 1.0, 2.5, 0.1, 1.0 / 3.0,
                    5e-324, 1e-300, 5e-07, 5.0000000000000008e-07, 1e16, 1e22,
@@ -119,8 +119,8 @@ while (i < len(vs)) {
     if (f"{v}" == v as str) {
         same = same + 1
     } else {
-        print("  DIFFER at " + f"{v:.6f}" + ": " + f"{v}" + " vs " + v as str)
+        println("  DIFFER at " + f"{v:.6f}" + ": " + f"{v}" + " vs " + v as str)
     };
     i = i + 1
 };
-print("  f\"{x}\" == x as str on " + same as str + " of " + len(vs) as str);
+println("  f\"{x}\" == x as str on " + same as str + " of " + len(vs) as str);

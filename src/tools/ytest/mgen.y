@@ -29,7 +29,7 @@ type Writer = { lines: [str] };
 
 /** Stop the generator: a table it cannot read is a routine it must not write. */
 def die(m: str) {
-    eputs("math-gen: " + m + "\n");
+    eprint("math-gen: " + m + "\n");
     exit(2);
 };
 

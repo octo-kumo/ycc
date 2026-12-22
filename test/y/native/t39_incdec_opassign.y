@@ -9,13 +9,13 @@ x++;
 ++x;
 x--;
 --x;
-print(x);
+println(x);
 let y = x++;
-print(y);
-print(x);
+println(y);
+println(x);
 let z = ++x;
-print(z);
-print(x);
+println(z);
+println(x);
 
 // the op= family
 let n = 100;
@@ -24,12 +24,12 @@ n -= 3;
 n *= 2;
 n /= 4;
 n %= 7;
-print(n);
+println(n);
 
 // strings concatenate (value semantics: the binding moves)
 let s = "ab";
 s += "cd";
-print(s);
+println(s);
 
 // exactly once: the index of a place runs ONE time
 let calls = 0;
@@ -39,11 +39,11 @@ def idx() -> long {
 };
 let a = [0, 0, 0, 0, 0];
 a[idx()] += 7;
-print(a[2]);
-print(calls);
+println(a[2]);
+println(calls);
 a[idx()]++;
-print(a[2]);
-print(calls);
+println(a[2]);
+println(calls);
 
 // nested places: base and index each run once
 let calls2 = 0;
@@ -58,22 +58,22 @@ def g2f() -> long {
 };
 let mm = [[0, 0], [0, 0]];
 mm[f2()][g2f()] += 5;
-print(mm[0][1]);
-print(calls2);
-print(g2c);
+println(mm[0][1]);
+println(calls2);
+println(g2c);
 mm[f2()][g2f()]++;
-print(mm[0][1]);
-print(calls2);
-print(g2c);
+println(mm[0][1]);
+println(calls2);
+println(g2c);
 
 // through record fields and nested records
 let rec = { v: [7], n: 1 };
 rec.n += 2;
-print(rec.n);
+println(rec.n);
 rec.v[0] += 1;
-print(rec.v[0]);
+println(rec.v[0]);
 let deep = { a: { b: 5 } };
 deep.a.b++;
-print(deep.a.b);
+println(deep.a.b);
 --deep.a.b;
-print(deep.a.b);
+println(deep.a.b);

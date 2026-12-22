@@ -16,4 +16,4 @@ def mul(n: long) -> float {
     for i in 0..n * n { t = t + c[i]; };
     t
 };
-print(mul(350));
+println(mul(350));

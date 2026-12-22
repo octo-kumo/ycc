@@ -18,10 +18,10 @@ import zlib;
 // survived, then exit 7.
 let SRC = "import env;\n" +
     "def main(av: [str]) -> long {\n" +
-    "    print(\"argc=\" + av.length as str + \" argv0=\" + av[0]);\n" +
+    "    println(\"argc=\" + av.length as str + \" argv0=\" + av[0]);\n" +
     "    let e = env.get(\"YTEST_PACK_ENV\");\n" +
-    "    if (e == none) { print(\" no-env\"); } else { print(\" env=\" + e!); };\n" +
-    "    print(\"\\n\");\n" +
+    "    if (e == none) { println(\" no-env\"); } else { println(\" env=\" + e!); };\n" +
+    "    println(\"\\n\");\n" +
     "    exit(7);\n" +
     "    0\n" +
     "};\n" +

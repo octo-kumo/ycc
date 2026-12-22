@@ -352,7 +352,7 @@ def meta_compile_gen() -> [byte] {
                 if (diagnostic_json) {
                     let pos = origin_position(go, e.line);
                     diagnostic_json_line(e.code, "error", e.msg, pos.file, pos.line, e.col);
-                } else { eputs(at + ": error: " + e.msg + "\n"); };
+                } else { eprint(at + ": error: " + e.msg + "\n"); };
             };
         };
         meta.mg_set(true);
@@ -365,7 +365,7 @@ def meta_compile_gen() -> [byte] {
     res_arch = saved_arch;
     meta.mg_set(true);
     if (!ab.ok) {
-        eputs("error: the meta generator does not assemble: " + ab.error + "\n");
+        eprint("error: the meta generator does not assemble: " + ab.error + "\n");
         exit(1);
     };
     ab.bytes
@@ -783,7 +783,7 @@ def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods
                 };
                 foreach (item in spec.items) {
                     res_imports.bindings += { owner: fid, target: target, module: name,
-                        member: item.member, local: item.local, alias: spec.alias, method_only: false,
+                        member: item.member, local: item.local, alias: spec.alias,
                         line: at, col: item.col, member_col: item.member_col, file: lf, source_line: ln };
                 };
                 if (depth == 0 && !res_in_std && !flat && !selected) {
@@ -859,7 +859,7 @@ def embed_decl(trimmed: str, base_dir: str) -> str {
         path_part = trim(path_part[:len(path_part) - 1]);
     }
     if (len(path_part) < 2 || path_part[len(path_part) - 1:] != "\"") {
-        eputs("error: malformed embed (embed NAME from \"path\";): " + trimmed + "\n");
+        eprint("error: malformed embed (embed NAME from \"path\";): " + trimmed + "\n");
         exit(1);
     }
     let path = path_part[1:len(path_part) - 1];
@@ -867,7 +867,7 @@ def embed_decl(trimmed: str, base_dir: str) -> str {
     if (path[:1] == "/") { full = norm_path(path); }
     let data = io.text_option(fs.read_text(full));
     if (data == none) {
-        eputs("error: cannot embed '" + path + "' (resolved to '" + full + "')\n");
+        eprint("error: cannot embed '" + path + "' (resolved to '" + full + "')\n");
         exit(1);
     }
     "const " + name + " = " + quote_text(unwrap(data)) + ";"
@@ -1543,7 +1543,7 @@ def check_os_call_names(blks: [PBlk], which: str) -> [PBlk] {
             if (labels[k] == e) { found = true; };
         };
         if (!found) {
-            eputs("error: os_call_names lists '" + e
+            eprint("error: os_call_names lists '" + e
             + "', which the arch lines do not define ("
             + (if (which == "win") { "src/y/arch/wsys.s, wproc.s, wnet.s, wcon.s" } else if (which == "kernel") { "src/y/arch/prelude.s, kernel.s" } else { "src/y/arch/prelude.s" })
             + ")\n");
@@ -1839,7 +1839,7 @@ def arch_src(name: str) -> str {
         i = i + 1;
     };
     if (!found) {
-        eputs("error: the arch runtime '" + name + ".s': not in this compiler's std pack, and no src/y/arch/" + name + ".s beside it or in the working directory\n");
+        eprint("error: the arch runtime '" + name + ".s': not in this compiler's std pack, and no src/y/arch/" + name + ".s beside it or in the working directory\n");
         exit(1);
     };
     out
@@ -3026,7 +3026,7 @@ def native_scan(node: Node, names: [str], defs: [FnDef], mode: long, deep: bool)
         // for raw stores and user-defined conversions.
         if k == K.call {
             let callee = (node as Call).callee;
-            if callee.k != K.id || !((callee as Leaf).v in ["len", "print"]) { names += "*" }
+            if callee.k != K.id || ((callee as Leaf).v != "len" && !parser.output_name((callee as Leaf).v)) { names += "*" }
         } else if k == K.store || k == K.convert { names += "*" }
 
         if (k == K.assign) { let a = node as Assign; names += a.name; }
@@ -4115,7 +4115,7 @@ def save_defer_call(st: EmitSt, call: Call) -> EmitSt {
         let i = len(call.order) == 0 ? j : call.order[j];
         let arg = args[i];
         if (arg.k == K.str || arg.k == K.num || arg.k == K.bool) { continue; };
-        if (callee.k == K.id && (callee as Leaf).v == "print" && arg.k == K.bin
+        if (callee.k == K.id && parser.output_name((callee as Leaf).v) && arg.k == K.bin
             && arg.line == call.line && arg.col == call.col && (arg as Bin).r.k == K.cast) {
             let saved = save_print_args(st, arg, base);
             st = saved.st;
@@ -5664,15 +5664,18 @@ def gen_method(st: EmitSt, node: Call) -> EmitSt {
     }
 };
 
-def gen_print(st: EmitSt, node: Call) -> EmitSt {
+def gen_print(st: EmitSt, node: Call, name: str) -> EmitSt {
     let args: [Node] = node.args;
     let t = infer(st, args[0]);
-    if (t.k == K.trec || t.k == K.tfunc || t.k == K.tarr || t.k == K.tarrfix ||
+    // Only println has dedicated newline-terminated scalar helpers.
+    if (name != "println" || t.k == K.trec || t.k == K.tfunc || t.k == K.tarr || t.k == K.tarrfix ||
         t.k == K.topt || t.k == K.tmap || t.k == K.tunion || types.unsigned_word(t)) {
         st = gen(st, args[0]);
         st = t.k == K.tfunc ? gen_str_const(st, "<function " + types.tstr(t) + ">") :
             gen_root_tostr_rax(st, t);
-        st = gen_helper1(st, "y_print_hstr");
+        let dest = name == "println" ? "y_print_hstr" : name == "print" ? "y_put_hstr" : "y_eput_hstr";
+        st = gen_helper1(st, dest);
+        if (name == "eprintln") { st = gen_helper1(gen_str_const(st, "\n"), dest); };
         emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
     } else { gen_print_scalar(st, args[0], t) }
 };
@@ -5686,7 +5689,7 @@ def gen_print_scalar(st: EmitSt, arg: Node, t: Type) -> EmitSt {
         emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
     } else if (t.k == K.tstr) {
         if (arg.k == K.str) {
-            // print("literal"): one helper call writes the literal's own bytes
+            // println("literal"): one helper call writes the literal's own bytes
             // and the newline, so a program that only prints literals links
             // y_print_lit and not the string helpers. gen(st, arg) already put
             // the length HEADER in %rax; its bytes start eight bytes in.
@@ -6811,7 +6814,7 @@ def alias_of(t: Type) -> Type {
 // Two types with one descriptor label: stop (a 64-bit hash collision;
 // the program cannot be linked with this compiler).
 def ty_collision(lbl: str, form: str) -> void {
-    eputs("ycc: two record types hash to " + lbl + " (" + form + "); cannot link this program\n");
+    eprint("ycc: two record types hash to " + lbl + " (" + form + "); cannot link this program\n");
     exit(1);
 };
 
@@ -9397,44 +9400,6 @@ def gen_split(st: EmitSt, node: Call) -> EmitSt {
     gen_runtime_call(st, "y_str_split", 16)
 };
 
-def gen_puts(st: EmitSt, node: Call) -> EmitSt {
-    // puts(v): write the value WITHOUT trailing newline (C semantics:
-    // fputs + flush). Like print but no newline; returns nothing (void).
-    let pargs: [Node] = node.args;
-    let pa = pargs[0];
-    st = gen(st, pa);
-    let t = infer(st, pa);
-    if (t.k == K.tbool) {
-        st = gen_helper1(st, "y_put_bool");
-        emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
-    } else if (t.k == K.tstr) {
-        st = gen_helper1(st, "y_put_hstr");
-        emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
-    } else {
-        st = gen_helper1(st, "y_put_long");
-        emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
-    }
-};
-
-def gen_eputs(st: EmitSt, node: Call) -> EmitSt {
-    // eputs(v): like puts, but on fd 2. Diagnostic output (`--time`) must
-    // never land in stdout (where `-S` assembly and program output live).
-    let pargs: [Node] = node.args;
-    let pa = pargs[0];
-    st = gen(st, pa);
-    let t = infer(st, pa);
-    if (t.k == K.tbool) {
-        st = gen_helper1(st, "y_eput_bool");
-        emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
-    } else if (t.k == K.tstr) {
-        st = gen_helper1(st, "y_eput_hstr");
-        emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
-    } else {
-        st = gen_helper1(st, "y_eput_long");
-        emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
-    }
-};
-
 def gen_clock_us(st: EmitSt, node: Call) -> EmitSt {
     // clock_us() -> long (monotonic microseconds, via clock_gettime).
     emit_insn(st, insn.F_CALL_L, lbl_new("y_clock_us"), 0, 0, 0, 0, 0, 0)
@@ -9638,7 +9603,7 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
             let cn: str = e;
             // Capture types come from the creation site (the enclosing env
             // knows them); without one the emitter would pick long for a
-            // captured string in print/puts and in `+`.
+            // captured string in print/println and in `+`.
             let ct: Type = type_node({ k: K.tnone });
             if (c < len(captypes)) {
                 ct = captypes[c];
@@ -10058,7 +10023,7 @@ def externs_none() -> Externs {
 def std_unit_src(name: str) -> str {
     let src = std_lib_src(name);
     if (len(src) == 0) {
-        eputs("error: std module '" + name + "': not in this compiler's std pack, and no src/y/std/" + name + ".y beside it or in the working directory\n");
+        eprint("error: std module '" + name + "': not in this compiler's std pack, and no src/y/std/" + name + ".y beside it or in the working directory\n");
         exit(1);
     };
     src
@@ -10331,7 +10296,7 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
     let public: [str] = [];
     let raw = std_drop_exports(std_text(std_unit_src(name)), public);
     if (meta.mg_on && index_of(raw, "#{") >= 0) {
-        eputs("error: " + path + ": a meta block cannot appear in a std source: std units are compiled from their own text after the program's own pass, so a block there has no generator to run in\n");
+        eprint("error: " + path + ": a meta block cannot appear in a std source: std units are compiled from their own text after the program's own pass, so a block there has no generator to run in\n");
         exit(1);
     };
     let nolines: [long] = [];
@@ -10360,7 +10325,7 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
     let r = compile_unit(ast, imports, { files: [path], nuser: 1, file: nolines, line: nolines, mods: mods, scope: scope }, true, 0, name, std_unit_base(name), xt, ogen);
     if (!r.ok) {
         r.errors.foreach((e) => {
-            eputs("ycc: internal error: " + path + ":" + e.line as str + ":" + e.col as str + ": " + e.msg + "\n");
+            eprint("ycc: internal error: " + path + ":" + e.line as str + ":" + e.col as str + ": " + e.msg + "\n");
         });
         exit(1);
     }
@@ -10562,9 +10527,9 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     };
     pr = phase_end(times, "typecheck", pt, ph);
     times = pr.times; pt = pr.t; ph = pr.h;
-    // Internal numeric signatures are trusted bindings, like pack externs.
+    // Internal builtin signatures are trusted bindings, like pack externs.
     // They are added only after validating every user-supplied declaration.
-    if len(types.numeric_definitions()) > 0 { ast3.stmts = types.numeric_definitions() + ast3.stmts }
+    if len(types.builtin_definitions()) > 0 { ast3.stmts = types.builtin_definitions() + ast3.stmts }
     // collect every named def (top-level, nested, let-bound)
     let defs = collect_from_block(ast3.stmts, []);
     // A def that replaces another file's goes first: the checker's errors
@@ -11095,7 +11060,7 @@ def dup_y_label(deps: [Unit], prog: Unit) -> void {
                     if (g.sec > 0) {
                         let f = g.sec - 1;
                         let first: str = if (f < nu) { deps[f].name } else { prog.name };
-                        eputs("error: duplicate y_ name '" + lb + "': '" + first + "' and '" + u.name + "' both define it -- a y_ name is a fixed label generated code calls by, not a name in a namespace, so only one body could be linked; rename one\n");
+                        eprint("error: duplicate y_ name '" + lb + "': '" + first + "' and '" + u.name + "' both define it -- a y_ name is a fixed label generated code calls by, not a name in a namespace, so only one body could be linked; rename one\n");
                         exit(1);
                     } else {
                         m = (asm.labmap_put(m, lb, i + 1, 0)).map;
@@ -11592,7 +11557,7 @@ def link_units(std: [Unit], deps: [Unit], prog: Unit, gcmode: long, seal_key: lo
     };
     // the kept prelude blocks, as items
     if (target_is_windows() && hard.enabled(hard.PIE | hard.HEAP) && "y_w_fork" in ps.bnames) {
-        eputs("ycc: fork() on Windows requires fixed image addresses and an unguarded, fixed heap. Use --harden=standard,-pie or process.spawn\n");
+        eprint("ycc: fork() on Windows requires fixed image addresses and an unguarded, fixed heap. Use --harden=standard,-pie or process.spawn\n");
         exit(1);
     }
     hard.set_shadow_stack(!thr && seal_key == 0 && !obf.on());
@@ -11785,7 +11750,7 @@ def link_text(parts: [LinkPart]) -> str {
 // ── the std pack and package objects ──────────────────────────────────
 
 def pack_version() -> str {
-    "ycc-std-pack 14\n"
+    "ycc-std-pack 15\n"
 };
 
 def pack_put(out: [str], s: str) -> [str] {
@@ -12044,7 +12009,7 @@ def tcode_go(out: [str], t: Type) -> [str] {
         out
     }
     else {
-        eputs("ycc: internal error: no code for type kind " + ktag(k) + "\n");
+        eprint("ycc: internal error: no code for type kind " + ktag(k) + "\n");
         exit(1);
         out
     }
@@ -13082,7 +13047,10 @@ def std_generic_pack(name: str) -> str {
     let out: [str] = [];
     out = pack_put(out, len(ts) as str);
     foreach (t in ts) {
+        // Generic bodies are relocated to their use site. Keep statement
+        // boundaries independently of their diagnostic coordinates.
         out = pack_put(out, t.t as str);
+        out = pack_put(out, t.newline ? "1" : "0");
         out = pack_put(out, t.v);
     };
     join(out, "")
@@ -13102,8 +13070,9 @@ def std_generic_tokens(name: str) -> [Tok] {
                 let ts: [Tok] = [];
                 for j in 0..count {
                     let kind = pack_num(c);
+                    let newline = pack_num(c) != 0;
                     let v = pack_get(c);
-                    ts += { t: kind, v: v, line: 1, col: 1, off: 0, end: 0 };
+                    ts += { t: kind, v: v, line: 1, col: 1, off: 0, end: 0, newline: newline };
                 };
                 return ts;
             };
@@ -13482,8 +13451,8 @@ def unit_iface(u: Unit) -> str {
 // ── entry points ───────────────────────────────────────────────────────
 
 // Include methods even from a transitive dependency: a visible factory can
-// return one of its types. Methods cannot be referenced by a free name,
-// and the checker still requires a direct import for an extension.
+// return one of its types. Module qualification and extension lookup
+// still require their respective imports.
 def unit_qualified(u: Unit, direct: bool, ext: [Sym], fx: [str], dfl: [Dfl]) -> void {
     let ufx = unit_fx_of(u);
     for i in 0..len(u.exports) {
@@ -13782,7 +13751,7 @@ def gen_map_get(st: EmitSt, node: Index, mode: str) -> EmitSt {
         // message -- the checker has already said this read is V, not V?.
         let msg: Node = n_bin("+", n_bin("+", n_str("runtime error: no entry '", ln, cl), n_id(t + "k", ln, cl), ln, cl), n_str("' in this map\n", ln, cl), ln, cl);
         let miss: [Node] = [];
-        miss += n_call1("eputs", msg, ln, cl);
+        miss += n_call1("eprint", msg, ln, cl);
         miss += n_call1("exit", n_num("1", ln, cl), ln, cl);
         let hit: [Node] = [];
         hit += n_num("0", ln, cl);
@@ -13863,6 +13832,6 @@ export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_packag
     tcode_list, tdecode_list, gen_is_some, gen_mod, gen_named_special, gen_range, gen_some, gen_typeof,
     obj_lists, pack_exports, pack_get_defaults, std_lib_index, std_resolve, tdecode_special,
     gen_clock_us, gen_opt_val, gen_ord, gen_split, gen_trim, obj_fields, pack_bodies, pack_defaults,
-    gen_chr, gen_eputs, gen_fmt, gen_map_find, gen_prepend, pack_strss, gen_byte_at, gen_map_note,
-    gen_puts, gen_sleep, gen_exit, gen_argv };
+    gen_chr, gen_fmt, gen_map_find, gen_prepend, pack_strss, gen_byte_at, gen_map_note,
+    gen_sleep, gen_exit, gen_argv };
 export { ir_refs, pack_ir, pack_version, pack_word, unpack_body, unpack_word, word_w };

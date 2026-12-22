@@ -19,7 +19,7 @@ def lit(s: str) -> str {
 };
 def three(n: long) -> str {
     let out = "";
-    for i in 0..n { out += "print(" + i as str + ");\n"; };
+    for i in 0..n { out += "println(" + i as str + ");\n"; };
     out
 };
 def outer(k: long) -> str {
@@ -31,5 +31,5 @@ def outer(k: long) -> str {
 let text = #{ lit("a\nb") }#;
 // and a nested block is DATA: its text is a value the outer block uses
 let more = #{ lit(outer(2)) }#;
-print(text); // expect-warning: a top-level statement runs once in the meta generator and once in the program, so with a meta block in the file it must be a declaration (a def, type, const or let) -- keep a top-level let initializer pure
-print(more); // expect-warning: a top-level statement runs once in the meta generator and once in the program, so with a meta block in the file it must be a declaration (a def, type, const or let) -- keep a top-level let initializer pure
+println(text); // expect-warning: a top-level statement runs once in the meta generator and once in the program, so with a meta block in the file it must be a declaration (a def, type, const or let) -- keep a top-level let initializer pure
+println(more); // expect-warning: a top-level statement runs once in the meta generator and once in the program, so with a meta block in the file it must be a declaration (a def, type, const or let) -- keep a top-level let initializer pure

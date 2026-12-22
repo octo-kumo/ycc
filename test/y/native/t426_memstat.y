@@ -2,7 +2,7 @@
 import memstat;
 
 def check(name: str, ok: bool) -> void {
-    puts(name + ": " + (if (ok) { "ok" } else { "FAIL" }) + "\n");
+    print(name + ": " + (if (ok) { "ok" } else { "FAIL" }) + "\n");
 };
 
 let before = memstat.census();
@@ -28,4 +28,4 @@ check("since", memstat.since_gc() >= 0);
 let rep = memstat.report();
 check("report", rep.starts_with("heap: ") && rep.contains("blocks: "));
 check("rss", memstat.rss_kb() != 0);
-puts((len(keep) + len(big)) as str + "\n");
+print((len(keep) + len(big)) as str + "\n");

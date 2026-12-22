@@ -9,6 +9,6 @@ import echo from "../../../../test/gui/input.y";
 
 region {
     let w = gui.open("w111 input", 320, 200);
-    if (w == none) { print("no window"); exit(1); };
+    if (w == none) { println("no window"); exit(1); };
     echo.trace(w!);
 };

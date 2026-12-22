@@ -75,21 +75,21 @@ def yes(w: long, mask: long, name: str) -> str {
 };
 
 def show() -> void {
-    puts("speed 38400 baud; rows " + rows() as str + "; columns " + cols() as str + ";\n");
-    puts("min = " + tm[17 + 6] as str + "; time = " + tm[17 + 5] as str + ";\n");
+    print("speed 38400 baud; rows " + rows() as str + "; columns " + cols() as str + ";\n");
+    print("min = " + tm[17 + 6] as str + "; time = " + tm[17 + 5] as str + ";\n");
     let s = yes(12, 1, "isig") + yes(12, 2, "icanon") + yes(12, 8, "echo") + yes(12, 16, "echoe") + yes(12, 32, "echok");
     s += yes(0, 256, "icrnl") + yes(0, 1024, "ixon") + yes(4, 1, "opost") + yes(4, 4, "onlcr");
-    puts(s + "\n");
+    print(s + "\n");
 };
 
 def num(a: [str], i: long) -> long {
     if (i >= len(a)) {
-        puts("stty: missing number\n");
+        print("stty: missing number\n");
         exit(1);
     };
     let v = a[i] to long;
     if (v == none) {
-        puts("stty: bad number: " + a[i] + "\n");
+        print("stty: bad number: " + a[i] + "\n");
         exit(1);
     };
     v!
@@ -97,7 +97,7 @@ def num(a: [str], i: long) -> long {
 
 let a = argv();
 if (syscall(16, 0, TCGETS, ptr_addr(&tm[0])) < 0) {
-    puts("stty: not a terminal\n");
+    print("stty: not a terminal\n");
     exit(1);
 };
 syscall(16, 0, TIOCGWINSZ, ptr_addr(&ws[0]));
@@ -107,7 +107,7 @@ let shown = len(a) == 1;
 while (i < len(a)) {
     let w = a[i];
     if (w == "-a") { shown = true; }
-    else if (w == "size") { puts(rows() as str + " " + cols() as str + "\n"); }
+    else if (w == "size") { print(rows() as str + " " + cols() as str + "\n"); }
     else if (w == "rows") { i = i + 1; put_size(num(a, i), cols()); size_changed = true; }
     else if (w == "cols" || w == "columns") { i = i + 1; put_size(rows(), num(a, i)); size_changed = true; }
     else if (w == "min") { i = i + 1; tm[17 + 6] = (num(a, i) & 255) as byte; }
@@ -128,7 +128,7 @@ while (i < len(a)) {
     else if (w == "onlcr") { flag(4, 4, true); }
     else if (w == "-onlcr") { flag(4, 4, false); }
     else {
-        puts("stty: unknown argument: " + w + "\n");
+        print("stty: unknown argument: " + w + "\n");
         exit(1);
     };
     i = i + 1;

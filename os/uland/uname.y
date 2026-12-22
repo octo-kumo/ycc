@@ -3,7 +3,7 @@ import ulib;
 let a = argv();
 let u = ulib.uname();
 if (len(a) > 1 && a[1] == "-a") {
-    puts(join(u, " ") + "\n");
+    print(join(u, " ") + "\n");
 } else {
-    puts(u[0] + "\n");
+    print(u[0] + "\n");
 };

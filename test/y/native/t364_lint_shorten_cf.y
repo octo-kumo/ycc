@@ -2,7 +2,7 @@
 def a(c: bool) -> long {
     if (c) { // expect-warning: the 'if' branch is empty; invert the condition and drop the arm
     } else {
-        print(1);
+        println(1);
     };
     if (c) { // expect-warning: the 'if' branch is empty; invert the condition and drop the arm
     };
@@ -44,21 +44,21 @@ def e2(c: bool) -> bool {
 def g(c: bool, x: long) -> long {
     while (true) {
         if (!c) { break; }; // expect-warning: 'while (true)' with a leading 'break' guard can test the guard instead
-        print(x);
+        println(x);
         break;
     };
     x
 };
 def main() -> long {
-    print(a(true));
-    print(both(true));
-    print(len(b("a", true)));
-    print(cc(true, 0));
-    print(d(true));
-    print(d2(true));
-    print(e(true));
-    print(e2(true));
-    print(g(true, 0));
+    println(a(true));
+    println(both(true));
+    println(len(b("a", true)));
+    println(cc(true, 0));
+    println(d(true));
+    println(d2(true));
+    println(e(true));
+    println(e2(true));
+    println(g(true, 0));
     0
 };
 exit(main());

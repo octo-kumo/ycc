@@ -57,13 +57,13 @@ let GROUP = "";
 def group(name: str) -> void { GROUP = name };
 def mark() -> long { CHECKS };
 
-def note(s: str) -> void { puts("        " + s + "\n") };
+def note(s: str) -> void { print("        " + s + "\n") };
 
 def ok(cond: bool, what: str) -> void {
     CHECKS = CHECKS + 1;
     if (!cond) {
         FAILED = FAILED + 1;
-        puts("  FAIL [" + GROUP + "] " + what)
+        print("  FAIL [" + GROUP + "] " + what)
     }
 };
 
@@ -71,10 +71,10 @@ def eq_long(got: long, want: long, what: str) -> void {
     CHECKS = CHECKS + 1;
     if (got != want) {
         FAILED = FAILED + 1;
-        puts("  FAIL [" + GROUP + "] " + what);
-        puts("        got  " + got as str);
-        puts("        want " + want as str);
-        puts("        text [" + buf.text() + "]");
+        print("  FAIL [" + GROUP + "] " + what);
+        print("        got  " + got as str);
+        print("        want " + want as str);
+        print("        text [" + buf.text() + "]");
     }
 };
 
@@ -82,9 +82,9 @@ def eq_str(got: str, want: str, what: str) -> void {
     CHECKS = CHECKS + 1;
     if (got != want) {
         FAILED = FAILED + 1;
-        puts("  FAIL [" + GROUP + "] " + what);
-        puts("        got  [" + got + "]");
-        puts("        want [" + want + "]");
+        print("  FAIL [" + GROUP + "] " + what);
+        print("        got  [" + got + "]");
+        print("        want [" + want + "]");
     }
 };
 
@@ -610,7 +610,7 @@ def invariants(where: str) -> void {
     CHECKS = CHECKS + 1;
     if (!good) {
         FAILED = FAILED + 1;
-        puts("  FAIL [" + GROUP + "] " + where + ": an invariant is broken")
+        print("  FAIL [" + GROUP + "] " + where + ": an invariant is broken")
     }
 };
 
@@ -1229,7 +1229,7 @@ def run(seed: long, self: str) -> long {
     SELF = self;
     CHECKS = 0;
     FAILED = 0;
-    puts("property checks -- seven groups, no reference file involved\n");
+    print("property checks -- seven groups, no reference file involved\n");
     note("seed " + seed as str);
     // The wording is deliberate: it must NOT contain the trap text itself.
     // A harness greps the whole output for that string, so a note explaining that
@@ -1237,7 +1237,7 @@ def run(seed: long, self: str) -> long {
     // run in which every check passed.
     note("an index trap prints its message on STDOUT, so it would show up here");
     note("as a MISSING line rather than an error; surviving is part of the check\n");
-    puts("");
+    print("");
     let t0 = p_undo();
     let t1 = p_substitute();
     let t2 = p_boundary();
@@ -1245,20 +1245,20 @@ def run(seed: long, self: str) -> long {
     let t4 = p_viewport();
     let t5 = p_utf8();
     let t6 = p_missing();
-    puts("\n");
-    puts("  (a) undo invariant                    " + t0 as str + " checks\n");
-    puts("  (b) substitute correctness            " + t1 as str + " checks\n");
-    puts("  (c) boundary safety                   " + t2 as str + " checks\n");
-    puts("  (d) independent model                  " + t3 as str + " checks\n");
-    puts("  (e) viewport minimality               " + t4 as str + " checks\n");
-    puts("  (f) utf-8 column algebra              " + t5 as str + " checks\n");
-    puts("  (g) input file error path             " + t6 as str + " checks");
-    puts("");
+    print("\n");
+    print("  (a) undo invariant                    " + t0 as str + " checks\n");
+    print("  (b) substitute correctness            " + t1 as str + " checks\n");
+    print("  (c) boundary safety                   " + t2 as str + " checks\n");
+    print("  (d) independent model                  " + t3 as str + " checks\n");
+    print("  (e) viewport minimality               " + t4 as str + " checks\n");
+    print("  (f) utf-8 column algebra              " + t5 as str + " checks\n");
+    print("  (g) input file error path             " + t6 as str + " checks");
+    print("");
     if (FAILED == 0) {
-        puts("\n== " + CHECKS as str + " checks, " + CHECKS as str + " ok, 0 failed ==\n");
+        print("\n== " + CHECKS as str + " checks, " + CHECKS as str + " ok, 0 failed ==\n");
         return 0
     };
-    puts("\n== " + CHECKS as str + " checks, " + FAILED as str + " FAILED ==\n");
+    print("\n== " + CHECKS as str + " checks, " + FAILED as str + " FAILED ==\n");
     1
 };
 

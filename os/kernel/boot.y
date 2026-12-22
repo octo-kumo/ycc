@@ -68,7 +68,7 @@ kernel.init();
 kernel.sched_init(kernel.vm_current(), kernel.kernel_stack_top());
 
 if (kernel.mb_mod_count() < 1) {
-    print("boot: no filesystem module (pass -initrd <os.fs>)\n");
+    println("boot: no filesystem module (pass -initrd <os.fs>)\n");
     kernel.kexit(2);
 };
 let ok = yfs.yfs_init(kernel.mb_mod_start(0));
@@ -81,7 +81,7 @@ if (ino < 0) {
     ino = yfs.yfs_lookup_path("/sh");
 };
 if (!ok || ino < 0) {
-    print("boot: the module is not a YFS1 image with /bin/init or /sh in it\n");
+    println("boot: the module is not a YFS1 image with /bin/init or /sh in it\n");
     kernel.kexit(3);
 };
 
@@ -89,7 +89,7 @@ let dir = kernel.vm_new_dir();
 kernel.vm_switch(dir);
 let entry = kernel.kexec_load(dir, ino);
 if (entry == 0) {
-    print("boot: /" + first + " is not a loadable program\n");
+    println("boot: /" + first + " is not a loadable program\n");
     kernel.kexit(4);
 };
 let sp = elf.elf_setup_stack([first]);

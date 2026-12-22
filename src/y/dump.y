@@ -90,11 +90,11 @@ def dump_token_kind(t: long) -> str {
 // parser does not see them), f-strings have become their pieces, and a
 // malformed literal is a `ferr` token carrying the diagnostic.
 def dump_tokens(toks: [Tok]) -> void {
-    puts("# stage: tokens (after meta expansion and import splicing)\n");
-    puts("# line:col  kind    value\n");
+    print("# stage: tokens (after meta expansion and import splicing)\n");
+    print("# line:col  kind    value\n");
     toks.foreach((t) => {
         let val = if (t.t == K.eof) { "<eof>" } else { dump_quote(t.v) };
-        puts(t.line as str + ":" + t.col as str + "  " +
+        print(t.line as str + ":" + t.col as str + "  " +
             dump_pad_right(dump_token_kind(t.t), 7) + " " + val + "\n");
     });
 };
@@ -420,11 +420,11 @@ def dump_node(n: Node, pre: str, last: bool, role: str, out: [str]) -> void {
 
 def dump_ast_go(ast: Block, renamed: bool) -> void {
     if (renamed) {
-        puts("# stage: renamed AST (after strip_ns and rename.rename_program_x)\n");
-        puts("# positions are line:col in the spliced source; every binding has a unique $N name\n");
+        print("# stage: renamed AST (after strip_ns and rename.rename_program_x)\n");
+        print("# positions are line:col in the spliced source; every binding has a unique $N name\n");
     } else {
-        puts("# stage: AST (after meta expansion, import splicing and parsing)\n");
-        puts("# positions are line:col in the spliced source; names are source names\n");
+        print("# stage: AST (after meta expansion, import splicing and parsing)\n");
+        print("# positions are line:col in the spliced source; names are source names\n");
     };
     let out: [str] = [];
     out += "Block " + len(ast.stmts) as str + " statement(s)";
@@ -432,7 +432,7 @@ def dump_ast_go(ast: Block, renamed: bool) -> void {
     for i in 0..len(ast.stmts) {
         dump_node(ast.stmts[i], pre, i == len(ast.stmts) - 1, "", out);
     };
-    puts(join(out, "\n") + "\n");
+    print(join(out, "\n") + "\n");
 };
 
 def dump_ast(ast: Block) -> void {
@@ -583,12 +583,12 @@ def dump_types_walk(n: Node, out: [str], seen: [str]) -> void {
 };
 
 def dump_types(ast: Block) -> void {
-    puts("# stage: types (after strip_ns, rename and check_program)\n");
-    puts("# name : type — the checker's final flat bindings; $N names are rename's\n");
+    print("# stage: types (after strip_ns, rename and check_program)\n");
+    print("# name : type — the checker's final flat bindings; $N names are rename's\n");
     let out: [str] = [];
     let seen: [str] = [];
     for i in 0..len(ast.stmts) { dump_types_walk(ast.stmts[i], out, seen); };
-    puts(join(out, "\n") + "\n");
+    print(join(out, "\n") + "\n");
 };
 
 // ── machine IR ───────────────────────────────────────────────────────────
@@ -599,12 +599,12 @@ def dump_types(ast: Block) -> void {
 // pass.
 def dump_ir(bodies: [[long]], btext: [[str]], labels: [str], opt: bool) -> void {
     if (opt) {
-        puts("# stage: machine IR (after optimize.optimize, before final link)\n");
+        print("# stage: machine IR (after optimize.optimize, before final link)\n");
     } else {
-        puts("# stage: machine IR (after emit_fns, before final-link optimization)\n");
+        print("# stage: machine IR (after emit_fns, before final-link optimization)\n");
     };
-    puts("# each instruction is eight words internally: a form id and seven operands;\n");
-    puts("# this listing uses ir.y's mnemonic renderer, not the packed numbers.\n");
+    print("# each instruction is eight words internally: a form id and seven operands;\n");
+    print("# this listing uses ir.y's mnemonic renderer, not the packed numbers.\n");
     for i in 0..len(bodies) {
         let body = bodies[i];
         if (opt) { body = optim.optimize(body, optim.goal()); };
@@ -612,8 +612,8 @@ def dump_ir(bodies: [[long]], btext: [[str]], labels: [str], opt: bool) -> void 
         if (i < len(btext)) { txt = btext[i]; };
         let name = "?";
         if (i < len(labels)) { name = labels[i]; };
-        puts("\n# function " + name + "\n");
-        puts(insn.ir_render_all(body, txt, false, 0) + "\n");
+        print("\n# function " + name + "\n");
+        print(insn.ir_render_all(body, txt, false, 0) + "\n");
     };
 };
 

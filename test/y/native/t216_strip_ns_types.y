@@ -27,10 +27,10 @@ let rec: { x: imp.Pair } = { x: imp.mk(3, 3) };
 let mp: { str => imp.Pair } = { "k": imp.mk(4, 4) };
 // a parameter and a return type
 // a local bound to an imported FUNCTION, the expression side
-print(imp.sum(a) + imp.sum(b) + imp.sum(c));
-print(arr[0].a + arr[1].b + rec.x.a);
+println(imp.sum(a) + imp.sum(b) + imp.sum(c));
+println(arr[0].a + arr[1].b + rec.x.a);
 let got = mp["k"];
-if is_some(got) { let p = got!; print(p.a + p.b) };
-if is_some(d) { let q = d!; print(q.a + q.b) };
-print(imp.give().a);
-print(imp.sum(imp.give()));
+if is_some(got) { let p = got!; println(p.a + p.b) };
+if is_some(d) { let q = d!; println(q.a + q.b) };
+println(imp.give().a);
+println(imp.sum(imp.give()));

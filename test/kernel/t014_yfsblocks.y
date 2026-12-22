@@ -54,5 +54,5 @@ while (i < 300) {
 let ok = yfs.yfs_init(img);
 let ino = yfs.yfs_lookup("big");
 let n = yfs.yfs_read(ino, 250, out, 100);
-print("blk ok=" + ok as str + " ino=" + ino as str + " n=" + n as str + " first=" + kernel.peek_va8(out) as str + " last=" + kernel.peek_va8(out + n - 1) as str + "\n");
+println("blk ok=" + ok as str + " ino=" + ino as str + " n=" + n as str + " first=" + kernel.peek_va8(out) as str + " last=" + kernel.peek_va8(out + n - 1) as str + "\n");
 kernel.kexit(9);

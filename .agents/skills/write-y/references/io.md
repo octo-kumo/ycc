@@ -1,5 +1,18 @@
 # CLI and I/O
 
+Use `print` for a prompt and `println` for a complete line. Use `eprint` and `eprintln` for diagnostics. All four concatenate their arguments without spaces. Only the line variants accept zero arguments.
+
+`readline()` returns a `str?` without the LF. A blank line is `some("")` and EOF is `none`. The loop can release each line before reading the next one and runs with `--gc=never`.
+
+```y
+while true {
+    print("Name? ")
+    let name = readline()
+    if name == none { break }
+    println(f"Hello, {name!}!")
+}
+```
+
 Import each module used directly, e.g. `import std.io;` to name `io.Err`. Prefer bounded reads. Run the example with `ycc run --gc=auto lines.y -- lines.y`. Keep error details until the CLI boundary.
 
 ```y
@@ -11,10 +24,10 @@ def lines(path: str) -> io.CountResult {
     { value: len(xs) }
 }
 def main(args: [str]) {
-    if len(args) != 2 { eputs("usage: lines FILE\n"); return 2 }
+    if len(args) != 2 { eprintln("usage: lines FILE"); return 2 }
     match lines(args[1]) {
-        io.Count {value} => { print(value); 0 },
-        io.Err {error} => { eputs(f"{error.operation} {error.code}\n"); 1 }
+        io.Count {value} => { println(value); 0 },
+        io.Err {error} => { eprintln(f"{error.operation} {error.code}"); 1 }
     }
 }
 exit(main(argv()))

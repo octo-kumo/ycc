@@ -11,7 +11,7 @@ def le32(b: [byte], p: long) -> long {
 };
 
 let blob = io.bytes_option(fs.read("test/data/img/fixtures.bin"))!;
-print("decode");
+println("decode");
 let p = 0;
 let files: [[byte]] = [];
 let refs: [[byte]] = [];
@@ -32,7 +32,7 @@ while (p < blob.length) {
     dims += [w, h];
     let im = img.decode(file);
     if (im == none) {
-        print(name, " ", img.format(file), " none");
+        println(name, " ", img.format(file), " none");
     } else {
         let worst = 0;
         let i = 0;
@@ -45,11 +45,11 @@ while (p < blob.length) {
                 i = i + 1;
             };
         };
-        print(name, " ", img.format(file), " ", w, "x", h, " ", worst <= tol, " ", worst);
+        println(name, " ", img.format(file), " ", w, "x", h, " ", worst <= tol, " ", worst);
     };
 };
 
-print("encode");
+println("encode");
 let state = 99;
 def rnd(m: long) -> long {
     state = (state * 1103515245 + 12345) & 2147483647;
@@ -73,36 +73,36 @@ while (k < files.length) {
         let opaque = true;
         let i = 3;
         while (i < im.px.length) { if (im.px[i] != 255) { opaque = false; }; i = i + 4; };
-        print(k, " ", img.format(png), img.format(bmp), img.format(ppm), " png ", same(a, im), " bmp ", same(b, im), " ppm ", (if (opaque) { same(c, im) } else { c.w == im.w }), " ", opaque, " ", crypto.hex(crypto.sha256(png))[0:16], " ", png.length, " ", bmp.length);
+        println(k, " ", img.format(png), img.format(bmp), img.format(ppm), " png ", same(a, im), " bmp ", same(b, im), " ppm ", (if (opaque) { same(c, im) } else { c.w == im.w }), " ", opaque, " ", crypto.hex(crypto.sha256(png))[0:16], " ", png.length, " ", bmp.length);
         wrote += png;
         wrote += bmp;
         wrote += ppm;
     };
     k = k + 1;
 };
-print(img.save("_img_x.png", img.new_image(1, 1)), " ", img.save("_img_x.bmp", img.new_image(1, 1)), " ", img.save("_img_x.ppm", img.new_image(2, 1)), " ", img.save("_img_x.jpg", img.new_image(1, 1)));
+println(img.save("_img_x.png", img.new_image(1, 1)), " ", img.save("_img_x.bmp", img.new_image(1, 1)), " ", img.save("_img_x.ppm", img.new_image(2, 1)), " ", img.save("_img_x.jpg", img.new_image(1, 1)));
 let lw = [img.load("_img_x.png")!.w, img.load("_img_x.bmp")!.w, img.load("_img_x.ppm")!.w];
 fs.remove_file("_img_x.png");
 fs.remove_file("_img_x.bmp");
 fs.remove_file("_img_x.ppm");
-print(lw[0], " ", lw[1], " ", lw[2], " ", img.load("nope.png") == none);
+println(lw[0], " ", lw[1], " ", lw[2], " ", img.load("nope.png") == none);
 
-print("operations");
+println("operations");
 let g = img.new_image(4, 3);
 img.fill(g, img.rgba(10, 20, 30));
 img.set_pixel(g, 1, 2, img.rgba(255, 0, 0, 128));
-print(img.pixel(g, 0, 0), " ", img.pixel(g, 1, 2), " ", img.pixel(g, 9, 9), " ", img.set_pixel(g, -1, 0, 5));
+println(img.pixel(g, 0, 0), " ", img.pixel(g, 1, 2), " ", img.pixel(g, 9, 9), " ", img.set_pixel(g, -1, 0, 5));
 let cr = img.crop(g, 1, 1, 3, 3);
-print(cr.w, "x", cr.h, " ", img.pixel(cr, 0, 1), " ", img.pixel(cr, 2, 2));
-print(img.pixel(img.flip_h(g), 2, 2), " ", img.pixel(img.flip_v(g), 1, 0));
+println(cr.w, "x", cr.h, " ", img.pixel(cr, 0, 1), " ", img.pixel(cr, 2, 2));
+println(img.pixel(img.flip_h(g), 2, 2), " ", img.pixel(img.flip_v(g), 1, 0));
 let big = img.resize(g, 8, 6, false);
-print(big.w, "x", big.h, " ", img.pixel(big, 2, 4), " ", img.pixel(big, 3, 5), " ", img.pixel(big, 0, 0));
+println(big.w, "x", big.h, " ", img.pixel(big, 2, 4), " ", img.pixel(big, 3, 5), " ", img.pixel(big, 0, 0));
 let sm = img.resize(g, 2, 3, true);
-print(sm.w, "x", sm.h, " ", img.pixel(sm, 0, 0));
+println(sm.w, "x", sm.h, " ", img.pixel(sm, 0, 0));
 let gr = img.to_gray(img.decode(files[0])!);
-print(gr.px[0], " ", gr.px[1], " ", gr.px[2], " ", gr.px[3]);
+println(gr.px[0], " ", gr.px[1], " ", gr.px[2], " ", gr.px[3]);
 
-print("hostile");
+println("hostile");
 let handled = 0;
 let none_n = 0;
 k = 0;
@@ -135,8 +135,8 @@ while (k < files.length) {
     };
     k = k + 1;
 };
-print(handled, " mutated or truncated files decoded without a trap");
-print(none_n > 100, " ", none_n < handled);
+println(handled, " mutated or truncated files decoded without a trap");
+println(none_n > 100, " ", none_n < handled);
 let empty: [byte] = [];
 let junk: [byte] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
-print(img.decode(empty) == none, " ", img.decode(junk) == none, " ", img.format(empty) == "", " ", img.format(junk));
+println(img.decode(empty) == none, " ", img.decode(junk) == none, " ", img.format(empty) == "", " ", img.format(junk));

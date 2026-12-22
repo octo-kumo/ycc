@@ -17,7 +17,7 @@ def main() {
     let i = 0;
     while (i < n) { s += "a"; i++; };
     let d = heap_used() - h0;
-    print("s04_str_append_captured n=" + n as str + " len=" + s.length as str +
+    println("s04_str_append_captured n=" + n as str + " len=" + s.length as str +
         " size=" + size() as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

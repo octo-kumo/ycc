@@ -40,7 +40,7 @@ def check(x: float) -> void {
         bad = bad + 1;
         // only the first few, so a systematic break is readable
         if (bad < 12) {
-            print(f"x={x:<24.17} asm {pat(a)} y {pat(b)}");
+            println(f"x={x:<24.17} asm {pat(a)} y {pat(b)}");
         }
     }
 };
@@ -105,7 +105,7 @@ while (i < 9000) {
 // Bit-identity with the Y is only half the promise; the Y is checked against the
 // platform's libm in test/math/ulp_table.txt. These four are the identity an
 // implementation can only pass by being right.
-print(f"exp(1)  = {math.exp(1.0):.17}");
-print(f"exp(-1) = {math.exp(0.0 - 1.0):.17}");
-print(f"ln(exp(10)) - 10 = {math.log(math.exp(10.0)) - 10.0:.3e}");
-print(f"{n} arguments, {bad} differing");
+println(f"exp(1)  = {math.exp(1.0):.17}");
+println(f"exp(-1) = {math.exp(0.0 - 1.0):.17}");
+println(f"ln(exp(10)) - 10 = {math.log(math.exp(10.0)) - 10.0:.3e}");
+println(f"{n} arguments, {bad} differing");

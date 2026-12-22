@@ -60,10 +60,10 @@ def wait4(pid: long, opts: long) -> long {
 def wstatus() -> long { t_st[1] };
 
 def check(name: str, ok: bool) -> void {
-    if (ok) { puts("ok   " + name + "\n"); } else { puts("FAIL " + name + "\n"); };
+    if (ok) { print("ok   " + name + "\n"); } else { print("FAIL " + name + "\n"); };
 };
 def eq(name: str, got: long, want: long) -> void {
-    if (got == want) { puts("ok   " + name + "\n"); } else { puts("FAIL " + name + ": got " + got as str + " want " + want as str + "\n"); };
+    if (got == want) { print("ok   " + name + "\n"); } else { print("FAIL " + name + ": got " + got as str + " want " + want as str + "\n"); };
 };
 
 /** Burn n cheap syscalls (a delay with no other dependency). */

@@ -4,8 +4,8 @@
 // be pure); anything else is a warning naming it. The generated text a block
 // produced is NOT warned about -- the program runs it once, and the generator
 // never ran it at all.
-def gen() -> str { "print(\"gen\\n\");\n" };
-print("statement"); // expect-warning: a top-level statement runs once in the meta generator and once in the program, so with a meta block in the file it must be a declaration (a def, type, const or let) -- keep a top-level let initializer pure
+def gen() -> str { "println(\"gen\\n\");\n" };
+println("statement"); // expect-warning: a top-level statement runs once in the meta generator and once in the program, so with a meta block in the file it must be a declaration (a def, type, const or let) -- keep a top-level let initializer pure
 let pure = 40 + 2;
 #{ gen() }#
-print("program", pure); // expect-warning: a top-level statement runs once in the meta generator and once in the program, so with a meta block in the file it must be a declaration (a def, type, const or let) -- keep a top-level let initializer pure
+println("program", pure); // expect-warning: a top-level statement runs once in the meta generator and once in the program, so with a meta block in the file it must be a declaration (a def, type, const or let) -- keep a top-level let initializer pure

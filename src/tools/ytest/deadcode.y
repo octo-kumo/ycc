@@ -217,12 +217,12 @@ def main(av: [str]) -> long {
     };
     let text = io.text_option(fs.read_text(file));
     if (text == none) {
-        eputs("deadcode: cannot read " + file);
+        eprint("deadcode: cannot read " + file);
         return 2;
     };
     let d = scan(text!, verbose);
-    foreach (l in d.lines) { print(l); };
-    print(summary(d));
+    foreach (l in d.lines) { println(l); };
+    println(summary(d));
     if (d.n <= limit) { 0 } else { 1 }
 };
 

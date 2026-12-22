@@ -47,9 +47,9 @@ def one(pat: str, subj: str) -> long {
     let re = regex.compile(pat)!;
     let m = regex.search(re, subj);
     if (m == none) {
-        print(show(pat), " on ", show(subj), " -> no match");
+        println(show(pat), " on ", show(subj), " -> no match");
     } else {
-        print(show(pat), " on ", show(subj), " -> ", show(m!.text), " at ", m!.start as str,
+        println(show(pat), " on ", show(subj), " -> ", show(m!.text), " at ", m!.start as str,
               " | groups ", groups(m!), " | spans ", spans(m!), " | caps ", join(m!.caps, ","));
     };
     0
@@ -70,11 +70,11 @@ one("(?<year>\\d{4})-(?<month>\\d{2})-(?<day>\\d{2})", "2026-10-04");
 
 let named = regex.compile("(?<host>\\S+)@(\\S+):(?<port>\\d+)")!;
 let m = regex.search(named, "root@localhost:22")!;
-print("names: ", keys(m.names));
-print("by name: ", regex.named(m, "host")!, " ", regex.group(m, 2)!, " ", regex.named(m, "port")!);
-print("no such name: ", (if (regex.named(m, "nope") == none) { "none" } else { "some" }));
-print("numbered from a name: ", regex.group(m, m.names["host"]!));
-print("underscore name: ", regex.named(regex.search(regex.compile("(?<_x>a)")!, "za")!, "_x")!);
+println("names: ", keys(m.names));
+println("by name: ", regex.named(m, "host")!, " ", regex.group(m, 2)!, " ", regex.named(m, "port")!);
+println("no such name: ", (if (regex.named(m, "nope") == none) { "none" } else { "some" }));
+println("numbered from a name: ", regex.group(m, m.names["host"]!));
+println("underscore name: ", regex.named(regex.search(regex.compile("(?<_x>a)")!, "za")!, "_x")!);
 
 // ── took no part, or matched nothing ──────────────────────────────────────
 one("(a)|(b)", "b");                          // group 1 took no part
@@ -90,28 +90,28 @@ one("(\\d)(\\d)?", "7");
 // ── caps is public: offsets without a call ────────────────────────────────
 let two = regex.compile("(\\d+)-(\\d+)")!;
 let t = regex.search(two, "x 12-34 y")!;
-print("whole: ", t.start, "..", t.end, " caps ", join(t.caps, ","));
-print("caps[2] is group 1 start: ", t.caps[2], " and caps[5] group 2 end: ", t.caps[5]);
-print("accessors agree: ", regex.start(t, 1), " ", regex.end(t, 1), " ", regex.start(t, 2), " ", regex.end(t, 2));
-print("group 0 is the whole match: ", regex.group(t, 0)!);
+println("whole: ", t.start, "..", t.end, " caps ", join(t.caps, ","));
+println("caps[2] is group 1 start: ", t.caps[2], " and caps[5] group 2 end: ", t.caps[5]);
+println("accessors agree: ", regex.start(t, 1), " ", regex.end(t, 1), " ", regex.start(t, 2), " ", regex.end(t, 2));
+println("group 0 is the whole match: ", regex.group(t, 0)!);
 
 // ── what the accessors say about a group that took no part ────────────────
 let opt = regex.compile("(a)|(b)")!;
 let om = regex.search(opt, "b")!;
-print("group 1: ", (if (regex.group(om, 1) == none) { "none" } else { "some" }),
+println("group 1: ", (if (regex.group(om, 1) == none) { "none" } else { "some" }),
       " start ", regex.start(om, 1), " end ", regex.end(om, 1));
-print("group 2: ", (if (regex.group(om, 2) == none) { "none" } else { "some" }),
+println("group 2: ", (if (regex.group(om, 2) == none) { "none" } else { "some" }),
       " start ", regex.start(om, 2), " end ", regex.end(om, 2));
 
 // ── replacement templates over the groups ─────────────────────────────────
 let date = regex.compile("(?<y>\\d{4})-(?<m>\\d{2})-(?<d>\\d{2})")!;
 let text = "on 2026-10-04 and 1999-12-31";
-print("named:   ", regex.replace(date, text, "${d}/${m}/${y}"));
-print("mixed:   ", regex.replace(date, text, "$2-$1"));
-print("whole:   ", regex.replace(date, text, "[$0]"));
-print("escaped: ", regex.replace(date, text, "$$1"));
-print("unknown name stays: ", regex.replace(date, text, "$9 and ${nope}"));
-print("function: ", regex.replace_with(date, text, def (x: regex.Match) -> str {
+println("named:   ", regex.replace(date, text, "${d}/${m}/${y}"));
+println("mixed:   ", regex.replace(date, text, "$2-$1"));
+println("whole:   ", regex.replace(date, text, "[$0]"));
+println("escaped: ", regex.replace(date, text, "$$1"));
+println("unknown name stays: ", regex.replace(date, text, "$9 and ${nope}"));
+println("function: ", regex.replace_with(date, text, def (x: regex.Match) -> str {
     let y = regex.named(x, "y")!;
     ((y to long)! + 1) as str + "/" + regex.named(x, "m")!
 }));
@@ -119,9 +119,9 @@ print("function: ", regex.replace_with(date, text, def (x: regex.Match) -> str {
 // ── find over a subject, group by group ───────────────────────────────────
 let kv = regex.compile("(\\w+)=(\\w+)")!;
 foreach (hit in regex.find(kv, "a=1 bb=22 ccc=333")) {
-    print("  ", hit.text, " -> ", regex.group(hit, 1)!, " is ", regex.group(hit, 2)!, " at ", hit.start);
+    println("  ", hit.text, " -> ", regex.group(hit, 1)!, " is ", regex.group(hit, 2)!, " at ", hit.start);
 };
 
 // ── a group count and names are the pattern's, not the match's ────────────
-print("groups: ", two.groups, " ", named.groups);
-print("names: ", keys(two.names));
+println("groups: ", two.groups, " ", named.groups);
+println("names: ", keys(two.names));

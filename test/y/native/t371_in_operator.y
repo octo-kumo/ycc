@@ -5,5 +5,5 @@ def f(s: str, c: byte, a: [long], n: long) -> long {
     if (n in a) { x = x + 4; };
     x
 };
-def main() -> long { print(f("aab", 'a', [3, 1, 2], 1)); print(f("xy", 'a', [3], 9)); 0 };
+def main() -> long { println(f("aab", 'a', [3, 1, 2], 1)); println(f("xy", 'a', [3], 9)); 0 };
 exit(main());

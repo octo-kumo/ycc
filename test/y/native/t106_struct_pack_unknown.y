@@ -1,3 +1,3 @@
 import struct;
 
-print(struct.pack("unknown", [0]));
+println(struct.pack("unknown", [0]));

@@ -8,6 +8,6 @@ while (i < 200) {
     keep += range(3000);
     i = i + 1;
 };
-print(keep.length);
-print(keep[199].length);
-print(keep[199][2999]);
+println(keep.length);
+println(keep[199].length);
+println(keep[199][2999]);

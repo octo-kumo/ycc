@@ -4,5 +4,5 @@
 def thread(st: long, n: long) -> long { st + n };
 def use_val(n: long) -> long { if (thread(1, n) > 0) { 1 } else { 0 } };
 def drop_it(n: long) -> long { thread(1, n); 0 };
-def main() -> long { print(use_val(1)); print(drop_it(1)); 0 };
+def main() -> long { println(use_val(1)); println(drop_it(1)); 0 };
 exit(main());

@@ -230,7 +230,7 @@ def manifest_case() {
     let d = yt.tmp_dir("webman");
     let p = d + "/bad";
     fs.make_dirs(p);
-    yt.write(p + "/main.y", "puts(\"x\\n\");\n");
+    yt.write(p + "/main.y", "print(\"x\\n\");\n");
     yt.write(p + "/y.toml", "[package]\nname = \"bad\"\n[bin]\nbad = \"main.y\"\n[web]\nstart = \"maybe\"\n");
     let c1 = yt.cmd([webcc(), "build", "--target=web", p]);
     c1.cwd = yc.ROOT; c1.merge = true; c1.timeout = 120 * yt.SCALE; c1.mem_kb = yc.PROG_MEM_KB;
@@ -282,7 +282,7 @@ def coverage_case() {
     let d = yt.tmp_dir("webcov");
     let p = d + "/p";
     fs.make_dirs(p);
-    yt.write(p + "/main.y", "puts(\"x\\n\");\n");
+    yt.write(p + "/main.y", "print(\"x\\n\");\n");
     let head = "[package]\nname = \"cov\"\n[bin]\ncov = \"main.y\"\n[web]\n";
     let cases = [
         ["title = { a = \"b\" }\n", "'title' must be a string or an array of strings"],

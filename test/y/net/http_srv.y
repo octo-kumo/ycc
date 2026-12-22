@@ -145,9 +145,9 @@ def serve(fd: net.Socket) {
 };
 
 let listener = net.listen(port, 8);
-if let io.Err err = listener { print(err.error); exit(2); };
+if let io.Err err = listener { println(err.error); exit(2); };
 let lfd = listener as net.Connected;
-puts("ready\n");
+print("ready\n");
 while (!quit) {
     let conn = net.accept(lfd.value) as net.Connected;
     serve(conn.value);

@@ -154,8 +154,8 @@ def ety(node: Node) -> Type {
             let n = leaf.v;
             if (n == "len" || n == "ord" || n == "byte_at" || n == "index_of" || n == "last_index_of" || n == "clock_us"
                 || n == "time_us" || n == "heap_used" || n == "wait_pid" || n == "sizeof" || n == "offsetof" || n == "is_some"
-                || n == "ptr_addr" || n == "syscall" || n == "os_call" || n == "opt$test" || n == "mod" || n == "print"
-                || n == "puts" || n == "eputs" || n == "sleep" || n == "exit" || n == "lock" || n == "try_lock" || n == "post"
+                || n == "ptr_addr" || n == "syscall" || n == "os_call" || n == "opt$test" || n == "mod" || parser.output_name(n)
+                || n == "sleep" || n == "exit" || n == "lock" || n == "try_lock" || n == "post"
                 || n == "wait" || n == "wait_for") {
                 T_LONG
             } else {
@@ -444,7 +444,7 @@ def ev_return(es: ESt, node: Node, v: long) -> void {
 
 // The payload, independent of a checked conversion's option box.
 def cast_alloc(dst: Type, src: Type) -> bool {
-    if (dst.k == K.tstr) { return types.output_alloc("puts", src); };
+    if (dst.k == K.tstr) { return types.output_alloc("print", src); };
     if (dst.k == K.tbigint) { return src.k != K.tbigint && src.k != K.tunion; };
     if (dst.k == K.tunion || dst.k == K.trec) { return src.k == K.tunk || !types.teq(src, dst); };
     false
@@ -964,7 +964,7 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
     } else if (n == "some") {
         let b = ev_all(avs);
         evp(es_alloc(es), b)
-    } else if (n == "print" || n == "puts" || n == "eputs") {
+    } else if (parser.output_name(n)) {
         foreach (arg in args) { if (types.output_alloc(n, ety(arg))) { es_alloc(es); }; };
         ev0()
     } else if (n == "index_of" || n == "last_index_of") {

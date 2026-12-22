@@ -6,9 +6,9 @@
 // read off the top of the stack. cycc died with a SIGSEGV on fifteen nested
 // array literals where ycc compiled and ran them; thirty levels is comfortably
 // past that.
-print([[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]);
-print({a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}});
-print([[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{a: 1}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]);
+println([[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]);
+println({a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: {a: 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}});
+println([[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{a: 1}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]);
 // and the type itself, walked by typeof
 let t: [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[byte]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] = [];
-print(typeof(t));
+println(typeof(t));

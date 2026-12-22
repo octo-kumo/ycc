@@ -22,6 +22,12 @@ if ! make ynew BOOT="$boot" </dev/null; then
     fi
     git worktree remove --force "$wt"
   done
+  # The output rename and newline grammar landed together. Older releases
+  # need one intermediate parser before they can compile these sources.
+  if ! "$boot" check test/y/native/t942_newline_separator.y </dev/null >/dev/null 2>&1; then
+    tools/bootstrap-print.sh "$boot" "$boot.next"
+    mv "$boot.next" "$boot"
+  fi
   make ynew BOOT="$boot" </dev/null
 fi
 make bootstrap-update BOOT="$boot" </dev/null

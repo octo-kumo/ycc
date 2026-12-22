@@ -27,26 +27,26 @@ def node_sum(n: Node) -> long {
 };
 
 let i: Ids = [];
-print(ids_len(i));
+println(ids_len(i));
 let maybe: Maybe = none;
-print(is_some(maybe));
+println(is_some(maybe));
 
 let t: Tree = {};
 t["a"] = {};
 t["b"] = {};
-print(tree_len(t));
+println(tree_len(t));
 // the stored value is itself a Tree; the empty map must read back as one
 let sub: Tree = t["a"]!;
-print(tree_len(sub));
+println(tree_len(sub));
 sub["c"] = {};
-print(tree_len(sub));
-print(tree_len(t));
-print(len(t["a"]!["c"]!));
+println(tree_len(sub));
+println(tree_len(t));
+println(len(t["a"]!["c"]!));
 
 let n: Node = { v: 3, kids: [{ v: 4, kids: [] }, { v: 5, kids: [] }] };
-print(node_sum(n));
+println(node_sum(n));
 
 let a: A = [];
 let b: B = [];
-print(a_len(a));
-print(b_len(b));
+println(a_len(a));
+println(b_len(b));

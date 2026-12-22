@@ -2,24 +2,24 @@
 let trace = "";
 def text(mark: str) -> str { trace += mark; "x" };
 def number(mark: str) -> long { trace += mark; 12 };
-print(text("a") + number("b"));
-print(number("c") + text("d"));
-print(trace);
+println(text("a") + number("b"));
+println(number("c") + text("d"));
+println(trace);
 
 let b: byte = 'A';
-print("x" + b, " ", b + "x", " ", b as str);
-print("x" + 12345678901234567890n);
-print(12345678901234567890n + "x");
+println("x" + b, " ", b + "x", " ", b as str);
+println("x" + 12345678901234567890n);
+println(12345678901234567890n + "x");
 
 let m: {str => [long]} = { "one": [1], "two": [2, 3] };
-print(m as str);
-print(m as str == [m][0] as str);
-print({ values: m, count: 2, ready: true } as str);
+println(m as str);
+println(m as str == [m][0] as str);
+println({ values: m, count: 2, ready: true } as str);
 let empty: {str => [long]} = {};
-print(empty as str);
+println(empty as str);
 
 // A zero byte is still a character when concatenated, including at either end.
 let zero: byte = 0;
 let a = "x" + zero;
 let z = zero + "x";
-print(len(a), " ", a[1] + 0, " ", len(z), " ", z[0] + 0);
+println(len(a), " ", a[1] + 0, " ", len(z), " ", z[0] + 0);

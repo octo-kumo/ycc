@@ -67,9 +67,9 @@ explicit key may overwrite what \ic{obj} spread:
 \begin{lstlisting}
 let b = {x: 1, y: 2};
 let c = {y: 9, z: 3};
-print({a: 0, ...b});     // {a: 0, x: 1, y: 2}
-print({...b, ...c});     // {x: 1, y: 9, z: 3}
-print({...b, y: 100});   // {x: 1, y: 100}
+println({a: 0, ...b});     // {a: 0, x: 1, y: 2}
+println({...b, ...c});     // {x: 1, y: 9, z: 3}
+println({...b, y: 100});   // {x: 1, y: 100}
 \end{lstlisting}
 
 \subsection{Maps}
@@ -84,10 +84,10 @@ keys are record syntax):
 let m = {"a": 1, "b": 2};      // {str => long}
 let empty: {str => long} = {}; // an empty map needs the annotation
 m["c"] = 3;                    // insert, or overwrite in place
-print(m["a"]);                 // 1 -- reads yield V? (here: long?)
-print(m["zz"]);                // none
-print(m["a"]! + 1);            // 2 -- x! unwraps
-print(m);                      // {"a": 1, "b": 2, "c": 3}
+println(m["a"]);                 // 1 -- reads yield V? (here: long?)
+println(m["zz"]);                // none
+println(m["a"]! + 1);            // 2 -- x! unwraps
+println(m);                      // {"a": 1, "b": 2, "c": 3}
 \end{lstlisting}
 
 \paragraph{Key types.} Only \ic{str} keys can be written in a map
@@ -100,9 +100,9 @@ into --- which is the only way to write one today:
 \begin{lstlisting}
 let m: {long => long} = {};   // the annotation is load-bearing here
 m[1] = 5;                     // insert
-print(m[1]);                  // 5 -- a read is still V? (here: long?)
-print(m[2]);                  // none
-print(m);                     // {1: 5}
+println(m[1]);                  // 5 -- a read is still V? (here: long?)
+println(m[2]);                  // none
+println(m);                     // {1: 5}
 \end{lstlisting}
 
 \noindent Other fixed-width integers, \ic{bool} and \ic{float} keys work the same
@@ -136,10 +136,10 @@ message instead:
 
 \begin{lstlisting}
 let m: {str => long} = {"a": 1};
-print(m.a);         // 1        -- m["a"]! is the same value
+println(m.a);         // 1        -- m["a"]! is the same value
 m.a = 2;            // store, creating the entry like any other store
-print(m["a"]);      // some(2)  -- the probe spelling
-print(m.zz);        // runtime error: no entry 'zz' in this map
+println(m["a"]);      // some(2)  -- the probe spelling
+println(m.zz);        // runtime error: no entry 'zz' in this map
 \end{lstlisting}
 
 \noindent So \ic{m["k"]} remains the way to ask, and \ic{m["k"]!} to
@@ -160,8 +160,8 @@ composes with them:
 
 \begin{lstlisting}
 let m: {str => long} = {"a": 1};
-print("a" in m);         // true
-print("zz" in m);        // false
+println("a" in m);         // true
+println("zz" in m);        // false
 if "a" in m { m["a"] = m["a"]! + 1; };
 \end{lstlisting}
 

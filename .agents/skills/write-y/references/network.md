@@ -16,7 +16,7 @@ def fetch(url: str) -> io.TextResult {
     }
     http.text(res, 1048576)
 }
-if len(argv()) == 2 { print(fetch(argv()[1])) }
+if len(argv()) == 2 { println(fetch(argv()[1])) }
 ```
 
 - `http.get(url,opts)`, `head`, `delete`, `post(url,body,opts)`, `put`, `patch`, `request(method,url,opts)` → http.Received | io.Err. Options optional, e.g. `{headers: {"accept": "application/json"}}`. Body is str. Keep TLS verification on. Supply PEM `anchors` for custom roots.

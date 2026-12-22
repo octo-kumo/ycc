@@ -1,6 +1,6 @@
 let s = "hello";
-print(s[-5:3]);
-print(s[:0]);
-print(s[2:2]);
-print(s[4:2]);
-print(s[0:-1]);
+println(s[-5:3]);
+println(s[:0]);
+println(s[2:2]);
+println(s[4:2]);
+println(s[0:-1]);

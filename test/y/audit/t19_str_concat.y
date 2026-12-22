@@ -1,2 +1,2 @@
 let x = 1 + "hello";
-print(x)
+println(x)

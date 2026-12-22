@@ -2,15 +2,15 @@
 // stored (Section "Assignment").
 let x = 0;
 let y = { x = 5 };
-print(x);
-print(y);
+println(x);
+println(y);
 let s = "a";
 let t = { s = s + "b" };
-print(t);
+println(t);
 def f(n: long) -> long { x = n * 2 };
-print(f(4));
-print(x);
+println(f(4));
+println(x);
 let q = { x += 2 };
-print(q);
-print(x++ + 10);
-print(x);
+println(q);
+println(x++ + 10);
+println(x);

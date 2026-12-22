@@ -410,7 +410,7 @@ class Generator:
                 'fs.write':'cg_written(write_bytes({0},{1},yv_l({2})),{1})',
                 'wait_pid':'yv_long(wait_pid(yv_l({0})))',
                 'len':'yv_long(yv_len({0}))','ord':'yv_long(ys_ord({0}))',
-                'puts':'(puts_({0}),yv_none())','eputs':'(eputs_({0}),yv_none())','argv':'argv_()',
+                'argv':'argv_()',
                 'exit':'(exit_(yv_l({0})),yv_none())','unwrap':'yv_unwrap({0})','some':'{0}',
                 'process.shell':'{0}','process.run':'cg_run_shell({0})',
                 'process.succeeded':'yv_bool(yr_has({0},"value") && yv_l(cg_field(cg_field({0},"value"),"code"))==0)',
@@ -427,9 +427,12 @@ class Generator:
                 'region$':'{0}','region$auto':'{0}','heap$':'{0}'}
         if name in {'ptr_addr','ptr_from'}: return self.seq(args,lambda x:x[0])
         if name=='syscall': return self.seq(args,lambda x:f'cg_syscall({len(x)},(Yv*[]){{'+','.join(x)+'})')
-        if name=='print':
-            return self.seq(args,lambda x:''.join(f'puts_({format_value(v,self.type_of(a))});'
-                for v,a in zip(x,n['args']))+'putchar(10);fflush(stdout);yv_none()')
+        if name in ('print','println','eprint','eprintln'):
+            stream = 'stderr' if name.startswith('e') else 'stdout'
+            write = 'eputs_' if stream == 'stderr' else 'puts_'
+            newline = f'fputc(10,{stream});' if name.endswith('ln') else ''
+            return self.seq(args,lambda x:''.join(f'{write}({format_value(v,self.type_of(a))});'
+                for v,a in zip(x,n['args']))+newline+f'fflush({stream});yv_none()')
         if name in direct: return self.seq(args,lambda x:direct[name].format(*x))
         return self.seq([self.expr(n['callee'])]+args,lambda x:f'cg_call({x[0]},{len(args)},(Yv*[]){{'+','.join(x[1:])+'})')
 

@@ -1,4 +1,4 @@
 let s = "hello";
-print(s[0:100]);
-print(s[3:100]);
-print(s[100:101]);
+println(s[0:100]);
+println(s[3:100]);
+println(s[100:101]);

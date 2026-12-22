@@ -94,7 +94,7 @@ type FileIdx = {
     // `opens` alone cannot answer "is this use still inside that scope" -- the
     // stack is popped at the `}` and the information is gone. Without it a name
     // declared inside one function stayed visible for the rest of the file, and
-    // `print(shared)` after a function that had its own `shared` resolved to
+    // `println(shared)` after a function that had its own `shared` resolved to
     // the wrong declaration (scope.y's in_params comment has the other half).
     closed: [long],
     // The same pairs as a start -> end map, because `closed` cannot be searched:
@@ -397,6 +397,11 @@ def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
                 if (is_some(dd)) {
                     let one = dd !;
                     one.doc = doc_above(src, s.line - 1, d);
+                    if mi >= 0 && one.detail.starts_with("(") {
+                        let receiver = src[sps[i + 2].off:sps[mi - 1].off];
+                        let separator = one.detail.starts_with("()") ? "" : ", ";
+                        one.detail = "(" + receiver + separator + one.detail[1:]
+                    }
                     decls += one;
                     open_def += one;
                     i = i + 2;
@@ -639,7 +644,7 @@ def colon_tail(sps: [Span], src: str, name_i: long, stopper: str, max_lines: lon
 // The test that was here first -- "the token after the `(` is an identifier" --
 // is true of every call in the program: walking back from an argument reaches
 // the call's own `(`, and the argument is an identifier right after it. So
-// `print(shared)` indexed `shared` as a PARAMETER of the enclosing def, and a
+// `println(shared)` indexed `shared` as a PARAMETER of the enclosing def, and a
 // jump on it landed on the use instead of on `let shared` a line away.
 //
 // What tells a parameter list apart is what comes BEFORE the `(`: `def`, then

@@ -17,11 +17,11 @@ def within_frame() -> long {
     let a = [&local, p];
     *a[0] + *a[1]
 };
-print(within_frame());
+println(within_frame());
 
 // Handed to another function and read there, with the caller still live.
 def bump(p: *long) -> long { *p = *p + 10; *p };
-print(bump(&global), " ", global);
+println(bump(&global), " ", global);
 
 // An element's address outlives the frame that took it.
 def elem_addr() -> *long { &heap[1] };
@@ -32,8 +32,8 @@ def churn(n: long) -> long {
     let b = n + 1;
     a + b
 };
-print(churn(1), churn(2), churn(3), churn(4), churn(5), churn(6), churn(7));
-print(*ep, " ", *fp, " ", global, " ", heap[1], " ", fixed[2]);
+println(churn(1), churn(2), churn(3), churn(4), churn(5), churn(6), churn(7));
+println(*ep, " ", *fp, " ", global, " ", heap[1], " ", fixed[2]);
 
 // A pointer to a local, returned out of its frame, is not a type error -- it
 // reads whatever the stack holds by then, and that is not the same from run to
@@ -47,5 +47,5 @@ def escapes() -> *long {
 };
 let escaped = escapes();
 expires_unused(escaped);
-print(*(&heap[0]) + *(&fixed[0]));
-print("a pointer that escaped its frame exists and is never read");
+println(*(&heap[0]) + *(&fixed[0]));
+println("a pointer that escaped its frame exists and is never read");

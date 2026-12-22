@@ -2,38 +2,38 @@
 // element, not one machine word.
 let s = "Hello";
 let b = bytes(s);
-print(len(b));
-print(b[0]);
-print(b[4]);
-print(from_bytes(b));
-print(b as str);
+println(len(b));
+println(b[0]);
+println(b[4]);
+println(from_bytes(b));
+println(b as str);
 
 // byte widens to long in arithmetic, and long narrows at annotated sites
 let first: byte = b[0];
 let sum = first + 1;
-print(sum);
-print(first);
+println(sum);
+println(first);
 
 // an array literal adopts the annotated element type
 let lit: [byte] = [104, 105, 33];
-print(from_bytes(lit));
-print(lit as str);
-print(len(lit));
+println(from_bytes(lit));
+println(lit as str);
+println(len(lit));
 
 // every array operation is width-aware: index, assign, slice, foreach,
 // push, equality, join
 lit[0] = 72;
-print(from_bytes(lit));
-print(from_bytes(lit[0:2]));
-print(from_bytes(lit[1:]));
-foreach (x in lit) { puts(x as str + " "); };
-puts("\n");
-print(join(lit, "-"));
+println(from_bytes(lit));
+println(from_bytes(lit[0:2]));
+println(from_bytes(lit[1:]));
+foreach (x in lit) { print(x as str + " "); };
+print("\n");
+println(join(lit, "-"));
 
 let same: [byte] = [72, 105, 33];
-print(lit == same);
+println(lit == same);
 let diff: [byte] = [72, 105];
-print(lit == diff);
+println(lit == diff);
 
 // push grows a packed array correctly across a reallocation
 let acc: [byte] = [];
@@ -42,15 +42,15 @@ while (i < 40) {
     acc += (97 + i % 26) as byte;
     i = i + 1;
 };
-print(len(acc));
-print(from_bytes(acc));
+println(len(acc));
+println(from_bytes(acc));
 
 // [v; n] with a byte element type (fixed arrays are native-only syntax,
 // so this file is checked against its .expected, not against the VM)
 let zeros: [byte; 4] = [0; 4];
-print(zeros as str);
+println(zeros as str);
 zeros[2] = 255;
-print(zeros as str);
+println(zeros as str);
 
 // round trip through a function boundary
 def upper(src: [byte]) -> [byte] {
@@ -64,43 +64,43 @@ def upper(src: [byte]) -> [byte] {
     };
     out
 };
-print(from_bytes(upper(bytes("mixed Case 123"))));
+println(from_bytes(upper(bytes("mixed Case 123"))));
 
 // values above 127 stay unsigned
 let high: [byte] = [200, 255, 128];
-print(high as str);
-print(high[1]);
+println(high as str);
+println(high[1]);
 
 // grow across many reallocations and verify every element survives
 let big: [byte] = [];
 let k = 0;
 while (k < 5000) { big += ((k % 255) + 1) as byte; k = k + 1; };
-print(len(big));
+println(len(big));
 let ok = true;
 k = 0;
 while (k < 5000) {
     if (big[k] != (k % 255) + 1) { ok = false; };
     k = k + 1;
 };
-print(ok);
-print(big[1000:1006] as str);
+println(ok);
+println(big[1000:1006] as str);
 
 // round trip through str is lossless for NUL-free data (an embedded 0
 // would truncate in the VM, whose str is a C string — see NATIVE.md)
-print(len(bytes(from_bytes(big))));
-print(bytes(from_bytes(big)) == big);
+println(len(bytes(from_bytes(big))));
+println(bytes(from_bytes(big)) == big);
 
 // empty and single-element edges
 let e: [byte] = [];
-print(len(e));
-print(e as str);
-print(join(e, ","));
-print(e[0:0] as str);
+println(len(e));
+println(e as str);
+println(join(e, ","));
+println(e[0:0] as str);
 let one: [byte] = [7];
-print(one[0:1] as str);
-print(one[1:1] as str);
+println(one[0:1] as str);
+println(one[1:1] as str);
 
 // reference semantics: a write through an alias is visible
 let al = one;
 al[0] = 9;
-print(one[0]);
+println(one[0]);

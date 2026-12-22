@@ -35,23 +35,23 @@ def texts(ms: [regex.Match]) -> str {
 };
 
 def find(pat: str, subj: str) -> long {
-    print("find    ", show(pat), " on ", show(subj), " -> ", texts(regex.find(regex.compile(pat)!, subj)));
+    println("find    ", show(pat), " on ", show(subj), " -> ", texts(regex.find(regex.compile(pat)!, subj)));
     0
 };
 
 def find2(pat: str, subj: str, limit: long) -> long {
-    print("find(", limit as str, ") ", show(pat), " on ", show(subj), " -> ",
+    println("find(", limit as str, ") ", show(pat), " on ", show(subj), " -> ",
           texts(regex.find(regex.compile(pat)!, subj, limit)));
     0
 };
 
 def split(pat: str, subj: str) -> long {
-    print("split   ", show(pat), " on ", show(subj), " -> ", parts(regex.split(regex.compile(pat)!, subj)));
+    println("split   ", show(pat), " on ", show(subj), " -> ", parts(regex.split(regex.compile(pat)!, subj)));
     0
 };
 
 def replace(pat: str, subj: str, rep: str) -> long {
-    print("replace ", show(pat), " on ", show(subj), " -> ", show(regex.replace(regex.compile(pat)!, subj, rep)));
+    println("replace ", show(pat), " on ", show(subj), " -> ", show(regex.replace(regex.compile(pat)!, subj, rep)));
     0
 };
 
@@ -111,17 +111,17 @@ replace("(a)|(b)", "ab", "[$1$2]");        // a group that took no part is ""
 
 // ── replace_with ──────────────────────────────────────────────────────────
 let upper = def (m: regex.Match) -> str { m.text.upper() };
-print("with    ", regex.replace_with(regex.compile("\\w+")!, "hi there", upper));
+println("with    ", regex.replace_with(regex.compile("\\w+")!, "hi there", upper));
 let shape = def (m: regex.Match) -> str {
     if (len(m.text) == 1) { return m.text; };
     m.text[0:1] + (len(m.text) - 2) as str + m.text[len(m.text) - 1:len(m.text)]
 };
-print("shape   ", regex.replace_with(regex.compile("\\w+")!, "a bb cccc", shape));
-print("shape-  ", regex.replace_with(regex.compile("x*")!, "abc", shape));
+println("shape   ", regex.replace_with(regex.compile("\\w+")!, "a bb cccc", shape));
+println("shape-  ", regex.replace_with(regex.compile("x*")!, "abc", shape));
 
 // ── a log line, the shape these are for ───────────────────────────────────
 let line = regex.compile("^(?<host>\\S+) \\S+ \\S+ \\[(?<ts>[^\\]]+)\\] \"(?<verb>\\S+) (?<path>\\S+) (?<code>\\d{3}) (?<bytes>\\d+|-)\"")!;
 foreach (m in regex.find(line, "web01 - - [04/Oct/2026:12:00:00 +0000] \"GET /a/b?q=1 200 512\"\nweb02 - - [04/Oct/2026:12:00:01 +0000] \"POST /login 302 -\"")) {
-    print("  ", regex.named(m, "host")!, " ", regex.named(m, "verb")!, " ",
+    println("  ", regex.named(m, "host")!, " ", regex.named(m, "verb")!, " ",
           regex.named(m, "path")!, " ", regex.group(m, 5)!, " bytes=", regex.group(m, 6)!);
 };

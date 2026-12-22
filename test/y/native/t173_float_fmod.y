@@ -17,43 +17,43 @@ def same(x: float, y: float) -> bool { if (x != x) { y != y } else { x == y } };
 
 def wrap(v: float, m: float) -> float { v % m };
 
-print(5.5 % 2.0, " ", -5.5 % 2.0, " ", 5.5 % -2.0, " ", -5.5 % -2.0);
+println(5.5 % 2.0, " ", -5.5 % 2.0, " ", 5.5 % -2.0, " ", -5.5 % -2.0);
 
 // an exact multiple gives zero, with the dividend's sign
-print(4.0 % 2.0, " ", -4.0 % 2.0, " ", 6.0 % 1.5, " ", -6.0 % 1.5);
+println(4.0 % 2.0, " ", -4.0 % 2.0, " ", 6.0 % 1.5, " ", -6.0 % 1.5);
 
 // under the divisor is the dividend itself
-print(2.0 % 4.0, " ", -2.0 % 4.0, " ", 0.0 % 3.0, " ", -0.0 % 3.0);
+println(2.0 % 4.0, " ", -2.0 % 4.0, " ", 0.0 % 3.0, " ", -0.0 % 3.0);
 
 // and over it, to any size: 1e300 / 3 is a quotient of 300 digits
-print(1e300 % 7.0, " ", 100.0 % 7.0, " ", 2.25 % 1.5, " ", -2.25 % 1.5);
+println(1e300 % 7.0, " ", 100.0 % 7.0, " ", 2.25 % 1.5, " ", -2.25 % 1.5);
 
 // subnormal and tiny values, which %f prints as 0.000000
-print(same(1.0 % 1e-300, 8.963186528039712e-301), " ", same(3.0 % 1e-310, 5.2229528313e-312));
-print(same(1.0 % 5e-324, 0.0), " ", same(24443.580472511356 % 1.5e-323, 1e-323));
-print(same(-1.0 % 1e-300, -8.963186528039712e-301), " ", same(-24443.580472511356 % 1.5e-323, -1e-323));
+println(same(1.0 % 1e-300, 8.963186528039712e-301), " ", same(3.0 % 1e-310, 5.2229528313e-312));
+println(same(1.0 % 5e-324, 0.0), " ", same(24443.580472511356 % 1.5e-323, 1e-323));
+println(same(-1.0 % 1e-300, -8.963186528039712e-301), " ", same(-24443.580472511356 % 1.5e-323, -1e-323));
 
 // the special cases: NaN wherever IEEE says so, and the dividend itself for an
 // infinite divisor
-print(same(nan % 2.0, nan), " ", same(1.0 % 0.0, nan), " ", same(0.0 % 0.0, nan));
-print(same(1.0 % nan, nan), " ", same(nan % nan, nan), " ", same(inf % 2.0, nan));
-print(5.0 % inf, " ", -5.0 % inf, " ", same(inf % inf, nan), " ", same(nan % inf, nan));
+println(same(nan % 2.0, nan), " ", same(1.0 % 0.0, nan), " ", same(0.0 % 0.0, nan));
+println(same(1.0 % nan, nan), " ", same(nan % nan, nan), " ", same(inf % 2.0, nan));
+println(5.0 % inf, " ", -5.0 % inf, " ", same(inf % inf, nan), " ", same(nan % inf, nan));
 
 // variables, a def, and the compound form
 let x = 9.75;
 let y = 2.5;
-print(x % y, " ", wrap(x, y), " ", wrap(-x, y));
+println(x % y, " ", wrap(x, y), " ", wrap(-x, y));
 let w = 10.0;
 w %= 3.0;
-print(w);
+println(w);
 let i = 7;
 i %= 3;
-print(i);
+println(i);
 
 // integers keep the old meaning
-print(7 % 3, " ", -7 % 3, " ", 7 % -3, " ", 7.0 % 3.0);
+println(7 % 3, " ", -7 % 3, " ", 7 % -3, " ", 7.0 % 3.0);
 
 // and it composes: an angle wrapped into [0, 2pi)
 let two_pi = 6.283185307179586;
 let ang = 3 * two_pi / 2.0;
-print(ang % two_pi);
+println(ang % two_pi);

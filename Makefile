@@ -196,7 +196,7 @@ fixture:
 ## obf-audit   build a sealed sample and run the external scan/tamper/gdb checks
 obf-audit: ycc
 	@d=$$(mktemp -d -t y-obf-audit.XXXXXXXX) || exit $$?; trap 'rm -rf "$$d"' EXIT; \
-	  printf 'def main() -> long { print("OBF_AUDIT_MARKER"); 0 };\nlet r = main();\n' > "$$d/p.y"; \
+	  printf 'def main() -> long { println("OBF_AUDIT_MARKER"); 0 };\nlet r = main();\n' > "$$d/p.y"; \
 	  ./ycc --ob=full --ob-seed=7 --ob-map="$$d/map" "$$d/p.y" -o "$$d/p" && \
 	  python3 tools/obf-audit/audit.py scan "$$d/p" --marker OBF_AUDIT_MARKER --map "$$d/map" && \
 	  python3 tools/obf-audit/audit.py tamper "$$d/p" && \

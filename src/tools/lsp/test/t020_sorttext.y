@@ -6,13 +6,8 @@
 // written. It is on all five now, through one `serve.sort_text` so a kind added
 // later cannot forget it.
 //
-// The point of this fixture is the SHAPE, not the value: five kinds, one of which
-// (`module_item`) was written after R6.3 and would have been the one to miss it,
-// and one of which (`builtin_item`) deliberately has no `detail`. So the checks are
-// per kind and assert the two things separately -- `sortText` present and equal to
-// the label, `detail` present-or-absent per the kind's own rule -- because "every
-// item carries a sortText" and "every item carries a detail" are different claims
-// and only the first is true.
+// Check sorting and detail independently for each completion kind, including
+// modules and builtins. Builtins carry signatures from the compiler schema.
 //
 // The buffer is the smallest one that produces all five kinds: a `let`, a `def`, a
 // `param`, a record field after a `.`, a string method after a `.`, a builtin, and a
@@ -159,12 +154,12 @@ def past(line: long, needle: str) -> long {
     got
 }
 
-print("-- the columns this file asks about, so a wrong one is visible");
-print("after `p.` on line 4: " + past(4, "p.") as str);
-print("after `s.` on line 6: " + past(6, "s.") as str);
-print("after `helper.` on line 7: " + past(7, "helper.") as str);
-print("after `math.` on line 8: " + past(8, "math.") as str);
-print("a name on line 9: " + past(9, "local +") as str);
+println("-- the columns this file asks about, so a wrong one is visible");
+println("after `p.` on line 4: " + past(4, "p.") as str);
+println("after `s.` on line 6: " + past(6, "s.") as str);
+println("after `helper.` on line 7: " + past(7, "helper.") as str);
+println("after `math.` on line 8: " + past(8, "math.") as str);
+println("a name on line 9: " + past(9, "local +") as str);
 
 // The workspace is MADE here, not assumed. The buffer below imports
 // `./helper.y`, and completion on `helper.` makes the resolver look for that
@@ -184,22 +179,18 @@ let dop = json.obj();
 dop["textDocument"] = json.object(td);
 serve.note_open(st, dop);
 
-print("-- every item kind carries sortText, and it is the label");
-print("names (let/def/param/builtin): " + bad_sort_texts(st, 1, 7, 0));
-print("a record's fields: " + bad_sort_texts(st, 2, 4, past(4, "p.")));
-print("the string methods: " + bad_sort_texts(st, 3, 6, past(6, "s.")));
-print("a SIBLING file's members: " + bad_sort_texts(st, 4, 7, past(7, "helper.")));
-print("a NAMED std unit: " + bad_sort_texts(st, 5, 8, past(8, "math.")));
+println("-- every item kind carries sortText, and it is the label");
+println("names (let/def/param/builtin): " + bad_sort_texts(st, 1, 7, 0));
+println("a record's fields: " + bad_sort_texts(st, 2, 4, past(4, "p.")));
+println("the string methods: " + bad_sort_texts(st, 3, 6, past(6, "s.")));
+println("a SIBLING file's members: " + bad_sort_texts(st, 4, 7, past(7, "helper.")));
+println("a NAMED std unit: " + bad_sort_texts(st, 5, 8, past(8, "math.")));
 
-print("-- and detail is per kind, which is a DIFFERENT claim");
-// The builtins have no detail on purpose: Stage A does not know a builtin's
-// signature, and a wrong one is worse than none. So "every item carries a detail"
-// is FALSE and the fixture says so, rather than passing on a rule that does not
-// hold.
-print("the methods' listing: " + listing(st, 6, 6, past(6, "s.")));
-print("a record field's listing: " + listing(st, 7, 4, past(4, "p.")));
-print("a SIBLING file: " + listing(st, 8, 7, past(7, "helper.")));
-print("a NAMED std unit: " + listing(st, 10, 8, past(8, "math.")));
-print("a name's listing: " + listing(st, 9, 9, past(9, "local +")));
+println("-- and detail is per kind, which is a DIFFERENT claim");
+println("the methods' listing: " + listing(st, 6, 6, past(6, "s.")));
+println("a record field's listing: " + listing(st, 7, 4, past(4, "p.")));
+println("a SIBLING file: " + listing(st, 8, 7, past(7, "helper.")));
+println("a NAMED std unit: " + listing(st, 10, 8, past(8, "math.")));
+println("a name's listing: " + listing(st, 9, 9, past(9, "local +")));
 
-print("done");
+println("done");

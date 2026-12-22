@@ -21,7 +21,27 @@ formatter and standard library.
 If you previously set the path to `yserve`, change it to the compiler executable.
 Leave off the `lsp` argument. The extension adds it automatically.
 
+## Project settings
+
+Diagnostics use the nearest `y.toml`. Save changes to refresh open files.
+For example, in a project with sources under `src`, add these settings to
+the existing package table to allow automatic GC selection.
+
+```toml
+[package]
+name = "demo"
+src = ["src"]
+gc = "auto"
+```
+
+The server also reads package `harden` and the `[defines]` table. Standalone
+commands like `ycc check app.y` still need the corresponding command-line flags.
+
 ## While editing
+
+Type `ra` or `rea` for completions with signatures and descriptions for
+`range` and `readline`. Interpolated strings highlight expressions inside
+braces, including multi-line strings.
 
 - **Format Document** and **Y: Format Document** use the same formatter as
   `ycc fmt`. Buffers with lexical errors or meta blocks are left unchanged.

@@ -7,14 +7,14 @@
     let s = ycc_consts();
     let lv = ycc_define("LEVEL");
     let dv = ycc_define("DEFAULT");
-    s += "print(\"level=" + (if (lv == none) { "none" } else { lv! }) + "\");" + chr(10);
-    s += "print(\"default=" + (if (dv == none) { "none" } else { dv! }) + "\");" + chr(10);
-    s += "print(\"gone=" + (if (ycc_defined("GONE")) { "yes" } else { "no" }) + "\");" + chr(10);
-    s += "print(\"on=" + (if (ycc_flag("ON")) { "yes" } else { "no" }) + "\");" + chr(10);
-    s += "print(\"zero=" + (if (ycc_flag("ZERO")) { "yes" } else { "no" }) + "\");" + chr(10);
-    s += "print(\"empty=" + (if (ycc_flag("EMPTY")) { "yes" } else { "no" }) + "\");" + chr(10);
-    s += "print(\"target=\" + YCC_TARGET + \" \" + YCC_OS + \" \" + YCC_ARCH + \" " + YCC.format + "\");" + chr(10);
-    s += "print(\"is=" + (if (ycc_target_is("linux,aarch64")) { "y" } else { "n" }) + "\");" + chr(10);
-    s += "print(\"quote=\" + " + ycc_quote("a\"b\\c") + ");" + chr(10);
+    s += "println(\"level=" + (if (lv == none) { "none" } else { lv! }) + "\");" + chr(10);
+    s += "println(\"default=" + (if (dv == none) { "none" } else { dv! }) + "\");" + chr(10);
+    s += "println(\"gone=" + (if (ycc_defined("GONE")) { "yes" } else { "no" }) + "\");" + chr(10);
+    s += "println(\"on=" + (if (ycc_flag("ON")) { "yes" } else { "no" }) + "\");" + chr(10);
+    s += "println(\"zero=" + (if (ycc_flag("ZERO")) { "yes" } else { "no" }) + "\");" + chr(10);
+    s += "println(\"empty=" + (if (ycc_flag("EMPTY")) { "yes" } else { "no" }) + "\");" + chr(10);
+    s += "println(\"target=\" + YCC_TARGET + \" \" + YCC_OS + \" \" + YCC_ARCH + \" " + YCC.format + "\");" + chr(10);
+    s += "println(\"is=" + (if (ycc_target_is("linux,aarch64")) { "y" } else { "n" }) + "\");" + chr(10);
+    s += "println(\"quote=\" + " + ycc_quote("a\"b\\c") + ");" + chr(10);
     s
 }#

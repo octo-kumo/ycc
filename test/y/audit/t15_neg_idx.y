@@ -1,2 +1,2 @@
 let x = [1, 2, 3];
-print(x[-1])
+println(x[-1])

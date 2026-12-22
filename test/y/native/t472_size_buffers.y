@@ -5,10 +5,10 @@ let alias = a;
 for i in 0..3 { alias[i] = (i + 1) as byte; };
 let p = &a[1];
 *p = 42;
-print(a[0], " ", alias[1], " ", a[2], " ", b[1]);
+println(a[0], " ", alias[1], " ", a[2], " ", b[1]);
 a = b;
 a[1] = 7;
-print(*p, " ", b[1]);
+println(*p, " ", b[1]);
 
 def work(n: long) -> long {
     let local: [byte; 3] = [0; 3];
@@ -19,5 +19,5 @@ def work(n: long) -> long {
 };
 let left = spawn { work(10) };
 let right = spawn { work(20) };
-print(join left);
-print(join right);
+println(join left);
+println(join right);

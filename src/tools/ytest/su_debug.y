@@ -191,10 +191,10 @@ def callgrind() {
 def body() {
     D = yt.tmp_dir("debug");
     yt.write(D + "/p.y", "let calls = 0;\n\ndef leaf(n: long) -> long {\n    calls = calls + 1;\n    n * 2\n};\n\n"
-        + "def mid(n: long) -> long {\n    leaf(n) + leaf(n + 1)\n};\n\nprint(mid(5));\nprint(mid(6));\nprint(calls);\n");
+        + "def mid(n: long) -> long {\n    leaf(n) + leaf(n + 1)\n};\n\nprintln(mid(5));\nprintln(mid(6));\nprintln(calls);\n");
     // m.y calls into an imported module: the line table names both files
     yt.write(D + "/lib.y", "def twice(n: long) -> long {\n    let r = n * 2;\n    r\n};\nexport { twice };\n");
-    yt.write(D + "/m.y", "import lib from \"./lib.y\";\nprint(lib.twice(21));\n");
+    yt.write(D + "/m.y", "import lib from \"./lib.y\";\nprintln(lib.twice(21));\n");
     let p = build(yc.YCC, [], "plain", "p.y");
     if (p.code != 0) {
         yt.fail("compile", "ycc: " + yt.clip(p.out, 300));
@@ -267,7 +267,7 @@ def body() {
     // once written out as itself, which GNU as cannot read. Hex and binary keep
     // their value, including one that wraps (0xFFFFFFFFFFFFFFFF runs as -1).
     if (yt.have("as")) {
-        yt.write(D + "/lit.y", "print(0xff, 0b1010, 255, -7, 4294967296, 0xFFFFFFFFFFFFFFFF, 18446744073709551616, 99999999999999999999999);\n");
+        yt.write(D + "/lit.y", "println(0xff, 0b1010, 255, -7, 4294967296, 0xFFFFFFFFFFFFFFFF, 18446744073709551616, 99999999999999999999999);\n");
         let ls = tool([yc.YCC, "--emit=asm", D + "/lit.y"]);
         let wide = false;
         foreach (l in ls.out.split("\n")) {

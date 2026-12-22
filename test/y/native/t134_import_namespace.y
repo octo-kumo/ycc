@@ -13,8 +13,8 @@ def other(x: long) -> long {
     lf(x)
 };
 let count = 99;
-print(readline()!);
-print(m.eof_state());
-print(again.lf(1) + other(2));
-print(m.get());
-print(count);
+println(readline()!);
+println(m.eof_state());
+println(again.lf(1) + other(2));
+println(m.get());
+println(count);

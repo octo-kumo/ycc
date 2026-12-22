@@ -39,10 +39,10 @@ def sorted_names(xs: [str]) -> [str] {
 let a: U = { v: {"only": 5} };
 let b: U = { n: 7 };
 let na = names_of(a);
-print(len(na));
-print("|".join(na));
-print(len(names_of(b)));
+println(len(na));
+println("|".join(na));
+println(len(names_of(b)));
 let h = one_of(a, "only");
-if (h == none) { print("hit=none"); } else { print("hit=" + h! as str); };
+if (h == none) { println("hit=none"); } else { println("hit=" + h! as str); };
 let m = one_of(a, "absent");
-print("miss=" + (m == none) as str);
+println("miss=" + (m == none) as str);

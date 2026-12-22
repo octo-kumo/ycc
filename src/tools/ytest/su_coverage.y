@@ -289,7 +289,7 @@ def scan_file(d: Diag, path: str) {
                 let q = s.index_of("\"");
                 if (q >= 0) { s = s[0:q]; };
                 site(d, f, ln, l, s);
-            } else if (f == "lexer.y" && l.contains("puts(\"error: ")) { site(d, f, ln, l, tmpl(l, l.index_of("puts(") + 5)); }
+            } else if (f == "lexer.y" && l.contains("print(\"error: ")) { site(d, f, ln, l, tmpl(l, l.index_of("print(") + len("print("))); }
             else if (f == "lexer.y" && l.contains("err = \"")) { site(d, f, ln, l, tmpl(l, l.index_of("err = ") + 6)); }
             else if (f == "parser.y" && (l.contains("k: K.err, msg: ") || l.contains("k: K.terr, msg: "))) {
                 site(d, f, ln, l, tmpl(l, l.index_of("msg: ") + 5));
@@ -304,11 +304,11 @@ def scan_file(d: Diag, path: str) {
             } else if (f == "types.y" && l.contains("err = \"")) { site(d, f, ln, l, tmpl(l, l.index_of("= \"") + 2)); }
             else if (f == "types.y" && infmt && l.contains("{ \"")) { site(d, f, ln, l, tmpl(l, l.index_of("{ \"") + 2)); }
             else if (f == "types.y" && infmt && l[lead:].starts_with("\"")) { site(d, f, ln, l, tmpl(l, l.index_of("\""))); }
-            else if (f == "native.y" && l.contains("puts(\"error: ")) { site(d, f, ln, l, tmpl(l, l.index_of("puts(") + 5)); }
+            else if (f == "native.y" && l.contains("print(\"error: ")) { site(d, f, ln, l, tmpl(l, l.index_of("print(") + len("print("))); }
             else if (f == "native.y" && l.contains("{ msg: \"") && !l.contains("{ msg: \"\"")) {
                 site(d, f, ln, l, tmpl(l, l.index_of("msg: ") + 5));
-            } else if (f == "ycc.y" && (l.contains("puts(\"error: ") || l.contains("puts(\"ycc: "))) {
-                site(d, f, ln, l, tmpl(l, l.index_of("puts(") + 5));
+            } else if ((f == "ycc.y" || f == "build_settings.y") && (l.contains("print(\"error: ") || l.contains("print(\"ycc: "))) {
+                site(d, f, ln, l, tmpl(l, l.index_of("print(") + len("print(")));
             } else if (f == "pkg.y" && l.contains("pk_die(") && !is_def) { site(d, f, ln, l, tmpl(l, l.index_of("pk_die(") + 7)); }
             else if (f == "lint.y" && lint_warn_at(l)) { site(d, f, ln, l, tmpl(l, l.index_of("(st, ") + 5)); }
             else if (f == "lint.y" && l.contains("msg = ") && l[l.index_of("msg = "):].contains("\"")) {
@@ -352,7 +352,7 @@ def diagnostics() -> Diag {
         };
     };
     let y = yc.ROOT + "/src/y/";
-    foreach (n in ["lexer", "parser", "rename", "types", "native", "ycc", "pkg", "lint", "meta", "arch_x64", "tags", "labels",
+    foreach (n in ["lexer", "parser", "rename", "types", "native", "ycc", "build_settings", "pkg", "lint", "meta", "arch_x64", "tags", "labels",
                    "ir", "elf", "pe", "target", "asm", "enc64", "dwarf", "obfuscate", "seal", "obf_vm"]) {
         scan_file(d, y + n + ".y");
     };
@@ -559,7 +559,7 @@ def cases() -> [yt.Case] {
 };
 
 def main_list(av: [str]) -> long {
-    foreach (l in diagnostics().out) { print(l.replace(HOLE, "*")); };
+    foreach (l in diagnostics().out) { println(l.replace(HOLE, "*")); };
     0
 };
 

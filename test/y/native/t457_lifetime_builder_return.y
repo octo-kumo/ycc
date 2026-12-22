@@ -10,8 +10,8 @@ let stored_field = field();
 let stored_element = element();
 let total = 0;
 for i in 0..100 { let scratch = [i; 100]; total += scratch[0]; }
-print(total);
-print(kept[0]);
-print(assigned[0]);
-print(stored_field[0]);
-print(stored_element[0]);
+println(total);
+println(kept[0]);
+println(assigned[0]);
+println(stored_field[0]);
+println(stored_element[0]);

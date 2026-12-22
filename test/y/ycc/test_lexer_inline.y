@@ -134,6 +134,6 @@ def tokenize(src: str) -> [{ t: str, v: str }] {
 };
 
 let src = "let x = \"hi\\n\";";
-print("calling tokenize...");
+println("calling tokenize...");
 let toks = tokenize(src);
-print("done, count = " + len(toks) as str);
+println("done, count = " + len(toks) as str);

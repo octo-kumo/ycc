@@ -20,4 +20,4 @@ def run() -> long {
     exit(1);
     0
 };
-print(run());
+println(run());

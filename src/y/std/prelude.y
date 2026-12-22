@@ -14,9 +14,9 @@
 
 // The stdin buffer readline() fills 16 KB at a time: bytes
 // y_rl_pos..y_rl_end of y_rl_buf are read but not yet returned.
-// The buffer itself is allocated on the first read, so a program
-// that only mentions readline pays for two zeroed cells.
-let y_rl_buf: [byte] = [];
+// Allocate once at unit initialization, outside every caller's region.
+// Only the per-line scratch and result belong to the reading iteration.
+let y_rl_buf: [byte; 16384] = [0; 16384];
 let y_rl_pos = 0;
 let y_rl_end = 0;
 
@@ -36,8 +36,11 @@ def readline() -> str? {
             let buf = y_rl_buf;
             let end = y_rl_end;
             let i = y_rl_pos;
-            while (i < end && buf[i] != 10) { i = i + 1; };
-            out += buf[y_rl_pos:i];
+            // Grow the result directly, without a temporary slice per refill.
+            while i < end && buf[i] != 10 {
+                out += buf[i]
+                i++
+            }
             if (i < end) {
                 y_rl_pos = i + 1;
                 go = false;
@@ -45,14 +48,6 @@ def readline() -> str? {
                 y_rl_pos = end;
             };
         } else {
-            if (len(y_rl_buf) == 0) {
-                // kept between calls: the collector's, even when a region
-                // (a loop body the compiler made one) is open
-                heap {
-                    let fresh: [byte; 16384] = [0; 16384];
-                    y_rl_buf = fresh[0:16384];
-                }
-            };
             let n = os_call("y_os_read", 0, &y_rl_buf[0], len(y_rl_buf));
             if (n == -4) { continue; };
             if (n <= 0) {

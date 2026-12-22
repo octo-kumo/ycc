@@ -30,7 +30,7 @@ def nest_reset() { nest = 0; 0 };
 // ("an expression", "a type", "a statement"), since a program can be too deep
 // in more than one way.
 def too_deep(what: str, line: long, col: long) -> void {
-    eputs(line as str + ":" + col as str + ": error: " + what +
+    eprint(line as str + ":" + col as str + ": error: " + what +
         " nests deeper than " + MAX_NEST as str + ", the compiler's limit\n");
     exit(1);
 };

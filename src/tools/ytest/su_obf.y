@@ -40,11 +40,11 @@ let SRC = "def fact(n: long) -> long {\n" +
     "    xs += 4;\n" +
     "    let s = \"\";\n" +
     "    for i in 0..3 { s += xs[i] as str; };\n" +
-    "    print(mark() + \" \" + fact(6) as str + \" \" + s);\n" +
+    "    println(mark() + \" \" + fact(6) as str + \" \" + s);\n" +
     "    let m: { str => long } = { \"a\": 1 };\n" +
-    "    print(m[\"a\"]! as str);\n" +
+    "    println(m[\"a\"]! as str);\n" +
     "    let c = def (x: long) -> long { x * 2 };\n" +
-    "    print(c(21) as str);\n" +
+    "    println(c(21) as str);\n" +
     "    0\n" +
     "};\n" +
     "let r = main();\n";
@@ -54,21 +54,21 @@ let WANT = "OBF_MARKER_Z9 720 123\n1\n42\n";
 let VM_SRC = "def add(a: long, b: long) -> long { a + b };\n" +
     "def sq(n: long) -> long { n * n };\n" +
     "def choose(n: long) -> long { if (n > 3) { n - 1 } else { n + 1 } };\n" +
-    "def main() -> long { print(add(2, 3) as str + \" \" + sq(4) as str + \" \" + choose(9) as str); 0 };\n" +
+    "def main() -> long { println(add(2, 3) as str + \" \" + sq(4) as str + \" \" + choose(9) as str); 0 };\n" +
     "let r = main();\n";
 let VM_WANT = "5 16 8\n";
 
 let FLOAT_SRC = "def mixf(a: float, b: float) -> float { a * b + a / b - 1.25 };\n" +
     "def quot(a: long, b: long) -> long { a / b };\n" +
     "def conv(a: long, f: float) -> float { let x: float = a; x + f };\n" +
-    "def main() -> long { print(mixf(1.5, 2.5) as str + \" \" + quot(17, 5) as str + \" \" + conv(3, 0.5) as str); 0 };\n" +
+    "def main() -> long { println(mixf(1.5, 2.5) as str + \" \" + quot(17, 5) as str + \" \" + conv(3, 0.5) as str); 0 };\n" +
     "let r = main();\n";
 let FLOAT_WANT = "3.100000 3 3.500000\n";
 
 let LAZY_SRC = "def greet(n: long) -> str {\n" +
     "    if (n > 0) { \"lazy literal yes\" } else { \"lazy literal no\" }\n" +
     "};\n" +
-    "def main() -> long { print(greet(2)); print(greet(-2)); 0 };\n" +
+    "def main() -> long { println(greet(2)); println(greet(-2)); 0 };\n" +
     "let r = main();\n";
 let LAZY_WANT = "lazy literal yes\nlazy literal no\n";
 

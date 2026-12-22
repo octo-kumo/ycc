@@ -1,7 +1,7 @@
 // a process with live threads ends when the process ends, whoever ends it;
 // and a task spinning in user mode is preempted (time slicing).
 def check(name: str, ok: bool) -> void {
-    if (ok) { print(name + ": ok"); } else { print(name + ": FAIL"); };
+    if (ok) { println(name + ": ok"); } else { println(name + ": FAIL"); };
 };
 let ts: [long; 2] = [0, 0];
 def mono_us() -> long {

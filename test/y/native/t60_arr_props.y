@@ -1,23 +1,23 @@
 // .length on arrays and strings; .ptr on arrays: a *T to the first element
 // (a *byte reads and writes exactly one byte).
 let a = [1, 2, 3];
-print(a.length);
+println(a.length);
 let s = "hello";
-print(s.length);
-print("".length);
+println(s.length);
+println("".length);
 let b: [byte] = ['a', 'b', 'c', 'd'];
 let p = b.ptr;
-print(*p);
+println(*p);
 *p = 'z';
-print(b[0]);
-print(b[1]);
-print(b[2]);
+println(b[0]);
+println(b[1]);
+println(b[2]);
 let q = a.ptr;
-print(*q);
+println(*q);
 *q = 9;
-print(a);
+println(a);
 let e: [long] = [];
-print(e.length);
+println(e.length);
 let rs = [{x: 1}, {x: 2}];
-print(rs.length);
-print(a.length + s.length);
+println(rs.length);
+println(a.length + s.length);

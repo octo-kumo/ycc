@@ -11,13 +11,13 @@ def main() -> long {
     let q = s[i:i + 1]; // expect-warning: a one-character slice can be written as an index (a byte)
     let o = ord(s[i:i + 1]); // expect-warning: 'ord' of a one-character slice can be written as an index (a byte)
     let flag = true;
-    if (flag == true) { print(c); }; // expect-warning: 'flag == true' can be written 'flag'
-    if (flag != false) { print(q); }; // expect-warning: 'flag != false' can be written 'flag'
-    if (flag == false) { print(o); }; // expect-warning: 'flag == false' can be written '!flag'
-    if (flag != true) { print(0); }; // expect-warning: 'flag != true' can be written '!flag'
+    if (flag == true) { println(c); }; // expect-warning: 'flag == true' can be written 'flag'
+    if (flag != false) { println(q); }; // expect-warning: 'flag != false' can be written 'flag'
+    if (flag == false) { println(o); }; // expect-warning: 'flag == false' can be written '!flag'
+    if (flag != true) { println(0); }; // expect-warning: 'flag != true' can be written '!flag'
     let buf = s;
-    if ((buf == s) == true) { print(1); }; // expect-warning: a comparison against true or false is the value itself, or its negation
-    print(len(buf));
+    if ((buf == s) == true) { println(1); }; // expect-warning: a comparison against true or false is the value itself, or its negation
+    println(len(buf));
     0
 };
 exit(main());

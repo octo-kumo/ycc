@@ -1,4 +1,4 @@
 def f(x: long) { x };
-print(f(21));
-def g() { print("inferred"); };
+println(f(21));
+def g() { println("inferred"); };
 g();

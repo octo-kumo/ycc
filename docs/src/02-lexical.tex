@@ -203,8 +203,8 @@ declarations at its top level, so target-dependent code belongs in a module:
 \begin{lstlisting}
 // platform.y
 #{ ycc_consts() }#
-#{ if (YCC.target == "windows") { "def note(s: str) -> void { eputs(s + \"\\n\"); };" }
-   else { "def note(s: str) -> void { print(s); };" } }#
+#{ if (YCC.target == "windows") { "def note(s: str) -> void { eprint(s + \"\\n\"); };" }
+   else { "def note(s: str) -> void { println(s); };" } }#
 \end{lstlisting}
 
 \noindent A top-level \ic{def}, \ic{type} or \ic{ndef} may not take one of

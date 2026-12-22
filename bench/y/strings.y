@@ -30,4 +30,4 @@ while (i < n) {
 hits + len(acc)
 };
 
-print(strings(60000));
+println(strings(60000));

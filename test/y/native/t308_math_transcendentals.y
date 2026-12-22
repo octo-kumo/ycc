@@ -9,7 +9,7 @@ let xs: [float] = [0.0, 0.5, 1.0, -1.0, 2.0, 3.5, 10.0, -10.0, 100.0, -0.001];
 let i = 0;
 while (i < len(xs)) {
     let x = xs[i];
-    print(f"x={x:10.4f} exp={math.exp(x):14.9e} log={math.log(x + 1.0):14.9e}"
+    println(f"x={x:10.4f} exp={math.exp(x):14.9e} log={math.log(x + 1.0):14.9e}"
         + f" sin={math.sin(x):14.9e} cos={math.cos(x):14.9e} atan={math.atan(x):14.9e}");
     i = i + 1;
 };
@@ -36,7 +36,7 @@ def check(name: str, ok: bool, a: float, b: float) -> long {
     // the numbers go in the failure line: an identity that fails is a bug in
     // one of the functions, and which value and which gap is the whole report
     if (!ok) {
-        print(name + ": FAIL " + f"{a:.17e}" + " vs " + f"{b:.17e}");
+        println(name + ": FAIL " + f"{a:.17e}" + " vs " + f"{b:.17e}");
         1
     } else {
         0
@@ -103,41 +103,41 @@ while (i < len(ys)) {
     bad += check("cbrt cube", close(e12, y, 32.0), e12, y);
     i = i + 1;
 };
-print(if (bad == 0) { "identities: all ok" } else { f"identities: {bad} failures" });
+println(if (bad == 0) { "identities: all ok" } else { f"identities: {bad} failures" });
 
 // ── the special values ────────────────────────────────────────────────────
 //
 // Every one of these is C's behaviour, and each one is a place where the
 // obvious implementation gives a number instead.
-print(f"exp(0) = {math.exp(0.0)}, exp(-0.0) = {math.exp(-0.0)}");
-print(f"log(1) = {math.log(1.0)}, log(0) = {math.log(0.0)}, log(-1) = {math.log(-1.0)}");
-print(f"log1p(0) = {math.log1p(0.0)}, log1p(-1) = {math.log1p(-1.0)}");
-print(f"expm1(0) = {math.expm1(0.0)}, expm1(-0.0) = {math.expm1(-0.0)}");
-print(f"exp(710) = {math.exp(710.0)}, exp(-746) = {math.exp(-746.0)}");
-print(f"exp2(1024) = {math.exp2(1024.0)}, exp2(-1075) = {math.exp2(-1075.0)}");
-print(f"sinh(1e300) = {math.sinh(1.0e300)}, cosh(1e300) = {math.cosh(1.0e300)}");
-print(f"tanh(1e300) = {math.tanh(1.0e300)}, tanh(-1e300) = {math.tanh(-1.0e300)}");
-print(f"asin(1) = {math.asin(1.0)}, acos(-1) = {math.acos(-1.0)}");
-print(f"asin(2) = {math.asin(2.0)}, acos(2) = {math.acos(2.0)}");
-print(f"atan(-inf) = {math.atan(-1.0 / 0.0)}, atan2(0, -1) = {math.atan2(0.0, -1.0)}");
-print(f"atan2(-0.0, -1) = {math.atan2(-0.0, -1.0)}, atan2(0, -1) = {math.atan2(0.0, -1.0)}");
-print(f"pow(2, 10) = {math.pow(2.0, 10.0)}, pow(2, 0.5) = {math.pow(2.0, 0.5)}");
-print(f"pow(-2, 3) = {math.pow(-2.0, 3.0)}, pow(-2, -3) = {math.pow(-2.0, -3.0)}");
-print(f"pow(-2, 0.5) = {math.pow(-2.0, 0.5)}, pow(-1, 0.5) = {math.pow(-1.0, 0.5)}");
-print(f"pow(-1, 3) = {math.pow(-1.0, 3.0)}, pow(-1, 0) = {math.pow(-1.0, 0.0)}");
-print(f"pow(0, -1) = {math.pow(0.0, -1.0)}, pow(0, 0) = {math.pow(0.0, 0.0)}");
-print(f"pow(-0.0, 3) signed zero: {math.is_signed_zero(math.pow(-0.0, 3.0))}");
-print(f"pow(-0.0, 2) signed zero: {math.is_signed_zero(math.pow(-0.0, 2.0))}");
-print(f"pow(inf, 3) = {math.pow(1.0 / 0.0, 3.0)}, pow(-inf, 3) = {math.pow(-1.0 / 0.0, 3.0)}");
-print(f"pow(inf, 2) = {math.pow(1.0 / 0.0, 2.0)}, pow(2, inf) = {math.pow(2.0, 1.0 / 0.0)}");
-print(f"pow(nan, 0) = {math.pow(0.0 / 0.0, 0.0)}, pow(2, nan) = {math.pow(2.0, 0.0 / 0.0)}");
-print(f"pow(1e300, 2) = {math.pow(1.0e300, 2.0)}");
-print(f"sin(inf) = {math.sin(1.0 / 0.0)}, cos(inf) = {math.cos(1.0 / 0.0)}");
-print(f"tan(pi/2) = {math.tan(math.pi / 2.0)}, tan(-pi/2) = {math.tan(-math.pi / 2.0)}");
-print(f"hypot(3, 4) = {math.hypot(3.0, 4.0)}, cbrt(27) = {math.cbrt(27.0)}");
-print(f"ldexp(1, -1074) = {math.ldexp(1.0, -1074)}, ldexp(1, 1023) = {math.ldexp(1.0, 1023)}");
-print(f"nextafter(1, 2) = {math.nextafter(1.0, 2.0)}");
-print(f"nextafter(-1, -2) = {math.nextafter(-1.0, -2.0)}");
-print(f"to_int(-2.9) = {-2.9 as long}, to_int(2.5) = {2.5 as long}");
-print(f"is_signed_zero(-0.0) = {math.is_signed_zero(-0.0)}");
-print(f"frexp(-8) = {math.bitsf(math.frexp(-8.0)[0])} {math.frexp(-8.0)[1]}");
+println(f"exp(0) = {math.exp(0.0)}, exp(-0.0) = {math.exp(-0.0)}");
+println(f"log(1) = {math.log(1.0)}, log(0) = {math.log(0.0)}, log(-1) = {math.log(-1.0)}");
+println(f"log1p(0) = {math.log1p(0.0)}, log1p(-1) = {math.log1p(-1.0)}");
+println(f"expm1(0) = {math.expm1(0.0)}, expm1(-0.0) = {math.expm1(-0.0)}");
+println(f"exp(710) = {math.exp(710.0)}, exp(-746) = {math.exp(-746.0)}");
+println(f"exp2(1024) = {math.exp2(1024.0)}, exp2(-1075) = {math.exp2(-1075.0)}");
+println(f"sinh(1e300) = {math.sinh(1.0e300)}, cosh(1e300) = {math.cosh(1.0e300)}");
+println(f"tanh(1e300) = {math.tanh(1.0e300)}, tanh(-1e300) = {math.tanh(-1.0e300)}");
+println(f"asin(1) = {math.asin(1.0)}, acos(-1) = {math.acos(-1.0)}");
+println(f"asin(2) = {math.asin(2.0)}, acos(2) = {math.acos(2.0)}");
+println(f"atan(-inf) = {math.atan(-1.0 / 0.0)}, atan2(0, -1) = {math.atan2(0.0, -1.0)}");
+println(f"atan2(-0.0, -1) = {math.atan2(-0.0, -1.0)}, atan2(0, -1) = {math.atan2(0.0, -1.0)}");
+println(f"pow(2, 10) = {math.pow(2.0, 10.0)}, pow(2, 0.5) = {math.pow(2.0, 0.5)}");
+println(f"pow(-2, 3) = {math.pow(-2.0, 3.0)}, pow(-2, -3) = {math.pow(-2.0, -3.0)}");
+println(f"pow(-2, 0.5) = {math.pow(-2.0, 0.5)}, pow(-1, 0.5) = {math.pow(-1.0, 0.5)}");
+println(f"pow(-1, 3) = {math.pow(-1.0, 3.0)}, pow(-1, 0) = {math.pow(-1.0, 0.0)}");
+println(f"pow(0, -1) = {math.pow(0.0, -1.0)}, pow(0, 0) = {math.pow(0.0, 0.0)}");
+println(f"pow(-0.0, 3) signed zero: {math.is_signed_zero(math.pow(-0.0, 3.0))}");
+println(f"pow(-0.0, 2) signed zero: {math.is_signed_zero(math.pow(-0.0, 2.0))}");
+println(f"pow(inf, 3) = {math.pow(1.0 / 0.0, 3.0)}, pow(-inf, 3) = {math.pow(-1.0 / 0.0, 3.0)}");
+println(f"pow(inf, 2) = {math.pow(1.0 / 0.0, 2.0)}, pow(2, inf) = {math.pow(2.0, 1.0 / 0.0)}");
+println(f"pow(nan, 0) = {math.pow(0.0 / 0.0, 0.0)}, pow(2, nan) = {math.pow(2.0, 0.0 / 0.0)}");
+println(f"pow(1e300, 2) = {math.pow(1.0e300, 2.0)}");
+println(f"sin(inf) = {math.sin(1.0 / 0.0)}, cos(inf) = {math.cos(1.0 / 0.0)}");
+println(f"tan(pi/2) = {math.tan(math.pi / 2.0)}, tan(-pi/2) = {math.tan(-math.pi / 2.0)}");
+println(f"hypot(3, 4) = {math.hypot(3.0, 4.0)}, cbrt(27) = {math.cbrt(27.0)}");
+println(f"ldexp(1, -1074) = {math.ldexp(1.0, -1074)}, ldexp(1, 1023) = {math.ldexp(1.0, 1023)}");
+println(f"nextafter(1, 2) = {math.nextafter(1.0, 2.0)}");
+println(f"nextafter(-1, -2) = {math.nextafter(-1.0, -2.0)}");
+println(f"to_int(-2.9) = {-2.9 as long}, to_int(2.5) = {2.5 as long}");
+println(f"is_signed_zero(-0.0) = {math.is_signed_zero(-0.0)}");
+println(f"frexp(-8) = {math.bitsf(math.frexp(-8.0)[0])} {math.frexp(-8.0)[1]}");

@@ -1,2 +1,2 @@
 let m = {a: 1};
-print(m.nonexistent)
+println(m.nonexistent)

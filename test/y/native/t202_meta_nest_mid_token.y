@@ -15,4 +15,4 @@
 // text is its value, not its source; the NEAREST WORKING FORM is for the
 // enclosing block to return the text the program should get, which is what the
 // concatenation below does with the generated name.
-#{ let var1 = 1; let var2 = 2; "let var1 = 1;\nlet var2 = 2;\nprint(var" + var#{ 1+1}# as str + ");\n" }#
+#{ let var1 = 1; let var2 = 2; "let var1 = 1;\nlet var2 = 2;\nprintln(var" + var#{ 1+1}# as str + ");\n" }#

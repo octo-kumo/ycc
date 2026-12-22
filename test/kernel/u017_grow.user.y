@@ -17,4 +17,4 @@ let k = 0;
 while (k < 32) { buf += 0; k = k + 1; };
 let n = syscall(0, f, ptr_addr(&buf[0]), 16);
 let t = from_bytes(buf);
-print("grow f=" + f as str + " seek=" + sk as str + " nw=" + nw as str + " back=" + sk2 as str + " n=" + n as str + " text=" + t + "|\n");
+println("grow f=" + f as str + " seek=" + sk as str + " nw=" + nw as str + " back=" + sk2 as str + " n=" + n as str + " text=" + t + "|\n");

@@ -3,6 +3,6 @@ import parser from "../../../src/y/parser.y";
 
 let src = "let x = 5;";
 let toks = lexer.tokenize(src);
-print("tokens = " + len(toks) as str);
+println("tokens = " + len(toks) as str);
 let ast = parser.parse_program(toks);
-print("parsed, kind = " + ast.k);
+println("parsed, kind = " + ast.k);

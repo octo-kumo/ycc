@@ -94,7 +94,7 @@ def command(cmd: long, tag: long) -> [byte] {
 };
 
 def report(name: str, ok: bool) -> void {
-    puts((if (ok) { "ok " } else { "FAIL " }) + name + "\n");
+    print((if (ok) { "ok " } else { "FAIL " }) + name + "\n");
 };
 
 let a = argv();
@@ -145,7 +145,7 @@ if (out2 != none) {
 };
 let mixed_ok = sum == 12000000 && frames >= 4000 && frames <= 8000;
 report("mixed sum", mixed_ok);
-if (!mixed_ok) { puts("  sum " + sum as str + " in " + frames as str + " frames\n"); };
+if (!mixed_ok) { print("  sum " + sum as str + " in " + frames as str + " frames\n"); };
 
 // 3. an unknown command is refused; EXIT ends the daemon
 let fd = connect(path)!;

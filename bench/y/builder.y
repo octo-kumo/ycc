@@ -15,4 +15,4 @@ def with_concat(n: long) -> long {
     for i in 0..n { s += utf8.chr(0x2588); s += i as str; s += " "; };
     len(s)
 };
-print(with_builder(900000) + with_concat(150000));
+println(with_builder(900000) + with_concat(150000));

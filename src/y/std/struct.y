@@ -8,7 +8,7 @@
 //     import struct;
 //
 //     let hdr = struct.u32be(0x7f454c46) + struct.u16le(2) + struct.pad(10);
-//     if (struct.get_u32be(hdr, 0) == 0x7f454c46) { print("ELF magic") };
+//     if (struct.get_u32be(hdr, 0) == 0x7f454c46) { println("ELF magic") };
 //
 // Every fixed-width writer takes a long and produces exactly its width;
 // the readers take (bytes, offset) and do NO bounds checking of their own
@@ -235,7 +235,7 @@ def pack_one(name: str, v: long) -> [byte] {
     // anything but zero.
     else if (name == "fill") { fill(1, v) }
     else {
-        puts("struct.pack: unknown format '" + name + "'\n");
+        print("struct.pack: unknown format '" + name + "'\n");
         exit(1);
         // Unreachable (exit never returns), but the arm still has to
         // produce a [byte]: arms that disagree make the whole `if` void,
@@ -273,7 +273,7 @@ def unpack_one(name: str, b: [byte], off: long) -> long {
     else if (name == "i64be") { get_i64be(b, off) }
     else if (name == "fill") { get_u8(b, off) }
     else {
-        puts("struct.unpack: unknown format '" + name + "'\n");
+        print("struct.unpack: unknown format '" + name + "'\n");
         exit(1);
         0
     }
@@ -304,12 +304,12 @@ def width_of(name: str) -> long {
     else if (name == "i64be") { 8 }
     else if (name == "fill") { 1 }
     else if (name == "pad") {
-        puts("struct.width_of: 'pad' has no width of its own (it is the value a format carries)\n");
+        print("struct.width_of: 'pad' has no width of its own (it is the value a format carries)\n");
         exit(1);
         0
     }
     else {
-        puts("struct.width_of: unknown format '" + name + "'\n");
+        print("struct.width_of: unknown format '" + name + "'\n");
         exit(1);
         0
     }

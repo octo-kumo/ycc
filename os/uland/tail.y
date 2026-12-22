@@ -14,7 +14,7 @@ if (at >= len(a)) {
 } else {
     let d = ulib.read_all(a[at]);
     if (d == none) {
-        puts("tail: " + a[at] + ": no such file\n");
+        print("tail: " + a[at] + ": no such file\n");
         exit(1);
     };
     b = d!;

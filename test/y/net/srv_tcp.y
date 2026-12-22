@@ -14,7 +14,7 @@ def handler(peer: net.Socket) -> bool {
 };
 
 if let some(err) = net.serve(port, handler) {
-    print(err.operation, ": ", err.code);
+    println(err.operation, ": ", err.code);
     exit(1);
 };
 exit(if (requests == limit) { 0 } else { 1 });

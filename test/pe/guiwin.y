@@ -5,16 +5,16 @@
 // them, so the check is `verify_present`: the same blit code into a memory bitmap, read back.
 import gui;
 
-print(gui.on_windows());
+println(gui.on_windows());
 let w = gui.open("ytest gui window", 320, 200);
 if (w == none) {
-    print("no window");
+    println("no window");
     exit(1);
 };
 let win = w!;
-print(gui.backend_name(gui.backend(win)));
-print(win.win32 != none && win.x11 == none);
-print(win.width, "x", win.height);
+println(gui.backend_name(gui.backend(win)));
+println(win.win32 != none && win.x11 == none);
+println(win.width, "x", win.height);
 
 let y = 0;
 while (y < 200) {
@@ -30,7 +30,7 @@ gui.text(win, 2, 2, "Hello, Windows", 0xffffff, 0x000000);
 gui.cell(win, 5, 5, 0x2588, 0xff0000, 0);
 gui.cell(win, 6, 5, 0x2580, 0xff0000, 0x00ff00);
 gui.present(win);
-print(gui.verify_present(win));
+println(gui.verify_present(win));
 
 // the message loop: poll drains whatever the system queued (a paint, activation) without waiting
 let i = 0;
@@ -39,7 +39,7 @@ while (i < 10) {
     gui.wait(win, 10);
     i += 1;
 };
-print(win.alive);
+println(win.alive);
 
 // a resize asked for arrives as an event, with a pixel buffer of the new size
 gui.resize(win, 400, 240);
@@ -52,10 +52,10 @@ while (i < 50 && !got) {
     gui.wait(win, 20);
     i += 1;
 };
-print(got, " ", win.width, "x", win.height);
+println(got, " ", win.width, "x", win.height);
 gui.clear(win, 0x336699);
 gui.present(win);
-print(gui.verify_present(win));
+println(gui.verify_present(win));
 
 // Exercise the real window procedure in session 0 without a foreground desktop.
 // WM_RBUTTON* uses MK_RBUTTON = 2, not the public BTN_RIGHT mask.
@@ -94,8 +94,8 @@ while (true) {
         _ => { }
     };
 };
-print("typed events ", delivered == 6);
+println("typed events ", delivered == 6);
 
 gui.set_title(win, "renamed");
 gui.close(win);
-print(win.alive);
+println(win.alive);

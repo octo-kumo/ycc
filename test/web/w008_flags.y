@@ -35,10 +35,10 @@ def pick(a: long, b: long) -> long {
     if (a < b) { a } else { b }
 };
 
-print(count_up(1000), "\n");
-print(shift_zero(12345, 0), " ", shift_zero(-7, 0), "\n");
-print(shift_64(12345), " ", shift_64(-12345), "\n");
-print(pick(3, 9), " ", pick(9, 3), "\n");
+println(count_up(1000), "\n");
+println(shift_zero(12345, 0), " ", shift_zero(-7, 0), "\n");
+println(shift_64(12345), " ", shift_64(-12345), "\n");
+println(pick(3, 9), " ", pick(9, 3), "\n");
 let ok = 0;
 let i = 0;
 while (i < 100) {
@@ -46,10 +46,10 @@ while (i < 100) {
     if (i < 50) { ok = ok + 1; };
     i++;
 };
-print(ok, "\n");
+println(ok, "\n");
 // ucomisd's ordering through comparisons: NaN is unordered, infinity is not
 let nan = 0.0 / 0.0;
 let inf = 1.0 / 0.0;
-print(nan < 1.0, " ", nan > 1.0, " ", nan == nan, " ", nan != nan, "\n");
-print(inf > 1.0e308, " ", -inf < 0.0, " ", inf == inf, "\n");
-print(math.fbits(nan) == -2251799813685248, "\n");
+println(nan < 1.0, " ", nan > 1.0, " ", nan == nan, " ", nan != nan, "\n");
+println(inf > 1.0e308, " ", -inf < 0.0, " ", inf == inf, "\n");
+println(math.fbits(nan) == -2251799813685248, "\n");

@@ -289,7 +289,7 @@ once with that size. A small negative is an error and becomes none, which is
 how `param` says "no such parameter" (-ENOENT) and `eval` says "it threw"
 (-EIO). `log` is one line: the page writes it with `console.log`, the Node
 host appends one newline to the program's own stdout so the output keeps its
-order with `puts`. `fetch` answers a handle into the host's table, `fetch_len`
+order with `print`. `fetch` answers a handle into the host's table, `fetch_len`
 its length, `fetch_read` copies it into `(buf, cap)` and `fetch_free` releases
 it; the host's promise blocks the calling green thread. The Node host is platform
 "node" (no query string, `vm.runInThisContext` then a function body for eval,

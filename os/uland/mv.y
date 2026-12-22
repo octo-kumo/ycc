@@ -11,13 +11,13 @@ def base(p: str) -> str {
 
 let a = argv();
 if (len(a) < 3) {
-    puts("usage: mv <src>... <dst>\n");
+    print("usage: mv <src>... <dst>\n");
     exit(1);
 };
 let dst = a[len(a) - 1];
 let into = ulib.is_dir(dst);
 if (len(a) > 3 && !into) {
-    puts("mv: " + dst + ": not a directory\n");
+    print("mv: " + dst + ": not a directory\n");
     exit(1);
 };
 let bad = 0;
@@ -25,7 +25,7 @@ let i = 1;
 while (i < len(a) - 1) {
     let to = if (into) { (if (dst[len(dst) - 1] == 47) { dst } else { dst + "/" }) + base(a[i]) } else { dst };
     if (ulib.rename(a[i], to) < 0) {
-        puts("mv: cannot rename " + a[i] + "\n");
+        print("mv: cannot rename " + a[i] + "\n");
         bad = 1;
     };
     i = i + 1;

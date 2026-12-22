@@ -28,7 +28,7 @@ some of the optional targets and test suites.
 ```console
 $ make            # GCC builds ./cycc from the generated C seed
 $ make ycc        # cycc builds ./ycc, which must reproduce itself byte for byte
-$ printf 'print("hello, world");\n' > hello.y
+$ printf 'println("hello, world");\n' > hello.y
 $ ./ycc hello.y -o hello && ./hello
 hello, world
 $ ./ycc run hello.y
@@ -37,6 +37,26 @@ hello, world
 
 A built `ycc` is self-contained: the standard library and the runtime travel
 precompiled inside the binary, so you can copy it anywhere.
+
+## Output and statement boundaries
+
+Use `print` for a prompt and `println` to finish a line. The same pair on
+stderr is `eprint` and `eprintln`. When migrating older programs, change
+line-ending `print` calls to `println`, then replace `puts` with `print` and
+`eputs` with `eprint`.
+
+```y
+while true {
+    print("Name? ")
+    let name = readline()
+    if name == none { break }
+    println(f"Hello, {name!}!")
+}
+```
+
+This loop runs with the default `--gc=never`. A newline separates complete
+statements when the next line starts a new one. Calls, indexing and operators
+can still continue on the next line. Use `;` to force a boundary.
 
 ## The language
 
@@ -54,7 +74,7 @@ let ys = xs + [11];
 
 // the target of an assignment is evaluated exactly once
 let grid = [[1, 2], [3, 4]];
-let f = def() -> long { print("called"); 0 };
+let f = def() -> long { println("called"); 0 };
 grid[f()] += 1;       // f() runs ONE time
 
 // records and arrays are reference values
@@ -64,16 +84,16 @@ s.nums += 3;          // r.nums sees it
 
 // Map lookup returns an option that is empty if the key is absent.
 let counts = {"apples": 3};
-print(counts["pears"]);
+println(counts["pears"]);
 
 // there is no null: `none` is the empty option, `x!` unwraps
 let a: long? = none;
-print(a == none);
+println(a == none);
 
 // Implicit conversions are lossless. Choose how to handle loss explicitly.
-print(300 as byte);    // 44: keep the low eight bits
-print(300 to byte);    // none: 300 does not fit
-if let long n = "42" to long { print(n as str); };  // 42
+println(300 as byte);    // 44: keep the low eight bits
+println(300 to byte);    // none: 300 does not fit
+if let long n = "42" to long { println(n as str); };  // 42
 ```
 
 Memory is managed without a collector by default: the compiler checks

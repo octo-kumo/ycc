@@ -17,10 +17,10 @@ let total = 0;
 for i in 0..20000 {
     region { total += churn(i); }
 }
-print(total);
+println(total);
 // rss_kb() is -1 where the OS does not report it (a PE): then nothing to check.
 let rss = memstat.rss_kb();
-print(rss < 65536);
+println(rss < 65536);
 
 // Nested: an inner region's values die with it, the outer one's live on.
 region {
@@ -31,7 +31,7 @@ region {
             outer[k] = inner[3] + inner.length;
         }
     }
-    print(outer);
+    println(outer);
 }
 
 // More than a chunk at once, and many chunks in one region.
@@ -42,7 +42,7 @@ region {
         let b = [j; 100000];
         sum += b[99999];
     }
-    print(big[399999] + sum);
+    println(big[399999] + sum);
 }
 
 // `heap { .. }` allocates outside the region: what it makes outlives it.
@@ -55,5 +55,5 @@ def remember(i: long) {
     }
 }
 remember(0); remember(1); remember(2);
-print(kept);
-heap { print("outside any region"); }
+println(kept);
+heap { println("outside any region"); }

@@ -3,8 +3,8 @@
 //
 //     import audio;
 //     let s = audio.load("song.flac")!;
-//     print(s.rate, " Hz, ", s.channels, " channels, ", audio.seconds(s), " s");
-//     audio.save("song.wav", audio.to_mono(s));
+//     println(s.rate, " Hz, ", s.channels, " channels, ", s.seconds(), " s");
+//     audio.save("song.wav", s.to_mono());
 //
 // A `Sound` is `rate` (frames per second), `channels` and `pcm`: signed 16-bit
 // little-endian samples, the channels interleaved. Whatever a file held (8, 12,
@@ -56,24 +56,24 @@ def new_sound(rate: long, channels: long, n: long) -> Sound {
 };
 
 /** The number of frames (one sample of every channel). */
-def frames(s: Sound) -> long { s.pcm.length / (2 * s.channels) };
+def (s: Sound) frames() -> long { s.pcm.length / (2 * s.channels) };
 
 /** The length in seconds. */
-def seconds(s: Sound) -> float {
-    fl(frames(s)) / fl(s.rate)
+def (s: Sound) seconds() -> float {
+    fl(s.frames()) / fl(s.rate)
 };
 
 /** Sample of channel `c` in frame `i`, -32768 to 32767; 0 out of range. */
-def sample(s: Sound, i: long, c: long) -> long {
-    if (i < 0 || c < 0 || c >= s.channels || i >= frames(s)) { return 0; };
+def (s: Sound) sample(i: long, c: long) -> long {
+    if (i < 0 || c < 0 || c >= s.channels || i >= s.frames()) { return 0; };
     let o = (i * s.channels + c) * 2;
     let v = s.pcm[o] | (s.pcm[o + 1] << 8);
     if (v >= 32768) { v - 65536 } else { v }
 };
 
 /** Stores `v` (clamped to 16 bits) as channel `c` of frame `i`. */
-def set_sample(s: Sound, i: long, c: long, v: long) -> long {
-    if (i < 0 || c < 0 || c >= s.channels || i >= frames(s)) { return 0; };
+def (s: Sound) set_sample(i: long, c: long, v: long) -> long {
+    if (i < 0 || c < 0 || c >= s.channels || i >= s.frames()) { return 0; };
     let x = v;
     if (x > 32767) { x = 32767; };
     if (x < -32768) { x = -32768; };
@@ -91,30 +91,30 @@ def tone(rate: long, hz: float, ms: long, amp: long = 16000) -> Sound {
     let i = 0;
     let w = 6.283185307179586 * hz / fl(rate);
     while (i < n) {
-        set_sample(s, i, 0, (math.sin(w * fl(i)) * fl(amp)) as long);
+        s.set_sample(i, 0, (math.sin(w * fl(i)) * fl(amp)) as long);
         i = i + 1;
     };
     s
 };
 
 /** Every frame's channels averaged into one. */
-def to_mono(s: Sound) -> Sound {
-    let n = frames(s);
+def (s: Sound) to_mono() -> Sound {
+    let n = s.frames();
     let out = new_sound(s.rate, 1, n);
     let i = 0;
     while (i < n) {
         let sum = 0;
         let c = 0;
-        while (c < s.channels) { sum = sum + sample(s, i, c); c = c + 1; };
-        set_sample(out, i, 0, sum / s.channels);
+        while (c < s.channels) { sum = sum + s.sample(i, c); c = c + 1; };
+        out.set_sample(i, 0, sum / s.channels);
         i = i + 1;
     };
     out
 };
 
 /** `s` at another sample rate, by linear interpolation. */
-def resample(s: Sound, rate: long) -> Sound {
-    let n = frames(s);
+def (s: Sound) resample(rate: long) -> Sound {
+    let n = s.frames();
     let m = n * rate / s.rate;
     let out = new_sound(rate, s.channels, m);
     let i = 0;
@@ -125,9 +125,9 @@ def resample(s: Sound, rate: long) -> Sound {
         let t = pos & 65535;
         let c = 0;
         while (c < s.channels) {
-            let x = sample(s, a, c);
-            let y = if (a + 1 < n) { sample(s, a + 1, c) } else { x };
-            set_sample(out, i, c, (x * (65536 - t) + y * t) >> 16);
+            let x = s.sample(a, c);
+            let y = if (a + 1 < n) { s.sample(a + 1, c) } else { x };
+            out.set_sample(i, c, (x * (65536 - t) + y * t) >> 16);
             c = c + 1;
         };
         i = i + 1;
@@ -136,9 +136,9 @@ def resample(s: Sound, rate: long) -> Sound {
 };
 
 /** Every sample times `f`, clipped. */
-def gain(s: Sound, f: float) -> Sound {
-    let out = new_sound(s.rate, s.channels, frames(s));
-    let n = frames(s) * s.channels;
+def (s: Sound) gain(f: float) -> Sound {
+    let out = new_sound(s.rate, s.channels, s.frames());
+    let n = s.frames() * s.channels;
     let i = 0;
     while (i < n) {
         let o = i * 2;
@@ -157,7 +157,7 @@ def gain(s: Sound, f: float) -> Sound {
 
 /** `a` followed by `b`; they must have the same rate and channel count (else
 `a` is returned unchanged). */
-def concat(a: Sound, b: Sound) -> Sound {
+def (a: Sound) concat(b: Sound) -> Sound {
     if (a.rate != b.rate || a.channels != b.channels) { return a; };
     sound(a.rate, a.channels, a.pcm + b.pcm)
 };
@@ -222,7 +222,7 @@ def wav_decode(d: [byte]) -> Sound? {
                     v = (d[o + 2] | (d[o + 3] << 8));
                     if (v >= 32768) { v = v - 65536; };
                 };
-                set_sample(s, i / ch, i % ch, v);
+                s.set_sample(i / ch, i % ch, v);
                 i = i + 1;
             };
             return some(s);
@@ -273,7 +273,7 @@ def put32(o: [byte], v: long) -> long {
 };
 
 /** `s` as a 16-bit PCM WAV file. */
-def encode_wav(s: Sound) -> [byte] {
+def (s: Sound) encode_wav() -> [byte] {
     let o = bytes("RIFF");
     put32(o, 36 + s.pcm.length);
     o += bytes("WAVEfmt ");
@@ -605,5 +605,5 @@ def load(path: str) -> Sound? {
 /** Writes `s` to `path` as a WAV file (the only format it writes); false for
 another extension or a failed write. */
 def save(path: str, s: Sound) -> bool {
-    if (path.lower().ends_with(".wav")) { io.succeeded(fs.write(path, encode_wav(s))) } else { false }
+    if (path.lower().ends_with(".wav")) { io.succeeded(fs.write(path, s.encode_wav())) } else { false }
 };

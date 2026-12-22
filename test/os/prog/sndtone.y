@@ -18,16 +18,16 @@ def tone(n: long) -> [byte] {
 };
 
 if (!snd.available()) {
-    puts("sndtone: no audio server\n");
+    print("sndtone: no audio server\n");
     exit(1);
 };
 let s = snd.open(22050, 1, "sndtone");
 if (s == none) {
-    puts("sndtone: cannot open a stream\n");
+    print("sndtone: cannot open a stream\n");
     exit(1);
 };
-puts("sndtone: stream open\n");
+print("sndtone: stream open\n");
 let ok = snd.write(s!, tone(6615));
 snd.drain(s!);
 snd.close(s!);
-puts(if (ok) { "sndtone: played\n" } else { "sndtone: write failed\n" });
+print(if (ok) { "sndtone: played\n" } else { "sndtone: write failed\n" });

@@ -63,6 +63,60 @@
     "strings": {
       "patterns": [
         {
+          "name": "string.quoted.double.interpolated.y",
+          "begin": "\\b(f)\"\"\"",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.y"
+            }
+          },
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "include": "#string-escapes"
+            },
+            {
+              "name": "constant.character.escape.y",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.interpolated.y",
+          "begin": "\\b(f)\"",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.y"
+            }
+          },
+          "end": "\"",
+          "patterns": [
+            {
+              "include": "#string-escapes"
+            },
+            {
+              "name": "constant.character.escape.y",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.y",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "include": "#string-escapes"
+            }
+          ]
+        },
+        {
           "name": "string.quoted.double.y",
           "begin": "\"",
           "end": "\"",
@@ -74,7 +128,7 @@
         },
         {
           "name": "string.quoted.other.y",
-          "begin": "\\b[bf]\"",
+          "begin": "\\bb\"",
           "end": "\"",
           "patterns": [
             {
@@ -197,7 +251,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.y",
-          "match": "\\b(print|syscall|len|sizeof|offsetof|push|some|is_some|unwrap|values|trim|ord|byte_at|chr|index_of|mod|min|max|abs|clamp|prepend|last_index_of|join|split|puts|eputs|clock_us|time_us|sleep|heap_used|keys|spawn|fork|wait_pid|mutex|sem|lock|try_lock|post|wait|wait_for|exit|argv|range|typeof|bytes|from_bytes|ptr_addr|ptr_from|os_call|jmp_at)\\b"
+          "match": "\\b(print|println|eprint|eprintln|syscall|len|sizeof|offsetof|push|some|is_some|unwrap|values|trim|ord|byte_at|chr|index_of|mod|min|max|abs|clamp|prepend|last_index_of|join|split|clock_us|time_us|sleep|heap_used|keys|spawn|fork|wait_pid|mutex|sem|lock|try_lock|post|wait|wait_for|exit|argv|range|typeof|bytes|from_bytes|ptr_addr|ptr_from|os_call|jmp_at|readline)\\b"
         }
       ]
     },
@@ -226,6 +280,50 @@
         {
           "name": "punctuation.bracket.y",
           "match": "[{}()\\[\\]]"
+        }
+      ]
+    },
+    "interpolation": {
+      "name": "meta.interpolation.y",
+      "contentName": "meta.embedded.expression.y",
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.begin.y"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.end.y"
+        }
+      },
+      "patterns": [
+        {
+          "name": "constant.other.format-spec.y",
+          "match": ":[^{}\"\\s?:]*(?=\\})"
+        },
+        {
+          "include": "#nested-braces"
+        },
+        {
+          "include": "$self"
+        },
+        {
+          "name": "variable.other.readwrite.y",
+          "match": "\\b[A-Za-z_]\\w*\\b"
+        }
+      ]
+    },
+    "nested-braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#nested-braces"
+        },
+        {
+          "include": "$self"
         }
       ]
     }

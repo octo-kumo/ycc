@@ -36,41 +36,41 @@ def check() -> long {
     };
     if (!me) { bad = "own row"; };
     if (bad != "") {
-        puts("osstat: bad " + bad + "\n");
+        print("osstat: bad " + bad + "\n");
         return 1;
     };
-    puts("osstat: ok\n");
+    print("osstat: ok\n");
     0
 };
 
 def show() -> void {
     let c = kmon.cur;
-    puts("uptime " + kmon.uptime_str(c[1]) + "  ticks " + c[2] as str + "  syscalls " + c[4] as str + "  switches " + c[5] as str + "  faults " + c[6] as str + "\n");
-    puts("RAM " + kmon.bytes_str(c[7]) + " = never used " + kmon.bytes_str(c[8]) + " + " + kmon.bytes_str(c[7] - c[8]) + " in use:\n");
+    print("uptime " + kmon.uptime_str(c[1]) + "  ticks " + c[2] as str + "  syscalls " + c[4] as str + "  switches " + c[5] as str + "  faults " + c[6] as str + "\n");
+    print("RAM " + kmon.bytes_str(c[7]) + " = never used " + kmon.bytes_str(c[8]) + " + " + kmon.bytes_str(c[7] - c[8]) + " in use:\n");
     let names = ["user pages", "page tables", "kernel heap (used)", "kernel heap (reserved, unused)", "framebuffers", "kernel stacks", "pipes, devices", "other kernel", "image + fs", "low memory + gaps", "recycled pages"];
     let k = 0;
     while (k < kmon.NSEG) {
-        puts("  " + kmon.pad_r(names[k], 32) + kmon.pad_l(kmon.bytes_str(kmon.seg[k]), 11) + "\n");
+        print("  " + kmon.pad_r(names[k], 32) + kmon.pad_l(kmon.bytes_str(kmon.seg[k]), 11) + "\n");
         k = k + 1;
     };
-    puts("page region carved " + kmon.bytes_str(c[47]) + ": fb " + kmon.bytes_str(c[43]) + " stacks " + kmon.bytes_str(c[44]) + " pipes " + kmon.bytes_str(c[45]) + " dev " + kmon.bytes_str(c[46]) + " user " + kmon.bytes_str(c[29] * 4096) + " ptab " + kmon.bytes_str(c[42] * 4096) + " recycled " + kmon.bytes_str(c[9]) + "\n");
-    puts("forks " + c[18] as str + "  execs " + c[19] as str + "  exits " + c[20] as str + "  tasks " + c[12] as str + "  input events " + c[17] as str + "\n");
-    puts(" PID PPID ST    TICKS     RES  NAME\n");
+    print("page region carved " + kmon.bytes_str(c[47]) + ": fb " + kmon.bytes_str(c[43]) + " stacks " + kmon.bytes_str(c[44]) + " pipes " + kmon.bytes_str(c[45]) + " dev " + kmon.bytes_str(c[46]) + " user " + kmon.bytes_str(c[29] * 4096) + " ptab " + kmon.bytes_str(c[42] * 4096) + " recycled " + kmon.bytes_str(c[9]) + "\n");
+    print("forks " + c[18] as str + "  execs " + c[19] as str + "  exits " + c[20] as str + "  tasks " + c[12] as str + "  input events " + c[17] as str + "\n");
+    print(" PID PPID ST    TICKS     RES  NAME\n");
     let i = 0;
     while (i < kmon.ntask) {
         let res = if (kmon.t_thread[i] != 0) { "       -" } else { kmon.pad_l((kmon.t_pages[i] * 4) as str + "K", 8) };
-        puts(kmon.pad_l(kmon.t_pid[i] as str, 4) + kmon.pad_l(kmon.t_ppid[i] as str, 5) + " " + kmon.pad_r(kmon.state_str(kmon.t_state[i]), 4) + kmon.pad_l(kmon.t_ticks[i] as str, 8) + res + "  " + kmon.t_name[i] + "\n");
+        print(kmon.pad_l(kmon.t_pid[i] as str, 4) + kmon.pad_l(kmon.t_ppid[i] as str, 5) + " " + kmon.pad_r(kmon.state_str(kmon.t_state[i]), 4) + kmon.pad_l(kmon.t_ticks[i] as str, 8) + res + "  " + kmon.t_name[i] + "\n");
         i = i + 1;
     };
 };
 
 let fd = ulib.open("/dev/fb0", 2);
 if (fd < 0) {
-    puts("osstat: no display (the counters are read through /dev/fb0)\n");
+    print("osstat: no display (the counters are read through /dev/fb0)\n");
     exit(1);
 };
 if (!snap(fd)) {
-    puts("osstat: the kernel gave no snapshot\n");
+    print("osstat: the kernel gave no snapshot\n");
     exit(1);
 };
 let args = argv();

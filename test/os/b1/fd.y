@@ -53,7 +53,7 @@ def run_fd() -> void {
         b1.close(q[0]);
         b1.dup2(q[1], 1);
         b1.close(q[1]);
-        puts("redirected text\n");
+        print("redirected text\n");
         exit(0);
     };
     b1.close(q[1]);
@@ -70,5 +70,5 @@ def run_fd() -> void {
     // the reader of a pipe whose write end the parent still holds is not at EOF
     let y = b1.pipe();
     b1.eq("close read side", b1.close(y[0]), 0);
-    puts("done\n");
+    print("done\n");
 };

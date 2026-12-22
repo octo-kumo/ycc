@@ -1,2 +1,2 @@
 import m;
-print(m.f());
+println(m.f());

@@ -48,34 +48,34 @@ let EXP_COLS = 80;
 def check(c: bool, name: str) {
     NCHECK = NCHECK + 1;
     if (c) {
-        puts("ok   ");
+        print("ok   ");
     } else {
         FAILS = FAILS + 1;
-        puts("FAIL ");
+        print("FAIL ");
     };
-    puts(name);
-    puts("\n");
+    print(name);
+    print("\n");
 };
 
 def check_long(got: long, want: long, name: str) {
     NCHECK = NCHECK + 1;
     let good = got == want;
     if (good) {
-        puts("ok   ");
+        print("ok   ");
     } else {
         FAILS = FAILS + 1;
-        puts("FAIL ");
+        print("FAIL ");
     };
-    puts(name);
-    puts(": got ");
-    puts(got as str);
+    print(name);
+    print(": got ");
+    print(got as str);
     if (good) {
-        puts(" (want ");
+        print(" (want ");
     } else {
-        puts(", want ");
+        print(", want ");
     };
-    puts(want as str);
-    puts(")\n");
+    print(want as str);
+    print(")\n");
 };
 
 // ---------------------------------------------------------------- protocol
@@ -87,14 +87,14 @@ def hexc(v: long) -> str {
 };
 
 def feed(s: str) {
-    puts("<<FEED");
+    print("<<FEED");
     for i in 0..len(s) {
         let b = byte_at(s, i);
-        puts(" ");
-        puts(hexc(b >> 4));
-        puts(hexc(b & 15));
+        print(" ");
+        print(hexc(b >> 4));
+        print(hexc(b & 15));
     };
-    puts(">>\n");
+    print(">>\n");
 };
 
 // lflag() -- this program's own read of the kernel's c_lflag
@@ -199,17 +199,17 @@ for i in 1..len(ARGS) {
 
 if (wd_crash || wd_nowatch) {
     if (!tui.raw_mode()) {
-        puts("term_test: not a tty\n");
+        print("term_test: not a tty\n");
         exit(3);
     };
     if (wd_crash) {
         if (!tui.arm_watchdog()) {
-            puts("term_test: watchdog could not be armed\n");
+            print("term_test: watchdog could not be armed\n");
             exit(4);
         };
     };
     // Announce on the master, then die without restoring anything.
-    puts("<<ARMED>>\n");
+    print("<<ARMED>>\n");
     syscall(62, syscall(39, 0, 0, 0, 0, 0, 0), 9, 0, 0, 0, 0);   // kill(self, SIGKILL)
     // unreachable: SIGKILL cannot be caught, which is the entire point
     tui.restore();
@@ -218,31 +218,31 @@ if (wd_crash || wd_nowatch) {
 
 if (exit_code >= 0) {
     if (!tui.raw_mode()) {
-        puts("term_test: not a tty\n");
+        print("term_test: not a tty\n");
         exit(3);
     };
     tui.enter_screen();
     tui.arm_watchdog();
-    puts("<<ARMED>>\n");
+    print("<<ARMED>>\n");
     tui.restore_all_exit(exit_code);
 };
 
 // ===========================================================================
 // 0. header + the not-a-tty contract
 // ===========================================================================
-puts("term_test -- std tui (terminal half)\n");
+print("term_test -- std tui (terminal half)\n");
 // The tty status is reported as information, not as a check: when it is
 // false this program has nothing to test and takes the graceful path below.
-puts("stdin  is a tty: ");
-puts(tui.is_tty(0) as str);
-puts("\nstdout is a tty: ");
-puts(tui.is_tty(1) as str);
-puts("\n");
+print("stdin  is a tty: ");
+print(tui.is_tty(0) as str);
+print("\nstdout is a tty: ");
+print(tui.is_tty(1) as str);
+print("\n");
 
 if (!tui.is_tty(0) || !tui.is_tty(1)) {
-    puts("not running under a pty: there is no termios to test, so this\n");
-    puts("is the documented graceful path. Run `ytest pty-test`, which gives\n");
-    puts("this program a real pty. exit 0.\n");
+    print("not running under a pty: there is no termios to test, so this\n");
+    print("is the documented graceful path. Run `ytest pty-test`, which gives\n");
+    print("this program a real pty. exit 0.\n");
     exit(0);
 };
 check(tui.is_tty(0), "is_tty(0) says stdin is a terminal");
@@ -253,7 +253,7 @@ check(tui.is_tty(1), "is_tty(1) says stdout is a terminal");
 // confused with anything the driver typed. The driver checks these bytes
 // itself; here we only prove the program emits the probe.
 // ===========================================================================
-puts("<<PROBE alt>>\n");
+print("<<PROBE alt>>\n");
 tui.enter_alt_screen();
 tui.hide_cursor();
 tui.sgr_fg(1, 2, 3);
@@ -265,7 +265,7 @@ tui.home();
 tui.cursor_to(3, 7);
 tui.show_cursor();
 tui.leave_alt_screen();
-puts("<<PROBE end>>\n");
+print("<<PROBE end>>\n");
 
 // ===========================================================================
 // 2. size(), and its fallback
@@ -534,9 +534,9 @@ while (i < 32) {
 };
 check(same, "restore: all 32 bytes of struct termios are byte-identical");
 if (!same) {
-    print("      first differing byte: ");
-    print(diff);
-    puts("\n");
+    println("      first differing byte: ");
+    println(diff);
+    print("\n");
 };
 
 check(!tui.active(), "active() is false after restore()");
@@ -551,14 +551,14 @@ check(true, "restore() when raw mode was never entered is harmless");
 // ===========================================================================
 // summary
 // ===========================================================================
-print(NCHECK - FAILS);
-puts(" of ");
-print(NCHECK);
-puts(" checks passed\n");
+println(NCHECK - FAILS);
+print(" of ");
+println(NCHECK);
+print(" checks passed\n");
 if (FAILS > 0) {
-    print(FAILS);
-    puts(" FAILED\n");
+    println(FAILS);
+    print(" FAILED\n");
     exit(1);
 };
-puts("term_test: OK\n");
+print("term_test: OK\n");
 exit(0);

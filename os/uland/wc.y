@@ -23,7 +23,7 @@ def count(b: [byte], name: str) -> void {
     if (show_w) { cols += words as str; };
     if (show_c) { cols += len(b) as str; };
     if (name != "") { cols += name; };
-    puts(join(cols, " ") + "\n");
+    print(join(cols, " ") + "\n");
 };
 
 let a0 = argv();
@@ -43,7 +43,7 @@ let i = 1;
 while (i < len(a)) {
     let d = ulib.read_all(a[i]);
     if (d == none) {
-        puts("wc: " + a[i] + ": no such file\n");
+        print("wc: " + a[i] + ": no such file\n");
         bad = 1;
     } else {
         count(d!, a[i]);

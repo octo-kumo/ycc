@@ -4,18 +4,18 @@
 // carries a .skip.web for the corpus run through it.)
 import web;
 
-puts("available " + (if (web.available()) { "true" } else { "false" }) + "\n");
-puts("platform [" + web.platform() + "]\n");
-puts("sym " + web.sym("web.platform") as str + "\n");
-puts("call " + web.call(web.sym("web.platform"), [1, 2]) as str + "\n");
+print("available " + (if (web.available()) { "true" } else { "false" }) + "\n");
+print("platform [" + web.platform() + "]\n");
+print("sym " + web.sym("web.platform") as str + "\n");
+print("call " + web.call(web.sym("web.platform"), [1, 2]) as str + "\n");
 let s = web.call_str(web.sym("web.platform"), []);
-puts("call_str " + (if (s == none) { "none" } else { s! }) + "\n");
+print("call_str " + (if (s == none) { "none" } else { s! }) + "\n");
 let e = web.eval("1 + 1");
-puts("eval " + (if (e == none) { "none" } else { e! }) + "\n");
+print("eval " + (if (e == none) { "none" } else { e! }) + "\n");
 let p = web.param("name");
-puts("param " + (if (p == none) { "none" } else { p! }) + "\n");
-puts("open " + (if (web.open_url("https://example.com/")) { "true" } else { "false" }) + "\n");
+print("param " + (if (p == none) { "none" } else { p! }) + "\n");
+print("open " + (if (web.open_url("https://example.com/")) { "true" } else { "false" }) + "\n");
 let f = web.fetch("file:///etc/hostname");
-puts("fetch " + (if (f == none) { "none" } else { "some" }) + "\n");
+print("fetch " + (if (f == none) { "none" } else { "some" }) + "\n");
 web.log("never printed");
-puts("log done\n");
+print("log done\n");

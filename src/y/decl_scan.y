@@ -3,6 +3,16 @@
 // declaration (the optional ';' is the caller's), or -1 for an unclosed group.
 import lexer from "./lexer.y";
 
+def scan_next_decl(prev: Tok, t: Tok) -> bool {
+    let complete = (prev.t == K.id && !(prev.v in ["as", "to", "extends", "packed", "bits"])) ||
+        (prev.t == K.punct && prev.v in [")", "]", "}"]) ||
+        (prev.t == K.op && prev.v in ["?", "!", ">", ">>", ">>>", "++", "--"]) ||
+        prev.t == K.num || prev.t == K.bigint || prev.t == K.str || prev.t == K.bstr || prev.t == K.char ||
+        (prev.t == K.kw && (prev.v == "true" || prev.v == "false"));
+    complete && ((t.t == K.kw && t.v != "else" && t.v != "in") ||
+        (t.t == K.id && !(t.v in ["as", "to", "extends"])))
+}
+
 def scan_decl_end(ts: [Tok], start: long, kind: str, header: bool = false) -> long {
     let fn = kind == "def";
     let alias = kind == "type";
@@ -12,6 +22,12 @@ def scan_decl_end(ts: [Tok], start: long, kind: str, header: bool = false) -> lo
     let body = false;
     for i in start..len(ts) - 1 {
         let t = ts[i];
+        // Non-braced aliases and overlay bindings can end before the next
+        // declaration. Nested groups and unfinished types still continue.
+        if (i > start && depth == 0 && angles == 0 && t.newline && (alias || binding || kind == "convert")) {
+            let prev = ts[i - 1];
+            if (scan_next_decl(prev, t)) { return i; };
+        };
         if ((fn || alias) && depth == 0 && t.t == K.op) {
             // A record in Box<{ x: T }> is neither a body nor the end of
             // the alias. The lexer can combine closing angles and '='.

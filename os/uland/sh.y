@@ -215,7 +215,7 @@ def builtin(args: [str]) -> long {
         env_set("PWD", cwd_now());
         return 0;
     };
-    if (name == "pwd") { puts(cwd_now() + "\n"); return 0; };
+    if (name == "pwd") { print(cwd_now() + "\n"); return 0; };
     if (name == "export") {
         let i = 1;
         while (i < len(args)) {
@@ -235,14 +235,14 @@ def builtin(args: [str]) -> long {
         running = false;
         return exit_status;
     };
-    if (name == "env") { env.foreach((e) => { puts(e + "\n"); }); return 0; };
+    if (name == "env") { env.foreach((e) => { print(e + "\n"); }); return 0; };
     if (name == "help") {
-        puts("built in: cd pwd export unset exit env help true false NAME=value\n");
-        puts("syntax: 'quotes' \"quotes\" $VAR $? ~ | < > >> 2> ; && || &\n");
-        puts("programs: ");
+        print("built in: cd pwd export unset exit env help true false NAME=value\n");
+        print("syntax: 'quotes' \"quotes\" $VAR $? ~ | < > >> 2> ; && || &\n");
+        print("programs: ");
         let names = ulib.list_dir("/bin");
-        if (!(names == none)) { names!.foreach((n) => { puts(n + " "); }); };
-        puts("\n");
+        if (!(names == none)) { names!.foreach((n) => { print(n + " "); }); };
+        print("\n");
         return 0;
     };
     if (name == "false") { return 1; };
@@ -359,7 +359,7 @@ def run_pipeline(cmds: [Cmd], bg: bool) -> long {
     if (len(pids) == 0) { return 1; };
     if (bg) {
         jobs = jobs + 1;
-        puts("[" + jobs as str + "]\n");
+        print("[" + jobs as str + "]\n");
         return 0;
     };
     if (interactive) { ulib.set_foreground(0, pg); };
@@ -499,19 +499,19 @@ def read_line() -> str? {
         } else {
             let c = b[0];
             if (c == 10 || c == 13) {
-                puts("\n");
+                print("\n");
                 done = true;
             } else if (c == 127 || c == 8) {
                 if (len(line) > 0) {
                     line = line[0:len(line) - 1];
-                    puts(chr(8) + " " + chr(8));
+                    print(chr(8) + " " + chr(8));
                 };
             } else if (c == 4 && len(line) == 0) {
-                puts("exit\n");
+                print("exit\n");
                 return none;
             } else if (c >= 32 && c < 127) {
                 line += chr(c);
-                puts(chr(c));
+                print(chr(c));
             };
         };
     };
@@ -537,7 +537,7 @@ def ed_refresh(pr: str) -> void {
     let back = len(ed_buf) - ed_pos;
     let tail = "";
     if (back > 0) { tail = chr(27) + "[" + back as str + "D"; };
-    puts("\r" + pr + ed_buf + chr(27) + "[K" + tail);
+    print("\r" + pr + ed_buf + chr(27) + "[K" + tail);
 };
 
 def ed_set(line: str, pr: str) -> void {
@@ -608,7 +608,7 @@ def ed_insert(s: str, pr: str) -> void {
     if (ed_pos == len(ed_buf)) {
         ed_buf += s;
         ed_pos = len(ed_buf);
-        puts(s);
+        print(s);
     } else {
         ed_buf = ed_buf[0:ed_pos] + s + ed_buf[ed_pos:len(ed_buf)];
         ed_pos = ed_pos + len(s);
@@ -656,7 +656,7 @@ def ed_complete(pr: str, again: bool) -> bool {
         return true;
     };
     if (len(cs) > 1 && again) {
-        puts("\n");
+        print("\n");
         let width = 0;
         cs.foreach((c) => { if (len(c) > width) { width = len(c); }; });
         width = width + 2;
@@ -664,11 +664,11 @@ def ed_complete(pr: str, again: bool) -> bool {
         if (per < 1) { per = 1; };
         let n = 0;
         cs.foreach((c) => {
-            puts(c);
+            print(c);
             n = n + 1;
-            if (n % per == 0) { puts("\n"); } else { puts(" ".repeat(width - len(c))); };
+            if (n % per == 0) { print("\n"); } else { print(" ".repeat(width - len(c))); };
         });
-        if (n % per != 0) { puts("\n"); };
+        if (n % per != 0) { print("\n"); };
         ed_refresh(pr);
     };
     true
@@ -680,7 +680,7 @@ def edit_line() -> str? {
     let saved = ulib.tty_get(0);
     let rawt = ulib.tty_get(0);
     if (len(saved) == 0 || len(rawt) == 0) {
-        puts(pr);
+        print(pr);
         return read_line();
     };
     // no ISIG ICANON ECHO* IEXTEN; one byte at a time, no timer
@@ -692,7 +692,7 @@ def edit_line() -> str? {
     rawt[17 + 5] = 0;
     rawt[17 + 6] = 1;
     ulib.tty_set(0, rawt);
-    puts(pr);
+    print(pr);
     ed_buf = "";
     ed_pos = 0;
     let hidx = len(hist);
@@ -708,7 +708,7 @@ def edit_line() -> str? {
             let c = b[0];
             let was_tab = false;
             if (c == 10 || c == 13) {
-                puts("\n");
+                print("\n");
                 result = some(ed_buf);
                 done = true;
             } else if (c == 9) {
@@ -719,7 +719,7 @@ def edit_line() -> str? {
                     if (ed_pos == len(ed_buf)) {
                         ed_buf = ed_buf[0:ed_pos - 1];
                         ed_pos = ed_pos - 1;
-                        puts(chr(8) + " " + chr(8));
+                        print(chr(8) + " " + chr(8));
                     } else {
                         ed_buf = ed_buf[0:ed_pos - 1] + ed_buf[ed_pos:len(ed_buf)];
                         ed_pos = ed_pos - 1;
@@ -728,14 +728,14 @@ def edit_line() -> str? {
                 };
             } else if (c == 4) {
                 if (len(ed_buf) == 0) {
-                    puts("exit\n");
+                    print("exit\n");
                     done = true;
                 } else if (ed_pos < len(ed_buf)) {
                     ed_buf = ed_buf[0:ed_pos] + ed_buf[ed_pos + 1:len(ed_buf)];
                     ed_refresh(pr);
                 };
             } else if (c == 3) {
-                puts("^C\n");
+                print("^C\n");
                 result = some("");
                 done = true;
             } else if (c == 1) {
@@ -763,7 +763,7 @@ def edit_line() -> str? {
                 ed_pos = e;
                 ed_refresh(pr);
             } else if (c == 12) {
-                puts(chr(27) + "[H" + chr(27) + "[2J");
+                print(chr(27) + "[H" + chr(27) + "[2J");
                 ed_refresh(pr);
             } else if (c == 16 || c == 14) {
                 // ^P, ^N: as Up, Down
@@ -862,7 +862,7 @@ if (env_get("PWD") == "") { env_set("PWD", cwd_now()); };
 while (running) {
     reap();
     let l: str? = none;
-    if (interactive) { l = edit_line(); } else { puts(prompt()); l = read_line(); };
+    if (interactive) { l = edit_line(); } else { print(prompt()); l = read_line(); };
     if (l == none) {
         running = false;
     } else {

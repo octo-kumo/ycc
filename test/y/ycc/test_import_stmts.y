@@ -1,4 +1,4 @@
 import lexer from "../../../src/y/lexer.y";
-print("import loaded");
+println("import loaded");
 let toks = lexer.tokenize("let x = 5;");
-print("tokens = " + len(toks) as str);
+println("tokens = " + len(toks) as str);

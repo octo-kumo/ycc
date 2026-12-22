@@ -9,18 +9,18 @@ xs.foreach((x) => {
     for i in 0..x { k += i; };
     total += k;
 });
-print(total);
+println(total);
 let fs: [() -> long] = [];
 xs.foreach((x) => {
     let c = x * 10;
     fs += () => c;
     c += 1;
 });
-foreach (f in fs) { print(f()); };
+foreach (f in fs) { println(f()); };
 let found = false;
 ["a", "b"].foreach((s) => {
     let hit = false;
     for j in 0..2 { if (s == "b" && j == 1) { hit = true; }; };
     if (hit) { found = true; };
 });
-print(found);
+println(found);

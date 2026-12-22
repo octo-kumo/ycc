@@ -857,6 +857,10 @@ def parse_args(toks: [Tok], p: long) -> ParsedArgs {
     { args: args, names: names, sites: sites, pos: pos }
 };
 
+def output_name(name: str) -> bool {
+    name == "print" || name == "println" || name == "eprint" || name == "eprintln"
+};
+
 // Default f-string fields and multi-argument print use the same conversion
 // as `value as str`. Only an explicit format spec needs the #fmt intrinsic.
 def mk_call(callee: Node, args: [Node], ln: long, cl: long) -> Node {
@@ -864,7 +868,10 @@ def mk_call(callee: Node, args: [Node], ln: long, cl: long) -> Node {
         let spec = args[1] as Leaf;
         if (spec.v == "") { return str_cast(args[0], ln, cl); };
     };
-    if (is_id_named(callee, "print") && len(args) > 1) {
+    if (len(args) == 0 && (is_id_named(callee, "println") || is_id_named(callee, "eprintln"))) {
+        args = [{ k: K.str, v: "", line: ln, col: cl }];
+    };
+    if (len(args) > 1 && callee.k == K.id && output_name((callee as Leaf).v)) {
         let cat: Node = str_cast(args[0], ln, cl);
         for i in 1..len(args) {
             cat = { k: K.bin, op: "+", l: cat, r: str_cast(args[i], ln, cl), line: ln, col: cl };
@@ -1743,8 +1750,8 @@ def method_start(toks: [Tok], p: long) -> bool {
     is_punct(toks, end, ")") && tt(toks, end + 1) == K.id && is_punct(toks, end + 2, "(")
 };
 
-// A method has its own namespace, distinct from free functions and other
-// receivers. The suffix keeps overloads apart until the types are resolved.
+// Keep each receiver declaration distinct for dot lookup. The renamer
+// also exposes its source spelling for calls and function values.
 def method_key(name: str) -> str {
     let i = index_of(name, "#method#");
     if (i < 0) { return ""; };
@@ -1989,15 +1996,22 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
     res({ k: K.block, stmts: stmts, line: ln, col: cl }, skip_close(toks, pos, "}"))
 };
 
-// Only a completed statement can omit its separator. Expression parsing
-// has already claimed any else, postfix, conversion or infix continuation;
-// a comment or line break is never itself a separator.
+// Expression parsing has first claim on else, calls, indexing, casts and
+// operators. Only consider a line break once a statement is complete.
+def stmt_starts(t: Tok) -> bool {
+    if (t.t == K.kw) { return t.v != "else" && t.v != "in"; };
+    if (t.t == K.punct) { return t.v == "{" || t.v == "[" || t.v == "("; };
+    if (t.t == K.op) { return t.v in ["-", "!", "~", "&", "*", "++", "--"]; };
+    t.t == K.id || t.t == K.num || t.t == K.bigint || t.t == K.str || t.t == K.bstr || t.t == K.char || t.t == K.ferr
+}
+
 def stmt_end(toks: [Tok], start: long, pos: long, sn: Node, stmts: [Node]) -> long {
     if (is_punct(toks, pos, ";")) {
         pos + 1
     } else if (is_punct(toks, pos, "}") || tt(toks, pos) == K.eof) {
         pos
-    } else if (pos > start && is_punct(toks, pos - 1, "}")) {
+    } else if (pos > start && (is_punct(toks, pos - 1, "}") ||
+        (sn.k != K.err && toks[pos].newline && stmt_starts(toks[pos])))) {
         pos
     } else {
         if (sn.k != K.err) { stmts += expect_err(toks, pos, "';'"); }
@@ -2111,7 +2125,13 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
         res({ k: kind, v: label, line: tline(toks, p), col: tcol(toks, p) }, pos)
     }
     else if (is_kw(toks, p, "return")) {
-        if (is_punct(toks, p + 1, ";") || is_punct(toks, p + 1, "}") || tt(toks, p + 1) == K.eof) {
+        // A return value can start on the next line. Only a statement
+        // that cannot be a value makes this an unambiguous bare return.
+        let next = toks[tclamp(toks, p + 1)];
+        let bare = next.newline && ((next.t == K.kw &&
+            next.v in ["let", "const", "ndef", "return", "defer", "break", "continue"]) ||
+            is_typedef_start(toks, p + 1));
+        if (bare || is_punct(toks, p + 1, ";") || is_punct(toks, p + 1, "}") || next.t == K.eof) {
             res({ k: K.ret, e: { k: K.void, line: tline(toks, p), col: tcol(toks, p) }, line: tline(toks, p), col: tcol(toks, p) }, p + 1)
         } else {
             let e = parse_expr(toks, p + 1);
@@ -2922,5 +2942,5 @@ def nameix_get(m: NameIx, k: str) -> long {
     if (hs[s] < 0) { -1 } else { let vals = m.vals; vals[s] }
 };
 
-export { another_parent, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
+export { output_name, another_parent, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
     method_key, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err };

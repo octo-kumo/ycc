@@ -14,5 +14,5 @@ def work(n: long) -> long {
 };
 let t1 = spawn { work(300000) };
 let t2 = spawn { work(300000) };
-print(join t1);
-print(join t2);
+println(join t1);
+println(join t2);

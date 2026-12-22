@@ -1,2 +1,2 @@
 let x = 1 / 0;
-print(x)
+println(x)

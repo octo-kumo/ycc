@@ -1,4 +1,4 @@
-print("hello");
+println("hello");
 let s: str = "world";
-print(s);
-print("");
+println(s);
+println("");

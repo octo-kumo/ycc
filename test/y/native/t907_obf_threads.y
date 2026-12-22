@@ -8,4 +8,4 @@ def work(n: long) -> long {
 
 let a = spawn { work(1000) };
 let b = spawn { work(2000) };
-print(join(a), " ", join(b));
+println(join(a), " ", join(b));

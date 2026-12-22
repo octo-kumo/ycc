@@ -161,7 +161,7 @@ def feed(target: str, d: [byte]) -> long {
 
 let av = argv();
 if (len(av) != 5) {
-    eputs("usage: data TARGET SEED ITERS CURRENT\n");
+    eprint("usage: data TARGET SEED ITERS CURRENT\n");
     exit(2);
 };
 let target = av[1];
@@ -172,7 +172,7 @@ if (target == "audio") { seeds = audio_seeds(); }
 else if (target == "img") { seeds = img_seeds(); }
 else if (target == "zlib") { seeds = zlib_seeds(); }
 else if (target == "json" || target == "regex" || target == "utf8") { seeds = text_seeds(target); }
-else { eputs("data: unknown target " + target + "\n"); exit(2); };
+else { eprint("data: unknown target " + target + "\n"); exit(2); };
 let i = 0;
 while (i < iters) {
     let m = mutate(seeds[rand(seeds.length)], seeds[rand(seeds.length)]);
@@ -180,4 +180,4 @@ while (i < iters) {
     feed(target, m);
     i = i + 1;
 };
-print(target, " ", iters, " inputs, no finding");
+println(target, " ", iters, " inputs, no finding");

@@ -23,7 +23,7 @@ let t = spawn {
     let r = os_call("y_os_read", rfd, &buf[0], 1);
     note.length * 100 + r
 };
-print(work(1500000));
+println(work(1500000));
 let go: [byte] = [120];
 os_call("y_os_write", wfd, &go[0], 1);
-print(join t > 0);
+println(join t > 0);

@@ -82,29 +82,29 @@ def check(update: bool) -> long {
     };
     if (update) { yt.write(path(), join(out, "\n") + "\n"); };
     let total_bad = 0;
-    print("  " + n as str + " rows against the correctly rounded references (mref.y)");
-    print("  function      rows  disagree  worst ulp");
+    println("  " + n as str + " rows against the correctly rounded references (mref.y)");
+    println("  function      rows  disagree  worst ulp");
     foreach (k in names.sorted((a: str, b: str) => if (a < b) { -1 } else if (a > b) { 1 } else { 0 })) {
         total_bad += bad[k]!;
-        print("  " + k.pad_right(12) + (rows[k]! as str).pad_left(6) + (bad[k]! as str).pad_left(10)
+        println("  " + k.pad_right(12) + (rows[k]! as str).pad_left(6) + (bad[k]! as str).pad_left(10)
             + (worst[k]! as str).pad_left(11));
     };
-    if (none.length > 0) { print("  no reference here for: " + join(none, ", ")); };
+    if (none.length > 0) { println("  no reference here for: " + join(none, ", ")); };
     if (total_bad == 0) {
-        print("  EVERY ROW IS CORRECTLY ROUNDED");
+        println("  EVERY ROW IS CORRECTLY ROUNDED");
         return 0;
     };
-    if (update) { print("  rewrote " + total_bad as str + " rows of " + path()); };
-    print("\n  FIRST DISAGREEMENT PER FUNCTION:");
+    if (update) { println("  rewrote " + total_bad as str + " rows of " + path()); };
+    println("\n  FIRST DISAGREEMENT PER FUNCTION:");
     foreach (k in names) {
-        if (k in first) { print("    " + k + ": " + first[k]!); };
+        if (k in first) { println("    " + k + ": " + first[k]!); };
     };
     1
 };
 
 def row(av: [str]) -> long {
     if (av.length < 2) {
-        eputs("usage: ytest math-table row FN A [B [C]]   (the arguments as decimal doubles)\n");
+        eprint("usage: ytest math-table row FN A [B [C]]   (the arguments as decimal doubles)\n");
         return 2;
     };
     let f = [av[0]];
@@ -115,10 +115,10 @@ def row(av: [str]) -> long {
     };
     let r = ref_of(f + "0");
     if (r.length == 0) {
-        eputs("math-table: no reference for " + av[0] + "\n");
+        eprint("math-table: no reference for " + av[0] + "\n");
         return 2;
     };
-    print(join(f, " ") + " " + math.fbits(r[0]) as str);
+    println(join(f, " ") + " " + math.fbits(r[0]) as str);
     0
 };
 

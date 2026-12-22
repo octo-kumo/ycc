@@ -10,23 +10,23 @@ ndef my_eq(a: str, b: str) -> long = "y_str_eq";
 ndef my_heap() -> long = "y_heap_used";
 
 // called above its own declaration: a forward call resolves like a def's
-print(early("a", "a"));
+println(early("a", "a"));
 ndef early(a: str, b: str) -> long = "y_str_eq";
 
-print(my_cmp("apple", "banana") < 0);
-print(my_cmp("banana", "apple") > 0);
-print(my_cmp("same", "same"));
-print(my_eq("abc", "abc"));
-print(my_eq("abc", "abd"));
-print(my_heap() >= 0);
+println(my_cmp("apple", "banana") < 0);
+println(my_cmp("banana", "apple") > 0);
+println(my_cmp("same", "same"));
+println(my_eq("abc", "abc"));
+println(my_eq("abc", "abd"));
+println(my_heap() >= 0);
 
 // a native may be used as a value, like any other function
 let f = my_cmp;
-print(f("a", "b") < 0);
+println(f("a", "b") < 0);
 
 // and with no `=`, the label is `y_<name>`
 ndef str_eq(a: str, b: str) -> long;
-print(str_eq("x", "x"));
+println(str_eq("x", "x"));
 
 // lint has nothing to say about any of them, and that is checked rather than
 // assumed: there is no expect-warning marker in this file, and the native suite
@@ -40,4 +40,4 @@ print(str_eq("x", "x"));
 // body-walking rule would get wrong.
 ndef spare(a: str, b: str, unused_param: str) -> long = "y_str_cmp";
 ndef nobody_calls_this(a: str) -> long = "y_str_eq";
-print(spare("a", "b", "third") < 0);
+println(spare("a", "b", "third") < 0);

@@ -556,10 +556,10 @@ def sockaddr(path: str) -> [byte] {
 def serve(path: str) -> long {
     ulib.unlink(path);
     let lfd = syscall(41, 1, 1 | O_CLOEXEC, 0);
-    if (lfd < 0) { eputs("pulsed: no socket\n"); return 1; };
+    if (lfd < 0) { eprint("pulsed: no socket\n"); return 1; };
     let a = sockaddr(path);
-    if (syscall(49, lfd, &a[0], len(a)) < 0) { eputs("pulsed: cannot bind " + path + "\n"); return 1; };
-    if (syscall(50, lfd, 8) < 0) { eputs("pulsed: cannot listen\n"); return 1; };
+    if (syscall(49, lfd, &a[0], len(a)) < 0) { eprint("pulsed: cannot bind " + path + "\n"); return 1; };
+    if (syscall(50, lfd, 8) < 0) { eprint("pulsed: cannot listen\n"); return 1; };
     open_dsp();
     let pf: [byte; 160] = [0; 160];
     let owner: [long; 20] = [0; 20];

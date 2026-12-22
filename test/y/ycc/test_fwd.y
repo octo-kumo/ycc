@@ -1,2 +1,2 @@
 import fwd from "./fwd.y";
-print(fwd.a(5));
+println(fwd.a(5));

@@ -15,15 +15,15 @@ def draw(n: long) -> [byte] {
 };
 let a = draw(16);
 let b = draw(16);
-print(len(a));
+println(len(a));
 let z = 0;
 let i = 0;
 while (i < 16) { z = z | a[i]; i = i + 1; };
-print(z != 0);
-print(crypto.bytes_eq(a, b));
-print(crypto.bytes_eq(a, a));
-print(len(draw(0)));
+println(z != 0);
+println(crypto.bytes_eq(a, b));
+println(crypto.bytes_eq(a, a));
+println(len(draw(0)));
 match crypto.random_bytes(-1) {
-    crypto.Failure f => print(f.error.message),
-    crypto.Bytes b => print(len(b.value))
+    crypto.Failure f => println(f.error.message),
+    crypto.Bytes b => println(len(b.value))
 };

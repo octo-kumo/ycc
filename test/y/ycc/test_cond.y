@@ -1,4 +1,4 @@
 import cond from "./cond.y";
-print(cond.classify(-1));
-print(cond.classify(0));
-print(cond.classify(5));
+println(cond.classify(-1));
+println(cond.classify(0));
+println(cond.classify(5));

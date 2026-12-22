@@ -877,7 +877,7 @@ def selftest(n: long) -> long {
             // the summary, rather than burying the summary.
             if (shown < 10) {
                 shown = shown + 1;
-                puts("T1 FAIL frame " + fno as str + ": " + off as str + " of "
+                print("T1 FAIL frame " + fno as str + ": " + off as str + " of "
                      + drawn as str + " drawn cells are not on a projected edge\n")
             }
         };
@@ -904,7 +904,7 @@ def selftest(n: long) -> long {
             fails = fails + 1;
             if (shown < 10) {
                 shown = shown + 1;
-                puts("T2 FAIL frame " + fno as str + ": " + out as str
+                print("T2 FAIL frame " + fno as str + ": " + out as str
                      + " filled cells are more than " + T2_TOL as str + " cells outside every front"
                      + " face's projected quad (worst " + over as str + ")\n")
             }
@@ -916,14 +916,14 @@ def selftest(n: long) -> long {
     SOLID = save_solid;
     FLOOR_ON = save_floor;
     OUTLINE = save_outline;
-    puts("selftest: " + n as str + " frames at " + ROWS as str + "x"
+    print("selftest: " + n as str + " frames at " + ROWS as str + "x"
          + COLS as str + "\n");
-    puts("  T1 wireframe: most cells drawn in one frame " + worst_draw as str
+    print("  T1 wireframe: most cells drawn in one frame " + worst_draw as str
          + ", most cells off a projected edge " + worst_off as str + "\n");
-    puts("  T2 solid:     most cells outside a front face's quad, in cells "
+    print("  T2 solid:     most cells outside a front face's quad, in cells "
          + worst_fill as str + " (a bounding-box fill measures 9; must be <= "
          + T2_TOL as str + ")\n");
-    puts("  RESULT " + (if fails == 0 { "PASS" } else { "FAIL" }) + "\n");
+    print("  RESULT " + (if fails == 0 { "PASS" } else { "FAIL" }) + "\n");
     if (fails == 0) { 0 } else { 1 }
 };
 
@@ -994,11 +994,11 @@ def color_of(s: str) -> long {
 // a crash or a SIGKILL still puts the terminal back (tui's whole reason).
 def run_tty(nframes: long, fps: long, stats: bool) {
     if (!tui.is_tty(0) || !tui.is_tty(1)) {
-        eputs("cube: stdout is not a terminal -- try --no-tty --frames N\n");
+        eprint("cube: stdout is not a terminal -- try --no-tty --frames N\n");
         exit(1);
     };
     if (!tui.raw_mode()) {
-        eputs("cube: cannot enter raw mode\n");
+        eprint("cube: cannot enter raw mode\n");
         exit(1);
     };
     tui.enter_screen();
@@ -1084,16 +1084,16 @@ def report(want: long, got: long, h0: long, t0: long, meter: tui.Fps) -> void {
     // and a divide by it would be the one trap left in this file, so the
     // per-frame figure is guarded here and nowhere else it is needed.
     let per = if got > 0 { DRAW_US / got } else { 0 };
-    eputs("cube: " + got as str + " frames at " + ROWS as str + "x"
+    eprint("cube: " + got as str + " frames at " + ROWS as str + "x"
           + COLS as str + ", " + (if SOLID { "solid" } else { "wireframe" })
           + ", " + color_name() + "\n");
-    eputs("cube: " + (el / 1000) as str + " ms wall, "
+    eprint("cube: " + (el / 1000) as str + " ms wall, "
           + (x100 / 100) as str + "." + two_digits(x100 % 100) + " fps average"
           + ", " + per as str + " us of work a frame (a 30 fps frame is 33333 us)\n");
-    eputs("cube: heap_used() " + h0 as str + " -> " + h1 as str
+    eprint("cube: heap_used() " + h0 as str + " -> " + h1 as str
           + ", delta " + (if h1 >= h0 { "+" } else { "" })
           + (h1 - h0) as str + " bytes over the frame loop\n");
-    if (want > 0) { eputs("cube: " + want as str + " frames requested\n") }
+    if (want > 0) { eprint("cube: " + want as str + " frames requested\n") }
 };
 
 def two_digits(v: long) -> str {
@@ -1131,8 +1131,8 @@ def run_text(nframes: long, fps: long, stats: bool) {
 let parser = args.parser("cube", "a rotating cube, wireframe or shaded solid, 30 fps", OPT);
 let result = args.parse(parser, argv());
 match result {
-    args.Help h => { puts(h.text); exit(0); },
-    args.Failure f => { eputs("cube: " + f.error.message + "\n"); exit(1); },
+    args.Help h => { print(h.text); exit(0); },
+    args.Failure f => { eprint("cube: " + f.error.message + "\n"); exit(1); },
     _ => {}
 };
 let parsed = result as args.Success;
@@ -1141,7 +1141,7 @@ let cli = parsed.value;
 // rather than a file to be quietly ignored.
 let extra = cli.positional;
 if (len(extra) > 0) {
-    eputs("cube: unexpected operand '" + extra[0] + "'\n");
+    eprint("cube: unexpected operand '" + extra[0] + "'\n");
     exit(1)
 };
 
@@ -1156,7 +1156,7 @@ let ntest = clamp(args.get_long(cli, "selftest", 0), 0, 1000000);
 let cname = args.get_str(cli, "color", "mono");
 let cm = color_of(cname);
 if (cm < 0) {
-    eputs("cube: --color wants mono|gray|green|amber|ice, got '" + cname + "'\n");
+    eprint("cube: --color wants mono|gray|green|amber|ice, got '" + cname + "'\n");
     exit(1)
 };
 CMODE = cm;
@@ -1184,7 +1184,7 @@ if (len(sz) > 0) {
         }
     };
     if (!ok) {
-        eputs("cube: --size wants WxH, got '" + sz + "'\n");
+        eprint("cube: --size wants WxH, got '" + sz + "'\n");
         exit(1)
     };
     let w = sr;

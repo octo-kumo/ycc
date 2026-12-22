@@ -191,9 +191,9 @@ def y_source(ps: [[float]]) -> str {
     };
     "import math;\nlet ys: [long] = [" + join(ys, ", ") + "];\nlet xs: [long] = [" + join(xs, ", ") + "];\n"
         + "let i = 0;\nwhile (i < len(xs)) {\n    let y = math.bitsf(ys[i]);\n    let x = math.bitsf(xs[i]);\n"
-        + "    print(\"A \" + math.fbits(y) as str + \" \" + math.fbits(x) as str);\n"
-        + "    print(\"atan2 \" + math.fbits(math.atan2(y, x)) as str);\n"
-        + "    print(\"hypot \" + math.fbits(math.hypot(x, y)) as str);\n    i = i + 1\n};\n"
+        + "    println(\"A \" + math.fbits(y) as str + \" \" + math.fbits(x) as str);\n"
+        + "    println(\"atan2 \" + math.fbits(math.atan2(y, x)) as str);\n"
+        + "    println(\"hypot \" + math.fbits(math.hypot(x, y)) as str);\n    i = i + 1\n};\n"
 };
 
 /** The audit: references first, then the sweep. 0 clean, 1 over tolerance, 2 broken. */
@@ -201,29 +201,29 @@ def audit(n: long) -> long {
     let count = [0];
     let bad = check_references(yc.ROOT + "/test/math/ulp_table.txt", count);
     if (bad != "") {
-        print(bad);
+        println(bad);
         return 2;
     };
-    print("  reference check: " + count[0] as str + " two-argument table cases, all agree with libm");
+    println("  reference check: " + count[0] as str + " two-argument table cases, all agree with libm");
     let ps = pair_spread(n);
     let src = yt.tmp("pairs") + ".y";
     let exe = yt.tmp("pairs");
     yt.write(src, y_source(ps));
     let c = yc.compile(yc.YCC, [], src, exe, 600);
     if (c.code != 0) {
-        eputs("cannot build the pair driver:\n" + c.out);
+        eprint("cannot build the pair driver:\n" + c.out);
         return 2;
     };
     let r = yt.exe([exe]);
     fs.remove_file(src);
     fs.remove_file(exe);
     if (r.code != 0) {
-        eputs("the pair driver died: " + r.err);
+        eprint("the pair driver died: " + r.err);
         return 2;
     };
     let lines = yt.lines(r.out);
     if (lines.length != ps.length * 3) {
-        eputs("the driver printed " + lines.length as str + " lines, expected " + (ps.length * 3) as str);
+        eprint("the driver printed " + lines.length as str + " lines, expected " + (ps.length * 3) as str);
         return 2;
     };
     let names = ["atan2", "hypot"];
@@ -246,17 +246,17 @@ def audit(n: long) -> long {
             if (g > TOL) { over[k] += 1; };
         };
     };
-    print("");
-    print("  " + ps.length as str + " PAIRS x 2 functions: the edges, a correlated family, the code's thresholds, then decade-uniform draws");
-    print("  function   over " + TOL as str + "   worst ulp");
-    for k in 0..2 { print("  " + names[k].pad_right(8) + (over[k] as str).pad_left(9) + (worst[k] as str).pad_left(12)); };
+    println("");
+    println("  " + ps.length as str + " PAIRS x 2 functions: the edges, a correlated family, the code's thresholds, then decade-uniform draws");
+    println("  function   over " + TOL as str + "   worst ulp");
+    for k in 0..2 { println("  " + names[k].pad_right(8) + (over[k] as str).pad_left(9) + (worst[k] as str).pad_left(12)); };
     if (over[0] == 0 && over[1] == 0) {
-        print("\n  NOTHING OVER " + TOL as str + " ULP");
+        println("\n  NOTHING OVER " + TOL as str + " ULP");
         return 0;
     };
-    print("\n  WORST PER FUNCTION, so a regression names itself (argument bits):");
+    println("\n  WORST PER FUNCTION, so a regression names itself (argument bits):");
     for k in 0..2 {
-        if (over[k] > 0) { print("    " + names[k] + " worst " + worst[k] as str + " ulp at " + where[k] + "  (" + over[k] as str + " over)"); };
+        if (over[k] > 0) { println("    " + names[k] + " worst " + worst[k] as str + " ulp at " + where[k] + "  (" + over[k] as str + " over)"); };
     };
     1
 };

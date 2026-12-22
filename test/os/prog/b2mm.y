@@ -1,6 +1,6 @@
 // mmap, munmap, mprotect, brk, madvise, getrandom.
 def check(name: str, ok: bool) -> void {
-    if (ok) { print(name + ": ok"); } else { print(name + ": FAIL"); };
+    if (ok) { println(name + ": ok"); } else { println(name + ": FAIL"); };
 };
 const ANON = 34;   // MAP_PRIVATE | MAP_ANONYMOUS
 const FIXED = 16;

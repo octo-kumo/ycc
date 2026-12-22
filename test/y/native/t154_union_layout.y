@@ -28,35 +28,35 @@ let two = leaf(2, 2);
 // standalone members, laid out sorted
 let s: Add = { a: one, b: two, id: 3, tag: "add" };
 let m: Mul = { a: one, b: two, id: 5, scale: 10, tag: "mul" };
-print(s.id, " ", s.tag, " ", m.scale);
+println(s.id, " ", s.tag, " ", m.scale);
 
 // into the union: shared fields read through it
 let e: Expr = s;
-print(e.id, " ", e.tag, " ", eval(e));
+println(e.id, " ", e.tag, " ", eval(e));
 let xs: [Expr] = [];
 xs += s;
 xs += one;
 xs += { e: e, id: 4, tag: "neg" };
 xs += m;
-foreach (x in xs) { print(x.id, " ", x.tag, " ", eval(x)); };
+foreach (x in xs) { println(x.id, " ", x.tag, " ", eval(x)); };
 
 // out of the union: a checked cast
 let back = xs[0] as Add;
-print(back.a.id, " ", back.b.id, " ", back.id, " ", back.tag);
+println(back.a.id, " ", back.b.id, " ", back.id, " ", back.tag);
 let mb = xs[3] as Mul;
-print(mb.scale, " ", mb.tag);
+println(mb.scale, " ", mb.tag);
 
 // one union into another: Bin shares a, b, id and tag
 let bins: [Bin] = [];
 bins += s;
 bins += m;
-foreach (b in bins) { print(b.a.id, " ", b.b.id, " ", b.id, " ", b.tag); };
+foreach (b in bins) { println(b.a.id, " ", b.b.id, " ", b.id, " ", b.tag); };
 let wide: Expr = bins[1];
-print(wide.tag, " ", eval(wide));
+println(wide.tag, " ", eval(wide));
 let narrow = xs[3] as Bin;
-print(narrow.a.id, " ", narrow.tag);
+println(narrow.a.id, " ", narrow.tag);
 let mm = narrow as Mul;
-print(mm.scale);
+println(mm.scale);
 
 // arguments, returns, fields, element stores, literals, options
 def ident(x: Expr) -> Expr { x };
@@ -64,35 +64,35 @@ def pick(first: bool) -> Expr {
     if (first) { return s; };
     m
 };
-print(ident(s).tag, " ", eval(pick(true)), " ", eval(pick(false)));
+println(ident(s).tag, " ", eval(pick(true)), " ", eval(pick(false)));
 type Box = { inner: Expr, n: long };
 let bx: Box = { inner: s, n: 1 };
-print(bx.inner.tag, " ", eval(bx.inner));
+println(bx.inner.tag, " ", eval(bx.inner));
 bx.inner = m;
-print(bx.inner.tag, " ", eval(bx.inner));
+println(bx.inner.tag, " ", eval(bx.inner));
 xs[1] = s;
-print(xs[1].tag, " ", eval(xs[1]));
+println(xs[1].tag, " ", eval(xs[1]));
 let arr: [Expr] = [one, s, m];
-foreach (x in arr) { print(x.tag); };
+foreach (x in arr) { println(x.tag); };
 let o: Expr? = some(ident(s));
-print(o!.tag);
+println(o!.tag);
 e = m;
-print(e.tag, " ", eval(e));
+println(e.tag, " ", eval(e));
 
 // printing: the fields in the type's order, whatever the layout
-print(e);
-print(s);
-print(bins[0]);
+println(e);
+println(s);
+println(bins[0]);
 
 // a shared field written through the union, read back through the union
 let fresh: Expr = { e: one, id: 7, tag: "neg" };
 fresh.id = 42;
-print(fresh.id, " ", eval(fresh));
+println(fresh.id, " ", eval(fresh));
 
 // record patterns read in place
 match xs[2] {
-    { tag: "neg" } n => print("neg ", n.id),
-    _ => print("other")
+    { tag: "neg" } n => println("neg ", n.id),
+    _ => println("other")
 };
 def bin_ids(b: Bin) -> long {
     match b {
@@ -100,4 +100,4 @@ def bin_ids(b: Bin) -> long {
         Mul { id: i, scale } => i * scale
     }
 };
-print(bin_ids(bins[0]), " ", bin_ids(bins[1]));
+println(bin_ids(bins[0]), " ", bin_ids(bins[1]));

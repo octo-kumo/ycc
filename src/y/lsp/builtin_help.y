@@ -1,0 +1,77 @@
+// Use the checker's fixed signatures even in an incomplete expression.
+// Overloaded calls and syntax forms have no single fixed checker entry.
+import types from "../types.y";
+
+type BuiltinHelp = { signature: str, doc: str };
+
+const builtin_docs: {str => str} = {
+    "range": "Return an array of integers from 0 to count - 1. range(3) gives [0, 1, 2].",
+    "readline": "Read one line from stdin without its trailing LF. Return none at end of input.",
+    "print": "Write values to stdout without separators or a trailing newline.",
+    "println": "Write values to stdout followed by one newline. println() writes a blank line.",
+    "eprint": "Write values to stderr without separators or a trailing newline.",
+    "eprintln": "Write values to stderr followed by one newline. eprintln() writes a blank line.",
+    "len": "Count elements in a collection or bytes in a string.",
+    "argv": "Return the program name followed by its command-line arguments.",
+    "typeof": "Return the static type of a value as text.",
+    "some": "Wrap a value in an option.",
+    "is_some": "Test whether an option contains a value.",
+    "unwrap": "Extract an option's value. Fails at runtime on none.",
+    "bytes": "Copy the bytes of a string into an array.",
+    "from_bytes": "Build a string from a byte array.",
+    "split": "Split text at each delimiter.",
+    "join": "Join formatted array elements with a separator. join also waits for a spawned task.",
+    "keys": "Copy map keys in insertion order.",
+    "values": "Copy map values in insertion order.",
+    "trim": "Remove surrounding whitespace.",
+    "ord": "Return the first byte or -1 for an empty string.",
+    "byte_at": "Return the byte at a zero-based index.",
+    "chr": "Make a one-byte string.",
+    "mod": "Compute the floored remainder with the sign of the divisor.",
+    "clock_us": "Read a monotonic clock in microseconds.",
+    "time_us": "Read wall clock time in microseconds.",
+    "sleep": "Pause for the given number of milliseconds.",
+    "heap_used": "Return the number of bytes allocated on the heap.",
+    "exit": "Terminate the program with this exit code."
+};
+
+def builtin_help(name: str) -> BuiltinHelp {
+    if name != "readline" && !is_intrinsic_name(name) { return { signature: "", doc: "" } }
+    let spec = builtin_spec(name);
+    let detail = "";
+    if spec.valid {
+        let params: [str] = [];
+        for i in 0..len(spec.args) {
+            let label = trim(spec.contexts[i][len(name):]);
+            if label.starts_with("'s ") { label = label[3:] }
+            if label == "" { label = "value" }
+            let ty = spec.args[i];
+            params += label + ": " + (ty.k == K.tnone ? "T" : types.tstr(ty))
+        }
+        detail = "(" + ", ".join(params) + ") -> " + types.tstr(spec.ret)
+    } else if parser.output_name(name) { detail = "(values...) -> void" }
+    else if name == "readline" { detail = "() -> str?" }
+    else if name == "len" { detail = "(value: T) -> long" }
+    else if name == "some" { detail = "(value: T) -> T?" }
+    else if name == "is_some" { detail = "(value: T?) -> bool" }
+    else if name == "unwrap" { detail = "(value: T?) -> T" }
+    else if name == "from_bytes" { detail = "(data: [byte]) -> str" }
+    else if name == "min" || name == "max" { detail = "(a: T, b: T) -> T" }
+    else if name == "abs" { detail = "(value: T) -> T" }
+    else if name == "clamp" { detail = "(value: T, low: T, high: T) -> T" }
+    else if name == "keys" { detail = "(map: {K => V}) -> [K]" }
+    else if name == "values" { detail = "(map: {K => V}) -> [V]" }
+    else if name == "index_of" || name == "last_index_of" { detail = "(text: str, sub: str, start: long = …) -> long" }
+    else if name == "join" { detail = "(items: [T], separator: str) -> str" }
+    else if name == "push" || name == "prepend" { detail = "(items: [T], value: T) -> [T]" }
+    else if name == "sizeof" { detail = "(T) -> long" }
+    else if name == "offsetof" { detail = "(T, field) -> long" }
+    else if name == "ptr_addr" { detail = "(pointer: *T) -> long" }
+    else if name == "ptr_from" { detail = "(address: long) -> *T" }
+    else if name == "syscall" { detail = "(number: long, args...) -> long" }
+    else if name == "os_call" { detail = "(name: str, args...) -> long" }
+    let doc = builtin_docs[name] ?? "";
+    { signature: detail == "" ? "" : name + detail, doc: doc }
+}
+
+export { builtin_help, BuiltinHelp };

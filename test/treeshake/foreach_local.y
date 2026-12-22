@@ -5,4 +5,4 @@ def total() -> long {
     a.foreach((x) => { t += x; });
     t
 };
-print(total());
+println(total());

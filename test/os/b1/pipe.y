@@ -14,7 +14,7 @@ def run_pipe() -> void {
     };
     b1.close(p[1]);
     let got = b1.rd_all(p[0]);
-    puts("read: " + got + "\n");
+    print("read: " + got + "\n");
     b1.eq("eof after writer exit", b1.t_st[0], 0);
     b1.eq("wait pid", b1.wait4(pid, 0), pid);
     b1.eq("exit status", b1.wstatus(), 7 * 256);
@@ -72,5 +72,5 @@ def run_pipe() -> void {
     b1.close(big[1]);
     b1.wait4(e, 0);
     b1.eq("reader counted 100000", b1.wstatus(), 0);
-    puts("done\n");
+    print("done\n");
 };

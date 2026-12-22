@@ -5,6 +5,7 @@ import serve from "./serve.y";
 import scan from "./scan.y";
 import pos from "./pos.y";
 import strm from "./strm.y";
+import builtinhelp from "./builtin_help.y";
 
 // Split only at commas at the outermost parameter depth. A callback,
 // record type or default expression can have its own argument list.
@@ -74,6 +75,11 @@ def signature_help(st: State, id: json.Val, p: { str => json.Val }) -> str {
         let col = serve.object_col(doc.text, spans, name.off);
         if serve.type_of_object(st, doc, where.line, col, name.off).k != K.tstr { return empty }
         label = strm.sig(key)
+    } else if !member && found == none {
+        let info = builtinhelp.builtin_help(key);
+        if info.signature == "" { return empty }
+        label = info.signature;
+        docs = info.doc
     } else { return empty }
     let parameters: [json.Val] = [];
     for part in signature_params(label) {

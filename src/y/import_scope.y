@@ -5,7 +5,7 @@ import lexer from "./lexer.y";
 type ImportItem = { member: str, local: str, col: long, member_col: long };
 type ImportSpec = { name: str, path: str, standard: bool, alias: bool, items: [ImportItem], error: str, col: long };
 type ImportBinding = { owner: long, target: long, module: str, member: str, local: str,
-    alias: bool, method_only: bool, line: long, col: long, member_col: long, file: long, source_line: long };
+    alias: bool, line: long, col: long, member_col: long, file: long, source_line: long };
 type ImportIssue = { msg: str, line: long, col: long };
 type ImportInfo = { owners: [long], public: [[str]], bindings: [ImportBinding], issues: [ImportIssue], templates: [str] };
 
@@ -192,10 +192,10 @@ def import_binding(line: long, name: str) -> str {
     foreach (b in import_scopes[import_file(line)]) {
         if (b.local != prefix) { continue; };
         if (dot < 0) {
-            if (b.member != "" && !b.method_only) { return import_qualified(b.module, b.member); };
+            if (b.member != "") { return import_qualified(b.module, b.member); };
         } else if (b.member == "") {
             return import_qualified(b.module, name[dot + 1:]);
-        } else if (!b.method_only) {
+        } else {
             return import_qualified(b.module, b.member + name[dot:]);
         };
     };

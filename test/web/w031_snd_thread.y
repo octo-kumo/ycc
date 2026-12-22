@@ -43,14 +43,14 @@ let t = spawn {
 // Main keeps running (and sleeping) while the thread writes.
 while (done == 0) { ticks = ticks + 1; sleep_ms(1); };
 join t;
-print("chunks ", chunks);
-print("done ", done);
-print("main ticks > 0 ", ticks > 0);
-print("bytes ", bytes);
+println("chunks ", chunks);
+println("done ", done);
+println("main ticks > 0 ", ticks > 0);
+println("bytes ", bytes);
 
 let b = io.bytes_option(fs.read(path));
 if (b == none) {
-    print("wav missing");
+    println("wav missing");
 } else {
     let d = b!;
     let nz = 0;
@@ -60,9 +60,9 @@ if (b == none) {
         if (v != 0) { nz = nz + 1; };
         i = i + 2;
     };
-    print("wav data ", le32(d, 40), " expected ", bytes);
-    print("wav complete ", le32(d, 40) == bytes && d.length == 44 + bytes);
-    print("wav rate ", le32(d, 24), " channels ", le16(d, 22));
-    print("wav nonsilent ", nz > 0);
-    print("wav remove ", (fs.remove_file(path) == none));
+    println("wav data ", le32(d, 40), " expected ", bytes);
+    println("wav complete ", le32(d, 40) == bytes && d.length == 44 + bytes);
+    println("wav rate ", le32(d, 24), " channels ", le16(d, 22));
+    println("wav nonsilent ", nz > 0);
+    println("wav remove ", (fs.remove_file(path) == none));
 };

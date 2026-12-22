@@ -62,7 +62,7 @@ def arch_set_lines(which: str, texts: [str]) -> [str] {
     else if (which == "linux" || which == "wselftest" || which == "threads" || which == "wthreads" || which == "math" || which == "regions") {
         arch_asm_lines(texts[0])
     } else {
-        eputs("ycc: internal error: no arch block set '" + which + "'\n");
+        eprint("ycc: internal error: no arch block set '" + which + "'\n");
         exit(1);
         []
     }
@@ -264,7 +264,7 @@ def arch_replaced_lines(prelude: str, sub: str, what: str) -> [str] {
     let blocks = arch_win_blocks(split(sub, "\n"));
     blocks.foreach((e) => {
         if (len(e) > 1 && e[1] == "2") {
-            eputs("error: " + what + ": bad block marker ('" + e[0] + "'): want '#=== replace: NAME ===' or '#=== add: NAME ==='\n");
+            eprint("error: " + what + ": bad block marker ('" + e[0] + "'): want '#=== replace: NAME ===' or '#=== add: NAME ==='\n");
             exit(1);
         };
     });
@@ -277,7 +277,7 @@ def arch_win_check(lines: [str], blocks: [[str]], what: str) -> void {
     blocks.foreach((e) => {
         if (e[1] == "0") {
             if (!(arch_win_labeled(lines, e[0]))) {
-                eputs("error: " + what + " replaces '" + e[0] + "', which src/y/arch/prelude.s does not define\n");
+                eprint("error: " + what + " replaces '" + e[0] + "', which src/y/arch/prelude.s does not define\n");
                 exit(1);
             };
         };

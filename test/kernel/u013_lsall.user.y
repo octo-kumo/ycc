@@ -12,15 +12,15 @@ let buf: [byte] = [];
 let k = 0;
 while (k < 256) { buf += 0; k = k + 1; };
 let f = syscall(257, -100, ptr_addr(&p[0]), 0);
-print("ls open=" + f as str + "\n");
+println("ls open=" + f as str + "\n");
 let n = 1;
 while (n > 0) {
     n = syscall(217, f, ptr_addr(&buf[0]), 256);
     let o = 0;
     while (o < n) {
         let rl = buf[o + 16];
-        print("entry ino=" + buf[o] as str + " reclen=" + rl as str + " name=" + buf[o + 19] as str + buf[o + 20] as str + buf[o + 21] as str + buf[o + 22] as str + "\n");
+        println("entry ino=" + buf[o] as str + " reclen=" + rl as str + " name=" + buf[o + 19] as str + buf[o + 20] as str + buf[o + 21] as str + buf[o + 22] as str + "\n");
         o = o + rl;
     };
 };
-print("ls done\n");
+println("ls done\n");

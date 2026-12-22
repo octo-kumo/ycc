@@ -18,4 +18,4 @@ for w in 0..6 {
 };
 let all = 0;
 foreach (t in outer) { all = all + join t; };
-print(all);
+println(all);

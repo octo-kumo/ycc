@@ -4,7 +4,7 @@ let a = argv();
 if (a[0] == "spin") {
     let i = 0;
     while (i < 60000000) { i = i + 1; };
-    puts("spin done\n");
+    print("spin done\n");
 } else {
-    puts("print ran\n");
+    print("print ran\n");
 };

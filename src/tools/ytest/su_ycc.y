@@ -19,10 +19,10 @@ def in_dir(dir: str, argv: [str], secs: long) -> yt.Res {
 
 // Each program compiled by the reference prints what the ycc-built binary prints.
 let SELF_HOSTED = [
-    "def f(n: long) -> long { if (n < 2) { n } else { self(n-1) + self(n-2) } }; print(f(10));",
-    "let m = 0; let i = 1; while (i <= 10) { m = m + i; i = i + 1; }; print(m);",
-    "def add(a: long, b: long) -> long { a + b }; print(add(20, 22));",
-    "def outer() -> long { def h(x: long) -> long { x * 2 }; h(21) }; print(outer());",
+    "def f(n: long) -> long { if (n < 2) { n } else { self(n-1) + self(n-2) } }; println(f(10));",
+    "let m = 0; let i = 1; while (i <= 10) { m = m + i; i = i + 1; }; println(m);",
+    "def add(a: long, b: long) -> long { a + b }; println(add(20, 22));",
+    "def outer() -> long { def h(x: long) -> long { x * 2 }; h(21) }; println(outer());",
 ];
 
 def self_hosted(prog: str) {
@@ -45,7 +45,7 @@ def ysh() {
     let c = yc.compile(yc.YCC, [], yc.ROOT + "/test/y/examples/ysh.y", d + "/ysh", 120);
     let ok = "(ycc failed on ysh.y)";
     if (c.code == 0) {
-        ok = in_dir(d, [d + "/ysh", "-c", "eval print(6 * 7)"], 60).out;
+        ok = in_dir(d, [d + "/ysh", "-c", "eval println(6 * 7)"], 60).out;
     };
     fs.remove_all(d);
     yt.check("ysh eval compiles and runs through ycc", ok.trim() == "42", "got: " + yt.clip(ok, 300));
@@ -59,7 +59,7 @@ def warnings(cc: str) {
     let d = yt.tmp_dir("warn");
     fs.make_dirs(d + "/sub");
     yt.write(d + "/sub/lib.y", "def f(x: long) -> long {\n    let u = 1;\n    x\n};\nexport { f };\n");
-    yt.write(d + "/main.y", "import lib from \"./sub/lib.y\";\ndef g() -> long {\n    let v = 2;\n    lib.f(3)\n};\nprint(g());\n");
+    yt.write(d + "/main.y", "import lib from \"./sub/lib.y\";\ndef g() -> long {\n    let v = 2;\n    lib.f(3)\n};\nprintln(g());\n");
     let want = "sub/lib.y:2:5: warning: unused variable 'u'\n3:5: warning: unused variable 'v'\n";
     let c = yt.cmd([cc, "-o", "a.out", "main.y"]);
     c.cwd = d;
@@ -87,7 +87,7 @@ def via_path(cc: str) {
     let tag = base(cc);
     let d = yt.tmp_dir("path");
     fs.make_dirs(d + "/work");
-    yt.write(d + "/work/prog.y", "import fs;\nprint(fs.exists(\"/\"));\n");
+    yt.write(d + "/work/prog.y", "import fs;\nprintln(fs.exists(\"/\"));\n");
     let bindir = path.dirname(cc);
     let path = yt.env("PATH", "/usr/bin:/bin");
     def try_(name: str, dirs: str, what: str) {
@@ -211,10 +211,10 @@ def import_depth() {
         yt.write(d + "/d" + i as str + ".y", "import d" + (i + 1) as str + ";\n");
     };
     yt.write(d + "/d32.y", "");
-    yt.write(d + "/main.y", "import d0;\nprint(\"unreachable\");\n");
+    yt.write(d + "/main.y", "import d0;\nprintln(\"unreachable\");\n");
     cli_error("import depth", "error: native import depth exceeded (cycle?)", ["-o", d + "/a.out", d + "/main.y"]);
     let g = d + "/p.y";
-    yt.write(g, "print(1);\n");
+    yt.write(g, "println(1);\n");
     cli_error("gc mode", "ycc: --gc wants never, auto, always or stress, got 'bogus'", ["--gc=bogus", "-o", d + "/a.out", g]);
     fs.remove_all(d);
 };
@@ -228,7 +228,7 @@ def oom() {
     for i in 0..120000 {
         src += "def f" + i as str + "(a: long) -> long { let s = 0; s += a; s * 2; }\n";
     };
-    src += "print(f0(1));\n";
+    src += "println(f0(1));\n";
     yt.write(d + "/big.y", join(src, ""));
     let seen = 0;
     foreach (cc in [yc.YCC, yc.CYCC]) {
@@ -332,7 +332,7 @@ def meta_dump(prog: str, tag: str) {
 // stream's eof.
 def dump_stages() {
     let d = yt.tmp_dir("dump");
-    yt.write(d + "/x.y", "let x = 1 + 2;\nprint(x);\n");
+    yt.write(d + "/x.y", "let x = 1 + 2;\nprintln(x);\n");
     let rows: [[str]] = [
         ["tokens", "eof"],
         ["ast", "Binary \"+\""],
@@ -349,7 +349,7 @@ def dump_stages() {
         yt.check("--dump=" + row[0], r.code == 0 && r.out.contains(row[1]) && !fs.exists(d + "/a.out"),
             "exit=" + r.code as str + ", missing '" + row[1] + "', output: " + yt.clip(r.out, 300));
     };
-    yt.write(d + "/life.y", "def make() -> str { chr(65) };\nregion { puts(make()); };\n");
+    yt.write(d + "/life.y", "def make() -> str { chr(65) };\nregion { print(make()); };\n");
     let life = in_dir(d, [yc.YCC, "--dump=lifetime", "life.y"], 10);
     yt.check("--dump=lifetime reports a mapped call and its region", life.code == 0 &&
         life.out.contains("life.y:2:") && life.out.contains("the call to 'make': allocation [region]") &&
@@ -465,10 +465,10 @@ def meta_execution_limit() -> void {
 def explicit_std_import() -> void {
     let d = yt.tmp_dir("explicit-std");
     yt.write(d + "/fs.y", "def exists(name: str) -> bool { false };\n");
-    yt.write(d + "/t.y", "import std.fs;\nprint(fs.exists(\"t.y\"));\n");
+    yt.write(d + "/t.y", "import std.fs;\nprintln(fs.exists(\"t.y\"));\n");
     let r = in_dir(d, [yc.YCC, "run", "t.y"], 10);
     yt.check("import std.fs bypasses a local fs.y", r.code == 0 && r.out == "true\n", yt.clip(r.out, 300));
-    yt.write(d + "/t.y", "import fs as local;\nimport { exists } from std.fs;\nprint(local.exists(\"t.y\"));\nprint(exists(\"t.y\"));\n");
+    yt.write(d + "/t.y", "import fs as local;\nimport { exists } from std.fs;\nprintln(local.exists(\"t.y\"));\nprintln(exists(\"t.y\"));\n");
     let mixed = in_dir(d, [yc.YCC, "run", "t.y"], 10);
     yt.check("aliased local and selected std modules coexist", mixed.code == 0 && mixed.out == "false\ntrue\n", yt.clip(mixed.out, 300));
     yt.write(d + "/t.y", "import std.unknown;\n");
@@ -489,7 +489,7 @@ def json_diagnostics() -> void {
     yt.check("build plan rejected for vendor", plan.code == 1 &&
         plan.out.contains("error: --build-plan requires a full project build"), yt.clip(plan.out, 500));
     yt.write(d + "/h.y", "def good() -> long { 1 };\n");
-    yt.write(d + "/t.y", "import h from \"./h.y\";\nlet n: long = \"wrong\";\nprint(h.good() + n);\n");
+    yt.write(d + "/t.y", "import h from \"./h.y\";\nlet n: long = \"wrong\";\nprintln(h.good() + n);\n");
     let r = in_dir(d, [yc.YCC, "check", "--diagnostics=json", "t.y"], 10);
     yt.check("JSON checker diagnostic maps through imports", r.code == 1 && r.out.starts_with("{\"code\":\"Y101\"") &&
         r.out.contains("\"file\":\"t.y\",\"line\":2,"), yt.clip(r.out, 500));
@@ -650,7 +650,7 @@ def overlays() -> void {
 // `ycc run FILE -- ARG...`: everything after `--` is the program's argv.
 def run_args(cc: str) {
     let d = yt.tmp_dir("run");
-    yt.write(d + "/p.y", "let a = argv();\nprint(len(a) as str);\nlet i = 1;\nwhile (i < len(a)) { print(a[i]); i = i + 1; };\n");
+    yt.write(d + "/p.y", "let a = argv();\nprintln(len(a) as str);\nlet i = 1;\nwhile (i < len(a)) { println(a[i]); i = i + 1; };\n");
     let r = in_dir(d, [cc, "run", "p.y", "--", "one", "two three"], 60);
     yt.check("run -- passes the program its argv (" + base(cc) + ")", r.out == "3\none\ntwo three\n", "got '" + yt.clip(r.out, 200) + "'");
     fs.remove_all(d);
@@ -661,7 +661,7 @@ def run_args(cc: str) {
 def heap_paths(cc: str) {
     let tag = base(cc);
     let d = yt.tmp_dir("heap");
-    yt.write(d + "/p.y", "print(heap_used());\n");
+    yt.write(d + "/p.y", "println(heap_used());\n");
     in_dir(d, [cc, "p.y", "-o", "p"], 60);
     if (!fs.is_file(d + "/p")) {
         yt.fail("heap_used -- does not move with argv[0] (" + tag + ")", "no binary");
@@ -692,7 +692,7 @@ def lint_fix_safety() -> void {
     let fixed = in_dir(d, [yc.YCC, "--warnings=fix", file], 10);
     let text = yt.read(file);
     yt.check("--warnings=fix declines ambiguous same-line chains and retains side effects",
-        fixed.code == 0 && text.contains("else { print(\"SIDE\"); }")
+        fixed.code == 0 && text.contains("else { println(\"SIDE\"); }")
         && text.contains("if (n == 1) { false } else if (n == 2)")
         && text.contains("else if (n == 2) { true } else { false }"),
         "exit=" + fixed.code as str + ", output '" + yt.clip(fixed.out, 300) + "'");
@@ -755,8 +755,8 @@ def optimization_modes() -> void {
     yt.write(source, "import math;\n" +
         "def f(x: long) -> long { if (x < 0) { return -128; }; if (x == 0) { return 127; }; x * 9 };\n" +
         "def sum(n: long, s: long) -> long { if (n == 0) { s } else { self(n - 1, s + n) } };\n" +
-        "foreach (x in [-1, 0, 3]) { print(f(x)); }; print(sum(100, 0));\n" +
-        "print(math.sqrt(4.0)); print(argv().length);\n");
+        "foreach (x in [-1, 0, 3]) { println(f(x)); }; println(sum(100, 0));\n" +
+        "println(math.sqrt(4.0)); println(argv().length);\n");
     foreach (mode in ["speed", "size"]) {
         let flags = ["--optimize=" + mode];
         let native = d + "/" + mode;
@@ -785,25 +785,25 @@ def optimization_modes() -> void {
 
 def check_command(cc: str) -> void {
     let dir = yt.tmp_dir("check");
-    yt.write(dir + "/main.y", "import fs;\nimport io;\nlet data = io.text_option(fs.read_text(\"x\"));\nprint(data == none);\n");
+    yt.write(dir + "/main.y", "import fs;\nimport io;\nlet data = io.text_option(fs.read_text(\"x\"));\nprintln(data == none);\n");
     let good = in_dir(dir, [cc, "check", "main.y"], 15);
     yt.check("check succeeds without writing an executable (" + base(cc) + ")",
         good.code == 0 && !fs.exists(dir + "/a.out"), good.out);
     let conflict = in_dir(dir, [cc, "check", "-o", "result", "main.y"], 15);
     yt.check("check refuses an output path (" + base(cc) + ")", conflict.code != 0 &&
         conflict.out.contains("check accepts source checking options only (see ycc --help)"), conflict.out);
-    yt.write(dir + "/main.y", "print(missing);\n");
+    yt.write(dir + "/main.y", "println(missing);\n");
     let bad = in_dir(dir, [cc, "check", "main.y"], 15);
     let compile = in_dir(dir, [cc, "main.y"], 15);
     yt.check("check and compile report the same type errors (" + base(cc) + ")",
         bad.code != 0 && bad.code == compile.code && bad.out == compile.out, bad.out);
     yt.write(dir + "/main.y", "import gen from \"./gen.y\";\n");
-    yt.write(dir + "/gen.y", "#{ puts(\"meta ran\"); \"\" }#\n");
+    yt.write(dir + "/gen.y", "#{ print(\"meta ran\"); \"\" }#\n");
     let disabled = in_dir(dir, [cc, "check", "--no-meta", "main.y"], 15);
     yt.check("no-meta rejects imported generators before execution (" + base(cc) + ")",
         disabled.code != 0 && disabled.out.contains("meta blocks are disabled by --no-meta") &&
         !disabled.out.contains("meta ran"), disabled.out);
-    yt.write(dir + "/main.y", "let x = 1;\nlet p = &x;\nprint(*p);\nsyscall(39);\n");
+    yt.write(dir + "/main.y", "let x = 1;\nlet p = &x;\nprintln(*p);\nsyscall(39);\n");
     let raw = in_dir(dir, [cc, "check", "--no-raw", "main.y"], 15);
     yt.check("no-raw identifies pointer access and syscalls (" + base(cc) + ")",
         raw.code != 0 && raw.out.contains("raw pointer access is forbidden by --no-raw") &&

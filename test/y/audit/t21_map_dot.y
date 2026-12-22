@@ -1,3 +1,3 @@
 let m = {a: 1, b: 2};
-print(m.a);
-print(m.b)
+println(m.a);
+println(m.b)

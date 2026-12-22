@@ -10,15 +10,15 @@ def sum(t: (long, long)) -> long { t.0 + t.1 };
 def main() -> long {
     let tup: (long, str, float) = (1, "hello", 3.14);
     let inferred = (2, "world", 2.71);
-    print(tup.0);
-    print(tup.1);
-    print(tup.2);
-    print(inferred.0);
-    print(inferred.2);
+    println(tup.0);
+    println(tup.1);
+    println(tup.2);
+    println(inferred.0);
+    println(inferred.2);
     let q = divmod(17, 5);
-    print(q.0);
-    print(q.1);
-    print(sum((10, 20)));
+    println(q.0);
+    println(q.1);
+    println(sum((10, 20)));
     0
 };
 

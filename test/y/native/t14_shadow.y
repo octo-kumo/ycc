@@ -1,17 +1,17 @@
 let x = 1;
-print(x);
+println(x);
 let x = 2; // expect-warning: 'x' is declared more than once; the last declaration counts (the earlier one at line 1)
-print(x);
+println(x);
 let y = x + 10;
-print(y);
+println(y);
 def f(a: long) -> long {
     let a = a + 100;
-    print(a);
+    println(a);
     let b = 5;
-    print(b);
+    println(b);
     let b = 6;
-    print(b);
+    println(b);
     a + b
 };
-print(f(1));
-print(x);
+println(f(1));
+println(x);

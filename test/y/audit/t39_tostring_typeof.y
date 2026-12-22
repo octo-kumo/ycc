@@ -1,3 +1,3 @@
 let x = 42 as str;
-print(x);
-print(typeof(42))
+println(x);
+println(typeof(42))

@@ -1,7 +1,7 @@
 def main(argv: [str]) -> long {
-    print("in main");
+    println("in main");
     0
 };
 
 let result = main(["ycc", "--emit-c", "/tmp/test.c", "/tmp/test.y"]);
-print("result = " + result as str);
+println("result = " + result as str);

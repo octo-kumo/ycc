@@ -13,4 +13,4 @@ def run() -> long {
     for i in 0..40 { total = total + sum(build(16, i)); };
     total + depth_sum(5000)
 };
-print(run());
+println(run());

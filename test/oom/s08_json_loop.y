@@ -21,7 +21,7 @@ def main() {
         i++;
     };
     let d = heap_used() - h0;
-    print("s08_json_loop n=" + n as str + " acc=" + acc as str +
+    println("s08_json_loop n=" + n as str + " acc=" + acc as str +
         " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

@@ -5,9 +5,9 @@ def g(x) { x };
 def h(flag) { if flag { 1 } else { 0 } };
 
 def main() -> long {
-    print(f(5));
-    print(g(7));
-    print(h(true));
+    println(f(5));
+    println(g(7));
+    println(h(true));
     0
 };
 

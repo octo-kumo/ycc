@@ -21,20 +21,20 @@ def send(host: str, port: long, r: [byte]) -> [byte]? {
 def main() -> long {
     let a = argv();
     if (len(a) < 4) {
-        eputs("usage: replay save HOST PORT TOKENFILE FILE   (or: replay send HOST PORT FILE)\n");
+        eprint("usage: replay save HOST PORT TOKENFILE FILE   (or: replay send HOST PORT FILE)\n");
         return 1;
     };
     let port = a[3] to long;
-    if (port == none) { eputs("bad port\n"); return 1; };
+    if (port == none) { eprint("bad port\n"); return 1; };
     if (a[1] == "save") {
-        if (len(a) < 6) { eputs("usage: replay save HOST PORT TOKENFILE FILE\n"); return 1; };
+        if (len(a) < 6) { eprint("usage: replay save HOST PORT TOKENFILE FILE\n"); return 1; };
         let tk = store.load_tokens(a[4]);
-        if (!tk.ok) { eputs(tk.err + "\n"); return 1; };
+        if (!tk.ok) { eprint(tk.err + "\n"); return 1; };
         let body: [byte] = [];
         body += proto.be32(1);
         body = proto.put_str(body, "replay-probe");
         let random = crypto.random_bytes(16);
-        if let crypto.Failure err = random { eputs(err.error.message + "\n"); return 1; };
+        if let crypto.Failure err = random { eprint(err.error.message + "\n"); return 1; };
         let nonce = random as crypto.Bytes;
         let mac = crypto.hmac(crypto.hash_sha256(), tk.tokens[0], body);
         let req: [byte] = [];
@@ -42,21 +42,21 @@ def main() -> long {
         req += mac;
         req += body;
         let r = send(a[2], port!, req);
-        if (r == none) { eputs("send failed\n"); return 1; };
-        if (!io.succeeded(fs.write(a[5], req))) { eputs("cannot save the request\n"); return 1; };
-        print("saved\n");
+        if (r == none) { eprint("send failed\n"); return 1; };
+        if (!io.succeeded(fs.write(a[5], req))) { eprint("cannot save the request\n"); return 1; };
+        println("saved\n");
         0
     } else if (a[1] == "send") {
-        if (len(a) < 5) { eputs("usage: replay send HOST PORT FILE\n"); return 1; };
+        if (len(a) < 5) { eprint("usage: replay send HOST PORT FILE\n"); return 1; };
         let b = io.bytes_option(fs.read(a[4]));
-        if (b == none) { eputs("cannot read the request\n"); return 1; };
+        if (b == none) { eprint("cannot read the request\n"); return 1; };
         let r = send(a[2], port!, b!);
-        if (r == none) { eputs("no reply\n"); return 1; };
+        if (r == none) { eprint("no reply\n"); return 1; };
         let resp = r!;
-        print(from_bytes(resp[8:]));
+        println(from_bytes(resp[8:]));
         0
     } else {
-        eputs("replay: mode must be save or send\n");
+        eprint("replay: mode must be save or send\n");
         1
     }
 };

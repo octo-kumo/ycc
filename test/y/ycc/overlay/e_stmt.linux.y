@@ -1,1 +1,1 @@
-print("side");
+println("side");

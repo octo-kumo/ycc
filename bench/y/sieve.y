@@ -29,4 +29,4 @@ def xorshift(n: long) -> long {
     };
     acc
 };
-print(sieve(2000000) + popcount(xorshift(30000000)));
+println(sieve(2000000) + popcount(xorshift(30000000)));

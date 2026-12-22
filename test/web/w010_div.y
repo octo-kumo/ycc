@@ -7,18 +7,18 @@
 def dv(a: long, b: long) -> long { a / b };
 def md(a: long, b: long) -> long { a % b };
 
-print(dv(7, 2), " ", dv(-7, 2), " ", dv(7, -2), " ", dv(-7, -2), "\n");
-print(md(7, 2), " ", md(-7, 2), " ", md(7, -2), " ", md(-7, -2), "\n");
+println(dv(7, 2), " ", dv(-7, 2), " ", dv(7, -2), " ", dv(-7, -2), "\n");
+println(md(7, 2), " ", md(-7, 2), " ", md(7, -2), " ", md(-7, -2), "\n");
 let min = -9223372036854775807 - 1;
-print(dv(min, 1), " ", md(min, 1), "\n");
-print(dv(min, -1), " ", md(min, -1), "\n");
-print(dv(1000000000000, 7), " ", md(1000000000000, 7), "\n");
-print(dv(0, 5), " ", md(0, 5), "\n");
+println(dv(min, 1), " ", md(min, 1), "\n");
+println(dv(min, -1), " ", md(min, -1), "\n");
+println(dv(1000000000000, 7), " ", md(1000000000000, 7), "\n");
+println(dv(0, 5), " ", md(0, 5), "\n");
 let i = 1;
 let bad = 0;
 while (i < 1000) {
     if (md(i * 1000, 7) != (i * 1000) % 7) { bad = bad + 1; };
     i = i + 1;
 };
-print("div ok ", bad, "\n");
-print(dv(1, 0), "\n");
+println("div ok ", bad, "\n");
+println(dv(1, 0), "\n");

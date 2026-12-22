@@ -2,12 +2,12 @@ import fs;
 
 def main(args: [str]) -> long {
     if (len(args) != 2) {
-        eputs("usage: count_bytes FILE\n");
+        eprint("usage: count_bytes FILE\n");
         return 2;
     };
     let opened = fs.file_option(fs.open(args[1]));
     if (opened == none) {
-        eputs("cannot open " + args[1] + "\n");
+        eprint("cannot open " + args[1] + "\n");
         return 1;
     };
     let file = opened!;
@@ -19,10 +19,10 @@ def main(args: [str]) -> long {
         count = fs.read_into(file, buffer, 0, len(buffer));
     };
     if (fs.close(file) != none || count < 0) {
-        eputs("cannot read or close " + args[1] + "\n");
+        eprint("cannot read or close " + args[1] + "\n");
         return 1;
     };
-    print(total);
+    println(total);
     0
 };
 

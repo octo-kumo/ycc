@@ -71,7 +71,7 @@ def pe(data):
 
 
 def driver():
-    main.write_text("def twice(x: long) { x * 2 } print(twice(21))\n")
+    main.write_text("def twice(x: long) { x * 2 } println(twice(21))\n")
     assert build() == build("--harden=none")
     assert build("--harden") == build("--harden=standard,zero,-zero")
     assert run(CC, "run", "--harden", main) == b"42\n"
@@ -109,7 +109,7 @@ def project():
     dep.mkdir()
     (dep / "y.toml").write_text('[package]\nname = "dep"\nlib = "lib.y"\n')
     (dep / "lib.y").write_text("def add(n: long) -> long { n + 1 }\n")
-    main.write_text("import dep;\nprint(dep.add(9223372036854775807))\n")
+    main.write_text("import dep;\nprintln(dep.add(9223372036854775807))\n")
     manifest = work / "y.toml"
     manifest.write_text('[package]\nname = "app"\nharden = "standard,overflow"\n'
                         '[bin]\napp = "main.y"\n[dependencies]\ndep = { path = "dep" }\n')
@@ -126,8 +126,8 @@ def project():
 
 
 def mappings():
-    main.write_text('let b: [byte] = [0; 5000000]; print(ptr_addr(&b[0]));\n'
-                    'print(ptr_addr("read only")); readline(); print(len(b));\n')
+    main.write_text('let b: [byte] = [0; 5000000]; println(ptr_addr(&b[0]));\n'
+                    'println(ptr_addr("read only")); readline(); println(len(b));\n')
     assert b"--no-raw" in run(CC, "--harden=strict", "--gc=auto", main, status=1)
     build("--harden=standard,heap", "-g")
     symbols = run("nm", exe).splitlines()
@@ -162,7 +162,7 @@ def faults():
     for expr in ("9223372036854775807 + 1", "-9223372036854775807 - 2",
                  "3037000500 * 3037000500", "-(-9223372036854775807 - 1)",
                  "(-9223372036854775807 - 1) / -1"):
-        main.write_text(f"print({expr})\n")
+        main.write_text(f"println({expr})\n")
         build("--harden=overflow")
         run(exe, status=-signal.SIGILL)
         if QEMU:
@@ -170,7 +170,7 @@ def faults():
             run(QEMU, exe, status=-signal.SIGTRAP)
     locals_ = "".join(f"let v{i} = n + {i};\n" for i in range(640))
     main.write_text("def probe(n: long) -> long {\n" + locals_ +
-                    "if (n == 0) { v639 } else { 1 + self(n-1) } }\nprint(probe(1000))\n")
+                    "if (n == 0) { v639 } else { 1 + self(n-1) } }\nprintln(probe(1000))\n")
     build("--harden", "--warnings=none", "-g")
     assert b"call" in next(s for s in run("objdump", "-d", exe).splitlines()
                            if s.endswith(b" <y_chkstk>"))
@@ -192,14 +192,14 @@ def debugger():
                      "-ex", "set " + change, "-ex", "continue", exe)
         assert b"SIGILL" in result and expected in result, result[-800:]
 
-    main.write_text("def handle(v: long) -> long {\n    print(v);\n    v\n}\nprint(handle(42))\n")
+    main.write_text("def handle(v: long) -> long {\n    println(v);\n    v\n}\nprintln(handle(42))\n")
     build("--harden=standard,canary=all", "-g")
     probe("handle", "{long}($rbp - 8) = 0", b"y_stack_chk_fail")
     build("--harden=strict", "-g", src=NATIVE / "t26_closures.y")
     probe("*y_cfi_check", "$rax = 0", b"y_cfi_trap")
     probe("*y_cfi_check", "$r10 = 1", b"y_cfi_trap")
     main.write_text('let a: [str] = [];\nfor i in 0..100000 { a += "hello world " + i as str; }\n'
-                    'print(len(a))\n')
+                    'println(len(a))\n')
     build("--harden=strict", "--gc=stress", "-g")
     probe("*y_gc_mark", "{long}$rdi = 42", b"y_heap_corrupt")
     # A coalesced free run reserves two words for the header and link.

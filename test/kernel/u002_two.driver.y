@@ -8,7 +8,7 @@ import elf from "../../os/kernel/elfload.y";
 kernel.init();
 let phys = kernel.mb_mod_start(0);
 let size = kernel.mb_mod_end(0) - phys;
-print("it is an elf: " + elf.elf_ok(phys) as str);
+println("it is an elf: " + elf.elf_ok(phys) as str);
 
 kernel.sched_init(kernel.vm_current(), kernel.kernel_stack_top());
 
@@ -25,9 +25,9 @@ def spawn(name: str) -> long {
 
 let a = spawn("A");
 let b = spawn("B");
-print("tasks: " + kernel.task_count() as str);
-print("pids: " + kernel.task_pid(a) as str + " and " + kernel.task_pid(b) as str);
-puts("starting A\n");
+println("tasks: " + kernel.task_count() as str);
+println("pids: " + kernel.task_pid(a) as str + " and " + kernel.task_pid(b) as str);
+print("starting A\n");
 kernel.task_start(a);
-puts("back in the kernel\n");
+print("back in the kernel\n");
 kernel.kexit(9);

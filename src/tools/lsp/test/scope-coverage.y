@@ -92,13 +92,13 @@ while (j2 < len(files)) {
     j2 = j2 + 1;
 };
 
-print("src/y files: " + len(files) as str);
-print("heap after the corpus: " + heap_used() as str);
-print("identifier tokens: " + total as str);
-print("resolved by Stage A: " + hit as str + " (" + (hit * 100 / (total + 1)) as str + "%)");
-print("miss, a builtin: " + miss_builtin as str);
-print("miss, something else: " + miss_other as str);
-print("distinct names in that last line: " + len(names) as str);
+println("src/y files: " + len(files) as str);
+println("heap after the corpus: " + heap_used() as str);
+println("identifier tokens: " + total as str);
+println("resolved by Stage A: " + hit as str + " (" + (hit * 100 / (total + 1)) as str + "%)");
+println("miss, a builtin: " + miss_builtin as str);
+println("miss, something else: " + miss_other as str);
+println("distinct names in that last line: " + len(names) as str);
 // How many of the unresolved TOKENS would Stage B close?
 //
 //   cross-file : the name IS declared in another src/y file. Stage B resolves
@@ -125,11 +125,11 @@ while (nn < len(names)) {
     };
     nn = nn + 1;
 };
-print("of the " + len(names) as str + " distinct unresolved names:");
-print("  declared in another src/y file (Stage B would close): " + cross as str);
-print("  a primitive type name (neither stage declares it):    " + prim as str);
-print("  declared nowhere in the corpus:                       " + unknown as str);
-print("--- the most frequent, biggest first ---");
+println("of the " + len(names) as str + " distinct unresolved names:");
+println("  declared in another src/y file (Stage B would close): " + cross as str);
+println("  a primitive type name (neither stage declares it):    " + prim as str);
+println("  declared nowhere in the corpus:                       " + unknown as str);
+println("--- the most frequent, biggest first ---");
 let shown = 0;
 while (shown < 22) {
     let best = "";
@@ -142,7 +142,7 @@ while (shown < 22) {
         };
     };
     if (best == "") { break; };
-    print("  " + best + "  (" + bestn as str + ")");
+    println("  " + best + "  (" + bestn as str + ")");
     seen[best] = 0;
     shown = shown + 1;
 };

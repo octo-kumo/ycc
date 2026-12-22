@@ -3,12 +3,12 @@
 import json;
 def count(m: { str => long }) -> long { m["a"] = 1; len(m) };
 def mk() -> { str => long } { {} };
-print(count({}));
+println(count({}));
 let m: { str => long } = { "z": 2 };
 m = {};
-print(len(m));
-print(len(mk()));
+println(len(m));
+println(len(mk()));
 let o = json.obj();
 o["a"] = json.num(1);
 o["meta"] = json.object({});
-print(json.stringify(json.object(o)));
+println(json.stringify(json.object(o)));

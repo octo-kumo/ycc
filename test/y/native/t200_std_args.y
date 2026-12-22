@@ -25,7 +25,7 @@ def error(p: args.Parser, tokens: [str]) -> args.UsageError {
 };
 
 def show(a: args.Parsed) {
-    print(args.has(a, "fps"), " ", args.get_long(a, "fps", 30), " ", args.get_long(a, "seed", 7),
+    println(args.has(a, "fps"), " ", args.get_long(a, "fps", 30), " ", args.get_long(a, "seed", 7),
           " ", args.get_str(a, "color", "mono"), " ", args.has(a, "stats"), " ", a.positional);
 };
 
@@ -35,8 +35,8 @@ let quiet = success(other, ["other", "--verbose", "--no-verbose", "-h12"]);
 let second = success(demo, ["demo", "--", "--fps", "x"]);
 show(first);
 show(second);
-print(args.has(quiet, "verbose"), " ", args.get_str(quiet, "verbose", "true"), " ", args.get_long(quiet, "height", 0));
-print(bad.program, " ", bad.index, " ", bad.message);
+println(args.has(quiet, "verbose"), " ", args.get_str(quiet, "verbose", "true"), " ", args.get_long(quiet, "height", 0));
+println(bad.program, " ", bad.index, " ", bad.message);
 show(success(demo, []));
 show(success(demo, ["demo", "--fps", "60", "-", "-s", "-c", "red"]));
 show(success(demo, ["demo", "--fps=60", "--stats", "--color", "blue"]));
@@ -44,24 +44,24 @@ show(success(demo, ["demo", "-f", "25", "--stats=yes", "--color=red"]));
 show(success(demo, ["demo", "-f=-5", "--stats=no", "--color="]));
 show(success(demo, ["demo", "--fps=0", "-c=", "file", "-s", "--no-stats"]));
 show(success(demo, ["demo", "--fps=99", "-f44", "--stats=off", "-s"]));
-print(args.has(success(demo, ["demo", "--color="]), "color"));
-print(args.get_long(first, "color", 9), " ", args.get_str(first, "missing", "fallback"));
-print(error(demo, ["demo", "--nope"]).message);
-print(error(other, ["other", "--no-nope"]).message);
-print(error(demo, ["demo", "--fps"]).message);
-print(error(demo, ["demo", "-f", "--seed=3"]).message);
-print(error(demo, ["demo", "--stats=typo"]).message);
-print(error(demo, ["demo", "--no-stats=true"]).message);
-print(error(demo, ["demo", "-f="]).message);
-print(error(demo, ["demo", "-sx"]).message);
+println(args.has(success(demo, ["demo", "--color="]), "color"));
+println(args.get_long(first, "color", 9), " ", args.get_str(first, "missing", "fallback"));
+println(error(demo, ["demo", "--nope"]).message);
+println(error(other, ["other", "--no-nope"]).message);
+println(error(demo, ["demo", "--fps"]).message);
+println(error(demo, ["demo", "-f", "--seed=3"]).message);
+println(error(demo, ["demo", "--stats=typo"]).message);
+println(error(demo, ["demo", "--no-stats=true"]).message);
+println(error(demo, ["demo", "-f="]).message);
+println(error(demo, ["demo", "-sx"]).message);
 foreach (s in ["42", "-42", "0", "-7", "+7", "", "1.5", "1.0", "42x", " 42", "0x2a", "-", "9999999999999999999"]) {
-    print(s, ": ", args.num_ok(s));
+    println(s, ": ", args.num_ok(s));
 };
 let h = args.parse(demo, ["demo", "--help"]) as args.Help;
 let short = args.parse(demo, ["demo", "-h"]) as args.Help;
-print(h.text == short.text && h.text == args.usage(demo));
-puts(h.text);
-puts(args.usage(other));
+println(h.text == short.text && h.text == args.usage(demo));
+print(h.text);
+print(args.usage(other));
 let custom = args.parser("custom", "", [{ long: "help", short: "h", kind: args.BOOL, help: "custom help" }]);
-print(args.has(success(custom, ["custom", "--help"]), "help"));
-puts(args.usage(custom));
+println(args.has(success(custom, ["custom", "--help"]), "help"));
+print(args.usage(custom));

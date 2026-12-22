@@ -13,4 +13,4 @@ def churn(n: long) -> long {
 };
 let a = spawn { churn(300000) };
 let b = spawn { churn(300000) };
-print(join a, " ", join b);
+println(join a, " ", join b);

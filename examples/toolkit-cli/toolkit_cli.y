@@ -53,7 +53,7 @@ import selftest;
 const PROG = "toolkit_cli";
 
 def die(code: long, msg: str) {
-    eputs(PROG + ": " + msg + "\n");
+    eprint(PROG + ": " + msg + "\n");
     exit(code)
 };
 
@@ -218,7 +218,7 @@ def cmd_json(cli: args.Parsed, path: str) {
         body = jsonval.render(v, op == "pretty", ind, sorted) + "\n"
     };
     if (args.has(cli, "stats")) {
-        eputs(PROG + ": json: " + jsonval.node_count(v) as str + " nodes, depth " +
+        eprint(PROG + ": json: " + jsonval.node_count(v) as str + " nodes, depth " +
               jsonval.max_depth(v) as str + ", " + len(src) as str + " bytes in, " +
               body.length as str + " bytes out, heap " + heap_used() as str + " bytes\n")
     };
@@ -272,7 +272,7 @@ def cmd_csv(cli: args.Parsed, path: str) {
         ncol = if_ncol(recs)
     };
     if (args.has(cli, "stats")) {
-        eputs(PROG + ": csv: " + rows as str + " record(s) x " + ncol as str +
+        eprint(PROG + ": csv: " + rows as str + " record(s) x " + ncol as str +
               " field(s), delimiter " + csvio.csv_delim_name(delim) + ", " +
               src.length as str + " bytes in, " + out.length as str + " bytes out, heap " +
               heap_used() as str + " bytes\n")
@@ -314,7 +314,7 @@ def cmd_b64(cli: args.Parsed, path: str) {
         out = b64.encode(bytes(src), wrap)
     };
     if (args.has(cli, "stats")) {
-        eputs(PROG + ": base64: " + src.length as str + " bytes in, " +
+        eprint(PROG + ": base64: " + src.length as str + " bytes in, " +
               out.length as str + " bytes out, heap " + heap_used() as str + " bytes\n")
     };
     emit(out)
@@ -516,7 +516,7 @@ def main() {
     let result = args.parse(parser, argv());
     match result {
         args.Help h => { emit(h.text); exit(0); },
-        args.Failure f => { eputs(PROG + ": " + f.error.message + "\n"); exit(2); },
+        args.Failure f => { eprint(PROG + ": " + f.error.message + "\n"); exit(2); },
         _ => {}
     };
     let parsed = result as args.Success;
@@ -524,8 +524,8 @@ def main() {
     let pos = cli.positional;
     if (args.has(cli, "version")) { emit(VERSION); exit(0) };
     if (len(pos) == 0) {
-        eputs(args.usage(parser));
-        eputs(join(HELP_LINES, "\n"));
+        eprint(args.usage(parser));
+        eprint(join(HELP_LINES, "\n"));
         exit(2)
     };
     let cmd = pos[0];
@@ -533,8 +533,8 @@ def main() {
     let i = 0;
     while (i < len(COMMANDS)) { if (COMMANDS[i] == cmd) { known = true; }; i = i + 1; };
     if (!known) {
-        eputs(PROG + ": unknown command '" + cmd + "'\n");
-        eputs(PROG + ": the commands are: json, csv, base64, selftest, demo, help, version\n");
+        eprint(PROG + ": unknown command '" + cmd + "'\n");
+        eprint(PROG + ": the commands are: json, csv, base64, selftest, demo, help, version\n");
         exit(2)
     };
     let file = "";

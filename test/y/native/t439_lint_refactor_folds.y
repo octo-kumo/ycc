@@ -76,4 +76,4 @@ foreach (xs in [[], [-2, 0], [1, 2, 3]]) {
 foreach (xs in [[], [0.5, -0.25], [1e16, -1e16, 1.0]]) {
     if (fractional(xs) != fractional_reduced(xs)) { exit(1); };
 };
-print(recurrence([1, 2]), no_break([0, 1]), dependent([0, 1]), extra([0, 1]), narrow([255, 2]), chars("A"), calling([1]));
+println(recurrence([1, 2]), no_break([0, 1]), dependent([0, 1]), extra([0, 1]), narrow([255, 2]), chars("A"), calling([1]));

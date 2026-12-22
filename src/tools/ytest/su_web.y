@@ -439,7 +439,7 @@ def census_case() {
     init();
     let d = yt.tmp_dir("webcensus");
     yt.write(d + "/std.y", "import fs;\nimport net;\nimport struct;\nimport crypto;\nimport x509;\nimport tls;\n"
-        + "import http;\nimport regex;\nimport json;\nputs(\"ok\\n\");\n");
+        + "import http;\nimport regex;\nimport json;\nprint(\"ok\\n\");\n");
     let bad = "";
     let mods = [d + "/std.y", yc.ROOT + "/src/y/ycc.y"];
     let i = 0;
@@ -605,7 +605,7 @@ def compiler_case() {
         return;
     };
     let q = chr(34);
-    yt.write(d + "/hello.y", "puts(" + q + "hello from wasm ycc" + chr(92) + "n" + q + ");" + chr(10));
+    yt.write(d + "/hello.y", "print(" + q + "hello from wasm ycc" + chr(92) + "n" + q + ");" + chr(10));
     let hr = yt.cmd([NODE, "--disable-wasm-trap-handler", HOST, "run", wasm, "--std=source", "-o", d + "/hello", d + "/hello.y"]);
     hr.cwd = yc.ROOT;
     hr.merge = true;

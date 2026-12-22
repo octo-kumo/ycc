@@ -5,5 +5,5 @@ def isdigitch(c: byte) -> bool {
     else if (c == '2') { true }
     else { false }
 };
-def main() -> long { if (isdigitch('1')) { print(1); } else { print(0); }; 0 };
+def main() -> long { if (isdigitch('1')) { println(1); } else { println(0); }; 0 };
 exit(main());

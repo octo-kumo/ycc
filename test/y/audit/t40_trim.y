@@ -1,2 +1,2 @@
 let x = trim("  hello  ");
-print(x)
+println(x)

@@ -617,15 +617,15 @@ def verify() -> long {
     gfx.stats_scan(scene.W, scene.H);
     let local_d = fnv_local();
 
-    print("x11: connected to DISPLAY :" + disp_num as str + " ("
+    println("x11: connected to DISPLAY :" + disp_num as str + " ("
         + root_w as str + "x" + root_h as str + ", vendor " + vendor
         + ")");
-    print("x11: cookie " + cookie_n as str + " bytes from "
+    println("x11: cookie " + cookie_n as str + " bytes from "
         + env_get("XAUTHORITY"));
-    print("x11: root window 0x" + gfx.hex64(root) + "  depth "
+    println("x11: root window 0x" + gfx.hex64(root) + "  depth "
         + root_depth as str + "  " + bpp as str + "bpp  byte order "
         + (if image_byte_order == 0 { "LSBFirst" } else { "MSBFirst" }));
-    print("x11: local image " + scene.W as str + "x" + scene.H as str
+    println("x11: local image " + scene.W as str + "x" + scene.H as str
         + ", " + el as str + " element pixels, digest "
         + gfx.digest_hex(local_d));
 
@@ -688,19 +688,19 @@ def verify() -> long {
 
     let server_d = h;
     let same = server_d == local_d;
-    print("x11: bands of " + BAND_ROWS as str + " rows ("
+    println("x11: bands of " + BAND_ROWS as str + " rows ("
         + (scene.W * BAND_ROWS * 4) as str + " B each, under the "
         + (max_req_units * 4) as str + " B request limit)");
-    print("x11: read back from the server, digest " + gfx.digest_hex(server_d));
-    print("x11: short reads " + short_reads as str + ", short sends "
+    println("x11: read back from the server, digest " + gfx.digest_hex(server_d));
+    println("x11: short reads " + short_reads as str + ", short sends "
         + short_sends as str);
     xclose();
 
     if (same) {
-        print("x11: MATCH -- the server holds exactly the image rendered locally");
+        println("x11: MATCH -- the server holds exactly the image rendered locally");
         0
     } else {
-        eputs("x11: MISMATCH -- local " + gfx.digest_hex(local_d)
+        eprint("x11: MISMATCH -- local " + gfx.digest_hex(local_d)
               + " but the server returned " + gfx.digest_hex(server_d) + "\n");
         1
     }
@@ -713,7 +713,7 @@ def show() -> long {
     if (e < 0) { return report_failure() };
 
     if (scene.W > root_w || scene.H > root_h) {
-        eputs("x11: the window would be larger than the screen\n");
+        eprint("x11: the window would be larger than the screen\n");
         xclose();
         return 1
     };
@@ -767,7 +767,7 @@ def show() -> long {
     e = x_expect_silence("MapWindow");
     if (e < 0) { xclose(); return report_failure() };
 
-    print("x11: window 0x" + gfx.hex64(win) + " mapped, " + scene.W as str
+    println("x11: window 0x" + gfx.hex64(win) + " mapped, " + scene.W as str
         + "x" + scene.H as str + ", " + el as str + " element pixels, "
         + "digest " + gfx.digest_hex(gfx.digest(scene.W, scene.H)));
 
@@ -779,9 +779,9 @@ def show() -> long {
     //
     // Bounded: one second, once.
     sleep(1000);
-    print("x11: held the connection open for 1 s, then closed it");
+    println("x11: held the connection open for 1 s, then closed it");
     xclose();
-    print("x11: closing the connection destroyed the window and its resources,"
+    println("x11: closing the connection destroyed the window and its resources,"
         + " which is what an X client always does");
     0
 };
@@ -792,14 +792,14 @@ def show() -> long {
 // diagnostic on STDERR, a non-zero exit, and no trap -- a trap prints to stdout
 // and would corrupt the diff.
 def verify_no_display() -> long {
-    eputs("x11: --no-display requested, so no X server is contacted\n");
-    eputs("x11: degraded cleanly: DISPLAY is never read, no socket is opened\n");
+    eprint("x11: --no-display requested, so no X server is contacted\n");
+    eprint("x11: degraded cleanly: DISPLAY is never read, no socket is opened\n");
     3
 };
 
 // report_failure: turn `why` into a diagnostic that names the step.
 def report_failure() -> long {
-    eputs("x11: " + step + ": " + why + "\n");
+    eprint("x11: " + step + ": " + why + "\n");
     xclose();
     1
 };
@@ -814,30 +814,30 @@ def probe() -> long {
     if (e < 0) { return report_failure() };
     e = x_setup();
     if (e < 0) { return report_failure() };
-    print("x11 probe: the server's connection-setup reply");
-    print("  cookie       " + cookie_n as str + " bytes from "
+    println("x11 probe: the server's connection-setup reply");
+    println("  cookie       " + cookie_n as str + " bytes from "
         + env_get("XAUTHORITY"));
-    print("  release      " + r32(ib, 0) as str);
-    print("  id-base      0x" + gfx.hex64(r32(ib, 4)));
-    print("  id-mask      0x" + gfx.hex64(r32(ib, 8)));
-    print("  vendor       " + vendor + "  (length "
+    println("  release      " + r32(ib, 0) as str);
+    println("  id-base      0x" + gfx.hex64(r32(ib, 4)));
+    println("  id-mask      0x" + gfx.hex64(r32(ib, 8)));
+    println("  vendor       " + vendor + "  (length "
         + r16(ib, 16) as str + ")");
-    print("  max-request  " + r16(ib, 18) as str + " units = "
+    println("  max-request  " + r16(ib, 18) as str + " units = "
         + (r16(ib, 18) * 4) as str + " bytes");
-    print("  screens      " + ib[20] as str + "   pixmap formats "
+    println("  screens      " + ib[20] as str + "   pixmap formats "
         + ib[21] as str);
-    print("  byte order   " + ib[22] as str
+    println("  byte order   " + ib[22] as str
         + " (0 = LSBFirst, 1 = MSBFirst)");
-    print("  scanline pad " + ib[25] as str + "   min/max keycode "
+    println("  scanline pad " + ib[25] as str + "   min/max keycode "
         + ib[26] as str + "/" + ib[27] as str);
-    print("  root         0x" + gfx.hex64(root) + "  " + root_w as str
+    println("  root         0x" + gfx.hex64(root) + "  " + root_w as str
         + "x" + root_h as str + "  depth " + root_depth as str);
     let fo = 32 + r16(ib, 16);
     while (fo % 4 != 0) { fo = fo + 1 };
     let f = 0;
     while (f < ib[21]) {
         let o = fo + f * 8;
-        print("  format " + f as str + ": depth " + ib[o] as str
+        println("  format " + f as str + ": depth " + ib[o] as str
             + "  bpp " + ib[o + 1] as str + "  pad "
             + ib[o + 2] as str);
         f = f + 1

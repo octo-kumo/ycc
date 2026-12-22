@@ -10,18 +10,18 @@ let t = spawn { sleep(200); 40 + 2 };
 
 let pid = fork(def () -> long {
     let v = join(t);
-    print("child: joined -> ", v, " (should not happen)");
+    println("child: joined -> ", v, " (should not happen)");
     0
 });
-if (pid > 0) { wait_pid(pid); print("parent: reaped"); };
+if (pid > 0) { wait_pid(pid); println("parent: reaped"); };
 
 // The parent's own join is unaffected, and a thread the child starts itself is
 // its own.
-print("parent: join gives ", join(t));
+println("parent: join gives ", join(t));
 let pid2 = fork(def () -> long {
     let mine = spawn { 7 };
-    print("child: my own thread gives ", join(mine));
+    println("child: my own thread gives ", join(mine));
     0
 });
 if (pid2 > 0) { wait_pid(pid2); };
-print("done");
+println("done");

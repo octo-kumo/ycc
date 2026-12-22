@@ -1,5 +1,5 @@
 import m from "./m.y";
-print(m.f());
-print(m.keep());
-print(m.N);
-print(m.g());
+println(m.f());
+println(m.keep());
+println(m.N);
+println(m.g());

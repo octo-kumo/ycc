@@ -649,7 +649,7 @@ def tov_merge_text(base: str, ov: str, base_name: str, ov_name: str) -> str {
     let o = tov_wrap(ov, 1);
     let r = tov_merge(b, o, base_name, ov_name);
     if (!r.ok) {
-        eputs(r.err + "\n");
+        eprint(r.err + "\n");
         exit(1);
     };
     join(tov_texts(r.lines), "\n")

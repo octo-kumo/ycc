@@ -4,6 +4,6 @@ def view(xs: readonly [Disk]) -> long {
     d.id
 }
 let disks = [{ id: 4 }];
-print(view(disks));
+println(view(disks));
 disks[0].id = 5;
-print(view(disks));
+println(view(disks));

@@ -30,12 +30,12 @@ def line(pat: str, subj: str) -> long {
     if (re == none) {
         // the message too, not just the refusal: this is what puts every one of
         // them in the expected output, so a reworded or broken message is a diff
-        print(show(pat), " on ", show(subj), " -> does not compile: ", regex.check(pat));
+        println(show(pat), " on ", show(subj), " -> does not compile: ", regex.check(pat));
         return 0;
     };
     let r = re!;
     let m = regex.search(r, subj);
-    print(show(pat), " on ", show(subj), " -> ",
+    println(show(pat), " on ", show(subj), " -> ",
           (if (m == none) { "no match" } else { show(m!.text) + " at " + m!.start as str }));
     0
 };
@@ -47,7 +47,7 @@ def four(pat: str, subj: str) -> long {
     let m = regex.match(re, subj);
     let f = regex.full(re, subj);
     let t = (if (regex.is_match(re, subj)) { "yes" } else { "no" });
-    print(show(pat), " on ", show(subj), " -> match ", (if (m == none) { "-" } else { show(m!.text) }),
+    println(show(pat), " on ", show(subj), " -> match ", (if (m == none) { "-" } else { show(m!.text) }),
           ", full ", (if (f == none) { "-" } else { show(f!.text) }), ", is_match ", t);
     0
 };
@@ -172,20 +172,20 @@ line("(?<=a|ab)c", "abc");
 
 // ── the four that ask about one position ──────────────────────────────────
 let at_re = regex.compile("\\d+")!;
-print("search_at: ", regex.search_at(at_re, "ab 123", 0)!.text, " ",
+println("search_at: ", regex.search_at(at_re, "ab 123", 0)!.text, " ",
       regex.search_at(at_re, "ab 123", 3)!.text, " ",
       (if (regex.search_at(at_re, "ab 123", 6) == none) { "none" } else { "some" }),
       " ", (if (regex.search_at(at_re, "ab 123", 0 - 1) == none) { "none" } else { "some" }));
-print("match_at:  ", regex.match_at(at_re, "12ab", 0)!.text, " ",
+println("match_at:  ", regex.match_at(at_re, "12ab", 0)!.text, " ",
       (if (regex.match_at(at_re, "ab12", 0) == none) { "none" } else { "some" }), " ",
       (if (regex.match_at(at_re, "12ab", 5) == none) { "none" } else { "some" }));
 let anch = regex.compile("^\\d+")!;
-print("anchored:  ", (if (regex.search(anch, "a12") == none) { "none" } else { "some" }),
+println("anchored:  ", (if (regex.search(anch, "a12") == none) { "none" } else { "some" }),
       " ", regex.search_at(anch, "a12", 1), " ", (if (regex.search_at(anch, "12", 0) == none) { "none" } else { "some" }));
 
 // ── escape ────────────────────────────────────────────────────────────────
-print("escape: ", regex.escape("a.b*c d"));
-print("escape: ", regex.escape("x\ty"));
+println("escape: ", regex.escape("a.b*c d"));
+println("escape: ", regex.escape("x\ty"));
 
 // ── a pattern that does not compile ───────────────────────────────────────
 // Every message, one per line: compile gives none, check says why.
@@ -224,26 +224,26 @@ line("\\1", "a");
 line("(a)\\1", "aa");
 
 // ── the limits, each with the message that keeps the machine's memory ─────
-print("1000 reps: ", regex.check("a{1000}"));
-print("1001 reps: ", regex.check("a{1001}"));
-print("too many instructions: ", regex.check("a{1000}a{1000}a{1000}a{1000}a{1000}"));
+println("1000 reps: ", regex.check("a{1000}"));
+println("1001 reps: ", regex.check("a{1001}"));
+println("too many instructions: ", regex.check("a{1000}a{1000}a{1000}a{1000}a{1000}"));
 let groups = "";
 let i = 0;
 while (i < 200) { groups += "(a)"; i = i + 1; };
-print("200 groups: ", regex.check(groups));
-print("201 groups: ", regex.check(groups + "(a)"));
+println("200 groups: ", regex.check(groups));
+println("201 groups: ", regex.check(groups + "(a)"));
 // A total, which bounds the nesting the machine stack follows
 let looks = "b";
 let j = 0;
 while (j < 32) { looks = "(?=a)" + looks; j = j + 1; };
-print("32 lookarounds: ", regex.check(looks));
-print("33 lookarounds: ", regex.check("(?=a)" + looks));
-print("nesting  50: ", regex.check("((((((((((a))))))))))"));
-print("nesting 200: ", regex.check("(((((a)))))"));
-print("nesting 201: ", regex.check(nest(201) + "a" + nest(201)));
-print("none for a{1001}: ", (if (regex.compile("a{1001}") == none) { "yes" } else { "no" }));
-print("blank compiles: ", (if (regex.compile("") == none) { "no" } else { "yes" }));
-print("blank matches at: ", regex.search(regex.compile("")!, "abc")!.start);
+println("32 lookarounds: ", regex.check(looks));
+println("33 lookarounds: ", regex.check("(?=a)" + looks));
+println("nesting  50: ", regex.check("((((((((((a))))))))))"));
+println("nesting 200: ", regex.check("(((((a)))))"));
+println("nesting 201: ", regex.check(nest(201) + "a" + nest(201)));
+println("none for a{1001}: ", (if (regex.compile("a{1001}") == none) { "yes" } else { "no" }));
+println("blank compiles: ", (if (regex.compile("") == none) { "no" } else { "yes" }));
+println("blank matches at: ", regex.search(regex.compile("")!, "abc")!.start);
 
 // non-capturing, so this is the DEPTH limit and not the group-count one
 def nest(n: long) -> str {

@@ -8,7 +8,7 @@ let leaf = "-----BEGIN CERTIFICATE-----\nMIIBcDCB96ADAgECAgEDMAoGCCqGSM49BAMDMB4
 let anchors = x509.anchors_pem(root);
 let chain = x509.pem_certs(leaf + inter);
 let t2030 = x509.days_from_civil(2030, 6, 1) * 86400;
-def check(what: str, why: str) { print(what, ": [", why, "]"); };
+def check(what: str, why: str) { println(what, ": [", why, "]"); };
 check("good", x509.verify_chain_with(chain, "test.example", t2030, anchors));
 check("wildcard", x509.verify_chain_with(chain, "a.wild.example", t2030, anchors));
 check("two labels", x509.verify_chain_with(chain, "a.b.wild.example", t2030, anchors));
@@ -26,5 +26,5 @@ changed[len(changed) - 10] = (changed[len(changed) - 10] ^ 1) as byte;
 bad += [changed];
 check("bad signature", x509.verify_chain_with(bad, "test.example", t2030, anchors));
 let c = x509.parse_cert(chain[0]);
-print(c.ok, " ", c.dns, " ", c.is_ca, " ", x509.parse_cert(chain[1]).is_ca, " ", c.not_before == x509.days_from_civil(2024, 1, 1) * 86400);
-print(x509.parse_cert(bytes("not a certificate")).ok, " ", len(x509.pem_certs("nothing here")));
+println(c.ok, " ", c.dns, " ", c.is_ca, " ", x509.parse_cert(chain[1]).is_ca, " ", c.not_before == x509.days_from_civil(2024, 1, 1) * 86400);
+println(x509.parse_cert(bytes("not a certificate")).ok, " ", len(x509.pem_certs("nothing here")));

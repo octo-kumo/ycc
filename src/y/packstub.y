@@ -37,7 +37,7 @@ def cbytes(s: str) -> [byte] {
 };
 
 def die(msg: str) -> long {
-    eputs("ycpack: " + msg + "\n");
+    eprint("ycpack: " + msg + "\n");
     exit(1);
     0
 };

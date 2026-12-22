@@ -19,6 +19,6 @@
         i++;
     };
     out += "    a + b\n};\n";
-    out += "print(big(), \"\\n\");\n";
+    out += "println(big(), \"\\n\");\n";
     out
 }#

@@ -32,7 +32,7 @@ def sys_unimplemented(nr: long) -> long {
     };
     if (!seen) {
         sys_reported += nr;
-        puts("yunix: unimplemented syscall " + nr as str + " (" + kernel.task_name(kernel.task_slot()) + ")\n");
+        print("yunix: unimplemented syscall " + nr as str + " (" + kernel.task_name(kernel.task_slot()) + ")\n");
     };
     kconst.ENOSYS
 };

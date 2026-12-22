@@ -119,10 +119,10 @@ def main() -> long {
         if (total != n) { bad += 1 };
         round = round + 1
     };
-    print("queue_test: ", ROUNDS as str, " rounds of 5..7 items over ", NW as str,
+    println("queue_test: ", ROUNDS as str, " rounds of 5..7 items over ", NW as str,
         " workers");
-    print("  mismatches: ", bad as str, bad == 0 ? "" : "   <-- FAIL");
-    print("  largest single share: ", maxseen as str,
+    println("  mismatches: ", bad as str, bad == 0 ? "" : "   <-- FAIL");
+    println("  largest single share: ", maxseen as str,
         " (an uneven split is fine; a missing item is not)");
     // Stop the pool and wait for it, so nothing is left parked.
     lock vlk { stopping = true };
@@ -136,7 +136,7 @@ def main() -> long {
         join(workers[w]);
         w = w + 1
     };
-    print("  pool stopped and joined");
+    println("  pool stopped and joined");
     if (bad == 0) { 0 } else { 1 }
 };
 

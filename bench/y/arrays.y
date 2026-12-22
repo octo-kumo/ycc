@@ -38,4 +38,4 @@ while (j < n) {
 a[0] + a[n - 1] + len(a)
 };
 
-print(sort_demo(14000));
+println(sort_demo(14000));

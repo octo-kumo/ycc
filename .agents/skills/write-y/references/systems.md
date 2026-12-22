@@ -5,7 +5,8 @@
 - `ycc fmt app.y` rewrites in place. A directory is recursive. `ycc fmt --check src` lists differences without writing. `ycc fmt -` uses stdin and stdout. Meta blocks and lexical errors prevent formatting.
 - On Linux start `ycc lsp` over stdio. Use `--root DIR`, `-W` for extra warnings and `--std=source` for local std changes. For VS Code install the release's `y-lang.vsix`. Set `y.lsp.serverPath` to the compiler executable if it is outside PATH.
 - The server accepts incremental UTF-16 edits. Workspace symbols include unopened Y files. Find References and Rename Symbol follow imports and use open buffers. Rename supports variables, parameters, functions and receiver methods. Review edits before applying them, especially around generated code.
-- Semantic colors overlay TextMate syntax. Inlay hints show inferred types and parameter names for literal arguments. Quick Fix can discard an unused binding or remove an unused import. Refactor can insert an inferred type.
+- Diagnostics read `gc`, `harden` and `src` under `[package]` and the `[defines]` table from the nearest `y.toml`. VS Code reports saved manifest changes to the server. Use matching flags for standalone `ycc check file.y` and `ycc run file.y`.
+- Completion and hover show builtin signatures and short descriptions, including `range` and the prelude function `readline`. Semantic colors overlay TextMate syntax inside f-string expressions. Inlay hints show inferred types and parameter names for literal arguments. Quick Fix can discard an unused binding or remove an unused import. Refactor can insert an inferred type.
 
 ## Modules and builds
 
@@ -36,7 +37,7 @@ for line in ["3 7", "8"] {
         for word in line.split(" ") { total += (word to long) ?? 0 }
     }
 }
-print(total) // 18
+println(total) // 18
 ```
 
 - A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. Copy retained data there, including nested references. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains state until exit. For long-lived dynamic data consider `--gc=auto`. Close OS resources in either mode.
@@ -49,7 +50,7 @@ print(total) // 18
 let ready = sem(0);
 let t = spawn { post ready; 42 };
 wait ready;
-print(join t)
+println(join t)
 ```
 
 `spawn` shares captures. Join before program end. Guard shared mutations and reads via `let m = mutex();`, `lock m { ... }` or nonblocking `try_lock m { ... }` → bool. `wait_for(ready,ms)` → bool consumes a permit on success. For external programs see [process](io.md).

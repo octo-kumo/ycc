@@ -230,6 +230,10 @@ function main() {
             pats.indexOf('#strings') >= 0 && pats.indexOf('#comments') >= 0 &&
                 pats.indexOf('#strings') < pats.indexOf('#comments'),
             JSON.stringify(pats));
+        check('TextMate: ordinary and triple f-strings embed expressions',
+            grJson.repository.strings.patterns.filter(rule =>
+                rule.patterns?.some(p => p.include === '#interpolation')).length === 2 &&
+            grJson.repository.interpolation.patterns.some(p => p.include === '$self'));
         send('initialized', {});
         await settle();
 
@@ -660,18 +664,79 @@ function main() {
             (await request('textDocument/hover', point(1, 7)))?.contents.value === updatedType?.contents.value);
         send('textDocument/didClose', { textDocument: { uri: modUri } });
         change(17, 'type Box = {value: long};\ndef (b: Box) double(n: long) { b.value + n }\n' +
-            'let box: Box = {value: 1};\nprint(box.double(n: 2));');
+            'let box: Box = {value: 1};\nprint(box.double(n: 2));\nprint(double(box, 3));\nlet fn = double;');
         const methodEdits = await request('textDocument/rename', { ...at(3, 12), newName: 'combine' });
-        check('rename: resolve a receiver method at its use',
-            methodEdits.changes[mainUri].length === 2, JSON.stringify(methodEdits));
+        check('rename: method declaration, dot call, free call and callback share a binding',
+            methodEdits.changes[mainUri].length === 4, JSON.stringify(methodEdits));
         const labelEdits = await request('textDocument/rename', { ...at(1, 20), newName: 'number' });
         check('rename: include the named argument at the call site',
             labelEdits.changes[mainUri].length === 3 &&
             labelEdits.changes[mainUri].some(e => e.range.start.line === 3 && e.range.start.character === 17));
-        change(18, 'let l = readline(); print(is_some(l));');
-        await request('textDocument/documentSymbol', { textDocument: { uri: mainUri } });
-        check('lifetime errors reach the editor',
-            diagnosticsFor(mainUri).some(d => d.message.includes('lifetime:')), JSON.stringify(diagnosticsFor(mainUri)));
+        change(18, 'let n = 1\nra');
+        const rangeItem = (await request('textDocument/completion', at(1, 2))).items.find(i => i.label === 'range');
+        check('completion: range has a typed signature, example and replacement range',
+            rangeItem?.kind === 3 && rangeItem.detail === 'range(count: long) -> [long]' &&
+            rangeItem.labelDetails.detail === '(count: long) -> [long]' &&
+            rangeItem.documentation.includes('range(3)') && rangeItem.textEdit.range.start.character === 0);
+        change(19, 'rea');
+        const readItem = (await request('textDocument/completion', at(0, 3))).items.find(i => i.label === 'readline');
+        check('completion: readline before first use',
+            readItem?.detail === 'readline() -> str?' && readItem.documentation.includes('stdin'));
+        change(20, 'range(');
+        const rangeHelp = await request('textDocument/signatureHelp', at(0, 6));
+        check('signature help: unfinished range call', rangeHelp?.signatures[0].parameters[0].label === 'count: long');
+        change(21, 'let x = 2\nprintln(f"😀 {{x}} {x} {x:03d}")');
+        const fieldsOnly = await request('textDocument/semanticTokens/range', {...mainDoc, range: range(1, 10, 35)});
+        check('f-string: UTF-16 positions, escaped braces and format spec',
+            fieldsOnly.data.join() === '1,20,1,0,0,0,4,1,0,0', JSON.stringify(fieldsOnly));
+        change(22, 'while true {\nprint("Name? ")\nlet w = readline()\nif w == none { break }\nprintln(f"Hi {w!}")\n}');
+        const sync = () => request('textDocument/documentSymbol', mainDoc);
+        await sync();
+        check('lifetime: a prompt loop needs no GC', diagnosticsFor(mainUri).length === 0, JSON.stringify(diagnosticsFor(mainUri)));
+        change(23, 'let xs: [str] = []\nfor i in 0..10 { xs += i as str }\nprintln(xs)');
+        await sync();
+        const lifetimeError = () => diagnosticsFor(mainUri).some(d => d.message.includes('lifetime:'));
+        check('lifetime errors reach the editor', lifetimeError(), JSON.stringify(diagnosticsFor(mainUri)));
+        const manifest = path.join(ws, 'y.toml');
+        const setGC = async (mode, type = 2) => {
+            fs.writeFileSync(manifest, '[package]\nname = "demo"\ngc = "' + mode + '"\n');
+            changedFile(manifest, type);
+            await sync();
+        };
+        await setGC('auto', 1);
+        check('y.toml: auto suppresses the unproved allocation', diagnosticsFor(mainUri).length === 0);
+        await setGC('never');
+        check('y.toml: edits recheck open buffers', lifetimeError());
+        await setGC('bogus');
+        check('y.toml: invalid mode is a diagnostic', diagnosticsFor(mainUri).some(d => d.message.includes('gc must be')));
+        await setGC('auto');
+        change(24, 'let x: long = "oops"\nprintln(x)');
+        await sync();
+        check('y.toml: type errors still reported', diagnosticsFor(mainUri).some(d => d.message.includes('expected long')));
+        fs.writeFileSync(path.join(subdir, 'extra.y'), 'def answer() { 42 }\n');
+        fs.writeFileSync(manifest, '[package]\nname = "demo"\nsrc = ["nested"]\n[defines]\nLEVEL = "42"\n');
+        changedFile(manifest, 2);
+        change(25, 'import extra;\nprintln(extra.answer())');
+        await sync();
+        check('y.toml: source root for an imported module', diagnosticsFor(mainUri).length === 0,
+            JSON.stringify(diagnosticsFor(mainUri)));
+        const imported = await request('textDocument/definition', at(1, 15));
+        check('y.toml: source root for navigation', JSON.stringify(imported).includes('/nested/extra.y'), JSON.stringify(imported));
+        change(26, '#{ if ycc_define("LEVEL") == some("42") { "println(42)" } else { "println(missing)" } }#');
+        await sync();
+        check('y.toml: build defines reach meta blocks', diagnosticsFor(mainUri).length === 0,
+            JSON.stringify(diagnosticsFor(mainUri)));
+        change(27, 'println(syscall(39))');
+        await sync();
+        check('y.toml: default allows raw calls', diagnosticsFor(mainUri).length === 0,
+            JSON.stringify(diagnosticsFor(mainUri)));
+        fs.writeFileSync(manifest, '[package]\nname = "demo"\nharden = "strict"\n');
+        changedFile(manifest, 2);
+        await sync();
+        check('y.toml: strict hardening rejects raw calls', diagnosticsFor(mainUri).some(d => d.message.includes('--no-raw')),
+            JSON.stringify(diagnosticsFor(mainUri)));
+        fs.unlinkSync(manifest);
+        changedFile(manifest, 3);
 
         // 5. didSave, then didClose
         send('textDocument/didSave', { textDocument: { uri: mainUri } });

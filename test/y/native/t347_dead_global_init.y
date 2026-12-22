@@ -16,7 +16,7 @@ def main() -> long {
     let total = 0;
     let i = 0;
     while (i < 8) { total += USED[i]; i = i + 1; };
-    print(total);
+    println(total);
     0
 };
 exit(main());

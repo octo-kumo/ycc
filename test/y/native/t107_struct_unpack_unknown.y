@@ -1,3 +1,3 @@
 import struct;
 
-print(struct.unpack("unknown", struct.u8(0)));
+println(struct.unpack("unknown", struct.u8(0)));

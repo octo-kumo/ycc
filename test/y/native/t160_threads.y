@@ -15,7 +15,7 @@ def work(n: long) -> long {
 };
 let t1 = spawn { work(1000) };
 let t2 = spawn { work(2000) };
-print(join t1, " ", join t2, " ", t1());
+println(join t1, " ", join t2, " ", t1());
 
 let counter = 0;
 let m = mutex();
@@ -33,7 +33,7 @@ while (k < 4) {
     k = k + 1;
 };
 foreach (t in ts) { join t; };
-print(counter);
+println(counter);
 
 let items: [long] = [];
 let full = sem(0);
@@ -53,21 +53,21 @@ while (j < 5) {
     j = j + 1;
 };
 join producer;
-print(items);
+println(items);
 
 let tl = mutex();
 let r = lock tl {
     let probe = spawn { try_lock tl { 1 } };
     join probe
 };
-print(r, " ", try_lock tl { 2 });
+println(r, " ", try_lock tl { 2 });
 
 let pid = fork { exit(7); };
-print(wait_pid(pid));
-let pid2 = fork { print("in child"); };
-print(wait_pid(pid2), " ", wait_pid(99999999));
+println(wait_pid(pid));
+let pid2 = fork { println("in child"); };
+println(wait_pid(pid2), " ", wait_pid(99999999));
 let strs = spawn { let acc = ""; let i = 0; while (i < 1000) { acc += "ab"; i = i + 1; }; acc };
-print(len(join strs));
+println(len(join strs));
 
 // mutex and sem are types: fields, parameters and arrays hold them.
 type Account = {guard: mutex, balance: long};
@@ -86,8 +86,8 @@ while (q < 3) {
 let w = 0;
 while (w < 3) { wait done; w = w + 1; };
 foreach (t in ds) { join t; };
-print(acct.balance);
-let quiet = spawn { print("void thread"); };
+println(acct.balance);
+let quiet = spawn { println("void thread"); };
 join quiet;
 
 // A finished thread's unused heap goes to the thread that joins it, for
@@ -99,7 +99,7 @@ for n in 0..1000 {
     let t = spawn { let s = "t" + n as str; len(s) };
     chars = chars + join t;
 };
-print(chars);
+println(chars);
 let outer: [() -> long] = [];
 for w in 0..8 {
     outer += spawn {
@@ -113,7 +113,7 @@ for w in 0..8 {
 };
 let all = 0;
 foreach (t in outer) { all = all + join t; };
-print(all);
+println(all);
 
 // The forms are calls: join(t), lock(m, f), post(s) and wait(s) spell the
 // same things, and the words stay names: a def or a variable of the
@@ -123,10 +123,10 @@ let cm = mutex();
 let cs = sem(0);
 post(cs);
 wait(cs);
-print(join(ct) + lock(cm, def () -> long { 1 }));
+println(join(ct) + lock(cm, def () -> long { 1 }));
 def shadowed() -> str {
     def wait(x: long) -> long { x * 2 }
     let lock = 3;
     wait(lock) as str + " " + (lock + 1) as str
 }
-print(shadowed());
+println(shadowed());

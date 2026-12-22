@@ -4,33 +4,33 @@
 // gives an empty array. That is Python's splitlines rule rather than its
 // split, and it is what makes split(s, "\n") and s.lines() the same answer
 // for every input; the shapes below check that they do agree.
-print("a,b".split(","));
-print("a,".split(","));      // the trailing empty is dropped
-print(",a".split(","));      // a leading one is not
-print("a,,b".split(","));    // an interior one is not
-print("a,,".split(","));     // exactly one is dropped, not all of them
-print(",,a".split(","));
-print("".split(","));        // no pieces at all
-print("abc".split(","));     // no separator, one piece
-print("a".split(",,"));
-print(",".split(",,"));     // the piece is the separator itself
-print("".split(""));         // an empty separator gives nothing
+println("a,b".split(","));
+println("a,".split(","));      // the trailing empty is dropped
+println(",a".split(","));      // a leading one is not
+println("a,,b".split(","));    // an interior one is not
+println("a,,".split(","));     // exactly one is dropped, not all of them
+println(",,a".split(","));
+println("".split(","));        // no pieces at all
+println("abc".split(","));     // no separator, one piece
+println("a".split(",,"));
+println(",".split(",,"));     // the piece is the separator itself
+println("".split(""));         // an empty separator gives nothing
 
 // The same separator as a newline, against lines(): they agree, every shape.
-print("a\nb".split("\n"), " ", "a\nb".lines());
-print("a\n\nb".split("\n"), " ", "a\n\nb".lines());
-print("a\n".split("\n"), " ", "a\n".lines());
-print("\na".split("\n"), " ", "\na".lines());
-print("\n".split("\n"), " ", "\n".lines());
-print("".split("\n"), " ", "".lines());
+println("a\nb".split("\n"), " ", "a\nb".lines());
+println("a\n\nb".split("\n"), " ", "a\n\nb".lines());
+println("a\n".split("\n"), " ", "a\n".lines());
+println("\na".split("\n"), " ", "\na".lines());
+println("\n".split("\n"), " ", "\n".lines());
+println("".split("\n"), " ", "".lines());
 // lines() also drops the CR of a CRLF pair, so the two agree on the pieces
 // except for that: lengths make it visible where printing cannot.
 let crlf_split = "a\r\nb\r\n".split("\n");
 let crlf_lines = "a\r\nb\r\n".lines();
-print([len(crlf_split), crlf_split[0].length, len(crlf_lines), crlf_lines[0].length]);
+println([len(crlf_split), crlf_split[0].length, len(crlf_lines), crlf_lines[0].length]);
 
 // The consequence worth knowing: joining the pieces back reproduces the
 // string exactly unless it ends in the separator.
-print(join("a,b,c".split(","), ","));
-print(join("a,b,".split(","), ","));      // the trailing separator is lost
-print(join("a,b,".split(",") + [","], ","));   // so put it back by hand
+println(join("a,b,c".split(","), ","));
+println(join("a,b,".split(","), ","));      // the trailing separator is lost
+println(join("a,b,".split(",") + [","], ","));   // so put it back by hand

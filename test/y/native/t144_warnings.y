@@ -21,16 +21,24 @@ def dropped(x: long) -> long {
     x
 };
 
+// A declaration cannot be the return value, so the newline separates it.
+def bare_return() -> void {
+    return
+    let unreachable = 1 // expect-warning: unreachable code
+    println(unreachable)
+}
+bare_return()
+
 // code after a return
 def early(x: long) -> long {
     if (x > 0) { return 1; } else { return 2; };
-    print("never"); // expect-warning: unreachable code
+    println("never"); // expect-warning: unreachable code
     0
 };
 
 // a comparison that is always false; a division by a literal zero
 def odd(x: long) -> bool {
-    if (x < x || x > x) { print("never"); }; // expect-warning: 'x < x' is always false // expect-warning: 'x > x' is always false
+    if (x < x || x > x) { println("never"); }; // expect-warning: 'x < x' is always false // expect-warning: 'x > x' is always false
     x % 2 == 1
 };
 def zero(x: long) -> long {
@@ -92,16 +100,16 @@ def exempt(p: long) -> long {
 };
 let top = 1;
 
-print(norm({ x: 3, y: 4 }));
-print(left({ lo: 1, hi: 2 }) + right({ lo: 1, hi: 2 }));
-print(dropped(5));
-print(early(1));
-print(odd(3));
-print(zero(7));
-print(quiet(1, 2.5));
-print(same(4));
-print(keys());
-print(locals(6));
-print(exempt(0));
+println(norm({ x: 3, y: 4 }));
+println(left({ lo: 1, hi: 2 }) + right({ lo: 1, hi: 2 }));
+println(dropped(5));
+println(early(1));
+println(odd(3));
+println(zero(7));
+println(quiet(1, 2.5));
+println(same(4));
+println(keys());
+println(locals(6));
+println(exempt(0));
 let t: Tag = { name: "t", id: 2 };
-print(t.id + top);
+println(t.id + top);

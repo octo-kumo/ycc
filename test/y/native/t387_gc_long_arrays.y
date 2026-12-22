@@ -12,7 +12,7 @@ while (i < 60) {
     keep += b;
     i = i + 1;
 };
-print(keep.length);
-print(keep[59].length);
-print(keep[0][0]);
-print(keep[59][3071]);
+println(keep.length);
+println(keep[59].length);
+println(keep[0][0]);
+println(keep[59][3071]);

@@ -41,10 +41,10 @@ def written(value: long) -> long {
     n++;
     n + n
 }
-print(scale(3), scale(3, 4));
-print(payload(some(7)), payload(none));
-print(total({ n: 5 }), total({ l: 9, r: 2 }));
-print(left({ l: 9, r: 2 }), left({ n: 5 }));
-print(named({ n: 5 }), named({ l: 9, r: 2 }));
-print(alias(3), alias_match(some(8)));
-print(typed(3), both(3), written(3));
+println(scale(3), scale(3, 4));
+println(payload(some(7)), payload(none));
+println(total({ n: 5 }), total({ l: 9, r: 2 }));
+println(left({ l: 9, r: 2 }), left({ n: 5 }));
+println(named({ n: 5 }), named({ l: 9, r: 2 }));
+println(alias(3), alias_match(some(8)));
+println(typed(3), both(3), written(3));

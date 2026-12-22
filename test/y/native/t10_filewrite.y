@@ -4,7 +4,7 @@
 // a scratch directory.
 import fs;
 let file = fs.file_option(fs.create("ynative_test.txt"))!;
-print(file.fd > 2);
+println(file.fd > 2);
 fs.write_all(file, bytes("hello "));
 fs.write_all(file, bytes("native\n"));
 fs.close(file);

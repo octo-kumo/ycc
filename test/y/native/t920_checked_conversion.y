@@ -7,12 +7,12 @@ let evaluations = 0;
 let calls = 0;
 def convert() -> str { evaluations++; "red" };
 let ink: Color? = convert() to Ink;
-print(ink!.n, " ", evaluations, " ", calls);
-print("green" to Color == none, " ", calls);
-print(("red" to Other)!.n);
-print((7 to Ink)!.n, " ", -1 to Color == none);
-print((("red" to Color)! to Ticket)!.value);
-print(300 to byte == none, " ", 300 as byte, " ", ("42" to byte)!);
+println(ink!.n, " ", evaluations, " ", calls);
+println("green" to Color == none, " ", calls);
+println(("red" to Other)!.n);
+println((7 to Ink)!.n, " ", -1 to Color == none);
+println((("red" to Color)! to Ticket)!.value);
+println(300 to byte == none, " ", 300 as byte, " ", ("42" to byte)!);
 
 convert str to Color = parse_color;
 convert Text to Other = parse_other;

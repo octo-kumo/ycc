@@ -58,5 +58,5 @@ let n2 = fd.fd_read(f, out, 1);
 let c2 = kernel.peek_va8(out);
 let cl = fd.fd_close(f);
 let bad = fd.fd_read(f, out, 1);
-print("fd ok=" + ok as str + " open=" + f as str + " n=" + n as str + " c=" + a as str + b as str + " seek=" + sk as str + " n2=" + n2 as str + " c2=" + c2 as str + " close=" + cl as str + " bad=" + bad as str + "\n");
+println("fd ok=" + ok as str + " open=" + f as str + " n=" + n as str + " c=" + a as str + b as str + " seek=" + sk as str + " n2=" + n2 as str + " c2=" + c2 as str + " close=" + cl as str + " bad=" + bad as str + "\n");
 kernel.kexit(9);

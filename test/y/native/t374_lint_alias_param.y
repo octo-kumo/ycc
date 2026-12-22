@@ -7,5 +7,5 @@ def f(all: [str]) -> [str] {
     });
     out
 };
-def main() -> long { let r = f(["#x", "ab"]); print(r.length); 0 };
+def main() -> long { let r = f(["#x", "ab"]); println(r.length); 0 };
 exit(main());

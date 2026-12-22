@@ -79,7 +79,7 @@ y_int_trap:
     add $8, %rsp
 
 # y_len_stop: the exit half of std/math.y's equal-length rule (its message goes
-# through eputs, which is ordinary Y; only the stop is machine code). Split the
+# through eprint, which is ordinary Y; only the stop is machine code). Split the
 # same way as y_int_trap, for the same reason: a `void` native cannot fall off
 # its end into whatever follows.
 y_len_stop:

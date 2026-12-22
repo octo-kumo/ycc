@@ -8,6 +8,6 @@ irq 4 def serial_rx() -> void {
 };
 
 kernel.init();
-puts("echo:\n");
+print("echo:\n");
 kernel.serial_irq_on();
 kernel.idle();

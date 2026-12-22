@@ -2,13 +2,13 @@
 //
 //     import gui;
 //     let w = gui.open("hello", 640, 400)!;       // none: no display
-//     gui.clear(w, 0x102030);
-//     gui.text(w, 2, 1, "Hello", 0xffffff, 0x102030);
-//     gui.present(w);
+//     w.clear(0x102030);
+//     w.text(2, 1, "Hello", 0xffffff, 0x102030);
+//     w.present();
 //     while (w.alive) {
 //         if let some(ev) = w.poll() {
-//             if let gui.Close _ = ev { gui.close(w); };
-//         } else { gui.wait(w, 16); };
+//             if let gui.Close _ = ev { w.close(); };
+//         } else { w.wait(16); };
 //     };
 //
 // A program never learns which system it is on: `open` picks the window system the
@@ -184,7 +184,7 @@ def new_window(backend: long, title: str, w: long, h: long) -> Window {
 
 /** Enqueue a replay or backend event. Input state changes in delivery order,
 not when a whole batch is read from the platform. */
-def inject(w: Window, event: Event) -> void {
+def (w: Window) inject(event: Event) -> void {
     if let Resize size = event {
         if (size.width <= 0 || size.height <= 0 || size.width > 0x1fffffffffffffff / size.height) { return; };
         w.queued_width = size.width;
@@ -204,9 +204,6 @@ def inject(w: Window, event: Event) -> void {
     else { w.evq[w.evw] = event; };
     w.evw += 1;
 };
-
-/** Queue an event, using the same payloads and delivery order as platform input. */
-def (w: Window) inject(event: Event) -> void { inject(w, event); };
 
 /** Whether a BTN_ button is down as of the last delivered event. */
 def (w: Window) held(button: long) -> bool { (w.buttons & button) != 0 };
@@ -244,13 +241,9 @@ def clean(w: Window) -> void {
 // ------------------------------------------------------------------- pixels ----
 
 /** Include a client rectangle in the next partial present. */
-def invalidate(w: Window, x: long, y: long, width: long, height: long) -> void {
+def (w: Window) invalidate(x: long, y: long, width: long, height: long) -> void {
     if (width <= 0 || height <= 0) { return; };
     mark(w, x, y, x + width, y + height);
-};
-
-def (w: Window) invalidate(x: long, y: long, width: long, height: long) -> void {
-    invalidate(w, x, y, width, height);
 };
 
 // Red/blue exchange is its own inverse. Both buffers use straight alpha.
@@ -268,7 +261,7 @@ def swap_row(dst: [byte], d: long, src: [byte], s: long, count: long) -> void {
 
 /** Copy a straight RGBA rectangle to the client buffer, replacing all channels.
 Source (sx, sy) maps to (x, y); clipping preserves that translation. */
-def blit_image(w: Window, image: img.Image, x: long, y: long, sx: long = 0, sy: long = 0, width: long = -1, height: long = -1) -> void {
+def (w: Window) blit_image(image: img.Image, x: long, y: long, sx: long = 0, sy: long = 0, width: long = -1, height: long = -1) -> void {
     let rw = width;
     let rh = height;
     if (rw == -1) { rw = image.w; };
@@ -295,28 +288,22 @@ def blit_image(w: Window, image: img.Image, x: long, y: long, sx: long = 0, sy: 
     mark(w, x + left, y + top, x + rw, y + rh);
 };
 
-def (w: Window) blit_image(image: img.Image, x: long, y: long, sx: long = 0, sy: long = 0, width: long = -1, height: long = -1) -> void {
-    blit_image(w, image, x, y, sx, sy, width, height);
-};
-
 /** Independent RGBA snapshot of the current client buffer, including unpresented changes. */
-def to_image(w: Window) -> img.Image {
+def (w: Window) to_image() -> img.Image {
     let image = img.new_image(w.width, w.height);
     swap_row(image.px, 0, w.pixels, 0, w.width * w.height);
     image
 };
 
-def (w: Window) to_image() -> img.Image { to_image(w) };
-
 /** The pixel at (x, y) as 0xRRGGBB, or -1 outside the window. */
-def pixel(w: Window, x: long, y: long) -> long {
+def (w: Window) pixel(x: long, y: long) -> long {
     if (x < 0 || y < 0 || x >= w.width || y >= w.height) { return -1; };
     let p: *u32 = ptr_from(ptr_addr(&w.pixels[0]) + (y * w.width + x) * 4);
     *p & 0xffffff
 };
 
 /** Fill the rectangle (x, y, rw, rh) with the colour 0xRRGGBB. */
-def fill(w: Window, x: long, y: long, rw: long, rh: long, c: long) -> void {
+def (w: Window) fill(x: long, y: long, rw: long, rh: long, c: long) -> void {
     let x0 = x;
     let y0 = y;
     let x1 = x + rw;
@@ -343,7 +330,7 @@ def fill(w: Window, x: long, y: long, rw: long, rh: long, c: long) -> void {
 };
 
 /** Fill the whole window with a colour. */
-def clear(w: Window, c: long) -> void {
+def (w: Window) clear(c: long) -> void {
     fill(w, 0, 0, w.width, w.height, c);
 };
 
@@ -606,7 +593,7 @@ def draw_tofu(w: Window, ox: long, oy: long, fg: long) -> void {
 
 /** Draw the cell at (`col`, `row`): background `bg`, then the character `cp` in `fg`.
 `attr`: 1 bold, 2 dim, 8 underline, 16 reverse. */
-def cell(w: Window, col: long, row: long, cp: long, fg: long, bg: long, attr: long = 0) -> void {
+def (w: Window) cell(col: long, row: long, cp: long, fg: long, bg: long, attr: long = 0) -> void {
     let f = fg;
     let b = bg;
     if ((attr & 16) != 0) { f = bg; b = fg; };
@@ -635,7 +622,7 @@ def cell(w: Window, col: long, row: long, cp: long, fg: long, bg: long, attr: lo
 };
 
 /** Draw the UTF-8 string `s` as cells from (`col`, `row`); the column after it. */
-def text(w: Window, col: long, row: long, s: str, fg: long, bg: long) -> long {
+def (w: Window) text(col: long, row: long, s: str, fg: long, bg: long) -> long {
     let c = col;
     let i = 0;
     let n = len(s);
@@ -654,10 +641,10 @@ def text(w: Window, col: long, row: long, s: str, fg: long, bg: long) -> long {
 };
 
 /** Whole cells across the window. */
-def cols(w: Window) -> long { w.width / (CELL_W * w.scale) };
+def (w: Window) cols() -> long { w.width / (CELL_W * w.scale) };
 
 /** Whole cells down the window. */
-def rows(w: Window) -> long { w.height / (CELL_H * w.scale) };
+def (w: Window) rows() -> long { w.height / (CELL_H * w.scale) };
 
 // --------------------------------------------------------------------- grid ----
 
@@ -672,7 +659,7 @@ def grid_new(cols: long, rows: long) -> Grid {
     g
 };
 
-def grid_put(g: Grid, x: long, y: long, cp: long, fg: long, bg: long, attr: long = 0) -> void {
+def (g: Grid) grid_put(x: long, y: long, cp: long, fg: long, bg: long, attr: long = 0) -> void {
     if (x < 0 || y < 0 || x >= g.cols || y >= g.rows) { return; };
     let i = y * g.cols + x;
     g.ch[i] = cp;
@@ -682,7 +669,7 @@ def grid_put(g: Grid, x: long, y: long, cp: long, fg: long, bg: long, attr: long
 };
 
 /** Put the UTF-8 string `s` into the grid from (`x`, `y`); the column after it. */
-def grid_text(g: Grid, x: long, y: long, s: str, fg: long, bg: long) -> long {
+def (g: Grid) grid_text(x: long, y: long, s: str, fg: long, bg: long) -> long {
     let c = x;
     let i = 0;
     let n = len(s);
@@ -700,7 +687,7 @@ def grid_text(g: Grid, x: long, y: long, s: str, fg: long, bg: long) -> long {
     c
 };
 
-def grid_clear(g: Grid, bg: long) -> void {
+def (g: Grid) grid_clear(bg: long) -> void {
     let i = 0;
     let n = g.cols * g.rows;
     while (i < n) {
@@ -714,7 +701,7 @@ def grid_clear(g: Grid, bg: long) -> void {
 
 /** Rasterise the cells that differ from the last flush into the window (call
 `present` after); how many cells that was. */
-def grid_flush(w: Window, g: Grid) -> long {
+def (w: Window) grid_flush(g: Grid) -> long {
     let n = 0;
     let y = 0;
     while (y < g.rows) {
@@ -751,7 +738,7 @@ def checksum_of(px: [byte], n: long) -> long {
 };
 
 /** The digest of the window's pixels (`checksum_of` over the client area). */
-def checksum(w: Window) -> long {
+def (w: Window) checksum() -> long {
     checksum_of(w.pixels, w.width * w.height)
 };
 
@@ -1852,7 +1839,7 @@ def headless_resize(w: Window, nw: long, nh: long) -> void {
 };
 
 /** Show what changed since the last present. */
-def present(w: Window) -> void {
+def (w: Window) present() -> void {
     if (w.dx0 >= w.dx1 || w.dy0 >= w.dy1) { return; };
     if (!w.alive) { clean(w); return; };
     if (w.backend == WIN32) { w32_present(w, w.dx0, w.dy0, w.dx1, w.dy1); }
@@ -1861,7 +1848,7 @@ def present(w: Window) -> void {
 };
 
 /** Show the whole window. */
-def present_all(w: Window) -> void {
+def (w: Window) present_all() -> void {
     mark(w, 0, 0, w.width, w.height);
     present(w);
 };
@@ -1872,7 +1859,7 @@ def pump(w: Window) -> void {
 };
 
 /** Deliver the next event without waiting. `none` means the queue is empty. */
-def poll(w: Window) -> Event? {
+def (w: Window) poll() -> Event? {
     if (w.evr == w.evw && w.alive) { pump(w); };
     if (w.evr == w.evw) { return none; };
     let event = w.evq[w.evr];
@@ -1899,12 +1886,9 @@ def poll(w: Window) -> Event? {
     some(event)
 };
 
-/** Return the next event without waiting, or none when the queue is empty. */
-def (w: Window) poll() -> Event? { poll(w) };
-
 /** Wait up to `ms` milliseconds for something to happen to the window (input, a
 resize); returns at once when an event is already waiting. */
-def wait(w: Window, ms: long) -> void {
+def (w: Window) wait(ms: long) -> void {
     if (w.evr < w.evw || !w.alive) { return; };
     if (w.backend == WIN32) {
         WA[0] = 0;
@@ -1920,7 +1904,7 @@ def wait(w: Window, ms: long) -> void {
     };
 };
 
-def set_title(w: Window, t: str) -> void {
+def (w: Window) set_title(t: str) -> void {
     w.title = t;
     if (w.backend == WIN32) {
         let b = w32_text(t);
@@ -1932,14 +1916,14 @@ def set_title(w: Window, t: str) -> void {
 };
 
 /** Make each font pixel `s` by `s` screen pixels (an integer, 1 or more). */
-def set_scale(w: Window, s: long) -> void {
+def (w: Window) set_scale(s: long) -> void {
     if (s < 1) { return; };
     w.scale = s;
 };
 
 /** Ask the window system for a client area of `nw` by `nh`; the new size arrives as a
 Resize event (the buffer changes immediately for a headless window). */
-def resize(w: Window, nw: long, nh: long) -> void {
+def (w: Window) resize(nw: long, nh: long) -> void {
     if (w.backend == WIN32) {
         W32_RC[0] = 0;
         W32_RC[1] = nw | (nh << 32);
@@ -1976,7 +1960,7 @@ def resize(w: Window, nw: long, nh: long) -> void {
 /** The window's contents as the screen holds them, 4 bytes a pixel, or none when it
 cannot be read (a covered window, a system that will not say). A headless window
 answers with a copy of its own pixels. */
-def read_back(w: Window) -> [byte]? {
+def (w: Window) read_back() -> [byte]? {
     if (w.backend == WIN32) { return w32_read_back(w); };
     if (w.backend == X11) { return x_read_back(w); };
     some(w.pixels[0:w.width * w.height * 4])
@@ -1986,7 +1970,7 @@ def read_back(w: Window) -> [byte]? {
 rectangles of the pixel buffer are blitted into a memory bitmap and read back (not the
 window's own surface, which a session with no visible desktop does not keep); under X:
 the window is presented and the server's copy compared; headless: true. */
-def verify_present(w: Window) -> bool {
+def (w: Window) verify_present() -> bool {
     if (w.backend == WIN32) { return w32_verify(w); };
     if (w.backend == X11) {
         present_all(w);
@@ -1998,7 +1982,7 @@ def verify_present(w: Window) -> bool {
 };
 
 /** Close the window; `alive` is false after. */
-def close(w: Window) -> void {
+def (w: Window) close() -> void {
     if (w.backend == WIN32) {
         let i = w.win32;
         if (i != none && w.alive) {
@@ -2062,7 +2046,7 @@ def redirect_stderr(path: str) -> bool {
 };
 
 /** Save the window's pixels as a binary PPM (P6) file: what a frame looks like, for a person. */
-def write_ppm(w: Window, path: str) -> bool {
+def (w: Window) write_ppm(path: str) -> bool {
     let n = w.width * w.height;
     let o: [byte] = bytes("P6\n" + w.width as str + " " + w.height as str + "\n255\n");
     let i = 0;

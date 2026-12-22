@@ -6,9 +6,9 @@
 import struct;
 
 // the RFC's own vectors
-print(struct.b64_encode(b""), "|", struct.b64_encode(b"f"), "|", struct.b64_encode(b"fo"));
-print(struct.b64_encode(b"foo"), "|", struct.b64_encode(b"foob"), "|", struct.b64_encode(b"fooba"));
-print(struct.b64_encode(b"foobar"), "|", struct.b64_encode(b"f"), "|", struct.b64_encode(b"fo"));
+println(struct.b64_encode(b""), "|", struct.b64_encode(b"f"), "|", struct.b64_encode(b"fo"));
+println(struct.b64_encode(b"foo"), "|", struct.b64_encode(b"foob"), "|", struct.b64_encode(b"fooba"));
+println(struct.b64_encode(b"foobar"), "|", struct.b64_encode(b"f"), "|", struct.b64_encode(b"fo"));
 
 // every length round-trips, padding and all: 0..8 covers all three remainders
 let n = 0;
@@ -24,21 +24,21 @@ while (n < 9) {
         if (back[j] != b[j]) { same = false; };
         j = j + 1;
     };
-    print(n, " -> [", text, "] -> ", same, " (", len(text), " chars, ",
+    println(n, " -> [", text, "] -> ", same, " (", len(text), " chars, ",
           len(text) % 4, " mod 4)");
     n = n + 1;
 };
 
 // the alphabet's ends, which are the ones a hand-rolled table gets wrong
-print(struct.b64_encode(b"\xff\xfe\xfd"), "|", struct.b64_encode(b"\x00\x00\x00"));
-print(struct.b64_decode("///"), "|", struct.b64_decode("++++"), "|", struct.b64_decode("AAAB"));
+println(struct.b64_encode(b"\xff\xfe\xfd"), "|", struct.b64_encode(b"\x00\x00\x00"));
+println(struct.b64_decode("///"), "|", struct.b64_decode("++++"), "|", struct.b64_decode("AAAB"));
 
 // a decoder skips what is not in the alphabet and stops at "=", which is what
 // a PEM block needs
-print(struct.b64_decode("Zm9v YmFy"), "|", struct.b64_decode("Zm9vYmFy=="), "|", struct.b64_decode("!!!Zm9vYmFy"));
-print(struct.b64_decode(""), "|", struct.b64_decode("="), "|", struct.b64_decode("Z"));
+println(struct.b64_decode("Zm9v YmFy"), "|", struct.b64_decode("Zm9vYmFy=="), "|", struct.b64_decode("!!!Zm9vYmFy"));
+println(struct.b64_decode(""), "|", struct.b64_decode("="), "|", struct.b64_decode("Z"));
 
 // x509 keeps its name for the same function, so PEM still works
 import x509;
 let pem = "-----BEGIN CERTIFICATE-----\nZm9vYmFy\n-----END CERTIFICATE-----\n";
-print(x509.pem_certs(pem), "|", x509.b64_decode("Zm9vYmFy"));
+println(x509.pem_certs(pem), "|", x509.b64_decode("Zm9vYmFy"));

@@ -8,5 +8,5 @@ def f(n: long) -> long {
     };
     i
 };
-def main() -> long { print(f(3)); 0 };
+def main() -> long { println(f(3)); 0 };
 exit(main());

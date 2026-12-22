@@ -9,7 +9,7 @@ def sleep_us(us: long) -> void {
 };
 def sleeper(ms: long, tag: str) -> long {
     sleep_us(ms * 1000);
-    print(tag);
+    println(tag);
     ms
 };
 let order: [str] = [];
@@ -23,4 +23,4 @@ let c = spawn { sleeper(200, "c") };
 let ra = join a;
 let rb = join b;
 let rc = join c;
-print(rb, " ", rc, " ", ra);
+println(rb, " ", rc, " ", ra);

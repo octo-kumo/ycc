@@ -13,4 +13,4 @@ def w(s: str, color: str) -> str {
 };
 let side = w("\\\\\\\\", R + B);
 let face = w("(", BL) + side + w(" \xCF\x89 ", G + B) + side + w(")", BL);
-print(w("Hello", G) + w(" World", Y) + w("!", R) + "\t" + face);
+println(w("Hello", G) + w(" World", Y) + w("!", R) + "\t" + face);

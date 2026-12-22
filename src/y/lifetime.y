@@ -283,7 +283,7 @@ def life_call(st: LifeSt, c: Call) -> void {
             || name == "bytes" || name == "from_bytes" || name == "join" || name == "split" || name == "chr" || name == "trim"
             || name == "index_of" || name == "last_index_of") {
             life_alloc(st, c, "the call to '" + name + "'");
-        } else if (name == "print" || name == "puts" || name == "eputs") {
+        } else if (parser.output_name(name)) {
             foreach (a in c.args) {
                 let t = life_type(a);
                 if (types.output_alloc(name, t)) {
@@ -600,7 +600,7 @@ def life_dump(origin: Origin) -> void {
             let bits = if (t >= 0) { st.fns[t].bits } else if (u.name != "") { L_UNKNOWN } else { u.bits };
             if (bits != 0) {
                 let scope = if (u.process) { " [process region]" } else if (u.region) { " [region]" } else if (u.heap) { " [heap]" } else { "" };
-                puts(origin_at(origin, u.line, false) + ":" + u.col as str + ": " + caller + ": " + u.what + ": " + life_effects(bits) + scope + "\n");
+                print(origin_at(origin, u.line, false) + ":" + u.col as str + ": " + caller + ": " + u.what + ": " + life_effects(bits) + scope + "\n");
             };
         }
     };

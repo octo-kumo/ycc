@@ -33,5 +33,5 @@ let y = dispatch(a);
 let v = clock_us();
 let z = narrow(a);
 let w = clock_us();
-print("checksum ", x + y + z, " (expected 420000000)");
-print("same offset ", u - t, " us, conflicting offsets ", v - u, " us, narrowed ", w - v, " us");
+println("checksum ", x + y + z, " (expected 420000000)");
+println("same offset ", u - t, " us, conflicting offsets ", v - u, " us, narrowed ", w - v, " us");

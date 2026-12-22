@@ -34,4 +34,4 @@ def run() -> long {
     };
     ok + b[0] + b[len(b) - 1]
 };
-print(run());
+println(run());

@@ -1,8 +1,8 @@
 let x: long = 41;
 let p: *long = &x;
-print(*p);
+println(*p);
 *p = *p + 1;
-print(x);
+println(x);
 let q = &x;
-print(*q);
-print(p == q);
+println(*q);
+println(p == q);

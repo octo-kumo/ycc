@@ -15,7 +15,7 @@ import tui from "../../../src/y/std/tui.y";
 def main() -> long {
     // Nothing to set up. The assertion is the call itself.
     tui.restore();
-    puts("restore_exit is the other half, and it returns nothing");
+    print("restore_exit is the other half, and it returns nothing");
     return 0;
 };
 

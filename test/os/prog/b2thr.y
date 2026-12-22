@@ -1,7 +1,7 @@
 // the thread syscalls the runtime does not reach by itself: futex timeouts,
 // wake counts, set_tid_address, arch_prctl, sched_getaffinity, a raw clone.
 def check(name: str, ok: bool) -> void {
-    if (ok) { print(name + ": ok"); } else { print(name + ": FAIL"); };
+    if (ok) { println(name + ": ok"); } else { println(name + ": FAIL"); };
 };
 let word: [long; 2] = [0, 0];
 let ts: [long; 2] = [0, 0];

@@ -8,11 +8,11 @@ def main() -> long {
     match json.parse(text) {
         json.Document doc => {
             match json.decode<User>(doc.value) {
-                Ok<User> row => print(row.value.name, " ", row.value.age, " ", row.value.nickname == none),
-                Err<json.DecodeError> e => print(e.error.path)
+                Ok<User> row => println(row.value.name, " ", row.value.age, " ", row.value.nickname == none),
+                Err<json.DecodeError> e => println(e.error.path)
             };
         },
-        json.Failure err => print(err.error.message)
+        json.Failure err => println(err.error.message)
     };
     0
 };

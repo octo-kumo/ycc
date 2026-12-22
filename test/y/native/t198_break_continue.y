@@ -13,9 +13,9 @@ let i = 0;
 while i < 10 {
     i = i + 1;
     if i == 4 { break; }
-    print("w " + i as str);
+    println("w " + i as str);
 }
-print("w after " + i as str);
+println("w after " + i as str);
 
 // while: continue re-tests the condition, and the counter it advanced stands.
 let j = 0;
@@ -25,7 +25,7 @@ while j < 6 {
     if j % 2 == 0 { continue; }
     odd = odd + j;
 }
-print("odd sum " + odd as str);
+println("odd sum " + odd as str);
 
 // for: continue MUST run the step. Were the target the head label, `i` would
 // never advance past 0 and this would not terminate.
@@ -36,7 +36,7 @@ for (let k = 0; k < 5; k = k + 1) {
     n = n + k;
     seen += k as str;
 }
-print("for sum " + n as str + " of " + seen[0] + seen[1] + seen[2] + seen[3]);
+println("for sum " + n as str + " of " + seen[0] + seen[1] + seen[2] + seen[3]);
 
 // for: break leaves, and the step does not run on the way out.
 let last = -1;
@@ -44,7 +44,7 @@ for (let k = 10; k > 0; k = k - 1) {
     if k == 7 { break; }
     last = k;
 }
-print("for break last " + last as str);
+println("for break last " + last as str);
 
 // for..in: break leaves.
 let rlast = -1;
@@ -52,7 +52,7 @@ for x in 0..10 {
     if x == 5 { break; }
     rlast = x;
 }
-print("range last " + rlast as str);
+println("range last " + rlast as str);
 
 // for..in: continue must advance the counter (it is incremented at the
 // BOTTOM of the loop, after the body).
@@ -61,7 +61,7 @@ for x in 0..10 {
     if x < 5 { continue; }
     cnt = cnt + 1;
 }
-print("range cont " + cnt as str);
+println("range cont " + cnt as str);
 
 // foreach: both.
 let a = [10, 20, 30, 40];
@@ -70,13 +70,13 @@ foreach (v in a) {
     if v == 30 { break; }
     sum = sum + v;
 }
-print("each sum " + sum as str);
+println("each sum " + sum as str);
 let sum2 = 0;
 foreach (v in a) {
     if v == 20 { continue; }
     sum2 = sum2 + v;
 }
-print("each cont " + sum2 as str);
+println("each cont " + sum2 as str);
 
 // A body that appends to the array it walks keeps seeing what it appended,
 // because `foreach` re-reads the length every turn rather than hoisting it,
@@ -91,7 +91,7 @@ foreach (v in grow) {
     grow += v;
     continue;
 }
-print("grew to " + len(grow) as str);
+println("grew to " + len(grow) as str);
 
 // Nested: break leaves only the INNERMOST loop. The outer one keeps going
 // until its own break.
@@ -103,7 +103,7 @@ for x in 0..3 {
     }
     if x == 1 { break; }
 }
-print("nested " + out);
+println("nested " + out);
 
 // continue in the inner loop of a nest leaves the outer one alone too.
 let pairs = "";
@@ -113,7 +113,7 @@ for x in 0..3 {
         pairs = pairs + (x * 10 + y) as str + " ";
     }
 }
-print("pairs " + pairs);
+println("pairs " + pairs);
 
 // Inside an `if` and inside a `match` arm -- neither is a loop, so the jump
 // still belongs to the enclosing one.
@@ -124,7 +124,7 @@ for x in 0..5 {
         _ => { if x % 2 == 0 { continue; }; m = m + 1; }
     }
 }
-print("match " + m as str);
+println("match " + m as str);
 
 // The `;` is optional before the block's `}`, exactly as after `return`.
 let w = 0;
@@ -132,7 +132,7 @@ while w < 5 {
     w = w + 1;
     if w == 2 { break }
 }
-print("no semi " + w as str);
+println("no semi " + w as str);
 
 // A closure over the loop variable, kept past the loop: the cell a
 // `for x in a..b` variable lives in is refreshed every turn, and `continue`
@@ -148,8 +148,8 @@ def make() -> [(() -> long)] {
     fs
 }
 let got = make();
-print("made " + len(got) as str);
-foreach (g in got) { print("f " + g() as str); }
+println("made " + len(got) as str);
+foreach (g in got) { println("f " + g() as str); }
 
 // A loop as a function body's last statement is still void, and a jump out
 // of it does not make the function return anything.
@@ -160,6 +160,6 @@ def first_over(a: [long], lim: long) -> long {
     };
     -1
 }
-print("first " + first_over([1, 2, 9, 3], 5) as str);
-print("none " + first_over([1, 2, 3], 5) as str);
-print("neg " + first_over([1, -1, 9], 5) as str);
+println("first " + first_over([1, 2, 9, 3], 5) as str);
+println("none " + first_over([1, 2, 3], 5) as str);
+println("neg " + first_over([1, -1, 9], 5) as str);

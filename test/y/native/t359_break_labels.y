@@ -11,7 +11,7 @@ def main() -> long {
         };
         found = found + 1;
     };
-    print(found);
+    println(found);
 
     let count = 0;
     for outer in 0..3 {
@@ -21,7 +21,7 @@ def main() -> long {
         };
         count = count + 100;
     };
-    print(count);
+    println(count);
 
     let continued = 0;
     for x in 0..3 {
@@ -31,7 +31,7 @@ def main() -> long {
         };
         continued = continued + 100;
     };
-    print(continued);
+    println(continued);
     0
 };
 

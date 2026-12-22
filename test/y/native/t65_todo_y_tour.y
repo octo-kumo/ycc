@@ -4,9 +4,9 @@
 // string slicing and indexing, byte literals, slice assignment.
 let a = true;
 let b = a ? 1 : 3;
-print(b);
+println(b);
 def printa() {
-    print("a = ", a);
+    println("a = ", a);
 }
 a ? printa() : none;
 def factorial(n: long, acc = 1) {
@@ -15,7 +15,7 @@ def factorial(n: long, acc = 1) {
     }
     return factorial(n - 1, n * acc);
 }
-print(factorial(5));
+println(factorial(5));
 type A = {
     field1: long;
     field2: float;
@@ -33,29 +33,29 @@ let c2: C = {
 };
 match c {
     A { field1, field2 } => {
-        print("Matched A: ", field1, ", ", field2);
+        println("Matched A: ", field1, ", ", field2);
     },
     B b => {
-        print("Matched B: ", b.bfield);
+        println("Matched B: ", b.bfield);
     },
     _ => ()
 };
 match c2 {
     A { field1, field2 } => {
-        print("Matched A: ", field1, ", ", field2);
+        println("Matched A: ", field1, ", ", field2);
     },
     B b => {
-        print("Matched B: ", b.bfield);
+        println("Matched B: ", b.bfield);
     },
     _ => ()
 };
 let text = "hello world";
-print(text[2:5]);
-print(text[1]);
+println(text[2:5]);
+println(text[1]);
 let c = 'a'; // expect-warning: 'c' is declared more than once; the last declaration counts (the earlier one at line 27)
-print(c);
+println(c);
 let buf:[byte] = [1, 2, 3, 4, 5];
 let buf2:[byte] = [6, 7, 8];
 buf[0:3] = buf2;
 buf[2:4] = buf2[0:2];
-print(buf);
+println(buf);

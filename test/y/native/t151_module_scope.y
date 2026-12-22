@@ -9,21 +9,21 @@ import io;
 
 def helper() -> str { "the program's helper" };
 let count = 10;
-print(helper());
-print(m151.helper());
-print(m151.count, " ", count);
+println(helper());
+println(m151.helper());
+println(m151.count, " ", count);
 m151.count = 5;
-print(m151.bump(), " ", m151.count);
+println(m151.bump(), " ", m151.count);
 def twice(x: long) -> long { x * 100 };
-print(twice(2), " ", m151.twice(2));
+println(twice(2), " ", m151.twice(2));
 def f() -> long {
     let m151 = { count: 7 };
     m151.count
 };
-print(f());
+println(f());
 // std modules too: fs's names are free for the program
 let exists = "mine";
 def cwd() -> str { "my cwd" };
-print(exists, " ", cwd(), " ", fs.exists("."), " ", io.text_option(env.cwd())!.length > 0);
+println(exists, " ", cwd(), " ", fs.exists("."), " ", io.text_option(env.cwd())!.length > 0);
 // parameter defaults go with the qualified name
-print(m151.greet("ann"), " ", m151.greet("bob", "hi"));
+println(m151.greet("ann"), " ", m151.greet("bob", "hi"));

@@ -410,7 +410,7 @@ Regenerate them with `make compiler-docs`; verify they are current with
 
 ## One program, all the way through
 
-[`walkthrough.md`](walkthrough.md) traces `let x = 1 + 2; print(x);` from source
+[`walkthrough.md`](walkthrough.md) traces `let x = 1 + 2; println(x);` from source
 text through tokens, AST, renamed AST, types, IR, assembly, instruction bytes and
 the final ELF's program headers. Read it with this page open.
 

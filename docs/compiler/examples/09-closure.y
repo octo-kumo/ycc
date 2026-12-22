@@ -4,4 +4,4 @@ def outer(n: long) -> long {
     def inner() -> long { n + 1 };
     inner()
 };
-print(outer(2));
+println(outer(2));

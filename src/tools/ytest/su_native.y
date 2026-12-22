@@ -175,7 +175,7 @@ def cases() -> [yt.Case] {
         };
     };
     if (filter != "" && cs.length == 0) {
-        eputs("no native fixtures match '" + filter + "'");
+        eprint("no native fixtures match '" + filter + "'");
         exit(2);
     };
     cs

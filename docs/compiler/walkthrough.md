@@ -4,7 +4,7 @@ This is a complete trace of one deliberately tiny program:
 
 ```y
 let x = 1 + 2;
-print(x);
+println(x);
 ```
 
 Every intermediate listing below was produced by the compiler in this checkout
@@ -20,7 +20,7 @@ the pipeline has a concrete representation you can inspect.
 
 ```y
 1  let x = 1 + 2;
-2  print(x);
+2  println(x);
 ```
 
 There are no imports and no meta blocks, so the resolver's output is the same
@@ -43,18 +43,18 @@ Output:
 1:5  id      "x"
 1:7  op      "="
 1:9  num     "1"
-1:11 op      "+"
-1:13 num     "2"
-1:14 punct   ";"
-2:1  id      "print"
-2:6  punct   "("
-2:7  id      "x"
-2:8  punct   ")"
-2:9  punct   ";"
-2:10 eof     <eof>
+1:11  op      "+"
+1:13  num     "2"
+1:14  punct   ";"
+2:1  id      "println"
+2:8  punct   "("
+2:9  id      "x"
+2:10  punct   ")"
+2:11  punct   ";"
+2:12  eof     <eof>
 ```
 
-`print` is an identifier token, not a keyword: it is a builtin resolved by the
+`println` is an identifier token, not a keyword: it is a builtin resolved by the
 checker/emitter, not a reserved word. The lexer has already decoded the values;
 the quotes in the dump are the dump's, not the source's.
 
@@ -78,15 +78,15 @@ Block 2 statement(s)
 │  └─ value: Binary "+" @1:11
 │     ├─ left: Number "1" @1:9
 │     └─ right: Number "2" @1:13
-└─ Call @2:6
-   ├─ callee: Identifier "print" @2:1
-   └─ arg 0: Identifier "x" @2:7
+└─ Call @2:8
+   ├─ callee: Identifier "println" @2:1
+   └─ arg 0: Identifier "x" @2:9
 ```
 
-The top-level `Block` has a `Decl` (`let x = ...`) and a `Call` (`print(x)`).
+The top-level `Block` has a `Decl` (`let x = ...`) and a `Call` (`println(x)`).
 The `Decl`'s value is a `Bin`; the call's callee is a `Leaf` holding the name
-`print`. Notice that the parser has not decided that `x` is a global or that
-`print` is a builtin. It has only built syntax.
+`println`. Notice that the parser has not decided that `x` is a global or that
+`println` is a builtin. It has only built syntax.
 
 The positions are positions in the expanded source. With imports, the same
 line number can belong to a different file; the compiler keeps an `Origin` map
@@ -114,14 +114,14 @@ Block 2 statement(s)
 │  └─ value: Binary "+" @1:11
 │     ├─ left: Number "1" @1:9
 │     └─ right: Number "2" @1:13
-└─ Call @2:6
-   ├─ callee: Identifier "print" @2:1
-   └─ arg 0: Identifier "x$1" @2:7
+└─ Call @2:8
+   ├─ callee: Identifier "println" @2:1
+   └─ arg 0: Identifier "x$1" @2:9
 ```
 
 Only one thing changed: every binding has a unique name. `x` became `x$1`, and
-the use of `x` in `print(x)` was rewritten to the same `x$1`. This is what lets
-later passes work without carrying lexical scopes around. `print` is not
+the use of `x` in `println(x)` was rewritten to the same `x$1`. This is what lets
+later passes work without carrying lexical scopes around. `println` is not
 renamed because it is a builtin, not a program binding.
 
 In a program with imports, `strip_ns` normalizes legacy path qualifiers in type
@@ -149,7 +149,7 @@ x$1 : long
 ```
 
 The checker inferred `long` for `x` from the literal `1` (and checked that `+`
-accepts the operands). `print` is an intrinsic, so it is not in the program's
+accepts the operands). `println` is an intrinsic, so it is not in the program's
 binding output; its accepted argument types are checked at the call.
 
 There is no annotated AST rewriting here. The checker returns diagnostics and
@@ -252,7 +252,7 @@ Command:
 $ ./ycc --emit=asm x.y
 ```
 
-The listing starts with the runtime helpers that `print` needs. The generated
+The listing starts with the runtime helpers that `println` needs. The generated
 part for this program is at the end:
 
 ```asm

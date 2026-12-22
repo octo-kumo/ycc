@@ -24,49 +24,49 @@ three += json.str("two");
 three += json.boolean(false);
 o["arr"] = json.array(three);
 o["empty_obj"] = json.object(json.obj());
-print(json.stringify(json.object(o)));
+println(json.stringify(json.object(o)));
 
 // key order is insertion order, and survives
-print(keys(o));
+println(keys(o));
 
 // reads: absent is none, present-and-empty is not
 let hit = o["str"];
-print(is_some(hit));
-print(json.as_str(hit!));
-print(is_some(o["nope"]));
+println(is_some(hit));
+println(json.as_str(hit!));
+println(is_some(o["nope"]));
 
 // A float round-trips without truncation, and is not a long.
 let f = o["frac"];
-print(json.stringify(f!));
-print(json.as_long(f!));
-print(json.as_long(o["num"]!));
+println(json.stringify(f!));
+println(json.as_long(f!));
+println(json.as_long(o["num"]!));
 
 // typed accessors, and the wrong one is none rather than a trap
-print(json.as_bool(o["true"]!));
-print(json.as_bool(o["num"]!));
-print(json.as_long(o["str"]!));
-print(json.as_str(o["null"]!));
-print(json.is_null(o["null"]!));
-print(json.is_null(o["num"]!));
+println(json.as_bool(o["true"]!));
+println(json.as_bool(o["num"]!));
+println(json.as_long(o["str"]!));
+println(json.as_str(o["null"]!));
+println(json.is_null(o["null"]!));
+println(json.is_null(o["num"]!));
 
 // The same constructor works at any depth.
 let inner = json.obj();
 inner["deep"] = json.numtext("2.5");
 o["sub"] = json.object(inner);
-print(json.stringify(json.object(o)));
+println(json.stringify(json.object(o)));
 
 // escapes: quote, backslash, and the whole C0 range
-print(json.escape("q\"b\\s"));
-print(json.escape("\t\n\r"));
+println(json.escape("q\"b\\s"));
+println(json.escape("\t\n\r"));
 let ctrl: [byte] = [];
 ctrl += bytes(chr(1));
 ctrl += bytes(chr(31));
 ctrl += bytes(chr(127));
-print(json.escape(from_bytes(ctrl)));
+println(json.escape(from_bytes(ctrl)));
 
 // Verify UTF-8 and escapes using the public parser and encoder.
 foreach (s in ["\"\\u00e9\"", "\"\\u20ac\"", "\"\\u0041\""]) {
-    if let json.Document doc = json.parse(s) { print(bytes(json.as_str(doc.value)!)); };
+    if let json.Document doc = json.parse(s) { println(bytes(json.as_str(doc.value)!)); };
 };
 
 // Nested builders stay mutable.
@@ -79,15 +79,15 @@ while (i < 5) {
     cur = nxt;
     i = i + 1;
 };
-print(json.stringify(json.object(deep)));
-print(json.stringify(json.array(json.arr())));
+println(json.stringify(json.object(deep)));
+println(json.stringify(json.array(json.arr())));
 
 // index() boxes what an array read does not, and bounds-checks
 let three2 = json.arr();
 three2 += json.num(10);
 three2 += json.num(20);
 let av = json.array(three2);
-print(is_some(json.index(av, 0)));
-print(json.stringify(json.index(av, 1)!));
-print(is_some(json.index(av, 2)));
-print(is_some(json.index(av, 0 - 1)));
+println(is_some(json.index(av, 0)));
+println(json.stringify(json.index(av, 1)!));
+println(is_some(json.index(av, 2)));
+println(is_some(json.index(av, 0 - 1)));

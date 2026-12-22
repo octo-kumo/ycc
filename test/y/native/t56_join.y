@@ -2,7 +2,7 @@
 // elements, word-boundary lengths, a 1000-element join, joins of joins,
 // and the converted (long/bool) path.
 def show(s: str) -> long {
-    print("[" + s + "] " + len(s) as str);
+    println("[" + s + "] " + len(s) as str);
     0
 };
 
@@ -23,9 +23,9 @@ while (i < 1000) {
     i = i + 1;
 };
 let j = join(big, ", ");
-print(len(j));
-print(j[:40]);
-print(j[len(j) - 30:]);
+println(len(j));
+println(j[:40]);
+println(j[len(j) - 30:]);
 
 let words = split("the quick brown fox jumps over the lazy dog", " ");
 show(join(words, "_"));

@@ -17,4 +17,4 @@ def run(n: long) -> long {
     };
     acc
 };
-print(run(12000));
+println(run(12000));

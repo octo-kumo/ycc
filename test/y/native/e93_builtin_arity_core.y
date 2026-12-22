@@ -1,4 +1,4 @@
-// expect-error: 12:6: error: print takes exactly 1 argument
+// expect-error: 12:6: error: print takes at least 1 argument
 // expect-error: 13:4: error: len takes exactly 1 argument
 // expect-error: 14:5: error: some takes exactly 1 argument
 // expect-error: 15:8: error: is_some takes exactly 1 argument

@@ -1,5 +1,5 @@
-// expect-error: 14:6: error: eputs supports long/bool/str, got [long]
-// expect-error: 15:5: error: puts supports long/bool/str, got [long]
+// expect-error: undefined function 'eputs'
+// expect-error: undefined function 'puts'
 // expect-error: 16:6: error: sleep duration: expected long, got str
 // expect-error: 17:5: error: exit code: expected long, got str
 // (read_file, write_file and write_bytes are std/fs.y defs: e143)

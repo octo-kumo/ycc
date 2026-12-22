@@ -31,12 +31,12 @@ def total(n: long) -> long {
     if (sum > 0) { sum += 1; } else { return 0; }
     sum
 }
-print(choices()[1]);
-print(parenthesized());
-print(choose(true));
-print(choose(false));
-print(head(true));
-print(head(false));
-print(total(2));
-print(def (x: long) -> long { x + 1 }
+println(choices()[1]);
+println(parenthesized());
+println(choose(true));
+println(choose(false));
+println(head(true));
+println(head(false));
+println(total(2));
+println(def (x: long) -> long { x + 1 }
     (41));

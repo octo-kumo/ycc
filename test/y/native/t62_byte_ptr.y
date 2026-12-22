@@ -2,7 +2,7 @@
 // load read the neighbours too and the store clobbered them).
 let b: [byte] = ['a', 'b', 'c', 'd'];
 let p = &b[0];
-print(*p);
+println(*p);
 *p = 'z';
-print(b[0]);
-print(b[1]);
+println(b[0]);
+println(b[1]);

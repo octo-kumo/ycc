@@ -1,8 +1,8 @@
 let a: int? = some(1);
-print(is_some(a));
-print(unwrap(a) + 41);
+println(is_some(a));
+println(unwrap(a) + 41);
 let b: int? = none;
-print(is_some(b));
-print(b == none);
+println(is_some(b));
+println(b == none);
 let c = some(7);
-print(unwrap(c) * 2);
+println(unwrap(c) * 2);

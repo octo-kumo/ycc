@@ -5,14 +5,14 @@
 import kernel;
 
 kernel.init();
-puts("float: ");
-print(3.5 * 2.0);
+print("float: ");
+println(3.5 * 2.0);
 let s = "";
 for i in 1..6 { s += i as str + ","; };
-puts("str: " + s + "\n");
+print("str: " + s + "\n");
 let a: [long] = [];
 for i in 0..200 { a += i * i; };
 let sum = 0;
 for i in 0..len(a) { sum += a[i]; };
-print(sum);
+println(sum);
 kernel.halt();

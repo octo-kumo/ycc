@@ -133,10 +133,10 @@ def known(name: str) -> bool {
 };
 
 def banner(s: str) {
-    print("");
-    print("################################################################");
-    print("# suite: " + s);
-    print("################################################################");
+    println("");
+    println("################################################################");
+    println("# suite: " + s);
+    println("################################################################");
 };
 
 // The run's state, for on_done: the cases, which are done, and the print cursor.
@@ -160,7 +160,7 @@ def on_done(k: long, d: yt.Done) {
             banner(s);
             T0 += clock_us();
         };
-        if (DONE[SHOWN].text != "") { puts(DONE[SHOWN].text); };
+        if (DONE[SHOWN].text != "") { print(DONE[SHOWN].text); };
         if (SHOWN + 1 == CS.length || CS[SHOWN + 1].suite != s) {
             summary(s, SHOWN);
         };
@@ -181,11 +181,11 @@ def summary(s: str, last: long) -> void {
         i -= 1;
     };
     if (f > 0) { FAILED += s; };
-    print("");
-    print("═══════════════════════════════════════════");
-    print("  [" + s + "] " + yt.paint("0;32", p as str + " passed") + ", " + yt.paint("0;31", f as str + " failed")
+    println("");
+    println("═══════════════════════════════════════════");
+    println("  [" + s + "] " + yt.paint("0;32", p as str + " passed") + ", " + yt.paint("0;31", f as str + " failed")
         + " / " + (p + f) as str + " total (plus " + k as str + " skipped)");
-    print("═══════════════════════════════════════════");
+    println("═══════════════════════════════════════════");
 };
 
 // Where the time went: suite totals (the sum of their cases' wall time: with -j N the run is
@@ -195,10 +195,10 @@ def timing_report(t0: long) {
     let total = clock_us() - t0;
     let seen: [str] = [];
     foreach (c in CS) { if (!(c.suite in seen)) { seen += c.suite; }; };
-    print("");
-    print("time (wall " + fmt_secs(total) + ", cases summed " + fmt_secs(sum_us(-1, "")) + "):");
+    println("");
+    println("time (wall " + fmt_secs(total) + ", cases summed " + fmt_secs(sum_us(-1, "")) + "):");
     foreach (s in seen) {
-        print("  " + s.pad_right(18) + fmt_secs(sum_us(0, s)));
+        println("  " + s.pad_right(18) + fmt_secs(sum_us(0, s)));
         // the cases of this suite, slowest first (top 5)
         let idx: [long] = [];
         for i in 0..CS.length { if (CS[i].suite == s) { idx += i; }; };
@@ -209,7 +209,7 @@ def timing_report(t0: long) {
                 if (yt.CASE_US[i] >= 0 && (best < 0 || yt.CASE_US[i] > yt.CASE_US[best])) { best = i; };
             };
             if (best < 0) { break; };
-            print("    " + fmt_secs(yt.CASE_US[best]).pad_right(9) + CS[best].name);
+            println("    " + fmt_secs(yt.CASE_US[best]).pad_right(9) + CS[best].name);
             // its slowest checks
             let lines = yt.lines(yt.CASE_T[best]);
             let used: [long] = [];
@@ -226,7 +226,7 @@ def timing_report(t0: long) {
                 };
                 if (bi < 0 || bv < 200000) { break; };
                 used += bi;
-                print("        " + fmt_secs(bv).pad_right(9) + yt.clip(lines[bi][lines[bi].index_of(" ") + 1:], 100));
+                println("        " + fmt_secs(bv).pad_right(9) + yt.clip(lines[bi][lines[bi].index_of(" ") + 1:], 100));
                 n += 1;
             };
             // mark as shown by making it negative
@@ -246,7 +246,7 @@ def timing_report(t0: long) {
     };
     fs.make_dirs(yc.ROOT + "/_check");
     fs.write_text(yc.ROOT + "/_check/ytest-times.txt", join(out, "\n") + "\n");
-    print("  (every case and check: _check/ytest-times.txt)");
+    println("  (every case and check: _check/ytest-times.txt)");
 };
 
 def sum_us(mode: long, s: str) -> long {
@@ -260,16 +260,16 @@ def sum_us(mode: long, s: str) -> long {
 def run_suites(names: [str], jobs: long) -> long {
     foreach (n in names) {
         if (!known(n)) {
-            eputs("error: unknown suite '" + n + "' (pick from: " + join(ALL, " ") + ")");
+            eprint("error: unknown suite '" + n + "' (pick from: " + join(ALL, " ") + ")");
             return 2;
         };
     };
     if (!fs.is_file(yc.CYCC)) {
-        eputs("error: " + yc.CYCC + " not found -- run 'make' first");
+        eprint("error: " + yc.CYCC + " not found -- run 'make' first");
         return 1;
     };
     if (!fs.is_file(yc.YREF)) {
-        eputs("error: " + yc.YREF + " not found -- the reference binary is the port's ground truth (see refs/)");
+        eprint("error: " + yc.YREF + " not found -- the reference binary is the port's ground truth (see refs/)");
         return 1;
     };
     let skipped: [str] = [];
@@ -287,15 +287,15 @@ def run_suites(names: [str], jobs: long) -> long {
     let t0 = clock_us();
     yt.run_cases(CS, jobs, on_done);
     foreach (n in skipped) { banner(n + " (SKIPPED: run 'make ycc' first)"); };
-    print("");
-    print("################################################################");
+    println("");
+    println("################################################################");
     timing_report(t0);
     if (FAILED.length == 0) {
-        print("# ALL SUITES PASSED (" + join(names, " ") + ") in " + fmt_secs(clock_us() - t0));
+        println("# ALL SUITES PASSED (" + join(names, " ") + ") in " + fmt_secs(clock_us() - t0));
     } else {
-        print("# SOME SUITES FAILED: " + join(FAILED, " ") + " (see above)");
+        println("# SOME SUITES FAILED: " + join(FAILED, " ") + " (see above)");
     };
-    print("################################################################");
+    println("################################################################");
     if (FAILED.length == 0) { 0 } else { 1 }
 };
 
@@ -309,7 +309,7 @@ def gen_one(name: str, stage: str) -> str {
 // `ytest math-gen NAME [STAGE]` prints one routine (or one intermediate).
 def math_gen(av: [str]) -> long {
     if (av.length > 0) {
-        puts(gen_one(av[0], if (av.length > 1) { av[1] } else { "full" }));
+        print(gen_one(av[0], if (av.length > 1) { av[1] } else { "full" }));
         return 0;
     };
     let maths = yt.read(yc.ROOT + "/src/y/arch/math.s");
@@ -318,10 +318,10 @@ def math_gen(av: [str]) -> long {
         if (!maths.contains(gen_one(n, "full").trim())) { bad += n; };
     };
     if (bad.length == 0) {
-        print("  math.s matches the generators (" + join(GENS, ", ") + ")");
+        println("  math.s matches the generators (" + join(GENS, ", ") + ")");
         0
     } else {
-        print("math.s has drifted from the generator: " + join(bad, ", ") + "\n  regenerate (ytest math-gen NAME) and write it over the block");
+        println("math.s has drifted from the generator: " + join(bad, ", ") + "\n  regenerate (ytest math-gen NAME) and write it over the block");
         1
     }
 };
@@ -363,10 +363,10 @@ def main(av: [str]) -> long {
         } else if (a == "all") {
             names += ALL;
         } else if (a == "list") {
-            print(join(ALL + BY_HAND, "\n"));
+            println(join(ALL + BY_HAND, "\n"));
             return 0;
         } else if (a == "help" || a == "-h" || a == "--help") {
-            puts(USAGE);
+            print(USAGE);
             return 0;
         } else if (a == "deadcode") {
             return deadcode.main(av[i + 1:]);

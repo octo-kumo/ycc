@@ -3,7 +3,7 @@
 import kernel;
 
 kernel.init();
-puts("before\n");
+print("before\n");
 let z = 0;
-print(1 / z);
-puts("after\n");
+println(1 / z);
+print("after\n");

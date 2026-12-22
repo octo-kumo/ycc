@@ -235,14 +235,14 @@ def main() -> long {
             if (gap > 1) { over_one = over_one + 1; };
             if (gap > tolerance) {
                 bad = bad + 1;
-                print("OVER " + tolerance as str + " ULP: " + name
+                println("OVER " + tolerance as str + " ULP: " + name
                     + " args=" + args
                     + " gap=" + gap as str + " got=" + math.fbits(got) as str
                     + " want=" + want as str);
             }
         }
     };
-    print("ulp: " + n as str + " cases, worst gap " + worst as str + " ulp ("
+    println("ulp: " + n as str + " cases, worst gap " + worst as str + " ulp ("
         + worst_name + "), " + over_one as str + " over 1, "
         + bad as str + " over " + tolerance as str);
     if (bad > 0) { 1 } else { 0 }

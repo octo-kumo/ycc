@@ -214,12 +214,12 @@ def no_tty(prog: str, rows: long, cols: long, quiet: bool) -> [str] {
     let c = yt.cmd([prog, "--expect-rows=" + rows as str, "--expect-cols=" + cols as str]);
     c.timeout = 120;
     let r = yt.run(c);
-    if (!quiet) { puts(r.out); };
+    if (!quiet) { print(r.out); };
     let f: [str] = [];
     if (r.code != 0) { f += "not-a-tty run exited " + r.code as str + ", want 0"; };
     if (!r.out.contains("not running under a pty")) { f += "not-a-tty run did not print the graceful message"; };
     if (r.out.contains("runtime error")) { f += "not-a-tty run trapped"; };
-    if (f.length == 0 && !quiet) { print("term_pty_test: not-a-tty path OK"); };
+    if (f.length == 0 && !quiet) { println("term_pty_test: not-a-tty path OK"); };
     f
 };
 
@@ -244,7 +244,7 @@ def main(av: [str]) -> long {
         i += 1;
     };
     if (prog == "" || !fs.is_file(prog)) {
-        eputs("pty-test: " + prog + " is not an executable file");
+        eprint("pty-test: " + prog + " is not an executable file");
         return 2;
     };
     if (!prog.starts_with("/")) { prog = io.text_option(env.cwd())! + "/" + prog; };
@@ -254,8 +254,8 @@ def main(av: [str]) -> long {
     } else {
         let r = run(prog, rest + ["--expect-rows=" + rows as str, "--expect-cols=" + cols as str], rows, cols);
         if (!quiet) {
-            puts(r.out);
-            if (r.out != "" && !r.out.ends_with("\n")) { print(""); };
+            print(r.out);
+            if (r.out != "" && !r.out.ends_with("\n")) { println(""); };
         };
         fails += r.errors;
         let pb = probe(r.out);
@@ -280,12 +280,12 @@ def main(av: [str]) -> long {
                     fails += "crash case " + what + " a watchdog: tcgetattr failed";
                 } else if (arm && !c.restored!) {
                     fails += "SIGKILLed the program with a watchdog armed and the terminal was left in raw mode";
-                    print("FAIL SIGKILL with a watchdog armed: terminal NOT restored");
+                    println("FAIL SIGKILL with a watchdog armed: terminal NOT restored");
                 } else if (!arm && c.restored!) {
                     fails += "SIGKILLed the program with no watchdog and the terminal came back anyway, so the control case proves nothing";
-                    print("FAIL SIGKILL without a watchdog: terminal unexpectedly restored");
+                    println("FAIL SIGKILL without a watchdog: terminal unexpectedly restored");
                 } else {
-                    print("ok   SIGKILL " + what + " a watchdog: " + (if (c.restored!) { "terminal restored" }
+                    println("ok   SIGKILL " + what + " a watchdog: " + (if (c.restored!) { "terminal restored" }
                         else { "terminal left raw, which is what the watchdog exists to prevent" }));
                 };
             };
@@ -297,12 +297,12 @@ def main(av: [str]) -> long {
             else if (!e.out.contains("\x1b[?25h\x1b[?1049l")) {
                 fails += "restore_all_exit(7) did not emit ESC[?25h then ESC[?1049l";
             } else {
-                print("ok   restore_all_exit(7): exit 7, terminal restored, alt screen and cursor left");
+                println("ok   restore_all_exit(7): exit 7, terminal restored, alt screen and cursor left");
             };
         };
-        if (fails.length == 0 && !quiet) { print("term_pty_test: OK"); };
+        if (fails.length == 0 && !quiet) { println("term_pty_test: OK"); };
     };
-    foreach (f in fails) { eputs("FAIL " + f); };
+    foreach (f in fails) { eprint("FAIL " + f); };
     if (fails.length == 0) { 0 } else { 1 }
 };
 

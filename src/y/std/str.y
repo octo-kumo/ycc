@@ -16,6 +16,9 @@
 //   - widths, counts and positions are in BYTES, like len() and slicing.
 //   - whitespace is what trim() strips: space, tab, newline, CR.
 
+// Direct byte_at calls inline the bounds check. A callback needs an address.
+def y_str_byte_at(s: str, i: long) -> long { s[i] as long }
+
 def y_str_ws(c: long) -> bool {
     c == 32 || c == 9 || c == 10 || c == 13
 };

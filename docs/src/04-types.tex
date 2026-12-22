@@ -22,7 +22,7 @@ type Box<T> = { item: T };
 def box<T>(x: T) -> Box<T> { { item: x } };
 let wrap: (str) -> Box<str> = box<str>;
 let nested: Box<Box<str>> = box<Box<str>>(wrap("hello"));
-print(nested.item.item);
+println(nested.item.item);
 \end{lstlisting}
 
 A use specializes the declaration for its arguments. Each specialization
@@ -44,8 +44,8 @@ def first<T>(xs: [T]) -> Result<T, str> {
     { value: xs[0] }
 };
 match first<long>([42]) {
-    Ok<long> x => print(x.value),
-    Err<str> e => print(e.error)
+    Ok<long> x => println(x.value),
+    Err<str> e => println(e.error)
 };
 \end{lstlisting}
 
@@ -64,8 +64,8 @@ type User = {} extends Named, Tracked;
 def label<T: Named>(x: T) { x.name }
 def label(x: long) { "ID " + (x as str) }
 let user: User = { id: 7, name: "Ada", active: true };
-print(label(user));
-print(label(7))
+println(label(user));
+println(label(7))
 \end{lstlisting}
 
 Both parents contribute \ic{id}. The resulting \ic{User} has three
@@ -259,7 +259,7 @@ def area(s: Shape) -> float {
     }
 }
 let s: Shape = { name: "box", w: 2.0, h: 3.0 };   // a Rect
-print(s.name, " ", area(s));                       // box 6.000000
+println(s.name, " ", area(s));                       // box 6.000000
 \end{lstlisting}
 
 \noindent In a \ic{match}, a type pattern such as \ic{Circle c} must
@@ -300,7 +300,7 @@ def radius(s: Shape) -> float {
     (s as Circle).r           // traps if s holds a Rect
 };
 if let some(r) = s to Rect {
-    print(r.w, " by ", r.h);
+    println(r.w, " by ", r.h);
 };
 \end{lstlisting}
 
@@ -314,8 +314,8 @@ while \ic{as str} always formats the value, whichever member it holds:
 \begin{lstlisting}
 type Label = long | str;
 let label: Label = 42;
-print(label to str);   // none: the active member is long
-print(label as str);   // 42: the decimal text of that long
+println(label to str);   // none: the active member is long
+println(label as str);   // 42: the decimal text of that long
 \end{lstlisting}
 
 Each record type has one layout. Inserting a record into a union,
@@ -337,7 +337,7 @@ distinct type Fd = long;
 distinct type MountId = long;
 let file = Fd(7);
 let id = 4 as MountId;
-print(file as long, " ", id as long);
+println(file as long, " ", id as long);
 \end{lstlisting}
 
 An enum gives each case a separate identity, even when the fields
@@ -348,8 +348,8 @@ cover every member or supply a wildcard.
 enum Item { Disk { id: long }, Mount { id: long } };
 let item = Item.Mount { id: 4 };
 match item {
-    Item.Disk d => print("disk ", d.id),
-    Item.Mount m => print("mount ", m.id)
+    Item.Disk d => println("disk ", d.id),
+    Item.Mount m => println("mount ", m.id)
 };
 \end{lstlisting}
 
@@ -371,8 +371,8 @@ def value(x: long?) -> long {
     if (x == none) { return -1; };
     x
 }
-def fallback() -> long { print("using default"); 4 }
-print(some(2) ?? fallback());  // prints only 2
+def fallback() -> long { println("using default"); 4 }
+println(some(2) ?? fallback());  // prints only 2
 \end{lstlisting}
 
 \subsection{Type aliases}

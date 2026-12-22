@@ -172,11 +172,11 @@ def corpus_diff(base: str, new: str, files: [str], n: [long]) -> str {
 
 def main_corpus_diff(av: [str]) -> long {
     if (av.length < 2) {
-        eputs("usage: ytest corpus-diff BASE NEW [FILE...]");
+        eprint("usage: ytest corpus-diff BASE NEW [FILE...]");
         return 2;
     };
     let n = [0, 0, 0];
-    print(corpus_diff(av[0], av[1], av[2:], n));
+    println(corpus_diff(av[0], av[1], av[2:], n));
     if (n[2] == 0) { 0 } else { 1 }
 };
 
@@ -290,18 +290,18 @@ def heap_kb(cc: str, src: str, out: str) -> long {
 
 def main_bench(av: [str]) -> long {
     if (av.length < 2) {
-        eputs("usage: ytest bench BASE NEW [ROUNDS]");
+        eprint("usage: ytest bench BASE NEW [ROUNDS]");
         return 2;
     };
     let rounds = if (av.length > 2) { yt.num(av[2], 5) } else { 5 };
-    print("base:  " + yc.abs_path(av[0]));
-    print("new:   " + yc.abs_path(av[1]));
-    print("runs:  every time from " + rounds as str + " or more pairs of runs, base and new back to back (median per side); all metrics lower-is-better\n");
+    println("base:  " + yc.abs_path(av[0]));
+    println("new:   " + yc.abs_path(av[1]));
+    println("runs:  every time from " + rounds as str + " or more pairs of runs, base and new back to back (median per side); all metrics lower-is-better\n");
     let r = bench(av[0], av[1], rounds, yt.env("BENCH_SELF", "1") != "0");
-    print(r);
+    println(r);
     if (yt.env("BENCH_PROFILE", "1") != "0") {
-        print("");
-        print(profile(av[0], av[1]));
+        println("");
+        println(profile(av[0], av[1]));
     };
     if (r.contains("SCORE:")) { 0 } else { 1 }
 };
@@ -309,7 +309,7 @@ def main_bench(av: [str]) -> long {
 // One build's numbers: "bench<TAB>metric<TAB>value", medians of ROUNDS runs.
 def main_bench_run(av: [str]) -> long {
     if (av.length < 1) {
-        eputs("usage: ytest bench-run YCC [ROUNDS]");
+        eprint("usage: ytest bench-run YCC [ROUNDS]");
         return 2;
     };
     let ycc = yc.abs_path(av[0]);
@@ -331,23 +331,23 @@ def main_bench_run(av: [str]) -> long {
         let bin = t + "/" + nm;
         let c = samples([ycc, "--gc=auto", "-o", bin, src], yc.ROOT);
         if (c < 0) {
-            eputs("bench: ycc failed on " + src);
+            eprint("bench: ycc failed on " + src);
             return 1;
         };
-        print(nm + "\tcompile_us\t" + c as str);
-        print(nm + "\tbinary_bytes\t" + yt.size(bin) as str);
+        println(nm + "\tcompile_us\t" + c as str);
+        println(nm + "\tbinary_bytes\t" + yt.size(bin) as str);
         let asm = yt.exe([ycc, "--gc=auto", "--emit=asm", src]).out;
-        print(nm + "\tasm_bytes\t" + asm.length as str);
+        println(nm + "\tasm_bytes\t" + asm.length as str);
         if (nm == "self") {
-            print("self\tasm_lines\t" + yt.lines(asm).length as str);
-            print("self\theap_kb\t" + heap_kb(ycc, src, bin) as str);
+            println("self\tasm_lines\t" + yt.lines(asm).length as str);
+            println("self\theap_kb\t" + heap_kb(ycc, src, bin) as str);
         } else {
             let r = samples([bin], t);
             if (r < 0) {
-                eputs("bench: " + bin + " exited nonzero");
+                eprint("bench: " + bin + " exited nonzero");
                 return 1;
             };
-            print(nm + "\trun_us\t" + r as str);
+            println(nm + "\trun_us\t" + r as str);
         };
     };
     fs.remove_all(t);
@@ -357,7 +357,7 @@ def main_bench_run(av: [str]) -> long {
 def main_bench_project(av: [str]) -> long {
     let rounds = if (av.length == 2) { yt.num(av[1], 0) } else { 5 };
     if (av.length < 1 || av.length > 2 || rounds < 1) {
-        eputs("usage: ytest bench-project YCC [ROUNDS]");
+        eprint("usage: ytest bench-project YCC [ROUNDS]");
         return 2;
     };
     let compiler = yc.abs_path(av[0]);
@@ -369,7 +369,7 @@ def main_bench_project(av: [str]) -> long {
         let work = yt.tmp_dir("project-bench");
         let project = work + "/app";
         let copied = yt.exe2(["cp", "-r", source, project]);
-        if (copied.code != 0) { eputs(copied.out); return 1; };
+        if (copied.code != 0) { eprint(copied.out); return 1; };
         fs.remove_all(project + "/build");
         let prior: [byte] = [];
         let stages = ["built by worker", "hit"];
@@ -385,7 +385,7 @@ def main_bench_project(av: [str]) -> long {
             if (build.code != 0 || !build.out.contains("plan liba" + marker) ||
                 !build.out.contains("plan libb" + marker) || peak <= 0 || len(executable) == 0 ||
                 (phase == 1 && executable != prior)) {
-                eputs("project benchmark failed in round " + (round + 1) as str + ": " + build.out);
+                eprint("project benchmark failed in round " + (round + 1) as str + ": " + build.out);
                 return 1;
             };
             elapsed[phase] += build.us;
@@ -394,16 +394,16 @@ def main_bench_project(av: [str]) -> long {
         };
         let run = yc.run_bin(project + "/build/app", [], "", 10);
         if (run.code != 0 || run.out != "1\nyes\n1\n") {
-            eputs("project benchmark program failed: " + run.out);
+            eprint("project benchmark program failed: " + run.out);
             return 1;
         };
         sizes += len(prior);
         fs.remove_all(work);
     };
-    print("project\tphase\twall_us\tpeak_rss_kib\tbinary_bytes");
+    println("project\tphase\twall_us\tpeak_rss_kib\tbinary_bytes");
     let phases = ["cold", "warm"];
     for phase in 0..len(phases) {
-        print("meta-app\t" + phases[phase] + "\t" + median(elapsed[phase]) as str + "\t" +
+        println("meta-app\t" + phases[phase] + "\t" + median(elapsed[phase]) as str + "\t" +
             median(rss[phase]) as str + "\t" + median(sizes) as str);
     };
     0
@@ -461,11 +461,11 @@ def bench_ir(base: str, new: str) -> str {
 
 def main_bench_ir(av: [str]) -> long {
     if (av.length < 2) {
-        eputs("usage: ytest bench-ir BASE NEW");
+        eprint("usage: ytest bench-ir BASE NEW");
         return 2;
     };
     let r = bench_ir(av[0], av[1]);
-    print(r);
+    println(r);
     if (r.starts_with("bench:")) { 2 } else { 0 }
 };
 
@@ -567,10 +567,10 @@ def profile(base: str, new: str) -> str {
 
 def main_profile(av: [str]) -> long {
     if (av.length < 2) {
-        eputs("usage: ytest profile BASE NEW");
+        eprint("usage: ytest profile BASE NEW");
         return 2;
     };
-    print(profile(av[0], av[1]));
+    println(profile(av[0], av[1]));
     0
 };
 
@@ -584,7 +584,7 @@ def indent(s: str) -> str {
 
 def main_check(av: [str]) -> long {
     if (av.length < 2) {
-        eputs("usage: ytest check BASE NEW [ROUNDS]");
+        eprint("usage: ytest check BASE NEW [ROUNDS]");
         return 2;
     };
     let base_name = av[0];
@@ -608,8 +608,8 @@ def main_check(av: [str]) -> long {
     // the counted jobs take a fifth of the CPUs each, the suites the rest
     let cj = if (j / 5 >= 1) { j / 5 } else { 1 };
     let sj = if (j - 2 * cj >= 1) { j - 2 * cj } else { 1 };
-    print("check: new " + new_name + ", base " + base_name + " (full output: _check/)");
-    print("\n== 1/3 verify");
+    println("check: new " + new_name + ", base " + base_name + " (full output: _check/)");
+    println("\n== 1/3 verify");
     let t0 = clock_us();
     let c = yt.cmd([t + "/cycc", "--gc=never", "-o", t + "/self", yc.ROOT + "/src/y/ycc.y"]);
     c.merge = true;
@@ -620,10 +620,10 @@ def main_check(av: [str]) -> long {
     let attached = r.code == 0 && yc.attach_pack(t + "/self", t + "/selfp");
     yt.write(log + "/self.log", r.out);
     if (!attached || !yt.same_file(t + "/selfp", st[1])) {
-        print("  FAILED  cycc does not build " + new_name + " from src/y/ycc.y (_check/self.log)");
+        println("  FAILED  cycc does not build " + new_name + " from src/y/ycc.y (_check/self.log)");
         return 1;
     };
-    print("  ok      cycc builds " + new_name + " from src/y/ycc.y, byte for byte (" + secs_since(t0) + ")");
+    println("  ok      cycc builds " + new_name + " from src/y/ycc.y, byte for byte (" + secs_since(t0) + ")");
     // the counts run beside the suites: they do not depend on machine load
     def bg(args: [str], file: str) -> yt.Proc {
         let b = yt.cmd([yt.self_exe()] + args);
@@ -642,47 +642,47 @@ def main_check(av: [str]) -> long {
     s.out = log + "/tests.log";
     s.env = ["YREF=" + st[1], "YCC=" + st[1], "YSELF=" + st[1], "CYCC=" + t + "/cycc", "YQUIET=1", "YPORT_SELF=0", "NO_COLOR=1"];
     if (yt.run(s).code == 0) {
-        print("  ok      the fast suites pass with " + new_name + " as the reference and the built compiler (" + secs_since(t0) + ")");
+        println("  ok      the fast suites pass with " + new_name + " as the reference and the built compiler (" + secs_since(t0) + ")");
     } else {
         let fails: [str] = [];
         foreach (l in yt.lines(yt.read(log + "/tests.log"))) {
             if (l.contains("FAIL") && !l.starts_with("#") && fails.length < 30) { fails += l; };
         };
-        print("  FAILED  a suite (" + secs_since(t0) + ", _check/tests.log):");
-        print(indent(join(fails, "\n")));
+        println("  FAILED  a suite (" + secs_since(t0) + ", _check/tests.log):");
+        println(indent(join(fails, "\n")));
         yt.kill(ir);
         yt.kill(prof);
         return 1;
     };
-    print("\n== 2/3 compare with " + base_name);
+    println("\n== 2/3 compare with " + base_name);
     t0 = clock_us();
     let n = [0, 0, 0];
     let cd = corpus_diff(st[0], st[1], [], n);
     yt.write(log + "/corpus.log", cd);
     let cls = yt.lines(cd);
-    print("  " + cls[cls.length - 1] + " (" + secs_since(t0) + ", _check/corpus.log)");
+    println("  " + cls[cls.length - 1] + " (" + secs_since(t0) + ", _check/corpus.log)");
     let shown = 0;
     foreach (l in cls) {
         if (l.starts_with("DIFF") && shown < 30) {
-            print("    " + l);
+            println("    " + l);
             shown += 1;
         };
     };
     yt.wait(ir);
     yt.wait(prof);
-    print("\n  instructions executed compiling (ytest bench-ir; + = more):");
-    print(indent(yt.read(log + "/compile_ir.log")));
-    print("\n  instructions executed running (ytest profile; per function: _check/profile.log):");
+    println("\n  instructions executed compiling (ytest bench-ir; + = more):");
+    println(indent(yt.read(log + "/compile_ir.log")));
+    println("\n  instructions executed running (ytest profile; per function: _check/profile.log):");
     foreach (l in yt.lines(yt.read(log + "/profile.log"))) {
-        if (l.starts_with("--- ")) { print("    " + l[4:]); };
+        if (l.starts_with("--- ")) { println("    " + l[4:]); };
     };
-    print("\n== 3/3 time (ytest bench: " + rounds as str + " or more pairs of runs per row)");
+    println("\n== 3/3 time (ytest bench: " + rounds as str + " or more pairs of runs per row)");
     t0 = clock_us();
     let b = bench(st[0], st[1], rounds, true);
     yt.write(log + "/timing.log", b);
     if (!b.contains("SCORE:")) {
-        print("  FAILED  a benchmark does not build or run (_check/timing.log):");
-        print(indent(b));
+        println("  FAILED  a benchmark does not build or run (_check/timing.log):");
+        println(indent(b));
         return 1;
     };
     // Sizes are exact. A time is wall clock on a shared machine: the score
@@ -691,7 +691,7 @@ def main_check(av: [str]) -> long {
     // moved 10% is shown (its instruction count is step 2's).
     let moved = 0;
     foreach (l in yt.lines(b)) {
-        if (l.starts_with("SCORE")) { print("  " + l); };
+        if (l.starts_with("SCORE")) { println("  " + l); };
         let w = yt.words(l);
         if (w.length == 5 && w[4].ends_with("%")) {
             let bv = yt.num(w[2], 0);
@@ -699,15 +699,15 @@ def main_check(av: [str]) -> long {
             let timed_ = w[1].ends_with("_us");
             let d = if (bv > 0) { 100 * (nv - bv) / bv } else { 0 };
             if (if (timed_) { bv >= 40000 && (d >= 10 || d <= -10) } else { bv != nv }) {
-                if (moved == 0) { print("  rows that moved (sizes: any change, times of 40 ms or more: 10% or more):"); };
+                if (moved == 0) { println("  rows that moved (sizes: any change, times of 40 ms or more: 10% or more):"); };
                 moved += 1;
-                print("    " + l);
+                println("    " + l);
             };
         };
     };
-    if (moved == 0) { print("  no size changed, no time of 40 ms or more moved by 10% or more"); };
+    if (moved == 0) { println("  no size changed, no time of 40 ms or more moved by 10% or more"); };
     fs.remove_all(t);
-    print("\ncheck passed in " + secs_since(start) + ". `make rebless` makes " + new_name + " the reference.");
+    println("\ncheck passed in " + secs_since(start) + ". `make rebless` makes " + new_name + " the reference.");
     0
 };
 
@@ -741,7 +741,7 @@ def main_fuzz(av: [str]) -> long {
     let w = yc.ROOT + "/test/fuzz/work." + yt.getpid() as str;
     fs.make_dirs(w);
     if (yc.compile(yc.YCC, [], yc.ROOT + "/test/fuzz/mutate.y", w + "/mutate", 300).code != 0) {
-        print("fuzz: cannot build mutate.y");
+        println("fuzz: cannot build mutate.y");
         return 2;
     };
     let corpus = yt.files(yc.ROOT + "/test/y/native", "", ".y") + yt.files(yc.ROOT + "/test/y/audit", "", ".y")
@@ -749,7 +749,7 @@ def main_fuzz(av: [str]) -> long {
     let n = corpus.length;
     let seen: {str => bool} = {};
     let found = 0;
-    print("fuzz: " + iter as str + " inputs, seed " + seed as str + ", corpus " + n as str + " files, findings in " + out);
+    println("fuzz: " + iter as str + " inputs, seed " + seed as str + ", corpus " + n as str + " files, findings in " + out);
     for i in 1..iter + 1 {
         let rng = seed * 1000003 + i;
         let a = corpus[((rng * 7919) % n + n) % n];
@@ -787,13 +787,13 @@ def main_fuzz(av: [str]) -> long {
                     fs.copy(w + "/in.y", f + ".y");
                     yt.write(f + ".txt", "seed: mutate " + a + " " + b + " " + rng as str + "\nycc rc=" + y.code as str + "\n" + y.out
                         + "\ncycc rc=" + c.code as str + "\n" + c.out + "\n");
-                    print(kind + ": " + f + ".y (ycc rc=" + y.code as str + ", cycc rc=" + c.code as str + ") " + yt.clip(key, 100));
+                    println(kind + ": " + f + ".y (ycc rc=" + y.code as str + ", cycc rc=" + c.code as str + ") " + yt.clip(key, 100));
                 };
             };
         };
     };
     fs.remove_all(w);
-    print("fuzz: " + found as str + " distinct finding(s)");
+    println("fuzz: " + found as str + " distinct finding(s)");
     if (found == 0) { 0 } else { 1 }
 };
 
@@ -809,7 +809,7 @@ def fmt_driver(drv: str) -> str {
     let out = yt.tmp("fmt");
     let r = yc.compile(cc, [], yc.ROOT + "/src/tools/lsp/test/" + drv, out, 900);
     if (r.code != 0) {
-        eputs("cannot build " + drv + ": " + r.out);
+        eprint("cannot build " + drv + ": " + r.out);
         return "";
     };
     out
@@ -824,13 +824,13 @@ def main_fmt(av: [str]) -> long {
         let r = yt.exe([one, f, f + ".fmt"]);
         if (r.out.trim() == "DIFFERS") {
             fs.rename(f + ".fmt", f);
-            print("  formatted " + yc.rel(f));
+            println("  formatted " + yc.rel(f));
             n += 1;
         } else {
             fs.remove_file(f + ".fmt");
         };
     };
-    print("fmt: " + n as str + " file(s) rewritten");
+    println("fmt: " + n as str + " file(s) rewritten");
     0
 };
 
@@ -848,10 +848,10 @@ def main_fmt_check(av: [str]) -> long {
         if (l.starts_with("checked ")) { sum = l; };
     };
     if (bad.length > 0) {
-        print("FAIL     idempotence: " + bad.length as str + " files");
-        foreach (l in bad) { print("            " + l); };
+        println("FAIL     idempotence: " + bad.length as str + " files");
+        foreach (l in bad) { println("            " + l); };
     } else {
-        print("ok       idempotence -- " + sum);
+        println("ok       idempotence -- " + sum);
     };
     let one = fmt_driver("drv_fmt_fixedpoint.y");
     let same = 0;
@@ -869,9 +869,9 @@ def main_fmt_check(av: [str]) -> long {
         };
         fs.remove_file(x);
     };
-    print("ok       src/y fixed point -- " + same as str + "/" + total as str + " byte-identical, " + diffs as str + " lines differ");
-    print("");
-    print(if (bad.length == 0) { "formatter: OK" } else { "formatter: FAILED" });
+    println("ok       src/y fixed point -- " + same as str + "/" + total as str + " byte-identical, " + diffs as str + " lines differ");
+    println("");
+    println(if (bad.length == 0) { "formatter: OK" } else { "formatter: FAILED" });
     if (bad.length == 0 && r.code == 0) { 0 } else { 1 }
 };
 
@@ -882,7 +882,7 @@ def main_fmt_check(av: [str]) -> long {
 // roots). Pass the compiler IN TREE: a copy elsewhere has no std/ beside it.
 def main_run_parity(av: [str]) -> long {
     if (av.length < 1) {
-        eputs("usage: ytest run-parity YCC [N]");
+        eprint("usage: ytest run-parity YCC [N]");
         return 2;
     };
     let ycc = yc.abs_path(av[0]);
@@ -907,13 +907,13 @@ def main_run_parity(av: [str]) -> long {
                 let y = go([ycc, "run", src]);
                 if (x.out == y.out && x.code == y.code) { same += 1; } else {
                     differ += 1;
-                    print("  DIFFERS " + base + "  exit " + x.code as str + " vs " + y.code as str + "  "
+                    println("  DIFFERS " + base + "  exit " + x.code as str + " vs " + y.code as str + "  "
                         + (if (x.out == y.out) { "stdout same" } else { "STDOUT DIFFERS" }));
                 };
             };
         };
     };
-    print("\n=== ycc run vs compile-and-execute: " + same as str + " identical, " + differ as str + " differ ===");
+    println("\n=== ycc run vs compile-and-execute: " + same as str + " identical, " + differ as str + " differ ===");
     if (differ == 0) { 0 } else { 1 }
 };
 
@@ -942,7 +942,7 @@ def directive(src: str) -> bool {
 
 def main_meta_identity(av: [str]) -> long {
     if (av.length < 1) {
-        eputs("usage: ytest meta-identity YCC [N]");
+        eprint("usage: ytest meta-identity YCC [N]");
         return 2;
     };
     let ycc = yc.abs_path(av[0]);
@@ -971,9 +971,9 @@ def main_meta_identity(av: [str]) -> long {
             };
         };
     };
-    print("\n=== meta identity: " + checked as str + " block-free, import-free files; " + same as str + " identical, "
+    println("\n=== meta identity: " + checked as str + " block-free, import-free files; " + same as str + " identical, "
         + diffs.length as str + " differing (" + skipped as str + " skipped: has import/export/embed, so the dump differs) ===");
-    foreach (d in diffs[0:if (diffs.length > 10) { 10 } else { diffs.length }]) { print("  DIFFERS " + d); };
+    foreach (d in diffs[0:if (diffs.length > 10) { 10 } else { diffs.length }]) { println("  DIFFERS " + d); };
     if (diffs.length == 0) { 0 } else { 1 }
 };
 
@@ -1001,16 +1001,16 @@ def peak_kb(argv: [str]) -> long {
 
 def main_mem(av: [str]) -> long {
     if (av.length < 2) {
-        eputs("usage: ytest mem YCC FILE...");
+        eprint("usage: ytest mem YCC FILE...");
         return 2;
     };
     let ycc = yc.abs_path(av[0]);
     let b = yt.tmp("mem");
     foreach (f in av[1:]) {
-        print("== " + f);
-        print("compile " + peak_kb([ycc, f, "-o", b]) as str + " KB");
-        print("run     " + peak_kb([ycc, "run", f]) as str + " KB");
-        print("native  " + peak_kb([b]) as str + " KB");
+        println("== " + f);
+        println("compile " + peak_kb([ycc, f, "-o", b]) as str + " KB");
+        println("run     " + peak_kb([ycc, "run", f]) as str + " KB");
+        println("native  " + peak_kb([b]) as str + " KB");
     };
     0
 };

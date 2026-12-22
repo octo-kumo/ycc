@@ -6,52 +6,52 @@
 let counter = 0;
 def bump() -> long { counter += 1; counter };
 def bump_twice() -> long { bump(); bump() };
-print(bump_twice());
-print(counter);
+println(bump_twice());
+println(counter);
 
 // forward calls between top-level defs that read a global
 let y = 5;
 def fa() -> long { fb() + 1 };
 def fb() -> long { y };
-print(fa());
+println(fa());
 y = 10;
-print(fa());
+println(fa());
 
 // every value kind as a global
 let names: [str] = [];
 def add_name(n: str) -> long { names += n; len(names) };
 add_name("a");
 add_name("b");
-puts(join(names, ",") + "\n");
+print(join(names, ",") + "\n");
 let msg = "hi";
 def greet() -> str { msg + "!" };
-puts(greet() + "\n");
+print(greet() + "\n");
 let rec = { a: 1, b: "x" };
 def geta() -> long { rec.a };
 rec.a = 9;
-print(geta());
+println(geta());
 let fl = 1.5;
 def half() -> float { fl / 2.0 };
-print(half());
+println(half());
 let M = { "k": 3 };
 def getk(k: str) -> long { let v = M[k]; if (v == none) { 0 } else { v! } };
 def getk2(k: str) -> long { getk(k) + 1 };
-print(getk2("k"));
+println(getk2("k"));
 
 // a global's address, and a function value held in a global
 let p = &counter;
 *p = 41;
-print(counter);
+println(counter);
 let fnv = bump;
-print(fnv());
+println(fnv());
 def call_fnv() -> long { fnv() };
-print(call_fnv());
+println(call_fnv());
 
 // re-declared (shadowed) globals
 let x = 1;
 let x = x + 1; // expect-warning: 'x' is declared more than once; the last declaration counts (the earlier one at line 51)
 def getx() -> long { x };
-print(getx());
+println(getx());
 
 // a nested def that captures, called by name from a sibling
 def outer() -> long {
@@ -60,7 +60,7 @@ def outer() -> long {
     def caller() -> long { inner() + 1 };
     caller()
 };
-print(outer());
+println(outer());
 
 // ... recursing by its own name, in and out of tail position
 def fact_scaled(n: long) -> long {
@@ -68,13 +68,13 @@ def fact_scaled(n: long) -> long {
     def fact(k: long) -> long { if (k <= 1) { base } else { k * fact(k - 1) } };
     fact(n)
 };
-print(fact_scaled(5));
+println(fact_scaled(5));
 def count(n: long) -> long {
     let step = 1;
     def go(k: long, acc: long) -> long { if (k == 0) { acc } else { go(k - step, acc + 1) } };
     go(n, 0)
 };
-print(count(200000));
+println(count(200000));
 
 // ... naming itself as a value
 def self_value() -> long {
@@ -82,7 +82,7 @@ def self_value() -> long {
     def me(k: long) -> long { if (k == 0) { z } else { let g = me; g(k - 1) } };
     me(3)
 };
-print(self_value());
+println(self_value());
 
 // ... reached through another closure and through a literal
 def chain() -> long {
@@ -92,7 +92,7 @@ def chain() -> long {
     let lam = def() -> long { mid() + inner() };
     lam()
 };
-print(chain());
+println(chain());
 
 // ... escaping, and sharing the captured variable with its scope
 def make_counter() -> () -> long {
@@ -102,8 +102,8 @@ def make_counter() -> () -> long {
     twice
 };
 let c1 = make_counter();
-print(c1());
-print(c1());
+println(c1());
+println(c1());
 
 // closures made in a top-level loop: a C-style `for` variable is one
 // variable, so they all share it (no global: it is scoped to the loop)
@@ -111,4 +111,4 @@ let fs: [() -> long] = [];
 for (let i = 0; i < 3; i++) {
     fs += def() -> long { i * 10 };
 };
-print(fs[0]() + fs[1]() + fs[2]());
+println(fs[0]() + fs[1]() + fs[2]());

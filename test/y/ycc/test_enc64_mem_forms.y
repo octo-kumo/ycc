@@ -66,9 +66,9 @@ def enc(mn: str, ops: [Operand]) -> str {
 
 def check(what: str, got: str, want: str) {
     if (got != want) {
-        print("MISMATCH: " + what);
-        print("  got:  " + got);
-        print("  want: " + want);
+        println("MISMATCH: " + what);
+        println("  got:  " + got);
+        println("  want: " + want);
         exit(1);
     };
 };
@@ -120,7 +120,7 @@ let ripbuf = enc64.scratch();
 let rip = enc64.enc_insn(ripbuf, 0, "add", [imm(1), rip_mem("yref")], false);
 check("add $1, yref(%rip)", hex_of(ripbuf[0:rip.at]), "48 83 05 00 00 00 00 01");
 if (len(rip.fix) != 1) {
-    print("MISMATCH: add $1, yref(%rip) wants one fixup, got " + len(rip.fix) as str);
+    println("MISMATCH: add $1, yref(%rip) wants one fixup, got " + len(rip.fix) as str);
     exit(1);
 };
 let f = rip.fix[0];
@@ -142,4 +142,4 @@ check("imul $1, -8(%rbp) (a register-only two-operand form)",
 check("add 4294967366, -8(%rbp)", enc("add", [imm(4294967366), rbp8]),
       "ERR an immediate does not fit in 32 bits");
 
-print("enc64: the memory-destination ALU and unary forms encode as GNU as does");
+println("enc64: the memory-destination ALU and unary forms encode as GNU as does");

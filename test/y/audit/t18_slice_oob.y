@@ -1,2 +1,2 @@
 let x = [1];
-print(x[0:5])
+println(x[0:5])

@@ -1,2 +1,2 @@
 let x = 5 % 0;
-print(x)
+println(x)

@@ -1,8 +1,8 @@
-print(2 < 3);
-print(3 < 2);
-print(1 == 1);
-print(1 != 1);
-print(true && false);
-print(true || false);
-print(!true);
-if (5 > 3) { print(1); } else { print(0); };
+println(2 < 3);
+println(3 < 2);
+println(1 == 1);
+println(1 != 1);
+println(true && false);
+println(true || false);
+println(!true);
+if (5 > 3) { println(1); } else { println(0); };

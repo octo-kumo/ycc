@@ -26,4 +26,4 @@ while (i < 100000) {
     i = i + 1;
     0
 };
-print(total);
+println(total);

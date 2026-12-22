@@ -5,5 +5,5 @@
 def deep(n: long) -> long {
     if (n == 0) { 0 } else { 1 + deep(n - 1) }
 };
-print("start\n");
-print(deep(10000000), "\n");
+println("start\n");
+println(deep(10000000), "\n");

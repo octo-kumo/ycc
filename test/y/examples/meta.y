@@ -60,15 +60,15 @@ def emit_table(names: [str], scale: long) -> str {
 
 def emit_body(names: [str], scale: long) -> str {
     return emit_table(names, scale)
-        + "foreach (v in scaled) { print(v, \" \"); }\n"
-        + "print(\"done\\n\");\n";
+        + "foreach (v in scaled) { println(v, \" \"); }\n"
+        + "println(\"done\\n\");\n";
 }
 
 // The CALL SITE of the mid-token def below, generated as text for the same
 // reason the def's name is: the generator program holds the def under the
 // SHORT name (`gen`), so the source may not mention the full one.
 def emit_call(frag: str) -> str {
-    return "print(\"mid-token \", gen" + frag + "(), \"\\n\");\n";
+    return "println(\"mid-token \", gen" + frag + "(), \"\\n\");\n";
 }
 
 def emit_names(names: [str]) -> str {
@@ -76,7 +76,7 @@ def emit_names(names: [str]) -> str {
     foreach (nm in names) { parts += quoted(nm); }
     return "let names = ["
         + ", ".join(parts)
-        + "];\nprint(names.length, \" names\\n\");\n";
+        + "];\nprintln(names.length, \" names\\n\");\n";
 }
 
 
@@ -106,11 +106,11 @@ const FRAG = "assembled";
 //     scaled += "a".length * 10;
 //     scaled += "bb".length * 10;
 //     scaled += "ccc".length * 10;
-//     foreach (v in scaled) { print(v, " "); }
-//     print("done\n");
+//     foreach (v in scaled) { println(v, " "); }
+//     println("done\n");
 //     let names = ["a", "bb", "ccc"];
-//     print(names.length, " names\n");
-//     print("mid-token ", genassembled(), "\n");
+//     println(names.length, " names\n");
+//     println("mid-token ", genassembled(), "\n");
 
 // which compiles and runs as (`print` ends every call with
 // a newline, so the "\n" inside two of them leaves a blank line):
@@ -148,13 +148,13 @@ let count = #{ lit(emit_names(NAMES)) }#;
 
 // The outer block is a top-level `let`, so this is legal; note that putting the
 // same two blocks inside a `def` would not be (see NOT AVAILABLE below).
-let thrice = #{ lit(repeat(3, #{ lit(emit_names(["x"])) }# + "print(\\\"tick\\\\n\\\");\\n")) }#;
+let thrice = #{ lit(repeat(3, #{ lit(emit_names(["x"])) }# + "println(\\\"tick\\\\n\\\");\\n")) }#;
 // resolves to: let thrice = "…";   (a literal: lit escapes the inner one too)
 //
 // and `thrice`, if the program printed it, would be:
 //     let names = ["x"];
-//     print(names.length, " names\n");
-//     print("tick\n");
+//     println(names.length, " names\n");
+//     println("tick\n");
 //     … × 3
 //
 // which is exactly the `2` of the manual's example: the outer block's value is

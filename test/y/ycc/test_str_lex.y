@@ -1,5 +1,5 @@
 import lexer from "../../../src/y/lexer.y";
 let src = "let x = \"hi\\n\";";
-print("tokenizing: " + src);
+println("tokenizing: " + src);
 let toks = lexer.tokenize(src);
-print("done, count = " + len(toks) as str);
+println("done, count = " + len(toks) as str);

@@ -4,12 +4,12 @@ import crypto;
 
 def show(name: str, result: crypto.BytesResult) {
     let ok = result as crypto.Bytes;
-    print(name, " ", crypto.hex(ok.value));
+    println(name, " ", crypto.hex(ok.value));
 };
 
 def reject(result: crypto.BytesResult) {
     let failed = result as crypto.Failure;
-    print(failed.error.message);
+    println(failed.error.message);
 };
 
 def pad(b: [byte], sz: long) -> [byte] {
@@ -36,7 +36,7 @@ foreach (sz in [0, 4, 8, 13, 16]) {
 };
 foreach (sz in [0, 8, 15, 20, 31, 33, 64]) {
     let failed = crypto.aes_key(pad(k, sz)) as crypto.Failure;
-    print(failed.error.message);
+    println(failed.error.message);
 };
 reject(crypto.gcm_seal(pad(k, 15), n, aad, pt));
 reject(crypto.chacha20(pad(k, 40), 1, n, pt));

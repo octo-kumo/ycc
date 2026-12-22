@@ -51,7 +51,7 @@ let xs: [float] = [-710.6, -710.47586007394398, -710.47586007394386,
 
 let i = 0;
 while (i < len(xs)) {
-    print("sinh ", math.fbits(math.sinh(xs[i])), " at index ", i);
-    print("cosh ", math.fbits(math.cosh(xs[i])), " at index ", i);
+    println("sinh ", math.fbits(math.sinh(xs[i])), " at index ", i);
+    println("cosh ", math.fbits(math.cosh(xs[i])), " at index ", i);
     i = i + 1
 }

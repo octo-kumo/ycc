@@ -5,6 +5,6 @@
 def twice(n: long) -> long { n * 2 };
 #{
     let s = "";
-    for i in 0..2 { s += "print(\"n=" + twice(i) as str + "\");" + chr(10); };
+    for i in 0..2 { s += "println(\"n=" + twice(i) as str + "\");" + chr(10); };
     s
 }#

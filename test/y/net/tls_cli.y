@@ -9,7 +9,7 @@ let pem = fs.read_text(argv()[2]) as io.Text;
 let host = argv()[3];
 let result = tls.connect(host, port, { anchors: pem.value, alpn: "http/1.1", timeout: 10 });
 if let io.Err err = result {
-    print("ERROR ", err.error.operation);
+    println("ERROR ", err.error.operation);
 } else {
     let ok = result as tls.Connected;
     let c = ok.value;
@@ -30,5 +30,5 @@ if let io.Err err = result {
     let problem = tls.failure(c);
     if (problem == none) { problem = closed; };
     let why = if (problem != none) { problem!.operation } else { "" };
-    print("suite ", c.suite, " alpn [", c.alpn, "] matched ", c.alpn_matched, " ", first.split("\r\n")[0], " ", total > 100, " err [", why, "]");
+    println("suite ", c.suite, " alpn [", c.alpn, "] matched ", c.alpn_matched, " ", first.split("\r\n")[0], " ", total > 100, " err [", why, "]");
 };

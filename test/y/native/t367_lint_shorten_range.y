@@ -7,7 +7,7 @@ def f(a: [long]) -> long {
     s
 };
 def main() -> long {
-    print(f([1, 2, 3]));
+    println(f([1, 2, 3]));
     0
 };
 exit(main());

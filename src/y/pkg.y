@@ -32,7 +32,7 @@ type PkGit = { dir: str, pin: PkPin };
 type PkHash = { a: long, b: long };
 
 def pk_die(msg: str) -> void {
-    eputs("error: " + msg + "\n");
+    eprint("error: " + msg + "\n");
     exit(1);
 };
 
@@ -831,7 +831,7 @@ def pk_fetch(d: PkDep, base: str, pin: PkPin) -> PkGit {
         cmd += " && git -c core.autocrlf=false -c advice.detachedHead=false checkout --quiet --detach " + pk_q(want);
     };
     cmd += " && git rev-parse HEAD > .git/ycc-commit";
-    eputs("fetching " + d.name + " (" + d.git + ")\n");
+    eprint("fetching " + d.name + " (" + d.git + ")\n");
     let commit = "";
     if (process.succeeded(process.run(process.shell(cmd)))) {
         if let some(text) = io.text_option(fs.read_text(tmp + "/.git/ycc-commit")) { commit = trim(text); };
@@ -1050,11 +1050,11 @@ def pk_vendor(dir: str, locked: bool, offline: bool) -> void {
                     pk_verify_tree(p.name, vd, pin.tree, false);
                 };
             }
-            eputs("vendored " + p.name + " (" + vd + ")\n");
+            eprint("vendored " + p.name + " (" + vd + ")\n");
             n++;
         }
     });
-    if (n == 0) { eputs("nothing to vendor: no git dependencies\n"); }
+    if (n == 0) { eprint("nothing to vendor: no git dependencies\n"); }
 };
 
 // ── hashing (the object cache's keys) ───────────────────────────────────
@@ -1102,6 +1102,6 @@ def pk_self_id() -> str {
     pk_hash_text(h)
 };
 
-export { pk_load, pk_vendor, pk_publish, pk_join, pk_dir_of, pk_clean, pk_mkdir, pk_has, pk_hash_new,
+export { pk_manifest, pk_roots, pk_load, pk_vendor, pk_publish, pk_join, pk_dir_of, pk_clean, pk_mkdir, pk_has, pk_hash_new,
     pk_hash_str, pk_hash_text, pk_self_id, pk_web_keys, pk_web_size, pk_web_items, pk_web_problem,
     pk_web_get, pk_web_set, pk_web_merge, PkNode };

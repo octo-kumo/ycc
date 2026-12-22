@@ -13,13 +13,13 @@ let PROG = "def drain(tag: str) -> long {
     let go = true;
     while (go) {
         let l = readline();
-        if (l == none) { go = false; } else { n = n + 1; puts(tag + \":\" + unwrap(l) + \"\\n\"); };
+        if (l == none) { go = false; } else { n = n + 1; print(tag + \":\" + unwrap(l) + \"\\n\"); };
     };
     n
 };
 // Phase a stops at the first EOF. Phase b keeps polling for a few seconds:
 // if EOF were latched every retry would return none and this would print 0.
-print(drain(\"a\"));
+println(drain(\"a\"));
 let t0 = clock_us();
 let got = 0;
 let go = true;
@@ -29,11 +29,11 @@ while (go) {
         if (clock_us() - t0 > 8000000) { go = false; };
     } else {
         got = got + 1;
-        puts(\"b:\" + unwrap(l) + \"\\n\");
+        print(\"b:\" + unwrap(l) + \"\\n\");
         go = false;
     };
 };
-print(got);
+println(got);
 ";
 
 def check(name: str, bin: str) {

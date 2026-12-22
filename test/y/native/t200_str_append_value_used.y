@@ -20,7 +20,7 @@
 let out = "";
 let i = 0;
 while (i < 3) { out += "abcdefgh"; if (i % 2 == 0) { out += "ijklmnop" }; i = i + 1 };
-print(len(out));
+println(len(out));
 
 // a local inside a def, with the value wanted, in a loop of its own
 def wanted(n: long) -> str {
@@ -33,36 +33,36 @@ def wanted(n: long) -> str {
     };
     s
 };
-print(wanted(2));
+println(wanted(2));
 
 // an append statement: the amortised form, silent
 let good = "";
 good += "x";
 good += "yz";
-print(good);
+println(good);
 
 // an array of strings is not a string: `+=` pushes an element
 let arr: [str] = [];
 arr += "q";
-print(arr.length);
+println(arr.length);
 
 // a number, likewise
 let n = 0;
 n += 1;
-print(n);
+println(n);
 
 // a loop body's own last statement is dropped by the emitter, `;` or not
 let body = "";
 let j = 0;
 while (j < 3) { j = j + 1; body += "y" }
-print(len(body));
+println(len(body));
 
 // the same value-used append outside a loop: one copy, which is what any `+`
 // costs, so nothing is said
 let once = "";
 once += "p" ;
 if (once == "") { once += "q" };
-print(once);
+println(once);
 
 // and the check knows a binding's string-ness from its annotation or its
 // initialiser (lint never runs the checker), so a *parameter* is silent
@@ -72,4 +72,4 @@ def through_param(s: str, t: str) -> str {
     let u = { s += t };
     u
 };
-print(through_param("ab", "cd"));
+println(through_param("ab", "cd"));

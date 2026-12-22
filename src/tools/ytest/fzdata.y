@@ -15,7 +15,7 @@ def build(work: str) -> str {
     fs.make_dirs(work);
     let bin = work + "/data";
     let r = yc.compile(yc.YCC, [], yc.ROOT + "/test/fuzz/data.y", bin, 300);
-    if (r.code != 0) { print("fuzz --data: cannot build data.y\n" + yt.clip(r.out, 600)); return ""; };
+    if (r.code != 0) { println("fuzz --data: cannot build data.y\n" + yt.clip(r.out, 600)); return ""; };
     bin
 };
 
@@ -34,7 +34,7 @@ def run_target(bin: str, work: str, target: str, iter: long, seed: long, out: st
     let why = if (r.timed_out) { "timeout" } else { yt.first_line(r.out) };
     yt.write(f + ".txt", "ytest fuzz --data " + iter as str + " " + seed as str + " (" + target + ") rc="
         + r.code as str + "\n" + yt.clip(r.out, 1000) + "\n");
-    print("finding: " + f + ".bin (" + target + ", rc=" + r.code as str + ") " + yt.clip(why, 100));
+    println("finding: " + f + ".bin (" + target + ", rc=" + r.code as str + ") " + yt.clip(why, 100));
     false
 };
 
@@ -46,13 +46,13 @@ def main(av: [str]) -> long {
     let work = yt.tmp_dir("fzdata");
     let bin = build(work);
     if (bin == "") { return 2; };
-    print("fuzz --data: " + iter as str + " inputs per decoder, seed " + seed as str + ", findings in " + out);
+    println("fuzz --data: " + iter as str + " inputs per decoder, seed " + seed as str + ", findings in " + out);
     let found = 0;
     foreach (t in TARGETS) {
         if (!run_target(bin, work, t, iter, seed, out)) { found += 1; };
     };
     fs.remove_all(work);
-    print("fuzz --data: " + found as str + " decoder(s) with a finding");
+    println("fuzz --data: " + found as str + " decoder(s) with a finding");
     if (found == 0) { 0 } else { 1 }
 };
 

@@ -12,7 +12,7 @@ def block(n: long) -> str {
 };
 
 def report(name: str, t0: long, detail: str) -> void {
-    puts(name + "  " + (clock_us() - t0) as str + " us  " + detail + "\n");
+    print(name + "  " + (clock_us() - t0) as str + " us  " + detail + "\n");
 };
 
 def bench_syscall() -> void {

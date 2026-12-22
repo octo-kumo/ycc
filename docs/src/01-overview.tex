@@ -144,7 +144,7 @@ let ys = xs + [9];       // NEW array, xs untouched
 
 // the target of a compound assignment runs exactly once
 let a = [1, 2];
-def idx() -> long { print("called"); 0 };
+def idx() -> long { println("called"); 0 };
 a[idx()] += 10;          // idx() runs ONE time
 
 // records are reference values too

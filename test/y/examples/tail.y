@@ -6,4 +6,4 @@ def factorial(n: long, acc: long, mod: long) {
     }
 }
 // without tail recursion, this would cause a stack overflow for large n
-print(factorial(100000000, 1, 1000000007));
+println(factorial(100000000, 1, 1000000007));

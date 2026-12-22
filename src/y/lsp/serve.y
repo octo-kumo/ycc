@@ -15,6 +15,7 @@ import scan from "./scan.y";
 import scope from "./scope.y";
 import nav from "./nav.y";
 import strm from "./strm.y";
+import builtinhelp from "./builtin_help.y";
 import xref from "./xref.y";
 import argbind from "../arguments.y";
 
@@ -114,11 +115,13 @@ def doc_has(st: State, uri: str) -> bool {
 
 def invalidate_source(st: State, file: str) {
     let full = source_path(file);
+    let manifest = full.ends_with("/y.toml");
     if st.workspace.indexed && full.ends_with(".y") { st.workspace.dirty[full] = true }
     for uri in st.open {
         if let some(doc) = doc_get(st, uri) {
+            if manifest { doc.analysis.program.project = none }
             let deps = doc.analysis.program.dependencies;
-            if len(deps) == 0 || full in deps || full.ends_with("/.ycontext") {
+            if len(deps) == 0 || full in deps || manifest || full.ends_with("/.ycontext") {
                 doc.analysis.findings = none
             }
         }
@@ -126,7 +129,7 @@ def invalidate_source(st: State, file: str) {
     if let some(d) = doc_get(st, st.active) {
         if !d.analysis.ready { return }
         let pr = d.analysis.index;
-        if pr == none || full.ends_with("/.ycontext") || diag.document_file(pr!.origin, full) >= 0 {
+        if pr == none || manifest || full.ends_with("/.ycontext") || diag.document_file(pr!.origin, full) >= 0 {
             d.analysis.ready = false
         }
     }
@@ -614,6 +617,7 @@ def do_initialize(st: State, id: json.Val) -> str {
     trg += json.str(".");
     trg += json.str("_");
     cp["triggerCharacters"] = json.array(trg);
+    cp["completionItem"] = json{"labelDetailsSupport": true};
     caps["completionProvider"] = json.object(cp);
 
     // NOTE: no `diagnosticProvider` here, on purpose.
@@ -962,7 +966,9 @@ def method_where(d: Doc, own: FileIdx, pr: Prepared, key: str) -> Where? {
             if (dc.line + 1 != at! / 65536 || pos.from_lsp(text, dc.line, dc.ch) != at! % 65536) { continue; };
         };
         if (out != none) { return none; };
-        out = some({ path: file, line: dc.line, ch: dc.ch, dcl: dc, cross: cross });
+        // A dot call has already supplied the receiver.
+        let bound = { ...dc, detail: scope.header_text(cross ? scan.scan(text) : doc_spans(d), text, dc.order) };
+        out = some({ path: file, line: dc.line, ch: dc.ch, dcl: bound, cross: cross });
     };
     out
 }
@@ -1227,6 +1233,15 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 w.ch,
                 member_object_name(u.text, doc_spans(doc), w.off));
         };
+        let ty = "";
+        if (is_some(gd)) { ty = inferred_at(st, gd !, w.line, w.ch); };
+        if found == none && !after_dot(u.text, w.off) {
+            let info = builtinhelp.builtin_help(w.name);
+            if info.signature != "" {
+                let inferred = if ty != "" && info.signature.ends_with("-> T") { "```y\n" + ty + "\n```\n\n" } else { "" };
+                return hover_msg(id, w, inferred + "```y\n" + info.signature + "\n```" + (info.doc == "" ? "" : "\n\n" + info.doc))
+            }
+        }
         // The TYPE first, because that is what R4.1 asks for and what a person
         // hovering an expression wants -- and because a type is an answer on its
         // own. A record's FIELD has a type and no binding at all (a field is not
@@ -1234,8 +1249,6 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
         // and the first version of this only asked inside `if (is_some(found))`,
         // so hovering `p.a` showed nothing at all even though the checker had the
         // answer. The declaration, when there is one, goes underneath.
-        let ty = "";
-        if (is_some(gd)) { ty = inferred_at(st, gd !, w.line, w.ch); };
         if (ty != "" || is_some(found)) {
             let body = ty;
             if (is_some(found)) {
@@ -1418,7 +1431,8 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
             // The builtins come from the compiler's own list (native.intrinsic_names),
             // not from a copy here, so a builtin added to the compiler appears here
             // without anything being updated on this side.
-            let bnames = intrinsic_names();
+            // readline is linked on demand, so it has no symbol yet at "rea".
+            let bnames = intrinsic_names() + "readline";
             foreach (b in bnames) {
                 // Three of the list's entries are the compiler's own halves rather
                 // than names a person writes: `opt$test`/`opt$val` back the option
@@ -1565,11 +1579,14 @@ def module_exports(st: State, d: Doc, modname: str, dc: IdxDecl, parameters: { s
             let u = us[ui];
             if (u.name == modname) {
                 foreach (sig in u.dfl) {
-                    if (len(sig.params) > 0) { parameters[sig.name] = sig.params; };
+                    let name = module_label(sig.name, modname);
+                    if len(sig.params) > 0 && (name == sig.name || !(name in parameters)) { parameters[name] = sig.params }
                 };
                 let es = u.exports;
-                let ei = 0;
-                while (ei < len(es)) { out += es[ei]; ei = ei + 1; };
+                for e in es {
+                    let key = method_key(e.name);
+                    if key == "" || !es.some(other => other.name == key) { out += e }
+                }
             };
             ui = ui + 1;
         };
@@ -1677,7 +1694,7 @@ def resolve_import_path(d: Doc, target: str) -> str {
 // members are already bare (`twice`, not `helper.twice`), and stripping a prefix
 // that is not there is a no-op.
 def module_label(nm: str, modname: str) -> str {
-    if (index_of(nm, "#") >= 0) { return ""; };
+    if (index_of(nm, "#") >= 0) { return method_key(nm); };
     let out = nm;
     let cut = modname + ".";
     if (modname != "" && len(nm) > len(cut) && nm[:len(cut)] == cut) { out = nm[len(cut):len(nm)]; };
@@ -1858,14 +1875,17 @@ def method_item(name: str, signature: str) -> json.Val {
     json.object(o)
 }
 
-// A builtin as a completion item. No detail: Stage A does not know a builtin's
-// signature (that is types.Binding, Stage B), and a wrong one is worse than
-// none -- the manual has it.
 def builtin_item(name: str) -> json.Val {
     let o = json.obj();
     o["label"] = json.str(name);
     o["sortText"] = json.str(sort_text(name));
-    o["kind"] = json.num(1);
+    let info = builtinhelp.builtin_help(name);
+    o["kind"] = json.num(info.signature == "" ? 14 : 3);
+    if info.signature != "" {
+        o["detail"] = json.str(info.signature);
+        o["labelDetails"] = json{"detail": info.signature[len(name):]}
+    }
+    if info.doc != "" { o["documentation"] = json.str(info.doc) }
     let te = json.obj();
     te["newText"] = json.str(name);
     o["textEdit"] = json.object(te);
@@ -1878,7 +1898,7 @@ def builtin_item(name: str) -> json.Val {
 // alias is a class-shaped thing), Module 9 (an `import`).
 def completion_kind(kind: long) -> long {
     let k = 6;
-    if (kind == scope.D_DEF) { k = 3; }
+    if (kind == scope.D_DEF || kind == scope.D_METHOD) { k = 3; }
     else if (kind == scope.D_PARAM) { k = 6; }
     else if (kind == scope.D_CONST) { k = 21; }
     else if (kind == scope.D_TYPE) { k = 7; }

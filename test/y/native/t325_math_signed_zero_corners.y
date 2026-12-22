@@ -91,51 +91,51 @@ def bits(x: float) -> long {
 // is +0.0 by IEEE, so it has to be built.
 let nz: float = 0.0 * (0.0 - 1.0);
 
-print("── atan2, all four zero pairs (C99 7.12.7.4) ──");
-print("atan2(+0, +0) bits ", bits(math.atan2(0.0, 0.0)));
-print("  and +0 is:          ", bits(0.0));
-print("atan2(-0, +0) bits ", bits(math.atan2(nz, 0.0)));
-print("  and -0 is:          ", bits(nz));
-print("atan2(+0, -0) bits ", bits(math.atan2(0.0, nz)));
-print("  and +pi is:         ", bits(math.pi));
-print("atan2(-0, -0) bits ", bits(math.atan2(nz, nz)));
-print("  and -pi is:         ", bits(0.0 - math.pi));
+println("── atan2, all four zero pairs (C99 7.12.7.4) ──");
+println("atan2(+0, +0) bits ", bits(math.atan2(0.0, 0.0)));
+println("  and +0 is:          ", bits(0.0));
+println("atan2(-0, +0) bits ", bits(math.atan2(nz, 0.0)));
+println("  and -0 is:          ", bits(nz));
+println("atan2(+0, -0) bits ", bits(math.atan2(0.0, nz)));
+println("  and +pi is:         ", bits(math.pi));
+println("atan2(-0, -0) bits ", bits(math.atan2(nz, nz)));
+println("  and -pi is:         ", bits(0.0 - math.pi));
 
-print("");
-print("── atan2, the corners with a nonzero operand, unchanged ──");
-print("atan2(+0, -1) ", bits(math.atan2(0.0, 0 - 1.0)), "   want +pi ", bits(math.pi));
-print("atan2(-0, -1) ", bits(math.atan2(nz, 0 - 1.0)), "   want -pi ", bits(0.0 - math.pi));
-print("atan2(+1, -0) ", bits(math.atan2(1.0, nz)), "   want +pi/2 ", bits(math.pi / 2.0));
-print("atan2(-1, -0) ", bits(math.atan2(0 - 1.0, nz)), "   want -pi/2 ", bits(0.0 - math.pi / 2.0));
-print("atan2(+1, +0) ", bits(math.atan2(1.0, 0.0)), "   want +pi/2 ", bits(math.pi / 2.0));
-print("atan2(-1, +0) ", bits(math.atan2(0 - 1.0, 0.0)), "   want -pi/2 ", bits(0.0 - math.pi / 2.0));
-print("atan2(+1, -1) ", bits(math.atan2(1.0, 0 - 1.0)), "   want 3pi/4 ");
-print("atan2(-1, -1) ", bits(math.atan2(0 - 1.0, 0 - 1.0)), "   want -3pi/4 ");
-print("atan2(inf, -inf) ", math.atan2(math.inf, 0 - math.inf) as str, "   want 3pi/4");
-print("atan2(-inf, -inf) ", math.atan2(0 - math.inf, 0 - math.inf) as str, "   want -3pi/4");
+println("");
+println("── atan2, the corners with a nonzero operand, unchanged ──");
+println("atan2(+0, -1) ", bits(math.atan2(0.0, 0 - 1.0)), "   want +pi ", bits(math.pi));
+println("atan2(-0, -1) ", bits(math.atan2(nz, 0 - 1.0)), "   want -pi ", bits(0.0 - math.pi));
+println("atan2(+1, -0) ", bits(math.atan2(1.0, nz)), "   want +pi/2 ", bits(math.pi / 2.0));
+println("atan2(-1, -0) ", bits(math.atan2(0 - 1.0, nz)), "   want -pi/2 ", bits(0.0 - math.pi / 2.0));
+println("atan2(+1, +0) ", bits(math.atan2(1.0, 0.0)), "   want +pi/2 ", bits(math.pi / 2.0));
+println("atan2(-1, +0) ", bits(math.atan2(0 - 1.0, 0.0)), "   want -pi/2 ", bits(0.0 - math.pi / 2.0));
+println("atan2(+1, -1) ", bits(math.atan2(1.0, 0 - 1.0)), "   want 3pi/4 ");
+println("atan2(-1, -1) ", bits(math.atan2(0 - 1.0, 0 - 1.0)), "   want -3pi/4 ");
+println("atan2(inf, -inf) ", math.atan2(math.inf, 0 - math.inf) as str, "   want 3pi/4");
+println("atan2(-inf, -inf) ", math.atan2(0 - math.inf, 0 - math.inf) as str, "   want -3pi/4");
 
-print("");
-print("── hypot, an infinity beside a NaN ──");
-print("hypot(inf, nan)  ", bits(math.hypot(math.inf, math.nan)));
-print("hypot(nan, inf)  ", bits(math.hypot(math.nan, math.inf)));
-print("hypot(-inf, nan) ", bits(math.hypot(0 - math.inf, math.nan)));
-print("hypot(nan, -inf) ", bits(math.hypot(math.nan, 0 - math.inf)));
-print("  and +inf is:      ", bits(math.inf));
-print("hypot(nan, 1) is NaN: ", math.hypot(math.nan, 1.0) != math.hypot(math.nan, 1.0));
-print("hypot(inf, inf)  ", bits(math.hypot(math.inf, math.inf)));
-print("hypot(-inf, 1)   ", bits(math.hypot(0 - math.inf, 1.0)));
+println("");
+println("── hypot, an infinity beside a NaN ──");
+println("hypot(inf, nan)  ", bits(math.hypot(math.inf, math.nan)));
+println("hypot(nan, inf)  ", bits(math.hypot(math.nan, math.inf)));
+println("hypot(-inf, nan) ", bits(math.hypot(0 - math.inf, math.nan)));
+println("hypot(nan, -inf) ", bits(math.hypot(math.nan, 0 - math.inf)));
+println("  and +inf is:      ", bits(math.inf));
+println("hypot(nan, 1) is NaN: ", math.hypot(math.nan, 1.0) != math.hypot(math.nan, 1.0));
+println("hypot(inf, inf)  ", bits(math.hypot(math.inf, math.inf)));
+println("hypot(-inf, 1)   ", bits(math.hypot(0 - math.inf, 1.0)));
 
-print("");
-print("── hypot, the ordinary cases, unchanged ──");
-print("hypot(3, 4) == 5            ", math.hypot(3.0, 4.0) == 5.0);
+println("");
+println("── hypot, the ordinary cases, unchanged ──");
+println("hypot(3, 4) == 5            ", math.hypot(3.0, 4.0) == 5.0);
 // The squares of 3e200 are 9e400, which is out of range, so the scaling is what
 // keeps this finite. One ulp BELOW the literal 5e200, which is the right answer
 // and not the same as the literal: sqrt((3e200)^2 + (4e200)^2) is not 5e200 in
 // doubles, because 3e200 and 4e200 are themselves rounded. glibc gives the same
 // bit pattern, which is the check.
-print("hypot(3e200, 4e200)  ", bits(math.hypot(3e200, 4e200)));
-print("  which is one ulp under the 5e200 literal, and matches glibc: ", bits(math.hypot(3e200, 4e200)) == 7609430662777223920);
-print("  while 5e200 itself is:  ", bits(5e200));
+println("hypot(3e200, 4e200)  ", bits(math.hypot(3e200, 4e200)));
+println("  which is one ulp under the 5e200 literal, and matches glibc: ", bits(math.hypot(3e200, 4e200)) == 7609430662777223920);
+println("  while 5e200 itself is:  ", bits(5e200));
 // The wide-ratio case the ratio form got wrong, pinned by value. Three answers
 // for one argument, and the order they were reached in is the whole story:
 //
@@ -153,11 +153,11 @@ print("  while 5e200 itself is:  ", bits(5e200));
 //
 // The comment in hypot_scaled that used to call the old form "a known limit" was
 // wrong about that too.
-print("hypot(3.284781714398278e282, 1.5206628784236626e287)  ",
+println("hypot(3.284781714398278e282, 1.5206628784236626e287)  ",
     bits(math.hypot(3.284781714398278e282, 1.5206628784236626e287)));
-print("  the ratio form answered:                               8903604381772537043");
-print("  the power-of-two form answered:                        8903604381772537044");
-print("  glibc answers, and so does this:                      8903604381772537045");
+println("  the ratio form answered:                               8903604381772537043");
+println("  the power-of-two form answered:                        8903604381772537044");
+println("  glibc answers, and so does this:                      8903604381772537045");
 // And twenty more, because one case is one argument and the failure was a BAND.
 // Two properties, both of which the ratio form kept too -- so these are here as
 // a floor, not as the check: the value above is the check.
@@ -173,37 +173,37 @@ while (w < 20) {
     if (h != math.hypot(big, small)) { wide_bad = wide_bad + 1 };
     w = w + 1
 };
-print("wide-ratio pairs outside their bound or asymmetric: ", wide_bad);
-print("  and 3e200*3e200 overflows: ", 3e200 * 3e200 == math.inf);
-print("hypot(DBL_MAX, DBL_MAX) is inf ", math.hypot(1.7976931348623157e308, 1.7976931348623157e308) == math.inf);
+println("wide-ratio pairs outside their bound or asymmetric: ", wide_bad);
+println("  and 3e200*3e200 overflows: ", 3e200 * 3e200 == math.inf);
+println("hypot(DBL_MAX, DBL_MAX) is inf ", math.hypot(1.7976931348623157e308, 1.7976931348623157e308) == math.inf);
 // hypot(2, 3) is ONE ULP ABOVE the correctly rounded sqrt(13), and it was
 // before this change too -- the scaled form rounds p*p + q*q and then the
 // product, which is not the same as one rounding of the whole. Recorded as a
 // known limit rather than presented as a defect of the corner-case fix: the
 // 3-4-5 and 5-12-13 triples ARE exact, which is what makes this easy to miss.
-print("hypot(2, 3) bits  ", bits(math.hypot(2.0, 3.0)));
-print("  sqrt(13) bits   ", bits(math.sqrt(13.0)), "   one ulp above");
-print("hypot(1, 1) bits  ", bits(math.hypot(1.0, 1.0)));
-print("  sqrt(2) bits    ", bits(math.sqrt(2.0)), "   exact");
-print("hypot(3, 4) == 5.0        ", math.hypot(3.0, 4.0) == 5.0);
-print("hypot(5, 12) == 13.0      ", math.hypot(5.0, 12.0) == 13.0);
-print("hypot(8, 15) == 17.0      ", math.hypot(8.0, 15.0) == 17.0);
-print("hypot(0, -0) is +0          ", bits(math.hypot(0.0, nz)));
-print("hypot(-0, -0) is +0         ", bits(math.hypot(nz, nz)));
-print("hypot(1e-320, 1e-320)       ", bits(math.hypot(1e-320, 1e-320)));
-print("  which is sqrt(2)*1e-320    ", bits(math.sqrt(2.0) * 1e-320));
+println("hypot(2, 3) bits  ", bits(math.hypot(2.0, 3.0)));
+println("  sqrt(13) bits   ", bits(math.sqrt(13.0)), "   one ulp above");
+println("hypot(1, 1) bits  ", bits(math.hypot(1.0, 1.0)));
+println("  sqrt(2) bits    ", bits(math.sqrt(2.0)), "   exact");
+println("hypot(3, 4) == 5.0        ", math.hypot(3.0, 4.0) == 5.0);
+println("hypot(5, 12) == 13.0      ", math.hypot(5.0, 12.0) == 13.0);
+println("hypot(8, 15) == 17.0      ", math.hypot(8.0, 15.0) == 17.0);
+println("hypot(0, -0) is +0          ", bits(math.hypot(0.0, nz)));
+println("hypot(-0, -0) is +0         ", bits(math.hypot(nz, nz)));
+println("hypot(1e-320, 1e-320)       ", bits(math.hypot(1e-320, 1e-320)));
+println("  which is sqrt(2)*1e-320    ", bits(math.sqrt(2.0) * 1e-320));
 // hypot(x, 0) is |x|, and for a subnormal that is a MULTIPLICATION by sqrt(1 + 0)
 // rather than an identity -- so it is checked, because it is the case where the
 // scaling shows: the answer has to be the argument back, bit for bit.
-print("hypot(1e-320, 0) == 1e-320   ", bits(math.hypot(1e-320, 0.0)), "   want ", bits(1e-320));
-print("hypot(3.5, 0) == 3.5         ", bits(math.hypot(3.5, 0.0)), "   want ", bits(3.5));
-print("hypot(-3.5, 0) == 3.5        ", bits(math.hypot(0 - 3.5, 0.0)), "   want ", bits(3.5));
-print("hypot(0, 3.5) == 3.5         ", bits(math.hypot(0.0, 3.5)), "   want ", bits(3.5));
+println("hypot(1e-320, 0) == 1e-320   ", bits(math.hypot(1e-320, 0.0)), "   want ", bits(1e-320));
+println("hypot(3.5, 0) == 3.5         ", bits(math.hypot(3.5, 0.0)), "   want ", bits(3.5));
+println("hypot(-3.5, 0) == 3.5        ", bits(math.hypot(0 - 3.5, 0.0)), "   want ", bits(3.5));
+println("hypot(0, 3.5) == 3.5         ", bits(math.hypot(0.0, 3.5)), "   want ", bits(3.5));
 
 // and the symmetry the fix had to keep: hypot is commutative, and the version
 // that answered nan for one order and inf for the other was not.
-print("");
-print("hypot is commutative on the whole set: ");
+println("");
+println("hypot is commutative on the whole set: ");
 let asym = 0;
 let f1 = math.hypot(math.inf, math.nan);
 let g1 = math.hypot(math.nan, math.inf);
@@ -217,4 +217,4 @@ if (f3 != g3) { asym = asym + 1 };
 let f4 = math.hypot(1e-320, 1e-320);
 let g4 = math.hypot(1e-320, 1e-320);
 if (bits(f4) != bits(g4)) { asym = asym + 1 };
-print("  five pairs, the ones that disagreed in either order: ", asym);
+println("  five pairs, the ones that disagreed in either order: ", asym);

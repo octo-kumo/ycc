@@ -149,7 +149,7 @@ def parse_size(spec: str) -> Size {
 // die(msg) -> long -- the message on stderr and the exit code, so a call site
 // is one line and cannot forget one half of it: `exit(die("..."))`.
 def die(msg: str) -> long {
-    eputs("life: " + msg + "\n");
+    eprint("life: " + msg + "\n");
     1
 };
 
@@ -187,7 +187,7 @@ def fill(s: sim.Sim, pat_arg: str, rle_text: str, seed: long, density: long) -> 
 
     if (len(rle_text) > 0) {
         if (len(pat_arg) > 0) {
-            eputs("life: --rle overrides --pattern " + pat_arg + "\n")
+            eprint("life: --rle overrides --pattern " + pat_arg + "\n")
         };
         let r: rle.Rle = rle.parse(rle_text);
         if (!r.ok) {
@@ -259,10 +259,10 @@ def fill(s: sim.Sim, pat_arg: str, rle_text: str, seed: long, density: long) -> 
 // dump_gen(s, g) -- the grid as text, at column 0 so the output can be
 // diffed, and so `golden/*.txt` is a plain sequence of grids.
 def dump_gen(s: sim.Sim, g: long) {
-    puts("generation " + g as str + ":\n");
+    print("generation " + g as str + ":\n");
     let rows = sim.text(s);
-    foreach (r in rows) { puts(r + "\n") };
-    puts("\n")
+    foreach (r in rows) { print(r + "\n") };
+    print("\n")
 };
 
 // field(name, value) -- one aligned `name : value` line of the report, and
@@ -351,20 +351,20 @@ def bucket_line(pop: long, gens: long) -> str {
 // a string, so measuring only at the end would blame the report for the loop.
 def stats_block(wall_us: long, gen: long, h0: long, h1: long, shown: long) {
     let h2 = heap_used();
-    puts(field("elapsed", f"{wall_us as float / 1000000.0:.3f} s"));
+    print(field("elapsed", f"{wall_us as float / 1000000.0:.3f} s"));
     if (wall_us > 0) {
         // generations / second = gen * 1e6 / microseconds
-        puts(field("rate", f"{gen as float * 1000000.0 / wall_us as float:.0f} generations/second"))
+        print(field("rate", f"{gen as float * 1000000.0 / wall_us as float:.0f} generations/second"))
     } else {
-        puts(field("rate", "not measured (no wall clock)"))
+        print(field("rate", "not measured (no wall clock)"))
     };
-    puts(field("heap before", h0 as str + " bytes"));
-    puts(field("heap after", h1 as str + " bytes"));
-    puts(field("heap growth", (h1 - h0) as str + " bytes over " + gen as str + " generations"));
-    puts(field("heap with report", h2 as str + " bytes (the report itself allocates)"));
-    puts(field("grid store", (4 * sim.MAXCELLS * 8 + 4 * 512 * 8) as str
+    print(field("heap before", h0 as str + " bytes"));
+    print(field("heap after", h1 as str + " bytes"));
+    print(field("heap growth", (h1 - h0) as str + " bytes over " + gen as str + " generations"));
+    print(field("heap with report", h2 as str + " bytes (the report itself allocates)"));
+    print(field("grid store", (4 * sim.MAXCELLS * 8 + 4 * 512 * 8) as str
                + " bytes, allocated once in sim.new()"));
-    puts(field("traced", shown as str + " of " + (gen + 1) as str
+    print(field("traced", shown as str + " of " + (gen + 1) as str
                + " generations (TRACE_CAP is " + TRACE_CAP as str + ")"))
 };
 
@@ -374,15 +374,15 @@ def stats_block(wall_us: long, gen: long, h0: long, h1: long, shown: long) {
 def run_headless(s: sim.Sim, frames: long, dump: long, f: Filled, want_stats: bool) -> long {
     let trace: [long; 4096] = [0; 4096];
     let hist: [long; 4097] = [0; 4097];
-    puts("life -- Conway's Game of Life, rule B3/S23, torus edges\n\n");
+    print("life -- Conway's Game of Life, rule B3/S23, torus edges\n\n");
     let w0 = 0;
     if (want_stats) { w0 = clock_us(); };
 
-    puts(field("pattern", f.what));
-    puts(field("grid", s.w as str + " x " + s.h as str + " (torus)"));
-    puts(field("frames", frames as str));
-    puts(field("seed", f.seed as str));
-    puts("\n");
+    print(field("pattern", f.what));
+    print(field("grid", s.w as str + " x " + s.h as str + " (torus)"));
+    print(field("frames", frames as str));
+    print(field("seed", f.seed as str));
+    print("\n");
 
     // Measured AFTER the header, so the only thing between the two readings is
     // the generation loop.  (The header builds strings and the arena counts
@@ -426,22 +426,22 @@ def run_headless(s: sim.Sim, frames: long, dump: long, f: Filled, want_stats: bo
     // of the report built yet.
     let h1 = heap_used();
 
-    puts("summary\n");
-    puts(field("initial live", initial as str));
-    puts(field("final live", s.pop as str));
-    puts(field("peak live", s.peak as str));
-    puts(field("populations", populations(trace, hist_n)));
-    puts(histogram(hist, hist_n));
+    print("summary\n");
+    print(field("initial live", initial as str));
+    print(field("final live", s.pop as str));
+    print(field("peak live", s.peak as str));
+    print(field("populations", populations(trace, hist_n)));
+    print(histogram(hist, hist_n));
     if (s.frozen_at < 0) {
-        puts(field("frozen", "never -- still evolving at generation " + s.gen as str))
+        print(field("frozen", "never -- still evolving at generation " + s.gen as str))
     } else {
-        puts(field("frozen", "generation " + s.frozen_at as str
+        print(field("frozen", "generation " + s.frozen_at as str
                  + " (a still life: nothing changes from there on)"))
     };
     if (s.extinct_at < 0) {
-        puts(field("extinct", "never"))
+        print(field("extinct", "never"))
     } else {
-        puts(field("extinct", "generation " + s.extinct_at as str))
+        print(field("extinct", "generation " + s.extinct_at as str))
     };
     if (want_stats) {
         stats_block(clock_us() - w0, s.gen, h0, h1, shown)
@@ -681,8 +681,8 @@ def status(surf: tui.Surface, s: sim.Sim, pat: str, seed: long, fps: long, mode:
 def run_live(s: sim.Sim, f: Filled, pat_arg: str, seed: long, density: long,
              rle_text: str, fps: long, mode: long, want_stats: bool) -> long {
     if (!tui.raw_mode()) {
-        eputs("life: stdin is not a terminal, so there is no live view.\n");
-        eputs("life: use --frames N for the headless summary, e.g. `life --frames 200`.\n");
+        eprint("life: stdin is not a terminal, so there is no live view.\n");
+        eprint("life: use --frames N for the headless summary, e.g. `life --frames 200`.\n");
         return 1
     };
     tui.enter_screen();
@@ -833,8 +833,8 @@ def main() {
         "Conway's Game of Life (B3/S23) on a torus: a live view, or a headless summary", OPTS);
     let result = args.parse(parser, argv());
     match result {
-        args.Help h => { puts(h.text); exit(0); },
-        args.Failure f => { eputs("life: " + f.error.message + "\n"); exit(1); },
+        args.Help h => { print(h.text); exit(0); },
+        args.Failure f => { eprint("life: " + f.error.message + "\n"); exit(1); },
         _ => {}
     };
     let parsed = result as args.Success;

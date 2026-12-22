@@ -5,7 +5,7 @@ import optpass from "../../../src/y/optimize.y";
 import wir from "../../../src/y/ir.y";
 
 def require(ok: bool, what: str) -> void {
-    if (!ok) { print("optimization: " + what); exit(1); };
+    if (!ok) { println("optimization: " + what); exit(1); };
 };
 
 let loc = [wir.IR_LOC, 1, 42, 0, 0, 0, 0, 0];
@@ -72,4 +72,4 @@ let both = zero + loc + cmp + imm + loc + zero + cmp + ret;
 let xor = [wir.F_XOR_R_R, wir.R_RAX, 32, wir.R_RAX, 32, 0, 0, 0];
 require(optpass.optimize(both, "size") == xor + loc + cmp + small[:16] + loc + xor + cmp + ret,
     "retain in-place rewrites on both sides of an expansion");
-print("optimizations: OK");
+println("optimizations: OK");

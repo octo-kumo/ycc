@@ -23,9 +23,9 @@ let xs: Ids = [];
 xs *= leaf;
 xs += [leaf];
 xs[0] = leaf;
-print(len(xs), " ", len(xs[0]), " ", xs.length, " ", len(xs));
-print(len(xs[0:1]));         // a slice is a new array of the same shape
-foreach (e in xs) { print("elem ", len(e)); };
+println(len(xs), " ", len(xs[0]), " ", xs.length, " ", len(xs));
+println(len(xs[0:1]));         // a slice is a new array of the same shape
+foreach (e in xs) { println("elem ", len(e)); };
 
 // ── a map of itself ──────────────────────────────────────────────────────
 type Tree = { str => Tree };
@@ -33,14 +33,14 @@ type Tree = { str => Tree };
 let kid: Tree = {};
 let t: Tree = {};
 t["a"] = kid;
-print(len(t), " ", len(t["a"]!), " ");
-print("missing is none: ", t["zz"] == none);
-print("typeof: ", typeof(t));
-foreach (k in t) { print("key ", k, " -> ", len(t[k]!)); };
+println(len(t), " ", len(t["a"]!), " ");
+println("missing is none: ", t["zz"] == none);
+println("typeof: ", typeof(t));
+foreach (k in t) { println("key ", k, " -> ", len(t[k]!)); };
 
 // the cast the manual documents still works through the alias
 let also_a: Tree = t["a"]!;
-print("cast ", len(also_a));
+println("cast ", len(also_a));
 
 // ── an option of itself ──────────────────────────────────────────────────
 // An alias that is its own option is an endless nesting, so `none` is the only
@@ -50,13 +50,13 @@ print("cast ", len(also_a));
 type Maybe = Maybe?;
 
 let none_m: Maybe = none;
-if is_some(none_m) { print("no"); } else { print("none is empty"); };
+if is_some(none_m) { println("no"); } else { println("none is empty"); };
 
 type Wrap = Maybe?;          // one option layer over a self-referential alias
 let one: Wrap = some(none);  // so `some(1)` is "expected Maybe?, got long?"
-if is_some(one) { print("one holds a Maybe"); } else { print("bad"); };
+if is_some(one) { println("one holds a Maybe"); } else { println("bad"); };
 let none_w: Wrap = none;
-if is_some(none_w) { print("bad2"); } else { print("wrap none ok"); };
+if is_some(none_w) { println("bad2"); } else { println("wrap none ok"); };
 
 // ── a pointer to itself ──────────────────────────────────────────────────
 // The declaration is the whole of it: `*Cell` is "a pointer to a Cell", and
@@ -66,10 +66,10 @@ type Cell = *Cell;
 
 def holds(c: Cell) -> long { 1 }
 
-print("pointer alias declared");
+println("pointer alias declared");
 
 // ── a record, which always worked ────────────────────────────────────────
 type List = { head: long, tail: List? };
 
 let l: List = { head: 1, tail: some({ head: 2, tail: none }) };
-print(l.head, " ", l.tail!.head);
+println(l.head, " ", l.tail!.head);

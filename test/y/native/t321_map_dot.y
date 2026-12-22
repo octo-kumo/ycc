@@ -13,26 +13,26 @@
 // entry.
 
 let m: { str => long } = { "k": 1, "j": 2 };
-print(m.k, " ", m.j, " ", m.length);
+println(m.k, " ", m.j, " ", m.length);
 
 // assign, and read-modify-write: the entry is created if it is not there
 m.n = 40;
 m.k += 1;
 m.n += 2;
-print(m.k, " ", m.n, " ", m.length);
+println(m.k, " ", m.n, " ", m.length);
 
 // a value type is irrelevant to the spelling
 let s: { str => str } = { "greeting": "hi" };
-print(s.greeting);
+println(s.greeting);
 let b: { str => bool } = { "on": true };
-print(b.on);
+println(b.on);
 let o: { str => str? } = { "maybe": some("here"), "gone": none };
-if let str t = o.maybe { print("got ", t); } else { print("no"); };
-print(o.gone == none);
+if let str t = o.maybe { println("got ", t); } else { println("no"); };
+println(o.gone == none);
 
 // nothing is reserved but `length`
 let reserved: { str => str } = { "keys": "k", "vals": "v", "boxes": "b", "length": "L" };
-print(reserved.keys, " ", reserved.vals, " ", reserved.boxes, " ",
+println(reserved.keys, " ", reserved.vals, " ", reserved.boxes, " ",
       reserved["length"], " ", reserved.length);
 
 // the pair: same order, same length, and a copy (not the live arrays)
@@ -41,29 +41,29 @@ p.b = 2;
 p.a = 1;
 let ks = keys(p);
 let vs = values(p);
-print(ks, " ", vs, " ", len(ks), " ", len(vs));
+println(ks, " ", vs, " ", len(ks), " ", len(vs));
 foreach (i in range(len(ks))) {
-    print(ks[i], "=", vs[i], " ");
+    println(ks[i], "=", vs[i], " ");
 };
-print("");
+println("");
 // the copies are independent of the map
 ks += "zz";
 vs[0] = 99;
-print(len(ks), " ", len(keys(p)), " ", p.a, " ", values(p));
+println(len(ks), " ", len(keys(p)), " ", p.a, " ", values(p));
 
 // `m.k` and `m["k"]!` are the same value
-print(m.k == m["k"]!);
+println(m.k == m["k"]!);
 
 // a dot read reads its base exactly once, whatever it is an expression of
 let made: { str => long } = { "v": 7 };
 def give() -> { str => long } {
-    print("built ");
+    println("built ");
     made
 }
-print(give().v, " ");
+println(give().v, " ");
 made.v = 8;
-print(give().v, " ", made["v"]!);
+println(give().v, " ", made["v"]!);
 
 // a dot through a call chain, and through an index
 let maps: [{ str => long }] = [{ "a": 1 }, { "b": 2 }];
-print(maps[0].a, " ", maps[1].b);
+println(maps[0].a, " ", maps[1].b);

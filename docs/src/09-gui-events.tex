@@ -13,7 +13,7 @@ let win = gui.open_headless(80, 60);
 win.inject({ x: 12, y: 9, button: gui.BTN_RIGHT, down: true });
 if let some(ev) = win.poll() {
     match ev {
-        gui.Button b => print(b.x, ",", b.y, " down: ", b.down),
+        gui.Button b => println(b.x, ",", b.y, " down: ", b.down),
         gui.Close => gui.close(win),
         _ => { }
     };

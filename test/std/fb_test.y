@@ -27,10 +27,10 @@ let failed = 0;
 def ok(cond: bool, name: str, detail: str) {
     checks = checks + 1;
     if (cond) {
-        print("ok   ", name);
+        println("ok   ", name);
     } else {
         failed = failed + 1;
-        print("FAIL ", name, "  ", detail);
+        println("FAIL ", name, "  ", detail);
     };
 };
 
@@ -81,7 +81,7 @@ if (len(arg) > 1 && (arg[1] == "--golden" || arg[1] == "--verify")) {
 
 // ---------------------------------------------------------------- 1
 // THE GATE: a synthetic scene must render byte-identically twice.
-print("-- determinism --");
+println("-- determinism --");
 tui.capture_on();
 let a = tui.new(12, 40);
 scene(a, 40, 12);
@@ -100,12 +100,12 @@ eq(n1, n2, "same scene flushes the same byte count");
 eq(len1, len2, "same length captured");
 ok(sum1 == sum2, "same checksum", "run1 " + sum1 as str + " run2 " + sum2 as str);
 ok(n1 > 0, "the scene emits bytes", "got " + n1 as str);
-print("   scene bytes = ", n1, " checksum = ", sum1);
+println("   scene bytes = ", n1, " checksum = ", sum1);
 
 // ---------------------------------------------------------------- 2
 // Row diffing: changing one cell must emit only that row, and only
 // the changed span. This is what makes 30 fps reachable.
-print("-- row diffing --");
+println("-- row diffing --");
 tui.capture_reset();
 let before = tui.flush_diff(a);          // settles: nothing changed
 eq(before, 0, "a settled frame emits nothing");
@@ -137,7 +137,7 @@ ok(f1 > 0, "the full flush emits bytes", "got " + f1 as str);
 
 // ---------------------------------------------------------------- 3
 // UTF-8 encoding, byte for byte.
-print("-- utf-8 --");
+println("-- utf-8 --");
 eq(tui.utf8_len(65), 1, "utf8_len('A') = 1");
 eq(tui.utf8_len(0xE9), 2, "utf8_len(e-acute) = 2");
 eq(tui.utf8_len(0x2588), 3, "utf8_len(half block) = 3");
@@ -169,7 +169,7 @@ ok(has3, "the 3-byte half block reaches the stream as e2 96 88", "not found");
 
 // ---------------------------------------------------------------- 4
 // Colour packing round-trips.
-print("-- colour --");
+println("-- colour --");
 let c = tui.rgb(12, 34, 56);
 eq(tui.r_of(c), 12, "r_of");
 eq(tui.g_of(c), 34, "g_of");
@@ -178,7 +178,7 @@ eq(tui.rgb(0, 0, 0), 0, "black is 0");
 
 // ---------------------------------------------------------------- 5
 // Glyph ramps ascend with coverage, and index 0 is a space.
-print("-- ramps --");
+println("-- ramps --");
 let up = true;
 let k = 1;
 while (k <= 10) {
@@ -215,7 +215,7 @@ eq(tui.shade_len(3), 16, "braille ramp has 16 levels");
 
 // ---------------------------------------------------------------- 6
 // Bounds safety: nothing here may trap. Gate item 3.
-print("-- bounds safety --");
+println("-- bounds safety --");
 let h = tui.new(4, 6);
 tui.put(h, -5, -5, 65, 0, 0);
 tui.put(h, -999999, -999999, 65, 0, 0);
@@ -238,7 +238,7 @@ ok(tui.capture_len() >= 0, "capture_len is sane after them", "");
 
 // ---------------------------------------------------------------- 7
 // No per-frame allocation.
-print("-- allocation --");
+println("-- allocation --");
 let p = tui.new(16, 40);
 tui.clear(p, 0);
 tui.put(p, 1, 1, 65, 0, 0);
@@ -270,7 +270,7 @@ ok(true, "frame loop ran", "heap " + h0 as str + " -> " + h1 as str);
 // in the tens place, in the hundreds place, and two at once, plus the
 // two-digit and trailing-zero cases that always worked, so a regression that
 // "fixes" it by dropping all zeros is caught too.
-print("-- emit_num spells every integer --");
+println("-- emit_num spells every integer --");
 let en = tui.new(1, 6);
 tui.capture_on();
 tui.begin_frame();
@@ -305,10 +305,10 @@ ok(tui.capture_len() > 0, "the capture captured the six cells",
    "capture_len " + tui.capture_len() as str);
 
 // ---------------------------------------------------------------- done
-print("");
-print(checks as str + " checks, " + (checks - failed) as str + " ok, "
+println("");
+println(checks as str + " checks, " + (checks - failed) as str + " ok, "
       + failed as str + " failed");
-if (failed == 0) { print("RESULT: PASS"); } else { print("RESULT: FAIL"); };
+if (failed == 0) { println("RESULT: PASS"); } else { println("RESULT: FAIL"); };
 if (failed == 0) { exit(0); } else { exit(1); };
 
 // ---------------------------------------------------------------------------

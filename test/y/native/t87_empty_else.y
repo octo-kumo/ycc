@@ -14,4 +14,4 @@ def go(c: bool, n: long) -> long {
     }
     acc
 };
-print(go(true, 2), " ", go(false, 1));
+println(go(true, 2), " ", go(false, 1));

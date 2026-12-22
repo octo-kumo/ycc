@@ -14,4 +14,4 @@ def run() -> long {
     for i in 0..100000 { s[ks[i]] = s[ks[i]]! + 1; };
     acc + len(m) + len(s)
 };
-print(run());
+println(run());

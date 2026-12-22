@@ -8,7 +8,7 @@ for i in 0..3 {
         let row = scratch(i) + [i];
         let s = row.length as str + "x";
         heap { cache += "c" + i as str; } // expect-warning: heap: this string concatenation repeats in a loop // expect-warning: heap: this conversion repeats in a loop
-        print(s);
+        println(s);
     }
 }
-print(cache);
+println(cache);

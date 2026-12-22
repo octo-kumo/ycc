@@ -27,7 +27,7 @@ def mixed(n: long) -> bool {
 def effect(n: long) -> void {
     if (n == 1) { true }
     else if (n == 2) { true }
-    else { print("SIDE"); };
+    else { println("SIDE"); };
 }
 // Missing else and void arms do not denote the proposed bool expression.
 def missing(n: long) -> void {
@@ -53,5 +53,5 @@ effect(3);
 missing(3);
 void_arm(3);
 void_else(3);
-print(duplicate(2), ordered(2), permuted(2));
-print(complete(1), complete(3), compact(1), compact(3), mixed(3), fallback(3, true));
+println(duplicate(2), ordered(2), permuted(2));
+println(complete(1), complete(3), compact(1), compact(3), mixed(3), fallback(3, true));

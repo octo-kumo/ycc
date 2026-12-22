@@ -1,2 +1,2 @@
 import tiny from "./tiny.y";
-print(tiny.f(5));
+println(tiny.f(5));

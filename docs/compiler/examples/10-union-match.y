@@ -9,5 +9,5 @@ def show(v: Value) -> str {
         Text t => t.tag + ":" + t.s
     }
 };
-print(show({ tag: "n", n: 7 }));
-print(show({ tag: "s", s: "hi" }));
+println(show({ tag: "n", n: 7 }));
+println(show({ tag: "s", s: "hi" }));

@@ -1,3 +1,3 @@
-print(255.99 as byte);
-print(256.0 as byte);
-print("unreachable");
+println(255.99 as byte);
+println(256.0 as byte);
+println("unreachable");

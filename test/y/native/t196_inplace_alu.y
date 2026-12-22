@@ -3,44 +3,44 @@
 def f(n: long) -> long {
   let x: long = 3;
   x += 4;
-  print(x);
+  println(x);
   x -= 2;
-  print(x);
+  println(x);
   x *= 5;          // no `imul $imm, mem`: the register form, not a broken one
-  print(x);
+  println(x);
   x *= n;          // and a non-literal right-hand side
-  print(x);
+  println(x);
   x |= 8;
-  print(x);
+  println(x);
   x &= 12;
-  print(x);
+  println(x);
   x ^= 1;
-  print(x);
+  println(x);
   x++;
-  print(x);
+  println(x);
   x--;
   x--;
-  print(x);
+  println(x);
   // the same operators as an expression keep the desugar (the value is read)
   let y: long = 2;
   let z: long = { y *= 3; y };
-  print(z);
-  print(y);
-  print(y++);
-  print(y);
+  println(z);
+  println(y);
+  println(y++);
+  println(y);
   return x
 };
-print(f(2));
+println(f(2));
 // a byte target is not a plain long: the desugar stays
 def g(b: byte) -> byte {
   b += 1;
-  print(b);
+  println(b);
   b++;
   b
 };
-print(g(3));
+println(g(3));
 // a global is a .bss cell, not a frame slot: the desugar stays
 let g1: long = 6;
 g1 += 1;
 g1 *= 3;
-print(g1);
+println(g1);

@@ -39,16 +39,16 @@ let n_group = 0;
 def ok(label: str, cond: bool, detail: str) {
     n_checks = n_checks + 1;
     if (cond) {
-        puts("  ok    " + label + " -- " + detail + "\n");
+        print("  ok    " + label + " -- " + detail + "\n");
     } else {
         n_fail = n_fail + 1;
-        puts("  FAIL  " + label + " -- " + detail + "\n");
+        print("  FAIL  " + label + " -- " + detail + "\n");
     }
 };
 
 def group(name: str) {
     n_group = n_group + 1;
-    puts("[" + n_group as str + "] " + name + "\n")
+    print("[" + n_group as str + "] " + name + "\n")
 };
 
 // show(s: str) -> str -- a string in a form safe to print inside a report:
@@ -765,7 +765,7 @@ def run() -> long {
     n_checks = 0;
     n_fail = 0;
     n_group = 0;
-    puts("toolkit_cli self-test -- property checks, no reference file involved\n");
+    print("toolkit_cli self-test -- property checks, no reference file involved\n");
     t_b64_vectors();
     t_b64_all_bytes();
     t_b64_bad();
@@ -777,9 +777,9 @@ def run() -> long {
     t_checksums();
     t_num_token();
     t_bad_end_to_end();
-    puts("\nchecks " + n_checks as str + ", failed " + n_fail as str +
+    print("\nchecks " + n_checks as str + ", failed " + n_fail as str +
          ", groups " + n_group as str + "\n");
-    if (n_fail == 0) { puts("RESULT: PASS\n") } else { puts("RESULT: FAIL\n") };
+    if (n_fail == 0) { print("RESULT: PASS\n") } else { print("RESULT: FAIL\n") };
     n_fail
 };
 

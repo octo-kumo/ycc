@@ -104,5 +104,5 @@ probe(math.asin_k, math.asin_kl, 0.0, math.poly_asin(0.0));
 probe(math.sin_k, math.sin_kl, 0.0, math.poly_sin(0.0));
 probe(math.cos_k, math.cos_kl, 0.0, math.poly_cos(0.0));
 
-print(asked);
-print(bad);
+println(asked);
+println(bad);

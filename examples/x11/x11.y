@@ -51,40 +51,40 @@ def demo(rep: long) -> long {
     let d = gfx.digest(scene.W, scene.H);
     gfx.stats_scan(scene.W, scene.H);
 
-    print(f"x11: rendered {scene.W}x{scene.H} in memory, {el} element pixels");
-    print(f"x11: frame   {scene.W} x {scene.H} = {gfx.st.pixels} pixels, "
+    println(f"x11: rendered {scene.W}x{scene.H} in memory, {el} element pixels");
+    println(f"x11: frame   {scene.W} x {scene.H} = {gfx.st.pixels} pixels, "
         + f"{gfx.st.pixels * 3} bytes rgb");
-    print(f"x11: digest  fnv1a64 {gfx.digest_hex(d)}");
-    print(f"x11: nonzero {gfx.st.nonzero} of {gfx.st.pixels} pixels");
-    print(f"x11: black   {gfx.st.pixels - gfx.st.nonzero} "
+    println(f"x11: digest  fnv1a64 {gfx.digest_hex(d)}");
+    println(f"x11: nonzero {gfx.st.nonzero} of {gfx.st.pixels} pixels");
+    println(f"x11: black   {gfx.st.pixels - gfx.st.nonzero} "
         + f"(predicted {scene.background_black_expect(scene.W, scene.H)}, "
         + f"at (0,0) and (1,0))");
-    print(f"x11: sums    r {gfx.st.sum_r}  g {gfx.st.sum_g}  b {gfx.st.sum_b}"
+    println(f"x11: sums    r {gfx.st.sum_r}  g {gfx.st.sum_g}  b {gfx.st.sum_b}"
         + f"  all {gfx.st.sum_all}");
     let i = 0;
     while (i < len(scene.elems)) {
         let e = scene.elems[i];
-        print(f"x11: element {e.name} at ({e.x0},{e.y0})-({e.x1},{e.y1})"
+        println(f"x11: element {e.name} at ({e.x0},{e.y0})-({e.x1},{e.y1})"
             + f"  {e.px} px");
         i = i + 1;
     };
-    print(f"x11: clipped {gfx.clipped}");
-    print(f"x11: window  {scene.W}x{scene.H} is what --show opens; the screen "
+    println(f"x11: clipped {gfx.clipped}");
+    println(f"x11: window  {scene.W}x{scene.H} is what --show opens; the screen "
         + f"is larger and belongs to whoever is sitting at it");
     0
 };
 
 def usage() -> long {
-    eputs("usage: x11 [demo|check|verify|show] [--no-display]\n");
-    eputs("  demo    render in memory and print a digest (default, no display)\n");
-    eputs("  probe   connect, handshake, and dump the server's setup reply\n");
-    eputs("  check   the property battery (no display)\n");
-    eputs("  verify  PutImage/GetImage a pixmap on a real X server and\n");
-    eputs("          compare the digest the server returns\n");
-    eputs("  show    open a 320x240 window with the image\n");
-    eputs("  --no-display  prove the degrading path, whatever DISPLAY says\n");
-    eputs("  --repeat N    draw the scene N times, output unchanged, so a probe\n");
-    eputs("                can measure whether redrawing allocates\n");
+    eprint("usage: x11 [demo|check|verify|show] [--no-display]\n");
+    eprint("  demo    render in memory and print a digest (default, no display)\n");
+    eprint("  probe   connect, handshake, and dump the server's setup reply\n");
+    eprint("  check   the property battery (no display)\n");
+    eprint("  verify  PutImage/GetImage a pixmap on a real X server and\n");
+    eprint("          compare the digest the server returns\n");
+    eprint("  show    open a 320x240 window with the image\n");
+    eprint("  --no-display  prove the degrading path, whatever DISPLAY says\n");
+    eprint("  --repeat N    draw the scene N times, output unchanged, so a probe\n");
+    eprint("                can measure whether redrawing allocates\n");
     2
 };
 
@@ -117,7 +117,7 @@ def main() -> long {
             // it: with --no-display the digest is unchanged and no socket is
             // opened, because there is no code here that could open one.
             demo(rep);
-            print("x11: --no-display; the default path opened no socket");
+            println("x11: --no-display; the default path opened no socket");
             return 0;
         };
         demo(rep)
@@ -135,7 +135,7 @@ def main() -> long {
     } else if (cmd == "--help" || cmd == "-h") {
         usage()
     } else {
-        eputs("x11: unknown command '" + cmd + "'\n");
+        eprint("x11: unknown command '" + cmd + "'\n");
         usage()
     }
 };

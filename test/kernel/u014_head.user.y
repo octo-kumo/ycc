@@ -13,4 +13,4 @@ while (k < 8) { buf += 0; k = k + 1; };
 let f = syscall(257, -100, ptr_addr(&p[0]), 0);
 let n = syscall(0, f, ptr_addr(&buf[0]), 4);
 let s = from_bytes(buf);
-print("head " + path + " f=" + f as str + " n=" + n as str + " text=" + s + "|\n");
+println("head " + path + " f=" + f as str + " n=" + n as str + " text=" + s + "|\n");

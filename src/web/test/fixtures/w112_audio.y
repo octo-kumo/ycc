@@ -20,5 +20,5 @@ snd.drain(st);
 // Give the worklet time to render and report the frames it consumed.
 sleep_ms(350);
 snd.close(st);
-print("devs ", snd.available());
-print("wrote ", 8 * 60, " ms");
+println("devs ", snd.available());
+println("wrote ", 8 * 60, " ms");

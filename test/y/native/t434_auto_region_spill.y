@@ -21,6 +21,6 @@ for i in 0..4 {
     let kept = "k" + i as str;
     total += turn(i) + kept.length;
 }
-print(total);
+println(total);
 let rss = memstat.rss_kb();
-print(rss < 196608);
+println(rss < 196608);

@@ -9,13 +9,13 @@ let miss = "abababababababababababababababababababababababababababababababababab
 // needle longer than the haystack -- and the long ones are the shapes the old
 // scan was quadratic on (a periodic haystack, where every other offset is a
 // needle-length near miss).
-print("aaaa".last_index_of("aa"), " ", "abababa".last_index_of("aba"), " ",
+println("aaaa".last_index_of("aa"), " ", "abababa".last_index_of("aba"), " ",
       "aaaa".last_index_of("a"), " ", "ababababab".last_index_of("abab"));
-print("aaa".last_index_of(""), " ", "aaa".last_index_of("aaaa"), " ",
+println("aaa".last_index_of(""), " ", "aaa".last_index_of("aaaa"), " ",
       "aaa".count(""), " ", "aaa".replace("", "x"), " ", "abc".replace("abcd", "x"));
-print("aaaaa".count("aa"), " ", "aaaaa".replace("aa", "b"), " ",
+println("aaaaa".count("aa"), " ", "aaaaa".replace("aa", "b"), " ",
       "ababab".count("ab"), " ", "ababab".replace("ab", "-"));
-print(hay.count(needle), " ", hay.last_index_of(needle), " ",
+println(hay.count(needle), " ", hay.last_index_of(needle), " ",
       hay.count(miss), " ", hay.last_index_of(miss), " ",
       len(hay.replace(miss, "x")), " ", len(hay.replace(needle, "x")));
-print(hay.count("ab"), " ", hay.last_index_of("ab"), " ", hay.last_index_of("ba"));
+println(hay.count("ab"), " ", hay.last_index_of("ab"), " ", hay.last_index_of("ba"));

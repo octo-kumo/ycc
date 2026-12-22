@@ -19,7 +19,7 @@ def scrub(n: long) -> long { if (n == 0) { 0 } else { self(n - 1) + n } }
 def churn() -> long {
     let held: [str] = [];
     for i in 0..40 { keep(held, i); };
-    print(scrub(200));
+    println(scrub(200));
     // A cycle, then blocks of every size the lost ones had: a block the
     // collector freed would be zeroed and handed out again here.
     heap {
@@ -30,15 +30,15 @@ def churn() -> long {
             for j in 0..64 { row += pad(j + 7000); };
             reuse += row;
         };
-        if (big.length + reuse.length == 0) { print("never"); };
+        if (big.length + reuse.length == 0) { println("never"); };
     }
     let total = 0;
     foreach (s in held) { total += s.length; };
-    print(held[39]);
+    println(held[39]);
     total
 }
 
-region { print(churn()); }
+region { println(churn()); }
 
 // The collector's heap goes on after the region, and a later region reuses
 // the chunk the first one kept.
@@ -46,6 +46,6 @@ let after: [str] = [];
 for i in 0..30 { after += pad(i); };
 region {
     let t = [1, 2, 3] + [4];
-    print(t.length + after.length);
+    println(t.length + after.length);
 }
-print(after[29]);
+println(after[29]);

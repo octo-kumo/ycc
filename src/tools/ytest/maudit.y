@@ -70,13 +70,13 @@ def drive(name: str, src: str) -> [str] {
     yt.write(d + "/" + name + ".y", src);
     let c = yc.compile(yc.YCC, [], d + "/" + name + ".y", d + "/" + name, 600);
     if (c.code != 0) {
-        eputs("cannot build the audit driver:\n" + c.out);
+        eprint("cannot build the audit driver:\n" + c.out);
         return [];
     };
     let r = yc.run_bin(d + "/" + name, [], "", 3600);
     fs.remove_all(d);
     if (r.code != 0) {
-        eputs("the audit driver died (exit " + r.code as str + "): " + yt.clip(r.out, 300) + "\n");
+        eprint("the audit driver died (exit " + r.code as str + "): " + yt.clip(r.out, 300) + "\n");
         return [];
     };
     let ls = yt.lines(r.out);
@@ -134,22 +134,22 @@ def exact_source(xs: [long], mods: [long]) -> str {
     let o = ["import math;", "let xs: [long] = [" + join(xs.map((v: long) => if (v == LMIN) { "-9223372036854775807 - 1" } else { v as str }), ", ") + "];",
         "let mods: [long] = [" + join(mods.map((v: long) => v as str), ", ") + "];", "let i = 0;", "while (i < " + n + ") {"];
     foreach (f in ["isqrt", "popcount", "ctz", "clz", "next_pow2", "sign", "abs"]) {
-        o += "    print(\"" + f + "\", math." + f + "(xs[i]));";
+        o += "    println(\"" + f + "\", math." + f + "(xs[i]));";
     };
     foreach (f in ["gcd", "lcm", "min", "max"]) {
-        o += "    print(\"" + f + "\", math." + f + "(xs[i], xs[(i * 7 + 3) % " + n + "]));";
+        o += "    println(\"" + f + "\", math." + f + "(xs[i], xs[(i * 7 + 3) % " + n + "]));";
     };
     // rotl's count is reduced: the count's range has its own fixture (t321)
-    o += "    print(\"rotl\", math.rotl(xs[i], xs[(i * 7 + 3) % " + n + "] & 63));";
-    o += "    print(\"clamp3\", math.clamp(xs[i], xs[(i * 7 + 3) % " + n + "], xs[(i * 11 + 1) % " + n + "]));";
-    o += "    print(\"mul_mod\", math.mul_mod(xs[i], xs[(i * 7 + 3) % " + n + "], mods[i % " + p + "]));";
+    o += "    println(\"rotl\", math.rotl(xs[i], xs[(i * 7 + 3) % " + n + "] & 63));";
+    o += "    println(\"clamp3\", math.clamp(xs[i], xs[(i * 7 + 3) % " + n + "], xs[(i * 11 + 1) % " + n + "]));";
+    o += "    println(\"mul_mod\", math.mul_mod(xs[i], xs[(i * 7 + 3) % " + n + "], mods[i % " + p + "]));";
     o += "    i = i + 1";
     o += "};";
     o += "let j = 0;";
     o += "while (j < " + n + ") {";
-    o += "    print(\"mul_mod\", math.mul_mod(xs[j], xs[(j * 11 + 5) % " + n + "], mods[j % " + p + "]));";
-    o += "    print(\"pow_mod\", math.pow_mod(xs[j], xs[(j * 13 + 2) % " + n + "], mods[j % " + p + "]));";
-    o += "    print(\"inv_mod\", math.inv_mod(xs[j], mods[j % " + p + "]));";
+    o += "    println(\"mul_mod\", math.mul_mod(xs[j], xs[(j * 11 + 5) % " + n + "], mods[j % " + p + "]));";
+    o += "    println(\"pow_mod\", math.pow_mod(xs[j], xs[(j * 13 + 2) % " + n + "], mods[j % " + p + "]));";
+    o += "    println(\"inv_mod\", math.inv_mod(xs[j], mods[j % " + p + "]));";
     o += "    j = j + 1";
     o += "};";
     join(o, "\n") + "\n"
@@ -247,7 +247,7 @@ def r_inv_mod(a: long, m: long) -> long {
 };
 
 def panic_desync(ln: str, label: str) {
-    eputs("walk desynchronised at '" + yt.clip(ln, 24) + "' (wanted '" + label + "')\n");
+    eprint("walk desynchronised at '" + yt.clip(ln, 24) + "' (wanted '" + label + "')\n");
     exit(2);
 };
 
@@ -259,7 +259,7 @@ def main_exact(av: [str]) -> long {
     let lines = drive("exact", exact_source(xs, mods));
     let want_lines = n * 17;
     if (lines.length != want_lines) {
-        eputs("the driver printed " + lines.length as str + " lines, expected " + want_lines as str
+        eprint("the driver printed " + lines.length as str + " lines, expected " + want_lines as str
             + " -- the walk order and the driver disagree\n");
         return 2;
     };
@@ -321,13 +321,13 @@ def main_exact(av: [str]) -> long {
         // no inverse when a is a multiple of m
         if (pmod(a, m) != 0) { note("inv_mod", a as str, iv, r_inv_mod(a, m)); };
     };
-    print("  " + checked[0] as str + " answers over " + n as str + " arguments, 14 functions, against exact integers");
+    println("  " + checked[0] as str + " answers over " + n as str + " arguments, 14 functions, against exact integers");
     if (keys(first).length == 0) {
-        print("  NOTHING WRONG");
+        println("  NOTHING WRONG");
         return 0;
     };
-    print("  FAILURES:");
-    foreach (f in keys(first)) { print("    " + f.pad_right(10) + (bad[f]! as str).pad_left(6) + " failing; first: " + first[f]!); };
+    println("  FAILURES:");
+    foreach (f in keys(first)) { println("    " + f.pad_right(10) + (bad[f]! as str).pad_left(6) + " failing; first: " + first[f]!); };
     1
 };
 
@@ -358,11 +358,11 @@ def main_float(av: [str]) -> long {
     let xs = spread(n);
     let o = ["import math;", "let xs: [long] = [" + join(xs.map((x: float) => math.fbits(x) as str), ", ") + "];",
         "foreach (b in xs) {", "    let x = math.bitsf(b);"];
-    foreach (f in FLOAT_FNS) { o += "    print(math.fbits(math." + f + "(x)));"; };
+    foreach (f in FLOAT_FNS) { o += "    println(math.fbits(math." + f + "(x)));"; };
     o += "};";
     let lines = drive("float", join(o, "\n") + "\n");
     if (lines.length != xs.length * FLOAT_FNS.length) {
-        eputs("the driver printed " + lines.length as str + " lines, expected "
+        eprint("the driver printed " + lines.length as str + " lines, expected "
             + (xs.length * FLOAT_FNS.length) as str + "\n");
         return 2;
     };
@@ -385,25 +385,25 @@ def main_float(av: [str]) -> long {
             i += 1;
         };
     };
-    print("  " + xs.length as str + " arguments x " + FLOAT_FNS.length as str
+    println("  " + xs.length as str + " arguments x " + FLOAT_FNS.length as str
         + " functions, uniform in the decades, against mref.y (correctly rounded)");
-    print("  function    over 1   worst ulp");
+    println("  function    over 1   worst ulp");
     let bad = false;
     let i = 0;
     while (i < FLOAT_FNS.length) {
-        print("  " + FLOAT_FNS[i].pad_right(8) + (over[i] as str).pad_left(10) + (worst[i] as str).pad_left(12));
+        println("  " + FLOAT_FNS[i].pad_right(8) + (over[i] as str).pad_left(10) + (worst[i] as str).pad_left(12));
         if (over[i] > 0) { bad = true; };
         i += 1;
     };
-    print("  sin, cos, tan: skipped, the reduction has no sharp limit (t320); sinh, cosh: past their exponential (t319)");
+    println("  sin, cos, tan: skipped, the reduction has no sharp limit (t320); sinh, cosh: past their exponential (t319)");
     if (!bad) {
-        print("\n  NOTHING OVER 1 ULP");
+        println("\n  NOTHING OVER 1 ULP");
         return 0;
     };
-    print("\n  WORST PER FUNCTION:");
+    println("\n  WORST PER FUNCTION:");
     i = 0;
     while (i < FLOAT_FNS.length) {
-        if (over[i] > 0) { print("    " + FLOAT_FNS[i] + " " + worst[i] as str + " ulp at " + at[i]); };
+        if (over[i] > 0) { println("    " + FLOAT_FNS[i] + " " + worst[i] as str + " ulp at " + at[i]); };
         i += 1;
     };
     1
@@ -448,14 +448,14 @@ def main_edges(av: [str]) -> long {
     };
     o += "    else { x }";
     o += "};";
-    o += "for k in 0.." + EDGE_FNS.length as str + " { foreach (b in args) { print(math.fbits(apply(k, math.bitsf(b)))); }; };";
+    o += "for k in 0.." + EDGE_FNS.length as str + " { foreach (b in args) { println(math.fbits(apply(k, math.bitsf(b)))); }; };";
     let lines = drive("edges", join(o, "\n") + "\n");
     if (lines.length != EDGE_FNS.length * args.length) {
-        eputs("the sweep printed " + lines.length as str + " lines, expected " + (EDGE_FNS.length * args.length) as str + "\n");
+        eprint("the sweep printed " + lines.length as str + " lines, expected " + (EDGE_FNS.length * args.length) as str + "\n");
         return 2;
     };
-    print("fn          worst  at argument");
-    print("-".repeat(60));
+    println("fn          worst  at argument");
+    println("-".repeat(60));
     let findings: [str] = [];
     let at = 0;
     foreach (f in EDGE_FNS) {
@@ -479,16 +479,16 @@ def main_edges(av: [str]) -> long {
         };
         let extra = if (degraded > 0) { "   (" + degraded_over as str + "/" + degraded as str + " arguments past 1e8 over 1 ulp)" } else { "" };
         let ws = if (worst >= 4611686018427387904) { "inf" } else { worst as str };
-        print(f.pad_right(8) + ws.pad_left(9) + "  " + wname + extra);
+        println(f.pad_right(8) + ws.pad_left(9) + "  " + wname + extra);
         if (worst > 1) { findings += f + " " + ws + " ulp at " + wname; };
     };
-    print("-".repeat(60));
+    println("-".repeat(60));
     if (findings.length == 0) {
-        print("every function within 1 ulp of the correctly rounded answer at every edge");
+        println("every function within 1 ulp of the correctly rounded answer at every edge");
         return 0;
     };
-    print("OVER 1 ULP:");
-    foreach (s in findings) { print("  " + s); };
+    println("OVER 1 ULP:");
+    foreach (s in findings) { println("  " + s); };
     1
 };
 

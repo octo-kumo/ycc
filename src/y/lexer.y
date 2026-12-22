@@ -5,7 +5,7 @@ import vocabulary from "./lex_words.y";
 
 
 
-type Tok = { t: long, v: str, line: long, col: long, off: long, end: long };
+type Tok = { t: long, v: str, line: long, col: long, off: long, end: long, newline: bool };
 type Cursor = { s: str, p: long };
 
 // A decimal digit. (The old name, isdigit, hid that this is not the
@@ -432,11 +432,7 @@ def lex_fstring(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool
             let j = 0;
             while (j + 1 < len(sub)) {
                 let tk = sub[j];
-                if (tk.line == 1) {
-                    toks += mktok(tk.t, tk.v, bl, bc + tk.col, 0, 0);
-                } else {
-                    toks += mktok(tk.t, tk.v, bl + tk.line - 1, tk.col, 0, 0);
-                };
+                toks += { ...tk, line: bl + tk.line - 1, col: tk.line == 1 ? bc + tk.col : tk.col, off: 0, end: 0 };
                 j++;
             };
             toks += mktok(K.punct, ",", bl, bc, 0, 0);
@@ -461,7 +457,7 @@ def lex_fstring(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool
 };
 
 def mktok(t: long, v: str, line: long, col: long, off: long, end: long) -> Tok {
-    { t: t, v: v, line: line, col: col, off: off, end: end }
+    { t: t, v: v, line: line, col: col, off: off, end: end, newline: false }
 };
 
 // Value of a single hex digit char (0-15), or -1 if not a hex digit.
@@ -549,7 +545,11 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
     let n = len(src);
     let line = 1;
     let col = 1;
+    // Only a break between tokens counts. A multiline literal can end
+    // on the same line as the next token, and comments can span lines.
+    let previous_end = line;
     while (i < n) {
+        let before = len(toks);
         let c = src[i];
         if (is_blank_byte(c)) {
             if (c == '\n') { line++; col = 1; }
@@ -900,6 +900,10 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                 i++;
                 col++;
             };
+        };
+        if (len(toks) > before) {
+            if (toks[before].line > previous_end) { toks[before].newline = true; };
+            previous_end = line;
         };
     };
     toks += mktok(K.eof, "", line, col, i, i);

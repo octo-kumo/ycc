@@ -137,7 +137,7 @@ def build(ycc: str, out: str) -> str {
             args += name;
         } else if (!fs.exists(src)) {
             if (has_flag(m, "optional")) {
-                eputs("os: skipping " + m.dest + " (no " + src + ")\n");
+                eprint("os: skipping " + m.dest + " (no " + src + ")\n");
             } else {
                 e = "manifest: " + m.dest + ": no " + src;
             };
@@ -374,10 +374,10 @@ def main_build(av: [str]) -> long {
     let out = if (av.length > 1) { av[1] } else { yt.env("OSOUT", "os/build") };
     let e = build(ycc, yc.abs_path(out));
     if (e != "") {
-        eputs("os: " + e);
+        eprint("os: " + e);
         return 1;
     };
-    print("os: built " + out + "/os.img (" + yt.size(yc.abs_path(out) + "/os.img") as str + " bytes) and " + out
+    println("os: built " + out + "/os.img (" + yt.size(yc.abs_path(out) + "/os.img") as str + " bytes) and " + out
         + "/os.fs (" + yt.size(yc.abs_path(out) + "/os.fs") as str + " bytes)");
     0
 };
@@ -425,7 +425,7 @@ def main_session(av: [str]) -> long {
         i += 1;
     };
     let ok = [false];
-    puts(session(img, fsimg, cmds, secs, ok, ""));
+    print(session(img, fsimg, cmds, secs, ok, ""));
     if (ok[0]) { 0 } else { 1 }
 };
 

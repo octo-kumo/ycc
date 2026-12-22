@@ -7,13 +7,13 @@ import img;
 
 let w = gui.open("ytest gui x11", 320, 200);
 if (w == none) {
-    print("no window");
+    println("no window");
     exit(1);
 };
 let win = w!;
-print(gui.backend_name(gui.backend(win)));
-print(win.x11 != none && win.win32 == none);
-print(win.width, "x", win.height);
+println(gui.backend_name(gui.backend(win)));
+println(win.x11 != none && win.win32 == none);
+println(win.width, "x", win.height);
 
 // A window manager may still be reparenting the client after MapWindow.
 let exposed = false;
@@ -32,7 +32,7 @@ while (y < 200) {
     y += 1;
 };
 gui.present(win);
-print(gui.verify_present(win));
+println(gui.verify_present(win));
 
 // a partial update
 let patch = img.new_image(5, 4);
@@ -42,7 +42,7 @@ gui.text(win, 3, 3, "Hello, X11", 0xffffff, 0x000000);
 gui.cell(win, 6, 6, 0x2580, 0xff0000, 0x00ff00);
 gui.present(win);
 let rb = gui.read_back(win);
-print(rb != none && gui.checksum_of(rb!, 320 * 200) == gui.checksum(win));
+println(rb != none && gui.checksum_of(rb!, 320 * 200) == gui.checksum(win));
 
 let i = 0;
 while (i < 5) {
@@ -50,7 +50,7 @@ while (i < 5) {
     gui.wait(win, 10);
     i += 1;
 };
-print(win.alive);
+println(win.alive);
 
 gui.resize(win, 400, 240);
 let got = false;
@@ -62,10 +62,10 @@ while (i < 100 && !got) {
     gui.wait(win, 20);
     i += 1;
 };
-print(got, " ", win.width, "x", win.height);
+println(got, " ", win.width, "x", win.height);
 gui.clear(win, 0x336699);
 gui.present(win);
-print(gui.verify_present(win));
+println(gui.verify_present(win));
 gui.set_title(win, "renamed");
 gui.close(win);
-print(win.alive);
+println(win.alive);

@@ -1975,7 +1975,7 @@ def heap_context(node: Node, got: Type, want: Type) -> void {
 
 def output_alloc(name: str, t: Type) -> bool {
     let k = unfold(t).k;
-    k != K.tstr && k != K.tbool && !(name == "print" && (k == K.tlong || k == K.tbyte || k == K.tfunc || (k == K.tint && !unsigned_word(t))))
+    k != K.tstr && k != K.tbool && !(name == "println" && (k == K.tlong || k == K.tbyte || k == K.tfunc || (k == K.tint && !unsigned_word(t))))
 };
 
 // A label points to the declared parameter type, not the supplied value.
@@ -2160,6 +2160,13 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
                     // the empty option (type from context via unification)
                     tc_res(type_node({ k: K.topt, of: t_free() }), st)
                 } else {
+                    let sm = str_method(id.v);
+                    if sm.fn != "" && !sm.last {
+                        let member = string_member(st, id.v, sm);
+                        let chosen: Node = { ...id, v: member.name };
+                        lower_site(node, chosen);
+                        return tc_res(lookup(member.st.bindings, member.name).typ, member.st)
+                    }
                     st = fail(st, "undefined variable '" + id.v + "'", id.line, id.col);
                     tc_res(t_unk(), st)
                 }
@@ -3870,19 +3877,37 @@ def os_call_names() -> [str] {
         "y_os_gui_sym", "y_os_gui_call", "y_os_gui_wndproc", "y_os_host_sym", "y_os_host_call"]
 };
 
+// When structurally equal receivers share a method name, prefer the
+// declaration on the named type. A structural match remains usable.
+def receiver_cost(name: str, receiver: Type, got: Type) -> long {
+    if parser.method_key(name) == "" { return 0 }
+    type_identity(receiver) == type_identity(got) ? 0 : 1
+}
+
+def callback_cost(name: str, args: [Type], inputs: [Type]) -> long {
+    if name.contains("$candidate") { return 2 }
+    len(args) == 0 ? 0 : receiver_cost(name, args[0], inputs[0])
+}
+
 // Resolve a group to a single ordinary function before escape analysis.
 // A function value needs an exact signature: no implicit adapter closure.
 def overload_value(st: TcSt, node: Node, want: Type, names: [str]) -> TcRes {
     let id = node as Leaf;
     let found = "";
+    let best = -1;
+    let tie = false;
     for name in names {
         let ft = lookup(st.bindings, name).typ;
         if ft.k != K.tfunc || !teq(ft, want) { continue }
-        if found != "" {
-            if !found.contains("$candidate") && name.contains("$candidate") { continue }
-            return tc_res(t_unk(), fail(st, "ambiguous overload of '" + disp(id.v) + "'", id.line, id.col))
-        }
-        found = name
+        let score = callback_cost(name, fn_args(ft), fn_args(want));
+        if best < 0 || score < best {
+            found = name;
+            best = score;
+            tie = false
+        } else if score == best { tie = true }
+    }
+    if tie {
+        return tc_res(t_unk(), fail(st, "ambiguous overload of '" + disp(id.v) + "'", id.line, id.col))
     }
     if found == "" {
         return tc_res(t_unk(), fail(st, "no overload of '" + disp(id.v) + "' matches " + tstr(want), id.line, id.col))
@@ -3900,6 +3925,7 @@ def overload_rank(call: Call, actual: [Type], ft: TFunc, sig: Dfl) -> long {
     if len(actual) > len(ft.args) { return -1 }
     let used: [long] = [];
     let cost = len(ft.args) - len(actual);
+    let receiver = 0;
     for i in 0..len(actual) {
         let j = i;
         if len(call.names) > i && call.names[i] != "" {
@@ -3912,6 +3938,7 @@ def overload_rank(call: Call, actual: [Type], ft: TFunc, sig: Dfl) -> long {
         let want = ft.args[j];
         if j < len(sig.vals) && sig.vals[j].k == K.optarg { want = (want as TOf).of }
         let got = actual[i];
+        if j == 0 { receiver = receiver_cost(sig.name, want, got) }
         if got.k == K.tnone {
             if want.k != K.tfunc { return -1 }
         } else if !teq(got, want) {
@@ -3924,7 +3951,7 @@ def overload_rank(call: Call, actual: [Type], ft: TFunc, sig: Dfl) -> long {
     for i in 0..len(ft.args) {
         if !(i in used) && (i >= len(sig.vals) || sig.vals[i].k == K.void) { return -1 }
     }
-    cost
+    cost * 2 + receiver
 }
 
 def overload_call(st: TcSt, call: Call, original: Node, names: [str]) -> TcRes {
@@ -4050,19 +4077,20 @@ def typeof_closure_want(st: TcSt, node: Node, ptypes: [Type]) -> TcRes {
             let found: Type = { k: K.tnone };
             let choices = argbind.alternatives(name);
             let selected = "";
+            let best = -1;
             let tie = false;
             for member in choices {
                 let ft = lookup(st.bindings, member).typ;
                 if ft.k != K.tfunc { continue }
                 let args = (ft as TFunc).args;
                 if len(args) > len(ptypes) || !args.all((t, i) => teq(ptypes[i], t)) { continue }
-                if selected != "" {
-                    if selected.contains("$candidate") == member.contains("$candidate") { tie = true; continue }
-                    if member.contains("$candidate") { continue }
-                }
-                found = ft;
-                selected = member;
-                tie = false
+                let score = callback_cost(member, args, ptypes);
+                if best < 0 || score < best {
+                    found = ft;
+                    selected = member;
+                    best = score;
+                    tie = false
+                } else if score == best { tie = true }
             }
             if tie {
                 return tc_res(t_unk(), fail(st, "ambiguous overload of '" + disp(name) + "'", node.line, node.col))
@@ -4250,30 +4278,43 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
     }
 };
 
-// The prelude and std.math share numeric overloads. Declare only the
-// selected implementations, with their actual ABI and escape effects.
-let numeric_decls: [Node] = [];
+// Declare only the selected builtin implementations. Direct intrinsic
+// calls retain their own lowering and diagnostics.
+let builtin_decls: [Node] = [];
 let numeric_imports: {str => str} = {};
-def numeric_definitions() -> [Node] { numeric_decls }
+def builtin_definitions() -> [Node] { builtin_decls }
 def numeric_name(name: str) -> str {
     if numeric_arity(name) != 0 { return name }
     if len(numeric_imports) > 0 { return numeric_imports[name] ?? "" }
     ""
 }
-def numeric_member(st: TcSt, op: str, t: Type) -> { st: TcSt, name: str } {
+type BuiltinMember = { st: TcSt, name: str }
+def numeric_member(st: TcSt, op: str, t: Type) -> BuiltinMember {
     let prefix = "y_num_";
     if unsigned_word(t) { prefix = "y_num_u" }
     else if t.k == K.tfloat { prefix = "y_num_f" }
     else if t.k == K.tbigint { prefix = "y_bigint_" }
-    let label = prefix + op;
-    let name = "$numeric_" + label;
-    if lookup(st.bindings, name).kind != "" { return { st, name } }
     let args: [Type] = [];
+    for i in 0..numeric_arity(op) { args += t }
+    builtin_member(st, "$numeric_" + prefix + op, prefix + op, args, t)
+}
+
+// As values these intrinsics use their full, fixed signatures, including
+// the offset on searches. join has a polymorphic array parameter.
+def string_member(st: TcSt, key: str, sm: StrMethod) -> BuiltinMember {
+    let label = sm.fn.starts_with("y_") ? sm.fn : "y_str_" + sm.fn;
+    if sm.fn == "bytes" { label = "y_str_to_bytes" }
+    else if sm.fn == "index_of" { label = "y_str_index" }
+    else if sm.fn == "last_index_of" { label = "y_str_lastidx" }
+    let args: [Type] = [{ k: K.tstr }];
+    args += sm.params;
+    builtin_member(st, key + "$string", label, args, sm.ret)
+}
+
+def builtin_member(st: TcSt, name: str, label: str, args: [Type], t: Type) -> BuiltinMember {
+    if lookup(st.bindings, name).kind != "" { return { st, name } }
     let params: [str] = [];
-    for i in 0..numeric_arity(op) {
-        args += t;
-        params += name + "$p" + i as str
-    }
+    for i in 0..len(args) { params += name + "$p" + i as str }
     let body: [Node] = [];
     let kind = "native";
     if label == "y_num_uabs" {
@@ -4285,7 +4326,7 @@ def numeric_member(st: TcSt, op: str, t: Type) -> { st: TcSt, name: str } {
     }
     let fn: Func = { k: K.func, params, ptypes: args, ret: t, defs: [], ppos: [], arrow: false,
         label, body: { k: K.block, stmts: body, line: 0, col: 0 }, line: 0, col: 0 };
-    numeric_decls += { k: K.decl, kind, name, typ: { k: K.tnone }, v: fn, nline: 0, ncol: 0, line: 0, col: 0 };
+    builtin_decls += { k: K.decl, kind, name, typ: { k: K.tnone }, v: fn, nline: 0, ncol: 0, line: 0, col: 0 };
     let ft: Type = { k: K.tfunc, args, ret: t };
     { st: st_bind(st, name, ft, "func", -1, -1), name }
 }
@@ -4598,9 +4639,9 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
         if op != "" { return typeof_numeric(st, node, original, op, numeric_arity(op)) }
         if (name == "#fmt") {
             typeof_fmt(st, node)
-        } else if (name == "print") {
+        } else if (parser.output_name(name)) {
             if (len(node.args) != 1) {
-                st = fail(st, "print takes exactly 1 argument", node.line, node.col);
+                st = fail(st, name + " takes at least 1 argument", node.line, node.col);
                 tc_res(type_node({ k: K.tvoid }), st)
             } else {
                 let r = typeof_expr(st, cargs[0]);
@@ -4608,7 +4649,7 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                 if (formattable(r.typ) || r.typ.k == K.tfunc) {
                     tc_res(type_node({ k: K.tvoid }), st)
                 } else {
-                    st = fail(st, "print supports long/bool/float/bigint/str/array/record/map/option, got " + tstr(r.typ), node.line, node.col);
+                    st = fail(st, name + " supports long/bool/float/bigint/str/array/record/map/option, got " + tstr(r.typ), node.line, node.col);
                     tc_res(type_node({ k: K.tvoid }), st)
                 }
             }
@@ -4847,36 +4888,6 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                 st = expect_type(st, r1.typ, { k: K.tstr }, "join delimiter", node.line, node.col);
                 tc_res(type_node({ k: K.tstr }), st)
             }
-        } else if (name == "eputs") {
-            // eputs(v) -> void: like puts, but to stderr (fd 2), so
-            // diagnostics never mix into program stdout or `-S` output.
-            if (len(cargs) != 1) {
-                st = fail(st, "eputs takes exactly 1 argument", node.line, node.col);
-                tc_res(type_node({ k: K.tvoid }), st)
-            } else {
-                let r = typeof_expr(st, cargs[0]);
-                st = r.st;
-                if (r.typ.k == K.tlong || r.typ.k == K.tbool || r.typ.k == K.tstr || r.typ.k == K.tfloat || r.typ.k == K.tunk) {
-                    tc_res(type_node({ k: K.tvoid }), st)
-                } else {
-                    st = fail(st, "eputs supports long/bool/str, got " + tstr(r.typ), node.line, node.col);
-                    tc_res(type_node({ k: K.tvoid }), st)
-                }
-            }
-        } else if (name == "puts") {
-            if (len(cargs) != 1) {
-                st = fail(st, "puts takes exactly 1 argument", node.line, node.col);
-                tc_res(type_node({ k: K.tvoid }), st)
-            } else {
-                let r = typeof_expr(st, cargs[0]);
-                st = r.st;
-                if (r.typ.k == K.tlong || r.typ.k == K.tbool || r.typ.k == K.tstr || r.typ.k == K.tfloat || r.typ.k == K.tunk) {
-                    tc_res(type_node({ k: K.tvoid }), st)
-                } else {
-                    st = fail(st, "puts supports long/bool/str, got " + tstr(r.typ), node.line, node.col);
-                    tc_res(type_node({ k: K.tvoid }), st)
-                }
-            }
         } else if (name == "from_bytes") {
             // from_bytes(b) -> str: the inverse of bytes(). A fixed
             // [byte; N] has the same {len, cap, data} header, so it is
@@ -5017,6 +5028,20 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
             } else {
                 let got = lookup(st.bindings, name);
                 if (got.kind == "") {
+                    // Existing free functions and intrinsics have priority.
+                    let sm = str_method(name);
+                    if sm.fn != "" && !sm.last {
+                        let member = string_member(st, id.v, sm);
+                        let target: Node = { ...id, v: member.name };
+                        let args = cargs[:];
+                        if len(args) == sm.nreq + 1 && sm.nreq < len(sm.params) {
+                            let k = sm.params[sm.nreq].k == K.tlong ? K.num : K.str;
+                            args += { k, v: sm.dflt, line: node.line, col: node.col }
+                        }
+                        let call: Call = { ...node, callee: target, args };
+                        lower_site(original, call);
+                        return typeof_call_go(member.st, call, call)
+                    }
                     fterr = "undefined function '" + disp(name) + "'";
                     if (name == "substr") {
                         fterr += " (slice instead: s[start:end])";
@@ -5892,7 +5917,7 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
         tch_ix = parser.nameix_new(2);
         tch_typs = [];
     };
-    numeric_decls = [];
+    builtin_decls = [];
     numeric_imports = {};
     tc_saw_region = false;
     // the inferred-return table is made when first written (inf_reset)
@@ -5942,7 +5967,9 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
     // The intrinsics and the externs below have no position: the first two are the
     // language's own, the rest are names the program links against from another
     // unit. -1 is the honest answer and no consumer may read it as line 1.
-    st = st_bind(st, "print", print_type, "intrinsic", 0 - 1, 0 - 1);
+    for name in ["print", "println", "eprint", "eprintln"] {
+        st = st_bind(st, name, print_type, "intrinsic", -1, -1);
+    }
     st = st_bind(st, "syscall", type_node({ k: K.tlong }), "intrinsic", 0 - 1, 0 - 1);
     // (name: str, args...) -> long. The binding exists only so `os_call` reads
     // as defined when it appears as a value; typeof_call matches it by name and
@@ -6075,7 +6102,7 @@ def def_sig(name: str, func: Func) -> Field {
     { name: name, opt: false, typ: type_node({ k: K.tfunc, args: args, ret: ret }) }
 };
 
-export { numeric_definitions, is_num_kind, nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, ptr_math_kind, bind_type, bind_kind,
+export { builtin_definitions, is_num_kind, nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, ptr_math_kind, bind_type, bind_kind,
     saw_region, pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype,
     pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, filter_result,
     os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member,

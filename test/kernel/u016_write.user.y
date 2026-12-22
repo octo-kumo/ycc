@@ -17,4 +17,4 @@ let k = 0;
 while (k < 32) { buf += 0; k = k + 1; };
 let n = syscall(0, f, ptr_addr(&buf[0]), 12);
 let t = from_bytes(buf);
-print("write f=" + f as str + " nw=" + nw as str + " lseek=" + sk as str + " n=" + n as str + " text=" + t + "|\n");
+println("write f=" + f as str + " nw=" + nw as str + " lseek=" + sk as str + " n=" + n as str + " text=" + t + "|\n");

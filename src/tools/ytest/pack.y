@@ -247,6 +247,7 @@ def stats(path: str, ok: [bool]) -> str {
             if (count <= 0 || count > body.length / 4) { return "bad pack: invalid token count in " + name; };
             for i in 0..count {
                 num(body, "token tag");
+                if (vnum >= 15) { num(body, "token newline"); };
                 nstr(body);
             };
             if (BAD != "" || P != body.length) { return "bad pack: invalid token stream in " + name; };
@@ -330,22 +331,22 @@ def main(av: [str]) -> long {
         BAD = "";
         let stored: [long] = [0];
         let pack = payload_of(yt.bytes_of(av[1]), stored);
-        if (BAD != "") { eputs("bad pack: " + BAD); return 1; };
+        if (BAD != "") { eprint("bad pack: " + BAD); return 1; };
         let f = yt.tmp("payload");
         fs.write(f, pack);
         let g = yt.num(yt.sh("gzip -9 -c " + yt.q(f) + " | wc -c").out.trim(), 1);
         let x = yt.num(yt.sh("xz -9 -c " + yt.q(f) + " | wc -c").out.trim(), 1);
-        print("stored " + stored[0] as str);
-        print("payload " + pack.length as str + "  gzip -9 " + g as str + "  xz -9 " + x as str);
+        println("stored " + stored[0] as str);
+        println("payload " + pack.length as str + "  gzip -9 " + g as str + "  xz -9 " + x as str);
         return 0;
     };
     if (av.length != 1) {
-        eputs("usage: ytest pack-stats [--target] PACK-FILE");
+        eprint("usage: ytest pack-stats [--target] PACK-FILE");
         return 2;
     };
     let ok = [false];
     let s = stats(av[0], ok);
-    if (ok[0]) { puts(s); 0 } else { eputs(s); 1 }
+    if (ok[0]) { print(s); 0 } else { eprint(s); 1 }
 };
 
 export { stats, lz_decode, units_compressed, dec, main };

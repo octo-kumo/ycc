@@ -2,14 +2,14 @@ import lexer from "../../../src/y/lexer.y";
 import parser from "../../../src/y/parser.y";
 
 let src = "def add(a: long, b: long) { a + b }; print(add(3, 4 * 2));";
-print("tokenizing...");
+println("tokenizing...");
 let toks = lexer.tokenize(src);
-print("tokens = " + len(toks) as str);
+println("tokens = " + len(toks) as str);
 let i = 0;
 while (i < len(toks)) {
-    print(i as str + ": " + toks[i].t + " = " + toks[i].v);
+    println(i as str + ": " + toks[i].t + " = " + toks[i].v);
     i = i + 1;
 };
-print("parsing...");
+println("parsing...");
 let ast = parser.parse_program(toks);
-print("parsed, kind = " + ast.k);
+println("parsed, kind = " + ast.k);

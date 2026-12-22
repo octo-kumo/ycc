@@ -7,13 +7,13 @@
 // writes no other cell and holds no raw text -- and this program prints both
 // lines because the call in the unread initializer still runs.
 def side_effect() -> long {
-    print("the unread initializer ran");
+    println("the unread initializer ran");
     7
 };
 const UNREAD: long = side_effect();
 const UNREAD_TABLE: [long; 3] = [side_effect(), side_effect(), side_effect()];
 def main() -> long {
-    print("main ran");
+    println("main ran");
     0
 };
 exit(main());

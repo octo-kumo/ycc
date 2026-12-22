@@ -23,7 +23,7 @@ def driver() {
     let dir = yt.tmp_dir("arm-driver");
     let src = dir + "/probe.y";
     let bin = dir + "/probe";
-    yt.write(src, "puts(\"aarch64\\n\");\n");
+    yt.write(src, "print(\"aarch64\\n\");\n");
     foreach (flags in [["--target=linux", "--arch=aarch64"], ["--target", "linux", "--arch", "aarch64", "-g"]]) {
         let c = yc.compile(yc.YCC, flags, src, bin, 30);
         yt.check("AArch64 driver accepts target", c.code == 0, yt.clip(c.out, 200));
@@ -50,7 +50,7 @@ def driver() {
     fs.make_dirs(dir + "/dep");
     yt.write(dir + "/dep/y.toml", "[package]\nname = \"dep\"\nlib = \"lib.y\"\n");
     yt.write(dir + "/dep/lib.y", "def answer() -> long { 42 };\ndef arm_pid() -> bool { syscall(172) > 0 };\n");
-    yt.write(dir + "/main.y", "import dep;\nprint(dep.answer(), \" \" , dep.arm_pid());\n");
+    yt.write(dir + "/main.y", "import dep;\nprintln(dep.answer(), \" \" , dep.arm_pid());\n");
     yt.write(dir + "/y.toml", "[package]\nname = \"probe\"\n[bin]\nprobe = \"main.y\"\n[dependencies]\ndep = { path = \"dep\" }\n");
     foreach (target in ["linux", "linux-aarch64"]) {
         let tflags = if (target == "linux-aarch64") { ["--target=linux", "--arch=aarch64"] } else { ["--target=linux"] };
@@ -75,7 +75,7 @@ def driver() {
 def packing() {
     let dir = yt.tmp_dir("arm-pack");
     let src = dir + "/probe.y";
-    yt.write(src, "import env;\nlet a = argv(); print(a[1], \":\", env.get(\"Y_ARM_PACK\")!); exit(7);\n");
+    yt.write(src, "import env;\nlet a = argv(); println(a[1], \":\", env.get(\"Y_ARM_PACK\")!); exit(7);\n");
     let plain = dir + "/plain";
     let c = yc.compile(yc.YCC, ["--target=linux", "--arch=aarch64"], src, plain, 30);
     yt.check("pack payload compiles", c.code == 0, c.out);
@@ -102,7 +102,7 @@ def sealed_keys() {
     let key = dir + "/key";
     let secret = "0123456789abcdef";
     yt.write(key, secret);
-    yt.write(src, "def add(a: long, b: long) -> long { a + b }; print(add(2, 3), \"ARM_SEAL_MARKER_0123456789\");\n");
+    yt.write(src, "def add(a: long, b: long) -> long { a + b }; println(add(2, 3), \"ARM_SEAL_MARKER_0123456789\");\n");
     foreach (fd in [false, true]) {
         let flags = ["--target=linux", "--arch=aarch64", "--ob-key=" + key, "--ob-seed=9", "--ob-report"];
         if (fd) { flags += "--ob-key-fd=0"; };
@@ -144,7 +144,7 @@ def hosted() {
     let empty = dir + "/empty";
     fs.make_dirs(empty);
     let src = dir + "/probe.y";
-    yt.write(src, "import fs;\n#{ \"let answer = 42; print(answer, \\\" \\\", fs.is_file(\\\"missing\\\"));\" }#\n");
+    yt.write(src, "import fs;\n#{ \"let answer = 42; println(answer, \\\" \\\", fs.is_file(\\\"missing\\\"));\" }#\n");
     foreach (target in ["aarch64", "linux"]) {
         let tflags = if (target == "aarch64") { ["--target=linux", "--arch=aarch64"] } else { ["--target=linux"] };
         let cmd = yt.cmd([emulator(), cc, "--gc=auto"] + tflags + [src, "-o", dir + "/probe"]);

@@ -77,55 +77,55 @@ def word_at_col(ch: long) -> str {
     if (h == none) { "none" } else { (h!).name }
 }
 
-print("-- the word under the cursor");
-print("col 4 " + word_at_col(4));
-print("col 9 (just past the last letter) " + word_at_col(9));
-print("col 10 (past the word) " + word_at_col(10));
+println("-- the word under the cursor");
+println("col 4 " + word_at_col(4));
+println("col 9 (just past the last letter) " + word_at_col(9));
+println("col 10 (past the word) " + word_at_col(10));
 // A keyword is not a name to resolve, even though it is a word.
 let kw = nav.ident_at(SPS, SRC, here_off(0, 0));
-print("on the `def` keyword " + (if (kw == none) { "none" } else { (kw!).name }));
+println("on the `def` keyword " + (if (kw == none) { "none" } else { (kw!).name }));
 
 // Line numbers below are the ones LINES above gives: 9 is `print(shared);`,
 // 10 its `let shared`, 11 the `shared` after it, 14 `later()`, 17 the top-level
 // `print(target());`.
-print("-- plain resolution");
-print("target used at top level (17:7) -> " + at("target", 17, 7));
-print("shared inside shadow (6:5) -> " + at("shared", 6, 5));
-print("shared ABOVE its own let (9:11) -> " + at("shared", 9, 11));
-print("shared BELOW its own let (11:5) -> " + at("shared", 11, 5));
-print("later above its own def (14:5) -> " + at("later", 14, 5));
+println("-- plain resolution");
+println("target used at top level (17:7) -> " + at("target", 17, 7));
+println("shared inside shadow (6:5) -> " + at("shared", 6, 5));
+println("shared ABOVE its own let (9:11) -> " + at("shared", 9, 11));
+println("shared BELOW its own let (11:5) -> " + at("shared", 11, 5));
+println("later above its own def (14:5) -> " + at("later", 14, 5));
 
-print("-- shadowing: innermost wins");
-print("dup from top level (17:7) -> " + at("dup", 17, 7));
+println("-- shadowing: innermost wins");
+println("dup from top level (17:7) -> " + at("dup", 17, 7));
 // Asked AT the first of two same-depth declarations and answered with the
 // second: that is the compiler's own rule for a repeated top-level def
 // (the last wins), so a jump must land on the one that survived.
-print("dup asked at the FIRST dup (3:4) -> " + at("dup", 3, 4));
+println("dup asked at the FIRST dup (3:4) -> " + at("dup", 3, 4));
 
-print("-- a name from inside a block is not visible before the block");
-print("inner `shared`, asked from line 0 (before shadow opens) -> " + at("shared", 0, 0));
-print("`later`, asked from inside uses_before_def (13:5) -> " + at("later", 13, 5));
-print("zzz, never declared -> " + at("zzz", 0, 0));
+println("-- a name from inside a block is not visible before the block");
+println("inner `shared`, asked from line 0 (before shadow opens) -> " + at("shared", 0, 0));
+println("`later`, asked from inside uses_before_def (13:5) -> " + at("later", 13, 5));
+println("zzz, never declared -> " + at("zzz", 0, 0));
 
-print("-- what completion offers");
+println("-- what completion offers");
 // Names visible inside shadow() at line 6: the two top-level defs it can see,
 // `shared` (once, not twice), and nothing from uses_before_let, which has not
 // been entered yet.
 let here = nav.visible(IDX, 6, 5);
 let names: [str] = [];
 foreach (d in here) { names += d.name; };
-print("inside shadow(): " + ", ".join(names));
+println("inside shadow(): " + ", ".join(names));
 // The prefix filter.
 let pre = nav.with_prefix(here, "sh");
 let pnames: [str] = [];
 foreach (d in pre) { pnames += d.name; };
-print("  with prefix sh: " + ", ".join(pnames));
+println("  with prefix sh: " + ", ".join(pnames));
 // Inside uses_before_let at line 11, its own `shared` has been declared, so the
 // representative kept for the name is that one rather than the top-level `let`.
 let there = nav.visible(IDX, 11, 5);
 let tnames: [str] = [];
 foreach (d in there) { tnames += d.name; };
-print("inside uses_before_let(): " + ", ".join(tnames));
+println("inside uses_before_let(): " + ", ".join(tnames));
 
 // WHICH declaration stands for a name matters as much as the name being in the
 // list: the detail and the doc shown beside a completion item come from the
@@ -141,11 +141,11 @@ def repr_at(ds: [IdxDecl], name: str) -> str {
     };
     out
 }
-print("  `shared` inside shadow() -> " + repr_at(here, "shared") + " (its own)");
-print("  `shared` at 9:11, above the inner let -> " + repr_at(nav.visible(IDX, 9, 11), "shared") + " (the top-level one)");
-print("  `shared` at 11:5, below the inner let -> " + repr_at(nav.visible(IDX, 11, 5), "shared") + " (the inner one)");
+println("  `shared` inside shadow() -> " + repr_at(here, "shared") + " (its own)");
+println("  `shared` at 9:11, above the inner let -> " + repr_at(nav.visible(IDX, 9, 11), "shared") + " (the top-level one)");
+println("  `shared` at 11:5, below the inner let -> " + repr_at(nav.visible(IDX, 11, 5), "shared") + " (the inner one)");
 
-print("-- every visible name resolves back to itself");
+println("-- every visible name resolves back to itself");
 // The round trip that matters for completion: a name offered at a point must be
 // the name a jump from that point lands on. One that is not would mean the list
 // and the lookup disagree.
@@ -155,14 +155,14 @@ foreach (d in here) {
     if (got == none) { bad = bad + 1; }
     else {
         let g: IdxDecl = got!;
-        if (g.line != d.line || g.ch != d.ch) { bad = bad + 1; print("  MISMATCH " + d.name); };
+        if (g.line != d.line || g.ch != d.ch) { bad = bad + 1; println("  MISMATCH " + d.name); };
     };
 };
-print("round trip: " + bad as str + " mismatches");
+println("round trip: " + bad as str + " mismatches");
 
 let imports = scope.index_src("import std.math as M;\nimport { gcd as common, isqrt } from std.math;\n", "names.y");
 let offered: [str] = [];
 foreach (item in nav.visible(imports, 2, 0)) { offered += item.name; };
-print("import bindings: " + ", ".join(offered));
+println("import bindings: " + ", ".join(offered));
 
-print("done");
+println("done");

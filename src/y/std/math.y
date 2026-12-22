@@ -1,7 +1,7 @@
 // std/math.y — numbers, in plain Y.
 //
 //     import math;
-//     print(math.gcd(462, 1071));      // 21
+//     println(math.gcd(462, 1071));      // 21
 //
 // Numeric algorithms and bit reinterpretation. Value conversions are the
 // language operators `as` and `to`.
@@ -2939,7 +2939,7 @@ def fdot_y(a: [float], b: [float]) -> float {
 // shorter array would answer with a plausible wrong number, so it stops. The
 // message is the same shape as every other runtime error (the traps in rt.y).
 def len_mismatch(who: str) -> void {
-    eputs("runtime error: " + who + " needs two arrays of the same length\n");
+    eprint("runtime error: " + who + " needs two arrays of the same length\n");
     len_mismatch_stop()
 };
 

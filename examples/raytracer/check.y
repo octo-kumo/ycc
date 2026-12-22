@@ -95,7 +95,7 @@ def need(cond: bool, msg: str) -> void {
 };
 
 // Everything printed here goes through sink's fixed byte buffer, and the
-// buffer is flushed once at the end of run().  Mixing puts() with the sink
+// buffer is flushed once at the end of run().  Mixing print() with the sink
 // interleaves them wrongly -- puts writes straight to fd 1 while the sink holds
 // its bytes -- and a report whose columns come out in the wrong order is a
 // report nobody can check.

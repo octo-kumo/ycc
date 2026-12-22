@@ -12,4 +12,4 @@ def f(x: long, y: long) -> long {
     let c = x == y && x == y; // expect-warning: both operands of '&&' are the same expression
     a + b + (if (c) { 1 } else { 0 })
 };
-print(f(1, 2));
+println(f(1, 2));

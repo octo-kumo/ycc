@@ -6,7 +6,7 @@
 let a = [0; 4];
 let b = a;
 b[1] = 9;
-print(a[1]);
-print(len(b));
+println(a[1]);
+println(len(b));
 a[3] = 4;
-print(b[3]);
+println(b[3]);

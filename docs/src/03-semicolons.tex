@@ -1,5 +1,6 @@
 \paragraph{Statement boundaries.}
-Use \ic{;} between ordinary statements. You may omit it after a completed
+A newline separates a complete statement from the start of the next one.
+On the same line, use \ic{;} between ordinary statements. You may omit it after a completed
 statement ending in \ic{\}}, including a named \ic{def} or method, a
 record declaration, a loop, \ic{if} with or without \ic{else}, \ic{match}
 or a \ic{defer} block. You may also omit the final separator before the
@@ -9,7 +10,7 @@ requires \ic{;}, such as \ic{ndef}, and the two separators in a C-style
 
 \begin{lstlisting}
 def adjust(n: long) -> long {
-    let x = n;
+    let x = n
     while (x < 0) { x += 10; }
     if (x > 10) { return 10; };
     x
@@ -22,8 +23,7 @@ gives \ic{42}, but \ic{\{ 42; \}} gives \ic{void}. The same rule applies to
 a final conditional; the separator \emph{outside} a function body does
 not affect its return value. The formatter preserves those choices.
 
-A newline does not end a statement. In particular, \ic{f()} followed by
-\ic{g()} still needs a separator, even on different lines. Comments and
+For example, \ic{f()} and \ic{g()} may occupy consecutive lines. Comments and
 blank lines do not interrupt \ic{else} or expression continuations.
 Do not put a \ic{;} before \ic{else}. A call, subscript, member access,
 conversion or binary operator continues the preceding expression, even
@@ -46,5 +46,8 @@ def fallback(flag: bool) -> [long] {
 \end{lstlisting}
 
 \noindent Write \ic{return;} for a bare return before another statement.
-Inserting separators at line breaks would silently change such returns
-and split calls and operators that already span lines.
+A following expression can supply the return value across a line break.
+A statement such as \ic{let} cannot supply a value, so it starts a new
+statement and the compiler warns that it is unreachable.
+Use \ic{break;} or \ic{continue;} before a name that could be read as
+a loop label.

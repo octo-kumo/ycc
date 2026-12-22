@@ -7,14 +7,14 @@
 import m from "./m66/embed_mod.y";
 embed DATA from "t66_embed.txt";
 
-print(DATA);
-print(len(DATA));
+println(DATA);
+println(len(DATA));
 let parts = split(DATA, "\n");
-print(len(parts));
-print(parts[1]);
+println(len(parts));
+println(parts[1]);
 let k = index_of(DATA, "ctrl:") + 5;
 let b = bytes(DATA);
 let v: long = b[k];
-print(v);
-print(DATA[len(DATA) - 7:]);
-print(m.word());
+println(v);
+println(DATA[len(DATA) - 7:]);
+println(m.word());

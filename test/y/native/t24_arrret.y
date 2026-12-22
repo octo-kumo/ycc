@@ -7,7 +7,7 @@ def make() -> [long; 3] { [7; 3] };
 def total(a: [long; 3]) -> long { a[0] + a[1] + a[2] };
 
 let m = make();
-print(total(m));
+println(total(m));
 m[2] = 5;
-print(total(m));
-print(len(m));
+println(total(m));
+println(len(m));

@@ -4,6 +4,6 @@
 // bracket spellings are the probe (`m["k"]` is `V?`) and its answer
 // (`m["k"]!` traps too, with the option's own message).
 let m: { str => long } = { "k": 1 };
-print("before ");
-print(m.lenght);
-print("not reached");
+println("before ");
+println(m.lenght);
+println("not reached");

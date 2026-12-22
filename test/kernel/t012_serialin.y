@@ -9,5 +9,5 @@ let c = 0 - 1;
 while (c < 0) {
     c = kernel.getc();
 };
-print("read byte " + c as str + "\n");
+println("read byte " + c as str + "\n");
 kernel.kexit(9);

@@ -63,4 +63,4 @@ for n in -2..3 {
     if (guarded(n) != flat(n) || positive(n) != (n > 0) || inverted(n) != (n <= 0)) { exit(1); };
 };
 if (division_guard(0) != 0 || division_guard(2) != 1) { exit(1); };
-print(extra(true, true), identity(true), calling(1), partial(false, true), valued(2));
+println(extra(true, true), identity(true), calling(1), partial(false, true), valued(2));

@@ -194,3 +194,6 @@ print names while the packed stream stays numeric.
 | 140 | `F_MOVL_R_R` | `movl` | `REG`, `REG` | `wwww` |
 | 141 | `F_BSWAPQ_R` | `bswapq` | `REG` | `ww` |
 | 142 | `F_BSWAPL_R` | `bswapl` | `REG` | `ww` |
+| 143 | `F_UD2` | `ud2` |  | `` |
+| 144 | `F_ENDBR64` | `endbr64` |  | `` |
+| 145 | `F_JO_L` | `jo` | `LBL` | `l` |

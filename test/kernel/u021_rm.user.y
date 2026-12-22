@@ -9,4 +9,4 @@ p += 0;
 let f = syscall(257, -100, ptr_addr(&p[0]), 0);
 let un = syscall(263, -100, ptr_addr(&p[0]), 0);
 let g = syscall(257, -100, ptr_addr(&p[0]), 0);
-print("rm first=" + f as str + " unlink=" + un as str + " again=" + g as str + "\n");
+println("rm first=" + f as str + " unlink=" + un as str + " again=" + g as str + "\n");

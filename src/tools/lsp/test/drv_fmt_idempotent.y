@@ -30,18 +30,18 @@ while (i < len(files)) {
             checked = checked + 1;
             if (twice == none) {
                 not_idempotent = not_idempotent + 1;
-                print("NOT-IDEMPOTENT second-pass-refused " + files[i]);
+                println("NOT-IDEMPOTENT second-pass-refused " + files[i]);
             } else if (a != twice!) {
                 not_idempotent = not_idempotent + 1;
-                print("NOT-IDEMPOTENT " + files[i]);
+                println("NOT-IDEMPOTENT " + files[i]);
             }
         }
     } else {
-        print("SKIP unreadable " + files[i]);
+        println("SKIP unreadable " + files[i]);
     }
     i = i + 1;
 }
 
-print("checked " + checked as str +
+println("checked " + checked as str +
       " refused " + refused as str +
       " not-idempotent " + not_idempotent as str);

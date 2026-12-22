@@ -13,9 +13,9 @@ def cstr_at(a: long) -> str {
 
 def run_child() -> void {
 let av = argv();
-puts("argc " + len(av) as str + "\n");
+print("argc " + len(av) as str + "\n");
 let i = 0;
-while (i < len(av)) { puts("argv " + i as str + " " + av[i] + "\n"); i = i + 1; };
+while (i < len(av)) { print("argv " + i as str + " " + av[i] + "\n"); i = i + 1; };
 
 // the environment: scan the stack words above a local for pointers to NAME=value
 def local_addr() -> long { let probe = 0; ptr_addr(&probe) };
@@ -27,12 +27,12 @@ while (base + k * 8 < 100663296 + 4096 - 16) {
     let w = *(wp + k);
     if (w > base && w < 100663296 + 4096) {
         let s = cstr_at(w);
-        if (len(s) > 6 && s[0:6] == "B1KEY=") { found += 1; puts("env " + s + "\n"); };
-        if (len(s) > 4 && s[0:4] == "B1B=") { found += 1; puts("env " + s + "\n"); };
+        if (len(s) > 6 && s[0:6] == "B1KEY=") { found += 1; print("env " + s + "\n"); };
+        if (len(s) > 4 && s[0:4] == "B1B=") { found += 1; print("env " + s + "\n"); };
     };
     k = k + 1;
 };
-puts("env entries " + found as str + "\n");
+print("env entries " + found as str + "\n");
 
 if (len(av) >= 4) {
     let a = av[2];

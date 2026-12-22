@@ -206,7 +206,7 @@ def ensure_dirs(parts: [str], n: long) -> long {
         let d = lookup_dir(path);
         if (d == 0) {
             if (dir_find(cur, parts[i]) != 0) {
-                eputs("mkfs: " + path + " exists and is not a directory\n");
+                eprint("mkfs: " + path + " exists and is not a directory\n");
                 failed = true;
                 return 0;
             };
@@ -220,11 +220,11 @@ def ensure_dirs(parts: [str], n: long) -> long {
 
 def add_file(name: str, bytes: [byte]) -> void {
     let parts = components(name);
-    if (len(parts) == 0) { eputs("mkfs: empty name\n"); failed = true; return; };
+    if (len(parts) == 0) { eprint("mkfs: empty name\n"); failed = true; return; };
     let par = ensure_dirs(parts, len(parts) - 1);
     if (par == 0) { return; };
     let last = parts[len(parts) - 1];
-    if (dir_find(par, last) != 0) { eputs("mkfs: " + name + " given twice\n"); failed = true; return; };
+    if (dir_find(par, last) != 0) { eprint("mkfs: " + name + " given twice\n"); failed = true; return; };
     let ino = new_inode(T_REG);
     let io = inode_off(ino);
     let nb = (len(bytes) + BS - 1) / BS;
@@ -263,7 +263,7 @@ def add_dev(name: str, dev: long) -> void {
 
 let a = argv();
 if (len(a) < 2) {
-    eputs("usage: mkfs <out.img> <name> <hostpath> | -d <dir> | -c <name> <dev> ...\n");
+    eprint("usage: mkfs <out.img> <name> <hostpath> | -d <dir> | -c <name> <dev> ...\n");
 } else {
     let z = 0;
     while (z < BS) { zero_block += 0; z = z + 1; };
@@ -284,7 +284,7 @@ if (len(a) < 2) {
         } else {
             let d: [byte]? = io.bytes_option(fs.read(a[i + 1]));
             if (d == none) {
-                eputs("mkfs: cannot read " + a[i + 1] + "\n");
+                eprint("mkfs: cannot read " + a[i + 1] + "\n");
                 failed = true;
             } else {
                 add_file(a[i], d!);
@@ -299,7 +299,7 @@ if (len(a) < 2) {
     add_dev("dev/dsp", 4);
     add_dev("dev/fb0", 5);
     add_dev("dev/input", 6);
-    if (next_ino > INODES) { eputs("mkfs: more than " + INODES as str + " inodes\n"); failed = true; };
+    if (next_ino > INODES) { eprint("mkfs: more than " + INODES as str + " inodes\n"); failed = true; };
     let total = DATA_START + len(data) / BS + SPARE;
     let img: [byte] = [];
     let sb = zero_block + [];
@@ -316,8 +316,8 @@ if (len(a) < 2) {
     let s = 0;
     while (s < SPARE) { img += zero_block; s = s + 1; };
     if (failed) {
-        eputs("mkfs: failed\n");
+        eprint("mkfs: failed\n");
         exit(1);
-    } else if (io.succeeded(fs.write(a[1], img))) { eputs("mkfs: " + a[1] + " written\n"); }
-    else { eputs("mkfs: cannot write " + a[1] + "\n"); exit(1); };
+    } else if (io.succeeded(fs.write(a[1], img))) { eprint("mkfs: " + a[1] + " written\n"); }
+    else { eprint("mkfs: cannot write " + a[1] + "\n"); exit(1); };
 };

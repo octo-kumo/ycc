@@ -21,7 +21,7 @@ def main() {
     let i = 0;
     while (i < n) { let w = buf[0:k]; acc += w.length; i++; };
     let d = heap_used() - h0;
-    print("s07_slice_view n=" + n as str + " k=" + k as str + " acc=" + acc as str +
+    println("s07_slice_view n=" + n as str + " k=" + k as str + " acc=" + acc as str +
         " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

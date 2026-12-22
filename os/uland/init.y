@@ -43,7 +43,7 @@ if (ulib.exists("/bin/desktop")) {
 ulib.chdir("/home/user");
 let sh = spawn("/bin/sh", ["sh"]);
 if (sh < 0) {
-    puts("init: cannot start /bin/sh\n");
+    print("init: cannot start /bin/sh\n");
     ulib.halt();
 };
 let st: [long; 1] = [0; 1];
@@ -52,5 +52,5 @@ while (alive) {
     let w = ulib.wait_pid(-1, st, 0);
     if (w == sh || w < 0) { alive = false; };
 };
-puts("bye\n");
+print("bye\n");
 ulib.halt();

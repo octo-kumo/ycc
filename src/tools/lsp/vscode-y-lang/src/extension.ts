@@ -107,7 +107,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // did not activate" and "it activated and then hung" are the same silence.
     activatedAt = Date.now();
     output = vscode.window.createOutputChannel('Y');
-    watcher = vscode.workspace.createFileSystemWatcher('**/{*.y,.ycontext}');
+    watcher = vscode.workspace.createFileSystemWatcher('**/{*.y,.ycontext,y.toml}');
     context.subscriptions.push(output, watcher);
     const ext = vscode.extensions.getExtension('yun.y-lang');
     log(`activate: entry  ext ${vscode.version}  node ${process.versions.node}`

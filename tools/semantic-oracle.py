@@ -55,23 +55,23 @@ def collections(a: long, b: long, k: long) -> long {
                 continue
             result = fn(a, b)
             expected = signed(result)
-            checks.append((f"print(({a}) {symbol} ({b}));", str(expected)))
-            checks.append((f"trace = 0; print(visit(1, {a}) {symbol} visit(2, {b}), \" \", trace);", f"{expected} 12"))
+            checks.append((f"println(({a}) {symbol} ({b}));", str(expected)))
+            checks.append((f"trace = 0; println(visit(1, {a}) {symbol} visit(2, {b}), \" \", trace);", f"{expected} 12"))
             if name:
                 sat = min(MAX_LONG, max(MIN_LONG, result))
                 ok = str(result != sat).lower()
-                checks.append((f'print(math.{name}_saturating({a}, {b}), " ", math.{name}_checked({a}, {b}) == none);', f"{sat} {ok}"))
+                checks.append((f'println(math.{name}_saturating({a}, {b}), " ", math.{name}_checked({a}, {b}) == none);', f"{sat} {ok}"))
         index = rng.randrange(3)
         collection = [a, b]
         collection.insert(index, 17)
         total = 0
         for entry in collection:
             total = signed(total * 3 + entry)
-        checks.append((f"print(collections({a}, {b}, {index}));", str(collection[1] ^ collection[2] ^ total)))
+        checks.append((f"println(collections({a}, {b}, {index}));", str(collection[1] ^ collection[2] ^ total)))
         on = bool(rng.randrange(2))
         literal = str(on).lower()
-        checks.append((f"print(match value_if({literal}, {a}) {{ some(v) => v, none => {b} }});", str(a if on else b)))
-        checks.append((f'trace = 0; print({literal} && visit(1, 1) == 1, " ", trace);', f"{literal} {int(on)}"))
+        checks.append((f"println(match value_if({literal}, {a}) {{ some(v) => v, none => {b} }});", str(a if on else b)))
+        checks.append((f'trace = 0; println({literal} && visit(1, 1) == 1, " ", trace);', f"{literal} {int(on)}"))
     return prelude, checks
 
 

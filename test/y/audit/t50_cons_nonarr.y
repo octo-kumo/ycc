@@ -1,2 +1,2 @@
 let x = 1 :: 2;
-print(x)
+println(x)

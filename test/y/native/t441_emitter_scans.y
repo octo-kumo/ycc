@@ -15,9 +15,9 @@ def make(seed: long) -> (long) -> str {
 };
 let f = make(10);
 let first = f(1);
-print(first);
-print(f(2));
-print(first);
+println(first);
+println(f(2));
+println(first);
 // Taking an address prevents ownership of an append buffer being assumed.
 def address_append() -> str {
     let text = "a";
@@ -27,10 +27,10 @@ def address_append() -> str {
     text += "c";
     kept + "/" + text
 };
-print(address_append());
+println(address_append());
 // Argument defaults and function-local shadowing keep their binding order.
 def defaults(a: long, b: long = 3) -> long {
     let inner = def(a: long) -> long { a + b };
     inner(a)
 };
-print(defaults(7), defaults(7, 5));
+println(defaults(7), defaults(7, 5));

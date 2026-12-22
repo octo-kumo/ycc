@@ -6,7 +6,7 @@ def outer() -> str {
 def pick(x) -> float { x };
 def reverse(x) -> float { x };
 def body(a: long, b) -> str { b + "!" };
-print(pick(1), " ", pick(2.5));
-print(reverse(2.5), " ", reverse(1));
-print(outer());
-print(body(0, "ok"));
+println(pick(1), " ", pick(2.5));
+println(reverse(2.5), " ", reverse(1));
+println(outer());
+println(body(0, "ok"));

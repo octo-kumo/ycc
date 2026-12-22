@@ -36,7 +36,7 @@ while (i < 1000000) {
 };
 for k in 0..1000000 { acc = acc + k; };
 foreach (v in a) { acc = acc + v; };
-print(heap_used() - h);
+println(heap_used() - h);
 
 // 2. growing a container is linear: each outgrown buffer stays allocated,
 // but with doubling they sum to less than the last one (8 + 16 + ... + c
@@ -45,37 +45,37 @@ let n = 100000;
 h = heap_used();
 let xs: [long] = [];
 for k in 0..n { xs += k; };
-print(heap_used() - h <= 4 * 8 * n);
+println(heap_used() - h <= 4 * 8 * n);
 h = heap_used();
 let ys: [long] = [];
 for k in 0..10000 { ys *= k; };
-print(heap_used() - h <= 4 * 8 * 10000);
+println(heap_used() - h <= 4 * 8 * 10000);
 h = heap_used();
 let packed: [byte] = [];
 for k in 0..n { packed += 'x'; };
-print(heap_used() - h <= 4 * n);
+println(heap_used() - h <= 4 * n);
 
 // join sizes the result first and allocates it once
 let parts: [str] = [];
 for k in 0..n { parts += "x"; };
 h = heap_used();
 let joined = join(parts, "");
-print(heap_used() - h <= n + 64);
+println(heap_used() - h <= n + 64);
 
 // 3. what does allocate, by design: an option keeps its value in a box,
 // so some(v) costs at most 16 bytes
 h = heap_used();
 for k in 0..1000 { let q: long? = some(k); acc = acc + 1; }; // expect-warning: unused variable 'q'
-print(heap_used() - h <= 16 * 1000);
+println(heap_used() - h <= 16 * 1000);
 // a map read is an option too, but the map caches each entry's box: m[k]!
 // never boxes, and a read that escapes boxes once per write of the entry
 let m = { "a": 1 };
 h = heap_used();
 for k in 0..1000 { acc = acc + unwrap(m["a"]); };
-print(heap_used() - h);
+println(heap_used() - h);
 h = heap_used();
 for k in 0..1000 { let q = m["a"]; acc = acc + q!; };
-print(heap_used() - h <= 16);
+println(heap_used() - h <= 16);
 
-print(len(xs) + len(ys) + len(packed) + len(joined));
-print(acc > 0);
+println(len(xs) + len(ys) + len(packed) + len(joined));
+println(acc > 0);

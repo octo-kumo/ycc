@@ -10,7 +10,7 @@ def counter(start = 0) {
     () => ++n
 }
 let next = counter(start: 3);
-print(fact(next())) // 24
+println(fact(next())) // 24
 ```
 
 - `def f(x: long, scale = 2, cap?: long) { ... }` allows `f(3, cap: 10)`. Positional first, then names in any order, evaluated left to right. Optional parameters last. `cap?: long` may be omitted (none) or given a long (wrapped). `cap: long?` requires an argument. The same distinction applies to record fields.
@@ -28,8 +28,8 @@ type User = {} extends Named, Tracked;
 def label<T: Named>(x: T) { x.name }
 def label(x: long) { "ID " + (x as str) }
 let user: User = { id: 7, name: "Ada", active: true };
-print(label(user));
-print(label(7))
+println(label(user));
+println(label(7))
 ```
 
 - `User` inherits one `id`. Matching fields merge, including through a diamond. Their types and optionality must agree. Parent cycles are errors. Methods still use the declared receiver.
@@ -44,13 +44,17 @@ print(label(7))
 type Point = { x: long, y: long, label?: str }
 def (p: Point) move(dx = 1) { p.x += dx; }
 let p: Point = { x: 2, y: 3 };
-p.move();
+p.move()
+move(p, dx: 2)
+let shift = move
+shift(p, 3)
 let q = { ...p, y: 4 };
-print(q.label ?? "point", " ", (q.x, q.y))
+println(q.label ?? "point", " ", (q.x, q.y))
 ```
 
 - Records require exact fields, order irrelevant. `{x, y}` abbreviates `{x: x, y: y}`. A lone `{x}` is a block. Spread is shallow, last value wins. `(long, str)` is a tuple with `t.0`, `t.1`. Records, tuples and maps compare by identity. Heap arrays and options compare contents using element equality.
 - Methods need a named receiver at module scope. Annotate a literal's binding or factory return for lookup. A direct alias shares methods, an equal shape alone doesn't. Import an extension module directly. Fields and builtins take precedence. Recurse via `self(p, dx)`.
+- A method also supplies a receiver-first function. With `import std.img;`, use `im.fill(c)`, `img.fill(im, c)` or pass `img.fill`. A selective import can rename the function while the dot spelling stays the same. Function values take every parameter by position. An explicit free binding wins for the bare name. Methods on several types can overload it.
 - Use `xs: readonly [Point]` for borrowed data. Nested aliases stay read-only through the view. Other owners can still mutate. For incompatible IDs use `distinct type Id = long;`, `Id(7)`, `id as long`.
 - Use `type Shape = Circle | Rect;` for distinct shapes. Shared fields of equal type are accessible directly. `match s { Circle c => c.r, Rect {w, h} => max(w, h) }` covers both. `if let Circle c = s { ... }` tests one. Record members retain identity when matched or cast. Rebinding the union leaves old aliases unchanged.
 - Use enums when fields coincide. Cover every case or end with `_ => ...`. Specific literal/field patterns go first.
@@ -63,7 +67,7 @@ def describe(e: Event) {
         Event.Close c => f"close {c.id}"
     }
 }
-print(describe(Event.Open { id: 7 }))
+println(describe(Event.Open { id: 7 }))
 ```
 
 ## Absence, errors and cleanup
@@ -81,8 +85,8 @@ def address(s: str) -> Result<str, str> {
     { value: f"localhost:{n}" }
 }
 match address("8080") {
-    Ok<str> {value} => print(value),
-    Err<str> {error} => eputs(error + "\n")
+    Ok<str> {value} => println(value),
+    Err<str> {error} => eprint(error + "\n")
 }
 ```
 

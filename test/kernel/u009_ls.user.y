@@ -12,4 +12,4 @@ let k = 0;
 while (k < 256) { buf += 0; k = k + 1; };
 let f = syscall(257, -100, ptr_addr(&p[0]), 0);
 let n = syscall(217, f, ptr_addr(&buf[0]), 256);
-print("ls fd=" + f as str + " n=" + n as str + " ino=" + buf[0] as str + " reclen=" + buf[16] as str + " name=" + buf[19] as str + buf[20] as str + buf[21] as str + buf[22] as str + "\n");
+println("ls fd=" + f as str + " n=" + n as str + " ino=" + buf[0] as str + " reclen=" + buf[16] as str + " name=" + buf[19] as str + buf[20] as str + buf[21] as str + buf[22] as str + "\n");

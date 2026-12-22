@@ -17,7 +17,7 @@ def main() {
     let seen = 0;
     while (i < n) { s += "a"; seen = s.length; i++; };
     let d = heap_used() - h0;
-    print("s02_str_append_read n=" + n as str + " len=" + s.length as str +
+    println("s02_str_append_read n=" + n as str + " len=" + s.length as str +
         " seen=" + seen as str + " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

@@ -5,8 +5,8 @@ for item in values() {
     if (item == 4) { break; };
     total += item;
 };
-print(total);
+println(total);
 let table = {"b": 2, "a": 1};
-for key in table { print(key, "=", table[key]!); };
-for key in keys(table) { print(key); };
-for c in "ab" { let n: long = c; print(n); };
+for key in table { println(key, "=", table[key]!); };
+for key in keys(table) { println(key); };
+for c in "ab" { let n: long = c; println(n); };

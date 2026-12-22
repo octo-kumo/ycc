@@ -144,7 +144,7 @@ while (ai < len(files)) {
             total_toks = total_toks + r.toks;
             if (r.mismatch > 0) {
                 bad = bad + 1;
-                print("MISMATCH " + path + ": " + r.mismatch as str + " -- " + r.first);
+                println("MISMATCH " + path + ": " + r.mismatch as str + " -- " + r.first);
             }
         } else {
             // scan flagged a literal the lexer cannot survive. The property
@@ -156,22 +156,22 @@ while (ai < len(files)) {
             let left = scan.scan_full(after);
             if (len(left.bad) > len(rp.bad)) {
                 repair_bad = repair_bad + 1;
-                print("REPAIR-FAILED " + path + ": bad " +
+                println("REPAIR-FAILED " + path + ": bad " +
                       len(rp.bad) as str + " -> " + len(left.bad) as str);
             } else {
                 repaired = repaired + 1;
             }
         }
     } else {
-        print("SKIP (unreadable) " + path);
+        println("SKIP (unreadable) " + path);
     };
     ai = ai + 1;
 }
 
-print("compared " + total_files as str +
+println("compared " + total_files as str +
       " spans " + total_spans as str +
       " tokens " + total_toks as str +
       " mismatched " + bad as str);
-print("unlexable " + skipped as str +
+println("unlexable " + skipped as str +
       " repaired-ok " + repaired as str +
       " repair-failed " + repair_bad as str);

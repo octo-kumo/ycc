@@ -46,28 +46,28 @@ def bits(x: float) -> long {
 };
 
 // ── fvariance: the scaling ───────────────────────────────────────────────────
-print("variance([1e308, 1e308])      ", bits(math.fvariance([1e308, 1e308])));
-print("  and the answer is zero:      ", bits(0.0));
-print("variance([1e300, 1e300])      ", bits(math.fvariance([1e300, 1e300])));
-print("variance([1e16, 1e16])        ", bits(math.fvariance([1e16, 1e16])));
-print("variance([1e-300, 2e-300])    ", bits(math.fvariance([1e-300, 2e-300])));
-print("variance([5e-324, 5e-324])    ", bits(math.fvariance([5e-324, 5e-324])));
-print("variance([0, 0, 0])           ", bits(math.fvariance([0.0, 0.0, 0.0])));
+println("variance([1e308, 1e308])      ", bits(math.fvariance([1e308, 1e308])));
+println("  and the answer is zero:      ", bits(0.0));
+println("variance([1e300, 1e300])      ", bits(math.fvariance([1e300, 1e300])));
+println("variance([1e16, 1e16])        ", bits(math.fvariance([1e16, 1e16])));
+println("variance([1e-300, 2e-300])    ", bits(math.fvariance([1e-300, 2e-300])));
+println("variance([5e-324, 5e-324])    ", bits(math.fvariance([5e-324, 5e-324])));
+println("variance([0, 0, 0])           ", bits(math.fvariance([0.0, 0.0, 0.0])));
 
 // where the boundary belongs: a spread that genuinely overflows stays inf
-print("variance([1e308, -1e308])     ", bits(math.fvariance([1e308, 0 - 1e308])));
-print("  and +inf is:                 ", bits(math.inf));
-print("variance([DBL_MAX, DBL_MAX])  ", bits(math.fvariance([1.7976931348623157e308, 1.7976931348623157e308])));
+println("variance([1e308, -1e308])     ", bits(math.fvariance([1e308, 0 - 1e308])));
+println("  and +inf is:                 ", bits(math.inf));
+println("variance([DBL_MAX, DBL_MAX])  ", bits(math.fvariance([1.7976931348623157e308, 1.7976931348623157e308])));
 
 // the textbook cases, which must not have moved
-print("variance([1,2,3,4])           ", bits(math.fvariance([1.0, 2.0, 3.0, 4.0])));
-print("  which is 5/3:                ", bits(5.0 / 3.0));
-print("variance([2,4,4,4,5,5,7,9])   ", bits(math.fvariance([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0])));
-print("  which is 32/7:               ", bits(32.0 / 7.0));
+println("variance([1,2,3,4])           ", bits(math.fvariance([1.0, 2.0, 3.0, 4.0])));
+println("  which is 5/3:                ", bits(5.0 / 3.0));
+println("variance([2,4,4,4,5,5,7,9])   ", bits(math.fvariance([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0])));
+println("  which is 32/7:               ", bits(32.0 / 7.0));
 
 // a single element and an empty array have no variance
-print("variance([1.0]) is NaN        ", math.fvariance([1.0]) != math.fvariance([1.0]));
-print("variance([]) is NaN           ", math.fvariance([]) != math.fvariance([]));
+println("variance([1.0]) is NaN        ", math.fvariance([1.0]) != math.fvariance([1.0]));
+println("variance([]) is NaN           ", math.fvariance([]) != math.fvariance([]));
 
 // ── fsum_kahan([1e308, 1e308]) answered NaN where the answer is +inf ─────────
 //
@@ -79,43 +79,43 @@ print("variance([]) is NaN           ", math.fvariance([]) != math.fvariance([])
 //
 // It is worth recording which direction that fails in: the method that exists to
 // be right about rounding was the one that could not answer at all.
-print("fsum_kahan([1e308, 1e308])  ", bits(math.fsum_kahan([1e308, 1e308])));
-print("  and +inf is:                 ", bits(math.inf));
-print("fsum([1e308, 1e308])       ", bits(math.fsum([1e308, 1e308])));
-print("fsum_kahan([1e308, -1e308]) ", bits(math.fsum_kahan([1e308, 0 - 1e308])));
-print("  which is 0:                  ", bits(0.0));
-print("fsum_kahan([1e16, 1, -1e16])", bits(math.fsum_kahan([1e16, 1.0, 0 - 1e16])));
-print("  which is 1:                  ", bits(1.0));
+println("fsum_kahan([1e308, 1e308])  ", bits(math.fsum_kahan([1e308, 1e308])));
+println("  and +inf is:                 ", bits(math.inf));
+println("fsum([1e308, 1e308])       ", bits(math.fsum([1e308, 1e308])));
+println("fsum_kahan([1e308, -1e308]) ", bits(math.fsum_kahan([1e308, 0 - 1e308])));
+println("  which is 0:                  ", bits(0.0));
+println("fsum_kahan([1e16, 1, -1e16])", bits(math.fsum_kahan([1e16, 1.0, 0 - 1e16])));
+println("  which is 1:                  ", bits(1.0));
 
 // ── ldexp: the two overflow shapes, and the underflow end ────────────────────
-print("ldexp(1.0, 2046)              ", bits(math.ldexp(1.0, 2046)));
-print("ldexp(2.47, 1024)             ", bits(math.ldexp(2.47, 1024)));
-print("ldexp(1.0, 1024)              ", bits(math.ldexp(1.0, 1024)));
-print("  and +inf is:                 ", bits(math.inf));
-print("ldexp(-1.0, 2046)             ", bits(math.ldexp(-1.0, 2046)));
-print("  and -inf is:                 ", bits(0.0 - math.inf));
-print("ldexp(-2.47, 1024)            ", bits(math.ldexp(-2.47, 1024)));
+println("ldexp(1.0, 2046)              ", bits(math.ldexp(1.0, 2046)));
+println("ldexp(2.47, 1024)             ", bits(math.ldexp(2.47, 1024)));
+println("ldexp(1.0, 1024)              ", bits(math.ldexp(1.0, 1024)));
+println("  and +inf is:                 ", bits(math.inf));
+println("ldexp(-1.0, 2046)             ", bits(math.ldexp(-1.0, 2046)));
+println("  and -inf is:                 ", bits(0.0 - math.inf));
+println("ldexp(-2.47, 1024)            ", bits(math.ldexp(-2.47, 1024)));
 
 // the field boundary itself: 1023 is the largest exponent that stays normal
-print("ldexp(1.0, 1023)              ", bits(math.ldexp(1.0, 1023)));
-print("  which is 2^1023:             ", bits(8.98846567431158e307));
-print("ldexp(1.0, 1022)              ", bits(math.ldexp(1.0, 1022)));
-print("  which is 2^1022:             ", bits(4.49423283715578977e307));
+println("ldexp(1.0, 1023)              ", bits(math.ldexp(1.0, 1023)));
+println("  which is 2^1023:             ", bits(8.98846567431158e307));
+println("ldexp(1.0, 1022)              ", bits(math.ldexp(1.0, 1022)));
+println("  which is 2^1022:             ", bits(4.49423283715578977e307));
 
 // the underflow end, which the same check now short-circuits
-print("ldexp(1.0, -1074)             ", bits(math.ldexp(1.0, 0 - 1074)));
-print("  which is the smallest:       ", bits(5e-324));
-print("ldexp(1.0, -1075)             ", bits(math.ldexp(1.0, 0 - 1075)));
-print("ldexp(1.0, -2000)             ", bits(math.ldexp(1.0, 0 - 2000)));
-print("ldexp(DBL_MAX, 1)             ", bits(math.ldexp(1.7976931348623157e308, 1)));
+println("ldexp(1.0, -1074)             ", bits(math.ldexp(1.0, 0 - 1074)));
+println("  which is the smallest:       ", bits(5e-324));
+println("ldexp(1.0, -1075)             ", bits(math.ldexp(1.0, 0 - 1075)));
+println("ldexp(1.0, -2000)             ", bits(math.ldexp(1.0, 0 - 2000)));
+println("ldexp(DBL_MAX, 1)             ", bits(math.ldexp(1.7976931348623157e308, 1)));
 
 // and the ordinary cases, which must not have moved
-print("ldexp(3.0, 5)                 ", bits(math.ldexp(3.0, 5)));
-print("  which is 96:                 ", bits(96.0));
-print("ldexp(1.5, -1)                ", bits(math.ldexp(1.5, 0 - 1)));
-print("  which is 0.75:               ", bits(0.75));
-print("ldexp(5e-324, 60)             ", bits(math.ldexp(5e-324, 60)));
-print("  which is 2^-1014:            ", bits(math.ldexp(1.0, 0 - 1014)));
+println("ldexp(3.0, 5)                 ", bits(math.ldexp(3.0, 5)));
+println("  which is 96:                 ", bits(96.0));
+println("ldexp(1.5, -1)                ", bits(math.ldexp(1.5, 0 - 1)));
+println("  which is 0.75:               ", bits(0.75));
+println("ldexp(5e-324, 60)             ", bits(math.ldexp(5e-324, 60)));
+println("  which is 2^-1014:            ", bits(math.ldexp(1.0, 0 - 1014)));
 
 // ── frexp/ldexp still round-trip, which is the gate that missed this ────────
 let trip = true;
@@ -127,4 +127,4 @@ while (i < len(xs)) {
     if (back != xs[i]) { trip = false };
     i = i + 1
 };
-print("frexp/ldexp round-trip        ", trip);
+println("frexp/ldexp round-trip        ", trip);

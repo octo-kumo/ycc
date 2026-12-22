@@ -17,20 +17,20 @@ def ycc_beside(argv0: str) -> str {
 let YCC = ycc_beside(argv()[0]);
 
 def banner() {
-    puts("    ▌ \n▌▌▛▘▛▌\n▙▌▄▌▌▌\n▄▌     \n" + VERSION.major + "." + VERSION.minor as str + " — type 'help' for commands\n");
+    print("    ▌ \n▌▌▛▘▛▌\n▙▌▄▌▌▌\n▄▌     \n" + VERSION.major + "." + VERSION.minor as str + " — type 'help' for commands\n");
 };
 
 def show_help(args: [str]) -> long {
-    puts("commands:\n");
-    puts("  help              show this help\n");
-    puts("  echo <args...>    print arguments\n");
-    puts("  eval              run y code: eval \"<code>\" or bare 'eval' + code + ctrl-D\n");
-    puts("  calc <expr...>    infix math -> RPN -> stack eval, supports + - * / % ( )\n");
-    puts("  rev <args...>     reverse argument order\n");
-    puts("  count <args...>   count arguments\n");
-    puts("  seq <n>           print 1..n\n");
-    puts("  fib <n>           nth fibonacci number\n");
-    puts("  exit              quit the shell\n");
+    print("commands:\n");
+    print("  help              show this help\n");
+    print("  echo <args...>    print arguments\n");
+    print("  eval              run y code: eval \"<code>\" or bare 'eval' + code + ctrl-D\n");
+    print("  calc <expr...>    infix math -> RPN -> stack eval, supports + - * / % ( )\n");
+    print("  rev <args...>     reverse argument order\n");
+    print("  count <args...>   count arguments\n");
+    print("  seq <n>           print 1..n\n");
+    print("  fib <n>           nth fibonacci number\n");
+    print("  exit              quit the shell\n");
     0
 };
 
@@ -59,13 +59,13 @@ def run_command(cmd: process.Command) -> long {
 
 def run_src(src: str) -> long {
     if (has_non_ascii(src)) {
-        puts("eval rejected: non-ascii input\n");
+        print("eval rejected: non-ascii input\n");
         return 1;
     };
     fs.write_text(SRC_PATH, src);
     let rc = run_command(process.command(YCC, ["-o", OUT_PATH, SRC_PATH]));
     if (rc != 0) {
-        puts("compile failed (exit " + rc as str + ")\n");
+        print("compile failed (exit " + rc as str + ")\n");
         return rc;
     };
     run_command(process.command(OUT_PATH, []))
@@ -175,12 +175,12 @@ def calc(rpn: [str]) -> long {
 };
 
 def cmd_calc(args: [str]) -> long {
-    puts(calc(to_rpn(args[1:])) as str + "\n");
+    print(calc(to_rpn(args[1:])) as str + "\n");
     0
 };
 
 def cmd_echo(args: [str]) -> long {
-    puts(join(args[1:], " ") + "\n");
+    print(join(args[1:], " ") + "\n");
     0
 };
 
@@ -189,22 +189,22 @@ def cmd_rev(args: [str]) -> long {
     foreach (a in args[1:]) {
         out = a :: out;
     };
-    puts(join(out, " ") + "\n");
+    print(join(out, " ") + "\n");
     0
 };
 
 def cmd_count(args: [str]) -> long {
-    puts((len(args) - 1) as str + "\n");
+    print((len(args) - 1) as str + "\n");
     0
 };
 
 def cmd_seq(args: [str]) -> long {
     if (len(args) < 2) {
-        puts("usage: seq <n>\n");
+        print("usage: seq <n>\n");
         return 1;
     };
     foreach (i in range((args[1] to long)!)) {
-        puts((i + 1) as str + "\n");
+        print((i + 1) as str + "\n");
     };
     0
 };
@@ -219,10 +219,10 @@ def fib(n: long) -> long {
 
 def cmd_fib(args: [str]) -> long {
     if (len(args) < 2) {
-        puts("usage: fib <n>\n");
+        print("usage: fib <n>\n");
         return 1;
     };
-    puts(fib((args[1] to long)!) as str + "\n");
+    print(fib((args[1] to long)!) as str + "\n");
     0
 };
 
@@ -254,7 +254,7 @@ def dispatch(line: str) -> long {
         let tokens = split(trimmed, " ");
         let h = HANDLERS[tokens[0]];
         if (h == none) {
-            puts("ysh: unknown command: " + tokens[0] + "\n");
+            print("ysh: unknown command: " + tokens[0] + "\n");
             0
         } else {
             h!(tokens)
@@ -297,7 +297,7 @@ if (len(args) > 1) {
         if (len(args) > 2) {
             exit(cmd_run_line(join(args[2:], " ")));
         };
-        puts("ysh: -c: option requires an argument\n");
+        print("ysh: -c: option requires an argument\n");
         exit(2);
     };
 };
@@ -305,10 +305,10 @@ if (len(args) > 1) {
 banner();
 let running = true;
 while (running) {
-    puts("y> ");
+    print("y> ");
     let line = readline();
     if (line == none) {
-        puts("\n");
+        print("\n");
         running = false;
     } else {
         if (dispatch(line!) == 1) {

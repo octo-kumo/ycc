@@ -8,7 +8,7 @@
 import math;
 
 def show(name: str, v: float) {
-    print(name, " = ", v, ", 1/it = ", 1.0 / v);
+    println(name, " = ", v, ", 1/it = ", 1.0 / v);
 };
 
 show("trunc(-0.5)", math.trunc(-0.5));

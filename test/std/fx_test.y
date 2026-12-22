@@ -47,10 +47,10 @@ def errf(d: long) -> float {
 def ck(label: str, cond: bool) {
     checks += 1;
     if (cond) {
-        print("PASS  " + label);
+        println("PASS  " + label);
     } else {
         fails += 1;
-        print("FAIL  " + label);
+        println("FAIL  " + label);
     };
 };
 
@@ -65,11 +65,11 @@ def near(label: str, got: long, want: long, tol: long) -> long {
     if (d > worst_err) { worst_err = d; worst_where = label; };
     checks += 1;
     if (d <= tol) {
-        print("PASS  " + label + "  (" + d as str + " steps)");
+        println("PASS  " + label + "  (" + d as str + " steps)");
         0
     } else {
         fails += 1;
-        print("FAIL  " + label
+        println("FAIL  " + label
             + "  got=" + fx.to_str(got)
             + " want=" + fx.to_str(want)
             + " err=" + f"{errf(got - want):.6f}"
@@ -199,11 +199,11 @@ def trig_table() -> long {
         let dc = fx.abs(fx.cos(th) - TRIG_C[i]);
         if (ds > 4) {
             bad = bad + 1;
-            print("        table sin[" + i as str + "] off by " + ds as str + " steps");
+            println("        table sin[" + i as str + "] off by " + ds as str + " steps");
         };
         if (dc > 4) {
             bad = bad + 1;
-            print("        table cos[" + i as str + "] off by " + dc as str + " steps");
+            println("        table cos[" + i as str + "] off by " + dc as str + " steps");
         };
         if (fx.abs(TRIG_C[i]) >= fx.ONE / 100) {
             let want = TRIG_T[i];
@@ -211,7 +211,7 @@ def trig_table() -> long {
             let ttol = 8 + fx.abs(want) / 67108864;
             if (dt > ttol) {
                 bad = bad + 1;
-                print("        table tan[" + i as str + "] off by " + dt as str
+                println("        table tan[" + i as str + "] off by " + dt as str
                     + " steps, tol " + ttol as str);
             };
         };
@@ -230,7 +230,7 @@ def pythagoras(n: long) -> long {
         let e = fx.abs(fx.mul(s, s) + fx.mul(c, c) - fx.ONE);
         if (e > 8) {
             bad = bad + 1;
-            print("        sin^2+cos^2 off by " + e as str + " steps at step " + i as str);
+            println("        sin^2+cos^2 off by " + e as str + " steps at step " + i as str);
         };
     };
     bad
@@ -323,7 +323,7 @@ def sin_monotone(n: long) -> long {
         let s = fx.sin(x);
         if (s < prev) {
             bad = bad + 1;
-            print("        sin not monotone at step " + i as str);
+            println("        sin not monotone at step " + i as str);
         };
         prev = s;
     };
@@ -345,11 +345,11 @@ def cardinal_points() -> long {
         let wc = if (m == 0) { fx.ONE } else if (m == 1) { 0 } else if (m == 2) { 0 - fx.ONE } else { 0 };
         if (fx.abs(s - ws) > tol) {
             bad = bad + 1;
-            print("        cardinal sin off by " + fx.abs(s - ws) as str + " at k=" + k as str);
+            println("        cardinal sin off by " + fx.abs(s - ws) as str + " at k=" + k as str);
         };
         if (fx.abs(c - wc) > tol) {
             bad = bad + 1;
-            print("        cardinal cos off by " + fx.abs(c - wc) as str + " at k=" + k as str);
+            println("        cardinal cos off by " + fx.abs(c - wc) as str + " at k=" + k as str);
         };
     };
     bad
@@ -386,7 +386,7 @@ def atan2_roundtrip(n: long) -> long {
         if (d < 0) { d = 0 - d; };
         if (d > 16) {
             bad = bad + 1;
-            print("        atan2 round trip off by " + d as str + " steps at t=" + fx.to_str(t));
+            println("        atan2 round trip off by " + d as str + " steps at t=" + fx.to_str(t));
         };
     };
     bad
@@ -529,8 +529,8 @@ def mul_wide_spot() -> long {
 };
 
 // ---------------------------------------------------------------------------
-print("");
-print("-- 1. constants -------------------------------------------------");
+println("");
+println("-- 1. constants -------------------------------------------------");
 feq("ONE is 1.0", fx.ONE, 1073741824);
 feq("HALF is 0.5", fx.HALF, 536870912);
 feq("TWO is 2.0", fx.TWO, 2147483648);
@@ -559,8 +559,8 @@ near("to_rad(180) is pi", fx.to_rad(fx.from_int(180)), fx.PI, 4096);
 near("to_deg(pi) is 180", fx.to_deg(fx.PI), fx.from_int(180), 8192);
 
 // ---------------------------------------------------------------------------
-print("");
-print("-- 2. scalars ---------------------------------------------------");
+println("");
+println("-- 2. scalars ---------------------------------------------------");
 feq("from_int(1)", fx.from_int(1), fx.ONE);
 feq("from_int(0)", fx.from_int(0), 0);
 feq("from_int(-7) round-trips", fx.to_int(fx.from_int(0 - 7)), 0 - 7);
@@ -611,8 +611,8 @@ let tf2: float = fx.to_float(0 - fx.HALF);
 ck("to_float keeps the sign", tf2 == -0.5);
 
 // ---------------------------------------------------------------------------
-print("");
-print("-- 3. mul, fdiv, fmod -------------------------------------------");
+println("");
+println("-- 3. mul, fdiv, fmod -------------------------------------------");
 feq("mul(x, ONE) is x, small", fx.mul(fx.from_int(3), fx.ONE), fx.from_int(3));
 feq("mul(x, ONE) is x, negative", fx.mul(0 - fx.from_int(3), fx.ONE), 0 - fx.from_int(3));
 feq("mul(x, ONE) is x, wide", fx.mul(fx.from_int(1) << 31, fx.ONE), fx.from_int(1) << 31);
@@ -662,8 +662,8 @@ feq("fmod(-2, 4)", fx.fmod(0 - fx.from_int(2), fx.from_int(4)), 0 - fx.from_int(
 ck("fmod by zero gives 0, no trap", fx.fmod(fx.ONE, 0) == 0);
 
 // ---------------------------------------------------------------------------
-print("");
-print("-- 4. isqrt, sqrt, hypot ----------------------------------------");
+println("");
+println("-- 4. isqrt, sqrt, hypot ----------------------------------------");
 feq("isqrt(0)", fx.isqrt(0), 0);
 feq("isqrt(1)", fx.isqrt(1), 1);
 feq("isqrt(2)", fx.isqrt(2), 1);
@@ -707,8 +707,8 @@ near("hypot(1, 1) is 1.41421356", fx.hypot(fx.ONE, fx.ONE), 1518500250, 8);
 ck("hypot of MAX by MAX saturates, no trap", fx.hypot(fx.MAX, fx.MAX) == fx.MAX);
 
 // ---------------------------------------------------------------------------
-print("");
-print("-- 5. sin, cos, tan ---------------------------------------------");
+println("");
+println("-- 5. sin, cos, tan ---------------------------------------------");
 feq("sin(0)", fx.sin(0), 0);
 feq("sin(pi/2)", fx.sin(fx.HALF_PI), fx.ONE);
 feq("sin(pi)", fx.sin(fx.PI), 0);
@@ -762,8 +762,8 @@ feq("tan(-pi/2 + 64 steps) is exactly -2^24", fx.tan(0 - fx.HALF_PI + 64), 0 - 1
 feq("tan(pi/2 + 64 steps) is exactly -2^24", fx.tan(fx.HALF_PI + 64), 0 - 18014398509481984);
 
 // ---------------------------------------------------------------------------
-print("");
-print("-- 6. atan, atan2, asin, acos -----------------------------------");
+println("");
+println("-- 6. atan, atan2, asin, acos -----------------------------------");
 feq("atan(0)", fx.atan(0), 0);
 near("atan(1) is pi/4", fx.atan(fx.ONE), 843314857, 4);
 near("atan(-1) is -pi/4", fx.atan(0 - fx.ONE), 0 - 843314857, 4);
@@ -815,8 +815,8 @@ ck("acos(cos t) == t, tight on [0, pi/2] and loose on [0, pi]", acos_of_cos(2000
 ck("tan(atan(x)) == x for |x| <= 1", tan_of_atan(20000) == 0);
 
 // ---------------------------------------------------------------------------
-print("");
-print("-- 7. angle folding ----------------------------------------------");
+println("");
+println("-- 7. angle folding ----------------------------------------------");
 feq("wrap_pi(0)", fx.wrap_pi(0), 0);
 feq("wrap_pi(pi)", fx.wrap_pi(fx.PI), fx.PI);
 feq("wrap_pi(-pi) is pi", fx.wrap_pi(0 - fx.PI), fx.PI);
@@ -831,8 +831,8 @@ near("wrap_2pi(-1) is 2pi - 1", fx.wrap_2pi(0 - fx.ONE), fx.TWO_PI - fx.ONE, 1);
 ck("wrap_pi keeps the angle in (-pi, pi] and sin/cos unchanged", wrap_pi_agrees() == 0);
 
 // ---------------------------------------------------------------------------
-print("");
-print("-- 8. no drift ---------------------------------------------------");
+println("");
+println("-- 8. no drift ---------------------------------------------------");
 // fx.y keeps no state at all, so the ten-thousandth call must be bit-identical
 // to the first.  A cached table, an accumulator or a memo would show up here.
 let d_ang = fx.from_int(123456789) / 1000;
@@ -868,8 +868,8 @@ near("the largest sin over that sweep is 1.000000", hi, fx.ONE, 4);
 ck("mul is still exact after all of the above", mul_wide_spot() == 0);
 
 // ---------------------------------------------------------------------------
-print("");
-print("-- 9. no trap on any path ----------------------------------------");
+println("");
+println("-- 9. no trap on any path ----------------------------------------");
 // Each of these was a way to crash a render loop: a zero-length vector, a
 // negative square root, a pole, an out-of-domain arcsine, the largest
 // representable value.  All must RETURN, not trap.
@@ -900,18 +900,18 @@ ck("atan(MAX) returns", fx.atan(fx.MAX) == fx.HALF_PI - 1 || fx.atan(fx.MAX) == 
 ck("lerp with a huge t returns", fx.lerp(0, fx.MAX, fx.MAX) > 0);
 
 // ---------------------------------------------------------------------------
-print("");
-print("=================================================================");
-print(checks as str + " checks, " + fails as str + " failed");
-print("largest |error| any near() check saw: " + worst_err as str + " steps"
+println("");
+println("=================================================================");
+println(checks as str + " checks, " + fails as str + " failed");
+println("largest |error| any near() check saw: " + worst_err as str + " steps"
     + " = " + f"{errf(worst_err):.6f}"
     + "   at  " + worst_where);
-print("one step is 2^-30 = 9.313225746154785e-10, so that is "
+println("one step is 2^-30 = 9.313225746154785e-10, so that is "
     + f"{errf(worst_err) / 9.313225746154785e-10:.1f}"
     + " steps of the fixed-point grid");
 if (fails == 0) {
-    print("RESULT: PASS");
+    println("RESULT: PASS");
     exit(0);
 };
-print("RESULT: FAIL");
+println("RESULT: FAIL");
 exit(1);

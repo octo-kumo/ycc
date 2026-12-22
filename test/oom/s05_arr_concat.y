@@ -18,7 +18,7 @@ def main() {
     let i = 0;
     while (i < n) { a = a + [i]; i++; };
     let d = heap_used() - h0;
-    print("s05_arr_concat n=" + n as str + " len=" + a.length as str +
+    println("s05_arr_concat n=" + n as str + " len=" + a.length as str +
         " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

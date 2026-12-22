@@ -1,2 +1,2 @@
 let x = join([], ",");
-print(x)
+println(x)

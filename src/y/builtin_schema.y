@@ -27,7 +27,7 @@ const BUILTIN_SHAPES = [
 
 // Names sharing an emitter; guards keep overloaded calls on their special path.
 const BUILTIN_LOWERINGS = [
-    "print|gen_print(st, node)",
+    "print println eprint eprintln|gen_print(st, node, name)",
     "syscall|gen_syscall(st, node)",
     "len|gen_len(st, node)",
     "sizeof offsetof|gen_sizeof(st, node, name)",
@@ -54,8 +54,6 @@ const BUILTIN_LOWERINGS = [
     "lock try_lock|gen_lock(st, node, name == \"try_lock\")",
     "join?len(node.args) != 1|gen_join(st, node)",
     "split|gen_split(st, node)",
-    "puts|gen_puts(st, node)",
-    "eputs|gen_eputs(st, node)",
     "clock_us|gen_clock_us(st, node)",
     "map$find|gen_map_find(st, node)",
     "map$note|gen_map_note(st, node)",
@@ -72,7 +70,7 @@ const BUILTIN_RESULTS = [
     "lock|infer_func_ret(infer(st, node.args[len(node.args)-1]))",
     "spawn push prepend push$all|infer(st, node.args[0])",
     "keys values map$keys map$vals map$boxes map$zidx|infer_map_part(st, node, name)",
-    "print|normtype({ k: K.tvoid })",
+    "print println eprint eprintln|normtype({ k: K.tvoid })",
     "syscall|normtype({ k: K.tlong })",
     "len sizeof offsetof|normtype({ k: K.tlong })",
     "is_some|normtype({ k: K.tbool })",
@@ -89,7 +87,5 @@ const BUILTIN_RESULTS = [
     "index_of last_index_of|normtype({ k: K.tlong })",
     "map$find|normtype({ k: K.tlong })",
     "map$note|normtype({ k: K.tvoid })",
-    "puts|normtype({ k: K.tvoid })",
-    "eputs|normtype({ k: K.tvoid })",
 ];
 export { BUILTIN_SHAPES, BUILTIN_LOWERINGS, BUILTIN_RESULTS };

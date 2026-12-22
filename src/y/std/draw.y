@@ -15,8 +15,8 @@ def (im: img.Image) blend_pixel(x: long, y: long, color: long) -> void {
 
 def over(im: img.Image, x: long, y: long, color: long) -> void {
     let a = color & 255;
-    if (a == 255) { img.set_pixel(im, x, y, color); }
-    else if (a != 0) { img.set_pixel(im, x, y, img.blend(color, img.pixel(im, x, y))); };
+    if (a == 255) { im.set_pixel(x, y, color); }
+    else if (a != 0) { im.set_pixel(x, y, img.blend(color, im.pixel(x, y))); };
 };
 
 // Inclusive span, already clipped. Also used by flood_fill once the resulting
@@ -381,7 +381,7 @@ def seed_row(im: img.Image, stack: [long], left: long, right: long, y: long, old
     let x = left;
     let run = false;
     while (x <= right) {
-        let match_pixel = img.pixel(im, x, y) == old;
+        let match_pixel = im.pixel(x, y) == old;
         if (match_pixel && !run) { stack.push(y * im.w + x); };
         run = match_pixel;
         x += 1;
@@ -398,7 +398,7 @@ def (im: img.Image) flood_fill(x: long, y: long, color: long, bounds?: Bounds) -
         bounds!.h = 0;
     };
     if (x < 0 || y < 0 || x >= im.w || y >= im.h) { return 0; };
-    let old = img.pixel(im, x, y);
+    let old = im.pixel(x, y);
     let replacement = img.blend(color, old);
     if (replacement == old) { return 0; };
     let stack: [long] = [y * im.w + x];
@@ -411,10 +411,10 @@ def (im: img.Image) flood_fill(x: long, y: long, color: long, bounds?: Bounds) -
         let index = stack.pop();
         let row = index / im.w;
         let left = index % im.w;
-        if (img.pixel(im, left, row) != old) { continue; };
+        if (im.pixel(left, row) != old) { continue; };
         let right = left;
-        while (left > 0 && img.pixel(im, left - 1, row) == old) { left -= 1; };
-        while (right + 1 < im.w && img.pixel(im, right + 1, row) == old) { right += 1; };
+        while (left > 0 && im.pixel(left - 1, row) == old) { left -= 1; };
+        while (right + 1 < im.w && im.pixel(right + 1, row) == old) { right += 1; };
         replace_span(im, left, right, row, replacement);
         count += right - left + 1;
         if (bounds != none) {
@@ -454,7 +454,7 @@ def (im: img.Image) blit(source: img.Image, x: long, y: long, sx: long = 0, sy: 
     while (row >= top && row < bottom) {
         let col = if (step > 0) { left } else { right - 1 };
         while (col >= left && col < right) {
-            over(im, x + col, y + row, img.pixel(source, sx + col, sy + row));
+            over(im, x + col, y + row, source.pixel(sx + col, sy + row));
             col += step;
         };
         row += step;

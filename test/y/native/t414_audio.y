@@ -12,7 +12,7 @@ def le32(b: [byte], p: long) -> long {
 };
 
 let blob = io.bytes_option(fs.read("test/data/audio/fixtures.bin"))!;
-print("decode");
+println("decode");
 let p = 0;
 let files: [[byte]] = [];
 while (p < blob.length) {
@@ -29,37 +29,37 @@ while (p < blob.length) {
     files += file;
     let s = audio.decode(file);
     if (s == none) {
-        print(name, " ", audio.format(file), " none");
+        println(name, " ", audio.format(file), " none");
     } else {
-        print(name, " ", audio.format(file), " ", s!.rate == rate, " ", s!.channels == ch, " ", s!.pcm == pcm, " ", s!.pcm.length);
+        println(name, " ", audio.format(file), " ", s!.rate == rate, " ", s!.channels == ch, " ", s!.pcm == pcm, " ", s!.pcm.length);
     };
 };
 
-print("encode");
+println("encode");
 let t = audio.tone(8000, 440.0, 250);
-print(audio.frames(t), " ", audio.seconds(t), " ", audio.sample(t, 5, 0), " ", audio.sample(t, 6, 0), " ", audio.sample(t, 9999, 0));
+println(audio.frames(t), " ", audio.seconds(t), " ", audio.sample(t, 5, 0), " ", audio.sample(t, 6, 0), " ", audio.sample(t, 9999, 0));
 let wv = audio.encode_wav(t);
 let back = audio.decode(wv)!;
-print(wv.length, " ", back.rate, " ", back.channels, " ", back.pcm == t.pcm, " ", audio.format(wv));
-print(audio.save("_snd_x.wav", t), " ", audio.save("_snd_x.mp9", t), " ", audio.load("_snd_x.wav")!.pcm == t.pcm, " ", audio.load("nope.wav") == none);
+println(wv.length, " ", back.rate, " ", back.channels, " ", back.pcm == t.pcm, " ", audio.format(wv));
+println(audio.save("_snd_x.wav", t), " ", audio.save("_snd_x.mp9", t), " ", audio.load("_snd_x.wav")!.pcm == t.pcm, " ", audio.load("nope.wav") == none);
 fs.remove_file("_snd_x.wav");
 
-print("operations");
+println("operations");
 let st = audio.new_sound(8000, 2, 4);
 audio.set_sample(st, 0, 0, 1000);
 audio.set_sample(st, 0, 1, 3000);
 audio.set_sample(st, 3, 1, -40000);
-print(audio.sample(st, 0, 0), " ", audio.sample(st, 0, 1), " ", audio.sample(st, 3, 1), " ", audio.set_sample(st, 4, 0, 1), " ", audio.sample(st, 0, 2));
+println(audio.sample(st, 0, 0), " ", audio.sample(st, 0, 1), " ", audio.sample(st, 3, 1), " ", audio.set_sample(st, 4, 0, 1), " ", audio.sample(st, 0, 2));
 let mo = audio.to_mono(st);
-print(mo.channels, " ", audio.frames(mo), " ", audio.sample(mo, 0, 0), " ", audio.sample(mo, 3, 0));
+println(mo.channels, " ", audio.frames(mo), " ", audio.sample(mo, 0, 0), " ", audio.sample(mo, 3, 0));
 let up = audio.resample(t, 16000);
-print(up.rate, " ", audio.frames(up), " ", audio.sample(up, 10, 0), " ", audio.sample(up, 11, 0));
+println(up.rate, " ", audio.frames(up), " ", audio.sample(up, 10, 0), " ", audio.sample(up, 11, 0));
 let lo = audio.gain(t, 0.5);
-print(audio.sample(lo, 5, 0), " ", audio.sample(audio.gain(t, 4.0), 5, 0));
+println(audio.sample(lo, 5, 0), " ", audio.sample(audio.gain(t, 4.0), 5, 0));
 let cc = audio.concat(t, t);
-print(audio.frames(cc), " ", audio.concat(t, st).pcm == t.pcm);
+println(audio.frames(cc), " ", audio.concat(t, st).pcm == t.pcm);
 
-print("hostile");
+println("hostile");
 let state = 5;
 def rnd(m: long) -> long {
     state = (state * 1103515245 + 12345) & 2147483647;
@@ -86,5 +86,5 @@ while (k < files.length) {
     };
     k = k + 1;
 };
-print(handled, " mutated or truncated files decoded without a trap");
-print(nones > 50, " ", nones < handled);
+println(handled, " mutated or truncated files decoded without a trap");
+println(nones > 50, " ", nones < handled);

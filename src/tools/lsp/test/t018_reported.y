@@ -268,33 +268,33 @@ def split_commas(csv: str) -> [str] {
 let st = fresh();
 serve.note_open(st, did_open());
 
-print("-- 1. a DECLARATION's own name answers, not only a use of it");
-print("b, at `let b`: " + hover1(st, 1, 3, col_of(3, "b =", 0)));
-print("b, at its use on line 12: " + hover1(st, 2, 12, col_of(12, "b", 0)));
-print("r, at `let r`: " + hover1(st, 3, 4, col_of(4, "r =", 0)));
-print("t, at `let t`: " + hover1(st, 4, 6, col_of(6, "t =", 0)));
-print("d, at `let d`: " + hover1(st, 5, 8, col_of(8, "d =", 0)));
+println("-- 1. a DECLARATION's own name answers, not only a use of it");
+println("b, at `let b`: " + hover1(st, 1, 3, col_of(3, "b =", 0)));
+println("b, at its use on line 12: " + hover1(st, 2, 12, col_of(12, "b", 0)));
+println("r, at `let r`: " + hover1(st, 3, 4, col_of(4, "r =", 0)));
+println("t, at `let t`: " + hover1(st, 4, 6, col_of(6, "t =", 0)));
+println("d, at `let d`: " + hover1(st, 5, 8, col_of(8, "d =", 0)));
 // A PARAMETER is the same gap with nothing behind it: `Func.params` is a list of
 // bare strings, so a parameter has no node, no line and no column, and nothing
 // could ever be recorded at its name. `Func.ppos` is what fixes it -- one packed
 // position per name, parallel to `params`.
-print("p, at its own parameter declaration: " + hover1(st, 6, 21, col_of(21, "p:", 0)));
-print("p, at its use: " + hover1(st, 7, 25, col_of(25, "p.", 0)));
-print("name, a parameter of show: " + hover1(st, 8, 14, col_of(14, "name:", 0)));
-print("f, a parameter typed as a FUNCTION: " + hover1(st, 9, 2, col_of(2, "f:", 0)));
+println("p, at its own parameter declaration: " + hover1(st, 6, 21, col_of(21, "p:", 0)));
+println("p, at its use: " + hover1(st, 7, 25, col_of(25, "p.", 0)));
+println("name, a parameter of show: " + hover1(st, 8, 14, col_of(14, "name:", 0)));
+println("f, a parameter typed as a FUNCTION: " + hover1(st, 9, 2, col_of(2, "f:", 0)));
 
-print("-- 2. a BUILTIN answers");
+println("-- 2. a BUILTIN answers");
 // `clock_us` is matched BY NAME inside `typeof_call`, so its callee identifier is
 // never an expression and `typeof_expr` never visits it -- there was nothing to
 // show at all. What is shown is the call's own return type, which is the whole of
 // what the checker knows about an intrinsic: it has no signature object, so
 // `()` -> long would be the manual's invention rather than the compiler's answer.
-print("clock_us: " + hover1(st, 10, 6, col_of(6, "clock_us()", 0)));
-print("clock_us, in the subtraction: " + hover1(st, 11, 8, col_of(8, "clock_us()", 0)));
-print("len: " + hover1(st, 12, 16, col_of(16, "len(", 0)));
-print("print: " + hover1(st, 13, 15, col_of(15, "print(", 0)));
+println("clock_us: " + hover1(st, 10, 6, col_of(6, "clock_us()", 0)));
+println("clock_us, in the subtraction: " + hover1(st, 11, 8, col_of(8, "clock_us()", 0)));
+println("len: " + hover1(st, 12, 16, col_of(16, "len(", 0)));
+println("print: " + hover1(st, 13, 15, col_of(15, "print(", 0)));
 
-print("-- 5. the TextMate grammar orders strings before comments");
+println("-- 5. the TextMate grammar orders strings before comments");
 // TextMate takes the match that starts EARLIEST, so the order of the top-level
 // `patterns` is the semantics rather than a preference: with `#comments` first,
 // the `//` inside the string literal on line 19 starts before the string's own
@@ -304,24 +304,24 @@ let gtext = io.text_option(fs.read_text(GRAMMAR));
 if (is_some(gtext)) {
     let gi = where(gtext!, "\"#strings\"");
     let gc = where(gtext!, "\"#comments\"");
-    print("#strings comes before #comments: " + (gi >= 0 && gc >= 0 && gi < gc) as str);
-    print("at " + gi as str + " and " + gc as str);
+    println("#strings comes before #comments: " + (gi >= 0 && gc >= 0 && gi < gc) as str);
+    println("at " + gi as str + " and " + gc as str);
 } else {
-    print("grammar not readable at " + GRAMMAR + " -- run from the repo root");
+    println("grammar not readable at " + GRAMMAR + " -- run from the repo root");
 };
-print("-- 6. an IMPORTED name answers");
+println("-- 6. an IMPORTED name answers");
 // `diag.xref_for`, the path that builds the type index, linked NO std units: it
 // passed `externs_none()` while `diag.diagnose` had always passed the real
 // `externs_for(std_units(nr.std, pack))`. So every std name was undefined, every
 // expression using one came back `tunk`, and the editor had nothing to show. The
 // constant `math.pi` still answered -- a constant needs no extern -- which is why
 // this read as "imports are not typed" rather than as a checker never asked.
-print("exp of math.exp, at the call: " + hover1(st, 14, 23, col_of(23, ".exp", 0) + 1));
-print("e, bound from an import: " + hover1(st, 15, 23, col_of(23, "e =", 0)));
-print("math itself: " + hover1(st, 16, 23, col_of(23, "math.exp", 0)));
-print("the import statement's own name: " + hover1(st, 17, 0, col_of(0, "math;", 0)));
+println("exp of math.exp, at the call: " + hover1(st, 14, 23, col_of(23, ".exp", 0) + 1));
+println("e, bound from an import: " + hover1(st, 15, 23, col_of(23, "e =", 0)));
+println("math itself: " + hover1(st, 16, 23, col_of(23, "math.exp", 0)));
+println("the import statement's own name: " + hover1(st, 17, 0, col_of(0, "math;", 0)));
 
-print("-- 7. completion after a `.` is the object's OWN members");
+println("-- 7. completion after a `.` is the object's OWN members");
 // `math.` used to offer `byte_at, bytes, center` -- the string methods -- because
 // the string-method fallback fired whenever the record branch produced nothing,
 // and a module is not a record. Two distinct fixes, both pinned here: a module
@@ -332,32 +332,32 @@ print("-- 7. completion after a `.` is the object's OWN members");
 // that file gains a function, and the failure says nothing about the thing being
 // pinned. What is pinned is the property: the receiver's own members, in the
 // receiver's own spelling, with the string methods absent.
-print("math. offers " + count_first(labels(st, 20, 29, col_of(29, "math.", 0) + 5)));
+println("math. offers " + count_first(labels(st, 20, 29, col_of(29, "math.", 0) + 5)));
 // R6.3 says a completion item's `detail` is the type. For a module member that
 // used to be false: math was SPLICED, a path with names and no types, so the items
 // carried no `detail`. math is now a unit of the std pack, linked, and a linked
 // unit's `exports` are `[Sym]`s with types -- so each item's detail is its type.
 // `t020_sorttext` shows the same; a sibling FILE (spliced) still has none.
-print("  the first three, and whether each has a type: " + details_of(st, 26, 29, col_of(29, "math.", 0) + 5));
+println("  the first three, and whether each has a type: " + details_of(st, 26, 29, col_of(29, "math.", 0) + 5));
 let math_items = items_of(serve.field_of(serve.members_of(
     ask(st, 37, "textDocument/completion", at(29, col_of(29, "math.", 0) + 5))), "items"));
 foreach (item in math_items) {
     if (label_of(item) == "clamp") {
-        print("  clamp: " + serve.str_field(item, "documentation"));
+        println("  clamp: " + serve.str_field(item, "documentation"));
     };
 };
-print("  string methods wrongly among them: " + string_methods_in(labels(st, 26, 29, col_of(29, "math.", 0) + 5)));
-print("z. (a record literal) offers: " + labels(st, 21, 30, col_of(30, "z.", 0) + 2));
-print("a. (a record variable) offers: " + labels(st, 22, 24, col_of(24, "a.a;", 0) + 2));
-print("p. (a parameter) offers: " + labels(st, 23, 25, col_of(25, "p.a;", 0) + 2));
-print("and a str offers " + count_first(labels(st, 24, 20, col_of(20, ".split", 0) + 1)) + ", all of them its own");
+println("  string methods wrongly among them: " + string_methods_in(labels(st, 26, 29, col_of(29, "math.", 0) + 5)));
+println("z. (a record literal) offers: " + labels(st, 21, 30, col_of(30, "z.", 0) + 2));
+println("a. (a record variable) offers: " + labels(st, 22, 24, col_of(24, "a.a;", 0) + 2));
+println("p. (a parameter) offers: " + labels(st, 23, 25, col_of(25, "p.a;", 0) + 2));
+println("and a str offers " + count_first(labels(st, 24, 20, col_of(20, ".split", 0) + 1)) + ", all of them its own");
 
-print("-- and the NON-answers, which are the other half of the rule");
+println("-- and the NON-answers, which are the other half of the rule");
 // No type at all is better than a plausible one, so these are pinned as firmly as
 // the answers: positions where the checker has nothing, and the server must not
 // invent something for them.
-print("hovering inside a string literal: \"" + hover1(st, 30, 19, col_of(19, "still a string", 0)) + "\"");
-print("hovering a line that is not there: " + is_null(ask(st, 31, "textDocument/hover", at(999, 0))) as str);
-print("hovering an import's own name: \"" + hover1(st, 32, 0, col_of(0, "import math;", 0)) + "\"");
+println("hovering inside a string literal: \"" + hover1(st, 30, 19, col_of(19, "still a string", 0)) + "\"");
+println("hovering a line that is not there: " + is_null(ask(st, 31, "textDocument/hover", at(999, 0))) as str);
+println("hovering an import's own name: \"" + hover1(st, 32, 0, col_of(0, "import math;", 0)) + "\"");
 
-print("done");
+println("done");

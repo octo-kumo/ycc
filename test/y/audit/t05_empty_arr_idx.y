@@ -1,2 +1,2 @@
 let x: [long] = [];
-print(x[0])
+println(x[0])

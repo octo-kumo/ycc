@@ -13,47 +13,47 @@ def here() -> Deep? {
 def gone() -> Deep? { none };
 
 // the value when the receiver is there, none when it is not
-print(here()?.name);
-print(gone()?.name);
-print(here()?.mid.n);
-print(gone()?.mid.n);
+println(here()?.name);
+println(gone()?.name);
+println(here()?.mid.n);
+println(gone()?.mid.n);
 
 // the whole chain after the `?.` propagates: `.length` is read off the
 // name, and a call too, but only where the object is there
-print(here()?.name.length);
-print(gone()?.name.length);
-print(here()?.part.split(" "));
-print(gone()?.part.split(" "));
+println(here()?.name.length);
+println(gone()?.name.length);
+println(here()?.part.split(" "));
+println(gone()?.part.split(" "));
 
 // an optional field in the middle needs no `!` of its own, and the chain
 // ends in ONE option: `here()?.mid.leaf` is already `Leaf?`
-print(here()?.mid.leaf?.tag);
-print(gone()?.mid.leaf?.tag);
+println(here()?.mid.leaf?.tag);
+println(gone()?.mid.leaf?.tag);
 
 // `?.[i]`: an index that propagates too, on a none and on a present array
-print(here()?.xs[1]);
-print(gone()?.xs[1]);
-print(here()?.xs[0:2]);
-print(gone()?.xs[0:2]);
+println(here()?.xs[1]);
+println(gone()?.xs[1]);
+println(here()?.xs[0:2]);
+println(gone()?.xs[0:2]);
 
 // a `?.` partway down a chain that already propagates
-print(here()?.mid.leaf?.tag.length);
-print(gone()?.mid.leaf?.tag.length);
+println(here()?.mid.leaf?.tag.length);
+println(gone()?.mid.leaf?.tag.length);
 
 // the receiver is read once, chain or no chain: the call below happens
 // three times and no more
 let calls = 0;
 def counted() -> Deep? { calls = calls + 1; some({ mid: { leaf: none, n: 1 }, name: "c", xs: [], part: "" }) };
 let cd = counted();
-print(cd?.name, " ", calls);
-print(counted()?.name.length, " ", calls);
-print(counted()?.mid.leaf?.tag, " ", calls);
+println(cd?.name, " ", calls);
+println(counted()?.name.length, " ", calls);
+println(counted()?.mid.leaf?.tag, " ", calls);
 
 // the value is an option: `!` unwraps it, and is_some says which
 let p = here()?.name;
-print(is_some(p), " ", unwrap(p));
+println(is_some(p), " ", unwrap(p));
 let q = gone()?.name;
-print(is_some(q), " ", q);
+println(is_some(q), " ", q);
 
 // a void call through `?.` runs where the object is there, and nowhere else
 type Box = { hits: long, bump: (Box) -> void };
@@ -62,4 +62,4 @@ let b: Box? = some({ hits: 0, bump: bump_it });
 let nb: Box? = none;
 b?.bump(b!);
 nb?.bump(b!);
-print(unwrap(b).hits);
+println(unwrap(b).hits);

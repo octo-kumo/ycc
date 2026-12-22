@@ -50,7 +50,7 @@ def check(x: float, y: float) -> void {
     if (!same(a, b)) {
         bad = bad + 1;
         if (bad < 12) {
-            print(f"pow x={x:<24.17} y={y:<24.17} asm {pat(a)} y {pat(b)}");
+            println(f"pow x={x:<24.17} y={y:<24.17} asm {pat(a)} y {pat(b)}");
         }
     }
 };
@@ -153,17 +153,17 @@ while (i < 5000) {
 // Bit-identity with the Y is only half the promise; the Y is checked against the
 // platform's libm in test/math/ulp_table.txt. These are the identities an
 // implementation can only pass by being right.
-print(f"pow(2, 0.5)  - sqrt(2) = {math.pow(2.0, 0.5) - 1.41421356237309504880:.3e}");
-print(f"pow(10, 5)   = {math.pow(10.0, 5.0):.17}");
-print(f"pow(1.5, 2.5)= {math.pow(1.5, 2.5):.17}");
-print(f"pow(2, 1023) - 2^1023   = {math.pow(2.0, 1023.0) - 8.98846567431157953865e307:.3e}");
-print(f"pow(0, 0)    = {math.pow(0.0, 0.0):.17}");
-print(f"pow(-2, 3)   = {math.pow(0.0 - 2.0, 3.0):.17}");
-print(f"pow(0, 2)    = {math.pow(0.0, 2.0):.17}");
-print(f"pow(0, 3)    = {math.pow(0.0, 3.0):.17}");
+println(f"pow(2, 0.5)  - sqrt(2) = {math.pow(2.0, 0.5) - 1.41421356237309504880:.3e}");
+println(f"pow(10, 5)   = {math.pow(10.0, 5.0):.17}");
+println(f"pow(1.5, 2.5)= {math.pow(1.5, 2.5):.17}");
+println(f"pow(2, 1023) - 2^1023   = {math.pow(2.0, 1023.0) - 8.98846567431157953865e307:.3e}");
+println(f"pow(0, 0)    = {math.pow(0.0, 0.0):.17}");
+println(f"pow(-2, 3)   = {math.pow(0.0 - 2.0, 3.0):.17}");
+println(f"pow(0, 2)    = {math.pow(0.0, 2.0):.17}");
+println(f"pow(0, 3)    = {math.pow(0.0, 3.0):.17}");
 // (x^y)^(1/y) == x for y != 0: the round trip is what fails when a low half is
 // dropped, because the answer comes back a few ulps out
 let t = math.pow(1.7, 7.0);
 let back = math.pow(t, 1.0 / 7.0);
-print(f"(1.7^7)^(1/7) - 1.7 = {back - 1.7:.3e}");
-print(f"{n} pairs, {bad} differing");
+println(f"(1.7^7)^(1/7) - 1.7 = {back - 1.7:.3e}");
+println(f"{n} pairs, {bad} differing");

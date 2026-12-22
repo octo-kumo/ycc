@@ -6,7 +6,7 @@ import regex;
 
 let re = regex.compile("(\\d+)-(\\d+)")!;
 let m = regex.search(re, "x 12-34 y")!;
-print("group 1 ", regex.group(m, 1)!, " group 2 ", regex.group(m, 2)!);
+println("group 1 ", regex.group(m, 1)!, " group 2 ", regex.group(m, 2)!);
 // three groups is the whole match plus two, so 3 is past the end:
-print("group 3 ", regex.group(m, 3)!);
-print("not reached");
+println("group 3 ", regex.group(m, 3)!);
+println("not reached");

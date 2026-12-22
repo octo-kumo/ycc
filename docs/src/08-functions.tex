@@ -97,7 +97,7 @@ def counter() {
 };
 let t = counter();
 t(); t();
-print(t());        // 3 -- the one shared n
+println(t());        // 3 -- the one shared n
 \end{lstlisting}
 
 \noindent Each \emph{invocation} of the enclosing function creates fresh
@@ -153,7 +153,7 @@ an option of an array is an optional reference, not a copied one.
 
 \begin{lstlisting}
 let line = readline();          // str?
-if (line == none) { print("eof"); } else { print(line! + "!"); };
+if (line == none) { println("eof"); } else { println(line! + "!"); };
 \end{lstlisting}
 
 \subsection{Void}
@@ -168,7 +168,7 @@ that ends in a value. A void call is a statement; using it as a value --- bindin
 it, printing it, passing it as an argument --- is a compile error:
 
 \begin{lstlisting}
-def log(msg: str) -> void { print("log: " + msg); };
+def log(msg: str) -> void { println("log: " + msg); };
 log("hi");                 // fine: a statement
 let x = log("hi");         // error: cannot bind a void value to 'x'
 \end{lstlisting}

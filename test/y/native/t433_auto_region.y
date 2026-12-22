@@ -19,14 +19,14 @@ for i in 0..200000 {
     let row = [i; 600];
     total += ws[1].length + row[599] % 3;
 }
-print(total);
+println(total);
 
 // Kept: `names` outlives the loop, so these turns are not regions.
 let names: [str] = [];
 for i in 0..3 {
     names += "n" + i as str; // expect-warning: heap: this string concatenation repeats in a loop // expect-warning: heap: this conversion repeats in a loop
 }
-print(names);
+println(names);
 
 // A turn that returns, breaks or continues out of the region leaves it.
 def first_long(xs: [str]) -> long {
@@ -37,7 +37,7 @@ def first_long(xs: [str]) -> long {
     };
     -1
 }
-print(first_long(["a", "b:cc", "d"]) + first_long(["stop", "e:f"]));
+println(first_long(["a", "b:cc", "d"]) + first_long(["stop", "e:f"]));
 
 // An empty body whose condition allocates: no statement to put the region in,
 // so the loop stays the collector's (this once indexed an empty list).
@@ -47,7 +47,7 @@ def step() -> bool {
     ("t" + ticks as str).length < 4 // expect-warning: heap: this string concatenation repeats: 'step' is called in a loop // expect-warning: heap: this conversion repeats: 'step' is called in a loop
 }
 while (step()) { }
-print(ticks);
+println(ticks);
 
 let rss = memstat.rss_kb();
-print(rss < 65536);
+println(rss < 65536);

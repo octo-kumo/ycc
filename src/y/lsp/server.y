@@ -234,7 +234,7 @@ def exchange(s: LspSession) {
                 if frame! == "retire" { stop_worker(s) }
                 s.count++;
                 if s.timing && clock_us() - start >= 30000 {
-                    eputs("ycc lsp: request took " + ((clock_us() - start) / 1000) as str + " ms\n")
+                    eprint("ycc lsp: request took " + ((clock_us() - start) / 1000) as str + " ms\n")
                 }
                 return
             }
@@ -247,7 +247,7 @@ def exchange(s: LspSession) {
             rpc.write_frame(1, serve.error_msg(id, serve.E_INTERNAL, "analysis worker failed"));
         }
     }
-    eputs("ycc lsp: analysis worker failed\n")
+    eprint("ycc lsp: analysis worker failed\n")
 }
 
 def serve_main(args: [str], pack: str) -> long {
@@ -261,8 +261,8 @@ def serve_main(args: [str], pack: str) -> long {
         else if arg == "--std=source" { pack = "" }
         else if arg == "-W" || arg == "--warnings=extra" { wlevel = 1 }
         else if arg == "-h" || arg == "--help" {
-            print("Usage: ycc lsp [--stdio] [--root DIR] [-W] [--std=source]"); return 0
-        } else { eputs("ycc lsp: invalid option " + arg + "\n"); return 1 }
+            println("Usage: ycc lsp [--stdio] [--root DIR] [-W] [--std=source]"); return 0
+        } else { eprint("ycc lsp: invalid option " + arg + "\n"); return 1 }
         i++
     }
     let s: LspSession = { init: saved_frame(), docs: [], pending: saved_frame(), tail: saved_frame(),

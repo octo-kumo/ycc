@@ -12,4 +12,4 @@ let k = 0;
 while (k < 16) { buf += 0; k = k + 1; };
 let f = syscall(257, -100, ptr_addr(&p[0]), 0);
 let n = syscall(0, f, ptr_addr(&buf[0]), 16);
-print("cat " + path + " fd=" + f as str + " n=" + n as str + " b0=" + buf[0] as str + "\n");
+println("cat " + path + " fd=" + f as str + " n=" + n as str + " b0=" + buf[0] as str + "\n");

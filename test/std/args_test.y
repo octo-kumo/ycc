@@ -31,16 +31,16 @@ let n_fails = 0;
 def ck(label: str, ok: bool) {
     n_checks = n_checks + 1;
     if (ok) {
-        puts("ok   " + label + "\n");
+        print("ok   " + label + "\n");
     } else {
         n_fails = n_fails + 1;
-        puts("FAIL " + label + "\n");
+        print("FAIL " + label + "\n");
     }
 };
 
 // A measurement, on stderr, so stdout stays comparable between runs.
 def note(s: str) {
-    eputs("     [note] " + s + "\n")
+    eprint("     [note] " + s + "\n")
 };
 
 def ok_contains(hay: str, needle: str) -> bool {
@@ -132,8 +132,8 @@ def run_child_spec(rest: [str], spec: [args.Opt]) -> Res {
         syscall(33, wfd, 2);
         let parser = args.parser("at", "the args self-test", spec, "[file...]");
         match args.parse(parser, [argv()[0]] + rest) {
-            args.Help h => puts(h.text),
-            args.Failure f => { eputs(f.error.program + ": " + f.error.message + "\n"); exit(2); },
+            args.Help h => print(h.text),
+            args.Failure f => { eprint(f.error.program + ": " + f.error.message + "\n"); exit(2); },
             _ => {}
         };
         exit(0);
@@ -458,22 +458,22 @@ def test_time() {
 def main() -> long {
     let av = argv();
     if (len(av) > 2 && av[1] == "--help") {
-        puts("args_test -- the self-test for std args and the tui pacer\n\n");
-        puts("  Takes no options.  Run it with no arguments; it prints one\n");
-        puts("  line per check and exits 0 only when all of them passed.\n");
-        puts("  Timing numbers go to stderr, so stdout is comparable:\n");
-        puts("    ./args_test > out.1 2>/dev/null && ./args_test > out.2 2>/dev/null\n");
+        print("args_test -- the self-test for std args and the tui pacer\n\n");
+        print("  Takes no options.  Run it with no arguments; it prints one\n");
+        print("  line per check and exits 0 only when all of them passed.\n");
+        print("  Timing numbers go to stderr, so stdout is comparable:\n");
+        print("    ./args_test > out.1 2>/dev/null && ./args_test > out.2 2>/dev/null\n");
         exit(0);
     };
-    puts("== args (std) ==\n");
+    print("== args (std) ==\n");
     test_args();
-    puts("== tui pacer (std) ==\n");
+    print("== tui pacer (std) ==\n");
     test_time();
-    puts("\n");
+    print("\n");
     if (n_fails == 0) {
-        puts(f"all {n_checks} checks passed\n");
+        print(f"all {n_checks} checks passed\n");
     } else {
-        puts(f"{n_fails} of {n_checks} checks FAILED\n");
+        print(f"{n_fails} of {n_checks} checks FAILED\n");
     };
     if (n_fails == 0) { 0 } else { 1 }
 };

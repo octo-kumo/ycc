@@ -15,6 +15,6 @@ while (i < 400000) {
     if (len(keep) > 8) { keep = keep[len(keep) - 3:len(keep)]; };
     i++;
 };
-print(keep.length);
-print(*p);
-print(a[7]);
+println(keep.length);
+println(*p);
+println(a[7]);

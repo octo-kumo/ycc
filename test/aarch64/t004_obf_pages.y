@@ -10,6 +10,6 @@
     for i in 0..120 { text += "sum += arm_page_" + i as str + "(" + i as str + ");"; };
     text += "sum };\n";
     text += "let first = spawn(() => work()); let second = spawn(() => work());";
-    text += "print(work() == join(first), \" \", work() == join(second));";
+    text += "println(work() == join(first), \" \", work() == join(second));";
     text
 }#

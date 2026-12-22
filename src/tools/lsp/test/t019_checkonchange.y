@@ -140,12 +140,12 @@ def held_text(st: State) -> str {
     out
 }
 
-print("-- the setting is READ, not ignored");
-print("no options at all means on: " + serve.read_check_on_change(m0()) as str);
-print("an empty options object means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m0()))) as str);
-print("null means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.nul())))) as str);
-print("a string means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.str("no"))))) as str);
-print("false means off: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.boolean(false))))) as str);
+println("-- the setting is READ, not ignored");
+println("no options at all means on: " + serve.read_check_on_change(m0()) as str);
+println("an empty options object means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m0()))) as str);
+println("null means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.nul())))) as str);
+println("a string means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.str("no"))))) as str);
+println("false means off: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.boolean(false))))) as str);
 
 // One notification, the way the server actually delivers one: the PARENT records
 // the state (`serve.note_open` / `serve.note_change`) and the CHILD answers
@@ -172,23 +172,23 @@ def deliver_save(st: State, text: str, version: long) -> str {
     published(dispatch.doc_notification(st, "textDocument/didSave", p))
 }
 
-print("-- ON, which is the default and the old behaviour");
+println("-- ON, which is the default and the old behaviour");
 let on_st = init_with(json.boolean(true));
-print("  the flag: " + on_st.check_on_change as str);
-print("  didOpen: " + deliver_open(on_st, V1, 1));
-print("  didChange: " + deliver_change(on_st, V2, 2));
-print("  and the buffer moved: " + held_text(on_st));
-print("  didSave: " + deliver_save(on_st, V2, 2));
+println("  the flag: " + on_st.check_on_change as str);
+println("  didOpen: " + deliver_open(on_st, V1, 1));
+println("  didChange: " + deliver_change(on_st, V2, 2));
+println("  and the buffer moved: " + held_text(on_st));
+println("  didSave: " + deliver_save(on_st, V2, 2));
 
-print("-- OFF: nothing published on a change, and the buffer STILL moves");
+println("-- OFF: nothing published on a change, and the buffer STILL moves");
 let off_st = init_with(json.boolean(false));
-print("  the flag: " + off_st.check_on_change as str);
-print("  didOpen: " + deliver_open(off_st, V1, 1));
-print("  didChange: " + deliver_change(off_st, V2, 2));
-print("  and the buffer moved anyway: " + held_text(off_st));
-print("  didSave, which still checks: " + deliver_save(off_st, V2, 2));
+println("  the flag: " + off_st.check_on_change as str);
+println("  didOpen: " + deliver_open(off_st, V1, 1));
+println("  didChange: " + deliver_change(off_st, V2, 2));
+println("  and the buffer moved anyway: " + held_text(off_st));
+println("  didSave, which still checks: " + deliver_save(off_st, V2, 2));
 
-print("-- and the other features are not a keystroke behind, which is the half");
+println("-- and the other features are not a keystroke behind, which is the half");
 // A hover on the OFF server, at line 2, where V1 has NOTHING and V2 has `print`.
 // That is the observable form of "the buffer is the truth": the change that
 // published no diagnostics still moved the text every other feature reads.
@@ -203,6 +203,6 @@ let hpos: { str => json.Val } = {};
 hpos["line"] = json.num(1);
 hpos["character"] = json.num(0);
 hreq["position"] = json.object(hpos);
-print("  a hover at line 2, which only V2 has: " + (where(dispatch.doc_request(off_st, json.num(9), "textDocument/hover", hreq), "void") >= 0) as str);
+println("  a hover at line 2, which only V2 has: " + (where(dispatch.doc_request(off_st, json.num(9), "textDocument/hover", hreq), "void") >= 0) as str);
 
-print("done");
+println("done");

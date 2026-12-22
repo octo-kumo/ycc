@@ -146,20 +146,20 @@ def count_labels(v: json.Val) -> long { len(items_of(field(v, "items"))) }
 let st = fresh();
 serve.note_open(st, did_open(URI, SRC, 1));
 
-print("-- hover on a string method");
+println("-- hover on a string method");
 // The mouse is inside `split` on line 1, character 18.
 let h1 = ask(st, 1, "textDocument/hover", at(1, 18));
-print("split: " + hover_value(h1).replace("\n", "|"));
+println("split: " + hover_value(h1).replace("\n", "|"));
 let h2 = ask(st, 2, "textDocument/hover", at(3, 14));
-print("pad_left: " + hover_value(h2).replace("\n", "|"));
+println("pad_left: " + hover_value(h2).replace("\n", "|"));
 let h3 = ask(st, 3, "textDocument/hover", at(2, 14));
-print("count: " + hover_value(h3).replace("\n", "|"));
+println("count: " + hover_value(h3).replace("\n", "|"));
 // The range is the WORD the mouse is on, not the method.
-print("range on split: line " + at_line(field(h1, "range"), "start") as str +
+println("range on split: line " + at_line(field(h1, "range"), "start") as str +
       " char " + at_char(field(h1, "range"), "start") as str + ".." +
       at_char(field(h1, "range"), "end") as str);
 
-print("-- hover NOT on a string method");
+println("-- hover NOT on a string method");
 // `rec.k` -- a record field after a dot. This used to be asserted as NOTHING,
 // on the grounds that "Stage A cannot type the receiver, so the honest answer is
 // nothing". With the checker's type index (LSP.md 9.2 A2) the receiver IS typed --
@@ -171,66 +171,66 @@ print("-- hover NOT on a string method");
 // looks for the "(...) -> ..." shape every signature in strm.y has, so an answer
 // that had been mis-routed into the string-method branch would fail here.
 let hk = hover_value(ask(st, 4, "textDocument/hover", at(5, 12)));
-print("rec.k: " + hk.replace("\n", "|"));
-print("rec.k is a type, not a method: " + (hk == "long") as str);
+println("rec.k: " + hk.replace("\n", "|"));
+println("rec.k is a type, not a method: " + (hk == "long") as str);
 // `split` used WITHOUT a dot is the local on line 9, not the method -- and with
 // A2 it also shows the local's own type, which is `long` and not `str`.
 let h4 = hover_value(ask(st, 5, "textDocument/hover", at(9, 11)));
-print("a local of the same name, no dot: " + h4.replace("\n", "|"));
+println("a local of the same name, no dot: " + h4.replace("\n", "|"));
 
-print("-- completion after a dot");
+println("-- completion after a dot");
 // Line 7 is `let bare = csv.;` with the cursor just past the dot.
 let c1 = ask(st, 6, "textDocument/completion", at(7, 15));
-print("after `csv.`: " + count_labels(c1) as str + " items");
-print("has split: " + has_label(c1, "split") as str);
-print("has pad_left: " + has_label(c1, "pad_left") as str);
-print("has alias lstrip: " + has_label(c1, "lstrip") as str);
-print("has trim: " + has_label(c1, "trim") as str);
-print("kind is Method(2): " + (json.as_long(field(find_item(c1, "split"), "kind"))! == 2) as str);
-print("detail is the signature: " + detail_of(find_item(c1, "pad_left")));
+println("after `csv.`: " + count_labels(c1) as str + " items");
+println("has split: " + has_label(c1, "split") as str);
+println("has pad_left: " + has_label(c1, "pad_left") as str);
+println("has alias lstrip: " + has_label(c1, "lstrip") as str);
+println("has trim: " + has_label(c1, "trim") as str);
+println("kind is Method(2): " + (json.as_long(field(find_item(c1, "split"), "kind"))! == 2) as str);
+println("detail is the signature: " + detail_of(find_item(c1, "pad_left")));
 // Line 6 is `let partial = csv.sp;`, the cursor at the end of `sp`.
 let c2 = ask(st, 7, "textDocument/completion", at(6, 20));
-print("after `csv.sp`: " + labels(c2));
+println("after `csv.sp`: " + labels(c2));
 // The NAME list is not offered after a dot: `print` is not a member of anything.
-print("no `print` after a dot: " + !has_label(c1, "print") as str);
-print("no `csv` after a dot: " + !has_label(c1, "csv") as str);
+println("no `print` after a dot: " + !has_label(c1, "print") as str);
+println("no `csv` after a dot: " + !has_label(c1, "csv") as str);
 
-print("-- completion without a dot is still the names");
+println("-- completion without a dot is still the names");
 // Line 0 character 3 is the space after `let`, so nothing has been typed and the
 // prefix is empty. A position INSIDE a word filters by it (an earlier version of
 // this asked at character 6, which is inside `csv`, and so matched one name and
 // looked like the list was broken).
 let c3 = ask(st, 8, "textDocument/completion", at(0, 3));
-print("numeric helpers at an empty prefix: " + (has_label(c3, "min") && has_label(c3, "max")
+println("numeric helpers at an empty prefix: " + (has_label(c3, "min") && has_label(c3, "max")
     && has_label(c3, "abs") && has_label(c3, "clamp")) as str);
-print("has print: " + has_label(c3, "print") as str);
+println("has print: " + has_label(c3, "print") as str);
 // `csv` is NOT offered, and that is the scope rule rather than a gap in it: this
 // position is line 0 character 3 and `csv` is declared at character 4 of the same
 // line, so it is not yet visible. (A `let` is visible from the end of its own
 // declaration onwards -- t012_scope pins that.)
-print("has csv (declared after this position): " + has_label(c3, "csv") as str);
+println("has csv (declared after this position): " + has_label(c3, "csv") as str);
 // The str methods are NOT in the name list. They are members, and offering them
 // where a name belongs is how a completion list stops being readable.
-print("no upper in the name list: " + !has_label(c3, "upper") as str);
-print("no pad_left in the name list: " + !has_label(c3, "pad_left") as str);
+println("no upper in the name list: " + !has_label(c3, "upper") as str);
+println("no pad_left in the name list: " + !has_label(c3, "pad_left") as str);
 // `split` is also a builtin; the local on line 8 is not yet in scope.
-print("has split (a builtin too): " + has_label(c3, "split") as str);
+println("has split (a builtin too): " + has_label(c3, "split") as str);
 // And a prefix still filters, which is the other half of the same behaviour.
 let c4 = ask(st, 9, "textDocument/completion", at(0, 6));
-print("prefix `csv`: " + labels(c4));
+println("prefix `csv`: " + labels(c4));
 
-print("-- generated metadata agrees with the checker");
+println("-- generated metadata agrees with the checker");
 let mismatches = 0;
 foreach (name in strm.names()) {
     let sm = types.str_method(name);
     if (sm.fn == "") { mismatches++; };
 };
-print("methods " + len(strm.names()) as str + ", mismatches " + mismatches as str);
-print("-- the set, so a change is visible");
-foreach (n in strm.names()) { print("  " + n) };
-print("-- the signatures");
+println("methods " + len(strm.names()) as str + ", mismatches " + mismatches as str);
+println("-- the set, so a change is visible");
+foreach (n in strm.names()) { println("  " + n) };
+println("-- the signatures");
 foreach (n in ["split", "pad_left", "join", "trim", "count", "byte_at"]) {
-    print("  " + strm.sig(n));
+    println("  " + strm.sig(n));
 };
-print("an unknown name: " + strm.sig("zzz"));
-print("done");
+println("an unknown name: " + strm.sig("zzz"));
+println("done");

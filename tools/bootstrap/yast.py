@@ -138,9 +138,9 @@ def exporter_source():
              'let tree = resolver.rename_program_x(stripped, ext.dfl, nr.origin.file, nr.origin.mods, nr.imports, ext.pkgs);',
              'checked.heap_index_on();',
              'let errors = checked.check_program(tree, ext.ext);',
-             'if (len(errors) > 0) { foreach (e in errors) { eputs(e.msg); }; exit(1); };',
+             'if (len(errors) > 0) { foreach (e in errors) { eprint(e.msg); }; exit(1); };',
              'let root: Node = tree;',
-             'puts(dump_Node(root));']
+             'print(dump_Node(root));']
     # lexer is imported explicitly: parser's path import only supplies types.
     code.insert(1, f'import lexer from "{ROOT}/src/y/lexer.y";')
     return '\n'.join(code) + '\n'

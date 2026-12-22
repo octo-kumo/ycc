@@ -39,22 +39,22 @@ while (i < len(a)) {
         n = n + 1;
         if (rec) {
             if (!ulib.exists(a[i]) && !ulib.is_dir(a[i])) {
-                if (!force) { puts("rm: " + a[i] + ": no such file\n"); bad = 1; };
+                if (!force) { print("rm: " + a[i] + ": no such file\n"); bad = 1; };
             } else if (remove_tree(a[i]) < 0) {
-                puts("rm: cannot remove " + a[i] + "\n");
+                print("rm: cannot remove " + a[i] + "\n");
                 bad = 1;
             };
         } else if (ulib.unlink(a[i]) < 0) {
             if (ulib.is_dir(a[i])) {
-                puts("rm: " + a[i] + ": is a directory (use -r)\n");
+                print("rm: " + a[i] + ": is a directory (use -r)\n");
                 bad = 1;
             } else if (!force) {
-                puts("rm: " + a[i] + ": no such file\n");
+                print("rm: " + a[i] + ": no such file\n");
                 bad = 1;
             };
         };
     };
     i = i + 1;
 };
-if (n == 0 && !force) { puts("usage: rm [-r] [-f] <path>...\n"); exit(1); };
+if (n == 0 && !force) { print("usage: rm [-r] [-f] <path>...\n"); exit(1); };
 exit(bad);

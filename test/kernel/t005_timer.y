@@ -14,5 +14,5 @@ irq 0 def timer() -> void {
 };
 
 kernel.init();
-puts("timer:\n");
+print("timer:\n");
 kernel.idle();

@@ -57,20 +57,20 @@ def best3(f: () -> long) -> long {
 };
 
 def row(name: str, us: long) -> void {
-    print(f"{name:<14}: {us as float * 1000.0 / (len(a) as float * 1.0):6.3f} ns/element");
+    println(f"{name:<14}: {us as float * 1000.0 / (len(a) as float * 1.0):6.3f} ns/element");
 };
 
-let t = best3(def () -> long { print(f"{math.fsum(a):.1e}"); 0 });
+let t = best3(def () -> long { println(f"{math.fsum(a):.1e}"); 0 });
 row("fsum (asm)", t);
-t = best3(def () -> long { print(f"{math.fsum_y(a):.1e}"); 0 });
+t = best3(def () -> long { println(f"{math.fsum_y(a):.1e}"); 0 });
 row("fsum (y)", t);
-t = best3(def () -> long { print(f"{math.fdot(a, b):.1e}"); 0 });
+t = best3(def () -> long { println(f"{math.fdot(a, b):.1e}"); 0 });
 row("fdot (asm)", t);
-t = best3(def () -> long { print(f"{math.fdot_y(a, b):.1e}"); 0 });
+t = best3(def () -> long { println(f"{math.fdot_y(a, b):.1e}"); 0 });
 row("fdot (y)", t);
-t = best3(def () -> long { print(f"{math.fmin_of(a):.1e}"); 0 });
+t = best3(def () -> long { println(f"{math.fmin_of(a):.1e}"); 0 });
 row("fmin_of", t);
-t = best3(def () -> long { print(f"{math.fmax_of(a):.1e}"); 0 });
+t = best3(def () -> long { println(f"{math.fmax_of(a):.1e}"); 0 });
 row("fmax_of", t);
 t = best3(def () -> long { math.fscale(a, 1.0000001); 0 });
 row("fscale", t);
@@ -85,7 +85,7 @@ t = best3(def () -> long {
         s = s + a[j] * 1.0;
         j = j + 1;
     };
-    print(f"{s:.1e}");
+    println(f"{s:.1e}");
     0
 });
 row("y loop", t);

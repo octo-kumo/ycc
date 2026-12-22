@@ -14,7 +14,7 @@ def (c: Canvas) resize(w: long, h: long, scale = 2, smooth = true) -> void {
     if (smooth) { c.value++; };
 };
 get_canvas().resize(h: mark(2), w: mark(3), smooth: false);
-print(trace);
-print(canvas.value);
+println(trace);
+println(canvas.value);
 canvas.resize(6, 4, smooth: true);
-print(canvas.value);
+println(canvas.value);

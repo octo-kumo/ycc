@@ -26,9 +26,9 @@ while (i < total) {
     if (data[i] != i) { ok = false; };
     i = i + 1;
 };
-print(ok);
-print(len(data));
-print(firsts);
+println(ok);
+println(len(data));
+println(firsts);
 // The same shape the other way round: one thread writes, then spawns ten
 // readers from inside itself -- a thread's own spawns see its writes.
 let src: [long] = [];
@@ -46,4 +46,4 @@ let t = spawn {
     foreach (k in kids) { sum = sum + join k; };
     sum
 };
-print(join t);
+println(join t);

@@ -11,4 +11,4 @@ let fx: [R; 2] = [{ x: 1, b: 2 }, { x: 3, b: 4 }];
 let us: [U] = [{ l: 1 }, { s: "a" }];
 let nn: [[R]] = [[{ x: 1, b: 2 }], [{ x: 3, b: 4 }, { x: 5, b: 6 }]];
 rs += { x: 9, b: 9 };
-print(sum(rs), " ", sum([{ x: 1, b: 1 }]), " ", sum(mk()), " ", fx[1].b, " ", len(us), " ", nn[1][1].x);
+println(sum(rs), " ", sum([{ x: 1, b: 1 }]), " ", sum(mk()), " ", fx[1].b, " ", len(us), " ", nn[1][1].x);

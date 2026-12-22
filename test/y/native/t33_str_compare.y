@@ -1,25 +1,25 @@
 // lexicographic string comparison
-print("a" < "b");
-print("b" < "a");
-print("a" < "a");
-print("a" <= "a");
-print("a" >= "a");
-print("abc" < "abd");
-print("abc" < "ab");
-print("ab" < "abc");
-print("" < "a");
-print("" < "");
-print("Z" < "a");
-print("apple" > "Apple");
-print("apple" >= "apple");
+println("a" < "b");
+println("b" < "a");
+println("a" < "a");
+println("a" <= "a");
+println("a" >= "a");
+println("abc" < "abd");
+println("abc" < "ab");
+println("ab" < "abc");
+println("" < "a");
+println("" < "");
+println("Z" < "a");
+println("apple" > "Apple");
+println("apple" >= "apple");
 
 // through variables, and on values built at run time
 let x = "kiwi";
 let y = "lemon";
-print(x < y);
-print(y < x);
-print(x + "!" > x);
-print("zebra"[:1] > "a");
+println(x < y);
+println(y < x);
+println(x + "!" > x);
+println("zebra"[:1] > "a");
 
 // a comparison-driven sort (insertion sort over strings)
 let names = ["pear", "apple", "fig", "date"];
@@ -39,4 +39,4 @@ while (i < len(names)) {
     };
     i = i + 1;
 };
-print(join(names, ","));
+println(join(names, ","));

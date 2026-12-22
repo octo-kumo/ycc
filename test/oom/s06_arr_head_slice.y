@@ -18,7 +18,7 @@ def main() {
     let acc = 0;
     while (q.length > 0) { acc += q[0]; q = q[1: ]; };
     let d = heap_used() - h0;
-    print("s06_arr_head_slice n=" + n as str + " acc=" + acc as str +
+    println("s06_arr_head_slice n=" + n as str + " acc=" + acc as str +
         " heap=" + d as str + " per_iter=" + (d / n) as str);
 };
 main();

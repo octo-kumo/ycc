@@ -325,29 +325,29 @@ def poll_winsize() -> long {
 // ────────────────────────────────────────────── the one-line stderr report ───
 
 def report(n: long, bytes: long, fps: long, h0: long, h1: long) -> void {
-    eputs("raytracer: ");
-    eputs(n as str);
-    eputs(" frames, ");
-    eputs((bytes / 1024) as str);
-    eputs(" KiB of ANSI in total, ");
-    eputs(if (n > 0) { bytes / n } else { 0 } as str);
-    eputs(" bytes a frame, measured ");
-    eputs(fps as str);
-    eputs(" fps, heap_used ");
-    eputs(h0 as str);
-    eputs(" -> ");
-    eputs(h1 as str);
-    eputs(" delta ");
-    eputs((h1 - h0) as str);
-    eputs("\n");
+    eprint("raytracer: ");
+    eprint(n as str);
+    eprint(" frames, ");
+    eprint((bytes / 1024) as str);
+    eprint(" KiB of ANSI in total, ");
+    eprint(if (n > 0) { bytes / n } else { 0 } as str);
+    eprint(" bytes a frame, measured ");
+    eprint(fps as str);
+    eprint(" fps, heap_used ");
+    eprint(h0 as str);
+    eprint(" -> ");
+    eprint(h1 as str);
+    eprint(" delta ");
+    eprint((h1 - h0) as str);
+    eprint("\n");
 };
 
 // ───────────────────────────────────────────────────────── CLI plumbing ────
 
 def die(msg: str) -> void {
-    eputs("raytracer: ");
-    eputs(msg);
-    eputs("\nraytracer: try --help\n");
+    eprint("raytracer: ");
+    eprint(msg);
+    eprint("\nraytracer: try --help\n");
     exit(1)
 };
 
@@ -429,50 +429,50 @@ def load_dumps(s: str, last: long) -> void {
 // ─────────────────────────────────────────────────────── argument parsing ───
 
 def show_help(text: str) {
-    puts(text);
-    puts("\nthe scene: four spheres and two planes.  Sphere 1 is a full mirror,\n");
-    puts("sphere 2 reflects 43% and the floor 18%, so a three-bounce frame really\n");
-    puts("does three bounces instead of three bounces' worth of nothing.  The\n");
-    puts("floor is a two-cell checkerboard and the back wall is a vertical\n");
-    puts("gradient.  Every sample of the frame is one ray: six closed-form\n");
-    puts("intersections, the nearest wins, and a reflective surface recurses with\n");
-    puts("the depth cap one deeper.\n");
-    puts("\nGeometry uses Q16 fixed point. fx.y supplies camera trigonometry,\n");
-    puts("and std.math supplies exact integer square roots.\n");
-    puts("\npalettes:\n");
-    puts("  ember     warm and dark, sweeping maroon -> orange -> gold (default)\n");
-    puts("  ice       cold, high blue\n");
-    puts("  spectrum  the whole wheel, in phase-offset thirds\n");
-    puts("  mono      plain grey, for reading the geometry without the colour\n");
-    puts("  phosphor  green, the classic terminal\n");
-    puts("\nglyph modes:\n");
-    puts("  ascii     ' .:-=+*#%@' by luminance, one ray a cell\n");
-    puts("  blocks    tui's block ramp by luminance, 5 levels\n");
-    puts("  half      tui's half-block ramp: TWO rays a cell, and the two halves'\n");
-    puts("            colours ride in the foreground and the background, so the\n");
-    puts("            shading is two levels a row\n");
-    puts("  braille   U+2800+mask by coverage: EIGHT rays a cell\n");
-    puts("\nkeys, interactive:  q or Escape quit, arrows orbit, +/- dolly,\n");
-    puts("                    p cycles the palette, g cycles the glyph, b bounces\n");
-    puts("\nthe property check:\n");
-    puts("  --check is not a golden file.  It asserts things about the geometry\n");
-    puts("  that no reference file could be regenerated to agree with, and exits\n");
-    puts("  1 if any of them fails.  The centre of the scene is a real sphere, so\n");
-    puts("  the closed-form quadratic is available in exact integer arithmetic for\n");
-    puts("  any ray aimed anywhere: a ray from five units at a sphere of radius one\n");
-    puts("  hits it at exactly four units, a ray aimed a quarter of a unit wide of\n");
-    puts("  the tangent cone misses, and a tangent ray has discriminant exactly\n");
-    puts("  zero.  Those are hand computations, not a second renderer.  It also\n");
-    puts("  asserts that the reflection preserves |d|^2, that the depth cap is\n");
-    puts("  honoured and that the first hit does not move when the cap changes,\n");
-    puts("  and that the capture checksum changes when one pixel is perturbed.\n");
+    print(text);
+    print("\nthe scene: four spheres and two planes.  Sphere 1 is a full mirror,\n");
+    print("sphere 2 reflects 43% and the floor 18%, so a three-bounce frame really\n");
+    print("does three bounces instead of three bounces' worth of nothing.  The\n");
+    print("floor is a two-cell checkerboard and the back wall is a vertical\n");
+    print("gradient.  Every sample of the frame is one ray: six closed-form\n");
+    print("intersections, the nearest wins, and a reflective surface recurses with\n");
+    print("the depth cap one deeper.\n");
+    print("\nGeometry uses Q16 fixed point. fx.y supplies camera trigonometry,\n");
+    print("and std.math supplies exact integer square roots.\n");
+    print("\npalettes:\n");
+    print("  ember     warm and dark, sweeping maroon -> orange -> gold (default)\n");
+    print("  ice       cold, high blue\n");
+    print("  spectrum  the whole wheel, in phase-offset thirds\n");
+    print("  mono      plain grey, for reading the geometry without the colour\n");
+    print("  phosphor  green, the classic terminal\n");
+    print("\nglyph modes:\n");
+    print("  ascii     ' .:-=+*#%@' by luminance, one ray a cell\n");
+    print("  blocks    tui's block ramp by luminance, 5 levels\n");
+    print("  half      tui's half-block ramp: TWO rays a cell, and the two halves'\n");
+    print("            colours ride in the foreground and the background, so the\n");
+    print("            shading is two levels a row\n");
+    print("  braille   U+2800+mask by coverage: EIGHT rays a cell\n");
+    print("\nkeys, interactive:  q or Escape quit, arrows orbit, +/- dolly,\n");
+    print("                    p cycles the palette, g cycles the glyph, b bounces\n");
+    print("\nthe property check:\n");
+    print("  --check is not a golden file.  It asserts things about the geometry\n");
+    print("  that no reference file could be regenerated to agree with, and exits\n");
+    print("  1 if any of them fails.  The centre of the scene is a real sphere, so\n");
+    print("  the closed-form quadratic is available in exact integer arithmetic for\n");
+    print("  any ray aimed anywhere: a ray from five units at a sphere of radius one\n");
+    print("  hits it at exactly four units, a ray aimed a quarter of a unit wide of\n");
+    print("  the tangent cone misses, and a tangent ray has discriminant exactly\n");
+    print("  zero.  Those are hand computations, not a second renderer.  It also\n");
+    print("  asserts that the reflection preserves |d|^2, that the depth cap is\n");
+    print("  honoured and that the first hit does not move when the cap changes,\n");
+    print("  and that the capture checksum changes when one pixel is perturbed.\n");
     exit(0)
 };
 let parser = args.parser("raytracer", "a reflective raytracer, in a terminal framebuffer.", OPTS);
 let result = args.parse(parser, argv());
 match result {
     args.Help h => show_help(h.text),
-    args.Failure f => { eputs("raytracer: " + f.error.message + "\nraytracer: try --help\n"); exit(1); },
+    args.Failure f => { eprint("raytracer: " + f.error.message + "\nraytracer: try --help\n"); exit(1); },
     _ => {}
 };
 let parsed = result as args.Success;
@@ -738,39 +738,39 @@ if (NOTTY != 0) {
         let el = t1 - t0;
         let per = el / FRAMES;
         let x100 = if (per > 0) { 10000000 / per } else { 0 };
-        eputs("raytracer: ");
-        eputs(FRAMES as str);
-        eputs(" frames in ");
-        eputs(el as str);
-        eputs(" us = ");
-        eputs((el / 1000) as str);
-        eputs(" ms -> ");
-        eputs((x100 / 100) as str);
-        eputs(".");
+        eprint("raytracer: ");
+        eprint(FRAMES as str);
+        eprint(" frames in ");
+        eprint(el as str);
+        eprint(" us = ");
+        eprint((el / 1000) as str);
+        eprint(" ms -> ");
+        eprint((x100 / 100) as str);
+        eprint(".");
         let frac = x100 % 100;
-        eputs(frac as str);
-        if (frac < 10) { eputs("0") };
-        eputs(" fps\nraytracer: ");
-        eputs(SC as str);
-        eputs("x");
-        eputs(SR as str);
-        eputs(" ");
-        eputs(GLYPH[GM]);
-        eputs(" bounces=");
-        eputs(BNCE as str);
-        eputs(" rays/frame=");
-        eputs((GW * GH) as str);
-        eputs(" hits=");
-        eputs(scene.hits() as str);
-        eputs(" deepest bounce=");
-        eputs(scene.bounce_max() as str);
-        eputs("\nraytracer: heap_used before=");
-        eputs(h0 as str);
-        eputs(" after=");
-        eputs(h1 as str);
-        eputs(" delta=");
-        eputs((h1 - h0) as str);
-        eputs("\n");
+        eprint(frac as str);
+        if (frac < 10) { eprint("0") };
+        eprint(" fps\nraytracer: ");
+        eprint(SC as str);
+        eprint("x");
+        eprint(SR as str);
+        eprint(" ");
+        eprint(GLYPH[GM]);
+        eprint(" bounces=");
+        eprint(BNCE as str);
+        eprint(" rays/frame=");
+        eprint((GW * GH) as str);
+        eprint(" hits=");
+        eprint(scene.hits() as str);
+        eprint(" deepest bounce=");
+        eprint(scene.bounce_max() as str);
+        eprint("\nraytracer: heap_used before=");
+        eprint(h0 as str);
+        eprint(" after=");
+        eprint(h1 as str);
+        eprint(" delta=");
+        eprint((h1 - h0) as str);
+        eprint("\n");
     };
     exit(0)
 };
@@ -783,7 +783,7 @@ if (NOTTY != 0) {
 // go through it -- and a SIGKILL of the program is covered by the watchdog,
 // which restores the saved termios itself.
 if (!tui.raw_mode()) {
-    eputs("raytracer: not a terminal; try --frames N --no-tty\n");
+    eprint("raytracer: not a terminal; try --frames N --no-tty\n");
     exit(1)
 };
 tui.enter_screen();

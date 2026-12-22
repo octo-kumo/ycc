@@ -1,10 +1,10 @@
 import lexer from "../../../src/y/lexer.y";
 let src = "let x = \"hi\\n\";";
-print("calling tokenize...");
+println("calling tokenize...");
 let toks = lexer.tokenize(src);
-print("done, count = " + len(toks) as str);
+println("done, count = " + len(toks) as str);
 let i = 0;
 while (i < len(toks)) {
-    print(i as str + ": " + toks[i].t + " = " + toks[i].v);
+    println(i as str + ": " + toks[i].t + " = " + toks[i].v);
     i = i + 1;
 };

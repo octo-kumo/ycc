@@ -8,6 +8,6 @@ while (i < 2000) {
     if (len(keep) > 3) { keep = keep[len(keep) - 3:len(keep)]; };
     i++;
 };
-print(keep.length);
-print(keep[0]);
-print(keep[2]);
+println(keep.length);
+println(keep[0]);
+println(keep[2]);

@@ -10,6 +10,7 @@
 // For its AST and type aliases.
 import tags from "./tags.y";
 import parser from "./parser.y";
+import wordspec from "./language_schema.y";
 import rnshapes from "./rn_shapes.y";
 import inf from "./infer_params.y";
 import argbind from "./arguments.y";
@@ -231,6 +232,13 @@ def rn_reference(st: RnSt, name: str, line: long) -> str {
     rn_lookup(st, name)
 };
 
+def rn_private(name: str, line: long) -> str {
+    let owner = parser.nameix_get(rn_top_files, name);
+    if owner < 0 || owner == import_file(line) { return "" }
+    let key = parser.method_key(name);
+    private_member(owner, key == "" ? name : key, line)
+}
+
 def rn_id(st: RnSt, name: str, line: long, col: long, member_line: long = 0, member_col: long = 0) -> RnRes {
     let u = rn_reference(st, name, line);
     if name.contains("$pick") {
@@ -255,7 +263,7 @@ def rn_id(st: RnSt, name: str, line: long, col: long, member_line: long = 0, mem
         else { rn_site(u, line, col, false) }
     }
     if (u != "") {
-        let problem = private_member(parser.nameix_get(rn_top_files, u), u, line);
+        let problem = rn_private(u, line);
         if (problem != "") { return {st: st, node: {k: K.err, msg: problem, line: line, col: col}}; };
     };
     {st: st, node: {k: K.id, v: u == "" ? name : u, line: line, col: col}}
@@ -963,6 +971,14 @@ def rn_call(node: Call, st: RnSt) -> RnRes {
     let a = rn_list(node.args, c.st);
     let cn = c.node;
     let call: Call = {...node, callee: cn, args: a.nodes};
+    // The old img.fill and img.set_pixel functions named the color "c".
+    // Normalize only their free-call labels, before argument binding.
+    if cn.k == K.id && "c" in call.names {
+        let name = (cn as Leaf).v;
+        if name.starts_with("img.#method#") && !name.contains("$") && parser.method_key(name) in ["fill", "set_pixel"] {
+            call.names = call.names.map(label => label == "c" ? "color" : label)
+        }
+    }
     if rn_want_defs && len(call.names) > 0 {
         let target = "";
         let line = 0;
@@ -1018,7 +1034,7 @@ def rn_assign(node: Assign, st: RnSt) -> RnRes {
     let name = rn_reference(value.st, node.name, node.line);
     if rn_want_defs { rn_site(name, node.line, node.col, false) }
     if (name == "") { name = node.name; };
-    let problem = private_member(parser.nameix_get(rn_top_files, name), name, node.line);
+    let problem = rn_private(name, node.line);
     if (problem != "") { return {st: value.st, node: {k: K.err, msg: problem, line: node.line, col: node.col}}; };
     {st: value.st, node: {k: K.assign, name: name, v: value.node, line: node.line, col: node.col}}
 };
@@ -1195,12 +1211,11 @@ def rename_program(ast: Block) -> Block {
 
 def rn_import_exists(b: ImportBinding, stmts: [Node]) -> bool {
     let key = import_qualified(b.module, b.member);
-    let method = false;
     if (b.target < 0) {
         let prefix = b.module + ".";
         foreach (sym in rn_ext) {
             if (sym.name == key) { return true; };
-            if (sym.name.starts_with(prefix) && parser.method_key(sym.name) == b.member) { method = true; };
+            if (sym.name.starts_with(prefix) && parser.method_key(sym.name) == b.member) { return true; };
         };
         foreach (seed in rn_types_seed) { if (seed.name == key) { return true; }; };
         if (key in import_info.templates) { return true; };
@@ -1212,7 +1227,7 @@ def rn_import_exists(b: ImportBinding, stmts: [Node]) -> bool {
             if (s.k == K.decl) {
                 let decl = s as Decl;
                 if (visible && decl.name == b.member) { return true; };
-                if (visible && parser.method_key(decl.name) == b.member) { method = true; };
+                if (visible && parser.method_key(decl.name) == b.member) { return true; };
             } else if (visible && s.k == K.typedef) {
                 let td = s as TypeDef;
                 if (td.name == b.member) { return true; };
@@ -1220,10 +1235,7 @@ def rn_import_exists(b: ImportBinding, stmts: [Node]) -> bool {
         };
         if (visible && key in import_info.templates) { return true; };
     };
-    // A method opts into receiver syntax only. It cannot smuggle an
-    // unexported free function with the same name into the caller.
-    b.method_only = method;
-    method
+    false
 };
 
 def rn_import_errors(stmts: [Node]) -> [Node] {
@@ -1360,6 +1372,30 @@ def rn_qualify(s: Node) -> Node {
     }
 };
 
+// A receiver declaration is already a function with the receiver first.
+// Bind its source spelling to that same function. Keep overload groups
+// separate from the individual bindings used by dot calls and self.
+def rn_method_alias(st: RnSt, target: str) -> RnSt {
+    let key = parser.method_key(target);
+    if key == "" { return st }
+    let name = target[:index_of(target, "#method#")] + key;
+    let prev = rn_lookup_to(st, name, 1, true);
+    if prev == "" {
+        // An existing free function or intrinsic keeps its spelling.
+        if name in wordspec.INTRINSICS || rn_ext.some(x => x.name == name) { return st }
+        return rn_define(st, name, target)
+    }
+    let group = name + "$methods";
+    if prev == group {
+        argbind.add_overload(group, target)
+    } else if parser.method_key(prev) != "" {
+        argbind.overload_group(group, [prev, target]);
+        parser.nameix_put(rn_top_files, group, parser.nameix_get(rn_top_files, prev));
+        st = rn_define(st, name, group)
+    }
+    st
+}
+
 // The unit's top level: rn_block, with a module's names qualified and
 // each statement renamed in its own module's scope (rn_mod).
 def rn_top(stmts: [Node], st: RnSt) -> RnStmts {
@@ -1382,6 +1418,8 @@ def rn_top(stmts: [Node], st: RnSt) -> RnStmts {
     rn_mod_types = mt;
     st = rn_push(st);
     st = rn_prepass(q, st);
+    for i in 0..len(st.scopes[1]) { st = rn_method_alias(st, st.scopes[1][i].uniq) }
+    for sym in rn_ext { st = rn_method_alias(st, sym.name) }
     let kept = rn_drop_typedefs(q, st);
     let out: [Node] = [];
     foreach (s in kept) {

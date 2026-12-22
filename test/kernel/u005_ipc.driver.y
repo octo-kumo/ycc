@@ -22,7 +22,7 @@ def spawn(args: [str]) -> long {
 
 let s = spawn(["prog", "srv"]);
 let c = spawn(["prog", "cli", kernel.task_pid(s) as str]);
-print("ports: " + kernel.task_pid(s) as str + " and " + kernel.task_pid(c) as str);
-puts("starting the server\n");
+println("ports: " + kernel.task_pid(s) as str + " and " + kernel.task_pid(c) as str);
+print("starting the server\n");
 kernel.task_start(s);
 kernel.kexit(9);

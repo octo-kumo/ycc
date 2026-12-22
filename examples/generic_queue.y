@@ -15,7 +15,7 @@ collections.heap_push<Task>(queue, { name: "background", priority: 1 });
 collections.heap_push<Task>(queue, { name: "urgent", priority: 9 });
 while (true) {
     match next<Task>(queue) {
-        Ok<Task> task => print(task.value.name),
-        Err<str> e => { print(e.error); break; }
+        Ok<Task> task => println(task.value.name),
+        Err<str> e => { println(e.error); break; }
     };
 };

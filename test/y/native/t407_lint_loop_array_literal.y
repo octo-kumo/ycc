@@ -19,5 +19,5 @@ for j in 0..s.length {
     if ([s.byte_at(j), 99].index(99) >= 0) { n += 1000; };
     if (words.index("y") == 1 && j == 0) { n += 10000; };
 };
-print([1, 2].index(2));
-print(n, " ", i);
+println([1, 2].index(2));
+println(n, " ", i);

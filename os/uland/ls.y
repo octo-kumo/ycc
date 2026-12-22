@@ -27,12 +27,12 @@ def show(path: str, name: str, long_form: bool) -> void {
     if (long_form) {
         let s = ulib.stat(path);
         if (s == none) {
-            puts("?????????? " + pad_left("?", 8) + " " + name + "\n");
+            print("?????????? " + pad_left("?", 8) + " " + name + "\n");
         } else {
-            puts(mode_str(s!.mode) + " " + pad_left(s!.size as str, 8) + " " + name + "\n");
+            print(mode_str(s!.mode) + " " + pad_left(s!.size as str, 8) + " " + name + "\n");
         };
     } else {
-        puts(name + "\n");
+        print(name + "\n");
     };
 };
 
@@ -77,13 +77,13 @@ paths.foreach((p) => {
     // a kernel that cannot stat may still list: a path that opens as a directory is one
     let lst = if (s == none) { ulib.read_dir(p) } else { none };
     if (s == none && lst == none) {
-        puts("ls: " + p + ": no such file or directory\n");
+        print("ls: " + p + ": no such file or directory\n");
         bad = 1;
     } else if (!(s == none) && (s!.mode & ulib.S_IFMT) != ulib.S_IFDIR) {
         show(p, p, long_form);
     } else {
         let ents = if (lst == none) { ulib.read_dir(p) } else { lst };
-        if (len(paths) > 1) { puts(p + ":\n"); };
+        if (len(paths) > 1) { print(p + ":\n"); };
         let names: [str] = [];
         ents!.foreach((e) => {
             if (all || e.name[0] != 46) { names += e.name; };

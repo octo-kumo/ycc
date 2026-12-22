@@ -15,27 +15,27 @@ nums[1] = "one";
 nums[2] = "two";
 
 // every container that reaches the value walk
-print("in array: ", [d, d]);
-print("in fixed array: ", [d; 2]);
-print("in option: ", some(d));
-print("in array of options: ", [some(d), none]);
-print("alone: ", d);
-print("empty: ", empt, " ", [empt]);
-print("long keys: ", [nums, nums]);
-print("deep: ", { "outer": [d, d] });
-print("map of maps: ", { "a": { "b": 1 } });
-print("map of options: ", { "p": some(1), "q": none });
-print("map of arrays: ", { "xs": [1, 2], "ys": [3] });
-print("map of bytes: ", { "raw": raw });
-print("map of long-keyed maps: ", { "outer": nums });
+println("in array: ", [d, d]);
+println("in fixed array: ", [d; 2]);
+println("in option: ", some(d));
+println("in array of options: ", [some(d), none]);
+println("alone: ", d);
+println("empty: ", empt, " ", [empt]);
+println("long keys: ", [nums, nums]);
+println("deep: ", { "outer": [d, d] });
+println("map of maps: ", { "a": { "b": 1 } });
+println("map of options: ", { "p": some(1), "q": none });
+println("map of arrays: ", { "xs": [1, 2], "ys": [3] });
+println("map of bytes: ", { "raw": raw });
+println("map of long-keyed maps: ", { "outer": nums });
 
 // the nested form and `as str` of the same value agree
 let boxed = [d, d];
 let longboxed = [nums, nums];
-print(boxed[0] as str == d as str);
-print(longboxed[1] as str == nums as str);
-print([empt] as str == "[{}]");
+println(boxed[0] as str == d as str);
+println(longboxed[1] as str == nums as str);
+println([empt] as str == "[{}]");
 // and the entries are the map's own
-print(d["k"], " ", d["j"], " ", nums[2]);
+println(d["k"], " ", d["j"], " ", nums[2]);
 // two equal maps print the same, and compare equal
-print(boxed[0] == d, " ", [d] == [d]);
+println(boxed[0] == d, " ", [d] == [d]);

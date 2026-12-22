@@ -75,4 +75,4 @@ while (p < n) {
 len(toks)
 };
 
-print(tokenize(1500));
+println(tokenize(1500));

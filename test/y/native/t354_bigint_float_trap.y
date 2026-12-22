@@ -1,6 +1,6 @@
 def main() -> long {
     let x = (1.0 / 0.0) as bigint;
-    print(x);
+    println(x);
     0
 };
 exit(main());

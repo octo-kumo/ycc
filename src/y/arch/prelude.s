@@ -2124,7 +2124,7 @@ ylts_done:
     pop %rbp
     ret
 # y_os_print_int(v): print a long as decimal and a newline, writing the digits
-# from a STACK buffer -- no allocation. print(<integer>) reaches this instead
+# from a STACK buffer -- no allocation. println(<integer>) reaches this instead
 # of y_print_long (which builds a heap string), so a program that only prints
 # numbers never allocates and the allocator and collector shake out of it
 # (test/treeshake/minimal.y is the gate). Same digit loop as y_long_tostr
@@ -2182,7 +2182,7 @@ ypi_nl:
     pop %rbp
     ret
 # y_print_lit(ptr, len): write len bytes at ptr, then a newline -- what
-# print("literal") reaches, so a program that only prints literals links this
+# println("literal") reaches, so a program that only prints literals links this
 # instead of the string helpers (y_put_hstr/y_print_hstr). Args on the stack,
 # left to right: the last pushed is lowest, so 16(%rbp) is the length and
 # 24(%rbp) the pointer.
@@ -2214,11 +2214,11 @@ y_print_lit:
     pop %rbp
     ret
 
-# print(f) / tostring(f): the float's IEEE-754 bits, as y_fmt_f takes
+# println(f) / tostring(f): the float's IEEE-754 bits, as y_fmt_f takes
 # them, formatted at the 6 places this has always printed. It USED to
 # be the double arithmetic below -- int part by cvttsd2si, fraction
 # times 1e6, +0.5, truncate -- which is round-half-up and loses the
-# digits below the 53 the product carries, so print(x) and
+# digits below the 53 the product carries, so println(x) and
 # f"{x:.6f}" disagreed on a tie and neither always matched C:
 # 3123845.1640625 printed 3123845.164063 here and 3123845.164062
 # there, and 0.0000025 (whose exact value is a hair above the

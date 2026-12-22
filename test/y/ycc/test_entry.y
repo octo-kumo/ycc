@@ -1,3 +1,3 @@
-print("entry point reached");
+println("entry point reached");
 let x = 42;
-print("x = " + x as str);
+println("x = " + x as str);

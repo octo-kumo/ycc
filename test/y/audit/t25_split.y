@@ -1,3 +1,3 @@
 let x = split("a,b,c", ",");
-print(x);
-print(len(x))
+println(x);
+println(len(x))

@@ -1,2 +1,2 @@
 let x = split("", ",");
-print(len(x))
+println(len(x))

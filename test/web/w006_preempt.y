@@ -6,8 +6,8 @@
 let i = 0;
 let sum = 0;
 while (i < 200000) { sum = sum + i; i = i + 1; };
-print(sum, "\n");
+println(sum, "\n");
 let j = 0;
 let acc = 0;
 while (j < 50000) { acc = acc * 3 + j; j = j + 1; };
-print(acc, "\n");
+println(acc, "\n");

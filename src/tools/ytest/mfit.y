@@ -325,10 +325,10 @@ def report(kr: Kernel, cs: [[float]]) {
             };
         };
     };
-    print("### " + kr.name + ", u in [0, " + repr(h) + "], degree " + kr.deg as str + ": worst "
+    println("### " + kr.name + ", u in [0, " + repr(h) + "], degree " + kr.deg as str + ": worst "
         + repr(math.floor(worst * 1000.0 + 0.5) / 1000.0) + " ulp (at u=" + repr(at) + ")");
-    for i in 0..cs.length { print("    // c" + i as str + "  hi " + repr(cs[i][0]) + "   lo " + repr(cs[i][1])); };
-    print("");
+    for i in 0..cs.length { println("    // c" + i as str + "  hi " + repr(cs[i][0]) + "   lo " + repr(cs[i][1])); };
+    println("");
 };
 
 def main(av: [str]) -> long {
@@ -354,11 +354,11 @@ def main(av: [str]) -> long {
         if (!same && (his.length != cs.length || los.length != cs.length)) { bad += kr.hi_tab + ": a different degree"; };
     };
     if (bad.length == 0) {
-        print("  math.y's 8 kernel tables are the fit, hi and lo, to the bit");
+        println("  math.y's 8 kernel tables are the fit, hi and lo, to the bit");
         return 0;
     };
-    print("math.y's kernel tables differ from the fit (ytest math-fit report prints it):");
-    foreach (b in bad) { print("  " + b); };
+    println("math.y's kernel tables differ from the fit (ytest math-fit report prints it):");
+    foreach (b in bad) { println("  " + b); };
     1
 };
 

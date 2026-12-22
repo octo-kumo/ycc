@@ -16,4 +16,4 @@ def run(n: long) -> long {
     total
 };
 
-print(run(50000));
+println(run(50000));

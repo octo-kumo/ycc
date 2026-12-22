@@ -16,10 +16,10 @@ def main() -> long {
     let b: V = "hello";
     let c: V = true;
     let d: V = 1.5;
-    print(kind(a)); print(kind(b)); print(kind(c)); print(kind(d));
-    print(a); print(b); print(c); print(d);
+    println(kind(a)); println(kind(b)); println(kind(c)); println(kind(d));
+    println(a); println(b); println(c); println(d);
     let e: V = 456;
-    if let long x = e { print(x + 1); } else { print(0); };
+    if let long x = e { println(x + 1); } else { println(0); };
     0
 };
 

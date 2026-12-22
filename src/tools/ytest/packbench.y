@@ -54,14 +54,14 @@ def main(av: [str]) -> long {
         if (a == "--no-verify") { verify = false; } else { bin = a; };
     };
     if (!fs.is_file(bin)) {
-        eputs("pack-bench: no such file: " + bin + "\n");
+        eprint("pack-bench: no such file: " + bin + "\n");
         return 1;
     };
     let raw = yt.size(bin);
     let d = yt.tmp_dir("packbench");
-    yt.write(d + "/p.y", "print(\"pack-bench\\n\");\n");
-    print("pack-bench " + bin + "  " + raw as str + " B\n");
-    print(pad("method", 10) + padl("total", 10) + padl("payload", 10) + padl("stub", 8) + padl("of raw", 9) + "  verify\n");
+    yt.write(d + "/p.y", "println(\"pack-bench\\n\");\n");
+    println("pack-bench " + bin + "  " + raw as str + " B\n");
+    println(pad("method", 10) + padl("total", 10) + padl("payload", 10) + padl("stub", 8) + padl("of raw", 9) + "  verify\n");
     let ok_dynamic = "";
     foreach (m in METHODS) {
         let out = d + "/" + m;
@@ -70,7 +70,7 @@ def main(av: [str]) -> long {
         c.timeout = 600 * yt.SCALE;
         let r = yt.run(c);
         if (r.code != 0 || !fs.is_file(out)) {
-            print(pad(m, 10) + "failed: " + yt.clip(r.out, 120) + "\n");
+            println(pad(m, 10) + "failed: " + yt.clip(r.out, 120) + "\n");
         } else {
             let b = yt.bytes_of(out);
             let n = body_len(b);
@@ -92,7 +92,7 @@ def main(av: [str]) -> long {
                     note = "packed compiler failed";
                 };
             };
-            print(pad(m, 10) + padl(b.length as str, 10) + padl(payload as str, 10) +
+            println(pad(m, 10) + padl(b.length as str, 10) + padl(payload as str, 10) +
                 padl(stub as str, 8) + padl(pct(b.length, raw), 9) + "  " + note + "\n");
             if (m == "dynamic") { ok_dynamic = out; };
         };
@@ -106,15 +106,15 @@ def main(av: [str]) -> long {
         let payload = b[b.length - 16 - n + 5:b.length - 16];
         let pf = d + "/payload.bin";
         fs.write(pf, payload);
-        print("\nexternal compressors on the same " + payload.length as str +
+        println("\nexternal compressors on the same " + payload.length as str +
             " B payload (no in-tree decoder: the floor, not an option)\n");
         foreach (e in EXTERNALS) {
             let prog = e[0].split(" ")[0];
             if (!yt.have(prog)) {
-                print(pad(e[0], 12) + "not installed\n");
+                println(pad(e[0], 12) + "not installed\n");
             } else {
                 let sz = yt.num(yt.sh(e[1] + " < " + yt.q(pf) + " | wc -c").out.trim(), -1);
-                print(pad(e[0], 12) + padl(sz as str, 10) + padl(pct(sz, raw), 9) + "\n");
+                println(pad(e[0], 12) + padl(sz as str, 10) + padl(pct(sz, raw), 9) + "\n");
             };
         };
     };
@@ -123,7 +123,7 @@ def main(av: [str]) -> long {
     if (len(ok_dynamic) > 0) {
         let plain_us = startup_us(bin);
         let pack_us = startup_us(ok_dynamic);
-        print("\nstartup: " + bin + " " + plain_us as str + " us/run, packed " +
+        println("\nstartup: " + bin + " " + plain_us as str + " us/run, packed " +
             pack_us as str + " us/run (" + (pack_us - plain_us) as str + " us more)\n");
     };
     fs.remove_all(d);

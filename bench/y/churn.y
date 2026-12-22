@@ -13,4 +13,4 @@ def churn(n: long) -> long {
     };
     acc + len(live) + len(words)
 };
-print(churn(500000));
+println(churn(500000));

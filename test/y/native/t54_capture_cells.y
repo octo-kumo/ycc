@@ -11,8 +11,8 @@ def one_path(c: bool) -> long {
     v = 5;
     v
 };
-print(one_path(true));
-print(one_path(false));
+println(one_path(true));
+println(one_path(false));
 
 // captured in a while loop whose condition reads it
 def while_cond() -> long {
@@ -24,7 +24,7 @@ def while_cond() -> long {
     };
     fs[0]() + fs[1]() + fs[2]()
 };
-print(while_cond());
+println(while_cond());
 
 // a C-style `for` variable is one variable: its closures share it
 def c_for() -> long {
@@ -34,7 +34,7 @@ def c_for() -> long {
     };
     fs[0]() + fs[1]() + fs[2]()
 };
-print(c_for());
+println(c_for());
 
 // for-in and foreach variables are fresh per iteration, even when only
 // some iterations capture them
@@ -46,7 +46,7 @@ def for_in() -> long {
     };
     fs[0]() + fs[1]()
 };
-print(for_in());
+println(for_in());
 def for_each() -> str {
     let fs: [() -> str] = [];
     foreach (s in ["a", "b", "c"]) {
@@ -55,7 +55,7 @@ def for_each() -> str {
     };
     fs[0]() + fs[1]()
 };
-puts(for_each() + "\n");
+print(for_each() + "\n");
 
 // a captured parameter, written before and after the closure is made
 def param_rw(a: long) -> long {
@@ -64,7 +64,7 @@ def param_rw(a: long) -> long {
     a += 1;
     f()
 };
-print(param_rw(1));
+println(param_rw(1));
 
 // a tail-recursive function's captured parameter: every recycled frame
 // gets a fresh cell
@@ -76,7 +76,7 @@ def tail_caps(n: long, acc: [() -> long]) -> [() -> long] {
 };
 let none_yet: [() -> long] = [];
 let tc = tail_caps(3, none_yet);
-print(tc[0]() + tc[1]() * 10 + tc[2]() * 100);
+println(tc[0]() + tc[1]() * 10 + tc[2]() * 100);
 
 // a nested def sees writes made after it is declared
 def late_write() -> long {
@@ -85,7 +85,7 @@ def late_write() -> long {
     v = 2;
     get()
 };
-print(late_write());
+println(late_write());
 
 // a capturing def whose own name is captured by a closure in its body
 def own_name() -> long {
@@ -96,4 +96,4 @@ def own_name() -> long {
     };
     walk(3)
 };
-print(own_name());
+println(own_name());

@@ -13,6 +13,9 @@ import rename from "../rename.y";
 import lint from "../lint.y";
 import native from "../native.y";
 import metapass from "../meta.y";
+import pkg from "../pkg.y";
+import hard from "../harden.y";
+import settings from "../build_settings.y";
 import tov from "../target_overlay.y";
 import json;
 import path;
@@ -32,9 +35,39 @@ const SEV_WARNING = 2;
 // The parser consumes tokens without mutating them. An unchanged prefix can
 // be reused up to a real semicolon, even if a later edit changes line counts.
 // Synthetic f-string tokens have end == 0 and cannot be restart points.
-type ProgramCache = { text: str, tokens: [Tok], reused: long, dependencies: [str] };
+// The manifest parser can exit on invalid input. Only run it in the
+// diagnostic child, then return the inputs navigation needs in its frame.
+type EditorProject = { roots: [str], build: str, no_raw: bool };
 
-def program_cache() -> ProgramCache { { text: "", tokens: [], reused: 0, dependencies: [] } }
+def project_dir(dir: str) -> str {
+    let at = source_path(dir);
+    while true {
+        if fs.is_file(path.join(at, "y.toml")) { return at }
+        let parent = path.dirname(at);
+        if parent == at { return "" }
+        at = parent
+    }
+    ""
+}
+
+def editor_project(dir: str) -> EditorProject {
+    let root = project_dir(dir);
+    if root == "" { return { roots: [], build: "", no_raw: false } }
+    // Read the root manifest only. Opening a file must never fetch packages
+    // or update a lockfile.
+    let m = pkg.pk_manifest(root);
+    if m.gc != "" { settings.pick_gc(m.gc) }
+    if m.harden != "" { hard.select(hard.parse(m.harden)) }
+    let raw = !hard.enabled(hard.NO_RAW);
+    native.set_allow_raw(raw);
+    native.set_allow_meta(raw);
+    let ds = settings.defs_resolve(m.defines, []);
+    { roots: pkg.pk_roots(root, m.roots), build: settings.meta_build_text("", "", ds, false), no_raw: !raw }
+}
+
+type ProgramCache = { project: EditorProject?, text: str, tokens: [Tok], reused: long, dependencies: [str] };
+
+def program_cache() -> ProgramCache { { project: none, text: "", tokens: [], reused: 0, dependencies: [] } }
 
 def program_tokens(cache: ProgramCache, text: str) -> [Tok] {
     let common = scan.common_prefix(cache.text, text);
@@ -151,7 +184,9 @@ def document_file(o: Origin, path: str) -> long {
     -1
 };
 
-def document_resolve(src: str, dir: str, file: str, pack: str) -> Resolved {
+def document_resolve(src: str, dir: str, file: str, pack: str, project: EditorProject) -> Resolved {
+    metapass.mg_build(project.build);
+    native.set_allow_meta(!project.no_raw);
     let entry = context_entry(dir);
     set_meta_pack(pack);
     // An open NAME.TARGET.y is analysed for its own target, with the base
@@ -163,7 +198,7 @@ def document_resolve(src: str, dir: str, file: str, pack: str) -> Resolved {
     if (entry != "" && entry != source_path(file)) {
         set_source_overlay(file, src);
         metapass.meta_begin();
-        let nr = native_resolve_x(source_read(entry)!, path.dirname(entry), 0, entry);
+        let nr = native_resolve_pk(source_read(entry)!, path.dirname(entry), entry, [], project.roots);
         metapass.mg_set(false);
         set_source_overlay("", "");
         if (document_file(nr.origin, file) >= 0) {
@@ -172,7 +207,7 @@ def document_resolve(src: str, dir: str, file: str, pack: str) -> Resolved {
         };
     };
     metapass.meta_begin();
-    let nr = native_resolve_x(src, dir, 0, file);
+    let nr = native_resolve_pk(src, dir, file, [], project.roots);
     metapass.mg_set(false);
     res_target = saved_target;
     nr
@@ -212,6 +247,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long, cache:
         return out + [{ msg: ms.err, line: ms.eline, col: ms.ecol, kind: SEV_ERROR, file: path, code: "Y107" }];
     };
 
+    res_roots = cache.project!.roots;
     let gone = missing_imports(src, dir, path);
     if (len(gone) > 0) {
         // The resolver would exit(1) on one of these, taking the whole request
@@ -226,7 +262,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long, cache:
         return out + gone
     }
 
-    let nr = document_resolve(src, dir, path, pack);
+    let nr = document_resolve(src, dir, path, pack, cache.project!);
     cache.dependencies = nr.origin.files;
     let su = std_units(nr.std, pack);
     // nr.src is the SPLICED text: this document with every import inlined ahead
@@ -262,10 +298,12 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long, cache:
 // child and turn its output into a finding rather than losing the notification.
 const FINDING_FRAME = "\nYLSFINDINGS1\n";
 
-def finding_text(findings: [Finding], dependencies: [str]) -> str {
+def finding_text(findings: [Finding], dependencies: [str], project: EditorProject) -> str {
     let files: [json.Val] = [];
     for file in dependencies { files += json.str(file) }
-    let rows: [json.Val] = [json.array(files)];
+    let roots: [json.Val] = [];
+    for root in project.roots { roots += json.str(root) }
+    let rows: [json.Val] = [json.array(files), json.array(roots), json.str(project.build), json.boolean(project.no_raw)];
     foreach (f in findings) {
         rows += json.array([json.str(f.msg), json.num(f.line), json.num(f.col), json.num(f.kind), json.str(f.file), json.str(f.code)]);
     };
@@ -276,8 +314,9 @@ def diagnose(text: str, dir: str, path: str, pack: str, wlevel: long) -> [Findin
     diagnose_cached(text, dir, path, pack, wlevel, program_cache())
 }
 
-def diagnose_cached(text: str, dir: str, path: str, pack: str, wlevel: long, cache: ProgramCache) -> [Finding] {
+def diagnose_cached(text: str, dir: str, path: str, pack: str, wlevel: long, cache: ProgramCache, settings_only: bool = false) -> [Finding] {
     cache.dependencies = [];
+    cache.project = none;
     let pipe = metapass.pipe_fds();
     if (!pipe.ok) {
         return [{ msg: "cannot create diagnostic pipe", line: 1, col: 1, kind: SEV_ERROR, file: path, code: "Y108" }];
@@ -290,8 +329,11 @@ def diagnose_cached(text: str, dir: str, path: str, pack: str, wlevel: long, cac
         syscall(hostos.nr(33), wfd, 1, 0);
         syscall(hostos.nr(33), wfd, 2, 0);
         if (wfd != 1) { fs.close(fs.from_fd(wfd)); };
-        let findings = diagnose_raw(text, dir, path, pack, wlevel, cache);
-        fs.write_all(fs.from_fd(1), bytes(FINDING_FRAME + finding_text(findings, cache.dependencies)));
+        let project = editor_project(dir);
+        cache.project = some(project);
+        let findings: [Finding] = [];
+        if !settings_only { findings = diagnose_raw(text, dir, path, pack, wlevel, cache) }
+        fs.write_all(fs.from_fd(1), bytes(FINDING_FRAME + finding_text(findings, cache.dependencies, project)));
         exit(0);
     };
     fs.close(fs.from_fd(wfd));
@@ -306,7 +348,10 @@ def diagnose_cached(text: str, dir: str, path: str, pack: str, wlevel: long, cac
             let findings: [Finding] = [];
             let rows = json.as_arr(doc.value)!;
             for file in json.as_arr(rows[0])! { cache.dependencies += source_path(json.as_str(file)!) }
-            foreach (row in rows[1:]) {
+            let roots: [str] = [];
+            for root in json.as_arr(rows[1])! { roots += json.as_str(root)! }
+            cache.project = some({ roots: roots, build: json.as_str(rows[2])!, no_raw: json.as_bool(rows[3])! });
+            foreach (row in rows[4:]) {
                 let fields = json.as_arr(row)!;
                 findings += { msg: json.as_str(fields[0])!, line: json.as_long(fields[1])!,
                     col: json.as_long(fields[2])!, kind: json.as_long(fields[3])!, file: json.as_str(fields[4])!, code: json.as_str(fields[5])! };
@@ -404,6 +449,17 @@ def xref_for(text: str, dir: str, path: str, pack: str, background: bool = false
 
 def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCache, background: bool = false) -> Prepared? {
     let out: Prepared? = none;
+    let project: EditorProject = { roots: [], build: "", no_raw: false };
+    if !background {
+        // A fresh worker or a client with diagnostics disabled may request
+        // navigation before any check has populated this document's cache.
+        if cache.project == none && project_dir(dir) != "" {
+            diagnose_cached("", dir, path, pack, 0, cache, true);
+            if cache.project == none { return none }
+        }
+        project = cache.project ?? project
+    }
+    res_roots = project.roots;
     let rp = scan.repair(text);
     if (len(rp.bad) == 0) {
         metapass.meta_begin();
@@ -418,7 +474,7 @@ def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCach
             // Reverse searches inspect unopened programs in a child.
             // Do not execute their generators or implicitly load a context.
             let nr = if background { native_resolve_x(rp.text, dir, 0, path) }
-                else { document_resolve(rp.text, dir, path, pack) };
+                else { document_resolve(rp.text, dir, path, pack, project) };
             // nr.src, the SPLICED text -- NOT rp.text. Parsing the buffer on its
             // own leaves every imported name undefined and yields a tree of one
             // file's declarations, while the origin map below indexes the spliced
@@ -476,7 +532,9 @@ def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCach
                     let fid = nr.origin.file[ln - 1];
                     if (fid >= 0 && fid < len(nr.origin.scope.public)) {
                         let public = nr.origin.scope.public[fid];
-                        if (len(public) > 0 && !(nm[last_index_of(nm, ".") + 1:] in public)) { continue; };
+                        let key = method_key(nm);
+                        if key == "" { key = nm[last_index_of(nm, ".") + 1:] }
+                        if (len(public) > 0 && !(key in public)) { continue; };
                     };
                 };
                 lines[nm] = ln;

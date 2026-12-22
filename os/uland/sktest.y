@@ -25,7 +25,7 @@ const EAGAIN = -11;
 const EPIPE = -32;
 
 def report(name: str, ok: bool, got: long) -> void {
-    if (ok) { puts("ok " + name + "\n"); } else { puts("FAIL " + name + " got " + got as str + "\n"); };
+    if (ok) { print("ok " + name + "\n"); } else { print("FAIL " + name + " got " + got as str + "\n"); };
 };
 
 def sockaddr(path: str) -> [byte] {

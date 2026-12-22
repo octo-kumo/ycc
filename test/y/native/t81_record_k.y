@@ -1,9 +1,9 @@
 // `{ k: str }` is an ordinary record type: one field, k.
 def key(r: { k: str }) -> str { r.k };
-print(key({ k: "value" }));
+println(key({ k: "value" }));
 let r: { k: str } = { k: "a" };
 r.k = "b";
-print(key(r), " ", r);
+println(key(r), " ", r);
 // as a member of a union, told apart from the others by match
 type Prim = { k: str };
 type Arr = { k: str, of: T };
@@ -15,4 +15,4 @@ def show(t: T) -> str {
     }
 }
 let t: T = { k: "tarr", of: { k: "tarr", of: { k: "tlong" } } };
-print(show(t), " ", t.k);
+println(show(t), " ", t.k);

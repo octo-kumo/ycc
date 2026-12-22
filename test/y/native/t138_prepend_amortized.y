@@ -25,8 +25,8 @@ for i in 0..3000 {
     if (rnd(3) == 0) { a += i; bk += i; } else { a *= i; fr += i; };
     if (i % 101 == 0) { ok = ok && check(a, fr, bk); };
 };
-print(ok && check(a, fr, bk));
-print(len(a));
+println(ok && check(a, fr, bk));
+println(len(a));
 
 // packed bytes, the same way
 let b: [byte] = [];
@@ -39,40 +39,40 @@ for i in 0..3000 {
 };
 let wide: [long] = [];
 foreach (x in b) { wide += x; };
-print(check(wide, bf, bb));
+println(check(wide, bf, bb));
 
 // the header never moves: an alias sees every prepend and push
 let al = a;
 al *= -1;
 al += -2;
-print(a[0]);
-print(a[len(a) - 1]);
-print(len(al) == len(a));
+println(a[0]);
+println(a[len(a) - 1]);
+println(len(al) == len(a));
 
 // copies and slices own their elements
 let cp = a[0:4];
 cp *= 99;
-print(cp);
-print(a[0:4]);
+println(cp);
+println(a[0:4]);
 
 // a literal has no room in front; strings and nested arrays prepend too
 let lit = [3, 4];
 lit *= 2;
 lit *= 1;
-print(lit);
+println(lit);
 let ss = ["c"];
 ss *= "b";
 ss *= "a";
-print(ss);
+println(ss);
 let nn = [[3]];
 nn *= [2];
 nn += [4];
 nn *= [1];
-print(nn);
+println(nn);
 
 // many prepends: linear time, and memory within a small factor of the data
 let h = heap_used();
 let big: [long] = [];
 for i in 0..20000 { big *= i; };
-print(heap_used() - h <= 5 * 8 * 20000);
-print(big[0] + big[19999]);
+println(heap_used() - h <= 5 * 8 * 20000);
+println(big[0] + big[19999]);

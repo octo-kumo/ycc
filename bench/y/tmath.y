@@ -72,7 +72,7 @@ def best(f: () -> long) -> long {
 };
 
 def row(name: str, us: long) -> void {
-    print(f"{name:<14}: {us as float * 1000.0 / (n as float * 1.0):7.2f} ns/call");
+    println(f"{name:<14}: {us as float * 1000.0 / (n as float * 1.0):7.2f} ns/call");
 };
 
 // ── the tests ───────────────────────────────────────────────────────────
@@ -88,7 +88,7 @@ def row(name: str, us: long) -> void {
 // wrong everywhere; they do not replace the tables.
 def exact(name: str, got: float, want: float) {
     if (got != want) {
-        print(f"FAIL {name}: got {got}, want {want}");
+        println(f"FAIL {name}: got {got}, want {want}");
         exit(1);
     };
 };
@@ -120,16 +120,16 @@ let agree = 0;
 let k = 0;
 while (k < 64) {
     let x = 0.125 + (k % 61) as float * 0.017;
-    if (math.exp(x) != math.exp_y(x)) { print(f"FAIL exp != exp_y at {x}"); exit(1); };
-    if (k > 0 && math.log(x) != math.log_y(x)) { print(f"FAIL log != log_y at {x}"); exit(1); };
-    if (math.sin(x) != math.sin_y(x)) { print(f"FAIL sin != sin_y at {x}"); exit(1); };
-    if (math.cos(x) != math.cos_y(x)) { print(f"FAIL cos != cos_y at {x}"); exit(1); };
-    if (math.pow(1.125, x) != math.pow_y(1.125, x)) { print(f"FAIL pow != pow_y at {x}"); exit(1); };
+    if (math.exp(x) != math.exp_y(x)) { println(f"FAIL exp != exp_y at {x}"); exit(1); };
+    if (k > 0 && math.log(x) != math.log_y(x)) { println(f"FAIL log != log_y at {x}"); exit(1); };
+    if (math.sin(x) != math.sin_y(x)) { println(f"FAIL sin != sin_y at {x}"); exit(1); };
+    if (math.cos(x) != math.cos_y(x)) { println(f"FAIL cos != cos_y at {x}"); exit(1); };
+    if (math.pow(1.125, x) != math.pow_y(1.125, x)) { println(f"FAIL pow != pow_y at {x}"); exit(1); };
     agree = agree + 1;
     k = k + 1;
 };
-print(f"exact checks: 15 values, {agree} (asm)/(y) pairs bit-identical");
-print(FULL ? "mode: --full (1,000,000 calls a row, best of 5)" : "mode: default (fast; --full for the measurement)");
+println(f"exact checks: 15 values, {agree} (asm)/(y) pairs bit-identical");
+println(FULL ? "mode: --full (1,000,000 calls a row, best of 5)" : "mode: default (fast; --full for the measurement)");
 
 // The loop on its own, so every row below can be read net of it.
 let sink = 0.0;
@@ -282,4 +282,4 @@ t = best(def () -> long {
     0
 });
 row("tanh", t);
-print(f"sink {sink:.6e}");
+println(f"sink {sink:.6e}");

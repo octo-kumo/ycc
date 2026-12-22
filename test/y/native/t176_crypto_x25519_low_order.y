@@ -6,7 +6,7 @@
 // lengths the function takes (a longer point would be used truncated)
 // and RFC 7748's own key exchange, which must still agree.
 import crypto;
-def show(what: str, b: [byte]) { print(what, " ", crypto.hex(b)); };
+def show(what: str, b: [byte]) { println(what, " ", crypto.hex(b)); };
 def u(s: str) -> [byte] { crypto.unhex(s) };
 // the low-order points of RFC 7748 6.1, little-endian, as 32-byte hex:
 // 0, 1, two more, then p-1, p and p+1 for p = 2^255 - 19
@@ -31,7 +31,7 @@ show("shared_back", other.value);
 def reject(what: str, result: crypto.BytesResult) {
     match result {
         crypto.Bytes b => show("unexpected shared secret", b.value),
-        crypto.Failure f => print(what, ": ", f.error.message)
+        crypto.Failure f => println(what, ": ", f.error.message)
     };
 };
 foreach (pt in low) {

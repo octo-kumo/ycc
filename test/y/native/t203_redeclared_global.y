@@ -12,18 +12,18 @@
 // a def shadowed by a later def: the later one runs
 def f() -> long { 1 };
 def f() -> long { 2 }; // expect-warning: 'f' is declared more than once; the last declaration counts (the earlier one at line 13)
-print(f());
+println(f());
 
 // a global rebound, which is the shape an edit loop leaves behind
 let g: long = 1;
 g = g + 1;
 let g: long = g + 1; // expect-warning: 'g' is declared more than once; the last declaration counts (the earlier one at line 18)
-print(g);
+println(g);
 
 // a const too: one namespace, one rule
 const K: long = 1;
 const K: long = 2; // expect-warning: 'K' is declared more than once; the last declaration counts (the earlier one at line 24)
-print(K);
+println(K);
 
 // and the forms that must stay silent: distinct names, a name containing
 // another, a name a def's parameter shadows (a different scope entirely),
@@ -34,4 +34,4 @@ let counter: long = 5;
 def param(shadowed: long) -> long { shadowed + 1 };
 import fs;
 import fs;
-print(f2() + ff() + counter + param(6) + len([1, 2]) + (if (fs.exists(".")) { 1 } else { 0 }));
+println(f2() + ff() + counter + param(6) + len([1, 2]) + (if (fs.exists(".")) { 1 } else { 0 }));

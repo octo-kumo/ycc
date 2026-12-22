@@ -13,10 +13,10 @@ let NPASS = 0;
 
 def check(name: str, ok: bool, detail: str) {
     if (ok) {
-        print("ok       " + name);
+        println("ok       " + name);
         NPASS += 1;
     } else {
-        print("FAIL     " + name + (if (detail != "") { "   [" + detail + "]" } else { "" }));
+        println("FAIL     " + name + (if (detail != "") { "   [" + detail + "]" } else { "" }));
         NFAIL += 1;
     };
 };
@@ -150,18 +150,18 @@ def sessions() {
     check("normal: shutdown answered", find(r.replies, 3) != none, "");
     // 2. an unterminated string: exit(1) inside lexer.tokenize
     r = run([INIT, open_doc("file:///t/b.y", "let s = \"oops\nlet t = 1;\n"), fmt_req(2, "file:///t/b.y"),
-             open_doc("file:///t/c.y", "let x = 1;\nprint(x);\n"), req(9, "shutdown")], ".");
+             open_doc("file:///t/c.y", "let x = 1;\nprintln(x);\n"), req(9, "shutdown")], ".");
     check("unterminated string: server survives", r.code == 0, ec(r));
     check("unterminated string: reported", diags(r.replies).length >= 1, "");
     check("unterminated string: next request answered", find(r.replies, 9) != none, "the handler died and the parent kept going");
     // 3. an unterminated block comment: the other exit(1) in the lexer
-    r = run([INIT, open_doc("file:///t/d.y", "/* never closed\nlet x = 1;\n"), open_doc("file:///t/e.y", "let y = 1;\nprint(y);\n"),
+    r = run([INIT, open_doc("file:///t/d.y", "/* never closed\nlet x = 1;\n"), open_doc("file:///t/e.y", "let y = 1;\nprintln(y);\n"),
              req(9, "shutdown")], ".");
     check("unterminated comment: server survives", r.code == 0, ec(r));
     check("unterminated comment: reported", diags(r.replies).length >= 1, "");
     check("unterminated comment: next request answered", find(r.replies, 9) != none, "");
     // 4. an import that does not exist: exit(1) in native_resolve_x
-    r = run([INIT, open_doc("file:///t/f.y", "import nope from \"./does_not_exist.y\";\nprint(1);\n"), req(9, "shutdown")], ".");
+    r = run([INIT, open_doc("file:///t/f.y", "import nope from \"./does_not_exist.y\";\nprintln(1);\n"), req(9, "shutdown")], ".");
     check("missing import: server survives", r.code == 0, ec(r));
     check("missing import: next request answered", find(r.replies, 9) != none, "native_resolve_x called exit(1) in the child");
     // 5. a large file, and a deeply nested one
@@ -231,7 +231,7 @@ def sessions() {
 def per_file() -> void {
     let ws = yt.tmp_dir("lspws");
     yt.write(ws + "/mod.y", "// café\ndef f() -> long {\n    let spare = 1;\n    7\n}\n");
-    let r = run([INIT, open_doc("file://" + ws + "/main.y", "import helper from \"./mod.y\";\nprint(helper.f());\n"), req(9, "shutdown")], ws);
+    let r = run([INIT, open_doc("file://" + ws + "/main.y", "import helper from \"./mod.y\";\nprintln(helper.f());\n"), req(9, "shutdown")], ws);
     let main_uri = "file://" + ws + "/main.y";
     let mod_uri = "file://" + ws + "/mod.y";
     let uris: [str] = [];
@@ -270,8 +270,8 @@ def formatter_cli() {
     let dir = yt.tmp_dir("lsp-fmt");
     let file = dir + "/nested/main.y";
     fs.make_dirs(dir + "/nested");
-    let raw = "let x=1;print(x);\n";
-    let clean = "let x = 1; print(x);\n";
+    let raw = "let x=1;println(x);\n";
+    let clean = "let x = 1; println(x);\n";
     yt.write(file, raw);
     let stdin = yt.raw_cmd([BIN, "fmt", "-"]);
     stdin.input = raw;
@@ -294,8 +294,8 @@ def main(av: [str]) -> long {
     BIN = yc.YCC;
     formatter_cli();
     sessions();
-    print("");
-    print("passed " + NPASS as str + ", failed " + NFAIL as str);
+    println("");
+    println("passed " + NPASS as str + ", failed " + NFAIL as str);
     // the same server driven by the REAL LSP client library, and the
     // extension's own activate() against a stub of the vscode module (the one
     // check that catches a runtime dependency filed under devDependencies)
@@ -307,11 +307,11 @@ def main(av: [str]) -> long {
             c.merge = true;
             c.timeout = 300;
             let r = yt.run(c);
-            puts(r.out);
+            print(r.out);
             if (r.code != 0) { NFAIL += 1; };
         };
     } else {
-        print("skipped: the two Node checks need 'npm install' in src/tools/lsp/vscode-y-lang");
+        println("skipped: the two Node checks need 'npm install' in src/tools/lsp/vscode-y-lang");
     };
     if (NFAIL == 0) { 0 } else { 1 }
 };

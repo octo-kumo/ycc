@@ -95,5 +95,5 @@ def run_sig() -> void {
     let mask: [long; 1] = [5];
     b1.eq("sigprocmask", b1.sc(14, 0, 0, ptr_addr(&mask[0]), 8), 0);
     b1.eq("sigprocmask old", mask[0], 0);
-    puts("done\n");
+    print("done\n");
 };

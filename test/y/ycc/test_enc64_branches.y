@@ -36,9 +36,9 @@ def lbl(name: str) -> Operand {
 
 def check(what: str, got: str, want: str) {
     if (got != want) {
-        print("MISMATCH: " + what);
-        print("  got:  " + got);
-        print("  want: " + want);
+        println("MISMATCH: " + what);
+        println("  got:  " + got);
+        println("  want: " + want);
         exit(1);
     };
 };
@@ -120,4 +120,4 @@ check("jmp with a register operand", enc("jmp", { k: K.reg, n: 0, size: 64, v: 0
       name: "", base: -1, idx: -1, scale: 1, disp: 0, rip: false, lbl: "" }, false).hex,
       "ERR jmp target");
 
-print("enc64: both branch forms encode as GNU as does");
+println("enc64: both branch forms encode as GNU as does");

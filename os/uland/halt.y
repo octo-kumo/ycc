@@ -1,4 +1,4 @@
 // halt -- stop the machine.
 import ulib;
-puts("halting\n");
+print("halting\n");
 ulib.halt();

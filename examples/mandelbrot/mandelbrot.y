@@ -115,16 +115,16 @@ def wanted(f: long) -> bool {
 // ─────────────────────────────────────────────────────────── small helpers ───
 
 def die(msg: str) -> void {
-    eputs("mandelbrot: ");
-    eputs(msg);
-    eputs("\nmandelbrot: try --help\n");
+    eprint("mandelbrot: ");
+    eprint(msg);
+    eprint("\nmandelbrot: try --help\n");
     exit(1)
 };
 
 def warn(msg: str) -> void {
-    eputs("mandelbrot: ");
-    eputs(msg);
-    eputs("\n")
+    eprint("mandelbrot: ");
+    eprint(msg);
+    eprint("\n")
 };
 
 // index_of(name, table) -> long -- the position of name, or -1.  A linear
@@ -324,23 +324,23 @@ def hud(s: tui.Surface, row: long, ms_x100: long, frame: long) -> void {
 // the load-bearing number: it is the frame loop's whole memory behaviour,
 // measured rather than asserted.
 def report(n: long, ms_x100: long, h0: long, h1: long) -> void {
-    eputs("mandelbrot: ");
-    eputs(n as str);
-    eputs(" frames, ");
-    eputs(render.threads() as str);
-    eputs(" threads, ");
-    eputs((ms_x100 / 100) as str);
-    eputs(".");
+    eprint("mandelbrot: ");
+    eprint(n as str);
+    eprint(" frames, ");
+    eprint(render.threads() as str);
+    eprint(" threads, ");
+    eprint((ms_x100 / 100) as str);
+    eprint(".");
     let f = ms_x100 % 100;
-    eputs(f as str);
-    if (f < 10) { eputs("0") };
-    eputs(" ms a frame, heap_used ");
-    eputs(h0 as str);
-    eputs(" -> ");
-    eputs(h1 as str);
-    eputs(" delta ");
-    eputs((h1 - h0) as str);
-    eputs("\n")
+    eprint(f as str);
+    if (f < 10) { eprint("0") };
+    eprint(" ms a frame, heap_used ");
+    eprint(h0 as str);
+    eprint(" -> ");
+    eprint(h1 as str);
+    eprint(" delta ");
+    eprint((h1 - h0) as str);
+    eprint("\n")
 };
 
 // ──────────────────────────────────────────────────────────── CLI parsing ───
@@ -477,26 +477,26 @@ def rezoom() -> void {
 };
 
 def show_help(text: str) {
-    puts(text);
-    puts("\nnamed views (--at NAME, or the 0..6 keys in the explorer):\n");
-    puts("  full      the whole set, span 3.6 -- what --at defaults to\n");
-    puts("  seahorse  the classic spiral valley on the cardioid's flank\n");
-    puts("  elephant  the elephant valley, x = +0.2926\n");
-    puts("  double    the double spiral on the left lobe\n");
-    puts("  spiral    the diagonal arm, x = -0.727\n");
-    puts("  needles   a needle at x = -0.1607, y = +1.0376 -- wants --maxit 900\n");
-    puts("  random    a centre drawn from --seed's generator\n");
-    puts("\ncell glyphs:\n");
-    puts("  iter  the glyph follows the colour band, so the exterior draws as\n");
-    puts("        repeating contour bands -- the classic text Mandelbrot\n");
-    puts("  lum   the glyph follows the palette's own luminance (default: iter)\n");
-    puts("\nkeys, interactive:  arrows or hjkl pan, +/- zoom, 0..6 jump to a named\n");
-    puts("view, [ and ] change --maxit, r returns to the starting view, q or\n");
-    puts("Escape quits.  The window is re-read every 16 frames and follows a\n");
-    puts("resize; there is no SIGWINCH in Y to tell us sooner.\n");
-    puts("\n--frames N is the deterministic mode: exactly N frames, each at half\n");
-    puts("the previous span, a digest per frame, and the frames themselves as\n");
-    puts("text.  --threads does not change a single byte of that output.\n");
+    print(text);
+    print("\nnamed views (--at NAME, or the 0..6 keys in the explorer):\n");
+    print("  full      the whole set, span 3.6 -- what --at defaults to\n");
+    print("  seahorse  the classic spiral valley on the cardioid's flank\n");
+    print("  elephant  the elephant valley, x = +0.2926\n");
+    print("  double    the double spiral on the left lobe\n");
+    print("  spiral    the diagonal arm, x = -0.727\n");
+    print("  needles   a needle at x = -0.1607, y = +1.0376 -- wants --maxit 900\n");
+    print("  random    a centre drawn from --seed's generator\n");
+    print("\ncell glyphs:\n");
+    print("  iter  the glyph follows the colour band, so the exterior draws as\n");
+    print("        repeating contour bands -- the classic text Mandelbrot\n");
+    print("  lum   the glyph follows the palette's own luminance (default: iter)\n");
+    print("\nkeys, interactive:  arrows or hjkl pan, +/- zoom, 0..6 jump to a named\n");
+    print("view, [ and ] change --maxit, r returns to the starting view, q or\n");
+    print("Escape quits.  The window is re-read every 16 frames and follows a\n");
+    print("resize; there is no SIGWINCH in Y to tell us sooner.\n");
+    print("\n--frames N is the deterministic mode: exactly N frames, each at half\n");
+    print("the previous span, a digest per frame, and the frames themselves as\n");
+    print("text.  --threads does not change a single byte of that output.\n");
     exit(0)
 };
 let parser = args.parser("mandelbrot",
@@ -504,7 +504,7 @@ let parser = args.parser("mandelbrot",
 let result = args.parse(parser, argv());
 match result {
     args.Help h => show_help(h.text),
-    args.Failure f => { eputs("mandelbrot: " + f.error.message + "\nmandelbrot: try --help\n"); exit(1); },
+    args.Failure f => { eprint("mandelbrot: " + f.error.message + "\nmandelbrot: try --help\n"); exit(1); },
     _ => {}
 };
 let parsed = result as args.Success;
@@ -760,19 +760,19 @@ if (NOTTY != 0) {
         let el = t1 - t0;
         let per = if (FRAMES > 0) { el / FRAMES } else { 0 };
         report(FRAMES, (per * 100) / 1000, h0, h1);
-        eputs("mandelbrot: threads ");
-        eputs(render.threads() as str);
-        eputs(" (requested ");
-        eputs(WANT_THREADS as str);
-        eputs("), ");
-        eputs((el / 1000) as str);
-        eputs(" ms for ");
-        eputs(FRAMES as str);
-        eputs(" frames = ");
-        eputs(((FRAMES * GRID_ROWS * GRID_COLS * 1000) / (el + 1)) as str);
-        eputs(" kcell/s\n");
+        eprint("mandelbrot: threads ");
+        eprint(render.threads() as str);
+        eprint(" (requested ");
+        eprint(WANT_THREADS as str);
+        eprint("), ");
+        eprint((el / 1000) as str);
+        eprint(" ms for ");
+        eprint(FRAMES as str);
+        eprint(" frames = ");
+        eprint(((FRAMES * GRID_ROWS * GRID_COLS * 1000) / (el + 1)) as str);
+        eprint(" kcell/s\n");
         if (CHARS != 0) {
-            eputs("mandelbrot: dumped frames were built through the str path\n")
+            eprint("mandelbrot: dumped frames were built through the str path\n")
         }
     };
     exit(0)
@@ -787,7 +787,7 @@ if (NOTTY != 0) {
 // the child it forks is a copy of a single-threaded process and cannot be
 // holding an inherited lock.
 if (!tui.raw_mode()) {
-    eputs("mandelbrot: not a terminal; try --frames N --no-tty\n");
+    eprint("mandelbrot: not a terminal; try --frames N --no-tty\n");
     exit(1)
 };
 tui.enter_screen();

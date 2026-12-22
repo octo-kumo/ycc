@@ -10,10 +10,10 @@ import regex;
 let table = [1, 2, 3];
 def setup() -> { n: long, tag: str } { { n: len(table), tag: "t" + len(table) as str } }
 let cfg = setup();
-def worker() { print([cfg.n].length); }
+def worker() { println([cfg.n].length); }
 let t = spawn(worker);
 join(t);
-let t2 = spawn(() => { print("spawned " + cfg.tag); });
+let t2 = spawn(() => { println("spawned " + cfg.tag); });
 join(t2);
 
 // In a loop: every kind of site.
@@ -31,8 +31,8 @@ for i in 0..3 {
     big = big * 3n; // expect-warning: heap: this bigint arithmetic repeats in a loop, and nothing frees it
     total += r.x + unwrap(m["k"]) + c.length + parts.length + s.length;
 }
-print(total);
-print(big);
+println(total);
+println(big);
 
 // A closure: a def that captures a local is made where it is written.
 def closures() -> long {
@@ -44,7 +44,7 @@ def closures() -> long {
     };
     t
 }
-print(closures());
+println(closures());
 
 // A string `+=` grows one value in place -- unless something defeats that.
 type Buf = { s: str };
@@ -64,7 +64,7 @@ def appends() -> long {
     };
     own.length + seen + b.s.length + peek()
 }
-for i in 0..2 { print(appends()); }
+for i in 0..2 { println(appends()); }
 
 // An option is a box: `some` allocates, and so does a call handing one back.
 def find(xs: [str], w: str) -> str? {
@@ -72,9 +72,9 @@ def find(xs: [str], w: str) -> str? {
     foreach (x in xs) { if (x == w) { r = some(x) }; };
     r
 }
-for i in 0..2 { print(find(["p" + i as str], "p0") != none); }
+for i in 0..2 { println(find(["p" + i as str], "p0") != none); }
 let re = regex.compile("[0-9]+")!;
-for i in 0..2 { print(regex.search(re, "ab 12") != none); } // expect-warning: heap: the call to 'regex.search' repeats in a loop, and nothing frees it
+for i in 0..2 { println(regex.search(re, "ab 12") != none); } // expect-warning: heap: the call to 'regex.search' repeats in a loop, and nothing frees it
 
 // In a def that repeats: why it does.
 def fact(n: long) -> [long] {
@@ -84,9 +84,9 @@ def label(i: long) -> str { "#" + i as str }
 def inner() -> [long] { [7] }
 def outer() -> long { inner()[0] }
 def cb(x: long) -> str { x as str } // expect-warning: heap: this conversion repeats: 'cb' is used as a function value, and nothing frees it
-print(fact(3));
-for i in 0..2 { print(label(i)); print(outer()); }
+println(fact(3));
+for i in 0..2 { println(label(i)); println(outer()); }
 let xs = [4, 5];
 let ys = xs.map(cb);
-xs.foreach((e) => { print([e]); }); // expect-warning: heap: this array literal repeats: a function literal is passed as a value, and nothing frees it
-print(ys);
+xs.foreach((e) => { println([e]); }); // expect-warning: heap: this array literal repeats: a function literal is passed as a value, and nothing frees it
+println(ys);

@@ -127,4 +127,4 @@ let t118 = 119;
 let t119 = 120;
 def early(x: long) -> long { x + t000 };
 def late(x: long) -> long { x + t119 };
-print(early(1), " ", late(1), " ", len("abcd"), " ", t000 + t119);
+println(early(1), " ", late(1), " ", len("abcd"), " ", t000 + t119);

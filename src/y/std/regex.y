@@ -4,7 +4,7 @@
 //     import regex;
 //     let re = regex.compile("(?<host>\\S+)@(\\S+):(\\d+)")!;
 //     foreach (m in re.find(text)) {
-//         print(m.start, "..", m.end, " ", regex.named(m, "host")!);
+//         println(m.start, "..", m.end, " ", regex.named(m, "host")!);
 //     };
 //
 // Rules on top of rt.y's:

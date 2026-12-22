@@ -36,4 +36,4 @@ while (i < n) {
 acc + len(counts)
 };
 
-print(maps(60000));
+println(maps(60000));

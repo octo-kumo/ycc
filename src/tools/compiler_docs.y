@@ -348,7 +348,7 @@ def dispatch_md() -> str {
 
 def write(path: str, text: str) -> bool {
     if (!io.succeeded(fs.write_text(path, text))) {
-        eputs("compiler_docs: cannot write '" + path + "'\n");
+        eprint("compiler_docs: cannot write '" + path + "'\n");
         false
     } else {
         true
@@ -359,7 +359,7 @@ def main(args: [str]) -> long {
     let out = "docs/compiler/generated";
     if (len(args) > 1) { out = args[1]; };
     if ((fs.make_dirs(out) != none) && !fs.is_dir(out)) {
-        eputs("compiler_docs: cannot make '" + out + "'\n");
+        eprint("compiler_docs: cannot make '" + out + "'\n");
         exit(1);
     };
     let ok = write(out + "/ast.md", ast_md()) &&
@@ -367,7 +367,7 @@ def main(args: [str]) -> long {
         write(out + "/ir.md", ir_md()) &&
         write(out + "/dispatch.md", dispatch_md());
     if (!ok) { exit(1); };
-    eputs("compiler_docs: wrote " + out + "/{ast,types,ir,dispatch}.md\n");
+    eprint("compiler_docs: wrote " + out + "/{ast,types,ir,dispatch}.md\n");
     0
 };
 

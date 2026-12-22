@@ -3,7 +3,7 @@
 //
 //     import img;
 //     let im = img.load("photo.png")!;
-//     print(im.w, "x", im.h, " ", im.pixel(0, 0));
+//     println(im.w, "x", im.h, " ", im.pixel(0, 0));
 //     im.resize(64, 64).save("copy.bmp");
 //
 // An `Image` is `w`, `h` and `px`, 4 bytes per pixel (red, green, blue, alpha)
@@ -66,48 +66,37 @@ def blend(src: long, dst: long) -> long {
 };
 
 /** The colour at (`x`, `y`) as `0xRRGGBBAA`; 0 outside the image. */
-def pixel(im: Image, x: long, y: long) -> long {
+def (im: Image) pixel(x: long, y: long) -> long {
     if (x < 0 || y < 0 || x >= im.w || y >= im.h) { return 0; };
     let o = (y * im.w + x) * 4;
     (im.px[o] << 24) | (im.px[o + 1] << 16) | (im.px[o + 2] << 8) | im.px[o + 3]
 };
 
-/** Stores the colour `c` (`0xRRGGBBAA`) at (`x`, `y`); outside the image it does
+/** Stores the colour `color` (`0xRRGGBBAA`) at (`x`, `y`); outside the image it does
 nothing. */
-def set_pixel(im: Image, x: long, y: long, c: long) -> long {
+def (im: Image) set_pixel(x: long, y: long, color: long) -> long {
     if (x < 0 || y < 0 || x >= im.w || y >= im.h) { return 0; };
     let o = (y * im.w + x) * 4;
-    im.px[o] = ((c >>> 24) & 255) as byte;
-    im.px[o + 1] = ((c >>> 16) & 255) as byte;
-    im.px[o + 2] = ((c >>> 8) & 255) as byte;
-    im.px[o + 3] = c as byte;
+    im.px[o] = ((color >>> 24) & 255) as byte;
+    im.px[o + 1] = ((color >>> 16) & 255) as byte;
+    im.px[o + 2] = ((color >>> 8) & 255) as byte;
+    im.px[o + 3] = color as byte;
     1
 };
 
-/** Sets every pixel to `c`. */
-def fill(im: Image, c: long) -> long {
+/** Sets every pixel to `color`. */
+def (im: Image) fill(color: long) -> long {
     let o = 0;
     let n = im.w * im.h * 4;
     while (o < n) {
-        im.px[o] = ((c >>> 24) & 255) as byte;
-        im.px[o + 1] = ((c >>> 16) & 255) as byte;
-        im.px[o + 2] = ((c >>> 8) & 255) as byte;
-        im.px[o + 3] = c as byte;
+        im.px[o] = ((color >>> 24) & 255) as byte;
+        im.px[o + 1] = ((color >>> 16) & 255) as byte;
+        im.px[o + 2] = ((color >>> 8) & 255) as byte;
+        im.px[o + 3] = color as byte;
         o = o + 4;
     };
     0
 };
-
-/** Read a straight RGBA colour; zero outside the image. */
-def (im: Image) pixel(x: long, y: long) -> long { pixel(im, x, y) };
-
-/** Replace all four channels. Returns one inside the image, zero outside. */
-def (im: Image) set_pixel(x: long, y: long, color: long) -> long {
-    set_pixel(im, x, y, color)
-};
-
-/** Replace every pixel, including its alpha channel. */
-def (im: Image) fill(color: long) -> long { fill(im, color) };
 
 /** Independent snapshot of all pixels. */
 def (im: Image) copy() -> Image {
@@ -369,7 +358,7 @@ def png_chunk(out: [byte], ty: str, body: [byte]) -> long {
 
 /** `im` as a PNG file: RGB when every pixel is opaque, RGBA otherwise, each row
 filtered with whichever of the five PNG filters leaves the smallest sum. */
-def encode_png(im: Image) -> [byte] {
+def (im: Image) encode_png() -> [byte] {
     let opaque = true;
     let i = 3;
     let n = im.w * im.h * 4;
@@ -651,7 +640,7 @@ def put32le(o: [byte], v: long) -> long {
 
 /** `im` as a BMP file: 24-bit when every pixel is opaque, else 32-bit with an
 alpha mask (a version 4 header). */
-def encode_bmp(im: Image) -> [byte] {
+def (im: Image) encode_bmp() -> [byte] {
     let opaque = true;
     let i = 3;
     while (i < im.w * im.h * 4) { if (im.px[i] != 255) { opaque = false; break; }; i = i + 4; };
@@ -793,7 +782,7 @@ def pnm_decode(d: [byte]) -> Image? {
 };
 
 /** `im` as a binary PPM (P6); the alpha channel is dropped. */
-def encode_ppm(im: Image) -> [byte] {
+def (im: Image) encode_ppm() -> [byte] {
     let out = bytes("P6\n" + im.w as str + " " + im.h as str + "\n255\n");
     let i = 0;
     let n = im.w * im.h * 4;
@@ -1588,9 +1577,9 @@ def load(path: str) -> Image? {
 ".ppm"); false for another extension or a failed write. */
 def save(path: str, im: Image) -> bool {
     let p = path.lower();
-    if (p.ends_with(".png")) { io.succeeded(fs.write(path, encode_png(im))) }
-    else if (p.ends_with(".bmp")) { io.succeeded(fs.write(path, encode_bmp(im))) }
-    else if (p.ends_with(".ppm")) { io.succeeded(fs.write(path, encode_ppm(im))) }
+    if (p.ends_with(".png")) { io.succeeded(fs.write(path, im.encode_png())) }
+    else if (p.ends_with(".bmp")) { io.succeeded(fs.write(path, im.encode_bmp())) }
+    else if (p.ends_with(".ppm")) { io.succeeded(fs.write(path, im.encode_ppm())) }
     else { false }
 };
 
@@ -1599,25 +1588,15 @@ def save(path: str, im: Image) -> bool {
 /** Write a PNG, BMP or PPM according to the extension. */
 def (im: Image) save(path: str) -> bool { save(path, im) };
 
-/** Independent crop, padded with transparent black outside the image. */
-def (im: Image) crop(x: long, y: long, w: long, h: long) -> Image {
-    crop(im, x, y, w, h)
-};
-
-/** Return a resized image, bilinear by default or nearest when `smooth` is false. */
-def (im: Image) resize(w: long, h: long, smooth: bool = true) -> Image {
-    resize(im, w, h, smooth)
-};
-
 /** The `w` by `h` window of `im` whose top left is (`x`, `y`); parts outside
 `im` are transparent. */
-def crop(im: Image, x: long, y: long, w: long, h: long) -> Image {
+def (im: Image) crop(x: long, y: long, w: long, h: long) -> Image {
     let out = new_image(w, h);
     let j = 0;
     while (j < h) {
         let i = 0;
         while (i < w) {
-            set_pixel(out, i, j, pixel(im, x + i, y + j));
+            out.set_pixel(i, j, im.pixel(x + i, y + j));
             i = i + 1;
         };
         j = j + 1;
@@ -1626,31 +1605,31 @@ def crop(im: Image, x: long, y: long, w: long, h: long) -> Image {
 };
 
 /** A mirror image, left to right. */
-def flip_h(im: Image) -> Image {
+def (im: Image) flip_h() -> Image {
     let out = new_image(im.w, im.h);
     let y = 0;
     while (y < im.h) {
         let x = 0;
-        while (x < im.w) { set_pixel(out, im.w - 1 - x, y, pixel(im, x, y)); x = x + 1; };
+        while (x < im.w) { out.set_pixel(im.w - 1 - x, y, im.pixel(x, y)); x = x + 1; };
         y = y + 1;
     };
     out
 };
 
 /** A mirror image, top to bottom. */
-def flip_v(im: Image) -> Image {
+def (im: Image) flip_v() -> Image {
     let out = new_image(im.w, im.h);
     let y = 0;
     while (y < im.h) {
         let x = 0;
-        while (x < im.w) { set_pixel(out, x, im.h - 1 - y, pixel(im, x, y)); x = x + 1; };
+        while (x < im.w) { out.set_pixel(x, im.h - 1 - y, im.pixel(x, y)); x = x + 1; };
         y = y + 1;
     };
     out
 };
 
 /** `im` scaled to `w` by `h`: bilinear when `smooth`, nearest pixel otherwise. */
-def resize(im: Image, w: long, h: long, smooth: bool = true) -> Image {
+def (im: Image) resize(w: long, h: long, smooth: bool = true) -> Image {
     let out = new_image(w, h);
     if (im.w == 0 || im.h == 0 || w <= 0 || h <= 0) { return out; };
     let y = 0;
@@ -1696,7 +1675,7 @@ def resize(im: Image, w: long, h: long, smooth: bool = true) -> Image {
 };
 
 /** A grey copy: each pixel's red, green and blue become its luma (Rec. 601). */
-def to_gray(im: Image) -> Image {
+def (im: Image) to_gray() -> Image {
     let out = new_image(im.w, im.h);
     let i = 0;
     let n = im.w * im.h * 4;

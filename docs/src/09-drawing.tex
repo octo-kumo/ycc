@@ -1,6 +1,7 @@
 \paragraph{Image methods and snapshots.}
-The same image operations are available as \ic{im.pixel(x, y)},
-\ic{im.set\_pixel(x, y, color)}, \ic{im.fill(color)},
+Call \ic{im.fill(color)} or \ic{img.fill(im, color)} and pass \ic{img.fill}
+as a function of type \ic{(img.Image, long) -> long}. Other operations include \ic{im.pixel(x, y)},
+\ic{im.set\_pixel(x, y, color)},
 \ic{im.resize(w, h, smooth)}, \ic{im.crop(x, y, w, h)} and
 \ic{im.save(path)}. The last has the same result as \ic{img.save(path, im)}.
 \ic{set\_pixel} and \ic{fill} replace all four channels, even when the new
@@ -17,7 +18,9 @@ of $-1$ (the default) means the corresponding source dimension.
 
 \subsection{Drawing on images (the draw module)}
 \label{sec:builtin-draw}
-\ic{import draw;} adds drawing methods to \ty{img.Image}. No display or
+\ic{import draw;} adds drawing methods to \ty{img.Image}. For example,
+\ic{draw.line(im, x0, y0, x1, y1, ink)} and \ic{im.line(x0, y0, x1, y1, ink)}
+call the same function. No display or
 window is needed. Colours are \ty{long} values in \ic{0xRRGGBBAA} order;
 \ic{img.rgba} defaults to alpha 255. For example:
 \begin{lstlisting}
@@ -27,7 +30,7 @@ let canvas = img.new_image(320, 200);
 canvas.fill(img.rgba(255, 255, 255));
 canvas.fill_rect(10, 10, 80, 40, img.rgba(255, 80, 0, 128));
 canvas.line(0, 0, 319, 199, width: 3, color: img.rgba(0, 0, 0));
-print(canvas.save("drawing.png"));
+println(canvas.save("drawing.png"));
 \end{lstlisting}
 
 \paragraph{Compositing.}

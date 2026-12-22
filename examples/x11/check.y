@@ -821,13 +821,13 @@ def check_shapes() {
 // ─────────────────────────────────────────────────────────────── driver ---
 
 def do_check() -> long {
-    print("x11 check: property battery, no display and no reference file");
-    print("");
+    println("x11 check: property battery, no display and no reference file");
+    println("");
     scene.scene_draw(scene.W, scene.H);
     gfx.stats_scan(scene.W, scene.H);
 
     // Every group below names itself with test.group(), which prints the blank
-    // line and the heading; the separators used to be hand-written print("")
+    // line and the heading; the separators used to be hand-written println("")
     // calls between the calls, and keeping both would have doubled every gap.
     check_layout();
     check_gradient();
@@ -843,11 +843,11 @@ def do_check() -> long {
     check_edges();
     scene.scene_draw(scene.W, scene.H);
     check_shapes();
-    print("  note: groups B..G overwrite pixels with test colours; the image");
-    print("        was redrawn before group E so its counts are of the scene.");
+    println("  note: groups B..G overwrite pixels with test colours; the image");
+    println("        was redrawn before group E so its counts are of the scene.");
     // std/test.y's summary and its 0-or-1, in the same words this battery
     // always printed by hand.  It prints its own leading blank line, which is
-    // why there is no print("") in front of it.
+    // why there is no println("") in front of it.
     test.report()
 };
 

@@ -23,4 +23,4 @@ let m = 0;
 while (m < 32) { out2 += 0; m = m + 1; };
 let n2 = syscall(0, g, ptr_addr(&out2[0]), 12);
 let t = from_bytes(out2);
-print("cp src=" + f as str + " n=" + n as str + " dst=" + g as str + " w=" + w as str + " back=" + sk as str + " n2=" + n2 as str + " text=" + t + "|\n");
+println("cp src=" + f as str + " n=" + n as str + " dst=" + g as str + " w=" + w as str + " back=" + sk as str + " n2=" + n2 as str + " text=" + t + "|\n");
