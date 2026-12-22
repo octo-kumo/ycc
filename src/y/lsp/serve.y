@@ -1584,6 +1584,7 @@ def module_exports(st: State, d: Doc, modname: str, dc: IdxDecl, parameters: { s
                 };
                 let es = u.exports;
                 for e in es {
+                    if e.name.contains("$over") { continue }    // offered once, by its plain name
                     let key = method_key(e.name);
                     if key == "" || !es.some(other => other.name == key) { out += e }
                 }

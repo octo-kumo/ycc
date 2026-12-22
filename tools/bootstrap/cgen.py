@@ -403,7 +403,7 @@ class Generator:
                 'io.bytes_option':'cg_field({0},"value")',
                 'io.count_option':'cg_field({0},"value")',
                 'io.strings_option':'cg_field({0},"value")',
-                'env.get':'fs_getenv({0})','env.cwd':'cg_cwd()',
+                'env.get':'fs_getenv({0})','env.entries':'cg_environ()','env.cwd':'cg_cwd()',
                 'fs.read_text':'cg_io_result("read",read_file({0}))',
                 'fs.write_text':'cg_written(write_file({0},{1}),{1})',
                 'fs.make_dir':'cg_io_status("make_dir",yv_truth(fs_make_dir({0},yv_l({1}))))',

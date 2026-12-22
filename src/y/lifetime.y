@@ -16,12 +16,20 @@ const L_HREPEAT = 8;
 const L_THREAD = 16;
 const L_UNKNOWN = 32;
 const L_LOOP = 64; // repeated within one invocation, rather than recursion
+// Calls a callback its caller passed: once, or in a loop. A packed function cannot know
+// what that callback does. Whoever calls it does, and counts the callback as its own call.
+const L_CALLS = 128;
+const L_EACH = 256;
 const L_BAD = 60;
 type LifeFn = { name: str, bits: long, body: bool, params: [str] };
 type LifeCall = { name: str, args: [Node] };
-type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, heap: bool, process: bool, line: long, col: long, what: str };
-type LifeSt = { cu: CheckedUnit, fns: [LifeFn], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, cur: long, loops: long, regions: long, heap: bool, process: bool, closed: bool };
-let life_state: LifeSt = { cu: facts.checked_new(0), fns: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: false };
+type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, heap: bool, process: bool, line: long, col: long, what: str, seen: long };
+// LifeUse.seen, for the callbacks an imported function calls: this call's arguments were
+// counted, or nobody saw what it was given.
+const SEEN = 1;
+const UNSEEN = 2;
+type LifeSt = { cu: CheckedUnit, fns: [LifeFn], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, given: [str], imports: long, cur: long, loops: long, regions: long, heap: bool, process: bool, closed: bool };
+let life_state: LifeSt = { cu: facts.checked_new(0), fns: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, given: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: false };
 let life_init = 0;
 
 // Audited runtime assembly primitives. All other ndefs require a proof the
@@ -45,7 +53,7 @@ def life_ref(t: Type) -> bool {
 };
 
 def life_use(st: LifeSt, node: Node, name: str, bits: long, what: str) -> void {
-    st.uses += { from: st.cur, name: name, bits: bits, repeat: st.loops > 0, region: st.regions > 0, heap: st.heap, process: st.process, line: node.line, col: node.col, what: what };
+    st.uses += { from: st.cur, name: name, bits: bits, repeat: st.loops > 0, region: st.regions > 0, heap: st.heap, process: st.process, line: node.line, col: node.col, what: what, seen: 0 };
 };
 
 // Strings own.y gave an owner, by expression: freed by it, or held as long as
@@ -197,14 +205,12 @@ def life_walk(st: LifeSt, node: Node) -> void {
         life_list(st, [f.lo, f.hi]);
         life_loop(st, [f.body], node, f.name);
     } else {
-        if len(st.aliases) > 0 {
-            if k == K.assign {
-                let name = (node as Assign).name;
-                if name in st.aliases { st.aliases[name] = "" }
-            } else if k == K.addr && (node as Wrap).e.k == K.id {
-                let name = ((node as Wrap).e as Leaf).v;
-                if name in st.aliases { st.aliases[name] = "" }
-            }
+        let written = k == K.assign ? (node as Assign).name : k == K.addr && (node as Wrap).e.k == K.id ? ((node as Wrap).e as Leaf).v : "";
+        if written != "" {
+            if len(st.aliases) > 0 && written in st.aliases { st.aliases[written] = "" }
+            // A function variable or callback parameter that is given another
+            // function no longer has the effects of the first.
+            if k == K.assign && life_type(st, (node as Assign).v).k == K.tfunc { st.given += written }
         }
         node_each_child(node, (child: Node) => life_walk(st, child));
         if (k == K.array || k == K.arrrep || k == K.rec || k == K.map || k == K.bstr || k == K.bignum || k == K.slice) {
@@ -335,16 +341,23 @@ def life_call(st: LifeSt, c: Call) -> void {
             life_alloc(st, c, "the call to '" + name + "'");
         };
     } else {
+        let t = parser.nameix_get(st.ix, name);
+        let calls = t > 0 && t <= st.imports ? st.fns[t].bits & (L_CALLS | L_EACH) : 0;
+        if calls != 0 {
+            foreach (a in c.args) {
+                if a.k == K.func || life_type(st, a).k == K.tfunc { life_callback(st, a, c, (calls & L_EACH) != 0) }
+            }
+        }
         life_use(st, c, name, 0, "the call to '" + life_disp(name) + "'");
+        if calls != 0 { st.uses[len(st.uses) - 1].seen = SEEN }
     };
 };
 
-// In a complete source program, propagate the effects of actual callbacks
-// into function parameters. A function used as a value can receive unseen
-// arguments, so its callback parameters remain unknown. Packed interfaces
-// keep the conservative summary: external callers are not a closed program.
+// Propagate the effects of actual callbacks into function parameters. A function
+// used as a value can receive unseen arguments, so its callback parameters remain
+// unknown. A unit's callers are not all here either: its functions say that they
+// call their callbacks, and each importer adds what it passes (life_call).
 def life_bind_callbacks(st: LifeSt, at: Node) -> void {
-    if (!st.closed) { return; };
     let nf = len(st.fns);
     let owners: [long] = [];
     let supplied: [bool] = [];
@@ -352,7 +365,7 @@ def life_bind_callbacks(st: LifeSt, at: Node) -> void {
         foreach (p in st.fns[fi].params) {
             if (len(p) > 0 && parser.nameix_get(st.ix, p) < 0) {
                 parser.nameix_put(st.ix, p, len(st.fns));
-                st.fns += { name: p, bits: 0, body: false, params: [] };
+                st.fns += { name: p, bits: st.closed ? 0 : L_CALLS, body: false, params: [] };
                 owners += fi;
                 supplied += false;
             };
@@ -382,7 +395,7 @@ def life_bind_callbacks(st: LifeSt, at: Node) -> void {
         if (fi >= 0 && fi < nf) { exposed[fi] = true; };
     };
     for pi in 0..len(owners) {
-        if (!supplied[pi] || exposed[owners[pi]]) { st.fns[nf + pi].bits = L_UNKNOWN; };
+        if ((st.closed && !supplied[pi]) || exposed[owners[pi]]) { st.fns[nf + pi].bits |= L_UNKNOWN; };
     };
     st.cur = 0;
 };
@@ -394,17 +407,23 @@ def life_disp(name: str) -> str {
 
 def life_map(bits: long, u: LifeUse, recursive: bool) -> long {
     let b = bits;
+    if u.seen != 0 {
+        if u.seen == UNSEEN { b |= L_UNKNOWN }
+        b &= ~(L_CALLS | L_EACH)
+    }
     if (u.process) { return b & (L_THREAD | L_UNKNOWN); };
     if (u.region) { b = b & ~(L_ALLOC | L_REPEAT | L_LOOP); };
     if (u.heap) {
         if ((b & L_ALLOC) != 0) { b = b | L_HEAP; };
         if ((b & L_REPEAT) != 0) { b = b | L_HREPEAT; };
+        if (b & L_CALLS) != 0 { b |= L_UNKNOWN }
         b = b & ~(L_ALLOC | L_REPEAT);
     };
     if (u.repeat || recursive) {
         if (u.repeat && (b & (L_ALLOC | L_HEAP)) != 0) { b = b | L_LOOP; };
         if ((b & L_ALLOC) != 0) { b = b | L_REPEAT; };
         if ((b & L_HEAP) != 0) { b = b | L_HREPEAT; };
+        if (b & L_CALLS) != 0 { b |= L_EACH }
     };
     b
 };
@@ -483,7 +502,8 @@ def life_cause(st: LifeSt, graph: LifeGraph, root: LifeUse, target: long, bad: l
     if (target < 0) { return if (root.bits == L_THREAD) { "spawn" } else { root.what }; };
     let path = life_disp(root.name);
     let more = life_witness(st, graph, target, life_inputs(root, false, bad));
-    if (more == "") { path } else { path + " → " + more }
+    // A function literal has no name to start the path with.
+    if (path == "") { more } else if (more == "") { path } else { path + " → " + more }
 };
 
 def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
@@ -497,7 +517,8 @@ def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
 };
 
 def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
-    let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [] }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
+    let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [] }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, given: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
+    st.imports = len(names);
     life_init = 0;
     foreach (summary in import_inits) { life_init = life_init | life_decode_init(summary); };
     for i in 0..len(names) {
@@ -513,6 +534,10 @@ def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], f
         if fi >= 0 { parser.nameix_put(st.ix, name, fi) }
     }
     if (len(stmts) > 0) { life_bind_callbacks(st, stmts[0]); };
+    foreach (name in st.given) {
+        let fi = parser.nameix_get(st.ix, name);
+        if fi >= 0 { st.fns[fi].bits |= L_UNKNOWN }
+    }
     if (overrides) {
         // A reserved y_ body may replace a runtime call hidden in an
         // intrinsic or another packed unit. Treat its invocation as repeated
@@ -533,6 +558,7 @@ def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], f
         let t = if (len(u.name) > 0) { parser.nameix_get(st.ix, u.name) } else { -1 };
         targets += t;
         if (t >= 0) { outs[u.from] += t; };
+        if u.seen == 0 && t > 0 && t <= st.imports && (st.fns[t].bits & L_CALLS) != 0 { u.seen = UNSEEN }
     };
     let cyc = lint.heap_sccs(outs);
     let edges: [[long]] = [];
@@ -582,14 +608,14 @@ def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], f
                 if ((bad & L_THREAD) != 0) { msg += "\n  spawned threads may outlive their enclosing region"; }
                 else { msg += "\n  " + life_effects(bad); };
                 if (u.process) { msg += "\nhelp: move this operation outside the region"; }
-                else { msg += "\nhelp: compile with --gc=auto"; };
+                else { msg += "\nhelp: compile without --gc=never"; };
                 errors += err_at(msg, u.line, u.col, "Y103");
             };
         };
     };
     if (checked) {
         if ((life_init & L_BAD) != 0) {
-            errors += err_at("lifetime: cannot prove reclamation for an imported initializer (rebuild old packs); opt in with --gc=auto", 1, 1, "Y103");
+            errors += err_at("lifetime: cannot prove reclamation for an imported initializer (rebuild old packs); compile without --gc=never", 1, 1, "Y103");
         };
     };
     life_init = life_init | st.fns[0].bits;

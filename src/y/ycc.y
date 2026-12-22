@@ -162,7 +162,7 @@ def usage() -> void {
     print("      --locked             require matching Git pins in y.lock (build/vendor)\n");
     print("      --offline            use local pinned dependencies without fetching\n");
     print("      --build-plan         print resolved build inputs and object-cache decisions\n");
-    print("      --gc=MODE            never (default, checked), auto, always, stress or poison\n");
+    print("      --gc=MODE            auto (default), never (checked), always, stress or poison\n");
     print("      --std=pack|source    bundled std units (default) or compile sources\n");
     print("  -D, --define NAME[=VALUE]  define a build input a meta block reads\n");
     print("  -U, --undef NAME         remove a define, including one from y.toml\n");
@@ -2639,7 +2639,7 @@ def main(cmdline: [str]) -> long {
                         if (target_is_web()) { exit(run_web_module(ab.bytes, args.prog)); };
                         let av: [str] = [file];
                         av += args.prog;
-                        let rr = meta.run_image(ab.bytes, av, false);
+                        let rr = meta.run_image(ab.bytes, av, env.entries(), false);
                         if (!rr.ok) {
                             eprint("error: " + rr.err + "\n");
                             exit(1);

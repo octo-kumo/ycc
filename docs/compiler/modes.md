@@ -70,6 +70,13 @@ until it is rebuilt; test one with `cycc`, `--std=source`, or `make ynew`. A
 project-local `name.y` (beside the importer or in a package root) shadows the
 std unit `name`.
 
+A std unit can be several files. `std/ui/ui.y` is the unit `ui`; what it imports
+from its own directory (`import ui_font as font;`) is spliced into the same unit
+and is not importable by programs. A std unit is compiled once for every target,
+so it asks the runtime it was linked with what it runs on (`ui_dl.y`: is there a
+Windows symbol, a host function), not `target.os`. `ui` also gets automatic
+regions, as a program does (`regional` in native.y `compile_unit`).
+
 **The runtime assembly is not embedded either.** `src/y/arch/*.s` is cut into
 blocks of IR once (native.y `arch_blocks`: one per column-0 label, a line an IR
 form reproduces exactly as an item, any other line as raw text) and the std pack
@@ -88,11 +95,13 @@ anywhere. A lone `ycc --std=source` has nothing to compile from and says so.
 
 ## `--gc`, regions and the heap report
 
-`--gc=never|auto|always|stress|poison` (default `never`): checked lifetimes, with no
-collector unless explicitly enabled. `lifetime.y` propagates allocation,
+`--gc=auto|never|always|stress|poison` (default `auto`): the same proof decides in the
+first two whether a program needs a collector. Where it does, `auto` links one and
+`never` stops with an error. `lifetime.y` propagates allocation,
 repetition, heap-bypass and unknown-call effects through call cycles and
-callbacks; versioned effects travel in `Unit.fx`. Unproved reclamation is an
-error. Escape-proved loops and scratch-only functions get regions; finite setup
+callbacks; versioned effects travel in `Unit.fx`. A packed function cannot know what
+a callback it is given does, so its effect says that it calls its callbacks
+(`L_CALLS`, `L_EACH` in a loop) and the importer adds the ones it passes. Escape-proved loops and scratch-only functions get regions; finite setup
 allocations and geometric array growth are allowed. A return expression
 that cannot jump back into the loop runs at most once per invocation.
 Its own loops and repeated calls to the function still count.
@@ -103,8 +112,9 @@ overwritten, removed from its array or goes out of scope. The regions placed
 before are undone first (`escape.esc_undo`) and placed again on the rewritten
 tree, and the proof runs once more. `--dump=owned` prints that tree: `str$hold`
 stores a copy outside every region, `str$dup` copies for a borrower, `str$free`
-frees and `$own$x` is what the variable `x` has to free. Packages, `--gc=auto`,
-threaded programs, and records, maps, options and arrays of anything but
+frees and `$own$x` is what the variable `x` has to free. Under `--gc=auto` the pass
+only counts if it leads to a proof: otherwise the compile starts over without it and
+the collector takes the whole program. Packages, threaded programs, and records, maps, options and arrays of anything but
 strings keep the older rules, as does a program with a node kind the pass has
 no rule for. A program accepted without this pass never
 reaches it, and its bytes do not change.
@@ -116,14 +126,13 @@ writes random string programs, computes what each must print with its own
 interpreter, and compares the collected, poisoned and default builds; it then
 counts the blocks still allocated after 100 and 2100 rounds to find leaks.
 
-`--gc=auto` uses the
-same proof to omit GC in single-threaded programs. Without a proof the
-linker checks for potentially repeating allocations in the reachable code.
+Without a proof the linker still checks for potentially repeating allocations in
+the reachable code before it adds the collector; threads always get one.
 `--gc=always` and `--gc=stress` both force GC. Native compiler build
 recipes use `--gc=never`; its process-ending entry region owns shared pass state
 until exit, with temporary inner regions. Tool recipes still use `--gc=auto`.
-The legacy test corpus does too (`yt.cmd`, `yc.compile`); the `lifetime` suite
-uses `yt.raw_cmd` to test the public default. `--gc=stress` opts in and runs a
+The legacy test corpus passes it too (`yt.cmd`, `yc.compile`); the `lifetime` suite
+tests `--gc=never` and, with `yt.raw_cmd`, the default. `--gc=stress` opts in and runs a
 cycle at *every* allocating slow path — the collector's own test (a missed root
 shows up as a crash in minutes, not days), used by the `gc` suite, and a very
 slow build.

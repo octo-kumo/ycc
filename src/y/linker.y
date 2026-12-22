@@ -916,7 +916,10 @@ def arch_core() -> [PBlk] {
         core = arch_set("linux");
     };
     if (target_is_aarch64()) {
-        core = arch_blocks_sub(core, [["y_host_machine", "y_host_machine:", "    mov $183, %rax", "    ret"]]);
+        // The x86-64 door to shared libraries (prelude.s): std/ui draws in software here.
+        core = arch_blocks_sub(core, [["y_host_machine", "y_host_machine:", "    mov $183, %rax", "    ret"],
+            ["y_os_lib_call", "y_os_lib_call:", "    mov $-38, %rax", "    ret"],
+            ["y_os_lib_start", "y_os_lib_start:", "    mov $-38, %rax", "    ret"]]);
         core = a64_raw_gc_blocks(core);
     };
     core

@@ -198,3 +198,19 @@ yguiw_zero:
 yguiw_one:
     mov $1, %eax
     ret
+
+# LoadLibrary needs no help here: these three are for Linux (prelude.s).
+#=== replace: y_os_lib_call ===
+y_os_lib_call:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_lib_start ===
+y_os_lib_start:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_map ===
+y_os_map:
+    mov $-38, %rax
+    ret

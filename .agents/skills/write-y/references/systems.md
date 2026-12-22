@@ -30,8 +30,9 @@ demo = "main.y"
 
 ## Lifetimes
 
-- By default a string kept past a loop turn is freed when its owner (an outer variable or a `[str]`) is overwritten, removed (`pop`, `shift`, `remove(i)`) or goes out of scope, so `xs.push(i as str)` in a loop needs no flag. "this string would have two owners": store a copy, `xs.push(last[:])`, or hand it over by assigning a new one before reading it again, `xs.push(cur); cur = ""`. Only strings in variables and string arrays of a whole program: records, maps, options, other arrays, replacing the array itself (`a = []`), packages and threads still follow the next rule. `--dump=owned` shows the frees; `--gc=poison` overwrites freed strings to debug one.
-- Default checked mode automatically reclaims temporary work when provable. If rejected, inspect `ycc --dump=lifetime main.y` for repeated allocations, escaping references or unknown callbacks. Reuse storage. Scope an iteration's scratch, returning only scalars or already-owned references.
+- Memory needs no flag (`--gc=auto` is the default). A program whose repeated allocations are all proved reclaimed has no collector in it. Any other single-threaded program, and every threaded one, gets one. Write naturally first: lists of records with strings in them, maps and closures are fine. The rules below are what `--gc=never` insists on.
+- A string kept past a loop turn is freed when its owner (an outer variable or a `[str]`) is overwritten, removed (`pop`, `shift`, `remove(i)`) or goes out of scope, so `xs.push(i as str)` in a loop needs no collector. "this string would have two owners" (only under `--gc=never`): store a copy, `xs.push(last[:])`, or hand it over by assigning a new one before reading it again, `xs.push(cur); cur = ""`. Only strings in variables and string arrays of a whole program: records, maps, options, other arrays, replacing the array itself (`a = []`), packages and threads still follow the next rule. `--dump=owned` shows the frees; `--gc=poison` overwrites freed strings to debug one.
+- Temporary work is reclaimed automatically when provable. If `--gc=never` rejects a program, inspect `ycc --dump=lifetime main.y` for repeated allocations, escaping references or unknown callbacks. Reuse storage. Scope an iteration's scratch, returning only scalars or already-owned references.
 
 ```y
 let total = 0;
@@ -43,7 +44,7 @@ for line in ["3 7", "8"] {
 println(total) // 18
 ```
 
-- The checker follows calls inside loops. A helper can use temporary data and pass a scalar to a second helper that grows an outer array. Here the split words die before the append. Keeping the words in the outer array would extend their lifetime. With `--gc=auto`, a proved single-threaded program also omits the collector.
+- The checker follows calls inside loops. A helper can use temporary data and pass a scalar to a second helper that grows an outer array. Here the split words die before the append. Keeping the words in the outer array would extend their lifetime. A callback you pass to a package or std function counts as your own code: `ui.row(() => { ... })` is as provable as its body.
 
 ```y
 def save(counts: [long], n: long) -> void { counts += n }
@@ -56,13 +57,12 @@ for line in ["red blue", "green"] { count_line(counts, line) }
 println(counts) // [2, 1]
 ```
 
-- A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. Copy retained data there, including nested references. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains state until exit. For long-lived dynamic data consider `--gc=auto`. Close OS resources in either mode.
+- A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. Copy retained data there, including nested references. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains state until exit. Close OS resources in every mode.
 - `clock_us()` monotonic intervals, `time_us()` epoch, `sleep(ms)`. Measure `heap_used()` deltas, `memstat.report()` for details.
 
 ## Concurrency
 
 ```y
-// --gc=auto
 let ready = sem(0);
 let t = spawn { post ready; 42 };
 wait ready;

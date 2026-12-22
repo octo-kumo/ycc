@@ -163,7 +163,7 @@ Entry point: [`types.check_program`](../../src/y/types.y#L4785).
 There are no allocations in this program, so escape/lifetime analysis has
 nothing to prove or reject. In a program with a `region`, a loop that allocates,
 or a returned reference, this is the phase that decides whether the program is
-accepted under the default checked, no-collector mode.
+accepted under `--gc=never`, and whether the default links a collector.
 
 Entry points: [`escape.esc_unit`](../../src/y/escape.y#L1203) and
 [`lifetime.life_analyze`](../../src/y/lifetime.y#L355).

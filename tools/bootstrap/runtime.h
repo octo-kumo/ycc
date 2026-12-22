@@ -441,6 +441,16 @@ static Yv *cg_cwd(void) {
     return cg_io_result("cwd",getcwd(dir,sizeof(dir)) ? ys_cstr(dir) : yv_none());
 }
 
+#ifndef _WIN32
+extern char **environ;
+#endif
+/* env.entries(): what `cycc run` hands to the program. */
+static Yv *cg_environ(void) {
+    Yv *all = ya_rep(yv_none(), 0);
+    for (char **e = environ; e && *e; ++e) ya_push(all, ys_cstr(*e));
+    return all;
+}
+
 /* The bootstrap compiler uses only the inherited-stdio shell command. */
 static Yv *cg_run_shell(Yv *command) {
     ylong code = -1, sig = 0;

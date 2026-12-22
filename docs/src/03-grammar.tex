@@ -59,6 +59,12 @@ warns about the earlier one. Two files sharing a flat namespace still
 cannot define the same name. A program may supply its own
 \ic{readline} in place of the prelude's.
 
+A file may define a name the language already has, such as \ic{clamp},
+\ic{min} or \ic{len}. The definition holds in that file and in the files
+that import it, directly or through another file, unless its \ic{export}
+list leaves the name out. Everywhere else, in the standard library and in
+other modules, the name still means the builtin.
+
 A file's bytes can be compiled in as a string: on a line of its own,
 
 \begin{lstlisting}

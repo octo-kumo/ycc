@@ -656,6 +656,19 @@ def run_args(cc: str) {
     fs.remove_all(d);
 };
 
+// The program sees the environment `ycc run` was started with, and one started
+// with none sees none.
+def run_env(cc: str) {
+    let d = yt.tmp_dir("run");
+    yt.write(d + "/p.y", "import env;\nprintln(env.get(\"Y_RUN_ONE\") ?? \"none\");\nprintln(env.get(\"Y_RUN_TWO\") ?? \"none\");\n");
+    let c = yt.cmd(["/usr/bin/env", "-i", "Y_RUN_ONE=a b=c", "Y_RUN_TWO=", cc, "run", d + "/p.y"]);
+    let r = yt.run(c);
+    yt.check("run passes the program its environment (" + base(cc) + ")", r.code == 0 && r.out == "a b=c\n\n", "got '" + yt.clip(r.out + r.err, 200) + "'");
+    let bare = yt.run(yt.cmd(["/usr/bin/env", "-i", cc, "run", d + "/p.y"]));
+    yt.check("run with an empty environment (" + base(cc) + ")", bare.code == 0 && bare.out == "none\nnone\n", "got '" + yt.clip(bare.out + bare.err, 200) + "'");
+    fs.remove_all(d);
+};
+
 // heap_used() does not move with how argv[0] is spelled: one binary, three
 // spellings, one number.
 def heap_paths(cc: str) {
@@ -937,6 +950,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "overlays", overlays);
     foreach (cc in [yc.YCC, yc.CYCC]) {
         cs += yt.case_of(s, "run --", () => run_args(cc));
+        cs += yt.case_of(s, "run environment", () => run_env(cc));
         cs += yt.case_of(s, "heap", () => heap_paths(cc));
     };
     cs

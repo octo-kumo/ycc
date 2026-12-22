@@ -57,7 +57,7 @@ while true {
 }
 ```
 
-This loop runs with the default `--gc=never`. A newline separates complete
+This loop needs no garbage collector. A newline separates complete
 statements when the next line starts a new one. Calls, indexing and operators
 can still continue on the next line. Use `;` to force a boundary.
 
@@ -74,8 +74,9 @@ for i in 0..1000 {
 println(recent)
 ```
 
-A string has one owner. Keeping it in two places, one of which lets go of it,
-is an error: store a copy with `s[:]`, or compile with `--gc=auto`.
+The compiler adds a collector to a program only when it cannot prove that all
+repeated allocations are reclaimed this way, as with a growing list of records
+that hold strings. `--gc=never` makes that an error instead.
 
 ## The language
 
@@ -115,10 +116,9 @@ println(300 to byte);    // none: 300 does not fit
 if let long n = "42" to long { println(n as str); };  // 42
 ```
 
-Memory is managed without a collector by default: the compiler checks
-allocation lifetimes, gives temporary work its own regions, and rejects a
-repeated allocation it cannot prove is reclaimed (`--gc=auto` opts into a
-collector instead).
+Memory is managed without a collector where the compiler can prove allocation
+lifetimes: temporary work gets its own regions and strings are freed by their
+owner. A program it cannot prove gets a collector, or an error with `--gc=never`.
 
 The full definition (grammar, type system, standard library, targets, Y-OS)
 is the manual in `docs/`, built with Tectonic: `make docs`.
@@ -174,7 +174,7 @@ ycc vendor [DIR]
 | `-O speed\|size` / `--optimize=` | the one optimization goal (speed by default) |
 | `-g` / `--debug` | symbols, DWARF line tables and section headers for gdb, perf and valgrind |
 | `-W`, `--warnings=none\|default\|extra\|all\|fix` | diagnostics, and safe lint fixes applied in place |
-| `--gc=never\|auto\|always\|stress\|poison` | checked lifetimes without a collector (default), a collector, or the default with freed strings overwritten (`poison`, for debugging) |
+| `--gc=auto\|never\|always\|stress\|poison` | a collector only where the lifetime proof needs one (default), an error there instead, a collector always, one that runs at every allocation, or `never` with freed strings overwritten (for debugging) |
 | `-p` / `--pack[=METHOD]` | a self-decompressing executable |
 | `--ob[=MODE]` | an obfuscated, sealed and encrypted executable (Linux and Windows) |
 | `--time` | a per-phase timing table |
@@ -231,8 +231,22 @@ shadows it. Use the module as `fs` in expressions and types.
 
 ## Examples
 
-`examples/` holds larger programs written in Y. For older examples that need
-the collector, use `./ycc --gc=auto examples/NAME/NAME.y -o NAME`.
+`examples/` holds larger programs written in Y; build one with
+`./ycc examples/NAME/NAME.y -o NAME`. `examples/ui/` shows the `ui` module, for
+apps with buttons, text fields and lists on Linux, Windows and the web:
+
+```y
+import std.ui;
+
+let count = 0;
+while ui.frame() {
+    ui.title(f"Clicked {count} times")
+    if ui.button("Click me").primary().clicked() { count++ }
+}
+```
+
+![A dashboard made with ui](docs/ui.png)
+
 [Paint](examples/paint/README.md) uses the image, drawing and window APIs
 without raw memory access. Its headless check exercises all six tools:
 

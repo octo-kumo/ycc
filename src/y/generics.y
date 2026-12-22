@@ -205,7 +205,8 @@ def gen_instance(st: GenState, d: GenTemplate, args: [[Tok]], at: Tok, depth: lo
         gen_error(st, at, "generic '" + d.name + "' expects " + len(d.params) as str + noun + ", got " + len(args) as str);
         return "";
     };
-    let tag = candidate ? "$candidate" : "$g";
+    // rename.y tells an instance of a std template by its tag.
+    let tag = candidate ? "$candidate" : d.library ? "$std" : "$g";
     let key = d.scope + "." + d.name + tag + d.start as str;
     if (d.library) { key += ":" + gen_scope(st.env, at); };
     let bindings: [GenBinding] = [];

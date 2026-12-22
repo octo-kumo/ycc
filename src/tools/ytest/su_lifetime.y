@@ -1,19 +1,21 @@
-// Public no-GC default: use raw_cmd so the legacy corpus's GC opt-in cannot
-// mask a policy regression. Check the actual listing as well as diagnostics.
+// The proof --gc=never asks for, and the default, which links the collector only
+// where the proof fails. raw_cmd, so that the harness adds no flag of its own.
+// Check the actual listing as well as diagnostics.
 import fs;
 import yt;
 import yc;
 import fzown;
 
-def probe(cc: str, name: str, src: str, flags: [str], want: str, accepted: bool, process_arena: bool = false, input: str = "") -> void {
+def probe(cc: str, name: str, src: str, extra: [str], want: str, accepted: bool, process_arena: bool = false, input: str = "") -> void {
     let d = yt.tmp_dir("lifetime");
     let file = d + "/main.y";
     yt.write(file, src);
+    let flags = extra.some(f => f.starts_with("--gc=")) ? extra : ["--gc=never"] + extra;
     let c = yt.raw_cmd([cc] + flags + [file, "-o", d + "/a"]);
     c.merge = true;
     let r = yt.run(c);
     if (!accepted) {
-        let remedy = if (process_arena) { r.out.contains("outside the region") && !r.out.contains("--gc=auto") } else { r.out.contains("--gc=auto") };
+        let remedy = if (process_arena) { r.out.contains("outside the region") && !r.out.contains("--gc=") } else { r.out.contains("without --gc=never") };
         yt.check("lifetime " + name, r.code == 1 && r.out.contains("lifetime:") && remedy && !fs.exists(d + "/a"), yt.clip(r.out, 400));
     } else if (r.code != 0) {
         yt.fail("lifetime " + name, yt.clip(r.out, 400));
@@ -27,6 +29,31 @@ def probe(cc: str, name: str, src: str, flags: [str], want: str, accepted: bool,
         yt.check("lifetime " + name + " has no collector", asm.code == 0 && !asm.out.contains("y_gc_collect:"), yt.clip(asm.out, 200));
     };
     fs.remove_all(d);
+};
+
+// The default: the program runs, and has a collector only when it needs one.
+def default_mode(cc: str, name: str, src: str, want: str, collector: bool) -> void {
+    let d = yt.tmp_dir("lifetime");
+    let file = d + "/main.y";
+    yt.write(file, src);
+    let c = yt.raw_cmd([cc, file, "-o", d + "/a"]);
+    c.merge = true;
+    let r = yt.run(c);
+    let run = if (r.code == 0) { yc.run_bin(d + "/a", [], "", 10) } else { r };
+    yt.check("lifetime default " + name, r.code == 0 && r.out == "" && run.code == 0 && run.out == want, yt.clip(run.out, 400));
+    let asm = yt.run(yt.raw_cmd([cc, "--emit=asm", file]));
+    yt.check("lifetime default " + name + (collector ? " has a collector" : " has no collector"),
+        asm.code == 0 && asm.out.contains("y_gc_collect:") == collector, yt.clip(asm.out, 200));
+    fs.remove_all(d);
+};
+
+def defaults(cc: str) -> void {
+    let task = "type Task = { what: str, done: bool }; let tasks: [Task] = []; ";
+    default_mode(cc, "list of records", task + "for i in 0..3 { let what = f\"task {i}\"; tasks.push({ what: what, done: false }) }; println(tasks[2].what, len(tasks))", "task 23\n", true);
+    default_mode(cc, "strings with one owner", "let a: [str] = []; for i in 0..9 { a.push(i as str); if a.length > 2 { a.shift() } }; println(a)", "[7, 8]\n", false);
+    default_mode(cc, "string with two owners", "let last = \"\"; let kept: [str] = []; for i in 0..3 { last = i as str; kept.push(last); println(last) }; println(kept)", "0\n1\n2\n[0, 1, 2]\n", true);
+    default_mode(cc, "temporary loop", "let s=0; for i in 0..100 { let a=[i,i+1]; s += a[0]; }; println(s)", "4950\n", false);
+    default_mode(cc, "thread", "let t=spawn(()=>{for i in 0..3 {println([i]);}}); join(t);", "[0]\n[1]\n[2]\n", true);
 };
 
 def stream(cc: str) -> void {
@@ -63,6 +90,7 @@ def one(cc: str) -> void {
     probe(cc, "std generic allocation", "import std.sort;\nlet xs=[1]; for i in 0..100 { xs=sort.by(xs,(a,b)=>a<b) }; println(xs)", ["--gc=never"], "", false);
 
     stream(cc);
+    defaults(cc);
     let stub = yt.raw_cmd([cc, "--gc=never", "--emit=asm", yc.ROOT + "/src/y/packstub.y"]);
     stub.merge = true;
     let launcher = yt.run(stub);
@@ -156,23 +184,23 @@ def one(cc: str) -> void {
     let d = yt.tmp_dir("lifetime-import");
     yt.write(d + "/helper.y", "def work(n:long)->long { let a=[n;100]; a[0] };\nexport { work };\n");
     yt.write(d + "/main.y", "import h from \"./helper.y\";\nprintln(h.work(10));\n");
-    let c = yt.raw_cmd([cc, d + "/main.y", "-o", d + "/a"]);
+    let c = yt.raw_cmd([cc, "--gc=never", d + "/main.y", "-o", d + "/a"]);
     c.merge = true;
     let imported = yt.run(c);
     // A source import is spliced, so the scalar helper gets its own proved
     // region. The caller does not need to know its implementation.
     yt.check("lifetime source import", imported.code == 0 && yc.run_bin(d + "/a", [], "", 10).out == "10\n", yt.clip(imported.out, 300));
-    yt.write(d + "/main.y", leak);
+    yt.write(d + "/main.y", rows + " println(a);");
     foreach (flag in ["--gc=auto", "--gc=always", "--gc=stress"]) {
         let opt = yt.raw_cmd([cc, flag, d + "/main.y", "-o", d + "/a"]);
         opt.merge = true;
         let r = yt.run(opt);
-        yt.check("lifetime opt-in " + flag, r.code == 0 && yc.run_bin(d + "/a", [], "", 10).out == "3\n", yt.clip(r.out, 300));
+        yt.check("lifetime opt-in " + flag, r.code == 0 && yc.run_bin(d + "/a", [], "", 10).out == "3\n[[0], [1], [2]]\n", yt.clip(r.out, 300));
     };
     let retained = yt.run(yt.raw_cmd([cc, "--gc=auto", "--emit=asm", d + "/main.y"]));
     yt.check("lifetime auto keeps collector for escaping data", retained.code == 0 && retained.out.contains("y_gc_collect:"), yt.clip(retained.out, 200));
     yt.write(d + "/main.y", "println(7);\n");
-    let packed = yt.raw_cmd([cc, "--pack", d + "/main.y", "-o", d + "/packed"]);
+    let packed = yt.raw_cmd([cc, "--gc=never", "--pack", d + "/main.y", "-o", d + "/packed"]);
     packed.merge = true;
     let packed_result = yt.run(packed);
     yt.check("lifetime checked program runs packed", packed_result.code == 0 && yc.run_bin(d + "/packed", [], "", 10).out == "7\n", yt.clip(packed_result.out, 300));
@@ -215,17 +243,35 @@ def package_checks(cc: str) -> void {
     yt.write(d + "/app/main.y", "import helper;\nlet s=0; for i in 0..3 { s += helper.touch(i); }; println(s);\n");
     let enabled = project_build(cc, d + "/app", ["--gc=auto"]);
     yt.check("lifetime package opt-in", enabled.code == 0 && yc.run_bin(d + "/app/build/app", [], "", 10).out == "3\n", yt.clip(enabled.out, 300));
-    let checked = project_build(cc, d + "/app", []);
+    let checked = project_build(cc, d + "/app", ["--gc=never"]);
     yt.check("lifetime cached scalar package cannot hide heap allocations", checked.code == 1 && checked.out.contains("lifetime:"), yt.clip(checked.out, 400));
     yt.write(d + "/lib/lib.y", "def touch(n:long)->long { let a=[n;100]; a[99] };\n");
-    let safe = project_build(cc, d + "/app", []);
+    let safe = project_build(cc, d + "/app", ["--gc=never"]);
     yt.check("lifetime package scratch proof", safe.code == 0 && yc.run_bin(d + "/app/build/app", [], "", 10).out == "3\n", yt.clip(safe.out, 400));
-    let cached = project_build(cc, d + "/app", []);
+    let cached = project_build(cc, d + "/app", ["--gc=never"]);
     yt.check("lifetime cached package preserves proof", cached.code == 0 && !cached.out.contains("compiling helper"), yt.clip(cached.out, 300));
+    // A package says that it calls its callbacks; the program counts what they do.
+    yt.write(d + "/lib/lib.y", "def once(f: () -> void) { f() }\ndef each(n: long, f: (long) -> void) { for i in 0..n { f(i) } }\n"
+        + "def twice(f: () -> void) { once(() => { f(); f() }) }\n"
+        + "def size(n: long, by = 2) -> str { (n * by) as str }\ndef size(s: str) -> str { s + s }\n");
+    let body = "import helper;\nlet s = \"\"; let kept: [[str]] = [];\n";
+    yt.write(d + "/app/main.y", body + "for i in 0..50 { helper.once(() => { s = \"n\" + i as str }); helper.each(3, k => { s = s + k as str }); helper.twice(() => { s = s[1:] }) }\nprintln(s);\n");
+    let quiet = project_build(cc, d + "/app", ["--gc=never"]);
+    yt.check("lifetime package callbacks are the caller's", quiet.code == 0 && yc.run_bin(d + "/app/build/app", [], "", 10).out == "9012\n", yt.clip(quiet.out, 400));
+    foreach (call in ["helper.each(3, k => { kept[0] = [k as str] })", "for i in 0..3 { helper.once(() => { kept[0] = [i as str] }) }",
+        "for i in 0..3 { helper.twice(() => { kept[0] = [i as str] }) }", "let f = helper.once; for i in 0..3 { f(() => { s = i as str }) }"]) {
+        yt.write(d + "/app/main.y", body + "kept += [\"\"];\n" + call + "\nprintln(len(kept), s);\n");
+        let loud = project_build(cc, d + "/app", ["--gc=never"]);
+        yt.check("lifetime package callback keeps " + call, loud.code == 1 && loud.out.contains("lifetime:"), yt.clip(loud.out, 300));
+    };
+    // Every overload crosses the boundary, each with its own defaults.
+    yt.write(d + "/app/main.y", "import helper;\nprintln(helper.size(4), \" \", helper.size(4, by: 3), \" \", helper.size(\"ab\"));\n");
+    let over = project_build(cc, d + "/app", ["--gc=never"]);
+    yt.check("package exports every overload", over.code == 0 && yc.run_bin(d + "/app/build/app", [], "", 10).out == "8 12 abab\n", yt.clip(over.out, 400));
     // Initializers matter even when a package exports no function at all.
     yt.write(d + "/lib/lib.y", "let kept:[str]=[];\nfor i in 0..3 { kept += i as str; };\n");
     yt.write(d + "/app/main.y", "import helper;\nprintln(7);\n");
-    let init = project_build(cc, d + "/app", []);
+    let init = project_build(cc, d + "/app", ["--gc=never"]);
     yt.check("lifetime package initializer checked without exports", init.code == 1 && init.out.contains("lifetime:"), yt.clip(init.out, 400));
     fs.remove_all(d);
 };

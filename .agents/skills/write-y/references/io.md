@@ -2,7 +2,7 @@
 
 Use `print` for a prompt and `println` for a complete line. Use `eprint` and `eprintln` for diagnostics. All four concatenate their arguments without spaces. Only the line variants accept zero arguments.
 
-`readline()` returns a `str?` without the LF. A blank line is `some("")` and EOF is `none`. The loop can release each line before reading the next one and runs with `--gc=never`.
+`readline()` returns a `str?` without the LF. A blank line is `some("")` and EOF is `none`. The loop releases each line before reading the next one, without a collector.
 
 ```y
 while true {

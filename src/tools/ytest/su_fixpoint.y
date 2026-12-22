@@ -64,7 +64,7 @@ def std_clean() {
     yt.write(d + "/std.y", "import fs;\nimport net;\nimport struct;\nimport crypto;\nimport x509;\nimport tls;\n"
         + "import http;\nimport regex;\nimport json;\nprint(\"ok\\n\");\n");
     let bad = "";
-    foreach (f in [d + "/std.y"] + yt.files(yc.ROOT + "/src/y/std", "", ".y")) {
+    foreach (f in [d + "/std.y"] + yt.files(yc.ROOT + "/src/y/std", "", ".y") + yt.files(yc.ROOT + "/src/y/std/ui", "", ".y")) {
         if (yt.is_variant(f)) { } else {
         let b = path.basename(f);
         if (b != "kernel.y" && b != "kmem.y" && b != "yfs.y" && b != "fd.y") {

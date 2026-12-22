@@ -1,11 +1,10 @@
 # Networking
 
-Use `--gc=auto` for allocating callbacks. See [I/O](io.md) for io.Err, streams and byte limits.
+See [I/O](io.md) for io.Err, streams and byte limits.
 
 ## HTTP
 
 ```y
-// --gc=auto
 import std.http;
 import std.io;
 def fetch(url: str) -> io.TextResult {

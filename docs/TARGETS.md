@@ -218,6 +218,26 @@ sets `subsystem = "gui"` in the `[package]` table of `y.toml`: no console, so
 stderr goes to a file (`gui.redirect_stderr`). `ycc build --target=win` writes
 `build/win/NAME.exe`.
 
+**std/ui.** `src/y/std/ui/` is the module for apps (buttons, text, lists), beside `gui`,
+the layer for programs that paint pixels. `ui_sys.y` picks the window and the renderer:
+`ui_win32.y` with Direct3D 11 (`ui_d3d.y`), `ui_x11.y` with OpenGL ES (`ui_gles.y`), a page
+with WebGL 2 (`ui_web.y`, `ui_web.js`), or the software renderer in `ui_paint.y`. All GPUs
+run `shader.glsl` (`shader.hlsl` wraps it for Direct3D), and `test/ui/parity.y` holds them
+to the software picture.
+
+A static Linux ELF has no dynamic loader, and GPU drivers are shared libraries. `ui_dl.y`
+maps the system's `ld.so`, describes to it a program in memory that imports `dlopen` and
+`dlsym`, and starts it on a stack of its own with `y_os_lib_start`; that program's entry
+point is the label `yll_back` in `prelude.s`, which returns to us. `y_os_lib_call` then calls
+C functions. It exchanges the `%fs` base around each one, because glibc and Y's threads both
+keep their state behind it, and counts as a system call to the collector. `y_os_map` is
+`mmap`. AArch64, Windows and the web answer -ENOSYS to these, so an AArch64 window is drawn
+in software.
+
+`src/tools/ui/` has `mkfonts.py` (the cut-down fonts and icons in `ui/assets`, with their
+licences), `mkkeys.py` (X11 key symbols) and `webshot.mjs` (a page in headless Chromium:
+click, type, take a picture).
+
 **A window's DC is not readable from an ssh logon** (session 0 has no visible
 desktop): `verify_present` blits into a memory bitmap and reads that back, which
 any session can do; to see or drive a real window run the program in the
@@ -230,8 +250,9 @@ from the bottom: `w32_blit` hands it the bits from row `y0` and a source y of 0.
 `web` is a wasm32 target: linear memory is 32-bit, values are 64-bit, and the
 only imports are `y.sys` (the Linux syscall table, number first) and `y.trap`
 (a signal number). The object writer is `src/y/wasm_link.y` + `wasm_lower.y`;
-the runtime blocks are `src/y/arch/prelude.s` with six replacements from
-`src/y/arch/web.s` (the audio and host-call entries).
+the runtime blocks are `src/y/arch/prelude.s` with the replacements in
+`src/y/arch/web.s` (the audio and host-call entries, and -ENOSYS for what only a
+Linux process can do).
 
 The shared IR is lowered into **chunks**: a chunk is a wasm function with one
 entry case per label, a `br_table` dispatcher and a loop; every transfer is a

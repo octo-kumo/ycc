@@ -22,9 +22,9 @@ for i in 0..200000 {
 println(total);
 
 // Kept: `names` outlives the loop, so these turns are not regions.
-let names: [str] = [];
+let names: [[str]] = [];
 for i in 0..3 {
-    names += "n" + i as str; // expect-warning: heap: this string concatenation repeats in a loop // expect-warning: heap: this conversion repeats in a loop
+    names += ["n" + i as str]; // expect-warning: heap: this array literal repeats in a loop // expect-warning: heap: this string concatenation repeats in a loop // expect-warning: heap: this conversion repeats in a loop
 }
 println(names);
 

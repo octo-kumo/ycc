@@ -9,6 +9,10 @@
 // The X server is $GUI_DISPLAY (a display that is up, ":0"), else one started for the run: Xvfb,
 // or Xwayland under a headless weston. Without any of them, or without xdotool and python-xlib
 // for the input half, the parts that need them are skipped with the reason.
+//
+// std/ui is here too: a window of its own under the same server, both renderers compared
+// pixel by pixel, 24,000 frames that must leave no block behind, and its examples, built
+// for every target. Its behaviour (native/t705_ui.y) needs no display.
 import fs;
 import yt;
 import yc;
@@ -172,6 +176,108 @@ def input_case(srv: Server) {
     yt.check("x11 input", got == want, yt.first_diff(want, got));
 };
 
+// A person at a std/ui window: typing, Enter, a click, a shortcut.
+def ui_case(srv: Server) {
+    if (!yt.have("xdotool")) {
+        yt.skip("ui window", "no xdotool to play the person");
+        return;
+    };
+    let bin = W + "/window";
+    let r = yc.compile(compiler(), [], yc.ROOT + "/test/ui/window.y", bin, 60);
+    if (r.code != 0) {
+        yt.fail("build ui window", yt.clip(r.out, 300));
+        return;
+    };
+    let outp = W + "/ui.out";
+    let env = ["DISPLAY=" + srv.display, "UI_BACKEND=soft", "UI_SCALE=1"];
+    let c = yt.cmd([bin]);
+    c.merge = true;
+    c.timeout = 40;
+    c.mem_kb = yc.PROG_MEM_KB;
+    c.out = outp;
+    c.env = env;
+    let p = yt.start(c);
+    // Each step waits for what the one before it printed.
+    // Without a window manager the keys go to the window under the pointer.
+    let steps: [[str]] = [["ready", "search", "--name", "^ytest ui$", "mousemove", "--window", "%1", "200", "250"], ["", "type", "Buy bread"], ["", "key", "Return"], ["added Buy", "type", "Call Ann"], ["", "key", "Return"],
+        ["added Call", "search", "--name", "^ytest ui$", "mousemove", "--window", "%1", "30", "76"], ["", "click", "1"], ["done", "key", "ctrl+q"]];
+    foreach (s in steps) {
+        let i = 0;
+        while (i < 100 && s[0] != "" && !yt.read(outp).contains(s[0])) {
+            yt.sleep_us(50000);
+            i += 1;
+        };
+        yt.sleep_us(100000);
+        let xc = yt.cmd(["xdotool"] + s[1:]);
+        xc.env = env;
+        xc.timeout = 10;
+        yt.run(xc);
+    };
+    yt.wait(p);
+    let want = yt.read(yc.ROOT + "/test/ui/window.expected");
+    let got = yt.read(outp);
+    yt.check("ui window", got == want, yt.first_diff(want, got));
+};
+
+// Thousands of frames of typing, menus, lists and toasts, without a collector.
+def ui_leak() {
+    let d = yt.tmp_dir("ui-leak");
+    let r = yc.compile(compiler(), ["--gc=never"], yc.ROOT + "/test/ui/leak.y", d + "/a", 60);
+    if (r.code != 0) { yt.fail("ui leak", yt.clip(r.out, 400)); }
+    else {
+        let run = yc.run_bin(d + "/a", [], "", 60);
+        yt.check("ui leaves no block behind", run.code == 0, yt.clip(run.out, 400));
+    };
+    fs.remove_all(d);
+};
+
+// The GPU, a second thread and a collection at every allocation.
+def ui_threads() {
+    let d = yt.tmp_dir("ui-threads");
+    let r = yc.compile(compiler(), ["--gc=stress"], yc.ROOT + "/test/ui/threads.y", d + "/a", 60);
+    if (r.code != 0) { yt.fail("ui threads", yt.clip(r.out, 400)); }
+    else {
+        let c = yt.cmd([d + "/a"]);
+        c.merge = true;
+        c.timeout = 60;
+        c.env = ["UI_BACKEND=gpu"];
+        let run = yt.run(c);
+        yt.check("ui draws while a thread allocates", run.code == 0 && run.out == "true true\n", yt.clip(run.out, 400));
+    };
+    fs.remove_all(d);
+};
+
+// The picture of the software renderer and of the GPU. The test looks inside the library,
+// so it gets a copy of the sources instead of the std pack.
+def ui_parity() {
+    let d = yt.tmp_dir("ui-parity");
+    yt.exe(["cp", "-r", yc.ROOT + "/src/y/std/ui/.", yc.ROOT + "/test/ui/parity.y", d]);
+    let r = yc.compile(compiler(), [], d + "/parity.y", d + "/a", 60);
+    if (r.code != 0) { yt.fail("ui parity", yt.clip(r.out, 400)); }
+    else {
+        let run = yc.run_bin(d + "/a", [], "", 60);
+        if (run.out.contains("no GPU here")) { yt.skip("ui parity", "no GPU"); }
+        else { yt.check("ui renderers agree", run.code == 0, yt.clip(run.out, 600)); };
+    };
+    fs.remove_all(d);
+};
+
+// Every example builds for every target, warning-free. Only the to-do list, which keeps
+// records with strings in them, is allowed to need the collector.
+def ui_examples() {
+    let d = yt.tmp_dir("ui-examples");
+    foreach (f in yt.files(yc.ROOT + "/examples/ui", "", ".y")) {
+        let name = f[f.last_index_of("/") + 1:len(f) - 2];
+        foreach (t in ["--target=linux", "--arch=aarch64", "--target=win", "--target=web"]) {
+            let flags = if (name == "todo") { [t] } else { [t, "--gc=never"] };
+            // a web build writes a directory
+            let r = yc.compile(compiler(), flags, f, d + "/" + name + t, 60);
+            yt.check("ui example " + name + " " + t, r.code == 0 && r.out == "", yt.clip(r.out, 300));
+        };
+    };
+    fs.remove_all(d);
+};
+
 def x11() {
     W = yt.tmp_dir("gui");
     let srv = x_server();
@@ -182,13 +288,16 @@ def x11() {
     };
     window_case(srv);
     input_case(srv);
+    ui_case(srv);
     stop_server(srv);
     fs.remove_all(W);
 };
 
-// One case: the programs share one X server, and it starts and stops with them.
+// The X11 programs are one case: they share a server that starts and stops with them.
 def cases() -> [yt.Case] {
-    [yt.case_of("gui", "x11", x11)]
+    [yt.case_of("gui", "x11", x11), yt.case_of("gui", "ui-leak", ui_leak), yt.case_of("gui", "ui-parity", ui_parity),
+        yt.case_of("gui", "ui-threads", ui_threads),
+        yt.case_of("gui", "ui-examples", ui_examples)]
 };
 
 export { cases };

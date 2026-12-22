@@ -337,8 +337,9 @@ The signatures show explicit type arguments (Section~\ref{sec:generics}).
 \item[\ic{collections.heap\_new<T>(less)}] Returns an empty
   \ic{collections.Heap<T>}. When the comparator \ic{less} returns true,
   its first argument has priority. Equal priorities have no fixed order.
-  The heap stores the comparator. Enable \ic{--gc=auto} for calls
-  through a stored function whose lifetime effects cannot be proved.
+  The heap stores the comparator. Its
+  calls through a stored function need the collector, so
+  \ic{--gc=never} rejects them where they repeat.
 \item[\ic{collections.heap\_push<T>(h, x)}, \ic{collections.heap\_pop<T>(h)}]
   Insert an element or remove the first in $O(\log n)$ time. A pop
   returns \ic{T?}: \ic{none} if the heap was empty.
@@ -1290,8 +1291,8 @@ send EOF. Drain both outputs while feeding large inputs, or hand the child
 to \ic{process.communicate(child, input, max\_bytes)} for the same concurrent
 transfer as capture. \ic{process.close(child)} closes all remaining streams,
 waits and returns the saved status on subsequent calls. Capture and communicate
-close the child themselves. Use \ic{--gc=auto} for process programs. In
-single-threaded checked code a \ic{region} around \ic{process.run} bounds
+close the child themselves. Process programs need the collector. In
+single-threaded code built with \ic{--gc=never} a \ic{region} around \ic{process.run} bounds
 its argument and environment storage. Do not use a region with capture,
 which uses worker threads.
 
@@ -1408,7 +1409,7 @@ Use \ic{io.succeeded} on count results if only success matters.
 error and return an option.
 
 \paragraph{Checking results.}
-This example uses \ic{--gc=auto}. The read and length operations
+The read and length operations
 have different success payloads but share the same error record,
 so \ic{try} can return that error unchanged. Use \ic{text\_option}
 only when every read failure should select the same fallback. Check
@@ -1511,8 +1512,8 @@ an existing descriptor. \ic{fs.stdin()}, \ic{fs.stdout()} and
 \ic{fs.stderr()} are unbuffered borrowed streams; do not mix reads from
 \ic{fs.stdin()} and buffered \ic{readline()}.
 
-Callback-based stream calls can require \ic{--gc=auto}. Direct file
-transfers also work with checked lifetimes: \ic{fs.read\_into(file, buf,
+Callback-based stream calls can need the collector. Direct file
+transfers also pass \ic{--gc=never}: \ic{fs.read\_into(file, buf,
 offset, count)} and \ic{fs.write\_from(file, buf, offset, count)} use
 the range contract above. \ic{fs.read\_all(file, max\_bytes)} and
 \ic{fs.write\_all(file, data)} use the same result and limit conventions
@@ -2398,6 +2399,8 @@ that opened the window.
 \ic{build/win/NAME.exe}.
 
 \input{09-gui-events}
+
+\input{09-ui}
 
 \input{09-paint}
 

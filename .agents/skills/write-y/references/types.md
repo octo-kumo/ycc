@@ -3,7 +3,6 @@
 ## Bind only what needs a name
 
 ```y
-// --gc=auto
 def fact(n) { n < 2 ? 1 : n * self(n - 1) }
 def counter(start = 0) {
     let n = start;

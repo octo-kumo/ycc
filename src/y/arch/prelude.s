@@ -3969,9 +3969,8 @@ y_os_audio_close:
     mov $-38, %rax
     ret
 # y_os_gui_sym(dll, name) / y_os_gui_call(fn, args, n) / y_os_gui_wndproc(ring, defproc): the way into
-# user32 and gdi32 that std/gui.y uses for a Win32 window. A Linux process has no such DLLs (its window
-# system is a socket, speaking X11 in Y), so: no symbol, no call, no procedure. The Windows half is
-# wgui.s.
+# user32 and gdi32 for a Win32 window. A Linux process has no such DLLs, so: no
+# symbol, -ENOSYS, no procedure. The Windows half is wgui.s.
 y_os_gui_sym:
     xor %eax, %eax
     ret
@@ -3980,6 +3979,167 @@ y_os_gui_call:
     ret
 y_os_gui_wndproc:
     xor %eax, %eax
+    ret
+# The three names below let std/ui call the system's shared libraries (OpenGL ES)
+# from a static program: std/ui/ui_dl.y maps the system's ld.so and has it start a
+# program that is only a description. x86-64 only: AArch64 (linker.y arch_core),
+# Windows (wgui.s) and the web (web.s) answer -ENOSYS.
+#
+# y_os_lib_call(fn, args, n, fs) -> fn(args[0], .., args[n-1]) in the System V
+# convention, with `fs`, the C library's %fs base, in place of ours: the C library and
+# Y's threads each keep their own state behind it, so no Y code may run in between.
+# The block holds at least six quadwords, so the register loads read inside it. Once
+# there are threads this counts as a system call (y_gc_syscall): waiting for the
+# display must not hold up a collection.
+y_os_lib_call:
+    push %rbp
+    mov %rsp, %rbp
+    push %rbx
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    sub $8, %rsp
+    mov 40(%rbp), %r14
+    mov 32(%rbp), %r13
+    mov 24(%rbp), %r12
+    mov 16(%rbp), %r15
+    mov %rsp, %rsi
+    mov $4099, %rdi
+    mov $158, %eax
+    syscall
+    mov %r12, %rax
+    add $1, %rax
+    and $-2, %rax
+    shl $3, %rax
+    sub %rax, %rsp
+    and $-16, %rsp
+    mov %r12, %rcx
+    sub $6, %rcx
+    cmp $0, %rcx
+    jle yll_copied
+    lea 48(%r13), %rsi
+    mov %rsp, %rdi
+yll_copy:
+    mov (%rsi), %rax
+    mov %rax, (%rdi)
+    add $8, %rsi
+    add $8, %rdi
+    sub $1, %rcx
+    jnz yll_copy
+yll_copied:
+    lea y_heap(%rip), %rbx
+    mov 24(%rbx), %rbx
+    test %rbx, %rbx
+    jz yll_go
+yll_check:
+    mov y_gc_stw(%rip), %rax
+    test %rax, %rax
+    jz yll_park
+    mov y_gc_safe_fn(%rip), %rax
+    call *%rax
+    jmp yll_check
+yll_park:
+    mov %fs:24, %rbx
+    mov %rsp, 88(%rbx)
+    mov $4, %rax
+    mov %rax, 96(%rbx)
+yll_go:
+    mov %r15, %rsi
+    mov $4098, %rdi
+    mov $158, %eax
+    syscall
+    mov (%r13), %rdi
+    mov 8(%r13), %rsi
+    mov 16(%r13), %rdx
+    mov 24(%r13), %rcx
+    mov 32(%r13), %r8
+    mov 40(%r13), %r9
+    xor %eax, %eax
+    call *%r14
+    mov %rax, %r12
+    mov -48(%rbp), %rsi
+    mov $4098, %rdi
+    mov $158, %eax
+    syscall
+    test %rbx, %rbx
+    jz yll_out
+    xor %eax, %eax
+    xchg %rax, 96(%rbx)
+    mov y_gc_stw(%rip), %rax
+    test %rax, %rax
+    jz yll_out
+    mov y_gc_safe_fn(%rip), %rax
+    call *%rax
+yll_out:
+    mov %r12, %rax
+    lea -40(%rbp), %rsp
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %rbx
+    pop %rbp
+    ret
+# y_os_lib_start(entry, sp, slot) -> the C library's %fs base, once ld.so, entered at
+# `entry` on the stack `sp`, has started the program it was told about. That program's
+# entry point is yll_back, whose address goes into *slot (AT_ENTRY's value, in the
+# auxiliary vector on that stack) before the jump. ld.so passes %rsp on as it got it, so
+# argv[0] is where our own stack pointer waits: at 8 in the 16 bytes it points to. The
+# caller's %fs base is put back.
+y_os_lib_start:
+    push %rbp
+    push %rbx
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    sub $16, %rsp
+    mov %rsp, %rsi
+    mov $4099, %rdi
+    mov $158, %eax
+    syscall
+    mov 72(%rsp), %rcx
+    lea yll_back(%rip), %rax
+    mov %rax, (%rcx)
+    mov 88(%rsp), %rax
+    mov 80(%rsp), %rsi
+    mov 8(%rsi), %rcx
+    mov %rsp, 8(%rcx)
+    mov %rsi, %rsp
+    xor %edx, %edx
+    xor %ebp, %ebp
+    jmp *%rax
+yll_back:
+    mov 8(%rsp), %rcx
+    mov 8(%rcx), %rsp
+    lea 8(%rsp), %rsi
+    mov $4099, %rdi
+    mov $158, %eax
+    syscall
+    mov (%rsp), %rsi
+    mov $4098, %rdi
+    mov $158, %eax
+    syscall
+    mov 8(%rsp), %rax
+    add $16, %rsp
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %rbx
+    pop %rbp
+    ret
+# y_os_map(at, len, prot, flags, fd, off) -> mmap(2)'s address, or a negative errno.
+y_os_map:
+    mov 48(%rsp), %rdi
+    mov 40(%rsp), %rsi
+    mov 32(%rsp), %rdx
+    mov 24(%rsp), %r10
+    mov 16(%rsp), %r8
+    mov 8(%rsp), %r9
+    mov $9, %eax
+    syscall
     ret
 # y_os_environ(buf, cap) -> the process's environment in /proc/self/environ's
 # shape, or -1. A Linux process reads /proc/self/environ itself (std/fs.y), so

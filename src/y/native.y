@@ -50,14 +50,17 @@ import unitio from "./unit_io.y";
 import linker from "./linker.y";
 import emitcollections from "./emit_collections.y";
 
-// Collection is opt in; never is checked by lifetime.y.
-let gc_mode: long = 2;
+// Collection is allowed, and avoided where lifetime.y or own.y can prove that
+// everything is reclaimed without it. never makes the lack of a proof an error.
+let gc_mode: long = 0;
 let gc_stress: bool = false;
+// --gc=auto may still do without the collector: see emit_program.
+let own_try = false;
 
 // 0 = auto (decide from the program), 1 = always, 2 = never: the --gc switch,
-// set by the driver before compiling. Auto keeps the collector whenever an
-// allocation could happen more than once -- a loop or a recursion that
-// reaches the allocator -- because a wrong "no" is an unbounded heap.
+// set by the driver before compiling. Without a proof auto keeps the collector
+// whenever an allocation could happen more than once -- a loop or a recursion
+// that reaches the allocator -- because a wrong "no" is an unbounded heap.
 
 def set_gc_mode(m: long) -> void { gc_mode = m; };
 
@@ -252,7 +255,7 @@ def mgw_run(av: [str]) -> RunRes {
         // the generator's own exec must not keep this pipe open
         syscall(hostos.nr(MGW_FCNTL), pp.wfd, MGW_F_SETFD, MGW_FD_CLOEXEC);
         let img = meta_compile_gen();
-        let rr = meta.run_image(img, av, true);
+        let rr = meta.run_image(img, av, [], true);
         let sent = io.succeeded(fs.write_all(fs.from_fd(pp.wfd), mgw_encode(rr)));
         syscall(hostos.nr(MGW_CLOSE), pp.wfd);
         exit(if (sent) { 0 } else { 1 });
@@ -446,7 +449,7 @@ def kernel_is_std_path(full: str, name: str) -> bool {
 
 def kernel_std_denied() -> [str] {
     ["fs", "net", "process", "prelude", "crypto", "x509", "tls", "http", "tui",
-        "args", "random", "test", "img", "draw", "audio", "ipc", "snd", "gui", "env", "http_server", "bigint"]
+        "args", "random", "test", "img", "draw", "audio", "ipc", "snd", "gui", "ui", "env", "http_server", "bigint"]
 };
 
 // Why, for the diagnostic.  One line each, because "not available in kernel
@@ -470,7 +473,7 @@ def kernel_std_why(name: str) -> str {
     else if (name == "audio") { "it loads and saves files through fs" }
     else if (name == "ipc") { "it is raw socket syscalls" }
     else if (name == "snd") { "it talks to the desktop audio server over a socket" }
-    else if (name == "gui") { "it is a window on a desktop (user32, or the X server's socket)" }
+    else if (name == "gui" || name == "ui") { "it is a window on a desktop (user32, or the X server's socket)" }
     else { "it uses the OS" }
 };
 
@@ -7875,6 +7878,8 @@ def std_lib_deps(name: str) -> [str] {
         ["fs", "ipc", "math", "audio", "io", "net", "env"]
     } else if (name == "gui") {
         ["fs", "ipc", "io", "net", "env", "img"]
+    } else if (name == "ui") {
+        ["img", "math", "fs", "env"]
     } else if (name == "ipc" || name == "http_server") {
         ["net", "io"]
     } else if (name == "x509") {
@@ -7907,7 +7912,7 @@ def std_lib_names() -> [str] {
     ["math", "sort", "collections", "algo", "zlib", "io", "path", "fs", "env", "process",
      "json", "img", "audio", "net", "ipc", "snd", "struct", "crypto", "bigint", "x509", "tls", "url", "http_server",
      "http", "regex", "random", "utf8", "args", "test", "tui", "kmem", "yfs",
-     "fd", "kernel", "memstat", "gui", "web", "draw", "linux"]
+     "fd", "kernel", "memstat", "gui", "web", "draw", "linux", "ui"]
 };
 
 // Std units that have a NAME.TARGET.y variant (S14), as [unit, target]
@@ -7971,14 +7976,20 @@ def std_embeds(text: str, dir: str) -> str {
 // Where std_lib_src reads library unit `name` from, or "" when no candidate
 // exists. Exported: the language server opens the same file to show a unit
 // member's signature and doc comment, which the pack does not carry.
+// A unit of several files has a directory of its own: std/ui/ui.y, with the modules only
+// it imports beside it.
 def std_lib_path(name: str) -> str {
     let cands: [str] = [];
-    cands += "src/y/std/" + name + ".y";
+    let dirs = ["src/y/std/"];
     let d = self_dir();
     if (len(d) > 0) {
-        cands += d + "/std/" + name + ".y";
-        cands += d + "/src/y/std/" + name + ".y";
-        cands += d + "/../src/y/std/" + name + ".y";
+        dirs += d + "/std/";
+        dirs += d + "/src/y/std/";
+        dirs += d + "/../src/y/std/";
+    };
+    foreach (dir in dirs) {
+        cands += dir + name + ".y";
+        cands += dir + name + "/" + name + ".y";
     };
     let out = "";
     let i = 0;
@@ -8057,7 +8068,9 @@ def std_units(names: [str], pack: str) -> [Unit] {
 // for every program. A failure here is the compiler's own bug: reported
 // as one, and the run ends.
 def std_compile(name: str, prev: [Unit]) -> Unit {
-    let path = "std/" + name + ".y";
+    let dir = dir_of(std_lib_path(name));
+    let short = if (dir.ends_with("/" + name)) { "std/" + name } else { "std" };
+    let path = short + "/" + name + ".y";
     let public: [str] = [];
     let raw = std_drop_exports(std_text(std_unit_src(name)), public);
     if (meta.mg_on && index_of(raw, "#{") >= 0) {
@@ -8067,17 +8080,26 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
     let nolines: [long] = [];
     let ssrc = raw;
     let imports: [str] = [];
-    let scope = import_empty();
+    let origin: Origin = { files: [path], nuser: 1, file: nolines, line: nolines, mods: [""], scope: import_empty() };
+    if (std_lib_index(name) >= 0) { origin.mods = [name]; };
     let pkgs: [str] = [];
     let sstd: [str] = [];
     let ogen: [bool] = [];
     if (index_of(raw, "import ") >= 0) {
         res_in_std = true;
-        let nr = native_resolve_x(raw, "std", 0, path);
+        let nr = native_resolve_x(raw, dir, 0, path);
         res_in_std = false;
         ssrc = nr.src;
         imports = nr.imports;
-        scope = nr.origin.scope;
+        if (len(nr.origin.files) > 1) {
+            // Its own modules were spliced in. Name their files as the pack is to show
+            // them, wherever the checkout is.
+            origin = nr.origin;
+            for i in 1..len(origin.files) {
+                let f = origin.files[i];
+                if (f.starts_with(dir + "/")) { origin.files[i] = short + f[len(dir):]; };
+            };
+        } else { origin.scope = nr.origin.scope; };
         pkgs = nr.pkgs;
         sstd = nr.std;
         ogen = nr.ogen;
@@ -8085,12 +8107,11 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
     let ast = parser.parse_program(lexer.tokenize(ssrc));
     let xt = externs_none();
     if (len(sstd) > 0) { xt = unit_externs(prev, sstd, [], pkgs); };
-    let mods: [str] = [""];
-    if (std_lib_index(name) >= 0) { mods = [name]; };
-    let r = compile_unit(ast, imports, { files: [path], nuser: 1, file: nolines, line: nolines, mods: mods, scope: scope }, true, 0, name, std_unit_base(name), xt, ogen);
+    let r = compile_unit(ast, imports, origin, true, 0, name, std_unit_base(name), xt, ogen);
     if (!r.ok) {
         r.errors.foreach((e) => {
-            eprint("ycc: internal error: " + path + ":" + e.line as str + ":" + e.col as str + ": " + e.msg + "\n");
+            let at = origin_position(origin, e.line);
+            eprint("ycc: internal error: " + at.file + ":" + at.line as str + ":" + e.col as str + ": " + e.msg + "\n");
         });
         exit(1);
     }
@@ -8105,8 +8126,7 @@ def unit_public(u: Unit, public: [str]) -> void {
         let effects: [str] = [];
         for i in 0..len(u.exports) {
             let sym = u.exports[i];
-            let key = sym.name;
-            if (key.ends_with("#o")) { key = key[:len(key) - 2]; };
+            let key = public_name(sym.name);
             if (key in public || parser.method_key(key) in public && parser.method_key(key) != "" || key.starts_with("#convert#")) {
                 visible += sym;
                 effects += u.fx[i];
@@ -8114,7 +8134,7 @@ def unit_public(u: Unit, public: [str]) -> void {
         };
         let defaults: [DflCode] = [];
         foreach (d in u.dfl) {
-            if (d.name in public || parser.method_key(d.name) in public && parser.method_key(d.name) != "") { defaults += d; };
+            if (public_name(d.name) in public || parser.method_key(d.name) in public && parser.method_key(d.name) != "") { defaults += d; };
         };
         let aliases: [str] = [];
         foreach (a in u.tys) {
@@ -8132,7 +8152,9 @@ def unit_public(u: Unit, public: [str]) -> void {
 };
 
 // The name a renamed top-level def was written with, or "" for one a
-// later def of the same name replaced (rename.y's `name$shadowK`).
+// later def of the same name replaced (rename.y's `name$shadowK`). One that
+// a later def overloads (`name$overK`) keeps that name: the importer files it
+// under `name` again (rn_top).
 def export_name(n: str) -> str {
     let d = index_of(n, "$");
     if (index_of(n, ".") >= 0) {
@@ -8142,9 +8164,21 @@ def export_name(n: str) -> str {
         n
     } else if (is_all_digits(n[d + 1:])) {
         n[:d]
+    } else if (n[d:].starts_with("$over")) {
+        // rename.y may have numbered the binding too: `name$overK$N`
+        let k = index_of(n[d + 1:], "$");
+        if (k < 0) { n } else { n[:d + 1 + k] }
     } else {
         ""
     }
+};
+
+// The name a publisher wrote for an export: without what marks a global's
+// companion cell or one def of several.
+def public_name(key: str) -> str {
+    if (key.ends_with("#o")) { key = key[:len(key) - 2]; };
+    let over = index_of(key, "$over");
+    if (over > 0) { key[:over] } else { key }
 };
 
 // A unit's exports: its top-level defs, by the names they were written
@@ -8280,8 +8314,12 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let process_region = false;
     foreach (n in ast3.stmts) { if (escape.esc_process_region(n, false)) { process_region = true; }; };
     let lifetime_dump = dump_stage == "lifetime" && len(name) == 0;
-    let user_unit = len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base);
-    let prove = user_unit && !target_is_kernel() && !gc_stress && (gc_mode == 2 || gc_mode == 0);
+    // std/ui keeps no string across a frame without storage of its own, but it leans on
+    // regions the way a program does. Its regions are part of the pack, so no flag of the
+    // compile that reads it may change them.
+    let regional = name == "ui";
+    let user_unit = len(name) == 0 || regional || (pkg_base(base) && std_unit_base(name) != base);
+    let prove = regional || user_unit && !target_is_kernel() && !gc_stress && (gc_mode == 2 || gc_mode == 0);
     let lifetimes = lifetime_dump || dump_stage == "owned" || len(name) > 0 || process_region || prove;
     let result = types.check_unit(ast3, ext, numbered.max_eid);
     let cu = result.checked;
@@ -8322,7 +8360,8 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             // Check unplaced loops before introducing call regions. If the
             // complete program already has a proof, no more work is needed.
             let calls = prove && auto_regions;
-            let checked = prove && gc_mode == 2;
+            let checked = prove && !regional && gc_mode == 2;
+            let trial = prove && gc_mode == 0 && own_try && len(name) == 0;
             errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
                 checked && !calls, user_unit, len(name) == 0);
             if calls && (len(name) > 0 || !lifetime.life_proven()) {
@@ -8331,14 +8370,27 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                     checked, user_unit, len(name) == 0);
                 // Strings that outlive an iteration: give each an owner that
                 // frees it, then place the regions round what is left.
-                if checked && len(name) == 0 && len(errors) > 0 {
+                if (checked && len(name) == 0 && len(errors) > 0) || (trial && len(errors) == 0 && !lifetime.life_proven()) {
                     escape.esc_undo();
                     // Warn about what the user wrote, not what own.y makes of it.
                     // Nothing for lint_heap: a program that passes frees it all.
+                    let shown = warnings;
                     warnings = lint.lint_unit(cu, ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, false);
                     linted = true;
                     let two = own.own_program(cu, origin, ast3.stmts);
-                    if len(two) > 0 { errors = two }
+                    if trial && !own.rewrote {
+                        // Nothing gained and nothing changed: the regions go
+                        // back, and the collector takes the rest.
+                        warnings = shown;
+                        linted = false;
+                        errors = escape_unit(cu, ast3, defs, ext, xt.fx, true);
+                        if len(errors) == 0 {
+                            errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, false, user_unit, true);
+                            escape.esc_functions(lifetime.life_scratch());
+                            errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, false, user_unit, true)
+                        }
+                    }
+                    else if len(two) > 0 { errors = two }
                     else {
                         escape.esc_owned(own.lends, own.owned);
                         lifetime.life_own(own.owned);
@@ -8464,7 +8516,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let udfl: [DflCode] = [];
         if (pkg_base(base)) {
             exports = pkg_exports(exports, gl);
-            udfl = unit_dfl(ast2.stmts, origin, name);
+            udfl = unit_dfl(ast2.stmts, origin, name, exports);
         }
         let main_stmts: [Node] = [];
         let noargs: [Node] = [];
@@ -8661,12 +8713,14 @@ def pkg_exports(xs: [Sym], gl: [Sym]) -> [Sym] {
 };
 
 // Parameter names and defaults, before rename turns names into locals.
-// The last declaration of each binding supplies its public signature.
-def unit_dfl(stmts: [Node], origin: Origin, name: str) -> [DflCode] {
+// The last declaration of each binding supplies its public signature, and an
+// earlier one that it overloads keeps its own (`name$overK`, see export_name).
+def unit_dfl(stmts: [Node], origin: Origin, name: str, exports: [Sym]) -> [DflCode] {
     let out: [DflCode] = [];
     let index = parser.nameix_new(32);
     let prefix = name + ".";
-    stmts.foreach((el) => {
+    let over = exports.filter((x) => x.name.contains("$over")).map((x) => x.name);
+    stmts.foreach((el, i) => {
         let s: Node = el;
         let nm = top_name_in(s, origin);
         // A library unit is compiled with its own namespace (see std_compile),
@@ -8678,6 +8732,8 @@ def unit_dfl(stmts: [Node], origin: Origin, name: str) -> [DflCode] {
             let decl = s as Decl;
             let func = decl.v as Func;
             let sig: DflCode = { name: nm, params: func.params, vals: dfl_codes(func) };
+            let member = nm + "$over" + i as str;
+            if (len(over) > 0 && member in over) { out += {...sig, name: member}; return; };
             let at = parser.nameix_get(index, nm);
             if (at >= 0) { out[at] = sig; }
             else {
@@ -8909,7 +8965,16 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
         i++;
     };
     xt.argv = wargv;
+    // Under --gc=auto the strings get owners first (compile_unit), as under
+    // never. That rewrites the tree, so a program it does not carry all the way
+    // to a proof starts over without it, and is linked with the collector.
+    own_try = gc_mode == 0 && dump_stage != "lifetime";
     let r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only, lint_errors);
+    if (own_try && !r.ok && own.rewrote && dump_stage != "owned") {
+        own_try = false;
+        r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only, lint_errors);
+    };
+    own_try = false;
     let times = r.times;
     if (check_only) {
         return { ok: r.ok, asm: [], errors: r.errors, warnings: r.warnings, times: times, seal: 0 };

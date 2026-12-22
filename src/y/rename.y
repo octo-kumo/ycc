@@ -95,17 +95,65 @@ def rn_define(st: RnSt, orig: str, uniq: str) -> RnSt {
     st
 };
 
+// The builtins' names, and those the unit's top level defines again: usually
+// none. A file means the builtin by such a name unless it can see the new
+// definition. Every other top-level name keeps the shared namespace of the
+// spliced files.
+let rn_builtins: { str => bool } = {};
+let rn_clash: [str] = [];
+// The statement being renamed is an instance of a std template (generics.y),
+// which carries the line of the code that asked for it.
+let rn_template = false;
+
 def rn_lookup(st: RnSt, name: str) -> str {
+    let u = "";
     if (rn_mod == "") {
-        rn_lookup_to(st, name, 0)
+        u = rn_lookup_to(st, name, 0);
     } else {
         // a module's code: its locals (frames 2 up: 0 is empty, 1 holds
         // the top level), then its own top-level names, then the rest
-        let u = rn_lookup_to(st, name, 2);
+        u = rn_lookup_to(st, name, 2);
         if (u == "") { u = rn_lookup_to(st, rn_mod + "." + name, 1); }
         if (u == "") { u = rn_lookup_to(st, name, 0); }
-        u
-    }
+    };
+    if (len(rn_clash) > 0 && u != "" && name in rn_clash && !rn_sees(u)) { "" } else { u }
+};
+
+def rn_clashes(stmts: [Node]) -> void {
+    rn_clash = [];
+    if (len(rn_builtins) == 0) { foreach (name in wordspec.INTRINSICS) { rn_builtins[name] = true; }; };
+    let extra: [str] = [];
+    foreach (sym in rn_ext) { if (index_of(sym.name, ".") < 0) { extra += sym.name; }; };
+    foreach (s in stmts) {
+        if (s.k != K.decl) { continue; };
+        let name = (s as Decl).name;
+        let cut = index_of(name, "$");
+        if (cut > 0) { name = name[:cut]; };
+        if ((name in rn_builtins || name in extra) && !(name in rn_clash)) { rn_clash += name; };
+    };
+};
+
+// Whether the code being renamed can see the top-level binding `uniq`: it is
+// in the same file, or in one this file imports, directly or not, and exports.
+def rn_sees(uniq: str) -> bool {
+    let file = parser.nameix_get(rn_top_files, uniq);
+    if (file < 0) { return true; };
+    if (rn_template) { return false; };
+    let owners = import_info.owners;
+    if (file < len(owners)) { file = owners[file]; };
+    let reached = [import_file(rn_line)];
+    if (file == reached[0]) { return true; };
+    let i = 0;
+    while (i < len(reached)) {
+        foreach (b in import_info.bindings) {
+            if (b.owner != reached[i] || b.target < 0) { continue; };
+            let target = owners[b.target];
+            if (target == file) { return rn_private(uniq, rn_line) == ""; };
+            if (!(target in reached)) { reached += target; };
+        };
+        i++;
+    };
+    false
 };
 
 let rn_ix: NameIx = parser.nameix_new(8);
@@ -1419,21 +1467,28 @@ def rn_top(stmts: [Node], st: RnSt) -> RnStmts {
         };
     };
     rn_mod_types = mt;
+    rn_clashes(q);
     st = rn_push(st);
     st = rn_prepass(q, st);
     for i in 0..len(st.scopes[1]) { st = rn_method_alias(st, st.scopes[1][i].uniq) }
-    for sym in rn_ext { st = rn_method_alias(st, sym.name) }
+    for sym in rn_ext {
+        st = rn_method_alias(st, sym.name);
+        let cut = index_of(sym.name, "$over");
+        if cut > 0 { argbind.add_overload(sym.name[:cut], sym.name) }
+    }
     let kept = rn_drop_typedefs(q, st);
     let out: [Node] = [];
     foreach (s in kept) {
         if (len(rn_mods) > 0) { rn_mod = rn_stmt_mod(s); }
         rn_line = s.line;
+        rn_template = len(rn_clash) > 0 && s.k == K.decl && (s as Decl).name.contains("$std");
         let r = rn_node(s, st);
         st = r.st;
         out += r.node;
     };
     rn_mod = "";
     rn_line = 0;
+    rn_template = false;
     st = rn_pop(st);
     { st: st, stmts: out }
 };

@@ -1,8 +1,8 @@
 # web.s -- the web target's own blocks.
 #
-# Only these six differ from Linux: the four audio entries and the two host
-# calls go to the host's private syscall numbers (Appendix C) instead of a
-# Linux syscall or -ENOSYS. Everything else is the Linux body, which the host
+# The four audio entries and the two host calls go to the host's private syscall
+# numbers (Appendix C) instead of a Linux syscall or -ENOSYS. What reaches into a
+# Linux process (shared libraries, mappings, mounts) answers -ENOSYS. Everything else is the Linux body, which the host
 # emulates. This file is GNU as source like every other arch file,
 # so make asm-check covers it; the wasm lowering reads the same blocks.
 #=== replace: y_os_audio_devs ===
@@ -64,5 +64,20 @@ y_os_mount_id:
 
 #=== replace: y_os_space ===
 y_os_space:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_lib_call ===
+y_os_lib_call:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_lib_start ===
+y_os_lib_start:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_map ===
+y_os_map:
     mov $-38, %rax
     ret

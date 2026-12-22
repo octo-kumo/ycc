@@ -1,0 +1,97 @@
+\subsection{Apps (the ui module)}
+\label{sec:builtin-ui}
+
+\ic{import std.ui;} is for programs made of buttons, text fields and lists. The
+\ic{gui} module (Section~\ref{sec:builtin-gui}) is the layer for programs that
+paint their own pixels. The program describes its window again every frame with
+plain calls, and its own variables are the state:
+
+\begin{lstlisting}
+import std.ui;
+
+type Task = { text: str, done: bool };
+let tasks: [Task] = [{ text: "Water the plants", done: false }];
+let draft = "";
+
+ui.window("To do", 460, 620);
+while ui.frame() {
+    draft = ui.input(draft, hint: "What needs doing?")
+    if ui.last().submitted() && draft != "" {
+        tasks += { text: draft, done: false };
+        draft = ""
+    }
+    for t in tasks { t.done = ui.checkbox(t.text, t.done) }
+}
+\end{lstlisting}
+
+\noindent \ic{ui.frame()} returns \ic{false} once the window is closed. It sleeps
+until there is input, an animation or a timer (\ic{ui.every(ms)}) that is due.
+The same source makes an X11 window, a Windows one and, with \ic{--target=web},
+a page. \ic{ui.window(title, width, height)} may be left out.
+
+\begin{description}[style=nextline,leftmargin=5.2em]
+\item[Elements] Every call that shows something returns a \ic{ui.El}, whose
+  methods style it and ask about it, and chain:
+  \ic{ui.text("Hi").bold().pad(12).round(8).hover().clicked()}. An element is a
+  number, so none of this allocates. It is valid until the next frame.
+  \ic{ui.last()} is the element before, for the controls that return a value.
+\item[Controls] A control takes a value and returns the new one:
+  \ic{name = ui.input(name)}, \ic{on = ui.toggle("Wi-Fi", on)}. There are
+  \ic{button}, \ic{icon\_button}, \ic{item}, \ic{checkbox}, \ic{toggle},
+  \ic{radio}, \ic{slider} (of \ic{long} or \ic{float}), \ic{number},
+  \ic{input}, \ic{textarea}, \ic{select} and \ic{tabs}.
+\item[Layout] Containers take a body: \ic{ui.row(() => \{ ... \}).gap(8)}, and
+  likewise \ic{column}, \ic{stack}, \ic{card}, \ic{scroll}, \ic{sidebar},
+  \ic{grid(columns, body)}, \ic{tiles(least\_width, body)} and
+  \ic{list(count, row\_height, i => ...)}, which describes only the rows in
+  view. \ic{split} is a divider to drag. \ic{spacer()} takes the room that is
+  left. An element's size is \ic{.w}, \ic{.h}, their \ic{min\_} and \ic{max\_}
+  forms, \ic{.part\_w} (percent), \ic{.wide}, \ic{.tall} or \ic{.grow}.
+\item[Content] \ic{text}, \ic{title}, \ic{heading}, \ic{label}, \ic{caption},
+  \ic{code}, \ic{link}, \ic{icon(name)} (Lucide names), \ic{image(path)},
+  \ic{bitmap(image, w, h)}, \ic{badge}, \ic{avatar}, \ic{kbd}, \ic{progress},
+  \ic{spinner}, \ic{plot}, \ic{bars} and \ic{canvas(height, c => ...)}, whose
+  argument draws lines, rectangles, rings, areas and text.
+\item[Over the page] \ic{ui.dialog(title, open, body)} and
+  \ic{ui.popup(open, body)} return whether they stay open: \ic{open =
+  ui.dialog("Sure?", open, () => \{ ... \})}. Inside the body call
+  \ic{ui.close()}; setting \ic{open} there is overwritten by that result.
+  \ic{.menu(body)}, \ic{.context\_menu(body)} and \ic{.tip(text)} belong to an
+  element, and \ic{ui.toast(text)} shows a message for a while.
+\item[Questions] \ic{.clicked()}, \ic{.double\_clicked()},
+  \ic{.right\_clicked()}, \ic{.hovered()}, \ic{.pressed()}, \ic{.focused()} and
+  \ic{.submitted()} (Enter in a text field). \ic{ui.key("ctrl+k")} is a
+  shortcut. \ic{.drag(value)} makes an element something to pick up and
+  \ic{.dropped()} answers the value that was let go over one, or \ic{-1}.
+\item[Lasting state] Focus, scrolling, carets and animations are kept by
+  the module for as long as their element is there. \ic{let n = ui.state(0)}
+  gives a component a \ic{ui.Cell} of its own (\ic{get}, \ic{set}, \ic{on},
+  \ic{flip}), and \ic{ui.smooth(value)} follows a value gently. Give containers
+  in a loop a \ic{key:}, so that this follows the item rather than its position.
+\item[Theme] \ic{ui.dark(on)}, \ic{ui.accent(0x6366f1)}, or assign to a field of
+  \ic{ui.theme}. Colours are \ic{0xRRGGBB}.
+\item[Tests] \ic{ui.headless(w, h)} is a window that is only memory, on a clock
+  that moves 16 ms a frame. \ic{ui.send\_click("Add")} clicks the element with
+  that text, \ic{ui.find(text)} says where it is (\ic{-1} for nowhere), and
+  \ic{send\_text}, \ic{send\_key}, \ic{send\_wheel}, \ic{send\_move},
+  \ic{send\_press} and \ic{send\_release} play the rest of a person.
+  \ic{ui.screenshot(path)} writes a PNG.
+\end{description}
+
+\noindent OpenGL ES 3, Direct3D 11 or WebGL 2 draws the window. Without a real
+GPU a software renderer draws the same picture and repaints only what changed.
+\ic{ui.backend()} says which it is; \ic{UI\_BACKEND=soft}, \ic{gpu} or
+\ic{headless} chooses, \ic{UI\_SCALE=1.5} sets the size, and
+\ic{UI\_SHOT=file.png} saves a picture and exits. In a page, \ic{?ui=soft}
+avoids WebGL.
+
+No collector is needed by the module itself. A program that also proves
+its own allocations (Section~\ref{sec:regions}) builds with \ic{--gc=never}. A list
+of records with strings in them, as above, is one the proof does not cover, so
+that program has a collector.
+
+The limits: on Linux the GPU needs x86-64 and glibc, and the window an X server
+(XWayland is one). There are no input methods, right-to-left text or joined
+scripts, and nothing is exposed to screen readers. The fonts in the module cover
+Latin, Greek and Cyrillic; other characters come from a few common system fonts,
+or from the browser. A program contains the fonts and is about 0.5\,MB.

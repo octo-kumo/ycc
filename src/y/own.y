@@ -32,6 +32,7 @@ import tags from "./tags.y";
 import facts from "./checked.y";
 import parser from "./parser.y";
 import types from "./types.y";
+import graph from "./scc.y";
 import escape from "./escape.y";
 
 type Cells = {long => bool};
@@ -73,6 +74,8 @@ let own_errs: [Diag] = [];
 let owned: {long => bool} = {};
 // Growing assignments whose element escape.y may hand out of a region.
 let lends: {long => bool} = {};
+// Whether the last run changed the tree. It does not when it gives up.
+let rewrote = false;
 
 def tstr_() -> Type { { k: K.tstr } }
 def tvoid_() -> Type { { k: K.tvoid } }
@@ -615,30 +618,27 @@ def scalar(t: Type) -> bool {
 
 // How often each function runs: 1 once, 2 any number of times.
 def count_visits() -> void {
+    let calls: [[long]] = [];
+    let out: [[long]] = [];
+    let group: [long] = [];
+    for f in fns { let to: [long] = []; let at: [long] = []; calls += to; out += at; group += 0 }
+    for i in 0..len(sites) {
+        calls[sites[i].from] += sites[i].to;
+        out[sites[i].from] += i
+    }
+    // A call is recursive when both its ends are in one component.
+    let components = graph.components(calls);
+    for g in 0..len(components) { for f in components[g] { group[f] = g } }
+    let todo = [0];
     fns[0].visits = 1;
-    for f in fns { if f.value { f.visits = 2 } }
-    let again = true;
-    while again {
-        again = false;
-        for s in sites {
-            let was = fns[s.from].visits;
-            if was == 0 { continue }
-            let n = s.loop || was == 2 || reaches(s.to, s.from) ? 2 : 1;
-            if n > fns[s.to].visits { fns[s.to].visits = n; again = true }
+    for i in 1..len(fns) { if fns[i].value { fns[i].visits = 2; todo += i } }
+    while len(todo) > 0 {
+        for i in out[todo.pop()] {
+            let s = sites[i];
+            let n = s.loop || fns[s.from].visits == 2 || group[s.from] == group[s.to] ? 2 : 1;
+            if n > fns[s.to].visits { fns[s.to].visits = n; todo += s.to }
         }
     }
-}
-def reaches(a: long, b: long) -> bool {
-    let todo = [a];
-    let done: Cells = {};
-    while len(todo) > 0 {
-        let f = todo.pop();
-        if f == b { return true }
-        if f in done { continue }
-        done[f] = true;
-        for s in sites { if s.from == f { todo += s.to } }
-    }
-    false
 }
 
 // The program's own long-lived arrays: every one that a name of the class may
@@ -741,6 +741,12 @@ def loans_call(c: Call, out: Cells) -> void {
     }
 }
 
+// While summarize looks at each body once: the functions it names, whose owners
+// are added when they are known.
+let naming = false;
+let named: [long] = [];
+def drops_of(f: long, out: Cells) -> void { if naming { named += f } else { add_all(out, fns[f].drops) } }
+
 // The owners code may free from.
 def drops(n: Node) -> Cells {
     let out: Cells = {};
@@ -760,7 +766,7 @@ def drops_in(n: Node, out: Cells) -> void {
         if a >= 0 && frees(a) { out[class_cell(a)] = true }
     } else if k == K.id {
         let f = fn_ix[(n as Leaf).v] ?? -1;
-        if f >= 0 { add_all(out, fns[f].drops) }
+        if f >= 0 { drops_of(f, out) }
     } else if k == K.call {
         let c = n as Call;
         if c.callee.k == K.dot {
@@ -770,7 +776,7 @@ def drops_in(n: Node, out: Cells) -> void {
             let t = type_of(d.obj).k;
             if t != K.tstr && t != K.tarr && t != K.tarrfix { out[ANY] = true }
         } else if c.callee.k != K.id || id_of(c.callee) in var_ix { out[ANY] = true }
-        else if id_of(c.callee) == "self" { add_all(out, fns[cur].drops) }
+        else if id_of(c.callee) == "self" { drops_of(cur, out) }
         if fn_of(c) < 0 && !region_name(c) {
             let kind = types.bind_kind(id_of(c.callee));
             if wild && kind != "" && kind != "intrinsic" { out[ANY] = true }
@@ -784,15 +790,20 @@ def drops_in(n: Node, out: Cells) -> void {
 def summarize() -> void {
     for f in fns { f.drops = none_(); f.loans = none_() }
     for v in vars { v.loans = none_() }
+    let uses: [[long]] = [];
+    naming = true;
+    for i in 0..len(fns) {
+        named = [];
+        cur = i;
+        if i > 0 && !fns[i].asm { fns[i].drops = drops(fns[i].body!) }
+        uses += named
+    }
+    naming = false;
+    cur = 0;
     let again = true;
     while again {
         again = false;
-        for i in 1..len(fns) {
-            if fns[i].asm { continue }
-            cur = i;
-            if add_all(fns[i].drops, drops(fns[i].body!)) { again = true }
-        }
-        cur = 0
+        for i in 0..len(fns) { for f in uses[i] { if add_all(fns[i].drops, fns[f].drops) { again = true } } }
     }
     again = true;
     while again {
@@ -852,7 +863,7 @@ def two_at(cell: long, first: long, line: long, col: long, where: Given?, more: 
     let msg = "lifetime: this string would have two owners\n  '" + a + "' already holds it";
     if where != none { msg += ", from " + shown_line(where!) }
     msg += (letting_go(cell) ? "; '" + b + "' would free it" : ", and frees it; '" + b + "' would keep it") + more;
-    msg += "\nhelp: store a copy with s[:], or compile with --gc=auto";
+    msg += "\nhelp: store a copy with s[:], or compile without --gc=never";
     for e in own_errs { if e.line == line && e.col == col { return } }
     own_errs += err_at(msg, line, col, "Y103")
 }
@@ -878,21 +889,24 @@ def left(st: Flow) -> void {
 let reads_of: {long => Cells} = {};
 def read_owners() -> void {
     reads_of = {};
-    for i in 0..len(fns) { reads_of[i] = none_() }
+    let uses: [[long]] = [];
+    for i in 0..len(fns) {
+        let out: Cells = {};
+        named = [];
+        if i > 0 && !fns[i].asm { reads_walk(fns[i].body!, out) }
+        reads_of[i] = out;
+        uses += named
+    }
     let again = true;
     while again {
         again = false;
-        for i in 1..len(fns) { if !fns[i].asm && add_all(reads_of[i]!, reads_in(fns[i].body!)) { again = true } }
+        for i in 0..len(fns) { for f in uses[i] { if add_all(reads_of[i]!, reads_of[f]!) { again = true } } }
     }
 }
-def reads_in(n: Node) -> Cells {
-    let out: Cells = {};
-    reads_walk(n, out);
-    out
-}
+// Its own reads into `out`, the functions it calls into `named`.
 def reads_walk(n: Node, out: Cells) -> void {
     if n.k == K.id { let i = var_of(n); if i >= 0 && vars[i].own { out[i] = true }; return }
-    if n.k == K.call { let f = fn_of(n as Call); if f >= 0 { add_all(out, reads_of[f]!) } }
+    if n.k == K.call { let f = fn_of(n as Call); if f >= 0 { named += f } }
     node_each_child(n, (e: Node) => reads_walk(e, out))
 }
 let own_origin: Origin? = none;
@@ -956,6 +970,9 @@ def held_by(e: Node) -> long {
 }
 
 def renew(st: Flow, name: str, from: Node?) -> void {
+    let v = var_ix[name] ?? -1;
+    // Only strings are ever asked about.
+    if v >= 0 && !vars[v].isstr { return }
     let id = -1;
     if from != none { let v = var_of(from!); if v >= 0 { id = st.ids[vars[v].name] ?? -1; if id < 0 { id = uid; uid += 1; st.ids[vars[v].name] = id } } }
     if id < 0 { id = uid; uid += 1 }
@@ -1062,11 +1079,13 @@ def gives(st: Flow, n: Node) -> void {
 
 // What a function stores of its parameters, so that a call is a store too.
 def param_gives() -> void {
+    // Only a string parameter can be one of an owner's strings.
+    let some_str: [long] = [];
+    for i in 1..len(fns) { if !fns[i].asm && fns[i].params.some(p => vars[p].isstr) { some_str += i } }
     let again = true;
     while again {
         again = false;
-        for i in 1..len(fns) {
-            if fns[i].asm { continue }
+        for i in some_str {
             cur = i;
             stored(fns[i].body!, (e: Node, cell: long) => {
                 let v = var_of(e);
@@ -1611,6 +1630,7 @@ def own_program(checked: CheckedUnit, origin: Origin, stmts: [Node]) -> [Diag] {
     own_errs = [];
     owned = {};
     lends = {};
+    rewrote = false;
     let top: Block = { eid: 0, k: K.block, stmts: stmts, line: 1, col: 1 };
     for s in stmts { declare(s, true) }
     for s in stmts { find_values(s) }
@@ -1629,6 +1649,7 @@ def own_program(checked: CheckedUnit, origin: Origin, stmts: [Node]) -> [Diag] {
     cur = 0;
     gives({ ids: {}, given: {} }, top);
     if len(own_errs) > 0 { return own_errs }
+    rewrote = true;
     let body = top.stmts[:];
     top.stmts = body;
     rw_block(top, false, false, none_());
@@ -1637,4 +1658,4 @@ def own_program(checked: CheckedUnit, origin: Origin, stmts: [Node]) -> [Diag] {
     []
 }
 
-export { own_program, owned, lends };
+export { own_program, owned, lends, rewrote };

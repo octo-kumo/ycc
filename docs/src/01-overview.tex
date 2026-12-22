@@ -48,6 +48,10 @@ to check it too. Features can be added or removed in order, as in
 use \ic{--harden=strict,-mdwe}. Windows \ic{fork} needs both \ic{pie}
 and \ic{heap} disabled, as in \ic{--harden=standard,-pie}.
 
+\ic{ycc run} starts the program with the environment of the compiler and
+the arguments after \ic{--}. A compile-time generator gets no environment:
+its output must not depend on who runs the build.
+
 A project's \ic{[package]} table can set \ic{gc = "auto"} for hosted builds.
 An explicit \ic{--gc=MODE} takes precedence. \ic{ycc build --locked} requires a
 matching commit and tree digest in \ic{y.lock} for each Git dependency.
@@ -118,13 +122,13 @@ automatic regions and the heap report are always on. \ic{--pack[=METHOD]} writes
 are the short forms. Build chooses its own output paths and accepts executable output
 only.
 
-The default is \ic{--gc=never}: executables contain no collector. The
-lifetime solver places temporary allocations in regions, frees strings
-when their owner lets go of them, and rejects a
-program when it cannot prove reclamation for repeated allocations.
-\ic{--gc=auto} explicitly permits collection where needed;
-\ic{--gc=always} forces it; \ic{--gc=stress} runs a cycle at every allocation.
-\ic{--gc=poison} is the default mode for debugging: a freed string is
+The default is \ic{--gc=auto}. The lifetime solver places temporary
+allocations in regions and frees strings when their owner lets go of them.
+An executable contains a collector only if some repeated allocation is left
+that the solver cannot prove reclaimed, or if the program has threads.
+\ic{--gc=never} rejects such a program instead, so its executables never contain
+a collector. \ic{--gc=always} forces one; \ic{--gc=stress} runs a cycle at every
+allocation. \ic{--gc=poison} is \ic{--gc=never} for debugging: a freed string is
 overwritten and its memory is not used again.
 
 \subsection*{Notation}

@@ -457,7 +457,7 @@ def census_case() {
     };
     // ... and every std unit on its own, so a unit the linked program does not
     // reach is still lowered (the kernel's units compile only under --target=kernel).
-    foreach (f in yt.files(yc.ROOT + "/src/y/std", "", ".y")) {
+    foreach (f in yt.files(yc.ROOT + "/src/y/std", "", ".y") + [yc.ROOT + "/src/y/std/ui/ui.y"]) {
         if (yt.is_variant(f)) { continue; };
         let b = path.basename(f);
         if (b == "kernel.y" || b == "kmem.y" || b == "yfs.y" || b == "fd.y") { continue; };

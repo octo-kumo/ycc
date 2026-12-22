@@ -1,9 +1,45 @@
 # Graphics and sound
 
+## Apps with ui
+
+For buttons, text fields and lists use `std.ui`. It draws in an X11 window, on Windows and in a page (`--target=web`). For painting your own pixels use img, draw and gui below.
+
+```y
+import std.ui;
+
+type Task = { text: str, done: bool };
+let tasks: [Task] = [{ text: "Water the plants", done: false }];
+let draft = "";
+
+def left() { len(tasks.filter(t => !t.done)) }
+
+ui.window("To do", 460, 620);
+while ui.frame() {
+    ui.row(() => {
+        ui.title("To do")
+        ui.spacer()
+        ui.badge(f"{left()} left")
+    })
+    draft = ui.input(draft, hint: "What needs doing?", icon: "plus")
+    if ui.last().submitted() && draft != "" {
+        tasks += { text: draft, done: false };
+        draft = ""
+    }
+    for t in tasks { t.done = ui.checkbox(t.text, t.done) }
+}
+```
+
+- The window is described again every frame. Your variables are the state. A control takes a value and returns the new one: `name = ui.input(name)`, `on = ui.toggle("Wi-Fi", on)`, `n = ui.slider(n, 0, 100)`, `at = ui.select(at, ["A", "B"])`, `at = ui.tabs(at, names)`, `ui.number`, `ui.radio(label, choice, mine)`, `ui.textarea`.
+- Other calls return an element (a number, valid this frame) whose methods chain: `ui.text("Hi").bold().muted().pad(12, 6).round(8).bg(0xeeeeff)`, `if ui.button("Save", icon: "check").primary().clicked() { ... }`. After a control, `ui.last()` is its element: `.submitted()`, `.autofocus()`, `.tip("...")`.
+- Containers take a body: `ui.row(() => { ... }).gap(8)`, `column`, `stack`, `card`, `scroll`, `sidebar`, `ui.grid(2, () => ...)`, `ui.tiles(200, () => ...)`, `ui.list(count, row_height, i => { ... })` for long lists. `.grow()`, `.wide()`, `.w(px)`, `.part_w(percent)`, `.center()`, `.between()`. In a loop pass `key: id` to containers so hover, focus and scroll follow the item. A line that starts with `(` or `[` after a call needs a `;` before it.
+- `open = ui.dialog("Sure?", open, () => { if ui.button("Yes").clicked() { act(); ui.close() } })`. Close with `ui.close()`, not by setting `open` in the body. `el.menu(() => { if ui.item("Copy").clicked() { ... } })`, `el.context_menu(...)`, `ui.toast("Saved")`.
+- `ui.key("ctrl+s")` shortcuts, `ui.state(0)` a number a component keeps (`.get()`, `.set(v)`, `.flip()`, `.on()`), `ui.smooth(v)` animation, `ui.every(1000)` a timer, `.drag(id)` and `.dropped()` drag and drop, `ui.dark(true)`, `ui.accent(0x6366f1)`, `ui.theme.muted` colors, all `0xRRGGBB`.
+- `ui.frame()` sleeps while nothing happens. Do slow work in `spawn` and look for its result with `if ui.every(100) { ... }`.
+- Test without a screen: `ui.headless(500, 640)`, run `if ui.frame() { view() }` some 40 times, then `ui.send_click("Add")`, `ui.send_text("hi")`, `ui.send_key("enter")`, step again and check your variables or `ui.find("text") >= 0`. `ui.screenshot("a.png")` or `UI_SHOT=a.png ./app` to look at it.
+
 ## Pixels and windows
 
 ```y
-// --gc=auto
 import std.img;
 import std.draw;
 import std.gui;

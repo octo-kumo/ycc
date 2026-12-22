@@ -154,17 +154,16 @@ The repository's \ic{LINT\_RULES.md} catalogs the rules and their limits.
 
 \paragraph{Checked lifetimes.}
 
-The default \ic{--gc=never} reports \ic{lifetime: cannot prove reclamation}
+\ic{--gc=never} reports \ic{lifetime: cannot prove reclamation}
 when an allocation can repeat without a proved region to reclaim it.
 The diagnostic names the expression or the call whose allocation effects
 reach the program. Keep temporary work in a \ic{region}, let automatic
-regions reclaim it, or explicitly permit GC with \ic{--gc=auto}.
+regions reclaim it, or compile without \ic{--gc=never}.
 \ic{heap} blocks bypass regions and still count. A call chain points to a contributing operation. For a
 process region, move unsafe operations outside that region.
 \ic{lifetime: this string would have two owners} names a string stored in two
-places of which one frees it. Store a copy with \ic{s[:]} in one of them, or use
-\ic{--gc=auto}. \ic{--gc=stress} opts in
-to collection for testing.
+places of which one frees it. Store a copy with \ic{s[:]} in one of them, or compile
+without \ic{--gc=never}. \ic{--gc=stress} collects at every allocation, for testing.
 
 \paragraph{Repeated allocations: the heap report}
 \label{sec:strictheap}

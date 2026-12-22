@@ -3860,7 +3860,7 @@ def os_call_names() -> [str] {
         "y_os_socket", "y_os_connect", "y_os_bind", "y_os_listen", "y_os_accept", "y_os_getsockname", "y_os_setsockopt", "y_os_send", "y_os_recv", "y_os_closesocket", "y_os_poll", "y_os_getuid", "y_os_dns_servers",
         "y_os_ioctl", "y_os_tty_read", "y_os_setsid",
         "y_os_audio_devs", "y_os_audio_open", "y_os_audio_write", "y_os_audio_close", "y_os_environ",
-        "y_os_gui_sym", "y_os_gui_call", "y_os_gui_wndproc", "y_os_host_sym", "y_os_host_call"]
+        "y_os_gui_sym", "y_os_gui_call", "y_os_gui_wndproc", "y_os_lib_call", "y_os_lib_start", "y_os_map", "y_os_host_sym", "y_os_host_call"]
 };
 
 // When structurally equal receivers share a method name, prefer the

@@ -6,14 +6,14 @@ disable-model-invocation: true
 
 # Write Y
 
-Read only the reference you need. Packed `ycc` includes std. Each Y block runs independently. Pass flags like `ycc run --gc=auto file.y` where marked.
+Read only the reference you need. Packed `ycc` includes std. Each Y block runs independently.
 
 - [Types and functions](references/types.md) — records, extensions, overloads, generic constraints, methods, match, enums, conversions, Result, defer
 - [Sequences and text](references/sequences.md) — arrays, maps, strings, formatting, utf8, regex
 - [Data and algorithms](references/data.md) — json, sort, collections, algo, math, random, bigint, struct, zlib
 - [CLI and I/O](references/io.md) — args, env, path, fs, io, linux, process, test
 - [Networking](references/network.md) — url, http, http_server, net, tls, ipc, crypto
-- [Graphics and sound](references/media.md) — img, draw, gui, tui, audio, snd
+- [Graphics and sound](references/media.md) — ui (apps with buttons and text fields), img, draw, gui, tui, audio, snd
 - [Projects and systems](references/systems.md) — modules, builds, targets, web, regions, threads, pointers, meta
 
 ## Start small
@@ -34,10 +34,10 @@ for w in counts { println(w, " ", counts[w]!) }
 - Define receiver-first operations once with `def (im: Image) fill(color: long) { ... }`. Call `im.fill(color)` or `fill(im, color)`. Pass `fill` as a callback that takes the image first.
 - Repeat `def` with distinct parameter types for overloads. Use `type User = { id: long } extends Named, Tracked;` to combine record fields. Use `T: Named` when a generic needs those fields and should accept extra ones. A callback such as `numbers.map(identity)` can infer generic arguments from the element type.
 - Arrays, records and maps alias. `xs += x` mutates, `xs + x` copies. `{name: "Y"}` is a record, `{"name": "Y"}` a map. Map reads `m[k]` yield options.
-- `print(a, b)` concatenates values on stdout. `eprint(a, b)` uses stderr. `println` and `eprintln` append one LF, even with zero arguments. `readline()` → `str?`, `argv()[0]` is the program. Put each `import std.fs;` on its own line, then call `fs.read_text(...)`. Use `//`, `/* ... */`, `/** hover docs */`. Avoid reserved `y_` names.
+- `print(a, b)` concatenates values on stdout. `eprint(a, b)` uses stderr. `println` and `eprintln` append one LF, even with zero arguments. `readline()` → `str?`, `argv()[0]` is the program. Put each `import std.fs;` on its own line, then call `fs.read_text(...)`. Use `//`, `/* ... */`, `/** hover docs */`. Avoid reserved `y_` names. A program may name its own function after a builtin (`clamp`, `len`): modules it imports keep the builtin unless they import that function.
 
 ## Verify
 
 For hosted Linux or Windows builds, `ycc --harden app.y -o app` opts into standard hardening. `--harden=strict` also rejects raw access and meta and traps signed overflow. See [systems](references/systems.md#native-hardening) for feature choices and project defaults.
 
-Use `./ycc` for a local binary. Use `ycc fmt --check app.y` for a read-only formatting check, `ycc fmt app.y` to rewrite, and `ycc lsp` for editor support on Linux, including workspace search, rename, semantic highlighting, inlay hints and code actions. `ycc check app.y` then `ycc run app.y -- args` or `ycc app.y -o app`. Try empty, invalid and normal input. Inspect `typeof(x)`, `ycc --dump=types app.y` or `--dump=lifetime`. Default `--gc=never` reclaims temporary data across loop and helper calls when it can prove the last use. A helper can compute a scalar from scratch data before appending to an outer array. It rejects unproved repeated allocations. Reuse buffers or scope scratch work in `region { ... }`. When allowed, use `--gc=auto` for allocation-heavy programs, consistently for check and run.
+Use `./ycc` for a local binary. Use `ycc fmt --check app.y` for a read-only formatting check, `ycc fmt app.y` to rewrite, and `ycc lsp` for editor support on Linux, including workspace search, rename, semantic highlighting, inlay hints and code actions. `ycc check app.y` then `ycc run app.y -- args` or `ycc app.y -o app`. Try empty, invalid and normal input. Inspect `typeof(x)`, `ycc --dump=types app.y` or `--dump=lifetime`. The compiler reclaims temporary data across loop and helper calls when it can prove the last use, and links a garbage collector only into a program where some repeated allocation stays unproved. Nothing has to be passed for that. `--gc=never` makes such an allocation an error instead: use it, consistently for check and run, when a program must have no collector, and then reuse buffers or scope scratch work in `region { ... }`.

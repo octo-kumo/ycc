@@ -275,12 +275,12 @@ def run_fail(e: str) -> RunRes {
     { ok: false, status: -1, sig: 0, out: [], err: e }
 };
 
-def run_image(b: [byte], av: [str], want_out: bool) -> RunRes {
+def run_image(b: [byte], av: [str], envs: [str], want_out: bool) -> RunRes {
     let im = elf_img(b);
     if (!im.ok) {
         run_fail(im.err)
     } else {
-        run_image_exec(b, av, want_out)
+        run_image_exec(b, av, envs, want_out)
     }
 };
 
@@ -344,8 +344,9 @@ def generator_poll(fd: long, remaining: long) -> long {
 
 // Execute the anonymous ELF through the kernel. This avoids manufacturing a
 // stack and entering machine code on a foreign frame, so a hosted C bootstrap
-// can use the same runner. Only the child redirects fd 3.
-def run_image_exec(b: [byte], av: [str], want_out: bool) -> RunRes {
+// can use the same runner. Only the child redirects fd 3. `envs` is empty for a
+// generator, whose output must not depend on who runs the build.
+def run_image_exec(b: [byte], av: [str], envs: [str], want_out: bool) -> RunRes {
     let pp = { ok: true, rfd: -1, wfd: -1 };
     if (want_out) { pp = pipe_fds(); };
     if (!pp.ok) { return run_fail("cannot create a pipe for the generator"); };
@@ -363,20 +364,26 @@ def run_image_exec(b: [byte], av: [str], want_out: bool) -> RunRes {
             syscall(hostos.nr(SYS_DUP2), pp.wfd, GUEST_FD, 0);
             syscall(hostos.nr(SYS_CLOSE), pp.wfd);
         };
+        // argv and envp in one array of pointers, each list ended by a 0.
         let strings: [[byte]] = [];
         let ptrs: [long] = [];
-        foreach (arg in av) {
+        foreach (arg in av + envs) {
             let text = bytes(arg);
             text += 0;
             strings += [text];
         };
-        foreach (text in strings) { ptrs += ptr_addr(&text[0]); };
+        for i in 0..len(strings) {
+            if (i == len(av)) { ptrs += 0; };
+            ptrs += ptr_addr(&strings[i][0]);
+        };
+        if (len(envs) == 0) { ptrs += 0; };
         ptrs += 0;
-        let ex = syscall(hostos.nr(322), fd, "", &ptrs[0], 0, 4096);
+        let envp = ptr_addr(&ptrs[0]) + 8 * (len(av) + 1);
+        let ex = syscall(hostos.nr(322), fd, "", &ptrs[0], envp, 4096);
         if (ex == -38 || ex == -2) {
             syscall(hostos.nr(SYS_FCNTL), fd, 2, 0);
             let path = "/proc/self/fd/" + fd as str;
-            syscall(hostos.nr(59), path, &ptrs[0], 0);
+            syscall(hostos.nr(59), path, &ptrs[0], envp);
         };
         exit(127);
     };

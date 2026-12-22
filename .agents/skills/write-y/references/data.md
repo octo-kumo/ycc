@@ -5,7 +5,6 @@ Use `import std.json;` etc. Calls under a module heading take that prefix.
 ## json
 
 ```y
-// --gc=auto
 import std.json;
 type User = { name: str, active?: bool }
 match json.parse("{\"name\":\"Ada\"}", 4096) {
@@ -26,7 +25,6 @@ match json.parse("{\"name\":\"Ada\"}", 4096) {
 ## sort and collections
 
 ```y
-// --gc=auto
 import std.sort;
 import std.collections as c;
 let rows = [{score: 1}, {score: 3}];

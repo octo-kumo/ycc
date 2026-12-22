@@ -208,11 +208,11 @@ default and copying explicit.
 \subsection{Regions}
 \label{sec:regions}
 
-By default there is no collector. The lifetime solver proves temporary
-allocations reclaimable by a \emph{region}; a program with unproved repeated
-allocations is rejected. Opting in with \ic{--gc=auto} allows the collector
-to reclaim what nothing reaches any more. A region reclaims at a moment the
-program chooses:
+The lifetime solver proves temporary allocations reclaimable by a
+\emph{region}. A program whose repeated allocations are all proved contains no
+collector. For any other, the default \ic{--gc=auto} links a collector, which
+reclaims what nothing reaches any more, and \ic{--gc=never} reports an error. A
+region reclaims at a moment the program chooses:
 
 \begin{verbatim}
 foreach (line in lines) {
@@ -289,9 +289,9 @@ the region even for an empty body. If a loop ends by appending a scalar
 to an outer array, the compiler can release temporary storage just before
 the append. For example, after splitting a line into \ic{words}, a final
 \ic{counts += words.length} needs only the count. Keeping the words
-themselves requires a separate lifetime proof or \ic{--gc=auto}.
+themselves requires a separate lifetime proof or the collector.
 
-When GC is enabled,
+In a program with a collector,
 automatic regions that grow past 32 MiB without reaching a turn's end hand
 their memory to the collector and stay off for the rest of the run. In a
 checked build they keep reclaiming their memory, including large turns.
@@ -308,13 +308,13 @@ A loop or helper that also grows a caller's array can reclaim temporary
 data after its last use. For example, a helper can split a line into words
 and pass their count to a second helper that appends it. The compiler saves
 the arguments in source order and releases the words before the second
-call. A later use of the words keeps them live. With \ic{--gc=auto}, the
-linker also omits the collector when these proofs cover all repeated
+call. A later use of the words keeps them live. The
+linker omits the collector when these proofs cover all repeated
 allocations in a single-threaded program.
 
-\paragraph{Strings that outlive a turn.} In a complete program compiled with
-\ic{--gc=never}, a string may be kept past the loop turn that made it. It then
-has an \emph{owner}, and is freed when the owner lets go of it:
+\paragraph{Strings that outlive a turn.} In a complete program without a collector, a string may be kept past the loop
+turn that made it. It then has an \emph{owner}, and is freed when the owner lets
+go of it:
 
 \begin{verbatim}
 let recent: [str] = [];
@@ -335,8 +335,8 @@ until the program ends. Code that still uses a string when its owner frees it
 works on a copy the compiler makes, so freeing never changes what a program
 prints.
 
-A string has one owner. Storing it in a second place is an error if either of
-the two lets go of it:
+A string has one owner. Storing it in a second place, one of which lets go of
+it, takes a collector. Under \ic{--gc=never} it is an error:
 
 \begin{verbatim}
 last = "line " + i as str;
@@ -344,8 +344,8 @@ all.push(last);        // error: this string would have two owners
 println(last);
 \end{verbatim}
 
-\noindent Store a copy, \ic{all.push(last[:])}, or permit the collector with
-\ic{--gc=auto}. Handing a string over is not sharing it: \ic{all.push(last);
+\noindent Store a copy, \ic{all.push(last[:])}, to do without the collector.
+Handing a string over is not sharing it: \ic{all.push(last);
 last = "";} is accepted, because \ic{last} is given a new string before anything
 reads it again. Two arrays that both keep everything may hold the same string.
 
@@ -355,7 +355,7 @@ a new one, \ic{a = []}, or the array \ic{remove(i, n)} returns), an array of
 strings given to a function through a variable that holds the function, or
 emptied by \ic{defer xs.pop()}, programs that use
 \ic{spawn} or \ic{fork}, and strings a package keeps still need a region, a
-\ic{heap} block that runs once, or \ic{--gc=auto}.
+\ic{heap} block that runs once, or the collector.
 
 Allocation effects,
 including allocations hidden behind a scalar result and in \ic{heap}
@@ -380,14 +380,16 @@ unknown calls remain errors, including with GC enabled. A user function
 named \ic{exit} does not establish this lifetime.
 
 In a complete source program, known function arguments propagate their
-allocation effects through callback parameters. A function exposed as a
-value, an unresolved alias, or a packed callback interface remains
-conservative. Assignment and increment results participate in
+allocation effects through callback parameters. A function of a package or of the
+standard library states that it calls its callbacks, once or in a loop, and the
+program counts what the ones it passes do. A function exposed as a
+value, an unresolved alias, or a callback parameter that is given another function
+remains conservative. Assignment and increment results participate in
 escape analysis, including an array builder ending in \ic{a += item}.
 
 The proof is conservative: an indirect call or an unaudited assembly body
-can require \ic{--gc=auto} even if a particular execution would not allocate.
-Old unit packs without lifetime summaries must be rebuilt or used with GC.
+can require the collector even if a particular execution would not allocate.
+Old unit packs without lifetime summaries must be rebuilt, or bring the collector in.
 Raw OS resources retain their explicit resource-management API.
 
 \paragraph{Hosted code and systems interfaces.} Bounds checks, option checks

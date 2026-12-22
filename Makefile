@@ -10,7 +10,8 @@ YCC_SRCS = $(wildcard src/y/*.y src/y/lsp/*.y) src/y/std/fs.y src/y/std/net.y sr
 # Nothing is embedded in the compiler: std units and the runtime assembly are
 # compiled into the pack attached to ycc, so an edit to any of them rebuilds
 # every packed binary. cycc and a bootstrap generation read them from disk.
-STD_SRCS  = $(wildcard src/y/std/*.y) src/y/std/gui.font src/y/std/tui.unicode
+STD_SRCS  = $(wildcard src/y/std/*.y) src/y/std/gui.font src/y/std/tui.unicode \
+            $(wildcard src/y/std/ui/*.* src/y/std/ui/assets/*)
 ARCH_SRCS = $(wildcard src/y/arch/*.s)
 # The JavaScript host: concatenated into the pack's web.host entry,
 # so an edit under src/web rebuilds every packed binary.

@@ -24,8 +24,7 @@ $ ./ycc --dump=ir      docs/compiler/examples/04-function.y
 | `06-loop.y` | `ForRange`, a loop label and a back edge |
 | `07-array.y` | `ArrLit`, the `+=` lowering, and heap/region rules |
 | `08-record.y` | `RecLit`, field offsets and `Dot` |
-| `09-closure.y` | a captured binding and closure conversion; an escaping closure would need `--gc=auto` or a proved region |
+| `09-closure.y` | a captured binding and closure conversion; an escaping closure would need the collector or a proved region |
 | `10-union-match.y` | `Narrow`/`MatchEnd` and record-union layout |
 
-The programs use the default checked, no-collector mode; none of them repeats
-an allocation, so they do not need `--gc=auto`.
+None of the programs repeats an allocation, so none of them gets a collector.

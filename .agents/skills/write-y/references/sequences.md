@@ -33,7 +33,6 @@ println(squares.reduce(max, 0)) // 16
 ## Byte regex
 
 ```y
-// --gc=auto
 import std.regex;
 if let some(re) = regex.compile("id=(\\d+)") {
     for m in regex.find(re, "id=42 id=7") { println(regex.group(m, 1)!) }
