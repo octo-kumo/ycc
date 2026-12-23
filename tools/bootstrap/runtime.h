@@ -29,6 +29,39 @@ static inline ylong cg_unbox_long(const Yv *v) { return yv_long_value(v); }
 #define yv_l cg_unbox_long
 
 /* Both methods scan non-overlapping matches. A null replacement selects count. */
+static int cg_str_ws(unsigned char c) { return c == 32 || c == 9 || c == 10 || c == 13; }
+static Yv *cg_trim_start(Yv *s) {
+    size_t i = 0, n = s->u.s.n;
+    while (i < n && cg_str_ws((unsigned char)s->u.s.p[i])) ++i;
+    return i == 0 ? s : ys_n(s->u.s.p + i, n - i);
+}
+static Yv *cg_trim_end(Yv *s) {
+    size_t n = s->u.s.n;
+    while (n > 0 && cg_str_ws((unsigned char)s->u.s.p[n - 1])) --n;
+    return n == s->u.s.n ? s : ys_n(s->u.s.p, n);
+}
+static Yv *cg_str_case(Yv *s, unsigned char lo, unsigned char hi, int delta) {
+    size_t n = s->u.s.n;
+    Yv *out = ys_n(s->u.s.p, n);
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)out->u.s.p[i];
+        if (c >= lo && c <= hi) out->u.s.p[i] = (char)(c + delta);
+    }
+    return out;
+}
+static Yv *cg_str_repeat(Yv *s, Yv *count) {
+    ylong n = yv_l(count);
+    size_t m = s->u.s.n;
+    if (n <= 0 || m == 0) return ys("");
+    if ((uint64_t)n > (SIZE_MAX - 1) / m) exit(1);
+    size_t total = (size_t)n * m;
+    char *buf = malloc(total + 1);
+    if (!buf) exit(1);
+    for (ylong i = 0; i < n; ++i) memcpy(buf + (size_t)i * m, s->u.s.p, m);
+    Yv *out = ys_n(buf, total);
+    free(buf);
+    return out;
+}
 static Yv *cg_matches(Yv *s, Yv *pat, Yv *replacement) {
     size_t n = s->u.s.n, m = pat->u.s.n, start = 0, count = 0;
     if (!m || m > n) return replacement ? s : yv_long(0);
@@ -95,6 +128,41 @@ static Yv *cg_u64_str(Yv *v) {
 static Yv *cg_u64_divmod(uint64_t x, uint64_t y, int remainder) {
     if (!y) exit(1);
     return yv_long((ylong)(remainder ? x % y : x / y));
+}
+
+static Yv *cg_num_min(Yv *a, Yv *b) { return yv_l(a) < yv_l(b) ? a : b; }
+static Yv *cg_num_max(Yv *a, Yv *b) { return yv_l(a) > yv_l(b) ? a : b; }
+static Yv *cg_num_abs(Yv *x) { ylong v = yv_l(x); return v < 0 ? yv_long((ylong)(0 - (uint64_t)v)) : x; }
+static Yv *cg_num_clamp(Yv *x, Yv *lo, Yv *hi) {
+    ylong v = yv_l(x), l = yv_l(lo), h = yv_l(hi);
+    return v < l ? lo : v > h ? hi : x;
+}
+static Yv *cg_num_umin(Yv *a, Yv *b) { return (uint64_t)yv_l(a) < (uint64_t)yv_l(b) ? a : b; }
+static Yv *cg_num_umax(Yv *a, Yv *b) { return (uint64_t)yv_l(a) > (uint64_t)yv_l(b) ? a : b; }
+static Yv *cg_num_uclamp(Yv *x, Yv *lo, Yv *hi) {
+    uint64_t v = (uint64_t)yv_l(x), l = (uint64_t)yv_l(lo), h = (uint64_t)yv_l(hi);
+    return v < l ? lo : v > h ? hi : x;
+}
+static Yv *cg_num_fmin(Yv *a, Yv *b) {
+    double x = yv_f(a), y = yv_f(b);
+    if (x != x) return b;
+    if (y != y) return a;
+    if (x < y) return a;
+    if (y < x) return b;
+    return signbit(x) ? a : b;
+}
+static Yv *cg_num_fmax(Yv *a, Yv *b) {
+    double x = yv_f(a), y = yv_f(b);
+    if (x != x) return b;
+    if (y != y) return a;
+    if (x > y) return a;
+    if (y > x) return b;
+    return signbit(x) ? b : a;
+}
+static Yv *cg_num_fabs(Yv *x) { double v = yv_f(x); return v <= 0.0 ? yv_float(0.0 - v) : x; }
+static Yv *cg_num_fclamp(Yv *x, Yv *lo, Yv *hi) {
+    double v = yv_f(x), l = yv_f(lo), h = yv_f(hi);
+    return v < l ? lo : v > h ? hi : x;
 }
 
 /* Widths are signed as in rt.y: -16 is i16, 16 is u16, 0 is float.
@@ -533,16 +601,17 @@ static Yv *cg_syscall(size_t n,Yv **args) {
     for(CgBuffer *p=cg_buffers;p;p=p->next)cg_buffer_copy(p,1);
     return yv_long((ylong)r);
 }
-/* Modes: foreach, some, all, map, filter. Re-read length after callbacks. */
+/* Modes: foreach, some, all, map, filter, find. Re-read length after callbacks. */
 static Yv *cg_iter(Yv *array,Yv *callback,int mode) {
     CgClosure *f=(CgClosure *)(intptr_t)yv_l(callback);
-    Yv *out=mode>=3?yav(0):yv_none();
+    Yv *out=(mode==3 || mode==4)?yav(0):yv_none();
     for(ylong i=0;i<yv_len(array);++i) {
         Yv *value=cg_index(array,yv_long(i));
         Yv *args[2]={value,yv_long(i)};
         Yv *r=cg_call(callback,f->arity,args);
         if(mode==1 && yv_truth(r))return yv_bool(1);
         if(mode==2 && !yv_truth(r))return yv_bool(0);
+        if(mode==5 && yv_truth(r))return value;
         if(mode==3 || (mode==4 && yv_truth(r)))ya_push(out,mode==3?r:value);
     }
     return mode==1 || mode==2 ? yv_bool(mode==2) : out;

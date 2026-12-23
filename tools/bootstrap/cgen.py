@@ -156,8 +156,25 @@ class Generator:
                if any(p in self.captured for p in node['params']) else 'CgEnv *env=f->env;')
         native = {'y_host_machine': 'yv_long(cg_host_machine())',
                   'y_bytes_zero': 'ya_bytes_zero(yv_l(args[0]))',
-                  'y_copy_fwd': 'cg_copy_fwd(args[0],args[1],args[2])'}
-        body = native.get(node.get('label')) or self.expr(node['body'])
+                  'y_copy_fwd': 'cg_copy_fwd(args[0],args[1],args[2])',
+                  'y_num_min': 'cg_num_min(args[0],args[1])',
+                  'y_num_max': 'cg_num_max(args[0],args[1])',
+                  'y_num_abs': 'cg_num_abs(args[0])',
+                  'y_num_clamp': 'cg_num_clamp(args[0],args[1],args[2])',
+                  'y_num_umin': 'cg_num_umin(args[0],args[1])',
+                  'y_num_umax': 'cg_num_umax(args[0],args[1])',
+                  'y_num_uclamp': 'cg_num_uclamp(args[0],args[1],args[2])',
+                  'y_num_fmin': 'cg_num_fmin(args[0],args[1])',
+                  'y_num_fmax': 'cg_num_fmax(args[0],args[1])',
+                  'y_num_fabs': 'cg_num_fabs(args[0])',
+                  'y_num_fclamp': 'cg_num_fclamp(args[0],args[1],args[2])'}
+        label = node.get('label')
+        if label:
+            if label not in native:
+                raise ValueError('unsupported native label: ' + label)
+            body = native[label]
+        else:
+            body = self.expr(node['body'])
         self.functions[index] = (f'static Yv *{name}(Yv *closure,size_t argc,Yv **args) {{'
             f'if(argc!={len(node["params"])}){{fputs("bootstrap: argument count\\n",stderr);exit(1);}}'
             'CgClosure *f=(CgClosure *)(intptr_t)yv_l(closure);' + env + params
@@ -387,8 +404,12 @@ class Generator:
             if kind(obj)=='id' and obj['v'] in {'fs','io','env','process'}:
                 name=obj['v']+'.'+key
             else:
-                methods={'contains':'yv_bool(yv_tag({0})==Y_STR?ys_index_of({0},{1})>=0:yv_l(cg_find({0},{1}))>=0)','index':'cg_find({0},{1})','pop':'cg_pop({0})','some':'cg_iter({0},{1},1)','all':'cg_iter({0},{1},2)','map':'cg_iter({0},{1},3)','filter':'cg_iter({0},{1},4)','sort':'cg_sort({0},{1},0)','sorted':'cg_sort({0},{1},1)','reduce':'cg_reduce({0},{1},{2})','foreach':'cg_iter({0},{1},0)','split':'ys_split({0},{1})',
-                         'join':'ys_join({0},{1})','trim':'ys_trim({0})',
+                methods={'contains':'yv_bool(yv_tag({0})==Y_STR?ys_index_of({0},{1})>=0:yv_l(cg_find({0},{1}))>=0)','index':'cg_find({0},{1})','pop':'cg_pop({0})','some':'cg_iter({0},{1},1)','all':'cg_iter({0},{1},2)','map':'cg_iter({0},{1},3)','filter':'cg_iter({0},{1},4)','find':'cg_iter({0},{1},5)','sort':'cg_sort({0},{1},0)','sorted':'cg_sort({0},{1},1)','reduce':'cg_reduce({0},{1},{2})','foreach':'cg_iter({0},{1},0)','split':'ys_split({0},{1})',
+                         'join':'ys_join({0},{1})','trim':'ys_trim({0})','strip':'ys_trim({0})',
+                         'trim_start':'cg_trim_start({0})','lstrip':'cg_trim_start({0})',
+                         'trim_end':'cg_trim_end({0})','rstrip':'cg_trim_end({0})',
+                         'lower':'cg_str_case({0},65,90,32)','upper':'cg_str_case({0},97,122,-32)',
+                         'repeat':'cg_str_repeat({0},{1})',
                          'count':'cg_matches({0},{1},NULL)',
                          'replace':'cg_matches({0},{1},{2})',
                          'starts_with':'yv_bool(ys_starts_with({0},{1}))',

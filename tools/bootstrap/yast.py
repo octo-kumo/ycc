@@ -146,6 +146,7 @@ def exporter_source():
              'cu = result.checked;',
              'let errors = result.errors;',
              'if (len(errors) > 0) { foreach (e in errors) { eprint(e.msg); }; exit(1); };',
+             'if (len(checked.builtin_definitions()) > 0) { tree.stmts = checked.builtin_definitions() + tree.stmts; };',
              'let root: Node = tree;',
              'print(dump_Node(root));']
     # lexer is imported explicitly: parser's path import only supplies types.
@@ -208,7 +209,9 @@ def link_module(compiler, tree, scratch, module, names):
         # heap$ and region$, which the C emitter recognizes by their spelling.
         return exported.get(name, module + '$' + name) if name.rpartition('$')[2].isdigit() else name
 
-    linked = [node for name, node in definitions.items() if name in selected]
+    existing = {node['name'] for node in tree['stmts'] if node.get('tag') == 'decl'}
+    linked = [node for name, node in definitions.items()
+              if name in selected and own_name(name) not in existing]
     for node in walk_ast(linked):
         tag = node.get('tag')
         if tag == 'id':

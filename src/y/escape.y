@@ -366,13 +366,13 @@ def cast_alloc(dst: Type, src: Type) -> bool {
     false
 };
 
-// The lifetime and heap reports have the checker's position index. The
-// region walk below runs without it too, so it obtains the source via ety.
-def conversion_alloc(n: Narrow) -> bool {
+// The lifetime and heap reports pass their own CheckedUnit so they do not
+// depend on escape.y's module-level ex_cu.
+def conversion_alloc(cu: CheckedUnit, n: Narrow) -> bool {
     if (n.k == K.convert) { return true; };
     let dst = types.unfold(n.typ);
     if (plain(dst)) { return false; };
-    cast_alloc(dst, types.unfold(facts.checked_type(ex_cu, n.e)))
+    cast_alloc(dst, types.unfold(facts.checked_type(cu, n.e)))
 };
 
 def ev_conversion(es: ESt, n: Narrow) -> long {
@@ -1471,6 +1471,15 @@ def auto_loops(node: Node) -> void {
 // (fx_decode), `tops` the names of its top-level defs. Returns the errors of
 // its explicit regions; when `auto` is on, the loop bodies that qualify are
 // wrapped in place; esc_exports then gives the top-level defs' summaries.
+def esc_find_caps(stmts: [Node]) -> void {
+    ex_caps = {};
+    let owner: {str => long} = {};
+    for s in stmts {
+        // a top-level `let` is a static cell, closure or not
+        if s.k == K.decl { find_caps((s as Decl).v, 0, owner) } else { find_caps(s, 0, owner) }
+    }
+};
+
 def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnames: [str], xfx: [str], auto: bool) -> [Diag] {
     ex_ix = parser.nameix_new(256);
     ex_fx = [];
@@ -1500,12 +1509,7 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
         ex_fx += if (len(func.label) > 0) { fx_ndef(func.label) } else { fx_new() };
         i++;
     };
-    ex_caps = {};
-    let owner: {str => long} = {};
-    for s in stmts {
-        // a top-level `let` is a static cell, closure or not
-        if s.k == K.decl { find_caps((s as Decl).v, 0, owner) } else { find_caps(s, 0, owner) }
-    }
+    esc_find_caps(stmts);
     summarise();
     i = 0;
     while (ex_has_region && i < len(stmts)) {
@@ -1687,4 +1691,4 @@ def frame_locals(body: Node, captured: [str]) -> {str => bool} {
     candidates
 }
 
-export { esc_captured, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };
+export { esc_captured, esc_find_caps, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };

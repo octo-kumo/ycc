@@ -234,7 +234,7 @@ def life_walk(st: LifeSt, node: Node) -> void {
             life_alloc(st, node, "this allocation");
         } else if (k == K.cast || k == K.convert) {
             let conv = node as Narrow;
-            if (escape.conversion_alloc(conv)) { life_alloc(st, node, "this conversion"); };
+            if (escape.conversion_alloc(st.cu, conv)) { life_alloc(st, node, "this conversion"); };
         } else if (k == K.bin || k == K.un) {
             if (k == K.un) {
                 let u = node as Un;

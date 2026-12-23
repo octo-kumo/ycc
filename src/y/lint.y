@@ -4230,7 +4230,7 @@ def heap_walk(hs: HeapSt, node: Node) -> void {
     } else if (k == K.cast || k == K.convert) {
         let conv = node as Narrow;
         heap_walk(hs, conv.e);
-        if (escape.conversion_alloc(conv)) { heap_site(hs, "this conversion", node); };
+        if (escape.conversion_alloc(hs.cu, conv)) { heap_site(hs, "this conversion", node); };
     } else if (k == K.slice) {
         heap_site(hs, "this slice", node);
         node_each_child(node, (child: Node) => heap_walk(hs, child));

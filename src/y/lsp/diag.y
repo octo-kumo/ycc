@@ -10,6 +10,7 @@ import tags from "../tags.y";
 import lexer from "../lexer.y";
 import types from "../types.y";
 import facts from "../checked.y";
+import escape from "../escape.y";
 import lifetime from "../lifetime.y";
 import rename from "../rename.y";
 import lint from "../lint.y";
@@ -512,7 +513,9 @@ def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCach
                     xnames += xt.ext[xi].name;
                     xfx += if (xi < len(xt.fx)) { xt.fx[xi] } else { "" };
                 };
-                let _ = lifetime.life_analyze(checked.checked, nr.origin, ast3.stmts, xnames, xfx, xt.init_fx, false, true, true);
+                let life_stmts = if len(types.builtin_definitions()) > 0 { types.builtin_definitions() + ast3.stmts } else { ast3.stmts };
+                escape.esc_find_caps(life_stmts);
+                let _ = lifetime.life_analyze(checked.checked, nr.origin, life_stmts, xnames, xfx, xt.init_fx, false, true, true);
                 foreach (pr in lifetime.life_fn_promises()) {
                     promises[pr.line] = pr.eff;
                 };
