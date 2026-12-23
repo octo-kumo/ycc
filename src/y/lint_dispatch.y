@@ -4,7 +4,7 @@
         "id|leaf: Leaf|lint_id(st, leaf, used)",
         "bin|bin: Bin|lint_bin(st, bin, used)",
         "decl|decl: Decl|lint_decl(st, decl)",
-        "block|block: Block|lint_stmts(st, block.stmts, used, false)",
+        "block|block: Block|lint_block(st, block, used)",
         "kw_if|branch: If|lint_if(st, branch, used)",
         "assign|assign: Assign|lint_assign(st, assign)",
         "opassign|opassign: OpAssign|lint_opassign(st, opassign, used)",

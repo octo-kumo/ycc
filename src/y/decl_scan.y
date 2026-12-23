@@ -31,7 +31,8 @@ def scan_decl_end(ts: [Tok], start: long, kind: str, header: bool = false) -> lo
         if ((fn || alias) && depth == 0 && t.t == K.op) {
             // A record in Box<{ x: T }> is neither a body nor the end of
             // the alias. The lexer can combine closing angles and '='.
-            if (t.v == "<") { angles++; }
+            // `def (a: T) < (b: T)` defines an operator.
+            if (t.v == "<" && !(ts[i - 1].t == K.punct && ts[i - 1].v == ")") && ts[i - 1].v != "def") { angles++; }
             else if (angles > 0) {
                 let j = 0;
                 while (j < len(t.v) && t.v[j] == '>') { angles--; j++; };

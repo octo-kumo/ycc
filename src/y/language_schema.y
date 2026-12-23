@@ -1,6 +1,7 @@
 // Shared compiler/editor vocabulary. Contextual words remain identifier tokens.
 const RESERVED_WORDS = ["let", "const", "def", "ndef", "if", "else", "while", "for", "foreach", "in", "return", "true", "false", "break", "continue", "defer", "try"];
-const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "convert"];
+const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "noalloc", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert"];
+const PROMISE_WORDS = ["noalloc"];
 
 type StringMethodSpec = { names: str, fn: str, params: [str], required: long, result: str, default: str, last: bool };
 const STRING_METHODS: [StringMethodSpec] = [
@@ -36,6 +37,6 @@ const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", 
     "last_index_of", "join", "split", "clock_us",
     "time_us", "sleep", "heap_used", "keys", "spawn", "fork", "wait_pid",
     "mutex", "sem", "lock", "try_lock", "post", "wait", "wait_for", "exit", "argv", "range", "typeof", "bytes",
-    "from_bytes", "ptr_addr", "ptr_from", "os_call", "jmp_at", "self", "none", "#fmt"];
+    "from_bytes", "ptr_addr", "ptr_from", "os_call", "jmp_at", "self", "none", "#fmt", "#put", "#type_of"];
 
-export { INTRINSICS, RESERVED_WORDS, CONTEXTUAL_WORDS, STRING_METHODS, StringMethodSpec };
+export { INTRINSICS, RESERVED_WORDS, CONTEXTUAL_WORDS, PROMISE_WORDS, STRING_METHODS, StringMethodSpec };

@@ -1,0 +1,10 @@
+{"Add":{"l":{"Num":{"v":3}},"r":{"Neg":{"e":{"Add":{"l":"Nil","r":{"Num":{"v":1}}}}}}}}2
+2
+$.Add.r.Neg.e.Num.v: expected long
+$.Add.r.Neg.e: expected {"Num": ...}, {"Add": ...}, {"Neg": ...} or "Nil"
+{"name":"r","kids":[{"name":"a","kids":[]},{"name":"b","kids":[{"name":"c","kids":[]}]}]}
+true
+{"b":{"a":{"b":null,"n":2},"m":{}},"n":1}
+{"b":{"a":{"b":null,"n":2},"m":{}},"n":1}
+{"c":"Red","d":["Blue","Red"],"e":{"x":{"Num":{"v":2}}}}
+499500

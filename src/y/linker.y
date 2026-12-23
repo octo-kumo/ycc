@@ -1013,6 +1013,7 @@ def prune_bodies(labels: [str], refs: [[str]], extra_roots: [str]) -> { refs: [s
     { refs: outrefs, keep: keep }
 };
 
+const UNIT_FORM = "unit ";
 def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str], dup_old: [str], dup_new: [str] } {
     let m = asm.labmap_new(len(refs) * 2 + 64);
     refs.foreach((e) => {
@@ -1048,9 +1049,11 @@ def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str
             let added = tyset_add(lbl, form);
             if (added < 0) { ty_collision(lbl, form); };
             if (added > 0 && asm.labmap_get(m, lbl).sec > 0) {
-                // a descriptor's address is its type's tag: one byte
-                // makes it an address of its own
-                pieces += lbl + ":\n.zero 1\n";
+                // A descriptor's address is its type's tag: one byte
+                // makes it an address of its own. Eight zero bytes come first
+                // where the type is an enum case without fields: the address
+                // after them is its value (native.y gen_unit), which has no tag.
+                pieces += lbl + ":\n.zero " + (form.starts_with(UNIT_FORM) ? "9" : "1") + "\n";
             }
         };
     };

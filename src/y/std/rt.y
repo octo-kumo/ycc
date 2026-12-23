@@ -289,6 +289,25 @@ def y_str_tofloat(s: str) -> float? {
     if (neg) { some(-x) } else { some(x) }
 };
 
+// What a quote inserts into a literal of its code (types.y typeof_put): s with
+// the escapes that keep it text there, and with `{` and `}` doubled in an f-string.
+def y_code_text(s: str, braces: long) -> str {
+    let out = "";
+    for i in 0..len(s) {
+        let c = s[i] as long;
+        if (c == 34 || c == 39 || c == 92) { out += "\\" + s[i:i + 1]; }
+        else if (c == 10) { out += "\\n"; }
+        else if (c == 9) { out += "\\t"; }
+        else if (c < 32 || c == 127) {
+            let low = c & 15;
+            out += "\\x" + chr(48 + (c >> 4)) + chr(low < 10 ? 48 + low : 87 + low);
+        }
+        else if (braces != 0 && (c == 123 || c == 125)) { out += s[i:i + 1] + s[i:i + 1]; }
+        else { out += s[i:i + 1]; };
+    };
+    out
+};
+
 ndef trunc_to_long(x: float) -> long = "y_to_int";
 ndef y_long_trap() -> long = "y_int_trap";
 ndef y_float_bits(x: float) -> long = "y_fbits";

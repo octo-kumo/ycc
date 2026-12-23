@@ -213,6 +213,14 @@ def is_guard_word(w: str) -> bool {
 }
 
 // The symbols of a document, outermost first.
+const K_ENUM = 10;
+const K_CASE = 22;
+def name_entry(d: SrcDoc, s: Span, kind: long) -> SymEntry {
+    let name = d.src[s.off:s.end];
+    let a = pos.doc_to_lsp(d, s.line, s.col);
+    { name, detail: "", kind, line: a.line, ch: a.character, end_line: a.line, end_ch: a.character + len(name), sel_line: a.line, sel_ch: a.character, children: [] }
+}
+
 def symbols(d: SrcDoc) -> [SymEntry] {
     let src = d.src;
     let out: [SymEntry] = [];
@@ -257,7 +265,7 @@ def symbols(d: SrcDoc) -> [SymEntry] {
                 let nm = "";
                 let mi = scope.method_name_span(sps, src, i);
                 let name_i = if (mi >= 0) { mi } else { i + 1 };
-                if (name_i < len(sps) && sps[name_i].kind == scan.K_ident) {
+                if (name_i < len(sps) && (sps[name_i].kind == scan.K_ident || scope.operator_span(sps, src, name_i))) {
                     nm = src[sps[name_i].off:sps[name_i].end];
                 }
                 if (nm != "") {
@@ -289,6 +297,15 @@ def symbols(d: SrcDoc) -> [SymEntry] {
                     };
                 };
                 i = imp.next;
+            } else if ((w == "const" || w == "let" && guard == 0) && len(scope.pattern_names(sps, src, i + 1)) > 0) {
+                let bound = scope.pattern_names(sps, src, i + 1);
+                for n in bound { add_child(out, open, name_entry(d, sps[n], w == "const" ? K_CONSTANT : K_VARIABLE)) }
+                i = bound[len(bound) - 1] + 1;
+            } else if w == "enum" && i + 1 < len(sps) && sps[i + 1].kind == scan.K_ident {
+                let one = name_entry(d, sps[i + 1], K_ENUM);
+                for n in scope.case_names(sps, src, i + 1) { one.children += name_entry(d, sps[n], K_CASE) }
+                add_child(out, open, one);
+                i = i + 2;
             } else if (w == "const" || w == "type" || w == "export"
                 || (w == "let" && guard == 0)) {
                 let name_i = i + 1;

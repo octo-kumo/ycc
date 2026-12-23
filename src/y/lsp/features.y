@@ -37,41 +37,6 @@ def semantic_class(kind: long) -> long {
     else { 0 }
 }
 
-// The normal editor scanner keeps a whole f-string as one span for
-// formatting and scope indexing. Expose only the embedded expressions to
-// semantic highlighting. The lexer separates format specs and doubled braces.
-def field_spans(text: str, spans: [Span]) -> [Span] {
-    let out: [Span] = [];
-    let start = 0;
-    for i in 0..len(spans) {
-        let s = spans[i];
-        if s.kind != scan.K_fstring { continue }
-        out += spans[start:i + 1];
-        start = i + 1;
-        let fields = lexer.fstr_walk(text, s.off + 1).fields;
-        let line = s.line;
-        let col = s.col;
-        let at = s.off;
-        let j = 0;
-        while j < len(fields) {
-            let lo = fields[j];
-            while at < lo {
-                if text[at] == '\n' { line++; col = 1 } else { col++ }
-                at++
-            }
-            let expr = text[lo:fields[j + 1]];
-            for token in self(expr, scan.scan(expr)) {
-                out += { ...token, off: lo + token.off, end: lo + token.end,
-                    line: line + token.line - 1, col: token.line == 1 ? col + token.col - 1 : token.col }
-            }
-            j += 4
-        }
-    }
-    if start == 0 { return spans }
-    out += spans[start:];
-    out
-}
-
 def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
     let data: [json.Val] = [];
     let opened = feature_doc(st, p);
@@ -87,7 +52,7 @@ def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
     let selection = request_range(p);
     let last_line = 0;
     let last_ch = 0;
-    let spans = field_spans(d.text, serve.doc_spans(d));
+    let spans = scan.field_spans(d.text, serve.doc_spans(d));
     for i in 0..len(spans) {
         let s = spans[i];
         if s.kind != scan.K_ident { continue }
@@ -153,6 +118,61 @@ def annotation_items(st: State, d: Doc, selection: RequestRange, actions: bool) 
     let src = pos.doc_of(d.text);
     let spans = serve.doc_spans(d);
     for decl in serve.doc_scope(d).decls {
+        if (decl.kind == scope.D_DEF || decl.kind == scope.D_METHOD) {
+            let sl = xref.indexed_line(prepared!.mine, decl.line + 1);
+            let eff = prepared!.promises[sl] ?? 0;
+            if (eff == 0) { continue; };
+            let open_i = -1;
+            let j = decl.order + 1;
+            while (j < len(spans) && j < decl.order + 60) {
+                let txt = d.text[spans[j].off:spans[j].end];
+                if (spans[j].kind == scan.K_punct && txt == "(") { open_i = j; break; }
+                else if (spans[j].kind == scan.K_punct && txt == "{") { break; };
+                j++;
+            };
+            if (open_i < 0) { continue; };
+            let close_i = -1;
+            let pd = 0;
+            let k = open_i;
+            while (k < len(spans)) {
+                let txt = d.text[spans[k].off:spans[k].end];
+                if (spans[k].kind == scan.K_punct && txt == "(") { pd++; }
+                else if (spans[k].kind == scan.K_punct && txt == ")") {
+                    pd--;
+                    if (pd == 0) { close_i = k; break; };
+                };
+                k++;
+            };
+            if (close_i < 0) { continue; };
+            let have = 0;
+            let r = close_i + 1;
+            while (r < len(spans) && r < close_i + 12) {
+                let txt = d.text[spans[r].off:spans[r].end];
+                if (spans[r].kind == scan.K_punct && (txt == "{" || txt == ";")) { break; }
+                else if (spans[r].kind == scan.K_operator && txt == "->") { break; }
+                else { have = have | parser.promise_bit(txt); };
+                r++;
+            };
+            let missing_bits = eff & ~have;
+            if (missing_bits == 0) { continue; };
+            let missing = parser.promise_words(missing_bits);
+            let ctok = spans[close_i];
+            let cline = ctok.line - 1;
+            let cch = pos.doc_u16(src, ctok.line, ctok.end - src.starts[ctok.line - 1]);
+            let ckey = scope.pos_key(cline, cch);
+            let hint = " " + missing;
+            if actions {
+                let start = scope.pos_key(decl.line, decl.ch);
+                if ckey < selection.first || start > selection.last { continue }
+                let edit = single_edit(d.uri, name_range(cline, cch, 0), hint);
+                let title = "Add '" + missing + "' to '" + decl.name + "'";
+                out += json{"title": title, "kind": "refactor.rewrite", "edit": edit}
+            } else {
+                if ckey < selection.first || ckey >= selection.last { continue }
+                out += json{"position": serve.lsp_pos(cline, cch), "label": hint, "kind": 1}
+            };
+            continue;
+        };
         if !(decl.kind in [scope.D_LET, scope.D_CONST, scope.D_PARAM]) || decl.name == "_" { continue }
         let i = decl.order;
         if i + 1 >= len(spans) { continue }

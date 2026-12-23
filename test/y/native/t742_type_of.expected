@@ -1,0 +1,39 @@
+Point:record
+  x long:int
+  y? float?:option(float:float)
+Shape:union(Point:record,long:int)
+Id:int
+Box<Box<long>>:record
+  v Box<long>:record
+  more [Box<long>]:array(Box<long>:record)
+Tree:record
+  kids [Tree]:array(Tree:record)
+  at Point:record
+Node:enum
+  line? long:int
+  case Id line?:long v:str
+  case Break line?:long
+  case Bin line?:long l:Node r:Node
+Hdr:packed
+  size u32be:int
+  tag byte:int
+{str => [Point?]}:map(str:str,[Point?]:array(Point?:option(Point:record)))
+(long, byte) -> str:function(long:int,byte:int,str:str)
+(long, str):tuple(long:int,str:str)
+Node.Id:record
+  line? long:int
+  v str:str
+{ a: long, b: { c: bool } }:record
+  a long:int
+  b { c: bool }:record
+[byte; 4]:array(byte:int)
+reflect.Type:record
+  name str:str
+  kind str:str
+  of [reflect.Type]:array(reflect.Type:record)
+  fields [reflect.Field]:array(reflect.Field:record)
+  cases [reflect.Case]:array(reflect.Case:record)
+long:int
+[long] str? (long, float)
+Box<str>2
+true

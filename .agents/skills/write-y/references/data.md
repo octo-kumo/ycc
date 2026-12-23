@@ -11,14 +11,14 @@ match json.parse("{\"name\":\"Ada\"}", 4096) {
     json.Failure {error} => eprint(f"{error.start} {error.message}\n"),
     json.Document doc => {
         match json.decode<User>(doc.value) {
-            Ok<User> {value} => println(value.name),
-            Err<json.DecodeError> {error} => eprint(f"{error.path} expected {error.expected}\n")
+            {value} => println(value.name),
+            {error} => eprint(f"{error.path} expected {error.expected}\n")
         }
     }
 }
 ```
 
-- Separate syntax errors (byte interval `[start,end)`) from schema errors. Decode exact Y records, arrays, string-key maps, options, str/bool/byte/long/float. Extra keys ignored, missing optional fields → none. `json.encode(x)` → Val, `json.stringify(x)` → str. Options encode as payload or null.
+- Separate syntax errors (byte interval `[start,end)`) from schema errors. Decode exact Y records, enums, arrays, maps keyed by strings or a field-less enum, options, str/bool/byte/long/float, including types that contain themselves. Extra keys ignored, missing optional fields → none. `json.encode(x)` → Val, `json.stringify(x)` → str. Options encode as payload or null.
 - Dynamic `let doc = json{name: "Ada", tags: [1, null], count: (n+1)};` or `json[...]` → Val. Keep the sigil adjacent. `doc.name`, `doc[key]`, `doc[0]` → Val?. Missing differs from present `json.is_null(v)`. `json.as_str(v)`, `as_long`, `as_float`, `as_bool`, `as_arr`, `as_obj` return options. `json.get_str(doc,key,default)` and `get_long` fall back.
 - `pretty(v,2,true)` sorts keys, `same(a,b)` compares trees. `checked_stringify(v)` → json.Text | json.Failure rejects malformed values.
 

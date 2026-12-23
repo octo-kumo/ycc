@@ -950,7 +950,8 @@ def fn_label_of(uid: long, name: str) -> str {
         base
     } else {
         let key = parser.method_key(name);
-        arch.arch_fn_label(uid, if (key == "") { name } else { key })
+        let word = parser.operator_word(key);
+        arch.arch_fn_label(uid, if (key == "") { name } else if (word != "") { "op_" + word } else { key })
     }
 };
 
@@ -1021,13 +1022,13 @@ def strip_ns(node: Node, imports: [str]) -> Node {
         let func = node as Func;
         // `ppos` through: stripping a namespace rewrites names and types, never
         // positions, and a parameter's position is where an editor points at it.
-        normnode({ eid: 0, k: K.func, params: func.params, ptypes: strip_type_list(func.ptypes, imports), ret: strip_type(func.ret, imports), body: strip_ns(func.body, imports), line: func.line, col: func.col, defs: func.defs, label: func.label, ppos: func.ppos, arrow: func.arrow })
+        normnode({ eid: 0, k: K.func, params: func.params, ptypes: strip_type_list(func.ptypes, imports), ret: strip_type(func.ret, imports), body: strip_ns(func.body, imports), line: func.line, col: func.col, defs: func.defs, label: func.label, ppos: func.ppos, arrow: func.arrow, eff: func.eff })
     } else if (k == K.cast || k == K.convert || k == K.convdef || k == K.rectest || k == K.narrow) {
         let n = node as Narrow;
         normnode({...n, e: strip_ns(n.e, imports), typ: strip_type(n.typ, imports)})
     } else if (k == K.matchend) {
-        let end = node as MatchEnd;
-        normnode({...end, e: strip_ns(end.e, imports), cover: strip_type_list(end.cover, imports)})
+        let end = node as Wrap;
+        normnode({...end, e: strip_ns(end.e, imports)})
     } else {
         node_map_children(node, (child: Node) => strip_ns(child, imports))
     }
@@ -2650,6 +2651,8 @@ def rectest_members(s: Type, t: Type) -> [Type] {
     let tk: long = t.k;
     if (tk == K.tpat) {
         types.pat_members(s, t)
+    } else if types.unfold(t).k == K.tunion {
+        types.union_parts(s).filter(m => types.union_member(t, m).k != K.tnone)
     } else {
         let out: [Type] = [];
         let m = types.union_member(s, t);
@@ -2668,10 +2671,7 @@ def gen_tag_in(st: EmitSt, ts: [Type]) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, -8, -1, insn.R_RCX, 64);
     let yes = next_loc(st);
     ts.foreach((e) => {
-        let dr = ty_desc(st, e);
-        st = dr.st;
-        st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
-        st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
+        st = gen_tag_cmp(st, e);
         st = emit_insn(st, insn.F_JE_L, yes, 0, 0, 0, 0, 0, 0);
     });
     st = emit_label(st, rno);
@@ -3939,10 +3939,7 @@ def gen_cast_check(st: EmitSt, ts: [Type]) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, -8, -1, insn.R_RCX, 64);
     let last = len(ts) - 1;
     ts.foreach((e, ti) => {
-        let dr = ty_desc(st, e);
-        st = dr.st;
-        st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
-        st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
+        st = gen_tag_cmp(st, e);
         if (ti == last) {
             st = emit_insn(st, insn.F_JNE_L, lbl_new("y_cast_trap"), 0, 0, 0, 0, 0, 0);
         } else {
@@ -3960,7 +3957,7 @@ def gen_cast_check(st: EmitSt, ts: [Type]) -> EmitSt {
 def cur_fn_type(st: EmitSt) -> FuncTy {
     let env = st.env;
     let i = len(env) - 1;
-    let ft: FuncTy = { k: K.tfunc, args: [], ret: { k: K.tunk } };
+    let ft: FuncTy = { k: K.tfunc, args: [], ret: { k: K.tunk }, eff: 0 };
     let looking = true;
     while (looking && i >= 0) {
         let e = env[i];
@@ -4214,8 +4211,10 @@ def gen_opt_str_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
 // compile time). Stack layout while building: [record][accumulator], the
 // record pushed first (8(%rsp)), the accumulator on top (0(%rsp)).
 def gen_rec_str_rax(st: EmitSt, t: Type, lay: [str], path: [Type]) -> EmitSt {
+    if types.is_unit(t) { return gen_str_const(st, types.case_name(t)) }
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = gen_str_const(st, "{");
+    // a case of an enum says which
+    st = gen_str_const(st, types.of_enum(t) ? types.case_name(t) + " {" : "{");
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
     let rec = t as TRec;
     let fs: [Field] = rec.fields;
@@ -5133,73 +5132,26 @@ def ty_sig_init() -> void {
     ty_sig_bkts = bkts;
 };
 
-// The canonical form of record type rt (types.y tcanon). A record type
-// spelled out that equals a recursive alias (alias_of) takes the alias's
-// form.
-def ty_form(rt: Type) -> str {
-    let rk: long = rt.k;
-    if (rk == K.trec) {
-        let al = alias_of(rt);
-        if (al.k == K.tref) { types.tcanon(al) } else { types.tcanon(rt) }
-    } else {
-        types.tcanon(rt)
-    }
-};
+// The canonical form of record type rt (types.y tcanon). A type spelled out
+// that equals a recursive alias takes the alias's form.
+def ty_form(rt: Type) -> str { types.tcanon_shared(rt, refs_in(rt)) };
 
-def alias_of(t: Type) -> Type {
-    let trec = t as TRec;
-    let names = join(types.rec_names(trec.fields), ",");
-    let seen: [str] = [];
-    let todo: [Type] = [];
-    todo += t;
-    let found: Type = { k: K.tnone };
-    let looking = true;
+// The recursive aliases a type reaches.
+def refs_in(t: Type) -> [TRef] {
+    let found: [TRef] = [];
+    let seen: {str => bool} = {};
+    let todo: [Type] = [t];
     let i = 0;
-    while (looking && i < len(todo)) {
+    while (i < len(todo)) {
         let x = todo[i];
-        let k: long = x.k;
-        if (k == K.tref) {
-            let ref = x as TRef;
-            let tmp: str = ref.tmp;
-            let met = false;
-            foreach (s in seen) { if (s == tmp) { met = true; }; };
-            if (!met) {
-                seen += tmp;
-                let u = types.unfold(x);
-                if (u.k == K.trec) {
-                    let urec = u as TRec;
-                    if (join(types.rec_names(urec.fields), ",") == names && types.teq(t, x)) {
-                        found = x;
-                        looking = false;
-                    };
-                };
-                todo += u;
-            };
-        } else if (k == K.trec) {
-            let r = x as TRec;
-            foreach (f in r.fields) { todo += f.typ; };
-        } else if (k == K.tunion) {
-            let u = x as TList;
-            foreach (m in u.ts) { todo += m; };
-        } else if (k == K.tfunc) {
-            let ftype = x as TFunc;
-            foreach (a in ftype.args) { todo += a; };
-            todo += ftype.ret;
-        } else if (k == K.tmap) {
-            let m = x as TMap;
-            todo += m.key;
-            todo += m.of;
-        } else if (k == K.tptr) {
-            let p = x as TPtr;
-            todo += p.to;
-        } else if (k == K.tarrfix) {
-            let a = x as TFix;
-            todo += a.of;
-        } else if (k == K.tarr || k == K.topt) {
-            let a = x as TOf;
-            todo += a.of;
-        };
         i++;
+        if (x.k == K.tref) {
+            let ref = x as TRef;
+            if (ref.tmp in seen) { continue; };
+            seen[ref.tmp] = true;
+            found += ref;
+            todo += ref.to;
+        } else { type_map_children(x, (child: Type) => { todo += child; child }); };
     };
     found
 };
@@ -5225,7 +5177,7 @@ def ty_desc(st: EmitSt, rt: Type) -> StLbl {
         if (known < 0 && ty_sig_keys[ix] == sig) { known = ty_sig_ids[ix]; };
     };
     if (known >= 0) { return { st: st, label: known }; };
-    let form = ty_form(rt);
+    let form = (types.is_unit(rt) ? "unit " : "") + ty_form(rt);
     let lbl = "ytt_" + hex16(fnv64(form));
     let id = lbl_new(lbl);
     ty_sig_keys += sig;
@@ -5319,7 +5271,24 @@ def rec_lit_type(lt: Type, want: Type) -> Type {
     } else { lt }
 };
 
+// The value of a case without fields: a fixed address, 8 past its type's
+// descriptor. The 8 zero bytes before it read as no tag (linker.y rodata_intern).
+def gen_unit(st: EmitSt, t: Type, reg: long) -> EmitSt {
+    let dr = ty_desc(st, t);
+    st = emit_insn(dr.st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, reg, 64);
+    emit_insn(st, insn.F_ADD_I_R, 8, reg, 64, 0, 0, 0, 0)
+}
+
+// Compare the union value in %rax, whose tag is in %rcx, with member t.
+def gen_tag_cmp(st: EmitSt, t: Type) -> EmitSt {
+    if types.is_unit(t) { return emit_insn(gen_unit(st, t, insn.R_RDX), insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RAX, 64, 0, 0, 0) }
+    let dr = ty_desc(st, t);
+    st = emit_insn(dr.st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
+    emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0)
+}
+
 def gen_reclit(st: EmitSt, node: RecLit, want: Type, local: bool = false) -> EmitSt {
+    if types.is_unit(want) { return gen_unit(st, want, insn.R_RAX) }
     let mvals: [Node] = node.vals;
     let mkeys: [str] = node.keys;
     let nent = len(mvals);
@@ -5348,7 +5317,7 @@ def gen_reclit(st: EmitSt, node: RecLit, want: Type, local: bool = false) -> Emi
         };
     };
     let rt: Type = types.lit_target(node, want);
-    if (want.k == K.trec && types.nominal(want) != "") { rt = want; };
+    if types.unfold(want).k == K.trec && types.nominal(types.unfold(want)) != "" { rt = want }
     if (rt.k == K.tnone) { rt = rec_lit_type(infer(st, node), want); }
     let rtu: Type = types.unfold(rt);
     // the declared type's optional fields the literal leaves out have their
@@ -6908,7 +6877,7 @@ def gen_dot(st: EmitSt, node: Dot) -> EmitSt {
     if (dobj.k == K.narrow) {
         let nar = dobj as Narrow;
         let s = infer(st, nar.e);
-        if (s.k == K.tunion) { return gen_narrow_field(st, nar, s, dkey); };
+        if s.k == K.tunion && types.unfold(infer(st, dobj)).k in [K.trec, K.tunion] { return gen_narrow_field(st, nar, s, dkey) }
     };
     let t = infer(st, dobj);
     let tk = t.k;
@@ -7165,7 +7134,7 @@ def gen_chr(st: EmitSt, node: Call) -> EmitSt {
 // The argument is evaluated once before dispatch. Helpers returning options
 // already own the box; infallible checked conversions box only at the end.
 def gen_conversion(st: EmitSt, node: Narrow) -> EmitSt {
-    if (node.k == K.cast && node.e.k == K.rec && node.typ.k == K.trec && types.nominal(node.typ) != "") {
+    if types.is_case_lit(node) {
         return gen_reclit(st, node.e as RecLit, node.typ);
     };
     let src = infer(st, node.e);
@@ -7442,7 +7411,7 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
         fns: st.fns, bodies: st.bodies, btext: st.btext, blabels: st.blabels };
     // This function's type, for the conversions at its returns and its
     // self calls (cur_fn_type).
-    let ftype: Type = type_node({ k: K.tfunc, args: func.ptypes, ret: fn_ret(st, func) });
+    let ftype: Type = type_node({ k: K.tfunc, args: func.ptypes, ret: fn_ret(st, func), eff: 0 });
     f = env_define(f, "", SK.fnty, 0, -1, "", ftype);
     let bnames = box_names(func);
     f.fn.frame_candidates = escape.frame_locals(func.body, bnames);
@@ -7592,7 +7561,12 @@ def fn_ret(st: EmitSt, func: EmitFunc) -> Type {
 };
 
 def func_type(st: EmitSt, func: Func) -> FuncTy {
-    { k: K.tfunc, args: func.ptypes, ret: fn_ret(st, func) }
+    { k: K.tfunc, args: func.ptypes, ret: fn_ret(st, func), eff: func.eff }
+};
+
+def node_has_promise(n: Node) -> bool {
+    if (n.k == K.func && (n as Func).eff != 0) { return true; };
+    node_any_child(n, (c: Node) => node_has_promise(c))
 };
 
 def find_dup(stmts: [Node], origin: Origin) -> [Diag] {
@@ -7912,7 +7886,7 @@ def std_lib_names() -> [str] {
     ["math", "sort", "collections", "algo", "zlib", "io", "path", "fs", "env", "process",
      "json", "img", "audio", "net", "ipc", "snd", "struct", "crypto", "bigint", "x509", "tls", "url", "http_server",
      "http", "regex", "random", "utf8", "args", "test", "tui", "kmem", "yfs",
-     "fd", "kernel", "memstat", "gui", "web", "draw", "linux", "ui"]
+     "fd", "kernel", "memstat", "gui", "web", "draw", "linux", "ui", "reflect"]
 };
 
 // Std units that have a NAME.TARGET.y variant (S14), as [unit, target]
@@ -8127,7 +8101,8 @@ def unit_public(u: Unit, public: [str]) -> void {
         for i in 0..len(u.exports) {
             let sym = u.exports[i];
             let key = public_name(sym.name);
-            if (key in public || parser.method_key(key) in public && parser.method_key(key) != "" || key.starts_with("#convert#")) {
+            let method = parser.method_key(key);
+            if (key in public || method in public && method != "" || parser.operator_word(method) != "" || key.starts_with("#convert#")) {
                 visible += sym;
                 effects += u.fx[i];
             };
@@ -8320,10 +8295,11 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let regional = name == "ui";
     let user_unit = len(name) == 0 || regional || (pkg_base(base) && std_unit_base(name) != base);
     let prove = regional || user_unit && !target_is_kernel() && !gc_stress && (gc_mode == 2 || gc_mode == 0);
-    let lifetimes = lifetime_dump || dump_stage == "owned" || len(name) > 0 || process_region || prove;
     let result = types.check_unit(ast3, ext, numbered.max_eid);
     let cu = result.checked;
     let errors = result.errors;
+    let has_promises = len(facts.checked_promises(cu)) > 0 || node_any_list(ast3.stmts, (n: Node) => node_has_promise(n));
+    let lifetimes = lifetime_dump || dump_stage == "owned" || len(name) > 0 || process_region || prove || has_promises;
     if (!allow_raw && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
         check_raw(ast3, errors);
     };
@@ -8370,12 +8346,12 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                     checked, user_unit, len(name) == 0);
                 // Strings that outlive an iteration: give each an owner that
                 // frees it, then place the regions round what is left.
-                if (checked && len(name) == 0 && len(errors) > 0) || (trial && len(errors) == 0 && !lifetime.life_proven()) {
+                if (checked && len(name) == 0 && len(errors) > 0 && !lifetime.life_proven()) || (trial && len(errors) == 0 && !lifetime.life_proven()) {
                     escape.esc_undo();
                     // Warn about what the user wrote, not what own.y makes of it.
                     // Nothing for lint_heap: a program that passes frees it all.
                     let shown = warnings;
-                    warnings = lint.lint_unit(cu, ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, false);
+                    warnings = lint.lint_unit(cu, ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, res_escapes, false);
                     linted = true;
                     let two = own.own_program(cu, origin, ast3.stmts);
                     if trial && !own.rewrote {
@@ -8421,7 +8397,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     // Editors keep reporting warnings while a buffer has type errors.
     if linted { if len(errors) > 0 && !lint_errors { warnings = [] } }
     else if ((len(errors) == 0 || lint_errors) && (len(name) == 0 || pkg_base(base))) {
-        warnings = lint.lint_unit(cu, ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, heap);
+        warnings = lint.lint_unit(cu, ast, ast3, origin.file, origin.mods, wlevel == 3 ? 0 : wlevel, ogen, res_unused, res_escapes, heap);
         pr = phase_end(times, "lint", pt, ph);
         times = pr.times; pt = pr.t; ph = pr.h;
     };
@@ -8446,7 +8422,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let xids = fntab_ids(ext);
         inits.foreach((e) => {
             let il: str = e;
-            xfns += { name: il, label: il, typ: { k: K.tfunc, args: [], ret: { k: K.tvoid } } };
+            xfns += { name: il, label: il, typ: { k: K.tfunc, args: [], ret: { k: K.tvoid }, eff: 0 } };
             xids += lbl_new(il);
         });
         // A def needing a closure record is emitted where it is created
@@ -8750,43 +8726,9 @@ def unit_dfl(stmts: [Node], origin: Origin, name: str, exports: [Sym]) -> [DflCo
 def dfl_codes(func: Func) -> [str] {
     let out: [str] = [];
     if (func.defs.some((d) => d.k != K.void)) {
-        foreach (d in func.defs) { out += lit_code(d); };
+        foreach (d in func.defs) { out += litt.lit_code(d); };
     };
     out
-};
-
-// A parameter default as text: `v` none, `o` optional, else a kind
-// letter and the literal's text (parser.y lit_type has the kinds).
-def lit_code(d: Node) -> str {
-    let k: long = d.k;
-    if (k == K.void) { "v" }
-    else if (k == K.optarg) { "o" }
-    else if (k == K.num) { let leaf = d as Leaf; "n" + lit_text(leaf) }
-    else if (k == K.str) { let leaf = d as Leaf; "s" + lit_text(leaf) }
-    else if (k == K.bool) { let leaf = d as Leaf; "b" + lit_text(leaf) }
-    else if (k == K.char) { let leaf = d as Leaf; "c" + lit_text(leaf) }
-    else { let un = d as Un; "-" + lit_neg_text(un) }
-};
-
-def lit_text(d: Leaf) -> str {
-    d.v
-};
-
-def lit_neg_text(d: Un) -> str {
-    let e = d.e as Leaf;
-    e.v
-};
-
-def lit_decode(c: str) -> Node {
-    let t = c[:1];
-    let v = c[1:];
-    if (t == "v") { normnode({ eid: 0, k: K.void, line: 0, col: 0 }) }
-    else if (t == "o") { normnode({ eid: 0, k: K.optarg, line: 0, col: 0 }) }
-    else if (t == "n") { normnode({ eid: 0, k: K.num, v: v, line: 0, col: 0 }) }
-    else if (t == "s") { normnode({ eid: 0, k: K.str, v: v, line: 0, col: 0 }) }
-    else if (t == "b") { normnode({ eid: 0, k: K.bool, v: v, line: 0, col: 0 }) }
-    else if (t == "c") { normnode({ eid: 0, k: K.char, v: v, line: 0, col: 0 }) }
-    else { normnode({ eid: 0, k: K.un, op: "-", e: { eid: 0, k: K.num, v: v, line: 0, col: 0 }, line: 0, col: 0 }) }
 };
 
 // The pack's NAME@T entries (S14): NAME.y together with NAME.T.y, compiled
@@ -8831,6 +8773,9 @@ def std_generic_tokens(name: str) -> [Tok] {
 }
 
 def parse_resolved(toks: [Tok], nr: Resolved) -> Block {
+    let escapes: [EscapeNote] = [];
+    for t in toks { if let some(notes) = t.esc { escapes += notes } }
+    res_escapes = escapes;
     import_begin(nr.origin.scope, nr.origin.file, nr.origin.mods, nr.origin.files, nr.origin.line);
     let libs: [GenLibrary] = [];
     foreach (name in std_generic_names()) {
@@ -8870,7 +8815,12 @@ def unit_qualified(u: Unit, direct: bool, ext: [Sym], fx: [str], dfl: [Dfl]) -> 
     foreach (d in u.dfl) {
         if (!direct && parser.method_key(d.name) == "") { continue; };
         let vals: [Node] = [];
-        foreach (e in d.vals) { vals += lit_decode(e); };
+        let want: [Type] = [];
+        for x in u.exports { if x.name == d.name && x.typ.k == K.tfunc { want = (x.typ as TFunc).args } }
+        for i in 0..len(d.vals) {
+            let v = litt.lit_decode(d.vals[i]);
+            vals += v.k == K.dot && i < len(want) ? types.case_default(v, want[i]) : v
+        }
         dfl += { name: u.name + "." + d.name, params: d.params, vals: vals };
     };
 };

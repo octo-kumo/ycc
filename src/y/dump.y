@@ -223,8 +223,7 @@ def dump_node_head(n: Node) -> str {
         let r = n as RecLit;
         "Record literal " + len(r.keys) as str + " field(s) " + dump_at(n)
     } else if (k == K.matchend) {
-        let m = n as MatchEnd;
-        "Match end " + m.vals as str + " value arm(s) " + dump_at(n)
+        "Match end " + dump_at(n)
     } else if (k == K.convdef) {
         let registration = n as Narrow;
         "Register conversion " + dump_type_name(registration.typ) + " " + dump_at(n)
@@ -380,11 +379,7 @@ def dump_node(n: Node, pre: str, last: bool, role: str, out: [str]) -> void {
             dump_node(r.vals[i], cp, i == len(r.keys) - 1, dump_quote(r.keys[i]) + ": ", out);
         };
     } else if (k == K.matchend) {
-        let m = n as MatchEnd;
-        dump_node(m.e, cp, len(m.cover) == 0, "subject: ", out);
-        for i in 0..len(m.cover) {
-            dump_line(out, cp, i == len(m.cover) - 1, "covers: " + dump_type_name(m.cover[i]));
-        };
+        dump_node((n as Wrap).e, cp, true, "subject: ", out);
     } else if (k == K.narrow || k == K.rectest || k == K.cast || k == K.convert || k == K.convdef) {
         let nw = n as Narrow;
         dump_node(nw.e, cp, true, "subject: ", out);
@@ -590,8 +585,7 @@ def dump_types_walk(n: Node, out: [str], seen: [str]) -> void {
         let r = n as RecLit;
         for i in 0..len(r.vals) { dump_types_walk(r.vals[i], out, seen); };
     } else if (k == K.matchend) {
-        let m = n as MatchEnd;
-        dump_types_walk(m.e, out, seen);
+        dump_types_walk((n as Wrap).e, out, seen);
     } else if (k == K.narrow || k == K.rectest || k == K.cast || k == K.convert || k == K.convdef) {
         let nw = n as Narrow;
         dump_types_walk(nw.e, out, seen);

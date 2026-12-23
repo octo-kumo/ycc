@@ -7,7 +7,7 @@
         "rectest|test: Narrow|typeof_rectest(st, test)",
         "narrow|narrow: Narrow|typeof_narrow(st, narrow)",
         "cast convert|conversion: Narrow|typeof_conversion(st, conversion, node)",
-        "matchend|matchend: MatchEnd|typeof_matchend(st, matchend)",
+        "matchend|matchend: Wrap|typeof_matchend(st, matchend)",
         "sliceassign|assign: SliceAssign|typeof_sliceassign(st, assign)",
     ], "typeof_special_node(st, node)")
 }#

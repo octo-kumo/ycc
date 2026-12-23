@@ -21,7 +21,7 @@ nm|none|
 cap cap 2
 cap
 5|THR
-none|true|false|true
+none|-1|false|true
 10|CONST-HOST
 abcd|2|AB|ab
 1|1|1

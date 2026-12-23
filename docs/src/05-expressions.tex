@@ -87,17 +87,60 @@ meaning:
 \end{itemize}
 
 \noindent The bitwise operators bind tighter than the comparisons
-(Section~\ref{sec:expr-grammar}), and a condition still takes a
-\ic{bool}: \ic{if (flags \& 4 != 0)} tests a bit. Radix literals spell
+(Section~\ref{sec:expr-grammar}), so \ic{if (flags \& 4 != 0)} tests a bit, and so
+does \ic{if (flags \& 4)}. Radix literals spell
 masks with the top bit set as they are (Section~\ref{sec:literals}).
 
 \subsection{Logic}
 \label{sec:logic}
 
 \ic{\&\&} and \ic{||} short-circuit: the right operand is evaluated
-only when the left does not decide the result. Operands are not
-required to be \ic{bool} --- any non-zero value is true, and the result
-of either operator is a \ic{bool}.
+only when the left does not decide the result.
+
+An operand of either, of \ic{!}, and the condition of an \ic{if},
+\ic{while}, \ic{for} or \ic{?:} may be any value with an empty state.
+\ic{false}, \ic{0}, \ic{0.0}, \ic{-0.0}, NaN, \ic{""} and \ic{none} are
+false. Every other value of those types is true, and so is every
+\ic{some(...)}: \ic{some(0)} and \ic{some(false)} are true. An array or a
+map is an error, because it is true even when it is empty: test
+\ic{xs.length}. So is a record, a function, a union or a pointer.
+
+When the right operand can go where the left one does, both give one of
+their operands:
+
+\begin{itemize}[nosep]
+\item \ic{T || T} is the left operand, or the right one when the left is
+  empty. The type is the left operand's: \ic{0.0 || 1} is \ic{1.0};
+\item \ic{T \&\& T} is the left operand when it is empty, and the right one
+  otherwise. \ic{T? \&\& T?} works the same way;
+\item \ic{T? || T} is the payload, or the right operand when there is none;
+\item \ic{T? || T?} is the first option that is there, or \ic{none}.
+\end{itemize}
+
+\noindent Any other pair, such as a \ic{str} and a \ic{long}, gives a
+\ic{bool}. An option's payload may itself be empty: \ic{some(0) || 5} is
+\ic{0}, which is false as a condition.
+
+\begin{lstlisting}
+let name = "";
+if !name { println("no name"); };              // no name
+let env: str? = none; let saved: str? = some("dark");
+println(env || saved || "light");              // dark
+println(name || "anon");                       // anon
+println(name || 5);                            // true: a bool
+println(3 && 7, " ", "" && "never read");       // 7
+\end{lstlisting}
+
+\subsection{Type tests}
+\label{sec:type-tests}
+
+\ic{x is T} is true when the union \ic{x} holds a \ic{T}. \ic{x is A | B}
+names several members. On an option the test is for its payload, so
+\ic{none} is never a \ic{T}. A type \ic{x} cannot hold is an error. The
+operator binds like \ic{<}, and a \ic{?} after the type starts a
+conditional: \ic{x is A ? 1 : 2}. \ic{is} is an ordinary name anywhere
+else. A test narrows the variable it asks about
+(Section~\ref{sec:narrowing}).
 
 \subsection{Strings}
 

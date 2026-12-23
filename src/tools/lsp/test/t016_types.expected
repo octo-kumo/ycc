@@ -27,6 +27,6 @@ p. with `b` typed offers: b
 a str offers the methods: split,join,trim,strip,trim_start,lstrip,trim_end,rstrip,pad_left,pad_right,center,starts_with,ends_with,contains,index_of,last_index_of,count,replace,upper,lower,repeat,lines,bytes,ord,byte_at
 an array offers its own members only: length
 the string methods would have been: split,join,trim,strip,trim_start,lstrip,trim_end,rstrip,pad_left,pad_right,center,starts_with,ends_with,contains,index_of,last_index_of,count,replace,upper,lower,repeat,lines,bytes,ord,byte_at
-P.count: ```y|count(n: long) -> long|```
+P.count: ```y|count(n: long) noalloc -> long|```
 p.co offers: count
 done

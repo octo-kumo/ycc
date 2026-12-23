@@ -360,7 +360,9 @@ def ev_return(es: ESt, node: Node, v: long) -> void {
 def cast_alloc(dst: Type, src: Type) -> bool {
     if (dst.k == K.tstr) { return types.output_alloc("print", src); };
     if (dst.k == K.tbigint) { return src.k != K.tbigint && src.k != K.tunion; };
-    if (dst.k == K.tunion || dst.k == K.trec) { return src.k == K.tunk || !types.teq(src, dst); };
+    // A union holds a record or another union's member as it is, and boxes the rest.
+    if dst.k == K.tunion { return src.k == K.tunk || types.is_boxable_type(src) }
+    if dst.k == K.trec { return src.k == K.tunk }
     false
 };
 
@@ -420,6 +422,7 @@ def ev_node(es: ESt, node: Node) -> long {
         let a = node as ArrRep;
         let v = ev(es, a.v);
         evp(es_alloc(es), evs(v) | evc(v))
+    } else if types.is_unit_lit(ex_cu, node) { ev0()
     } else if (k == K.rec || k == K.map) {
         let r = node as RecLit;
         let b = ev_all(ev_list(es, r.vals));
@@ -649,11 +652,11 @@ def ev_node(es: ESt, node: Node) -> long {
     } else if (k == K.narrow) {
         let n = node as Narrow;
         let v = ev(es, n.e);
-        // a cast copies when the layouts differ
-        if ((evs(v) | evc(v)) == 0) { v } else { evp(evs(v) | es_alloc(es), evc(v)) }
+        // The member itself, or what the box around it holds. Nothing is copied.
+        let t = types.unfold(facts.checked_type(ex_cu, node));
+        if plain(t) { ev0() } else if t.k == K.trec || t.k == K.tunion { v } else { evp(evs(v) | evc(v), evs(v) | evc(v)) }
     } else if (k == K.matchend) {
-        let m = node as MatchEnd;
-        ev(es, m.e)
+        ev(es, (node as Wrap).e)
     } else if (k == K.ret) {
         let w = node as Wrap;
         ev_return(es, node, ev(es, w.e));
@@ -1276,7 +1279,7 @@ def auto_append(body: Block) -> void {
         if stmt.k == K.un && (stmt as Un).op == "defer" { return }
         if stmt.k == K.decl && (stmt as Decl).name == name { return }
     }
-    let push: Call = { eid: auto_id(arr), k: K.call, callee: { eid: auto_id({ k: K.tfunc, args: [arr, elem], ret: arr }), k: K.id, v: op, line: last.line, col: last.col },
+    let push: Call = { eid: auto_id(arr), k: K.call, callee: { eid: auto_id({ k: K.tfunc, args: [arr, elem], ret: arr, eff: 0 }), k: K.id, v: op, line: last.line, col: last.col },
         args: [dest, value], names: [], order: [], line: last.line, col: last.col };
     auto_finish(body, prefix, push, [arr, elem], last.k == K.opassign ? name : "", lent)
 }
@@ -1586,7 +1589,7 @@ def esc_functions(eligible: NameIx) -> void {
 
 // L6 includes writes through aliases and calls from recursive functions, L7
 // the cells of captured bindings.
-const FX_VERSION = "L7";
+const FX_VERSION = "L8";
 
 // g, p, r, a, cp and why, tab-separated.
 def fx_encode(f: Fx) -> str {

@@ -1,0 +1,18 @@
+Red1
+Blue1
+Red5
+Green On {level: 3, color: Blue}
+Red Off
+3Blue
+3Red
+1Blue
+0Red
+Green
+Red true
+[Red, Green, Blue][Red, Green, Blue][Red, Green, Blue][Off, On {level: 3, color: Blue}]
+Red
+Green
+Blue
+Red|Green|Blue[Red!, Green!, Blue!]
+[1, 2, 3]
+false

@@ -1,0 +1,27 @@
+long true
+not long false
+byte false
+i16 true
+u64 true
+distinct false
+bigint true
+bigint zero false
+nan false
+-0.0 false
+-0.5 true
+float call false
+str true
+empty str false
+none false
+some(0) true
+some(false) true
+map hit true
+map miss false
+if
+if !
+?: no
+3 2 1 0
+true 1
+0.000000 2
+1 -1 x! nothing
+4

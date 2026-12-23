@@ -61,6 +61,7 @@ A function type: argument types and return type.
 |---|---|---|
 | `args` | `[Type]` | Function argument types. |
 | `ret` | `Type` | Function return type. |
+| `eff` | `long` | See the shape description. |
 
 ### `TName`
 

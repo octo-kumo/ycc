@@ -43,7 +43,8 @@ def loop_resolve(label: str) -> str {
 import node_schema from "./ast_nodes.y";
 import cleanup from "./cleanup.y";
 
-type Field = { name: str, opt: bool, typ: Type };
+// `init` is an enum field's default, a literal_type.y lit_code.
+type Field = { name: str, opt: bool, typ: Type, init?: str };
 // Sized integers carry byte width, sign and byte order; packed records use
 // bk = 0, while bitmap bk names the backing integer's byte width.
 // TRef is the recursive-alias edge. TFree/TPend are checker markers.
@@ -56,8 +57,11 @@ type Parsed = { node: Node, pos: long };
 type ParsedArgs = { args: [Node], names: [str], sites: [long], pos: long };
 let no_arg_names: [str] = [];
 let no_arg_order: [long] = [];
+// Where the expression being parsed began when a block follows it (an `if`'s
+// condition, a loop's range, a `match` subject), or -1.
+let parse_head = -1;
 type PType = { node: Type, pos: long };
-type PatRes = { test: Node, binds: [Node], cover: Type, wild: bool, pos: long };
+type PatRes = { test: Node, binds: [Node], wild: bool, pos: long };
 // One `?.` waiting for its chain to close (parse_postfix): the temp its
 // receiver is bound to, that receiver, and the operator's position.
 type PropCtx = { tmp: str, recv: Node, line: long, col: long };
@@ -460,7 +464,7 @@ def parse_arrow_func(toks: [Tok], p: long) -> Parsed {
         pos = p + 1;
     };
     let body = parse_expr(toks, pos + 1);
-    let f: Func = { eid: 0, k: K.func, params: names, ptypes: ptypes, ret: { k: K.tnone }, body: block1(body.node, ln, cl), defs: [], label: "", line: ln, col: cl, ppos: ppos, arrow: true };
+    let f: Func = { eid: 0, k: K.func, params: names, ptypes: ptypes, ret: { k: K.tnone }, body: block1(body.node, ln, cl), defs: [], label: "", line: ln, col: cl, ppos: ppos, arrow: true, eff: 0 };
     let node: Node = f;
     res(node, body.pos)
 };
@@ -504,7 +508,7 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
         if (is_op(toks, p + 1, ".") && tt(toks, p + 2) == K.id) {
             let end = p + 3;
             if (is_op(toks, end, ".") && tt(toks, end + 1) == K.id) { end += 2; };
-            if (is_punct(toks, end, "{") && (is_punct(toks, end + 1, "}") || tv(toks, end + 2) == ":")) {
+            if case_fields(toks, end) {
                 let name = parse_type_name(toks, p, false);
                 let payload = parse_map(toks, end);
                 let variant: Node = { eid: 0, k: K.cast, typ: name.node, e: payload.node, line: ln, col: cl };
@@ -529,7 +533,10 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
             res({ eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, b.pos)
         } else if ((v == "lock" || v == "try_lock") && tt(toks, p + 1) == K.id) {
             // `lock m { ... }`: the mutex, then the block
+            let outer = parse_head;
+            parse_head = p + 1;
             let m = parse_postfix(toks, p + 1);
+            parse_head = outer;
             let args: [Node] = [];
             args += m.node;
             if (!is_punct(toks, m.pos, "{")) {
@@ -546,7 +553,7 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
             let args: [Node] = [];
             args += e.node;
             res({ eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: v, line: ln, col: cl }, args: args, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, e.pos)
-        } else if (is_op(toks, p + 1, "=>")) {
+        } else if (is_op(toks, p + 1, "=>") && !ends_guard(toks, p)) {
             parse_arrow_func(toks, p)
         } else {
             res({ eid: 0, k: K.id, v: v, line: ln, col: cl }, p + 1)
@@ -556,7 +563,7 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
     } else if (is_kw(toks, p, "false")) {
         res({ eid: 0, k: K.bool, v: "false", line: ln, col: cl }, p + 1)
     } else if (is_punct(toks, p, "(")) {
-        if (arrow_params_at(toks, p)) {
+        if (arrow_params_at(toks, p) && !ends_guard(toks, p)) {
             parse_arrow_func(toks, p)
         } else if (is_punct(toks, p + 1, ")")) {
             // `()` is the void value (nothing computed)
@@ -645,7 +652,7 @@ def sync_type(nm: str) -> Type {
 
 // A block as a function of no parameters, its return type inferred.
 def block_func(body: Node, ln: long, cl: long) -> Node {
-    let f: Func = { eid: 0, k: K.func, params: [], ptypes: [], ret: { k: K.tnone }, body: body, defs: [], label: "", line: ln, col: cl, ppos: [], arrow: false };
+    let f: Func = { eid: 0, k: K.func, params: [], ptypes: [], ret: { k: K.tnone }, body: body, defs: [], label: "", line: ln, col: cl, ppos: [], arrow: false, eff: 0 };
     let node: Node = f;
     node
 };
@@ -685,7 +692,32 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
                 node = mk_call(node, targs, tline(toks, pos), tcol(toks, pos));
                 pos = skip_close(toks, after, ")");
             };
-        } else if (is_punct(toks, pos, "(")) {
+        } else if (is_punct(toks, pos, "(") && toks[pos].end >= 0 && is_id_named(node, "type")) {
+            // type(T): the type, and the type of the description
+            let ln = tline(toks, pos);
+            let cl = tcol(toks, pos);
+            let tp = parse_type_full(toks, pos + 1);
+            let te = type_err(tp.node);
+            if (te.k == K.err) {
+                if (tp.pos == pos + 1) {
+                    node = { eid: 0, k: K.err, msg: "type(...) takes a type, e.g. type(Config); use typeof(x) for a value", line: ln, col: cl };
+                } else {
+                    node = te;
+                };
+                pos = skip_close(toks, tp.pos, ")");
+            } else if (!is_punct(toks, tp.pos, ")")) {
+                node = expect_err(toks, tp.pos, "')' after the type");
+                pos = skip_close(toks, tp.pos, ")");
+            } else {
+                let nothing: Node = { eid: 0, k: K.void, line: ln, col: cl };
+                let targs: [Node] = [];
+                targs += { eid: 0, k: K.narrow, e: nothing, typ: tp.node, line: ln, col: cl };
+                targs += { eid: 0, k: K.narrow, e: nothing, typ: { k: K.tname, name: "#reflect.Type" }, line: ln, col: cl };
+                node = mk_call({ eid: 0, k: K.id, v: "#type_of", line: (node as Leaf).line, col: (node as Leaf).col }, targs, ln, cl);
+                pos = tp.pos + 1;
+            };
+        } else if (is_punct(toks, pos, "(") && !(toks[pos].end < 0 && (toks[pos].newline || is_punct(toks, pos - 1, "}")))) {
+            // (an f-string or a quote on a new line or after a block is no call)
             let a = parse_args(toks, pos + 1);
             if (len(a.names) > 0) {
                 node = { eid: 0, k: K.call, callee: node, args: a.args, names: a.names, order: a.sites, line: tline(toks, pos), col: tcol(toks, pos) };
@@ -921,10 +953,17 @@ def parse_binary(toks: [Tok], p: long, min_prec: long) -> Parsed {
         // Both heads find their `in` before parsing an expression
         // that starts after it, so nothing there can see this.
         if (prec == 0 && is_kw(toks, pos, "in")) { prec = op_prec("in"); };
+        // `x is T` tests a union's member. `is` is an ordinary name anywhere else.
+        let test = prec == 0 && tt(toks, pos) == K.id && op == "is" && tt(toks, pos + 1) == K.id && tline(toks, pos) == tline(toks, pos - 1);
+        if test { prec = op_prec("in") }
         if (prec == 0) {
             break;
         } else if (prec < min_prec) {
             break;
+        } else if test {
+            let r = parse_is(toks, left, pos);
+            left = r.node;
+            pos = r.pos;
         } else {
             // `::` is right-associative: 1 :: 2 :: [3] is 1 :: (2 :: [3])
             // = [1, 2, 3]. Everything else is left-associative.
@@ -939,6 +978,44 @@ def parse_binary(toks: [Tok], p: long, min_prec: long) -> Parsed {
     };
     res(left, pos)
 };
+
+def parse_headed(toks: [Tok], p: long) -> Parsed {
+    let outer = parse_head;
+    parse_head = p;
+    let r = parse_expr(toks, p);
+    parse_head = outer;
+    r
+}
+
+// Whether the `{` after `Name.Case` holds the case's fields. `{}` and `{ x }`
+// are the block where one follows: `if c == Color.Red { x }`.
+def case_fields(toks: [Tok], p: long) -> bool {
+    if !is_punct(toks, p, "{") { return false }
+    if tv(toks, p + 2) == ":" { return true }
+    if tline(toks, p) != tline(toks, p - 1) { return false }
+    let empty = is_punct(toks, p + 1, "}");
+    if !empty && tt(toks, p + 1) != K.id { return false }
+    if !empty && is_punct(toks, p + 2, ",") { return true }
+    if !empty && !is_punct(toks, p + 2, "}") { return false }
+    parse_head < 0 || open_brackets(toks, parse_head, p) > 0
+}
+
+// `e is T`, or `e is A | B`; p is at `is`. A `?` after the type is the
+// conditional's, not an option.
+def parse_is(toks: [Tok], e: Node, p: long) -> Parsed {
+    let ts: [Type] = [];
+    let pos = p;
+    while pos == p || (is_op(toks, pos, "|") && tt(toks, pos + 1) == K.id) {
+        let t = parse_type_name(toks, pos + 1, false);
+        let err = type_err(t.node);
+        if err.k == K.err { return res(err, t.pos) }
+        ts += t.node;
+        pos = t.pos;
+    }
+    let typ = ts[0];
+    if len(ts) > 1 { typ = { k: K.tunion, ts } }
+    res({ eid: 0, k: K.rectest, e, typ, line: tline(toks, p), col: tcol(toks, p) }, pos)
+}
 
 def parse_unary(toks: [Tok], p: long) -> Parsed {
     if (is_kw(toks, p, "try")) {
@@ -1380,13 +1457,16 @@ def another_parent(toks: [Tok], comma: long) -> bool {
         && !(is_op(toks, comma + 2, "?") && is_punct(toks, comma + 3, ":"))
 }
 
-def parse_type_record(toks: [Tok], p: long) -> PType {
+// With `closer`, the fields of an enum (`(...)`) or of a case, which may have
+// defaults.
+def parse_type_record(toks: [Tok], p: long, closer: str = "") -> PType {
     // `{ f: T, ... }` is a record shape; `{ K => V }` is a map type.
     let fields: [Field] = [];
     let pos = p + 1;  // skip '{'
-    if (!is_punct(toks, pos, "}")) {
+    let end = closer == "" ? "}" : closer;
+    if (!is_punct(toks, pos, end)) {
         while (true) {
-            if (is_punct(toks, pos, "}")) {
+            if (is_punct(toks, pos, end)) {
                 break;
             } else {
                 let fname = tv(toks, pos);
@@ -1404,20 +1484,35 @@ def parse_type_record(toks: [Tok], p: long) -> PType {
                 let fopt = is_op(toks, pos + 1, "?");
                 let cpos = pos + 1;
                 if (fopt) { cpos = pos + 2; };
-                if (!is_punct(toks, cpos, ":")) {
+                // `name = literal`: the default gives the type
+                let bare = closer != "" && !fopt && is_op(toks, cpos, "=");
+                if (!is_punct(toks, cpos, ":") && !bare) {
                     return tres(terr_at(toks, cpos, "':'"), cpos);
                 };
-                let ft = parse_type_node(toks, cpos + 1);  // skip name and ':'
+                let ft: PType = { node: { k: K.tnone }, pos: cpos };
+                if !bare { ft = parse_type_node(toks, cpos + 1) }  // skip name and ':'
                 let fty: Type = ft.node;
                 if (fopt) { fty = topt_of(fty); };
-                fields += { name: fname, opt: fopt, typ: fty };
                 pos = ft.pos;
+                let init: str? = none;
+                if closer != "" && is_op(toks, pos, "=") {
+                    let value = parse_unary(toks, pos + 1);
+                    let found = default_type(value.node);
+                    if bare { fty = found }
+                    if found.k == K.tnone {
+                        return tres({ eid: 0, k: K.terr, msg: "default value of field '" + fname + "' must be a literal or an enum case", line: tline(toks, pos + 1), col: tcol(toks, pos + 1) }, value.pos)
+                    }
+                    init = some(litt.lit_code(value.node));
+                    pos = value.pos;
+                }
+                fields += { name: fname, opt: fopt, typ: fty, init };
                 // fields are separated by `,` or `;` (a trailing one is fine)
                 if (is_punct(toks, pos, ",") || is_punct(toks, pos, ";")) { pos = pos + 1; } else { break; };
             };
         };
     };
-    let rc = tclose_res(toks, pos, "}", { k: K.trec, fields: fields });
+    let rc = tclose_res(toks, pos, end, { k: K.trec, fields: fields });
+    if end == ")" { return rc }
     // An unspellable field retains each parent until names are qualified.
     // A comma before a labelled field or parameter belongs to the outer list.
     if rc.node.k == K.trec && tv(toks, rc.pos) == "extends" && tt(toks, rc.pos + 1) == K.id {
@@ -1621,22 +1716,49 @@ def parse_type_name(toks: [Tok], p: long, storage: bool) -> PType {
     }
 };
 
+// Function promises: bitmask so more promises can be added without reshaping the AST.
+const P_NOALLOC = 1;
+
+def promise_bit(name: str) -> long {
+    if (name == "noalloc") { P_NOALLOC } else { 0 }
+};
+
+def promise_words(eff: long) -> str {
+    let out: [str] = [];
+    if ((eff & P_NOALLOC) != 0) { out += "noalloc"; };
+    join(out, " ")
+};
+
+def parse_promises(toks: [Tok], p: long) -> { bits: long, pos: long } {
+    let bits = 0;
+    let pos = p;
+    while (tt(toks, pos) == K.id) {
+        let b = promise_bit(tv(toks, pos));
+        if (b == 0) { break; };
+        bits = bits | b;
+        pos = pos + 1;
+    };
+    { bits: bits, pos: pos }
+};
+
 // Options bind tighter than the right-associative function arrow.
 def parse_type_tail(toks: [Tok], apos: long, anode: Type) -> PType {
     if (is_op(toks, apos, "?")) {
         anode = {k: K.topt, of: anode};
         apos++;
     };
-    if (is_op(toks, apos, "->")) {
-        let rhs = parse_type_node(toks, apos + 1);
-        tres({k: K.tfunc, args: [anode], ret: rhs.node}, rhs.pos)
+    let pr = parse_promises(toks, apos);
+    if (is_op(toks, pr.pos, "->")) {
+        let rhs = parse_type_node(toks, pr.pos + 1);
+        tres({k: K.tfunc, args: [anode], ret: rhs.node, eff: pr.bits}, rhs.pos)
     } else { tres(anode, apos) }
 };
 
 def parse_type_tparams(toks: [Tok], apos: long, ts0: [Type]) -> PType {
-    if (is_op(toks, apos, "->")) {
-        let rhs = parse_type_node(toks, apos + 1);
-        tres({ k: K.tfunc, args: ts0, ret: rhs.node }, rhs.pos)
+    let pr = parse_promises(toks, apos);
+    if (is_op(toks, pr.pos, "->")) {
+        let rhs = parse_type_node(toks, pr.pos + 1);
+        tres({ k: K.tfunc, args: ts0, ret: rhs.node, eff: pr.bits }, rhs.pos)
     } else if (len(ts0) == 1) {
         tres(ts0[0], apos)
     } else {
@@ -1657,8 +1779,9 @@ def parse_type_atom(toks: [Tok], p: long) -> long {
 
 def parse_type(toks: [Tok], p: long) -> long {
     let pos = parse_type_atom(toks, p);
-    if (is_op(toks, pos, "->")) {
-        pos = parse_type(toks, pos + 1);
+    let pr = parse_promises(toks, pos);
+    if (is_op(toks, pr.pos, "->")) {
+        pos = parse_type(toks, pr.pos + 1);
     };
     pos
 };
@@ -1687,6 +1810,9 @@ def parse_type_full(toks: [Tok], p: long) -> PType {
 
 // T? -- the type an optional parameter `name?: T` has in the body.
 def topt_of(t: Type) -> TOf { { k: K.topt, of: t } };
+
+// The type a default value gives: a literal's, or the enum of a case.
+def default_type(v: Node) -> Type { v.k == K.dot ? litt.case_owner(v) : litt.lit_type(v) }
 
 def parse_irq_def(toks: [Tok], p: long) -> Parsed {
     let ln = tline(toks, p);
@@ -1747,8 +1873,23 @@ def method_start(toks: [Tok], p: long) -> bool {
         !is_punct(toks, p + 3, ":") || tt(toks, p + 4) != K.id) { return false; };
     let end = p + 5;
     if (is_op(toks, end, ".") && tt(toks, end + 1) == K.id) { end += 2; };
-    is_punct(toks, end, ")") && tt(toks, end + 1) == K.id && is_punct(toks, end + 2, "(")
+    is_punct(toks, end, ")") && (tt(toks, end + 1) == K.id || operator_name(toks, end + 1)) && is_punct(toks, end + 2, "(")
 };
+
+// The operators a program can define, each with the word for its label:
+// `def (a: Vec) + (b: Vec) { ... }`, and `def -(a: Vec) { ... }` for one operand.
+const OPERATORS: {str => str} = { "+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "&": "and", "|": "or", "^": "xor", "~": "not", "<<": "shl", ">>": "shr", ">>>": "ushr", "<": "less" };
+def operator_word(op: str) -> str { OPERATORS[op] ?? "" }
+def operator_name(toks: [Tok], p: long) -> bool { tt(toks, p) == K.op && !(tv(toks, p) in ["->", "=>", "=", "?", "."]) }
+def prefix_operator(toks: [Tok], p: long) -> bool { operator_name(toks, p + 1) && is_punct(toks, p + 2, "(") }
+
+// Why an operator cannot be defined, or "".
+def operator_refused(op: str) -> str {
+    if op in ["==", "!="] { return "'" + op + "' always compares what two values hold and cannot be defined" }
+    if op in [">", "<=", ">="] { return "define '<' instead: '>', '<=' and '>=' follow from it" }
+    if op.ends_with("=") && operator_word(op[:len(op) - 1]) != "" { return "define '" + op[:len(op) - 1] + "' instead: '" + op + "' follows from it" }
+    operator_word(op) == "" ? "operator '" + op + "' cannot be defined" : ""
+}
 
 // Keep each receiver declaration distinct for dot lookup. The renamer
 // also exposes its source spelling for calls and function values.
@@ -1773,7 +1914,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     if (method) {
         let r = parse_type_name(toks, p + 4, false);
         receiver = r.node;
-        if (receiver.k != K.tname) {
+        if (receiver.k != K.tname && tt(toks, r.pos + 1) == K.id) {
             derrs += { eid: 0, k: K.err, msg: "a method receiver must have a declared type name", line: tline(toks, p + 4), col: tcol(toks, p + 4) };
         };
         if (tv(toks, p + 2) == "self") {
@@ -1781,8 +1922,14 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         };
         pos = r.pos + 1;
     };
+    let op = "";
+    if !isnat && (method && tt(toks, pos) == K.op || prefix_operator(toks, p)) {
+        op = tv(toks, pos);
+        let why = operator_refused(op);
+        if why != "" { derrs += { eid: 0, k: K.err, msg: why, line: tline(toks, pos), col: tcol(toks, pos) } }
+    }
     if (!is_punct(toks, pos, "(")) {
-        if (tt(toks, pos) == K.id) {
+        if (tt(toks, pos) == K.id || op != "") {
             fname = tv(toks, pos);
             nln = tline(toks, pos);
             ncl = tcol(toks, pos);
@@ -1857,9 +2004,9 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
                     // annotation the literal also gives the parameter its type.
                     let dr = parse_unary(toks, pos + 1);
                     pos = dr.pos;
-                    let dt = litt.lit_type(dr.node);
+                    let dt = default_type(dr.node);
                     if (dt.k == K.tnone) {
-                        derrs += { eid: 0, k: K.err, msg: "default value of parameter '" + nm + "' must be a literal", line: tline(toks, pos), col: tcol(toks, pos) };
+                        derrs += { eid: 0, k: K.err, msg: "default value of parameter '" + nm + "' must be a literal or an enum case", line: tline(toks, pos), col: tcol(toks, pos) };
                     } else {
                         dv = dr.node;
                         if (pt.k == K.tnone) { pt = dt; };
@@ -1890,6 +2037,19 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     } else {
         if (!hbad) { derrs += expect_err(toks, pos, "',' or ')'"); }
     };
+    if op != "" {
+        if !method { fname = "#method#" + op + "#" + p as str }
+        let want = method ? 2 : 1;
+        let why = "";
+        if len(names) != want { why = method ? "write 'def (a: T) " + op + " (b: T)'" : "write 'def " + op + "(a: T)' for one operand and 'def (a: T) " + op + " (b: T)' for two" }
+        else if defs.some(d => d.k != K.void) { why = "an operand is always there, so it has no default" }
+        else if op == "~" && method || !method && !(op in ["-", "~"]) { why = "'" + op + "' takes " + (method ? "one operand" : "two operands") }
+        if why != "" && len(derrs) == 0 { derrs += { eid: 0, k: K.err, msg: why, line: nln, col: ncl } }
+    }
+    // optional promises (`noalloc`, ...), before `-> T` or `{`
+    let pr = parse_promises(toks, pos);
+    let eff = pr.bits;
+    pos = pr.pos;
     // optional return type '-> type'
     // The optional return annotation updates the local type and position.
     let ret: Type = { k: K.tnone };
@@ -1901,7 +2061,13 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         if (rte.k == K.err) {
             derrs += rte;
             ret = { k: K.tnone };
-        }
+        };
+        if (tt(toks, pos) == K.id && promise_bit(tv(toks, pos)) != 0) {
+            derrs += { eid: 0, k: K.err, msg: "write '" + tv(toks, pos) + "' before '->'", line: tline(toks, pos), col: tcol(toks, pos) };
+            let extra = parse_promises(toks, pos);
+            eff = eff | extra.bits;
+            pos = extra.pos;
+        };
     };
     if (isnat) {
         // `= "label"` names the assembly entry point; leave it out and the
@@ -1925,7 +2091,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         // the body holds only the header's errors, if any: a native has none
         // of its own, and the checker reads them so they are reported once
         let bnode: Block = { eid: 0, k: K.block, stmts: derrs, line: ln, col: cl };
-        let func: Func = { eid: 0, k: K.func, params: names, ptypes: ptypes, ret: ret, body: bnode, line: ln, col: cl, defs: defs, label: label, ppos: ppos, arrow: false };
+        let func: Func = { eid: 0, k: K.func, params: names, ptypes: ptypes, ret: ret, body: bnode, line: ln, col: cl, defs: defs, label: label, ppos: ppos, arrow: false, eff: eff };
         res({ eid: 0, k: K.decl, kind: "native", name: fname, typ: { k: K.tnone }, v: func, line: ln, col: cl, nline: nln, ncol: ncl }, pos)
     } else {
         let saved_loops = ploop_names;
@@ -1941,7 +2107,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
             nst += bst;
             bnode = { eid: 0, k: K.block, stmts: nst, line: bnode.line, col: bnode.col };
         };
-        let func: Func = { eid: 0, k: K.func, params: names, ptypes: ptypes, ret: ret, body: bnode, line: ln, col: cl, defs: defs, label: "", ppos: ppos, arrow: false };
+        let func: Func = { eid: 0, k: K.func, params: names, ptypes: ptypes, ret: ret, body: bnode, line: ln, col: cl, defs: defs, label: "", ppos: ppos, arrow: false, eff: eff };
         if (fname == "") {
             res(func, body.pos)
         } else {
@@ -1985,6 +2151,7 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
             go = false;
         } else {
             let s = parse_stmt(toks, pos);
+            take_before(stmts);
             stmts += s.node;
             last_semi = is_punct(toks, s.pos, ";");
             pos = stmt_end(toks, pos, s.pos, s.node, stmts);
@@ -2082,7 +2249,7 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
         res({ eid: 0, k: K.typedef, name: td.name, typ: { k: K.tdistinct, of: td.typ }, line: td.line, col: td.col }, parsed.pos)
     }
     else if (is_typedef_start(toks, p)) { parse_typedef(toks, p) }
-    else if (is_kw(toks, p, "def") && (tt(toks, p + 1) == K.id || method_start(toks, p))) {
+    else if (is_kw(toks, p, "def") && (tt(toks, p + 1) == K.id || method_start(toks, p) || prefix_operator(toks, p))) {
         // Only a completed body ends a declaration. With a malformed header
         // the parser may have consumed no body: keep expression recovery so
         // a postfix chain is consumed before looking for a separator.
@@ -2176,7 +2343,7 @@ def parse_conversion_decl(toks: [Tok], p: long) -> Parsed {
         return res(expect_err(toks, at, "a converter def name"), sync_stmt(toks, at));
     };
     let fn: Node = { eid: 0, k: K.id, v: tv(toks, at), line: tline(toks, at), col: tcol(toks, at) };
-    let sig: TFunc = { k: K.tfunc, args: [src.node], ret: topt_of(dst.node) };
+    let sig: TFunc = { k: K.tfunc, args: [src.node], ret: topt_of(dst.node), eff: 0 };
     res({ eid: 0, k: K.convdef, e: fn, typ: sig, line: tline(toks, p), col: tcol(toks, p) }, at + 1)
 };
 
@@ -2245,6 +2412,65 @@ def parse_stmt_assign(toks: [Tok], p: long, tgt: Node, epos: long) -> Parsed {
     res({eid: 0, k: K.err, msg: "cannot assign to this expression", line: ln, col: cl}, rhs.pos)
 };
 
+// The statements before the one parse_stmt returns, from a `let` that binds
+// several names. The block around them takes them.
+let before_stmt: [Node] = [];
+def take_before(stmts: [Node]) -> void {
+    if len(before_stmt) == 0 { return }
+    stmts += before_stmt;
+    before_stmt = []
+}
+
+def starts_pattern(toks: [Tok], p: long) -> bool {
+    if is_punct(toks, p, "(") || is_punct(toks, p, "{") { return true }
+    tt(toks, p) == K.id && !toks[tclamp(toks, p + 1)].newline
+        && (tt(toks, p + 1) == K.id || is_op(toks, p + 1, ".") || is_punct(toks, p + 1, "(") || is_punct(toks, p + 1, "{"))
+}
+
+// `let (a, b) = pair`, `let { x, y: z } = point`, and with an `else` that
+// leaves, `let some(v) = option else { return }`. types.y check_let_pattern
+// says which of the two a pattern needs.
+def parse_let_pattern(toks: [Tok], p: long) -> Parsed {
+    let ln = tline(toks, p);
+    let cl = tcol(toks, p);
+    let tmp = "$d" + ln as str + "_" + cl as str;
+    let pr = parse_pattern(toks, p + 1, node_id(tmp, tline(toks, p + 1), tcol(toks, p + 1)), true);
+    let pos = pr.pos;
+    let typ: Type = { k: K.tnone };
+    if is_punct(toks, pos, ":") {
+        let written = parse_type_full(toks, pos + 1);
+        typ = written.node;
+        pos = written.pos;
+        let bad = type_err(typ);
+        if bad.k == K.err { return res(bad, sync_stmt(toks, pos)) }
+    }
+    if !is_op(toks, pos, "=") {
+        for b in pr.binds { if b.k == K.err { return res(b, sync_stmt(toks, pos)) } }
+        return res(expect_err(toks, pos, "'='"), sync_stmt(toks, pos))
+    }
+    let e = parse_expr(toks, pos + 1);
+    pos = e.pos;
+    let missed: Node = { eid: 0, k: K.matchend, e: node_id(tmp, ln, cl), line: tline(toks, p + 1), col: tcol(toks, p + 1) };
+    let or: Node = block1(missed, ln, cl);
+    let has_else = is_kw(toks, pos, "else");
+    if has_else {
+        let leave = parse_block(toks, pos + 1);
+        or = leave.node;
+        pos = leave.pos
+    }
+    let out: [Node] = [{ ...let_node(tmp, e.node, ln, cl), typ }];
+    let nothing: [Node] = [];
+    let always: Node = { eid: 0, k: K.bool, v: "true", line: ln, col: cl };
+    out += { eid: 0, k: K.kw_if, cond: pr.wild ? always : pr.test, then: { eid: 0, k: K.block, stmts: nothing, line: ln, col: cl }, els: or, has_else: true, line: ln, col: cl };
+    for b in pr.binds {
+        if b.k == K.decl { (b as Decl).kind = tv(toks, p) }
+        out += b
+    }
+    let last = out.pop();
+    before_stmt = out;
+    res(last, pos)
+}
+
 def parse_decl(toks: [Tok], p: long) -> Parsed {
     let kind = tv(toks, p);
     let name = tv(toks, p + 1);
@@ -2256,6 +2482,7 @@ def parse_decl(toks: [Tok], p: long) -> Parsed {
     // is carried alongside rather than instead (LSP.md R5.4, 9.2 A5).
     let nln = tline(toks, p + 1);
     let ncl = tcol(toks, p + 1);
+    if starts_pattern(toks, p + 1) { return parse_let_pattern(toks, p) }
     if (tt(toks, p + 1) != K.id) {
         return res(expect_err(toks, p + 1, "a name after '" + kind + "'"), sync_stmt(toks, p + 1));
     };
@@ -2318,7 +2545,7 @@ def parse_if(toks: [Tok], p: long) -> Parsed {
     // `if let` is its own form, not an `if` whose condition starts with a
     // keyword: `let` is a whole word, so nothing else can reach here.
     if (is_kw(toks, p + 1, "let")) { return parse_if_let(toks, p) };
-    let cond = parse_expr(toks, p + 1);
+    let cond = parse_headed(toks, p + 1);
     let then_b = parse_block(toks, cond.pos);
     let pos = then_b.pos;
     let else_b: Node = { eid: 0, k: K.void, line: ln, col: cl };
@@ -2343,41 +2570,36 @@ def parse_if_let(toks: [Tok], p: long) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
     let tmp = "$l" + ln as str + "_" + cl as str;
-    let pr = parse_pattern(toks, p + 2, tmp);
+    let pr = parse_pattern(toks, p + 2, node_id(tmp, ln, cl), false);
     let pos = pr.pos;
     if (!is_op(toks, pos, "=")) {
         return res({ eid: 0, k: K.err, msg: "expected '=' after the pattern of 'if let', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) }, pos);
     };
-    let subj = parse_expr(toks, pos + 1);
+    let subj = parse_headed(toks, pos + 1);
     let then_b = parse_block(toks, subj.pos);
     pos = then_b.pos;
     let else_b: Node = { eid: 0, k: K.void, line: ln, col: cl };
     let has_else = false;
     if (is_kw(toks, pos, "else")) {
-        let eb = parse_block(toks, pos + 1);
+        let eb = is_kw(toks, pos + 1, "if") ? parse_if(toks, pos + 1) : parse_block(toks, pos + 1);
         else_b = eb.node;
         pos = eb.pos;
         has_else = true;
     };
-    let pb: [Node] = pr.binds;
-    let ts: [Node] = [];
-    ts += pb;
-    ts += then_b.node;
-    let stmts: [Node] = [];
-    stmts += let_node(tmp, subj.node, ln, cl);
+    let stmts: [Node] = [let_node(tmp, subj.node, ln, cl)];
+    let then = pattern_body(pr, then_b.node, ln, cl);
     if (pr.wild) {
-        // `_` always matches, so there is no test to make -- the same
-        // fallback arm a `_` pattern is in a match. The subject is still read
-        // (it may compute something), and an else can never run.
-        stmts += then_b.node;
+        // The pattern always matches, so there is no test to make. The subject
+        // is still read (it may compute something), and an else can never run.
+        stmts += then;
     } else {
-        stmts += { eid: 0, k: K.kw_if, cond: pr.test, then: { eid: 0, k: K.block, stmts: ts, line: ln, col: cl }, els: else_b, has_else: has_else, line: ln, col: cl };
+        stmts += { eid: 0, k: K.kw_if, cond: pr.test, then, els: else_b, has_else: has_else, line: ln, col: cl };
     };
     res({ eid: 0, k: K.block, stmts: stmts, line: ln, col: cl }, pos)
 };
 
 def parse_while(toks: [Tok], p: long) -> Parsed {
-    let cond = parse_expr(toks, p + 1);
+    let cond = parse_headed(toks, p + 1);
     loop_push("");
     let body = parse_block(toks, cond.pos);
     loop_pop();
@@ -2403,27 +2625,48 @@ def parse_foreach(toks: [Tok], p: long) -> Parsed {
     loop_push(name);
     let body = parse_block(toks, it.pos + 1);  // skip ')'
     loop_pop();
-    res({ eid: 0, k: K.kw_foreach, name: name, iter: it.node, body: body.node, line: tline(toks, p), col: tcol(toks, p) }, body.pos)
+    res({ eid: 0, k: K.kw_foreach, name: name, other: "", iter: it.node, body: body.node, line: tline(toks, p), col: tcol(toks, p) }, body.pos)
 };
+
+// `for i, x in xs`: each index with its element, or each key of a map with its
+// value. types.y picks which.
+def parse_for_pair(toks: [Tok], p: long) -> Parsed {
+    let name = tv(toks, p + 1);
+    if tt(toks, p + 3) != K.id { return res(expect_err(toks, p + 3, "a second loop variable name"), sync_stmt(toks, p + 1)) }
+    if !is_kw(toks, p + 4, "in") { return res(expect_err(toks, p + 4, "'in'"), sync_stmt(toks, p + 1)) }
+    let iter = parse_headed(toks, p + 5);
+    if iter.node.k == K.err { return iter }
+    if is_op(toks, iter.pos, "..") {
+        let rest = parse_block(toks, parse_headed(toks, iter.pos + 1).pos);
+        return res({ eid: 0, k: K.err, msg: "a range gives one value at a time: 'for " + name + " in a..b'", line: tline(toks, p + 3), col: tcol(toks, p + 3) }, rest.pos)
+    }
+    loop_push(name);
+    let body = parse_block(toks, iter.pos);
+    loop_pop();
+    // the second name's place, for messages about it
+    let at = tline(toks, p + 3) * 65536 + tcol(toks, p + 3);
+    res({ eid: 0, k: K.kw_foreach, name, other: tv(toks, p + 3) + "@" + at as str, iter: iter.node, body: body.node, line: tline(toks, p), col: tcol(toks, p) }, body.pos)
+}
 
 def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
     // Range, collection, or C-style loop.
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
+    if tt(toks, p + 1) == K.id && is_punct(toks, p + 2, ",") { return parse_for_pair(toks, p) }
     if (is_kw(toks, p + 2, "in")) {
         if (tt(toks, p + 1) != K.id) {
             return res(expect_err(toks, p + 1, "a loop variable name"), sync_stmt(toks, p + 1));
         };
         let name = tv(toks, p + 1);
-        let lo = parse_expr(toks, p + 3);
+        let lo = parse_headed(toks, p + 3);
         if (!is_op(toks, lo.pos, "..")) {
             if (lo.node.k == K.err) { return lo; };
             loop_push(name);
             let body = parse_block(toks, lo.pos);
             loop_pop();
-            return res({ eid: 0, k: K.kw_foreach, name: name, iter: lo.node, body: body.node, line: ln, col: cl }, body.pos);
+            return res({ eid: 0, k: K.kw_foreach, name: name, other: "", iter: lo.node, body: body.node, line: ln, col: cl }, body.pos);
         };
-        let hi = parse_expr(toks, lo.pos + 1);
+        let hi = parse_headed(toks, lo.pos + 1);
         loop_push(name);
         let body = parse_block(toks, hi.pos);
         loop_pop();
@@ -2440,6 +2683,10 @@ def parse_for_or_range(toks: [Tok], p: long) -> Parsed {
         if (!is_punct(toks, pos, ";")) {
             let ir = parse_stmt(toks, pos, true);
             init = ir.node;
+            if len(before_stmt) > 0 {
+                before_stmt = [];
+                init = { eid: 0, k: K.err, msg: "a for clause binds one name; destructure before the loop", line: tline(toks, pos), col: tcol(toks, pos) }
+            }
             pos = ir.pos;
         };
         if (!is_punct(toks, pos, ";")) {
@@ -2497,7 +2744,7 @@ def parse_match_try(toks: [Tok], p: long) -> Parsed {
     } else if (nt == K.punct && !is_punct(toks, p + 1, "(") && !is_punct(toks, p + 1, "[") && !is_punct(toks, p + 1, "{")) {
         res(plain, p + 1)
     } else {
-        let subj = parse_expr(toks, p + 1);
+        let subj = parse_headed(toks, p + 1);
         if (is_punct(toks, subj.pos, "{")) {
             parse_match(toks, subj.node, subj.pos, ln, cl)
         } else {
@@ -2506,13 +2753,14 @@ def parse_match_try(toks: [Tok], p: long) -> Parsed {
     }
 };
 
+// `match e { pattern if guard => value, ... }` is one test after another on a
+// copy of e. types.y check_match_arms reads the tests back to say what no arm
+// matches, and which arm never can.
 def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Parsed {
     let tmp = "$m" + ln as str + "_" + cl as str;
     let tests: [Node] = [];
     let thens: [Node] = [];
-    let covers: [Type] = [];
-    let nvals = 0;
-    let fallback: Node = { eid: 0, k: K.void, line: ln, col: cl };
+    let fallback: Node = { eid: 0, k: K.matchend, e: node_id(tmp, ln, cl), line: ln, col: cl };
     let has_wild = false;
     let pos = bpos + 1;
     let go = true;
@@ -2524,8 +2772,16 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
             thens += block1({ eid: 0, k: K.void, line: ln, col: cl }, ln, cl);
             go = false;
         } else {
-            let pr = parse_pattern(toks, pos, tmp);
+            let at = pos;
+            let pr = parse_pattern(toks, pos, node_id(tmp, tline(toks, pos), tcol(toks, pos)), false);
+            let asked: Node = { eid: 0, k: K.void, line: 0, col: 0 };
             pos = pr.pos;
+            if is_kw(toks, pos, "if") {
+                let guard = parse_guard(toks, pos + 1);
+                pos = guard.pos;
+                pr = guarded(pr, guard.node);
+                asked = guard.node
+            }
             let body: Node = { eid: 0, k: K.void, line: tline(toks, pos), col: tcol(toks, pos) };
             if (is_op(toks, pos, "=>")) {
                 let br = parse_arm_body(toks, pos + 1);
@@ -2535,20 +2791,16 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
                 body = { eid: 0, k: K.err, msg: "expected '=>' after a match pattern, got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
                 go = false;
             };
+            // Do not call a name unused that only the guard reads.
+            pr.binds = pr.binds.filter(b => b.k != K.decl || names_in(body, (b as Decl).name) || !names_in(asked, (b as Decl).name));
             if (has_wild) {
-                fallback = { eid: 0, k: K.err, msg: "unreachable match arm after wildcard", line: pr.test.line, col: pr.test.col };
+                fallback = { eid: 0, k: K.err, msg: "unreachable match arm after wildcard", line: tline(toks, at), col: tcol(toks, at) };
             } else if (pr.wild) {
                 has_wild = true;
-                fallback = body;
+                fallback = pattern_body(pr, body, ln, cl);
             } else {
                 tests += pr.test;
-                let pb: [Node] = pr.binds;
-                let ts: [Node] = [];
-                ts += pb;
-                ts += body;
-                thens += { eid: 0, k: K.block, stmts: ts, line: ln, col: cl };
-                let pc = pr.cover;
-                if (pc.k == K.tnone) { nvals++; } else { covers += pc; };
+                thens += pattern_body(pr, body, ln, cl);
             };
             if (go) {
                 if (is_punct(toks, pos, ",")) {
@@ -2562,10 +2814,7 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
             };
         };
     };
-    let chain: Node = block1({ eid: 0, k: K.matchend, e: { eid: 0, k: K.id, v: tmp, line: ln, col: cl }, cover: covers, vals: nvals, line: ln, col: cl }, ln, cl);
-    if (has_wild) {
-        chain = block1(fallback, ln, cl);
-    };
+    let chain: Node = block1(fallback, ln, cl);
     let i = len(tests) - 1;
     while (i >= 0) {
         chain = { eid: 0, k: K.kw_if, cond: tests[i], then: thens[i], els: chain, has_else: true, line: ln, col: cl };
@@ -2579,6 +2828,39 @@ def parse_match(toks: [Tok], subj: Node, bpos: long, ln: long, cl: long) -> Pars
     res({ eid: 0, k: K.block, stmts: stmts, line: ln, col: cl }, endp)
 };
 
+// The condition after a pattern. The `=>` that ends it belongs to the arm, so
+// `ready =>` outside brackets is no arrow function here.
+let guard_from = -1;
+def parse_guard(toks: [Tok], p: long) -> Parsed {
+    let outer = guard_from;
+    guard_from = p;
+    let r = parse_expr(toks, p);
+    guard_from = outer;
+    r
+}
+def ends_guard(toks: [Tok], p: long) -> bool { guard_from >= 0 && p >= guard_from && open_brackets(toks, guard_from, p) == 0 }
+def open_brackets(toks: [Tok], from: long, to: long) -> long {
+    let depth = 0;
+    for i in from..to {
+        if is_punct(toks, i, "(") || is_punct(toks, i, "[") || is_punct(toks, i, "{") { depth++ }
+        else if is_punct(toks, i, ")") || is_punct(toks, i, "]") || is_punct(toks, i, "}") { depth-- }
+    }
+    depth
+}
+
+// The guard sees the pattern's names. The body binds them again.
+def guarded(pr: PatRes, guard: Node) -> PatRes {
+    let g = guard;
+    let used = pr.binds.filter(b => b.k == K.decl && names_in(guard, (b as Decl).name));
+    if len(used) > 0 { g = { eid: 0, k: K.block, stmts: used + guard, line: guard.line, col: guard.col } }
+    { ...pr, test: pat_and(pr.test, g), wild: false }
+}
+def names_in(n: Node, name: str) -> bool {
+    let found = false;
+    node_schema.node_walk(n, c => { if c.k == K.id && (c as Leaf).v == name { found = true }; !found });
+    found
+}
+
 // An arm is any expression; `{}` there is the empty block (void), not an
 // empty record.
 def parse_arm_body(toks: [Tok], p: long) -> Parsed {
@@ -2590,151 +2872,296 @@ def parse_arm_body(toks: [Tok], p: long) -> Parsed {
     }
 };
 
-def pat_res(test: Node, binds: [Node], cover: Type, wild: bool, pos: long) -> PatRes {
-    { test: test, binds: binds, cover: cover, wild: wild, pos: pos }
-};
-
+def node_id(name: str, line: long, col: long) -> Node { { eid: 0, k: K.id, v: name, line, col } }
 def let_node(name: str, v: Node, ln: long, cl: long) -> Decl {
     { eid: 0, k: K.decl, kind: "let", name: name, typ: { k: K.tnone }, v: v, line: ln, col: cl, nline: ln, ncol: cl }
 };
+def pattern_body(pr: PatRes, body: Node, line: long, col: long) -> Node { { eid: 0, k: K.block, stmts: pr.binds + body, line, col } }
 
-def parse_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
+// Both tests, the second only once the first holds. A void test always holds.
+def pat_and(a: Node, b: Node) -> Node {
+    if a.k == K.void { return b }
+    if b.k == K.void { return a }
+    { eid: 0, k: K.bin, op: "&&", l: a, r: b, line: a.line, col: a.col }
+}
+// `n`, which stands for what a pattern is tested against, at the token p.
+def node_at(n: Node, toks: [Tok], p: long) -> Node {
+    let line = tline(toks, p);
+    let col = tcol(toks, p);
+    if n.k == K.id { return { ...(n as Leaf), line, col } }
+    if n.k == K.dot { return { ...(n as Dot), line, col } }
+    { ...(n as Call), line, col }
+}
+def pat_call(fn: str, arg: Node) -> Node { mk_call(node_id(fn, arg.line, arg.col), [arg], arg.line, arg.col) }
+def pat_equal(subj: Node, v: Node, pos: long) -> PatRes {
+    { test: { eid: 0, k: K.bin, op: "==", l: subj, r: v, line: subj.line, col: subj.col }, binds: [], wild: false, pos }
+}
+
+// A pattern, tested against `subj`: a variable, or a part of one. It gives the
+// test to make, the names it binds and whether it always matches.
+//
+//     A | B            either; both sides bind the same names
+//     _  1  "x"  none  anything; a value
+//     some(p)          an option's payload
+//     T  T x  T { f }  a type, an enum case or a constant
+//     { f: p, g }      a record with these fields
+//     (p, q)           a tuple
+//     (e)              what the expression e gives
+//
+// Inside another pattern a name alone is bound to what is there, unless it
+// starts with a capital letter: that is a type, a case or a constant.
+def parse_pattern(toks: [Tok], p: long, subj: Node, nested: bool) -> PatRes {
+    nest++;
+    if (nest > MAX_NEST) { too_deep("a pattern", tline(toks, p), tcol(toks, p)); };
+    let first = parse_pattern_one(toks, p, subj, nested);
+    let alts = [first];
+    let pos = first.pos;
+    while is_op(toks, pos, "|") {
+        let next = parse_pattern_one(toks, pos + 1, node_at(subj, toks, pos + 1), nested);
+        alts += next;
+        pos = next.pos;
+    }
+    nest--;
+    pattern_once(len(alts) == 1 ? first : pattern_either(alts, pos))
+}
+
+// A name binds one part of the value.
+def pattern_once(pr: PatRes) -> PatRes {
+    for i in 1..len(pr.binds) {
+        let b = pr.binds[i];
+        if b.k == K.err { return pr }
+        for j in 0..i {
+            if pr.binds[j].k != K.err && (pr.binds[j] as Decl).name == (b as Decl).name {
+                let twice: Node = { eid: 0, k: K.err, msg: "'" + (b as Decl).name + "' is bound twice in this pattern", line: b.line, col: b.col };
+                return { ...pr, binds: [twice] }
+            }
+        }
+    }
+    pr
+}
+
+// `A | B`: one test, and each name read from the side that matched.
+def pattern_either(alts: [PatRes], pos: long) -> PatRes {
+    let test = alts[0].test;
+    let wild = alts[0].wild;
+    for i in 1..len(alts) {
+        test = { eid: 0, k: K.bin, op: "||", l: test, r: alts[i].test, line: test.line, col: test.col };
+        if alts[i].wild { wild = true }
+    }
+    let binds: [Node] = [];
+    for a in alts { for b in a.binds {
+        if b.k == K.err { binds += b; continue }
+        let name = (b as Decl).name;
+        for other in alts {
+            if other.binds.some(o => o.k == K.err || (o as Decl).name == name) { continue }
+            return { test, binds: [{ eid: 0, k: K.err, msg: "each side of '|' must bind the same names: '" + name + "' is only on one", line: b.line, col: b.col }], wild, pos }
+        }
+    } }
+    if len(binds) > 0 { return { test, binds, wild, pos } }
+    for b in alts[0].binds {
+        let name = (b as Decl).name;
+        let i = len(alts) - 1;
+        let value = pattern_value(alts[i], name);
+        while i > 0 {
+            i--;
+            value = { eid: 0, k: K.kw_if, cond: alts[i].test, then: block1(pattern_value(alts[i], name), b.line, b.col), els: block1(value, b.line, b.col), has_else: true, line: b.line, col: b.col }
+        }
+        binds += let_node(name, value, b.line, b.col)
+    }
+    { test, binds, wild, pos }
+}
+def pattern_value(pr: PatRes, name: str) -> Node {
+    for b in pr.binds { if (b as Decl).name == name { return (b as Decl).v } }
+    { eid: 0, k: K.void, line: 0, col: 0 }
+}
+
+// A pattern that is a name alone, inside another one.
+def pattern_name(toks: [Tok], p: long) -> bool {
+    tt(toks, p) == K.id && tt(toks, p + 1) != K.id && !is_op(toks, p + 1, ".") && !is_punct(toks, p + 1, "{") && !is_punct(toks, p + 1, "(")
+        && !(tv(toks, p) in ["_", "none"]) && !(tv(toks, p)[0] >= 'A' && tv(toks, p)[0] <= 'Z')
+}
+
+def parse_pattern_one(toks: [Tok], p: long, subj: Node, nested: bool) -> PatRes {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
     let t = tt(toks, p);
     let v = tv(toks, p);
-    let subj = { eid: 0, k: K.id, v: tmp, line: ln, col: cl };
-    let nob: [Node] = [];
-    if (t == K.id && v == "_") {
-        pat_res({ eid: 0, k: K.void, line: ln, col: cl }, nob, { k: K.tnone }, true, p + 1)
+    let always: Node = { eid: 0, k: K.void, line: ln, col: cl };
+    if nested && pattern_name(toks, p) {
+        let bound: Node = let_node(v, subj, ln, cl);
+        { test: always, binds: [bound], wild: true, pos: p + 1 }
+    } else if (t == K.id && v == "_") {
+        { test: always, binds: [], wild: true, pos: p + 1 }
     } else if (t == K.id && v == "some" && is_punct(toks, p + 1, "(")) {
-        parse_some_pattern(toks, p, tmp)
+        parse_some_pattern(toks, p, subj)
     } else if (t == K.id && v == "none") {
-        pat_res({ eid: 0, k: K.bin, op: "==", l: subj, r: { eid: 0, k: K.id, v: "none", line: ln, col: cl }, line: ln, col: cl }, nob, { k: K.tvoid }, false, p + 1)
-    } else if (t == K.id && v != "none") {
-        parse_type_pattern(toks, p, tmp)
+        pat_equal(subj, node_id("none", ln, cl), p + 1)
+    } else if (t == K.id) {
+        parse_type_pattern(toks, p, subj)
     } else if (is_punct(toks, p, "{")) {
-        let rm = parse_map(toks, p);
-        parse_value_pattern(toks, rm.node, rm.pos, tmp, ln, cl)
+        parse_record_pattern(toks, p, subj)
     } else if (is_punct(toks, p, "(")) {
-        let rp = parse_primary(toks, p);
-        parse_value_pattern(toks, rp.node, rp.pos, tmp, ln, cl)
+        if is_punct(toks, p + 1, "{") {
+            let inner = parse_pattern_one(toks, p + 1, subj, true);
+            if !is_punct(toks, inner.pos, ")") { return pattern_err(inner, toks, inner.pos, "')'") }
+            return pattern_as(toks, inner.pos + 1, inner)
+        }
+        if pattern_tuple(toks, p) { return parse_tuple_pattern(toks, p, subj) }
+        // read here: `(limit) =>` is not an arrow function
+        let inner = parse_expr(toks, p + 1);
+        let value = close_res(toks, inner.pos, ")", inner.node);
+        let equal = pat_equal(subj, value.node, value.pos);
+        if tt(toks, value.pos) == K.id {
+            equal.binds += let_node(tv(toks, value.pos), subj, tline(toks, value.pos), tcol(toks, value.pos));
+            equal.pos++;
+        }
+        equal
     } else {
-        let ru = parse_unary(toks, p);
-        pat_res({ eid: 0, k: K.bin, op: "==", l: subj, r: ru.node, line: ln, col: cl }, nob, { k: K.tnone }, false, ru.pos)
+        let value = parse_unary(toks, p);
+        pat_equal(subj, value.node, value.pos)
     }
 };
 
-// `some(x)`: an option that holds a value, the payload bound to x. The test
-// is is_some and the binding unwraps -- the two halves of `x!` -- so a
-// non-exhaustive pattern like this one needs no wildcard of its own in an
-// `if let` (the else is it). `some()` matches any option and binds nothing.
-def parse_some_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
-    let ln = tline(toks, p);
-    let cl = tcol(toks, p);
-    let subj = { eid: 0, k: K.id, v: tmp, line: ln, col: cl };
-    let cargs: [Node] = [];
-    cargs += subj;
-    let test: Node = { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "is_some", line: ln, col: cl }, args: cargs, names: no_arg_names, order: no_arg_order, line: ln, col: cl };
-    let binds: [Node] = [];
-    let pos = p + 2;  // past `some` and `(`
-    if (!is_punct(toks, pos, ")")) {
-        if (tt(toks, pos) == K.id) {
-            let uargs: [Node] = [];
-            uargs += subj;
-            binds += let_node(tv(toks, pos), { eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "unwrap", line: ln, col: cl }, args: uargs, names: no_arg_names, order: no_arg_order, line: ln, col: cl }, ln, cl);
-            pos = pos + 1;
+def pattern_err(pr: PatRes, toks: [Tok], pos: long, what: str) -> PatRes {
+    { ...pr, binds: pr.binds + expect_err(toks, pos, what), pos }
+}
+
+// `(p, q)`: a comma outside inner brackets.
+def pattern_tuple(toks: [Tok], p: long) -> bool {
+    let depth = 0;
+    let i = p;
+    while tt(toks, i) != K.eof {
+        if is_punct(toks, i, "(") || is_punct(toks, i, "[") || is_punct(toks, i, "{") { depth++ }
+        else if is_punct(toks, i, ")") || is_punct(toks, i, "]") || is_punct(toks, i, "}") { depth-- }
+        if depth == 0 { return false }
+        if depth == 1 && is_punct(toks, i, ",") { return true }
+        i++
+    }
+    false
+}
+
+// `subj` once it is known to hold a T.
+def pattern_part(subj: Node, typ: Type, key: str, line: long, col: long) -> Node {
+    { eid: 0, k: K.dot, obj: { eid: 0, k: K.narrow, e: subj, typ, line, col }, key, line, col, nline: line, ncol: col }
+}
+
+// Match what is at `part` too.
+def pattern_with(pr: PatRes, inner: PatRes) -> PatRes {
+    { test: pat_and(pr.test, inner.test), binds: pr.binds + inner.binds, wild: false, pos: inner.pos }
+}
+
+// A name after the pattern, bound to the whole value.
+def pattern_as(toks: [Tok], pos: long, pr: PatRes) -> PatRes {
+    if tt(toks, pos) != K.id { return { ...pr, pos } }
+    let test = pr.test;
+    while test.k == K.bin && (test as Bin).op == "&&" { test = (test as Bin).l }
+    if test.k != K.rectest { return { ...pr, pos } }
+    let of = test as Narrow;
+    let line = tline(toks, pos);
+    let col = tcol(toks, pos);
+    { ...pr, binds: pr.binds + let_node(tv(toks, pos), { eid: 0, k: K.narrow, e: of.e, typ: of.typ, line, col }, line, col), pos: pos + 1 }
+}
+
+// `some(p)`: an option that holds a value, and what p says of it. `some()`
+// matches any option that does.
+def parse_some_pattern(toks: [Tok], p: long, subj: Node) -> PatRes {
+    let there: PatRes = { test: pat_call("is_some", subj), binds: [], wild: false, pos: p + 2 };
+    if !is_punct(toks, p + 2, ")") {
+        there = pattern_with(there, parse_pattern(toks, p + 2, pat_call("unwrap", subj), true));
+        if is_punct(toks, there.pos, ",") {
+            there.binds += { eid: 0, k: K.err, msg: "'some' holds exactly one value", line: tline(toks, there.pos), col: tcol(toks, there.pos) };
+            while (!is_punct(toks, there.pos, ")") && tt(toks, there.pos) != K.eof) { there.pos++ }
+        }
+    }
+    if is_punct(toks, there.pos, ")") { there.pos++; return there }
+    there.binds += { eid: 0, k: K.err, msg: "expected ')' to close 'some(', got '" + tv(toks, there.pos) + "'", line: tline(toks, there.pos), col: tcol(toks, there.pos) };
+    there
+};
+
+// `f` or `f: p` for each field, with p at the `{`.
+def parse_field_patterns(toks: [Tok], p: long, subj: Node, typ: Type, pr: PatRes) -> PatRes {
+    let pos = p + 1;
+    while !is_punct(toks, pos, "}") {
+        let line = tline(toks, pos);
+        let col = tcol(toks, pos);
+        if is_op(toks, pos, "..") {
+            let bad: Node = { eid: 0, k: K.err, msg: "'...' is not allowed in a match pattern", line, col };
+            while !is_punct(toks, pos, "}") && tt(toks, pos) != K.eof { pos++ }
+            return { ...pr, test: bad, pos: pos + 1 }
+        }
+        if !is_name_tok(toks, pos) { return pattern_err(pr, toks, pos, "a field name") }
+        let name = tv(toks, pos);
+        let part = pattern_part(subj, typ, name, line, col);
+        if is_punct(toks, pos + 1, ":") {
+            let inner = parse_pattern(toks, pos + 2, node_at(part, toks, pos + 2), true);
+            pr = pattern_with(pr, inner);
+            pos = inner.pos;
         } else {
-            binds += { eid: 0, k: K.err, msg: "expected a name to bind in 'some(', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
-            pos = pos + 1;
-        };
-        if (is_punct(toks, pos, ",")) {
-            // One payload fits: name it once and skip the rest of the list,
-            // so the ')' below closes the pattern instead of reporting a
-            // second error on the same mistake.
-            binds += { eid: 0, k: K.err, msg: "'some' binds exactly one name", line: tline(toks, pos), col: tcol(toks, pos) };
-            while (!is_punct(toks, pos, ")") && tt(toks, pos) != K.eof) { pos = pos + 1; };
-        };
-    };
-    if (is_punct(toks, pos, ")")) {
-        pos = pos + 1;
-    } else {
-        binds += { eid: 0, k: K.err, msg: "expected ')' to close 'some(', got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
-    };
-    // Its cover is the marker `unk`: a payload of any type, bound by the name.
-    pat_res(test, binds, { k: K.tunk }, false, pos)
-};
+            pr = { ...pr, binds: pr.binds + let_node(name, part, line, col) };
+            pos++;
+        }
+        if !is_punct(toks, pos, ",") { break }
+        pos++
+    }
+    if is_punct(toks, pos, "}") { return { ...pr, pos: pos + 1 } }
+    { ...pr, binds: pr.binds + { eid: 0, k: K.err, msg: "expected '}' to close the field list, got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) }, pos }
+}
 
-def parse_type_pattern(toks: [Tok], p: long, tmp: str) -> PatRes {
+def parse_type_pattern(toks: [Tok], p: long, subj: Node) -> PatRes {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
-    let atom = parse_type_node(toks, p);
-    let ty: Type = atom.node;
-    let pos = atom.pos;
-    let subj = { eid: 0, k: K.id, v: tmp, line: ln, col: cl };
-    let binds: [Node] = [];
-    let bad = type_err(ty);
-    if (bad.k == K.err) { return pat_res(bad, binds, { k: K.tnone }, false, pos); };
-    if (is_punct(toks, pos, "{")) {
-        pos = pos + 1;
-        let go = !is_punct(toks, pos, "}");
-        while (go) {
-            let fname = tv(toks, pos);
-            let bname = fname;
-            pos = pos + 1;
-            if (is_punct(toks, pos, ":")) {
-                bname = tv(toks, pos + 1);
-                pos = pos + 2;
-            };
-            let fread: Node = { eid: 0, k: K.dot, obj: { eid: 0, k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, key: fname, line: ln, col: cl, nline: ln, ncol: cl };
-            binds += let_node(bname, fread, ln, cl);
-            if (is_punct(toks, pos, ",")) { pos = pos + 1; go = !is_punct(toks, pos, "}"); } else { go = false; };
-        };
-        if (is_punct(toks, pos, "}")) { pos = pos + 1; } else {
-            binds += { eid: 0, k: K.err, msg: "expected '}' to close the field list, got '" + tv(toks, pos) + "'", line: tline(toks, pos), col: tcol(toks, pos) };
-        };
-    } else if (tt(toks, pos) == K.id) {
-        binds += let_node(tv(toks, pos), { eid: 0, k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, ln, cl);
-        pos = pos + 1;
-    };
-    pat_res({ eid: 0, k: K.rectest, e: subj, typ: ty, line: ln, col: cl }, binds, ty, false, pos)
+    let atom = parse_type_name(toks, p, false);
+    let bad = type_err(atom.node);
+    let none: [Node] = [];
+    if (bad.k == K.err) { return { test: bad, binds: none, wild: false, pos: atom.pos } };
+    let pr: PatRes = { test: { eid: 0, k: K.rectest, e: subj, typ: atom.node, line: ln, col: cl }, binds: [], wild: false, pos: atom.pos };
+    if is_punct(toks, pr.pos, "{") { pr = parse_field_patterns(toks, pr.pos, subj, atom.node, pr) }
+    pattern_as(toks, pr.pos, pr)
 };
 
-// A parsed value pattern: a record literal matches by its fields, any
-// other expression by equality. An identifier after it binds the subject.
-def parse_value_pattern(toks: [Tok], node: Node, pos: long, tmp: str, ln: long, cl: long) -> PatRes {
-    let subj = { eid: 0, k: K.id, v: tmp, line: ln, col: cl };
-    let binds: [Node] = [];
-    let k: long = node.k;
-    if (k == K.rec) {
-        let rec = node as RecLit;
-        let keys: [str] = rec.keys;
-        let vals: [Node] = rec.vals;
-        let ty: Type = { k: K.tpat, names: keys };
-        let test: Node = { eid: 0, k: K.rectest, e: subj, typ: ty, line: ln, col: cl };
-        keys.foreach((key, i) => {
-            if (key == "...") {
-                test = { eid: 0, k: K.err, msg: "'...' is not allowed in a match pattern", line: ln, col: cl };
-            } else {
-                let fread: Node = { eid: 0, k: K.dot, obj: { eid: 0, k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, key: key, line: ln, col: cl, nline: ln, ncol: cl };
-                test = { eid: 0, k: K.bin, op: "&&", l: test, r: { eid: 0, k: K.bin, op: "==", l: fread, r: vals[i], line: ln, col: cl }, line: ln, col: cl };
-            };
-        });
-        let np = pos;
-        if (tt(toks, pos) == K.id) {
-            binds += let_node(tv(toks, pos), { eid: 0, k: K.narrow, e: subj, typ: ty, line: ln, col: cl }, ln, cl);
-            np = pos + 1;
-        };
-        pat_res(test, binds, { k: K.tnone }, false, np)
-    } else {
-        let np = pos;
-        if (tt(toks, pos) == K.id) {
-            binds += let_node(tv(toks, pos), subj, ln, cl);
-            np = pos + 1;
-        };
-        pat_res({ eid: 0, k: K.bin, op: "==", l: subj, r: node, line: ln, col: cl }, binds, { k: K.tnone }, false, np)
+// The fields named between the braces at p, for the test that they are there.
+def pattern_keys(toks: [Tok], p: long) -> [str] {
+    let keys: [str] = [];
+    let depth = 0;
+    let i = p;
+    while tt(toks, i) != K.eof {
+        if is_punct(toks, i, "(") || is_punct(toks, i, "[") || is_punct(toks, i, "{") { depth++ }
+        else if is_punct(toks, i, ")") || is_punct(toks, i, "]") || is_punct(toks, i, "}") { depth-- }
+        if depth == 0 { break }
+        if depth == 1 && is_name_tok(toks, i) && (i == p + 1 || is_punct(toks, i - 1, ",")) { keys += tv(toks, i) }
+        i++
     }
-};
+    keys
+}
+
+def parse_record_pattern(toks: [Tok], p: long, subj: Node) -> PatRes {
+    let line = tline(toks, p);
+    let col = tcol(toks, p);
+    let typ: Type = { k: K.tpat, names: pattern_keys(toks, p) };
+    let pr = parse_field_patterns(toks, p, subj, typ, { test: { eid: 0, k: K.rectest, e: subj, typ, line, col }, binds: [], wild: false, pos: p });
+    pattern_as(toks, pr.pos, pr)
+}
+
+def parse_tuple_pattern(toks: [Tok], p: long, subj: Node) -> PatRes {
+    let names: [str] = [];
+    let line = tline(toks, p);
+    let col = tcol(toks, p);
+    // filled in as the parts are read
+    let typ: Type = { k: K.tpat, names };
+    let pr: PatRes = { test: { eid: 0, k: K.rectest, e: subj, typ, line, col }, binds: [], wild: false, pos: p };
+    let pos = p + 1;
+    while !is_punct(toks, pos, ")") {
+        let part = pattern_part(subj, typ, tuple_key(len(names)), tline(toks, pos), tcol(toks, pos));
+        names += tuple_key(len(names));
+        let inner = parse_pattern(toks, pos, part, true);
+        pr = pattern_with(pr, inner);
+        pos = inner.pos;
+        if !is_punct(toks, pos, ",") { break }
+        pos++
+    }
+    if !is_punct(toks, pos, ")") { return pattern_err(pr, toks, pos, "',' or ')'") }
+    pattern_as(toks, pos + 1, pr)
+}
 
 // ── top level: a program is a block of statements (no surrounding braces) ─
 
@@ -2748,33 +3175,59 @@ def parse_enum(toks: [Tok], p: long, stmts: [Node]) -> long {
     let name = tv(toks, p + 1);
     let seen: [str] = [];
     let cases: [Type] = [];
-    let pos = p + 3;
-    while (true) {
-        if (tt(toks, pos) != K.id || !is_punct(toks, pos + 1, "{")) {
-            stmts += expect_err(toks, pos, "an enum case with a record payload");
-            return sync_stmt(toks, pos);
-        };
+    let shared: [Field] = [];
+    let pos = p + 2;
+    // `enum Node(line: long, col = 0) { ... }`: fields every case has
+    if is_punct(toks, pos, "(") {
+        let head = parse_type_record(toks, pos, ")");
+        let err = type_err(head.node);
+        if err.k == K.err { stmts += err; return sync_stmt(toks, head.pos) }
+        shared = (head.node as TRec).fields;
+        pos = head.pos;
+        if !is_punct(toks, pos, "{") {
+            stmts += expect_err(toks, pos, "'{' and the cases of the enum");
+            return sync_stmt(toks, pos)
+        }
+    }
+    pos++;
+    while true {
+        let line = tline(toks, pos);
+        let col = tcol(toks, pos);
+        if tt(toks, pos) != K.id {
+            stmts += expect_err(toks, pos, "an enum case");
+            return sync_stmt(toks, pos)
+        }
         let member = name + "." + tv(toks, pos);
-        let payload = parse_type_record(toks, pos + 1);
-        let err = type_err(payload.node);
-        if (err.k == K.err) { stmts += err; return sync_stmt(toks, payload.pos); };
-        if (payload.node.k != K.trec) {
-            stmts += expect_err(toks, pos, "a record payload");
-        } else if (member in seen) {
-            stmts += json_err("duplicate enum case " + member, tline(toks, pos), tcol(toks, pos));
-        } else {
+        let fields = shared[:];
+        let next = pos + 1;
+        if is_punct(toks, next, "{") {
+            let payload = parse_type_record(toks, next, "}");
+            let err = type_err(payload.node);
+            if err.k == K.err { stmts += err; return sync_stmt(toks, payload.pos) }
+            if payload.node.k != K.trec { stmts += expect_err(toks, pos, "a record payload") }
+            else {
+                for f in (payload.node as TRec).fields {
+                    if shared.some(e => e.name == f.name) {
+                        stmts += json_err("'" + f.name + "' is already a field of every case of " + name, line, col)
+                    } else { fields += f }
+                }
+            }
+            next = payload.pos;
+        }
+        if member in seen { stmts += json_err("duplicate enum case " + member, line, col) }
+        else {
             seen += member;
             cases += { k: K.tname, name: member };
-            stmts += { eid: 0, k: K.typedef, name: member, typ: { k: K.tdistinct, of: payload.node }, line: tline(toks, pos), col: tcol(toks, pos) };
-        };
-        pos = payload.pos;
-        if (is_punct(toks, pos, ",")) { pos++; }
-        else if (!is_punct(toks, pos, "}")) {
+            stmts += { eid: 0, k: K.typedef, name: member, typ: { k: K.tdistinct, of: { k: K.trec, fields } }, line, col };
+        }
+        pos = next;
+        if is_punct(toks, pos, ",") { pos++ }
+        else if !is_punct(toks, pos, "}") {
             stmts += expect_err(toks, pos, "',' or '}'");
-            return sync_stmt(toks, pos);
-        };
-        if (is_punct(toks, pos, "}")) { break; };
-    };
+            return sync_stmt(toks, pos)
+        }
+        if is_punct(toks, pos, "}") { break }
+    }
     stmts += { eid: 0, k: K.typedef, name: name, typ: { k: K.tunion, ts: cases }, line: tline(toks, p), col: tcol(toks, p) };
     pos++;
     if (is_punct(toks, pos, ";")) { pos++; };
@@ -2796,12 +3249,13 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
             gi++;
         };
         if (tt(toks, pos) == K.eof) { break; };
-        if (tv(toks, pos) == "enum" && tt(toks, pos + 1) == K.id && is_punct(toks, pos + 2, "{")) {
+        if (tv(toks, pos) == "enum" && tt(toks, pos + 1) == K.id && (is_punct(toks, pos + 2, "{") || is_punct(toks, pos + 2, "("))) {
             pos = parse_enum(toks, pos, stmts);
             continue;
         };
         let before = pos;
         let s = parse_stmt(toks, pos);
+        take_before(stmts);
         stmts += s.node;
         pos = stmt_end(toks, before, s.pos, s.node, stmts);
         // safety: if a statement made no progress, bail to avoid infinite loop
@@ -2943,4 +3397,4 @@ def nameix_get(m: NameIx, k: str) -> long {
 };
 
 export { output_name, another_parent, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
-    method_key, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err };
+    method_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err, P_NOALLOC, promise_bit, promise_words };

@@ -30,7 +30,7 @@ const CALLS: [(str, str)] = [
     ("map", "map(x => x as str)"), ("filter", "filter(x => x > 1)"), ("reduce", "reduce((a, x) => a + x, 0)"),
     ("find", "find(x => x > 1)"), ("index", "index(2)"), ("all", "all(x => x > 1)"), ("some", "some(x => x > 1)"),
     ("sort", "sort((a, b) => a - b)"), ("sorted", "sorted((a, b) => a - b)"), ("push", "push(4)"), ("pop", "pop()"),
-    ("shift", "shift()"), ("unshift", "unshift(4)"), ("remove", "remove(0)"),
+    ("shift", "shift()"), ("unshift", "unshift(4)"), ("remove", "remove(0)"), ("fill", "fill(0)"),
 ];
 println("-- signatures against the checker");
 for call in CALLS {

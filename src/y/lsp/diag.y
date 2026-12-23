@@ -9,6 +9,8 @@ import wintgt from "../target.y";
 import tags from "../tags.y";
 import lexer from "../lexer.y";
 import types from "../types.y";
+import facts from "../checked.y";
+import lifetime from "../lifetime.y";
 import rename from "../rename.y";
 import lint from "../lint.y";
 import native from "../native.y";
@@ -82,6 +84,7 @@ def program_tokens(cache: ProgramCache, text: str) -> [Tok] {
     else {
         let last = tokens[keep - 1];
         for t in lexer.tokenize(text[last.end:]) {
+            if let some(notes) = t.esc { t.esc = lexer.escapes_from(notes, last.line - 1, last.col) }
             if t.line == 1 { t.col += last.col }
             t.line += last.line - 1;
             if t.end > 0 { t.off += last.end; t.end += last.end }
@@ -399,7 +402,7 @@ def diagnose_cached(text: str, dir: str, path: str, pack: str, wlevel: long, cac
 //
 // The units come from the SAME `std_units(nr.std, pack)` call the checker needs,
 // so this is the list that was loaded anyway rather than a second load.
-type Prepared = { origin: Origin, sites: [BindingSite], names: [str], lines: { str => long }, files: { str => str }, mine: [long], units: [Unit], self_path: str, methods: { str => long } };
+type Prepared = { origin: Origin, sites: [BindingSite], names: [str], lines: { str => long }, files: { str => str }, mine: [long], units: [Unit], self_path: str, methods: { str => long }, promises: { long => long } };
 
 // The parser puts a loop node at its keyword. Map the associated
 // declaration to the identifier, and add receiver calls chosen by types.
@@ -491,14 +494,29 @@ def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCach
             let ast2 = strip_ns(ast, nr.imports) as Block;
             // Collect binding sites in addition to the renamed tree.
             let ast3: Block = rename.rename_program_x2(ast2, xt.dfl, nr.origin.file, nr.origin.mods, nr.imports, xt.pkgs).ast;
+            let numbered = facts.assign_eids(ast3);
+            ast3 = numbered.ast;
             type_index_on();
-            let _ = check_program(ast3, xt.ext);
+            let checked = types.check_unit(ast3, xt.ext, numbered.max_eid);
             type_index_off();
             let sites = editor_sites(cache.tokens);
             if background {
                 return some({ origin: nr.origin, sites: sites, names: [], lines: {},
-                    files: {}, mine: [], units: [], self_path: path, methods: {} })
+                    files: {}, mine: [], units: [], self_path: path, methods: {}, promises: {} })
             }
+            let promises: { long => long } = {};
+            if (len(checked.errors) == 0) {
+                let xnames: [str] = [];
+                let xfx: [str] = [];
+                for xi in 0..len(xt.ext) {
+                    xnames += xt.ext[xi].name;
+                    xfx += if (xi < len(xt.fx)) { xt.fx[xi] } else { "" };
+                };
+                let _ = lifetime.life_analyze(checked.checked, nr.origin, ast3.stmts, xnames, xfx, xt.init_fx, false, true, true);
+                foreach (pr in lifetime.life_fn_promises()) {
+                    promises[pr.line] = pr.eff;
+                };
+            };
             let x = xref.tops_of(ast3);
             // Method lookup chose a specific declaration, not just a
             // spelling. Keep the name's source position for overloads.
@@ -541,7 +559,7 @@ def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCach
                 files[nm] = file_of(nr.origin, ln);
                 names += nm;
             };
-            out = some({ origin: nr.origin, sites: sites, names: names, lines: lines, files: files, mine: mine, units: units, self_path: path, methods: methods });
+            out = some({ origin: nr.origin, sites: sites, names: names, lines: lines, files: files, mine: mine, units: units, self_path: path, methods: methods, promises: promises });
         };
     };
     out
@@ -558,5 +576,5 @@ def missing_import_here(text: str, dir: str) -> bool {
     bad
 }
 
-export { ProgramCache, program_cache, prepare_cached, diagnose_cached, document_file, Imp, Finding, SEV_ERROR, SEV_WARNING, check, imports_of, missing_imports, externs_for, file_of,
+export { ProgramCache, program_cache, program_tokens, prepare_cached, diagnose_cached, document_file, Imp, Finding, SEV_ERROR, SEV_WARNING, check, imports_of, missing_imports, externs_for, file_of,
     line_in_file, Prepared, xref_for, diagnose };

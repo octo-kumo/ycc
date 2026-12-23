@@ -22,6 +22,7 @@ const ARRAY_HELP: [ArrayHelp] = [
     { name: "unshift", signature: "unshift(T) -> long", doc: "Add a value at the start. Returns the new length.", resizes: true },
     { name: "insert", signature: "insert(long, T) -> void", doc: "Put a value at an index and move the rest up.", resizes: true },
     { name: "remove", signature: "remove(long) -> T", doc: "Remove and return the element at an index. With a count, remove and return that many.", resizes: true },
+    { name: "fill", signature: "fill(T) -> [T]", doc: "Put a value in every element, or what a function gives for each index. Returns the array.", resizes: false },
     { name: "flat", signature: "flat() -> T", doc: "Join an array of arrays into one.", resizes: false },
 ];
 

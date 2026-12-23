@@ -9,7 +9,7 @@
         "tmap TMap key:type of:type",
         "topt TOf of:type",
         "trec TRec fields:fields",
-        "tfunc TFunc args:list ret:type",
+        "tfunc TFunc args:list ret:type eff:value",
     ];
     let out = "def teq_shape(a: Type, b: Type) -> bool {\n";
     foreach (rule in rules) {

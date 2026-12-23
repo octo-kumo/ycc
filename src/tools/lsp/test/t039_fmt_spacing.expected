@@ -1,0 +1,12 @@
+kept type Box<T> = { v: T };
+kept type Pair<A, B = long> = { a: A, b: Box<Box<B>> };
+kept def keep<T: long | str>(x: T, y: Box<T>) -> Box<T> { y }
+kept let a = keep<long>(1, b);
+kept let c = a < b && c > (d);
+kept def (a: Vec) * (b: Vec) -> long { (a.x) * b.x }
+kept def -(a: Vec) -> Vec { a }
+kept match v { (a, b) if a < b => 1, A | B => 2 }
+kept let some(x) = o else { return };
+kept for i, x in xs { }
+if a < b { (c) }
+let d = a * b + c << 2;

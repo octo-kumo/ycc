@@ -69,3 +69,43 @@ An inherent method wins over an extension. Two visible extensions of the
 same name on one receiver make the call ambiguous, regardless of argument
 count or import order. A module cannot declare the same method twice for
 one receiver.
+
+\subsection{Operators}
+\label{sec:operators}
+
+A program can define operators for the types it declares. The operator stands
+where a method's name would, and a prefix one before its only operand:
+
+\begin{lstlisting}
+type Vec = { x: float, y: float };
+def (a: Vec) + (b: Vec) { { x: a.x + b.x, y: a.y + b.y } }
+def (a: Vec) * (k: float) -> Vec { { x: a.x * k, y: a.y * k } }
+def (a: Vec) * (b: Vec) -> float { a.x * b.x + a.y * b.y }
+def -(a: Vec) -> Vec { a * -1.0 }
+
+let v: Vec = { x: 1.0, y: 2.0 };
+let w = v + v * 2;
+w += v;
+println(w, " ", w * v, " ", -v);
+// {x: 4.000000, y: 8.000000} 20.000000 {x: -1.000000, y: -2.000000}
+\end{lstlisting}
+
+\noindent These can be defined: \ic{+}, \ic{-}, \ic{*}, \ic{/}, \ic{\%},
+\ic{\&}, \ic{|}, \ic{\textasciicircum}, \ic{<{}<}, \ic{>{}>}, \ic{>{}>{}>},
+\ic{<}, and before one operand \ic{-} and \ic{\textasciitilde}. At least one
+operand must be a record, a union, an enum or a distinct type, by its declared
+name, so what an operator does to numbers, strings and arrays never changes.
+The operand types choose among several definitions, the way they choose an
+overload, and a literal takes the type it is needed as.
+
+Others follow from these. \ic{a += b} means \ic{a = a + b} and reads the place
+it stores to once. \ic{<} must give a \ic{bool}, and \ic{a > b}, \ic{a <= b}
+and \ic{a >= b} are \ic{b < a}, \ic{!(b < a)} and \ic{!(a < b)}, with the
+operands still evaluated from left to right. \ic{==} always compares what two
+values hold, as maps and \ic{in} do, and cannot be defined.
+
+An operator defined beside a type travels with it, whether or not the module
+has an \ic{export} list. Defined in another module, it works where that module
+is imported whole. A definition may leave its result type out; a record like one
+of the operands then is that operand's type.
+

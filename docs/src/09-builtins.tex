@@ -2305,6 +2305,48 @@ show("{\"id\": }");       // 7: unexpected '}'
   containers, or find the maximum depth. A scalar has depth one.
 \end{description}
 
+\subsection{Type descriptions (type and the reflect module)}
+\label{sec:type-of}
+
+\ic{type(T)} is a value that describes the type \ic{T}. It needs no import;
+\ic{import reflect;} names its type, \ic{reflect.Type}, for a parameter or a
+record.
+
+\begin{lstlisting}
+type Point = { x: long, y?: float };
+enum Shape(id: long = 0) { Dot, Circle { at: Point, r: float } };
+
+for f in type(Point).fields { println(f.name, " ", f.type.name, " ", f.optional) }
+// x long false
+// y float? true
+let s = type(Shape);
+println(s.kind, " ", s.cases.map(c => c.name));      // enum [Dot, Circle]
+println(s.cases[1].fields.map(f => f.type.name));    // [long, Point, float]
+\end{lstlisting}
+
+\begin{description}[style=nextline,leftmargin=2em]
+\item[\ic{name: str}] The type as the file that asks writes it: a declared type by
+its name, with its module's prefix when it is another's, and any other spelled out,
+as in \ic{[Point]} or \ic{\{str => long\}}.
+\item[\ic{kind: str}] \ic{int} (every integer type), \ic{float}, \ic{bigint},
+\ic{bool}, \ic{str}, \ic{void}, \ic{array}, \ic{map}, \ic{option}, \ic{tuple},
+\ic{record}, \ic{packed}, \ic{union}, \ic{enum}, \ic{function} or \ic{pointer}. A
+distinct type has the kind of what it holds.
+\item[\ic{of: [Type]}] The types it is made from: an element, a map's key and
+value, the members of a tuple or a union, a function's parameters and then its
+result.
+\item[\ic{fields: [Field]}] A record's fields, each \ic{\{ name, type, optional \}}.
+An optional one may be left out of a literal. For an enum, the fields every case has.
+\item[\ic{cases: [Case]}] An enum's cases, each \ic{\{ name, fields \}} with the
+shared fields first.
+\end{description}
+
+\noindent A declared type found \emph{inside} \ic{T} has its name and kind only, so a
+recursive type has a finite description; ask for its own \ic{type(T)} to go on.
+In a generic function \ic{T} may be a type parameter. The description is built where
+the expression runs, so bind it once outside a loop. Meta blocks use it to write code
+for a type (Section~\ref{sec:quotes}).
+
 \subsection{Memory statistics (the memstat module)}
 \label{sec:builtin-memstat}
 

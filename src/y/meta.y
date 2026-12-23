@@ -825,7 +825,7 @@ def sg_in_body() -> bool {
 };
 
 def mg_thread(w: str) -> bool {
-    w in ["spawn", "fork", "join", "mutex", "lock", "try_lock", "sem", "post", "wait"]
+    w in ["spawn", "fork", "mutex", "lock", "try_lock", "sem", "post", "wait"]
 };
 
 // The names the pass injects into G. `y_`-prefixed, so a module imported into
@@ -850,7 +850,7 @@ def sg_next(i: long, n: long) -> long {
         let c = sg_src[j];
         // compares, not `[...].index(c)`: the literal was an array allocated
         // for every byte of every file with a '#' in it
-        if (c == 35 || c == 34 || c == 39 || c == 47 || c == 123 || c == 125 || c == 59 || c == 10) {
+        if (c == 36 && j + 1 < n && sg_src[j + 1] == 123 || c == 35 || c == 34 || c == 39 || c == 47 || c == 123 || c == 125 || c == 59 || c == 10) {
             found = true;
         } else if (sg_depth > 0 && m_word(c)) {
             found = true;
@@ -895,7 +895,8 @@ def sg_word_go(w: str, after: long, n: long) -> long {
         j = j + 1;
     };
     let called = j < n && (sg_src[j] == 40 || sg_src[j] == 123);
-    if (w == "def" || w == "type" || w == "ndef") {
+    let is_type_decl = w == "type" && j < n && (m_word(sg_src[j]) || (sg_src[j] == 35 && j + 1 < n && sg_src[j + 1] == 123));
+    if (w == "def" || is_type_decl || w == "ndef") {
         // the NAME it defines, not the keyword: a collision with an injected
         // helper is a duplicate top-level def, and it is silent in the
         // generator the same way it would be in the program
@@ -1320,7 +1321,12 @@ def meta_scan(src: str, fid: long, dir: str) -> Scan {
 def meta_scan_end() -> Scan {
     if (sg_err == "" && sg_depth > 0) {
         let ln = 1;
-        if (mg_first < len(mg_bline)) { ln = mg_bline[mg_first]; };
+        if (len(sg_bslot) >= sg_depth) {
+            let slot = sg_bslot[sg_depth - 1];
+            if (slot >= 0 && slot < len(mg_bline)) { ln = mg_bline[slot]; };
+        } else if (mg_first < len(mg_bline)) {
+            ln = mg_bline[mg_first];
+        };
         sg_fail("unterminated #{ block: no }# before the end of the file", ln, 1);
     };
     if (sg_err == "") {
@@ -1396,6 +1402,12 @@ def sg_code(i: long, n: long) -> long {
         sg_open_brace(j, n)
     } else if (c == 125) {
         sg_close_brace(j, n)
+    } else if (c == 36) {
+        // a quote is taken whole, like a literal: the lexer reads its inserts
+        let w = quote_walk(sg_src, j);
+        if (w.err != "" && w.end >= n) { sg_fail(w.err, sg_line, sg_col); };
+        sg_out(j, w.end);
+        w.end
     } else if (c == 35) {
         sg_hash(j, n)
     } else if (c == 59) {

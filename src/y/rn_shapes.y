@@ -82,7 +82,7 @@
         "cast rn_typed_e Narrow",
         "convert rn_typed_e Narrow",
         "convdef rn_typed_e Narrow",
-        "matchend rn_matchend MatchEnd",
+        "matchend rn_matchend Wrap",
     ];
     out += "def rn_node_go(node: Node, st: RnSt) -> RnRes {\n";
     out += "if (node.k == K.id) { let id: Leaf = node as Leaf; return rn_id(st, id.v, id.line, id.col); };\n";

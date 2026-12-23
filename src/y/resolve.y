@@ -29,6 +29,8 @@ let res_in_std = false;
 // (`name.` appears nowhere else in it), as warnings at the import's line:
 // native_resolve_seen fills it at depth 0, compile_unit hands it to lint.
 let res_unused: [Diag] = [];
+// The unknown escapes of the text last parsed (parse_resolved), for lint.y.
+let res_escapes: [EscapeNote] = [];
 // An editor buffer can replace one imported source without writing it to disk.
 let res_overlay_path = "";
 let res_overlay_text = "";
@@ -144,6 +146,10 @@ def resolve_unit(src: str, base_dir: str, depth: long, root: str) -> Resolved {
         want += "json";
         if (!("json" in res_used)) { res_used += "json"; };
     };
+    if (seen[len(pn) + 3] != 0 && !("reflect" in mods)) {
+        want += "reflect";
+        if (!("reflect" in res_used)) { res_used += "reflect"; };
+    };
     // A selector can name a module alias or an extension on a value.
     // With no selector or conversion at all, retain the old fast path:
     // unused library imports must not pull initializers into the image.
@@ -255,8 +261,8 @@ const WORD_BUCKETS = 512;
 def words_seen(code: str, names: [str]) -> [long] {
     let seen: [long] = [];
     // The final slots track format specs, JSON literals and possible
-    // extension uses (member selectors and conversion expressions).
-    for k in 0..len(names) + 3 {
+    // extension uses (member selectors and conversion expressions), and `type_of`.
+    for k in 0..len(names) + 4 {
         seen += 0;
     };
     // the names by hash of their bytes (word_hash), so a word of the code is
@@ -323,6 +329,11 @@ def words_scan(code: str, lo: long, n: long, names: [str], tab: [[long]], seen: 
                 // lexer.y scanner -- one scanner, so the lexer and this
                 // cannot disagree about where a literal ends)
                 i = lexer.lit_end(code, i, [0]);
+            } else if (c == '$' && i + 1 < n && code[i + 1] == '{') {
+                // a quote: only what it inserts is code here
+                let w = lexer.quote_walk(code, i);
+                for f in 0..len(w.fields) / 3 { words_scan(code, w.fields[3 * f], w.fields[3 * f + 1], names, tab, seen); };
+                i = w.end;
             } else if (word_byte(c)) {
                 let j = i + 1;
                 while (j < n && word_byte(code[j])) {
@@ -342,6 +353,11 @@ def words_scan(code: str, lo: long, n: long, names: [str], tab: [[long]], seen: 
                 } else {
                     if (j - i == 4 && j < n && (code[j] == '{' || code[j] == '[') && word_at(code, i, "json")) {
                         seen[len(names) + 1] = 1;
+                    };
+                    if (j - i == 4 && word_at(code, i, "type")) {
+                        let k = j;
+                        while (k < n && (code[k] == ' ' || code[k] == '\t')) { k = k + 1; };
+                        if (k < n && code[k] == '(') { seen[len(names) + 3] = 1; };
                     };
                     if (j - i == 2 && word_at(code, i, "to")) {
                         seen[len(names) + 2] = 1;

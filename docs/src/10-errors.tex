@@ -84,6 +84,10 @@ std units never warn; a package warns when it compiles. What draws one:
   nothing);
 \item \ic{division by zero}: \ic{/}, \ic{\%}, \ic{/=} or \ic{\%=} by a
   literal integer \ic{0};
+\item an escape that means nothing: \ic{unknown escape '\bs q' drops the
+  backslash}. Also \ic{\bs x} without two hex digits, a backslash at the
+  end of a line in a string, and \ic{\bs 0} before a digit, which is a NUL
+  and not an octal escape;
 \item a key given twice in a record or map literal --- \ic{duplicate field
   'a' in a record literal}, or \ic{duplicate key}. The last one wins;
 \item a type that \ic{type} could name once: a record of two or more
@@ -164,6 +168,15 @@ process region, move unsafe operations outside that region.
 \ic{lifetime: this string would have two owners} names a string stored in two
 places of which one frees it. Store a copy with \ic{s[:]} in one of them, or compile
 without \ic{--gc=never}. \ic{--gc=stress} collects at every allocation, for testing.
+
+A function marked \ic{noalloc} (Section~\ref{sec:promises}) is checked in
+every \ic{--gc} mode. Breaking the promise reports \ic{'f' is noalloc, but
+allocates (...)} or \ic{'f' is noalloc, but calls 'g', which allocates}
+with a call chain to the allocation, or \ic{'f' is noalloc, but calls
+through 'cb', whose type is not noalloc}. Passing an allocating function
+where a \ic{noalloc} function type is expected reports \ic{'g' allocates,
+so it does not satisfy noalloc}. Writing \ic{noalloc} after \ic{->} is a
+syntax error (\ic{write 'noalloc' before '->'}).
 
 \paragraph{Repeated allocations: the heap report}
 \label{sec:strictheap}

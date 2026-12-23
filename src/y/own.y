@@ -719,7 +719,7 @@ def loans_in(n: Node, out: Cells) -> void {
     } else if k == K.cast || k == K.convert || k == K.narrow {
         let e = (n as Narrow).e;
         if is_str(e) { loans_in(e, out) }
-    } else if k == K.matchend { loans_in((n as MatchEnd).e, out) }
+    } else if k == K.matchend { loans_in((n as Wrap).e, out) }
     else if k == K.call { loans_call(n as Call, out) }
     else if is_str(n) && !(k in FRESH) { out[ANY] = true }
 }
@@ -1417,7 +1417,7 @@ def rw(n: Node, used: bool) -> Node {
     else if k == K.dotassign { let a = n as DotAssign; a.obj = rw(a.obj, true); a.v = kept(a.v) }
     else if k == K.store { let a = n as Store; a.p = rw(a.p, true); a.v = kept(a.v) }
     else if k == K.sliceassign { let a = n as SliceAssign; a.lo = rw(a.lo, true); a.hi = rw(a.hi, true); a.v = kept(a.v) }
-    else if k == K.matchend { (n as MatchEnd).e = rw((n as MatchEnd).e, true) }
+    else if k == K.matchend { (n as Wrap).e = rw((n as Wrap).e, true) }
     else if k == K.addr || k == K.deref { (n as Wrap).e = rw((n as Wrap).e, true) }
     n
 }
@@ -1486,7 +1486,7 @@ def rw_op(a: OpAssign, used: bool) -> Node {
             let out: [Node] = [];
             let to = fixed_arr(a.tgt, [a.v], out);
             store(c, mk_id(e, tstr_(), a), (x: Node) => { let s: Node = { eid: eid(facts.checked_type(cu, a.tgt)), k: K.opassign, op: "+", tgt: to, v: x, line: a.line, col: a.col }; s }, a, body, "");
-            let walk: Node = { eid: eid(tvoid_()), k: K.kw_foreach, name: e, iter: mk_id(list, facts.checked_type(cu, a.v), a), body: mk_block(body, tvoid_(), a), line: a.line, col: a.col };
+            let walk: Node = { eid: eid(tvoid_()), k: K.kw_foreach, name: e, other: "", iter: mk_id(list, facts.checked_type(cu, a.v), a), body: mk_block(body, tvoid_(), a), line: a.line, col: a.col };
             out += mk_let(list, facts.checked_type(cu, a.v), rw(a.v, true), a);
             out += walk;
             if to != a.tgt { out += mk_set(id_of(a.tgt), to, a) }

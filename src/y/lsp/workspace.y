@@ -66,7 +66,7 @@ def workspace_scan(file: str, text: str, tokens: [Span]) -> WorkspaceFile {
         if kind == 0 { continue }
         let j = scope.method_name_span(tokens, text, i);
         if j >= 0 { kind = 6 } else { j = i + 1 }
-        if j >= len(tokens) || tokens[j].kind != scan.K_ident { continue }
+        if j >= len(tokens) || tokens[j].kind != scan.K_ident && !(kind == 6 && scope.operator_span(tokens, text, j)) { continue }
         let name = tokens[j];
         let ch = pos.doc_u16(src, name.line, name.col - 1);
         entry.symbols += { name: text[name.off:name.end], kind: kind, line: name.line - 1, ch: ch }

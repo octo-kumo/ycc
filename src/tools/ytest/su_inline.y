@@ -395,7 +395,7 @@ let COMP = [
     ["void-if: cannot be bound", "let x = if (true) { 1 } else { \"a\" };\n", "cannot bind a void value to 'x'"],
     ["void-if: cannot be printed", "println(if (true) { 1 } else { \"a\" });\n", "got void"],
     ["void-if: cannot be an argument", "def f(v) { v }; f(if (true) { 1 } else { \"a\" });\n", "'f' arg 0: cannot pass a void value"],
-    ["void-if: cannot be returned as a value", "def f() -> long { if (true) { 1 } else { \"a\" } };\n", "'f' body: expected long, got void"],
+    ["void-if: cannot be returned as a value", "def f() -> long { if (true) { 1 } else { \"a\" } };\n", "branch value: expected long, got str"],
     // Options: none and postfix !
     ["none: prints as none", "let a: long? = none; println(a);\n", "none"],
     ["none: is-none check", "let a: long? = none; println(a == none);\n", "true"],

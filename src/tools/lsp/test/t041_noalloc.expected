@@ -1,0 +1,15 @@
+pure: ```y
+pure(x: long) noalloc -> long
+```
+allocs: ```y
+allocs(n: long) -> [long]
+```
+explicit: ```y
+explicit(x: long) noalloc -> long
+```
+hints: {"jsonrpc":"2.0","id":2,"result":[{"position":{"line":0,"character":17},"label":" noalloc","kind":1}]}
+diag 2:49 'mix' is noalloc, but calls 'label', which allocates
+fmt:
+def mix(buf: [float]) noalloc -> void { buf[0] = 1.0 }
+type S = (long) noalloc -> long;
+

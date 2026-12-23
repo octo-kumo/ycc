@@ -169,6 +169,20 @@ def gen_collect(st: GenState, ts: [Tok], lib: str) -> void {
 // Intern each argument as an ordinary type alias. This lets the parser and
 // renamer handle precedence, recursive types and validation even when the
 // parameter is unused. Passing T on to another template reuses its alias.
+// The argument as the program would write it (types.y spelled).
+def gen_spelling(ts: [Tok]) -> str {
+    let out = "";
+    for t in ts {
+        let v = t.v;
+        if t.t == K.id {
+            for b in gen_bindings { if b.param == v { v = b.arg } }
+            v = types.generic_text(v)
+        }
+        out += v in [",", ":"] ? v + " " : v in ["|", "=>", "->"] ? " " + v + " " : v
+    }
+    out
+}
+
 def gen_argument(st: GenState, ts: [Tok], at: Tok) -> str {
     if (len(ts) == 0) { gen_error(st, at, "expected a generic type argument"); return ""; };
     if (len(ts) == 1 && ts[0].t == K.id) {
@@ -188,6 +202,7 @@ def gen_argument(st: GenState, ts: [Tok], at: Tok) -> str {
     let ix = nameix_get(st.arguments, key);
     if (ix < 0) {
         ix = st.arguments.n;
+        types.note_generic("$arg" + ix as str, gen_spelling(ts));
         nameix_put(st.arguments, key, ix);
         ts += {...at, t: K.eof, v: ""};
         let r = parse_type_full(ts, 0);
@@ -225,6 +240,7 @@ def gen_instance(st: GenState, d: GenTemplate, args: [[Tok]], at: Tok, depth: lo
             return "";
         };
         st.jobs += { decl: d, name: d.name + tag + ix as str, args: bindings, at: at, depth: depth };
+        types.note_generic(d.name + tag + ix as str, d.name + "<" + join(bindings.map(b => types.generic_text(b.arg)), ", ") + ">");
     };
     d.name + tag + ix as str
 };
@@ -237,8 +253,70 @@ def gen_lookup(st: GenState, scope: str, name: str) -> long {
     -1
 };
 
+// The enum of a bare case: `Color` in `Color.Red`, `m.Color` in `m.Color.Red`.
+def gen_enum(ts: [Tok], owner: Node) -> Type {
+    let module = "";
+    let name = "";
+    if owner.k == K.id { name = (owner as Leaf).v }
+    else if owner.k == K.dot && (owner as Dot).obj.k == K.id { module = ((owner as Dot).obj as Leaf).v + "."; name = (owner as Dot).key }
+    if name != "" {
+        for i in 1..len(ts) { if ts[i].v == name && ts[i - 1].v == "enum" && ts[i].t == K.id { return { k: K.tname, name: module + name } } }
+    }
+    { k: K.tnone }
+}
+
 // Infer at the same point as explicit specialization. A missing argument
 // stays unknown until all parameters have contributed their constraints.
+// The bracket that closes the group around the token i, at most `end`.
+def gen_close(ts: [Tok], i: long, end: long) -> long {
+    let depth = 0;
+    while i < end {
+        if is_punct(ts, i, "(") || is_punct(ts, i, "[") || is_punct(ts, i, "{") { depth++ }
+        else if is_punct(ts, i, ")") || is_punct(ts, i, "]") || is_punct(ts, i, "}") {
+            if depth == 0 { return i }
+            depth--
+        }
+        i++
+    }
+    end
+}
+
+// Whether `before` is inside the function the parameter at i belongs to.
+def gen_param_seen(ts: [Tok], i: long, before: long) -> bool {
+    let p = gen_close(ts, i, before) + 1;
+    // a method's or an operator's own list follows its receiver
+    if p < before && (ts[p].t == K.id || ts[p].t == K.op) && is_punct(ts, p + 1, "(") { p = gen_close(ts, p + 2, before) + 1 }
+    if p >= before { return true }
+    if is_op(ts, p, "->") { p = parse_type_full(ts, p + 1).pos }
+    let arrow = is_op(ts, p, "=>");
+    if arrow { p++ }
+    if is_punct(ts, p, "{") { return gen_close(ts, p + 1, before) >= before }
+    if !arrow { return true }
+    let end = gen_close(ts, p, before);
+    let depth = 0;
+    for j in p..end {
+        if is_punct(ts, j, "(") || is_punct(ts, j, "[") || is_punct(ts, j, "{") { depth++ }
+        else if is_punct(ts, j, ")") || is_punct(ts, j, "]") || is_punct(ts, j, "}") { depth-- }
+        else if depth == 0 && (is_punct(ts, j, ";") || is_punct(ts, j, ",") || (j > p && ts[j].newline && ts[j].t != K.op)) { return false }
+    }
+    end >= before
+}
+
+// The result of an operator the program defines for these operands.
+def gen_operator(ts: [Tok], op: str, l: Type, r: Type) -> Type {
+    for i in 6..len(ts) - 1 {
+        if ts[i].t != K.op || ts[i].v != op || !is_punct(ts, i - 1, ")") || !is_punct(ts, i + 1, "(") { continue }
+        let at = is_punct(ts, i - 3, ":") ? i - 2 : i - 4;
+        if at < 4 || ts[at - 3].v != "(" || ts[at - 4].v != "def" { continue }
+        let left = parse_type_full(ts, at).node;
+        let right = parse_type_full(ts, i + 4);
+        if !types.teq(left, l) || !types.teq(right.node, r) { continue }
+        if is_op(ts, right.pos + 1, "->") { return parse_type_full(ts, right.pos + 2).node }
+        return left.k == K.tname ? left : right.node
+    }
+    { k: K.tnone }
+}
+
 def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) -> Type {
     if (depth > 32) { return { k: K.tnone }; };
     if (arg.k == K.cast) { return (arg as Narrow).typ; };
@@ -246,6 +324,10 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
         let bin = arg as Bin;
         let l = self(st, ts, before, bin.l, depth + 1);
         let r = self(st, ts, before, bin.r, depth + 1);
+        if l.k in [K.tname, K.trec, K.tunion] || r.k in [K.tname, K.trec, K.tunion] {
+            let made = gen_operator(ts, bin.op, l, r);
+            if made.k != K.tnone || !(bin.op in ["==", "!=", "<", ">", "<=", ">=", "in", "&&", "||"]) { return made }
+        }
         if (l.k != K.tnone && r.k != K.tnone) { return types.binary_result(bin.op, l, r); };
     } else if (arg.k == K.rec) {
         let rec = arg as RecLit;
@@ -264,6 +346,7 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
         let dot = arg as Dot;
         let base = self(st, ts, before, dot.obj, depth + 1);
         if (base.k == K.trec) { return types.member_field_type(base, dot.key); };
+        if base.k == K.tnone { return gen_enum(ts, dot.obj) }
     } else if arg.k == K.arrrep {
         return { k: K.tarrfix, of: self(st, ts, before, (arg as ArrRep).v, depth + 1), n: (arg as ArrRep).n }
     } else if arg.k == K.bstr {
@@ -319,7 +402,7 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
             else if (is_punct(ts, i, "{") && braces > 0) { braces--; }
             else if (braces == 0 && ts[i].t == K.id && ts[i].v == name && import_file(ts[i].line) == import_file(arg.line)) {
                 let decl = ts[i - 1].v == "let" || ts[i - 1].v == "const";
-                if (is_punct(ts, i + 1, ":") && (decl || ts[i - 1].v == "(" || ts[i - 1].v == ",")) {
+                if (is_punct(ts, i + 1, ":") && (decl || (ts[i - 1].v == "(" || ts[i - 1].v == ",") && gen_param_seen(ts, i, before))) {
                     let at = i + 2;
                     if is_op(ts, at + 1, "<") && gen_lookup(st, gen_scope(st.env, ts[i]), ts[at].v) >= 0 {
                         let end = gen_args(st, ts, at + 1, len(ts) - 1);
@@ -532,7 +615,7 @@ def gen_callback(st: GenState, ts: [Tok], at: long, after: long) -> Type {
         inputs[0] = gen_actual(st, ts, at, parse_expr(ts, after + 1).node, 0);
         inputs[1] = elem
     }
-    { k: K.tfunc, args: inputs, ret: unknown }
+    { k: K.tfunc, args: inputs, ret: unknown, eff: 0 }
 }
 
 // A directly annotated binding supplies the argument types of a generic
@@ -718,7 +801,7 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
             let arg: Type = { k: K.tname, name: job.args[i].arg };
             let bound = d.bounds[i];
             d.nodes += { eid: 0, k: K.typedef, name: "$bound" + job.name + ":" + d.params[i],
-                typ: { k: K.tfunc, args: [arg], ret: bound }, line: d.id.line, col: d.id.col }
+                typ: { k: K.tfunc, args: [arg], ret: bound, eff: 0 }, line: d.id.line, col: d.id.col }
         }
         d.nodes += gen_parse_decl(st, d, job.name, job.at, job.depth + 1, false);
         gen_bindings = [];

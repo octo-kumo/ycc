@@ -1,0 +1,19 @@
+Color. -> Red:20 Green:20 Blue:20 names:5 cases:5
+let a = Color. -> Red:20 Green:20 Blue:20 names:5 cases:5
+let a = Color.G -> Green:20
+let a = C. -> Red:20 Green:20 Blue:20 names:5 cases:5
+println(Shape. -> Circle:20 Dot:20 names:5
+c. -> name:2
+    s. -> id:5 name:2
+    match c {  -> Red:20 Green:20 Blue:20
+    match c { Red => 1, G -> Green:20
+    match c { some( -> Red:20 Green:20 Blue:20
+    match p.c { Red |  -> Red:20 Green:20 Blue:20
+    c is  -> Red:20 Green:20 Blue:20
+    match c { Red =>  -> 
+-- hover
+{"jsonrpc":"2.0","id":1,"result":{"contents":{"kind":"markdown","value":"```y\nColor\n```"},"range":{"start":{"line":3,"character":8},"end":{"line":3,"character":13}}}}
+{"jsonrpc":"2.0","id":1,"result":{"contents":{"kind":"markdown","value":"```y\nColor.Red\n```\n\nA case of Color."},"range":{"start":{"line":3,"character":14},"end":{"line":3,"character":17}}}}
+{"jsonrpc":"2.0","id":1,"result":{"contents":{"kind":"markdown","value":"```y\nname() -> str\n```\n\nThe name of the case."},"range":{"start":{"line":4,"character":10},"end":{"line":4,"character":14}}}}
+{"jsonrpc":"2.0","id":1,"result":{"contents":{"kind":"markdown","value":"```y\nnames: [str]\n```\n\nThe names of the cases, in order."},"range":{"start":{"line":4,"character":24},"end":{"line":4,"character":29}}}}
+{"jsonrpc":"2.0","id":1,"result":null}

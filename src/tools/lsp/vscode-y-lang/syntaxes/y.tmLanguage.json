@@ -4,6 +4,9 @@
   "scopeName": "source.y",
   "patterns": [
     {
+      "include": "#quote"
+    },
+    {
       "include": "#strings"
     },
     {
@@ -156,7 +159,7 @@
         },
         {
           "name": "constant.character.escape.y",
-          "match": "\\\\[ntr\\\\\"'{}]"
+          "match": "\\\\[ntr0\\\\\"'{}]"
         },
         {
           "name": "constant.character.escape.y",
@@ -207,7 +210,7 @@
       "patterns": [
         {
           "name": "keyword.control.flow.y",
-          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|defer|try|match|distinct|enum|readonly|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|packed|bits|as|to|convert)\\b"
+          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|defer|try|match|distinct|enum|readonly|noalloc|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|packed|bits|as|to|is|convert)\\b"
         },
         {
           "name": "keyword.control.region.y",
@@ -324,6 +327,67 @@
         },
         {
           "include": "$self"
+        }
+      ]
+    },
+    "quote": {
+      "name": "meta.template.y",
+      "begin": "\\$\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.template.begin.y"
+        }
+      },
+      "end": "\\}\\$",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.template.end.y"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#quote-insert"
+        },
+        {
+          "name": "string.quoted.double.y",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "include": "#string-escapes"
+            },
+            {
+              "include": "#quote-insert"
+            }
+          ]
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "quote-insert": {
+      "name": "meta.interpolation.y",
+      "contentName": "meta.embedded.expression.y",
+      "begin": "#\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.begin.y"
+        }
+      },
+      "end": "\\}#",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.end.y"
+        }
+      },
+      "patterns": [
+        {
+          "include": "$self"
+        },
+        {
+          "name": "variable.other.readwrite.y",
+          "match": "\\b[A-Za-z_]\\w*\\b"
         }
       ]
     }

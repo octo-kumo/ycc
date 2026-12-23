@@ -399,7 +399,37 @@ def tsig(t: Type) -> str {
     s
 };
 
+// tcanon with every record and union that one of `refs` stands for written as
+// that alias, which is how a declared type spells it.
+let tcanon_refs: [TRef] = [];
+let tcanon_inside = false;
+def tcanon_shared(t: Type, refs: [TRef]) -> str {
+    tcanon_refs = refs;
+    let s = tcanon(t);
+    tcanon_refs = [];
+    s
+};
+def tcanon_ref(t: Type) -> Type {
+    let refs = tcanon_refs;
+    let found: Type = { k: K.tnone };
+    tcanon_refs = [];
+    foreach (r in refs) {
+        if (r.to == t || (r.to.k == t.k && tcanon_size(r.to) == tcanon_size(t) && teq(t, r))) { found = r; break; };
+    };
+    tcanon_refs = refs;
+    found
+};
+def tcanon_size(t: Type) -> long { t.k == K.trec ? len((t as TRec).fields) : len(union_parts(t)) };
+
 def tcanon_go(out: [str], t: Type, stack: [str]) -> [str] {
+    if (len(tcanon_refs) > 0 && (t.k == K.trec || t.k == K.tunion)) {
+        let inside = tcanon_inside;
+        tcanon_inside = false;
+        if (!inside) {
+            let ref = tcanon_ref(t);
+            if (ref.k == K.tref) { return tcanon_go(out, ref, stack); };
+        };
+    };
     if (len(qualified_types) > 0) {
         let name = nominal(t);
         if (name != "") { out += "!" + len(name) as str + ":" + name; };
@@ -455,6 +485,7 @@ def tcanon_go(out: [str], t: Type, stack: [str]) -> [str] {
             out += ",";
         };
         out += ")";
+        if (func.eff != 0) { out += "@" + func.eff as str; };
         tcanon_go(out, func.ret, stack)
     } else if (k == K.trec) {
         let rec = t as TRec;
@@ -514,6 +545,7 @@ def tcanon_go(out: [str], t: Type, stack: [str]) -> [str] {
             let inner: [str] = [];
             inner += stack;
             inner += tmp;
+            tcanon_inside = len(tcanon_refs) > 0;
             tcanon_go(out, ref.to, inner)
         }
     } else { out += "u"; out }
@@ -649,7 +681,30 @@ def widens(got: Type, want: Type) -> bool {
     if (a < 0) { b <= a } else if (b < 0) { a < -b } else { a <= b }
 };
 
+// How the program wrote the instances of its generic types: "Box$g3" is
+// "Box<long>". generics.y fills it.
+let generic_names: {str => str} = {};
+def note_generic(name: str, text: str) -> void { generic_names[name] = text; }
+def generic_text(name: str) -> str { generic_names[name] ?? name }
+
+// While a type is spelled for the program to read back (type_of): the module
+// that asks, whose own names need no prefix. Else "".
+let spell_for: str? = none;
+
+// A declared type by its name, "" for one written out in place.
+def spelled(t: Type, module: str) -> str {
+    let name = type_identity(t);
+    while (name.starts_with("~") || name.starts_with("!")) { name = name[1:]; };
+    if (module != "" && name.starts_with(module + ".")) { name = name[len(module) + 1:]; };
+    generic_names[name] ?? name[:index_of(name + "$", "$")]
+}
+
 def tstr_go(t: Type) -> str {
+    if (spell_for != none) {
+        let name = spelled(t, spell_for!);
+        if (is_readonly(t)) { return "readonly " + (name != "" ? name : tstr_shape(t)); };
+        return name != "" ? name : tstr_shape(t);
+    };
     if (len(qualified_types) > 0) {
         let name = nominal(t);
         if (is_readonly(t)) { return "readonly " + (name != "" ? name : tstr_shape(t)); };
@@ -671,7 +726,11 @@ def tstr_shape(t: Type) -> str {
     else if (t.k == K.tnone) { "<missing annotation>" }
     else if (t.k == K.tname) { let name = t as TName; name.name }
     else if (t.k == K.tref) { let ref = t as TRef; ref.name }
-    else if (t.k == K.tunion) { let union = t as TList; tstr_union(union.ts, " | ") }
+    else if (t.k == K.tunion) {
+        let union = t as TList;
+        let name = enum_name(t);
+        name != "" ? name : tstr_union(union.ts, " | ")
+    }
     else if (t.k == K.tpat) { let pat = t as TPat; let tn: [str] = pat.names; "{ " + join(tn, ", ") + " }" }
     else if (t.k == K.tptr) { let ptr = t as TPtr; "*" + tstr_go(ptr.to) }
     else if (t.k == K.tint) { let ti = t as TInt; tint_name(ti) }
@@ -736,14 +795,47 @@ def tstr_shape(t: Type) -> str {
         ta.foreach((e) => {
             parts += tstr_go(e);
         });
-        "(" + join(parts, ", ") + ") -> " + tstr_go(func.ret)
+        let pw = parser.promise_words(func.eff);
+        let mid = if (pw != "") { " " + pw + " -> " } else { " -> " };
+        "(" + join(parts, ", ") + ")" + mid + tstr_go(func.ret)
     } else { "<" + ktag(t.k) + ">" }
 };
 
 def tstr(t: Type) -> str { tstr_go(t) };
 
+// "Color" for an enum as declared, "" for any other union.
+def enum_name(t: Type) -> str {
+    if len(qualified_types) == 0 || t.k != K.tunion { return "" }
+    let name = type_identity(t);
+    name != "" && (t as TList).ts.all((m) => nominal(m).starts_with(name + ".")) ? name : ""
+}
 def tstr_union(ts: [Type], sep: str) -> str { join(ts.map((t) => tstr_go(t)), sep)
 };
+
+// What a wrong case name could have been, for an error.
+def case_list(t: Type) -> str {
+    let u = unfold(t);
+    if u.k == K.topt { return self((u as TOf).of) }
+    if u.k != K.tunion { return "" }
+    let ms = union_parts(u);
+    let names: [str] = [];
+    for m in ms[:min(len(ms), 8)] { names += case_name(unfold(m)) }
+    " (it has " + join(names, ", ") + (len(ms) > 8 ? ", ...)" : ")")
+}
+
+// The enum declared under `name`, or under it in a module; else tnone.
+def enum_named(name: str) -> Type {
+    if len(declared_types) > K.tunion {
+        for d in declared_types[K.tunion] {
+            if (d.name == name || d.name.ends_with("." + name)) && enum_name(d.typ) != "" { return d.typ }
+        }
+    }
+    type_node({ k: K.tnone })
+}
+
+// What the user wrote where the checker put a node of its own, by the eid of
+// what it put there. lint.y judges the source.
+let cond_sources: {long => Node} = {};
 
 // ── unions and match ─────────────────────────────────────────────────────
 
@@ -804,6 +896,8 @@ def type_names(t: Type) -> [str] {
 def rec_has_names(r: Type, names: [str]) -> bool {
     if (r.k != K.trec) { return false; };
     let have = type_names(r);
+    // a tuple has just these
+    if len(names) > 0 && names[0] == "$0" && len(have) != len(names) { return false }
     names.all((name) => name in have)
 };
 
@@ -814,7 +908,7 @@ def rec_has_names(r: Type, names: [str]) -> bool {
 def narrow_type(s: Type, t: Type) -> Type {
     let tk: long = t.k;
     let sk: long = s.k;
-    if (is_prim_type(unfold(t))) { unfold(t) }
+    if is_prim_type(unfold(t)) || unfold(t).k in [K.tarr, K.tmap] { unfold(t) }
     else if (tk != K.tpat) { t }
     else if (sk == K.trec) {
         let pat = t as TPat;
@@ -858,7 +952,13 @@ def union_field(st: TcSt, t: Type, dkey: str, line: long, col: long) -> TcRes {
     let i = 0;
     while (i < len(ms) && ok) {
         let mt = trec_field_type(ms[i], dkey);
-        if (mt.k == K.tnone) {
+        if mt.k == K.tnone && of_enum(t) && dkey == "name" {
+            st = fail(st, "a case gives its name with a call: write '.name()'", line, col);
+            ok = false
+        } else if mt.k == K.tnone && enum_name(t) != "" && dkey in ["names", "cases"] {
+            st = fail(st, "'" + dkey + "' belongs to the enum, not to a value of it: write '" + tstr(t) + "." + dkey + "'", line, col);
+            ok = false
+        } else if (mt.k == K.tnone) {
             st = fail(st, "member " + tstr(ms[i]) + " of " + tstr(t) + " has no field '" + dkey + "' (match the member first)", line, col);
             ok = false;
         } else if (i == 0) {
@@ -1040,8 +1140,9 @@ def is_value_type(t: Type) -> bool {
 };
 
 // Map keys must be hashable scalars: str, long, byte, bool, float.
+// An enum whose cases have no fields hashes and compares by its fixed value.
 def is_hash_key(t: Type) -> bool {
-    is_prim_type(t) && t.k != K.tbigint
+    (is_prim_type(t) && t.k != K.tbigint) || (unfold(t).k == K.tunion && union_parts(unfold(t)).all((m) => is_unit(unfold(m))))
 };
 
 // ── checker state ────────────────────────────────────────────────────────
@@ -1051,7 +1152,7 @@ def is_hash_key(t: Type) -> bool {
 // wants the keyword. -1 means the binding has no position in the source at
 // all -- an intrinsic, or a name the program links against from another unit.
 type Binding = { name: str, typ: Type, kind: str, fdepth: long, line: long, col: long };
-type Lookup = { typ: Type, kind: str, fdepth: long };
+type Lookup = { typ: Type, kind: str, fdepth: long, line: long };
 type TcSt = { cu: CheckedUnit, lower: {long => Node}, json: JsonSites, bindings: [Binding], errors: [Diag], ret: Type, self: Type, fdepth: long, loops: long, loop_fd: long };
 type TcRes = { typ: Type, st: TcSt };
 
@@ -1119,10 +1220,10 @@ def lookup(bindings: [Binding], name: str) -> Lookup {
     };
     if (at >= 0) {
         let e = bindings[at];
-        { typ: e.typ, kind: e.kind, fdepth: e.fdepth }
+        { typ: e.typ, kind: e.kind, fdepth: e.fdepth, line: e.line }
     } else {
         let none: Type = { k: K.tnone };
-        { typ: none, kind: "", fdepth: 0 }
+        { typ: none, kind: "", fdepth: 0, line: -1 }
     }
 };
 
@@ -1281,11 +1382,18 @@ def integer_fits(v: long, want: Type) -> bool {
     v >= -limit && v < limit
 };
 
-def expect_value(st: TcSt, got: Type, want: Type, e: Node, what: str, line: long, col: long) -> TcSt {
-    if (tcompat(got, want)) { return st; };
+// Whether `e`, of type `got`, goes where `want` is declared as it stands.
+def converts(got: Type, want: Type, e: Node) -> bool {
+    if tcompat(got, want) { return true }
     let g = unfold(got);
     let w = unfold(want);
-    if ((g.k == K.tlong || wide_literal(e)) && is_num_kind(w) && constant_fits(e, w)) { return st; };
+    (g.k == K.tlong || wide_literal(e)) && is_num_kind(w) && constant_fits(e, w)
+}
+
+def expect_value(st: TcSt, got: Type, want: Type, e: Node, what: str, line: long, col: long) -> TcSt {
+    if converts(got, want, e) || flow_restore(st, e, want) { return st }
+    let g = unfold(got);
+    let w = unfold(want);
     if ((is_num_kind(g) && is_num_kind(w)) || (g.k == K.tunion && union_accepts(w, g))) {
         let target = tstr(want);
         let hint = if (g.k == K.tunion) { "use 'as' or 'to' to narrow a union" }
@@ -1424,12 +1532,133 @@ def converter_conflicts(st: TcSt) -> TcSt {
     st
 };
 
+// A case with no fields. Its value is the address after its type's
+// descriptor (native.y ty_desc), the same one everywhere.
+def is_unit(t: Type) -> bool { t.k == K.trec && len((t as TRec).fields) == 0 && nominal(t) != "" }
+def is_case_lit(n: Narrow) -> bool { n.k == K.cast && n.e.k == K.rec && unfold(n.typ).k == K.trec && nominal(unfold(n.typ)) != "" }
+def is_unit_lit(cu: CheckedUnit, n: Node) -> bool { n.k == K.rec && len((n as RecLit).keys) == 0 && is_unit(facts.checked_type(cu, n)) }
+
+// The case `key` of the enum in `t`, which may be an option of it. `tnone` when
+// there is none.
+def enum_case(t: Type, key: str) -> Type {
+    let u = unfold(t);
+    if u.k == K.topt { return self((u as TOf).of, key) }
+    if u.k == K.tunion { for m in union_parts(u) { if nominal(m).ends_with("." + key) { return m } } }
+    type_node({ k: K.tnone })
+}
+
+// A default read from an interface: a case is named without its enum, which
+// the type `t` of the parameter or field tells.
+def case_default(n: Node, t: Type) -> Node {
+    if n.k != K.dot { return n }
+    let u = unfold(t);
+    let of = u.k == K.topt ? (u as TOf).of : t;
+    bare_case(of, enum_case(of, (n as Dot).key), 0, 0)
+}
+
+// A case without its fields, as a value of its enum.
+def bare_case(of: Type, typ: Type, line: long, col: long) -> Node {
+    let made: Node = { eid: 0, k: K.cast, typ, e: { eid: 0, k: K.rec, keys: [], vals: [], line, col }, line, col };
+    { eid: 0, k: K.cast, typ: of, e: made, line, col }
+}
+def case_name(t: Type) -> str { let name = nominal(t); name[last_index_of(name, ".") + 1:] }
+
+// Whether t is a case, an enum or some of the cases of one.
+def of_enum(t: Type) -> bool {
+    let u = unfold(t);
+    if u.k == K.tunion { return enum_name(u) != "" || union_parts(u).all(m => of_enum(m)) }
+    let name = nominal(u);
+    let dot = last_index_of(name, ".");
+    if u.k != K.trec || dot < 0 { return false }
+    declared_types[K.tunion].some(d => d.name == name[:dot])
+}
+
+// `pick[i]` for the first test that holds, else `last`.
+def first_of(st: TcSt, tests: [Node], picks: [Node], last: Node, t: Type) -> Node {
+    let out = last;
+    let i = len(tests);
+    while i > 0 {
+        i--;
+        out = typed(st, { eid: facts.fresh_eid(st.cu), k: K.kw_if, cond: tests[i], then: typed_block(st, [picks[i]], t), els: typed_block(st, [out], t), has_else: true, line: last.line, col: last.col }, t)
+    }
+    out
+}
+
+// `value.name()`: the name of the case an enum value holds.
+def typeof_case_name(st: TcSt, node: Call, original: Node, of: Node, t: Type) -> TcRes {
+    let str_t = type_node({ k: K.tstr });
+    if len(node.args) > 0 { return tc_res(str_t, fail(st, "name takes no arguments, got " + len(node.args) as str, node.line, node.col)) }
+    let name = "$case" + facts.fresh_eid(st.cu) as str;
+    let bind = let_of(st, name, of, t);
+    let u = unfold(t);
+    let parts = u.k == K.tunion ? union_parts(u) : [t];
+    let names = parts.map(m => cond_leaf(st, node, K.str, case_name(m), str_t));
+    let last = names.pop();
+    let tests: [Node] = [];
+    for i in 0..len(names) {
+        tests += typed(st, { eid: facts.fresh_eid(st.cu), k: K.rectest, e: cond_leaf(st, node, K.id, name, t), typ: parts[i], line: node.line, col: node.col }, type_node({ k: K.tbool }))
+    }
+    let made = typed_block(st, [bind, first_of(st, tests, names, last, str_t)], str_t);
+    cond_sources[made.eid] = original;
+    lower_site(st, original, made);
+    tc_res(str_t, st)
+}
+
+// `text to Color`: the case of that name, if it can be written without fields.
+def typeof_case_from(st: TcSt, node: Narrow, original: Node, w: Type) -> TcRes {
+    let out = type_node({ k: K.topt, of: node.typ });
+    let name = "$text" + facts.fresh_eid(st.cu) as str;
+    let str_t = type_node({ k: K.tstr });
+    let bind = let_of(st, name, node.e, str_t);
+    let tests: [Node] = [];
+    let picks: [Node] = [];
+    for c in union_parts(w) {
+        if case_needs(c) != "" { continue }
+        tests += cond_bin(st, "==", cond_leaf(st, node, K.id, name, str_t), cond_leaf(st, node, K.str, case_name(c), str_t));
+        let case = default_node(st, bare_case(node.typ, c, node.line, node.col), node);
+        st = typeof_expr(st, case).st;
+        let callee: Node = { eid: facts.fresh_eid(st.cu), k: K.id, v: "some", line: node.line, col: node.col };
+        picks += typed(st, { eid: facts.fresh_eid(st.cu), k: K.call, callee, args: [case], names: [], order: [], line: node.line, col: node.col }, out)
+    }
+    if len(tests) == 0 { return tc_res(out, fail(st, "no case of " + tstr(node.typ) + " can be written without fields", node.line, node.col)) }
+    let made = typed_block(st, [bind, first_of(st, tests, picks, cond_leaf(st, node, K.id, "none", out), out)], out);
+    cond_sources[made.eid] = original;
+    lower_site(st, original, made);
+    tc_res(out, st)
+}
+
+// The first field a case cannot be written without, or "".
+def case_needs(t: Type) -> str {
+    for f in (unfold(t) as TRec).fields { if !f.opt && f.init == none { return f.name } }
+    ""
+}
+
+// Give a case its defaults, or say what is wrong with its fields.
+def case_defaults(st: TcSt, t: Type, literal: RecLit) -> str {
+    let fields = (t as TRec).fields;
+    for key in literal.keys { if field_pos(fields, key, 0) < 0 { return "no field '" + key + "'" } }
+    for f in fields {
+        if f.opt || f.name in literal.keys { continue }
+        if f.init == none { return "missing '" + f.name + "'" }
+        // new arrays: a copy of this node shares the old ones
+        literal.keys = literal.keys + f.name;
+        literal.vals = literal.vals + default_node(st, case_default(litt.lit_decode(f.init!), f.typ), literal);
+    }
+    ""
+}
+def default_node(st: TcSt, n: Node, at: Node) -> Node {
+    if n.k == K.cast { return { eid: facts.fresh_eid(st.cu), k: K.cast, typ: (n as Narrow).typ, e: default_node(st, (n as Narrow).e, at), line: at.line, col: at.col } }
+    if n.k == K.rec { return { eid: facts.fresh_eid(st.cu), k: K.rec, keys: [], vals: [], line: at.line, col: at.col } }
+    if n.k == K.un { return { eid: facts.fresh_eid(st.cu), k: K.un, op: "-", e: default_node(st, (n as Un).e, at), line: at.line, col: at.col } }
+    { eid: facts.fresh_eid(st.cu), k: n.k, v: (n as Leaf).v, line: at.line, col: at.col }
+}
+
 def typeof_conversion(st: TcSt, node: Narrow, original: Node) -> TcRes {
-    if (node.k == K.cast && node.e.k == K.rec && node.typ.k == K.trec && nominal(node.typ) != "") {
+    if is_case_lit(node) {
         let literal = node.e as RecLit;
-        if (!lit_fits(node.typ, literal.keys)) {
-            return tc_res(t_unk(), fail(st, "invalid fields for " + tstr(node.typ), node.line, node.col));
-        };
+        let wrong = case_defaults(st, unfold(node.typ), literal);
+        if wrong != "" { return tc_res(t_unk(), fail(st, "invalid fields for " + tstr(node.typ) + ": " + wrong, node.line, node.col)) }
+        facts.checked_set_type(st.cu, literal, node.typ);
         return typeof_lit(st, literal, node.typ);
     };
     let r = typeof_expr(st, node.e);
@@ -1454,7 +1683,8 @@ def typeof_conversion(st: TcSt, node: Narrow, original: Node) -> TcRes {
                 return tc_res(result, st);
             };
         };
-        let hint = if (!checked && g.k == K.tstr && is_num_kind(w)) { "; parse with 'to " + tstr(w) + "'" } else { "" };
+        if checked && g.k == K.tstr && enum_name(w) != "" { return typeof_case_from(st, node, original, w) }
+        let hint = if (!checked && g.k == K.tstr && (is_num_kind(w) || enum_name(w) != "")) { "; parse with 'to " + tstr(w) + "'" } else { "" };
         st = fail(st, "cannot convert " + tstr(r.typ) + (checked ? " to " : " as ") + tstr(node.typ) + hint, node.line, node.col);
         return tc_res(t_unk(), st);
     };
@@ -1668,6 +1898,12 @@ def typeof_cons(st: TcSt, lt: Type, rt: Type, bin: Bin) -> TcRes {
 };
 
 def type_operands(st: TcSt, bin: Bin, lt: Type, rt: Type, want: Type) -> TcSt {
+    // a record or an enum has only the operators its program gives it
+    let known = unfold(lt).k != K.tunk && unfold(rt).k != K.tunk;
+    if known && (unfold(lt).k in [K.trec, K.tunion] && operand_name(lt) != "" || unfold(rt).k in [K.trec, K.tunion] && operand_name(rt) != "") {
+        let op = bin.op in [">", "<=", ">="] ? "<" : bin.op;
+        return fail(st, "'" + bin.op + "' is not defined on " + operand_shown(lt) + " and " + operand_shown(rt) + "; define it with 'def (a: " + operand_shown(lt) + ") " + op + " (b: " + operand_shown(rt) + ") { ... }'", bin.line, bin.col)
+    }
     st = expect_value(st, lt, want, bin.l, "'" + bin.op + "' left operand", bin.line, bin.col);
     let rw = want;
     if (bin.op == "<<" || bin.op == ">>" || bin.op == ">>>") { rw = {k: K.tlong}; };
@@ -1784,10 +2020,163 @@ def typeof_in(st: TcSt, lt: Type, rt: Type, line: long, col: long) -> TcRes {
     }
 };
 
-def typeof_logic(st: TcSt, op: str, lt: Type, rt: Type, line: long, col: long) -> TcRes {
-    // Truthiness: any 8-byte value decides (nonzero = true), like the C
-    // runtime. The result is always a bool; operands keep their own types.
-    tc_res({ k: K.tbool }, st)
+// ── conditions ───────────────────────────────────────────────────────────
+
+type Tested = { node: Node, st: TcSt };
+
+def typed(st: TcSt, n: Node, t: Type) -> Node {
+    facts.checked_set_type(st.cu, n, t);
+    n
+}
+def cond_leaf(st: TcSt, at: Node, k: long, v: str, t: Type) -> Node {
+    typed(st, { eid: facts.fresh_eid(st.cu), k, v, line: at.line, col: at.col }, t)
+}
+def cond_bin(st: TcSt, op: str, l: Node, r: Node) -> Node {
+    typed(st, { eid: facts.fresh_eid(st.cu), k: K.bin, op, l, r, line: l.line, col: l.col }, type_node({ k: K.tbool }))
+}
+
+// The comparison a value stands for as a condition: 0, 0.0, nan, "" and none
+// are false, everything else those types hold is true (some(0) included).
+// `none` for a type that has no empty value.
+def cond_test(st: TcSt, n: Node, t: Type) -> Node? {
+    if int_width(t) != 0 { return some(cond_bin(st, "!=", n, cond_leaf(st, n, K.num, "0", type_node({ k: K.tlong })))) }
+    if t.k == K.tbigint { return some(cond_bin(st, "!=", n, cond_leaf(st, n, K.bignum, "0", t))) }
+    if t.k == K.topt { return some(cond_bin(st, "!=", n, cond_leaf(st, n, K.id, "none", { k: K.topt, of: t_unk() }))) }
+    if t.k == K.tstr {
+        let size: Node = { eid: facts.fresh_eid(st.cu), k: K.dot, obj: n, key: "length", line: n.line, col: n.col, nline: n.line, ncol: n.col };
+        return some(cond_bin(st, "!=", typed(st, size, type_node({ k: K.tlong })), cond_leaf(st, n, K.num, "0", type_node({ k: K.tlong }))))
+    }
+    if t.k != K.tfloat { return none }
+    // A nan is neither below nor above zero. Read the value once.
+    let name = n.k == K.id ? (n as Leaf).v : "$cond" + facts.fresh_eid(st.cu) as str;
+    let below = cond_bin(st, "<", cond_leaf(st, n, K.id, name, t), cond_leaf(st, n, K.num, "0.0", t));
+    let above = cond_bin(st, ">", cond_leaf(st, n, K.id, name, t), cond_leaf(st, n, K.num, "0.0", t));
+    let test = cond_bin(st, "||", below, above);
+    if n.k == K.id { return some(test) }
+    some(typed_block(st, [let_of(st, name, n, t), test], type_node({ k: K.tbool })))
+}
+
+def let_of(st: TcSt, name: str, v: Node, t: Type) -> Node {
+    st_bind(st, name, t, "local", v.line, v.col);
+    typed(st, { eid: facts.fresh_eid(st.cu), k: K.decl, kind: "let", name, typ: { k: K.tnone }, v, line: v.line, col: v.col, nline: v.line, ncol: v.col }, type_node({ k: K.tvoid }))
+}
+def typed_block(st: TcSt, stmts: [Node], t: Type) -> Node {
+    typed(st, { eid: facts.fresh_eid(st.cu), k: K.block, stmts, line: stmts[0].line, col: stmts[0].col }, t)
+}
+
+def cond_error(st: TcSt, typ: Type, what: str, line: long, col: long) -> TcSt {
+    let k = unfold(typ).k;
+    let got = what + ": " + tstr(typ);
+    if k == K.tarr || k == K.tarrfix || k == K.tmap { return fail(st, got + " is true even when it is empty; test '.length'", line, col) }
+    if k == K.tunion { return fail(st, got + " has no empty value to test; match it first", line, col) }
+    if k == K.tptr { return fail(st, got + " is not a condition; compare 'ptr_addr' of it", line, col) }
+    fail(st, got + " is always true", line, col)
+}
+
+// What the tests around a use proved about a variable, the innermost last. A
+// tnone type ends an earlier fact: the variable was written since.
+type Fact = { name: str, typ: Type };
+let proved: [Fact] = [];
+let flow_floor = 0;
+// Facts before this one come from outside a closure or a `defer` block, which
+// runs later: they hold there only for a variable nothing writes.
+let flow_late = 0;
+// The variable a `match` copied its subject from.
+let flow_alias: {str => str} = {};
+// The id to read as declared, whatever is known of it.
+let flow_keep = -1;
+// For each variable the unit writes, the deepest function that does, plus
+// one. A write from a function nested in the variable's own may come at any time.
+let flow_writes: {str => long} = {};
+let flow_ast: Node = { eid: 0, k: K.void, line: 0, col: 0 };
+let flow_ready = false;
+def cond_source(n: Node) -> Node? { cond_sources[n.eid] }
+
+// `n`, of type `typ`, where a condition goes. Later passes only see a bool.
+def typeof_cond(st: TcSt, n: Node, typ: Type, what: str, line: long, col: long) -> Tested {
+    let t = unfold(typ);
+    if t.k == K.tbool || t.k == K.tunk { return { node: n, st } }
+    if n.k == K.bin && (n as Bin).op in ["||", "&&"] {
+        // Test each operand instead of the value they give. Not for an
+        // option's payload, which `||` has yet to take.
+        let bin = n as Bin;
+        let l = facts.checked_type(st.cu, bin.l);
+        if l.k != K.tunk && (l.k != K.topt || t.k == K.topt) {
+            lower_site(st, bin, bin);
+            return { node: typed(st, bin, type_node({ k: K.tbool })), st: logic_tests(st, bin, l, facts.checked_type(st.cu, bin.r)) }
+        }
+    }
+    if let some(test) = cond_test(st, n, t) {
+        cond_sources[test.eid] = n;
+        return { node: test, st }
+    }
+    if t.k == K.tvoid || t.k == K.tnone { return { node: n, st: expect_type(st, typ, type_node({ k: K.tbool }), what, line, col) } }
+    { node: n, st: cond_error(st, typ, what, line, col) }
+}
+
+// What `a || b` gives: `a` or `b` when `b` goes where an `a` does. Of an option
+// `a`, its payload or `b`, or the first of two options that is there. `none`
+// when they are bools or `b` fits neither: a plain test.
+def or_type(lt: Type, rt: Type, r: Node) -> Type? {
+    let l = unfold(lt);
+    let b = unfold(rt);
+    if b.k == K.tvoid || b.k == K.tnone { return none }
+    if l.k != K.topt {
+        let value = l.k != K.tbool && (int_width(l) != 0 || l.k in [K.tbigint, K.tstr, K.tfloat]);
+        return value && converts(rt, lt, r) ? some(lt) : none
+    }
+    let of = (l as TOf).of;
+    if b.k == K.topt { return teq(l, b) ? some(of.k == K.tunk ? b : l) : none }
+    if of.k == K.tunk { return some(b) }
+    converts(b, of, r) ? some(of) : none
+}
+
+// What `a && b` gives: `b`, or the empty `a`, when they are of one type.
+def and_type(lt: Type, rt: Type, r: Node) -> Type? {
+    let l = unfold(lt);
+    if l.k != K.topt { return or_type(lt, rt, r) }
+    unfold(rt).k == K.topt ? or_type(lt, rt, r) : none
+}
+
+// `a || b` or `a && b` as the value it gives, `a` read once.
+def logic_value(st: TcSt, bin: Bin, lt: Type, out: Type) -> Node {
+    let at = bin.l;
+    let name = "$or" + facts.fresh_eid(st.cu) as str;
+    let bind = let_of(st, name, bin.l, lt);
+    let test = unwrap(cond_test(st, cond_leaf(st, at, K.id, name, lt), unfold(lt)));
+    let value = cond_leaf(st, at, K.id, name, lt);
+    if unfold(lt).k == K.topt && unfold(out).k != K.topt {
+        let callee: Node = { eid: facts.fresh_eid(st.cu), k: K.id, v: "unwrap", line: at.line, col: at.col };
+        value = typed(st, { eid: facts.fresh_eid(st.cu), k: K.call, callee, args: [value], names: [], order: [], line: at.line, col: at.col }, out)
+    }
+    let left = typed_block(st, [value], out);
+    let right = typed_block(st, [arm_as(st, bin.r, out)], out);
+    let or = bin.op == "||";
+    let pick: Node = { eid: facts.fresh_eid(st.cu), k: K.kw_if, cond: test, then: or ? left : right, els: or ? right : left, has_else: true, line: at.line, col: at.col };
+    typed_block(st, [bind, typed(st, pick, unfold(out))], unfold(out))
+}
+
+def logic_tests(st: TcSt, bin: Bin, lt: Type, rt: Type) -> TcSt {
+    let l = typeof_cond(st, bin.l, lt, "'" + bin.op + "' left operand", bin.line, bin.col);
+    let r = typeof_cond(l.st, bin.r, rt, "'" + bin.op + "' right operand", bin.line, bin.col);
+    bin.l = l.node;
+    bin.r = r.node;
+    r.st
+}
+
+def typeof_logic(st: TcSt, bin: Bin, lt: Type, rt: Type) -> TcRes {
+    // A self call's type may still be unknown, and with it whether this gives
+    // a value: the body is checked again once it is known.
+    let l = unfold(lt).k;
+    let r = unfold(rt).k;
+    if (l == K.tunk && r != K.tbool) || (r == K.tunk && l != K.tbool) { return tc_res(t_unk(), st) }
+    if let some(out) = bin.op == "||" ? or_type(lt, rt, bin.r) : and_type(lt, rt, bin.r) {
+        let value = logic_value(st, bin, lt, out);
+        cond_sources[value.eid] = bin;
+        lower_site(st, bin, value);
+        return tc_res(out, st)
+    }
+    tc_res(type_node({ k: K.tbool }), logic_tests(st, bin, lt, rt))
 };
 
 // Through a mutable container a callee could replace an element as well
@@ -1842,7 +2231,7 @@ def tcompat(got: Type, want: Type) -> bool {
     else if (got.k == K.tfunc && want.k == K.tfunc) {
         let g = got as TFunc;
         let w = want as TFunc;
-        w.ret.k == K.tvoid && teq_list(g.args, w.args, 0)
+        ((g.eff & w.eff) == w.eff) && teq_list(g.args, w.args, 0) && (teq(g.ret, w.ret) || w.ret.k == K.tvoid)
     }
     else if (want.k == K.tunion) { union_accepts(got, want) }
     else if (got.k == K.tunion) { false }
@@ -2141,7 +2530,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             } else {
                 st = check_visible(st, got, id.v, id.line, id.col);
                 if (!db && got.kind == "const" && !is_prim_type(got.typ)) { tc_esc += id.v; };
-                tc_res(got.typ, st)
+                tc_res(len(proved) > 0 ? flow_read(st, id, got.typ) : got.typ, st)
             }
         }
     } else if (k == K.un) {
@@ -2150,13 +2539,24 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             facts.checked_set_type(st.cu, un.e, type_node({ k: K.tlong }));
             return tc_res(type_node({ k: K.tlong }), st);
         };
+        if len(proved) > 0 && un.op == "!" { flow_declared(st, un.e) }
+        let late = flow_late;
+        if un.op == "defer" && un.e.k == K.block { flow_late = len(proved) }
         let r = typeof_expr(st, un.e);
+        flow_late = late;
         st = r.st;
         if (un.op == "-" && wide_literal(un.e)) {
             let lit = un.e as Leaf;
             st = fail(st, "integer literal '-" + lit.v + "' does not fit in a long; add 'n' for a bigint", un.line, un.col);
             return tc_res(type_node({ k: K.tlong }), st);
         };
+        if un.op == "-" || un.op == "~" {
+            if let some(made) = typeof_operator(st, un, un.op, [un.e], [r.typ]) { return made }
+            if operand_name(r.typ) != "" && unfold(r.typ).k in [K.trec, K.tunion] {
+                let shown = operand_shown(r.typ);
+                return tc_res(t_unk(), fail(st, "unary '" + un.op + "' is not defined on " + shown + "; define it with 'def " + un.op + "(a: " + shown + ") { ... }'", un.line, un.col))
+            }
+        }
         if (un.op == "defer") {
             tc_res(type_node({ k: K.tvoid }), st)
         } else if (un.op == "try") {
@@ -2189,8 +2589,9 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             st = expect_type(st, r.typ, type_node({ k: K.tlong }), "unary '~'", un.line, un.col);
             tc_res(type_node({ k: K.tlong }), st)
         } else {
-            st = expect_type(st, r.typ, type_node({ k: K.tbool }), "unary '!'", un.line, un.col);
-            tc_res(type_node({ k: K.tbool }), st)
+            let c = typeof_cond(st, un.e, r.typ, "unary '!'", un.line, un.col);
+            un.e = c.node;
+            tc_res(type_node({ k: K.tbool }), c.st)
         }
     } else if (k == K.addr) {
         let addr = node as Wrap;
@@ -2224,7 +2625,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             let index = addr.e as Index;
             let ix = index.idx;
             let arr = index.arr;
-            if (arr.k == K.id) {
+            if (arr.k == K.id && !flow_known(arr)) {
                 let id = arr as Leaf;
                 let got = lookup(st.bindings, id.v);
                 facts.checked_set_type(st.cu, id, got.typ);
@@ -2282,10 +2683,23 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         }
     } else if (k == K.bin) {
         let bin = node as Bin;
-        let l = typeof_expr(st, bin.l);
-        let r = typeof_expr(l.st, bin.r);
-        st = r.st;
         let op = bin.op;
+        let logic = op == "&&" || op == "||";
+        if len(proved) > 0 {
+            if logic { flow_declared(st, bin.l) }
+            else if (op == "==" || op == "!=") && is_none(bin.r) { flow_declared(st, bin.l) }
+            else if (op == "==" || op == "!=") && is_none(bin.l) { flow_declared(st, bin.r) }
+        }
+        let l = typeof_expr(st, bin.l);
+        // the right side runs where the left was true, or for `||` false
+        let mark = len(proved);
+        if logic { flow_assume(st, bin.l, op == "&&", [bin.l, bin.r]) }
+        let left = unfold(l.typ);
+        // the right side of an option's `||` goes where its payload would
+        let r = op == "||" && left.k == K.topt && arm_want((left as TOf).of) ? typeof_arm(l.st, bin.r, (left as TOf).of) : typeof_expr(l.st, bin.r);
+        flow_end(mark);
+        st = r.st;
+        if let some(made) = typeof_operator(st, bin, op, [bin.l, bin.r], [l.typ, r.typ]) { return made }
         if (len(qualified_types) > 0 && is_num_kind(l.typ) && is_num_kind(r.typ) && nominal(l.typ) != nominal(r.typ)) {
             return tc_res(t_unk(), fail(st, "cannot mix " + tstr(l.typ) + " and " + tstr(r.typ) + " without an explicit conversion", bin.line, bin.col));
         };
@@ -2298,8 +2712,8 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
                 typeof_in(st, l.typ, r.typ, bin.line, bin.col)
             }
         }
-        else if (op == "==" || op == "!=") { typeof_eq(st, bin, l.typ, r.typ) }
-        else if (op == "&&" || op == "||") { typeof_logic(st, op, l.typ, r.typ, bin.line, bin.col) }
+        else if (op == "==" || op == "!=") { typeof_eq(st, bin, flow_match(st, bin.l, l.typ, r.typ), flow_match(st, bin.r, r.typ, l.typ)) }
+        else if (op == "&&" || op == "||") { typeof_logic(st, bin, l.typ, r.typ) }
         else if (op == "::") { typeof_cons(st, l.typ, r.typ, bin) }
         else if (is_bits_op(op)) {
             let result = binary_result(op, l.typ, r.typ);
@@ -2310,39 +2724,14 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             tc_res(t_unk(), st)
         }
     } else if (k == K.kw_if) {
-        let branch = node as If;
-        let c = typeof_expr(st, branch.cond);
-        st = expect_type(c.st, c.typ, type_node({ k: K.tbool }), "'if' condition", branch.line, branch.col);
-        // NOTE: typeof_expr, not typeof_block — `els` may be a nested `if`
-        // (else-if chain), not a block.
-        let t = typeof_expr(st, branch.then);
-        st = t.st;
-        if (branch.has_else) {
-            let e = typeof_expr(st, branch.els);
-            st = e.st;
-            if (teq(t.typ, e.typ)) {
-                // An arm of unknown type -- typically a self call, whose
-                // type is the one being inferred -- takes the other's.
-                let tt = t.typ;
-                let et = e.typ;
-                if ((tt.k == K.tunk && et.k != K.tnone) || is_readonly(et)) { tc_res(et, st) } else { tc_res(tt, st) }
-            } else {
-                // VOID law: arms that disagree on a type (a value arm vs a
-                // statement arm, or two different values) make the whole
-                // `if` a statement -- void, not usable as a value. Using it
-                // as one errors at that use (binding, argument, print...).
-                tc_res(type_node({ k: K.tvoid }), st)
-            }
-        } else {
-            // VOID law: an `if` without `else` is a STATEMENT — its value is
-            // nothing, whatever the then-branch computes. No forced else
-            // branch, no forced `0;` tail in user programs.
-            tc_res(type_node({ k: K.tvoid }), st)
-        }
+        typeof_if(st, node as If, type_node({ k: K.tnone }))
     } else if (k == K.kw_while) {
         let loop = node as While;
+        if len(proved) > 0 { flow_declared(st, loop.cond) }
         let c = typeof_expr(st, loop.cond);
-        st = expect_type(c.st, c.typ, type_node({ k: K.tbool }), "'while' condition", loop.line, loop.col);
+        let test = typeof_cond(c.st, loop.cond, c.typ, "'while' condition", loop.line, loop.col);
+        st = test.st;
+        loop.cond = test.node;
         // The BODY is what `break` may leave. The condition is checked outside
         // the loop context on purpose: `while break { }` is not a jump out of
         // this loop, it is a jump out of an enclosing one, and treating it as
@@ -2350,22 +2739,36 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         let saved_loops = st.loops;
         let saved_fd = st.loop_fd;
         st = st_loop(st, saved_loops + 1, st.fdepth);
+        let mark = len(proved);
+        flow_assume(st, loop.cond, true, [loop.cond]);
         st = st_loop((typeof_block(st, loop.body as Block)).st, saved_loops, saved_fd);
+        flow_end(mark);
         tc_res(type_node({ k: K.tvoid }), st)
     } else if (k == K.kw_for) {
         let loop = node as For;
         // for (init; cond; step) body — init/step are statements, and the
         // loop variable stays visible afterwards (same scope rule as `let`).
         st = (typeof_expr(st, loop.init)).st;
+        if len(proved) > 0 { flow_declared(st, loop.cond) }
         let fc = typeof_expr(st, loop.cond);
-        st = expect_type(fc.st, fc.typ, type_node({ k: K.tbool }), "'for' condition", loop.line, loop.col);
+        let test = typeof_cond(fc.st, loop.cond, fc.typ, "'for' condition", loop.line, loop.col);
+        st = test.st;
+        loop.cond = test.node;
         let saved_loops = st.loops;
         let saved_fd = st.loop_fd;
         st = st_loop(st, saved_loops + 1, st.fdepth);
+        let mark = len(proved);
+        flow_assume(st, loop.cond, true, [loop.cond]);
         st = st_loop((typeof_block(st, loop.body as Block)).st, saved_loops, saved_fd);
-        tc_res(type_node({ k: K.tvoid }), (typeof_expr(st, loop.step)).st)
+        // the step runs under the same test, unless the body wrote the variable
+        flow_drop(mark, [loop.body]);
+        if len(proved) > 0 { flow_before(st, loop.step) }
+        let step = typeof_expr(st, loop.step);
+        flow_end(mark);
+        tc_res(type_node({ k: K.tvoid }), step.st)
     } else if (k == K.kw_foreach) {
         let loop = node as Foreach;
+        if loop.other != "" { return typeof_pairs(st, loop) }
         // foreach (x in arr) body — x takes the array's element type.
         let fe = typeof_expr(st, loop.iter);
         st = fe.st;
@@ -2452,6 +2855,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         let v = typeof_want(st, assign.v, vw);
         let pc = place_check(v.st, assign.tgt, t.typ, assign.op + "=", assign.line, assign.col);
         st = const_check(pc.st, assign.tgt, pc.typ, assign.op + "=", assign.line, assign.col);
+        if let some(made) = typeof_operator_assign(st, assign, pc.typ, v.typ) { return made }
         opassign_check(st, assign, pc.typ, v.typ)
     } else if (k == K.store) {
         let store = node as Store;
@@ -2623,7 +3027,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         }
     } else if (k == K.index) {
         let index = node as Index;
-        if (index.arr.k == K.id) {
+        if (index.arr.k == K.id && !flow_known(index.arr)) {
             let id = index.arr as Leaf;
             let got = lookup(st.bindings, id.v);
             facts.checked_set_type(st.cu, id, got.typ);
@@ -2739,7 +3143,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         // variable (`id` arm) or any record-valued expression (`a[0].f`,
         // `x.y.f` — else arm); the field must exist in its static shape
         // (checked at the record literal / annotation site).
-        if (assign.obj.k == K.id) {
+        if (assign.obj.k == K.id && !flow_known(assign.obj)) {
             let id = assign.obj as Leaf;
             let got = lookup(st.bindings, id.v);
             facts.checked_set_type(st.cu, id, got.typ);
@@ -2797,7 +3201,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
     } else if (k == K.idxassign) {
         let assign = node as IdxAssign;
         st = const_store(st, assign.arr, assign.line, assign.col);
-        if (assign.arr.k == K.id) {
+        if (assign.arr.k == K.id && !flow_known(assign.arr)) {
             let id = assign.arr as Leaf;
             let got = lookup(st.bindings, id.v);
             facts.checked_set_type(st.cu, id, got.typ);
@@ -2920,8 +3324,16 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
 def typeof_rectest(st: TcSt, node: Narrow) -> TcRes {
     let r = typeof_expr(st, node.e);
     st = r.st;
+    node.typ = pattern_case(r.typ, node.typ);
     let t = node.typ;
     let s = pat_subject(r.typ, t);
+    let unknown = (t.k == K.tunion ? (t as TList).ts : [t]).find(m => m.k == K.tname);
+    if unknown != none {
+        let name = (unknown! as TName).name;
+        st = of_enum(r.typ) ? fail(st, tstr(r.typ) + " has no case '" + name + "'" + case_list(r.typ), node.line, node.col)
+            : fail(st, "unknown type '" + name + "'", node.line, node.col);
+        return tc_res(type_node({ k: K.tbool }), st)
+    }
     let sk: long = s.k;
     let tu = unfold(t);
     let tk: long = tu.k;
@@ -2948,22 +3360,50 @@ def typeof_rectest(st: TcSt, node: Narrow) -> TcRes {
                 st = fail(st, "pattern type " + tstr(t) + " can never match " + tstr(s), node.line, node.col);
             };
         };
+    } else if tk == K.tunion {
+        let ms = sk == K.tunion ? union_parts(s) : [s];
+        for m in union_parts(tu) {
+            if !ms.some(e => teq(e, m)) { st = fail(st, "pattern type " + tstr(m) + " can never match " + tstr(s), node.line, node.col) }
+        }
+    } else if (tk == K.tarr || tk == K.tmap) && sk == K.tunion {
+        if union_member(s, t).k == K.tnone { st = fail(st, "pattern type " + tstr(t) + " can never match " + tstr(s), node.line, node.col) }
     } else if (tk != K.trec && tk != K.tpat) {
         st = fail(st, "match pattern type " + tstr(t) + " is not a record or primitive type", node.line, node.col);
     } else if (sk == K.tunk) {
     } else if (sk == K.trec || sk == K.tunion) {
         if (tk == K.tpat) {
-            if ((narrow_type(s, t)).k == K.tunk) {
+            let names = (tu as TPat).names;
+            if len(names) > 0 && names[0] == "$0" && sk == K.trec && !rec_has_names(s, names) {
+                st = fail(st, "a pattern of " + len(names) as str + " values can never match " + tstr(s), node.line, node.col)
+            } else if ((narrow_type(s, t)).k == K.tunk) {
                 st = fail(st, "no record in " + tstr(s) + " has the fields of pattern " + tstr(t), node.line, node.col);
             }
         } else if (!pattern_fits(s, t)) {
             st = fail(st, "pattern type " + tstr(t) + " can never match " + tstr(s), node.line, node.col);
         }
     } else {
-        st = fail(st, "cannot match a record pattern against " + tstr(s), node.line, node.col);
+        let there = sk == K.topt && unfold((s as TOf).of).k == K.tunion;
+        st = fail(st, "cannot match a record pattern against " + tstr(s) + (there ? "; check that it is there first (`x && x is T`)" : ""), node.line, node.col);
     };
     tc_res(type_node({ k: K.tbool }), st)
 };
+
+// The type a pattern names in a value of type s. A case may go without its
+// enum, and then comes before another type of that name.
+def pattern_case(s: Type, t: Type) -> Type {
+    if t.k == K.tunion && type_identity(t) == "" && (t as TList).ts.some(m => m.k == K.tname) {
+        return type_node({ k: K.tunion, ts: (t as TList).ts.map(m => pattern_case(s, m)) })
+    }
+    let u = unfold(s);
+    let of = u.k == K.topt ? unfold((u as TOf).of) : u;
+    if of.k != K.tunion && of.k != K.trec { return t }
+    let name = t.k == K.tname ? (t as TName).name : "";
+    if name == "" && of.k == K.tunion && of_enum(of) && !pattern_fits(of, t) { name = type_identity(t) }
+    if name == "" { return t }
+    name = name[last_index_of(name, ".") + 1:];
+    let found = of.k == K.trec ? (of_enum(of) && case_name(of) == name ? of : t) : enum_case(of, name);
+    found.k == K.tnone ? t : found
+}
 
 // The type a pattern is tested against. A record pattern on an option whose
 // payload is a record tests the payload (`if let Lvl c = o`, `o: Lvl?`: the
@@ -2998,6 +3438,7 @@ def pattern_fits(s: Type, t: Type) -> bool {
 def typeof_narrow(st: TcSt, node: Narrow) -> TcRes {
     // errors about the pattern itself are reported once, by its rectest
     let r = typeof_expr(st, node.e);
+    node.typ = pattern_case(r.typ, node.typ);
     let t = node.typ;
     let tu = unfold(t);
     let tk: long = tu.k;
@@ -3010,77 +3451,15 @@ def typeof_narrow(st: TcSt, node: Narrow) -> TcRes {
     } else if (tk == K.trec || tk == K.tpat) {
         let bound = narrow_type(pat_subject(r.typ, t), t);
         tc_res(is_readonly(r.typ) ? read_view(bound) : bound, r.st)
+    } else if tk == K.tarr || tk == K.tmap {
+        tc_res(is_readonly(r.typ) ? read_view(tu) : tu, r.st)
     } else {
         tc_res(t_unk(), r.st)
     }
 };
 
-def typeof_matchend(st: TcSt, node: MatchEnd) -> TcRes {
-    let r = typeof_expr(st, node.e);
-    st = r.st;
-    let s = r.typ;
-    let sk: long = s.k;
-    let cover: [Type] = node.cover;
-    let hint = "";
-    if (node.vals > 0) { hint = "; value patterns match only the values they name and cover no type"; };
-    if (sk == K.tunk) {
-    } else if (sk == K.tunion) {
-        let ms = members(s);
-        let missing: [str] = [];
-        ms.foreach((e) => {
-            if (!covered(e, cover)) { missing += tstr(e); }
-        });
-        if (len(missing) > 0) {
-            st = fail(st, "non-exhaustive match: nothing matches " + join(missing, ", ") + " (add an arm or '_'" + hint + ")", node.line, node.col);
-        }
-    } else if (sk == K.trec && covered(s, cover)) {
-    } else if (sk == K.topt && option_covered(s, cover)) {
-    } else {
-        st = fail(st, "non-exhaustive match on " + tstr(s) + " (add a '_' arm" + hint + ")", node.line, node.col);
-    };
-    tc_res(t_unk(), st)
-};
-
-// An option is covered by a `none` arm (cover marker void) together with
-// either a `some(x)` arm (marker unk: any payload) or type arms that cover the
-// payload: a record, every member of a union, or the payload's own type.
-def option_covered(s: Type, cover: [Type]) -> bool {
-    let has_none = false;
-    let has_some = false;
-    let exact = false;
-    let opt = s as TOf;
-    let inner = unfold(opt.of);
-    for i in 0..len(cover) {
-        let c = unfold(cover[i]);
-        if (c.k == K.tvoid) { has_none = true; }
-        else if (c.k == K.tunk) { has_some = true; }
-        else if (teq(inner, c)) { exact = true; };
-    };
-    if (!has_none) { return false; };
-    if (has_some || exact) { return true; };
-    if (inner.k == K.trec) { return covered(inner, cover); };
-    if (inner.k == K.tunion) {
-        let ms = members(inner);
-        for i in 0..len(ms) {
-            if (!covered(ms[i], cover)) { return false; };
-        };
-        return true;
-    };
-    false
-};
-
-// A member is covered by a type arm of its type.
-def covered(m: Type, cover: [Type]) -> bool {
-    let any = false;
-    cover.foreach((e) => {
-        let c = unfold(e);
-        let ck: long = c.k;
-        if (ck == K.trec || is_boxable_type(c)) {
-            if (teq(m, c)) { any = true; }
-        }
-    });
-    any
-};
+// Where a match without a `_` arm ends: check_match_arms says what gets here.
+def typeof_matchend(st: TcSt, node: Wrap) -> TcRes { tc_res(t_unk(), typeof_expr(st, node.e).st) };
 
 // a[lo:hi] = src: a is an array, src an array of the same element type.
 def typeof_sliceassign(st: TcSt, node: SliceAssign) -> TcRes {
@@ -3838,6 +4217,106 @@ def typeof_fmt(st: TcSt, node: Call) -> TcRes {
     tc_res(type_node({ k: K.tstr }), st)
 };
 
+// `#{ e }#` in a quote is #put(e, where): the text of e, escaped when it stands
+// in a literal (lexer.y quote_walk).
+def typeof_put(st: TcSt, node: Call) -> TcRes {
+    let text: Type = type_node({ k: K.tstr });
+    let r = typeof_expr(st, node.args[0]);
+    st = r.st;
+    let t = unfold(r.typ);
+    if (t.k == K.tunk) { return tc_res(text, st); }
+    if (!(t.k in [K.tstr, K.tlong, K.tint, K.tbyte, K.tbool, K.tfloat, K.tbigint] || int_width(t) != 0 || is_num_kind(t) || is_unit(t) || enum_name(r.typ) != "")) {
+        let help = t.k == K.tarr || t.k == K.tarrfix ? "; join its parts first, as in 'join(parts, \"\\n\")'" : "";
+        return tc_res(text, fail(st, "a quote takes a string, number, bool or enum case, got " + tstr(r.typ) + help, node.line, node.col));
+    }
+    let made: Node = typed(st, { eid: facts.fresh_eid(st.cu), k: K.cast, e: node.args[0], typ: text, line: node.line, col: node.col }, text);
+    let place = (node.args[1] as Leaf).v;
+    if (place != "0") {
+        let fn = builtin_member(st, "$code_text", "y_code_text", [text, { k: K.tlong }], text);
+        st = fn.st;
+        made = typed(st, made_call(st, node, fn.name, [made, typed(st, { eid: 0, k: K.num, v: place == "2" ? "1" : "0", line: node.line, col: node.col }, { k: K.tlong })]), text);
+    }
+    lower_site(st, node, made);
+    tc_res(text, st)
+};
+
+// ── type(T) ──────────────────────────────────────────────────────────────
+// type(T) is #type_of(T, reflect.Type): a literal that describes T, as std's
+// reflect.y documents. The checker writes it, once T is resolved.
+def typeof_type_of(st: TcSt, node: Call) -> TcRes {
+    // a type that isn't there has its error already
+    if (node.args[0].k != K.narrow) { return tc_res(t_unk(), (typeof_expr(st, node.args[0])).st); }
+    let t = (node.args[0] as Narrow).typ;
+    let want = (node.args[1] as Narrow).typ;
+    if (unfold(t).k in [K.tunk, K.tnone, K.tname]) { return tc_res(t_unk(), st); }
+    spell_for = some(mvis.import_module(node.line));
+    let made = describe_type(node, t, true);
+    spell_for = none;
+    let r = typeof_want(st, made, want);
+    lower_site(r.st, node, made);
+    tc_res(want, r.st)
+};
+
+def describe(at: Node, keys: [str], vals: [Node]) -> Node { { eid: 0, k: K.rec, keys, vals, line: at.line, col: at.col } };
+def describe_list(at: Node, elems: [Node]) -> Node { { eid: 0, k: K.array, elems, line: at.line, col: at.col } };
+def describe_text(at: Node, v: str) -> Node { { eid: 0, k: K.str, v, line: at.line, col: at.col } };
+
+def type_kind(u: Type) -> str {
+    if (int_width(u) != 0) { return "int"; }
+    if (u.k == K.tunion) { return enum_name(u) != "" ? "enum" : "union"; }
+    if (u.k == K.trec) { return tuple_n((u as TRec).fields) >= 0 ? "tuple" : "record"; }
+    if (u.k == K.tarr || u.k == K.tarrfix) { return "array"; }
+    if (u.k == K.tmap) { return "map"; }
+    if (u.k == K.topt) { return "option"; }
+    if (u.k == K.tfunc) { return "function"; }
+    if (u.k == K.tptr) { return "pointer"; }
+    if (u.k == K.tpack) { return "packed"; }
+    tstr_shape(u)
+};
+
+def describe_type(at: Node, t: Type, open: bool) -> Node {
+    let u = unfold(t);
+    let kind = type_kind(u);
+    let parts: [Type] = [];
+    let fields: [Node] = [];
+    let cases: [Node] = [];
+    if (open || spelled(t, "") == "") {
+        if (kind == "tuple") { parts = tuple_typs((u as TRec).fields); }
+        else if (u.k == K.trec) { fields = describe_fields(at, (u as TRec).fields); }
+        else if (u.k == K.tpack) { fields = describe_fields(at, (u as TPack).fields); }
+        else if (kind == "enum") {
+            let first = (unfold(union_parts(u)[0]) as TRec).fields;
+            let shared = 0;
+            while (shared < len(first) && union_parts(u).all(m => case_shares(unfold(m) as TRec, first, shared))) { shared++; };
+            fields = describe_fields(at, first[:shared]);
+            for m in union_parts(u) {
+                cases += describe(at, ["name", "fields"], [describe_text(at, case_name(unfold(m))), describe_list(at, describe_fields(at, (unfold(m) as TRec).fields))]);
+            };
+        }
+        else if (kind == "union") { parts = union_parts(u); }
+        else if (u.k == K.tarrfix) { parts = [(u as TFix).of]; }
+        else if (u.k == K.tarr || u.k == K.topt) { parts = [(u as TOf).of]; }
+        else if (u.k == K.tmap) { parts = [(u as TMap).key, (u as TMap).of]; }
+        else if (u.k == K.tptr) { parts = [(u as TPtr).to]; }
+        else if (u.k == K.tfunc) { parts = (u as TFunc).args + (u as TFunc).ret; }
+    }
+    let of: [Node] = [];
+    for p in parts { of += describe_type(at, p, false); };
+    describe(at, ["name", "kind", "of", "fields", "cases"],
+        [describe_text(at, tstr(t)), describe_text(at, kind), describe_list(at, of), describe_list(at, fields), describe_list(at, cases)])
+};
+def case_shares(r: TRec, first: [Field], i: long) -> bool { i < len(r.fields) && r.fields[i].name == first[i].name && teq(r.fields[i].typ, first[i].typ) };
+
+def describe_fields(at: Node, fields: [Field]) -> [Node] {
+    let out: [Node] = [];
+    for f in fields {
+        if (f.name.starts_with("$")) { continue; }
+        let may: Node = { eid: 0, k: K.bool, v: f.opt || f.init != none ? "true" : "false", line: at.line, col: at.col };
+        out += describe(at, ["name", "type", "optional"], [describe_text(at, f.name), describe_type(at, f.typ, false), may]);
+    };
+    out
+};
+
 // ── the named syscall layer ─────────────────────────────────────────────
 def os_call_name(nm: str) -> bool {
     let names = os_call_names();
@@ -3884,7 +4363,11 @@ def overload_value(st: TcSt, node: Node, want: Type, names: [str]) -> TcRes {
     let tie = false;
     for name in names {
         let ft = lookup(st.bindings, name).typ;
-        if ft.k != K.tfunc || !teq(ft, want) { continue }
+        if ft.k != K.tfunc { continue }
+        let gf = ft as TFunc;
+        let wf = want as TFunc;
+        let same = teq_list(gf.args, wf.args, 0) && teq(gf.ret, wf.ret);
+        if !same { continue }
         let score = callback_cost(name, fn_args(ft), fn_args(want));
         if best < 0 || score < best {
             found = name;
@@ -3898,6 +4381,11 @@ def overload_value(st: TcSt, node: Node, want: Type, names: [str]) -> TcRes {
     if found == "" {
         return tc_res(t_unk(), fail(st, "no overload of '" + disp(id.v) + "' matches " + tstr(want), id.line, id.col))
     }
+    let chosen_ft = lookup(st.bindings, found).typ as TFunc;
+    let want_ft = want as TFunc;
+    if ((chosen_ft.eff & want_ft.eff) != want_ft.eff) {
+        facts.checked_add_promise(st.cu, found, want_ft.eff, id.line, id.col);
+    };
     if tc_index { tci_note(node, want) }
     facts.checked_set_type(st.cu, node, want)
     let chosen: Node = { ...id, v: found };
@@ -4004,6 +4492,9 @@ def overload_select(st: TcSt, call: Call, original: Node, names: [str], actual: 
 }
 
 def typeof_call(st: TcSt, node: Call, original: Node) -> TcRes {
+    if len(proved) > 0 && node.callee.k == K.id && len(node.args) == 1 && (node.callee as Leaf).v in ["unwrap", "is_some", "opt$test", "opt$val"] {
+        flow_declared(st, node.args[0])
+    }
     let r = typeof_call_go(st, node, original);
     if (tc_index) {
         let callee: Node = node.callee;
@@ -4057,7 +4548,7 @@ def typeof_closure_want(st: TcSt, node: Node, ptypes: [Type]) -> TcRes {
             if n > len(ptypes) {
                 return tc_res(t_unk(), fail(st, "no matching overload of '" + op + "'", node.line, node.col))
             }
-            let ft: Type = { k: K.tfunc, args: ptypes[:n], ret: ptypes[0] };
+            let ft: Type = { k: K.tfunc, args: ptypes[:n], ret: ptypes[0], eff: 0 };
             return typeof_want(st, node, ft)
         }
         if argbind.overloaded(name) {
@@ -4123,6 +4614,53 @@ def closure_ret(t: Type) -> Type {
     if (t.k == K.tfunc) { let f = t as TFunc; f.ret } else { t_unk() }
 };
 
+// `xs.fill(v)` writes v over every element, `xs.fill(i => ...)` what the
+// function gives for each index. Both give xs.
+def typeof_fill(st: TcSt, node: Call, elem: Type, at: Type) -> TcRes {
+    let of = (node.callee as Dot).obj;
+    st = const_store(st, of, node.line, node.col);
+    if len(node.args) != 1 { return tc_res(at, fail(st, "'array.fill' takes 1 arg, got " + len(node.args) as str, node.line, node.col)) }
+    let before = len(st.errors);
+    let long_t = type_node({ k: K.tlong });
+    let arg = node.args[0];
+    let made = arg.k == K.func && elem.k != K.tfunc;
+    let r = made ? typeof_closure_want(st, arg, [long_t]) : typeof_want(st, arg, elem);
+    st = r.st;
+    if !made && r.typ.k == K.tfunc && elem.k != K.tfunc { made = true }
+    let ft = unfold(r.typ);
+    if made && ft.k == K.tfunc {
+        if len((ft as TFunc).args) != 1 { return tc_res(at, fail(st, "'array.fill' calls its function with the index, got " + tstr(r.typ), node.line, node.col)) }
+        st = expect_type(st, (ft as TFunc).ret, elem, "'array.fill' value", node.line, node.col)
+    } else { st = expect_value(st, r.typ, elem, arg, "'array.fill' arg", node.line, node.col) }
+    if r.typ.k == K.tunk || len(st.errors) > before { return tc_res(at, st) }
+    let n = facts.fresh_eid(st.cu) as str;
+    let bind = let_of(st, "$filled" + n, of, at);
+    let i = "$at" + n;
+    let v = cond_leaf(st, node, K.id, "$with" + n, made ? r.typ : elem);
+    let value: Node = { eid: facts.fresh_eid(st.cu), k: K.void, line: node.line, col: node.col };
+    // A function written here is the body of the loop.
+    let inline = arg.k == K.func && made && !returns_in((arg as Func).body) && !flow_writes_in((arg as Func).body, (arg as Func).params[0]);
+    if inline { i = (arg as Func).params[0]; v = (arg as Func).body }
+    else { value = let_of(st, "$with" + n, arg, made ? r.typ : elem) }
+    if made && !inline { v = typed(st, { eid: facts.fresh_eid(st.cu), k: K.call, callee: v, args: [cond_leaf(st, node, K.id, i, long_t)], names: [], order: [], line: node.line, col: node.col }, (ft as TFunc).ret) }
+    let put: Node = { eid: facts.fresh_eid(st.cu), k: K.idxassign, arr: cond_leaf(st, node, K.id, "$filled" + n, at), idx: cond_leaf(st, node, K.id, i, long_t), v, line: node.line, col: node.col };
+    let count: Node = { eid: facts.fresh_eid(st.cu), k: K.call, callee: cond_leaf(st, node, K.id, "len", long_t), args: [cond_leaf(st, node, K.id, "$filled" + n, at)], names: [], order: [], line: node.line, col: node.col };
+    let body: Node = { eid: facts.fresh_eid(st.cu), k: K.block, stmts: [put], line: node.line, col: node.col };
+    let loop: Node = { eid: facts.fresh_eid(st.cu), k: K.forrange, name: i, lo: cond_leaf(st, node, K.num, "0", long_t), hi: count, body, line: node.line, col: node.col };
+    st = typeof_expr(st, loop).st;
+    lower_site(st, node, typed_block(st, [bind, value, loop, cond_leaf(st, node, K.id, "$filled" + n, at)], at));
+    tc_res(at, st)
+}
+
+// A `return` of this function's own, not of one inside it.
+def returns_in(n: Node) -> bool {
+    if n.k == K.ret { return true }
+    if n.k == K.func { return false }
+    let found = false;
+    node_each_child(n, child => { if !found { found = returns_in(child) } });
+    found
+}
+
 // `arr.m(...)`; `at` is the already-checked receiver type.
 def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
     let dot = node.callee as Dot;
@@ -4143,10 +4681,8 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
         if (na != 1) {
             st = fail(st, what + " takes 1 arg, got " + na as str, node.line, node.col);
         } else {
-            let r = typeof_expr(st, args[0]);
-            st = r.st;
-            heap_context(st, args[0], r.typ, elem);
-            st = expect_value(st, r.typ, elem, args[0], what + " arg", node.line, node.col);
+            let r = typeof_want(st, args[0], elem);
+            st = expect_value(r.st, r.typ, elem, args[0], what + " arg", node.line, node.col);
         };
         tc_res(type_node({ k: K.tlong }), st)
     } else if (key == "insert") {
@@ -4158,10 +4694,8 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
             let ri = typeof_expr(st, args[0]);
             st = ri.st;
             st = expect_type(st, ri.typ, type_node({ k: K.tlong }), what + " index", node.line, node.col);
-            let rv = typeof_expr(st, args[1]);
-            st = rv.st;
-            heap_context(st, args[1], rv.typ, elem);
-            st = expect_value(st, rv.typ, elem, args[1], what + " value", node.line, node.col);
+            let rv = typeof_want(st, args[1], elem);
+            st = expect_value(rv.st, rv.typ, elem, args[1], what + " value", node.line, node.col);
         };
         tc_res(type_node({ k: K.tvoid }), st)
     } else if (key == "remove") {
@@ -4180,6 +4714,8 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
             };
         };
         if (na == 2) { tc_res(type_node({ k: K.tarr, of: elem }), st) } else { tc_res(elem, st) }
+    } else if key == "fill" {
+        typeof_fill(st, node, elem, at)
     } else if (key == "flat") {
         if (na != 0) {
             st = fail(st, what + " takes no args, got " + na as str, node.line, node.col);
@@ -4312,10 +4848,10 @@ def builtin_member(st: TcSt, name: str, label: str, args: [Type], t: Type) -> Bu
         facts.checked_set_type(st.cu, body[0], t);
         st = st_bind(st, params[0], t, "param", 0, 0)
     }
-    let fn: Func = { eid: facts.fresh_eid(st.cu), k: K.func, params, ptypes: args, ret: t, defs: [], ppos: [], arrow: false,
+    let fn: Func = { eid: facts.fresh_eid(st.cu), k: K.func, params, ptypes: args, ret: t, defs: [], ppos: [], arrow: false, eff: 0,
         label, body: { eid: facts.fresh_eid(st.cu), k: K.block, stmts: body, line: 0, col: 0 }, line: 0, col: 0 };
     builtin_decls += { eid: facts.fresh_eid(st.cu), k: K.decl, kind, name, typ: { k: K.tnone }, v: fn, nline: 0, ncol: 0, line: 0, col: 0 };
-    let ft: Type = { k: K.tfunc, args, ret: t };
+    let ft: Type = { k: K.tfunc, args, ret: t, eff: 0 };
     facts.checked_set_type(st.cu, fn, ft);
     facts.checked_set_type(st.cu, fn.body, t);
     { st: st_bind(st, name, ft, "func", -1, -1), name }
@@ -4410,6 +4946,7 @@ def register_method(name: str, ft: Type, line: long, col: long, errors: [Diag]) 
     let key = parser.method_key(name);
     if (key == "") { return; };
     let f = ft as TFunc;
+    if parser.operator_word(key) != "" { register_operator(name, key, f, line, col, errors); return }
     let receiver = f.args[0];
     let identity = type_identity(receiver);
     if (identity.starts_with("~")) { identity = identity[1:]; };
@@ -4426,6 +4963,171 @@ def register_method(name: str, ft: Type, line: long, col: long, errors: [Diag]) 
     };
     tc_methods += { identity: identity, key: key, name: name, module: module, line: line, own: own };
 };
+
+// ── operators on declared types ─────────────────────────────────────────
+
+type Operator = { op: str, name: str, args: [Type], module: str, line: long };
+let tc_operators: [Operator] = [];
+
+// A type a program gives operators to: a record, a union, an enum, one of its
+// cases or a distinct type, by the name it was declared under.
+def operand_name(t: Type) -> str {
+    let u = unfold(t);
+    let name = type_identity(u);
+    if name.starts_with("~") { name = name[1:] }
+    u.k == K.trec || u.k == K.tunion || name.starts_with("!") ? name : ""
+}
+
+// A declared type by its name.
+def operand_shown(t: Type) -> str {
+    let name = operand_name(t);
+    if name.starts_with("!") { name = name[1:] }
+    name == "" || name.contains("$") ? tstr(t) : name
+}
+
+def register_operator(name: str, op: str, f: TFunc, line: long, col: long, errors: [Diag]) -> void {
+    if f.args.some(t => t.k == K.tnone || t.k == K.tunk) { return }
+    let what = join(f.args.map(t => operand_shown(t)), " and ");
+    if f.args.all(t => operand_name(t) == "") {
+        errors += err_at("operator '" + op + "' needs an operand of a declared record, union, enum or distinct type, got " + what, line, col);
+        return
+    }
+    let u = unfold(f.ret);
+    // a result still being inferred is checked where the operator is used
+    if op == "<" && !(u.k in [K.tbool, K.tinfer, K.tpend, K.tnone, K.tunk]) { errors += err_at("operator '<' must give a bool, got " + tstr(f.ret), line, col) }
+    let module = line == 0 ? name[:index_of(name, ".")] : mvis.import_module(line);
+    for prev in tc_operators {
+        if prev.op == op && prev.module == module && same_operands(prev.args, f.args) && (module != "" || mvis.import_file(prev.line) == mvis.import_file(line)) {
+            errors += err_at("operator '" + op + "' on " + what + " is already defined", line, col);
+            return
+        }
+    }
+    tc_operators += { op, name, args: f.args, module, line }
+}
+def same_operands(a: [Type], b: [Type]) -> bool { len(a) == len(b) && a.all((t, i) => operand_name(t) == operand_name(b[i]) && teq(t, b[i])) }
+
+// How far the operand types are from what an operator takes, or -1.
+def operator_cost(o: Operator, types: [Type]) -> long {
+    let cost = 0;
+    let named = false;
+    for i in 0..len(types) {
+        let want = operand_name(o.args[i]);
+        let same = teq(types[i], o.args[i]);
+        if want != "" && want == operand_name(types[i]) && same { named = true }
+        else if same { cost++ }
+        else if is_num_kind(types[i]) && is_num_kind(o.args[i]) && nominal(types[i]) == nominal(o.args[i]) { cost += 2 }
+        else if tcompat(types[i], o.args[i]) {
+            cost += 2;
+            if want != "" && union_member(unfold(o.args[i]), types[i]).k != K.tnone { named = true }
+        }
+        else { return -1 }
+    }
+    named ? cost : -1
+}
+
+// The operator for these operands: -1 for none, -2 for two that fit alike.
+def operator_index(op: str, types: [Type], line: long) -> long {
+    let found = -1;
+    let best = 0;
+    for i in 0..len(tc_operators) {
+        let o = tc_operators[i];
+        if o.op != op || len(o.args) != len(types) { continue }
+        let cost = operator_cost(o, types);
+        if cost < 0 || (found >= 0 && cost > best) || !operator_seen(o, line) { continue }
+        found = found != -1 && cost == best ? -2 : i;
+        best = cost
+    }
+    found
+}
+
+// An operator comes with the types of its own module; one from elsewhere needs
+// an import, as a method does.
+def operator_seen(o: Operator, line: long) -> bool {
+    if o.args.some(t => operand_name(t) != "" && type_owned(t, o.module, o.line)) { return true }
+    o.line > 0 && mvis.import_file(line) == mvis.import_file(o.line) || mvis.import_direct(line, o.module, parser.method_key(o.name), o.line)
+}
+
+// Whether an operand can go into the call as it is written: checking it again
+// there is cheap, and lets a literal take the type the operator wants.
+def plain_operand(n: Node) -> bool {
+    n.k in [K.id, K.num, K.str, K.char, K.bool, K.bignum] || (n.k == K.un && (n as Un).e.k in [K.num, K.bignum])
+}
+
+// `a op b` as a call of the operator, or none when no operator fits. The operands
+// were checked already; each is put in a variable first, left to right.
+def typeof_operator(st: TcSt, node: Node, op: str, operands: [Node], types: [Type]) -> TcRes? {
+    if len(tc_operators) == 0 || types.some(t => t.k == K.tunk) { return none }
+    let swap = op == ">" || op == "<=";
+    let call_op = op in [">", "<=", ">="] ? "<" : op;
+    let index = operator_index(call_op, swap ? [types[1], types[0]] : types, node.line);
+    if index == -1 { return none }
+    if index == -2 { return some(tc_res(t_unk(), fail(st, "more than one operator '" + op + "' fits " + join(types.map(t => operand_shown(t)), " and "), node.line, node.col))) }
+    let o = tc_operators[index];
+    mvis.import_use(node.line, o.module, call_op, o.line);
+    let stmts: [Node] = [];
+    let args: [Node] = [];
+    let id = facts.fresh_eid(st.cu) as str;
+    for i in 0..len(operands) {
+        let want = o.args[swap ? 1 - i : i];
+        if plain_operand(operands[i]) && !flow_known(operands[i]) { args += operands[i]; continue }
+        let t = types[i];
+        if operands[i].k == K.rec || operands[i].k == K.array {
+            st = typeof_want(st, operands[i], want).st;
+            t = want
+        }
+        stmts += let_of(st, "$operand" + id + "_" + i as str, operands[i], t);
+        args += cond_leaf(st, node, K.id, "$operand" + id + "_" + i as str, t)
+    }
+    if swap { args = [args[1], args[0]] }
+    let call: Node = made_call(st, node, o.name, args);
+    let r = typeof_expr(st, call);
+    st = r.st;
+    let out = r.typ;
+    // `def (a: Vec) + (b: Vec) { { x: ..., y: ... } }` gives a Vec.
+    if type_identity(out) == "" {
+        for t in o.args { if operand_name(t) != "" && teq(out, t) { out = t; break } }
+    }
+    if call_op == "<" && out.k != K.tbool && out.k != K.tunk {
+        return some(tc_res(t_unk(), fail(st, "operator '<' must give a bool, got " + tstr(out), node.line, node.col)))
+    }
+    let made = typed(st, call, out);
+    if op == "<=" || op == ">=" { made = typed(st, { eid: facts.fresh_eid(st.cu), k: K.un, op: "!", e: made, line: node.line, col: node.col }, out) }
+    st.cu.method_target[node.eid] = o.name;
+    lower_site(st, node, len(stmts) == 0 ? made : typed_block(st, stmts + made, out));
+    some(tc_res(out, st))
+}
+
+// `a += b` on a declared type is `a = a + b`, with what `a` is a part of read
+// once.
+def typeof_operator_assign(st: TcSt, assign: OpAssign, t: Type, v: Type) -> TcRes? {
+    if len(tc_operators) == 0 || operator_index(assign.op, [t, v], assign.line) == -1 { return none }
+    let tgt = assign.tgt;
+    let stmts: [Node] = [];
+    let id = facts.fresh_eid(st.cu) as str;
+    let place = tgt;
+    if tgt.k == K.dot && (tgt as Dot).obj.k != K.id {
+        let dot = tgt as Dot;
+        let of = facts.checked_type(st.cu, dot.obj);
+        stmts += let_of(st, "$of" + id, dot.obj, of);
+        place = { ...dot, eid: facts.fresh_eid(st.cu), obj: cond_leaf(st, assign, K.id, "$of" + id, of) }
+    } else if tgt.k == K.index {
+        let index = tgt as Index;
+        let of = facts.checked_type(st.cu, index.arr);
+        let at = facts.checked_type(st.cu, index.idx);
+        stmts += let_of(st, "$of" + id, index.arr, of);
+        stmts += let_of(st, "$at" + id, index.idx, at);
+        place = { ...index, eid: facts.fresh_eid(st.cu), arr: cond_leaf(st, assign, K.id, "$of" + id, of), idx: cond_leaf(st, assign, K.id, "$at" + id, at) }
+    }
+    let sum: Node = { eid: facts.fresh_eid(st.cu), k: K.bin, op: assign.op, l: place, r: assign.v, line: assign.line, col: assign.col };
+    let store: Node = { eid: facts.fresh_eid(st.cu), k: K.void, line: assign.line, col: assign.col };
+    if place.k == K.id { store = { eid: store.eid, k: K.assign, name: (place as Leaf).v, v: sum, line: assign.line, col: assign.col } }
+    else if place.k == K.dot { let dot = place as Dot; store = { eid: store.eid, k: K.dotassign, obj: dot.obj, key: dot.key, v: sum, line: assign.line, col: assign.col, nline: dot.nline, ncol: dot.ncol } }
+    else if place.k == K.index { let index = place as Index; store = { eid: store.eid, k: K.idxassign, arr: index.arr, idx: index.idx, v: sum, line: assign.line, col: assign.col } }
+    let r = typeof_expr(st, store);
+    st.cu.method_target[assign.eid] = tc_operators[max(operator_index(assign.op, [t, v], assign.line), 0)].name;
+    lower_site(st, assign, len(stmts) == 0 ? store : typed_block(r.st, stmts + store, r.typ));
+    some(tc_res(r.typ, r.st))
+}
 
 // A field wins even when it is not callable. For builtins, preserve both
 // the existing implementation and its diagnostics on a wrong argument list.
@@ -4471,7 +5173,7 @@ def method_index(t: Type, key: str, line: long) -> long {
 
 def method_signature(t: Type) -> Type {
     let f = t as TFunc;
-    { k: K.tfunc, args: f.args[1:], ret: f.ret }
+    { k: K.tfunc, args: f.args[1:], ret: f.ret, eff: f.eff }
 };
 
 def method_choices(t: Type, line: long) -> [Field] {
@@ -4533,6 +5235,10 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
             let crt = typeof_expr(st, dot.obj);
             if (len(tc_methods) > 0) {
                 let at = method_index(crt.typ, dot.key, node.line);
+                if at == -1 && dot.obj.k == K.id && st.lower[dot.obj.eid] != none {
+                    // a narrowed variable has the methods of its declared type
+                    at = method_index(lookup(st.bindings, (dot.obj as Leaf).v).typ, dot.key, node.line)
+                }
                 if (at >= 0) { return typeof_receiver(crt.st, node, original, dot, tc_methods[at]); };
                 if (at == -3) {
                     return tc_res(t_unk(), fail(crt.st, "module does not export '" + dot.key + "'", dot.nline, dot.ncol));
@@ -4545,6 +5251,7 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                 let site = node.order[0];
                 return tc_res(t_unk(), fail(crt.st, "named arguments require a declaration with parameter names", site / 65536, site % 65536));
             };
+            if dot.key == "name" && of_enum(crt.typ) { return typeof_case_name(crt.st, node, original, dot.obj, crt.typ) }
             if (crt.typ.k == K.tstr) {
                 smeth = true;
                 cf = { typ: t_unk(), st: crt.st };
@@ -4612,6 +5319,10 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
         if op != "" { return typeof_numeric(st, node, original, op, numeric_arity(op)) }
         if (name == "#fmt") {
             typeof_fmt(st, node)
+        } else if (name == "#put") {
+            typeof_put(st, node)
+        } else if (name == "#type_of") {
+            typeof_type_of(st, node)
         } else if (parser.output_name(name)) {
             if (len(node.args) != 1) {
                 st = fail(st, name + " takes at least 1 argument", node.line, node.col);
@@ -5086,176 +5797,628 @@ def pattern_literal(e: Node) -> str {
     ""
 };
 
-// Match lowering makes one temporary and an if chain. Check the chain
-// after alias resolution, including matches with an explicit default.
+// Nodes the checker writes, still to be checked.
+def made_leaf(st: TcSt, at: Node, k: long, v: str) -> Node { { eid: facts.fresh_eid(st.cu), k, v, line: at.line, col: at.col } }
+def made_call(st: TcSt, at: Node, fn: str, args: [Node]) -> Node {
+    { eid: facts.fresh_eid(st.cu), k: K.call, callee: made_leaf(st, at, K.id, fn), args, names: [], order: [], line: at.line, col: at.col }
+}
+
+// `for i, x in xs`: a loop over the indices of an array or a string, or over
+// the keys of a map, with the second name bound first in the body.
+def typeof_pairs(st: TcSt, loop: Foreach) -> TcRes {
+    let void_t = type_node({ k: K.tvoid });
+    let from = typeof_expr(st, loop.iter);
+    st = from.st;
+    let t = unfold(from.typ);
+    let cut = index_of(loop.other, "@");
+    let at = unwrap(loop.other[cut + 1:] to long);
+    if t.k != K.tarr && t.k != K.tarrfix && t.k != K.tstr && t.k != K.tmap {
+        if t.k != K.tunk { st = fail(st, "'for' with two names needs an array, a map or a string, got " + tstr(from.typ), loop.line, loop.col) }
+        st = st_bind(st, loop.name, t_unk(), "local", loop.line, loop.col);
+        st = st_bind(st, loop.other[:cut], t_unk(), "local", at / 65536, at % 65536);
+        return tc_res(void_t, typeof_block(st, loop.body as Block).st)
+    }
+    let name = "$pairs" + facts.fresh_eid(st.cu) as str;
+    let bind = let_of(st, name, loop.iter, from.typ);
+    let value: Node = { eid: facts.fresh_eid(st.cu), k: K.index, arr: made_leaf(st, loop, K.id, name), idx: made_leaf(st, loop, K.id, loop.name), line: loop.line, col: loop.col };
+    if t.k == K.tmap { value = made_call(st, loop, "unwrap", [value]) }
+    let second: Node = { eid: facts.fresh_eid(st.cu), k: K.decl, kind: "let", name: loop.other[:cut], typ: { k: K.tnone }, v: value, line: at / 65536, col: at % 65536, nline: at / 65536, ncol: at % 65536 };
+    let body: Node = { eid: facts.fresh_eid(st.cu), k: K.block, stmts: [second] + (loop.body as Block).stmts, line: loop.body.line, col: loop.body.col };
+    let made: Node = { eid: facts.fresh_eid(st.cu), k: K.forrange, name: loop.name, lo: made_leaf(st, loop, K.num, "0"), hi: made_call(st, loop, "len", [made_leaf(st, loop, K.id, name)]), body, line: loop.line, col: loop.col };
+    if t.k == K.tmap { made = { eid: facts.fresh_eid(st.cu), k: K.kw_foreach, name: loop.name, other: "", iter: made_leaf(st, loop, K.id, name), body, line: loop.line, col: loop.col } }
+    st = typeof_expr(st, made).st;
+    lower_site(st, loop, typed_block(st, [bind, made], void_t));
+    tc_res(void_t, st)
+}
+
+// ── what a match covers ──────────────────────────────────────────────────
+
+// One thing a pattern asks: that the value at `path` is one of these members
+// (`is`), that an option is `some` or `none`, or that it equals a literal
+// (`lit`). "$" is the subject, "$.f" its field f, "$!" an option's payload.
+type Ask = { path: str, typ: Type, kind: str, of: [Type], lit: str };
+// What a pattern asks, all of it. `loose`: a guard, or a value only known at
+// run time, may still turn it down.
+type Row = { asks: [Ask], loose: bool, what: str, line: long, col: long };
+
+// The part of the subject `e` reads, or "" for anything else.
+def match_path(st: TcSt, e: Node) -> str {
+    if e.k == K.id { return (e as Leaf).v.starts_with("$m") || (e as Leaf).v.starts_with("$d") ? "$" : "" }
+    if e.k == K.call {
+        let call = e as Call;
+        if call.callee.k != K.id || (call.callee as Leaf).v != "unwrap" { return "" }
+        let of = self(st, call.args[0]);
+        return of == "" ? "" : of + "!"
+    }
+    if e.k != K.dot || (e as Dot).obj.k != K.narrow { return "" }
+    let from = ((e as Dot).obj as Narrow).e;
+    let of = self(st, from);
+    if of == "" { return "" }
+    of + (facts.checked_type(st.cu, from).k == K.topt ? "!" : "") + "." + (e as Dot).key
+}
+
+def match_row(test: Node, what: str, asks: [Ask], loose: bool) -> Row { { asks, loose, what, line: test.line, col: test.col } }
+
+// The ways a test can hold, one row each.
+def match_rows(st: TcSt, test: Node) -> [Row] {
+    if test.k == K.bin && (test as Bin).op in ["&&", "||"] {
+        let l = match_rows(st, (test as Bin).l);
+        let r = match_rows(st, (test as Bin).r);
+        if (test as Bin).op == "||" { return l + r }
+        let both: [Row] = [];
+        for a in l { for b in r { if len(both) < 256 { both += { ...a, asks: a.asks + b.asks, loose: a.loose || b.loose, what: a.what == "" ? b.what : a.what } } } }
+        return both
+    }
+    if test.k == K.rectest {
+        let is = test as Narrow;
+        let path = match_path(st, is.e);
+        let s = unfold(facts.checked_type(st.cu, is.e));
+        let t = unfold(is.typ);
+        let what = t.k == K.tpat ? "record pattern" : "type pattern";
+        if path == "" { return [match_row(test, "", [], true)] }
+        let asks: [Ask] = [];
+        if s.k == K.topt {
+            asks += { path, typ: s, kind: "some", of: [], lit: "" };
+            path += "!";
+            s = unfold((s as TOf).of)
+        }
+        if s.k == K.tunion { asks += { path, typ: s, kind: "is", of: t.k == K.tpat ? pat_members(s, t) : parts_of(is.typ), lit: "" } }
+        return [match_row(test, what, asks, false)]
+    }
+    if test.k == K.call && (test as Call).callee.k == K.id && ((test as Call).callee as Leaf).v == "is_some" {
+        let of = (test as Call).args[0];
+        let path = match_path(st, of);
+        if path != "" { return [match_row(test, "some pattern", [{ path, typ: unfold(facts.checked_type(st.cu, of)), kind: "some", of: [], lit: "" }], false)] }
+    }
+    if test.k == K.bin && (test as Bin).op == "==" {
+        let bin = test as Bin;
+        let path = match_path(st, bin.l);
+        let lit = pattern_literal(bin.r);
+        let typ = unfold(facts.checked_type(st.cu, bin.l));
+        if path != "" && lit != "" {
+            let kind = lit == "none" ? "none" : "lit";
+            return [match_row(test, "literal", [{ path, typ, kind, of: [], lit }], false)]
+        }
+    }
+    return [match_row(test, "", [], true)]
+}
+
+def ask_allows(a: Ask, c: Ask) -> bool {
+    if a.kind != c.kind { return false }
+    if a.kind == "is" { return a.of.some(m => teq(m, c.of[0])) }
+    a.kind != "lit" || a.lit == c.lit
+}
+
+// Every answer there is at the place `a` asks about. A literal's type has more
+// values than the rows name: `lit: ""` stands for the others.
+def ask_answers(a: Ask, rows: [Row]) -> [Ask] {
+    if a.kind == "is" { return union_parts(a.typ).map(m => ({ ...a, of: [m] })) }
+    if a.typ.k == K.topt { return [{ ...a, kind: "none" }, { ...a, kind: "some" }] }
+    if a.typ.k == K.tbool { return [{ ...a, lit: K.bool as str + ":true" }, { ...a, lit: K.bool as str + ":false" }] }
+    let out: [Ask] = [];
+    for r in rows { for b in r.asks {
+        if b.path == a.path && b.kind == "lit" && !out.some(o => o.lit == b.lit) { out += b }
+    } }
+    out + { ...a, lit: "" }
+}
+
+// Answers no row takes, `must` among them, or none when the rows take all.
+let match_steps = 0;
+def unmatched(rows: [Row], must: [Ask]) -> [Ask]? {
+    match_steps++;
+    if match_steps > 100000 { return none }
+    let at = 0;
+    if len(must) == 0 {
+        if len(rows) == 0 { return some([]) }
+        while at < len(rows) && len(rows[at].asks) > 0 { at++ }
+        if at < len(rows) { return none }
+    }
+    let first = len(must) > 0 ? must[0] : rows[0].asks[0];
+    for c in ask_answers(first, rows + { asks: must, loose: false, what: "", line: 0, col: 0 }) {
+        if must.some(a => a.path == c.path && !ask_allows(a, c)) { continue }
+        let left: [Row] = [];
+        for r in rows {
+            if !r.asks.some(a => a.path == c.path && !ask_allows(a, c)) { left += { ...r, asks: r.asks.filter(a => a.path != c.path) } }
+        }
+        if let some(more) = unmatched(left, must.filter(a => a.path != c.path)) { return some([c] + more) }
+    }
+    none
+}
+
+// The value those answers describe, as a pattern.
+def match_show(answers: [Ask], path: str, typ: Type) -> str {
+    let t = unfold(typ);
+    let head = "";
+    if let some(a) = answers.find(b => b.path == path) {
+        if a.kind == "none" { return "none" }
+        if a.kind == "some" { return "some(" + match_show(answers, path + "!", (t as TOf).of) + ")" }
+        if a.kind == "lit" { return a.lit == "" ? "_" : a.lit[index_of(a.lit, ":") + 1:] }
+        head = tstr(a.of[0]);
+        t = unfold(a.of[0])
+    }
+    if t.k != K.trec || !answers.some(b => b.path.starts_with(path + ".")) { return head == "" ? "_" : head }
+    let fields = (t as TRec).fields;
+    if tuple_n(fields) >= 0 { return "(" + join(fields.map(f => match_show(answers, path + "." + f.name, f.typ)), ", ") + ")" }
+    let parts: [str] = [];
+    for f in fields {
+        let v = match_show(answers, path + "." + f.name, f.typ);
+        if v != "_" { parts += f.name + ": " + v }
+    }
+    if len(parts) == 0 { return head == "" ? "_" : head }
+    return (nominal(t) == "" ? "" : head + " ") + "{ " + join(parts, ", ") + " }"
+}
+
+// `let P = e` is a copy of e, `if P matches {} else { ... }` and the names.
+// Without an `else` of its own the pattern must match whatever e holds, and
+// then there is nothing to test.
+def check_let_pattern(st: TcSt, stmts: [Node], i: long) -> TcSt {
+    if i == 0 || stmts[i].k != K.kw_if || stmts[i - 1].k != K.decl || !(stmts[i - 1] as Decl).name.starts_with("$d") { return st }
+    let subject = unfold(lookup(st.bindings, (stmts[i - 1] as Decl).name).typ);
+    let test = stmts[i] as If;
+    let or = (test.els as Block).stmts;
+    let bare = len(or) == 1 && or[0].k == K.matchend;
+    if !bare && !flow_leaves(test.els) {
+        st = fail(st, "the 'else' of a 'let' must not go on: end it with return, break, continue or exit", test.els.line, test.els.col)
+    }
+    if subject.k == K.tunk { return st }
+    match_steps = 0;
+    let missed: [Ask]? = none;
+    if test.cond.k != K.bool { missed = unmatched(match_rows(st, test.cond).filter(r => !r.loose), []) }
+    if !bare {
+        if missed == none { st = fail(st, "this pattern always matches, so the 'else' never runs", test.els.line, test.els.col) }
+        return st
+    }
+    if missed != none {
+        let shown = match_show(missed!, "$", subject);
+        if shown.contains("_") { shown = "every " + tstr(subject) }
+        return fail(st, "this pattern does not match " + shown + "; add 'else { return }' or another way out", or[0].line, or[0].col)
+    }
+    lower_site(st, test, typed(st, { eid: facts.fresh_eid(st.cu), k: K.void, line: test.line, col: test.col }, type_node({ k: K.tvoid })));
+    st
+}
+
+// A match is a copy of its subject and an if chain. Read the chain back once
+// its types are known: every arm must be able to match, and without a `_` arm
+// every value must have one.
 def check_match_arms(st: TcSt, stmts: [Node]) -> TcSt {
-    if (len(stmts) != 2 || stmts[0].k != K.decl || stmts[1].k != K.kw_if) { return st; };
+    if (len(stmts) != 2 || stmts[0].k != K.decl) { return st; };
     let decl = stmts[0] as Decl;
     if (!decl.name.starts_with("$m")) { return st; };
-    let covered_types: [Type] = [];
-    let records: [[str]] = [];
-    let literals: [str] = [];
-    let branch = stmts[1];
-    while (branch.k == K.kw_if) {
-        let arm = branch as If;
-        let test = arm.cond;
-        let constrained = false;
-        let fields: [str] = [];
-        let constant = true;
-        while (test.k == K.bin && (test as Bin).op == "&&") {
-            constrained = true;
-            let part = (test as Bin).r;
-            if (part.k == K.bin && (part as Bin).l.k == K.dot) {
-                let eq = part as Bin;
-                let lit = pattern_literal(eq.r);
-                if (lit == "") { constant = false; };
-                fields += (eq.l as Dot).key + "=" + lit;
-            } else { constant = false; };
-            test = (test as Bin).l;
-        };
-        if (test.k == K.rectest) {
-            let pat = test as Narrow;
-            let t = unfold(pat.typ);
-            if (t.k == K.tpat) {
-                if (constrained && constant) {
-                    if (!records.all((prior) => !prior.all((field) => field in fields))) {
-                        st = fail(st, "record pattern already covered", test.line, test.col);
-                    };
-                    records += [fields];
-                };
-                let subj = unfold(typeof_expr(st, pat.e).typ);
-                if (subj.k == K.tunion) {
-                    let ms = pat_members(subj, t);
-                    if (len(ms) > 0 && ms.all((m) => covered(unfold(m), covered_types))) {
-                        st = fail(st, "record pattern already covered", test.line, test.col);
-                    };
-                } else if (covered(subj, covered_types)) {
-                    st = fail(st, "record pattern already covered", test.line, test.col);
-                };
-            } else if (covered(t, covered_types)) {
-                st = fail(st, "type pattern already covered", test.line, test.col);
-            } else if (!constrained) { covered_types += t; };
-        } else if (test.k == K.bin) {
-            let key = pattern_literal((test as Bin).r);
-            if (key != "") {
-                if (key in literals) { st = fail(st, "duplicate literal pattern", test.line, test.col); };
-                literals += key;
-            };
-        } else if (test.k == K.call) {
-            let call = test as Call;
-            if (call.callee.k == K.id && (call.callee as Leaf).v == "is_some") {
-                if ("some" in literals) { st = fail(st, "some pattern already covered", test.line, test.col); };
-                literals += "some";
-            };
-        };
-        branch = arm.els;
+    let subject = unfold(lookup(st.bindings, decl.name).typ);
+    let rows: [Row] = [];
+    let values = false;
+    let arm = stmts[1];
+    match_steps = 0;
+    while (arm.k == K.kw_if) {
+        for r in match_rows(st, (arm as If).cond) {
+            if r.asks.some(a => a.kind == "lit") { values = true }
+            if len(rows) > 0 && r.what != "" && unmatched([], r.asks) != none && unmatched(rows, r.asks) == none && match_steps <= 100000 {
+                st = r.what == "literal" ? fail(st, "duplicate literal pattern", r.line, r.col) : fail(st, r.what + " already covered", r.line, r.col)
+            }
+            if !r.loose { rows += r }
+        }
+        arm = (arm as If).els
     };
-    st
+    if arm.k == K.block && len((arm as Block).stmts) == 1 { arm = (arm as Block).stmts[0] }
+    if arm.k != K.matchend || subject.k == K.tunk { return st }
+    let hint = values ? "; value patterns match only the values they name and cover no type" : "";
+    let missing: [str] = [];
+    if subject.k == K.tunion {
+        for m in union_parts(subject) {
+            if let some(answers) = unmatched(rows, [{ path: "$", typ: subject, kind: "is", of: [m], lit: "" }]) { missing += match_show(answers, "$", subject) }
+        }
+    } else if let some(answers) = unmatched(rows, []) {
+        if !(subject.k in [K.topt, K.trec, K.tbool]) { return fail(st, "non-exhaustive match on " + tstr(subject) + " (add a '_' arm" + hint + ")", arm.line, arm.col) }
+        missing += match_show(answers, "$", subject)
+    }
+    if len(missing) == 0 { return st }
+    fail(st, "non-exhaustive match: nothing matches " + join(missing, ", ") + " (add an arm or '_'" + hint + ")", arm.line, arm.col)
 };
 
 // Names are already unique. Only narrow an unaliased local whose value
 // cannot change through a capture, address or assignment.
-def option_guard(cond: Node) -> str {
-    if (cond.k != K.bin) { return ""; };
-    let b = cond as Bin;
-    if ((b.op != "==" && b.op != "!=") || b.l.k != K.id || b.r.k != K.id) { return ""; };
-    let left = (b.l as Leaf).v;
-    let right = (b.r as Leaf).v;
-    if (left == "none") { right } else if (right == "none") { left } else { "" }
-};
+// ── narrowing ────────────────────────────────────────────────────────────
 
-def option_unsafe(n: Node, name: str, hidden: bool) -> bool {
-    if (n.k == K.id) { return hidden && (n as Leaf).v == name; };
-    if (n.k == K.assign && (n as Assign).name == name) { return true; };
-    let unsafe = false;
-    let hide = hidden || n.k == K.func || n.k == K.addr || n.k == K.opassign || n.k == K.incdec;
-    node_each_child(n, (child: Node) => {
-        if (!unsafe) { unsafe = option_unsafe(child, name, hide); };
-    });
-    unsafe
-};
+const FLOW_ANYTIME = 1000000;
+def flow_wrote(n: Node, depth: long) -> void { if n.k == K.id { flow_wrote_name((n as Leaf).v, depth) } }
+def flow_wrote_name(name: str, depth: long) -> void { flow_writes[name] = max(flow_writes[name] ?? 0, depth) }
 
-def option_present(st: TcSt, n: Node, name: str) -> Node {
-    if (n.k == K.id && (n as Leaf).v == name) {
-        return { eid: facts.fresh_eid(st.cu), k: K.call, callee: { eid: facts.fresh_eid(st.cu), k: K.id, v: "unwrap", line: n.line, col: n.col },
-            args: [n], names: [], order: [], line: n.line, col: n.col };
-    };
-    if (n.k == K.call) {
-        let c = n as Call;
-        if (c.callee.k == K.id && (c.callee as Leaf).v in ["unwrap", "is_some", "opt$test", "opt$val"]) { return n; };
-        if (c.callee.k == K.id) {
-            let ft = lookup(st.bindings, (c.callee as Leaf).v).typ;
-            let params: [Type] = [];
-            if (ft.k == K.tfunc) { params = fn_args(ft); };
-            let args = c.args[:];
-            for i in 0..len(args) {
-                if (i < len(params) && params[i].k == K.topt && args[i].k == K.id) { continue; };
-                args[i] = self(st, args[i], name);
-            };
-            return {...c, args: args};
-        };
-    };
-    if (n.k == K.assign && lookup(st.bindings, (n as Assign).name).typ.k == K.topt) { return n; };
-    if (st.ret.k == K.topt && n.k == K.block) {
-        let block = n as Block;
-        let items = block.stmts;
-        if (len(items) == 1 && items[0].k == K.id) { return n; };
-    };
-    if ((n.k == K.ret && st.ret.k == K.topt) || n.k == K.func || option_guard(n) != "") { return n; };
-    if (n.k == K.decl && (n as Decl).name.starts_with("$fallback")) { return n; };
-    node_map_children(n, (child: Node) => option_present(st, child, name))
-};
+def flow_collect(n: Node, depth: long) -> void {
+    let k = n.k;
+    if k == K.func { depth++ }
+    else if k == K.assign { flow_wrote_name((n as Assign).name, depth) }
+    else if k == K.opassign { flow_wrote((n as OpAssign).tgt, depth) }
+    else if k == K.incdec { flow_wrote((n as IncDec).tgt, depth) }
+    else if k == K.addr { flow_wrote((n as Wrap).e, FLOW_ANYTIME) }
+    node_each_child(n, child => flow_collect(child, depth))
+}
 
-let option_body: Node = { eid: 0, k: K.void, line: 0, col: 0 };
+def flow_writes_in(n: Node, name: str) -> bool {
+    let k = n.k;
+    if k == K.assign && (n as Assign).name == name { return true }
+    if k == K.opassign && flow_is((n as OpAssign).tgt, name) { return true }
+    if k == K.incdec && flow_is((n as IncDec).tgt, name) { return true }
+    let found = false;
+    node_each_child(n, child => { if !found { found = flow_writes_in(child, name) } });
+    found
+}
+def flow_is(n: Node, name: str) -> bool { n.k == K.id && (n as Leaf).v == name }
+def is_none(n: Node) -> bool { flow_is(n, "none") }
 
-def option_flow(st: TcSt, stmts: [Node], i: long) -> void {
-    if (st.fdepth == 0 || stmts[i].k != K.kw_if) { return; };
-    let branch = stmts[i] as If;
-    let name = option_guard(branch.cond);
-    if (name == "" || name.starts_with("$")) { return; };
-    let local = lookup(st.bindings, name);
-    if (local.fdepth != st.fdepth || local.typ.k != K.topt || option_unsafe(option_body, name, false)) { return; };
-    let eq = (branch.cond as Bin).op == "==";
-    if (!eq) { branch.then = option_present(st, branch.then, name); }
-    else if (branch.has_else) { branch.els = option_present(st, branch.els, name); };
-    if ((eq && parser.stmt_diverges(branch.then)) || (!eq && branch.has_else && parser.stmt_diverges(branch.els))) {
-        for j in i + 1..len(stmts) {
-            if (st.ret.k == K.topt && stmts[j].k == K.id && j + 1 == len(stmts)) { continue; };
-            stmts[j] = option_present(st, stmts[j], name);
-        };
-    };
-    stmts[i] = branch;
-};
+def flow_type(name: str) -> Type? {
+    let i = len(proved);
+    while i > flow_floor {
+        i--;
+        let f = proved[i];
+        if f.name == name {
+            if f.typ.k == K.tnone || (i < flow_late && flow_writes[name] != none) { return none }
+            return some(f.typ)
+        }
+    }
+    none
+}
+
+def flow_known(e: Node) -> bool { len(proved) > 0 && e.k == K.id && flow_type((e as Leaf).v) != none }
+
+def flow_end(mark: long) -> void { if len(proved) > mark { proved = proved[0:mark] } }
+
+def flow_fact(st: TcSt, name: str, typ: Type) -> void {
+    if !flow_ready {
+        flow_ready = true;
+        flow_writes = {};
+        flow_collect(flow_ast, 1)
+    }
+    let b = lookup(st.bindings, name);
+    // Another unit's variable is written there, out of sight.
+    if b.kind in ["", "func", "intrinsic"] || b.line < 0 || name[0] == '$' { return }
+    // Written by a nested function, or by the code around this one while a
+    // thread runs it: a write could fall between the test and the use.
+    let written = flow_writes[name] ?? 0;
+    if written > b.fdepth + 1 || (written > 0 && b.fdepth < st.fdepth) { return }
+    proved += { name, typ }
+}
+
+// End the facts from `mark` on whose variable one of `regions` writes.
+def flow_drop(mark: long, regions: [Node]) -> void {
+    for i in mark..len(proved) {
+        let name = proved[i].name;
+        if flow_writes[name] == none || flow_type(name) == none { continue }
+        for r in regions {
+            if flow_writes_in(r, name) { proved += { name, typ: { k: K.tnone } }; break }
+        }
+    }
+}
+
+// Add what `cond` being `truth` proves, for code that `regions` are run
+// before or as part of.
+def flow_assume(st: TcSt, cond: Node, truth: bool, regions: [Node]) -> void {
+    let mark = len(proved);
+    flow_learn(st, cond, truth);
+    if len(proved) > mark { flow_drop(mark, regions) }
+}
+
+def flow_learn(st: TcSt, cond: Node, truth: bool) -> void {
+    if cond.k == K.un && (cond as Un).op == "!" { return flow_learn(st, (cond as Un).e, !truth) }
+    if cond.k == K.id && truth { return flow_there(st, cond) }
+    if cond.k == K.rectest { return flow_member(st, cond as Narrow, truth) }
+    if cond.k != K.bin { return }
+    let bin = cond as Bin;
+    if bin.op == "==" || bin.op == "!=" {
+        if !flow_case(st, bin.l, bin.r, (bin.op == "==") == truth) { flow_case(st, bin.r, bin.l, (bin.op == "==") == truth) }
+        if (bin.op == "!=") == truth {
+            if is_none(bin.r) { flow_there(st, bin.l) } else if is_none(bin.l) { flow_there(st, bin.r) }
+        }
+    } else if (bin.op == "&&" && truth) || (bin.op == "||" && !truth) {
+        flow_learn(st, bin.l, truth);
+        flow_learn(st, bin.r, truth)
+    } else if bin.op == "&&" || bin.op == "||" { flow_either(st, bin, truth) }
+}
+
+// `x is A || x is B`: either side may be what held, so x is one of both.
+def flow_either(st: TcSt, bin: Bin, truth: bool) -> void {
+    let mark = len(proved);
+    flow_learn(st, bin.l, truth);
+    let l = proved[mark:];
+    flow_end(mark);
+    flow_learn(st, bin.r, truth);
+    let r = proved[mark:];
+    flow_end(mark);
+    for a in l { for b in r {
+        if a.name == b.name {
+            let had = lookup(st.bindings, a.name).typ;
+            if unfold(had).k == K.tunion {
+                let ms = parts_of(a.typ) + parts_of(b.typ);
+                flow_fact(st, a.name, flow_union(union_parts(unfold(had)).filter(m => ms.some(e => teq(e, m)))))
+            } else if teq(a.typ, b.typ) { flow_fact(st, a.name, a.typ) }
+        }
+    } }
+}
+
+// `x == Color.Red` is `x is Color.Red` when the case has no fields.
+def flow_case(st: TcSt, e: Node, value: Node, truth: bool) -> bool {
+    if e.k != K.id || value.k != K.cast || (value as Narrow).e.k != K.cast { return false }
+    let typ = ((value as Narrow).e as Narrow).typ;
+    if !is_unit(typ) { return false }
+    flow_member(st, { eid: 0, k: K.rectest, e, typ, line: e.line, col: e.col }, truth);
+    true
+}
+
+def flow_union(ts: [Type]) -> Type { len(ts) == 1 ? ts[0] : type_node({ k: K.tunion, ts }) }
+
+// An option that is there.
+def flow_there(st: TcSt, e: Node) -> void {
+    if e.k != K.id { return }
+    let name = (e as Leaf).v;
+    if flow_type(name) != none { return }
+    let t = unfold(lookup(st.bindings, name).typ);
+    if t.k == K.topt && (t as TOf).of.k != K.tunk { flow_fact(st, name, (t as TOf).of) }
+}
+
+// A member test: the members it names, or when it failed the others.
+def flow_member(st: TcSt, test: Narrow, truth: bool) -> void {
+    if test.e.k != K.id { return }
+    let name = (test.e as Leaf).v;
+    if name[0] == '$' {
+        if flow_alias[name] == none { return }
+        name = flow_alias[name]!
+    }
+    let s = unfold(flow_type(name) ?? lookup(st.bindings, name).typ);
+    let t = unfold(test.typ);
+    if s.k == K.topt { if truth { flow_fact(st, name, (s as TOf).of) } return }
+    if s.k != K.tunion || t.k == K.tpat { return }
+    let ts = parts_of(t);
+    let left = union_parts(s).filter(m => ts.some(e => teq(e, m)) == truth);
+    if len(left) > 0 && len(left) < len(union_parts(s)) { flow_fact(st, name, flow_union(left)) }
+}
+def parts_of(t: Type) -> [Type] { unfold(t).k == K.tunion ? union_parts(unfold(t)) : [t] }
+
+// Read an option as declared: `x == none`, `if x`, `x || y` and the copy a
+// `match`, `?.` or `??` makes all ask whether it is there.
+def flow_declared(st: TcSt, e: Node) -> void {
+    if e.k == K.id && unfold(lookup(st.bindings, (e as Leaf).v).typ).k == K.topt { flow_keep = e.eid }
+}
+
+// The type of `id` here, its use replaced by the member or payload it holds.
+def flow_read(st: TcSt, id: Leaf, declared: Type) -> Type {
+    let known: Type? = none;
+    if flow_keep != id.eid { known = flow_type(id.v) }
+    flow_keep = -1;
+    if known == none {
+        if st.lower[id.eid] != none { lower_site(st, id, id) }
+        return declared
+    }
+    let t = known!;
+    let from = declared;
+    let e = cond_leaf(st, id, K.id, id.v, unfold(from));
+    if unfold(from).k == K.topt {
+        from = (unfold(from) as TOf).of;
+        e = unwrapped(st, e, from)
+    }
+    if !teq(from, t) { e = typed(st, { eid: facts.fresh_eid(st.cu), k: K.narrow, e, typ: t, line: id.line, col: id.col }, unfold(t)) }
+    lower_site(st, id, e);
+    is_readonly(declared) ? read_view(t) : t
+}
+def unwrapped(st: TcSt, e: Node, t: Type) -> Node {
+    let callee: Node = { eid: facts.fresh_eid(st.cu), k: K.id, v: "unwrap", line: e.line, col: e.col };
+    typed(st, { eid: facts.fresh_eid(st.cu), k: K.call, callee, args: [e], names: [], order: [], line: e.line, col: e.col }, unfold(t))
+}
+
+// A narrowed variable going where only its declared type fits.
+def flow_restore(st: TcSt, e: Node, want: Type) -> bool {
+    if e.k != K.id || st.lower[e.eid] == none { return false }
+    let declared = lookup(st.bindings, (e as Leaf).v).typ;
+    if !(unfold(declared).k in [K.topt, K.tunion]) || !tcompat(declared, want) { return false }
+    lower_site(st, e, e);
+    typed(st, e, unfold(declared));
+    true
+}
+
+// A narrowed variable compared with a value of its declared type.
+def flow_match(st: TcSt, e: Node, got: Type, other: Type) -> Type {
+    if e.k != K.id || st.lower[e.eid] == none || teq(got, other) { return got }
+    let declared = lookup(st.bindings, (e as Leaf).v).typ;
+    if !(unfold(declared).k in [K.topt, K.tunion]) { return got }
+    if !teq(declared, other) && !(has_free(other) && unfold(declared).k == K.topt && tcompat(other, declared)) { return got }
+    lower_site(st, e, e);
+    typed(st, e, unfold(declared));
+    declared
+}
+
+// Around each statement of a block: a write ends what is known, and an `if`
+// that leaves the block proves its condition for the rest.
+def flow_before(st: TcSt, s: Node) -> void {
+    if s.k == K.assign && !flow_writes_in((s as Assign).v, (s as Assign).name) { return }
+    if s.k == K.decl && (s as Decl).name.starts_with("$") { flow_declared(st, (s as Decl).v) }
+    flow_drop(flow_floor, [s])
+}
+def flow_after(st: TcSt, s: Node) -> void {
+    if s.k == K.assign && len(proved) > 0 { flow_drop(flow_floor, [s]) }
+    if s.k != K.kw_if { return }
+    let branch = s as If;
+    let then = flow_leaves(branch.then);
+    let els = branch.has_else && flow_leaves(branch.els);
+    if then != els { flow_assume(st, branch.cond, els, [branch.cond, then ? branch.els : branch.then]) }
+}
+// `match x { ... }` tests a copy of x. What its patterns prove holds for x too,
+// unless one of them writes it.
+def flow_match_subject(st: TcSt, stmts: [Node]) -> void {
+    if len(stmts) != 2 || stmts[0].k != K.decl || stmts[1].k != K.kw_if { return }
+    let subject = stmts[0] as Decl;
+    if !subject.name.starts_with("$m") || subject.v.k != K.id { return }
+    let name = (subject.v as Leaf).v;
+    if unfold(lookup(st.bindings, name).typ).k != K.tunion { return }
+    let arm = stmts[1];
+    while arm.k == K.kw_if {
+        if flow_writes_in((arm as If).cond, name) { return }
+        arm = (arm as If).els
+    }
+    flow_alias[subject.name] = name
+}
+def flow_leaves(s: Node) -> bool {
+    if s.k in [K.ret, K.kw_break, K.kw_continue] { return true }
+    if s.k == K.call { return flow_is((s as Call).callee, "exit") }
+    if s.k == K.block {
+        let stmts = (s as Block).stmts;
+        return len(stmts) > 0 && flow_leaves(stmts[len(stmts) - 1])
+    }
+    s.k == K.kw_if && (s as If).has_else && flow_leaves((s as If).then) && flow_leaves((s as If).els)
+}
 
 def typeof_block(st: TcSt, node: Block) -> TcRes {
     // No scope push: names are unique post-rename, blocks share the frame.
     let last: Type = type_node({ k: K.tvoid });
+    let mark = len(proved);
     let bstmts: [Node] = node.stmts;
+    flow_match_subject(st, bstmts);
     bstmts.foreach((e, i) => {
-        option_flow(st, bstmts, i);
-        e = bstmts[i];
+        if len(proved) > 0 { flow_before(st, e) }
         let r = typeof_expr(st, e);
         st = r.st;
         last = r.typ;
+        flow_after(st, e);
+        st = check_let_pattern(st, bstmts, i);
     });
+    flow_end(mark);
     facts.checked_set_type(st.cu, node, last);
     tc_res(last, check_match_arms(st, bstmts))
 };
 
+// An arm's value going where `want` is declared. The conversion belongs to
+// the whole `if`, or to arm_as once the arms are known to differ, so nothing
+// is noted here.
+def typeof_arm(st: TcSt, node: Node, want: Type) -> TcRes {
+    if want.k == K.tnone { return typeof_expr(st, node) }
+    let r = typeof_want_go(st, node, want);
+    facts.checked_set_type(st.cu, node, unfold(r.typ));
+    r
+}
+
+// The expression that gives an arm its value.
+def arm_tail(n: Node) -> Node {
+    if n.k == K.block {
+        let stmts = (n as Block).stmts;
+        if len(stmts) > 0 { return arm_tail(stmts[len(stmts) - 1]) }
+    }
+    n
+}
+
+// The arm with its value converted to `want`, each nested arm on its own.
+def arm_as(st: TcSt, n: Node, want: Type) -> Node {
+    if n.k == K.block && len((n as Block).stmts) > 0 {
+        let stmts = (n as Block).stmts;
+        stmts[len(stmts) - 1] = arm_as(st, stmts[len(stmts) - 1], want);
+        return typed(st, n, unfold(want))
+    }
+    if n.k == K.kw_if && (n as If).has_else {
+        let branch = n as If;
+        branch.then = arm_as(st, branch.then, want);
+        branch.els = arm_as(st, branch.els, want);
+        return typed(st, n, unfold(want))
+    }
+    let got = facts.checked_type(st.cu, n);
+    if got.k == K.tunk || teq(got, want) { return n }
+    typed(st, { eid: facts.fresh_eid(st.cu), k: K.cast, e: n, typ: want, line: n.line, col: n.col }, unfold(want))
+}
+
+def typeof_if(st: TcSt, branch: If, want: Type) -> TcRes {
+    if len(proved) > 0 { flow_declared(st, branch.cond) }
+    let c = typeof_expr(st, branch.cond);
+    let test = typeof_cond(c.st, branch.cond, c.typ, "'if' condition", branch.line, branch.col);
+    st = test.st;
+    branch.cond = test.node;
+    // VOID law: an `if` without `else` is a STATEMENT -- its value is
+    // nothing, whatever the then-branch computes. No forced else branch, no
+    // forced `0;` tail in user programs.
+    let mark = len(proved);
+    flow_assume(st, branch.cond, true, [branch.cond]);
+    if !branch.has_else {
+        let done = typeof_expr(st, branch.then);
+        flow_end(mark);
+        return tc_res(type_node({ k: K.tvoid }), done.st)
+    }
+    let t = typeof_arm(st, branch.then, want);
+    flow_end(mark);
+    // `els` may be a nested `if` (else-if chain), not a block.
+    flow_assume(st, branch.cond, false, branch.els.k == K.block ? [branch.cond] : [branch.cond, branch.els]);
+    let e = typeof_arm(t.st, branch.els, want);
+    flow_end(mark);
+    st = e.st;
+    if teq(t.typ, e.typ) {
+        // An arm of unknown type -- typically a self call, whose type is the
+        // one being inferred -- takes the other's.
+        return tc_res((t.typ.k == K.tunk && e.typ.k != K.tnone) || is_readonly(e.typ) ? e.typ : t.typ, st)
+    }
+    // Where a type is declared each arm converts to it by itself, so arms
+    // may hold different members of a union. A statement arm has no value.
+    if want.k != K.tnone && t.typ.k != K.tvoid && e.typ.k != K.tvoid {
+        let errors = len(st.errors);
+        let a = arm_tail(branch.then);
+        let b = arm_tail(branch.els);
+        st = expect_value(st, t.typ, want, a, "branch value", a.line, a.col);
+        st = expect_value(st, e.typ, want, b, "branch value", b.line, b.col);
+        if len(st.errors) > errors { return tc_res(t_unk(), st) }
+        branch.then = arm_as(st, branch.then, want);
+        branch.els = arm_as(st, branch.els, want);
+        return tc_res(want, st)
+    }
+    // `x is A ? x : y`: x is what y is again.
+    let then = flow_match(st, arm_tail(branch.then), t.typ, e.typ);
+    let els = teq(then, t.typ) ? flow_match(st, arm_tail(branch.els), e.typ, t.typ) : e.typ;
+    if !teq(then, t.typ) || !teq(els, e.typ) {
+        let whole = teq(then, t.typ) ? els : then;
+        branch.then = arm_as(st, branch.then, whole);
+        branch.els = arm_as(st, branch.els, whole);
+        return tc_res(whole, st)
+    }
+    // VOID law: arms that disagree on a type (a value arm vs a statement arm,
+    // or two different values) make the whole `if` a statement -- void, not
+    // usable as a value. Using it as one errors at that use.
+    tc_res(type_node({ k: K.tvoid }), st)
+}
+
+// A type an `if` arm can be converted to: one that was written, or found.
+def arm_want(want: Type) -> bool {
+    !(unfold(want).k in [K.tnone, K.tunk, K.tvoid, K.tinfer, K.tname, K.tparams, K.tpend, K.terr])
+}
+
 // typeof_block with the block's value going where `want` is declared (a
 // def's body, typeof_def): its last statement through typeof_want.
-def typeof_block_want(st: TcSt, node: Block, want: Type) -> TcRes {
+def typeof_block_want(st: TcSt, node: Block, want: Type, arm = false) -> TcRes {
     let last: Type = type_node({ k: K.tvoid });
+    let mark = len(proved);
     let bstmts: [Node] = node.stmts;
+    flow_match_subject(st, bstmts);
     bstmts.foreach((e, i) => {
-        option_flow(st, bstmts, i);
-        e = bstmts[i];
+        if len(proved) > 0 { flow_before(st, e) }
         let w: Type = type_node({ k: K.tnone });
         if (i == len(bstmts) - 1) { w = want; }
-        let rr = typeof_want(st, e, w);
+        let rr = arm ? typeof_arm(st, e, w) : typeof_want(st, e, w);
         st = rr.st;
         last = rr.typ;
+        flow_after(st, e);
+        st = check_let_pattern(st, bstmts, i);
     });
+    flow_end(mark);
     facts.checked_set_type(st.cu, node, last);
     tc_res(last, check_match_arms(st, bstmts))
 };
@@ -5274,6 +6437,12 @@ def typeof_want(st: TcSt, node: Node, want: Type) -> TcRes {
 
 def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
     let nk: long = node.k;
+    if nk == K.id && len(proved) > 0 {
+        let declared = lookup(st.bindings, (node as Leaf).v).typ;
+        if arm_want(want) && tcompat(declared, want) { flow_keep = node.eid }
+    }
+    if nk == K.kw_if && arm_want(want) { return typeof_if(st, node as If, want) }
+    if nk == K.block && arm_want(want) { return typeof_block_want(st, node as Block, want, true) }
     if nk == K.id && unfold(want).k == K.tfunc {
         let name = (node as Leaf).v;
         if argbind.overloaded(name) { return overload_value(st, node, unfold(want), argbind.alternatives(name)) }
@@ -5287,17 +6456,44 @@ def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
             }
             return overload_value(st, node, want, [])
         }
+        let wf = unfold(want) as TFunc;
+        if (wf.eff != 0) {
+            let got = lookup(st.bindings, name);
+            if (got.kind == "func" && got.typ.k == K.tfunc) {
+                let gf = got.typ as TFunc;
+                if ((gf.eff & wf.eff) != wf.eff && teq_list(gf.args, wf.args, 0) && (teq(gf.ret, wf.ret) || wf.ret.k == K.tvoid)) {
+                    st = check_visible(st, got, name, node.line, node.col);
+                    facts.checked_add_promise(st.cu, name, wf.eff, node.line, node.col);
+                    let promised: Type = type_node({ k: K.tfunc, args: gf.args, ret: gf.ret, eff: gf.eff | wf.eff });
+                    if (tc_index) { tci_note(node, promised); };
+                    facts.checked_set_type(st.cu, node, promised);
+                    return tc_res(promised, st);
+                };
+            };
+        };
     }
     if (nk == K.func && unfold(want).k == K.tfunc) {
         // Use the bound parameter's callback signature even when this
         // literal occurs at a different source argument index.
         let target = unfold(want) as TFunc;
+        let fn = node as Func;
+        if (target.eff != 0) { fn.eff = fn.eff | target.eff; };
         typeof_closure_want(st, node, target.args)
     } else if (nk == K.rec && unfold(want).k == K.tpack) {
         typeof_packlit(st, node, unfold(want))
     } else if (nk == K.rec) {
         let target = lit_target(node as RecLit, want);
         if (target.k == K.tnone) { typeof_expr(st, node) } else { typeof_lit(st, node as RecLit, target) }
+    } else if nk == K.array && unfold(want).k == K.tarr && (node as ArrLit).elems.some(flow_known) {
+        // A narrowed variable among them is an element as declared.
+        let elems = (node as ArrLit).elems;
+        let et = arr_elem_of(unfold(want));
+        elems.foreach((e, i) => {
+            let r = typeof_want(st, e, et);
+            st = expect_value(r.st, r.typ, et, e, "array element", e.line, e.col);
+            elems[i] = arm_as(st, e, et)
+        });
+        tc_res(type_node({ k: K.tarr, of: et }), st)
     } else if (nk == K.array && lit_elems_take(node as ArrLit, want)) {
         // [{...}, ...] where [T] or [T; N] is declared and T holds record
         // literals: each element is created as T (arr_lit_adopts then
@@ -5509,7 +6705,7 @@ def check_irq_def(st: TcSt, node: Decl, ret: Type) -> TcSt {
 def typeof_decl(st: TcSt, node: Decl) -> TcRes {
     if (node.kind == "def") {
         // named function: full check (signature + body)
-        let r = typeof_def(st, node.name, node.v as Func, node.line, node.col, node.nline, node.ncol, false);
+        let r = typeof_def(st, node.name, node.v as Func, node.line, node.col, node.nline, node.ncol, false, true);
         // An `irq N def` is a def with a meaning the signature has to match
         // (target.y's KernelIrq): no parameters, void.  It is checked here,
         // where the checked return type is in hand, rather than in the
@@ -5527,13 +6723,25 @@ def typeof_decl(st: TcSt, node: Decl) -> TcRes {
         let bk = "local";
         if (node.kind == "const") { bk = "const"; };
         if (node.v.k == K.func) {
-            let fr = typeof_def(st, node.name, node.v as Func, node.line, node.col, node.nline, node.ncol, false);
+            let fn = node.v as Func;
+            let want_ft = unfold(node.typ);
+            if (want_ft.k == K.tfunc) {
+                let tf = want_ft as TFunc;
+                for i in 0..len(fn.params) {
+                    if (i < len(tf.args) && fn.ptypes[i].k == K.tnone) { fn.ptypes[i] = tf.args[i]; };
+                };
+                if (tf.eff != 0) { fn.eff = fn.eff | tf.eff; };
+            };
+            let fr = typeof_def(st, node.name, fn, node.line, node.col, node.nline, node.ncol, false, st.fdepth == 0);
             st = fr.st;
             if (node.typ.k != K.tnone) {
                 st = expect_type(st, fr.typ, node.typ, "let '" + disp(node.name) + "'", node.line, node.col);
+                st = st_bind(st, node.name, node.typ, bk, node.nline, node.ncol);
+                { typ: node.typ, st: st }
+            } else {
+                st = st_bind(st, node.name, fr.typ, "func", node.nline, node.ncol);
+                { typ: fr.typ, st: st }
             }
-            st = st_bind(st, node.name, fr.typ, "func", node.nline, node.ncol);
-            { typ: fr.typ, st: st }
         } else if (node.v.k == K.arrrep) {
             let r = typeof_expr(st, node.v);
             st = r.st;
@@ -5605,7 +6813,7 @@ def typeof_decl(st: TcSt, node: Decl) -> TcRes {
                 st = fail(st, "'" + tstr(t) + "' cannot be bound to a variable", node.line, node.col);
                 t = t_unk();
             } else if (has_free(t)) {
-                st = fail(st, "the type of '" + disp(node.name) + "' is not fully known (annotate it)", node.line, node.col);
+                st = fail(st, (node.name[0] == '$' ? "the type of this value" : "the type of '" + disp(node.name) + "'") + " is not fully known (annotate it)", node.line, node.col);
             }
             if (bk == "const" && t.k == K.tlong) {
                 let v = integer_constant(node.v);
@@ -5641,7 +6849,7 @@ def ret_inferred_hint(rt: Type) -> str {
 // `line`/`col` are the KEYWORD's, for the diagnostics inside; `nline`/`ncol` are
 // the NAME's, and are what st_bind records. They differ by however much
 // whitespace `let`/`def` was followed by.
-def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: long, ncol: long, isnat: bool) -> TcRes {
+def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: long, ncol: long, isnat: bool, hoisted = false) -> TcRes {
     // `isnat` is a `ndef`: the signature is checked exactly as a def's
     // is, but there is no body -- the return type must be written, the label
     // must be a `y_` one, and the declaration must be at the top level.
@@ -5704,7 +6912,7 @@ def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: lo
             ret = t_pend_self();
             body_ret = type_node({ k: K.tinfer, rets: rets });
         }
-        let ft: Type = type_node({ k: K.tfunc, args: args, ret: ret });
+        let ft: Type = type_node({ k: K.tfunc, args: args, ret: ret, eff: func.eff });
         // bind early so recursion via `self`/name works
         st = st_bind(st, name, ft, "func", nline, ncol);
         // check the body one level deeper. Outer locals/params stay in the
@@ -5728,8 +6936,11 @@ def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: lo
         st = st_ret(st, body_ret);
         let nerr = len(st.errors);
         let body = func.body as Block;
-        let previous_body = option_body;
-        option_body = func.body;
+        // A def's name is in scope before the tests around it have run.
+        let previous_floor = flow_floor;
+        let previous_late = flow_late;
+        if hoisted { flow_floor = len(proved) }
+        flow_late = len(proved);
         let b = typeof_block_want(st, body, body_ret);
         st = b.st;
         if (ret_inferred) {
@@ -5772,7 +6983,7 @@ def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: lo
                 // pass's errors go; this one reports them).
                 let kept: [Diag] = st.errors;
                 st = st_errors(st, kept[0:nerr]);
-                let ft2: Type = type_node({ k: K.tfunc, args: args, ret: br });
+                let ft2: Type = type_node({ k: K.tfunc, args: args, ret: br, eff: func.eff });
                 st = st_bind(st, name, ft2, "func", nline, ncol);
                 st = st_self(st, ft2);
                 let rets2: [RetNote] = [];
@@ -5786,7 +6997,7 @@ def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: lo
                     }
                 });
             }
-            ft = type_node({ k: K.tfunc, args: args, ret: br });
+            ft = type_node({ k: K.tfunc, args: args, ret: br, eff: func.eff });
             st = st_bind(st, name, ft, "func", nline, ncol);
             if (br.k != K.tunk) {
                 facts.checked_set_ret(st.cu, func, br);
@@ -5801,7 +7012,8 @@ def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: lo
                 st = expect_value(st, b.typ, ret, body, "'" + disp(name) + "' body", line, col);
             };
         }
-        option_body = previous_body;
+        flow_floor = previous_floor;
+        flow_late = previous_late;
         st = st_fdepth(st, saved_depth);
         st = st_self(st, saved_self);
         st = st_ret(st, saved_ret);
@@ -5864,7 +7076,15 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites) -> [Dia
     tc_constants = constants;
     tc_esc = [];
     tc_methods = [];
+    tc_operators = [];
     method_sites = {};
+    cond_sources = {};
+    proved = [];
+    flow_floor = 0;
+    flow_late = 0;
+    flow_alias = {};
+    flow_ast = ast;
+    flow_ready = false;
     let method_errors: [Diag] = [];
     foreach (x in ext) { register_method(x.name, x.typ, 0, 0, method_errors); };
     // pass 1: collect top-level def signatures (allows mutual recursion).
@@ -5895,7 +7115,7 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites) -> [Dia
     // pass 2: check everything in order (depth 0 = top level)
     let st: TcSt = { cu, json, lower: {}, bindings: [], errors: [], ret: type_node({ k: K.tnone }), self: type_node({ k: K.tnone }), fdepth: 0, loops: 0, loop_fd: -1 };
     // top-level defs are visible at top level
-    let print_type: Type = type_node({ k: K.tfunc, args: [type_node({ k: K.tlong })], ret: type_node({ k: K.tvoid }) });
+    let print_type: Type = type_node({ k: K.tfunc, args: [type_node({ k: K.tlong })], ret: type_node({ k: K.tvoid }), eff: 0 });
     // The intrinsics and the externs below have no position: the first two are the
     // language's own, the rest are names the program links against from another
     // unit. -1 is the honest answer and no consumer may read it as line 1.
@@ -5965,7 +7185,7 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites) -> [Dia
         let trial = stmt.k == K.decl && (stmt as Decl).name.contains("$candidate");
         let saved = st.errors;
         if trial { st = st_errors(st, []) }
-        st = typeof_expr(st, stmt).st;
+        st = check_let_pattern(typeof_expr(st, stmt).st, ast.stmts, i);
         if (len(st.lower) > 0) {
             if (st.json.value.k == K.tnone) { ast.stmts[i] = lower_expr(st, stmt); };
             st.lower = {};
@@ -6032,15 +7252,15 @@ def def_sig(name: str, func: Func) -> Field {
     };
     let ret: Type = func.ret;
     if (ret.k == K.tnone) { ret = t_pend(); };
-    { name: name, opt: false, typ: type_node({ k: K.tfunc, args: args, ret: ret }) }
+    { name: name, opt: false, typ: type_node({ k: K.tfunc, args: args, ret: ret, eff: func.eff }) }
 };
 
-export { builtin_definitions, is_num_kind, nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, ptr_math_kind, bind_type, bind_kind,
+export { note_generic, generic_text, case_list, enum_name, enum_named, of_enum, case_name, case_needs, bare_case, enum_case, case_default, is_unit, is_unit_lit, is_case_lit, builtin_definitions, cond_source, is_num_kind, nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, ptr_math_kind, bind_type, bind_kind,
     pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype,
     pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, filter_result,
     os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member,
     unfold, members, union_parts, try_parts, pat_members, lit_target, lit_elems_take, opt_wraps, t_mutex,
-    t_sem, tcanon, tsig, str_sorted, rec_names, type_names, member_fields,
+    t_sem, tcanon, tcanon_shared, tsig, str_sorted, rec_names, type_names, member_fields,
     member_field_type, is_prim_type, is_boxable_type, box_field_name, str_method, fmt_spec, fmt_kind,
     expr_type, type_index_on, type_index_off, check_unit,
     output_alloc, alloc_conversion, Sym, method_unit_set, note_identity, type_identity, method_at,

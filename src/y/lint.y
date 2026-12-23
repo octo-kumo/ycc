@@ -52,7 +52,7 @@ def lint_fix(st: LintSt, rule: str, line: long, col: long, a: str, b: str) -> vo
 // checked), sorted by position; ofile and fmods say which lines are a
 // module's. `ogen` says which lines a meta block generated (see lint_meta_top);
 // it is empty when the unit has no blocks.
-def lint_unit(cu: CheckedUnit, ast: Block, ast3: Block, ofile: [long], fmods: [str], wlevel: long, ogen: [bool], unused: [Diag], heap: bool) -> [Diag] {
+def lint_unit(cu: CheckedUnit, ast: Block, ast3: Block, ofile: [long], fmods: [str], wlevel: long, ogen: [bool], unused: [Diag], escapes: [EscapeNote], heap: bool) -> [Diag] {
     lint_ofile = ofile;
     lint_fmods = fmods;
     let warns: [Diag] = [];
@@ -76,6 +76,7 @@ def lint_unit(cu: CheckedUnit, ast: Block, ast3: Block, ofile: [long], fmods: [s
             if (!(u.line in import_used_lines)) { lint_warn(st, u.msg, u.line, u.col); };
         };
     };
+    for e in escapes { lint_warn(st, lint_escape(e.text), e.line, e.col) }
     lint_types(st, ast.stmts);
     let wv: [bool] = [];
     for vi in 0..len(st.rets) {
@@ -113,6 +114,13 @@ def lint_unit(cu: CheckedUnit, ast: Block, ast3: Block, ofile: [long], fmods: [s
     if (heap) { lint_heap(cu, st, ast3.stmts) };
     lint_sorted(st.warns)
 };
+
+def lint_escape(text: str) -> str {
+    if text == "\\x" { return "'\\x' needs two hex digits; without them it is the letter x" }
+    if text[1:] in ["\n", "\r"] { return "a backslash at the end of a line has no effect in a string" }
+    if text.starts_with("\\0") { return "'\\0' is a NUL, not an octal escape; write '\\xHH', or '\\x00' before a digit" }
+    "unknown escape '" + text + "' drops the backslash; write '\\" + text + "' for a backslash"
+}
 
 def lint_meta_top(st: LintSt, stmts: [Node], ogen: [bool]) -> void {
     stmts.foreach((s) => {
@@ -642,8 +650,7 @@ def lint_one(st: LintSt, node: Node, used: bool) -> void {
         lint_node(st, narrow.e, true);
         lint_unused_expr(st, node, used)
     } else if (node.k == K.matchend) {
-        let matchend = node as MatchEnd;
-        lint_node(st, matchend.e, true)
+        lint_node(st, (node as Wrap).e, true)
     } else if (node.k == K.ret) {
         let wrap = node as Wrap;
         lint_node(st, wrap.e, true)
@@ -734,9 +741,24 @@ def lint_un(st: LintSt, node: Un, used: bool) -> long {
     0
 };
 
+// A dropped test or value the checker wrote is judged as its source.
+def lint_dropped(st: LintSt, node: Node) -> bool {
+    if let some(source) = types.cond_source(node) {
+        lint_node(st, source, false);
+        return true
+    }
+    false
+}
+
+def lint_block(st: LintSt, node: Block, used: bool) -> void {
+    if !used && lint_dropped(st, node) { return }
+    lint_stmts(st, node.stmts, used, false)
+}
+
 // `ok && f()` dropping its value is control flow: f runs only when ok.
 // Any other operator's dropped value is a mistake.
 def lint_bin(st: LintSt, node: Bin, used: bool) -> void {
+    if !used && lint_dropped(st, node) { return }
     let op: str = node.op;
     // The chain check runs once, at the top of the `||` tree, and the flag
     // stays set while the operands are walked so a nested `||` does not
@@ -1293,6 +1315,12 @@ def lint_refactor_bool_arm(n: Node) -> long {
     lint_bool_lit(b.stmts[0])
 };
 
+// Whether a condition tests a value that is not a bool as written.
+def lint_value_test(n: Node) -> bool {
+    if types.cond_source(n) != none { return true }
+    n.k == K.bin && (n as Bin).op in ["||", "&&"] && self((n as Bin).l)
+}
+
 // Rules 4.1-4.3: flatten control flow without moving evaluations or losing
 // the scope of an else body. `used` is the consumer's context, not the
 // syntactic position of this if inside the surrounding block.
@@ -1309,7 +1337,7 @@ def lint_refactor_if(st: LintSt, node: If, used: bool) -> void {
     } else if (used) {
         let a = lint_refactor_bool_arm(node.then);
         let b = lint_refactor_bool_arm(node.els);
-        if (a >= 0 && b >= 0 && a != b && lint_refactor_bool(node.cond)) {
+        if (a >= 0 && b >= 0 && a != b && !lint_value_test(node.cond) && lint_refactor_bool(node.cond)) {
             lint_warn_at(st, "this boolean-valued 'if' can be its condition, or its negation when the true arm is false", node);
         };
     } else if (node.els.k == K.block && !lint_empty_arm(node.els) && lint_diverges(node.then) && !lint_diverges(node.els)) {
@@ -1529,7 +1557,7 @@ def lint_short_none(st: LintSt, stmts: [Node], i: long) -> void {
     let d = stmts[i];
     let n = stmts[i + 1];
     let decl = d as Decl;
-    if (decl.kind != "let" || decl.typ.k != K.tnone) { return; };
+    if (decl.kind != "let" || decl.typ.k != K.tnone || decl.name.starts_with("$")) { return; };
     let iff = n as If;
     if (!iff.has_else) { return; };
     let x = lint_none_test(iff.cond);
@@ -3161,7 +3189,8 @@ def lint_find_from(nodes: [Node], from: long, name: str, mask: long) -> bool {
 };
 
 // Whether evaluating a node can do more than compute its value.
-def lint_effect(node: Node) -> void {
+def lint_effect(node: Node) -> bool {
+    if let some(source) = types.cond_source(node) { return lint_effect(source) }
     let k: long = node.k;
     if (k == K.call || k == K.assign || k == K.opassign || k == K.incdec || k == K.idxassign || k == K.dotassign || k == K.sliceassign || k == K.store) {
         true
@@ -3175,7 +3204,7 @@ def lint_effect(node: Node) -> void {
     }
 };
 
-def lint_effect_logic(node: Bin) -> void {
+def lint_effect_logic(node: Bin) -> bool {
     let op: str = node.op;
     (op == "&&" || op == "||") && lint_effect(node.r)
 };
@@ -3683,7 +3712,8 @@ def lint_tk_name(t: LintTy, name: str) -> str {
         // an alias's type reads in its own module
         let mod0 = t.mod;
         t.mod = t.amods[ai];
-        let key = lint_tk(t, t.atyps[ai], false, -1);
+        // a distinct type or enum case is only itself
+        let key = t.atyps[ai].k == K.tdistinct ? "!" + ai as str : lint_tk(t, t.atyps[ai], false, -1);
         t.mod = mod0;
         t.abusy[ai] = false;
         t.amemo[ai] = key;
@@ -4302,4 +4332,4 @@ def heap_call_go(hs: HeapSt, call: Call) -> void {
 
 export { lint_unit, heap_sccs, LintSt, lint_assign, lint_bin, lint_decl, lint_fix_ids, lint_fix_text,
     lint_fixes_get, lint_for, lint_id, lint_if, lint_incdec, lint_opassign, lint_special_node,
-    lint_stmts, lint_two };
+    lint_stmts, lint_block, lint_two };

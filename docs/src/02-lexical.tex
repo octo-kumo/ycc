@@ -127,7 +127,7 @@ is a declaration and so is kept, which is the sharp edge: an initializer that
 reads a name a block \emph{generates} still fails in a stand-in round. Keep such
 an initializer not merely pure but independent of what a block emits.
 
-A thread or process primitive (\ic{spawn}, \ic{fork}, \ic{join}, \ic{mutex},
+A thread or process primitive (\ic{spawn}, \ic{fork}, \ic{mutex},
 \ic{lock}, \ic{try\_lock}, \ic{sem}, \ic{post}, \ic{wait}) cannot be used in a
 block --- it runs in a forked child, so it would be almost always a mistake ---
 and neither can a name the pass injects (\ic{ycc\_meta\_expr},
@@ -139,6 +139,10 @@ on emitted source. The generator runs with the compiler user's filesystem
 permissions. Use \ic{--no-meta} when checking sources whose generators you
 do not trust.
 
+\paragraph{Reading types.} \ic{type(T)} describes a type the file declares
+or imports (Section~\ref{sec:type-of}), so a block can write code for each of its
+fields or cases.
+
 \paragraph{Three limits, measured.} A name fragment needs a character of the
 name beside it: \ic{def \#\{nm\}\#()} is not mid-token (nothing ends a token
 there), a call cannot go in a header, and dropping its bytes would leave
@@ -147,6 +151,42 @@ the \emph{short} name, so a generated name and its call sites have to be
 generated together --- the source may not mention the full name. And a block
 cannot be adjacent to another block: \ic{\}\#\#\{} is two blocks but
 \ic{\}\#\{} is one block and then a brace, so write \ic{\#\{x\}\#b\#\{y\}\#}.
+
+\subsection{Quotes}
+\label{sec:quotes}
+
+A \emph{quote}, \ic{\$\{ code \}\$}, is a \ty{str} that holds the code between its
+marks as written, without the blanks at either end. \ic{\#\{ expr \}\#} inside it
+\emph{inserts} the text of a value. It is the readable way to write what a meta
+block emits, and it works anywhere a string does:
+
+\begin{lstlisting}
+import reflect;
+type Config = { host: str, port: long };
+
+def printer(t: reflect.Type) -> str {
+    let body = join(t.fields.map(f =>
+        ${ out += "#{f.name}#=" + v.#{f.name}# as str + ";"; }$), " ");
+    ${ def show(v: #{t.name}#) -> str { let out = ""; #{body}# out } }$
+}
+#{ printer(type(Config)) }#
+#{ ${ println(show({ host: "local", port: 80 })); }$ }#   // host=local;port=80;
+\end{lstlisting}
+
+\noindent An insert holds one expression of the file around the quote: a
+\ty{str}, which lands as source text, a number, a \ty{bool} or an enum case.
+An array has no single spelling in code, so join its parts. An insert may stand
+next to a name, as in \ic{get\_\#\{name\}\#}, and may hold another quote.
+
+Inside a string or character literal of the code, the inserted text is escaped
+for it: \ic{"\#\{s\}\#"} is a literal whose value is \ic{s}, whatever \ic{s}
+holds. In the text of an f-string braces are doubled too, while in one of its
+fields an insert is code again. Everywhere else, use \ic{ycc\_quote} in a block or
+put the insert in quotes. Comments are copied, and nothing in them is an insert.
+
+The quote ends at the first \ic{\}\$} outside the literals and comments of its
+code, which need not be complete: half a statement is fine if what it is joined
+to finishes it. A meta block is not searched for blocks inside a quote.
 
 \subsection{The build a generator sees}
 \label{sec:ycc}
@@ -325,18 +365,19 @@ makes \ic{1e300} cheap.
 \toprule
 escape & meaning \\
 \midrule
-\ic{\bs n} \ic{\bs t} \ic{\bs r} & LF, HT, CR \\
+\ic{\bs n} \ic{\bs t} \ic{\bs r} \ic{\bs 0} & LF, HT, CR, NUL \\
 \ic{"\bs "} \ic{"\bs ""} \ic{"\bs '"} & backslash, quote \\
 \ic{\bs xHH} & byte with hex value \ic{HH} \\
-\ic{\bs c} (any other \ty{c}) & \ty{c}; the backslash is dropped \\
+\ic{\bs c} (any other \ty{c}) & \ty{c}; the backslash is dropped, with a warning \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\noindent An escape is read as a single byte, and an unrecognised
-\ic{\bs c} simply drops the backslash (\ic{"q\bs q"} is \ic{"qq"}), so a
-NUL is spelled \ic{"\bs x00"} --- which is not \ic{"\bs0"} (that is the
-character \ic{0}). A \ic{str} is a length-prefixed byte string, so an
+\noindent An escape is read as a single byte. An unrecognised
+\ic{\bs c} drops the backslash (\ic{"q\bs q"} is \ic{"qq"}) and draws a
+warning (Section~\ref{sec:warnings}). \ic{\bs 0} is one NUL whatever
+follows it: there are no octal escapes, so \ic{"\bs 033"} is a NUL and the
+text \ic{33}, which also draws a warning. A \ic{str} is a length-prefixed byte string, so an
 escaped NUL inside one is ordinary data and \ic{len} counts it (use
 \ic{[byte]} arrays, Section~\ref{sec:builtin-bytes}, for bulk binary
 data).

@@ -47,4 +47,35 @@ def num_lit_type(s: str) -> Type {
     else { { k: K.tlong } }
 };
 
-export { lit_type, lit_type_neg, num_lit_type, u64_type };
+// The enum a default like `Color.Red` or `shapes.Color.Red` names, as written.
+def case_owner(node: Node) -> Type {
+    if node.k == K.dot {
+        let of = (node as Dot).obj;
+        if of.k == K.id { return { k: K.tname, name: (of as Leaf).v } }
+        if of.k == K.dot && (of as Dot).obj.k == K.id { return { k: K.tname, name: ((of as Dot).obj as Leaf).v + "." + (of as Dot).key } }
+    }
+    { k: K.tnone }
+}
+
+// A default as text, for a package's interface: `v` none, `o` optional, else a
+// letter for the kind and the literal's text. An enum case is `e` and its name;
+// the declared type says which enum it is of.
+const LIT_KINDS: {str => long} = { "n": K.num, "s": K.str, "b": K.bool, "c": K.char, "i": K.bignum };
+def lit_code(d: Node) -> str {
+    if d.k == K.void { return "v" }
+    if d.k == K.optarg { return "o" }
+    if d.k == K.un { return "-" + lit_code((d as Un).e) }
+    if d.k == K.dot { return "e" + (d as Dot).key }
+    for t in LIT_KINDS { if LIT_KINDS[t]! == d.k { return t + (d as Leaf).v } }
+    "v"
+}
+def lit_decode(c: str) -> Node {
+    let t = c[:1];
+    if t == "v" { return { eid: 0, k: K.void, line: 0, col: 0 } }
+    if t == "o" { return { eid: 0, k: K.optarg, line: 0, col: 0 } }
+    if t == "e" { return { eid: 0, k: K.dot, obj: { eid: 0, k: K.void, line: 0, col: 0 }, key: c[1:], line: 0, col: 0, nline: 0, ncol: 0 } }
+    if t == "-" { return { eid: 0, k: K.un, op: "-", e: self(c[1:]), line: 0, col: 0 } }
+    { eid: 0, k: LIT_KINDS[t]!, v: c[1:], line: 0, col: 0 }
+}
+
+export { case_owner, lit_type, lit_type_neg, num_lit_type, u64_type, lit_code, lit_decode };

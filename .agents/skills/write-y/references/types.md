@@ -13,7 +13,7 @@ println(fact(next())) // 24
 ```
 
 - `def f(x: long, scale = 2, cap?: long) { ... }` allows `f(3, cap: 10)`. Positional first, then names in any order, evaluated left to right. Optional parameters last. `cap?: long` may be omitted (none) or given a long (wrapped). `cap: long?` requires an argument. The same distinction applies to record fields.
-- Write function types as `(long, long) -> bool`. Call indirectly by position. Closures share captured bindings already in scope. Each `for i in 0..n` iteration has its own i. Tail `self` reuses the frame unless cleanup is pending.
+- Write function types as `(long, long) -> bool`, or `(long) noalloc -> long` when the callback may not allocate. A `noalloc` function fits where a plain function type is expected, not the reverse. Put `noalloc` before `->` (or `{`) on `def` headers to check zero allocations in every `--gc` mode; the compiler infers it for every function and the editor shows it. Call indirectly by position. Closures share captured bindings already in scope. Each `for i in 0..n` iteration has its own i. Tail `self` reuses the frame unless cleanup is pending.
 - The tail sets the inferred return type. Match early returns to it. Conditional arms with incompatible types yield void. Use `-> T` for forward calls, ambiguous recursion or to give literals context. `return;` exits a void function. Use `{ x++; }` for an effect, `{ x++ }` to return the old value. Assignments are statements but a final `x = v` yields v.
 - Top-level generics specialize per type. `type Box<T> = { item: T };` and `def box<T>(x: T) -> Box<T> { { item: x } }`. Infer `box(3)`, specify `box<str>` as a value or `box<[long]>([])` for missing hints. Each T must agree.
 
@@ -54,24 +54,37 @@ println(q.label ?? "point", " ", (q.x, q.y))
 - Records require exact fields, order irrelevant. `{x, y}` abbreviates `{x: x, y: y}`. A lone `{x}` is a block. Spread is shallow, last value wins. `(long, str)` is a tuple with `t.0`, `t.1`. Records, tuples and maps compare by identity. Heap arrays and options compare contents using element equality.
 - Methods need a named receiver at module scope. Annotate a literal's binding or factory return for lookup. A direct alias shares methods, an equal shape alone doesn't. Import an extension module directly. Fields and builtins take precedence. Recurse via `self(p, dx)`.
 - A method also supplies a receiver-first function. With `import std.img;`, use `im.fill(c)`, `img.fill(im, c)` or pass `img.fill`. A selective import can rename the function while the dot spelling stays the same. Function values take every parameter by position. An explicit free binding wins for the bare name. Methods on several types can overload it.
+- Define operators for declared records, unions, enums and distinct types: `def (a: Vec) + (b: Vec) { ... }`, `def (a: Vec) * (k: float) -> Vec { ... }`, prefix `def -(a: Vec) { ... }`. Allowed: `+ - * / % & | ^ << >> >>> <` and prefix `- ~`. `+=` follows from `+`, and `>`, `<=`, `>=` from `<`. `==` always compares values. An operator beside its type needs no import of its own; one from another module needs that module imported whole.
 - Use `xs: readonly [Point]` for borrowed data. Nested aliases stay read-only through the view. Other owners can still mutate. For incompatible IDs use `distinct type Id = long;`, `Id(7)`, `id as long`.
-- Use `type Shape = Circle | Rect;` for distinct shapes. Shared fields of equal type are accessible directly. `match s { Circle c => c.r, Rect {w, h} => max(w, h) }` covers both. `if let Circle c = s { ... }` tests one. Record members retain identity when matched or cast. Rebinding the union leaves old aliases unchanged.
-- Use enums when fields coincide. Cover every case or end with `_ => ...`. Specific literal/field patterns go first.
+- Use `type Shape = Circle | Rect;` for distinct shapes. Shared fields of equal type are accessible directly. `match s { Circle c => c.r, Rect {w, h} => max(w, h) }` covers both. `if s is Circle { s.r }` tests one and narrows `s`. `s is A | B` tests several. Record members retain identity when matched or cast. Rebinding the union leaves old aliases unchanged.
+- A test narrows a variable, not a field or lookup: store `node.left` in a local first. It holds in the guarded branch, right of `&&`/`||`, in `?:` arms, in a `while` body, in a `match x` arm, and after an `if` that always returns, breaks or continues: `if !(s is Circle) { return 0 } s.r`. Assigning the variable ends it. One that a closure writes, or whose address is taken, never narrows, and a function narrows an outer variable only if nothing writes it. A declared union accepts the narrowed variable as it is.
+- Use enums when fields coincide or a case has none. Fields after the name belong to every case and read without a test. Literal defaults may be left out of a constructor. Cover every case or end with `_ => ...`. Specific literal/field patterns go first. `==` compares cases without fields, and an enum of only those can be a map key. A case without required fields can be a default: `def paint(c = Color.Red)`.
+- `v.name()` → the case's name, `text to Color` → `Color?`, `Color.names` → `[str]`, `Color.cases` → `[Color]` (no case may need fields). JSON writes `"Low"` for a case without fields, else `{"Close": {"id": 7, ...}}`, and reading fills in defaults.
+- Patterns nest. In an arm or `is`, cases go without the enum's name: `Bin {op: "+", l: Num {n}, r} => ...`. `A | B` tries both, `p if cond => ...` adds a condition (such an arm covers nothing), `(0, s)` matches a tuple, `some(p)`/`none` an option. **A lone lower-case name binds**, a constant's name compares, `(limit)` compares with a variable. The compiler names what is missing and rejects arms that can't be reached.
+- `let (a, b) = pair;` and `let {x, y: {z}} = r;` take a value apart. `let some(v) = find(k) else { return };` keeps `v` for the rest of the block; the `else` must return, break, continue or exit. `if let P = e { } else if let Q = e { }` chains.
 
 ```y
-enum Event { Open { id: long }, Close { id: long } }
+enum Level { Low, High }
+enum Event(id: long, level: str = "info") { Open, Close { reason: str } }
 def describe(e: Event) {
     match e {
-        Event.Open o => f"open {o.id}",
-        Event.Close c => f"close {c.id}"
+        Open => f"open {e.id}",
+        Close { reason: "" } => f"close {e.id}",
+        Close { reason } => f"close {e.id}: {reason}"
     }
 }
-println(describe(Event.Open { id: 7 }))
+let id = 7
+println(describe(Event.Close { id, reason: "done" }), " ", Level.names)
+def level(text: str) {
+    let some(l) = text to Level else { return "unknown" }
+    l == Level.High ? "loud" : l.name()
+}
+println(level("High"), " ", level("Low"), " ", level("Mid"))
 ```
 
 ## Absence, errors and cleanup
 
-- `some(v)` for presence, `none` for absence. Match both with `match o { some(x) => x, none => 0 }`. `o?.field`, `o?.method()`, `o?.[i]` propagate none, flatten optional results. Repeat `?.` at each optional link. A present array still checks bounds. A local guarded by `if x == none { return ... }` narrows if unchanged and uncaptured.
+- `some(v)` for presence, `none` for absence. Match both with `match o { some(x) => x, none => 0 }`. `o?.field`, `o?.method()`, `o?.[i]` propagate none, flatten optional results. Repeat `?.` at each optional link. A present array still checks bounds. A test narrows a local option to its payload: `if x { x + 1 }`, `if !x { return }`, `if x == none { return ... }`.
 - Built-in `Result<T, E>` is `Ok<T> | Err<E>` with `{value: T}` or `{error: E}`. Inside a declared result function, `try` yields success or returns the same error type early. Structural equivalents work, e.g. `io.TextResult`. Write `(try load()).field`.
 
 ```y

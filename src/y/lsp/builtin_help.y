@@ -14,6 +14,7 @@ const builtin_docs: {str => str} = {
     "len": "Count elements in a collection or bytes in a string.",
     "argv": "Return the program name followed by its command-line arguments.",
     "typeof": "Return the static type of a value as text.",
+    "type": "Describe a type: its name, kind, fields and cases. The reflect module names the result.",
     "some": "Wrap a value in an option.",
     "is_some": "Test whether an option contains a value.",
     "unwrap": "Extract an option's value. Fails at runtime on none.",
@@ -36,7 +37,7 @@ const builtin_docs: {str => str} = {
 };
 
 def builtin_help(name: str) -> BuiltinHelp {
-    if name != "readline" && !is_intrinsic_name(name) { return { signature: "", doc: "" } }
+    if name != "readline" && name != "type" && !is_intrinsic_name(name) { return { signature: "", doc: "" } }
     let spec = builtin_spec(name);
     let detail = "";
     if spec.valid {
@@ -64,6 +65,7 @@ def builtin_help(name: str) -> BuiltinHelp {
     else if name == "index_of" || name == "last_index_of" { detail = "(text: str, sub: str, start: long = …) -> long" }
     else if name == "join" { detail = "(items: [T], separator: str) -> str" }
     else if name == "push" || name == "prepend" { detail = "(items: [T], value: T) -> [T]" }
+    else if name == "type" { detail = "(T) -> reflect.Type" }
     else if name == "sizeof" { detail = "(T) -> long" }
     else if name == "offsetof" { detail = "(T, field) -> long" }
     else if name == "ptr_addr" { detail = "(pointer: *T) -> long" }

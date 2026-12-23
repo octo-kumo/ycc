@@ -2,7 +2,7 @@
 #{
     import vocabulary from "./language_schema.y";
     let out = "";
-    foreach (spec in [{name: "lex_reserved", words: vocabulary.RESERVED_WORDS}, {name: "lex_contextual", words: vocabulary.CONTEXTUAL_WORDS}]) {
+    foreach (spec in [{name: "lex_reserved", words: vocabulary.RESERVED_WORDS}, {name: "lex_contextual", words: vocabulary.CONTEXTUAL_WORDS}, {name: "lex_promise", words: vocabulary.PROMISE_WORDS}]) {
         let tests = "";
         foreach (word in spec.words) {
             if (tests != "") { tests += " || "; };
@@ -12,4 +12,4 @@
     };
     out
 }#
-export { lex_reserved, lex_contextual };
+export { lex_reserved, lex_contextual, lex_promise };

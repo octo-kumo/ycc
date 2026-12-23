@@ -157,6 +157,7 @@ C-style `for (init; cond; step) body`; an omitted clause is `Bare`.
 | field | type | meaning |
 |---|---|---|
 | `name` | `str` | Source name; rename.y makes it unique after parsing. |
+| `other` | `str` | See the node description. |
 | `iter` | `Node` | The value a `foreach` walks. |
 | `body` | `Node` | The loop or function body. |
 
@@ -185,6 +186,7 @@ A function declaration or anonymous function literal. `defs` holds one default-v
 | `label` | `str` | Assembly label for a `native` declaration; empty for ordinary defs. |
 | `ppos` | `[long]` | Packed source positions of the parameter names: `line * 65536 + col`. |
 | `arrow` | `bool` | True for a `=>` function literal; false for a `def` or block function. |
+| `eff` | `long` | See the node description. |
 
 ### `IdxAssign`
 
@@ -234,16 +236,6 @@ Record literal (`K.rec`) or map literal (`K.map`), sharing one field layout.
 |---|---|---|
 | `keys` | `[str]` | Record field or map entry names, parallel to `vals`. |
 | `vals` | `[Node]` | Record field or map entry values, parallel to `keys`. |
-
-### `MatchEnd`
-
-The end of a generated match chain: the subject, the types already covered, and the value-arm count.
-
-| field | type | meaning |
-|---|---|---|
-| `e` | `Node` | The operand expression. |
-| `cover` | `[Type]` | Types already covered by earlier match arms. |
-| `vals` | `long` | Record field or map entry values, parallel to `keys`. |
 
 ### `Narrow`
 

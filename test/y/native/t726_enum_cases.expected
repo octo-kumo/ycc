@@ -1,0 +1,20 @@
+Red true true true true Red Red
+rgb
+GreenBluetrue
+Green true false
+[Red, Green, Blue]2
+{Red: 67, Blue: 133} none true [Red, Blue]
+10 Break {line: 3, col: 4, eid: 0} Id {line: 1, col: 2, eid: 0, v: x}
++ 2.000000 none 4
+9
+111
+On {level: 3, ratio: -0.500000, name: std, loud: false, key: 107, big: 12} On {level: 7, ratio: -0.500000, name: std, loud: false, key: 107, big: 1} Off
+83
+06
+Full {v: 7}7-7
+paren
+off
+Green
+Stop
+GreenRed[false, true]
+truefalse

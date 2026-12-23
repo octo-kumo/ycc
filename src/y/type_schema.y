@@ -6,7 +6,7 @@ const TYPE_SHAPES = [
     "TFix n:long of:Type",
     "TMap key:Type of:Type",
     "TRec fields:[Field]",
-    "TFunc args:[Type] ret:Type",
+    "TFunc args:[Type] ret:Type eff:long",
     "TName name:str",
     "TList ts:[Type]",
     "TPat names:[str]",

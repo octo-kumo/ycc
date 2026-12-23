@@ -780,6 +780,9 @@ def pk_visit(st: PkSt, d0: PkDep, by: str, fdir0: str) -> void {
 
 // ── git dependencies ────────────────────────────────────────────────────
 
+// What a y.lock tree digest starts with. v1 ended names in the digit 0.
+const PK_TREE = "sha256-v2:";
+
 def pk_empty_pin() -> PkPin { { commit: "", tree: "" } };
 
 def pk_verify_tree(name: str, dir: str, tree: str, checkout: bool) -> void {
@@ -792,7 +795,7 @@ def pk_git_dir(st: PkSt, d: PkDep) -> PkGit {
     let pin = pk_lock_find(st.lock, d);
     if (st.locked || st.offline) {
         if (pin.commit == "") { pk_die("Git dependency '" + d.name + "' has no matching pin in y.lock"); };
-        if (pin.tree == "") { pk_die("Git dependency '" + d.name + "' has no tree identity in y.lock; run ycc build online to refresh it"); };
+        if (pin.tree == "") { pk_die("Git dependency '" + d.name + "' has no current tree identity in y.lock; run ycc build online to refresh it"); };
     };
     let vdir = pk_join(st.rdir, "vendor/" + d.name);
     let have_vendor = fs.exists(vdir, false);
@@ -866,8 +869,9 @@ def pk_publish(path: str, data: str) -> bool {
     false
 };
 
-// Each frame is SHA-256(previous digest || tag || data). Names cannot contain
-// NUL. File data is framed in 64 KiB chunks regardless of short reads.
+// Each frame is SHA-256(previous digest || tag || data). A name's data ends in
+// NUL, which no name contains. File data is framed in 64 KiB chunks regardless
+// of short reads.
 def pk_tree_frame(state: [byte], tag: str, data: [byte]) -> void {
     region {
         let frame: [byte] = [];
@@ -914,11 +918,11 @@ def pk_tree_dir(state: [byte], path: str, checkout: bool) -> bool {
                 let mode = bits!;
                 let kind = mode & 61440;
                 if (kind == 16384) {
-                    pk_tree_frame(state, "D", bytes(name + "\0"));
+                    pk_tree_frame(state, "D", bytes(name + "\x00"));
                     if (!self(state, entry, false)) { return false; };
                 } else if (kind == 32768) {
                     let tag = if ((mode & 64) != 0) { "X" } else { "F" };
-                    pk_tree_frame(state, tag, bytes(name + "\0"));
+                    pk_tree_frame(state, tag, bytes(name + "\x00"));
                     if (!pk_tree_file(state, entry)) { return false; };
                 } else {
                     return false;
@@ -932,9 +936,9 @@ def pk_tree_dir(state: [byte], path: str, checkout: bool) -> bool {
 
 def pk_tree(dir: str, checkout: bool) -> str {
     if (!fs.is_dir(dir, false)) { return ""; };
-    let state = crypto.sha256(bytes("ycc package tree v1"));
+    let state = crypto.sha256(bytes("ycc package tree v2"));
     if (!pk_tree_dir(state, dir, checkout)) { return ""; };
-    "sha256-v1:" + crypto.hex(state)
+    PK_TREE + crypto.hex(state)
 };
 
 // ── y.lock ──────────────────────────────────────────────────────────────
@@ -992,10 +996,13 @@ def pk_lock_find(locks: [PkLock], d: PkDep) -> PkPin {
         let pin = lk.pin;
         if (lk.name == d.name && lk.git == d.git && lk.rev == d.rev && pk_commit_ok(pin.commit)) {
             let identity = pin.tree;
-            if (identity != "" && (len(identity) != 74 || !identity.starts_with("sha256-v1:") || !pk_hex_ok(identity[10:]))) {
+            let old = identity.starts_with("sha256-v1:");
+            if (identity != "" && (len(identity) != 74 || !(old || identity.starts_with(PK_TREE)) || !pk_hex_ok(identity[10:]))) {
                 pk_die("Git dependency '" + d.name + "' has an invalid tree identity in y.lock");
             };
-            out = pin;
+            // The commit still pins an old digest's entry: the next online
+            // build fetches it again and records the current digest.
+            out = { commit: pin.commit, tree: old ? "" : identity };
         }
     });
     out

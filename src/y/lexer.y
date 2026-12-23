@@ -5,7 +5,11 @@ import vocabulary from "./lex_words.y";
 
 
 
-type Tok = { t: long, v: str, line: long, col: long, off: long, end: long, newline: bool };
+// A backslash before a character that needs none, where it was written. The
+// backslash is dropped, so lint.y warns: `\b` is the letter b. So does a `\0`
+// before a digit, which looks octal. The notes travel on the literal's token (Tok.esc).
+type EscapeNote = { text: str, line: long, col: long };
+type Tok = { t: long, v: str, line: long, col: long, off: long, end: long, newline: bool, esc?: [EscapeNote] };
 type Cursor = { s: str, p: long };
 
 // A decimal digit. (The old name, isdigit, hid that this is not the
@@ -136,6 +140,8 @@ def lex_quoted(src: str, i: long, line: long, col: long, what: str) -> LitScan {
     i++;
     col++;
     let start = i;
+    let qline = line;
+    let qcol = col;
     let open = true;
     let closed = false;
     let hasesc = false;
@@ -158,7 +164,8 @@ def lex_quoted(src: str, i: long, line: long, col: long, what: str) -> LitScan {
     let raw = src[start:i];
     i++;  // skip closing quote
     col++;
-    let buf = hasesc ? unescape(raw, false) : raw;
+    let notes: [EscapeNote] = [];
+    let buf = hasesc ? unescape(raw, false, qline, qcol, notes) : raw;
     let err = "";
     // An UNCLOSED literal has no closing quote to skip: its end is the end of
     // the buffer. (The `i++` above still runs -- the position the compiler's
@@ -166,13 +173,13 @@ def lex_quoted(src: str, i: long, line: long, col: long, what: str) -> LitScan {
     // are pinned to -- but the SPAN must not point past the text.)
     let e = i;
     if (!closed) { e = n; err = "unterminated " + what; };
-    { text: buf, end: e, line: line, col: col, err: err }
+    { text: buf, end: e, line: line, col: col, err: err, esc: escapes_from(notes, 0, 0) }
 };
 
 // What lex_quoted and lex_triple both report: the decoded text, the position
 // just past the literal, and "" or the message. Named because it is written
 // out twice (lint.y's rule).
-type LitScan = { text: str, end: long, line: long, col: long, err: str };
+type LitScan = { text: str, end: long, line: long, col: long, err: str, esc?: [EscapeNote] };
 
 // """...""" -- a multiline string. Everything between the triple quotes is
 // the text, newlines and single `"` included; a backslash escape still means
@@ -183,6 +190,8 @@ def lex_triple(src: str, i: long, line: long, col: long, what: str) -> LitScan {
     i += 3;
     col += 3;
     let start = i;
+    let qline = line;
+    let qcol = col;
     let open = true;
     let closed = false;
     let hasesc = false;
@@ -203,19 +212,26 @@ def lex_triple(src: str, i: long, line: long, col: long, what: str) -> LitScan {
     let raw = src[start:i];
     i += 3;
     col += 3;
-    let buf = hasesc ? unescape(raw, false) : raw;
+    let notes: [EscapeNote] = [];
+    let buf = hasesc ? unescape(raw, false, qline, qcol, notes) : raw;
     let err = "";
     // as in lex_quoted: an unclosed literal ends at the buffer, not three
     // bytes past it
     let e = i;
     if (!closed) { e = n; err = "unterminated " + what; };
-    { text: buf, end: e, line: line, col: col, err: err }
+    { text: buf, end: e, line: line, col: col, err: err, esc: escapes_from(notes, 0, 0) }
 };
 
-// A literal's text from its raw source: \n \t \r, \xHH, and `\<c>` drops
-// the backslash (the Y literal rules). In an f-string (`braces`) `{{` and
-// `}}` are one brace each -- fstr_walk lets no single brace through.
-def unescape(raw: str, braces: bool) -> str {
+def note_escape(notes: [EscapeNote], raw: str, at: long, n: long, line: long, col: long) -> void {
+    let p = fstr_adv(raw, 0, at, line, col);
+    notes += { text: raw[at:at + n], line: p.line, col: p.col }
+}
+
+// A literal's text from its raw source, which starts at line:col: \n \t \r \0,
+// \xHH, and `\<c>` drops the backslash (the Y literal rules). In an f-string
+// (`braces`) `{{` and `}}` are one brace each -- fstr_walk lets no single
+// brace through.
+def unescape(raw: str, braces: bool, line: long, col: long, notes: [EscapeNote]) -> str {
     // a chunk list + join (O(n))
     let chunks: [str] = [];
     let k = 0;
@@ -226,6 +242,12 @@ def unescape(raw: str, braces: bool) -> str {
             if (esc == "n") { chunks += "\n"; k += 2; }
             else if (esc == "t") { chunks += "\t"; k += 2; }
             else if (esc == "r") { chunks += "\r"; k += 2; }
+            else if (esc == "0") {
+                // NUL, whatever follows: there are no octal escapes
+                if (k + 2 < len(raw) && is_digit_byte(raw[k + 2])) { note_escape(notes, raw, k, 3, line, col); };
+                chunks += chr(0);
+                k += 2;
+            }
             else if (esc == "x") {
                 // \xHH -- two hex digits
                 let h1 = hexvalx(raw[k + 2:k + 3]);
@@ -234,11 +256,16 @@ def unescape(raw: str, braces: bool) -> str {
                     chunks += chr(h1 * 16 + h2);
                     k += 4;
                 } else {
+                    note_escape(notes, raw, k, 2, line, col);
                     chunks += esc;
                     k += 2;
                 };
             }
-            else { chunks += esc; k += 2; };
+            else {
+                if !(esc in ["\\", "\"", "'"]) && !(braces && (esc == "{" || esc == "}")) { note_escape(notes, raw, k, 2, line, col) }
+                chunks += esc;
+                k += 2;
+            };
         } else if (braces && (rc == "{" || rc == "}")) {
             chunks += rc;
             k += 2;
@@ -423,7 +450,30 @@ def fstr_adv(src: str, a: long, b: long, line: long, col: long) -> { line: long,
     { line: ln, col: cl }
 };
 
-def lex_fstring(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool) -> { end: long, line: long, col: long } {
+// Notes counted from a piece of text, where that piece stands: `rows` lines
+// down, and `cols` across on its first line. No notes is `none`.
+def escapes_from(notes: [EscapeNote], rows: long, cols: long) -> [EscapeNote]? {
+    if len(notes) == 0 { return none }
+    let out: [EscapeNote] = [];
+    for e in notes { out += { ...e, line: e.line + rows, col: e.line == 1 ? e.col + cols : e.col } }
+    some(out)
+}
+
+// The text of an f-string between fields, which starts at line:col.
+def fstr_text(raw: str, line: long, col: long, tline: long, tcol: long) -> Tok {
+    let notes: [EscapeNote] = [];
+    let v = unescape(raw, true, line, col, notes);
+    { t: K.str, v, line: tline, col: tcol, off: 0, end: 0, newline: false, esc: escapes_from(notes, 0, 0) }
+}
+
+// The `end` of the parenthesis around an f-string's or a quote's parts, which
+// opens a group and never a call: a literal can follow a `}`.
+const GROUP = -1;
+
+// Where a literal ends, as an offset and as a position.
+type LexEnd = { end: long, line: long, col: long };
+
+def lex_fstring(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool) -> LexEnd {
     let w = fstr_walk(src, q);
     let qlen = w.qlen;
     let fs = w.fields;
@@ -438,13 +488,15 @@ def lex_fstring(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool
         let ep = fstr_adv(src, q - 1, w.at, line, col);
         toks += mktok(K.ferr, w.err, ep.line, ep.col, 0, 0);
     } else if (len(fs) == 0) {
-        toks += mktok(K.str, unescape(src[q + qlen:w.end - qlen], true), line, col, 0, 0);
+        toks += fstr_text(src[q + qlen:w.end - qlen], line, col + 1 + qlen, line, col);
     } else {
-        toks += mktok(K.punct, "(", line, col, 0, 0);
+        toks += mktok(K.punct, "(", line, col, 0, GROUP);
         let from = q + qlen;
         let at = q - 1;
         let bl = line;
         let bc = col;
+        // where the text at `from` stands, for its escapes
+        let tp = { line, col: col + 1 + qlen };
         let k = 0;
         while (k < len(fs)) {
             let lo = fs[k];
@@ -456,7 +508,7 @@ def lex_fstring(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool
             bc = bp.col;
             if (k > 0) { toks += mktok(K.op, "+", bl, bc, 0, 0); }
             if (lo - 1 > from) {
-                toks += mktok(K.str, unescape(src[from:lo - 1], true), bl, bc, 0, 0);
+                toks += fstr_text(src[from:lo - 1], tp.line, tp.col, bl, bc);
                 toks += mktok(K.op, "+", bl, bc, 0, 0);
             }
             toks += mktok(K.id, "#fmt", bl, bc, 0, 0);
@@ -465,7 +517,8 @@ def lex_fstring(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool
             let j = 0;
             while (j + 1 < len(sub)) {
                 let tk = sub[j];
-                toks += { ...tk, line: bl + tk.line - 1, col: tk.line == 1 ? bc + tk.col : tk.col, off: 0, end: 0 };
+                toks += { ...tk, line: bl + tk.line - 1, col: tk.line == 1 ? bc + tk.col : tk.col, off: 0, end: 0,
+                    esc: escapes_from(tk.esc ?? [], bl - 1, bc) };
                 j++;
             };
             toks += mktok(K.punct, ",", bl, bc, 0, 0);
@@ -477,11 +530,12 @@ def lex_fstring(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool
                 from = hi + 1;
             };
             toks += mktok(K.punct, ")", bl, bc, 0, 0);
+            tp = fstr_adv(src, at, from, bl, bc);
             k += 4;
         };
         if (w.end - qlen > from) {
             toks += mktok(K.op, "+", bl, bc, 0, 0);
-            toks += mktok(K.str, unescape(src[from:w.end - qlen], true), bl, bc, 0, 0);
+            toks += fstr_text(src[from:w.end - qlen], tp.line, tp.col, bl, bc);
         }
         toks += mktok(K.punct, ")", bl, bc, 0, 0);
     };
@@ -489,9 +543,189 @@ def lex_fstring(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool
     { end: w.end, line: e.line, col: e.col }
 };
 
+// ── quotes ───────────────────────────────────────────────────────────────
+// `${ code }$` is a str: the code as written, without the blanks at its ends,
+// and with each `#{ expr }#` replaced by the value's text. Inside a literal of
+// the code that text is escaped for the literal, so it stays one.
+
+// `fields` holds three numbers per insert: where its expression starts and ends,
+// and what it stands in: 0 code, 1 a literal, 2 the text of an f-string.
+type QuoteWalk = { end: long, err: str, at: long, fields: [long] };
+
+def quote_walk(src: str, q: long) -> QuoteWalk {
+    let w: QuoteWalk = { end: len(src), err: "", at: q, fields: [] };
+    let end = quote_code(w, src, q + 2, false);
+    if (w.err == "") { w.end = end; return w; }
+    if (end < len(src)) { w.end = end; return w; }
+    // after an error, go on past the next `}$`
+    let i = w.at;
+    while (i < len(src) && !pair_at(src, i, '}', '$')) { i++; };
+    w.end = i < len(src) ? i + 2 : i;
+    w
+};
+
+def quote_fail(w: QuoteWalk, src: str, err: str, at: long) -> long {
+    if (w.err == "") { w.err = err; w.at = at; }
+    len(src)
+};
+
+def pair_at(src: str, i: long, a: long, b: long) -> bool {
+    i + 1 < len(src) && src[i] == a && src[i + 1] == b
+};
+
+// Past the comment at i, or i when there is none.
+def skip_comment(src: str, i: long) -> long {
+    let n = len(src);
+    if (pair_at(src, i, '/', '/')) {
+        while (i < n && src[i] != '\n') { i++; };
+    } else if (pair_at(src, i, '/', '*')) {
+        i += 2;
+        while (i < n && !pair_at(src, i, '*', '/')) { i++; };
+        i += 2;
+    }
+    i
+};
+
+// The template's code from i, past the `}$` that closes it, or past the `}` of
+// the f-string field it is.
+def quote_code(w: QuoteWalk, src: str, i: long, field: bool) -> long {
+    let depth = 0;
+    let start = i - 2;
+    while (i < len(src)) {
+        let c = src[i];
+        let past = skip_comment(src, i);
+        if (past > i) { i = past; }
+        else if (pair_at(src, i, '#', '{')) { i = quote_insert(w, src, i, 0); }
+        else if (pair_at(src, i, '$', '{')) {
+            quote_fail(w, src, "a quote inside a quote belongs in an insert: #{ ${ ... }$ }#", i);
+            i = quote_code(w, src, i + 2, false);
+        }
+        else if (c == '"' || c == '\'') { i = quote_literal(w, src, i); }
+        else if (field && c == '{') { depth++; i++; }
+        else if (field && c == '}') {
+            i++;
+            if (depth == 0) { return i; }
+            depth--;
+        }
+        else if (!field && pair_at(src, i, '}', '$')) { return i + 2; }
+        else { i++; };
+    };
+    quote_fail(w, src, field ? "unterminated f-string field in a quote" : "unterminated quote: '${' needs a '}$'", start)
+};
+
+// A literal of the template, from its quote.
+def quote_literal(w: QuoteWalk, src: str, q: long) -> long {
+    let c = src[q];
+    let triple = src[q:q + 3] == "\"\"\"";
+    let fstring = c == '"' && q > 0 && src[q - 1] == 'f' && (q < 2 || !wordbyte(src[q - 2]));
+    let i = q + (triple ? 3 : 1);
+    while (i < len(src)) {
+        if (src[i] == '\\') { i += 2; }
+        else if (pair_at(src, i, '#', '{')) { i = quote_insert(w, src, i, fstring ? 2 : 1); }
+        else if (src[i] == c && (!triple || src[i:i + 3] == "\"\"\"")) { return i + (triple ? 3 : 1); }
+        else if (fstring && (src[i] == '{' || src[i] == '}')) { i = pair_at(src, i, src[i], src[i]) || src[i] == '}' ? i + 2 : quote_code(w, src, i + 1, true); }
+        else { i++; };
+    };
+    quote_fail(w, src, "unterminated literal in a quote", q)
+};
+
+// `#{ expr }#` at i, whose expression is ordinary code of the file.
+def quote_insert(w: QuoteWalk, src: str, i: long, kind: long) -> long {
+    let lo = i + 2;
+    let depth = 0;
+    let j = lo;
+    while (j < len(src)) {
+        let c = src[j];
+        let past = skip_comment(src, j);
+        if (past > j) { j = past; }
+        else if (pair_at(src, j, '$', '{')) {
+            let inner = quote_walk(src, j);
+            if (inner.err != "") { return quote_fail(w, src, inner.err, inner.at); }
+            j = inner.end;
+        }
+        else if (c == '"' && j > lo && src[j - 1] == 'f' && (j - 1 == lo || !wordbyte(src[j - 2]))) { j = fstr_walk(src, j).end; }
+        else if (c == '"' && src[j:j + 3] == "\"\"\"") { j = lex_triple(src, j, 1, 1, "").end; }
+        else if (c == '"' || c == '\'') { j = lit_end(src, j, [0]); }
+        else if (depth == 0 && pair_at(src, j, '}', '#')) {
+            if (fstr_blank(src, lo, j)) { return quote_fail(w, src, "empty insert in a quote", i); }
+            w.fields += lo;
+            w.fields += j;
+            w.fields += kind;
+            return j + 2;
+        }
+        else if (depth == 0 && (c == ';' || c == '}' || c == ')' || c == ']')) {
+            return quote_fail(w, src, "an insert is one expression and ends with '}#', got '" + src[j:j + 1] + "'", j);
+        }
+        else {
+            if (c == '(' || c == '[' || c == '{') { depth++; }
+            else if (c == ')' || c == ']' || c == '}') { depth--; };
+            j++;
+        };
+    };
+    quote_fail(w, src, "unterminated insert in a quote: '#{' needs a '}#'", i)
+};
+
+// The tokens of the quote at src[q]: ("text" + #put(expr, "") + "text").
+def lex_quote(src: str, q: long, line: long, col: long, toks: [Tok], lsp: bool) -> LexEnd {
+    let w = quote_walk(src, q);
+    let e = fstr_adv(src, q, w.end, line, col);
+    if (lsp) {
+        toks += mktok(w.err == "" ? K.fstr : K.ferr, src[q:w.end], line, col, q, w.end);
+        return { end: w.end, line: e.line, col: e.col };
+    }
+    if (w.err != "") {
+        let at = fstr_adv(src, q, w.at, line, col);
+        toks += mktok(K.ferr, w.err, at.line, at.col, 0, 0);
+        return { end: w.end, line: e.line, col: e.col };
+    }
+    let from = q + 2;
+    let end = w.end - 2;
+    while (from < end && is_blank_byte(src[from])) { from++; };
+    while (end > from && is_blank_byte(src[end - 1])) { end--; };
+    toks += mktok(K.punct, "(", line, col, 0, GROUP);
+    toks += mktok(K.str, "", line, col, 0, 0);
+    let at = { line, col };
+    let from_at = q;
+    for k in 0..len(w.fields) / 3 {
+        let lo = w.fields[3 * k];
+        let hi = w.fields[3 * k + 1];
+        at = fstr_adv(src, from_at, lo, at.line, at.col);
+        from_at = lo;
+        if (lo - 2 > from) {
+            toks += mktok(K.op, "+", at.line, at.col, 0, 0);
+            toks += mktok(K.str, src[from:lo - 2], at.line, at.col, 0, 0);
+        }
+        toks += mktok(K.op, "+", at.line, at.col, 0, 0);
+        toks += mktok(K.id, "#put", at.line, at.col, 0, 0);
+        toks += mktok(K.punct, "(", at.line, at.col, 0, 0);
+        toks += mktok(K.punct, "(", at.line, at.col, 0, 0);
+        let part = tokenize(src[lo:hi]);
+        for j in 0..len(part) - 1 {
+            let tk = part[j];
+            toks += { ...tk, line: at.line + tk.line - 1, col: tk.line == 1 ? at.col + tk.col - 1 : tk.col, off: 0, end: 0,
+                esc: escapes_from(tk.esc ?? [], at.line - 1, at.col - 1) };
+        };
+        toks += mktok(K.punct, ")", at.line, at.col, 0, 0);
+        toks += mktok(K.punct, ",", at.line, at.col, 0, 0);
+        toks += mktok(K.num, w.fields[3 * k + 2] as str, at.line, at.col, 0, 0);
+        toks += mktok(K.punct, ")", at.line, at.col, 0, 0);
+        from = hi + 2;
+    };
+    if (end > from) {
+        toks += mktok(K.op, "+", at.line, at.col, 0, 0);
+        toks += mktok(K.str, src[from:end], at.line, at.col, 0, 0);
+    }
+    toks += mktok(K.punct, ")", at.line, at.col, 0, 0);
+    { end: w.end, line: e.line, col: e.col }
+};
+
 def mktok(t: long, v: str, line: long, col: long, off: long, end: long) -> Tok {
     { t: t, v: v, line: line, col: col, off: off, end: end, newline: false }
 };
+
+def lit_tok(t: long, q: LitScan, line: long, col: long, off: long) -> Tok {
+    { t, v: q.text, line, col, off, end: q.end, newline: false, esc: q.esc }
+}
 
 // Value of a single hex digit char (0-15), or -1 if not a hex digit.
 def hexvalx(c: str) -> long {
@@ -760,7 +994,7 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                     if (bq.err != "") {
                         toks += mktok(K.ferr, bq.err, bline, startcol, start, i);
                     } else {
-                        toks += mktok(K.bstr, bq.text, bline, startcol, start, i);
+                        toks += lit_tok(K.bstr, bq, bline, startcol, start);
                     };
                 } else {
                     toks += mktok(ty, word, line, startcol, start, i);
@@ -804,7 +1038,7 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
             if (tq.err != "") {
                 toks += mktok(K.ferr, tq.err, startline, startcol, startoff, i);
             } else {
-                toks += mktok(K.str, tq.text, startline, startcol, startoff, i);
+                toks += lit_tok(K.str, tq, startline, startcol, startoff);
             };
         } else if (c == '\x22') {
             // string literal with escapes. NOTE: this arm precedes the slash
@@ -820,7 +1054,7 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
             if (q.err != "") {
                 toks += mktok(K.ferr, q.err, startline, startcol, startoff, i);
             } else {
-                toks += mktok(K.str, q.text, startline, startcol, startoff, i);
+                toks += lit_tok(K.str, q, startline, startcol, startoff);
             };
 
         } else if (c == '/') {
@@ -895,6 +1129,11 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                     col++;
                 };
             };
+        } else if (c == '$' && src[i + 1:i + 2] == "{") {
+            let quote = lex_quote(src, i, line, col, toks, lsp);
+            i = quote.end;
+            line = quote.line;
+            col = quote.col;
         } else {
             // operator / punct / unknown-char dispatch.
             let op = multicharop(src, i, src[i:i + 1]);
@@ -917,7 +1156,7 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                 if (aq.err != "") {
                     toks += mktok(K.ferr, aq.err, aline, acol, astart, i);
                 } else {
-                    toks += mktok(K.char, aq.text, aline, acol, astart, i);
+                    toks += lit_tok(K.char, aq, aline, acol, astart);
                 };
             } else if (issingleop(c)) {
                 toks += mktok(K.op, src[i:i + 1], line, col, i, i + 1);
@@ -943,5 +1182,6 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
     toks
 };
 
-export { lex_reserved, lex_contextual, tokenize, tokenize_lsp, fstr_walk, lit_end, Cursor, Tok,
-    is_blank_byte, is_ident_continue, lex_int_value, int_lit_class, radix_of };
+export { lex_reserved, lex_contextual, lex_promise, tokenize, tokenize_lsp, fstr_walk, quote_walk, lit_end, Cursor, Tok,
+    is_blank_byte, is_ident_continue, lex_int_value, int_lit_class, radix_of,
+    EscapeNote, escapes_from };

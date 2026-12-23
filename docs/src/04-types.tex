@@ -262,15 +262,62 @@ let s: Shape = { name: "box", w: 2.0, h: 3.0 };   // a Rect
 println(s.name, " ", area(s));                       // box 6.000000
 \end{lstlisting}
 
-\noindent In a \ic{match}, a type pattern such as \ic{Circle c} must
-name a member exactly. A record pattern such as
-\ic{(\{name: "box"\}) b} matches the members with those fields, and
-binds the one member with them, or the union of those members. Without
-\ic{\_}, every member needs a type arm. A union prints as the member it
-holds.
+\noindent A union prints as the member it holds.
 
-A pattern's type may also be one of the language's own names, which
-narrows by type the same way: \ic{if let long n = v} asks whether
+\paragraph{Patterns.}
+\label{sec:patterns}
+\ic{match}, \ic{if let} and \ic{let} take the same patterns, and each part of
+one is a pattern itself:
+
+\begin{center}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.34\linewidth}@{\quad}>{\raggedright\arraybackslash}p{0.56\linewidth}@{}}
+\toprule
+pattern & matches \\
+\midrule
+\ic{\_} & anything \\
+\ic{1}, \ic{"x"}, \ic{'a'}, \ic{true}, \ic{none}, \ic{LIMIT} & that value; a name must be a constant's \\
+\ic{(e)} & the value of the expression \ic{e} \\
+\ic{some(p)}, \ic{some()} & an option that holds what \ic{p} matches, or anything \\
+\ic{T}, \ic{T x} & the member or case \ty{T}, bound to \ic{x} \\
+\ic{T \{ f: p, g \}} & the same, with \ic{p} for its field \ic{f} and \ic{g} bound \\
+\ic{\{ f: p, g \}} & a record, or each member of a union, with these fields \\
+\ic{(p, q)} & a tuple of as many values \\
+\ic{p | q} & either; both sides bind the same names \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent Inside another pattern a lower-case name on its own binds what is
+there, and a capitalised one is a type, a case or a constant. Cases go without
+their enum's name when the value is of that enum. An arm may add a condition,
+which sees the names its pattern binds: \ic{some(n) if n > 9 => ...}.
+
+\begin{lstlisting}
+enum Node { Num { n: long }, Bin { op: str, l: Node, r: Node }, Break }
+def show(e: Node) -> str {
+    match e {
+        Bin { op: "+", l: Num { n: a }, r: Num { n: b } } => (a + b) as str,
+        Bin { op, l, r } if op != "" => f"({show(l)}{op}{show(r)})",
+        Num { n } => n as str,
+        Bin | Break => "?"
+    }
+}
+let two = Node.Num { n: 2 };
+println(show(Node.Bin { op: "+", l: two, r: two }));              // 4
+def side(p: (long, bool)) -> str {
+    match p { (0, _) => "zero", (n, true) => f"{n}!", (_, false) => "off" }
+}
+println(side((0, true)), " ", side((5, true)));                   // zero 5!
+\end{lstlisting}
+
+\noindent The arms must cover every value, and the error names one that is
+missing: \ic{nothing matches some(Color.Blue)}. An arm with a condition covers
+nothing. Numbers, strings and \ic{(e)} need a \ic{\_} at the end. An arm that
+those before it already cover is an error as well.
+
+A pattern's type may also be a member that is an array or a map, by the name
+of its alias, or one of the language's own names, which narrows by type the
+same way: \ic{if let long n = v} asks whether
 \ic{v} is one of these, so on an option it is the payload --- \ic{if let str s = maybe}
 binds the string inside it, or takes the \ic{else}. \ic{int} is \ic{long}
 here as everywhere else, and the spelling works in a \ic{match} arm as well.
@@ -279,14 +326,33 @@ is simply true. One it cannot be is the error \ic{pattern type long can never
 match str} --- naming the payload of an option, not the option --- and one that
 is no value at all (\ic{void}, \ic{sem}) is the error \ic{match pattern type
 void is not a record or primitive type}, the one every pattern type that is
-not a record or a primitive has always got.
+not a record or a primitive has always got. \ic{x is T} asks the same
+question as an expression (Section~\ref{sec:type-tests}).
 
 An option is matched with \ic{none} and its payload: \ic{match o \{ T c => c.v,
 none => -1 \}} needs no \ic{\_}, because the \ic{none} arm covers the empty
 case and the type arm (or \ic{some(x)}, which takes any payload) the other.
-Either half alone is the error \ic{non-exhaustive match on T? (add a '\_'
-arm)}. A \ic{none} arm is a value pattern, so any other value arm
-(\ic{0 => ...}) does not count toward covering the payload.
+Either half alone is the error \ic{non-exhaustive match: nothing matches none
+(add an arm or '\_')}.
+
+\paragraph{Several names from one value.}
+\label{sec:destructuring}
+\ic{let} takes a pattern in parentheses or braces, or one that begins with a
+type or \ic{some}. It must match whatever the value holds. When it may not, an
+\ic{else} says how to leave: its block ends in \ic{return}, \ic{break},
+\ic{continue} or \ic{exit}, and the names are there after it.
+
+\begin{lstlisting}
+def halves(n: long) { (n / 2, n % 2) }
+let (half, rest) = halves(9);
+let { x, y: { z } } = { x: 3, y: { z: 4 } };
+println(half, " ", rest, " ", x + z);     // 4 1 7
+def first(words: [str]) -> str {
+    let some(w) = words.find(w => w != "") else { return "-" }
+    w
+}
+println(first(["", "a"]), first([]));     // a-
+\end{lstlisting}
 
 \paragraph{Downcasts.} Converting a union to a member or to a smaller
 union of its members is explicit. \ic{s as Circle} asserts that \ic{s}
@@ -340,18 +406,72 @@ let id = 4 as MountId;
 println(file as long, " ", id as long);
 \end{lstlisting}
 
-An enum gives each case a separate identity, even when the fields
-coincide. Exporting the enum exports its cases. As in other unions,
-cover every member or supply a wildcard.
+An enum is a union of cases, each with an identity of its own even when
+their fields coincide. Exporting the enum exports its cases. As in other
+unions, cover every member or supply a wildcard.
 
 \begin{lstlisting}
-enum Item { Disk { id: long }, Mount { id: long } };
+enum Color { Red, Green, Blue }
+enum Item { Disk { id: long }, Mount { id: long } }
 let item = Item.Mount { id: 4 };
 match item {
     Item.Disk d => println("disk ", d.id),
     Item.Mount m => println("mount ", m.id)
-};
+}
+println(Color.Red == Color.Red, " ", Color.Green);  // true Green
 \end{lstlisting}
+
+\noindent A case without fields is written without braces and is one fixed
+value: it takes no memory, equals only itself, prints as its name, and can
+be a map's key when the enum has no other kind of case. One with fields prints
+as its name and fields, \ic{Mount \{id: 4\}}, and two of them are equal only
+when they are the same record.
+
+Fields in parentheses after the enum's name belong to every case. They come
+first, and are read through the enum without a test. Any field of an enum
+may have a literal default, which also gives its type when none is written.
+A constructor may leave out a field with a default, and a case whose fields
+all have one may be written bare.
+
+\begin{lstlisting}
+enum Node(line: long, eid = 0) {
+    Id { v: str },
+    Break,
+    Neg { e: Node, tag: str = "neg" },
+}
+let line = 7;
+let n: Node = Node.Neg { line, e: Node.Id { line, v: "x" } };
+println(n.line, " ", n.eid);                       // 7 0
+if n is Node.Neg { println(n.tag, " ", n.e.line) }  // neg 7
+\end{lstlisting}
+
+\noindent After a case, \ic{\{ x \}} is its field \ic{x}. Where a block
+follows the expression, as after \ic{if c == Color.Red}, it is that block;
+parenthesize the constructor there. The default of a parameter or of an
+enum's field may be a case without required fields: \ic{def paint(c = Color.Red)}.
+A name declared as \ic{type C = Color;} gives the cases too, as \ic{C.Red}.
+
+\paragraph{Case names.}
+\ic{v.name()} is the name of the case that \ic{v} holds, and \ic{text to
+Color} is the case of that name, as an option. Both use the names exactly as
+written. A case that needs fields has no value to convert to, so its name gives
+\ic{none}. \ic{Color.names} is every name in order, as a \ic{[str]}, and
+\ic{Color.cases} every case, which is an error for an enum with a case that
+needs fields. A program holds these lists only where it uses them.
+
+\begin{lstlisting}
+enum Color { Red, Green, Blue }
+println(Color.names, " ", Color.cases[1].name());    // [Red, Green, Blue] Green
+let c = ("Blue" to Color) ?? Color.Red;
+println(c == Color.Blue, " ", "Pink" to Color);      // true none
+\end{lstlisting}
+
+\paragraph{Enums in JSON.}
+A case without fields is written as its name and any other as an object that
+names it: \ic{"Red"} and \ic{\{"Id": \{"v": "x"\}\}}. Reading fills in a
+field that has a default, and takes the name alone for a case that needs no
+fields. A map whose keys are such an enum has the names for its keys
+(Section~\ref{sec:builtin-json}).
 
 \paragraph{Read-only views.}
 A parameter declared \ic{xs: readonly [Item]} borrows the original
@@ -360,11 +480,46 @@ access to nested data. A function or closure cannot use such a view
 to write a field or pass the record to a mutable parameter. A separate
 mutable owner can still update the record. The view sees those updates.
 
-\paragraph{Option guards and fallback.}
-A comparison with \ic{none} can establish that an unmodified,
-uncaptured local is present. Store a field or lookup in a local before
-testing it. The left operand of \ic{??} runs once. Its right operand
-runs only on absence.
+\paragraph{Narrowing.}
+\label{sec:narrowing}
+A test changes what is known of the variable it asks about. After
+\ic{x is T} the variable has the type \ty{T}; after a failed one it has the
+members that are left. \ic{if x}, \ic{x != none} and their opposites do the
+same for an option, whose payload can then be used directly. So does
+\ic{x == Color.Red} for a case without fields, and an arm of
+\ic{match x}.
+
+What a test proved holds in the branch it guards, on the right of
+\ic{\&\&} and \ic{||}, in the arms of \ic{?:}, in the body of a
+\ic{while}, and after an \ic{if} whose block always leaves with
+\ic{return}, \ic{break} or \ic{continue}.
+
+\begin{lstlisting}
+type Num = { n: long };
+type Add = { l: Expr, r: Expr };
+type Expr = Num | Add;
+def sum(e: Expr) -> long {
+    if e is Num { return e.n }
+    sum(e.l) + sum(e.r)          // only an Add is left
+}
+def width(v: long | str) -> long { v is str ? v.length : 8 }
+let e: Expr = { l: { n: 1 }, r: { n: 2 } };
+println(sum(e), " ", width("abc"));  // 3 3
+\end{lstlisting}
+
+\noindent Only a variable narrows: store a field or a lookup in one first.
+Writing the variable ends what was known. A variable that a nested function
+writes, or whose address is taken, never narrows. Inside a function, a
+variable of the code around it narrows only when nothing writes it, since a
+thread may run either. The same goes for a test made outside a closure or a
+\ic{defer} block, which runs later. Where the whole union or option is
+wanted, a narrowed variable still fits.
+
+\paragraph{Fallback.}
+The left operand of \ic{??} runs once. Its right operand runs only on
+absence. \ic{||} gives an option's payload the
+same way, and also accepts a second option, so several can be chained
+(Section~\ref{sec:logic}).
 
 \begin{lstlisting}
 def value(x: long?) -> long {
@@ -373,6 +528,9 @@ def value(x: long?) -> long {
 }
 def fallback() -> long { println("using default"); 4 }
 println(some(2) ?? fallback());  // prints only 2
+def next(x: long?) -> long { if x { x + 1 } else { 0 } }
+let given: long? = none; let saved: long? = some(7);
+println(next(some(0)), " ", given || saved || 1);  // 1 7
 \end{lstlisting}
 
 \subsection{Type aliases}
@@ -410,7 +568,8 @@ declaration: \ic{type 'T' refers to itself outside any record field,}
 value type \ty{V}. Reading \ic{m[k]} always yields \ic{V?}; see
 Section~\ref{sec:maps}.
 
-\ty{K} is a hashable key type (a fixed-width integer, \ic{str},
+\ty{K} is a hashable key type (an enum whose cases have no fields, a
+fixed-width integer, \ic{str},
 \ic{bool} or \ic{float}), but a \textbf{map literal only accepts \ic{str}
 keys} --- the checker's inference for a literal fixes the key type to
 \ic{str}, so \ic{\{ 1: 5 \}} infers a shape rather than a map. Build a
@@ -486,22 +645,31 @@ an \ic{if} without \ic{else}, a call to a void function
 cannot be bound, passed, printed or returned as one.
 
 \paragraph{Disagreeing \ic{if} arms.} When the two arms of an
-\ic{if}/\ic{else} have different types, the whole \ic{if} is
-\ic{void} --- a statement. That is legal wherever a statement is, and
-an error wherever a value is needed:
+\ic{if}/\ic{else} have different types and nothing says which type is
+wanted, the whole \ic{if} is \ic{void} --- a statement. That is legal
+wherever a statement is, and an error wherever a value is needed. Where a
+type is declared (a \ic{let}, a result, an argument, a field or an element),
+each arm converts to it by itself. The same holds for \ic{match} and
+\ic{?:}.
 
 \begin{lstlisting}
 let ok = true;
 if (ok) { 1 } else { "one" };            // fine: a statement
 let v = if (ok) { 1 } else { 2 };        // long
 let w = if (ok) { 1 } else { "one" };    // error: cannot bind a void value to 'w'
+type Label = long | str;
+let x: Label = if (ok) { 1 } else { "one" };    // fine: each arm is a Label
 \end{lstlisting}
 
 \subsection{Functions}
 
-\ic{(T, T, ...) -> R}. Every parameter has a type: written, or the type
-of its default value (\ic{punct = "!"}); a parameter with neither is an
-error. Return types are inferred when omitted and checked when written.
+\ic{(T, T, ...) -> R}, or with a promise \ic{(T, ...) noalloc -> R}
+(Section~\ref{sec:promises}). Every parameter has a type: written, or the
+type of its default value (\ic{punct = "!"}); a parameter with neither is
+an error. Return types are inferred when omitted and checked when written.
+A \ic{noalloc} function type fits where the same signature without
+\ic{noalloc} is expected, but a plain function value does not satisfy a
+\ic{noalloc} parameter or variable.
 Function values are first-class (they may be bound, passed, stored and
 called); see Section~\ref{sec:functions}.
 

@@ -25,7 +25,7 @@ def pack_bodies(u: Unit) -> [str] {
 // ── the std pack and package objects ──────────────────────────────────
 
 def pack_version() -> str {
-    "ycc-std-pack 15\n"
+    "ycc-std-pack 16\n"
 };
 
 def pack_put(out: [str], s: str) -> [str] {
@@ -257,6 +257,7 @@ def tcode_go(out: [str], t: Type) -> [str] {
             // an optional field is `name?` (tdecode_go)
             let fname: str = f.name;
             if (f.opt) { fname += "?"; };
+            if let some(init) = f.init { fname += "=" + init }
             out = pack_put(out, fname);
             out = tcode_go(out, f.typ);
         };
@@ -351,9 +352,12 @@ def tdecode_special(cur: Cursor, c: str) -> Type {
         for i in 0..pack_num(cur) {
             let fname = pack_get(cur);
             // `name?`: an optional field (tcode_go)
+            let init: str? = none;
+            let eq = index_of(fname, "=");
+            if eq > 0 { init = some(fname[eq + 1:]); fname = fname[:eq] }
             let fopt = len(fname) > 0 && fname[len(fname) - 1] == '?';
             if (fopt) { fname = fname[0:len(fname) - 1]; };
-            fields += { name: fname, opt: fopt, typ: tdecode_go(cur) };
+            fields += { name: fname, opt: fopt, typ: tdecode_go(cur), init };
         };
         normtype({ k: K.trec, fields: fields })
     }

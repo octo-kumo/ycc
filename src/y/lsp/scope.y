@@ -311,8 +311,20 @@ def method_name_span(sps: [Span], src: str, i: long) -> long {
     let j = i + 5;
     if (is_char(sps[j], src, '.')) { j += 2; };
     if (j + 2 >= len(sps) || !is_char(sps[j], src, CH_RP) ||
-        sps[j + 1].kind != scan.K_ident || !is_char(sps[j + 2], src, CH_LP)) { return -1; };
+        !(sps[j + 1].kind == scan.K_ident || operator_span(sps, src, j + 1)) || !is_char(sps[j + 2], src, CH_LP)) { return -1; };
     j + 1
+}
+
+// `def (a: T) + (b: T)` and `def -(a: T)` name an operator (parser.y
+// OPERATORS). Compared byte by byte: workspace_scan allows no allocation.
+def operator_span(sps: [Span], src: str, i: long) -> bool {
+    if i >= len(sps) || sps[i].kind != scan.K_operator { return false }
+    let at = sps[i].off;
+    let n = sps[i].end - at;
+    let c = src[at] as long;
+    if n == 1 { return c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '&' || c == '|' || c == '^' || c == '~' || c == '<' }
+    let same = src[at + 1] == src[at] && (n == 2 || src[at + 2] == src[at]);
+    same && (n == 2 && c == '<' || (n == 2 || n == 3) && c == '>')
 }
 
 def index_src(src: str, path: str) -> FileIdx {
@@ -409,6 +421,14 @@ def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
             } else if (w == "let" || w == "const") {
                 let k = D_LET;
                 if (w == "const") { k = D_CONST; }
+                let bound = pattern_names(sps, src, i + 1);
+                if len(bound) > 0 {
+                    for n in bound {
+                        if let some(one) = decl_after(sps, src, n - 1, path, k, depth, opens, d) { one.detail = ""; decls += one }
+                    }
+                    i = bound[len(bound) - 1] + 1;
+                    continue
+                }
                 let dd = decl_after(sps, src, i, path, k, depth, opens, d);
                 if is_some(dd) {
                     let one = dd !;
@@ -492,6 +512,51 @@ def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
     f
 }
 
+// The names `let (a, b) =`, `let { x, y: z } =` or `let some(v) =` binds, from
+// the pattern's first span: none for `let a =`.
+def pattern_names(sps: [Span], src: str, start: long) -> [long] {
+    let out: [long] = [];
+    let depth = 0;
+    let i = start;
+    let word = (n: long) => n < len(sps) ? src[sps[n].off:sps[n].end] : "";
+    if i < len(sps) && sps[i].kind == scan.K_ident && word(i + 1) in ["=", ":", ";", ""] { return out }
+    while i < len(sps) && i - start < 200 {
+        let w = word(i);
+        if w in ["(", "[", "{"] { depth++ }
+        else if w in [")", "]", "}"] { depth-- }
+        else if depth == 0 && w in ["=", ":", ";"] { break }
+        else if sps[i].kind == scan.K_ident {
+            let next = word(i + 1);
+            let c = src[sps[i].off];
+            let type_name = i + 1 < len(sps) && sps[i + 1].kind == scan.K_ident || next in ["(", "{", ".", ":"] || word(i - 1) == ".";
+            if !type_name && w != "_" && w != "none" && !(c >= 'A' && c <= 'Z') { out += i }
+        }
+        i++
+    }
+    out
+}
+
+// The names of an enum's cases, from the span of its own name.
+def case_names(sps: [Span], src: str, start: long) -> [long] {
+    let out: [long] = [];
+    let depth = 0;
+    let braces = 0;
+    for i in start + 1..len(sps) {
+        if sps[i].kind == scan.K_punct {
+            let c = src[sps[i].off];
+            if c == '{' { braces++ }
+            if c == '(' || c == '[' || c == '{' { depth++ }
+            else if c == ')' || c == ']' || c == '}' {
+                depth--;
+                if c == '}' { braces-- }
+                if depth == 0 && c == '}' { break }
+            }
+        }
+        else if braces == 1 && depth == 1 && sps[i].kind == scan.K_ident && (is_char(sps[i - 1], src, '{') || is_char(sps[i - 1], src, CH_COMMA)) { out += i }
+    }
+    out
+}
+
 def scan_word(src: str, s: Span) -> str {
     let out = "";
     if (s.kind == scan.K_ident || s.kind == scan.K_keyword || s.kind == scan.K_contextual) {
@@ -507,7 +572,7 @@ def pos_key(line: long, col: long) -> long { line * 1000000 + col }
 def decl_after(sps: [Span], src: str, i: long, path: str, kind: long, depth: long, opens: [long], d: SrcDoc) -> IdxDecl? {
     let out: IdxDecl? = none;
     let ni = i + 1;
-    if (ni < len(sps) && sps[ni].kind == scan.K_ident) {
+    if (ni < len(sps) && (sps[ni].kind == scan.K_ident || (kind == D_DEF || kind == D_METHOD) && operator_span(sps, src, ni))) {
         let nm = src[sps[ni].off:sps[ni].end];
         let a = pos.doc_to_lsp(d, sps[ni].line, sps[ni].col);
         let scope = -1;
@@ -559,7 +624,8 @@ def header_text(sps: [Span], src: str, name_i: long) -> str {
         } else { k = k + 1; }
     }
     let out = src[sps[open_i].off:sps[close_i].end];
-    // and the return type, if one was written
+    // any written promises (`noalloc`, ...), and the return type, if one was written
+    let promises = "";
     let r = close_i + 1;
     let found_arrow = false;
     while (r < len(sps) && r < close_i + 12) {
@@ -570,9 +636,12 @@ def header_text(sps: [Span], src: str, name_i: long) -> str {
             found_arrow = true;
             break;
         } else {
+            let pw = src[s.off:s.end];
+            if (scan.is_promise(pw)) { promises += " " + pw; };
             r = r + 1;
         }
     }
+    out += promises;
     if (found_arrow) {
         // The return type runs from just after the `->` to the `{` or the `;`
         // that ends the header. Collected as a span range and tested with
@@ -665,7 +734,7 @@ def def_params_at(sps: [Span], src: str, k: long) -> bool {
         if (w0 == "def") { out = true; };
     };
     // the def's name
-    if (j >= 0 && sps[j].kind == scan.K_ident) {
+    if (j >= 0 && (sps[j].kind == scan.K_ident || operator_span(sps, src, j))) {
         j = j - 1;
         while (j >= 0 && sps[j].kind == scan.K_comment) { j = j - 1; };
         if (j >= 0 && is_char(sps[j], src, CH_RP)) {
@@ -705,7 +774,7 @@ def in_params(sps: [Span], src: str, i: long) -> bool {
 }
 
 export {
-    D_DEF, D_LET, D_CONST, D_PARAM, D_TYPE, D_IMPORT, D_SELF, D_SELECTED, D_METHOD, method_name_span,
+    D_DEF, D_LET, D_CONST, D_PARAM, D_TYPE, D_IMPORT, D_SELF, D_SELECTED, D_METHOD, method_name_span, operator_span, pattern_names, case_names,
     IdxDecl, FileIdx, index_src, index_spans, doc_above, trim_both, is_nameish,
     header_text, annotation_text, param_detail, colon_tail, scope_end, scope_end_map,
     in_params, scan_word, pos_key

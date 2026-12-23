@@ -51,6 +51,41 @@ caller discards its result. Other result types must agree.
 
 \input{08-methods}
 
+\subsection{Promises}
+\label{sec:promises}
+
+A function header or function type may carry \ic{noalloc} before
+\ic{->} (or before \ic{\{} when the return type is omitted):
+
+\begin{lstlisting}
+def mix(buf: [float], scale: float) noalloc -> void {
+    for i in 0..buf.length { buf[i] = buf[i] * scale }
+}
+type Step = (long) noalloc -> long;
+\end{lstlisting}
+
+\noindent The compiler infers \ic{noalloc} for every function in the
+program, across modules and packages, and \ic{ycc --dump=lifetime} prints
+what it found. The language server shows inferred promises in hover text,
+offers them as inlay hints, and provides a code action to write them into
+a header. Writing \ic{noalloc} turns the promise into a contract checked
+in every \ic{--gc} mode: breaking it is a compile error naming the
+offending operation or call chain.
+
+A \ic{noalloc} function may perform no allocation of any kind: no heap
+literal, string concatenation or formatting, slice, boxing (\ic{some}),
+capturing closure, \ic{region \{ ... \}} block, array growth
+(\ic{+=}, \ic{*=}, \ic{push}, \ic{prepend}, \ic{unshift}, \ic{insert}),
+\ic{spawn}, or unaudited \ic{ndef}. Calling through a function value
+counts as allocating unless its static type also says \ic{noalloc}; a
+named \ic{def} whose inferred promise satisfies \ic{noalloc} may be
+passed where a \ic{noalloc} function type is expected. Runtime traps and
+\ic{exit} are allowed, as are in-place array updates (\ic{a[i] = v},
+\ic{pop}, \ic{shift}, one-argument \ic{remove}, \ic{index}, and
+\ic{foreach}, \ic{all}, \ic{some}, \ic{reduce}, \ic{sort} with
+\ic{noalloc} callbacks). \ic{noalloc} is contextual and stays an ordinary
+name outside a function header or function type.
+
 \subsection{Tail calls}
 
 A self-call in \emph{tail position} --- the body's trailing expression,

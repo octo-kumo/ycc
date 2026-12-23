@@ -212,7 +212,8 @@ the contents of cached and vendored dependencies before using them.
 \ic{ycc vendor [DIR]} publishes a verified copy under \ic{vendor/}.
 The digest covers relative names, exact file bytes, directory structure, and
 the owner-executable bit. Dependency trees permit regular files and directories.
-An online build upgrades older commit-only locks from their pinned Git commits.
+An online build upgrades older locks, commit-only or with a \ic{sha256-v1}
+digest, from their pinned Git commits.
 Git runs through \ic{/bin/sh} with the compiler's environment.
 
 \subsection{Declarations}
@@ -221,23 +222,25 @@ Git runs through \ic{/bin/sh} with the compiler's environment.
 \begin{align*}
 \ty{declaration} ::={}& \ic{let}~\ty{name}~[\ic{:}~\ty{type}]~\ic{=}~\ty{expr}~\ic{;} \\
   |~& \ic{const}~\ty{name}~[\ic{:}~\ty{type}]~\ic{=}~\ty{expr}~\ic{;} \\
-  |~& \ic{def}~\ty{name}~[\ty{typeParams}]~\ic{(}~\ty{params}~\ic{)}~[\ic{->}~\ty{type}]~\ty{block} \\
-  |~& \ic{def}~\ty{receiver}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~[\ic{->}~\ty{type}]~\ty{block} \\
+  |~& (\ic{let} \mid \ic{const})~\ty{pattern}~[\ic{:}~\ty{type}]~\ic{=}~\ty{expr}~[\ic{else}~\ty{block}]~\ic{;} && \text{(Section~\ref{sec:destructuring})}\\
+  |~& \ic{def}~\ty{name}~[\ty{typeParams}]~\ic{(}~\ty{params}~\ic{)}~[\ty{promises}]~[\ic{->}~\ty{type}]~\ty{block} \\
+  |~& \ic{def}~\ty{receiver}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~[\ty{promises}]~[\ic{->}~\ty{type}]~\ty{block} \\
   |~& \ic{ndef}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~\ic{->}~\ty{type}~[\ic{=}~\ic{label}]~\ic{;} \\
   |~& \ic{convert}~\ty{type}~\ic{to}~\ty{type}~\ic{=}~\ty{name}~\ic{;} && \text{(top level)}\\
   |~& \ic{distinct type}~\ty{name}~\ic{=}~\ty{type}~\ic{;} \\
-  |~& \ic{enum}~\ty{name}~\ic{\{}~\ty{case}~(\ic{,}~\ty{case})^*~\ic{\}}~[\ic{;}] \\
+  |~& \ic{enum}~\ty{name}~[\ic{(}~\ty{caseFields}~\ic{)}]~\ic{\{}~\ty{case}~\{,\ty{case}\}~[\ic{,}]~\ic{\}}~[\ic{;}] \\
   |~& \ic{type}~\ty{name}~[\ty{typeParams}]~\ic{=}~\ty{type}~\ic{;} && \text{(alias)}\\
 \ty{receiver} ::={}& \ic{(}~\ty{name}~\ic{:}~[\ty{name}~\ic{.}]~\ty{name}~\ic{)} && \text{(Section~\ref{sec:methods})}\\
 \ty{typeParams} ::={}& \ic{<}~\ty{param}~\{,\ty{param}\}~\ic{>}\\
 \ty{param} ::={}& \ty{name}~[\ic{:}~\ty{type}]\\
-\ty{typeArgs} ::={}& \ic{<}~\ty{type}~\{,\ty{type}\}~\ic{>}
+\ty{typeArgs} ::={}& \ic{<}~\ty{type}~\{,\ty{type}\}~\ic{>}\\
+\ty{promises} ::={}& \ic{noalloc} && \text{(Section~\ref{sec:promises})}
 \end{align*}
 
 \ty{params} is a comma-separated list of \ty{name}~\ic{:}~\ty{type},
-each optionally followed by a literal default (\ic{name: T = literal}).
-A parameter with a default may leave its type out: it is the literal's
-(\ic{punct = "!"} is a \ic{str}). Every parameter has a type --- one with
+each optionally followed by a default (\ic{name: T = literal}), a literal or
+an enum's case. A parameter with a default may leave its type out: it is the
+default's (\ic{punct = "!"} is a \ic{str}, \ic{c = Color.Red} a \ic{Color}). Every parameter has a type --- one with
 neither is an error, \ic{parameter 'x' has no type (annotate it)}.
 Return types are optional (inferred from the body,
 Section~\ref{sec:annotations}). A \ic{const} name cannot be rebound: \ic{=},
@@ -344,7 +347,7 @@ println(hash2("abc", "abd") < 0);
   |~& \ic{readonly}~\ty{type} \\
   |~& \ty{type}~\ic{?}                           && \text{(option)}\\
   |~& \ic{*}~\ty{type}                           && \text{(pointer)}\\
-  |~& \ic{(}~[\ty{type}~\{,\ty{type}\}]~\ic{)}~\ic{->}~\ty{type}
+  |~& \ic{(}~[\ty{type}~\{,\ty{type}\}]~\ic{)}~[\ty{promises}]~\ic{->}~\ty{type}
                                                  && \text{(function)}\\
   |~& \ic{(}~\ty{type}~\ic{,}~\ty{type}~\{,\ty{type}\}~\ic{)}
                                                  && \text{(tuple)}\\
@@ -355,7 +358,9 @@ println(hash2("abc", "abd") < 0);
      \mid \ic{bits}~\ic{u8}~\ic{\{}~\ldots~\ic{\}}
                                                  && \text{(Section~\ref{sec:pointers})}\\
 \ty{parent} ::={}& [\ty{name}~\ic{.}]~\ty{name}~[\ty{typeArgs}]\\
-\ty{case} ::={}& \ty{name}~\ic{\{}~[\ty{field}~\{,~\ty{field}\}]~\ic{\}}\\
+\ty{case} ::={}& \ty{name}~[\ic{\{}~[\ty{caseFields}]~\ic{\}}]\\
+\ty{caseFields} ::={}& \ty{caseField}~\{,\ty{caseField}\}\\
+\ty{caseField} ::={}& \ty{field}~[\ic{=}~\ty{literal}] \mid \ty{name}~\ic{=}~\ty{literal}\\
 \ty{field} ::={}& \ty{name}~[\ic{?}]~\ic{:}~\ty{type} && \text{(\ic{?}: optional)}
 \end{align*}
 
@@ -410,7 +415,7 @@ def area(s: Shape) -> float { ... };
   |~& \ic{while}~\ic{(}~\ty{expr}~\ic{)}~\ty{block} \\
   |~& \ic{for}~\ic{(}~[\ty{stmt}]~\ic{;}~[\ty{expr}]~\ic{;}~[\ty{stmt}]~\ic{)}~\ty{block} \\
   |~& \ic{for}~\ty{name}~\ic{in}~\ty{expr}~\ic{..}~\ty{expr}~\ty{block} \\
-  |~& \ic{for}~\ty{name}~\ic{in}~\ty{expr}~\ty{block} \\
+  |~& \ic{for}~\ty{name}~[\ic{,}~\ty{name}]~\ic{in}~\ty{expr}~\ty{block} \\
   |~& \ic{foreach}~\ic{(}~\ty{name}~\ic{in}~\ic{expr}~\ic{)}~\ty{block}
        && \text{(array, map, string)}
 \end{align*}
@@ -436,7 +441,9 @@ array elements, map keys in insertion order, or string bytes. The loop
 evaluates the collection once and reads it directly on each turn. A growing
 collection can extend the loop, and removing an item can shift an item
 past the current position. The spelling \ic{foreach (x in values)} has
-the same behavior. The range form iterates \ic{lo..hi} with the low bound
+the same behavior. With two names, \ic{for i, x in xs} gives each index of
+an array or a string with its element, and \ic{for k, v in m} each key of a map
+with its value. The range form iterates \ic{lo..hi} with the low bound
 inclusive and the high bound exclusive. A C-style
 \ic{for} without a condition loops until a \ic{return} leaves it, as in
 C. A C-style \ic{for} binds its head like a \ic{let}, so the names it
@@ -488,15 +495,11 @@ pattern form of \ic{if} (Section~\ref{sec:type-unions}): the block runs when
 the expression matches the pattern, with the pattern's names bound in it, and
 the \ic{else} when it does not. \ic{let} is a whole word, so this is
 reached only where the keyword is written; the pattern is whatever a
-\ic{match} arm takes --- \ic{some(x)} for an option, \ic{T x},
-\ic{T \{f: y\}} for a record type, \ic{\{f: v\}} for equal fields,
-\ic{\_} for anything (binding nothing), or a value --- and \ic{some()} binds
-nothing. \ty{T} is a record type or one of the language's own names, so
-\ic{long n} narrows an option of longs
-(Section~\ref{sec:type-unions}); The subject is read once. The
-\ic{else} may be left out (a statement, no value), and a pattern that can
-fail needs none of its own here: the \ic{else} is the arm that does not
-match. The binding is in scope in the block only.
+\ic{match} arm takes (Section~\ref{sec:patterns}), so \ic{some(x)} opens an
+option and \ic{long n} narrows one of longs. The subject is read once. The
+\ic{else} may be left out (a statement, no value) and may be another
+\ic{if} or \ic{if let}. The names are in scope in the block only; \ic{let some(x) = o else
+\{ return \}} keeps them for what follows (Section~\ref{sec:destructuring}).
 
 \subsection{Expressions}
 \label{sec:expr-grammar}
@@ -518,6 +521,7 @@ match. The binding is in scope in the block only.
   |~& \ic{while}~\ic{(}~\ty{expr}~\ic{)}~\ty{block}
        \mid \ic{for}~\ic{(}\,\ty{head}\,\ic{)}~\ty{block} \\
   |~& \ic{for}~\ty{name}~\ic{in}~\ty{expr}~[\ic{..}~\ty{expr}]~\ty{block} \\
+  |~& \ic{for}~\ty{name}~\ic{,}~\ty{name}~\ic{in}~\ty{expr}~\ty{block} \\
   |~& \ic{foreach}~\ic{(}~\ty{name}~\ic{in}~\ty{expr}~\ic{)}~\ty{block} \\
   |~& \ic{match}~\ty{expr}~\ty{\{}~\ty{arms}~\ic{\}} \\
   |~& (\ic{spawn} \mid \ic{fork})~\ty{block}
@@ -533,8 +537,8 @@ and \ic{let v = while (more) \{ next(); \};} binds a loop's, which is
 \ic{void} and so cannot be bound (Section~\ref{sec:void}). \ty{head} is
 the semicolon-separated head of a C-style \ic{for} --- its three optional
 parts --- and \ty{arms} the comma-separated \ic{pattern => expr} arms of
-a \ic{match}, the last one without its comma
-(Section~\ref{sec:type-unions}). \ic{()} is
+a \ic{match}, each pattern with an optional \ic{if}~\ty{expr}, the last arm
+without its comma (Section~\ref{sec:patterns}). \ic{()} is
 the void value: nothing is computed, and using it as one is an error
 like any other (\ic{cannot bind a void value to 'x'}). \ic{[e; n]} is a
 fixed array of \ty{n} elements --- a \ic{[T; N]}, not a \ic{[T]}
@@ -643,18 +647,17 @@ accepts the same values and returns text.
 the path and expected type. Record keys are matched by name; extra keys are
 ignored, missing optional fields become \ic{none}, and a missing required
 field fails. Options encode as their payload or JSON null. Supported shapes
-are records, variable-length arrays, string-keyed maps, options, strings,
-booleans, bytes, longs and floats. A byte outside 0--255 is an error, not
-a truncation. Recursive shapes and unsupported types are compile-time errors.
+are records, enums, variable-length arrays, options, strings, booleans, bytes,
+longs, floats and maps from a string or from an enum whose cases have no fields.
+They may refer to themselves. A byte outside 0--255 is an error, not
+a truncation, and any other type is a compile-time error.
 \begin{verbatim}
 import json;
 type User = { name: str, active?: bool };
-type Decoded = { value: User };
-type Failed = { error: json.DecodeError };
 let doc = json{name: "Ada", id: 42};
 match json.decode<User>(doc) {
-    Decoded {value} => println(json.stringify(json.encode<User>(value))),
-    Failed {error} => eprint(error.path + ": expected " + error.expected)
+    {value} => println(json.stringify(json.encode<User>(value))),
+    {error} => eprint(error.path + ": expected " + error.expected)
 };
 \end{verbatim}
 
@@ -673,7 +676,8 @@ level & operators & notes \\
 1 & \ic{||} & short-circuit \\
 2 & \ic{\&\&} & short-circuit \\
 3 & \ic{==} \ic{!=} & structural equality \\
-4 & \ic{<} \ic{>} \ic{<=} \ic{>=} \ic{in} & numeric, or lexicographic \ty{str}; \ic{in} is a key/element test \\
+4 & \ic{<} \ic{>} \ic{<=} \ic{>=} \ic{in} \ic{is} & numeric, or lexicographic \ty{str}; \ic{in} is a key/element test, \\
+  & & \ic{is} a type test: \ic{x is T}, \ic{x is T | U} (Section~\ref{sec:type-tests}) \\
 5 & \ic{::} & one-element cons (Section~\ref{sec:arrays}) \\
 6 & \ic{|} & bitwise or (Section~\ref{sec:bitwise}) \\
 7 & \ic{\textasciicircum{}} & bitwise exclusive or \\

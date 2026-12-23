@@ -45,6 +45,7 @@ def ident_at(sps: [Span], src: str, off: long) -> Hit? {
     let i = 0;
     while (i < len(sps)) {
         let s = sps[i];
+        if s.kind == scan.K_fstring && off > s.off && off < s.end { return self(scan.field_spans(src, [s])[1:], src, off) }
         if (s.kind == scan.K_ident && off >= s.off && off <= s.end) {
             let p = pos.to_lsp(src, s.line, s.col);
             out = some({ name: src[s.off:s.end], off: s.off, end: s.end, line: p.line, ch: p.character });

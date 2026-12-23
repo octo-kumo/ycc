@@ -213,9 +213,9 @@ def arch_frame(slots: long) -> long {
 };
 
 def arch_exit() -> str {
-    if (target_is_windows()) { "    mov \$44, %rax\n    mov \$-1, %r10\n    xor %edi, %edi\n    mov %edi, %r9\n    syscall\n" }
+    if (target_is_windows()) { "    mov $44, %rax\n    mov $-1, %r10\n    xor %edi, %edi\n    mov %edi, %r9\n    syscall\n" }
     else if (target_is_kernel()) { "    jmp y_kernel_halt\n" }
-    else { "    mov \$231, %rax\n    xor %edi, %edi\n    syscall\n" }
+    else { "    mov $231, %rax\n    xor %edi, %edi\n    syscall\n" }
 };
 
 // The kernel's own .bss: the IDT and its descriptor, the kernel stack, the

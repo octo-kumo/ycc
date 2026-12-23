@@ -142,7 +142,7 @@ def space_before_full(src: str, prev: Span, was_unary: bool, cur: Span, in_brack
         if (prev.kind == scan.K_keyword) { return !prev_dot; }
         if (prev.kind == scan.K_operator && was_unary) { return false; }
         let pt = txt(src, prev);
-        if (pt == "(" || pt == "[" || pt == "{") { return false; }
+        if (pt == "(" || pt == "[") { return false; }
         if (ends_expr(src, prev, was_unary)) { return false; }
         return true;
     }
@@ -203,6 +203,8 @@ def fmt(src: str) -> str? {
     foreach (s in sps) {
         if (s.kind == scan.K_operator && txt(src, s) == "#") { return none; };
     };
+
+    let angles = angle_spans(src, sps);
 
     let depth = 0;              // brace depth: the indent unit
     let brackets: [long] = []; // Only slice colons at the bracket's own depth bind tight.
@@ -290,6 +292,8 @@ def fmt(src: str) -> str? {
             let g = s.off - prev.end;
             let k2 = 0;
             while (k2 < g) { out += " "; k2 = k2 + 1; }
+        } else if ((angles[i] != 0 || i > 0 && angles[i - 1] == 1 || i > 0 && angles[i - 1] == 2 && t == "(") && !gap_space(src, prev.end, s.off)) {
+            // type arguments bind to their name, their list and a call
         } else if (space_before_full(src, prev, was_unary, s, len(brackets) > 0 && brackets[len(brackets) - 1] == depth + cont, !gap_space(src, prev.end, s.off), prev_dot, len(terns) > 0 && terns[len(terns) - 1] == depth + cont)) {
             out += " ";
             spaced = true;
@@ -332,6 +336,35 @@ def fmt(src: str) -> str? {
         i = i + 1;
     }
     some(joined(out))
+}
+
+// Which spans are the brackets of type arguments, `Box<T>`: 1 opens, 2 closes.
+// Written without a space before the `<`, closed by a `>` that has none either,
+// with only the words and punctuation of types between them.
+def angle_spans(src: str, sps: [Span]) -> [long] {
+    let out: [long] = [];
+    for s in sps { out += 0 }
+    for i in 1..len(sps) {
+        if txt(src, sps[i]) != "<" || out[i] != 0 || sps[i].off != sps[i - 1].end || sps[i - 1].kind != scan.K_ident { continue }
+        let marks: [long] = [];
+        let open = 0;
+        for j in i..min(len(sps), i + 200) {
+            let t = txt(src, sps[j]);
+            let k = sps[j].kind;
+            let close = t == ">" ? 1 : (t == ">>" ? 2 : (t == ">>>" ? 3 : 0));
+            if t == "<" { open++; marks += j }
+            else if close > 0 {
+                if sps[j].off != sps[j - 1].end { break }
+                open -= close;
+                marks += -j;
+                if open <= 0 { break }
+            }
+            else if k == scan.K_operator && !(t in ["|", "?", "->", "=>", "=", "."]) || t == ";" || k == scan.K_keyword { break }
+        }
+        if open != 0 || len(marks) < 2 { continue }
+        for m in marks { if m > 0 { out[m] = 1 } else { out[-m] = 2 } }
+    }
+    out
 }
 
 // Join, then tidy: no trailing spaces on a line, and exactly one final newline.

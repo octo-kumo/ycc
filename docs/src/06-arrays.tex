@@ -286,6 +286,8 @@ call & returns & meaning \\
 \ic{a.unshift(x)}     & \ic{long} & prepend \ic{x}; the new length \\
 \ic{a.insert(i, x)}   & \ic{void} & insert \ic{x} at index \ic{i} \\
 \ic{a.sort(f)}        & \ic{[T]} & sort in place by \ic{f} \\
+\ic{a.fill(x)}        & \ic{[T]} & store \ic{x} in every element; \ic{a} itself \\
+\ic{a.fill(f)}        & \ic{[T]} & store \ic{f(idx)} in each element; \ic{a} itself \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -296,6 +298,10 @@ in place and allocates nothing. \ic{shift}, \ic{pop} and \ic{push} take
 constant time (amortized for \ic{push}), so an array serves as a queue, and one
 of steady length does not grow. \ic{remove} and \ic{insert} move the elements
 after \ic{i}.
+
+\ic{fill} stores one value, so for elements that are arrays, maps or records
+write a function, which makes a new one each time:
+\ic{rows.fill(i => [i, 0])}.
 
 A sort comparator or a predicate is an ordinary closure with the
 element (and, where it wants it, the index) as its parameters:
@@ -326,7 +332,7 @@ A length-changing method (\ic{pop}, \ic{shift}, \ic{remove}, \ic{push},
 \ic{unshift}, \ic{insert}) on a fixed \ic{[T; N]} is rejected like
 \ic{+=} is, because the length is part of its type
 (``cannot resize fixed array \ic{[long; 3]} with \ic{'.pop'}''); the
-read-only methods and \ic{sort}, which keeps the length, are fine.
+read-only methods, \ic{sort} and \ic{fill}, which keep the length, are fine.
 Filtering a fixed array returns a new growable \ic{[T]}. Its length
 depends on how many elements pass the predicate.
 

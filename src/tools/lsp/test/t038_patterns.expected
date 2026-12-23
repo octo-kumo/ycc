@@ -1,0 +1,21 @@
+a.x: { x: long } from {"line":2,"character":5
+b.x: { x: long } from {"line":2,"character":16
+q.x: { x: long } from {"line":3,"character":6
+one: long from {"line":4,"character":5
+two: str from {"line":4,"character":10
+left: long from {"line":6,"character":6
+right: float from {"line":6,"character":17
+there: long from {"line":8,"character":9
+Color 10
+Red 22
+Green 22
+Blue 22
+Vec 23
++ 6
+- 12
+one 13
+two 13
+left 13
+right 13
+there 13
+v 13

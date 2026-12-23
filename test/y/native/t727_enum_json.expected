@@ -1,0 +1,16 @@
+{"name":"a","color":"Red","alt":"Blue","all":["Green","Red"]}
+{name: a, color: Red, alt: Blue, all: [Green, Red]}
+$.color: expected "Red", "Green" or "Blue"
+$.alt: expected Color?
+$.alt: expected Color?
+[{"Eof":{"line":3}},{"Id":{"line":2,"name":"x"}},{"Num":{"line":1,"v":7,"c":"Green"}},{"Neg":{"line":1,"v":-3,"s":"a\"b","ch":120,"ok":true}}]
+[Eof {line: 3}, Id {line: 2, name: x}, Num {line: 1, v: 7, c: Green}, Neg {line: 1, v: -3, s: a"b, ch: 120, ok: true}]
+[Num {line: 1, v: 7, c: Green}, Neg {line: 1, v: -3, s: a"b, ch: 120, ok: true}, Id {line: 1, name: q}, Num {line: 1, v: 1, c: Blue}]
+$[0]: expected "Eof", {"Id": ...}, "Num" or "Neg"
+$[0].Id.name: expected str
+$[0]: expected "Eof", {"Id": ...}, "Num" or "Neg"
+$[0].Id: expected { line: long, name: str }
+{"Red":1,"Blue":2}
+{Red: 1, Blue: 2}
+{path: $.Pink, expected: a key "Red", "Green" or "Blue"}
+"Red"{"Eof":{"line":1}}"Green"

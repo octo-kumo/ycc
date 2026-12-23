@@ -6,7 +6,7 @@
 - On Linux start `ycc lsp` over stdio. Use `--root DIR`, `-W` for extra warnings and `--std=source` for local std changes. For VS Code install the release's `y-lang.vsix`. Set `y.lsp.serverPath` to the compiler executable if it is outside PATH.
 - The server accepts incremental UTF-16 edits. Workspace symbols include unopened Y files. Find References and Rename Symbol follow imports and use open buffers. Rename supports variables, parameters, functions and receiver methods. Review edits before applying them, especially around generated code.
 - Diagnostics read `gc`, `harden` and `src` under `[package]` and the `[defines]` table from the nearest `y.toml`. VS Code reports saved manifest changes to the server. Use matching flags for standalone `ycc check file.y` and `ycc run file.y`.
-- Completion and hover show builtin signatures and short descriptions, including `range` and the prelude function `readline`. Semantic colors overlay TextMate syntax inside f-string expressions. Inlay hints show inferred types and parameter names for literal arguments. Quick Fix can discard an unused binding or remove an unused import. Refactor can insert an inferred type.
+- Completion and hover show builtin signatures and short descriptions, including `range`, `type(T)` and the prelude function `readline`. Hover also shows inferred `noalloc` promises on functions. Semantic colors overlay TextMate syntax inside f-string expressions. Inlay hints show inferred types, inferred `noalloc` promises, and parameter names for literal arguments. Quick Fix can discard an unused binding or remove an unused import. Refactor can insert an inferred type or `noalloc`.
 
 ## Modules and builds
 
@@ -58,6 +58,7 @@ println(counts) // [2, 1]
 ```
 
 - A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. Copy retained data there, including nested references. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains state until exit. Close OS resources in every mode.
+- Mark hot or real-time functions `noalloc` (`def mix(buf: [float]) noalloc -> void { ... }`) to forbid every allocation in every `--gc` mode: heap literals, strings, slices, `some`, capturing closures, `region { ... }`, array growth (`+=`, `*=`, `push`, `prepend`, `unshift`, `insert`), `spawn`, unaudited `ndef`, and calls through non-`noalloc` function values. In-place array writes (`a[i] = v`, `pop`, `shift`, 1-arg `remove`, `index`, `foreach`/`all`/`some`/`reduce`/`sort` with `noalloc` callbacks), traps and `exit` are allowed. `ycc --dump=lifetime` shows inferred promises.
 - `clock_us()` monotonic intervals, `time_us()` epoch, `sleep(ms)`. Measure `heap_used()` deltas, `memstat.report()` for details.
 
 ## Concurrency
@@ -76,6 +77,18 @@ println(join t)
 - Prefer [struct](data.md) for binary I/O. Use `type Header = packed { size: u32be, flags: u8 };` for inline wire layout in declaration order. `sizeof(Header)`, `offsetof(Header, flags)`. `type Flags = bits u8 { ready, mode: 3, _: 4 };` starts at low bit. Avoid managed references in packed memory.
 - `let p = &a[i];` gives `*T`, `*p` reads, `*p = v;` writes, `p + 1` steps one element. Never retain pointers across storage moves or return addresses of locals. Prefer checked std functions. `--no-raw` rejects direct raw operations, assembly declarations and meta in project code.
 - Meta runs Y at compile time. `const MODE = #{ ycc_quote(ycc_define("MODE") ?? "dev") }#;` uses `-D MODE=prod`. Result becomes source text, so quote strings. Keep outside def/type bodies in a declarations-only module. Top-level effects also run during generation. Inspect with `ycc --emit=source main.y`, disable with `--no-meta`.
+- Write generated code as a quote, `${ code }$`, a `str` holding the code. `#{ expr }#` inside inserts text: `${ def get_#{name}#() -> #{type}# { #{value}# } }$`. Inside a literal of the quote the text is escaped, so `"#{name}#"` needs no `ycc_quote`. Inserts take strings, numbers, bools and enum cases; `join` arrays first. Quotes work in ordinary functions too.
+- `type(Config)` describes a type: `.name`, `.kind` ("record", "enum", "array", "int", ...), `.fields` (`name`, `type`, `optional`), `.cases` (`name`, `fields`) and `.of` (element types). A declared type nested inside has only its name and kind. `import reflect;` names the results, as in `def printer(t: reflect.Type) -> str`.
+
+```y
+import reflect;
+type Config = { host: str, port: long };
+def printer(t: reflect.Type) -> str {
+    let body = join(t.fields.map(f => ${ out += "#{f.name}#=" + v.#{f.name}# as str + ";"; }$), " ");
+    ${ def show(v: #{t.name}#) -> str { let out = ""; #{body}# out } }$
+}
+#{ printer(type(Config)) }#
+```
 
 ## Native hardening
 

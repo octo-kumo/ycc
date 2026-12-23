@@ -38,6 +38,7 @@ def sp(off: long, end: long, kind: long, line: long, col: long) -> Span {
 
 def is_keyword(w: str) -> bool { lexer.lex_reserved(w) }
 def is_contextual(w: str) -> bool { lexer.lex_contextual(w) }
+def is_promise(w: str) -> bool { lexer.lex_promise(w) }
 
 // The span kind of one lexer token; K_none for one with no span (eof).
 def kind_of(src: str, tk: Tok) -> long {
@@ -86,6 +87,42 @@ def conversion_word(src: str, spans: [Span], toks: [Tok], i: long) -> bool {
     if (next >= len(toks)) { return false; };
     let t = toks[next];
     t.t == K.id || (t.t == K.op && t.v == "*") || (t.t == K.punct && (t.v == "(" || t.v == "[" || t.v == "{"))
+}
+
+// Scanning keeps an f-string or a quote as one span, for formatting and scope
+// indexing. This adds the spans of the expressions inside, after its own. The
+// lexer separates format specs, doubled braces and a quote's own code.
+def field_spans(text: str, spans: [Span]) -> [Span] {
+    let out: [Span] = [];
+    let start = 0;
+    for i in 0..len(spans) {
+        let s = spans[i];
+        if s.kind != K_fstring { continue }
+        out += spans[start:i + 1];
+        start = i + 1;
+        let quote = text[s.off] == '$';
+        let fields = quote ? lexer.quote_walk(text, s.off).fields : lexer.fstr_walk(text, s.off + 1).fields;
+        let line = s.line;
+        let col = s.col;
+        let at = s.off;
+        let j = 0;
+        while j < len(fields) {
+            let lo = fields[j];
+            while at < lo {
+                if text[at] == '\n' { line++; col = 1 } else { col++ }
+                at++
+            }
+            let expr = text[lo:fields[j + 1]];
+            for token in self(expr, scan(expr)) {
+                out += { ...token, off: lo + token.off, end: lo + token.end,
+                    line: line + token.line - 1, col: token.line == 1 ? col + token.col - 1 : token.col }
+            }
+            j += quote ? 3 : 4
+        }
+    }
+    if start == 0 { return spans }
+    out += spans[start:];
+    out
 }
 
 def scan_full(src: str) -> { spans: [Span], bad: [Span] } {
@@ -225,5 +262,5 @@ def repair(src: str) -> { text: str, bad: [Span] } {
 }
 
 export { Span, K_none, K_comment, K_string, K_bstring, K_char, K_fstring, K_number, K_ident, K_keyword,
-    K_contextual, K_operator, K_punct, K_error, scan, rescan, common_prefix, scan_full, repair, kind_name, line_starts, off_at,
-    is_keyword, is_contextual, scan_import, sp };
+    K_contextual, K_operator, K_punct, K_error, scan, rescan, common_prefix, scan_full, field_spans, repair, kind_name, line_starts, off_at,
+    is_keyword, is_contextual, is_promise, scan_import, sp };

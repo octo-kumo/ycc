@@ -16,6 +16,7 @@ import scope from "./scope.y";
 import nav from "./nav.y";
 import strm from "./strm.y";
 import arrays from "./array_help.y";
+import enums from "./enum_help.y";
 import builtinhelp from "./builtin_help.y";
 import xref from "./xref.y";
 import argbind from "../arguments.y";
@@ -1111,6 +1112,20 @@ def name_in_list(xs: [str], n: str) -> bool {
 // comment above it. Markdown, because that is what the protocol asks for and
 // what an editor renders -- a fenced code block for the signature so the
 // parentheses and the colon survive, and the doc comment as prose beneath.
+def detail_with_promises(detail: str, eff: long) -> str {
+    let pw = parser.promise_words(eff);
+    if (pw == "") { return detail; };
+    let add: [str] = [];
+    for word in pw.split(" ") {
+        if (!detail.contains(" " + word)) { add += word; };
+    };
+    if (len(add) == 0) { return detail; };
+    let words = join(add, " ");
+    let arrow = index_of(detail, " -> ");
+    if (arrow >= 0) { detail[0:arrow] + " " + words + detail[arrow:] }
+    else { detail + " " + words }
+};
+
 def hover_text(dcl: IdxDecl) -> str {
     let sig = dcl.name;
     if (dcl.detail != "") { sig = sig + dcl.detail; };
@@ -1215,6 +1230,13 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
             if let some(m) = arrays.array_member(receiver, w.name) {
                 return hover_msg(id, w, "```y\n" + m.signature + "\n```\n\n" + m.doc)
             }
+            let known = receiver.k != K.tnone && receiver.k != K.tunk;
+            let owner = known ? none_type() : enum_object(st, gd!, w.off);
+            for m in (known ? enums.enum_values(receiver) : enums.enum_statics(owner)) {
+                if m.name != w.name || m.doc == "" { continue }
+                let shown = m.method ? m.detail : (m.doc.starts_with("A case") ? tstr(owner) + "." : "") + m.name + (m.detail.starts_with("{") ? " " + m.detail : m.doc.starts_with("A case") ? "" : ": " + m.detail);
+                return hover_msg(id, w, "```y\n" + shown + "\n```\n\n" + m.doc)
+            }
         }
         // A receiver declaration or callable field can have the same
         // spelling as a string intrinsic. A typed callee takes precedence.
@@ -1245,7 +1267,7 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
         };
         let ty = "";
         if (is_some(gd)) { ty = inferred_at(st, gd !, w.line, w.ch); };
-        if found == none && !after_dot(u.text, w.off) {
+        if found == none && !after_dot(u.text, w.off) && (w.name != "type" || (w.off + 4 < len(u.text) && u.text[w.off + 4] == '(')) {
             let info = builtinhelp.builtin_help(w.name);
             if info.signature != "" {
                 let inferred = if ty != "" && info.signature.ends_with("-> T") { "```y\n" + ty + "\n```\n\n" } else { "" };
@@ -1263,7 +1285,17 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
             let body = ty;
             if (is_some(found)) {
                 let wh: Where = found !;
-                let sig = hover_text(wh.dcl);
+                let hdcl = wh.dcl;
+                if ((hdcl.kind == scope.D_DEF || hdcl.kind == scope.D_METHOD) && is_some(gd)) {
+                    let pr = xref_of(st, gd !);
+                    if (pr != none) {
+                        let sl = if (hdcl.file == (gd !).path) { xref.indexed_line(pr!.mine, hdcl.line + 1) }
+                            else { pr!.lines[hdcl.name] ?? 0 };
+                        let eff = pr!.promises[sl] ?? 0;
+                        if (eff != 0) { hdcl = { ...hdcl, detail: detail_with_promises(hdcl.detail, eff) }; };
+                    };
+                };
+                let sig = hover_text(hdcl);
                 // The type line is for what the declaration does NOT already say: a
                 // `let` has no annotation, a record field has no declaration at all,
                 // a literal has neither. A def or a parameter's declaration IS its
@@ -1360,6 +1392,12 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
             // already the object's own start, so a fallback would reach past it.
             let obj = type_of_object(st, d, at.line, ocol, ooff);
             let otype = obj.k;
+            // The name of an enum, or a value of one.
+            let owner = otype == K.tnone || otype == K.tunk ? enum_object(st, d, ooff) : none_type();
+            for m in (owner.k != K.tnone ? enums.enum_statics(owner) : enums.enum_values(obj)) {
+                if m.name.starts_with(prefix) { items += enum_item(m) }
+            }
+            if owner.k != K.tnone { members_done = true }
             if (otype != K.tnone && otype != K.tunk) {
                 let indexed = xref_of(st, d);
                 if (indexed != none) {
@@ -1444,14 +1482,21 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 foreach (m in strm.matching(prefix)) { items += method_item(m, strm.sig(m)); };
             };
         } else {
+            // In a pattern, the cases of the value's enum come without its name.
+            let subject = enums.pattern_subject(d.text, sps, word_start);
+            if subject > 0 {
+                for m in enums.enum_cases(enums.enum_of(value_before(st, d, subject))) {
+                    if m.name.starts_with(prefix) { items += enum_item(m) }
+                }
+            }
             let idx = doc_scope(d);
             let here = nav.with_prefix(nav.visible(idx, at.line, at.character), prefix);
             foreach (dcl in here) { items += completion_item(dcl); };
             // The builtins come from the compiler's own list (native.intrinsic_names),
             // not from a copy here, so a builtin added to the compiler appears here
             // without anything being updated on this side.
-            // readline is linked on demand, so it has no symbol yet at "rea".
-            let bnames = intrinsic_names() + "readline";
+            // readline and type(T) are linked on demand: no symbol yet at "rea".
+            let bnames = intrinsic_names() + "readline" + "type";
             foreach (b in bnames) {
                 // Three of the list's entries are the compiler's own halves rather
                 // than names a person writes: `opt$test`/`opt$val` back the option
@@ -1509,6 +1554,24 @@ def type_of_object(st: State, d: Doc, line: long, ocol: long, off: long) -> Type
         if (out.k == K.tunk) { out = none_type(); };
     };
     out
+}
+
+// The enum named before the dot at `off`: `Color.`, `C.` for `type C = Color`,
+// or `shapes.Color.`.
+def enum_object(st: State, d: Doc, off: long) -> Type {
+    if xref_of(st, d) == none { return none_type() }
+    let hit = object_hit(d.text, doc_spans(d), off);
+    if hit == none { return none_type() }
+    enums.enum_type(hit!.name)
+}
+
+// The type of the value that ends just before `off`: a name or a field.
+def value_before(st: State, d: Doc, off: long) -> Type {
+    let hit = object_hit(d.text, doc_spans(d), off);
+    if hit == none { return none_type() }
+    let dot = before_dot_col(d.text, hit!.line, hit!.ch);
+    if dot < 0 { return type_of_object(st, d, hit!.line, hit!.ch, off) }
+    type_at(st, d, hit!.line, dot)
 }
 
 def type_at_decl(st: State, d: Doc, off: long) -> Type {
@@ -1857,6 +1920,15 @@ def field_item(name: str, detail: str) -> json.Val {
     let te = json.obj();
     te["newText"] = json.str(name);
     o["textEdit"] = json.object(te);
+    json.object(o)
+}
+
+// A case, or what an enum or its value offers.
+def enum_item(m: EnumMember) -> json.Val {
+    if m.method { return method_item(m.name, m.detail, m.doc) }
+    let o = members_of(field_item(m.name, m.detail));
+    if m.doc != "" { o["documentation"] = json.str(m.doc) }
+    if m.doc.starts_with("A case") { o["kind"] = json.num(20) }
     json.object(o)
 }
 

@@ -20,10 +20,11 @@ const L_LOOP = 64; // repeated within one invocation, rather than recursion
 // what that callback does. Whoever calls it does, and counts the callback as its own call.
 const L_CALLS = 128;
 const L_EACH = 256;
+const L_RAW_ALLOC = 512; // strict allocation: never cleared by region/own/process
 const L_BAD = 60;
-type LifeFn = { name: str, bits: long, body: bool, params: [str] };
+type LifeFn = { name: str, bits: long, body: bool, params: [str], eff: long, line: long, col: long };
 type LifeCall = { name: str, args: [Node] };
-type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, heap: bool, process: bool, line: long, col: long, what: str, seen: long };
+type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, heap: bool, process: bool, noalloc: bool, line: long, col: long, what: str, seen: long };
 // LifeUse.seen, for the callbacks an imported function calls: this call's arguments were
 // counted, or nobody saw what it was given.
 const SEEN = 1;
@@ -35,14 +36,14 @@ let life_init = 0;
 // Audited runtime assembly primitives. All other ndefs require a proof the
 // source checker cannot obtain from a signature alone.
 def life_asm_bits(label: str) -> long {
-    if (label == "y_bytes_zero") { L_ALLOC }
-    else if label.starts_with("y_own_") { 0 } // the caller frees what they return
-    else if label == "y_bigint_abs" { L_ALLOC }
+    if (label == "y_bytes_zero") { L_ALLOC | L_RAW_ALLOC }
+    else if label.starts_with("y_own_") { L_RAW_ALLOC } // the caller frees what they return, but it still allocates
+    else if label == "y_bigint_abs" { L_ALLOC | L_RAW_ALLOC }
     else if escape.numeric_runtime(label) || label in ["y_bigint_min", "y_bigint_max", "y_bigint_clamp"] { 0 }
     else if (label in ["y_os_space", "y_host_machine", "y_copy_fwd", "y_to_int", "y_fbits", "y_bitsf", "y_sqrt", "y_int_trap", "y_len_stop",
         "y_sum", "y_dot", "y_scale", "y_axpy", "y_min_of", "y_max_of", "y_exp", "y_log", "y_sin", "y_cos", "y_pow",
         "y_mem_gc_all", "y_mem_gc_live", "y_mem_gc_last"]) { 0 }
-    else { L_UNKNOWN }
+    else { L_UNKNOWN | L_RAW_ALLOC }
 };
 
 def life_type(st: LifeSt, node: Node) -> Type { types.unfold(facts.checked_type(st.cu, node)) };
@@ -53,7 +54,7 @@ def life_ref(t: Type) -> bool {
 };
 
 def life_use(st: LifeSt, node: Node, name: str, bits: long, what: str) -> void {
-    st.uses += { from: st.cur, name: name, bits: bits, repeat: st.loops > 0, region: st.regions > 0, heap: st.heap, process: st.process, line: node.line, col: node.col, what: what, seen: 0 };
+    st.uses += { from: st.cur, name: name, bits: bits, repeat: st.loops > 0, region: st.regions > 0, heap: st.heap, process: st.process, noalloc: false, line: node.line, col: node.col, what: what, seen: 0 };
 };
 
 // Strings own.y gave an owner, by expression: freed by it, or held as long as
@@ -62,7 +63,12 @@ let life_owned: {long => bool} = {};
 def life_own(owned: {long => bool}) -> void { life_owned = owned }
 
 def life_alloc(st: LifeSt, node: Node, what: str) -> void {
-    if len(life_owned) == 0 || !(node.eid in life_owned) { life_use(st, node, "", L_ALLOC, what) }
+    if len(life_owned) == 0 || !(node.eid in life_owned) { life_use(st, node, "", L_ALLOC | L_RAW_ALLOC, what) }
+    else { life_use(st, node, "", L_RAW_ALLOC, what) }
+};
+
+def life_raw_alloc(st: LifeSt, node: Node, what: str) -> void {
+    life_use(st, node, "", L_RAW_ALLOC, what)
 };
 
 def life_cell(st: LifeSt, node: Node, name: str) -> void {
@@ -79,7 +85,11 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     for pi in 0..len(func.params) {
         params += if (types.unfold(func.ptypes[pi]).k == K.tfunc) { func.params[pi] } else { "" };
     };
-    st.fns += { name: name, bits: if (len(func.label) > 0) { life_asm_bits(func.label) } else { 0 }, body: len(func.label) == 0, params: params };
+    let init_bits = if (len(func.label) > 0) {
+        let ab = life_asm_bits(func.label);
+        if ((func.eff & parser.P_NOALLOC) != 0) { ab & ~L_RAW_ALLOC } else { ab }
+    } else { 0 };
+    st.fns += { name: name, bits: init_bits, body: len(func.label) == 0, params: params, eff: func.eff, line: func.line, col: func.col };
     if (len(name) > 0) { parser.nameix_put(st.ix, name, fi); };
     let cur = st.cur;
     let loops = st.loops;
@@ -111,7 +121,12 @@ def life_callback(st: LifeSt, arg: Node, at: Node, repeated: bool) -> void {
     let old = st.loops;
     if (repeated) { st.loops = old + 1; };
     let name = if (arg.k == K.func) { life_lambda(arg) } else if (arg.k == K.id) { let l = arg as Leaf; l.v } else { "" };
-    life_use(st, at, name, if (len(name) == 0) { L_UNKNOWN } else { 0 }, "this callback");
+    let ct = life_type(st, arg);
+    let noalloc_cb = ct.k == K.tfunc && ((ct as TFunc).eff & parser.P_NOALLOC) != 0;
+    let is_direct = arg.k == K.func || (arg.k == K.id && types.bind_kind(name) == "func");
+    let raw = if (!noalloc_cb && !is_direct) { L_RAW_ALLOC } else { 0 };
+    life_use(st, at, name, (if (len(name) == 0) { L_UNKNOWN } else { 0 }) | raw, "this callback");
+    if (noalloc_cb) { st.uses[len(st.uses) - 1].noalloc = true; };
     st.loops = old;
 };
 
@@ -121,7 +136,7 @@ def life_callback_args(st: LifeSt, arg: Node, actual: [Type], at: Node) -> void 
     let ft = life_type(st, arg);
     if (arg.k == K.func) {
         let f = arg as Func;
-        ft = { k: K.tfunc, args: f.ptypes, ret: f.ret };
+        ft = { k: K.tfunc, args: f.ptypes, ret: f.ret, eff: f.eff };
     };
     if (ft.k == K.tfunc) {
         let f = ft as TFunc;
@@ -188,7 +203,8 @@ def life_walk(st: LifeSt, node: Node) -> void {
     } else if k == K.opassign && escape.extend_slice(node as OpAssign) {
         let a = node as OpAssign;
         self(st, a.tgt);
-        node_each_child(a.v, (child: Node) => life_walk(st, child))
+        node_each_child(a.v, (child: Node) => life_walk(st, child));
+        life_raw_alloc(st, node, "this array append");
     } else if (k == K.kw_while) {
         let w = node as While;
         life_loop(st, [w.cond, w.body], node, "");
@@ -213,12 +229,13 @@ def life_walk(st: LifeSt, node: Node) -> void {
             if k == K.assign && life_type(st, (node as Assign).v).k == K.tfunc { st.given += written }
         }
         node_each_child(node, (child: Node) => life_walk(st, child));
+        if types.is_unit_lit(st.cu, node) { return }
         if (k == K.array || k == K.arrrep || k == K.rec || k == K.map || k == K.bstr || k == K.bignum || k == K.slice) {
             life_alloc(st, node, "this allocation");
         } else if (k == K.cast || k == K.convert) {
             let conv = node as Narrow;
             if (escape.conversion_alloc(conv)) { life_alloc(st, node, "this conversion"); };
-        } else if (k == K.bin || k == K.un || k == K.narrow) {
+        } else if (k == K.bin || k == K.un) {
             if (k == K.un) {
                 let u = node as Un;
                 if (u.op == "try" || u.op == "defer") { return; };
@@ -236,8 +253,10 @@ def life_walk(st: LifeSt, node: Node) -> void {
             let a = node as OpAssign;
             let t = life_type(st, a.tgt);
             // Array buffers double their capacity: all obsolete buffers
-            // together are bounded by the live capacity. They need no GC.
-            if (life_ref(t) && t.k != K.tarr && t.k != K.tarrfix) { life_alloc(st, node, "this growing or copying assignment"); };
+            // together are bounded by the live capacity. They need no GC,
+            // but still allocate for strict noalloc.
+            if (t.k == K.tarr || t.k == K.tarrfix) { life_raw_alloc(st, node, "this array append"); }
+            else if (life_ref(t)) { life_alloc(st, node, "this growing or copying assignment"); };
         } else if (k == K.idxassign) {
             let a = node as IdxAssign;
             if (life_type(st, a.arr).k == K.tmap) { life_alloc(st, node, "this map insertion"); };
@@ -248,7 +267,11 @@ def life_walk(st: LifeSt, node: Node) -> void {
             if (life_type(st, node).k == K.tfunc) {
                 let l = node as Leaf;
                 st.values += l.v;
-                life_alloc(st, node, "this function value");
+                if (types.bind_kind(l.v) == "func") {
+                    life_alloc(st, node, "this function value");
+                } else if (len(life_owned) == 0 || !(node.eid in life_owned)) {
+                    life_use(st, node, "", L_ALLOC, "this function value");
+                };
             };
         };
     };
@@ -258,6 +281,7 @@ def life_call(st: LifeSt, c: Call) -> void {
     let callee = c.callee;
     let name = if (callee.k == K.id) { let l = callee as Leaf; l.v } else { "" };
     if (name == "region$" || name == "region$auto" || name == "heap$") {
+        if (name == "region$") { life_raw_alloc(st, c, "this region block"); };
         let regions = st.regions;
         let heap = st.heap;
         let process = st.process;
@@ -290,7 +314,13 @@ def life_call(st: LifeSt, c: Call) -> void {
                 life_alloc(st, c, "the string method '" + d.key + "'");
             };
         } else if (t.k == K.tarr || t.k == K.tarrfix) {
-            if (d.key != "pop" && d.key != "shift" && d.key != "remove" && d.key != "push" && d.key != "unshift" && d.key != "insert") { life_alloc(st, c, "the array method '" + d.key + "'"); };
+            let in_place = d.key in ["pop", "shift", "remove", "index", "foreach", "all", "some", "reduce", "sort"];
+            let grows = d.key in ["push", "unshift", "insert"];
+            if (grows) { life_raw_alloc(st, c, "the array method '" + d.key + "'"); }
+            else if (!in_place) { life_alloc(st, c, "the array method '" + d.key + "'"); }
+            else if (d.key != "pop" && d.key != "shift" && d.key != "remove") {
+                if (len(life_owned) == 0 || !(c.eid in life_owned)) { life_use(st, c, "", L_ALLOC, "the array method '" + d.key + "'"); };
+            };
             if (d.key == "remove" && len(c.args) == 2) { life_alloc(st, c, "this removed array"); };
             // Callbacks can run once per element, even if the result is scalar.
             foreach (a in c.args) {
@@ -303,28 +333,38 @@ def life_call(st: LifeSt, c: Call) -> void {
                     life_callback_args(st, a, actual, c);
                 };
             };
-        } else { life_use(st, c, "", L_UNKNOWN, "this indirect call"); };
+        } else {
+            let ct = life_type(st, callee);
+            let ok = ct.k == K.tfunc && ((ct as TFunc).eff & parser.P_NOALLOC) != 0;
+            life_use(st, c, "", if (ok) { L_UNKNOWN } else { L_UNKNOWN | L_RAW_ALLOC }, "this call through a function value");
+            if (ok) { st.uses[len(st.uses) - 1].noalloc = true; };
+        };
     } else if (callee.k == K.func) {
         life_walk(st, callee);
         life_callback(st, callee, c, false);
     } else if (len(name) == 0) {
         life_walk(st, callee);
-        life_use(st, c, "", L_UNKNOWN, "this indirect call");
+        let ct = life_type(st, callee);
+        let ok = ct.k == K.tfunc && ((ct as TFunc).eff & parser.P_NOALLOC) != 0;
+        life_use(st, c, "", if (ok) { L_UNKNOWN } else { L_UNKNOWN | L_RAW_ALLOC }, "this call through a function value");
+        if (ok) { st.uses[len(st.uses) - 1].noalloc = true; };
     } else if (name == "self") {
         life_use(st, c, st.fns[st.cur].name, 0, "this recursive call");
     } else if (types.bind_kind(name) == "intrinsic" || types.bind_kind(name) == "") {
         if (name == "spawn" || name == "fork") {
-            if (name == "spawn") { life_use(st, c, "", L_THREAD, "this thread"); };
+            if (name == "spawn") { life_use(st, c, "", L_THREAD | L_RAW_ALLOC, "this thread"); };
             foreach (a in c.args) { life_callback(st, a, c, false); };
         }
         else if (name == "lock" || (name == "join" && len(c.args) == 1)) {
             foreach (a in c.args) {
                 if (a.k == K.func || life_type(st, a).k == K.tfunc) { life_callback(st, a, c, false); };
             };
-        } else if (name == "jmp_at") { life_use(st, c, "", L_UNKNOWN, "this indirect jump"); }
+        } else if (name == "jmp_at") { life_use(st, c, "", L_UNKNOWN | L_RAW_ALLOC, "this indirect jump"); }
         else if (name == "os_call" || name == "syscall") {
             // Raw pointers and OS resources have an explicit lifetime API;
             // they are not objects managed by the Y allocator.
+        } else if (name == "push" || name == "prepend") {
+            life_raw_alloc(st, c, "the call to '" + name + "'");
         } else if (name == "mutex" || name == "sem" || name == "input" || name == "readline"
             || name == "#fmt" || name == "some" || name == "range" || name == "keys" || name == "values"
             || name == "bytes" || name == "from_bytes" || name == "join" || name == "split" || name == "chr" || name == "trim"
@@ -337,8 +377,19 @@ def life_call(st: LifeSt, c: Call) -> void {
                     life_alloc(st, c, "this value's formatting");
                 };
             };
-        } else if (life_ref(life_type(st, c)) && name != "unwrap" && name != "opt$val" && name != "argv" && name != "ptr_from" && name != "push" && name != "prepend") {
+        } else if (life_ref(life_type(st, c)) && name != "unwrap" && name != "opt$val" && name != "argv" && name != "ptr_from") {
             life_alloc(st, c, "the call to '" + name + "'");
+        };
+    } else if (types.bind_kind(name) != "func") {
+        // Call through a function value (parameter, local or global): counts as
+        // allocating for noalloc unless its static type promises noalloc.
+        let ct = life_type(st, callee);
+        let ok = ct.k == K.tfunc && ((ct as TFunc).eff & parser.P_NOALLOC) != 0;
+        if (ok) {
+            life_use(st, c, name, 0, "the call to '" + life_disp(name) + "'");
+            st.uses[len(st.uses) - 1].noalloc = true;
+        } else {
+            life_use(st, c, name, L_RAW_ALLOC, "the call to '" + life_disp(name) + "'");
         };
     } else {
         let t = parser.nameix_get(st.ix, name);
@@ -365,7 +416,7 @@ def life_bind_callbacks(st: LifeSt, at: Node) -> void {
         foreach (p in st.fns[fi].params) {
             if (len(p) > 0 && parser.nameix_get(st.ix, p) < 0) {
                 parser.nameix_put(st.ix, p, len(st.fns));
-                st.fns += { name: p, bits: st.closed ? 0 : L_CALLS, body: false, params: [] };
+                st.fns += { name: p, bits: st.closed ? 0 : L_CALLS, body: false, params: [], eff: 0, line: 0, col: 0 };
                 owners += fi;
                 supplied += false;
             };
@@ -401,17 +452,21 @@ def life_bind_callbacks(st: LifeSt, at: Node) -> void {
 };
 
 def life_disp(name: str) -> str {
+    let key = parser.method_key(name);
+    if (key != "") { return key; };
     let p = index_of(name, "$");
     if (p < 0) { name } else { name[:p] }
 };
 
 def life_map(bits: long, u: LifeUse, recursive: bool) -> long {
     let b = bits;
+    let raw = if (u.noalloc) { 0 } else { bits & L_RAW_ALLOC };
+    if (u.noalloc) { b = b & ~L_RAW_ALLOC; };
     if u.seen != 0 {
-        if u.seen == UNSEEN { b |= L_UNKNOWN }
+        if u.seen == UNSEEN { b |= L_UNKNOWN; if (!u.noalloc) { raw = L_RAW_ALLOC; }; }
         b &= ~(L_CALLS | L_EACH)
     }
-    if (u.process) { return b & (L_THREAD | L_UNKNOWN); };
+    if (u.process) { return (b & (L_THREAD | L_UNKNOWN)) | raw; };
     if (u.region) { b = b & ~(L_ALLOC | L_REPEAT | L_LOOP); };
     if (u.heap) {
         if ((b & L_ALLOC) != 0) { b = b | L_HEAP; };
@@ -425,14 +480,14 @@ def life_map(bits: long, u: LifeUse, recursive: bool) -> long {
         if ((b & L_HEAP) != 0) { b = b | L_HREPEAT; };
         if (b & L_CALLS) != 0 { b |= L_EACH }
     };
-    b
+    b | raw
 };
 
 // An old pack must never silently make an unknown call safe.
 // The first six fields remain escape.y's format.
 def life_decode(s: str) -> long {
     let p = split(s, "\t");
-    if (len(p) >= 9 && p[6] == escape.FX_VERSION) { life_num(p[7]) } else { L_UNKNOWN }
+    if (len(p) >= 9 && p[6] == escape.FX_VERSION) { life_num(p[7]) } else { L_UNKNOWN | L_RAW_ALLOC }
 };
 
 def life_decode_init(s: str) -> long {
@@ -462,7 +517,7 @@ def life_witness(st: LifeSt, graph: LifeGraph, target: long, mask: long) -> str 
     while (index < len(queue)) {
         let step = queue[index];
         index++;
-        let key = step.fn * 128 + step.mask;
+        let key = step.fn * 2048 + step.mask;
         if (key in seen) { continue; };
         seen += key;
         let depth = step.path.count(" → ");
@@ -482,11 +537,12 @@ def life_witness(st: LifeSt, graph: LifeGraph, target: long, mask: long) -> str 
         foreach (i in graph.edges[step.fn]) {
             let u = st.uses[i];
             let t = graph.targets[i];
-            let bits = if (t >= 0) { st.fns[t].bits } else if (u.name != "") { L_UNKNOWN } else { u.bits };
+            let bits = if (t >= 0) { st.fns[t].bits | u.bits } else if (u.name != "") { L_UNKNOWN | L_RAW_ALLOC | u.bits } else { u.bits };
             let next = life_inputs(u, graph.cyc[u.from], step.mask) & bits;
             if (next == 0) { continue; };
-            let label = if (u.name != "") { life_disp(u.name) } else if (u.bits == L_THREAD) { "spawn" } else { u.what };
-            if (t >= 0 && (st.fns[t].body || (t > 0 && t <= len(graph.imported)))) {
+            let direct_raw = (step.mask & L_RAW_ALLOC) != 0 && (u.bits & L_RAW_ALLOC) != 0;
+            let label = if (!direct_raw && u.name != "") { life_disp(u.name) } else if ((u.bits & L_THREAD) != 0) { "spawn" } else { u.what };
+            if (!direct_raw && t >= 0 && (st.fns[t].body || (t > 0 && t <= len(graph.imported)))) {
                 queue += { fn: t, mask: next, path: step.path + label + " → " };
             } else {
                 best = step.path + label + " at " + origin_at(graph.origin, u.line, false) + ":" + u.col as str;
@@ -499,7 +555,7 @@ def life_witness(st: LifeSt, graph: LifeGraph, target: long, mask: long) -> str 
 };
 
 def life_cause(st: LifeSt, graph: LifeGraph, root: LifeUse, target: long, bad: long) -> str {
-    if (target < 0) { return if (root.bits == L_THREAD) { "spawn" } else { root.what }; };
+    if (target < 0) { return if ((root.bits & L_THREAD) != 0) { "spawn" } else { root.what }; };
     let path = life_disp(root.name);
     let more = life_witness(st, graph, target, life_inputs(root, false, bad));
     // A function literal has no name to start the path with.
@@ -509,7 +565,7 @@ def life_cause(st: LifeSt, graph: LifeGraph, root: LifeUse, target: long, bad: l
 def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
     let result = 0;
     let bit = 1;
-    while (bit <= L_UNKNOWN) {
+    while (bit <= L_RAW_ALLOC) {
         if ((life_map(bit, u, recursive) & mask) != 0) { result = result | bit; };
         bit *= 2;
     };
@@ -517,13 +573,13 @@ def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
 };
 
 def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
-    let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [] }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, given: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
+    let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [], eff: 0, line: 0, col: 0 }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, given: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
     st.imports = len(names);
     life_init = 0;
     foreach (summary in import_inits) { life_init = life_init | life_decode_init(summary); };
     for i in 0..len(names) {
         parser.nameix_put(st.ix, names[i], len(st.fns));
-        st.fns += { name: names[i], bits: life_decode(fx[i]), body: false, params: [] };
+        st.fns += { name: names[i], bits: life_decode(fx[i]), body: false, params: [], eff: 0, line: 0, col: 0 };
         life_init = life_init | life_decode_init(fx[i]);
     };
     life_list(st, stmts);
@@ -576,8 +632,10 @@ def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], f
     for i in 0..len(st.uses) {
         let u = st.uses[i];
         if (targets[i] < 0) {
-            let b = if (len(u.name) > 0) { L_UNKNOWN } else { u.bits };
+            let b = if (len(u.name) > 0) { L_UNKNOWN | L_RAW_ALLOC } else { u.bits };
             st.fns[u.from].bits = st.fns[u.from].bits | life_map(b, u, cyc[u.from]);
+        } else if (u.bits != 0) {
+            st.fns[u.from].bits = st.fns[u.from].bits | life_map(u.bits, u, cyc[u.from]);
         };
     };
     let qi = 0;
@@ -618,6 +676,51 @@ def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], f
             errors += err_at("lifetime: cannot prove reclamation for an imported initializer (rebuild old packs); compile without --gc=never", 1, 1, "Y103");
         };
     };
+    // Verify declared function promises (e.g. `noalloc`), in every --gc mode.
+    for fi in 1..len(st.fns) {
+        let f = st.fns[fi];
+        if (!f.body || (f.eff & parser.P_NOALLOC) == 0) { continue; };
+        if ((f.bits & L_RAW_ALLOC) == 0) { continue; };
+        let who = if (f.name.starts_with("$life$")) { "this function" } else { "'" + life_disp(f.name) + "'" };
+        let reported = false;
+        foreach (ei in edges[fi]) {
+            let u = st.uses[ei];
+            let t = targets[ei];
+            if (t == fi && (u.bits & L_RAW_ALLOC) == 0) { continue; };
+            let u_bits = if (t >= 0) { st.fns[t].bits | u.bits } else if (len(u.name) > 0) { L_UNKNOWN | L_RAW_ALLOC | u.bits } else { u.bits };
+            if ((life_map(u_bits, u, cyc[fi]) & L_RAW_ALLOC) == 0) { continue; };
+            let msg = "";
+            if ((u.bits & L_RAW_ALLOC) == 0 && len(u.name) > 0) {
+                msg = who + " is noalloc, but calls '" + life_disp(u.name) + "', which allocates";
+                if (t >= 0) {
+                    let more = life_witness(st, graph, t, L_RAW_ALLOC);
+                    if (more != "") { msg += "\n  " + life_disp(u.name) + " → " + more; };
+                };
+            } else if ((u.bits & L_RAW_ALLOC) != 0 && len(u.name) > 0) {
+                msg = who + " is noalloc, but calls through '" + life_disp(u.name) + "', whose type is not noalloc";
+            } else {
+                msg = who + " is noalloc, but allocates (" + u.what + ")";
+            };
+            errors += err_at(msg, u.line, u.col, "Y103");
+            reported = true;
+            break;
+        };
+        if (!reported) {
+            errors += err_at(who + " is noalloc, but allocates", f.line, f.col, "Y103");
+        };
+    };
+    foreach (pc in facts.checked_promises(cu)) {
+        if ((pc.eff & parser.P_NOALLOC) == 0) { continue; };
+        let fi = parser.nameix_get(st.ix, pc.name);
+        if (fi < 0 || (st.fns[fi].bits & L_RAW_ALLOC) != 0) {
+            let msg = "'" + life_disp(pc.name) + "' allocates, so it does not satisfy noalloc";
+            if (fi >= 0) {
+                let more = life_witness(st, graph, fi, L_RAW_ALLOC);
+                if (more != "") { msg += "\n  " + life_disp(pc.name) + " → " + more; };
+            };
+            errors += err_at(msg, pc.line, pc.col, "Y103");
+        };
+    };
     life_init = life_init | st.fns[0].bits;
     life_state = st;
     errors
@@ -625,19 +728,37 @@ def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], f
 
 def life_export(name: str) -> str {
     let i = parser.nameix_get(life_state.ix, name);
-    let bits = if (i >= 0) { life_state.fns[i].bits } else { L_UNKNOWN };
+    let bits = if (i >= 0) { life_state.fns[i].bits } else { L_UNKNOWN | L_RAW_ALLOC };
     let summary = "\t" + escape.FX_VERSION + "\t" + bits as str + "\t" + life_init as str;
     if (i >= 0 && bits != 0 && life_graph != none) {
         let bit = 1;
-        while (bit <= L_UNKNOWN && bit <= bits) {
+        while (bit <= L_RAW_ALLOC && bit <= bits) {
             summary += "\t";
-            if ((bits & bit) != 0) {
+            if ((bits & bit) != 0 && (bit <= L_UNKNOWN || bit == L_RAW_ALLOC)) {
                 summary += life_witness(life_state, life_graph!, i, bit).replace("\t", " ").replace("\n", " ");
             };
             bit *= 2;
         };
     };
     summary
+};
+
+def life_promises(name: str) -> long {
+    let i = parser.nameix_get(life_state.ix, name);
+    if (i < 0) { return 0; };
+    if ((life_state.fns[i].bits & L_RAW_ALLOC) == 0) { parser.P_NOALLOC } else { 0 }
+};
+
+def life_fn_promises() -> [PromiseCheck] {
+    let out: [PromiseCheck] = [];
+    let st = life_state;
+    for i in 1..len(st.fns) {
+        let f = st.fns[i];
+        if (!f.body || f.line <= 0) { continue; };
+        let eff = if ((f.bits & L_RAW_ALLOC) == 0) { parser.P_NOALLOC } else { 0 };
+        if (eff != 0) { out += { name: f.name, eff: eff, line: f.line, col: f.col }; };
+    };
+    out
 };
 
 // Includes imported initializers and the transitive effects of the entry
@@ -697,12 +818,21 @@ def life_dump(origin: Origin) -> void {
             let caller = if (u.from == 0) { "<top level>" } else { life_disp(st.fns[u.from].name) };
             let t = if (u.name == "") { -1 } else { parser.nameix_get(st.ix, u.name) };
             let bits = if (t >= 0) { st.fns[t].bits } else if (u.name != "") { L_UNKNOWN } else { u.bits };
-            if (bits != 0) {
+            let eff_txt = life_effects(bits);
+            if (eff_txt != "") {
                 let scope = if (u.process) { " [process region]" } else if (u.region) { " [region]" } else if (u.heap) { " [heap]" } else { "" };
-                print(origin_at(origin, u.line, false) + ":" + u.col as str + ": " + caller + ": " + u.what + ": " + life_effects(bits) + scope + "\n");
+                print(origin_at(origin, u.line, false) + ":" + u.col as str + ": " + caller + ": " + u.what + ": " + eff_txt + scope + "\n");
             };
         }
     };
+    for i in 1..len(st.fns) {
+        let f = st.fns[i];
+        if (!f.body || f.name.starts_with("$life$") || f.line <= 0) { continue; };
+        let pw = parser.promise_words(if ((f.bits & L_RAW_ALLOC) == 0) { parser.P_NOALLOC } else { 0 });
+        if (pw != "") {
+            print(origin_at(origin, f.line, false) + ":" + f.col as str + ": " + life_disp(f.name) + ": " + pw + "\n");
+        };
+    };
 };
 
-export { life_own, life_analyze, life_export, life_proven, life_scratch, life_dump };
+export { life_own, life_analyze, life_export, life_proven, life_scratch, life_dump, life_promises, life_fn_promises };

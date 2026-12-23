@@ -23,13 +23,13 @@ Top-level statements run in order, no main required. Try `ycc run words.y -- one
 ```y
 let counts: {str => long} = {};
 for w in argv()[1:] { counts[w] = (counts[w] ?? 0) + 1 }
-for w in counts { println(w, " ", counts[w]!) }
+for w, n in counts { println(w, " ", n) }
 ```
 
 - `let` is mutable. `const` blocks writes through that name. **Omit inferable types** except useful contracts. Annotate ambiguous `[]`, `none`, empty maps, method receivers and forward returns. Named functions infer parameters from literal defaults, body literals or literal arguments. Standalone arrows may need `(x: long) => x + 1`.
 - Prefer `x => x + 1`, `(x, i) => x + i`, `() => { n++; n }` for closures. Prefer tail expressions (`def twice(x) { x * 2 }`), early `return` for guards, `self(...)` for recursion.
 - A newline separates a complete statement from a new one. Use `;` on the same line unless the previous statement ends in a closing brace. Write `return;` for a bare return before an expression. **A trailing `;` inside discards the value**, even after an assignment or conditional. Keep one before a new `(`, `[` or `-` that could continue the expression. Never before `else`.
-- Use `ok ? a : b` or `if ok { a } else { b }` for values. Conditions take bool. `&&`, `||`, `??` short-circuit. Loop with `while ok { ... }`, `for i in 0..len(xs) { ... }` (exclusive end), `for x in xs { ... }` (elements, string bytes or map keys). Avoid resizing during traversal. `break i`/`continue i` target an outer range or collection loop.
+- Use `ok ? a : b` or `if ok { a } else { b }` for values. Conditions, `!`, `&&` and `||` take any value that can be empty: `0`, `0.0`, NaN, `""` and `none` are false, `some(...)` is always true. Arrays, maps, records and unions are errors, so test `xs.length`. `&&`, `||`, `??` short-circuit. `name || "anon"` gives the first non-empty value of one type, `name && other` the first empty one or the last, `opt || value` the payload or the value, and `opt || opt2 || value` chains. Operands of unrelated types give bool. `x is T` tests a union's member and narrows `x`. With a declared type, `if`/`match`/`?:` arms each convert to it. Loop with `while ok { ... }`, `for i in 0..len(xs) { ... }` (exclusive end), `for x in xs { ... }` (elements, string bytes or map keys), `for i, x in xs`, `for k, v in m`. Avoid resizing during traversal. `break i`/`continue i` target an outer range or collection loop.
 - `long` (signed 64), `float` (binary64), `bool`, `str`, `byte`, `[T]`, `T?`. Prefer `text to long` → `long?`, `if let some(n) = opt { ... }`, `opt ?? fallback`. Reserve `!` for proven presence. Use `as` for deliberate casts or formatting.
 - Define receiver-first operations once with `def (im: Image) fill(color: long) { ... }`. Call `im.fill(color)` or `fill(im, color)`. Pass `fill` as a callback that takes the image first.
 - Repeat `def` with distinct parameter types for overloads. Use `type User = { id: long } extends Named, Tracked;` to combine record fields. Use `T: Named` when a generic needs those fields and should accept extra ones. A callback such as `numbers.map(identity)` can infer generic arguments from the element type.

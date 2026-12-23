@@ -143,3 +143,11 @@ println("overlay error: " + len(dbad) as str);
 foreach (d in dbad) {
     println("  " + d.file + ":" + d.line as str + ":" + d.col as str + " " + d.msg);
 }
+// ── an unknown escape keeps its place when an edit reuses earlier tokens ─
+let cache = diag.program_cache();
+diag.program_tokens(cache, "let a = 1;\nlet b = \"\\q\"; let c = 2;\n");
+let edited = "let a = 1;\nlet b = \"\\q\"; let c = \"\\w\" + f\"\\e{1}\n\\k\"; let d = \"\\z\";\n";
+let reused = diag.program_tokens(cache, edited);
+println("reused " + cache.reused as str + " tokens");
+for t in reused { for e in t.esc ?? [] { println("  " + e.line as str + ":" + e.col as str + " " + e.text) } }
+for d in diag.diagnose(edited, ".", "main.y", "", 0) { if d.msg.contains("escape") { println("  " + d.line as str + ":" + d.col as str + " " + d.msg) } }

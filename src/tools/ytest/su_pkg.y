@@ -271,8 +271,76 @@ def recursive() {
     agree("recursive types", r + "/app", []);
 };
 
+// Operators travel with the types of their own package, whatever it exports by
+// name; those another package adds need an import of that package.
+def operators() {
+    let r = D + "/operators";
+    mk(r + "/lib/y.toml", "[package]\nname = \"lib\"\nlib = \"lib.y\"\n");
+    mk(r + "/lib/lib.y", "type Vec = { x: long, y: long };\n"
+        + "def vec(x: long, y: long) -> Vec { { x, y } }\n"
+        + "def (a: Vec) + (b: Vec) { { x: a.x + b.x, y: a.y + b.y } }\n"
+        + "def -(a: Vec) -> Vec { { x: -a.x, y: -a.y } }\n"
+        + "def (a: Vec) < (b: Vec) { a.x < b.x }\n"
+        + "export { Vec, vec };\n");
+    mk(r + "/scale/y.toml", "[package]\nname = \"scale\"\nlib = \"scale.y\"\n[dependencies]\nlib = { path = \"../lib\" }\n");
+    mk(r + "/scale/scale.y", "import lib;\ndef (a: lib.Vec) * (k: long) -> lib.Vec { lib.vec(a.x * k, a.y * k) }\ndef twice(a: lib.Vec) { a * 2 }\n");
+    let app = r + "/app";
+    mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\nlib = { path = \"../lib\" }\nscale = { path = \"../scale\" }\n");
+    mk(app + "/main.y", "import lib;\nimport scale;\n"
+        + "let a = lib.vec(1, 2);\nlet b = a + lib.vec(3, 4) + a;\n"
+        + "println(b, -a, a < b, a >= b, b * 3, scale.twice(a));\nb += a; b *= 2; println(b);\n");
+    let built = yb(ycc_bin(), app, []);
+    yt.check("a package with operators builds", built.code == 0, yt.clip(built.out, 500));
+    if built.code != 0 { return }
+    runs("operators cross a package", "{x: 5, y: 8}{x: -1, y: -2}truefalse{x: 15, y: 24}{x: 2, y: 4}\n{x: 12, y: 20}", app + "/build/app", []);
+    agree("operators", app, []);
+    edit(app + "/main.y", "import scale;", "import { twice } from scale;");
+    edit(app + "/main.y", ", scale.twice(a)", "");
+    let refused = yb(ycc_bin(), app, []);
+    yt.check("another package's operator needs its import", refused.code != 0 && refused.out.contains("'*' is not defined on lib.Vec and long"), yt.clip(refused.out, 500));
+}
+
 // 3c. optional record fields cross a package: an exported function's parameter
 // type keeps them optional (tcode writes `name?`)
+// Enum cases, their shared fields and defaults, and a case's one fixed value
+// are the same on both sides of a package boundary.
+def enum_cases() {
+    let r = D + "/enums";
+    mk(r + "/lib/y.toml", "[package]\nname = \"lib\"\nlib = \"lib.y\"\n");
+    mk(r + "/lib/lib.y", "enum Level { Low, High }\n"
+        + "enum Node(line: long, eid = -1, tag: str = \"a=b\") { Id { v: str }, Break, Neg { e: Node, w: float = 1.5 } }\n"
+        + "def flip(l: Level) -> Level { l == Level.Low ? Level.High : Level.Low }\n"
+        + "def make(line: long) -> Node { Node.Neg { line, e: Node.Id { line, v: \"m\", eid: 4 } } }\n"
+        + "def cut(line: long) -> Node { Node.Break { line } }\n"
+        + "def loud(l = Level.High, times: long = 2) -> str { l.name().repeat(times) }\n"
+        + "def both() { (Level.Low, make(9)) }\n");
+    let app = r + "/app";
+    mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\nlib = { path = \"../lib\" }\n");
+    mk(app + "/main.y", "import lib;\nimport json;\n"
+        + "import { Level } from lib;\n"
+        + "println(lib.flip(lib.Level.Low), \" \", lib.flip(Level.High) == Level.Low, \" \", [Level.Low] == [lib.flip(Level.High)]);\n"
+        + "let seen: {Level => long} = {}; seen[Level.High] = 1; seen[lib.flip(Level.Low)] = 2; println(seen);\n"
+        + "let n = lib.make(4);\n"
+        + "if n is lib.Node.Neg { println(n.w, \" \", n.tag, \" \", n.eid, \" \", n.e is lib.Node.Id); }\n"
+        + "println(lib.cut(3), lib.Node.Break { line: 7 });\n"
+        + "match lib.cut(1) { lib.Node.Break => println(\"break\"), _ => println(\"other\") }\n"
+        + "println(lib.loud(), lib.loud(Level.Low), lib.loud(times: 1), lib.Level.names, Level.cases, \"High\" to Level);\n"
+        + "let (l, m) = lib.both();\n"
+        + "match m { Neg { e: Id { v } } if l == Level.Low => println(v), _ => println(\"other\") }\n"
+        + "println(json.stringify(m));\n"
+        + "match json.decode<lib.Node>(json.encode(m)) { { value } => println(value.line, value.name()), { error } => println(error) }\n");
+    let b = yb(ycc_bin(), app, []);
+    yt.check("enum package builds", b.code == 0, yt.clip(b.out, 500));
+    if (b.code != 0) { return; };
+    let want = "High true true\n{High: 2}\n1.500000 a=b -1 true\nBreak {line: 3, eid: -1, tag: a=b}Break {line: 7, eid: -1, tag: a=b}\nbreak\nHighHighLowLowHigh[Low, High][Low, High]High\nm\n{\"Neg\":{\"line\":9,\"eid\":-1,\"tag\":\"a=b\",\"e\":{\"Id\":{\"line\":9,\"eid\":4,\"tag\":\"a=b\",\"v\":\"m\"}},\"w\":1.5}}\n9Neg";
+    runs("enums cross a package", want, app + "/build/app", []);
+    agree("enums", app, []);
+    edit(r + "/lib/lib.y", "eid = -1", "eid = -2");
+    let again = yb(ycc_bin(), app, []);
+    yt.check("a changed default rebuilds", again.code == 0, yt.clip(again.out, 500));
+    runs("a changed default", want.replace("eid: -1", "eid: -2").replace("b -1", "b -2").replace("\"eid\":-1", "\"eid\":-2"), app + "/build/app", []);
+};
+
 def optional_fields() {
     let o = D + "/optf";
     mk(o + "/http/y.toml", "[package]\nname = \"http\"\nlib = \"lib.y\"\n");
@@ -666,7 +734,7 @@ def git() {
         plan.out.contains("plan gp interface gl "), yt.clip(plan.out, 1100));
     let lock = yt.read(w + "/y.lock");
     yt.check("git: y.lock pins the commit and source tree", yt.has_line(lock, "commit = \"" + c2 + "\"") &&
-        yt.has_line(lock, "rev = \"\"") && lock.contains("tree = \"sha256-v1:"),
+        yt.has_line(lock, "rev = \"\"") && lock.contains("tree = \"sha256-v2:"),
         yt.clip(lock, 300));
     yt.write(r + "/gl.y", "def v() -> long { 3 };\n");
     gitc(r, ["commit", "--quiet", "-am", "three"]);
@@ -691,9 +759,14 @@ def git() {
             "error: Git dependency 'gl' has an invalid tree identity in y.lock", w, ["--locked"]);
         yt.write(w + "/y.lock", lock[:tree_at]);
         fails("offline: old locks cannot authenticate local files",
-            "error: Git dependency 'gl' has no tree identity in y.lock; run ycc build online to refresh it", w, ["--offline"]);
+            "error: Git dependency 'gl' has no current tree identity in y.lock; run ycc build online to refresh it", w, ["--offline"]);
         let upgraded = yb(ycc_bin(), w, []);
         yt.check("build: upgrade a legacy lock from its pinned commit", upgraded.code == 0 && yt.read(w + "/y.lock") == lock, upgraded.out);
+        yt.write(w + "/y.lock", lock.replace("sha256-v2:", "sha256-v1:"));
+        fails("offline: a v1 digest needs a refresh",
+            "error: Git dependency 'gl' has no current tree identity in y.lock; run ycc build online to refresh it", w, ["--offline"]);
+        let renewed = yb(ycc_bin(), w, []);
+        yt.check("build: replace a v1 digest, the commit kept", renewed.code == 0 && yt.read(w + "/y.lock") == lock, renewed.out);
     };
     fs.remove_file(w + "/y.lock");
     same_text("git: without y.lock it moves to the branch's head", fetched, yb(ycc_bin(), w, []).out);
@@ -908,6 +981,15 @@ def qualified_types() -> void {
     let unsafe = yb(ycc_bin(), app, ["--gc=never"]);
     yt.check("lifetime witness across packages", unsafe.code != 0 && unsafe.out.contains("main → devices.work → start → spawn") &&
         unsafe.out.contains("lib.y:2:"), unsafe.out);
+    mk(D + "/devices/lib.y", "export { pure, make_label };\ndef pure(x: long) -> long { x * 2 + 1 }\ndef make_label(x: long) -> str { f\"v={x}\" }\n");
+    mk(app + "/main.y", "import devices;\ndef ok(x: long) noalloc -> long { devices.pure(x) }\nprintln(ok(4));\n");
+    let pok = yb(ycc_bin(), app, []);
+    yt.check("noalloc across packages accepts inferred noalloc", pok.code == 0, pok.out);
+    if (pok.code == 0) { runs("noalloc across packages output", "9", app + "/build/app", []); };
+    mk(app + "/main.y", "import devices;\ndef bad(x: long) noalloc -> void { println(devices.make_label(x)); }\nbad(4);\n");
+    let pbad = yb(ycc_bin(), app, []);
+    yt.check("noalloc across packages rejects allocating callee", pbad.code != 0 &&
+        pbad.out.contains("'bad' is noalloc, but calls 'devices.make_label', which allocates"), pbad.out);
 };
 
 def in_work(body: () -> void) -> () -> void {
@@ -946,7 +1028,7 @@ def std_cache() -> void {
 def cases() -> [yt.Case] {
     let s = "pkg";
     [yt.case_of(s, "std cache", in_work(std_cache)), yt.case_of(s, "diamond", in_work(diamond)), yt.case_of(s, "recursive", in_work(recursive)),
-     yt.case_of(s, "optional", in_work(optional_fields)), yt.case_of(s, "inside", in_work(inside)),
+     yt.case_of(s, "optional", in_work(optional_fields)), yt.case_of(s, "enums", in_work(enum_cases)), yt.case_of(s, "operators", in_work(operators)), yt.case_of(s, "inside", in_work(inside)),
      yt.case_of(s, "public names", in_work(public_names)),
      yt.case_of(s, "selected names", in_work(selected_names)),
      yt.case_of(s, "wide", in_work(wide)), yt.case_of(s, "manifest", in_work(manifests)),

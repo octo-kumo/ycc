@@ -1,5 +1,5 @@
 // expect-error: 5:11: error: expected '}' to close the field list, got '=>'
-// expect-error: 9:5: error: '...' is not allowed in a match pattern
+// expect-error: 9:13: error: '...' is not allowed in a match pattern
 type R = { x: long };
 match { x: 1 } {
     R { x => 1,
