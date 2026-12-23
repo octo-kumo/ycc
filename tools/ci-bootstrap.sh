@@ -28,6 +28,19 @@ if ! make ynew BOOT="$boot" </dev/null; then
     tools/bootstrap-print.sh "$boot" "$boot.next"
     mv "$boot.next" "$boot"
   fi
+  # Self-upgrade added Response.discard() in std/http.y together with
+  # y_os_system_certs, y_host_os and y_os_exe_path in the compiler and runtime.
+  # Older packed releases need one stage compiled from source with those three
+  # host probes stubbed before they can build HEAD unmodified.
+  probe=$(mktemp -t ycc-certs.XXXXXX.y)
+  trap 'rm -f "$probe"' EXIT
+  printf 'let b: [byte; 1] = [0; 1];\nlet _ = os_call("y_os_system_certs", &b[0], 0);\n' > "$probe"
+  if ! "$boot" check "$probe" </dev/null >/dev/null 2>&1; then
+    tools/bootstrap-host.sh "$boot" "$boot.next"
+    mv "$boot.next" "$boot"
+  fi
+  rm -f "$probe"
+  trap - EXIT
   make ynew BOOT="$boot" </dev/null
 fi
 make bootstrap-update BOOT="$boot" </dev/null
