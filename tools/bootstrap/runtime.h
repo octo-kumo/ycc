@@ -18,6 +18,14 @@ static ylong cg_host_machine(void) {
 #endif
 }
 
+static ylong cg_host_os(void) {
+#ifdef _WIN32
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 static inline Yv *cg_long(ylong n) {
     return yv_fits_immediate(n) ? yv_immediate(n) : yv_long(n);
 }
@@ -497,6 +505,16 @@ static Yv *cg_close(Yv *file) {
     return cg_io_status("close",yv_truth(fs_close_file(fd)));
 }
 
+static Yv *cg_seek(Yv *file, Yv *offset, Yv *whence) {
+    ylong fd = yv_l(cg_field(file,"fd"));
+    if (fd < 0) return yr(1,"error",yr(2,"operation",ys_cstr("seek"),"code",yv_long(-9)));
+    int w = (int)yv_l(whence);
+    int sw = w == 0 ? SEEK_SET : (w == 1 ? SEEK_CUR : (w == 2 ? SEEK_END : -1));
+    if (sw < 0) return yr(1,"error",yr(2,"operation",ys_cstr("seek"),"code",yv_long(-22)));
+    off_t pos = lseek((int)fd, (off_t)yv_l(offset), sw);
+    return cg_io_result("seek", pos < 0 ? yv_none() : yv_long((ylong)pos));
+}
+
 static Yv *cg_mode(Yv *path, int follow) {
     struct stat st;
     ylong bits = follow ? (stat(path->u.s.p,&st) == 0 ? (ylong)st.st_mode : -1)
@@ -585,6 +603,20 @@ static Yv *cg_copy_fwd(Yv *dst,Yv *src,Yv *count) {
     for(CgBuffer *p=cg_buffers;p;p=p->next)
         if((uintptr_t)d>=(uintptr_t)p->data && (uintptr_t)d<(uintptr_t)p->data+p->n*p->stride)cg_buffer_copy(p,1);
     return yv_long(0);
+}
+static Yv *cg_exe_path(Yv *buf, Yv *cap_v) {
+    ylong cap = yv_l(cap_v);
+    if (cap <= 0) return yv_long(-1);
+    unsigned char *dst = (unsigned char *)(intptr_t)yv_l(buf);
+#ifdef _WIN32
+    return yv_long(-1);
+#else
+    ssize_t n = readlink("/proc/self/exe", (char *)dst, (size_t)cap);
+    if (n <= 0) return yv_long(-1);
+    for (CgBuffer *p = cg_buffers; p; p = p->next)
+        if ((uintptr_t)dst >= (uintptr_t)p->data && (uintptr_t)dst < (uintptr_t)p->data + p->n * p->stride) cg_buffer_copy(p, 1);
+    return yv_long((ylong)n);
+#endif
 }
 static Yv *cg_syscall(size_t n,Yv **args) {
     ylong a[7]={0};

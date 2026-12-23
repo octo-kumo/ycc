@@ -155,6 +155,8 @@ class Generator:
         env = ('CgEnv *env __attribute__((cleanup(cg_env_drop)))=cg_scope(f->env);'
                if any(p in self.captured for p in node['params']) else 'CgEnv *env=f->env;')
         native = {'y_host_machine': 'yv_long(cg_host_machine())',
+                  'y_host_os': 'yv_long(cg_host_os())',
+                  'y_os_exe_path': 'cg_exe_path(args[0],args[1])',
                   'y_bytes_zero': 'ya_bytes_zero(yv_l(args[0]))',
                   'y_copy_fwd': 'cg_copy_fwd(args[0],args[1],args[2])',
                   'y_num_min': 'cg_num_min(args[0],args[1])',
@@ -315,7 +317,9 @@ class Generator:
             return f'cg_literal_long((ylong)UINT64_C({int(v,0) if v.startswith(("0x","0o","0b")) else int(v)}))'
         if k=='bool': return 'yv_bool('+('1' if n['v']=='true' else '0')+')'
         if k=='void': return 'yv_none()'
-        if k=='id': return 'yv_none()' if n['v']=='none' else self.read(n['v'])
+        if k=='id':
+            consts = {'none':'yv_none()','fs.START':'cg_literal_long(0)','fs.CURRENT':'cg_literal_long(1)','fs.END':'cg_literal_long(2)'}
+            return consts[n['v']] if n['v'] in consts else self.read(n['v'])
         if k=='block': return self.block(n['stmts'])
         if k=='func': return self.fn(n)
         if k=='decl':
@@ -445,6 +449,7 @@ class Generator:
                 'fs.from_fd':'yr(1,"fd",{0})',
                 'fs.rename':'cg_io_status("rename",yv_truth(fs_rename({0},{1})))',
                 'fs.read_into':'yv_long(fs_read_into(yv_l(cg_field({0},"fd")),{1},yv_l({2}),yv_l({3})))',
+                'fs.seek':'cg_seek({0},{1},{2})',
                 'fs.close':'cg_close({0})',
                 'fs.read':'cg_io_result("read",fs_read_bytes({0}))',
                 'fs.list_dir':'cg_io_result("list_dir",fs_list_dir({0}))',

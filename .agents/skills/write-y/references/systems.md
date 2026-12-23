@@ -3,6 +3,7 @@
 ## Formatting and editors
 
 - `ycc fmt app.y` rewrites in place. A directory is recursive. `ycc fmt --check src` lists differences without writing. `ycc fmt -` uses stdin and stdout. Meta blocks and lexical errors prevent formatting.
+- `ycc --version` (`-V`) prints the embedded compiler version. `ycc upgrade [--check] [--tag=TAG] [--force]` checks or replaces the running binary from GitHub releases (`octo-kumo/ycc`) over verified HTTPS, checks SHA-256 and executable header, smoke-tests the download, and swaps in place.
 - On Linux start `ycc lsp` over stdio. Use `--root DIR`, `-W` for extra warnings and `--std=source` for local std changes. For VS Code install the release's `y-lang.vsix`. Set `y.lsp.serverPath` to the compiler executable if it is outside PATH.
 - The server accepts incremental UTF-16 edits. Workspace symbols include unopened Y files. Find References and Rename Symbol follow imports and use open buffers. Rename supports variables, parameters, functions and receiver methods. Review edits before applying them, especially around generated code.
 - Diagnostics read `gc`, `harden` and `src` under `[package]` and the `[defines]` table from the nearest `y.toml`. VS Code reports saved manifest changes to the server. Use matching flags for standalone `ycc check file.y` and `ycc run file.y`.

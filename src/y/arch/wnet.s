@@ -882,3 +882,125 @@ ywn_y_os_dns_servers_GetNetworkParams: .string "GetNetworkParams"
 y_os_getuid:
     xor %eax, %eax
     ret
+
+#=== add: y_w_api_crypt32 ===
+y_w_api_crypt32:
+    lea ywd_crypt32(%rip), %rdx
+    jmp y_w_api
+ywd_crypt32: .string "crypt32.dll"
+
+# y_os_system_certs(buf, cap) -> total bytes needed to serialize every DER
+# certificate in the Windows ROOT store as [u32_le length, der bytes...].
+# Writes entries that fit within cap and always returns the total needed size,
+# so callers can allocate an exact buffer when needed > cap. Returns 0 on error.
+#=== replace: y_os_system_certs ===
+y_os_system_certs:
+    push %rbp
+    mov %rsp, %rbp
+    push %rbx
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    sub $80, %rsp
+    and $-16, %rsp
+    mov 24(%rbp), %r12
+    mov 16(%rbp), %r13
+    xor %r14d, %r14d
+    lea yw_apis(%rip), %rcx
+    add $384, %rcx
+    lea ywn_CertEnumCertificatesInStore(%rip), %r8
+    call y_w_api_crypt32
+    test %rax, %rax
+    jz yosc_done
+    mov %rax, 48(%rsp)
+    lea yw_apis(%rip), %rcx
+    add $392, %rcx
+    lea ywn_CertCloseStore(%rip), %r8
+    call y_w_api_crypt32
+    test %rax, %rax
+    jz yosc_done
+    mov %rax, 56(%rsp)
+    lea yw_apis(%rip), %rcx
+    add $376, %rcx
+    lea ywn_CertOpenSystemStoreW(%rip), %r8
+    call y_w_api_crypt32
+    test %rax, %rax
+    jz yosc_done
+    movb $82, 32(%rsp)
+    movb $0, 33(%rsp)
+    movb $79, 34(%rsp)
+    movb $0, 35(%rsp)
+    movb $79, 36(%rsp)
+    movb $0, 37(%rsp)
+    movb $84, 38(%rsp)
+    movb $0, 39(%rsp)
+    movb $0, 40(%rsp)
+    movb $0, 41(%rsp)
+    xor %ecx, %ecx
+    lea 32(%rsp), %rdx
+    call *%rax
+    test %rax, %rax
+    jz yosc_done
+    mov %rax, %r15
+    xor %ebx, %ebx
+yosc_next:
+    mov %r15, %rcx
+    mov %rbx, %rdx
+    mov 48(%rsp), %rax
+    call *%rax
+    test %rax, %rax
+    jz yosc_close
+    mov %rax, %rbx
+    mov 8(%rbx), %rsi
+    movl 16(%rbx), %r8d
+    test %rsi, %rsi
+    jz yosc_next
+    test %r8, %r8
+    jz yosc_next
+    lea 4(%r14,%r8,1), %r9
+    test %r12, %r12
+    jz yosc_skip
+    cmp %r13, %r9
+    jg yosc_skip
+    lea (%r12,%r14,1), %rdi
+    mov %r8, %rax
+    movb %al, (%rdi)
+    shr $8, %rax
+    movb %al, 1(%rdi)
+    shr $8, %rax
+    movb %al, 2(%rdi)
+    shr $8, %rax
+    movb %al, 3(%rdi)
+    add $4, %rdi
+    mov %r8, %rcx
+yosc_copy:
+    test %rcx, %rcx
+    jz yosc_skip
+    movzbq (%rsi), %rax
+    movb %al, (%rdi)
+    add $1, %rsi
+    add $1, %rdi
+    sub $1, %rcx
+    jmp yosc_copy
+yosc_skip:
+    mov %r9, %r14
+    jmp yosc_next
+yosc_close:
+    mov %r15, %rcx
+    xor %edx, %edx
+    mov 56(%rsp), %rax
+    call *%rax
+yosc_done:
+    mov %r14, %rax
+    lea -40(%rbp), %rsp
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %rbx
+    pop %rbp
+    ret
+ywn_CertOpenSystemStoreW: .string "CertOpenSystemStoreW"
+ywn_CertEnumCertificatesInStore: .string "CertEnumCertificatesInStore"
+ywn_CertCloseStore: .string "CertCloseStore"

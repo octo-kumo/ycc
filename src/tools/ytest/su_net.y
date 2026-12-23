@@ -363,9 +363,42 @@ def in_work(body: () -> void) -> () -> void {
     }
 };
 
+def http_gc_never() {
+    let srv = W + "/srv_http.ref";
+    if (!fs.is_file(srv) && !pair("srv_http")) { return; };
+    let cli_src = W + "/http_gcnever.y";
+    let cli_bin = W + "/http_gcnever";
+    yt.write(cli_src,
+        "import http;\n" +
+        "def run_one(port: str) -> long {\n" +
+        "    let url = \"http://127.0.0.1:\" + port + \"/\";\n" +
+        "    match http.get(url, { timeout: 5, redirects: 0 }) {\n" +
+        "        { error: e } => { eprint(e.operation + \":\" + (e.code as str) + \"\\n\"); 1 },\n" +
+        "        { value: r } => match r.text(4096) {\n" +
+        "            { error: e } => { eprint(e.operation + \":\" + (e.code as str) + \"\\n\"); 1 },\n" +
+        "            { value: t } => { println((r.status as str) + \" \" + t); 0 }\n" +
+        "        }\n" +
+        "    }\n" +
+        "};\n" +
+        "region { exit(run_one(argv()[1])); }\n");
+    let comp = yc.compile(yc.YREF, ["--gc=never"], cli_src, cli_bin, 60);
+    if (!yt.check("http client --gc=never compile", comp.code == 0, yt.clip(comp.out, 500))) { return; };
+    let why = [""];
+    let p = listener(srv, 2, 0, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", HTTP_OK, why);
+    if (why[0] == "" || why[0].contains(" ")) {
+        yt.fail("http gc=never server", why[0]);
+        stop(p);
+        return;
+    };
+    let got = client(cli_bin, [why[0]]);
+    yt.check("http client --gc=never run", got == "200 http-ok\n", "got: " + got);
+    stop(p);
+};
+
 def cases() -> [yt.Case] {
     [yt.case_of("net", "listeners", in_work(listeners)), yt.case_of("net", "dns", in_work(dns)),
-     yt.case_of("net", "http client", in_work(http_client)), yt.case_of("net", "tls", in_work(tls))]
+     yt.case_of("net", "http client", in_work(http_client)),
+     yt.case_of("net", "http gc=never", in_work(http_gc_never)), yt.case_of("net", "tls", in_work(tls))]
 };
 
 export { cases };

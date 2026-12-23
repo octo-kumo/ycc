@@ -77,7 +77,7 @@ def hkdf_label(h: crypto.Hash, secret: [byte], label: str, ctx: [byte], n: long)
 
 // Derive-Secret: the label over the hash of the transcript so far.
 def derive(h: crypto.Hash, secret: [byte], label: str, transcript: [byte]) -> [byte] {
-    hkdf_label(h, secret, label, h.f(transcript), h.size)
+    hkdf_label(h, secret, label, crypto.hash_digest(h, transcript), h.size)
 };
 
 def set_write(c: Conn, secret: [byte]) -> void {
@@ -120,10 +120,29 @@ def fail(c: Conn, why: str, code: long = -71) -> bool {
 };
 
 def write_all(c: Conn, data: [byte]) -> bool {
-    match c.dst.write_all(data) {
-        { error: err } => fail(c, "TLS send", err.code),
-        { value: _ } => true
-    }
+    let off = 0;
+    while (off < len(data)) {
+        let n = c.socket.write(data, off, len(data) - off);
+        if (n == -4) { continue; };
+        if (n <= 0) { return fail(c, "TLS send", if (n < 0) { n } else { io.NO_PROGRESS }); };
+        off += n;
+    };
+    true
+};
+
+def read_exact(c: Conn, n: long) -> Result<[byte], io.Error> {
+    if (n < 0) { return { error: io.error("read", io.INVALID) }; };
+    let out = io.buffer(n);
+    let off = 0;
+    while (off < n) {
+        let got = c.socket.read(out, off, n - off);
+        if (got == -4) { continue; };
+        if (got < 0) { return { error: io.error("read", got) }; };
+        if (got == 0) { return { error: io.error("read", io.TRUNCATED) }; };
+        if (got > n - off) { return { error: io.error("read", io.INVALID) }; };
+        off += got;
+    };
+    { value: out }
 };
 
 // A plaintext record (the ClientHello, a ChangeCipherSpec).
@@ -163,7 +182,7 @@ def write_sealed(c: Conn, typ: long, data: [byte]) -> bool {
 def read_record(c: Conn) -> Rec {
     let none_r: Rec = { typ: -1, body: [] };
     if (c.problem != none || c.eof) { return none_r; };
-    let h = c.src.read_exact(5);
+    let h = read_exact(c, 5);
     let header: [byte] = [];
     match h {
         { error: err } => {
@@ -178,7 +197,7 @@ def read_record(c: Conn) -> Rec {
         fail(c, "record overflow");
         return none_r;
     };
-    let payload = c.src.read_exact(size);
+    let payload = read_exact(c, size);
     let body: [byte] = [];
     match payload {
         { error: err } => {
@@ -485,13 +504,13 @@ def handshake(c: Conn, o: Opts, alpn: str) -> bool {
             if (len(certs) == 0 || len(m.body) < 4) { return fail(c, "a CertificateVerify without a certificate"); };
             let scheme = struct.be16(m.body, 0);
             let sig = m.body[4:len(m.body)];
-            if (!x509.verify_signed(certs[0], scheme, verify_content(h.f(tr)), sig)) {
+            if (!x509.verify_signed(certs[0], scheme, verify_content(crypto.hash_digest(h, tr)), sig)) {
                 return fail(c, "the server's CertificateVerify signature does not hold");
             };
             verified = true;
         } else if (m.typ == 20) {
             let fk = hkdf_label(h, shs, "finished", [], h.size);
-            if (!crypto.bytes_eq(crypto.hmac(h, fk, h.f(tr)), m.body)) {
+            if (!crypto.bytes_eq(crypto.hmac(h, fk, crypto.hash_digest(h, tr)), m.body)) {
                 return fail(c, "the server's Finished does not match");
             };
             if (!verified) { return fail(c, "the server proved no certificate"); };
@@ -515,7 +534,7 @@ def handshake(c: Conn, o: Opts, alpn: str) -> bool {
         tr += cm;
     };
     let cfk = hkdf_label(h, chs, "finished", [], h.size);
-    let fin = hs_msg(20, crypto.hmac(h, cfk, h.f(tr)));
+    let fin = hs_msg(20, crypto.hmac(h, cfk, crypto.hash_digest(h, tr)));
     if (!write_sealed(c, 22, fin)) { return false; };
     set_read(c, sap);
     set_write(c, cap);

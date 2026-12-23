@@ -17,7 +17,7 @@ import struct;
 export {
     Error, AesKey, INVALID, AUTH_FAILED, Hash, Curve,
     hex, unhex, random_bytes, bytes_eq, be_bytes, le_bytes,
-    sha256, sha384, sha512, hash_sha256, hash_sha384, hmac, hkdf_extract, hkdf_expand,
+    sha256, sha384, sha512, hash_sha256, hash_sha384, hash_digest, hmac, hkdf_extract, hkdf_expand,
     chacha20, poly1305, chacha_seal, chacha_open, aes_key, aes_encrypt, gcm_seal, gcm_open,
     x25519, x25519_base, rsa_verify_pkcs1, rsa_sign_pkcs1, rsa_verify_pss, p256, p384, ecdsa_verify
 };
@@ -339,11 +339,18 @@ type Hash = { f: ([byte]) -> [byte], block: long, size: long };
 def hash_sha256() -> Hash { { f: sha256, block: 64, size: 32 } };
 def hash_sha384() -> Hash { { f: sha384, block: 128, size: 48 } };
 
+/** Hash data using the concrete digest selected by h without an indirect call. */
+def hash_digest(h: Hash, data: [byte]) -> [byte] {
+    if (h.size == 48) { sha384(data) }
+    else if (h.size == 64) { sha512(data) }
+    else { sha256(data) }
+};
+
 // ── HMAC (RFC 2104) and HKDF (RFC 5869) ──────────────────────────────────
 
 def hmac(h: Hash, key: [byte], msg: [byte]) -> [byte] {
     let k: [byte] = [];
-    if (len(key) > h.block) { k += h.f(key); } else { k += key; };
+    if (len(key) > h.block) { k += hash_digest(h, key); } else { k += key; };
     while (len(k) < h.block) { k += 0; };
     let inner: [byte] = [];
     let outer: [byte] = [];
@@ -352,8 +359,8 @@ def hmac(h: Hash, key: [byte], msg: [byte]) -> [byte] {
         outer += (x ^ 0x5c) as byte;
     };
     inner += msg;
-    outer += h.f(inner);
-    h.f(outer)
+    outer += hash_digest(h, inner);
+    hash_digest(h, outer)
 };
 
 def hkdf_extract(h: Hash, salt: [byte], ikm: [byte]) -> [byte] {
@@ -1445,7 +1452,7 @@ def mgf1(h: Hash, seed: [byte], n: long) -> [byte] {
         let m: [byte] = [];
         m += seed;
         m += be_bytes(c, 4);
-        out += h.f(m);
+        out += hash_digest(h, m);
         c = c + 1;
     };
     out[0:n]
@@ -1491,7 +1498,7 @@ def rsa_verify_pss(nb: [byte], eb: [byte], h: Hash, mhash: [byte], sig: [byte]) 
     let mp: [byte] = [0, 0, 0, 0, 0, 0, 0, 0];
     mp += mhash;
     mp += db[len(db) - sl:len(db)];
-    bytes_eq(h.f(mp), hh)
+    bytes_eq(hash_digest(h, mp), hh)
 };
 
 // b without its leading zero bytes (DER integers carry one for the sign).

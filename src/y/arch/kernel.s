@@ -858,3 +858,18 @@ y_os_mount_id:
 y_os_space:
     mov $-38, %rax
     ret
+
+#=== replace: y_host_os ===
+y_host_os:
+    mov $-1, %rax
+    ret
+
+#=== replace: y_os_exe_path ===
+y_os_exe_path:
+    mov $-38, %rax
+    ret
+
+#=== replace: y_os_system_certs ===
+y_os_system_certs:
+    xor %eax, %eax
+    ret

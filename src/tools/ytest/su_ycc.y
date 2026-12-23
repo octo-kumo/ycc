@@ -911,6 +911,71 @@ def deep_chain() -> void {
     fs.remove_all(dir)
 }
 
+def version_and_upgrade_cli() -> void {
+    let v1 = yt.run(yt.raw_cmd([yc.YCC, "--version"]));
+    yt.check("--version prints ycc version", v1.code == 0 && v1.out.starts_with("ycc ") && v1.out.ends_with("\n") && len(v1.out) > 5,
+        "exit=" + v1.code as str + " out=" + v1.out + v1.err);
+    let v2 = yt.run(yt.raw_cmd([yc.YCC, "-V"]));
+    yt.check("-V matches --version", v2.code == 0 && v2.out == v1.out,
+        "exit=" + v2.code as str + " out=" + v2.out + v2.err);
+    let h = yt.run(yt.raw_cmd([yc.YCC, "upgrade", "-h"]));
+    yt.check("upgrade -h prints usage", h.code == 0 && h.out.contains("Usage: ycc upgrade") && h.out.contains("--tag=TAG"),
+        "exit=" + h.code as str + " out=" + h.out + h.err);
+    let unk = yt.run(yt.raw_cmd([yc.YCC, "upgrade", "--bogus"]));
+    yt.check("upgrade rejects unknown flag", unk.code != 0 && unk.err.contains("unknown option '--bogus'"),
+        "exit=" + unk.code as str + " err=" + unk.err);
+    let miss = yt.run(yt.raw_cmd([yc.YCC, "upgrade", "--tag"]));
+    yt.check("upgrade rejects missing --tag value", miss.code != 0 && miss.err.contains("--tag needs a release tag"),
+        "exit=" + miss.code as str + " err=" + miss.err);
+    let bad = yt.run(yt.raw_cmd([yc.YCC, "upgrade", "--tag=../evil"]));
+    yt.check("upgrade rejects invalid tag", bad.code != 0 && bad.err.contains("invalid release tag"),
+        "exit=" + bad.code as str + " err=" + bad.err);
+    let dir = yt.tmp_dir("upgrade-helpers");
+    let src = dir + "/test_up.y";
+    let bin = dir + "/test_up";
+    yt.write(src,
+        "import up from \"" + yc.ROOT + "/src/y/upgrade.y\";\n" +
+        "def assert_eq(name: str, got: str, want: str) -> void {\n" +
+        "    if (got != want) { eprint(name + \": got '\" + got + \"', want '\" + want + \"'\\n\"); exit(1); };\n" +
+        "};\n" +
+        "def assert_bool(name: str, got: bool, want: bool) -> void {\n" +
+        "    if (got != want) { eprint(name + \": got \" + (got as str) + \", want \" + (want as str) + \"\\n\"); exit(1); };\n" +
+        "};\n" +
+        "def main() -> long {\n" +
+        "    assert_eq(\"linux-x64\", up.asset_name(\"linux\", \"x64\"), \"ycc\");\n" +
+        "    assert_eq(\"linux-a64\", up.asset_name(\"linux\", \"aarch64\"), \"ycc-aarch64\");\n" +
+        "    assert_eq(\"win-x64\", up.asset_name(\"win\", \"x64\"), \"ycc.exe\");\n" +
+        "    assert_eq(\"unknown\", up.asset_name(\"darwin\", \"x64\"), \"\");\n" +
+        "    assert_bool(\"tag-ok\", up.valid_tag(\"v0.1.11\"), true);\n" +
+        "    assert_bool(\"tag-bad-slash\", up.valid_tag(\"v0.1/11\"), false);\n" +
+        "    assert_bool(\"tag-bad-dotdot\", up.valid_tag(\"v0..1\"), false);\n" +
+        "    assert_bool(\"tag-bad-empty\", up.valid_tag(\"\"), false);\n" +
+        "    assert_eq(\"redir-full\", up.parse_redirect_tag(\"https://github.com/octo-kumo/ycc/releases/tag/v0.1.11\"), \"v0.1.11\");\n" +
+        "    assert_eq(\"redir-rel\", up.parse_redirect_tag(\"/octo-kumo/ycc/releases/tag/v0.2.0?foo=1#bar\"), \"v0.2.0\");\n" +
+        "    assert_eq(\"redir-bad\", up.parse_redirect_tag(\"https://github.com/octo-kumo/ycc/releases\"), \"\");\n" +
+        "    let sum = \"0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789abcdef\";\n" +
+        "    let sums = sum + \"  ycc\\n\" + sum + \" *ycc.exe\\r\\n\";\n" +
+        "    assert_eq(\"sum-ycc\", up.parse_sha256sums(sums, \"ycc\"), sum.lower());\n" +
+        "    assert_eq(\"sum-exe\", up.parse_sha256sums(sums, \"ycc.exe\"), sum.lower());\n" +
+        "    assert_eq(\"sum-miss\", up.parse_sha256sums(sums, \"ycc-aarch64\"), \"\");\n" +
+        "    let elf: [byte] = [0; 64]; elf[0] = 127; elf[1] = 69; elf[2] = 76; elf[3] = 70;\n" +
+        "    let pe: [byte] = [0; 64]; pe[0] = 77; pe[1] = 90;\n" +
+        "    assert_bool(\"magic-elf\", up.valid_binary_magic(elf, false), true);\n" +
+        "    assert_bool(\"magic-elf-as-pe\", up.valid_binary_magic(elf, true), false);\n" +
+        "    assert_bool(\"magic-pe\", up.valid_binary_magic(pe, true), true);\n" +
+        "    assert_bool(\"magic-short\", up.valid_binary_magic([77, 90], true), false);\n" +
+        "    assert_eq(\"sibling\", up.sibling_path(\"/tmp/ycc\", \".old\"), \"/tmp/ycc.old\");\n" +
+        "    0\n" +
+        "};\n" +
+        "region { exit(main()); }\n");
+    let comp = yc.compile(yc.YCC, ["--gc=never"], src, bin, 60);
+    if (yt.check("upgrade helpers compile with --gc=never", comp.code == 0, yt.clip(comp.out, 500))) {
+        let run = yc.run_bin(bin, [], "", 10);
+        yt.check("upgrade helpers unit checks", run.code == 0, yt.clip(run.out, 500));
+    };
+    fs.remove_all(dir);
+};
+
 def cases() -> [yt.Case] {
     let s = "ycc";
     let cs: [yt.Case] = [];
@@ -939,6 +1004,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "meta dump", () => meta_dump(nat + "t197_meta_field_name_ok.y", "--emit=source dump of a meta file"));
     cs += yt.case_of(s, "mid-token dump", () => meta_dump(nat + "t200_meta_mid_token.y", "--emit=source dump of a mid-token meta file"));
     cs += yt.case_of(s, "deep chain", deep_chain);
+    cs += yt.case_of(s, "version and upgrade CLI", version_and_upgrade_cli);
     cs += yt.case_of(s, "dumps", dump_stages);
     cs += yt.case_of(s, "dump CLI", dump_cli_errors);
     cs += yt.case_of(s, "meta targets", meta_targets);

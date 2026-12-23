@@ -6,13 +6,13 @@ import tls;
 import url;
 
 export {
-    Response, Opts, Session, SessionOpts, request, get, head, delete, post, put, patch, session, read, text,
+    Response, Opts, Session, SessionOpts, request, get, head, delete, post, put, patch, session, read, text, discard,
     RequestHead, response, read_head, handle, serve
 };
 
 type Response = {
     status: long, reason: str, headers: { str => str }, size: long?, url: str,
-    body: io.Reader, close: () -> io.Error?
+    body: io.Reader, close: () -> io.Error?, state?: Body
 };
 
 type Opts = {
@@ -34,10 +34,17 @@ type SessionOpts = {
     insecure?: bool, anchors?: str
 };
 
+/** Close the response body without reading it. */
+def (res: Response) discard() -> io.Error? {
+    if (res.state != none) { finish(res.state!, io.CLOSED) } else { none }
+};
+
 /** Consume the remaining body, closing it even on overflow or read failure. */
 def (res: Response) read(max_bytes: long) -> Result<[byte], io.Error> {
-    let result = res.body.read_all(max_bytes);
-    res.close();
+    if (res.state == none) { return { error: io.error("http body", io.INVALID) }; };
+    let b = res.state!;
+    let result = body_read_all(b, max_bytes);
+    finish(b, io.CLOSED);
     result
 };
 
@@ -50,16 +57,42 @@ def (res: Response) text(max_bytes: long) -> Result<str, io.Error> {
 // ── transports and framing ─────────────────────────────────────────────
 
 type Link = {
-    origin: str, timeout: long, reader: io.Reader, writer: io.Writer, close: () -> io.Error?,
+    origin: str, timeout: long, tls_conn: tls.Conn?, socket: net.Socket?,
     buf: [byte], start: long, end: long, line: [byte; 8192],
     closed: bool, busy: bool, started: bool
 };
 
-def opened(key: str, secs: long, reader: io.Reader, writer: io.Writer, close: () -> io.Error?) -> Result<Link, io.Error> {
+def link_read(l: Link, buf: [byte], offset: long, count: long) -> long {
+    if (l.tls_conn != none) { l.tls_conn!.read(buf, offset, count) }
+    else if (l.socket != none) { l.socket!.read(buf, offset, count) }
+    else { io.CLOSED }
+};
+
+def link_write_all(l: Link, data: [byte]) -> Result<long, io.Error> {
+    let total = len(data);
+    let off = 0;
+    while (off < total) {
+        let n = if (l.tls_conn != none) { l.tls_conn!.write(data, off, total - off) }
+            else if (l.socket != none) { l.socket!.write(data, off, total - off) }
+            else { io.CLOSED };
+        if (n == -4) { continue; };
+        if (n <= 0) { return { error: io.error("write", if (n < 0) { n } else { io.NO_PROGRESS }) }; };
+        off += n;
+    };
+    { value: off }
+};
+
+def link_close(l: Link) -> io.Error? {
+    if (l.tls_conn != none) { l.tls_conn!.close() }
+    else if (l.socket != none) { l.socket!.close() }
+    else { none }
+};
+
+def opened(key: str, secs: long, tls_conn: tls.Conn?, socket: net.Socket?) -> Result<Link, io.Error> {
     let buf: [byte] = [0; 16384];
     let scratch: [byte; 8192] = [0; 8192];
     let l: Link = {
-        origin: key, timeout: secs, reader: reader, writer: writer, close: close,
+        origin: key, timeout: secs, tls_conn: tls_conn, socket: socket,
         buf: buf, start: 0, end: 0, line: scratch, closed: false, busy: false, started: false
     };
     { value: l }
@@ -69,18 +102,16 @@ def connect(u: url.Url, key: str, o: Opts, secs: long) -> Result<Link, io.Error>
     if (u.secure) {
         let opts: tls.Opts = { anchors: o.anchors, insecure: o.insecure, alpn: "http/1.1", timeout: secs };
         let conn = try tls.connect(u.host, u.port, opts);
-        let close = def () -> io.Error? { conn.close() };
-        return opened(key, secs, conn.reader(), conn.writer(), close);
+        return opened(key, secs, some(conn), none);
     };
     let socket = try net.connect(u.host, u.port, secs);
-    let close = def () -> io.Error? { socket.close() };
-    opened(key, secs, socket.reader(), socket.writer(), close)
+    opened(key, secs, none, some(socket))
 };
 
 def shutdown(l: Link) -> io.Error? {
     if (l.closed) { return none; };
     l.closed = true;
-    l.close()
+    link_close(l)
 };
 
 // Read framing into reusable storage, including across transport boundaries.
@@ -90,7 +121,7 @@ def line(l: Link) -> long {
     let cr = false;
     while (true) {
         if (l.start == l.end) {
-            let got = l.reader.read(l.buf, 0, len(l.buf));
+            let got = link_read(l, l.buf, 0, len(l.buf));
             if (got == -4) { continue; };
             if (got < 0) { return got; };
             if (got == 0) { return io.TRUNCATED; };
@@ -232,8 +263,8 @@ def body_read(b: Body, buf: [byte], offset: long, count: long) -> long {
         for i in 0..n { buf[offset + i] = l.buf[l.start + i]; };
         l.start += n;
     } else {
-        let got = l.reader.read(buf, offset, n);
-        while (got == -4) { got = l.reader.read(buf, offset, n); };
+        let got = link_read(l, buf, offset, n);
+        while (got == -4) { got = link_read(l, buf, offset, n); };
         if (got == 0 && b.mode != "close") { got = io.TRUNCATED; };
         if (got <= 0) { finish(b, got); return got; };
         n = got;
@@ -243,6 +274,24 @@ def body_read(b: Body, buf: [byte], offset: long, count: long) -> long {
         if (b.mode == "length" && b.left == 0) { finish(b, 0); };
     };
     n
+};
+
+def body_read_all(b: Body, max_bytes: long) -> Result<[byte], io.Error> {
+    if (max_bytes < 0) { return { error: io.error("limit", io.INVALID) }; };
+    let buf = io.buffer(if (max_bytes < 65536) { max_bytes + 1 } else { 65536 });
+    let out: [byte] = [];
+    while (true) {
+        let left = max_bytes - len(out);
+        let count = if (left < len(buf)) { left + 1 } else { len(buf) };
+        let n = body_read(b, buf, 0, count);
+        if (n == -4) { continue; };
+        if (n < 0) { return { error: io.error("read", n) }; };
+        if (n == 0) { break; };
+        if (n > count) { return { error: io.error("read", io.INVALID) }; };
+        if (n > left) { return { error: io.error("read", io.LIMIT) }; };
+        if (n == len(buf)) { out += buf; } else { out += buf[:n]; };
+    };
+    { value: out }
 };
 
 // ── exchanges ──────────────────────────────────────────────────────────
@@ -299,7 +348,7 @@ def make_response(l: Link, method: str, target: str, keep: bool) -> Result<Respo
     let close = def () -> io.Error? { finish(b, io.CLOSED) };
     let res: Response = {
         status: status, reason: reason, headers: headers, size: size, url: target,
-        body: { read: get_bytes }, close: close
+        body: { read: get_bytes }, close: close, state: some(b)
     };
     { value: res }
 };
@@ -329,7 +378,7 @@ def request_bytes(method: str, u: url.Url, headers: { str => str }, body: str, k
 
 def exchange(l: Link, method: str, target: str, data: [byte], keep: bool) -> Result<Response, io.Error> {
     l.started = false;
-    match l.writer.write_all(data) {
+    match link_write_all(l, data) {
         { error: err } => { shutdown(l); return { error: err }; },
         { value: _ } => {}
     };
@@ -462,7 +511,7 @@ def fetch(method: str, path: str, base: str, o: Opts, defaults: { str => str }, 
         let loc = r.headers["location"];
         let redirect = r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308;
         if (!redirect || hops <= 0 || loc == none) { return result; };
-        r.close();
+        r.discard();
         hops--;
         current = u.resolve(loc !);
         if ((r.status == 303 && m != "HEAD") || ((r.status == 301 || r.status == 302) && m == "POST")) {

@@ -49,13 +49,13 @@ jobs:
         run: |
           # ci already ran the fast suites on this commit; make ycc
           # re-verifies that the build reproduces itself.
-          make ycc BOOT="$BOOT" </dev/null
+          make ycc BOOT="$BOOT" YCC_VERSION="$TAG" </dev/null
           mkdir dist
           cp ycc dist/ycc
-          make ycc-aarch64 BOOT="$BOOT" </dev/null
+          make ycc-aarch64 BOOT="$BOOT" YCC_VERSION="$TAG" </dev/null
           cp ycc-aarch64 dist/ycc-aarch64
           # The Windows compiler carries the std pack as a trailer, like ycc.
-          ./ycc --target=win --gc=never -o dist/ycc.exe src/y/ycc.y </dev/null
+          ./ycc -D YCC_VERSION="$TAG" --target=win --gc=never -o dist/ycc.exe src/y/ycc.y </dev/null
           ./ycc --std-pack dist/exe.pack </dev/null
           cat dist/exe.pack >> dist/ycc.exe
           rm dist/exe.pack

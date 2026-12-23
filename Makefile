@@ -4,6 +4,8 @@
 # Y sources by that seed, carries its std pack and must reproduce itself.
 
 GCC     = gcc
+YCC_VERSION ?= v$(strip $(shell cat VERSION)).0-dev
+YCC_VER_FLAG = -D YCC_VERSION=$(YCC_VERSION)
 
 YCC_SRCS = $(wildcard src/y/*.y src/y/lsp/*.y) src/y/std/fs.y src/y/std/net.y src/y/std/struct.y \
            src/y/rt/prelude.y src/y/std/process.y src/y/rt/rt.y src/y/rt/str.y src/y/kernel/kernel.y
@@ -107,9 +109,9 @@ c-bootstrap-smoke: c-bootstrap
 
 ## ycc         the generated C seed builds Y; attach the pack and verify a self-compile
 ycc: cycc $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
-	./cycc --gc=never -o _ycc0 src/y/ycc.y
+	./cycc $(YCC_VER_FLAG) --gc=never -o _ycc0 src/y/ycc.y
 	$(call PACKSTUB,_ycc0,ycc)
-	./ycc --gc=never -o _ycc src/y/ycc.y
+	./ycc $(YCC_VER_FLAG) --gc=never -o _ycc src/y/ycc.y
 	cmp _ycc0 _ycc
 	rm -f _ycc _ycc0
 	@echo "verified: generated C seed output == Y self-compile (byte-identical)"
@@ -126,10 +128,10 @@ endif
 ## ynew        src/y built by BOOT, then twice by itself (generations 2 and 3
 ##             must be identical); override BOOT to use another current compiler
 ynew: $(YCC_SRCS) $(BOOT) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
-	$(BOOT) --gc=never -o _ynew1 src/y/ycc.y
-	./_ynew1 --gc=never -o _ynew2 src/y/ycc.y
+	$(BOOT) $(YCC_VER_FLAG) --gc=never -o _ynew1 src/y/ycc.y
+	./_ynew1 $(YCC_VER_FLAG) --gc=never -o _ynew2 src/y/ycc.y
 	$(call PACKSTUB,_ynew2,_ynewp)
-	./_ynewp --gc=never -o _ynew3 src/y/ycc.y
+	./_ynewp $(YCC_VER_FLAG) --gc=never -o _ynew3 src/y/ycc.y
 	cmp _ynew2 _ynew3
 	mv _ynewp ynew
 	rm -f _ynew1 _ynew2 _ynew3
@@ -138,7 +140,7 @@ ynew: $(YCC_SRCS) $(BOOT) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
 ## ycc-aarch64 build a self-contained AArch64 Linux compiler with both pack stubs
 ycc-aarch64: ynew $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
 	@d=$$(mktemp -d -t y-aarch64.XXXXXXXX) || exit $$?; trap 'rm -rf "$$d"' EXIT; \
-	  ./ynew --target=linux --arch=aarch64 --gc=never -o "$$d/base" src/y/ycc.y </dev/null && \
+	  ./ynew $(YCC_VER_FLAG) --target=linux --arch=aarch64 --gc=never -o "$$d/base" src/y/ycc.y </dev/null && \
 	  $(call PACKSTUB,ynew,"$$d/packed","$$d/base") && \
 	  cp "$$d/packed" $@
 
@@ -241,9 +243,9 @@ _rebless-full: cycc ytest
 	  echo "rebless-full: compile std once with C, then verify self-compilation and C/Y pack equality" && \
 	  ./cycc --std-pack "$$d/c.pack" </dev/null && \
 	  cat cycc "$$d/c.pack" > "$$d/cycc" && chmod 755 "$$d/cycc" && \
-	  "$$d/cycc" --gc=never -o "$$d/seed" src/y/ycc.y </dev/null && \
+	  "$$d/cycc" $(YCC_VER_FLAG) --gc=never -o "$$d/seed" src/y/ycc.y </dev/null && \
 	  cat "$$d/seed" "$$d/c.pack" > "$$d/seedp" && chmod 755 "$$d/seedp" && \
-	  "$$d/seedp" --gc=never -o "$$d/self" src/y/ycc.y </dev/null && \
+	  "$$d/seedp" $(YCC_VER_FLAG) --gc=never -o "$$d/self" src/y/ycc.y </dev/null && \
 	  cmp "$$d/seed" "$$d/self" && \
 	  "$$d/seed" --target=linux --gc=never -o "$$d/xstub" src/y/packstub.y </dev/null && \
 	  "$$d/seed" --target=linux --arch=aarch64 --gc=never -o "$$d/astub" src/y/packstub.y </dev/null && \

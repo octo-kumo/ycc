@@ -4165,3 +4165,26 @@ y_os_host_call:
 y_host_machine:
     mov $62, %rax
     ret
+
+# The host OS of the executable: 0 = linux, 1 = win, -1 = other.
+y_host_os:
+    xor %eax, %eax
+    ret
+
+# y_os_exe_path(buf, cap) -> byte length of this executable's path (no NUL),
+# or a negative error code. readlinkat(267) maps to AArch64 78 as well.
+y_os_exe_path:
+    mov $-100, %rdi
+    lea y_proc_self_exe(%rip), %rsi
+    mov 16(%rsp), %rdx
+    mov 8(%rsp), %r10
+    mov $267, %eax
+    syscall
+    ret
+y_proc_self_exe: .string "/proc/self/exe"
+
+# y_os_system_certs(buf, cap) -> total bytes needed for [u32_le len, DER...]
+# entries from the OS trust store, or -1 on Linux where std/x509 reads PEM files.
+y_os_system_certs:
+    mov $-1, %rax
+    ret

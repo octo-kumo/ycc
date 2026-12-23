@@ -1102,8 +1102,10 @@ def pk_hash_text(h: PkHash) -> str {
 // This compiler, as a hash of its own binary: an object another ycc
 // wrote is no hit.
 def pk_self_id() -> str {
-    let t = (match (fs.read_text("/proc/self/exe")) { { value: v } => some(v), { error: _ } => none });
-    if (t == none) { pk_die("cannot read the compiler's own binary (/proc/self/exe)"); }
+    let exe = hostos.exe_path();
+    if (exe == "") { exe = "/proc/self/exe"; };
+    let t = (match (fs.read_text(exe)) { { value: v } => some(v), { error: _ } => none });
+    if (t == none) { pk_die("cannot read the compiler's own binary (" + exe + ")"); }
     let h = pk_hash_new();
     pk_hash_str(h, unwrap(t));
     pk_hash_text(h)

@@ -389,10 +389,9 @@ def self_dir() -> str {
     let by_argv = "";
     let av = argv();
     if (len(av) > 0) { by_argv = dir_of(av[0]); };
-    let buf: [byte; 4096] = [0; 4096];
-    let n = hostos.readlink("/proc/self/exe", &buf[0], len(buf));
-    if (n > 0) {
-        let d = dir_of(from_bytes(buf[0:n]));
+    let exe = hostos.exe_path();
+    if (len(exe) > 0) {
+        let d = dir_of(exe);
         if (len(d) > 0) { d } else { by_argv }
     } else { by_argv }
 };

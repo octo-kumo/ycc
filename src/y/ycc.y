@@ -2,6 +2,8 @@ import hard from "./harden.y";
 // ycc — command-line driver for the native Y compiler.
 
 import hostos from "./host_linux.y";
+import ver from "./version.y";
+import upgrader from "./upgrade.y";
 import tags from "./tags.y";
 import wintgt from "./target.y";
 import lexer from "./lexer.y";
@@ -134,6 +136,7 @@ def usage() -> void {
     print("       ycc vendor [DIR]\n");
     print("       ycc fmt [--check] FILE|DIR...   (use - for stdin)\n");
     print("       ycc lsp [--stdio] [--root DIR] [-W] [--std=source]\n");
+    print("       ycc upgrade [--check] [--tag=TAG] [--force]\n");
     print("\n");
     print("  -o, --output=PATH        write the output to PATH (default: a.out; on web,\n");
     print("                           the site in the current directory)\n");
@@ -168,6 +171,7 @@ def usage() -> void {
     print("  -U, --undef NAME         remove a define, including one from y.toml\n");
     print("      --time               print phase timings and heap use to stderr\n");
     print("  -h, --help               show help\n");
+    print("  -V, --version            show version\n");
     print("\n");
     print("Web page keys (--web=KEY=VALUE, repeatable):\n");
     print("  title id start canvas zoom smooth console persist files args url_args\n");
@@ -499,6 +503,9 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             if (len(std_pack) == 0) { eprint("ycc: --std-pack needs a path\n"); exit(1); };
         } else if (a == "--help" || a == "-h") {
             usage();
+        } else if (a == "--version" || a == "-V") {
+            print("ycc " + ver.version() + "\n");
+            exit(0);
         } else if (a == "--" && run) {
             // Everything after `--` is the program's own argv, verbatim:
             // `ycc run p.y -- -x foo` hands the program ["-x", "foo"], so a
@@ -651,37 +658,49 @@ def self_pack() -> str {
     self_pack_text
 };
 
+def read_file_exact(f: fs.File, n: long) -> [byte]? {
+    let data = nativelib.zero_bytes(n);
+    let got = 0;
+    while (got >= 0 && got < n) {
+        let r = f.read_into(data, got, n - got);
+        if (r <= 0) { got = -1; } else { got += r; };
+    };
+    if (got == n) { some(data) } else { none }
+};
+
+def open_self_file() -> fs.File? {
+    let exe = self_exe();
+    if (exe == "") { exe = "/proc/self/exe"; };
+    match fs.open(exe) {
+        { value: f } => some(f),
+        { error: _ } => none
+    }
+};
+
 def self_pack_read() -> str {
-    let fd = syscall(hostos.nr(257), -100, "/proc/self/exe", 0, 0);
-    if (fd < 0) {
-        ""
-    } else {
-        let pack = "";
-        let size = syscall(hostos.nr(8), fd, 0, 2);
-        if (size >= 16) {
-            let buf: [byte; 16] = [0; 16];
-            syscall(hostos.nr(8), fd, size - 16, 0);
-            if ((syscall(hostos.nr(0), fd, &buf[0], 16)) == 16) {
+    let fopt = open_self_file();
+    if (fopt == none) { return ""; };
+    let f = fopt!;
+    let pack = "";
+    let size = match f.seek(0, fs.END) { { value: s } => s, { error: _ } => -1 };
+    if (size >= 16) {
+        if let { value: _ } = f.seek(size - 16, fs.START) {
+            if let some(buf) = read_file_exact(f, 16) {
                 let tail = from_bytes(buf[0:16]);
                 let nopt = tail[:8] to long;
                 if (nopt != none && tail[8:] == pack_magic() && nopt ! > 0 && nopt ! <= size - 16) {
                     let n = nopt !;
-                    syscall(hostos.nr(8), fd, size - 16 - n, 0);
-                    // straight into one buffer of the pack's size: no chunks
-                    // to copy into strings and join
-                    let data = nativelib.zero_bytes(n);
-                    let got = 0;
-                    while (got >= 0 && got < n) {
-                        let r = syscall(hostos.nr(0), fd, &data[got], n - got);
-                        if (r <= 0) { got = -1; } else { got += r; };
+                    if let { value: _ } = f.seek(size - 16 - n, fs.START) {
+                        if let some(data) = read_file_exact(f, n) {
+                            pack = from_bytes(data);
+                        };
                     };
-                    if (got == n) { pack = from_bytes(data); }
-                }
-            }
-        }
-        syscall(hostos.nr(3), fd);
-        pack
-    }
+                };
+            };
+        };
+    };
+    f.close();
+    pack
 };
 
 // --std-pack FILE: every std unit, compiled from source, framed for
@@ -742,54 +761,47 @@ def self_stub() -> str {
 };
 
 def self_stub_read() -> str {
-    let fd = syscall(hostos.nr(257), -100, "/proc/self/exe", 0, 0);
-    if (fd < 0) {
-        ""
-    } else {
-        let stub = "";
-        let size = syscall(hostos.nr(8), fd, 0, 2);
-        if (size >= 32) {
-            let buf: [byte; 16] = [0; 16];
-            syscall(hostos.nr(8), fd, size - 16, 0);
-            if ((syscall(hostos.nr(0), fd, &buf[0], 16)) == 16) {
+    let fopt = open_self_file();
+    if (fopt == none) { return ""; };
+    let f = fopt!;
+    let stub = "";
+    let size = match f.seek(0, fs.END) { { value: s } => s, { error: _ } => -1 };
+    if (size >= 32) {
+        if let { value: _ } = f.seek(size - 16, fs.START) {
+            if let some(buf) = read_file_exact(f, 16) {
                 let tail = from_bytes(buf[0:16]);
                 let nopt = tail[:8] to long;
                 if (nopt != none && tail[8:] == pack_magic() && nopt ! > 0 && nopt ! <= size - 32) {
                     // the std pack's start; the stub's frame ends just before it
                     let ps = size - 16 - nopt !;
-                    let sb: [byte; 16] = [0; 16];
-                    syscall(hostos.nr(8), fd, ps - 16, 0);
-                    if ((syscall(hostos.nr(0), fd, &sb[0], 16)) == 16) {
-                        let st = from_bytes(sb[0:16]);
-                        let mopt = st[:8] to long;
-                        if (mopt != none && st[8:] == stub_magic() && mopt ! > 0 && mopt ! <= ps - 16) {
-                            let m = mopt !;
-                            syscall(hostos.nr(8), fd, ps - 16 - m, 0);
-                            let data = nativelib.zero_bytes(m);
-                            let got = 0;
-                            while (got >= 0 && got < m) {
-                                let r = syscall(hostos.nr(0), fd, &data[got], m - got);
-                                if (r <= 0) { got = -1; } else { got += r; };
+                    if let { value: _ } = f.seek(ps - 16, fs.START) {
+                        if let some(sb) = read_file_exact(f, 16) {
+                            let st = from_bytes(sb[0:16]);
+                            let mopt = st[:8] to long;
+                            if (mopt != none && st[8:] == stub_magic() && mopt ! > 0 && mopt ! <= ps - 16) {
+                                let m = mopt !;
+                                if let { value: _ } = f.seek(ps - 16 - m, fs.START) {
+                                    if let some(data) = read_file_exact(f, m) {
+                                        stub = from_bytes(data);
+                                    };
+                                };
                             };
-                            if (got == m) { stub = from_bytes(data); }
-                        }
-                    }
-                }
-            }
-        }
-        syscall(hostos.nr(3), fd);
-        stub
-    }
+                        };
+                    };
+                };
+            };
+        };
+    };
+    f.close();
+    stub
 };
 
 // Where src/y/packstub.y is, when this compiler carries no stub: the working
 // tree, then beside the binary (std_lib_path's candidate shape).
 def stub_source_path() -> str {
     let cands: [str] = ["src/y/packstub.y", "packstub.y"];
-    let buf: [byte; 4096] = [0; 4096];
-    let n = hostos.readlink("/proc/self/exe", &buf[0], 4096);
-    if (n > 0) {
-        let exe = from_bytes(buf[0:n]);
+    let exe = self_exe();
+    if (len(exe) > 0) {
         let sl = last_index_of(exe, "/");
         if (sl >= 0) {
             let d = exe[:sl];
@@ -1280,13 +1292,10 @@ def build_q(s: str) -> str {
     "'" + join(split(s, "'"), "'\\''") + "'"
 };
 
-// This compiler's own path, which is what the children run: /proc/self/exe is
-// absolute and resolved, where argv[0] need not be. readlink(2), not read:
-// opening that path gives the binary itself, a megabyte of it.
+// This compiler's own path, resolved via the OS primitive (readlinkat on Linux,
+// GetModuleFileNameW on Windows) rather than argv[0].
 def self_exe() -> str {
-    let buf: [byte; 4096] = [0; 4096];
-    let n = hostos.readlink("/proc/self/exe", &buf[0], 4096);
-    if (n <= 0) { "" } else { from_bytes(buf[0:n]) }
+    hostos.exe_path()
 };
 
 // The flags a child needs to compile its package exactly as this run would.
@@ -1732,10 +1741,9 @@ def assemble_for_target(parts: [nasm.LinkPart], debug: bool, seal_key: long) -> 
 def web_asset_dir() -> str {
     if let some(host) = env.get("YHOST") { return web_dir_of(host); };
     if (fs.exists("src/web/yhost.js")) { return "src/web"; };
-    let buf: [byte; 4096] = [0; 4096];
-    let n = hostos.readlink("/proc/self/exe", &buf[0], 4096);
-    if (n > 0) {
-        let dir = web_dir_of(from_bytes(buf[0:n]));
+    let exe = self_exe();
+    if (len(exe) > 0) {
+        let dir = web_dir_of(exe);
         if (fs.exists(dir + "/src/web/yhost.js")) { return dir + "/src/web"; };
         if (fs.exists(dir + "/yhost.js")) { return dir; };
     };
@@ -2353,6 +2361,7 @@ def write_web_launcher(path: str, name: str) -> bool {
 
 def main(cmdline: [str]) -> long {
     if (len(cmdline) > 1 && cmdline[1] == "fmt") { return formatter.format_main(cmdline[2:]); };
+    if (len(cmdline) > 1 && cmdline[1] == "upgrade") { return upgrader.upgrade_main(cmdline[2:]); };
     if (len(cmdline) > 1 && cmdline[1] == "lsp") {
         return editor.serve_main(cmdline[2:], self_pack());
     };

@@ -2715,3 +2715,62 @@ y_os_mount_id:
 y_os_space:
     mov $-38, %rax
     ret
+
+#=== replace: y_host_os ===
+y_host_os:
+    mov $1, %rax
+    ret
+
+# y_os_exe_path(buf, cap) -> UTF-8 byte length of this executable's path with
+# forward slashes (no NUL), or -1 on failure/truncation.
+#=== replace: y_os_exe_path ===
+y_os_exe_path:
+    push %rbp
+    mov %rsp, %rbp
+    push %rbx
+    push %r12
+    sub $2144, %rsp
+    and $-16, %rsp
+    mov 24(%rbp), %r12
+    lea yw_apis(%rip), %rcx
+    add $16, %rcx
+    lea ywn_y_os_exe_path_GetModuleFileNameW(%rip), %r8
+    call y_w_api_k32
+    test %rax, %rax
+    jz yoep_fail
+    xor %ecx, %ecx
+    lea 48(%rsp), %rdx
+    mov $1024, %r8
+    call *%rax
+    test %rax, %rax
+    jz yoep_fail
+    cmp $1024, %rax
+    jge yoep_fail
+    lea 48(%rsp), %rsi
+    mov %rax, %rcx
+    mov %r12, %rdi
+    mov 16(%rbp), %r8
+    call y_w_utf8
+    cmp $0, %rax
+    jl yoep_fail
+    xor %ecx, %ecx
+yoep_slash:
+    cmp %rax, %rcx
+    jge yoep_done
+    movzbq (%r12,%rcx,1), %rdx
+    cmp $92, %rdx
+    jne yoep_next
+    movb $47, (%r12,%rcx,1)
+yoep_next:
+    add $1, %rcx
+    jmp yoep_slash
+yoep_done:
+    lea -16(%rbp), %rsp
+    pop %r12
+    pop %rbx
+    pop %rbp
+    ret
+yoep_fail:
+    mov $-1, %rax
+    jmp yoep_done
+ywn_y_os_exe_path_GetModuleFileNameW: .string "GetModuleFileNameW"

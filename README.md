@@ -158,6 +158,7 @@ ycc run [OPTIONS] FILE [-- ARG...]
 ycc check [OPTIONS] FILE
 ycc fmt [--check] FILE|DIR...
 ycc lsp [--stdio] [--root DIR] [-W] [--std=source]
+ycc upgrade [--check] [--tag=TAG] [--force]
 ycc build [OPTIONS] [DIR]
 ycc vendor [DIR]
 ```
@@ -178,6 +179,7 @@ ycc vendor [DIR]
 | `-p` / `--pack[=METHOD]` | a self-decompressing executable |
 | `--ob[=MODE]` | an obfuscated, sealed and encrypted executable (Linux and Windows) |
 | `--time` | a per-phase timing table |
+| `-V` / `--version` | print the compiler version |
 
 ## Projects and packages
 

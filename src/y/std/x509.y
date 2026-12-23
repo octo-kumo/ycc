@@ -410,17 +410,41 @@ def verify_signed(leaf: [byte], scheme: long, data: [byte], sig: [byte]) -> bool
 let roots: [Cert] = [];
 let roots_read = false;
 
-// The system's trust anchors: the first CA bundle found, read once.
+def parse_der_roots(buf: [byte], total: long) -> [Cert] {
+    let out: [Cert] = [];
+    let p = 0;
+    while (p + 4 <= total) {
+        let n = struct.le32(buf, p);
+        p += 4;
+        if (n < 0 || p + n > total) { break; };
+        if let { value: c } = parse_cert(buf[p:p + n]) { out += c; };
+        p += n;
+    };
+    out
+};
+
+// The system's trust anchors: OS certificate store when available (Windows),
+// else the first Linux CA bundle found, read once.
 def system_roots() -> [Cert] {
     if (!roots_read) {
         roots_read = true;
-        let paths = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-            "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"];
-        foreach (p in paths) {
-            if (len(roots) == 0) {
-                let text = match fs.read_text(p) { { value: v } => some(v), { error: _ } => none };
-                // kept for the process: outside any open region
-                if (text != none) { heap { roots = anchors_pem(text !); } };
+        let probe: [byte; 1] = [0; 1];
+        let need = os_call("y_os_system_certs", &probe[0], 0);
+        if (need > 0) {
+            let buf = io.buffer(need);
+            let got = os_call("y_os_system_certs", &buf[0], need);
+            if (got > 0 && got <= need) {
+                heap { roots = parse_der_roots(buf, got); };
+            };
+        } else if (need < 0) {
+            let paths = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"];
+            foreach (p in paths) {
+                if (len(roots) == 0) {
+                    let text = match fs.read_text(p) { { value: v } => some(v), { error: _ } => none };
+                    // kept for the process: outside any open region
+                    if (text != none) { heap { roots = anchors_pem(text !); } };
+                };
             };
         };
     };

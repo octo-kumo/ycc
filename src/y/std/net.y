@@ -404,10 +404,29 @@ def dns_tcp(s: Socket, q: [byte]) -> Result<[byte], io.Error> {
     msg += (len(q) >> 8) as byte;
     msg += (len(q) & 255) as byte;
     msg += q;
-    try s.writer().write_all(msg);
-    let src = s.reader();
-    let prefix = try src.read_exact(2);
-    src.read_exact(prefix[0] * 256 + prefix[1])
+    let off = 0;
+    while (off < len(msg)) {
+        let sent = s.write(msg, off, len(msg) - off);
+        if (sent == -4) { continue; };
+        if (sent <= 0) { return { error: io.error("write", if (sent < 0) { sent } else { io.NO_PROGRESS }) }; };
+        off += sent;
+    };
+    let prefix = try dns_read_exact(s, 2);
+    dns_read_exact(s, prefix[0] * 256 + prefix[1])
+};
+
+def dns_read_exact(s: Socket, n: long) -> Result<[byte], io.Error> {
+    let out = io.buffer(n);
+    let off = 0;
+    while (off < n) {
+        let got = s.read(out, off, n - off);
+        if (got == -4) { continue; };
+        if (got < 0) { return { error: io.error("read", got) }; };
+        if (got == 0) { return { error: io.error("read", io.TRUNCATED) }; };
+        if (got > n - off) { return { error: io.error("read", io.INVALID) }; };
+        off += got;
+    };
+    { value: out }
 };
 
 // Verify the echoed question and parse the complete answer section. Never

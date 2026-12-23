@@ -40,7 +40,7 @@ def life_asm_bits(label: str) -> long {
     else if label.starts_with("y_own_") { L_RAW_ALLOC } // the caller frees what they return, but it still allocates
     else if label == "y_bigint_abs" { L_ALLOC | L_RAW_ALLOC }
     else if escape.numeric_runtime(label) || label in ["y_bigint_min", "y_bigint_max", "y_bigint_clamp"] { 0 }
-    else if (label in ["y_os_space", "y_host_machine", "y_copy_fwd", "y_to_int", "y_fbits", "y_bitsf", "y_sqrt", "y_int_trap", "y_len_stop",
+    else if (label in ["y_os_space", "y_host_machine", "y_host_os", "y_os_exe_path", "y_os_system_certs", "y_copy_fwd", "y_to_int", "y_fbits", "y_bitsf", "y_sqrt", "y_int_trap", "y_len_stop",
         "y_sum", "y_dot", "y_scale", "y_axpy", "y_min_of", "y_max_of", "y_exp", "y_log", "y_sin", "y_cos", "y_pow",
         "y_mem_gc_all", "y_mem_gc_live", "y_mem_gc_last"]) { 0 }
     else { L_UNKNOWN | L_RAW_ALLOC }
