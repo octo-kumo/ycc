@@ -22,7 +22,7 @@ def abs_path(p: str) -> str {
 };
 
 def init() {
-    ROOT = io.text_option(env.cwd())!;
+    ROOT = (if let { value: _v } = (env.cwd()) { some(_v) } else { none })!;
     CYCC = abs_path(yt.env("CYCC", "cycc"));
     YREF = abs_path(yt.env("YREF", "refs/ycc.ref"));
     YCC = abs_path(yt.env("YCC", "ycc"));
@@ -78,7 +78,7 @@ def port_check(file: str, flags: [str], tag: str, gap: bool) {
         yt.fail(name, "reference exit=" + r.code as str + ", copy exit=" + c.code as str + ": " + bar(c.out));
     } else if (!yt.same_file(br, bc)) {
         if (gap) {
-            yt.skip(name, "imports net/tui/ipc/snd/x11: raw syscalls in a packed unit, a known PE gap");
+            yt.skip(name, "imports net/tui/http/tls/x11/audio: raw syscalls in a packed unit, a known PE gap");
         } else {
             yt.fail(name, "binaries differ: reference=" + yt.size(br) as str + " bytes, copy="
                 + yt.size(bc) as str + " bytes");

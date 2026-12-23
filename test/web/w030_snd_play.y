@@ -1,4 +1,4 @@
-// W7/S12: the Node WAV sink.  snd.play() opens 22050 Hz mono through
+// W7/S12: the Node WAV sink.  audio.play() opens 22050 Hz mono through
 // y_os_audio_devs/open/write/close, and --audio=FILE.wav records it.  The
 // program reads its own recording back after close (the host patches the
 // header then) and checks the RIFF lengths, the declared rate and channel
@@ -7,7 +7,6 @@
 import audio;
 import fs;
 import io;
-import snd;
 
 def le16(d: [byte], p: long) -> long { d[p] | (d[p + 1] << 8) };
 def le32(d: [byte], p: long) -> long {
@@ -31,8 +30,8 @@ def peak_nonzero(d: [byte]) -> { peak: long, nonzero: long } {
 
 let path = argv()[1];
 let s = audio.tone(22050, 440.0, 400);
-println("devs ", snd.available());
-println("play ", snd.play(s));
+println("devs ", audio.available());
+println("play ", audio.play(s));
 println("rate ", s.rate, " channels ", s.channels);
 println("frames ", audio.frames(s), " ms ", audio.frames(s) * 1000 / s.rate);
 println("bytes ", s.pcm.length);

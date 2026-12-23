@@ -1,0 +1,4 @@
+none none none none
+[v3, v4] peek=v4 has=true
+pop=v4 left=[v3]
+true 4999850001

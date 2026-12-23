@@ -656,7 +656,7 @@ def status(surf: tui.Surface, s: sim.Sim, pat: str, seed: long, fps: long, mode:
             sb_str("mono");
         };
         sb_str(" | ");
-        sb_hundredths(tui.fps_x100(meter));
+        sb_hundredths(meter.x100());
         sb_str(" fps");
         // The measured rate and the cap it is measured against, as "30.00/30",
         // so the line fits 80 columns even with a three-digit generation count.
@@ -691,11 +691,11 @@ def run_live(s: sim.Sim, f: Filled, pat_arg: str, seed: long, density: long,
     let rows = s.h + 1;
     let cols = s.w;
     let surf = tui.new(rows, cols);
-    let meter = tui.fps_new();
+    let meter = tui.fps_meter();
     let w0 = clock_us();
     let cap = fps;
     if (cap < 1) { cap = 1000000; };
-    let pacer = tui.pacer_new(cap);
+    let pacer = tui.pacer(cap);
     let running = true;
     let paused = false;
     let help = false;
@@ -706,7 +706,7 @@ def run_live(s: sim.Sim, f: Filled, pat_arg: str, seed: long, density: long,
     let cur_mode = mode;
     let cur_fps = fps;
     let cur_seed = seed;
-    // Read here, not one line earlier, because tui.pacer_new() above returns
+    // Read here, not one line earlier, because tui.pacer() above returns
     // a RECORD LITERAL and that is its own 64 bytes -- a setup cost, not a
     // frame cost.  With the reading taken before it, --stats reported a
     // constant "64 bytes over N generations" that was neither zero nor a leak,
@@ -714,7 +714,7 @@ def run_live(s: sim.Sim, f: Filled, pat_arg: str, seed: long, density: long,
     let h0 = heap_used();
 
     while (running) {
-        let wait = tui.pacer_next(pacer);
+        let wait = pacer.next();
 
         // The window can change under a running program.  winsize() is one
         // ioctl into a fixed buffer, so it is cheap enough to ask every frame;
@@ -738,7 +738,7 @@ def run_live(s: sim.Sim, f: Filled, pat_arg: str, seed: long, density: long,
                 rows = nh + 1;
                 tui.resize(surf, rows, cols);
                 tui.clear(surf, dead_colour(cur_mode));
-                tui.pacer_start(pacer);
+                pacer.start();
                 draw(surf, s, cur_mode);
                 status(surf, s, cur_pat, cur_seed, cur_fps, cur_mode, paused, meter, help);
                 tui.flush_diff(surf)
@@ -750,7 +750,7 @@ def run_live(s: sim.Sim, f: Filled, pat_arg: str, seed: long, density: long,
             draw(surf, s, cur_mode);
             status(surf, s, cur_pat, cur_seed, cur_fps, cur_mode, paused, meter, help);
             tui.flush_diff(surf);
-            tui.fps_tick(meter)
+            meter.tick()
         };
 
         // One keypress, polled WITHOUT waiting.
@@ -785,13 +785,13 @@ def run_live(s: sim.Sim, f: Filled, pat_arg: str, seed: long, density: long,
                 tui.clear(surf, dead_colour(cur_mode))
             } else if (k == ord("+") || k == 61) {
                 cur_fps = if (cur_fps == 0) { 30 } else { cur_fps * 2 };
-                pacer = tui.pacer_new(if (cur_fps > 0) { cur_fps } else { 1000000 });
-                tui.pacer_start(pacer)
+                pacer = tui.pacer(if (cur_fps > 0) { cur_fps } else { 1000000 });
+                pacer.start()
             } else if (k == ord("-") || k == 95) {
                 cur_fps = cur_fps / 2;
                 if (cur_fps < 1) { cur_fps = 0; };
-                pacer = tui.pacer_new(if (cur_fps > 0) { cur_fps } else { 1000000 });
-                tui.pacer_start(pacer)
+                pacer = tui.pacer(if (cur_fps > 0) { cur_fps } else { 1000000 });
+                pacer.start()
             } else if (k == ord("n")) {
                 let names = ["glider", "gosper", "lwss", "blinker", "block", "random", "empty"];
                 let at = 0;
@@ -832,13 +832,9 @@ def main() {
     let parser = args.parser("life",
         "Conway's Game of Life (B3/S23) on a torus: a live view, or a headless summary", OPTS);
     let result = args.parse(parser, argv());
-    match result {
-        args.Help h => { print(h.text); exit(0); },
-        args.Failure f => { eprint("life: " + f.error.message + "\n"); exit(1); },
-        _ => {}
-    };
-    let parsed = result as args.Success;
-    let cli = parsed.value;
+    if let { error: err } = result { eprint("life: " + err.message + "\n"); exit(1); return; };
+    let cli = (result as { value: args.Parsed }).value;
+    if let some(h) = cli.help { print(h); exit(0); };
 
     let operands = cli.positional;
     if (len(operands) > 0) {

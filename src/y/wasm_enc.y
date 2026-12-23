@@ -226,7 +226,7 @@ def wb_if_r(nm: str, vt: long) -> void { wb_op("if"); wb_raw(vt); wb_open(nm, -1
 def wb_else() -> void { wb_op("else"); };
 def wb_end() -> void {
     wb_op("end");
-    if (len(wb_ctl) > 0) { wb_ctl.pop(); wb_ids.pop(); };
+    if (len(wb_ctl) > 0) { wb_ctl.remove(len(wb_ctl) - 1); wb_ids.remove(len(wb_ids) - 1); };
 };
 
 def wb_depth(nm: str) -> long {

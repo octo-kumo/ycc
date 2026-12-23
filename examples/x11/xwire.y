@@ -33,7 +33,6 @@ import fs;
 import env;
 import io;
 import net;
-import ipc;
 import gfx;
 import scene;
 
@@ -142,7 +141,7 @@ let cookie_n: long = 0;
 def read_cookie() -> long {
     let path = env_get("XAUTHORITY");
     if (path == "") { return fail("XAUTHORITY", "XAUTHORITY is not set") };
-    let auth = io.bytes_option(fs.read(path));
+    let auth: [byte]? = if let { value: b } = fs.read(path) { some(b) } else { none };
     if (auth == none) { return fail("XAUTHORITY", "cannot read " + path) };
     let got = len(auth!);
     if (got > 4096) { got = 4096 };
@@ -213,19 +212,19 @@ def connect_x() -> long {
     let result = if (disp_host != "") {
         net.connect(disp_host, X_TCP_PORT + disp_num, 3)
     } else {
-        ipc.connect("/tmp/.X11-unix/X" + disp_num as str)
+        net.connect_unix("/tmp/.X11-unix/X" + disp_num as str)
     };
-    if let io.Err err = result {
-        return fail("connect", err.error.operation + " failed, errno " + (0 - err.error.code) as str)
+    if let { error: err } = result {
+        return fail("connect", err.operation + " failed, errno " + (0 - err.code) as str)
     };
-    let c = result as net.Connected;
+    let c = (result as { value: net.Socket }).value;
     if (disp_host == "") {
-        if let some(err) = net.set_timeout(c.value, 3) {
-            net.close(c.value);
+        if let some(err) = net.set_timeout(c, 3) {
+            net.close(c);
             return fail("connect", err.operation + " failed, errno " + (0 - err.code) as str)
         };
     };
-    peer = some(c.value);
+    peer = some(c);
     0
 };
 

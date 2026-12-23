@@ -216,12 +216,18 @@ def dump_node_head(n: Node) -> str {
         "IncDec " + d.op + " (" + pre + ") " + dump_at(n)
     } else if (k == K.index) {
         "Index " + dump_at(n)
+    } else if (k == K.setlit) {
+        let s = n as ArrLit;
+        "Set literal " + len(s.elems) as str + " elem(s) " + dump_at(n)
     } else if (k == K.map) {
         let r = n as RecLit;
         "Map literal " + len(r.keys) as str + " entr(ies) " + dump_at(n)
     } else if (k == K.rec) {
         let r = n as RecLit;
         "Record literal " + len(r.keys) as str + " field(s) " + dump_at(n)
+    } else if (k == K.trycatch) {
+        let tc = n as TryCatch;
+        (tc.block ? "TryCatchBlock " : "TryCatch ") + dump_at(n)
     } else if (k == K.matchend) {
         "Match end " + dump_at(n)
     } else if (k == K.convdef) {
@@ -373,11 +379,20 @@ def dump_node(n: Node, pre: str, last: bool, role: str, out: [str]) -> void {
         let x = n as Index;
         dump_node(x.arr, cp, false, "array: ", out);
         dump_node(x.idx, cp, true, "index: ", out);
+    } else if (k == K.setlit) {
+        let s = n as ArrLit;
+        for i in 0..len(s.elems) {
+            dump_node(s.elems[i], cp, i == len(s.elems) - 1, "", out);
+        };
     } else if (k == K.map || k == K.rec) {
         let r = n as RecLit;
         for i in 0..len(r.keys) {
             dump_node(r.vals[i], cp, i == len(r.keys) - 1, dump_quote(r.keys[i]) + ": ", out);
         };
+    } else if (k == K.trycatch) {
+        let tc = n as TryCatch;
+        dump_node(tc.body, cp, false, "body: ", out);
+        dump_node(tc.handler, cp, true, "catch: ", out);
     } else if (k == K.matchend) {
         dump_node((n as Wrap).e, cp, true, "subject: ", out);
     } else if (k == K.narrow || k == K.rectest || k == K.cast || k == K.convert || k == K.convdef) {
@@ -581,9 +596,16 @@ def dump_types_walk(n: Node, out: [str], seen: [str]) -> void {
     } else if (k == K.arrrep) {
         let a = n as ArrRep;
         dump_types_walk(a.v, out, seen);
+    } else if (k == K.setlit) {
+        let s = n as ArrLit;
+        for i in 0..len(s.elems) { dump_types_walk(s.elems[i], out, seen); };
     } else if (k == K.map || k == K.rec) {
         let r = n as RecLit;
         for i in 0..len(r.vals) { dump_types_walk(r.vals[i], out, seen); };
+    } else if (k == K.trycatch) {
+        let tc = n as TryCatch;
+        dump_types_walk(tc.body, out, seen);
+        dump_types_walk(tc.handler, out, seen);
     } else if (k == K.matchend) {
         dump_types_walk((n as Wrap).e, out, seen);
     } else if (k == K.narrow || k == K.rectest || k == K.cast || k == K.convert || k == K.convdef) {

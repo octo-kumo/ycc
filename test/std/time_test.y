@@ -111,27 +111,27 @@ def test_period() {
     // 33333 and the achieved rate is a hair ABOVE 30, never below. That
     // direction matters: it means a shortfall at 30 fps can never be blamed
     // on the period being rounded down.
-    check_long(tui.pacer_period_us(tui.pacer_new(30)), 33333,
+    check_long(tui.pacer(30).period_us(), 33333,
                "pacer_new(30) period is 1e6/30 truncated");
-    check_long(tui.pacer_period_us(tui.pacer_new(60)), 16666,
+    check_long(tui.pacer(60).period_us(), 16666,
                "pacer_new(60) period is 1e6/60 truncated");
-    check_long(tui.pacer_period_us(tui.pacer_new(1)), 1000000,
+    check_long(tui.pacer(1).period_us(), 1000000,
                "pacer_new(1) period is one second");
 
     // fps below 1 would divide to a period of 1e6 or more and then to
     // something enormous; the code clamps it to 1. Assert the clamp rather
     // than the arithmetic.
-    check_long(tui.pacer_period_us(tui.pacer_new(0)), 1000000,
+    check_long(tui.pacer(0).period_us(), 1000000,
                "pacer_new(0) clamps to 1 fps, not a division by zero");
-    check_long(tui.pacer_period_us(tui.pacer_new(0 - 30)), 1000000,
+    check_long(tui.pacer(0 - 30).period_us(), 1000000,
                "pacer_new(-30) clamps to 1 fps");
 
     // fps above 1e6 makes 1e6/fps round to ZERO, and a zero period is the
     // one value that would make pacer_next's lag comparison meaningless.
     // The clamp to 1 is what prevents it.
-    check(tui.pacer_period_us(tui.pacer_new(2000000)) >= 1,
+    check(tui.pacer(2000000).period_us() >= 1,
           "pacer_new(2000000) does not produce a zero period");
-    check_long(tui.pacer_period_us(tui.pacer_new(2000000)), 1,
+    check_long(tui.pacer(2000000).period_us(), 1,
                "pacer_new(2000000) clamps the period to 1 microsecond");
 }
 
@@ -139,14 +139,14 @@ def test_period() {
 // Count the frames paced here and divide by the clock read here. Measured
 // from outside tui's own meter on purpose -- see the note at the top.
 def paced_rate(fps: long, frames_wanted: long) -> long {
-    let p = tui.pacer_new(fps);
-    tui.pacer_start(p);
+    let p = tui.pacer(fps);
+    p.start();
     let t0 = clock_us();
     let drawn = 0;
     let i = 0;
     let go = true;
     while (go && i < frames_wanted) {
-        let w = tui.pacer_next(p);
+        let w = p.next();
         if (w >= 0) { drawn = drawn + 1 };
         i = i + 1
     };
@@ -166,10 +166,10 @@ def test_sustained(fps: long, frames_wanted: long, label: str) {
           + fps as str);
     // The pacer must have counted what it drew. If these disagree the pacer
     // is counting something other than frames it reported drawing.
-    let p = tui.pacer_new(fps);
-    check(tui.pacer_frames(p) == 0,
+    let p = tui.pacer(fps);
+    check(p.frames() == 0,
           "a fresh pacer has drawn 0 frames");
-    check(tui.pacer_dropped(p) == 0,
+    check(p.dropped() == 0,
           "a fresh pacer has dropped 0 frames");
 }
 
@@ -192,25 +192,25 @@ def test_sustained(fps: long, frames_wanted: long, label: str) {
 // which is exactly the promise -- so what is asserted here is the
 // convergence, not a guess about how many drops it takes.
 def test_drop() {
-    let p = tui.pacer_new(50);              // 20000 us a frame
-    tui.pacer_start(p);
-    let first = tui.pacer_next(p);
+    let p = tui.pacer(50);              // 20000 us a frame
+    p.start();
+    let first = p.next();
     check(first >= 0, "first frame after pacer_start is drawn, not dropped");
-    check(tui.pacer_frames(p) == 1, "frames counter is 1 after one draw");
+    check(p.frames() == 1, "frames counter is 1 after one draw");
 
-    let before_frames = tui.pacer_frames(p);
-    let before_dropped = tui.pacer_dropped(p);
+    let before_frames = p.frames();
+    let before_dropped = p.dropped();
 
     // Miss three whole periods.
     tui.nap_us(60000);
-    let w = tui.pacer_next(p);
+    let w = p.next();
     check(w < 0, "a frame more than a whole period late reports w < 0: "
           + w as str);
-    check(tui.pacer_frames(p) == before_frames,
+    check(p.frames() == before_frames,
           "a dropped frame does NOT advance the frames counter");
-    check(tui.pacer_dropped(p) > before_dropped,
+    check(p.dropped() > before_dropped,
           "a dropped frame DOES advance the dropped counter");
-    check(tui.pacer_lag_us(p) <= 0 - tui.pacer_period_us(p),
+    check(p.lag_us() <= 0 - p.period_us(),
           "lag_us on a drop is at most -period, as documented");
 
     // Convergence: the drops must stop within a few frames and frames must
@@ -219,13 +219,13 @@ def test_drop() {
     let drawn = 0;
     let i = 0;
     while (i < 6 && drawn == 0) {
-        let v = tui.pacer_next(p);
+        let v = p.next();
         if (v >= 0) { drawn = drawn + 1 };
         i = i + 1
     };
     check(drawn > 0,
           "the pacer converges: a frame is drawn again within 6 calls");
-    let drops_after = tui.pacer_dropped(p) - before_dropped;
+    let drops_after = p.dropped() - before_dropped;
     check(drops_after <= 4,
           "the stall costs a bounded number of frames, not a spiral: "
           + drops_after as str + " drops");
@@ -235,12 +235,12 @@ def test_drop() {
     let drawn2 = 0;
     let k = 0;
     while (k < 5) {
-        let v2 = tui.pacer_next(p);
+        let v2 = p.next();
         if (v2 >= 0) { drawn2 = drawn2 + 1 };
         k = k + 1
     };
     check_long(drawn2, 5, "once recovered, the next five frames are all drawn");
-    check_long(tui.pacer_dropped(p) - before_dropped, drops_after,
+    check_long(p.dropped() - before_dropped, drops_after,
                "no further drops once recovered (no drift)");
 }
 
@@ -248,19 +248,19 @@ def test_drop() {
 // A second run of the same animation must not inherit the first run's
 // deadline, or it would open with a burst of dropped frames.
 def test_restart() {
-    let p = tui.pacer_new(40);
-    tui.pacer_start(p);
+    let p = tui.pacer(40);
+    p.start();
     let i = 0;
-    while (i < 3) { tui.pacer_next(p); i = i + 1 };
+    while (i < 3) { p.next(); i = i + 1 };
     tui.nap_us(50000);                      // fall behind
-    tui.pacer_next(p);
-    let drops_before = tui.pacer_dropped(p);
+    p.next();
+    let drops_before = p.dropped();
     check(drops_before > 0, "the run dropped frames before the restart");
 
-    tui.pacer_start(p);
-    check(tui.pacer_frames(p) == 0, "pacer_start zeroes the frames counter");
-    check(tui.pacer_dropped(p) == 0, "pacer_start zeroes the dropped counter");
-    let w = tui.pacer_next(p);
+    p.start();
+    check(p.frames() == 0, "pacer_start zeroes the frames counter");
+    check(p.dropped() == 0, "pacer_start zeroes the dropped counter");
+    let w = p.next();
     check(w >= 0, "the first frame after pacer_start is drawn, not dropped");
 }
 
@@ -268,9 +268,9 @@ def test_restart() {
 // fps_new takes a window; a window below a millisecond is raised, because
 // the meter divides the window length and must never divide by zero.
 def test_meter() {
-    check_long(tui.fps_frames(tui.fps_new(0)), 0,
+    check_long(tui.fps_meter(0).frames(), 0,
                "a fresh meter has counted 0 frames");
-    check_long(tui.fps_x100(tui.fps_new(0)), 0,
+    check_long(tui.fps_meter(0).x100(), 0,
                "a fresh meter reports 0 before any window closes");
 
     // THE CLAMP IS ONLY EXERCISED IF YOU TICK. Creating a meter with window
@@ -281,43 +281,43 @@ def test_meter() {
     // rate if the clock happened to tick. So tick it, immediately, and
     // assert the window did NOT close. An injected clamp removal sails past
     // every other check in this file; this is the one that sees it.
-    let zero = tui.fps_new(0);
-    tui.fps_tick(zero);
-    check_long(tui.fps_x100(zero), 0,
+    let zero = tui.fps_meter(0);
+    zero.tick();
+    check_long(zero.x100(), 0,
                "a meter created with window 0 does not close on the first"
                + " tick: the window was raised, so nothing was divided by 0");
-    check_long(tui.fps_frames(zero), 1,
+    check_long(zero.frames(), 1,
                "the tick on the raised-window meter still counted its frame");
 
     // A negative window must be raised on the same path.
-    let neg = tui.fps_new(0 - 500000);
-    tui.fps_tick(neg);
-    check_long(tui.fps_x100(neg), 0,
+    let neg = tui.fps_meter(0 - 500000);
+    neg.tick();
+    check_long(neg.x100(), 0,
                "a meter created with a NEGATIVE window is raised too");
 
     // With a 1 microsecond window every tick closes a window, so the meter
     // must have a real reading after a single tick rather than still zero.
-    let f = tui.fps_new(1000);
+    let f = tui.fps_meter(1000);
     tui.nap_us(3000);
-    tui.fps_tick(f);
-    check_long(tui.fps_frames(f), 1, "one tick counts one frame");
-    check(tui.fps_x100(f) > 0, "a closed window reports a non-zero rate: "
-          + tui.fps_x100(f) as str);
-    check(tui.fps_avg_x100(f) > 0, "fps_avg is non-zero after a tick");
+    f.tick();
+    check_long(f.frames(), 1, "one tick counts one frame");
+    check(f.x100() > 0, "a closed window reports a non-zero rate: "
+          + f.x100() as str);
+    check(f.avg_x100() > 0, "fps_avg is non-zero after a tick");
 
     // Tick faster than the window closes: frames accumulate and nothing is
     // reported until the window is full. That is the documented behaviour
     // and it is what makes the on-screen number quantised.
-    let g = tui.fps_new(1000000);
+    let g = tui.fps_meter(1000000);
     let j = 0;
-    while (j < 50) { tui.fps_tick(g); j = j + 1 };
-    check_long(tui.fps_frames(g), 50, "50 ticks count 50 frames");
-    check_long(tui.fps_x100(g), 0,
+    while (j < 50) { g.tick(); j = j + 1 };
+    check_long(g.frames(), 50, "50 ticks count 50 frames");
+    check_long(g.x100(), 0,
                "no rate is reported while the window is still open");
 
     // fps_line allocates, by its own doc, and is only for a status line.
     // Check it is at least well formed rather than pretending it is free.
-    let line = tui.fps_line(g);
+    let line = g.line();
     check(line.length > 0 && line.index_of("fps") >= 0,
           "fps_line() produces a status string naming fps");
 }
@@ -331,8 +331,8 @@ def test_no_alloc() {
     // Warm up first: the very first call of anything may legitimately build
     // something, and charging that to the steady-state claim would be a
     // measurement artefact rather than a finding.
-    clock_us(); tui.nap_us(100); tui.pacer_next(tui.pacer_new(30));
-    tui.fps_tick(tui.fps_new());
+    clock_us(); tui.nap_us(100); tui.pacer(30).next();
+    tui.fps_meter().tick();
 
     let h0 = heap_used();
     let i = 0;
@@ -352,18 +352,18 @@ def test_no_alloc() {
 
     // Pacing must allocate nothing either, or a render loop that calls it
     // once per frame leaks 16 bytes a frame for ever.
-    let p = tui.pacer_new(2000);             // 500 us, so 400 frames is 0.2 s
-    tui.pacer_start(p);
+    let p = tui.pacer(2000);             // 500 us, so 400 frames is 0.2 s
+    p.start();
     let h2 = heap_used();
     let m = 0;
-    while (m < 400) { tui.pacer_next(p); m = m + 1 };
+    while (m < 400) { p.next(); m = m + 1 };
     check_long(heap_used() - h2, 0, "400 paced frames allocate nothing");
 
     // And the meter, which is called once per frame alongside.
-    let f = tui.fps_new(1000000);
+    let f = tui.fps_meter(1000000);
     let h3 = heap_used();
     let n = 0;
-    while (n < 2000) { tui.fps_tick(f); n = n + 1 };
+    while (n < 2000) { f.tick(); n = n + 1 };
     check_long(heap_used() - h3, 0, "2000 fps_tick() calls allocate nothing");
 
     // A literal inside a loop allocates per iteration -- the campaign's

@@ -522,9 +522,10 @@ corrupt, fails its checksum, or would inflate past \ic{limit} bytes (default
 \ic{import img;} reads and writes raster images in plain Y. An \ty{Image} is a
 record of \ic{w}, \ic{h} and \ic{px}: four bytes a pixel (red, green, blue,
 alpha), rows from the top, whatever the file held expanded to that. A colour is
-one \ty{long}, \ic{0xRRGGBBAA}. Every decoder answers \ic{none} for a file that
-is damaged, truncated, of a kind it does not read or larger than
-\ic{img.MAX\_PIXELS}, and never traps on hostile input.
+one \ty{long} (\ic{std.color.Color}), \ic{0xAARRGGBB}. Every decoder returns
+\ic{Result<Image, img.Error>} for a file that is damaged, truncated, of a kind
+it does not read or larger than \ic{img.MAX\_PIXELS}, and never traps on hostile
+input.
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[\ic{img.decode(bytes)}, \ic{img.load(path)}, \ic{img.format(bytes)}]
   Decode by content, not by name. PNG: every colour type and depth, palettes
@@ -538,27 +539,29 @@ is damaged, truncated, of a kind it does not read or larger than
 \item[\ic{img.encode\_png(im)}, \ic{img.encode\_bmp(im)}, \ic{img.encode\_ppm(im)}, \ic{img.save(path, im)}]
   PNG (RGB or RGBA, each row filtered by the smallest-sum heuristic), BMP
   (24-bit, or 32-bit with an alpha mask) and binary PPM; \ic{save} picks by
-  the extension and answers false for any other.
-\item[\ic{img.new\_image(w, h)}, \ic{img.rgba(r, g, b, a)}, \ic{img.pixel(im, x, y)}, \ic{img.set\_pixel(im, x, y, c)}, \ic{img.fill(im, c)}]
+  the extension and returns \ic{img.Error?} (\ic{none} on success).
+\item[\ic{img.create(w, h)}, \ic{color.rgba(r, g, b, a)}, \ic{im.pixel(x, y)}, \ic{im.set\_pixel(x, y, c)}, \ic{im.fill(c)}]
   Make, read and write. Outside the image, \ic{pixel} is 0 and \ic{set\_pixel}
-  does nothing.
-\item[\ic{img.crop(im, x, y, w, h)}, \ic{img.flip\_h(im)}, \ic{img.flip\_v(im)}, \ic{img.resize(im, w, h, smooth)}, \ic{img.to\_gray(im)}]
+  does nothing. \ic{set\_pixel} and \ic{fill} return \ic{void}.
+\item[\ic{im.crop(x, y, w, h)}, \ic{im.flip\_h()}, \ic{im.flip\_v()}, \ic{im.resize(w, h, smooth)}, \ic{im.to\_gray()}]
   New images; \ic{resize} is bilinear when \ic{smooth}, nearest otherwise.
 \end{description}
 
 \input{09-drawing}
 
-\subsection{Sound files (the audio module)}
+\subsection{Sound files and playback (the audio module)}
 \label{sec:builtin-audio}
 
-\ic{import audio;} decodes sound files to 16-bit PCM in plain Y. A \ty{Sound}
+\ic{import audio;} decodes sound files to 16-bit PCM in plain Y and plays them
+through the desktop's audio server (PulseAudio/PipeWire on Linux, waveOut on
+Windows, AudioWorklet on the web). A \ty{Sound}
 is a record of \ic{rate} (frames a second), \ic{channels} and \ic{pcm}:
 signed 16-bit little-endian samples, the channels interleaved. Whatever a file
 held (8, 12, 20, 24 or 32 bit integers, 32 or 64 bit floats) is converted to
-that, dropping the low bits. Decoders answer \ic{none} for damaged, truncated or
-unsupported data, or for a file that would decode to more than
-\ic{MAX\_BYTES} (1\,GiB, \ic{audio.MAX\_BYTES}), and never trap on hostile
-input.
+that, dropping the low bits. Decoders return \ic{Result<Sound, audio.Error>}
+for damaged, truncated or unsupported data, or for a file that would decode to
+more than \ic{MAX\_BYTES} (1\,GiB, \ic{audio.MAX\_BYTES}), and never trap on
+hostile input.
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[\ic{audio.decode(bytes)}, \ic{audio.load(path)}, \ic{audio.format(bytes)}]
   WAV (integer and float, \ic{WAVE\_FORMAT\_EXTENSIBLE}, any channel count) and
@@ -566,46 +569,27 @@ input.
   samples; every frame header CRC-8 and frame CRC-16 is checked).
   \ic{format} is \ic{"wav"}, \ic{"flac"} or \ic{""}.
 \item[\ic{audio.encode\_wav(s)}, \ic{audio.save(path, s)}] A 16-bit PCM WAV
-  file; \ic{save} answers false for any other extension.
-\item[\ic{audio.new\_sound(rate, channels, n)}, \ic{audio.tone(rate, hz, ms)}]
-  Silence, and a sine wave.
-\item[\ic{audio.frames(s)}, \ic{audio.seconds(s)}, \ic{audio.sample(s, i, c)}, \ic{audio.set\_sample(s, i, c, v)}]
-  Length and single samples (0 out of range; \ic{set\_sample} clips to 16 bits).
-\item[\ic{audio.to\_mono(s)}, \ic{audio.resample(s, rate)}, \ic{audio.gain(s, f)}, \ic{audio.concat(a, b)}]
+  file; \ic{save} returns \ic{audio.Error?} (\ic{none} on success).
+\item[\ic{audio.create(rate, channels, n)}, \ic{audio.from\_pcm(...)}, \ic{audio.tone(rate, hz, ms)}]
+  Silence, wrapped PCM, and a sine wave.
+\item[\ic{s.frames()}, \ic{s.seconds()}, \ic{s.sample(i, c)}, \ic{s.set\_sample(i, c, v)}]
+  Length and single samples (0 out of range; \ic{set\_sample} clips to 16 bits
+  and returns \ic{void}).
+\item[\ic{s.to\_mono()}, \ic{s.resample(rate)}, \ic{s.gain(f)}, \ic{audio.concat(a, b)}]
   New sounds: channels averaged, linear interpolation, volume with clipping,
   and one after the other.
-\end{description}
-
-\subsection{Playing sound (the snd and ipc modules)}
-\label{sec:builtin-snd}
-
-\ic{import snd;} plays 16-bit PCM through the desktop's audio server by
-speaking the PulseAudio native protocol on its Unix socket (PipeWire's pulse
-server answers it too), so it needs neither a library nor access to a device
-node. The server is \ic{\$PULSE\_SERVER} (\ic{unix:/path} or a path), else
-\ic{\$XDG\_RUNTIME\_DIR/pulse/native}; the cookie comes from
-\ic{\$PULSE\_COOKIE}, \ic{\~{}/.config/pulse/cookie} or \ic{\~{}/.pulse-cookie}.
-Streams are 1, 2 or 6 channels of signed 16-bit little-endian samples, which is
-what \ic{audio.Sound.pcm} holds. On Windows there is no such socket: the
-stream goes to the system's own output (waveOut), \ic{snd.available()} is
-whether the system has one, and a \ic{snd.write} returns once its block has
-been played.
-\begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{snd.available()}, \ic{snd.server\_path()}] Whether a server socket is
-  configured, and its path (\ic{""} if not).
-\item[\ic{snd.play(sound)}] Plays an \ty{audio.Sound} to the end; false if there
-  is no server or it refuses.
-\item[\ic{snd.open(rate, channels, name)}, \ic{snd.write(stream, pcm)}, \ic{snd.drain(stream)}, \ic{snd.close(stream)}]
-  The streaming form: \ic{write} blocks while the server's buffer is full,
-  \ic{drain} waits until everything written has been heard.
-\item[\ic{snd.auth\_packet(cookie)}, \ic{snd.name\_packet(tag, name)}, \ic{snd.create\_packet(tag, rate, channels, name)}]
+\item[\ic{audio.available()}, \ic{audio.server\_path()}, \ic{audio.play(s)}]
+  Whether output is configured, its socket path (\ic{""} if not), and blocking
+  playback returning \ic{audio.Error?}.
+\item[\ic{audio.open\_output(rate, channels, name)}, \ic{stream.write(pcm)}, \ic{stream.drain()}, \ic{stream.close()}]
+  The streaming form returning \ic{Result<audio.Stream, audio.Error>} and
+  \ic{audio.Error?} for fallible void operations.
+\item[\ic{audio.auth\_packet(cookie)}, \ic{audio.name\_packet(tag, name)}, \ic{audio.create\_packet(tag, rate, channels, name)}]
   The protocol's own packets, exposed so they can be checked byte for byte.
 \end{description}
 
-\ic{import ipc;} opens a Unix-domain stream with \ic{ipc.connect(path)}.
-The result is a \ic{net.Connected} holding an owned \ic{net.Socket}, or
-an \ic{io.Err}. Use the same \ic{net.reader}, \ic{net.writer},
-\ic{net.wait\_readable} and \ic{net.close} operations as for TCP.
+Unix-domain stream sockets live in \ic{std.net} via
+\ic{net.connect\_unix(path)}, returning \ic{Result<net.Socket, io.Error>}.
 
 \subsection{Mathematics (the math module)}
 \label{sec:builtin-math}
@@ -1259,40 +1243,39 @@ println(add);      // <function (long, long) -> long>
 name or path and a list of arguments excluding the program name. Spaces,
 quotes and shell metacharacters in arguments are data. To run trusted shell
 source instead, use \ic{process.shell(script)}. Both inherit the environment.
-\ic{process.run(cmd)} inherits all three standard streams and returns
-\ic{process.Exited} with a status in \ic{value}, or \ic{io.Err} with an
-operation and code in \ic{error}. A nonzero exit is a status, not an I/O
+\ic{cmd.run()} inherits all three standard streams and returns
+\ic{Result<process.Status, io.Error>}. A nonzero exit is a status, not an I/O
 error. Normal termination sets \ic{signal} to zero; on signal termination
 \ic{code} is $-1$. \ic{process.succeeded(result)} tests for a normal zero exit.
 
 \begin{lstlisting}
 import process;
 let cmd = process.command("sort", []);
-match process.capture(cmd, bytes("pear\napple\n")) {
-    process.Captured ok => {
-        print(from_bytes(ok.value.stdout));
-        eprint(from_bytes(ok.value.stderr));
-        println(ok.value.status.code);
+match cmd.capture(bytes("pear\napple\n")) {
+    { value: ok } => {
+        print(from_bytes(ok.stdout));
+        eprint(from_bytes(ok.stderr));
+        println(ok.status.code);
     },
-    process.CaptureFailed e => println(e.error.operation, " ", e.error.code)
+    { error: e } => println(e.operation, " ", e.code)
 };
 \end{lstlisting}
 
-\ic{process.capture(cmd, input, max\_bytes)} feeds bytes to stdin while
+\ic{cmd.capture(input, max\_bytes)} feeds bytes to stdin while
 draining stdout and stderr concurrently. Its optional limit applies separately
 to each output (default 16\,MiB). A limit or transfer failure reports the
 operation and code, plus the reaped status in \ic{error.status} when available.
 It never disguises failed capture as an empty string.
 
-For streaming, \ic{process.start(cmd)} returns \ic{process.Started} with
-a child in \ic{value}, or \ic{io.Err}. The child owns its \ic{stdin} writer
+For streaming, \ic{cmd.start()} returns \ic{Result<process.Child, io.Error>}.
+The child owns its \ic{stdin} writer
 and \ic{stdout} and \ic{stderr} readers. Call \ic{child.close\_input()} to
 send EOF. Drain both outputs while feeding large inputs, or hand the child
-to \ic{process.communicate(child, input, max\_bytes)} for the same concurrent
-transfer as capture. \ic{process.close(child)} closes all remaining streams,
+to \ic{child.communicate(input, max\_bytes)} for the same concurrent
+transfer as capture. \ic{child.close()} closes all remaining streams,
 waits and returns the saved status on subsequent calls. Capture and communicate
 close the child themselves. Process programs need the collector. In
-single-threaded code built with \ic{--gc=never} a \ic{region} around \ic{process.run} bounds
+single-threaded code built with \ic{--gc=never} a \ic{region} around \ic{cmd.run()} bounds
 its argument and environment storage. Do not use a region with capture,
 which uses worker threads.
 
@@ -1391,55 +1374,51 @@ import fs;
 import io;
 
 match fs.read_text("message.txt", 65536) {
-    io.Text text => print(text.value),
-    io.Err failure => {
-        let e = failure.error;
+    { value: text } => print(text),
+    { error: e } => {
         eprint(e.operation + " failed: " + (e.code as str) + "\n");
     }
 };
 \end{lstlisting}
 
-A successful result has a \ic{value}; \ic{io.Err} holds an \ic{error}
-with \ic{operation: str} and a negative \ic{code: long}. A failure is not
-an empty file or a short success. For an operation with no value, such as
-\ic{fs.close}, the return is \ic{io.Error?}: \ic{none} means success.
-Use \ic{io.succeeded} on count results if only success matters.
-\ic{io.text\_option}, \ic{io.bytes\_option}, \ic{io.count\_option},
-\ic{io.strings\_option} and \ic{fs.file\_option} explicitly discard the
-error and return an option.
+Every fallible I/O operation returns \ic{Result<T, io.Error>}:
+\ic{\{ value: T \}} on success, or \ic{\{ error: io.Error \}} where
+\ic{io.Error} holds \ic{operation: str} and a negative \ic{code: long}. A
+failure is not an empty file or a short success. For an operation with no
+value, such as \ic{f.close()}, the return is \ic{io.Error?}: \ic{none} means
+success.
 
 \paragraph{Checking results.}
 The read and length operations
 have different success payloads but share the same error record,
-so \ic{try} can return that error unchanged. Use \ic{text\_option}
-only when every read failure should select the same fallback. Check
-the close result separately to catch errors reported on close.
-\ic{mul\_checked} returns \ic{none} on overflow.
+so \ic{try} can return that error unchanged (or widen it into a union such as
+\ic{io.Error | json.Error}). Check the close result separately to catch errors
+reported on close. \ic{mul\_checked} returns \ic{none} on overflow.
 
 \begin{lstlisting}
 import std.fs;
 import std.io;
 import std.math;
-def length(path: str) -> io.CountResult {
+def length(path: str) -> Result<long, io.Error> {
     let text = try fs.read_text(path, 4096);
     { value: len(text) }
 }
-def finish(file: fs.File) {
-    if let some(e) = fs.close(file) {
+def finish(file: fs.File) -> void {
+    if let some(e) = file.close() {
         eprint(e.operation + " failed " + (e.code as str) + "\n");
     };
 }
 if let some(size) = math.mul_checked(4096, 8) {
     println(size);
 };
-let title = io.text_option(fs.read_text("title.txt", 256)) ?? "untitled";
+let title = if let { value: t } = fs.read_text("title.txt", 256) { t } else { "untitled" };
 println(title);
 \end{lstlisting}
 
 \paragraph{Linux mount statistics.}
-\ic{linux.open\_path(path)} returns an owned path-only file and
+\ic{fs.open\_path(path)} returns an owned path-only file and
 rejects symlinks in any component. Borrow the same file for
-\ic{linux.mount\_id(file)} and \ic{fs.space(file)} to avoid resolving
+\ic{fs.mount\_id(file)} and \ic{file.space()} to avoid resolving
 the path again. A successful space result holds \ic{total}, \ic{used}
 and \ic{avail} in bytes. The latter excludes reserved blocks.
 Errors carry an operation and code. Close the file on every exit.
@@ -1463,16 +1442,16 @@ on a nonempty request. Callbacks should not retain the buffer.
 
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[\ic{io.copy(dst, src)}] Stream to EOF through one 64 KiB buffer,
-  returning \ic{io.Count} or \ic{io.Err}. Neither end is closed.
-\item[\ic{io.write\_all(dst, data)}] Write the whole byte array, retrying
-  short writes. The result is a byte count or an error, including
+  returning \ic{Result<long, io.Error>}. Neither end is closed.
+\item[\ic{w.write\_all(data)}] Write the whole byte array, retrying
+  short writes. Returns \ic{Result<long, io.Error>}, including
   \ic{io.NO\_PROGRESS} if the writer stalls. An error does not undo bytes
   already written.
-\item[\ic{io.read\_all(src, max\_bytes)}] Read through EOF, returning
-  \ic{io.Bytes} or \ic{io.Err}. Omit the limit to read without a bound.
+\item[\ic{r.read\_all(max\_bytes)}] Read through EOF, returning
+  \ic{Result<[byte], io.Error>}. Omit the limit to read without a bound.
   A limit must be nonnegative. The reader consumes at most one extra byte
   to distinguish an exact fit from \ic{io.LIMIT}, even for a zero limit.
-\item[\ic{io.read\_exact(src, n)}] Consume exactly \ty{n} bytes, without
+\item[\ic{r.read\_exact(n)}] Consume exactly \ty{n} bytes, without
   probing for EOF. Early EOF gives \ic{io.TRUNCATED}.
 \item[\ic{io.buffer(n)}] A zeroed byte array of the requested size.
 \end{description}
@@ -1482,7 +1461,7 @@ on a nonempty request. Callbacks should not retain the buffer.
 truncate or create, \ic{fs.create\_new(name)} to require a new file,
 \ic{fs.open\_append(name)} to append or create, and
 \ic{fs.open\_update(name)} to read and write without truncation.
-The result is \ic{fs.Opened} containing a \ic{fs.File}, or \ic{io.Err}.
+The result is \ic{Result<fs.File, io.Error>}.
 For other combinations \ic{fs.open(name, how, mode = 0o644)} accepts
 \ic{"r"}, \ic{"w"}, \ic{"a"} or \ic{"x"} with a trailing \ic{+} to add
 the other direction. The permission bits apply on creation.
@@ -1492,38 +1471,38 @@ import fs;
 import io;
 
 match fs.open("message.txt") {
-    fs.Opened opened => {
-        let file = opened.value;
-        let sent = io.copy(fs.stdout(), fs.reader(file));
-        let closed = fs.close(file);
-        if (!io.succeeded(sent) || closed != none) { eprint("copy failed\n"); };
+    { value: file } => {
+        let sent = io.copy(fs.stdout(), file.reader());
+        let closed = file.close();
+        let ok = if let { value: _ } = sent { true } else { false };
+        if (!ok || closed != none) { eprint("copy failed\n"); };
     },
-    io.Err => { eprint("cannot open message.txt\n"); }
+    { error: _ } => { eprint("cannot open message.txt\n"); }
 };
 \end{lstlisting}
 
-\ic{fs.reader(file)} and \ic{fs.writer(file)} borrow a file and share
+\ic{file.reader()} and \ic{file.writer()} borrow a file and share
 its position. Close once when done. Repeated closes do nothing and
 nonempty transfers through outstanding borrowers give \ic{io.CLOSED}.
-\ic{fs.seek(file, offset, origin)} returns the new position as an
-\ic{io.Count} or an error. The origin is \ic{fs.START} by default,
+\ic{file.seek(offset, origin)} returns the new position as
+\ic{Result<long, io.Error>}. The origin is \ic{fs.START} by default,
 \ic{fs.CURRENT} or \ic{fs.END}. \ic{fs.from\_fd(fd)} takes ownership of
 an existing descriptor. \ic{fs.stdin()}, \ic{fs.stdout()} and
 \ic{fs.stderr()} are unbuffered borrowed streams; do not mix reads from
 \ic{fs.stdin()} and buffered \ic{readline()}.
 
 Callback-based stream calls can need the collector. Direct file
-transfers also pass \ic{--gc=never}: \ic{fs.read\_into(file, buf,
-offset, count)} and \ic{fs.write\_from(file, buf, offset, count)} use
-the range contract above. \ic{fs.read\_all(file, max\_bytes)} and
-\ic{fs.write\_all(file, data)} use the same result and limit conventions
+transfers also pass \ic{--gc=never}: \ic{file.read\_into(buf,
+offset, count)} and \ic{file.write\_from(buf, offset, count)} use
+the range contract above. \ic{file.read\_all(max\_bytes)} and
+\ic{file.write\_all(data)} use the same result and limit conventions
 as their stream counterparts.
 
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[\ic{fs.read(name)}, \ic{fs.read\_text(name)}, \ic{fs.read\_lines(name)}]
-  Whole file as \ic{io.Bytes}, \ic{io.Text} or \ic{io.Strings} (without
-  newlines), or \ic{io.Err}. Each accepts an optional second argument
-  \ic{max\_bytes} with the semantics of \ic{io.read\_all}.
+  Whole file as \ic{Result<[byte], io.Error>}, \ic{Result<str, io.Error>} or
+  \ic{Result<[str], io.Error>} (without newlines). Each accepts an optional
+  second argument \ic{max\_bytes} with the semantics of \ic{read\_all}.
 \item[\ic{fs.write(name, data)}, \ic{fs.write\_text(name, text)}]
   Create or truncate and return the number of bytes written, or an error.
   An optional third argument sets the regular file's permissions; the
@@ -1534,11 +1513,11 @@ as their stream counterparts.
   destination. Returns a byte count or an error.
 \item[\ic{fs.exists(name)}, \ic{fs.is\_file(name)}, \ic{fs.is\_dir(name)}]
   Predicates. \ic{fs.size(name)} and \ic{fs.mode(name)} return
-  \ic{io.Count} or \ic{io.Err}. On systems with symlinks, pass
+  \ic{Result<long, io.Error>}. On systems with symlinks, pass
   \ic{false} as the second argument to \ic{exists}, \ic{is\_dir} or
   \ic{mode} to examine the link itself.
 \item[\ic{fs.list\_dir(name)}] Sorted names without \ic{.} and \ic{..},
-  as \ic{io.Strings} or \ic{io.Err}. Concurrent listings are independent.
+  as \ic{Result<[str], io.Error>}. Concurrent listings are independent.
 \item[\ic{fs.make\_dir(name)}, \ic{fs.make\_dirs(name)}] Create one
   directory or include missing parents. Both accept an optional permission
   mode, default \ic{0o755}. The latter succeeds for an existing directory.
@@ -1559,7 +1538,7 @@ dot alone does not introduce an extension. \ic{path.join(a, b)} puts
 one slash between the components; an absolute second component replaces
 the first. These operations do not resolve \ic{.} or \ic{..}.
 
-\ic{env.cwd()} returns \ic{io.Text} or \ic{io.Err};
+\ic{env.cwd()} returns \ic{Result<str, io.Error>};
 \ic{env.chdir(dir)} returns \ic{io.Error?}. \ic{env.get(name)} gives
 \ic{str?}: an empty string is distinct from an absent variable.
 \ic{env.entries()} returns a snapshot as \ic{[str]} of \ic{NAME=value}
@@ -1606,24 +1585,22 @@ and it builds a \ic{str}, so a frame of text can be assembled with
 \label{sec:builtin-http}
 
 \ic{import http;} is an HTTP/1.1 client, \ic{https} included.
-Every request returns an \ic{http.Result}: \ic{http.Received} with a
-\ic{value} of type \ic{http.Response}, or \ic{io.Err} with an
-\ic{error} describing the failed operation and code. A server's
+Every request returns \ic{Result<http.Response, io.Error>}, where
+\ic{io.Error} describes the failed operation and code. A server's
 \ic{404} or \ic{500} is a response, not a transport error.
 
 \begin{lstlisting}
 import http;
 import io;
 match http.get("https://example.com/") {
-    http.Received ok => {
-        let res = ok.value;
+    { value: res } => {
         println(res.status, " ", res.headers["content-type"]);
-        match http.text(res, 1048576) {
-            io.Text t => println(t.value),
-            io.Err e => println("body: ", e.error)
+        match res.text(1048576) {
+            { value: t } => println(t),
+            { error: e } => println("body: ", e)
         };
     },
-    io.Err e => println("request: ", e.error)
+    { error: e } => println("request: ", e)
 };
 \end{lstlisting}
 
@@ -1634,10 +1611,10 @@ repeated values joined by \ic{", "}, \ic{set-cookie}'s by newlines),
 retaining the bytes. A zero-count read does nothing; a positive-count
 read returns zero at end of body. Read to EOF or call \ic{res.close()}
 to abandon a body, even if only the headers were needed. Closing twice
-is safe. \ic{http.read(res, max\_bytes)} and \ic{http.text(res, max\_bytes)}
+is safe. \ic{res.read(max\_bytes)} and \ic{res.text(max\_bytes)}
 consume the remaining body into a reusable byte array or string and close
 the response on success or failure. Exceeding the bound, malformed
-chunk framing, premature EOF and transport failures yield \ic{io.Err},
+chunk framing, premature EOF and transport failures yield \ic{\{ error: io.Error \}},
 not truncated successes.
 
 \ic{get}, \ic{head} and \ic{delete} take the URL, \ic{post}, \ic{put}
@@ -1667,46 +1644,46 @@ import io;
 let s = http.session({ base: "https://api.example.com",
                        headers: {"Authorization": "Bearer t0ken"} });
 match s.post("/users", "{\"name\": \"ann\"}") {
-    http.Received ok => { println(ok.value.status); ok.value.close(); },
-    io.Err e => println(e.error)
+    { value: res } => { println(res.status); res.close(); },
+    { error: e } => println(e)
 };
 s.close();
 \end{lstlisting}
 
 \ic{import tls;} is the TLS 1.3 client underneath.
 \ic{tls.connect(host, port)} or \ic{tls.connect(host, port, opts)} returns
-\ic{tls.Connected} holding a \ic{tls.Conn} or an \ic{io.Err}. The optional
+\ic{Result<tls.Conn, io.Error>}. The optional
 \ic{tls.Opts} fields are \ic{anchors} (PEM), \ic{alpn}, \ic{insecure}
 (disable chain verification) and \ic{timeout} (seconds). Normally the
 server's certificate must reach a trust anchor and name the host. X25519
 and three suites are offered; there is no TLS 1.2. \ic{c.alpn} is the
 negotiated protocol, \ic{""} if none; \ic{c.alpn\_matched} tells whether
 the server accepted the requested protocol.
-\ic{tls.reader(c)} and \ic{tls.writer(c)} borrow the connection. An
+\ic{c.reader()} and \ic{c.writer()} borrow the connection. An
 authenticated \ic{close\_notify} ends the stream; losing the transport
-without it is an error, not EOF. \ic{tls.failure(c)} retains the first
-transport or protocol error. \ic{tls.close(c)} sends the close alert and
+without it is an error, not EOF. \ic{c.failure()} retains the first
+transport or protocol error. \ic{c.close()} sends the close alert and
 releases the socket.
 
 \ic{import net;} has the sockets. \ic{net.resolve(name)} looks up IPv4
 addresses in the hosts file and DNS; \ic{net.resolve\_with(name, server,
-port)} asks one IPv4 resolver. Both return \ic{io.Strings} or \ic{io.Err}.
+port)} asks one IPv4 resolver. Both return \ic{Result<[str], io.Error>}.
 An answer with no A records is an empty list; an unknown name or malformed
 response is an error. \ic{net.is\_quad(s)} tests for an IPv4 literal.
 
-\ic{net.connect(host, port, timeout)}, \ic{net.listen(port, backlog)}
-and \ic{net.accept(listener)} return \ic{net.Connected} holding an owned
-\ic{net.Socket}, or \ic{io.Err} with the operation and error code.
+\ic{net.connect(host, port, timeout)}, \ic{net.listen(port, backlog)},
+\ic{net.connect\_unix(path)} and \ic{listener.accept()} return
+\ic{Result<net.Socket, io.Error>}.
 The timeout defaults to 30 seconds, the backlog to 16. A listener on port
-0 gets a free port; \ic{net.local\_port(s)} reports it as an
-\ic{io.CountResult}. \ic{net.set\_timeout(s, seconds)} changes both
-receive and send timeouts; zero disables them. \ic{net.wait\_readable(s,
-ms)} returns \ic{net.Ready} (true for data or hangup, false on timeout)
-or \ic{io.Err}. Negative milliseconds wait indefinitely.
+0 gets a free port; \ic{s.local\_port()} reports it as
+\ic{Result<long, io.Error>}. \ic{s.set\_timeout(seconds)} changes both
+receive and send timeouts; zero disables them. \ic{s.wait\_readable(ms)}
+returns \ic{Result<bool, io.Error>} (true for data or hangup, false on
+timeout). Negative milliseconds wait indefinitely.
 
-Use \ic{net.reader(s)} and \ic{net.writer(s)} with \ic{io.read\_exact},
-\ic{io.read\_all}, \ic{io.write\_all} or \ic{io.copy}. A nonempty read
-returns 0 only at EOF; a negative count is a failure. \ic{net.close(s)}
+Use \ic{s.reader()} and \ic{s.writer()} with \ic{read\_exact},
+\ic{read\_all}, \ic{write\_all} or \ic{io.copy}. A nonempty read
+returns 0 only at EOF; a negative count is a failure. \ic{s.close()}
 invalidates every borrower and returns an optional \ic{io.Error}.
 A second close is harmless.
 
@@ -1715,8 +1692,8 @@ import net;
 import io;
 
 def echo(peer: net.Socket) -> bool {
-    if let io.Err err = io.copy(net.writer(peer), net.reader(peer)) {
-        println(err.error.operation, ": ", err.error.code);
+    if let { error: err } = io.copy(peer.writer(), peer.reader()) {
+        println(err.operation, ": ", err.code);
     };
     true
 };
@@ -1729,23 +1706,22 @@ if let some(err) = net.serve(8080, echo) {
 and closes it on return. Return false to stop. Listener failures, including
 an occupied port, return to the caller without printing or exiting.
 
-\ic{import http\_server;} adds a small blocking HTTP/1.1 server.
-\ic{http\_server.serve(port, handler, max\_requests)} serves one request
+HTTP/1.1 server helpers live in \ic{std.http}:
+\ic{http.serve(port, handler, max\_requests)} serves one request
 per connection; the optional limit defaults to zero (unlimited).
 The handler maps a complete request head to a full response, usually
-\ic{http\_server.response(status, body)}. To handle peer errors separately,
-call \ic{http\_server.handle(peer, handler)} in a \ic{net.serve} callback.
-For lower-level framing, \ic{http\_server.read\_head(reader, max\_bytes)}
-returns a head including its terminating blank line and a separate
-\ic{remainder} of already-read body bytes, or an \ic{io.Err} on failure,
-early EOF or an oversized head. The default limit is 64 KiB.
+\ic{http.response(status, body)}. To handle peer errors separately,
+call \ic{http.handle(peer, handler)} in a \ic{net.serve} callback.
+For lower-level framing, \ic{http.read\_head(reader, max\_bytes)}
+returns \ic{Result<http.Head, io.Error>} including its terminating blank line
+and a separate \ic{remainder} of already-read body bytes. The default limit is
+64 KiB.
 
 \ic{import url;} handles HTTP(S) URLs independently of network I/O.
-\ic{url.parse(s)} and \ic{url.resolve(base, ref)} (where \ic{base} is a
-parsed URL) return \ic{url.Parsed} with a \ic{url.Url} value, or
-\ic{url.Err} with an error string. The parts are \ic{secure}, \ic{host}
-(DNS name or IPv4), \ic{port} and \ic{path} (query included, fragment
-excluded). \ic{url.authority}, \ic{url.origin} and \ic{url.format}
+\ic{url.parse(s)} and \ic{base.resolve(ref)} (where \ic{base} is a
+parsed URL) return \ic{Result<url.Url, url.Error>}. The parts are \ic{secure},
+\ic{host} (DNS name or IPv4), \ic{port} and \ic{path} (query included, fragment
+excluded). \ic{u.authority()}, \ic{u.origin()} and \ic{u.format()}
 render the host and port, origin and entire URL respectively.
 
 \subsection{Cryptography (the crypto and x509 modules)}
@@ -1758,9 +1734,8 @@ render the host and port, origin and entire URL respectively.
 
 \ic{crypto.random\_bytes(n)} obtains exactly \ty{n} bytes of OS randomness
 or returns a failure, never partial data. This and the cipher and key
-agreement calls below return \ic{crypto.BytesResult}: match
-\ic{crypto.Bytes} for the byte array in \ic{value}, or \ic{crypto.Failure}
-for an \ic{error} with \ic{code} and \ic{message}. Invalid input
+agreement calls below return \ic{Result<[byte], crypto.Error>}, where
+\ic{crypto.Error} holds \ic{code} and \ic{message}. Invalid input
 (\ic{crypto.INVALID}) does not terminate the caller.
 
 \ic{chacha\_seal}/\ic{chacha\_open} (ChaCha20-Poly1305) and
@@ -1770,9 +1745,9 @@ the ChaCha20 key 32, and the nonce 12 bytes either way. A seal appends
 the authentication tag to the ciphertext. An open returns
 \ic{crypto.AUTH\_FAILED} for a truncated or forged message and releases
 no plaintext. The lower-level operations \ic{chacha20}, \ic{poly1305}
-and \ic{aes\_encrypt} also return \ic{crypto.BytesResult}. For the latter,
-first match \ic{crypto.aes\_key(raw)} for a \ic{crypto.ExpandedKey} or a
-\ic{crypto.Failure}, then pass the \ic{crypto.AesKey} in \ic{value} and
+and \ic{aes\_encrypt} also return \ic{Result<[byte], crypto.Error>}. For the
+latter, first match \ic{crypto.aes\_key(raw)} for
+\ic{Result<crypto.AesKey, crypto.Error>}, then pass the key and
 one 16-byte block.
 
 \ic{x25519\_base(scalar)} computes a public key. \ic{x25519(scalar, point)}
@@ -1785,9 +1760,9 @@ from \ic{crypto.p256()} or \ic{crypto.p384()}. Other byte helpers are
 \ic{hex}, \ic{unhex}, \ic{bytes\_eq}, \ic{be\_bytes} and \ic{le\_bytes}.
 
 \ic{import x509;} reads certificates: \ic{x509.verify\_chain(chain,
-host, now)} is \ic{""} when the DER certificates \ty{chain} (the
-server's first) reach a system trust anchor and name \ty{host} at
-\ty{now} (Unix seconds), else why not. Beyond signatures, dates and the host
+host, now)} returns \ic{x509.Error?} (\ic{none} when the DER certificates
+\ty{chain reach a system trust anchor and name \ty{host} at \ty{now} (Unix
+seconds)}). Beyond signatures, dates and the host
 name it enforces the extensions that limit a certificate: each issuer must be
 a certificate authority allowed to sign certificates (basic constraints and
 its path length, key usage) for the names below it (name constraints) and for
@@ -1798,15 +1773,13 @@ the anchors (\ic{x509.anchors\_pem(text)}), and \ic{x509.pem\_certs(text)}
 splits a PEM file while \ic{x509.system\_roots()} answers the system's own
 roots as \ic{[x509.Cert]}.
 
-A single certificate is an \ic{x509.Cert}, and \ic{x509.parse\_cert(der)} is
-how one is read out of its DER.
+A single certificate is an \ic{x509.Cert}, and \ic{x509.parse\_cert(der)}
+returns \ic{Result<x509.Cert, x509.Error>}.
 \ic{x509.verify\_signed(leaf, scheme, data, sig)} checks a signed message
-(the DER leaf bytes, a scheme id, the data and the signature),
-\ic{x509.names\_host(cert, host)} matches a certificate to a name (while
-\ic{x509.name\_matches(pattern, host)} matches a \ic{str} pattern), and
-\ic{x509.days\_from\_civil(y, m, d)} is the date arithmetic
-\ic{x509.verify\_chain} uses. \ic{x509.b64\_decode} is the Base64 decoder it
-needs to read a PEM file.
+(the DER leaf bytes, a scheme id, the data and the signature), and
+\ic{cert.names\_host(host)} matches a certificate to a name (while
+\ic{x509.name\_matches(pattern, host)} matches a \ic{str} pattern). Base64
+decoding lives in \ic{std.struct.b64\_decode}.
 
 \paragraph{Big integers.} \ic{import bigint;} supplies algorithms for the
 \ic{bigint} type of Section~\ref{sec:type-bigint}. \ic{bigint.from\_bytes\_be(b)}
@@ -1818,16 +1791,15 @@ the low \ty{n} bytes of the magnitude, padding with zeros on the left.
 there is none.
 
 \ic{bigint.pow\_mod(b, e, m)} computes $b^e \bmod m$ for a nonnegative
-exponent and positive modulus. Match \ic{bigint.Integer} for the result in
-\ic{value}, or \ic{bigint.Failure} for \ic{error.operation},
-\ic{error.code} and \ic{error.message}.
+exponent and positive modulus, returning \ic{Result<bigint, bigint.Error>}
+where \ic{bigint.Error} holds \ic{operation}, \ic{code} and \ic{message}.
 The same result type is used by \ic{bigint.random(n)} (a nonnegative
 integer from \ty{n} OS random bytes), \ic{bigint.next\_prime(n)} (strictly
 greater than \ty{n}), \ic{bigint.random\_prime(n)} (exactly \ty{n} bytes)
 and \ic{bigint.random\_prime\_bits(k)} (exactly \ty{k} significant bits).
 Primes are probable primes: \ic{bigint.is\_prime(n)} uses Miller--Rabin
-with 16 random bases after trial division by small primes. Its success
-variant is \ic{bigint.Primality} with a boolean \ic{value}. Random-source
+with 16 random bases after trial division by small primes, returning
+\ic{Result<bool, bigint.Error>}. Random-source
 failures are reported separately from composite numbers.
 
 \subsection{The terminal (the tui module)}
@@ -2014,33 +1986,32 @@ short spelling (\ic{""} if absent), a kind and help text. The kinds are
 \ic{args.BOOL}, \ic{args.STR} and \ic{args.NUM}. Leave the shared option
 table unchanged. \ic{args.usage(parser)} generates the help text.
 
-\ic{args.parse(parser, tokens)} skips the program name at index 0 and
-returns an independent result. It never prints or exits. Match
-\ic{args.Success} for the parsed arguments, \ic{args.Help} for generated
-help, or \ic{args.Failure} for a usage error containing the program name,
-the offending option's token index and a message.
+\ic{p.parse(tokens)} skips the program name at index 0 and
+returns \ic{Result<args.Parsed, args.Error>}. It never prints or exits.
+When help is requested, \ic{parsed.help} carries the generated text; usage
+errors carry the program name, offending token index and a message.
 
 \begin{lstlisting}
 import args;
 let p = args.parser("demo", "list files", [
     { long: "limit", short: "n", kind: args.NUM, help: "maximum count" }
 ], "[file...]");
-match args.parse(p, argv()) {
-    args.Success ok => {
-        println(args.get_long(ok.value, "limit", 10));
-        println(ok.value.positional);
+match p.parse(argv()) {
+    { value: ok } => {
+        if let some(h) = ok.help { print(h); exit(0); };
+        println(ok.get_long("limit", 10));
+        println(ok.positional);
     },
-    args.Help h => print(h.text),
-    args.Failure f => {
-        eprint(f.error.program + ": " + f.error.message + "\n");
+    { error: e } => {
+        eprint(e.program + ": " + e.message + "\n");
         exit(2);
     }
 };
 \end{lstlisting}
 
-Use \ic{args.has(a, name)} to test whether a value was supplied or a
-boolean flag is on. \ic{args.get\_str(a, name, default)} and
-\ic{args.get\_long(a, name, default)} read a string or number from the
+Use \ic{a.has(name)} to test whether a value was supplied or a
+boolean flag is on. \ic{a.get\_str(name, default)} and
+\ic{a.get\_long(name, default)} read a string or number from the
 same \ic{args.Parsed} value. Numbers are decimal with at most 18 digits
 and an optional minus sign; \ic{args.num\_ok(s)} checks this grammar.
 
@@ -2129,11 +2100,9 @@ choices are leftmost-then-first-alternative, greedy unless lazy --- so
 would try the next alternative).
 
 \begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{regex.compile(pattern)}] The compiled pattern as \ic{Re?}: \ic{none}
-  for one that does not compile, since a pattern is data (a config file, an
-  \ic{argv}) rather than a caller bug.
-\item[\ic{regex.check(pattern)}] Why it does not compile, or \ic{""} when it
-  does --- the same pass, so \ic{compile} plus \ic{check} is never two answers.
+\item[\ic{regex.compile(pattern)}] The compiled pattern as
+  \ic{Result<Re, regex.Error>}, where \ic{regex.Error} carries \ic{message}
+  and \ic{offset}.
 \item[\ic{regex.escape(s)}] \ty{s} with the bytes a pattern would read as
   syntax escaped, so it can be pasted into one.
 \item[\ic{regex.match(re, s)}] A match at position 0, as \ic{Match?}.
@@ -2245,8 +2214,8 @@ println(json.stringify(request));
 
 def show(s: str) {
     match json.parse(s, 4096) {
-        json.Document doc => println(json.pretty(doc.value, 2, true)),
-        json.Failure f => println(f.error.start, ": ", f.error.message)
+        { value: doc } => println(json.pretty(doc, 2, true)),
+        { error: f } => println(f.start, ": ", f.message)
     };
 };
 show("[1, true, null]");
@@ -2255,8 +2224,8 @@ show("{\"id\": }");       // 7: unexpected '}'
 
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[\ic{json.parse(s, max\_bytes)}] Read exactly one value, with an optional
-  nonnegative byte budget checked before parsing. Returns \ic{json.Document}
-  with \ic{value: json.Val} or \ic{json.Failure} with \ic{error: json.Error}.
+  nonnegative byte budget checked before parsing. Returns
+  \ic{Result<json.Val, json.Error>}.
   The error has a \ic{message} and zero-based byte offsets \ic{start} (inclusive)
   and \ic{end} (exclusive). At end of input the range is empty. An over-budget
   range covers the excess bytes. For a byte buffer use \ic{from\_bytes} first.
@@ -2268,7 +2237,7 @@ show("{\"id\": }");       // 7: unexpected '}'
   invalid numbers (including nonfinite floats) and subtrees beyond the nesting
   limit become \ic{null}; malformed UTF-8 bytes become U+FFFD.
 \item[\ic{json.checked\_stringify(v)}] Reject those substitutions instead.
-  Returns \ic{json.Text} with a string \ic{value}, or \ic{json.Failure}.
+  Returns \ic{Result<str, json.Error>}.
   Error ranges refer to the offending number or string; for excessive nesting
   the range is empty.
 \item[\ic{json.pretty(v, indent, sorted)}] Multi-line JSON with the given
@@ -2377,70 +2346,12 @@ allocator's own structures, so call it from one thread and between collections.
 \noindent The bytes the last collection found reachable are \ic{live}; they are
 zero before the first cycle.
 
-\subsection{Windows (the gui module)}
-\label{sec:builtin-gui}
-
-\ic{win.blit\_image(image, x, y)} copies RGBA pixels into the BGRA client
-buffer, replacing all four channels. Optional trailing \ic{sx, sy, width, height}
-select a source rectangle, defaulting to the whole image. Its top left maps
-to \ic{x, y}; clipping at either boundary does not shift the picture.
-Only the copied area becomes dirty. After direct buffer writes use
-\ic{win.invalidate(x, y, width, height)} before \ic{gui.present(win)}.
-\ic{win.to\_image()} makes an independent RGBA snapshot of current client
-pixels, including pending edits. Use \ic{gui.read\_back(win)} instead to
-inspect the backend after presenting.
-
-\ic{import gui;} is one window API over Win32, X11, a web canvas and a plain buffer. A
-program does not learn which system it is on: \ic{gui.open(title, w, h)} answers
-a \ic{gui.Window?} for the system the process runs on (user32 and gdi32 on
-Windows; the X server's socket on Linux, the wire protocol spoken in Y, so a
-static ELF needs no \ic{libX11}; a canvas on the web) and \ic{none} when there is no display;
-\ic{gui.open\_headless(w, h)} is a window that is only a buffer. A program that
-wants the platform reaches it through \ic{win.win32?.hwnd} or
-\ic{win.x11?.socket}: both are absent for a canvas or headless buffer. All calls come from the thread
-that opened the window.
-
-\begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{win.pixels}] The client area, four bytes a pixel in the order blue,
-  green, red, unused (read as a \ic{u32}, \ic{0xAARRGGBB}); the rows are
-  \ic{win.width * 4} bytes apart, top row first. What a program writes there is shown by \ic{gui.present(win)},
-  which sends only the rectangle that changed since the last call
-  (\ic{gui.present\_all} sends everything). A resize replaces the array when
-  the old one is too small, so read it from \ic{win} each frame.
-\item[\ic{win.poll()}, \ic{win.inject(event)}] Read or queue a typed event
-  (Section~\ref{sec:gui-events}). \ic{gui.wait(win, ms)} waits up to \ic{ms}
-  milliseconds for input, returning at once if an event is queued.
-\item[\ic{gui.clear}, \ic{gui.fill}, \ic{gui.pixel}] Fill the window or a
-  rectangle with a colour \ic{0xRRGGBB}; read one pixel (\ic{-1} outside).
-\item[\ic{gui.cell(win, col, row, cp, fg, bg, attr)}, \ic{gui.text}] Rasterise
-  one character cell, 8 by 16 pixels times \ic{win.scale} (\ic{gui.set\_scale}),
-  with a baked bitmap font (about 1\,200 glyphs: ASCII, Latin-1, Greek, arrows,
-  mathematical and geometric shapes, the miscellaneous symbols, and a rune set).
-  Box drawing, block elements, shades and braille are not in the font: they are
-  drawn from rules, so they tile exactly. Every pixel is integer arithmetic, so
-  the same cell gives the same pixels on every system. \ic{attr}: 1 bold,
-  2 dim, 8 underline, 16 reverse. \ic{gui.text} draws a UTF-8 string.
-  \ic{gui.set\_scale(win, s)} sets \ic{win.scale}; \ic{gui.set\_hard(true)}
-  thresholds the baked coverage to a one-bit pixel font instead of blending its
-  four-bit edges.
-\item[\ic{gui.Grid}, \ic{gui.grid\_flush(win, grid)}] A grid of cells and the
-  frame before it: \ic{gui.grid\_put} and \ic{gui.grid\_text} write it,
-  \ic{gui.grid\_flush} rasterises only the cells that differ from the last flush
-  and answers how many that was.
-\item[\ic{gui.read\_back}, \ic{gui.verify\_present}, \ic{gui.checksum}] The
-  window's contents as the system holds them, a check that what \ic{present}
-  sends arrives intact (on Windows through a memory bitmap, since the surface of
-  a window in a session with no visible desktop keeps nothing), and a digest of
-  the pixel buffer that is the same everywhere.
-\item[\ic{gui.on\_windows()}, \ic{gui.redirect\_stderr(path)}] Whether this is a
-  Windows process, and a way to keep a trap's message when there is no console.
-\end{description}
-
 \noindent A program with no console is built with \ic{subsystem = "gui"} in the
-\ic{[package]} table of \ic{y.toml}; its standard output goes nowhere. \ic{ycc build --target=win} writes
-\ic{build/win/NAME.exe}.
-
-\input{09-gui-events}
+\ic{[package]} table of \ic{y.toml}; its standard output goes nowhere.
+\ic{ycc build --target=win} writes \ic{build/win/NAME.exe}. The former
+\ic{std.gui} module has been retired in favor of \ic{std.ui}
+(Section~\ref{sec:builtin-ui}), which displays \ic{img.Image} bitmaps via
+\ic{ui.bitmap}.
 
 \input{09-ui}
 

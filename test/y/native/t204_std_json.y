@@ -9,21 +9,21 @@ const PRETTY = "{\n  \"id\": 7,\n  \"name\": \"ada\",\n  \"ok\": true,"
              + "\n  \"ratio\": 1.50,\n  \"sub\": {\n    \"deep\": 1\n  }\n}";
 
 def parsed(s: str) -> json.Val {
-    if let json.Document doc = json.parse(s) { return doc.value; };
+    if let { value: doc } = json.parse(s) { return doc; };
     eprint("could not parse " + s + "\n");
     exit(1);
     json.nul()
 };
 
 def rejected(s: str) -> bool {
-    if let json.Failure f = json.parse(s) {
-        return f.error.start >= 0 && f.error.end >= f.error.start && f.error.end <= len(s);
+    if let { error: err } = json.parse(s) {
+        return err.start >= 0 && err.end >= err.start && err.end <= len(s);
     };
     false
 };
 
 def invalid(v: json.Val) -> bool {
-    if let json.Failure f = json.checked_stringify(v) { return f.error.message != ""; };
+    if let { error: err } = json.checked_stringify(v) { return err.message != ""; };
     false
 };
 
@@ -98,14 +98,14 @@ def main() -> long {
     test.group("Syntax, escapes and ranges");
     test.ck("trailing data", rejected("{} {}") && rejected("{} x") && rejected("{\"a\":1} junk"), "");
     test.ck("empty input", rejected("") && rejected("   \n "), "");
-    if let json.Failure f = json.parse("{\"a\": }") {
-        test.ck("unexpected token", f.error.start == 6 && f.error.end == 7 && f.error.message == "unexpected '}'", "");
+    if let { error: err } = json.parse("{\"a\": }") {
+        test.ck("unexpected token", err.start == 6 && err.end == 7 && err.message == "unexpected '}'", "");
     };
-    if let json.Failure f = json.parse("{\"a\": 1} extra") {
-        test.ck("first trailing byte", f.error.start == 9 && f.error.end == 10 && f.error.message == "trailing 'e'", "");
+    if let { error: err } = json.parse("{\"a\": 1} extra") {
+        test.ck("first trailing byte", err.start == 9 && err.end == 10 && err.message == "trailing 'e'", "");
     };
-    if let json.Failure f = json.parse(" ") {
-        test.ck("empty range", f.error.start == 1 && f.error.end == 1 && f.error.message == "empty document", "");
+    if let { error: err } = json.parse(" ") {
+        test.ck("empty range", err.start == 1 && err.end == 1 && err.message == "empty document", "");
     };
     test.ck_eq("empty object", len(json.as_obj(parsed("{}"))!), 0);
     let dup = parsed("{\"a\": 1, \"b\": 2, \"a\": 3}");
@@ -126,9 +126,9 @@ def main() -> long {
     test.group("Depth, formatting and comparison");
     let deep = "[".repeat(200) + "0" + "]".repeat(200);
     test.ck("nesting boundary", json.stringify(parsed(deep)) == deep, "");
-    if let json.Failure f = json.parse("[" + deep + "]") {
-        test.ck("nesting range", f.error.start == 200 && f.error.end == 201
-            && f.error.message == "nesting limit exceeded", "");
+    if let { error: err } = json.parse("[" + deep + "]") {
+        test.ck("nesting range", err.start == 200 && err.end == 201
+            && err.message == "nesting limit exceeded", "");
     };
     let cycle = json.arr();
     let root = json.array(cycle);
@@ -141,8 +141,8 @@ def main() -> long {
     members["a"] = json.num(2);
     let unsorted = json.object(members);
     test.ck_str("sorted", json.pretty(unsorted, 0, true), "{\n\"a\": 2,\n\"b\": 1\n}");
-    if let json.Text t = json.checked_stringify(unsorted) {
-        test.ck_str("sorting did not mutate the object", t.value, "{\"b\":1,\"a\":2}");
+    if let { value: t } = json.checked_stringify(unsorted) {
+        test.ck_str("sorting did not mutate the object", t, "{\"b\":1,\"a\":2}");
     };
     test.ck("numbers compare as text", !json.same(parsed("1.5"), parsed("1.50")), "");
     test.ck("member order ignored", json.same(unsorted, parsed("{\"a\":2,\"b\":1}")), "");

@@ -174,7 +174,7 @@ let c = tui.rgb(12, 34, 56);
 eq(tui.r_of(c), 12, "r_of");
 eq(tui.g_of(c), 34, "g_of");
 eq(tui.b_of(c), 56, "b_of");
-eq(tui.rgb(0, 0, 0), 0, "black is 0");
+eq(tui.rgb(0, 0, 0), 0xff000000, "black is 0xff000000");
 
 // ---------------------------------------------------------------- 5
 // Glyph ramps ascend with coverage, and index 0 is a space.

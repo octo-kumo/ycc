@@ -147,7 +147,7 @@ def read_view_go(t: Type, originals: [Type], refs: [TRef]) -> Type {
         return fresh;
     };
     let u = unfold(t);
-    if (!(u.k in [K.trec, K.tmap, K.tarr, K.tarrfix, K.tunion, K.topt, K.tpack, K.tptr])) { return t; };
+    if (!(u.k in [K.trec, K.tmap, K.tset, K.tarr, K.tarrfix, K.tunion, K.topt, K.tpack, K.tptr])) { return t; };
     let view = type_map_children(u, (child: Type) => {
         read_view_go(child, originals, refs)
     });
@@ -300,10 +300,10 @@ def members(t: Type) -> [Type] {
 
 // Result is structural. The only two alternatives must be single-field
 // records; neither payload is optional, and declaration order is irrelevant.
-type TryParts = { ok: Type, err: Type };
+type TryParts = { ok: Type, err: Type, err_payload: Type, is_opt: bool };
 
 def try_parts(t: Type) -> TryParts {
-    let bad: TryParts = { ok: { k: K.tnone }, err: { k: K.tnone } };
+    let bad: TryParts = { ok: { k: K.tnone }, err: { k: K.tnone }, err_payload: { k: K.tnone }, is_opt: false };
     let u = unfold(t);
     if (u.k != K.tunion) { return bad; };
     let ms = union_parts(u);
@@ -320,7 +320,49 @@ def try_parts(t: Type) -> TryParts {
     };
     if (ok < 0 || err < 0) { return bad; };
     let success = unfold(ms[ok]) as TRec;
-    { ok: success.fields[0].typ, err: ms[err] }
+    let failure = unfold(ms[err]) as TRec;
+    { ok: success.fields[0].typ, err: ms[err], err_payload: failure.fields[0].typ, is_opt: false }
+};
+
+def try_parts_any(t: Type) -> TryParts {
+    let r = try_parts(t);
+    if (r.err.k != K.tnone) { return r; };
+    let u = unfold(t);
+    if (u.k == K.topt) {
+        let opt = u as TOf;
+        let p = unfold(opt.of);
+        if (p.k == K.trec || p.k == K.tunion) {
+            return { ok: type_node({ k: K.tvoid }), err: opt.of, err_payload: opt.of, is_opt: true };
+        };
+    };
+    r
+};
+
+let tc_catch_stack: [Type] = [];
+let tc_catch_open: [bool] = [];
+let tc_catch_seen: [[Type]] = [];
+
+def collect_catch_types(n: Node, out: [Type]) -> bool {
+    if (n.k == K.kw_if) {
+        let b = n as If;
+        if (b.cond.k == K.rectest) {
+            let rt = b.cond as Narrow;
+            if (rt.typ.k == K.tunion) {
+                for m in union_parts(rt.typ) { out += m; };
+            } else {
+                out += rt.typ;
+            };
+        } else if (b.cond.k == K.bin && (b.cond as Bin).op == "||") {
+            collect_catch_types((b.cond as Bin).l, out);
+            collect_catch_types((b.cond as Bin).r, out);
+        };
+        return if (b.has_else) { collect_catch_types(b.els, out) } else { false };
+    };
+    if (n.k == K.block) {
+        let stmts = (n as Block).stmts;
+        if (len(stmts) == 1) { return collect_catch_types(stmts[0], out); };
+    };
+    n.k != K.matchend
 };
 
 // The members of union s, as written, with every field of the record
@@ -470,6 +512,11 @@ def tcanon_go(out: [str], t: Type, stack: [str]) -> [str] {
         let opt = t as TOf;
         out += "?";
         tcanon_go(out, opt.of, stack)
+    }
+    else if (k == K.tset) {
+        let s = t as TOf;
+        out += "S";
+        tcanon_go(out, s.of, stack)
     }
     else if (k == K.tmap) {
         let map = t as TMap;
@@ -742,6 +789,7 @@ def tstr_shape(t: Type) -> str {
         let tof = opt.of;
         if (tof.k == K.tunk) { "none" } else { tstr_go(tof) + "?" }
     }
+    else if (t.k == K.tset) { let s = t as TOf; "{" + tstr_go(s.of) + "}" }
     else if (t.k == K.tmap) { let map = t as TMap; "{" + tstr_go(map.key) + " => " + tstr_go(map.of) + "}" }
     else if (t.k == K.trec && teq(t, t_mutex())) { "mutex" }
     else if (t.k == K.trec && teq(t, t_sem())) { "sem" }
@@ -859,12 +907,13 @@ def prim_field_name(t: Type) -> str {
 // hidden one-field record; arrays and maps are already pointers, and the box
 // gives them the descriptor tag union matching and printing need.
 def is_boxable_type(t: Type) -> bool {
-    is_prim_type(t) || t.k == K.tarr || t.k == K.tarrfix || t.k == K.tmap
+    is_prim_type(t) || t.k == K.tarr || t.k == K.tarrfix || t.k == K.tmap || t.k == K.tset
 };
 
 def box_field_name(t: Type) -> str {
     if (t.k == K.tarr || t.k == K.tarrfix) { "$arr" }
     else if (t.k == K.tmap) { "$map" }
+    else if (t.k == K.tset) { "$set" }
     else { prim_field_name(t) }
 };
 
@@ -908,7 +957,7 @@ def rec_has_names(r: Type, names: [str]) -> bool {
 def narrow_type(s: Type, t: Type) -> Type {
     let tk: long = t.k;
     let sk: long = s.k;
-    if is_prim_type(unfold(t)) || unfold(t).k in [K.tarr, K.tmap] { unfold(t) }
+    if is_prim_type(unfold(t)) || unfold(t).k in [K.tarr, K.tmap, K.tset] { unfold(t) }
     else if (tk != K.tpat) { t }
     else if (sk == K.trec) {
         let pat = t as TPat;
@@ -1112,6 +1161,7 @@ def t_poisoned_go(t: Type, d: long) -> bool {
     else if (t.k == K.tarr) { let a = t as TOf; t_poisoned_go(a.of, d + 1) }
     else if (t.k == K.tarrfix) { let a = t as TFix; t_poisoned_go(a.of, d + 1) }
     else if (t.k == K.topt) { let a = t as TOf; t_poisoned_go(a.of, d + 1) }
+    else if (t.k == K.tset) { let s = t as TOf; t_poisoned_go(s.of, d + 1) }
     else if (t.k == K.tmap) {
         let m = t as TMap;
         if (t_poisoned_go(m.key, d + 1)) { true } else { t_poisoned_go(m.of, d + 1) }
@@ -1132,6 +1182,7 @@ def is_value_type(t: Type) -> bool {
     else if (t.k == K.tarr) { true }
     else if (t.k == K.tarrfix) { true }
     else if (t.k == K.topt) { true }
+    else if (t.k == K.tset) { let s = t as TOf; is_hash_key(s.of) }
     else if (t.k == K.tmap) { let map = t as TMap; is_hash_key(map.key) }
     else if (t.k == K.tunion) { union_ok(t) }
     else if (t.k == K.tref) { true }
@@ -1265,6 +1316,8 @@ def fail(st: TcSt, msg: str, line: long, col: long) -> TcSt {
 // Display name: strip the rename pass's `$N` suffix so errors read like
 // the user's source (`$` is lexer-illegal, so it can only come from rename).
 def disp(name: str) -> str {
+    let ckey = parser.ctor_key(name);
+    if (ckey != "") { return "new " + ckey; };
     let key = parser.method_key(name);
     if (key != "") { return key; };
     let i = index_of(name, "$");
@@ -1593,7 +1646,8 @@ def typeof_case_name(st: TcSt, node: Call, original: Node, of: Node, t: Type) ->
     let u = unfold(t);
     let parts = u.k == K.tunion ? union_parts(u) : [t];
     let names = parts.map(m => cond_leaf(st, node, K.str, case_name(m), str_t));
-    let last = names.pop();
+    let last = names[len(names) - 1];
+    names.remove(len(names) - 1);
     let tests: [Node] = [];
     for i in 0..len(names) {
         tests += typed(st, { eid: facts.fresh_eid(st.cu), k: K.rectest, e: cond_leaf(st, node, K.id, name, t), typ: parts[i], line: node.line, col: node.col }, type_node({ k: K.tbool }))
@@ -1814,6 +1868,7 @@ def binary_result(op: str, lt: Type, rt: Type) -> Type {
         return type_numeric_result(left, right);
     };
     if (is_bits_op(op)) {
+        if ((op == "|" || op == "&") && left.k == K.tset) { return lt; };
         if (unsigned_word(left)) { return left; };
         if (unsigned_word(right) && (op == "&" || op == "|" || op == "^")) { return right; };
         return type_node({k: K.tlong});
@@ -1835,6 +1890,10 @@ def typeof_arith(st: TcSt, bin: Bin, lt: Type, rt: Type) -> TcRes {
         if ((lt.k == K.tstr && type_string_operand(rt)) || (rt.k == K.tstr && type_string_operand(lt))) {
             return tc_res(type_node({k: K.tstr}), st);
         };
+    };
+    if (op == "-" && lu.k == K.tset) {
+        let st2 = expect_type(st, rt, lt, "set difference", line, col);
+        return tc_res(lt, st2);
     };
     let result = type_numeric_result(lt, rt);
     tc_res(result, type_operands(st, bin, lt, rt, result))
@@ -1993,6 +2052,12 @@ def typeof_in_map(st: TcSt, lt: Type, rt: Type, bin: Bin) -> TcRes {
     tc_res(type_node({ k: K.tbool }), st)
 };
 
+def typeof_in_set(st: TcSt, lt: Type, rt: Type, bin: Bin) -> TcRes {
+    let s = unfold(rt) as TOf;
+    st = expect_value(st, lt, s.of, bin.l, "'in' left operand", bin.line, bin.col);
+    tc_res(type_node({ k: K.tbool }), st)
+};
+
 def typeof_in(st: TcSt, lt: Type, rt: Type, line: long, col: long) -> TcRes {
     let r = unfold(rt);
     if (r.k == K.tstr) {
@@ -2067,7 +2132,7 @@ def typed_block(st: TcSt, stmts: [Node], t: Type) -> Node {
 def cond_error(st: TcSt, typ: Type, what: str, line: long, col: long) -> TcSt {
     let k = unfold(typ).k;
     let got = what + ": " + tstr(typ);
-    if k == K.tarr || k == K.tarrfix || k == K.tmap { return fail(st, got + " is true even when it is empty; test '.length'", line, col) }
+    if k == K.tarr || k == K.tarrfix || k == K.tmap || k == K.tset { return fail(st, got + " is true even when it is empty; test '.length'", line, col) }
     if k == K.tunion { return fail(st, got + " has no empty value to test; match it first", line, col) }
     if k == K.tptr { return fail(st, got + " is not a condition; compare 'ptr_addr' of it", line, col) }
     fail(st, got + " is always true", line, col)
@@ -2560,18 +2625,28 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         if (un.op == "defer") {
             tc_res(type_node({ k: K.tvoid }), st)
         } else if (un.op == "try") {
-            let src = try_parts(r.typ);
+            let src = try_parts_any(r.typ);
             if (src.err.k == K.tnone) {
                 if (r.typ.k != K.tunk) {
-                    st = fail(st, "'try' needs a Result<T, E> operand, got " + tstr(r.typ), un.line, un.col);
+                    st = fail(st, "'try' needs a Result<T, E> or Error? operand, got " + tstr(r.typ), un.line, un.col);
                 };
                 return tc_res(t_unk(), st);
             };
-            let dst = try_parts(st.ret);
+            if (len(tc_catch_stack) > 0) {
+                let top = len(tc_catch_stack) - 1;
+                let dst_p = tc_catch_stack[top];
+                if (!tc_catch_open[top] && !teq(src.err_payload, dst_p) && !tcompat(src.err_payload, dst_p)) {
+                    st = fail(st, "'try' cannot propagate " + tstr(src.err_payload) + " into catch handler expecting " + tstr(dst_p), un.line, un.col);
+                } else if (tc_catch_open[top]) {
+                    tc_catch_seen[top] += src.err_payload;
+                };
+                return tc_res(src.ok, st);
+            };
+            let dst = try_parts_any(st.ret);
             if (dst.err.k == K.tnone) {
-                st = fail(st, "'try' needs an enclosing function with a declared Result<T, E> return type", un.line, un.col);
-            } else if (!teq(src.err, dst.err)) {
-                st = fail(st, "'try' cannot propagate " + tstr(src.err) + " as " + tstr(dst.err), un.line, un.col);
+                st = fail(st, "'try' needs an enclosing function with a declared Result<T, E> or Error? return type", un.line, un.col);
+            } else if (!teq(src.err_payload, dst.err_payload) && !tcompat(src.err_payload, dst.err_payload)) {
+                st = fail(st, "'try' cannot propagate " + tstr(src.err_payload) + " as " + tstr(dst.err_payload), un.line, un.col);
             };
             tc_res(src.ok, st)
         } else if ((un.op == "-" || un.op == "~") && unsigned_word(r.typ)) {
@@ -2708,6 +2783,10 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         else if (op == "in") {
             if (unfold(r.typ).k == K.tmap) {
                 typeof_in_map(st, l.typ, r.typ, bin)
+            } else if (unfold(r.typ).k == K.tset) {
+                typeof_in_set(st, l.typ, r.typ, bin)
+            } else if (!(unfold(r.typ).k in [K.tarr, K.tarrfix, K.tstr, K.tunk])) {
+                typeof_in_hook(st, l.typ, r.typ, bin)
             } else {
                 typeof_in(st, l.typ, r.typ, bin.line, bin.col)
             }
@@ -2716,12 +2795,63 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         else if (op == "&&" || op == "||") { typeof_logic(st, bin, l.typ, r.typ) }
         else if (op == "::") { typeof_cons(st, l.typ, r.typ, bin) }
         else if (is_bits_op(op)) {
-            let result = binary_result(op, l.typ, r.typ);
-            tc_res(result, type_operands(st, bin, l.typ, r.typ, result))
+            if ((op == "|" || op == "&") && unfold(l.typ).k == K.tset) {
+                tc_res(l.typ, expect_type(st, r.typ, l.typ, "set operation '" + op + "'", bin.line, bin.col))
+            } else {
+                let result = binary_result(op, l.typ, r.typ);
+                tc_res(result, type_operands(st, bin, l.typ, r.typ, result))
+            }
         }
         else {
             st = fail(st, "operator '" + op + "' is unsupported in native mode", bin.line, bin.col);
             tc_res(t_unk(), st)
+        }
+    } else if (k == K.trycatch) {
+        let tc = node as TryCatch;
+        if (!tc.block) {
+            let br = typeof_expr(st, tc.body);
+            st = br.st;
+            let src = try_parts_any(br.typ);
+            if (src.err.k == K.tnone) {
+                if (br.typ.k != K.tunk) {
+                    st = fail(st, "'try ... catch' needs a Result<T, E> or Error? operand, got " + tstr(br.typ), tc.line, tc.col);
+                };
+                return tc_res(t_unk(), st);
+            };
+            st = st_bind(st, tc.name, src.err_payload, "local", tc.line, tc.col);
+            let hr = typeof_expr(st, tc.handler);
+            st = hr.st;
+            if (src.is_opt) { return tc_res(type_node({ k: K.tvoid }), st); };
+            tc_res(src.ok, st)
+        } else {
+            let ts: [Type] = [];
+            let has_wild = collect_catch_types(tc.handler, ts);
+            let catch_err: Type = t_unk();
+            if (len(ts) == 1) { catch_err = ts[0]; }
+            else if (len(ts) > 1) { catch_err = type_node({ k: K.tunion, ts: ts }); };
+            let seen_errs: [Type] = [];
+            tc_catch_stack += catch_err;
+            tc_catch_open += has_wild;
+            tc_catch_seen += seen_errs;
+            let br = typeof_expr(st, tc.body);
+            st = br.st;
+            let collected = tc_catch_seen[len(tc_catch_seen) - 1];
+            tc_catch_stack.remove(len(tc_catch_stack) - 1);
+            tc_catch_open.remove(len(tc_catch_open) - 1);
+            tc_catch_seen.remove(len(tc_catch_seen) - 1);
+            if (len(ts) == 0 && len(collected) > 0) {
+                catch_err = len(collected) == 1 ? collected[0] : type_node({ k: K.tunion, ts: collected });
+            } else if (has_wild && len(collected) > 0) {
+                let all: [Type] = ts[:];
+                for c in collected {
+                    if (!all.some((a) => teq(a, c))) { all += c; };
+                };
+                catch_err = len(all) == 1 ? all[0] : type_node({ k: K.tunion, ts: all });
+            };
+            st = st_bind(st, tc.name, catch_err, "local", tc.line, tc.col);
+            let hr = typeof_expr(st, tc.handler);
+            st = hr.st;
+            tc_res(type_node({ k: K.tvoid }), st)
         }
     } else if (k == K.kw_if) {
         typeof_if(st, node as If, type_node({ k: K.tnone }))
@@ -2781,8 +2911,12 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         if (fu.k == K.tarr) { let arr = fu as TOf; elt = arr.of; }
         else if (fu.k == K.tarrfix) { let arr = fu as TFix; elt = arr.of; }
         else if (fu.k == K.tmap) { let mp = fu as TMap; elt = mp.key; }
+        else if (fu.k == K.tset) { let stp = fu as TOf; elt = stp.of; }
         else if (fu.k == K.tstr) { elt = type_node({ k: K.tbyte }); }
         else if (fu.k == K.tunk) { }
+        else if (has_iter_method(fe.typ, loop.line)) {
+            return typeof_iter_foreach(st, loop, fe.typ, false);
+        }
         else {
             st = fail(st, "'foreach' needs an array, a map or a string, got " + tstr(fe.typ), loop.line, loop.col);
         };
@@ -2994,6 +3128,24 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             tc_res(map_type_of(gt), st)
         } else {
             tc_res(t_unk(), st)
+        }
+    } else if (k == K.setlit) {
+        let sl = node as ArrLit;
+        let elems: [Node] = sl.elems;
+        if (len(elems) == 0) {
+            tc_res(type_node({ k: K.tset, of: t_free() }), st)
+        } else {
+            let er = typeof_expr(st, elems[0]);
+            st = er.st;
+            let et = er.typ;
+            if (et.k != K.tunk && !is_hash_key(et)) {
+                st = fail(st, "set element type " + tstr(et) + " is not hashable", sl.line, sl.col);
+            };
+            for i in 1..len(elems) {
+                let ri = typeof_want(st, elems[i], et);
+                st = expect_value(ri.st, ri.typ, et, elems[i], "set element", sl.line, sl.col);
+            };
+            tc_res(type_node({ k: K.tset, of: et }), st)
         }
     } else if (k == K.dot) {
         let dot = node as Dot;
@@ -3785,6 +3937,8 @@ def typeof_field(st: TcSt, t: Type, dkey: str, line: long, col: long) -> TcRes {
         tc_res(t_unk(), st)
     } else if (t.k == K.tparams) {
         tc_res(t_unk(), st)
+    } else if (t.k == K.tset) {
+        typeof_prop(st, t, dkey, line, col)
     } else if (t.k == K.tarr || t.k == K.tarrfix || t.k == K.tstr) {
         typeof_prop(st, t, dkey, line, col)
     } else {
@@ -3815,7 +3969,7 @@ def typeof_prop(st: TcSt, t: Type, key: str, line: long, col: long) -> TcRes {
     } else {
         let have = "'.length' and '.ptr'";
         if (t.k == K.tstr) { have = "'.length'"; };
-        if (t.k == K.tmap) { have = "'.length'"; };
+        if (t.k == K.tmap || t.k == K.tset) { have = "'.length'"; };
         st = fail(st, tstr(t) + " has no property '" + key + "' (it has " + have + ")", line, col);
         tc_res(t_unk(), st)
     }
@@ -4267,6 +4421,7 @@ def type_kind(u: Type) -> str {
     if (u.k == K.trec) { return tuple_n((u as TRec).fields) >= 0 ? "tuple" : "record"; }
     if (u.k == K.tarr || u.k == K.tarrfix) { return "array"; }
     if (u.k == K.tmap) { return "map"; }
+    if (u.k == K.tset) { return "set"; }
     if (u.k == K.topt) { return "option"; }
     if (u.k == K.tfunc) { return "function"; }
     if (u.k == K.tptr) { return "pointer"; }
@@ -4295,7 +4450,7 @@ def describe_type(at: Node, t: Type, open: bool) -> Node {
         }
         else if (kind == "union") { parts = union_parts(u); }
         else if (u.k == K.tarrfix) { parts = [(u as TFix).of]; }
-        else if (u.k == K.tarr || u.k == K.topt) { parts = [(u as TOf).of]; }
+        else if (u.k == K.tarr || u.k == K.tset || u.k == K.topt) { parts = [(u as TOf).of]; }
         else if (u.k == K.tmap) { parts = [(u as TMap).key, (u as TMap).of]; }
         else if (u.k == K.tptr) { parts = [(u as TPtr).to]; }
         else if (u.k == K.tfunc) { parts = (u as TFunc).args + (u as TFunc).ret; }
@@ -4668,14 +4823,19 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
     let args: [Node] = node.args;
     let na = len(args);
     let what = "'array." + key + "'";
-    if (key == "pop" || key == "shift") {
+    if (key == "pop" || key == "shift" || key == "deq") {
         st = const_store(st, dot.obj, node.line, node.col);
         st = arr_fixed_guard(st, at, key, node.line, node.col);
         if (na != 0) {
             st = fail(st, what + " takes no args, got " + na as str, node.line, node.col);
         };
-        tc_res(elem, st)
-    } else if (key == "push" || key == "unshift") {
+        tc_res(type_node({ k: K.topt, of: elem }), st)
+    } else if (key == "peek") {
+        if (na != 0) {
+            st = fail(st, what + " takes no args, got " + na as str, node.line, node.col);
+        };
+        tc_res(type_node({ k: K.topt, of: elem }), st)
+    } else if (key == "push" || key == "enq" || key == "unshift") {
         st = const_store(st, dot.obj, node.line, node.col);
         st = arr_fixed_guard(st, at, key, node.line, node.col);
         if (na != 1) {
@@ -4939,8 +5099,27 @@ def lower_expr(st: TcSt, n: Node) -> Node {
 }
 
 type ReceiverMethod = { identity: str, key: str, name: str, module: str, line: long, own: bool };
+type ReceiverCtor = { identity: str, name: str, module: str, line: long };
 let tc_methods: [ReceiverMethod] = [];
+let tc_ctors: [ReceiverCtor] = [];
 let method_sites: { long => str } = {};
+
+def register_ctor(name: str, ft: Type, line: long, col: long, errors: [Diag]) -> void {
+    let key = parser.ctor_key(name);
+    if (key == "") { return; };
+    let f = ft as TFunc;
+    let ret = f.ret;
+    let identity = type_identity(ret);
+    if (identity.starts_with("~")) { identity = identity[1:]; };
+    if (identity == "") { return; };
+    let module = mvis.import_module(line);
+    if (line == 0) { module = name[:index_of(name, ".")]; };
+    if (line > 0 && !type_owned(ret, module, line)) {
+        errors += err_at("constructor 'def new " + key + "' must be declared in the same module as '" + key + "'", line, col);
+        return;
+    };
+    tc_ctors += { identity: identity, name: name, module: module, line: line };
+};
 
 def register_method(name: str, ft: Type, line: long, col: long, errors: [Diag]) -> void {
     let key = parser.method_key(name);
@@ -5136,10 +5315,11 @@ def receiver_reserved(t: Type, key: str) -> bool {
     if (t.k == K.tunion) { return members(t).all((m) => trec_field_type(m, key).k != K.tnone); };
     if (t.k == K.tstr) { return key == "length" || str_method(key).fn != ""; };
     if (t.k == K.tarr || t.k == K.tarrfix) {
-        return key in ["length", "ptr", "pop", "shift", "push", "unshift", "insert", "remove",
+        return key in ["length", "ptr", "pop", "shift", "deq", "peek", "push", "enq", "unshift", "insert", "remove",
             "flat", "index", "foreach", "map", "filter", "all", "some", "find", "reduce", "sort", "sorted"];
     };
     if (t.k == K.tmap) { return key == "length" || key == "ptr" || map_key_is_str(t); };
+    if (t.k == K.tset) { return key in ["length", "add", "remove", "has", "clear", "len", "is_empty", "to_array", "union", "intersect", "diff", "subset"]; };
     let pk = pack_of(t);
     pk.k == K.tpack && pack_ftype(pk, key).k != K.tnone
 };
@@ -5217,6 +5397,90 @@ def typeof_receiver(st: TcSt, node: Call, original: Node, dot: Dot, method: Rece
     typeof_call_go(st, bound as Call, bound, true)
 };
 
+def typeof_map_method(st: TcSt, node: Call, key: str, mt: Type) -> TcRes {
+    let dot = node.callee as Dot;
+    let mm = unfold(mt) as TMap;
+    let args: [Node] = node.args;
+    let na = len(args);
+    let what = "'map." + key + "'";
+    if (key == "get" || key == "remove" || key == "has") {
+        if (key == "remove") { st = const_store(st, dot.obj, node.line, node.col); };
+        if (na != 1) {
+            st = fail(st, what + " takes 1 arg, got " + na as str, node.line, node.col);
+        } else {
+            let rk = typeof_want(st, args[0], mm.key);
+            st = expect_value(rk.st, rk.typ, mm.key, args[0], what + " key", node.line, node.col);
+        };
+        let ret = key == "has" ? type_node({ k: K.tbool }) : type_node({ k: K.topt, of: mm.of });
+        return tc_res(ret, st);
+    };
+    if (key == "put") {
+        st = const_store(st, dot.obj, node.line, node.col);
+        if (na != 2) {
+            st = fail(st, what + " takes 2 args, got " + na as str, node.line, node.col);
+        } else {
+            let rk = typeof_want(st, args[0], mm.key);
+            st = expect_value(rk.st, rk.typ, mm.key, args[0], what + " key", node.line, node.col);
+            let rv = typeof_want(st, args[1], mm.of);
+            st = expect_value(rv.st, rv.typ, mm.of, args[1], what + " value", node.line, node.col);
+        };
+        return tc_res(type_node({ k: K.tvoid }), st);
+    };
+    if (key == "clear") {
+        st = const_store(st, dot.obj, node.line, node.col);
+        if (na != 0) { st = fail(st, what + " takes no args, got " + na as str, node.line, node.col); };
+        return tc_res(type_node({ k: K.tvoid }), st);
+    };
+    if (key == "len") {
+        if (na != 0) { st = fail(st, what + " takes no args, got " + na as str, node.line, node.col); };
+        return tc_res(type_node({ k: K.tlong }), st);
+    };
+    if (na != 0) { st = fail(st, what + " takes no args, got " + na as str, node.line, node.col); };
+    tc_res(type_node({ k: K.tbool }), st)
+};
+
+def typeof_set_method(st: TcSt, node: Call, key: str, styp: Type) -> TcRes {
+    let dot = node.callee as Dot;
+    let ss = unfold(styp) as TOf;
+    let args: [Node] = node.args;
+    let na = len(args);
+    let what = "'set." + key + "'";
+    if (key == "add" || key == "remove" || key == "has") {
+        if (key == "add" || key == "remove") { st = const_store(st, dot.obj, node.line, node.col); };
+        if (na != 1) {
+            st = fail(st, what + " takes 1 arg, got " + na as str, node.line, node.col);
+        } else {
+            let rk = typeof_want(st, args[0], ss.of);
+            st = expect_value(rk.st, rk.typ, ss.of, args[0], what + " element", node.line, node.col);
+        };
+        return tc_res(type_node({ k: K.tbool }), st);
+    };
+    if (key == "union" || key == "intersect" || key == "diff" || key == "subset") {
+        if (na != 1) {
+            st = fail(st, what + " takes 1 arg, got " + na as str, node.line, node.col);
+        } else {
+            let ro = typeof_want(st, args[0], styp);
+            st = expect_value(ro.st, ro.typ, styp, args[0], what + " set", node.line, node.col);
+        };
+        return tc_res(key == "subset" ? type_node({ k: K.tbool }) : styp, st);
+    };
+    if (key == "clear") {
+        st = const_store(st, dot.obj, node.line, node.col);
+        if (na != 0) { st = fail(st, what + " takes no args, got " + na as str, node.line, node.col); };
+        return tc_res(type_node({ k: K.tvoid }), st);
+    };
+    if (key == "len") {
+        if (na != 0) { st = fail(st, what + " takes no args, got " + na as str, node.line, node.col); };
+        return tc_res(type_node({ k: K.tlong }), st);
+    };
+    if (key == "to_array") {
+        if (na != 0) { st = fail(st, what + " takes no args, got " + na as str, node.line, node.col); };
+        return tc_res(type_node({ k: K.tarr, of: ss.of }), st);
+    };
+    if (na != 0) { st = fail(st, what + " takes no args, got " + na as str, node.line, node.col); };
+    tc_res(type_node({ k: K.tbool }), st)
+};
+
 def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false) -> TcRes {
     // Two callee shapes: a plain id (the `else` arm below — a hoisted def,
     // an intrinsic, `self`, or a local holding a closure) and an arbitrary
@@ -5229,7 +5493,11 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
         let cf: TcRes = { typ: t_unk(), st: st };
         let smeth = false;
         let ameth = false;
+        let mmeth = false;
+        let smeth2 = false;
         let arecv: Type = t_unk();
+        let mrecv: Type = t_unk();
+        let srecv: Type = t_unk();
         if (ccal.k == K.dot) {
             let dot = ccal as Dot;
             let crt = typeof_expr(st, dot.obj);
@@ -5259,6 +5527,14 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                 ameth = true;
                 arecv = crt.typ;
                 cf = { typ: t_unk(), st: crt.st };
+            } else if (crt.typ.k == K.tmap && dot.key in ["get", "put", "remove", "has", "clear", "len", "is_empty"]) {
+                mmeth = true;
+                mrecv = crt.typ;
+                cf = { typ: t_unk(), st: crt.st };
+            } else if (crt.typ.k == K.tset && dot.key in ["add", "remove", "has", "clear", "len", "is_empty", "to_array", "union", "intersect", "diff", "subset"]) {
+                smeth2 = true;
+                srecv = crt.typ;
+                cf = { typ: t_unk(), st: crt.st };
             } else {
                 cf = typeof_field(crt.st, crt.typ, dot.key, dot.line, dot.col);
             };
@@ -5277,6 +5553,12 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
         } else if (ameth) {
             let dot = ccal as Dot;
             typeof_arr_method(st, node, dot.key, arecv)
+        } else if (mmeth) {
+            let dot = ccal as Dot;
+            typeof_map_method(st, node, dot.key, mrecv)
+        } else if (smeth2) {
+            let dot = ccal as Dot;
+            typeof_set_method(st, node, dot.key, srecv)
         } else if (cf.typ.k == K.tfunc) {
             let cft = cf.typ as TFunc;
             let cfargs: [Type] = cft.args;
@@ -5303,6 +5585,27 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
         let id = callee as Leaf;
         let name = id.v;
         if argbind.overloaded(name) { return overload_call(st, node, original, argbind.alternatives(name)) }
+        if (name.starts_with("#new#")) {
+            let raw = name[5:];
+            let choices: [str] = [];
+            foreach (c in tc_ctors) {
+                if (c.identity == raw) { choices += c.name; };
+            };
+            let shown = disp(raw);
+            if (len(choices) == 0) {
+                return tc_res(t_unk(), fail(st, "type '" + shown + "' has no constructor ('def new " + shown + "(...)')", node.line, node.col));
+            };
+            if (len(choices) == 1) {
+                let target = choices[0];
+                let cid: Node = { ...id, v: target };
+                let call: Call = { ...node, callee: cid };
+                let bound = argbind.bind_call(call, target);
+                if (bound.k == K.err) { return typeof_expr(st, bound); };
+                lower_site(st, original, bound);
+                return typeof_call_go(st, bound as Call, bound, false);
+            };
+            return overload_call(st, node, original, choices);
+        };
         let spec = builtin_spec(name);
         if (st.json.value.k != K.tnone && len(cargs) == 1 && name in ["json.encode", "json.stringify", "json.checked_stringify"]) {
             let arg = typeof_expr(st, cargs[0]);
@@ -5387,8 +5690,17 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
             } else {
                 let r = typeof_expr(st, cargs[0]);
                 st = r.st;
-                if (r.typ.k == K.tarrfix || r.typ.k == K.tarr || r.typ.k == K.tstr || r.typ.k == K.tmap) {
+                if (r.typ.k == K.tarrfix || r.typ.k == K.tarr || r.typ.k == K.tstr || r.typ.k == K.tmap || r.typ.k == K.tset) {
                     tc_res(type_node({ k: K.tlong }), st)
+                } else if (len(tc_methods) > 0 && method_index(r.typ, "len", node.line) >= 0) {
+                    let at = method_index(r.typ, "len", node.line);
+                    let dot: Dot = { eid: facts.fresh_eid(st.cu), k: K.dot, obj: cargs[0], key: "len", line: node.line, col: node.col, nline: node.line, ncol: node.col };
+                    let call: Call = { eid: facts.fresh_eid(st.cu), k: K.call, callee: dot, args: [], names: [], order: [], line: node.line, col: node.col };
+                    let res = typeof_receiver(st, call, node, dot, tc_methods[at]);
+                    if (res.typ.k != K.tlong && res.typ.k != K.tunk) {
+                        res = tc_res(type_node({ k: K.tlong }), fail(res.st, "'len()' hook must return long, got " + tstr(res.typ), node.line, node.col));
+                    };
+                    res
                 } else if (r.typ.k == K.tunk || r.typ.k == K.tnone || r.typ.k == K.tname) {
                     // poison/unannotated shape (tcompat law): root cause
                     // errors once at its own site; len() unifies quietly.
@@ -5803,6 +6115,98 @@ def made_call(st: TcSt, at: Node, fn: str, args: [Node]) -> Node {
     { eid: facts.fresh_eid(st.cu), k: K.call, callee: made_leaf(st, at, K.id, fn), args, names: [], order: [], line: at.line, col: at.col }
 }
 
+def has_iter_method(t: Type, line: long) -> bool {
+    len(tc_methods) > 0 && method_index(t, "iter", line) >= 0
+};
+
+def typeof_in_hook(st: TcSt, lt: Type, rt: Type, bin: Bin) -> TcRes {
+    if (len(tc_methods) > 0) {
+        let at = method_index(rt, "has", bin.line);
+        if (at >= 0) {
+            let dot: Dot = { eid: facts.fresh_eid(st.cu), k: K.dot, obj: bin.r, key: "has", line: bin.line, col: bin.col, nline: bin.line, ncol: bin.col };
+            let call: Call = { eid: facts.fresh_eid(st.cu), k: K.call, callee: dot, args: [bin.l], names: [], order: [], line: bin.line, col: bin.col };
+            let res = typeof_receiver(st, call, bin, dot, tc_methods[at]);
+            if (res.typ.k != K.tbool && res.typ.k != K.tunk) {
+                res = tc_res(type_node({ k: K.tbool }), fail(res.st, "'has()' used by 'in' must return bool, got " + tstr(res.typ), bin.line, bin.col));
+            };
+            return res;
+        };
+    };
+    typeof_in(st, lt, rt, bin.line, bin.col)
+};
+
+// Zero-alloc `for x in c` / `for k, v in c` via `c.iter()` returning a cursor
+// whose `next()` yields `T?` (or `(K, V)?` for two loop variables).
+def typeof_iter_foreach(st: TcSt, loop: Foreach, recv_t: Type, pairs: bool) -> TcRes {
+    let void_t = type_node({ k: K.tvoid });
+    let iter_at = method_index(recv_t, "iter", loop.line);
+    if (iter_at < 0) {
+        return tc_res(void_t, fail(st, "type " + tstr(recv_t) + " has no 'iter()' method", loop.line, loop.col));
+    };
+    let iter_m = tc_methods[iter_at];
+    let iter_sig = lookup(st.bindings, iter_m.name).typ;
+    if (iter_sig.k != K.tfunc || len((iter_sig as TFunc).args) != 1) {
+        return tc_res(void_t, fail(st, "'iter()' on " + tstr(recv_t) + " must take no extra arguments", loop.line, loop.col));
+    };
+    let it_t = (iter_sig as TFunc).ret;
+    let next_at = method_index(it_t, "next", loop.line);
+    if (next_at < 0) {
+        return tc_res(void_t, fail(st, "iterator type " + tstr(it_t) + " from 'iter()' must define 'next() -> T?'", loop.line, loop.col));
+    };
+    let next_m = tc_methods[next_at];
+    let next_sig = lookup(st.bindings, next_m.name).typ;
+    if (next_sig.k != K.tfunc || len((next_sig as TFunc).args) != 1) {
+        return tc_res(void_t, fail(st, "'next()' on " + tstr(it_t) + " must take no extra arguments", loop.line, loop.col));
+    };
+    let next_ret = unfold((next_sig as TFunc).ret);
+    if (next_ret.k != K.topt && next_ret.k != K.tunk) {
+        return tc_res(void_t, fail(st, "'next()' on " + tstr(it_t) + " must return an option 'T?', got " + tstr(next_ret), loop.line, loop.col));
+    };
+    let elem_t = next_ret.k == K.topt ? unfold((next_ret as TOf).of) : t_unk();
+    if (pairs && elem_t.k != K.tunk) {
+        if (elem_t.k != K.trec || trec_field_type(elem_t, "$0").k == K.tnone || trec_field_type(elem_t, "$1").k == K.tnone || len((elem_t as TRec).fields) != 2) {
+            return tc_res(void_t, fail(st, "'for k, v in' needs 'next()' to return a 2-tuple '(K, V)?', got " + tstr(next_ret), loop.line, loop.col));
+        };
+    };
+    let uid = facts.fresh_eid(st.cu) as str;
+    let it_name = "$it" + uid;
+    let nxt_name = "$nxt" + uid;
+    let iter_call: Node = { eid: facts.fresh_eid(st.cu), k: K.call,
+        callee: { eid: facts.fresh_eid(st.cu), k: K.dot, obj: loop.iter, key: "iter", line: loop.line, col: loop.col, nline: loop.line, ncol: loop.col },
+        args: [], names: [], order: [], line: loop.line, col: loop.col };
+    let next_call: Node = { eid: facts.fresh_eid(st.cu), k: K.call,
+        callee: { eid: facts.fresh_eid(st.cu), k: K.dot, obj: made_leaf(st, loop, K.id, it_name), key: "next", line: loop.line, col: loop.col, nline: loop.line, ncol: loop.col },
+        args: [], names: [], order: [], line: loop.line, col: loop.col };
+    let bind_it: Node = { eid: facts.fresh_eid(st.cu), k: K.decl, kind: "let", name: it_name, typ: { k: K.tnone }, v: iter_call, line: loop.line, col: loop.col, nline: loop.line, ncol: loop.col };
+    let bind_nxt: Node = { eid: facts.fresh_eid(st.cu), k: K.decl, kind: "let", name: nxt_name, typ: { k: K.tnone }, v: next_call, line: loop.line, col: loop.col, nline: loop.line, ncol: loop.col };
+    let stop_test: Node = { eid: facts.fresh_eid(st.cu), k: K.un, op: "!", e: made_call(st, loop, "is_some", [made_leaf(st, loop, K.id, nxt_name)]), line: loop.line, col: loop.col };
+    let brk: Node = { eid: facts.fresh_eid(st.cu), k: K.kw_break, v: "", line: loop.line, col: loop.col };
+    let stop_if: Node = { eid: facts.fresh_eid(st.cu), k: K.kw_if, cond: stop_test, then: { eid: facts.fresh_eid(st.cu), k: K.block, stmts: [brk], line: loop.line, col: loop.col }, els: { eid: facts.fresh_eid(st.cu), k: K.block, stmts: [], line: loop.line, col: loop.col }, has_else: false, line: loop.line, col: loop.col };
+    let hdr: [Node] = [bind_nxt, stop_if];
+    if (pairs) {
+        let cut = index_of(loop.other, "@");
+        let at = unwrap(loop.other[cut + 1:] to long);
+        let pair_name = "$pair" + uid;
+        let bind_pair: Node = { eid: facts.fresh_eid(st.cu), k: K.decl, kind: "let", name: pair_name, typ: { k: K.tnone }, v: made_call(st, loop, "unwrap", [made_leaf(st, loop, K.id, nxt_name)]), line: loop.line, col: loop.col, nline: loop.line, ncol: loop.col };
+        let k_val: Node = { eid: facts.fresh_eid(st.cu), k: K.dot, obj: made_leaf(st, loop, K.id, pair_name), key: "$0", line: loop.line, col: loop.col, nline: loop.line, ncol: loop.col };
+        let v_val: Node = { eid: facts.fresh_eid(st.cu), k: K.dot, obj: made_leaf(st, loop, K.id, pair_name), key: "$1", line: at / 65536, col: at % 65536, nline: at / 65536, ncol: at % 65536 };
+        let bind_k: Node = { eid: facts.fresh_eid(st.cu), k: K.decl, kind: "let", name: loop.name, typ: { k: K.tnone }, v: k_val, line: loop.line, col: loop.col, nline: loop.line, ncol: loop.col };
+        let bind_v: Node = { eid: facts.fresh_eid(st.cu), k: K.decl, kind: "let", name: loop.other[:cut], typ: { k: K.tnone }, v: v_val, line: at / 65536, col: at % 65536, nline: at / 65536, ncol: at % 65536 };
+        hdr += bind_pair;
+        hdr += bind_k;
+        hdr += bind_v;
+    } else {
+        let bind_x: Node = { eid: facts.fresh_eid(st.cu), k: K.decl, kind: "let", name: loop.name, typ: { k: K.tnone }, v: made_call(st, loop, "unwrap", [made_leaf(st, loop, K.id, nxt_name)]), line: loop.line, col: loop.col, nline: loop.line, ncol: loop.col };
+        hdr += bind_x;
+    };
+    let body: Node = { eid: facts.fresh_eid(st.cu), k: K.block, stmts: hdr + (loop.body as Block).stmts, line: loop.body.line, col: loop.body.col };
+    let wloop: Node = { eid: facts.fresh_eid(st.cu), k: K.kw_while, cond: { eid: facts.fresh_eid(st.cu), k: K.bool, v: "true", line: loop.line, col: loop.col }, body, line: loop.line, col: loop.col };
+    let lowered: Node = { eid: facts.fresh_eid(st.cu), k: K.block, stmts: [bind_it, wloop], line: loop.line, col: loop.col };
+    let res = typeof_expr(st, lowered);
+    lower_site(st, loop, lowered);
+    tc_res(void_t, res.st)
+};
+
 // `for i, x in xs`: a loop over the indices of an array or a string, or over
 // the keys of a map, with the second name bound first in the body.
 def typeof_pairs(st: TcSt, loop: Foreach) -> TcRes {
@@ -5813,6 +6217,9 @@ def typeof_pairs(st: TcSt, loop: Foreach) -> TcRes {
     let cut = index_of(loop.other, "@");
     let at = unwrap(loop.other[cut + 1:] to long);
     if t.k != K.tarr && t.k != K.tarrfix && t.k != K.tstr && t.k != K.tmap {
+        if (len(tc_methods) > 0 && method_index(from.typ, "iter", loop.line) >= 0) {
+            return typeof_iter_foreach(st, loop, from.typ, true);
+        };
         if t.k != K.tunk { st = fail(st, "'for' with two names needs an array, a map or a string, got " + tstr(from.typ), loop.line, loop.col) }
         st = st_bind(st, loop.name, t_unk(), "local", loop.line, loop.col);
         st = st_bind(st, loop.other[:cut], t_unk(), "local", at / 65536, at % 65536);
@@ -6481,6 +6888,14 @@ def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
         typeof_closure_want(st, node, target.args)
     } else if (nk == K.rec && unfold(want).k == K.tpack) {
         typeof_packlit(st, node, unfold(want))
+    } else if nk == K.setlit && unfold(want).k == K.tset {
+        let sl = node as ArrLit;
+        let et = (unfold(want) as TOf).of;
+        for i in 0..len(sl.elems) {
+            let r = typeof_want(st, sl.elems[i], et);
+            st = expect_value(r.st, r.typ, et, sl.elems[i], "set element", sl.line, sl.col);
+        };
+        tc_res(want, st)
     } else if (nk == K.rec) {
         let target = lit_target(node as RecLit, want);
         if (target.k == K.tnone) { typeof_expr(st, node) } else { typeof_lit(st, node as RecLit, target) }
@@ -6786,6 +7201,14 @@ def typeof_decl(st: TcSt, node: Decl) -> TcRes {
                         st = expect_type(st, r.typ, node.typ, "let '" + disp(node.name) + "'", node.line, node.col);
                     };
                     t = node.typ;
+                } else if (vk == K.setlit) {
+                    let sl = node.v as ArrLit;
+                    if (len(sl.elems) == 0 && unfold(node.typ).k == K.tset) {
+                        t = node.typ;
+                    } else {
+                        st = expect_value(st, r.typ, node.typ, node.v, "let '" + disp(node.name) + "'", node.line, node.col);
+                        t = node.typ;
+                    };
                 } else if (vk == K.rec) {
                     let rec = node.v as RecLit;
                     if (len(rec.keys) == 0 && unfold(node.typ).k == K.tmap) {
@@ -7076,6 +7499,7 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites) -> [Dia
     tc_constants = constants;
     tc_esc = [];
     tc_methods = [];
+    tc_ctors = [];
     tc_operators = [];
     method_sites = {};
     cond_sources = {};
@@ -7086,7 +7510,10 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites) -> [Dia
     flow_ast = ast;
     flow_ready = false;
     let method_errors: [Diag] = [];
-    foreach (x in ext) { register_method(x.name, x.typ, 0, 0, method_errors); };
+    foreach (x in ext) {
+        register_method(x.name, x.typ, 0, 0, method_errors);
+        register_ctor(x.name, x.typ, 0, 0, method_errors);
+    };
     // pass 1: collect top-level def signatures (allows mutual recursion).
     let defs: [Field] = [];
     if (len(tc_converters) > 0) { tc_converters = []; };
@@ -7105,6 +7532,7 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites) -> [Dia
                 let sig = def_sig(decl.name, func);
                 defs += sig;
                 register_method(decl.name, sig.typ, decl.nline, decl.ncol, method_errors);
+                register_ctor(decl.name, sig.typ, decl.nline, decl.ncol, method_errors);
             } else if (decl.v.k == K.func) {
                 // top-level let f = def... : also hoisted for mutual recursion
                 let func = decl.v as Func;
@@ -7259,7 +7687,7 @@ export { note_generic, generic_text, case_list, enum_name, enum_named, of_enum, 
     pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype,
     pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, filter_result,
     os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member,
-    unfold, members, union_parts, try_parts, pat_members, lit_target, lit_elems_take, opt_wraps, t_mutex,
+    unfold, members, union_parts, try_parts, try_parts_any, pat_members, lit_target, lit_elems_take, opt_wraps, t_mutex,
     t_sem, tcanon, tcanon_shared, tsig, str_sorted, rec_names, type_names, member_fields,
     member_field_type, is_prim_type, is_boxable_type, box_field_name, str_method, fmt_spec, fmt_kind,
     expr_type, type_index_on, type_index_off, check_unit,

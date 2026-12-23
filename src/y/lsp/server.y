@@ -20,8 +20,8 @@ import dispatch from "./dispatch.y";
 def handle_one(st: State, raw: str) -> [str] {
     let out: [str] = [];
     let msg = json.nul();
-    if let json.Document doc = json.parse(raw) {
-        msg = doc.value;
+    if let { value: doc } = json.parse(raw) {
+        msg = doc;
     } else {
         // A frame whose body is not JSON gets ParseError and nothing else: there
         // is no id to answer, and a client that sent this has lost sync already.
@@ -183,9 +183,9 @@ def next_message(s: LspSession) -> bool {
     remember(s.tail, from_bytes(r.buf[r.pos:]));
     let raw = frame!;
     remember(s.pending, raw);
-    if let json.Document doc = json.parse(raw) {
-        let method = dispatch.msg_method(doc.value);
-        let p = dispatch.msg_params(doc.value);
+    if let { value: doc } = json.parse(raw) {
+        let method = dispatch.msg_method(doc);
+        let p = dispatch.msg_params(doc);
         let td = serve.field_of(p, "textDocument");
         let uri = serve.str_field(td, "uri");
         if method == "exit" { return false }
@@ -213,7 +213,7 @@ def next_message(s: LspSession) -> bool {
             }
         }
         if method == "textDocument/didClose" { remember_document(s, uri, "", 0, true) }
-        if dispatch.msg_id(doc.value) == none && (method.starts_with("$/") || method == "initialized") {
+        if dispatch.msg_id(doc) == none && (method.starts_with("$/") || method == "initialized") {
             s.pending.size = 0;
             return true
         }
@@ -242,8 +242,8 @@ def exchange(s: LspSession) {
         }
         stop_worker(s)
     }
-    if let json.Document doc = json.parse(raw) {
-        if let some(id) = dispatch.msg_id(doc.value) {
+    if let { value: doc } = json.parse(raw) {
+        if let some(id) = dispatch.msg_id(doc) {
             rpc.write_frame(1, serve.error_msg(id, serve.E_INTERNAL, "analysis worker failed"));
         }
     }
@@ -251,7 +251,7 @@ def exchange(s: LspSession) {
 }
 
 def serve_main(args: [str], pack: str) -> long {
-    let root = io.text_option(env.cwd())!;
+    let root = (match (env.cwd()) { { value: v } => some(v), { error: _ } => none })!;
     let wlevel = 0;
     let i = 0;
     while i < len(args) {

@@ -13,7 +13,7 @@ def main() -> long {
     let arr = json[1, true, null, 2.5, { "x": "y" }, [1, 2, 3], json{}];
     let text = json.stringify(arr);
     println(text);
-    if let json.Document doc = json.parse(text) { println(json.stringify(doc.value)); };
+    if let { value: doc } = json.parse(text) { println(json.stringify(doc)); };
     println(json.as_str(json.field(req, "method")!)!);
     println(json.stringify(json[json{}, json[], {"a": [null]}]));
     0

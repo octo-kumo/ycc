@@ -9,8 +9,8 @@ import ui_font as font;
 import ui_paint as paint;
 import ui_gles as gles;
 
-let photo = img.new_image(64, 48);
-for y in 0..48 { for x in 0..64 { photo.set_pixel(x, y, (x * 4) << 24 | (y * 5) << 16 | 0x80 << 8 | (x > 50 ? 128 : 255)) } }
+let photo = img.create(64, 48);
+for y in 0..48 { for x in 0..64 { photo.set_pixel(x, y, ((x > 50 ? 128 : 255) << 24) | ((x * 4) << 16) | ((y * 5) << 8) | 0x80) } }
 let on = true;
 let v = 40;
 let s = "Ada";
@@ -37,18 +37,18 @@ def view() {
             ui.plot([1.0, 4.0, 2.0, 6.0, 5.0], high: 90)
             ui.bars([3.0, 5.0, 2.0], ["a", "b", "c"], high: 80)
             ui.canvas(70, c => {
-                c.ring(35.0, 35.0, 30.0, 0x6366f1, width: 8.0, from: 0.1, turn: 0.7)
-                c.ring(110.0, 35.0, 30.0, 0x10b981, width: 8.0, turn: 0.3)
-                c.line(160.0, 10.0, 260.0, 60.0, 0xe11d48, 3.0)
+                c.ring(35.0, 35.0, 30.0, 0xff6366f1, width: 8.0, from: 0.1, turn: 0.7)
+                c.ring(110.0, 35.0, 30.0, 0xff10b981, width: 8.0, turn: 0.3)
+                c.line(160.0, 10.0, 260.0, 60.0, 0xffe11d48, 3.0)
             })
         }).shadow(2)
     })
-    ui.row(() => { ui.text("Across") }).h(40).round_each(4, 20, 0, 12).gradient(0x6366f1, 0xec4899, across: true).border(0x111111, 2)
+    ui.row(() => { ui.text("Across") }).h(40).round_each(4, 20, 0, 12).gradient(0xff6366f1, 0xffec4899, across: true).border(0xff111111, 2)
 }
 
 let W = 760;
 let H = 560;
-let back = img.new_image(W * 5 / 4, H * 5 / 4);
+let back = img.create(W * 5 / 4, H * 5 / 4);
 let bad = 0;
 // The worst difference in any channel, and where.
 def compare(name: str) {

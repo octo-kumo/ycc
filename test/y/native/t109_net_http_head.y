@@ -1,32 +1,32 @@
 import io;
 import net;
-import http_server;
+import http;
 
-let listener = net.listen(0, 1) as net.Connected;
-let port = net.local_port(listener.value) as io.Count;
-let client = net.connect("127.0.0.1", port.value) as net.Connected;
-let server = net.accept(listener.value) as net.Connected;
-let dst = net.writer(client.value);
-let src = net.reader(server.value);
+
+let listener = (if let { value: _v } = (net.listen(0, 1)) { some(_v) } else { none })!;
+let port = (if let { value: _v } = (net.local_port(listener)) { some(_v) } else { none })!;
+let client = (if let { value: _v } = (net.connect("127.0.0.1", port)) { some(_v) } else { none })!;
+let server = (if let { value: _v } = (net.accept(listener)) { some(_v) } else { none })!;
+let dst = net.writer(client);
+let src = net.reader(server);
 let first = "GET /piece HTTP/1.1\r\nHost: loopback\r\n";
 let second = "\r\nBODY";
-println(io.count_option(io.write_all(dst, bytes(first)))!);
-println(io.count_option(io.write_all(dst, bytes(second)))!);
-let result = http_server.read_head(src) as http_server.Received;
-let request = result.value;
+println((if let { value: _v } = (io.write_all(dst, bytes(first))) { some(_v) } else { none })!);
+println((if let { value: _v } = (io.write_all(dst, bytes(second))) { some(_v) } else { none })!);
+let request = (if let { value: _v } = (http.read_head(src)) { some(_v) } else { none })!;
 println(request.head == first + "\r\n");
-let tail = io.read_exact(src, 4 - len(request.remainder)) as io.Bytes;
-println(from_bytes(request.remainder + tail.value));
+let tail = (if let { value: _v } = (io.read_exact(src, 4 - len(request.remainder))) { some(_v) } else { none })!;
+println(from_bytes(request.remainder + tail));
 // CRLF CRLF straddles the 4096-byte receive buffer at the exact limit.
 let split = "GET / HTTP/1.0\r\nX: ".pad_right(4094, "a") + "\r\n\r\n";
 io.write_all(dst, bytes(split));
-let boundary = http_server.read_head(src, len(split)) as http_server.Received;
-println(boundary.value.head == split);
+let boundary = (if let { value: _v } = (http.read_head(src, len(split))) { some(_v) } else { none })!;
+println(boundary.head == split);
 // Stop at the caller's limit, then distinguish EOF before the blank line.
 io.write_all(dst, bytes("12345678\r\n"));
-net.close(client.value);
-let too_big = http_server.read_head(src, 8) as io.Err;
-let incomplete = http_server.read_head(src) as io.Err;
-println(too_big.error.code == io.LIMIT, " ", incomplete.error.code == io.TRUNCATED);
-net.close(server.value);
-net.close(listener.value);
+net.close(client);
+let too_big = (if let { error: _e } = (http.read_head(src, 8)) { some(_e) } else { none })!;
+let incomplete = (if let { error: _e } = (http.read_head(src)) { some(_e) } else { none })!;
+println(too_big.code == io.LIMIT, " ", incomplete.code == io.TRUNCATED);
+net.close(server);
+net.close(listener);

@@ -86,8 +86,7 @@ def mutate_once(s: str, other: str) -> str {
 };
 
 def read_or_empty(path: str) -> str {
-    let s = io.text_option(fs.read_text(path));
-    if (s == none) { "" } else { s! }
+    if let { value: s } = fs.read_text(path) { s } else { "" }
 };
 
 let args = argv();
@@ -101,7 +100,7 @@ let other = read_or_empty(args[2]);
 foreach (m in range(1 + rand(4))) {
     s = mutate_once(s, other);
 };
-if (!io.succeeded(fs.write_text(args[4], s))) {
+if let { error: _ } = fs.write_text(args[4], s) {
     eprint("mutate: cannot write " + args[4] + "\n");
     exit(1);
 };

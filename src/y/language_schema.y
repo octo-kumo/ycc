@@ -1,6 +1,6 @@
 // Shared compiler/editor vocabulary. Contextual words remain identifier tokens.
 const RESERVED_WORDS = ["let", "const", "def", "ndef", "if", "else", "while", "for", "foreach", "in", "return", "true", "false", "break", "continue", "defer", "try"];
-const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "noalloc", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert"];
+const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "noalloc", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert", "new", "catch"];
 const PROMISE_WORDS = ["noalloc"];
 
 type StringMethodSpec = { names: str, fn: str, params: [str], required: long, result: str, default: str, last: bool };
@@ -30,7 +30,8 @@ const STRING_METHODS: [StringMethodSpec] = [
 ];
 const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", "len", "sizeof", "offsetof", "push", "some", "is_some", "unwrap",
     "opt$test", "opt$val", "region$", "region$auto", "heap$", "str$hold", "str$keep", "str$dup", "str$app", "str$appb", "str$free", "values",
-    "map$keys", "map$vals", "map$boxes", "map$zidx", "map$find", "map$note",
+    "map$keys", "map$vals", "map$boxes", "map$zidx", "map$dead", "map$live", "map$setlive", "map$find", "map$note", "map$del", "map$reindex",
+    "set$keys", "set$zidx", "set$dead", "set$live", "set$setlive", "set$find", "set$note", "set$del", "set$reindex",
     "trim", "ord", "byte_at", "chr", "index_of",
     "mod", "min", "max", "abs", "clamp",
     "prepend",

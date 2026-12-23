@@ -16,43 +16,41 @@ import math;
 import fs;
 import io;
 import path;
+import net;
+import env;
+import struct;
 
 export {
-    Sound, MAX_BYTES, format, decode, load, save, encode_wav, new_sound, tone,
-    frames, seconds, sample, set_sample, to_mono, resample, gain, concat
+    Error, Sound, MAX_BYTES, format, decode, load, save, encode_wav,
+    from_pcm, create, tone,
+    frames, seconds, sample, set_sample, to_mono, resample, gain, concat,
+    Stream, server_path, available, open_output, write, drain, close, play,
+    auth_packet, create_packet, name_packet
 };
 
+type Error = { message: str, io?: io.Error };
 type Sound = { rate: long, channels: long, pcm: [byte] };
 
 /** The most PCM bytes a decoder will produce (a guard against a header that
 promises more than any file holds). */
 const MAX_BYTES = 1073741824;
 
-def le16(d: [byte], p: long) -> long { d[p] | (d[p + 1] << 8) };
-def le32(d: [byte], p: long) -> long {
-    d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (d[p + 3] << 24)
-};
+def le16(d: [byte], p: long) -> long { struct.le16(d, p) };
+def le32(d: [byte], p: long) -> long { struct.le32(d, p) };
 
 def fl(n: long) -> float {
     let f = n as float;
     f
 };
 
-def sound(rate: long, ch: long, pcm: [byte]) -> Sound {
+def from_pcm(rate: long, ch: long, pcm: [byte]) -> Sound {
     let s: Sound = { rate: rate, channels: ch, pcm: pcm };
     s
 };
 
 /** `n` frames of silence. */
-def new_sound(rate: long, channels: long, n: long) -> Sound {
-    let pcm: [byte] = [];
-    let chunk: [byte] = [];
-    let i = 0;
-    while (i < 4096) { chunk += 0; i = i + 1; };
-    let want = n * channels * 2;
-    while (pcm.length + 4096 <= want) { pcm += chunk; };
-    while (pcm.length < want) { pcm += 0; };
-    sound(rate, channels, pcm)
+def create(rate: long, channels: long, n: long) -> Sound {
+    from_pcm(rate, channels, struct.zeros(n * channels * 2))
 };
 
 /** The number of frames (one sample of every channel). */
@@ -72,8 +70,8 @@ def (s: Sound) sample(i: long, c: long) -> long {
 };
 
 /** Stores `v` (clamped to 16 bits) as channel `c` of frame `i`. */
-def (s: Sound) set_sample(i: long, c: long, v: long) -> long {
-    if (i < 0 || c < 0 || c >= s.channels || i >= s.frames()) { return 0; };
+def (s: Sound) set_sample(i: long, c: long, v: long) -> void {
+    if (i < 0 || c < 0 || c >= s.channels || i >= s.frames()) { return; };
     let x = v;
     if (x > 32767) { x = 32767; };
     if (x < -32768) { x = -32768; };
@@ -81,13 +79,12 @@ def (s: Sound) set_sample(i: long, c: long, v: long) -> long {
     let o = (i * s.channels + c) * 2;
     s.pcm[o] = x as byte;
     s.pcm[o + 1] = (x >> 8) as byte;
-    1
 };
 
 /** A sine wave of `hz` for `ms` milliseconds at `amp` (0 to 32767), mono. */
 def tone(rate: long, hz: float, ms: long, amp: long = 16000) -> Sound {
     let n = rate * ms / 1000;
-    let s = new_sound(rate, 1, n);
+    let s = create(rate, 1, n);
     let i = 0;
     let w = 6.283185307179586 * hz / fl(rate);
     while (i < n) {
@@ -100,7 +97,7 @@ def tone(rate: long, hz: float, ms: long, amp: long = 16000) -> Sound {
 /** Every frame's channels averaged into one. */
 def (s: Sound) to_mono() -> Sound {
     let n = s.frames();
-    let out = new_sound(s.rate, 1, n);
+    let out = create(s.rate, 1, n);
     let i = 0;
     while (i < n) {
         let sum = 0;
@@ -116,7 +113,7 @@ def (s: Sound) to_mono() -> Sound {
 def (s: Sound) resample(rate: long) -> Sound {
     let n = s.frames();
     let m = n * rate / s.rate;
-    let out = new_sound(rate, s.channels, m);
+    let out = create(rate, s.channels, m);
     let i = 0;
     while (i < m) {
         // position in the source, 16 fractional bits
@@ -137,7 +134,7 @@ def (s: Sound) resample(rate: long) -> Sound {
 
 /** Every sample times `f`, clipped. */
 def (s: Sound) gain(f: float) -> Sound {
-    let out = new_sound(s.rate, s.channels, s.frames());
+    let out = create(s.rate, s.channels, s.frames());
     let n = s.frames() * s.channels;
     let i = 0;
     while (i < n) {
@@ -159,7 +156,7 @@ def (s: Sound) gain(f: float) -> Sound {
 `a` is returned unchanged). */
 def (a: Sound) concat(b: Sound) -> Sound {
     if (a.rate != b.rate || a.channels != b.channels) { return a; };
-    sound(a.rate, a.channels, a.pcm + b.pcm)
+    from_pcm(a.rate, a.channels, a.pcm + b.pcm)
 };
 
 // ── WAV ─────────────────────────────────────────────────────────────────
@@ -199,7 +196,7 @@ def wav_decode(d: [byte]) -> Sound? {
             if (!isfloat && bps > 4) { return none; };
             let n = len / (bps * ch);
             if (n * ch * 2 > MAX_BYTES) { return none; };
-            let s = new_sound(rate, ch, n);
+            let s = create(rate, ch, n);
             let i = 0;
             let total = n * ch;
             while (i < total) {
@@ -572,7 +569,7 @@ def flac_decode(d: [byte]) -> Sound? {
         if (pcm.length > MAX_BYTES) { return none; };
     };
     if (fixed_len_wrong(pcm, channels, total)) { return none; };
-    some(sound(rate, channels, pcm))
+    some(from_pcm(rate, channels, pcm))
 };
 
 def fixed_len_wrong(pcm: [byte], channels: long, total: long) -> bool {
@@ -589,21 +586,332 @@ def format(d: [byte]) -> str {
 };
 
 /** Decodes a sound file held in `d`, whatever its kind. */
-def decode(d: [byte]) -> Sound? {
+def decode(d: [byte]) -> Result<Sound, Error> {
     let f = format(d);
-    if (f == "wav") { wav_decode(d) }
+    let out: Sound? = if (f == "wav") { wav_decode(d) }
     else if (f == "flac") { flac_decode(d) }
-    else { none }
+    else { none };
+    if let some(s) = out { { value: s } }
+    else if (f == "") { { error: { message: "unknown audio format" } } }
+    else { { error: { message: "invalid " + f + " audio" } } }
 };
 
 /** Reads and decodes the sound file at `path`. */
-def load(path: str) -> Sound? {
-    let b = io.bytes_option(fs.read(path));
-    if (b == none) { none } else { decode(b!) }
+def load(path: str) -> Result<Sound, Error> {
+    match fs.read(path) {
+        { value: b } => decode(b),
+        { error: e } => { error: { message: "failed to read audio: " + e.operation, io: some(e) } },
+    }
 };
 
-/** Writes `s` to `path` as a WAV file (the only format it writes); false for
+/** Writes `s` to `path` as a WAV file (the only format it writes); returns an error for
 another extension or a failed write. */
-def save(path: str, s: Sound) -> bool {
-    if (path.lower().ends_with(".wav")) { io.succeeded(fs.write(path, s.encode_wav())) } else { false }
+def save(path: str, s: Sound) -> Error? {
+    if (!path.lower().ends_with(".wav")) {
+        return some({ message: "unsupported audio format for " + path });
+    };
+    match fs.write(path, s.encode_wav()) {
+        { value: _ } => none,
+        { error: e } => some({ message: "failed to write audio: " + e.operation, io: some(e) }),
+    }
+};
+
+// ── playback output (merged from snd.y) ─────────────────────────────────
+
+type Stream = {
+    socket: net.Socket?, device: long, chan: long, avail: long,
+    tag: long, ok: bool, rate: long, channels: long
+};
+
+def s_be32(d: [byte], p: long) -> long { struct.be32(d, p) };
+
+def s_u32(o: [byte], v: long) -> void { struct.put_be32(o, v); };
+
+def t_u32(o: [byte], v: long) -> void { o += 76; s_u32(o, v); };
+def t_str(o: [byte], s: str) -> void {
+    o += 116;
+    o += bytes(s);
+    o += 0;
+};
+def t_null(o: [byte]) -> void { o += 78; };
+def t_bool(o: [byte], b: bool) -> void { o += (if (b) { 49 } else { 48 }); };
+def t_u8(o: [byte], v: long) -> void { o += 66; o += v as byte; };
+def t_arb(o: [byte], d: [byte]) -> void { o += 120; s_u32(o, d.length); o += d; };
+def t_prop(o: [byte], key: str, val: str) -> void {
+    t_str(o, key);
+    t_u32(o, len(val) + 1);
+    let v = bytes(val);
+    v += 0;
+    t_arb(o, v);
+};
+
+/** A control packet: the 20-byte descriptor, then the tag-struct `payload`. */
+def packet(payload: [byte]) -> [byte] {
+    let o: [byte] = [];
+    s_u32(o, payload.length);
+    s_u32(o, 4294967295);
+    s_u32(o, 0);
+    s_u32(o, 0);
+    s_u32(o, 0);
+    o += payload;
+    o
+};
+
+/** The AUTH command (protocol version 35) carrying `cookie` (256 bytes). */
+def auth_packet(cookie: [byte]) -> [byte] {
+    let p: [byte] = [];
+    t_u32(p, 8);
+    t_u32(p, 0);
+    t_u32(p, 35);
+    t_arb(p, cookie);
+    packet(p)
+};
+
+/** SET_CLIENT_NAME with the application name `name`. */
+def name_packet(tag: long, name: str) -> [byte] {
+    let p: [byte] = [];
+    t_u32(p, 9);
+    t_u32(p, tag);
+    p += 80;
+    t_prop(p, "application.name", name);
+    t_null(p);
+    packet(p)
+};
+
+def channel_map(p: [byte], ch: long) -> bool {
+    p += 109;
+    p += ch as byte;
+    if (ch == 1) { p += 0; }
+    else if (ch == 2) { p += 1; p += 2; }
+    else if (ch == 6) { p += 1; p += 2; p += 3; p += 7; p += 5; p += 6; }
+    else { return false; };
+    true
+};
+
+/** CREATE_PLAYBACK_STREAM for 16-bit samples at `rate` with `channels` (1, 2 or
+6) channels, the server choosing buffer sizes; an empty array for any other
+channel count. */
+def create_packet(tag: long, rate: long, channels: long, name: str) -> [byte] {
+    let p: [byte] = [];
+    t_u32(p, 3);
+    t_u32(p, tag);
+    p += 97;
+    p += 3;
+    p += channels as byte;
+    s_u32(p, rate);
+    if (!channel_map(p, channels)) { let none_: [byte] = []; return none_; };
+    t_u32(p, 4294967295);
+    t_null(p);
+    t_u32(p, 4294967295);
+    t_bool(p, false);
+    t_u32(p, 4294967295);
+    t_u32(p, 4294967295);
+    t_u32(p, 4294967295);
+    t_u32(p, 0);
+    p += 118;
+    p += channels as byte;
+    let c = 0;
+    while (c < channels) { s_u32(p, 65536); c = c + 1; };
+    let k = 0;
+    while (k < 9) { t_bool(p, false); k = k + 1; };
+    p += 80;
+    t_prop(p, "media.name", name);
+    t_null(p);
+    k = 0;
+    while (k < 7) { t_bool(p, false); k = k + 1; };
+    t_u8(p, 0);
+    packet(p)
+};
+
+/** The server's socket path, or "" if none is configured. */
+def server_path() -> str {
+    let s = env.get("PULSE_SERVER");
+    if (s != none && s! != "") {
+        let v = s!;
+        if (v.starts_with("unix:")) { return v[5:v.length]; };
+        if (v.starts_with("/")) { return v; };
+    };
+    let r = env.get("XDG_RUNTIME_DIR");
+    let path = "";
+    if (r != none && r! != "") { path = r! +"/pulse/native"; }
+    else { path = "/run/user/" + os_call("y_os_getuid") as str + "/pulse/native"; };
+    if (fs.exists(path)) { path } else { "" }
+};
+
+/** True if there is audio to play to: the system's own output (Windows), or a
+server socket to connect to. */
+def available() -> bool { os_call("y_os_audio_devs") > 0 || server_path() != "" };
+
+def snd_cookie() -> [byte] {
+    let paths: [str] = [];
+    let c = env.get("PULSE_COOKIE");
+    if (c != none) { paths += c!; };
+    let h = env.get("HOME");
+    if (h != none) {
+        paths += h! +"/.config/pulse/cookie";
+        paths += h! +"/.pulse-cookie";
+    };
+    foreach (p in paths) {
+        let b = match fs.read(p) { { value: v } => some(v), { error: _ } => none };
+        if (b != none && b!.length >= 256) { return b! [0:256]; };
+    };
+    let z: [byte] = [];
+    let i = 0;
+    while (i < 256) { z += 0; i = i + 1; };
+    z
+};
+
+/** Reads one packet: (channel, payload), or none if the connection is gone. */
+def read_packet(socket: net.Socket) -> { chan: long, body: [byte] }? {
+    let src = socket.reader();
+    let h = match src.read_exact(20) { { value: v } => some(v), { error: _ } => none };
+    if (h == none) { return none; };
+    let n = s_be32(h!, 0);
+    if (n > 67108864) { return none; };
+    let body = match src.read_exact(n) { { value: v } => some(v), { error: _ } => none };
+    if (body == none) { return none; };
+    some({ chan: s_be32(h!, 4), body: body! })
+};
+
+/** Handles a command the server sent on its own; returns the reply's tag
+(or -1 if it was not a reply to a call). */
+def handle(s: Stream, body: [byte]) -> long {
+    if (body.length < 5 || body[0] != 76) { return -1; };
+    let cmd = s_be32(body, 1);
+    if (cmd == 2 || cmd == 0) {
+        if (body.length < 10) { return -1; };
+        let tag = s_be32(body, 6);
+        if (cmd == 0) { s.ok = false; };
+        return tag;
+    };
+    if (cmd == 61 && body.length >= 20) {
+        s.avail = s.avail + s_be32(body, 16);
+        return -1;
+    };
+    if (cmd == 64 || cmd == 65) { s.ok = false; };
+    -1
+};
+
+/** Sends `pkt` and waits for the reply to `tag`; the reply body or none. */
+def call(s: Stream, pkt: [byte], tag: long) -> [byte]? {
+    match s.socket!.writer().write_all(pkt) { { value: _ } => {}, { error: _ } => { return none; } };
+    while (true) {
+        let r = read_packet(s.socket!);
+        if (r == none) { return none; };
+        if (r!.chan != 4294967295) { continue; };
+        let got = handle(s, r!.body);
+        if (got == tag) {
+            if (r!.body.length >= 5 && s_be32(r!.body, 1) == 0) { return none; };
+            return some(r!.body);
+        };
+    };
+    none
+};
+
+/** Opens a playback stream of 16-bit samples: `rate` frames a second,
+`channels` (1, 2 or 6), shown to the user as `name`. */
+def open_output(rate: long, channels: long, name: str = "y") -> Result<Stream, Error> {
+    if (os_call("y_os_audio_devs") > 0) {
+        if (channels != 1 && channels != 2 && channels != 6) {
+            return { error: { message: "unsupported channel count" } };
+        };
+        let h = os_call("y_os_audio_open", rate, channels);
+        if (h <= 0) { return { error: { message: "failed to open audio device" } }; };
+        return { value: { socket: none, device: h, chan: -1, avail: 0, tag: 0, ok: true, rate: rate, channels: channels } };
+    };
+    let path = server_path();
+    if (path == "") { return { error: { message: "no audio server found" } }; };
+    let result = net.connect_unix(path);
+    let c_opt: net.Socket? = match result { { value: v } => some(v), { error: _ } => none };
+    if (c_opt == none) { return { error: { message: "failed to connect to audio server" } }; };
+    let c = c_opt!;
+    let s: Stream = { socket: some(c), device: 0, chan: 0, avail: 0, tag: 1, ok: true, rate: rate, channels: channels };
+    let cp = create_packet(2, rate, channels, name);
+    if (cp.length == 0 || call(s, auth_packet(snd_cookie()), 0) == none || call(s, name_packet(1, name), 1) == none) {
+        c.close();
+        return { error: { message: "audio server handshake failed" } };
+    };
+    let r = call(s, cp, 2);
+    if (r == none || r!.length < 15) {
+        c.close();
+        return { error: { message: "audio server rejected stream" } };
+    };
+    s.chan = s_be32(r!, 11);
+    s.tag = 3;
+    if (r!.length >= 25) { s.avail = s_be32(r!, 21); };
+    { value: s }
+};
+
+/** Sends `pcm` (16-bit little-endian samples, channels interleaved), waiting
+whenever the server's buffer is full. */
+def (s: Stream) write(pcm: [byte]) -> Error? {
+    if (s.chan == -1) {
+        if (!s.ok) { return some({ message: "audio stream is closed" }); };
+        if (pcm.length == 0) { return none; };
+        let n = os_call("y_os_audio_write", s.device, &pcm[0], pcm.length);
+        if (n != pcm.length) { s.ok = false; return some({ message: "audio device write failed" }); };
+        return none;
+    };
+    let off = 0;
+    let frame = 2 * s.channels;
+    while (off < pcm.length) {
+        if (!s.ok) { return some({ message: "audio stream is closed" }); };
+        if (s.avail <= 0) {
+            let r = read_packet(s.socket!);
+            if (r == none) { s.ok = false; return some({ message: "audio server disconnected" }); };
+            if (r!.chan == 4294967295) { handle(s, r!.body); };
+            continue;
+        };
+        let n = pcm.length - off;
+        if (n > s.avail) { n = s.avail; };
+        if (n > 65536) { n = 65536; };
+        n = n - n % frame;
+        if (n == 0) { n = frame; };
+        let o: [byte] = [];
+        s_u32(o, n);
+        s_u32(o, s.chan);
+        s_u32(o, 0);
+        s_u32(o, 0);
+        s_u32(o, 0);
+        o += pcm[off:off + n];
+        match s.socket!.writer().write_all(o) { { value: _ } => {}, { error: e } => { s.ok = false; return some({ message: "audio write failed", io: some(e) }); } };
+        s.avail = s.avail - n;
+        off = off + n;
+    };
+    none
+};
+
+/** Waits until everything written has been played. */
+def (s: Stream) drain() -> Error? {
+    if (s.chan == -1) { return if (s.ok) { none } else { some({ message: "audio stream is closed" }) }; };
+    if (!s.ok) { return some({ message: "audio stream is closed" }); };
+    let p: [byte] = [];
+    t_u32(p, 12);
+    t_u32(p, s.tag);
+    t_u32(p, s.chan);
+    let tag = s.tag;
+    s.tag = s.tag + 1;
+    if (call(s, packet(p), tag) != none) { none } else { some({ message: "audio drain failed" }) }
+};
+
+/** Ends the stream and the connection. */
+def (s: Stream) close() -> Error? {
+    s.ok = false;
+    if (s.chan == -1) {
+        let rc = os_call("y_os_audio_close", s.device);
+        return if (rc >= 0) { none } else { some({ message: "audio device close failed" }) };
+    };
+    match net.close(s.socket!) {
+        some(e) => some({ message: "audio close failed", io: some(e) }),
+        none => none,
+    }
+};
+
+/** Plays `snd` to the end. */
+def play(snd: Sound) -> Error? {
+    let st = try open_output(snd.rate, snd.channels, "y");
+    let werr = st.write(snd.pcm);
+    let derr = if (werr == none) { st.drain() } else { werr };
+    st.close();
+    derr
 };

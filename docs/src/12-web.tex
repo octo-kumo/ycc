@@ -64,16 +64,10 @@ through a \ic{(buf, cap)} pair: the function returns the length, or
 \ic{false}, \ic{""}, \ic{0} or \ic{none}, so the same source still builds and
 runs on Linux and Windows.
 
-\paragraph{The screen and sound.} \ic{std/gui} keeps one API.  For web it is
-\ic{gui.web.y}, a target overlay merged over \ic{gui.y} and packed as
-\ic{gui@web}: the nine \ic{gui.*} calls go through the host symbols, while
-present/pump/wait/resize/read\_back/verify\_present/close keep the X11 and
-Win32 arms for native builds.  The page owns a canvas: fixed or fit sizing,
-integer or automatic zoom (default 1, 100\%), a pixel buffer swapped from
-B G R A, and the full
-key, char, pointer, wheel, focus, composition and paste input map, with
-\ic{ResizeObserver} and \ic{pagehide} becoming events.  Sound is the four
-\ic{y\_os\_audio\_*} calls: the browser plays through an inline
+\paragraph{The screen and sound.} \ic{std/ui} keeps one API across Linux,
+Windows and the web (WebGL 2 or software canvas). \ic{std/gui} has been retired.
+Sound is the four \ic{y\_os\_audio\_*} calls (exposed through \ic{std/audio}):
+the browser plays through an inline
 \ic{AudioWorklet} (a \ic{ScriptProcessorNode} fallback when a CSP refuses the
 Blob URL) and parks a thread while more than 250 ms is queued; Node writes a
 WAV with \ic{--audio=FILE.wav}.  \ic{web.available()} is the feature test a

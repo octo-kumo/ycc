@@ -636,6 +636,14 @@ static Yv *cg_pop(Yv *a) {
     if(yv_tag(a)!=Y_ARR || a->u.a.len==0){fputs("bootstrap: pop of empty array\n",stderr);exit(1);}
     Yv *v=ya_get(a,(ylong)a->u.a.len-1);--a->u.a.len;return v;
 }
+static Yv *cg_remove(Yv *a,Yv *idx) {
+    if(yv_tag(a)!=Y_ARR){fputs("bootstrap: remove of non-array\n",stderr);exit(1);}
+    ylong i=yv_l(idx);
+    if(i<0 || (size_t)i>=a->u.a.len){fputs("bootstrap: remove index out of bounds\n",stderr);exit(1);}
+    Yv *v=ya_get(a,i);
+    for(size_t j=(size_t)i+1;j<a->u.a.len;++j)ya_set(a,(ylong)(j-1),ya_get(a,(ylong)j));
+    --a->u.a.len;return v;
+}
 static Yv *cg_reduce(Yv *a,Yv *callback,Yv *value) {
     CgClosure *f=(CgClosure *)(intptr_t)yv_l(callback);
     for(ylong i=0;i<yv_len(a);++i){Yv *args[3]={value,cg_index(a,yv_long(i)),yv_long(i)};value=cg_call(callback,f->arity,args);}

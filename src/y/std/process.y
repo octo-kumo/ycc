@@ -3,20 +3,18 @@ import io;
 import fs;
 import env;
 
+export {
+    Command, Status, Child, Output, Error,
+    command, shell, run, succeeded, start, close, communicate, capture
+};
+
 type Command = { program: str, args: [str], via_shell: bool };
 type Status = { code: long, signal: long };
-type Exited = { value: Status };
-type StatusResult = Exited | io.Err;
 type Child = { pid: long, stdin: io.Writer, stdout: io.Reader, stderr: io.Reader,
     close_input: () -> io.Error?, close_output: () -> io.Error?, close_error: () -> io.Error?,
     status: Status? };
-type Started = { value: Child };
-type StartResult = Started | io.Err;
 type Output = { status: Status, stdout: [byte], stderr: [byte] };
-type Captured = { value: Output };
-type CaptureError = { operation: str, code: long, status: Status? };
-type CaptureFailed = { error: CaptureError };
-type CaptureResult = Captured | CaptureFailed;
+type Error = { operation: str, code: long, status: Status? };
 
 /** Execute a program directly. Each element is one argument, excluding argv[0]. */
 def command(program: str, args: [str]) -> Command {
@@ -104,34 +102,33 @@ def launch(cmd: Command, input: long, output: long, errors: long) -> long {
     os_call("y_os_spawn", &names.pointers[0], &av.pointers[0], &ep.pointers[0], input, output, errors)
 };
 
-def reap(pid: long) -> StatusResult {
+def reap(pid: long) -> Result<Status, io.Error> {
     let status: [long; 1] = [0; 1];
     let w = os_call("y_os_wait4", pid, &status[0]);
     while (w == -4) { w = os_call("y_os_wait4", pid, &status[0]); };
-    if (w < 0) { return io.error("wait", w); };
+    if (w < 0) { return { error: io.error("wait", w) }; };
     let signal = status[0] & 127;
     let code = if (signal == 0) { status[0] >>> 8 } else { -1 };
-    let done: Exited = { value: { code: code, signal: signal } };
-    done
+    { value: { code: code, signal: signal } }
 };
 
 /** Run with inherited stdin, stdout and stderr. A nonzero exit is still a status. */
-def run(cmd: Command) -> StatusResult {
+def (cmd: Command) run() -> Result<Status, io.Error> {
     y_stdin_sync();
     let pid = launch(cmd, -1, -1, -1);
-    if (pid < 0) { return io.error("spawn", pid); };
+    if (pid < 0) { return { error: io.error("spawn", pid) }; };
     reap(pid)
 };
 
 /** True only for a normal exit with code zero. */
-def succeeded(result: StatusResult) -> bool {
-    match result { Exited ok => ok.value.code == 0, io.Err => false }
+def succeeded(result: Result<Status, io.Error>) -> bool {
+    match result { { value: s } => s.code == 0, { error: _ } => false }
 };
 
 // Linux child stdin is a socket pair so a disconnected reader results in
 // EPIPE rather than a fatal SIGPIPE. Windows uses an ordinary file handle.
 def input_writer(pipe: fs.File) -> io.Writer {
-    if (os_call("y_os_environ", 0, 0) == -2) { return fs.writer(pipe); };
+    if (os_call("y_os_environ", 0, 0) == -2) { return pipe.writer(); };
     def write(buf: [byte], offset: long, count: long) -> long {
         if (pipe.fd < 0) { return io.CLOSED; };
         if (!io.valid_range(buf, offset, count)) { return io.INVALID; };
@@ -143,7 +140,7 @@ def input_writer(pipe: fs.File) -> io.Writer {
 
 /** Start with three independent pipes. Drain both outputs concurrently when
 writing unbounded input; communicate does this and reaps the child. */
-def start(cmd: Command) -> StartResult {
+def (cmd: Command) start() -> Result<Child, io.Error> {
     let pairs: [long; 3] = [0; 3];
     for i in 0..3 {
         let code = os_call("y_os_pipe", i == 0, &pairs[i]);
@@ -152,7 +149,7 @@ def start(cmd: Command) -> StartResult {
                 os_call("y_os_close", pairs[j] & 4294967295);
                 os_call("y_os_close", pairs[j] >>> 32);
             };
-            return io.error("pipe", code);
+            return { error: io.error("pipe", code) };
         };
     };
     let input = pairs[0] & 4294967295;
@@ -166,70 +163,66 @@ def start(cmd: Command) -> StartResult {
     let pout = fs.from_fd(pairs[1] & 4294967295);
     let perr = fs.from_fd(pairs[2] & 4294967295);
     if (pid < 0) {
-        fs.close(pin);
-        fs.close(pout);
-        fs.close(perr);
-        return io.error("spawn", pid);
+        pin.close();
+        pout.close();
+        perr.close();
+        return { error: io.error("spawn", pid) };
     };
-    let child: Child = { pid: pid, stdin: input_writer(pin), stdout: fs.reader(pout), stderr: fs.reader(perr),
-        close_input: def () -> io.Error? { fs.close(pin) },
-        close_output: def () -> io.Error? { fs.close(pout) },
-        close_error: def () -> io.Error? { fs.close(perr) }, status: none };
-    let ok: Started = { value: child };
-    ok
+    let child: Child = { pid: pid, stdin: input_writer(pin), stdout: pout.reader(), stderr: perr.reader(),
+        close_input: def () -> io.Error? { pin.close() },
+        close_output: def () -> io.Error? { pout.close() },
+        close_error: def () -> io.Error? { perr.close() }, status: none };
+    { value: child }
 };
 
 /** Close all three streams and wait once. Repeated calls return the saved status. */
-def close(child: Child) -> StatusResult {
+def (child: Child) close() -> Result<Status, io.Error> {
     if let some(status) = child.status {
-        let done: Exited = { value: status };
-        return done;
+        return { value: status };
     };
     let input = child.close_input();
     let output = child.close_output();
     let errors = child.close_error();
     let result = reap(child.pid);
     match result {
-        Exited done => { child.status = some(done.value); },
-        io.Err err => { return err; }
+        { value: done } => { child.status = some(done); },
+        { error: err } => { return { error: err }; }
     };
-    if let some(e) = input { return io.error("close stdin", e.code); };
-    if let some(e) = output { return io.error("close stdout", e.code); };
-    if let some(e) = errors { return io.error("close stderr", e.code); };
+    if let some(e) = input { return { error: io.error("close stdin", e.code) }; };
+    if let some(e) = output { return { error: io.error("close stdout", e.code) }; };
+    if let some(e) = errors { return { error: io.error("close stderr", e.code) }; };
     result
 };
 
 // Close the failed reader immediately, before joining any other thread. In
 // particular a limit error must not leave a child blocked writing to a full pipe.
-def drain(stream: io.Reader, finish: () -> io.Error?, limit: long) -> io.BytesResult {
-    let result = io.read_all(stream, limit);
+def drain(stream: io.Reader, finish: () -> io.Error?, limit: long) -> Result<[byte], io.Error> {
+    let result = stream.read_all(limit);
     let closed = finish();
-    if let some(e) = closed { return io.error("close", e.code); };
+    if let some(e) = closed { return { error: io.error("close", e.code) }; };
     result
 };
 
-def feed(child: Child, data: [byte]) -> io.CountResult {
-    let result = io.write_all(child.stdin, data);
+def feed(child: Child, data: [byte]) -> Result<long, io.Error> {
+    let result = child.stdin.write_all(data);
     let closed = child.close_input();
-    if let some(e) = closed { return io.error("close", e.code); };
+    if let some(e) = closed { return { error: io.error("close", e.code) }; };
     result
 };
 
-def failed(op: str, code: long, status: Status?) -> CaptureResult {
-    let failure: CaptureFailed = { error: { operation: op, code: code, status: status } };
-    failure
+def failed(op: str, code: long, status: Status?) -> Result<Output, Error> {
+    { error: { operation: op, code: code, status: status } }
 };
 
 /** Consume the child, feeding stdin while draining stdout and stderr. The
 limit is per output stream; a transfer failure retains the reaped status. */
-def communicate(child: Child, input: [byte], max_bytes: long = 16777216) -> CaptureResult {
+def (child: Child) communicate(input: [byte], max_bytes: long = 16777216) -> Result<Output, Error> {
     if (max_bytes < 0) {
-        close(child);
+        child.close();
         return failed("limit", io.INVALID, child.status);
     };
     let errors = spawn { drain(child.stderr, child.close_error, max_bytes) };
     let transfer = if (len(input) == 0) {
-        // EOF can be delivered immediately, without a writer thread.
         let sent = feed(child, input);
         { sent: sent, out: drain(child.stdout, child.close_output, max_bytes) }
     } else {
@@ -238,40 +231,32 @@ def communicate(child: Child, input: [byte], max_bytes: long = 16777216) -> Capt
         { sent: join send, out: out }
     };
     let err = join errors;
-    let done = close(child);
+    let done = child.close();
     let stdout: [byte] = [];
     let stderr: [byte] = [];
     match transfer.out {
-        io.Bytes ok => { stdout = ok.value; },
-        io.Err e => { return failed(e.error.operation + " stdout", e.error.code, child.status); }
+        { value: ok } => { stdout = ok; },
+        { error: e } => { return failed(e.operation + " stdout", e.code, child.status); }
     };
     match err {
-        io.Bytes ok => { stderr = ok.value; },
-        io.Err e => { return failed(e.error.operation + " stderr", e.error.code, child.status); }
+        { value: ok } => { stderr = ok; },
+        { error: e } => { return failed(e.operation + " stderr", e.code, child.status); }
     };
     match transfer.sent {
-        io.Count => {},
-        io.Err e => { return failed(e.error.operation + " stdin", e.error.code, child.status); }
+        { value: _ } => {},
+        { error: e } => { return failed(e.operation + " stdin", e.code, child.status); }
     };
     match done {
-        io.Err e => failed(e.error.operation, e.error.code, child.status),
-        Exited ok => {
-            let output: Captured = { value: { status: ok.value, stdout: stdout, stderr: stderr } };
-            let result: CaptureResult = output;
-            result
-        }
+        { error: e } => failed(e.operation, e.code, child.status),
+        { value: ok } => { value: { status: ok, stdout: stdout, stderr: stderr } }
     }
 };
 
 /** Run and return both output streams and the termination status. */
-def capture(cmd: Command, input: [byte], max_bytes: long = 16777216) -> CaptureResult {
+def (cmd: Command) capture(input: [byte], max_bytes: long = 16777216) -> Result<Output, Error> {
     if (max_bytes < 0) { return failed("limit", io.INVALID, none); };
-    match start(cmd) {
-        Started ok => communicate(ok.value, input, max_bytes),
-        io.Err e => failed(e.error.operation, e.error.code, none)
+    match cmd.start() {
+        { value: ok } => ok.communicate(input, max_bytes),
+        { error: e } => failed(e.operation, e.code, none)
     }
 };
-
-export { Command, Status, Exited, StatusResult, Child, Started, StartResult,
-    Output, Captured, CaptureError, CaptureFailed, CaptureResult,
-    command, shell, run, succeeded, start, close, communicate, capture };

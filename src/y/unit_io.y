@@ -243,7 +243,7 @@ def tcode_go(out: [str], t: Type) -> [str] {
             out = pack_put(out, tmp);
             tcode_refs += tmp;
             out = tcode_go(out, ref.to);
-            tcode_refs.pop();
+            tcode_refs.remove(len(tcode_refs) - 1);
             out
         }
     }
@@ -320,8 +320,8 @@ def tdecode_special(cur: Cursor, c: str) -> Type {
         tdec_encs += enc;
         tdec_refs += tref;
         tref.to = tdecode_go(cur);
-        tdec_encs.pop();
-        tdec_refs.pop();
+        tdec_encs.remove(len(tdec_encs) - 1);
+        tdec_refs.remove(len(tdec_refs) - 1);
         normtype(tref)
     }
     else if (c == "q") {
@@ -410,7 +410,7 @@ def pack_get_defaults(cur: Cursor) -> [DflCode] {
 
 // A polymorphic std definition is compiled in the consuming unit. Store
 // its lexical tokens, not source text or a fixed list of instantiations.
-def std_generic_names() -> [str] { ["sort", "collections"] };
+def std_generic_names() -> [str] { ["sort", "collections", "sync"] };
 
 def std_generic_pack(name: str) -> str {
     let ts = lexer.tokenize(std_unit_src(name + ".generic"));
@@ -485,7 +485,7 @@ def std_pack(units: [Unit]) -> str {
         };
     });
     foreach (name in assets) {
-        let text = io.text_option(fs.read_text("src/web/" + name));
+        let text = (match (fs.read_text("src/web/" + name)) { { value: v } => some(v), { error: _ } => none });
         if (text == none) { eprint("error: cannot read src/web/" + name + " for the std pack\n"); exit(1); };
         out = pack_put(out, "web/" + name);
         out = pack_put(out, pack_store(unwrap(text)));

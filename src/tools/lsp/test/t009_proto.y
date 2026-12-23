@@ -20,7 +20,7 @@ const HERE = "src/tools/lsp/test";
 // Parse a frame back out, so the assertions are about JSON rather than about
 // the exact byte layout this server happens to emit.
 def parsed(s: str) -> json.Val {
-    if let json.Document doc = json.parse(s) { return doc.value; };
+    if let { value: doc } = json.parse(s) { return doc; };
     json.nul()
 }
 
@@ -185,7 +185,7 @@ println("second source: " + sfield(items_own(items)[1], "source"));
 // Absolute, and pointing at this fixture's own directory so that "./mod.y"
 // really resolves -- the point of the case is that the finding comes back from
 // an IMPORTED file, which needs an import that works.
-const WS = io.text_option(env.cwd())! + "/src/tools/lsp/test";
+const WS = (if let { value: _v } = (env.cwd()) { some(_v) } else { none })! + "/src/tools/lsp/test";
 let impst = serve.server_state(WS, "", 0);
 deliver(impst, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":" + jlit("file://" + WS) + "}}");
 let imp_scratch: [str] = [];

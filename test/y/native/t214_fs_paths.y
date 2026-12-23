@@ -6,6 +6,7 @@ import fs;
 import io;
 import path;
 
+
 // dirname/basename: POSIX shape, so a trailing slash does not count and a
 // path that is only a root stays a root
 println(path.dirname("/a/b/c"), " ", path.basename("/a/b/c"));
@@ -36,8 +37,8 @@ println(path.join("/a/b/", "c/"), " ", path.join(".", "x"));
 // taken apart again
 let d = "ynative_t214_dir";
 let f = path.join(d, "sub");
-println((fs.make_dirs(f) == none), " ", io.succeeded(fs.write_text(path.join(f, "data.tar.gz"), "x")));
+println((fs.make_dirs(f) == none), " ", (if let { value: _ } = (fs.write_text(path.join(f, "data.tar.gz"), "x")) { true } else { false }));
 println(fs.is_dir(f), " ", path.dirname(path.join(f, "data.tar.gz")));
 println(path.basename(path.join(f, "data.tar.gz")), " ", path.extension(path.join(f, "data.tar.gz")));
-println(path.stem(path.join(f, "data.tar.gz")), " ", io.strings_option(fs.list_dir(f))!);
+println(path.stem(path.join(f, "data.tar.gz")), " ", (if let { value: _v } = (fs.list_dir(f)) { some(_v) } else { none })!);
 println((fs.remove_all(d) == none), " ", fs.exists(d));

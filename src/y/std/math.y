@@ -155,6 +155,13 @@ def next_pow2(x: long) -> long {
 // would overflow and the answer would be silently wrong; the caller is
 // expected to stay inside the bound (std/crypto.y keeps its bignum limbs to 30
 // bits for the same reason). A modulus of 0 or less gives 0.
+// a + b mod m for 0 <= a, b < m, without forming a sum that overflows.
+def add_mod_safe(a: long, b: long, m: long) -> long {
+    if (a >= m - b) { a - (m - b) } else { a + b }
+};
+
+// a * b mod m for m > 0, exact for every positive `long` modulus (uses
+// direct multiplication when m <= 3037000499, double-and-add otherwise).
 def mul_mod(a: long, b: long, m: long) -> long {
     if (m <= 0) {
         0
@@ -164,7 +171,19 @@ def mul_mod(a: long, b: long, m: long) -> long {
         // Y's % follows the dividend's sign, so fold the negatives up
         let xr = if (x < 0) { x + m } else { x };
         let yr = if (y < 0) { y + m } else { y };
-        (xr * yr) % m
+        if (m <= 3037000499) {
+            (xr * yr) % m
+        } else {
+            let r = 0;
+            let px = xr;
+            let py = yr;
+            while (py > 0) {
+                if ((py & 1) == 1) { r = add_mod_safe(r, px, m); };
+                px = add_mod_safe(px, px, m);
+                py = py >> 1;
+            };
+            r
+        }
     }
 };
 
@@ -2787,7 +2806,7 @@ def splitmix64(state: [long]) -> long {
 // out there in this module merely zeroes; a rotate was the one that died.
 def rotl(x: long, k: long) -> long {
     let r = k & 63;
-    if (r == 0) { x } else {(x << r) | (x >>> (64 - r)) }
+    if (r == 0) { x } else { (x << r) | (x >>> (64 - r)) }
 };
 
 // Fill a four-element state from one seed with SplitMix64, the standard way: all

@@ -798,7 +798,7 @@ def optimization_modes() -> void {
 
 def check_command(cc: str) -> void {
     let dir = yt.tmp_dir("check");
-    yt.write(dir + "/main.y", "import fs;\nimport io;\nlet data = io.text_option(fs.read_text(\"x\"));\nprintln(data == none);\n");
+    yt.write(dir + "/main.y", "import fs;\nimport io;\nlet data = (if let { value: _v } = (fs.read_text(\"x\"));\nprintln(data == none);\n");
     let good = in_dir(dir, [cc, "check", "main.y"], 15);
     yt.check("check succeeds without writing an executable (" + base(cc) + ")",
         good.code == 0 && !fs.exists(dir + "/a.out"), good.out);
@@ -873,12 +873,12 @@ def paint_example() -> void {
             run.code == 0 && fs.is_file(dir + "/demo-tools.png"), yt.clip(run.out, 800))) {
             // Change only alpha. Dimensions, every RGB pixel and colour coverage
             // still agree, so a verifier based on colour counts would accept it.
-            let demo = img.load(output);
+            let demo = (if let { value: _v } = img.load(output) { some(_v) } else { none });
             if (yt.check("Paint demo PNG decodes", demo != none, output)) {
                 let im = demo!;
-                img.set_pixel(im, 0, 0, img.pixel(im, 0, 0) ^ 1);
+                img.set_pixel(im, 0, 0, img.pixel(im, 0, 0) ^ (1 << 24));
                 let changed = dir + "/changed.png";
-                if (yt.check("write changed PNG", img.save(changed, im), changed)) {
+                if (yt.check("write changed PNG", img.save(changed, im) == none, changed)) {
                     let bad = yc.run_bin(bin, ["--verify", changed], "", 10 * yt.SCALE);
                     yt.check("Paint detects one changed alpha byte", bad.code == 1 &&
                         bad.out.contains("decoded demo matches original RGBA pixels"), yt.clip(bad.out, 800));

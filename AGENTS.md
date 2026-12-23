@@ -18,3 +18,11 @@ Maintain `src/y/` in Y. `bootstrap/ycc.c` and `bootstrap/sources.json` are gener
 - `y_` names are reserved runtime labels. `import std.fs;` bypasses local shadowing. `/** ... */` feeds editor hover. `make fmt-check` checks idempotence; `make fmt` rewrites the tree.
 
 Pass map: `docs/compiler/README.md`. Pack, GC and regions: `docs/compiler/modes.md`. Tests: `test/SUITES.md`. Editor: `src/tools/lsp/LSP.md`. Manual: `docs/src/`.
+
+## Five Standing Rules for `std`
+
+1. **Batteries-included, flat user-facing `std.<mod>`—with internals separated.** Keep imports flat (`std.fs`, `std.http`, `std.audio`, `std.ui`). Keep compiler/runtime internals (`rt`, `str`, `prelude`, `memstat`) and Y-OS kernel modules (`kernel`, `kmem`, `yfs`, `fd`) out of user-facing `std/`.
+2. **Methods-first on stateful types; clean constructors & pure transforms.** Every type with state or identity uses receiver methods (`def (f: File) read(...)`). Pure in-memory collections use inherent `new T(...)` constructors; fallible/I/O constructors are plain module-level verbs (`fs.open`, `net.connect`, `img.create`, `audio.create`, `regex.compile`)—never C prefixes (`queue_new`, `dsu_union`, `heap_push`) or mixed `new_X` / `X_new`. Pure stateless transforms stay free functions (`math.gcd`, `path.join`, `json.parse`, `url.parse`, `zlib.deflate`).
+3. **Built-in `Result<T, E>` with per-module typed `Error` everywhere failure matters; `T?` only for normal absence (and `Error?` for void-fallible ops).** Delete hand-rolled result wrappers. Every fallible module defines a single `Error` record and returns `Result<T, Error>`. Void-returning fallible operations return `Error?` (`none` = success, `some(err)` = failure) because `void` cannot inhabit a record field.
+4. **One `Color` representation: `type Color = long` as `0xAARRGGBB`.** Shared across `img`, `draw`, `ui`, and `tui` (`rgb(r, g, b)` sets `AA = 0xFF`; `rgba(r, g, b, a)` packs `(a << 24) | (r << 16) | (g << 8) | b`; `blend(src, dst)` is source-over compositing; `lerp(a, b, t)` is channel interpolation).
+5. **Uniform file hygiene.** Single `export { ... }` block at the top of every user-facing module. Explicit `-> void` on all void functions (no omitted return types, no dummy `-> long` returning `0`). Zero copy-pasted byte/endianness/buffer helpers (`be32`, `le32`, `zeros`, `cstr`); import from `std.struct`.

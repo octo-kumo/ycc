@@ -78,7 +78,7 @@ def init_caps() -> json.Val {
     let out = json.nul();
     if is_some(raw) {
         let got = json.parse(raw!);
-        if let json.Document doc = got { out = doc.value; };
+        if let { value: doc } = got { out = doc; };
     };
     field(field(out, "result"), "capabilities")
 }
@@ -93,7 +93,7 @@ def ask(st: State, id: long, method: str, p: json.Val) -> json.Val {
     let raw = dispatch.doc_request(st, json.num(id), method, serve.params_of(p));
     let got = json.parse(raw);
     let out = json.nul();
-    if let json.Document doc = got { out = doc.value; };
+    if let { value: doc } = got { out = doc; };
     field(out, "result")
 }
 

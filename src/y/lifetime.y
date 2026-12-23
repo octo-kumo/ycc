@@ -50,7 +50,7 @@ def life_type(st: LifeSt, node: Node) -> Type { types.unfold(facts.checked_type(
 
 def life_ref(t: Type) -> bool {
     let k = t.k;
-    k == K.tstr || k == K.tarr || k == K.tarrfix || k == K.trec || k == K.tunion || k == K.tmap || k == K.topt || k == K.tbigint || k == K.tfunc
+    k == K.tstr || k == K.tarr || k == K.tarrfix || k == K.trec || k == K.tunion || k == K.tmap || k == K.tset || k == K.topt || k == K.tbigint || k == K.tfunc
 };
 
 def life_use(st: LifeSt, node: Node, name: str, bits: long, what: str) -> void {
@@ -230,7 +230,7 @@ def life_walk(st: LifeSt, node: Node) -> void {
         }
         node_each_child(node, (child: Node) => life_walk(st, child));
         if types.is_unit_lit(st.cu, node) { return }
-        if (k == K.array || k == K.arrrep || k == K.rec || k == K.map || k == K.bstr || k == K.bignum || k == K.slice) {
+        if (k == K.array || k == K.arrrep || k == K.rec || k == K.map || k == K.setlit || k == K.bstr || k == K.bignum || k == K.slice) {
             life_alloc(st, node, "this allocation");
         } else if (k == K.cast || k == K.convert) {
             let conv = node as Narrow;
@@ -314,11 +314,11 @@ def life_call(st: LifeSt, c: Call) -> void {
                 life_alloc(st, c, "the string method '" + d.key + "'");
             };
         } else if (t.k == K.tarr || t.k == K.tarrfix) {
-            let in_place = d.key in ["pop", "shift", "remove", "index", "foreach", "all", "some", "reduce", "sort"];
-            let grows = d.key in ["push", "unshift", "insert"];
+            let in_place = d.key in ["pop", "shift", "deq", "peek", "remove", "index", "foreach", "all", "some", "reduce", "sort"];
+            let grows = d.key in ["push", "enq", "unshift", "insert"];
             if (grows) { life_raw_alloc(st, c, "the array method '" + d.key + "'"); }
             else if (!in_place) { life_alloc(st, c, "the array method '" + d.key + "'"); }
-            else if (d.key != "pop" && d.key != "shift" && d.key != "remove") {
+            else if (d.key != "pop" && d.key != "shift" && d.key != "deq" && d.key != "peek" && d.key != "remove") {
                 if (len(life_owned) == 0 || !(c.eid in life_owned)) { life_use(st, c, "", L_ALLOC, "the array method '" + d.key + "'"); };
             };
             if (d.key == "remove" && len(c.args) == 2) { life_alloc(st, c, "this removed array"); };

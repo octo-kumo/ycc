@@ -27,6 +27,8 @@
 // web.fetch_len its length, web.fetch_read copies bytes into (buf, cap) and
 // web.fetch_free releases it. A page may register its own app.* host
 // functions and reach them through sym/call/call_str.
+import struct;
+
 export {
     available, platform, sym, call, call_str, eval, log, param, open_url, fetch
 };
@@ -44,23 +46,8 @@ const STR_FIRST = 256;
 // length is reporting a resource the wasm heap should not be asked for.
 const BODY_MAX = 134217728;
 
-def cstr(s: str) -> [byte] {
-    let b = bytes(s);
-    b += 0;
-    b
-};
-
-// A zeroed byte buffer of 'n' bytes; this unit has no other unit to take one
-// from (gui, img and tls each carry their own too).
-def zeros(n: long) -> [byte] {
-    let z: [byte] = [];
-    let chunk: [byte] = [];
-    let i = 0;
-    while (i < 4096) { chunk += 0; i = i + 1; };
-    while (z.length + 4096 <= n) { z += chunk; };
-    while (z.length < n) { z += 0; };
-    z
-};
+def cstr(s: str) -> [byte] { struct.cstr(s) };
+def zeros(n: long) -> [byte] { struct.zeros(n) };
 
 // The caller's argument block as a fresh array, so appending (buf, cap) never
 // writes through the caller's array.

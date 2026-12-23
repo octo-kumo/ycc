@@ -99,7 +99,7 @@ def which(prog: str, path: str) -> str {
     if (prog.contains("/")) { return prog; };
     foreach (d in path.split(":")) {
         let p = (if (d == "") { "." } else { d }) + "/" + prog;
-        if (fs.is_file(p) && (io.count_option(fs.mode(p))! & 0o111) != 0) { return p; };
+        if (fs.is_file(p) && ((if let { value: _v } = (fs.mode(p)) { some(_v) } else { none })! & 0o111) != 0) { return p; };
     };
     ""
 };
@@ -314,7 +314,7 @@ def q(s: str) -> str { "'" + s.replace("'", "'\\''") + "'" };
 // ── files ───────────────────────────────────────────────────────────────
 
 def read(path: str) -> str {
-    let s = io.text_option(fs.read_text(path));
+    let s = (if let { value: _v } = (fs.read_text(path)) { some(_v) } else { none });
     if (s == none) { "" } else { s! }
 };
 
@@ -324,27 +324,27 @@ def write(path: str, s: str) { fs.write_text(path, s); };
 def concat(out: str, parts: [str]) -> bool {
     let all: [byte] = [];
     foreach (p in parts) {
-        let b = io.bytes_option(fs.read(p));
+        let b = (if let { value: _v } = (fs.read(p)) { some(_v) } else { none });
         if (b == none) { return false; };
         all += b!;
     };
-    io.succeeded(fs.write(out, all))
+    (if let { value: _ } = (fs.write(out, all)) { true } else { false })
 };
 
 def same_file(a: str, b: str) -> bool {
-    let x = io.bytes_option(fs.read(a));
-    let y = io.bytes_option(fs.read(b));
+    let x = (if let { value: _v } = (fs.read(a)) { some(_v) } else { none });
+    let y = (if let { value: _v } = (fs.read(b)) { some(_v) } else { none });
     x != none && y != none && x! == y!
 };
 
 def size(path: str) -> long {
-    let n = io.count_option(fs.size(path));
+    let n = (if let { value: _v } = (fs.size(path)) { some(_v) } else { none });
     if (n == none) { -1 } else { n! }
 };
 
 /** The names in `dir`, sorted ([] when it cannot be read). */
 def ls(dir: str) -> [str] {
-    let r = io.strings_option(fs.list_dir(dir));
+    let r = (if let { value: _v } = (fs.list_dir(dir)) { some(_v) } else { none });
     if (r == none) { [] } else { r! }
 };
 
@@ -406,7 +406,7 @@ def le(b: [byte], off: long, n: long) -> long {
 
 /** The bytes of a file ([] when it cannot be read). */
 def bytes_of(path: str) -> [byte] {
-    let b = io.bytes_option(fs.read(path));
+    let b = (if let { value: _v } = (fs.read(path)) { some(_v) } else { none });
     if (b == none) { [] } else { b! }
 };
 
@@ -560,7 +560,7 @@ def run_case(c: Case, path: str) {
 };
 
 def read_done(c: Case, path: str, code: long) -> Done {
-    let s = io.text_option(fs.read_text(path));
+    let s = (if let { value: _v } = (fs.read_text(path)) { some(_v) } else { none });
     let err = read(path + ".err");
     fs.remove_file(path + ".err");
     if (s == none) {

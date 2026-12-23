@@ -302,14 +302,30 @@ def maybe_param(sps: [Span], src: str, i: long) -> bool {
     out
 }
 
-// The two named receiver spellings are `T` and `module.T`. A function
-// literal has no identifier and second parameter list after its `)`.
+// The named receiver spellings are `T`, `module.T`, and generic `T<...>`.
+// A function literal has no identifier and second parameter list after its `)`.
 def method_name_span(sps: [Span], src: str, i: long) -> long {
     if (i < 0 || i + 7 >= len(sps) || !is_char(sps[i + 1], src, CH_LP) ||
         scan_word(src, sps[i]) != "def" || sps[i + 2].kind != scan.K_ident ||
         !is_char(sps[i + 3], src, ':')) { return -1; };
     let j = i + 5;
     if (is_char(sps[j], src, '.')) { j += 2; };
+    if (j < len(sps) && sps[j].kind == scan.K_operator && src[sps[j].off] == '<' && sps[j].end - sps[j].off == 1) {
+        let depth = 1;
+        j++;
+        while (j < len(sps) && depth > 0) {
+            if (sps[j].kind == scan.K_operator) {
+                let at = sps[j].off;
+                let end = sps[j].end;
+                if (end - at == 1 && src[at] == '<') { depth++; }
+                else {
+                    let k = at;
+                    while (k < end && src[k] == '>') { depth--; k++; };
+                };
+            };
+            j++;
+        };
+    };
     if (j + 2 >= len(sps) || !is_char(sps[j], src, CH_RP) ||
         !(sps[j + 1].kind == scan.K_ident || operator_span(sps, src, j + 1)) || !is_char(sps[j + 2], src, CH_LP)) { return -1; };
     j + 1

@@ -217,8 +217,8 @@ region reclaims at a moment the program chooses:
 \begin{verbatim}
 foreach (line in lines) {
     region {
-        if let json.Document doc = json.parse(line) {
-            total += json.get_long(doc.value, "count", 0);
+        if let { value: doc } = json.parse(line) {
+            total += json.get_long(doc, "count", 0);
         };
     }
 }
@@ -261,8 +261,8 @@ region and may be stored anywhere. It is the way to keep something:
 
 \begin{verbatim}
 region {
-    if let json.Document doc = json.parse(line) {
-        let name = json.get_str(doc.value, "name", "");
+    if let { value: doc } = json.parse(line) {
+        let name = json.get_str(doc, "name", "");
         heap { names += name + ""; }   // a copy the collector owns
     };
 }

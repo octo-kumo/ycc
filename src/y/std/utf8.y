@@ -10,6 +10,14 @@
 // array, so a frame of text could not be built as a `str` at all). This is
 // the sibling that builds the string.
 
+export {
+    Error, Builder, builder, chr, len_of, scalar_width, decode_scalar,
+    invalid_at, codes, codes_strict, push_byte, push_cp, push_str, push_long,
+    build, reset
+};
+
+type Error = { message: str, offset: long };
+
 def scalar(cp: long) -> bool {
     cp >= 0 && cp < 1114112 && (cp < 55296 || cp > 57343)
 };
@@ -87,15 +95,15 @@ def scalar_width(s: str, offset: long) -> long {
     if (offset < 0 || offset >= len(s)) { 0 } else { decode_scalar(s, offset) & 7 }
 };
 
-/** The byte offset of the first invalid UTF-8 sequence, or -1. */
-def invalid_at(s: str) -> long {
+/** The byte offset of the first invalid UTF-8 sequence, or none. */
+def invalid_at(s: str) -> long? {
     let i = 0;
     while (i < len(s)) {
         let decoded = decode_scalar(s, i);
-        if (decoded == 0) { return i; };
+        if (decoded == 0) { return some(i); };
         i += decoded & 7;
     };
-    -1
+    none
 };
 
 /** Decode UTF-8, consuming one byte for each U+FFFD on malformed input. */
@@ -115,17 +123,17 @@ def codes(s: str) -> [long] {
     out
 };
 
-/** Decode valid UTF-8, returning none on the first malformed sequence. */
-def codes_strict(s: str) -> [long]? {
+/** Decode valid UTF-8, returning an error at the first malformed sequence. */
+def codes_strict(s: str) -> Result<[long], Error> {
     let out: [long] = [];
     let i = 0;
     while (i < len(s)) {
         let decoded = decode_scalar(s, i);
-        if (decoded == 0) { return none; };
+        if (decoded == 0) { return { error: { message: "invalid UTF-8", offset: i } }; };
         out += decoded >> 3;
         i += decoded & 7;
     };
-    some(out)
+    { value: out }
 };
 
 // ── a string builder ────────────────────────────────────────────────────
@@ -136,20 +144,23 @@ def codes_strict(s: str) -> [long]? {
 // `build` makes the one `str` at the end.
 type Builder = { buf: [byte] };
 
-def builder() -> Builder {
+def new Builder() {
     let b: [byte] = [];
     { buf: b }
 };
 
+def builder() -> Builder {
+    new Builder()
+};
+
 // Appends the low eight bits of `n` as one byte.
-def push_byte(sb: Builder, n: long) -> long {
+def (sb: Builder) push_byte(n: long) -> void {
     sb.buf += n as byte;
-    0
 };
 
 // Appends the UTF-8 of `cp` (chr's width table); a value that cannot be
 // encoded appends nothing.
-def push_cp(sb: Builder, cp: long) -> long {
+def (sb: Builder) push_cp(cp: long) -> void {
     if (!scalar(cp)) {
     } else if (cp < 128) {
         sb.buf += cp as byte;
@@ -166,24 +177,22 @@ def push_cp(sb: Builder, cp: long) -> long {
         sb.buf += (128 + (cp / 64) % 64) as byte;
         sb.buf += (128 + cp % 64) as byte;
     };
-    0
 };
 
 // Appends the bytes of `s`.
-def push_str(sb: Builder, s: str) -> long {
+def (sb: Builder) push_str(s: str) -> void {
     let n = len(s);
     let i = 0;
     while (i < n) {
         sb.buf += byte_at(s, i) as byte;
         i = i + 1;
     };
-    0
 };
 
 // Appends `n` in decimal, as `n as str` writes it, without making a string.
 // The digits are taken from the negative side so that the most negative long,
 // which has no positive twin, comes out right.
-def push_long(sb: Builder, n: long) -> long {
+def (sb: Builder) push_long(n: long) -> void {
     let v = n;
     if (n < 0) { sb.buf += 45; } else { v = 0 - n; };
     let start = len(sb.buf);
@@ -202,18 +211,16 @@ def push_long(sb: Builder, n: long) -> long {
         lo = lo + 1;
         hi = hi - 1;
     };
-    0
 };
 
 // The bytes pushed so far, as a str. The builder keeps its contents, so a
 // frame can be built, read and extended.
-def build(sb: Builder) -> str {
+def (sb: Builder) build() -> str {
     from_bytes(sb.buf)
 };
 
 // Forgets the contents: the next push starts an empty string.
-def reset(sb: Builder) -> long {
+def (sb: Builder) reset() -> void {
     let b: [byte] = [];
     sb.buf = b;
-    0
 };

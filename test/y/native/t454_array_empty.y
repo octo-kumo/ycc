@@ -1,2 +1,2 @@
 let a: [long] = [];
-a.shift();
+println(a.shift());

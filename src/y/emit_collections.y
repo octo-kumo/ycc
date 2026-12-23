@@ -215,6 +215,90 @@ def gen_arr_method(st: EmitSt, node: Call) -> EmitSt {
     gen(st, array_lower(key, nargs, q))
 };
 
+// Unboxed/no-alloc lowering for `arr.pop()!`, `arr.shift()!`, `arr.deq()!`,
+// `arr.peek()!`, `is_some(arr.peek())`, and discarded `arr.pop();` etc.
+def gen_arr_opt_method(st: EmitSt, node: Call, mode: str) -> EmitSt {
+    let dot = node.callee as Dot;
+    let key = dot.key;
+    let ln = node.line;
+    let cl = node.col;
+    let at = infer(st, dot.obj);
+    let elem = arr_elem_type(at);
+    let esz = elem_bytes(elem);
+    let is_front = key == "shift" || key == "deq";
+    let is_peek = key == "peek";
+    let r = next_uid(st);
+    st = r.st;
+    let t = "y_ao" + r.uid as str;
+    let arr: Node = n_id(t + "a", ln, cl);
+    let end: Node = n_id(t + "e", ln, cl);
+    let pt: Type = normtype({ k: K.tptr, to: normtype({ k: K.tlong }) });
+    let ptr_word = (hdr: Node, off: str) => {
+        let p: Node = n_call1("ptr_from", n_bin("+", n_call1("ptr_addr", hdr, ln, cl), n_num(off, ln, cl), ln, cl), ln, cl);
+        { eid: 0, k: K.narrow, e: p, typ: pt, line: ln, col: cl }
+    };
+    let deref_n = (p: Node) => { { eid: 0, k: K.deref, e: p, line: ln, col: cl } };
+    let store_n = (p: Node, v: Node) => { { eid: 0, k: K.store, p: p, v: v, line: ln, col: cl } };
+    let sts: [Node] = [];
+    sts += n_decl_typ(t + "a", dot.obj, at, ln, cl);
+    if (mode == "drop" && is_peek) {
+        sts += n_num("0", ln, cl);
+        return gen(st, block_of(sts, ln, cl));
+    };
+    if (mode == "has" && is_peek) {
+        sts += n_bin(">", n_call1("len", arr, ln, cl), n_num("0", ln, cl), ln, cl);
+        return gen(st, block_of(sts, ln, cl));
+    };
+    let mut_body: [Node] = [];
+    mut_body += n_decl(t + "e", n_bin("-", n_call1("len", arr, ln, cl), n_num("1", ln, cl), ln, cl), ln, cl);
+    let out_id: Node = n_id(t + "v", ln, cl);
+    if (mode == "val") {
+        let idx: Node = is_front ? n_num("0", ln, cl) : end;
+        mut_body += n_decl_typ(t + "v", n_idx(arr, idx, ln, cl), elem, ln, cl);
+    };
+    if (!is_peek) {
+        let hdr: Node = { eid: 0, k: K.narrow, e: arr, typ: pt, line: ln, col: cl };
+        mut_body += n_decl_typ(t + "h", hdr, pt, ln, cl);
+        let hv: Node = n_id(t + "h", ln, cl);
+        mut_body += store_n(hv, end);
+        if (is_front) {
+            mut_body += n_decl_typ(t + "c", ptr_word(hv, "8"), pt, ln, cl);
+            mut_body += store_n(n_id(t + "c", ln, cl), n_bin("-", deref_n(n_id(t + "c", ln, cl)), n_num("1", ln, cl), ln, cl));
+            mut_body += n_decl_typ(t + "d", ptr_word(hv, "16"), pt, ln, cl);
+            if (esz == 8) {
+                let slot: Node = { eid: 0, k: K.narrow, e: n_call1("ptr_from", deref_n(n_id(t + "d", ln, cl)), ln, cl), typ: pt, line: ln, col: cl };
+                mut_body += store_n(slot, n_num("0", ln, cl));
+            };
+            mut_body += store_n(n_id(t + "d", ln, cl), n_bin("+", deref_n(n_id(t + "d", ln, cl)), n_num(esz as str, ln, cl), ln, cl));
+            mut_body += n_decl_typ(t + "f", ptr_word(hv, "24"), pt, ln, cl);
+            mut_body += store_n(n_id(t + "f", ln, cl), n_bin("+", deref_n(n_id(t + "f", ln, cl)), n_num("1", ln, cl), ln, cl));
+        } else if (esz == 8) {
+            mut_body += n_zero_slot(arr, end, ln, cl);
+        };
+    };
+    if (mode == "val") {
+        let miss: [Node] = [];
+        miss += n_call1("unwrap", n_id("none", ln, cl), ln, cl);
+        let ok: [Node] = [];
+        ok += n_num("0", ln, cl);
+        sts += n_if(n_bin("==", n_call1("len", arr, ln, cl), n_num("0", ln, cl), ln, cl), block_of(miss, ln, cl), block_of(ok, ln, cl), ln, cl);
+        mut_body += out_id;
+        sts += block_of(mut_body, ln, cl);
+    } else if (mode == "has") {
+        let empty_b: [Node] = [];
+        empty_b += n_num("0", ln, cl);
+        mut_body += n_num("1", ln, cl);
+        sts += n_if(n_bin(">", n_call1("len", arr, ln, cl), n_num("0", ln, cl), ln, cl), block_of(mut_body, ln, cl), block_of(empty_b, ln, cl), ln, cl);
+        sts[len(sts) - 1] = n_bin("!=", sts[len(sts) - 1], n_num("0", ln, cl), ln, cl);
+    } else {
+        let empty_b: [Node] = [];
+        empty_b += n_num("0", ln, cl);
+        mut_body += n_num("0", ln, cl);
+        sts += n_if(n_bin(">", n_call1("len", arr, ln, cl), n_num("0", ln, cl), ln, cl), block_of(mut_body, ln, cl), block_of(empty_b, ln, cl), ln, cl);
+    };
+    gen(st, block_of(sts, ln, cl))
+};
+
 def gen_method(st: EmitSt, node: Call) -> EmitSt {
     let mcal = node.callee as Dot;
     let mobj = mcal.obj;
@@ -510,15 +594,29 @@ def arr_header_size() -> long {
     32
 };
 
-// map$keys / map$vals / map$boxes: the slot read `m.keys` used to be, now
-// that a dot on a map is an entry (see map_field). The map is a record of
-// boxes, keys, vals in that order.
+// map$keys / map$vals / map$boxes / map$zidx / map$dead / map$live: internal
+// slot reads on a map record {boxes@0, keys@8, vals@16, zidx@24, zzdead@32, zzlive@40}.
 def gen_map_field(st: EmitSt, node: Call, name: str) -> EmitSt {
     let args: [Node] = node.args;
     st = gen(st, args[0]);
     let slot = 0;
-    if (name == "map$keys") { slot = 1 } else if (name == "map$vals") { slot = 2 } else if (name == "map$zidx") { slot = 3 };
+    if (name == "map$keys") { slot = 1 }
+    else if (name == "map$vals") { slot = 2 }
+    else if (name == "map$zidx") { slot = 3 }
+    else if (name == "map$dead") { slot = 4 }
+    else if (name == "map$live") { slot = 5 };
     gen_slot_move(st, slot, false)
+};
+
+def gen_map_setlive(st: EmitSt, node: Call) -> EmitSt {
+    let args: [Node] = node.args;
+    let ln = node.line;
+    let cl = node.col;
+    let pt: Type = normtype({ k: K.tptr, to: normtype({ k: K.tlong }) });
+    let addr: Node = n_bin("+", n_call1("ptr_addr", args[0], ln, cl), n_num("40", ln, cl), ln, cl);
+    let ptr: Node = n_call1("ptr_from", addr, ln, cl);
+    let store_n: Node = { eid: 0, k: K.store, p: { eid: 0, k: K.narrow, e: ptr, typ: pt, line: ln, col: cl }, v: args[1], line: ln, col: cl };
+    gen(st, store_n)
 };
 
 // Whether a map keyed by kt carries the hash index (zidx): str, long and float
@@ -559,6 +657,21 @@ def gen_map_find(st: EmitSt, node: Call) -> EmitSt {
     gen_runtime_call(st, map_helper(mt.key, "find"), 24)
 };
 
+// map$del(m, k): mark tombstone in zidx if present and return entry index (or len(keys)).
+def gen_map_del(st: EmitSt, node: Call) -> EmitSt {
+    let args: [Node] = node.args;
+    let m = args[0];
+    let ln = node.line;
+    let cl = node.col;
+    let mt = unfold(infer(st, m)) as TMap;
+    let pushed: [Node] = [];
+    pushed += map_field(m, "keys", ln, cl);
+    pushed += map_field(m, "zidx", ln, cl);
+    pushed += args[1];
+    st = gen_push_args(st, pushed);
+    gen_runtime_call(st, map_helper(mt.key, "del"), 24)
+};
+
 // map$note(m): keep the hash index in step after a key was pushed.
 def gen_map_note(st: EmitSt, node: Call) -> EmitSt {
     let args: [Node] = node.args;
@@ -571,6 +684,20 @@ def gen_map_note(st: EmitSt, node: Call) -> EmitSt {
     pushed += map_field(m, "zidx", ln, cl);
     st = gen_push_args(st, pushed);
     gen_runtime_call(st, map_helper(mt.key, "note"), 16)
+};
+
+// map$reindex(m): rebuild zidx after compacting keys/vals/boxes in place.
+def gen_map_reindex(st: EmitSt, node: Call) -> EmitSt {
+    let args: [Node] = node.args;
+    let m = args[0];
+    let ln = node.line;
+    let cl = node.col;
+    let mt = unfold(infer(st, m)) as TMap;
+    let pushed: [Node] = [];
+    pushed += map_field(m, "keys", ln, cl);
+    pushed += map_field(m, "zidx", ln, cl);
+    st = gen_push_args(st, pushed);
+    gen_runtime_call(st, map_helper(mt.key, "reindex"), 16)
 };
 
 // Heap array literal [v, ...]: a data block of arr_alloc_size(esz, n) and a
@@ -627,7 +754,10 @@ def gen_len(st: EmitSt, node: Call) -> EmitSt {
     };
     let at = infer(st, arg);
     if (at.k == K.tmap) {
-        return gen(st, n_call1("len", map_field(arg, "keys", node.line, node.col), node.line, node.col));
+        return gen(st, map_field(arg, "live", node.line, node.col));
+    };
+    if (at.k == K.tset) {
+        return gen(st, set_field(arg, "live", node.line, node.col));
     };
     // A global read keeps its initializer live at link time. Evaluate
     // other receivers as usual to preserve calls, traps and side effects.
@@ -940,12 +1070,14 @@ def gen_maplit(st: EmitSt, node: RecLit, hashed: bool) -> EmitSt {
     rvals += keysarr;
     rvals += valsarr;
     rvals += boxesarr;
-    if (hashed) {
-        // the hash index (rt.y y_map_note_*): empty until the map outgrows the scan
-        let zarr: ArrLit = { eid: 0, k: K.array, elems: [], line: ln, col: cl };
-        rkeys += "zidx";
-        rvals += zarr;
-    };
+    let zarr: ArrLit = { eid: 0, k: K.array, elems: [], line: ln, col: cl };
+    let darr: ArrLit = { eid: 0, k: K.array, elems: [], line: ln, col: cl };
+    rkeys += "zidx";
+    rvals += zarr;
+    rkeys += "zzdead";
+    rvals += darr;
+    rkeys += "zzlive";
+    rvals += n_num(len(keys) as str, ln, cl);
     let rec: RecLit = { eid: 0, k: K.rec, keys: rkeys, vals: rvals, line: ln, col: cl };
     gen(st, rec)
 };
@@ -1051,6 +1183,11 @@ def map_field(m: Node, field: str, ln: long, cl: long) -> Node {
     n_call1(name, m, ln, cl)
 };
 
+def n_trunc_arr(arr: Node, newlen: Node, ln: long, cl: long) -> Node {
+    let pt: Type = normtype({ k: K.tptr, to: normtype({ k: K.tlong }) });
+    { eid: 0, k: K.store, p: { eid: 0, k: K.narrow, e: arr, typ: pt, line: ln, col: cl }, v: newlen, line: ln, col: cl }
+};
+
 def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
     let ln = node.line;
     let cl = node.col;
@@ -1078,9 +1215,713 @@ def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
     grow += n_call2("push", map_field(m, "keys", ln, cl), k, ln, cl);
     grow += n_call2("push", map_field(m, "vals", ln, cl), v, ln, cl);
     grow += n_call2("push", map_field(m, "boxes", ln, cl), n_id("none", ln, cl), ln, cl);
-    if (map_hashed(map_key_of(mt))) { grow += n_call1("map$note", m, ln, cl); };
+    grow += n_call2("map$setlive", m, n_bin("+", map_field(m, "live", ln, cl), n_num("1", ln, cl), ln, cl), ln, cl);
+    if (map_hashed(map_key_of(mt))) {
+        // When tombstones are present and the table is about to rebuild,
+        // compact live entries first so 2-arg map$note never re-indexes dead slots.
+        let ks = map_field(m, "keys", ln, cl);
+        let vs = map_field(m, "vals", ln, cl);
+        let bs = map_field(m, "boxes", ln, cl);
+        let d = map_field(m, "dead", ln, cl);
+        let zi = map_field(m, "zidx", ln, cl);
+        let gcond: Node = n_bin("&&",
+            n_bin(">", n_call1("len", d, ln, cl), n_num("0", ln, cl), ln, cl),
+            n_bin(">", n_bin("*", n_call1("len", ks, ln, cl), n_num("2", ln, cl), ln, cl), n_call1("len", zi, ln, cl), ln, cl),
+            ln, cl);
+        let zblk = (ln0: long, cl0: long) => { let zs: [Node] = []; zs += n_num("0", ln0, cl0); normnode(block_of(zs, ln0, cl0)) };
+        let w_id: Node = n_id(t + "cw", ln, cl);
+        let r_id: Node = n_id(t + "cr", ln, cl);
+        let n_id2: Node = n_id(t + "cn", ln, cl);
+        let copy_slot: [Node] = [];
+        copy_slot += { eid: 0, k: K.idxassign, arr: ks, idx: w_id, v: n_idx(ks, r_id, ln, cl), line: ln, col: cl };
+        copy_slot += { eid: 0, k: K.idxassign, arr: vs, idx: w_id, v: n_idx(vs, r_id, ln, cl), line: ln, col: cl };
+        copy_slot += { eid: 0, k: K.idxassign, arr: bs, idx: w_id, v: n_idx(bs, r_id, ln, cl), line: ln, col: cl };
+        copy_slot += n_num("0", ln, cl);
+        let keep_live: [Node] = [];
+        keep_live += n_if(n_bin("!=", w_id, r_id, ln, cl), block_of(copy_slot, ln, cl), zblk(ln, cl), ln, cl);
+        keep_live += n_assign(t + "cw", n_bin("+", w_id, n_num("1", ln, cl), ln, cl), ln, cl);
+        keep_live += n_num("0", ln, cl);
+        let is_live: Node = n_bin("||",
+            n_bin(">=", r_id, n_call1("len", d, ln, cl), ln, cl),
+            n_bin("==", n_idx(d, r_id, ln, cl), { eid: 0, k: K.char, v: "0", line: ln, col: cl }, ln, cl),
+            ln, cl);
+        let cloop: [Node] = [];
+        cloop += n_if(is_live, block_of(keep_live, ln, cl), zblk(ln, cl), ln, cl);
+        cloop += n_assign(t + "cr", n_bin("+", r_id, n_num("1", ln, cl), ln, cl), ln, cl);
+        let cseq: [Node] = [];
+        cseq += n_decl(t + "cn", n_call1("len", ks, ln, cl), ln, cl);
+        cseq += n_decl(t + "cw", n_num("0", ln, cl), ln, cl);
+        cseq += n_decl(t + "cr", n_num("0", ln, cl), ln, cl);
+        cseq += n_while(n_bin("<", r_id, n_id2, ln, cl), block_of(cloop, ln, cl), ln, cl);
+        cseq += n_trunc_arr(ks, w_id, ln, cl);
+        cseq += n_trunc_arr(vs, w_id, ln, cl);
+        cseq += n_trunc_arr(bs, w_id, ln, cl);
+        cseq += n_trunc_arr(d, n_num("0", ln, cl), ln, cl);
+        cseq += n_call1("map$reindex", m, ln, cl);
+        cseq += n_num("0", ln, cl);
+        let nseq: [Node] = [];
+        nseq += n_call1("map$note", m, ln, cl);
+        nseq += n_num("0", ln, cl);
+        grow += n_if(gcond, block_of(cseq, ln, cl), block_of(nseq, ln, cl), ln, cl);
+    };
     grow += n_num("0", ln, cl);
     sts += n_if(n_bin("<", i, n, ln, cl), block_of(hit, ln, cl), block_of(grow, ln, cl), ln, cl);
     sts += v;
+    gen(st, block_of(sts, ln, cl))
+};
+
+def n_zero_slot(arr: Node, idx: Node, ln: long, cl: long) -> Node {
+    let pt: Type = normtype({ k: K.tptr, to: normtype({ k: K.tlong }) });
+    let data: Node = n_call1("ptr_from", n_bin("+", n_call1("ptr_addr", arr, ln, cl), n_num("16", ln, cl), ln, cl), ln, cl);
+    let base: Node = { eid: 0, k: K.deref, e: { eid: 0, k: K.narrow, e: data, typ: pt, line: ln, col: cl }, line: ln, col: cl };
+    let slot: Node = n_call1("ptr_from", n_bin("+", base, n_bin("*", idx, n_num("8", ln, cl), ln, cl), ln, cl), ln, cl);
+    { eid: 0, k: K.store, p: { eid: 0, k: K.narrow, e: slot, typ: pt, line: ln, col: cl }, v: n_num("0", ln, cl), line: ln, col: cl }
+};
+
+def n_zero_arr_all(t: str, arr: Node, ln: long, cl: long) -> Node {
+    let j: Node = n_id(t + "z", ln, cl);
+    let an: Node = n_id(t + "zn", ln, cl);
+    let body: [Node] = [];
+    body += n_zero_slot(arr, j, ln, cl);
+    body += n_assign(t + "z", n_bin("+", j, n_num("1", ln, cl), ln, cl), ln, cl);
+    let seq: [Node] = [];
+    seq += n_decl(t + "zn", n_call1("len", arr, ln, cl), ln, cl);
+    seq += n_decl(t + "z", n_num("0", ln, cl), ln, cl);
+    seq += n_while(n_bin("<", j, an, ln, cl), block_of(body, ln, cl), ln, cl);
+    seq += n_trunc_arr(arr, n_num("0", ln, cl), ln, cl);
+    block_of(seq, ln, cl)
+};
+
+def gen_map_method(st: EmitSt, node: Call) -> EmitSt {
+    let dot = node.callee as Dot;
+    let key = dot.key;
+    let ln = node.line;
+    let cl = node.col;
+    let args: [Node] = node.args;
+    if (key == "get") {
+        let idx: Node = { eid: 0, k: K.index, arr: dot.obj, idx: args[0], line: ln, col: cl };
+        return gen_map_get(st, idx as Index, "opt");
+    };
+    if (key == "has") {
+        let idx: Node = { eid: 0, k: K.index, arr: dot.obj, idx: args[0], line: ln, col: cl };
+        return gen_map_get(st, idx as Index, "has");
+    };
+    if (key == "put") {
+        let ia: IdxAssign = { eid: 0, k: K.idxassign, arr: dot.obj, idx: args[0], v: args[1], line: ln, col: cl };
+        st = gen_map_set(st, ia);
+        return gen(st, { eid: 0, k: K.void, line: ln, col: cl });
+    };
+    if (key == "len") {
+        return gen(st, map_field(dot.obj, "live", ln, cl));
+    };
+    if (key == "is_empty") {
+        return gen(st, n_bin("==", map_field(dot.obj, "live", ln, cl), n_num("0", ln, cl), ln, cl));
+    };
+    let r = next_uid(st);
+    st = r.st;
+    let t = "y_m" + r.uid as str;
+    let m: Node = n_id(t + "m", ln, cl);
+    let mt = unfold(infer(st, dot.obj)) as TMap;
+    let kesz = elem_bytes(mt.key);
+    let vesz = elem_bytes(mt.of);
+    if (key == "clear") {
+        let sts: [Node] = [n_decl(t + "m", dot.obj, ln, cl)];
+        let ks = map_field(m, "keys", ln, cl);
+        let vs = map_field(m, "vals", ln, cl);
+        let bs = map_field(m, "boxes", ln, cl);
+        sts += (kesz == 8 ? n_zero_arr_all(t + "k", ks, ln, cl) : n_trunc_arr(ks, n_num("0", ln, cl), ln, cl));
+        sts += (vesz == 8 ? n_zero_arr_all(t + "v", vs, ln, cl) : n_trunc_arr(vs, n_num("0", ln, cl), ln, cl));
+        sts += n_zero_arr_all(t + "b", bs, ln, cl);
+        sts += n_trunc_arr(map_field(m, "zidx", ln, cl), n_num("0", ln, cl), ln, cl);
+        sts += n_trunc_arr(map_field(m, "dead", ln, cl), n_num("0", ln, cl), ln, cl);
+        sts += n_call2("map$setlive", m, n_num("0", ln, cl), ln, cl);
+        sts += { eid: 0, k: K.void, line: ln, col: cl };
+        return gen(st, block_of(sts, ln, cl));
+    };
+    // remove(k) -> V?
+    let k: Node = n_id(t + "k", ln, cl);
+    let i: Node = n_id(t + "i", ln, cl);
+    let n: Node = n_id(t + "n", ln, cl);
+    let live: Node = n_id(t + "l", ln, cl);
+    let out: Node = n_id(t + "out", ln, cl);
+    let d: Node = n_id(t + "d", ln, cl);
+    let ks = map_field(m, "keys", ln, cl);
+    let vs = map_field(m, "vals", ln, cl);
+    let bs = map_field(m, "boxes", ln, cl);
+    let zi = map_field(m, "zidx", ln, cl);
+    let opt_t: Type = normtype({ k: K.topt, of: mt.of });
+    let sts: [Node] = [
+        n_decl(t + "m", dot.obj, ln, cl),
+        n_decl(t + "k", args[0], ln, cl),
+        n_decl_typ(t + "out", n_id("none", ln, cl), opt_t, ln, cl),
+    ];
+    if (map_hashed(mt.key)) {
+        sts += n_decl(t + "n", n_call1("len", ks, ln, cl), ln, cl);
+        sts += n_decl(t + "i", n_call2("map$del", m, k, ln, cl), ln, cl);
+    } else {
+        sts = map_locate(st, dot.obj, t, sts, ln, cl);
+    };
+    let zero_blk = (ln0: long, cl0: long) => {
+        let zs: [Node] = [];
+        zs += n_num("0", ln0, cl0);
+        normnode(block_of(zs, ln0, cl0))
+    };
+    let rem_dot = (arr: Node) => {
+        let dot_r: Node = { eid: 0, k: K.dot, obj: arr, key: "remove", line: ln, col: cl, nline: ln, ncol: cl };
+        normnode({ eid: 0, k: K.call, callee: dot_r, args: [i], names: [], order: [], line: ln, col: cl })
+    };
+    let small_rm: [Node] = [];
+    small_rm += rem_dot(ks);
+    small_rm += rem_dot(vs);
+    small_rm += rem_dot(bs);
+    small_rm += n_num("0", ln, cl);
+    let clear_all: [Node] = [];
+    clear_all += (kesz == 8 ? n_zero_arr_all(t + "ck", ks, ln, cl) : n_trunc_arr(ks, n_num("0", ln, cl), ln, cl));
+    clear_all += (vesz == 8 ? n_zero_arr_all(t + "cv", vs, ln, cl) : n_trunc_arr(vs, n_num("0", ln, cl), ln, cl));
+    clear_all += n_zero_arr_all(t + "cb", bs, ln, cl);
+    clear_all += n_trunc_arr(zi, n_num("0", ln, cl), ln, cl);
+    clear_all += n_trunc_arr(map_field(m, "dead", ln, cl), n_num("0", ln, cl), ln, cl);
+    clear_all += n_num("0", ln, cl);
+    let w_id: Node = n_id(t + "w", ln, cl);
+    let r_id: Node = n_id(t + "r", ln, cl);
+    let copy_slot: [Node] = [];
+    copy_slot += { eid: 0, k: K.idxassign, arr: ks, idx: w_id, v: n_idx(ks, r_id, ln, cl), line: ln, col: cl };
+    copy_slot += { eid: 0, k: K.idxassign, arr: vs, idx: w_id, v: n_idx(vs, r_id, ln, cl), line: ln, col: cl };
+    copy_slot += { eid: 0, k: K.idxassign, arr: bs, idx: w_id, v: n_idx(bs, r_id, ln, cl), line: ln, col: cl };
+    copy_slot += n_num("0", ln, cl);
+    let keep_live: [Node] = [];
+    keep_live += n_if(n_bin("!=", w_id, r_id, ln, cl), block_of(copy_slot, ln, cl), zero_blk(ln, cl), ln, cl);
+    keep_live += n_assign(t + "w", n_bin("+", w_id, n_num("1", ln, cl), ln, cl), ln, cl);
+    keep_live += n_num("0", ln, cl);
+    let compact_loop_body: [Node] = [];
+    compact_loop_body += n_if(n_bin("==", n_idx(d, r_id, ln, cl), { eid: 0, k: K.char, v: "0", line: ln, col: cl }, ln, cl), block_of(keep_live, ln, cl), zero_blk(ln, cl), ln, cl);
+    compact_loop_body += n_assign(t + "r", n_bin("+", r_id, n_num("1", ln, cl), ln, cl), ln, cl);
+    let compact: [Node] = [];
+    compact += n_decl(t + "w", n_num("0", ln, cl), ln, cl);
+    compact += n_decl(t + "r", n_num("0", ln, cl), ln, cl);
+    compact += n_while(n_bin("<", r_id, n, ln, cl), block_of(compact_loop_body, ln, cl), ln, cl);
+    compact += n_trunc_arr(ks, w_id, ln, cl);
+    compact += n_trunc_arr(vs, w_id, ln, cl);
+    compact += n_trunc_arr(bs, w_id, ln, cl);
+    compact += n_trunc_arr(d, n_num("0", ln, cl), ln, cl);
+    compact += n_call1("map$reindex", m, ln, cl);
+    compact += n_num("0", ln, cl);
+    let push_dead: [Node] = [];
+    push_dead += n_call2("push", d, { eid: 0, k: K.char, v: "0", line: ln, col: cl }, ln, cl);
+    let tombstone: [Node] = [];
+    tombstone += n_decl(t + "d", map_field(m, "dead", ln, cl), ln, cl);
+    tombstone += n_while(n_bin("<", n_call1("len", d, ln, cl), n, ln, cl), block_of(push_dead, ln, cl), ln, cl);
+    tombstone += { eid: 0, k: K.idxassign, arr: d, idx: i, v: { eid: 0, k: K.char, v: "1", line: ln, col: cl }, line: ln, col: cl };
+    tombstone += { eid: 0, k: K.idxassign, arr: bs, idx: i, v: n_id("none", ln, cl), line: ln, col: cl };
+    tombstone += (vesz == 8 ? n_zero_slot(vs, i, ln, cl) : n_num("0", ln, cl));
+    tombstone += (kesz == 8 ? n_zero_slot(ks, i, ln, cl) : n_num("0", ln, cl));
+    tombstone += n_if(n_bin(">=", n_bin("*", n_bin("-", n, live, ln, cl), n_num("2", ln, cl), ln, cl), n, ln, cl), block_of(compact, ln, cl), zero_blk(ln, cl), ln, cl);
+    tombstone += n_num("0", ln, cl);
+    let non_empty_rm: [Node] = [];
+    non_empty_rm += n_if(n_bin("==", live, n_num("0", ln, cl), ln, cl), block_of(clear_all, ln, cl), block_of(tombstone, ln, cl), ln, cl);
+    let hit_body: [Node] = [];
+    hit_body += n_assign(t + "out", n_call1("some", n_idx(vs, i, ln, cl), ln, cl), ln, cl);
+    hit_body += n_decl(t + "l", n_bin("-", map_field(m, "live", ln, cl), n_num("1", ln, cl), ln, cl), ln, cl);
+    hit_body += n_call2("map$setlive", m, live, ln, cl);
+    hit_body += n_if(n_bin("==", n_call1("len", zi, ln, cl), n_num("0", ln, cl), ln, cl),
+        block_of(small_rm, ln, cl),
+        block_of(non_empty_rm, ln, cl),
+        ln, cl);
+    hit_body += n_num("0", ln, cl);
+    sts += n_if(n_bin("<", i, n, ln, cl), block_of(hit_body, ln, cl), zero_blk(ln, cl), ln, cl);
+    sts += out;
+    gen(st, block_of(sts, ln, cl))
+};
+
+// ── sets: dynamic {T} reusing map runtime helpers ──────────────────────
+// Layout (alphabetically sorted): { keys@0, zidx@8, zzdead@16, zzlive@24 }.
+
+def zero_blk(ln0: long, cl0: long) -> Block {
+    let zs: [Node] = [];
+    zs += n_num("0", ln0, cl0);
+    block_of(zs, ln0, cl0)
+};
+
+def set_field(s: Node, field: str, ln: long, cl: long) -> Node {
+    n_call1("set$" + field, s, ln, cl)
+};
+
+def set_elem_of(t: Type) -> Type {
+    let stp = unfold(t) as TOf;
+    stp.of
+};
+
+def gen_set_field(st: EmitSt, node: Call, name: str) -> EmitSt {
+    let args: [Node] = node.args;
+    st = gen(st, args[0]);
+    let slot = 0;
+    if (name == "set$zidx") { slot = 1 }
+    else if (name == "set$dead") { slot = 2 }
+    else if (name == "set$live") { slot = 3 };
+    gen_slot_move(st, slot, false)
+};
+
+def gen_set_setlive(st: EmitSt, node: Call) -> EmitSt {
+    let args: [Node] = node.args;
+    let ln = node.line;
+    let cl = node.col;
+    let pt: Type = normtype({ k: K.tptr, to: normtype({ k: K.tlong }) });
+    let addr: Node = n_bin("+", n_call1("ptr_addr", args[0], ln, cl), n_num("24", ln, cl), ln, cl);
+    let ptr: Node = n_call1("ptr_from", addr, ln, cl);
+    let store_n: Node = { eid: 0, k: K.store, p: { eid: 0, k: K.narrow, e: ptr, typ: pt, line: ln, col: cl }, v: args[1], line: ln, col: cl };
+    gen(st, store_n)
+};
+
+def gen_set_find(st: EmitSt, node: Call) -> EmitSt {
+    let args: [Node] = node.args;
+    let s = args[0];
+    let ln = node.line;
+    let cl = node.col;
+    let et = set_elem_of(infer(st, s));
+    let pushed: [Node] = [];
+    pushed += set_field(s, "keys", ln, cl);
+    pushed += set_field(s, "zidx", ln, cl);
+    pushed += args[1];
+    st = gen_push_args(st, pushed);
+    gen_runtime_call(st, map_helper(et, "find"), 24)
+};
+
+def gen_set_del(st: EmitSt, node: Call) -> EmitSt {
+    let args: [Node] = node.args;
+    let s = args[0];
+    let ln = node.line;
+    let cl = node.col;
+    let et = set_elem_of(infer(st, s));
+    let pushed: [Node] = [];
+    pushed += set_field(s, "keys", ln, cl);
+    pushed += set_field(s, "zidx", ln, cl);
+    pushed += args[1];
+    st = gen_push_args(st, pushed);
+    gen_runtime_call(st, map_helper(et, "del"), 24)
+};
+
+def gen_set_note(st: EmitSt, node: Call) -> EmitSt {
+    let args: [Node] = node.args;
+    let s = args[0];
+    let ln = node.line;
+    let cl = node.col;
+    let et = set_elem_of(infer(st, s));
+    let pushed: [Node] = [];
+    pushed += set_field(s, "keys", ln, cl);
+    pushed += set_field(s, "zidx", ln, cl);
+    st = gen_push_args(st, pushed);
+    gen_runtime_call(st, map_helper(et, "note"), 16)
+};
+
+def gen_set_reindex(st: EmitSt, node: Call) -> EmitSt {
+    let args: [Node] = node.args;
+    let s = args[0];
+    let ln = node.line;
+    let cl = node.col;
+    let et = set_elem_of(infer(st, s));
+    let pushed: [Node] = [];
+    pushed += set_field(s, "keys", ln, cl);
+    pushed += set_field(s, "zidx", ln, cl);
+    st = gen_push_args(st, pushed);
+    gen_runtime_call(st, map_helper(et, "reindex"), 16)
+};
+
+def set_locate(st: EmitSt, snode: Node, t: str, sts: [Node], ln: long, cl: long) -> [Node] {
+    let s: Node = n_id(t + "s", ln, cl);
+    if (map_hashed(set_elem_of(infer(st, snode)))) {
+        sts += n_decl(t + "n", n_call1("len", set_field(s, "keys", ln, cl), ln, cl), ln, cl);
+        sts += n_decl(t + "i", n_call2("set$find", s, n_id(t + "k", ln, cl), ln, cl), ln, cl);
+    } else {
+        sts += n_decl(t + "ks", set_field(s, "keys", ln, cl), ln, cl);
+        sts += n_decl(t + "i", n_num("0", ln, cl), ln, cl);
+        sts += n_decl(t + "n", n_call1("len", n_id(t + "ks", ln, cl), ln, cl), ln, cl);
+        sts += n_decl(t + "j", n_id(t + "n", ln, cl), ln, cl);
+        sts += map_scan(t, ln, cl);
+    };
+    sts
+};
+
+def set_compact_block(t: str, s: Node, et: Type, ln: long, cl: long) -> Node {
+    let ks: Node = set_field(s, "keys", ln, cl);
+    let dd: Node = set_field(s, "dead", ln, cl);
+    let rd: Node = n_id(t + "r", ln, cl);
+    let wr: Node = n_id(t + "w", ln, cl);
+    let nn: Node = n_id(t + "cn", ln, cl);
+    let kesz = elem_bytes(et);
+    let cp_body: [Node] = [];
+    cp_body += { eid: 0, k: K.idxassign, arr: ks, idx: wr, v: n_idx(ks, rd, ln, cl), line: ln, col: cl };
+    cp_body += n_assign(t + "w", n_bin("+", wr, n_num("1", ln, cl), ln, cl), ln, cl);
+    cp_body += n_num("0", ln, cl);
+    let lp_body: [Node] = [];
+    lp_body += n_if(n_bin("==", n_idx(dd, rd, ln, cl), n_num("0", ln, cl), ln, cl), block_of(cp_body, ln, cl), zero_blk(ln, cl), ln, cl);
+    lp_body += n_assign(t + "r", n_bin("+", rd, n_num("1", ln, cl), ln, cl), ln, cl);
+    lp_body += n_num("0", ln, cl);
+    let ztail: [Node] = [];
+    let zj: Node = n_id(t + "zj", ln, cl);
+    let zbody: [Node] = [];
+    zbody += (kesz == 8 ? n_zero_slot(ks, zj, ln, cl) : n_num("0", ln, cl));
+    zbody += n_assign(t + "zj", n_bin("+", zj, n_num("1", ln, cl), ln, cl), ln, cl);
+    zbody += n_num("0", ln, cl);
+    ztail += n_decl(t + "zj", wr, ln, cl);
+    ztail += n_while(n_bin("<", zj, nn, ln, cl), block_of(zbody, ln, cl), ln, cl);
+    let seq: [Node] = [];
+    seq += n_decl(t + "cn", n_call1("len", ks, ln, cl), ln, cl);
+    seq += n_decl(t + "r", n_num("0", ln, cl), ln, cl);
+    seq += n_decl(t + "w", n_num("0", ln, cl), ln, cl);
+    seq += n_while(n_bin("<", rd, nn, ln, cl), block_of(lp_body, ln, cl), ln, cl);
+    seq += block_of(ztail, ln, cl);
+    seq += n_trunc_arr(ks, wr, ln, cl);
+    seq += n_trunc_arr(dd, n_num("0", ln, cl), ln, cl);
+    seq += n_call1("set$reindex", s, ln, cl);
+    seq += n_num("0", ln, cl);
+    block_of(seq, ln, cl)
+};
+
+def set_add_ast(t: str, s: Node, kval: Node, et: Type, hashed: bool, ret_bool: bool, ln: long, cl: long) -> Node {
+    let ks: Node = set_field(s, "keys", ln, cl);
+    let zi: Node = set_field(s, "zidx", ln, cl);
+    let dd: Node = set_field(s, "dead", ln, cl);
+    let i: Node = n_id(t + "i", ln, cl);
+    let n: Node = n_id(t + "n", ln, cl);
+    let k: Node = n_id(t + "k", ln, cl);
+    let sts: [Node] = [];
+    sts += n_decl_typ(t + "k", kval, et, ln, cl);
+    if (hashed) {
+        sts += n_decl(t + "n", n_call1("len", ks, ln, cl), ln, cl);
+        sts += n_decl(t + "i", n_call2("set$find", s, k, ln, cl), ln, cl);
+    } else {
+        sts += n_decl(t + "ks", ks, ln, cl);
+        sts += n_decl(t + "i", n_num("0", ln, cl), ln, cl);
+        sts += n_decl(t + "n", n_call1("len", n_id(t + "ks", ln, cl), ln, cl), ln, cl);
+        sts += n_decl(t + "j", n_id(t + "n", ln, cl), ln, cl);
+        sts += map_scan(t, ln, cl);
+    };
+    let miss: [Node] = [];
+    if (hashed) {
+        let do_cmp: [Node] = [];
+        do_cmp += set_compact_block(t + "g", s, et, ln, cl);
+        miss += n_if(
+            n_bin("&&", n_bin(">", n_call1("len", dd, ln, cl), n_num("0", ln, cl), ln, cl),
+                n_bin(">", n_bin("*", n_call1("len", ks, ln, cl), n_num("2", ln, cl), ln, cl), n_call1("len", zi, ln, cl), ln, cl), ln, cl),
+            block_of(do_cmp, ln, cl), zero_blk(ln, cl), ln, cl);
+    };
+    miss += n_call2("push", ks, k, ln, cl);
+    miss += n_call2("set$setlive", s, n_bin("+", set_field(s, "live", ln, cl), n_num("1", ln, cl), ln, cl), ln, cl);
+    if (hashed) {
+        let pad_dead: [Node] = [];
+        pad_dead += n_call2("push", dd, n_num("0", ln, cl), ln, cl);
+        miss += n_if(n_bin(">", n_call1("len", dd, ln, cl), n_num("0", ln, cl), ln, cl), block_of(pad_dead, ln, cl), zero_blk(ln, cl), ln, cl);
+        miss += n_call1("set$note", s, ln, cl);
+    };
+    miss += n_num("1", ln, cl);
+    if (ret_bool) {
+        sts += n_bin("!=", n_if(n_bin("==", i, n, ln, cl), block_of(miss, ln, cl), zero_blk(ln, cl), ln, cl), n_num("0", ln, cl), ln, cl);
+    } else {
+        sts += n_if(n_bin("==", i, n, ln, cl), block_of(miss, ln, cl), zero_blk(ln, cl), ln, cl);
+        sts += n_num("0", ln, cl);
+    };
+    block_of(sts, ln, cl)
+};
+
+def gen_setlit(st: EmitSt, node: ArrLit) -> EmitSt {
+    gen_setlit_as(st, node, normtype({ k: K.tnone }))
+};
+
+def gen_setlit_as(st: EmitSt, node: ArrLit, want: Type) -> EmitSt {
+    let ln = node.line;
+    let cl = node.col;
+    let styp = want.k == K.tset ? want : infer(st, node);
+    let et = unfold(styp).k == K.tset ? set_elem_of(styp) : normtype({ k: K.tlong });
+    let hashed = map_hashed(et);
+    let r = next_uid(st);
+    st = r.st;
+    let t = "y_sl" + r.uid as str;
+    let empty_arr: Node = { eid: 0, k: K.array, elems: [], line: ln, col: cl };
+    let rkeys: [str] = ["keys", "zidx", "zzdead", "zzlive"];
+    let rvals: [Node] = [n_id(t + "ka", ln, cl), { eid: 0, k: K.array, elems: [], line: ln, col: cl }, { eid: 0, k: K.array, elems: [], line: ln, col: cl }, n_num("0", ln, cl)];
+    let rec: RecLit = { eid: 0, k: K.rec, keys: rkeys, vals: rvals, line: ln, col: cl };
+    let sts: [Node] = [];
+    sts += n_decl_typ(t + "ka", empty_arr, normtype({ k: K.tarr, of: et }), ln, cl);
+    sts += n_decl_typ(t + "s", rec, styp, ln, cl);
+    let s: Node = n_id(t + "s", ln, cl);
+    for i in 0..len(node.elems) {
+        sts += set_add_ast(t + "e" + i as str, s, node.elems[i], et, hashed, false, ln, cl);
+    };
+    sts += s;
+    gen(st, block_of(sts, ln, cl))
+};
+
+def gen_set_repr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
+    let soff = (st.slots + st.temp + 1) * -8;
+    let aoff = (st.slots + st.temp + 2) * -8;
+    let ioff = (st.slots + st.temp + 3) * -8;
+    let firstoff = (st.slots + st.temp + 4) * -8;
+    let koff = (st.slots + st.temp + 5) * -8;
+    st = st_temp(st, st.temp + 5);
+    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, soff, -1);
+    st = gen_str_const(st, "set{");
+    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, aoff, -1);
+    st = emit_zero_slot(st, ioff);
+    st = emit_insn(st, insn.F_MOV_I_D, 1, insn.R_RBP, -1, 1, firstoff, -1, 0);
+    let r1 = next_loc(st);
+    let r2 = next_loc(st);
+    let r3 = next_loc(st);
+    let rskip = next_loc(st);
+    let rlive = next_loc(st);
+    let et = set_elem_of(t);
+    st = emit_label(st, r1);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, soff, -1, insn.R_RDX, 64);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 0, -1, insn.R_RDX, 64);
+    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RDX, -1, 1, -1, -1, insn.R_RCX, 64);
+    st = emit_slot_bound(st, ioff, r2);
+    // Check tombstone at zzdead@16 (index is in %rax from emit_slot_bound)
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, soff, -1, insn.R_RDX, 64);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 16, -1, insn.R_R10, 64);
+    st = emit_insn(st, insn.F_MOV_0_R, insn.R_R10, -1, 1, -1, -1, insn.R_RCX, 64);
+    st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JE_L, rlive, 0, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOV_M_R, insn.R_R10, -1, 1, 16, -1, insn.R_R10, 64);
+    st = emit_insn(st, insn.F_MOVZBQ_M_R, insn.R_R10, insn.R_RAX, 1, 0, -1, insn.R_RCX, 64);
+    st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JNE_L, rskip, 0, 0, 0, 0, 0, 0);
+    st = emit_label(st, rlive);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, firstoff, -1, insn.R_RCX, 64);
+    st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JNE_L, r3, 0, 0, 0, 0, 0, 0);
+    st = gen_acc_cat_slot(st, aoff, ", ");
+    st = emit_label(st, r3);
+    st = emit_insn(st, insn.F_MOV_I_D, 0, insn.R_RBP, -1, 1, firstoff, -1, 0);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, soff, -1, insn.R_RDX, 64);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 0, -1, insn.R_RDX, 64);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
+    st = elem_load(st, et, insn.R_RDX, insn.R_RCX, insn.R_RAX);
+    if (et.k == K.tstr) {
+        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, koff, -1);
+        st = gen_acc_cat_slot(st, aoff, "\"");
+        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, koff, -1, insn.R_RAX, 64);
+        st = gen_acc_cat_rax(st, aoff);
+        st = gen_acc_cat_slot(st, aoff, "\"");
+    } else {
+        st = gen_val_tostr_rax(st, et, path);
+        st = gen_acc_cat_rax(st, aoff);
+    };
+    st = emit_label(st, rskip);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
+    st = emit_insn(st, insn.F_INC_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RBP, -1, 1, ioff, -1);
+    st = emit_insn(st, insn.F_JMP_L, r1, 0, 0, 0, 0, 0, 0);
+    st = emit_label(st, r2);
+    st = gen_acc_cat_slot(st, aoff, "}");
+    emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, aoff, -1, insn.R_RAX, 64)
+};
+
+def set_each_live(t: str, s: Node, elem_name: str, body: Node, ln: long, cl: long) -> Node {
+    let ks: Node = set_field(s, "keys", ln, cl);
+    let dd: Node = set_field(s, "dead", ln, cl);
+    let i: Node = n_id(t + "li", ln, cl);
+    let n: Node = n_id(t + "ln", ln, cl);
+    let live_chk: Node = n_bin("||", n_bin("==", n_call1("len", dd, ln, cl), n_num("0", ln, cl), ln, cl),
+        n_bin("==", n_idx(dd, i, ln, cl), n_num("0", ln, cl), ln, cl), ln, cl);
+    let inner: [Node] = [];
+    inner += n_decl(elem_name, n_idx(ks, i, ln, cl), ln, cl);
+    inner += body;
+    let lp: [Node] = [];
+    lp += n_if(live_chk, block_of(inner, ln, cl), zero_blk(ln, cl), ln, cl);
+    lp += n_assign(t + "li", n_bin("+", i, n_num("1", ln, cl), ln, cl), ln, cl);
+    lp += n_num("0", ln, cl);
+    let seq: [Node] = [];
+    seq += n_decl(t + "ln", n_call1("len", ks, ln, cl), ln, cl);
+    seq += n_decl(t + "li", n_num("0", ln, cl), ln, cl);
+    seq += n_while(n_bin("<", i, n, ln, cl), block_of(lp, ln, cl), ln, cl);
+    block_of(seq, ln, cl)
+};
+
+def gen_set_algebra(st: EmitSt, a: Node, b: Node, styp: Type, op: str, ln: long, cl: long) -> EmitSt {
+    let et = set_elem_of(styp);
+    let hashed = map_hashed(et);
+    let r = next_uid(st);
+    st = r.st;
+    let t = "y_sa" + r.uid as str;
+    let sa: Node = n_id(t + "a", ln, cl);
+    let sb: Node = n_id(t + "b", ln, cl);
+    let el: Node = n_id(t + "el", ln, cl);
+    let sts: [Node] = [];
+    sts += n_decl_typ(t + "a", a, styp, ln, cl);
+    sts += n_decl_typ(t + "b", b, styp, ln, cl);
+    if (op == "subset") {
+        let ok: Node = n_id(t + "ok", ln, cl);
+        sts += n_decl(t + "ok", n_num("1", ln, cl), ln, cl);
+        let not_in: [Node] = [];
+        not_in += n_assign(t + "ok", n_num("0", ln, cl), ln, cl);
+        not_in += n_num("0", ln, cl);
+        let chk: Node = set_contains_ast(t + "c", sb, el, et, hashed, ln, cl);
+        sts += set_each_live(t + "l", sa, t + "el", n_if(n_bin("==", chk, n_num("0", ln, cl), ln, cl), block_of(not_in, ln, cl), zero_blk(ln, cl), ln, cl), ln, cl);
+        sts += n_bin("!=", ok, n_num("0", ln, cl), ln, cl);
+        return gen(st, block_of(sts, ln, cl));
+    };
+    if (op == "eq") {
+        let ok: Node = n_id(t + "ok", ln, cl);
+        sts += n_decl(t + "ok", n_num("0", ln, cl), ln, cl);
+        let cmp_body: [Node] = [];
+        cmp_body += n_assign(t + "ok", n_num("1", ln, cl), ln, cl);
+        let not_in: [Node] = [];
+        not_in += n_assign(t + "ok", n_num("0", ln, cl), ln, cl);
+        not_in += n_num("0", ln, cl);
+        let chk: Node = set_contains_ast(t + "c", sb, el, et, hashed, ln, cl);
+        cmp_body += set_each_live(t + "l", sa, t + "el", n_if(n_bin("==", chk, n_num("0", ln, cl), ln, cl), block_of(not_in, ln, cl), zero_blk(ln, cl), ln, cl), ln, cl);
+        cmp_body += n_num("0", ln, cl);
+        sts += n_if(n_bin("==", set_field(sa, "live", ln, cl), set_field(sb, "live", ln, cl), ln, cl), block_of(cmp_body, ln, cl), zero_blk(ln, cl), ln, cl);
+        sts += n_bin("!=", ok, n_num("0", ln, cl), ln, cl);
+        return gen(st, block_of(sts, ln, cl));
+    };
+    let res: Node = n_id(t + "res", ln, cl);
+    let empty_s: ArrLit = { eid: 0, k: K.setlit, elems: [], line: ln, col: cl };
+    sts += n_decl_typ(t + "res", empty_s, styp, ln, cl);
+    if (op == "union") {
+        sts += set_each_live(t + "l1", sa, t + "el", set_add_ast(t + "a1", res, el, et, hashed, false, ln, cl), ln, cl);
+        sts += set_each_live(t + "l2", sb, t + "el", set_add_ast(t + "a2", res, el, et, hashed, false, ln, cl), ln, cl);
+    } else if (op == "intersect") {
+        let chk: Node = set_contains_ast(t + "c", sb, el, et, hashed, ln, cl);
+        sts += set_each_live(t + "l1", sa, t + "el", n_if(chk, set_add_ast(t + "a1", res, el, et, hashed, false, ln, cl), zero_blk(ln, cl), ln, cl), ln, cl);
+    } else {
+        let chk: Node = set_contains_ast(t + "c", sb, el, et, hashed, ln, cl);
+        sts += set_each_live(t + "l1", sa, t + "el", n_if(n_bin("==", chk, n_num("0", ln, cl), ln, cl), set_add_ast(t + "a1", res, el, et, hashed, false, ln, cl), zero_blk(ln, cl), ln, cl), ln, cl);
+    };
+    sts += res;
+    gen(st, block_of(sts, ln, cl))
+};
+
+def set_contains_ast(t: str, s: Node, kval: Node, et: Type, hashed: bool, ln: long, cl: long) -> Node {
+    let ks: Node = set_field(s, "keys", ln, cl);
+    let i: Node = n_id(t + "i", ln, cl);
+    let n: Node = n_id(t + "n", ln, cl);
+    let sts: [Node] = [];
+    sts += n_decl_typ(t + "k", kval, et, ln, cl);
+    if (hashed) {
+        sts += n_decl(t + "n", n_call1("len", ks, ln, cl), ln, cl);
+        sts += n_decl(t + "i", n_call2("set$find", s, n_id(t + "k", ln, cl), ln, cl), ln, cl);
+    } else {
+        sts += n_decl(t + "ks", ks, ln, cl);
+        sts += n_decl(t + "i", n_num("0", ln, cl), ln, cl);
+        sts += n_decl(t + "n", n_call1("len", n_id(t + "ks", ln, cl), ln, cl), ln, cl);
+        sts += n_decl(t + "j", n_id(t + "n", ln, cl), ln, cl);
+        sts += map_scan(t, ln, cl);
+    };
+    sts += n_bin("<", i, n, ln, cl);
+    block_of(sts, ln, cl)
+};
+
+def gen_set_method(st: EmitSt, node: Call) -> EmitSt {
+    let dot = node.callee as Dot;
+    let key = dot.key;
+    let ln = node.line;
+    let cl = node.col;
+    let styp = infer(st, dot.obj);
+    let et = set_elem_of(styp);
+    let hashed = map_hashed(et);
+    let kesz = elem_bytes(et);
+    if (key == "union" || key == "intersect" || key == "diff" || key == "subset") {
+        return gen_set_algebra(st, dot.obj, node.args[0], styp, key, ln, cl);
+    };
+    let r = next_uid(st);
+    st = r.st;
+    let t = "y_sm" + r.uid as str;
+    let s: Node = n_id(t + "s", ln, cl);
+    let sts: [Node] = [];
+    sts += n_decl_typ(t + "s", dot.obj, styp, ln, cl);
+    if (key == "len") {
+        sts += set_field(s, "live", ln, cl);
+        return gen(st, block_of(sts, ln, cl));
+    };
+    if (key == "is_empty") {
+        sts += n_bin("==", set_field(s, "live", ln, cl), n_num("0", ln, cl), ln, cl);
+        return gen(st, block_of(sts, ln, cl));
+    };
+    if (key == "has") {
+        sts += set_contains_ast(t + "h", s, node.args[0], et, hashed, ln, cl);
+        return gen(st, block_of(sts, ln, cl));
+    };
+    if (key == "add") {
+        sts += set_add_ast(t + "a", s, node.args[0], et, hashed, true, ln, cl);
+        return gen(st, block_of(sts, ln, cl));
+    };
+    if (key == "clear") {
+        let ks: Node = set_field(s, "keys", ln, cl);
+        let zi: Node = set_field(s, "zidx", ln, cl);
+        let dd: Node = set_field(s, "dead", ln, cl);
+        sts += (kesz == 8 ? n_zero_arr_all(t + "k", ks, ln, cl) : n_trunc_arr(ks, n_num("0", ln, cl), ln, cl));
+        sts += n_trunc_arr(zi, n_num("0", ln, cl), ln, cl);
+        sts += n_trunc_arr(dd, n_num("0", ln, cl), ln, cl);
+        sts += n_call2("set$setlive", s, n_num("0", ln, cl), ln, cl);
+        return gen(st, block_of(sts, ln, cl));
+    };
+    if (key == "to_array") {
+        let out: Node = n_id(t + "o", ln, cl);
+        let el: Node = n_id(t + "el", ln, cl);
+        let empty_arr: Node = { eid: 0, k: K.array, elems: [], line: ln, col: cl };
+        sts += n_decl_typ(t + "o", empty_arr, normtype({ k: K.tarr, of: et }), ln, cl);
+        sts += set_each_live(t + "l", s, t + "el", n_call2("push", out, el, ln, cl), ln, cl);
+        sts += out;
+        return gen(st, block_of(sts, ln, cl));
+    };
+    // remove(k) -> bool
+    let ks: Node = set_field(s, "keys", ln, cl);
+    let zi: Node = set_field(s, "zidx", ln, cl);
+    let dd: Node = set_field(s, "dead", ln, cl);
+    let i: Node = n_id(t + "i", ln, cl);
+    let n: Node = n_id(t + "n", ln, cl);
+    let live: Node = n_id(t + "lv", ln, cl);
+    let out: Node = n_id(t + "out", ln, cl);
+    sts += n_decl_typ(t + "k", node.args[0], et, ln, cl);
+    sts += n_decl(t + "out", n_num("0", ln, cl), ln, cl);
+    sts += n_decl(t + "n", n_call1("len", ks, ln, cl), ln, cl);
+    if (hashed) {
+        sts += n_decl(t + "i", n_call2("set$del", s, n_id(t + "k", ln, cl), ln, cl), ln, cl);
+    } else {
+        sts += n_decl(t + "ks", ks, ln, cl);
+        sts += n_decl(t + "i", n_num("0", ln, cl), ln, cl);
+        sts += n_decl(t + "j", n_id(t + "n", ln, cl), ln, cl);
+        sts += map_scan(t, ln, cl);
+    };
+    let shift_lp: [Node] = [];
+    let sj: Node = n_id(t + "sj", ln, cl);
+    let sbody: [Node] = [];
+    sbody += { eid: 0, k: K.idxassign, arr: ks, idx: sj, v: n_idx(ks, n_bin("+", sj, n_num("1", ln, cl), ln, cl), ln, cl), line: ln, col: cl };
+    sbody += n_assign(t + "sj", n_bin("+", sj, n_num("1", ln, cl), ln, cl), ln, cl);
+    sbody += n_num("0", ln, cl);
+    shift_lp += n_decl(t + "sj", i, ln, cl);
+    shift_lp += n_while(n_bin("<", sj, n_bin("-", n, n_num("1", ln, cl), ln, cl), ln, cl), block_of(sbody, ln, cl), ln, cl);
+    shift_lp += (kesz == 8 ? n_zero_slot(ks, n_bin("-", n, n_num("1", ln, cl), ln, cl), ln, cl) : n_num("0", ln, cl));
+    shift_lp += n_trunc_arr(ks, n_bin("-", n, n_num("1", ln, cl), ln, cl), ln, cl);
+    shift_lp += n_num("0", ln, cl);
+    let clear_all: [Node] = [];
+    clear_all += (kesz == 8 ? n_zero_arr_all(t + "k", ks, ln, cl) : n_trunc_arr(ks, n_num("0", ln, cl), ln, cl));
+    clear_all += n_trunc_arr(zi, n_num("0", ln, cl), ln, cl);
+    clear_all += n_trunc_arr(dd, n_num("0", ln, cl), ln, cl);
+    clear_all += n_num("0", ln, cl);
+    let alloc_dd: [Node] = [];
+    let dj: Node = n_id(t + "dj", ln, cl);
+    let dbody: [Node] = [];
+    dbody += n_call2("push", dd, n_num("0", ln, cl), ln, cl);
+    dbody += n_assign(t + "dj", n_bin("+", dj, n_num("1", ln, cl), ln, cl), ln, cl);
+    dbody += n_num("0", ln, cl);
+    alloc_dd += n_decl(t + "dj", n_num("0", ln, cl), ln, cl);
+    alloc_dd += n_while(n_bin("<", dj, n, ln, cl), block_of(dbody, ln, cl), ln, cl);
+    let tombstone: [Node] = [];
+    tombstone += n_if(n_bin("==", n_call1("len", dd, ln, cl), n_num("0", ln, cl), ln, cl), block_of(alloc_dd, ln, cl), zero_blk(ln, cl), ln, cl);
+    tombstone += { eid: 0, k: K.idxassign, arr: dd, idx: i, v: n_num("1", ln, cl), line: ln, col: cl };
+    tombstone += (kesz == 8 ? n_zero_slot(ks, i, ln, cl) : n_num("0", ln, cl));
+    tombstone += n_if(n_bin(">=", n_bin("*", n_bin("-", n, live, ln, cl), n_num("2", ln, cl), ln, cl), n, ln, cl), set_compact_block(t + "c", s, et, ln, cl), zero_blk(ln, cl), ln, cl);
+    tombstone += n_num("0", ln, cl);
+    let non_empty_rm: [Node] = [];
+    non_empty_rm += n_if(n_bin("==", live, n_num("0", ln, cl), ln, cl), block_of(clear_all, ln, cl), block_of(tombstone, ln, cl), ln, cl);
+    let hit_body: [Node] = [];
+    hit_body += n_assign(t + "out", n_num("1", ln, cl), ln, cl);
+    hit_body += n_decl(t + "lv", n_bin("-", set_field(s, "live", ln, cl), n_num("1", ln, cl), ln, cl), ln, cl);
+    hit_body += n_call2("set$setlive", s, live, ln, cl);
+    hit_body += n_if(n_bin("==", n_call1("len", zi, ln, cl), n_num("0", ln, cl), ln, cl), block_of(shift_lp, ln, cl), block_of(non_empty_rm, ln, cl), ln, cl);
+    hit_body += n_num("0", ln, cl);
+    sts += n_if(n_bin("<", i, n, ln, cl), block_of(hit_body, ln, cl), zero_blk(ln, cl), ln, cl);
+    sts += n_bin("!=", out, n_num("0", ln, cl), ln, cl);
     gen(st, block_of(sts, ln, cl))
 };

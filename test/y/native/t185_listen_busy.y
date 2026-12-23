@@ -2,18 +2,19 @@
 // chosen by the OS keeps this test independent of other running servers.
 import net;
 import io;
-import http_server;
+import http;
+
 
 let invalid = net.serve(0, def (c: net.Socket) -> bool { false }, -1);
 println(invalid!.code == io.INVALID);
-let first = net.listen(0) as net.Connected;
-let port = net.local_port(first.value) as io.Count;
-let again = net.listen(port.value) as io.Err;
-println(again.error.operation, " ", again.error.code);
-let tcp = net.serve(port.value, def (c: net.Socket) -> bool { false });
-let http = http_server.serve(port.value, def (req: str) -> str { http_server.response(200, "hi") });
+let first = (if let { value: _v } = (net.listen(0)) { some(_v) } else { none })!;
+let port = (if let { value: _v } = (net.local_port(first)) { some(_v) } else { none })!;
+let again = (if let { error: _e } = (net.listen(port)) { some(_e) } else { none })!;
+println(again.operation, " ", again.code);
+let tcp = net.serve(port, def (c: net.Socket) -> bool { false });
+let http = http.serve(port, def (req: str) -> str { http.response(200, "hi") });
 println(tcp!.operation, " ", tcp!.code);
 println(http!.operation, " ", http!.code);
-println(net.close(first.value) == none);
-let opened = net.listen(port.value) as net.Connected;
-println(net.close(opened.value) == none);
+println(net.close(first) == none);
+let opened = (if let { value: _v } = (net.listen(port)) { some(_v) } else { none })!;
+println(net.close(opened) == none);

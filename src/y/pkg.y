@@ -551,7 +551,7 @@ def pk_want_str(e: PkEnt, at: str) -> str {
 // The manifest in directory `dir`.
 def pk_manifest(dir: str) -> PkMan {
     let file = pk_join(dir, "y.toml");
-    let txt = io.text_option(fs.read_text(file));
+    let txt = (match (fs.read_text(file)) { { value: v } => some(v), { error: _ } => none });
     if (txt == none) { pk_die("cannot read '" + file + "'"); }
     let ents = pk_toml(unwrap(txt), file);
     let bins: [PkBin] = [];
@@ -837,7 +837,7 @@ def pk_fetch(d: PkDep, base: str, pin: PkPin) -> PkGit {
     eprint("fetching " + d.name + " (" + d.git + ")\n");
     let commit = "";
     if (process.succeeded(process.run(process.shell(cmd)))) {
-        if let some(text) = io.text_option(fs.read_text(tmp + "/.git/ycc-commit")) { commit = trim(text); };
+        if let some(text) = (match (fs.read_text(tmp + "/.git/ycc-commit")) { { value: v } => some(v), { error: _ } => none }) { commit = trim(text); };
     };
     let tree = "";
     if (pk_commit_ok(commit) && (pin.commit == "" || pin.commit == commit)) { tree = pk_tree(tmp, true); };
@@ -860,9 +860,9 @@ def pk_temp_suffix() -> str {
 // Publish a complete file without exposing a partial lock or object.
 def pk_publish(path: str, data: str) -> bool {
     let temp = path + ".tmp." + pk_temp_suffix();
-    let file = fs.file_option(fs.create_new(temp));
+    let file = match fs.create_new(temp) { { value: v } => some(v), { error: _ } => none };
     if (file == none) { return false; };
-    let written = io.succeeded(fs.write_all(file!, bytes(data)));
+    let written = (match (fs.write_all(file!, bytes(data))) { { value: _ } => true, { error: _ } => false });
     let closed = fs.close(file!) == none;
     if (written && closed && (fs.rename(temp, path) == none)) { return true; };
     fs.remove_file(temp);
@@ -884,7 +884,7 @@ def pk_tree_frame(state: [byte], tag: str, data: [byte]) -> void {
 };
 
 def pk_tree_file(state: [byte], path: str) -> bool {
-    let file = fs.file_option(fs.open(path));
+    let file = match fs.open(path) { { value: v } => some(v), { error: _ } => none };
     if (file == none) { return false; };
     let fd = file!;
     let buf: [byte] = [0; 65536];
@@ -907,13 +907,13 @@ def pk_tree_file(state: [byte], path: str) -> bool {
 
 def pk_tree_dir(state: [byte], path: str, checkout: bool) -> bool {
     region {
-        let names = io.strings_option(fs.list_dir(path));
+        let names = (match (fs.list_dir(path)) { { value: v } => some(v), { error: _ } => none });
         if (names == none) { return false; };
         foreach (name in names !) {
             if (checkout && name == ".git") { continue; };
             region {
                 let entry = path + "/" + name;
-                let bits = io.count_option(fs.mode(entry, false));
+                let bits = (match (fs.mode(entry, false)) { { value: v } => some(v), { error: _ } => none });
                 if (bits == none) { return false; };
                 let mode = bits!;
                 let kind = mode & 61440;
@@ -946,7 +946,7 @@ def pk_tree(dir: str, checkout: bool) -> str {
 def pk_lock_read(dir: str) -> [PkLock] {
     let out: [PkLock] = [];
     let file = pk_join(dir, "y.lock");
-    let txt = io.text_option(fs.read_text(file));
+    let txt = (match (fs.read_text(file)) { { value: v } => some(v), { error: _ } => none });
     if (txt != none) {
         (pk_toml(unwrap(txt), file)).foreach((e) => {
             if (e.tab == "package" && e.n >= 0) {
@@ -1025,7 +1025,7 @@ def pk_lock_write(dir: str, nodes: [PkNode]) -> void {
     if (any) {
         let text = join(out, "");
         let file = pk_join(dir, "y.lock");
-        let old = io.text_option(fs.read_text(file));
+        let old = (match (fs.read_text(file)) { { value: v } => some(v), { error: _ } => none });
         let same = false;
         if (old != none) { same = unwrap(old) == text; }
         if (!same && !pk_publish(file, text)) { pk_die("writing '" + file + "' failed"); }
@@ -1102,7 +1102,7 @@ def pk_hash_text(h: PkHash) -> str {
 // This compiler, as a hash of its own binary: an object another ycc
 // wrote is no hit.
 def pk_self_id() -> str {
-    let t = io.text_option(fs.read_text("/proc/self/exe"));
+    let t = (match (fs.read_text("/proc/self/exe")) { { value: v } => some(v), { error: _ } => none });
     if (t == none) { pk_die("cannot read the compiler's own binary (/proc/self/exe)"); }
     let h = pk_hash_new();
     pk_hash_str(h, unwrap(t));

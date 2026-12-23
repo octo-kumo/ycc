@@ -5,7 +5,7 @@ def main(args: [str]) -> long {
         eprint("usage: count_bytes FILE\n");
         return 2;
     };
-    let opened = fs.file_option(fs.open(args[1]));
+    let opened: fs.File? = match fs.open(args[1]) { { value: v } => some(v), { error: _ } => none };
     if (opened == none) {
         eprint("cannot open " + args[1] + "\n");
         return 1;

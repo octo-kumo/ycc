@@ -62,10 +62,23 @@ let certs = [
     "MIIBbzCCARWgAwIBAgIUGOGXHFCLQAIR75fTKYcvB51J6MYwCgYIKoZIzj0EAwIwJDESMBAGA1UECgwJQWNtZSBDb3JwMQ4wDAYDVQQDDAVJbnRlcjAgFw0yNDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowJDESMBAGA1UECgwJQWNtZSBDb3JwMQ4wDAYDVQQDDAVJbnRlcjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABPNii3z1Omw7Tzyp9Gdf14+hRcfoQ4HnJCHD7uKHMbsdQDbJjSnueBt/L39Dj8NTosnESmZ13K5Jc7v1QSER55mjIzAhMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMCA0gAMEUCIGIPVKCJSnH2Pv/prNRrc9/J9g4yyyFF0O0hTnKV6muxAiEAiN7VDrqVrTKiJc6OXXpBBceLsULrw49Wn1Bu4yrOUE0=",
     "MIIBcDCCARWgAwIBAgIUeQgydRtEsLD4bajsXBIAaxQSsbUwCgYIKoZIzj0EAwIwJDESMBAGA1UECgwJQWNtZSBDb3JwMQ4wDAYDVQQDDAVJbnRlcjAgFw0yNDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowJDESMBAGA1UECgwJQWNtZSBDb3JwMQ4wDAYDVQQDDAVJbnRlcjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABPNii3z1Omw7Tzyp9Gdf14+hRcfoQ4HnJCHD7uKHMbsdQDbJjSnueBt/L39Dj8NTosnESmZ13K5Jc7v1QSER55mjIzAhMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMCA0kAMEYCIQCt1IOQxxTOz2rUIjgdZtxDNOEs9Ibmbn848G+KNlWKmwIhAJOqyiKdEzYKz1vQhGWMQqNW0IBDTjJ+U4oqG8u8sf1c"
 ].map((s) => struct.b64_decode(s));
-let now = x509.days_from_civil(2030, 6, 1) * 86400;
+def days_from_civil(y: long, m: long, d: long) -> long {
+    let yy = y - (if (m <= 2) { 1 } else { 0 });
+    let era = (if (yy >= 0) { yy } else { yy - 399 }) / 400;
+    let yoe = yy - era * 400;
+    let mp = m + (if (m > 2) { -3 } else { 9 });
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+};
+let now = days_from_civil(2030, 6, 1) * 86400;
 def verify(what: str, chain: [long], root: long, host: str, openssl: bool) -> void {
-    let anchors: [x509.Cert] = [x509.parse_cert(certs[root])];
-    let why = x509.verify_chain_with(chain.map((i) => certs[i]), host, now, anchors);
+    let anchor_res = x509.parse_cert(certs[root]);
+    if let { error: _ } = anchor_res { exit(1); return; };
+    let anchor = (anchor_res as { value: x509.Cert }).value;
+    let anchors: [x509.Cert] = [anchor];
+    let err = x509.verify_chain_with(chain.map((i) => certs[i]), host, now, anchors);
+    let why = if (err == none) { "" } else { err!.message };
     println(what, ": ", why == "" ? "accepted" : why, (why == "") == openssl ? "" : " (OpenSSL differs)");
 };
 verify("good two", [0, 1, 2], 3, "www.example.com", true);

@@ -399,12 +399,16 @@ class Generator:
     def call(self,n):
         args=[self.expr(a) for a in n['args']]
         name=n['callee'].get('v','') if kind(n['callee'])=='id' else ''
+        if '#method#' in name:
+            prefix, rest = name.split('#method#', 1)
+            if prefix in {'fs.', 'io.', 'env.', 'process.'}:
+                name = prefix + rest.split('#', 1)[0]
         if kind(n['callee'])=='dot':
             dot=n['callee'];key=dot['key'];obj=dot['obj']
             if kind(obj)=='id' and obj['v'] in {'fs','io','env','process'}:
                 name=obj['v']+'.'+key
             else:
-                methods={'contains':'yv_bool(yv_tag({0})==Y_STR?ys_index_of({0},{1})>=0:yv_l(cg_find({0},{1}))>=0)','index':'cg_find({0},{1})','pop':'cg_pop({0})','some':'cg_iter({0},{1},1)','all':'cg_iter({0},{1},2)','map':'cg_iter({0},{1},3)','filter':'cg_iter({0},{1},4)','find':'cg_iter({0},{1},5)','sort':'cg_sort({0},{1},0)','sorted':'cg_sort({0},{1},1)','reduce':'cg_reduce({0},{1},{2})','foreach':'cg_iter({0},{1},0)','split':'ys_split({0},{1})',
+                methods={'contains':'yv_bool(yv_tag({0})==Y_STR?ys_index_of({0},{1})>=0:yv_l(cg_find({0},{1}))>=0)','index':'cg_find({0},{1})','pop':'cg_pop({0})','remove':'cg_remove({0},{1})','some':'cg_iter({0},{1},1)','all':'cg_iter({0},{1},2)','map':'cg_iter({0},{1},3)','filter':'cg_iter({0},{1},4)','find':'cg_iter({0},{1},5)','sort':'cg_sort({0},{1},0)','sorted':'cg_sort({0},{1},1)','reduce':'cg_reduce({0},{1},{2})','foreach':'cg_iter({0},{1},0)','split':'ys_split({0},{1})',
                          'join':'ys_join({0},{1})','trim':'ys_trim({0})','strip':'ys_trim({0})',
                          'trim_start':'cg_trim_start({0})','lstrip':'cg_trim_start({0})',
                          'trim_end':'cg_trim_end({0})','rstrip':'cg_trim_end({0})',

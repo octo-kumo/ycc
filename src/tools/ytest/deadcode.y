@@ -215,7 +215,7 @@ def main(av: [str]) -> long {
         else { file = av[i]; };
         i += 1;
     };
-    let text = io.text_option(fs.read_text(file));
+    let text = (if let { value: _v } = (fs.read_text(file)) { some(_v) } else { none });
     if (text == none) {
         eprint("deadcode: cannot read " + file);
         return 2;

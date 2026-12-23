@@ -16,11 +16,11 @@ const SECRET = 2;
 
 // ----------------------------------------------------------------- colours ----
 //
-// Programs write 0xRRGGBB. The byte above is how transparent the colour is, so that
-// a plain literal is opaque; quads want R G B A bytes with alpha as opacity.
+// Programs write 0xAARRGGBB (0xFF = opaque, 0x00 = transparent);
+// quads want R G B A bytes (0xAABBGGRR).
 
-/** A program's colour as R G B A bytes. Zero bytes everywhere mean "no colour". */
-def ink(c: long) -> long { ((c >> 16) & 255) | (c & 0xff00) | ((c & 255) << 16) | ((255 - ((c >> 24) & 255)) << 24) }
+/** A program's 0xAARRGGBB color as R G B A bytes. Zero means "no colour". */
+def ink(c: long) -> long { ((c >> 16) & 255) | (c & 0xff00) | ((c & 255) << 16) | (c & 0xff000000) }
 
 /** Between R G B A colours a and b, t in 0..1024. */
 def mix(a: long, b: long, t: long) -> long {

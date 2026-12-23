@@ -6,7 +6,6 @@
 import audio;
 import fs;
 import io;
-import snd;
 
 def sleep_ms(ms: long) -> void {
     let ts: [long; 2] = [0; 2];
@@ -27,15 +26,15 @@ let done = 0;
 let ticks = 0;
 
 let t = spawn {
-    let st = snd.open(22050, 1, "thread")!;
+    let st = audio.open_output(22050, 1, "thread")!;
     let tone = audio.tone(22050, 330.0, 50);
     let i = 0;
     while (i < 8) {
-        if (!snd.write(st, tone.pcm)) { done = -1; i = 8; }
+        if (!audio.write(st, tone.pcm)) { done = -1; i = 8; }
         else { chunks = chunks + 1; bytes = bytes + tone.pcm.length; i = i + 1; };
     };
-    snd.drain(st);
-    snd.close(st);
+    audio.drain(st);
+    audio.close(st);
     if (done == 0) { done = 1; };
     0
 };

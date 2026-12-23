@@ -282,12 +282,10 @@ def x11() {
     W = yt.tmp_dir("gui");
     let srv = x_server();
     if (srv.display == "") {
-        yt.skip("x11 window", "no X server: set GUI_DISPLAY or install Xvfb (or weston and Xwayland)");
+        yt.skip("ui window", "no X server: set GUI_DISPLAY or install Xvfb (or weston and Xwayland)");
         fs.remove_all(W);
         return;
     };
-    window_case(srv);
-    input_case(srv);
     ui_case(srv);
     stop_server(srv);
     fs.remove_all(W);

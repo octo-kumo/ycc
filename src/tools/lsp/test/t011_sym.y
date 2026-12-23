@@ -158,13 +158,13 @@ println("unclosed def: " + len(sym.symbols(pos.doc_of("def open() -> long {\n   
 // looking for something the language does not do.
 import fs;
 import io;
-let files = io.strings_option(fs.list_dir("src/y"))!;
+let files = (if let { value: _v } = (fs.list_dir("src/y")) { some(_v) } else { none })!;
 let checked = 0;
 let empty = 0;
 let biggest = 0;
 foreach (f in files) {
     if (f.ends_with(".y")) {
-        let got = io.text_option(fs.read_text("src/y/" + f));
+        let got = (if let { value: _v } = (fs.read_text("src/y/" + f)) { some(_v) } else { none });
         if is_some(got) {
             let s = sym.symbols(pos.doc_of(got!));
             checked = checked + 1;

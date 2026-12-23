@@ -10,14 +10,18 @@ import scope from "./scope.y";
 import pos from "./pos.y";
 
 def workspace_walk(dir: str, files: { str => bool }) {
-    if let io.Strings names = fs.list_dir(dir) {
-        for name in names.value {
-            if name.starts_with(".") || name in ["node_modules", "target", "build", "dist"] { continue }
-            let file = path.join(dir, name);
-            if fs.is_dir(file, false) { self(file, files) }
-            else if name.ends_with(".y") {
-                if let io.Count bits = fs.mode(file, false) {
-                    if (bits.value & 61440) == 32768 { files[file] = true }
+    match fs.list_dir(dir) {
+        { error: _ } => {},
+        { value: names } => {
+            for name in names {
+                if name.starts_with(".") || name in ["node_modules", "target", "build", "dist"] { continue }
+                let file = path.join(dir, name);
+                if fs.is_dir(file, false) { self(file, files) }
+                else if name.ends_with(".y") {
+                    match fs.mode(file, false) {
+                        { value: bits } => { if (bits & 61440) == 32768 { files[file] = true } },
+                        { error: _ } => {}
+                    }
                 }
             }
         }
@@ -92,7 +96,7 @@ def workspace_refresh(st: State) {
             w.files[file] = live
         } else if file.ends_with(".y") && fs.is_file(file) {
             region {
-                if let some(text) = io.text_option(fs.read_text(file)) {
+                if let some(text) = (match (fs.read_text(file)) { { value: v } => some(v), { error: _ } => none }) {
                     let temp = workspace_scan(workspace_copy(file), text, scan.scan(text));
                     heap {
                         for dep in temp.imports { entry.imports += source_path(workspace_copy(dep)) }

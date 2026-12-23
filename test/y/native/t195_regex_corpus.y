@@ -6,6 +6,8 @@
 // own diagnostics, and the places an NFA and a backtracker differ — the answer
 // is pinned in gen.py's PINNED table, with the reason.
 import regex;
+def opt_re(pat: str) -> regex.Re? { if let { value: r } = regex.compile(pat) { some(r) } else { none } };
+def check_re(pat: str) -> str { if let { error: e } = regex.compile(pat) { e.message } else { "" } };
 
 def esc_text(s: str) -> str {
     let out = "";
@@ -54,9 +56,9 @@ def groups(re: regex.Re, m: regex.Match?) -> str {
 };
 
 def show(pat: str, subj: str) -> str {
-    let w = regex.check(pat);
+    let w = check_re(pat);
     if (w != "") { return "pat=" + shown(pat) + " subj=" + shown(subj) + "\\n  CHECK " + w };
-    let re = regex.compile(pat)!;
+    let re = opt_re(pat)!;
     let m = regex.search(re, subj);
     let fs: [str] = [];
     foreach (f in regex.find(re, subj)) { fs += esc_text(f.text) + "@" + f.start as str };

@@ -29,7 +29,7 @@ import workspace from "./workspace.y";
 // Apply one incoming frame to the worker. Protocol fixtures use the same path.
 def apply_state(st: State, raw: str) -> bool {
     let msg = json.nul();
-    if let json.Document doc = json.parse(raw) { msg = doc.value; } else { return false; };
+    if let { value: doc } = json.parse(raw) { msg = doc; } else { return false; };
     let method = msg_method(msg);
     let p = msg_params(msg);
     if (method == "initialize") {

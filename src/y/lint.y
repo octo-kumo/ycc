@@ -622,6 +622,14 @@ def lint_special_node(st: LintSt, node: Node, used: bool) -> void {
         let loop = node as ForRange;
         lint_two(st, loop.lo, loop.hi);
         lint_loop_body(st, loop.body)
+    } else if (k == K.setlit) {
+        let s = node as ArrLit;
+        for i in 0..len(s.elems) { lint_node(st, s.elems[i], true); };
+        lint_unused_expr(st, node, used)
+    } else if (k == K.trycatch) {
+        let tc = node as TryCatch;
+        lint_node(st, tc.body, true);
+        lint_node(st, tc.handler, used)
     } else if (k == K.map) {
         let map = node as RecLit;
         lint_lit(st, map, "key", "map");
@@ -1507,7 +1515,7 @@ def lint_resizes(node: Node, name: str) -> bool {
 };
 
 def lint_resize_method(key: str) -> bool {
-    key in ["push", "pop", "remove", "insert", "shift", "unshift", "sort"]
+    key in ["push", "enq", "pop", "remove", "insert", "shift", "deq", "unshift", "sort"]
 };
 
 // Whether the last real statement of a loop body is `iv = iv + 1` (also
@@ -4072,7 +4080,7 @@ def heap_subj(f: HeapFn) -> str {
 // (native.y gen_box_rax).
 def heap_kind(t: Type) -> bool {
     let k = t.k;
-    k == K.tstr || k == K.tarr || k == K.tarrfix || k == K.tmap || k == K.trec || k == K.tunion || k == K.tbigint || k == K.topt
+    k == K.tstr || k == K.tarr || k == K.tarrfix || k == K.tmap || k == K.tset || k == K.trec || k == K.tunion || k == K.tbigint || k == K.topt
 };
 
 // Inside a region a site is placed: the region frees it.
@@ -4215,6 +4223,9 @@ def heap_walk(hs: HeapSt, node: Node) -> void {
         node_each_child(node, (child: Node) => heap_walk(hs, child));
     } else if (k == K.arrrep) {
         heap_site(hs, "this array", node);
+        node_each_child(node, (child: Node) => heap_walk(hs, child));
+    } else if (k == K.setlit) {
+        heap_site(hs, "this set literal", node);
         node_each_child(node, (child: Node) => heap_walk(hs, child));
     } else if (k == K.rec || k == K.map) {
         heap_site(hs, if (k == K.rec) { "this record literal" } else { "this map literal" }, node);

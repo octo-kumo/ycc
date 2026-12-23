@@ -1,6 +1,6 @@
 // sndtone -- play 300 ms of 440 Hz through std/snd (the Pulse socket in $XDG_RUNTIME_DIR),
 // as a program does: pulsed mixes it into /dev/dsp.
-import snd;
+import audio;
 
 def tone(n: long) -> [byte] {
     let out: [byte] = [];
@@ -17,17 +17,17 @@ def tone(n: long) -> [byte] {
     out
 };
 
-if (!snd.available()) {
+if (!audio.available()) {
     print("sndtone: no audio server\n");
     exit(1);
 };
-let s = snd.open(22050, 1, "sndtone");
+let s = audio.open_output(22050, 1, "sndtone");
 if (s == none) {
     print("sndtone: cannot open a stream\n");
     exit(1);
 };
 print("sndtone: stream open\n");
-let ok = snd.write(s!, tone(6615));
-snd.drain(s!);
-snd.close(s!);
+let ok = audio.write(s!, tone(6615));
+audio.drain(s!);
+audio.close(s!);
 print(if (ok) { "sndtone: played\n" } else { "sndtone: write failed\n" });

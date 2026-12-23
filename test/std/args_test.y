@@ -76,13 +76,9 @@ const DECLARES_HELP: [args.Opt] = [
 def report(toks: [str]) -> str {
     let parser = args.parser("at", "the args self-test", TEST_OPTS, "[file...]");
     let result = args.parse(parser, toks);
-    match result {
-        args.Failure f => { return "st=2 err=" + f.error.message + "\n"; },
-        args.Help h => { return "st=1 " + h.text; },
-        _ => {}
-    };
-    let parsed = result as args.Success;
-    let cli = parsed.value;
+    if let { error: err } = result { return "st=2 err=" + err.message + "\n"; };
+    let cli = (result as { value: args.Parsed }).value;
+    if let some(h) = cli.help { return "st=1 " + h; };
     let fps = args.get_long(cli, "fps", 30);
     let seed = args.get_long(cli, "seed", 1);
     let color = args.get_str(cli, "color", "mono");
@@ -97,9 +93,11 @@ def report(toks: [str]) -> str {
 // second spec, and it prints the flag so a test can see it was stored.
 def report_declared(toks: [str]) -> str {
     let parser = args.parser("at", "the args self-test", DECLARES_HELP, "[file...]");
-    let parsed = args.parse(parser, toks) as args.Success;
-    let h = args.has(parsed.value, "help");
-    f"help={h}\n"
+    if let { value: cli } = args.parse(parser, toks) {
+        let h = args.has(cli, "help");
+        return f"help={h}\n";
+    };
+    "help=error\n"
 };
 
 // ── the forked child: a real program, a real exit code ───────────────────
@@ -132,9 +130,8 @@ def run_child_spec(rest: [str], spec: [args.Opt]) -> Res {
         syscall(33, wfd, 2);
         let parser = args.parser("at", "the args self-test", spec, "[file...]");
         match args.parse(parser, [argv()[0]] + rest) {
-            args.Help h => print(h.text),
-            args.Failure f => { eprint(f.error.program + ": " + f.error.message + "\n"); exit(2); },
-            _ => {}
+            { value: v } => { if let some(h) = v.help { print(h); }; },
+            { error: err } => { eprint(err.program + ": " + err.message + "\n"); exit(2); },
         };
         exit(0);
     };
@@ -190,10 +187,12 @@ def test_args() {
         && ok_contains(d, "color=mono") && ok_contains(d, "expr=none")
         && ok_contains(d, "stats=false"));
     let parser = args.parser("at", "", TEST_OPTS);
-    let empty = args.parse(parser, ["at"]) as args.Success;
+    let empty_res = args.parse(parser, ["at"]);
+    if let { error: _ } = empty_res { exit(1); return; };
+    let empty = (empty_res as { value: args.Parsed }).value;
     ck("3b an undeclared name gives the default rather than trapping",
-        args.get_long(empty.value, "nosuch", -1) == 0 - 1
-        && args.get_str(empty.value, "nosuch", "dflt") == "dflt" && !args.has(empty.value, "nosuch"));
+        args.get_long(empty, "nosuch", -1) == 0 - 1
+        && args.get_str(empty, "nosuch", "dflt") == "dflt" && !args.has(empty, "nosuch"));
 
     // 4. the operands, in order, and the -- that ends the options
     ck("4  positional keeps the operands in order",
@@ -321,13 +320,13 @@ def test_time() {
     ck("12b nap_us(0) returns at once without waiting", short == 0);
 
     // 13. the pacer holds a rate, and drops rather than lags
-    let p = tui.pacer_new(30);
-    let per = tui.pacer_period_us(p);
+    let p = tui.pacer(30);
+    let per = p.period_us();
     let drew = 0;
     let skipped = 0;
     let t1 = clock_us();
     for i in 0..15 {
-        let w = tui.pacer_next(p);
+        let w = p.next();
         if (w >= 0) { drew = drew + 1 } else { skipped = skipped + 1 };
     };
     let span = clock_us() - t1;
@@ -335,18 +334,18 @@ def test_time() {
     ck("13a 30 fps: fifteen frames, none dropped", drew == 15 && skipped == 0);
     ck("13b 30 fps: fifteen frames took 400..900ms", span >= 400000 && span <= 900000);
     ck("13c the period is 1e6/fps and the lag stays small",
-        per > 33000 && per < 34000 && tui.pacer_lag_us(p) > 0 - per);
+        per > 33000 && per < 34000 && p.lag_us() > 0 - per);
 
     // starved: stall for six frames and the pacer must say so
-    let q = tui.pacer_new(30);
-    let qper = tui.pacer_period_us(q);
-    tui.pacer_next(q);
+    let q = tui.pacer(30);
+    let qper = q.period_us();
+    q.next();
     tui.nap_us(qper * 6);
-    let w1 = tui.pacer_next(q);
+    let w1 = q.next();
     let worst = w1;
     let recovered = false;
     for i in 0..8 {
-        let w = tui.pacer_next(q);
+        let w = q.next();
         if (w < worst) { worst = w };
         if (w >= 0) { recovered = true };
     };
@@ -357,23 +356,23 @@ def test_time() {
     ck("13f the schedule recovers within a few frames of the stall", recovered);
     ck("13g the lag does not accumulate: it stays inside the stall",
         worst > 0 - 10 * qper && worst <= 0 - qper);
-    ck("13h dropped frames are counted", tui.pacer_dropped(q) >= 1);
+    ck("13h dropped frames are counted", q.dropped() >= 1);
 
     // 14. the rate meter
-    let r = tui.pacer_new(30);
-    let m = tui.fps_new(100000);
+    let r = tui.pacer(30);
+    let m = tui.fps_meter(100000);
     for i in 0..12 {
-        if (tui.pacer_next(r) >= 0) { tui.fps_tick(m) };
+        if (r.next() >= 0) { m.tick() };
     };
-    let now_x100 = tui.fps_x100(m);
-    let avg_x100 = tui.fps_avg_x100(m);
-    let line = tui.fps_line(m);
+    let now_x100 = m.x100();
+    let avg_x100 = m.avg_x100();
+    let line = m.line();
     note(f"fps meter: now {now_x100} avg {avg_x100} line '{line}'");
     ck("14a the window rate is plausible for 30 fps (15..45 fps)",
         now_x100 > 1500 && now_x100 < 4500);
     ck("14b the average over the run is plausible", avg_x100 > 1500 && avg_x100 < 4500);
     ck("14c the meter counted every drawn frame",
-        tui.fps_frames(m) == tui.pacer_frames(r) && tui.fps_frames(m) == 12);
+        m.frames() == r.frames() && m.frames() == 12);
     ck("14d fps_line renders both rates", ok_contains(line, "fps now,")
         && ok_contains(line, "over 12 frames"));
 
@@ -383,25 +382,25 @@ def test_time() {
     // 1 us period so every call is a skip with no sleeping at all, and a
     // 1000 fps period so every call sleeps.  A warmed-up heap is measured
     // either side of 5000 + 100 calls of now_us + pacer_next + fps_tick.
-    let fast = tui.pacer_new(1000000);
-    let slow = tui.pacer_new(1000);
-    let fm = tui.fps_new();
+    let fast = tui.pacer(1000000);
+    let slow = tui.pacer(1000);
+    let fm = tui.fps_meter();
     for i in 0..200 {
         clock_us();
-        tui.pacer_next(fast);
-        tui.fps_tick(fm);
+        fast.next();
+        fm.tick();
     };
     let h0 = heap_used();
     for i in 0..5000 {
         clock_us();
-        tui.pacer_next(fast);
-        tui.fps_tick(fm);
+        fast.next();
+        fm.tick();
     };
     let h1 = heap_used();
     for i in 0..100 {
         clock_us();
-        tui.pacer_next(slow);
-        tui.fps_tick(fm);
+        slow.next();
+        fm.tick();
     };
     let h2 = heap_used();
     note(f"heap: {h0} -> {h1} after 5000 skip-path calls, -> {h2} after 100 sleeping calls");
@@ -409,7 +408,7 @@ def test_time() {
     ck("15b 100 sleeping pacing calls allocate nothing", h2 - h1 <= 0);
     ck("15c and the heap did not creep either", h2 - h0 <= 0);
     ck("15d the fast loop really did take the skip path (no sleeping in it)",
-        tui.pacer_dropped(fast) > 4000);
+        fast.dropped() > 4000);
 
     // 16. determinism of the timing decisions that are not timing
     //
@@ -418,24 +417,24 @@ def test_time() {
     // whatever the machine's clock does.  The verdict must then be a skip,
     // every time, and the same every time -- which is the property an
     // animation can rely on, as opposed to how many frames a second fit.
-    let d1 = tui.pacer_new(1000);
+    let d1 = tui.pacer(1000);
     let all_skip_a = true;
     for i in 0..6 {
         tui.nap_us(3000);
-        if (tui.pacer_next(d1) >= 0) { all_skip_a = false };
+        if (d1.next() >= 0) { all_skip_a = false };
     };
-    let d2 = tui.pacer_new(1000);
+    let d2 = tui.pacer(1000);
     let all_skip_b = true;
     for i in 0..6 {
         tui.nap_us(3000);
-        if (tui.pacer_next(d2) >= 0) { all_skip_b = false };
+        if (d2.next() >= 0) { all_skip_b = false };
     };
-    let lag1 = tui.pacer_lag_us(d1);
-    let lag2 = tui.pacer_lag_us(d2);
-    note(f"forced skips: {tui.pacer_dropped(d1)} and {tui.pacer_dropped(d2)}, lags {lag1} and {lag2}");
+    let lag1 = d1.lag_us();
+    let lag2 = d2.lag_us();
+    note(f"forced skips: {d1.dropped()} and {d2.dropped()}, lags {lag1} and {lag2}");
     ck("16a a pacer three periods late skips, deterministically, twice over",
-        all_skip_a && all_skip_b && tui.pacer_dropped(d1) == 6
-        && tui.pacer_dropped(d2) == 6 && lag1 < 0 && lag2 < 0);
+        all_skip_a && all_skip_b && d1.dropped() == 6
+        && d2.dropped() == 6 && lag1 < 0 && lag2 < 0);
 
     // The lag those six stalls built is finite: stop stalling and the very
     // next calls draw again, one dropped frame per frame of debt.  This is
@@ -445,12 +444,12 @@ def test_time() {
     let again = 0 - 1;
     let tries = 0;
     while (tries < 64 && again < 0) {
-        again = tui.pacer_next(d1);
+        again = d1.next();
         tries = tries + 1;
     };
     note(f"after six forced stalls: drew again on call {tries}, value {again}");
     ck("16b the lag is finite -- it draws again once the caller stops stalling",
-        again >= 0 && tui.pacer_dropped(d1) == 6 + tries - 1);
+        again >= 0 && d1.dropped() == 6 + tries - 1);
 };
 
 // ── the run ──────────────────────────────────────────────────────────────

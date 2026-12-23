@@ -1,35 +1,34 @@
 import std.fs;
 import std.io;
-import std.linux;
 import std.tui;
 if (target.os == "web") {
     // The web host lacks openat2 and fstatfs. A borrowed stdin can
     // expose the host's /proc, so use a closed descriptor for mount_id.
-    println(fs.file_option(linux.open_path("/")) == none);
-    println(io.count_option(linux.mount_id(fs.from_fd(-1))) == none);
+    println((if let { value: _v } = (fs.open_path("/")) { some(_v) } else { none }) == none);
+    println((if let { value: _v } = (fs.mount_id(fs.from_fd(-1))) { some(_v) } else { none }) == none);
     match fs.space(fs.from_fd(0)) {
-        io.Err err => println(err.error.code == -38),
-        fs.SpaceInfo => println(false)
+        { error: err } => println(err.code == -38),
+        { value: _ } => println(false)
     };
     println(target.arch == "wasm32");
 } else if (target.os == "windows") {
-    println(fs.file_option(linux.open_path("/")) == none);
+    println((if let { value: _v } = (fs.open_path("/")) { some(_v) } else { none }) == none);
     let file = fs.from_fd(0);
-    println(io.count_option(linux.mount_id(file)) == none);
+    println((if let { value: _v } = (fs.mount_id(file)) { some(_v) } else { none }) == none);
     match fs.space(file) {
-        io.Err err => println(err.error.code == -38),
-        fs.SpaceInfo => println(false)
+        { error: err } => println(err.code == -38),
+        { value: _ } => println(false)
     };
     println(target.arch == "x64");
 } else {
-    let f = fs.file_option(linux.open_path("/"))!;
-    println(io.count_option(linux.mount_id(f))! > 0);
+    let f = (if let { value: _v } = (fs.open_path("/")) { some(_v) } else { none })!;
+    println((if let { value: _v } = (fs.mount_id(f)) { some(_v) } else { none })! > 0);
     match fs.space(f) {
-        fs.SpaceInfo info => println(info.value.total > 0),
-        io.Err err => println(err.error.code)
+        { value: info } => println(info.total > 0),
+        { error: err } => println(err.code)
     };
     println(fs.close(f) == none);
-    println(fs.file_option(linux.open_path("/proc/self")) == none);
+    println((if let { value: _v } = (fs.open_path("/proc/self")) { some(_v) } else { none }) == none);
 };
 let s = sem(1);
 println(wait_for(s, 0), " ", wait_for(s, 1));

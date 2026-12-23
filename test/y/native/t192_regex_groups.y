@@ -1,6 +1,7 @@
 // std/regex.y: capture groups — numbering, names, offsets, and the difference
 // between a group that matched nothing and one that took no part.
 import regex;
+def opt_re(pat: str) -> regex.Re? { if let { value: r } = regex.compile(pat) { some(r) } else { none } };
 
 def show(s: str) -> str {
     let out = "[";
@@ -44,7 +45,7 @@ def spans(m: regex.Match) -> str {
 };
 
 def one(pat: str, subj: str) -> long {
-    let re = regex.compile(pat)!;
+    let re = opt_re(pat)!;
     let m = regex.search(re, subj);
     if (m == none) {
         println(show(pat), " on ", show(subj), " -> no match");
@@ -68,13 +69,13 @@ one("(a)(?:b)(c)", "abc");
 one("(?<year>\\d{4})-(?<month>\\d{2})", "2026-10");
 one("(?<year>\\d{4})-(?<month>\\d{2})-(?<day>\\d{2})", "2026-10-04");
 
-let named = regex.compile("(?<host>\\S+)@(\\S+):(?<port>\\d+)")!;
+let named = opt_re("(?<host>\\S+)@(\\S+):(?<port>\\d+)")!;
 let m = regex.search(named, "root@localhost:22")!;
 println("names: ", keys(m.names));
 println("by name: ", regex.named(m, "host")!, " ", regex.group(m, 2)!, " ", regex.named(m, "port")!);
 println("no such name: ", (if (regex.named(m, "nope") == none) { "none" } else { "some" }));
 println("numbered from a name: ", regex.group(m, m.names["host"]!));
-println("underscore name: ", regex.named(regex.search(regex.compile("(?<_x>a)")!, "za")!, "_x")!);
+println("underscore name: ", regex.named(regex.search(opt_re("(?<_x>a)")!, "za")!, "_x")!);
 
 // ── took no part, or matched nothing ──────────────────────────────────────
 one("(a)|(b)", "b");                          // group 1 took no part
@@ -88,7 +89,7 @@ one("(a)|(b)", "a");
 one("(\\d)(\\d)?", "7");
 
 // ── caps is public: offsets without a call ────────────────────────────────
-let two = regex.compile("(\\d+)-(\\d+)")!;
+let two = opt_re("(\\d+)-(\\d+)")!;
 let t = regex.search(two, "x 12-34 y")!;
 println("whole: ", t.start, "..", t.end, " caps ", join(t.caps, ","));
 println("caps[2] is group 1 start: ", t.caps[2], " and caps[5] group 2 end: ", t.caps[5]);
@@ -96,7 +97,7 @@ println("accessors agree: ", regex.start(t, 1), " ", regex.end(t, 1), " ", regex
 println("group 0 is the whole match: ", regex.group(t, 0)!);
 
 // ── what the accessors say about a group that took no part ────────────────
-let opt = regex.compile("(a)|(b)")!;
+let opt = opt_re("(a)|(b)")!;
 let om = regex.search(opt, "b")!;
 println("group 1: ", (if (regex.group(om, 1) == none) { "none" } else { "some" }),
       " start ", regex.start(om, 1), " end ", regex.end(om, 1));
@@ -104,7 +105,7 @@ println("group 2: ", (if (regex.group(om, 2) == none) { "none" } else { "some" }
       " start ", regex.start(om, 2), " end ", regex.end(om, 2));
 
 // ── replacement templates over the groups ─────────────────────────────────
-let date = regex.compile("(?<y>\\d{4})-(?<m>\\d{2})-(?<d>\\d{2})")!;
+let date = opt_re("(?<y>\\d{4})-(?<m>\\d{2})-(?<d>\\d{2})")!;
 let text = "on 2026-10-04 and 1999-12-31";
 println("named:   ", regex.replace(date, text, "${d}/${m}/${y}"));
 println("mixed:   ", regex.replace(date, text, "$2-$1"));
@@ -117,7 +118,7 @@ println("function: ", regex.replace_with(date, text, def (x: regex.Match) -> str
 }));
 
 // ── find over a subject, group by group ───────────────────────────────────
-let kv = regex.compile("(\\w+)=(\\w+)")!;
+let kv = opt_re("(\\w+)=(\\w+)")!;
 foreach (hit in regex.find(kv, "a=1 bb=22 ccc=333")) {
     println("  ", hit.text, " -> ", regex.group(hit, 1)!, " is ", regex.group(hit, 2)!, " at ", hit.start);
 };

@@ -8,94 +8,80 @@
 //
 // An `Image` is `w`, `h` and `px`, 4 bytes per pixel (red, green, blue, alpha)
 // in rows from the top; whatever a file held is expanded to that. `pixel` and
-// `set_pixel` pack a colour into one `long` as `0xRRGGBBAA`. The decoders answer
+// `set_pixel` pack a colour into one `long` as `0xAARRGGBB`. The decoders answer
 // `none` for a file that is damaged, truncated, of an unsupported kind or
 // larger than `MAX_PIXELS`, and never trap on hostile input.
 import zlib;
 import fs;
 import io;
 import path;
+import color;
+import struct;
 
-export { copy, restore,
-    Image, MAX_PIXELS, new_image, rgba, pixel, set_pixel, decode, load, save,
-    encode_png, encode_bmp, encode_ppm, format, crop, flip_h, flip_v, resize,
-    to_gray, fill, blend
+export {
+    Error, Color, Image, MAX_PIXELS, create, rgb, rgba, pixel, set_pixel,
+    decode, load, save, encode_png, encode_bmp, encode_ppm, format,
+    copy, restore, crop, flip_h, flip_v, resize, to_gray, fill, blend
 };
 
+type Error = { message: str, io?: io.Error };
+type Color = color.Color;
 type Image = { w: long, h: long, px: [byte] };
 
 /** The most pixels a decoder will allocate (a guard against a header that asks
 for the earth). */
 const MAX_PIXELS = 134217728;
 
-def zeros(n: long) -> [byte] {
-    let z: [byte] = [];
-    if (n >= 4096) {
-        let chunk: [byte; 4096] = [0; 4096];
-        while (z.length + 4096 <= n) { z += chunk; };
-    };
-    while (z.length < n) { z += 0; };
-    z
-};
+def zeros(n: long) -> [byte] { struct.zeros(n) };
 
 /** A `w` by `h` image, every pixel transparent black. */
-def new_image(w: long, h: long) -> Image {
+def create(w: long, h: long) -> Image {
     let im: Image = { w: w, h: h, px: zeros(w * h * 4) };
     im
 };
 
-/** Packs a colour as `0xRRGGBBAA`. Each part is taken modulo 256. */
-def rgba(r: long, g: long, b: long, a: long = 255) -> long {
-    ((r & 255) << 24) | ((g & 255) << 16) | ((b & 255) << 8) | (a & 255)
-};
+/** Packs an opaque colour as `0xAARRGGBB` (`AA = 0xFF`). */
+def rgb(r: long, g: long, b: long) -> Color { color.rgb(r, g, b) };
 
-/** Straight RGBA source-over. Round each result to nearest, ties up,
-using the unrounded alpha to normalize the colour channels. */
-def blend(src: long, dst: long) -> long {
-    let a = src & 255;
-    if (a == 0) { return dst & 0xffffffff; };
-    if (a == 255 || (dst & 255) == 0) { return src & 0xffffffff; };
-    let s = a * 255;
-    let d = (dst & 255) * (255 - a);
-    let total = s + d;
-    let half = total / 2;
-    let r = (((src >> 24) & 255) * s + ((dst >> 24) & 255) * d + half) / total;
-    let g = (((src >> 16) & 255) * s + ((dst >> 16) & 255) * d + half) / total;
-    let b = (((src >> 8) & 255) * s + ((dst >> 8) & 255) * d + half) / total;
-    rgba(r, g, b, (total + 127) / 255)
-};
+/** Packs a colour as `0xAARRGGBB`. */
+def rgba(r: long, g: long, b: long, a: long = 255) -> Color { color.rgba(r, g, b, a) };
 
-/** The colour at (`x`, `y`) as `0xRRGGBBAA`; 0 outside the image. */
-def (im: Image) pixel(x: long, y: long) -> long {
+/** Porter-Duff source-over compositing on `0xAARRGGBB` colors. */
+def blend(src: Color, dst: Color) -> Color { color.blend(src, dst) };
+
+/** The colour at (`x`, `y`) as `0xAARRGGBB`; 0 outside the image. */
+def (im: Image) pixel(x: long, y: long) -> Color {
     if (x < 0 || y < 0 || x >= im.w || y >= im.h) { return 0; };
     let o = (y * im.w + x) * 4;
-    (im.px[o] << 24) | (im.px[o + 1] << 16) | (im.px[o + 2] << 8) | im.px[o + 3]
+    color.rgba(im.px[o], im.px[o + 1], im.px[o + 2], im.px[o + 3])
 };
 
-/** Stores the colour `color` (`0xRRGGBBAA`) at (`x`, `y`); outside the image it does
+/** Stores the colour `c` (`0xAARRGGBB`) at (`x`, `y`); outside the image it does
 nothing. */
-def (im: Image) set_pixel(x: long, y: long, color: long) -> long {
-    if (x < 0 || y < 0 || x >= im.w || y >= im.h) { return 0; };
+def (im: Image) set_pixel(x: long, y: long, c: Color) -> void {
+    if (x < 0 || y < 0 || x >= im.w || y >= im.h) { return; };
     let o = (y * im.w + x) * 4;
-    im.px[o] = ((color >>> 24) & 255) as byte;
-    im.px[o + 1] = ((color >>> 16) & 255) as byte;
-    im.px[o + 2] = ((color >>> 8) & 255) as byte;
-    im.px[o + 3] = color as byte;
-    1
+    im.px[o] = color.red(c) as byte;
+    im.px[o + 1] = color.green(c) as byte;
+    im.px[o + 2] = color.blue(c) as byte;
+    im.px[o + 3] = color.alpha(c) as byte;
 };
 
-/** Sets every pixel to `color`. */
-def (im: Image) fill(color: long) -> long {
+/** Sets every pixel to `c` (`0xAARRGGBB`). */
+def (im: Image) fill(c: Color) -> void {
+    let r = color.red(c) as byte;
+    let g = color.green(c) as byte;
+    let b = color.blue(c) as byte;
+    let a = color.alpha(c) as byte;
     let o = 0;
     let n = im.w * im.h * 4;
     while (o < n) {
-        im.px[o] = ((color >>> 24) & 255) as byte;
-        im.px[o + 1] = ((color >>> 16) & 255) as byte;
-        im.px[o + 2] = ((color >>> 8) & 255) as byte;
-        im.px[o + 3] = color as byte;
+        im.px[o] = r;
+        im.px[o + 1] = g;
+        im.px[o + 2] = b;
+        im.px[o + 3] = a;
         o = o + 4;
     };
-    0
 };
 
 /** Independent snapshot of all pixels. */
@@ -135,14 +121,10 @@ def (im: Image) restore(source: Image, sx: long = 0, sy: long = 0, w: long = -1,
     };
 };
 
-def be32(d: [byte], p: long) -> long {
-    (d[p] << 24) | (d[p + 1] << 16) | (d[p + 2] << 8) | d[p + 3]
-};
-def be16(d: [byte], p: long) -> long { (d[p] << 8) | d[p + 1] };
-def le32(d: [byte], p: long) -> long {
-    d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (d[p + 3] << 24)
-};
-def le16(d: [byte], p: long) -> long { d[p] | (d[p + 1] << 8) };
+def be32(d: [byte], p: long) -> long { struct.be32(d, p) };
+def be16(d: [byte], p: long) -> long { struct.be16(d, p) };
+def le32(d: [byte], p: long) -> long { struct.le32(d, p) };
+def le16(d: [byte], p: long) -> long { struct.le16(d, p) };
 def sle32(d: [byte], p: long) -> long {
     let v = le32(d, p);
     if (v >= 2147483648) { v - 4294967296 } else { v }
@@ -224,8 +206,8 @@ def png_decode(d: [byte]) -> Image? {
     };
     if (!seen || idat.length == 0 || !sized(w, h)) { return none; };
     let okd = (ct == 0 && (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16))
-        || (ct == 3 && (depth == 1 || depth == 2 || depth == 4 || depth == 8))
-        || ((ct == 2 || ct == 4 || ct == 6) && (depth == 8 || depth == 16));
+    || (ct == 3 && (depth == 1 || depth == 2 || depth == 4 || depth == 8))
+    || ((ct == 2 || ct == 4 || ct == 6) && (depth == 8 || depth == 16));
     if (!okd) { return none; };
     if (ct == 3 && (pal.length == 0 || pal.length % 3 != 0 || pal.length > 768)) { return none; };
     let ch = png_channels(ct);
@@ -250,11 +232,14 @@ def png_decode(d: [byte]) -> Image? {
         if (pw > 0 && ph > 0) { total = total + ph * (1 + (pw * bits + 7) / 8); };
         k = k + 1;
     };
-    let rawo = zlib.decompress(idat, total);
+    let rawo: [byte]? = match zlib.decompress(idat, total) {
+        { value: v } => some(v),
+        { error: _ } => none,
+    };
     if (rawo == none) { return none; };
     let raw = rawo!;
     if (raw.length != total) { return none; };
-    let out = new_image(w, h);
+    let out = create(w, h);
     let off = 0;
     k = 0;
     while (k < np) {
@@ -571,7 +556,7 @@ def bmp_decode(d0: [byte]) -> Image? {
         comp = 0;
     };
     if (dataoff + rb * h > d.length) { return none; };
-    let out = new_image(w, h);
+    let out = create(w, h);
     let anya = false;
     let y = 0;
     while (y < h) {
@@ -733,7 +718,7 @@ def pnm_decode(d: [byte]) -> Image? {
     let ascii = kind <= 3;
     if (!ascii) { c.p = c.p + 1; };
     let ch = if (kind == 3 || kind == 6) { 3 } else { 1 };
-    let out = new_image(w, h);
+    let out = create(w, h);
     let wide = maxv > 255;
     let rowbits = (w + 7) / 8;
     let y = 0;
@@ -795,7 +780,6 @@ def (im: Image) encode_ppm() -> [byte] {
     out
 };
 
-
 // ── GIF ─────────────────────────────────────────────────────────────────
 
 /** The first frame of a GIF, drawn on the logical screen: pixels the frame does
@@ -854,7 +838,7 @@ def gif_decode(d: [byte]) -> Image? {
             };
             let idx = lzw(data, mincode, fw * fh);
             if (idx.length < fw * fh) { return none; };
-            let out = new_image(w, h);
+            let out = create(w, h);
             let inter = ff & 64 != 0;
             // row order of an interlaced frame: the source row for each output row
             let rowmap: [long] = [];
@@ -961,7 +945,6 @@ def lzw(data: [byte], mincode: long, want: long) -> [byte] {
     };
     out
 };
-
 
 // ── JPEG ────────────────────────────────────────────────────────────────
 
@@ -1507,7 +1490,7 @@ def jpeg_decode(d: [byte]) -> Image? {
         if (j.hmax % c.h != 0 || j.vmax % c.v != 0) { return none; };
         planes += upsample(pl, stride, c.cw, c.ch, j.hmax / c.h, j.vmax / c.v, j.w, j.h);
     };
-    let out = new_image(j.w, j.h);
+    let out = create(j.w, j.h);
     let rgb = comps.length == 3 && (adobe == 0 || (comps[0].id == 82 && comps[1].id == 71 && comps[2].id == 66));
     let n = j.w * j.h;
     let i = 0;
@@ -1557,41 +1540,51 @@ def format(d: [byte]) -> str {
 };
 
 /** Decodes an image file held in `d`, whatever its kind (see `format`). */
-def decode(d: [byte]) -> Image? {
+def decode(d: [byte]) -> Result<Image, Error> {
     let f = format(d);
-    if (f == "png") { png_decode(d) }
+    let out: Image? = if (f == "png") { png_decode(d) }
     else if (f == "bmp") { bmp_decode(d) }
     else if (f == "pnm") { pnm_decode(d) }
     else if (f == "gif") { gif_decode(d) }
     else if (f == "jpeg") { jpeg_decode(d) }
-    else { none }
+    else { none };
+    if let some(im) = out { { value: im } }
+    else if (f == "") { { error: { message: "unknown image format" } } }
+    else { { error: { message: "invalid " + f + " image" } } }
 };
 
 /** Reads and decodes the image file at `path`. */
-def load(path: str) -> Image? {
-    let b = io.bytes_option(fs.read(path));
-    if (b == none) { none } else { decode(b!) }
+def load(path: str) -> Result<Image, Error> {
+    match fs.read(path) {
+        { value: b } => decode(b),
+        { error: e } => { error: { message: "failed to read image: " + e.operation, io: some(e) } },
+    }
 };
 
 /** Writes `im` to `path` as PNG, BMP or PPM by the extension (".png", ".bmp",
-".ppm"); false for another extension or a failed write. */
-def save(path: str, im: Image) -> bool {
+".ppm"); returns an error for another extension or a failed write. */
+def save(path: str, im: Image) -> Error? {
     let p = path.lower();
-    if (p.ends_with(".png")) { io.succeeded(fs.write(path, im.encode_png())) }
-    else if (p.ends_with(".bmp")) { io.succeeded(fs.write(path, im.encode_bmp())) }
-    else if (p.ends_with(".ppm")) { io.succeeded(fs.write(path, im.encode_ppm())) }
-    else { false }
+    let encoded: [byte]? = if (p.ends_with(".png")) { some(im.encode_png()) }
+    else if (p.ends_with(".bmp")) { some(im.encode_bmp()) }
+    else if (p.ends_with(".ppm")) { some(im.encode_ppm()) }
+    else { none };
+    if (encoded == none) { return some({ message: "unsupported image format for " + path }); };
+    match fs.write(path, encoded!) {
+        { value: _ } => none,
+        { error: e } => some({ message: "failed to write image: " + e.operation, io: some(e) }),
+    }
 };
 
 // ── operations ──────────────────────────────────────────────────────────
 
 /** Write a PNG, BMP or PPM according to the extension. */
-def (im: Image) save(path: str) -> bool { save(path, im) };
+def (im: Image) save(path: str) -> Error? { save(path, im) };
 
 /** The `w` by `h` window of `im` whose top left is (`x`, `y`); parts outside
 `im` are transparent. */
 def (im: Image) crop(x: long, y: long, w: long, h: long) -> Image {
-    let out = new_image(w, h);
+    let out = create(w, h);
     let j = 0;
     while (j < h) {
         let i = 0;
@@ -1606,7 +1599,7 @@ def (im: Image) crop(x: long, y: long, w: long, h: long) -> Image {
 
 /** A mirror image, left to right. */
 def (im: Image) flip_h() -> Image {
-    let out = new_image(im.w, im.h);
+    let out = create(im.w, im.h);
     let y = 0;
     while (y < im.h) {
         let x = 0;
@@ -1618,7 +1611,7 @@ def (im: Image) flip_h() -> Image {
 
 /** A mirror image, top to bottom. */
 def (im: Image) flip_v() -> Image {
-    let out = new_image(im.w, im.h);
+    let out = create(im.w, im.h);
     let y = 0;
     while (y < im.h) {
         let x = 0;
@@ -1630,7 +1623,7 @@ def (im: Image) flip_v() -> Image {
 
 /** `im` scaled to `w` by `h`: bilinear when `smooth`, nearest pixel otherwise. */
 def (im: Image) resize(w: long, h: long, smooth: bool = true) -> Image {
-    let out = new_image(w, h);
+    let out = create(w, h);
     if (im.w == 0 || im.h == 0 || w <= 0 || h <= 0) { return out; };
     let y = 0;
     while (y < h) {
@@ -1676,7 +1669,7 @@ def (im: Image) resize(w: long, h: long, smooth: bool = true) -> Image {
 
 /** A grey copy: each pixel's red, green and blue become its luma (Rec. 601). */
 def (im: Image) to_gray() -> Image {
-    let out = new_image(im.w, im.h);
+    let out = create(im.w, im.h);
     let i = 0;
     let n = im.w * im.h * 4;
     while (i < n) {

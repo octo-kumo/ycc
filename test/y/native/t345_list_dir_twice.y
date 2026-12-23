@@ -3,22 +3,22 @@
 // earlier results, even if one fails.
 import fs;
 import io;
-let a = io.strings_option(fs.list_dir("."));
-let b = io.strings_option(fs.list_dir("."));
+let a = (if let { value: _v } = (fs.list_dir(".")) { some(_v) } else { none });
+let b = (if let { value: _v } = (fs.list_dir(".")) { some(_v) } else { none });
 let same = a == b;
 println(same);
-let c = io.strings_option(fs.list_dir("."));
+let c = (if let { value: _v } = (fs.list_dir(".")) { some(_v) } else { none });
 println(a == c);
 // A failed directory open does not affect the next successful listing.
-println(io.strings_option(fs.list_dir("no such directory here")) == none);
-let d = io.strings_option(fs.list_dir("."));
+println((if let { value: _v } = (fs.list_dir("no such directory here")) { some(_v) } else { none }) == none);
+let d = (if let { value: _v } = (fs.list_dir(".")) { some(_v) } else { none });
 println(d != none);
 
 // Inspect the contents rather than just counting entries. Threads reading
 // different directories must never see each other's names.
 def check_names(dir: str, expected: [str]) -> long {
     for i in 0..16 {
-        let got = io.strings_option(fs.list_dir(dir));
+        let got = (if let { value: _v } = (fs.list_dir(dir)) { some(_v) } else { none });
         if (got == none || got! != expected) { return 0; };
     };
     1

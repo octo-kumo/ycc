@@ -40,7 +40,7 @@ let tov_root_ov = "";
 let tov_root_ov_path = "";
 
 def source_path(path: str) -> str {
-    norm_path(if (path[:1] == "/") { path } else { io.text_option(env.cwd())! + "/" + path })
+    norm_path(if (path[:1] == "/") { path } else { (match (env.cwd()) { { value: v } => some(v), { error: _ } => none })! + "/" + path })
 };
 
 def set_source_overlay(path: str, text: str) {
@@ -57,7 +57,7 @@ def source_read(path: str) -> str? {
         some(res_overlay_text)
     } else if (len(editor_sources) > 0 && source_path(path) in editor_sources) {
         editor_sources[source_path(path)]
-    } else { io.text_option(fs.read_text(path)) }
+    } else { (match (fs.read_text(path)) { { value: v } => some(v), { error: _ } => none }) }
 };
 // ── native import resolution ───────────────────────────────────────────
 

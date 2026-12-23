@@ -8,11 +8,11 @@ import fmt from "../../../y/lsp/fmt.y";
 import process;
 let scratch = "";
 match process.capture(process.command("mktemp", ["-d", "-t", "y-lsp-meta.XXXXXXXX"]), []) {
-    process.Captured ok => {
-        if (ok.value.status.code != 0) { exit(1); };
-        scratch = from_bytes(ok.value.stdout).trim();
+    { value: ok } => {
+        if (ok.status.code != 0) { exit(1); };
+        scratch = from_bytes(ok.stdout).trim();
     },
-    process.CaptureFailed => { exit(1); }
+    { error: _ } => { exit(1); }
 };
 let meta_src = "#{\n    import schema from \"./schema.y\";\n    \"const ANSWER = \" + schema.VALUE as str + \"; print(ANSWER);\"\n}#\n";
 fs.write_text(scratch + "/schema.y", "const VALUE = 42;\nexport { VALUE };\n");
@@ -40,7 +40,7 @@ foreach (finding in findings) {
     if (finding.file == mod_path && finding.line == 2 && finding.msg.contains("str")) { own_error = true; };
 };
 println("unsaved edit uses module coordinates: " + own_error as str);
-println("disk source untouched: " + (io.text_option(fs.read_text(mod_path))! == mod_src) as str);
+println("disk source untouched: " + ((if let { value: _v } = (fs.read_text(mod_path)) { some(_v) } else { none })! == mod_src) as str);
 println("overlay cleared: " + (len(diag.diagnose(mod_src, scratch + "/modules", mod_path, "", 0)) == 0) as str);
 let prepared = diag.xref_for(mod_src, scratch + "/modules", mod_path, "");
 let mapped = false;
@@ -54,6 +54,6 @@ println("unrelated file checks independently: " + (len(diag.diagnose("print(1);"
 fs.remove_all(scratch);
 
 foreach (compiler_file in ["src/y/asm.y", "src/y/array_lower.y"]) {
-    let compiler_src = io.text_option(fs.read_text(compiler_file))!;
+    let compiler_src = (if let { value: _v } = (fs.read_text(compiler_file)) { some(_v) } else { none })!;
     println(compiler_file + " diagnostics: " + len(diag.diagnose(compiler_src, "src/y", compiler_file, "", 0)) as str);
 };

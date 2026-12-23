@@ -22,6 +22,13 @@ import fs;
 import io;
 import struct;
 
+export {
+    Error, Cert, parse_cert, names_host, pem_certs, verify_chain,
+    verify_chain_with, anchors_pem, system_roots, verify_signed, name_matches
+};
+
+type Error = { message: str };
+
 // ── DER (X.690) ──────────────────────────────────────────────────────────
 
 // An element of b: its tag byte, where it starts, where its contents start
@@ -67,11 +74,6 @@ def element(b: [byte], e: Tlv) -> [byte] { b[e.start:e.end] };
 
 // ── base64 and PEM ───────────────────────────────────────────────────────
 
-// The decoder lives in std/struct.y, with the encoder beside it: base64 is a
-// byte utility, not a certificate one. This stays as a name because it is
-// exported and PEM is what people reach it through.
-def b64_decode(s: str) -> [byte] { struct.b64_decode(s) };
-
 // The DER of every CERTIFICATE block in PEM text.
 def pem_certs(text: str) -> [[byte]] {
     let out: [[byte]] = [];
@@ -82,7 +84,7 @@ def pem_certs(text: str) -> [[byte]] {
         let rest = text[p + len(begin):len(text)];
         let q = index_of(rest, end);
         if (q < 0) { return out; };
-        out += [b64_decode(rest[0:q])];
+        out += [struct.b64_decode(rest[0:q])];
         let after = rest[q + len(end):len(rest)];
         text = after;
         p = index_of(text, begin);
@@ -273,31 +275,37 @@ def read_exts(b: [byte], e: Tlv) -> Ext {
     x
 };
 
-// The certificate whose DER is b; ok false when it is malformed.
-def parse_cert(b: [byte]) -> Cert {
+// The certificate whose DER is b, or an Error when it is malformed.
+def parse_cert(b: [byte]) -> Result<Cert, Error> {
     let top = tlv(b, 0, len(b));
-    if (top.tag != 0x30) { return bad_cert(b); };
+    if (top.tag != 0x30) { return { error: { message: "malformed certificate" } }; };
     let parts = kids(b, top);
-    if (len(parts) != 3 || parts[0].tag != 0x30 || parts[1].tag != 0x30 || parts[2].tag != 0x03) { return bad_cert(b); };
+    if (len(parts) != 3 || parts[0].tag != 0x30 || parts[1].tag != 0x30 || parts[2].tag != 0x03) {
+        return { error: { message: "malformed certificate" } };
+    };
     let sa = kids(b, parts[1]);
     let sigbits = content(b, parts[2]);
-    if (len(sa) < 1 || sa[0].tag != 0x06 || len(sigbits) < 1 || sigbits[0] != 0) { return bad_cert(b); };
+    if (len(sa) < 1 || sa[0].tag != 0x06 || len(sigbits) < 1 || sigbits[0] != 0) {
+        return { error: { message: "malformed certificate" } };
+    };
     let t = kids(b, parts[0]);
     let i = 0;
     if (len(t) > 0 && t[0].tag == 0xa0) { i = 1; };
-    if (len(t) < i + 6) { return bad_cert(b); };
+    if (len(t) < i + 6) { return { error: { message: "malformed certificate" } }; };
     let validity = kids(b, t[i + 3]);
-    if (len(validity) != 2) { return bad_cert(b); };
+    if (len(validity) != 2) { return { error: { message: "malformed certificate" } }; };
     let spki = kids(b, t[i + 5]);
-    if (len(spki) != 2 || spki[1].tag != 0x03) { return bad_cert(b); };
+    if (len(spki) != 2 || spki[1].tag != 0x03) { return { error: { message: "malformed certificate" } }; };
     let ka = kids(b, spki[0]);
-    if (len(ka) < 1 || ka[0].tag != 0x06) { return bad_cert(b); };
+    if (len(ka) < 1 || ka[0].tag != 0x06) { return { error: { message: "malformed certificate" } }; };
     let curve = "";
     if (len(ka) > 1 && ka[1].tag == 0x06) { curve = crypto.hex(content(b, ka[1])); };
     let keybits = content(b, spki[1]);
-    if (len(keybits) < 1) { return bad_cert(b); };
+    if (len(keybits) < 1) { return { error: { message: "malformed certificate" } }; };
     // the algorithm inside the signed part is the one it is signed with
-    if (!crypto.bytes_eq(element(b, t[i + 1]), element(b, parts[1]))) { return bad_cert(b); };
+    if (!crypto.bytes_eq(element(b, t[i + 1]), element(b, parts[1]))) {
+        return { error: { message: "malformed certificate" } };
+    };
     let ext = no_ext();
     for j in i + 6..len(t) {
         if (t[j].tag == 0xa3) { ext = read_exts(b, t[j]); };
@@ -310,13 +318,13 @@ def parse_cert(b: [byte]) -> Cert {
         // 5280 4.2.1.6).
         else if (n.tag == 0x87) { ips += n.value; };
     };
-    {
-        ok: true, der: b, tbs: element(b, parts[0]), sig_alg: crypto.hex(content(b, sa[0])),
-        sig: sigbits[1:len(sigbits)], issuer: element(b, t[i + 2]), subject: element(b, t[i + 4]),
-        not_before: asn1_time(b, validity[0]), not_after: asn1_time(b, validity[1]),
-        key_alg: crypto.hex(content(b, ka[0])), key_curve: curve, key: keybits[1:len(keybits)],
-        is_ca: ext.ca, dns: dns, ips: ips, ext: ext
-    }
+    { value: {
+            ok: true, der: b, tbs: element(b, parts[0]), sig_alg: crypto.hex(content(b, sa[0])),
+            sig: sigbits[1:len(sigbits)], issuer: element(b, t[i + 2]), subject: element(b, t[i + 4]),
+            not_before: asn1_time(b, validity[0]), not_after: asn1_time(b, validity[1]),
+            key_alg: crypto.hex(content(b, ka[0])), key_curve: curve, key: keybits[1:len(keybits)],
+            is_ca: ext.ca, dns: dns, ips: ips, ext: ext
+        } }
 };
 
 // ── signatures ───────────────────────────────────────────────────────────
@@ -395,9 +403,10 @@ def signed_by(c: Cert, by: Cert) -> bool {
 // (0x0804) or _sha384 (0x0805), ecdsa_secp256r1_sha256 (0x0403) or
 // ecdsa_secp384r1_sha384 (0x0503).
 def verify_signed(leaf: [byte], scheme: long, data: [byte], sig: [byte]) -> bool {
-    let c = parse_cert(leaf);
-    if (!c.ok) { false }
-    else if (scheme == 0x0804) { c.key_alg == OID_RSA && key_verifies(c, crypto.sha256(data), sig, true) }
+    let co: Cert? = match parse_cert(leaf) { { value: v } => some(v), { error: _ } => none };
+    if (co == none) { return false; };
+    let c = co!;
+    if (scheme == 0x0804) { c.key_alg == OID_RSA && key_verifies(c, crypto.sha256(data), sig, true) }
     else if (scheme == 0x0805) { c.key_alg == OID_RSA && key_verifies(c, crypto.sha384(data), sig, true) }
     else if (scheme == 0x0403) { c.key_curve == OID_P256 && key_verifies(c, crypto.sha256(data), sig, false) }
     else if (scheme == 0x0503) { c.key_curve == OID_P384 && key_verifies(c, crypto.sha384(data), sig, false) }
@@ -417,7 +426,7 @@ def system_roots() -> [Cert] {
             "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"];
         foreach (p in paths) {
             if (len(roots) == 0) {
-                let text = io.text_option(fs.read_text(p));
+                let text = match fs.read_text(p) { { value: v } => some(v), { error: _ } => none };
                 // kept for the process: outside any open region
                 if (text != none) { heap { roots = anchors_pem(text !); } };
             };
@@ -430,8 +439,7 @@ def system_roots() -> [Cert] {
 def anchors_pem(text: str) -> [Cert] {
     let out: [Cert] = [];
     foreach (der in pem_certs(text)) {
-        let c = parse_cert(der);
-        if (c.ok) { out += c; };
+        if let { value: c } = parse_cert(der) { out += c; };
     };
     out
 };
@@ -483,7 +491,7 @@ def ipv4_bytes(host: str) -> [byte]? {
     if (!ok || digits == 0 || len(out) != 3) { none } else { out += v as byte; some(out) }
 };
 
-def names_host(c: Cert, host: str) -> bool {
+def (c: Cert) names_host(host: str) -> bool {
     let ok = false;
     foreach (d in c.dns) {
         if (name_matches(d, host)) { ok = true; };
@@ -634,33 +642,34 @@ def path_from(s: Search, path: [Cert]) -> str {
     if (s.why != "") { s.why } else { "certificate signed by an unknown authority" }
 };
 
-// "" when chain (DER, the server's certificate first) is good for host at
-// time now (Unix seconds) with these trust anchors; else why it is not.
-def verify_chain_with(chain: [[byte]], host: str, now: long, anchors: [Cert]) -> str {
-    if (len(chain) == 0) { return "no certificate"; };
-    let leaf = parse_cert(chain[0]);
-    if (!leaf.ok) { return "malformed certificate"; };
-    if (!in_period(leaf, now)) { return "certificate has expired or is not yet valid"; };
-    if (!names_host(leaf, host)) { return "certificate is not valid for " + host; };
-    if (leaf.ext.refused != "") { return "certificate has a critical or malformed extension that is not supported"; };
+// none when chain (DER, the server's certificate first) is good for host at
+// time now (Unix seconds) with these trust anchors; else some(Error).
+def verify_chain_with(chain: [[byte]], host: str, now: long, anchors: [Cert]) -> Error? {
+    if (len(chain) == 0) { return some({ message: "no certificate" }); };
+    let leafo: Cert? = match parse_cert(chain[0]) { { value: v } => some(v), { error: e } => none };
+    if (leafo == none) { return some({ message: "malformed certificate" }); };
+    let leaf = leafo!;
+    if (!in_period(leaf, now)) { return some({ message: "certificate has expired or is not yet valid" }); };
+    if (!leaf.names_host(host)) { return some({ message: "certificate is not valid for " + host }); };
+    if (leaf.ext.refused != "") { return some({ message: "certificate has a critical or malformed extension that is not supported" }); };
     // digitalSignature, keyEncipherment or keyAgreement
-    if (!leaf.ext.server || (leaf.ext.usage >= 0 && (leaf.ext.usage & 0xa8) == 0)) { return "certificate is not for a TLS server"; };
+    if (!leaf.ext.server || (leaf.ext.usage >= 0 && (leaf.ext.usage & 0xa8) == 0)) {
+        return some({ message: "certificate is not for a TLS server" });
+    };
     foreach (a in anchors) {
-        if (crypto.bytes_eq(a.der, leaf.der)) { return ""; };
+        if (crypto.bytes_eq(a.der, leaf.der)) { return none; };
     };
     let pool: [Cert] = [];
     let i = 1;
     while (i < len(chain)) {
-        let c = parse_cert(chain[i]);
-        if (c.ok) { pool += c; };
+        if let { value: c } = parse_cert(chain[i]) { pool += c; };
         i = i + 1;
     };
-    path_from({ pool: pool, anchors: anchors, now: now, checks: 0, why: "" }, [leaf])
+    let why = path_from({ pool: pool, anchors: anchors, now: now, checks: 0, why: "" }, [leaf]);
+    if (why == "") { none } else { some({ message: why }) }
 };
 
 // verify_chain_with the system's trust anchors.
-def verify_chain(chain: [[byte]], host: str, now: long) -> str {
+def verify_chain(chain: [[byte]], host: str, now: long) -> Error? {
     verify_chain_with(chain, host, now, system_roots())
 };
-
-export { Cert, parse_cert, names_host, pem_certs, b64_decode, verify_chain, verify_chain_with, anchors_pem, system_roots, verify_signed, name_matches, days_from_civil };

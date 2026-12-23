@@ -256,13 +256,13 @@ def mgw_run(av: [str]) -> RunRes {
         syscall(hostos.nr(MGW_FCNTL), pp.wfd, MGW_F_SETFD, MGW_FD_CLOEXEC);
         let img = meta_compile_gen();
         let rr = meta.run_image(img, av, [], true);
-        let sent = io.succeeded(fs.write_all(fs.from_fd(pp.wfd), mgw_encode(rr)));
+        let sent = (match (fs.write_all(fs.from_fd(pp.wfd), mgw_encode(rr))) { { value: _ } => true, { error: _ } => false });
         syscall(hostos.nr(MGW_CLOSE), pp.wfd);
         exit(if (sent) { 0 } else { 1 });
     };
     syscall(hostos.nr(MGW_CLOSE), pp.wfd);
     if (pid < 0) { meta.mg_report("cannot fork the meta generator"); };
-    let raw = io.bytes_option(fs.read_all(fs.from_fd(pp.rfd)));
+    let raw = (match (fs.read_all(fs.from_fd(pp.rfd))) { { value: v } => some(v), { error: _ } => none });
     syscall(hostos.nr(MGW_CLOSE), pp.rfd);
     let st = wait_pid(pid);
     if (st != 0 || raw == none || len(raw!) < 40) {
@@ -449,7 +449,7 @@ def kernel_is_std_path(full: str, name: str) -> bool {
 
 def kernel_std_denied() -> [str] {
     ["fs", "net", "process", "prelude", "crypto", "x509", "tls", "http", "tui",
-        "args", "random", "test", "img", "draw", "audio", "ipc", "snd", "gui", "ui", "env", "http_server", "bigint"]
+        "args", "random", "test", "img", "draw", "audio", "ui", "env", "bigint"]
 };
 
 // Why, for the diagnostic.  One line each, because "not available in kernel
@@ -471,9 +471,7 @@ def kernel_std_why(name: str) -> str {
     else if (name == "img") { "it loads and saves files through fs" }
     else if (name == "draw") { "it draws on images from img, which imports fs" }
     else if (name == "audio") { "it loads and saves files through fs" }
-    else if (name == "ipc") { "it is raw socket syscalls" }
-    else if (name == "snd") { "it talks to the desktop audio server over a socket" }
-    else if (name == "gui" || name == "ui") { "it is a window on a desktop (user32, or the X server's socket)" }
+    else if (name == "ui") { "it is a window on a desktop (user32, or the X server's socket)" }
     else { "it uses the OS" }
 };
 
@@ -840,7 +838,7 @@ def embed_decl(trimmed: str, base_dir: str) -> str {
     let path = path_part[1:len(path_part) - 1];
     let full = norm_path(base_dir + "/" + path);
     if (path[:1] == "/") { full = norm_path(path); }
-    let data = io.text_option(fs.read_text(full));
+    let data = (match (fs.read_text(full)) { { value: v } => some(v), { error: _ } => none });
     if (data == none) {
         eprint("error: cannot embed '" + path + "' (resolved to '" + full + "')\n");
         exit(1);
@@ -949,9 +947,13 @@ def fn_label_of(uid: long, name: str) -> str {
     if (len(base) > 0) {
         base
     } else {
-        let key = parser.method_key(name);
-        let word = parser.operator_word(key);
-        arch.arch_fn_label(uid, if (key == "") { name } else if (word != "") { "op_" + word } else { key })
+        let ckey = parser.ctor_key(name);
+        if (ckey != "") { arch.arch_fn_label(uid, "ctor_" + ckey) }
+        else {
+            let key = parser.method_key(name);
+            let word = parser.operator_word(key);
+            arch.arch_fn_label(uid, if (key == "") { name } else if (word != "") { "op_" + word } else { key })
+        }
     }
 };
 
@@ -1055,13 +1057,15 @@ type FuncCtx = {
     loop_names: [str], loop_brks: [long], loop_conts: [long],
     defer_label_delta: long, deferred: [Node], rg_kinds: [long], rg_offs: [long], rg_loops: [long],
     index_bounds: [IndexBound], frame_candidates: {str => bool}, frame_bytes: long,
-    box_set: {str => bool}, app_set: {str => bool}
+    box_set: {str => bool}, app_set: {str => bool},
+    catch_lbls: [long], catch_offs: [long], catch_marks: [long], catch_errs: [Type]
 };
 
 def func_context() -> FuncCtx {
     { frame_max: 0, brk_label: -1, cont_label: -1, loop_names: [], loop_brks: [], loop_conts: [],
         defer_label_delta: 0, deferred: [], rg_kinds: [], rg_offs: [], rg_loops: [],
-        index_bounds: [], frame_candidates: {}, frame_bytes: 0, box_set: {}, app_set: {} }
+        index_bounds: [], frame_candidates: {}, frame_bytes: 0, box_set: {}, app_set: {},
+        catch_lbls: [], catch_offs: [], catch_marks: [], catch_errs: [] }
 }
 
 type UnitCtx = {
@@ -1185,7 +1189,7 @@ def push_fold(ir: [long]) -> [long] {
         };
         at = next;
     };
-    while (len(ir) > wp) { ir.pop(); };
+    while (len(ir) > wp) { ir.remove(len(ir) - 1); };
     ir
 };
 
@@ -1259,7 +1263,7 @@ def oob_fold(ir: [long]) -> bool {
     let start = pos[k + 2];
     let jsp = pos[k + 1];
     let tail = ir[start:len(ir)];
-    while (len(ir) > start) { ir.pop(); };
+    while (len(ir) > start) { ir.remove(len(ir) - 1); };
     let at = 0;
     while (at < len(tail)) {
         if (start + at != start && start + at != jsp) {
@@ -1346,7 +1350,7 @@ def pop_fold(ir: [long]) -> bool {
     if (k == 0) { return false; };
     let start = pos[k + 1];
     let tail = ir[start:len(ir)];
-    while (len(ir) > start) { ir.pop(); };
+    while (len(ir) > start) { ir.remove(len(ir) - 1); };
     let at = w;
     while (at < len(tail)) {
         if (start + at != m) {
@@ -1647,6 +1651,12 @@ def lowered_type(st: EmitSt, node: Node) -> Type {
         for i in 0..len(r.keys) { fields += { name: r.keys[i], opt: false, typ: infer(st, r.vals[i]) } }
         return { k: K.trec, fields }
     }
+    if k == K.trycatch {
+        let tc = node as TryCatch;
+        if tc.block { return normtype({ k: K.tvoid }) }
+        let src = types.try_parts_any(infer(st, tc.body));
+        return if src.err.k != K.tnone { src.ok } else { types.t_unk() }
+    }
     if k == K.dot {
         let d = node as Dot;
         let t = infer(st, d.obj);
@@ -1661,11 +1671,11 @@ def lowered_type(st: EmitSt, node: Node) -> Type {
 def infer_arr_method(st: EmitSt, node: Call, key: str, at: Type) -> Type {
     let elem = arr_elem_type(at);
     let args: [Node] = node.args;
-    if (key == "pop" || key == "shift") { elem }
+    if (key == "pop" || key == "shift" || key == "deq" || key == "peek") { normtype({ k: K.topt, of: elem }) }
     else if (key == "remove") {
         if (len(args) == 2) { normtype({ k: K.tarr, of: elem }) } else { elem }
     }
-    else if (key == "push" || key == "unshift") { normtype({ k: K.tlong }) }
+    else if (key == "push" || key == "enq" || key == "unshift") { normtype({ k: K.tlong }) }
     else if (key == "insert") { normtype({ k: K.tvoid }) }
     else if (key == "flat") { normtype({ k: K.tarr, of: arr_elem_type(elem) }) }
     else if (key == "index") { normtype({ k: K.tlong }) }
@@ -1701,6 +1711,8 @@ def lowered_call(st: EmitSt, node: Call) -> Type {
         let rt = infer(st, dot.obj);
         if (rt.k == K.tstr) { return types.str_method(dot.key).ret; };
         if (rt.k == K.tarr || rt.k == K.tarrfix) { return infer_arr_method(st, node, dot.key, rt); };
+        if (rt.k == K.tmap && dot.key in ["get", "put", "remove", "has", "clear", "len", "is_empty"]) { return infer_map_method(st, node, dot.key, rt); };
+        if (rt.k == K.tset && dot.key in ["add", "remove", "has", "clear", "len", "is_empty", "to_array", "union", "intersect", "diff", "subset"]) { return infer_set_method(st, node, dot.key, rt); };
     };
     infer_func_ret(infer(st, callee))
 };
@@ -1715,6 +1727,33 @@ def infer_option(st: EmitSt, node: Call, name: str) -> Type {
     type_node({k: K.topt, of: t})
 };
 
+def infer_map_method(st: EmitSt, node: Call, key: str, mt: Type) -> Type {
+    let mm = unfold(mt) as TMap;
+    if (key == "get" || key == "remove") { return normtype({ k: K.topt, of: mm.of }); };
+    if (key == "has" || key == "is_empty") { return normtype({ k: K.tbool }); };
+    if (key == "len") { return normtype({ k: K.tlong }); };
+    normtype({ k: K.tvoid })
+};
+
+def infer_set_method(st: EmitSt, node: Call, key: str, styp: Type) -> Type {
+    if (key == "len") { return normtype({ k: K.tlong }); };
+    if (key == "clear") { return normtype({ k: K.tvoid }); };
+    if (key == "to_array") { return normtype({ k: K.tarr, of: set_elem_of(styp) }); };
+    if (key == "union" || key == "intersect" || key == "diff") { return styp; };
+    normtype({ k: K.tbool })
+};
+
+def infer_set_part(st: EmitSt, node: Call, name: str) -> Type {
+    let t = infer(st, node.args[0]);
+    let element = type_node({ k: K.tunk });
+    if (t.k == K.tset) {
+        element = set_elem_of(t);
+        if (name == "set$zidx") { element = type_node({ k: K.tlong }); };
+        if (name == "set$dead") { element = type_node({ k: K.tbyte }); };
+    };
+    type_node({ k: K.tarr, of: element })
+};
+
 def infer_map_part(st: EmitSt, node: Call, name: str) -> Type {
     let t = infer(st, node.args[0]);
     let element = type_node({k: K.tunk});
@@ -1724,6 +1763,7 @@ def infer_map_part(st: EmitSt, node: Call, name: str) -> Type {
         if (name == "keys" || name == "map$keys") { element = map.key; };
         if (name == "map$boxes") { element = type_node({k: K.topt, of: element}); };
         if (name == "map$zidx") { element = type_node({k: K.tlong}); };
+        if (name == "map$dead") { element = type_node({k: K.tbyte}); };
     } else if (name != "keys") { return element; };
     type_node({k: K.tarr, of: element})
 };
@@ -1769,7 +1809,8 @@ def scan_visit(node: Node, names: [str], defs: [FnDef], mode: long, deep: bool) 
         if (k == K.decl) { let decl = node as Decl; names += decl.name; }
         else if (k == K.func) { let func = node as Func; fv_bind_params(func.params, names); }
         else if (k == K.kw_foreach) { let loop = node as Foreach; names += loop.name; }
-        else if (k == K.forrange) { let loop = node as ForRange; names += loop.name; };
+        else if (k == K.forrange) { let loop = node as ForRange; names += loop.name; }
+        else if (k == K.trycatch) { let tc = node as TryCatch; names += tc.name; };
     } else if (mode == SCAN_WRITES) {
         // A call can shrink the array through any alias. The same holds
         // for raw stores and user-defined conversions.
@@ -2378,6 +2419,8 @@ def gen_stmt(st: EmitSt, node: Node) -> EmitSt {
         } else {
             gen_opassign(st, assign, true)
         }
+    } else if (node.k == K.call && is_arr_opt_call(st, node)) {
+        gen_arr_opt_method(st, node as Call, "drop")
     } else {
         gen(st, node)
     }
@@ -2728,20 +2771,172 @@ def gen_indirect(st: EmitSt, node: Call, callee: Node) -> EmitSt {
     emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RSP, 64, 0, 0, 0, 0)
 };
 
-// Both Result variants have a single slot and no common fields. The Err
-// descriptor and layout are unchanged even when the outer Ok type differs.
-def gen_try(st: EmitSt) -> EmitSt {
-    let ok = next_loc(st);
-    let dr = ty_desc(st, types.try_parts(cur_fn_ret(st)).err);
+// Wrap the value in %rax inside `{ error: %rax }` with descriptor for `err_rec`.
+def gen_wrap_err_rax(st: EmitSt, err_rec: Type) -> EmitSt {
+    let dr = ty_desc(st, err_rec);
     st = dr.st;
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, -8, -1, insn.R_RCX, 64);
-    st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
-    st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_JNE_L, ok, 0, 0, 0, 0, 0, 0);
-    st = gen_rg_leave_to(st, -1);
-    st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = reserve_object(st, 24, false);
+    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RCX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RAX, 64);
+    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RCX, -1, 1, 0, -1);
+    st = emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RCX, -1, 1, 8, -1);
+    emit_insn(st, insn.F_LEA_D_R, insn.R_RCX, -1, 1, 8, -1, insn.R_RAX, 64)
+};
+
+// Both Result variants have a single slot and no common fields. The Err
+// descriptor check uses the callee's error variant; when widening into an
+// outer union or jumping to a `try { ... } catch { ... }` block, extract and
+// widen the payload before unwinding.
+def gen_try(st: EmitSt, src_t: Type) -> EmitSt {
+    let src = types.try_parts_any(src_t);
+    let ok = next_loc(st);
+    let in_catch = len(st.fn.catch_lbls) > 0;
+    let dst = types.try_parts_any(cur_fn_ret(st));
+    if (src.is_opt) {
+        st = emit_jz(st, ok);
+        st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64);
+    } else {
+        let dr = ty_desc(st, src.err);
+        st = dr.st;
+        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, -8, -1, insn.R_RCX, 64);
+        st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
+        st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_JNE_L, ok, 0, 0, 0, 0, 0, 0);
+        if (!in_catch && !dst.is_opt && types.teq(src.err, dst.err)) {
+            st = gen_rg_leave_to(st, -1);
+            st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
+            st = emit_label(st, ok);
+            return gen_slot_move(st, 0, false);
+        };
+        st = gen_slot_move(st, 0, false);
+    };
+    if (in_catch) {
+        let top = len(st.fn.catch_lbls) - 1;
+        let dst_p = st.fn.catch_errs[top];
+        if (dst_p.k == K.tunion && !types.teq(src.err_payload, dst_p)) {
+            st = gen_convert(st, src.err_payload, dst_p, false);
+        };
+        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, st.fn.catch_offs[top], -1);
+        st = gen_unwind(st, st.fn.catch_marks[top]);
+        st = emit_insn(st, insn.F_JMP_L, st.fn.catch_lbls[top], 0, 0, 0, 0, 0, 0);
+    } else {
+        if (dst.err_payload.k == K.tunion && !types.teq(src.err_payload, dst.err_payload)) {
+            st = gen_convert(st, src.err_payload, dst.err_payload, false);
+        };
+        st = if (dst.is_opt) { gen_box_rax(st) } else { gen_wrap_err_rax(st, dst.err) };
+        st = gen_rg_leave_to(st, -1);
+        st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
+    };
     st = emit_label(st, ok);
-    gen_slot_move(st, 0, false)
+    if (src.is_opt) { emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0) }
+    else { gen_slot_move(st, 0, false) }
+};
+
+def collect_catch_emit_types(n: Node, out: [Type]) -> bool {
+    if (n.k == K.kw_if) {
+        let b = n as If;
+        if (b.cond.k == K.rectest) {
+            let rt = b.cond as Narrow;
+            if (rt.typ.k == K.tunion) {
+                for m in types.union_parts(rt.typ) { out += m; };
+            } else {
+                out += rt.typ;
+            };
+        } else if (b.cond.k == K.bin && (b.cond as Bin).op == "||") {
+            collect_catch_emit_types((b.cond as Bin).l, out);
+            collect_catch_emit_types((b.cond as Bin).r, out);
+        };
+        return if (b.has_else) { collect_catch_emit_types(b.els, out) } else { false };
+    } else if (n.k == K.block) {
+        let stmts = (n as Block).stmts;
+        if (len(stmts) == 1) { return collect_catch_emit_types(stmts[0], out); };
+        return true;
+    };
+    true
+};
+
+def collect_body_try_errs(st: EmitSt, n: Node, out: [Type]) -> void {
+    if (n.k == K.trycatch && (n as TryCatch).block) { return; };
+    if (n.k == K.func) { return; };
+    if (n.k == K.un && (n as Un).op == "try") {
+        let src = types.try_parts_any(infer(st, (n as Un).e));
+        if (src.err.k != K.tnone) {
+            let p = src.err_payload;
+            if (!out.some((a) => types.teq(a, p))) { out += p; };
+        };
+    };
+    node_each_child(n, (c: Node) => collect_body_try_errs(st, c, out));
+};
+
+def gen_trycatch(st: EmitSt, tc: TryCatch) -> EmitSt {
+    if (!tc.block) {
+        let src = types.try_parts_any(infer(st, tc.body));
+        let lerr = next_loc(st);
+        let ldone = next_loc(st);
+        st = gen(st, tc.body);
+        if (src.is_opt) {
+            st = emit_insn(st, insn.F_TEST_R_R, insn.R_RAX, 64, insn.R_RAX, 64, 0, 0, 0);
+            st = emit_insn(st, insn.F_JNE_L, lerr, 0, 0, 0, 0, 0, 0);
+            st = emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0);
+            st = emit_insn(st, insn.F_JMP_L, ldone, 0, 0, 0, 0, 0, 0);
+            st = emit_label(st, lerr);
+            st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64);
+        } else {
+            let dr = ty_desc(st, src.err);
+            st = dr.st;
+            st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, -8, -1, insn.R_RCX, 64);
+            st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
+            st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
+            st = emit_insn(st, insn.F_JE_L, lerr, 0, 0, 0, 0, 0, 0);
+            st = gen_slot_move(st, 0, false);
+            st = emit_insn(st, insn.F_JMP_L, ldone, 0, 0, 0, 0, 0, 0);
+            st = emit_label(st, lerr);
+            st = gen_slot_move(st, 0, false);
+        };
+        let depth = st.slots;
+        let eoff = (depth + 1) * -8;
+        st = st_slots(st, depth + 1);
+        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, eoff, -1);
+        st = env_define(st, tc.name, SK.local, eoff, -1, "", src.err_payload);
+        st = gen(st, tc.handler);
+        st = st_slots(st, depth);
+        return emit_label(st, ldone);
+    };
+    let ts: [Type] = [];
+    let has_wild = collect_catch_emit_types(tc.handler, ts);
+    if (has_wild) {
+        let seen: [Type] = [];
+        collect_body_try_errs(st, tc.body, seen);
+        for c in seen {
+            if (!ts.some((a) => types.teq(a, c))) { ts += c; };
+        };
+    };
+    let catch_err: Type = if (len(ts) == 1) { ts[0] }
+        else if (len(ts) > 1) { normtype({ k: K.tunion, ts: ts }) }
+        else { types.t_unk() };
+    let depth = st.slots;
+    let eoff = (depth + 1) * -8;
+    st = st_slots(st, depth + 1);
+    let lcatch = next_loc(st);
+    let ldone = next_loc(st);
+    let mark = len(st.fn.rg_kinds);
+    st.fn.catch_lbls += lcatch;
+    st.fn.catch_offs += eoff;
+    st.fn.catch_marks += mark;
+    st.fn.catch_errs += catch_err;
+    st = gen_stmt(st, tc.body);
+    st.fn.catch_lbls.remove(len(st.fn.catch_lbls) - 1);
+    st.fn.catch_offs.remove(len(st.fn.catch_offs) - 1);
+    st.fn.catch_marks.remove(len(st.fn.catch_marks) - 1);
+    st.fn.catch_errs.remove(len(st.fn.catch_errs) - 1);
+    st = emit_insn(st, insn.F_JMP_L, ldone, 0, 0, 0, 0, 0, 0);
+    st = emit_label(st, lcatch);
+    st = env_define(st, tc.name, SK.local, eoff, -1, "", catch_err);
+    st = gen_stmt(st, tc.handler);
+    st = st_slots(st, depth);
+    emit_label(st, ldone)
 };
 
 // mk_call folds variadic print into concatenated casts. Save its original
@@ -2821,7 +3016,7 @@ def gen_un(st: EmitSt, node: Un) -> EmitSt {
         st.fn.rg_loops += len(st.fn.loop_brks);
         return st;
     };
-    if (node.op == "try") { return gen_try(gen(st, node.e)); };
+    if (node.op == "try") { let et = infer(st, node.e); return gen_try(gen(st, node.e), et); };
     let ut = infer(st, node.e);
     st = gen(st, node.e);
     if (node.op == "-") {
@@ -2977,6 +3172,14 @@ def gen_bin(st: EmitSt, node: Bin) -> EmitSt {
         if (op == "==") { gen_map_get(st, node.l as Index, "none") } else { gen_map_get(st, node.l as Index, "has") }
     } else if (op == "in") {
         gen_in(st, node)
+    } else if ((op == "|" || op == "&" || op == "-") && unfold(infer(st, node.l)).k == K.tset) {
+        let sop = op == "|" ? "union" : op == "&" ? "intersect" : "diff";
+        gen_set_algebra(st, node.l, node.r, infer(st, node.l), sop, node.line, node.col)
+    } else if (op == "==" && unfold(infer(st, node.l)).k == K.tset) {
+        gen_set_algebra(st, node.l, node.r, infer(st, node.l), "eq", node.line, node.col)
+    } else if (op == "!=" && unfold(infer(st, node.l)).k == K.tset) {
+        st = gen_set_algebra(st, node.l, node.r, infer(st, node.l), "eq", node.line, node.col);
+        emit_insn(st, insn.F_XOR_I_R, 1, insn.R_RAX, 64, 0, 0, 0, 0)
     } else if ((op == "==" || op == "!=") && is_none_id(node.l) && is_map_read(st, node.r)) {
         if (op == "==") { gen_map_get(st, node.r as Index, "none") } else { gen_map_get(st, node.r as Index, "has") }
     } else {
@@ -3011,6 +3214,11 @@ def gen_in(st: EmitSt, node: Bin) -> EmitSt {
         // swapped from what gen_map_get expects.
         let ix: Index = { eid: 0, k: K.index, arr: node.r, idx: node.l, line: ln, col: cl };
         gen_map_get(st, ix, "has")
+    } else if (rt.k == K.tset) {
+        let r = next_uid(st);
+        st = r.st;
+        let t = "y_si" + r.uid as str;
+        gen(st, set_contains_ast(t, node.r, node.l, set_elem_of(rt), map_hashed(set_elem_of(rt)), ln, cl))
     } else if (rt.k == K.tstr) {
         let needle = node.l;
         if (unfold(infer(st, node.l)).k == K.tbyte) {
@@ -3847,6 +4055,8 @@ def gen_as(st: EmitSt, node: Node, want0: Type) -> EmitSt {
         // it crashed every reader (json.jobj({}))
         let ml = node as RecLit;
         st = gen_maplit(st, ml, map_hashed(map_key_of(want)));
+    } else if (nk == K.setlit && wk == K.tset) {
+        st = gen_setlit_as(st, node as ArrLit, want);
     } else if (nk == K.array && types.lit_elems_take(node as ArrLit, want0)) {
         // [{...}, ...] where [T] is declared: each element made as T (types.y
         // typeof_want)
@@ -4033,6 +4243,10 @@ def gen_call(st: EmitSt, node: Call) -> EmitSt {
                 gen_method(st, node)
             } else if (rt.k == K.tarr || rt.k == K.tarrfix) {
                 gen_arr_method(st, node)
+            } else if (rt.k == K.tmap && dot.key in ["get", "put", "remove", "has", "clear", "len", "is_empty"]) {
+                gen_map_method(st, node)
+            } else if (rt.k == K.tset && dot.key in ["add", "remove", "has", "clear", "len", "is_empty", "to_array", "union", "intersect", "diff", "subset"]) {
+                gen_set_method(st, node)
             } else {
                 // Calling the result of an expression (e.g. `fs[0](x)`): it is a
                 // closure value, so go through its code pointer.
@@ -4079,20 +4293,48 @@ def gen_named_special(st: EmitSt, node: Call, name: str) -> EmitSt {
         emit_insn(st, insn.F_CALL_L, lbl_new("y_sem_" + name), 0, 0, 0, 0, 0, 0)
     } else if (name == "time_us") {
         emit_insn(st, insn.F_CALL_L, lbl_new("y_time_us"), 0, 0, 0, 0, 0, 0)
-    } else if (name == "keys") {
-        // a copy of the map's keys array (gen_maplit's {keys, vals, boxes})
+    } else if (name == "keys" || name == "values") {
         let kargs: [Node] = node.args;
         let ln = node.line;
         let cl = node.col;
-        let whole: Slice = { eid: 0, k: K.slice, arr: map_field(kargs[0], "keys", ln, cl), lo: { eid: 0, k: K.void, line: ln, col: cl }, hi: { eid: 0, k: K.void, line: ln, col: cl }, line: ln, col: cl };
-        gen_slice(st, whole)
-    } else if (name == "values") {
-        // a copy of the map's values array, in the same order as keys(m)
-        let vargs: [Node] = node.args;
-        let ln = node.line;
-        let cl = node.col;
-        let whole: Slice = { eid: 0, k: K.slice, arr: map_field(vargs[0], "vals", ln, cl), lo: { eid: 0, k: K.void, line: ln, col: cl }, hi: { eid: 0, k: K.void, line: ln, col: cl }, line: ln, col: cl };
-        gen_slice(st, whole)
+        let field = name == "keys" ? "keys" : "vals";
+        let r = next_uid(st);
+        st = r.st;
+        let t = "y_kv" + r.uid as str;
+        let m: Node = n_id(t + "m", ln, cl);
+        let d: Node = n_id(t + "d", ln, cl);
+        let src: Node = n_id(t + "s", ln, cl);
+        let out: Node = n_id(t + "o", ln, cl);
+        let i: Node = n_id(t + "i", ln, cl);
+        let n: Node = n_id(t + "n", ln, cl);
+        let whole: Slice = { eid: 0, k: K.slice, arr: src, lo: { eid: 0, k: K.void, line: ln, col: cl }, hi: { eid: 0, k: K.void, line: ln, col: cl }, line: ln, col: cl };
+        let mt = unfold(infer(st, kargs[0])) as TMap;
+        let arr_t: Type = normtype({ k: K.tarr, of: name == "keys" ? mt.key : mt.of });
+        let keep_k: [Node] = [];
+        keep_k += n_call2("push", out, n_idx(src, i, ln, cl), ln, cl);
+        let skip_k: [Node] = [];
+        skip_k += n_num("0", ln, cl);
+        let body: [Node] = [];
+        body += n_if(n_bin("==", n_idx(d, i, ln, cl), { eid: 0, k: K.char, v: "0", line: ln, col: cl }, ln, cl),
+            block_of(keep_k, ln, cl),
+            block_of(skip_k, ln, cl), ln, cl);
+        body += n_assign(t + "i", n_bin("+", i, n_num("1", ln, cl), ln, cl), ln, cl);
+        let filtered: [Node] = [];
+        filtered += n_decl_typ(t + "o", { eid: 0, k: K.array, elems: [], line: ln, col: cl }, arr_t, ln, cl);
+        filtered += n_decl(t + "i", n_num("0", ln, cl), ln, cl);
+        filtered += n_decl(t + "n", n_call1("len", src, ln, cl), ln, cl);
+        filtered += n_while(n_bin("<", i, n, ln, cl), block_of(body, ln, cl), ln, cl);
+        filtered += out;
+        let whole_arr: [Node] = [];
+        whole_arr += whole;
+        let sts: [Node] = [];
+        sts += n_decl(t + "m", kargs[0], ln, cl);
+        sts += n_decl(t + "d", map_field(m, "dead", ln, cl), ln, cl);
+        sts += n_decl(t + "s", map_field(m, field, ln, cl), ln, cl);
+        sts += n_if(n_bin("==", n_call1("len", d, ln, cl), n_num("0", ln, cl), ln, cl),
+            block_of(whole_arr, ln, cl),
+            block_of(filtered, ln, cl), ln, cl);
+        gen(st, block_of(sts, ln, cl))
     } else if (name == "bytes") {
         let args: [Node] = node.args;
         st = gen_push_args(st, args);
@@ -4136,7 +4378,7 @@ def gen_print(st: EmitSt, node: Call, name: str) -> EmitSt {
     let t = infer(st, args[0]);
     // Only println has dedicated newline-terminated scalar helpers.
     if (name != "println" || t.k == K.trec || t.k == K.tfunc || t.k == K.tarr || t.k == K.tarrfix ||
-        t.k == K.topt || t.k == K.tmap || t.k == K.tunion || types.unsigned_word(t)) {
+        t.k == K.topt || t.k == K.tmap || t.k == K.tset || t.k == K.tunion || types.unsigned_word(t)) {
         st = gen(st, args[0]);
         st = t.k == K.tfunc ? gen_str_const(st, "<function " + types.tstr(t) + ">") :
             gen_root_tostr_rax(st, t);
@@ -4539,7 +4781,7 @@ def gen_while(st: EmitSt, node: While) -> EmitSt {
         }
     }
     st = gen_stmt(st, auto_inner(node.body));
-    if proved { st.fn.index_bounds.pop(); }
+    if proved { st.fn.index_bounds.remove(len(st.fn.index_bounds) - 1); }
     st.fn.loop_names = st.fn.loop_names[0:len(st.fn.loop_names) - 1];
     st.fn.loop_brks = st.fn.loop_brks[0:len(st.fn.loop_brks) - 1];
     st.fn.loop_conts = st.fn.loop_conts[0:len(st.fn.loop_conts) - 1];
@@ -4667,7 +4909,7 @@ def gen_forrange(st: EmitSt, node: ForRange) -> EmitSt {
     st = box_bound(st, node.name);
     let proved = range_bound(st, node);
     st = gen_stmt(st, auto_inner(node.body));
-    if proved { st.fn.index_bounds.pop(); }
+    if proved { st.fn.index_bounds.remove(len(st.fn.index_bounds) - 1); }
     st.fn.loop_names = st.fn.loop_names[0:len(st.fn.loop_names) - 1];
     st.fn.loop_brks = st.fn.loop_brks[0:len(st.fn.loop_brks) - 1];
     st.fn.loop_conts = st.fn.loop_conts[0:len(st.fn.loop_conts) - 1];
@@ -4703,6 +4945,9 @@ def gen_foreach(st: EmitSt, node: Foreach) -> EmitSt {
         let mp = elt as TMap;
         eltyp = mp.key;
     }
+    if (elt.k == K.tset) {
+        eltyp = set_elem_of(elt);
+    }
     if (elt.k == K.tstr) { eltyp = normtype({ k: K.tbyte }); }
     st = gen_save_value(st, node.iter, aoff);
     st = emit_zero_slot(st, ioff);
@@ -4712,6 +4957,7 @@ def gen_foreach(st: EmitSt, node: Foreach) -> EmitSt {
     st = gen_rg_loop_enter(st, node.body);
     st = emit_label(st, r1);
     let is_map = (elt.k == K.tmap);
+    let is_set = (elt.k == K.tset);
     let is_str = (elt.k == K.tstr);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, aoff, -1, insn.R_RDX, 64);
     if (is_map) {
@@ -4719,13 +4965,32 @@ def gen_foreach(st: EmitSt, node: Foreach) -> EmitSt {
         // array (at +8) is the thing with the length in its first word.
         st = emit_insn(st, insn.F_MOV_M_R, insn.R_RDX, -1, 1, 8, -1, insn.R_R11, 64);
         st = emit_insn(st, insn.F_MOV_0_R, insn.R_R11, -1, 1, -1, -1, insn.R_RCX, 64);
+    } else if (is_set) {
+        // A set record is {keys@0, zidx@8, zzdead@16, zzlive@24}.
+        st = emit_insn(st, insn.F_MOV_M_R, insn.R_RDX, -1, 1, 0, -1, insn.R_R11, 64);
+        st = emit_insn(st, insn.F_MOV_0_R, insn.R_R11, -1, 1, -1, -1, insn.R_RCX, 64);
     } else {
         // an array header and a string header both start with the length
         st = emit_insn(st, insn.F_MOV_0_R, insn.R_RDX, -1, 1, -1, -1, insn.R_RCX, 64);
     };
     st = emit_slot_bound(st, ioff, r2);
+    let r3 = next_loc(st);
+    // For maps/sets with tombstones, skip dead entries.
+    if (is_map || is_set) {
+        let r_live = next_loc(st);
+        let dead_off = is_set ? 16 : 32;
+        st = emit_insn(st, insn.F_MOV_M_R, insn.R_RDX, -1, 1, dead_off, -1, insn.R_R10, 64);
+        st = emit_insn(st, insn.F_MOV_0_R, insn.R_R10, -1, 1, -1, -1, insn.R_RCX, 64);
+        st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_JE_L, r_live, 0, 0, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOV_M_R, insn.R_R10, -1, 1, 16, -1, insn.R_R10, 64);
+        st = emit_insn(st, insn.F_MOVZBQ_M_R, insn.R_R10, insn.R_RAX, 1, 0, -1, insn.R_RCX, 64);
+        st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_JNE_L, r3, 0, 0, 0, 0, 0, 0);
+        st = emit_label(st, r_live);
+    };
     // x = it[i]
-    if (is_map) {
+    if (is_map || is_set) {
         // The key out of the keys array: %r11 is its header (still there from
         // the length's load -- %rax holds the counter by now), and its data
         // pointer is 16 bytes into it.
@@ -4740,7 +5005,6 @@ def gen_foreach(st: EmitSt, node: Foreach) -> EmitSt {
     };
     st = emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RBP, -1, 1, voff, -1);
     // continue -> just before the increment, for the reason in gen_forrange
-    let r3 = next_loc(st);
     let saved_brk = st.fn.brk_label;
     let saved_cont = st.fn.cont_label;
     st.fn.brk_label = r2;
@@ -6753,6 +7017,8 @@ def gen_val_tostr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
         gen_union_str_rax(st, t, path + t)
     } else if (tk == K.tmap) {
         gen_map_repr_rax(st, t, path + t)
+    } else if (tk == K.tset) {
+        gen_set_repr_rax(st, t, path + t)
     } else {
         gen_helper1(st, scalar_string_helper(t))
     }
@@ -6885,7 +7151,7 @@ def gen_dot(st: EmitSt, node: Dot) -> EmitSt {
     if (tpk.k == K.tpack) {
         st = gen(st, dobj);
         gen_pack_load(st, tpk, dkey)
-    } else if (tk == K.tarr || tk == K.tarrfix || tk == K.tstr) {
+    } else if (tk == K.tarr || tk == K.tarrfix || tk == K.tstr || tk == K.tset) {
         gen_prop(st, dobj, dkey, node.line, node.col)
     } else if (tk == K.tunion) {
         st = gen(st, dobj);
@@ -7007,7 +7273,9 @@ def rec_field_idx(t: Type, key: str) -> long {
     } else if (t.k == K.tmap) {
         // a map is lowered to the {keys, vals, boxes} record (see
         // gen_maplit), laid out boxes, keys, vals
-        if (key == "boxes") { idx = 0; } else if (key == "keys") { idx = 1; } else if (key == "vals") { idx = 2; } else if (key == "zidx") { idx = 3; };
+        if (key == "boxes") { idx = 0; } else if (key == "keys") { idx = 1; } else if (key == "vals") { idx = 2; } else if (key == "zidx") { idx = 3; } else if (key == "zzdead") { idx = 4; } else if (key == "zzlive") { idx = 5; };
+    } else if (t.k == K.tset) {
+        if (key == "keys") { idx = 0; } else if (key == "zidx") { idx = 1; } else if (key == "zzdead") { idx = 2; } else if (key == "zzlive") { idx = 3; };
     };
     idx
 };
@@ -7062,11 +7330,23 @@ def gen_box_rax(st: EmitSt) -> EmitSt {
     emit_insn(st, insn.F_MOV_R_0, insn.R_RCX, 64, insn.R_RAX, -1, 1, -1, -1)
 };
 
+def is_arr_opt_call(st: EmitSt, n: Node) -> bool {
+    if (n.k != K.call) { return false; };
+    let c = n as Call;
+    if (c.callee.k != K.dot || len(c.args) != 0) { return false; };
+    let d = c.callee as Dot;
+    if (!(d.key in ["pop", "shift", "deq", "peek"])) { return false; };
+    let rt = infer(st, d.obj);
+    rt.k == K.tarr
+};
+
 def gen_is_some(st: EmitSt, node: Call) -> EmitSt {
     let args: [Node] = node.args;
     if (is_map_read(st, args[0])) {
         // is_some(m[k]): the key scan decides, nothing is boxed
         gen_map_get(st, args[0] as Index, "has")
+    } else if (is_arr_opt_call(st, args[0])) {
+        gen_arr_opt_method(st, args[0] as Call, "has")
     } else {
         st = gen(st, args[0]);
         emit_bool(st)
@@ -7078,6 +7358,8 @@ def gen_unwrap(st: EmitSt, node: Call) -> EmitSt {
     if (is_map_read(st, args[0])) {
         // m[k]!: the entry's value itself, nothing is boxed
         gen_map_get(st, args[0] as Index, "val")
+    } else if (is_arr_opt_call(st, args[0])) {
+        gen_arr_opt_method(st, args[0] as Call, "val")
     } else {
         st = gen(st, args[0]);
         st = emit_jz(st, lbl_new("y_opt_unwrap"));
@@ -7404,7 +7686,7 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
     // retained by the unit, so siblings can reuse the largest allocation.
     let pool = st.unit.ir_pool;
     let scratch: [long] = [];
-    if len(pool) > 0 { scratch = pool[len(pool) - 1]; pool.pop(); }
+    if len(pool) > 0 { scratch = pool[len(pool) - 1]; pool.remove(len(pool) - 1); }
     let f: EmitSt = { fn: func_context(), unit: st.unit, ir: scratch, txt: [], rodata: st.rodata, uid: st.uid,
         fuid: fuid, loc: 1, env: [], slots: 0, temp: 0,
         self_label: label, end_label: lbl_new(arch.arch_loc_label(fuid, 0)),
@@ -7533,7 +7815,7 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
         };
     };
     let finished = prologue + body;
-    while len(body) > 0 { body.pop(); }
+    while len(body) > 0 { body.remove(len(body) - 1); }
     pool += [body];
     f.bodies += finished;
     // The raw lines this body's IR_TEXT items index are this function's own
@@ -7727,7 +8009,8 @@ def capturing_defs(defs: [FnDef], gnames: [str]) -> {str => bool} {
         }
     }
     while len(work) > 0 {
-        let i = work.pop();
+        let i = work[len(work) - 1];
+        work.remove(len(work) - 1);
         for j in users[i] {
             let name = defs[j].name;
             if !(name in out) { out[name] = true; work += j }
@@ -7831,35 +8114,31 @@ def std_lib_deps(name: str) -> [str] {
     if (name == "fs") {
         ["sort", "io", "path"]
     } else if (name == "tui") {
-        ["utf8"]
-    } else if (name == "linux" || name == "env" || name == "net") {
+        ["utf8", "color"]
+    } else if (name == "env" || name == "net") {
         ["fs", "io"]
     } else if (name == "process") {
         ["io", "env", "fs"]
     } else if (name == "algo") {
-        ["collections"]
+        ["collections", "math"]
     } else if (name == "bigint") {
         ["crypto"]
     } else if (name == "json") {
         ["sort"]
     } else if (name == "img") {
-        ["zlib", "fs", "io", "path"]
+        ["zlib", "fs", "io", "path", "color", "struct"]
     } else if (name == "draw") {
-        ["img", "math"]
+        ["img", "math", "color"]
     } else if (name == "audio") {
-        ["math", "fs", "io", "path"]
-    } else if (name == "snd") {
-        ["fs", "ipc", "math", "audio", "io", "net", "env"]
-    } else if (name == "gui") {
-        ["fs", "ipc", "io", "net", "env", "img"]
+        ["math", "fs", "io", "path", "net", "env", "struct"]
     } else if (name == "ui") {
-        ["img", "math", "fs", "env"]
-    } else if (name == "ipc" || name == "http_server") {
-        ["net", "io"]
+        ["img", "math", "fs", "env", "color"]
+    } else if (name == "web" || name == "zlib" || name == "crypto") {
+        ["struct"]
     } else if (name == "x509") {
         ["crypto", "fs", "struct", "io"]
     } else if (name == "tls") {
-        ["crypto", "x509", "net", "io"]
+        ["crypto", "x509", "net", "io", "struct"]
     } else if (name == "http") {
         ["net", "tls", "io", "url"]
     } else if (name == "yfs") {
@@ -7883,17 +8162,17 @@ def std_lib_names() -> [str] {
     // after crypto/x509/net, http after net/tls.
     //
     // The order is also the pack's unit-number assignment.
-    ["math", "sort", "collections", "algo", "zlib", "io", "path", "fs", "env", "process",
-     "json", "img", "audio", "net", "ipc", "snd", "struct", "crypto", "bigint", "x509", "tls", "url", "http_server",
+    ["color", "struct", "math", "sort", "collections", "sync", "algo", "zlib", "io", "path", "fs", "env", "process",
+     "json", "img", "net", "audio", "crypto", "bigint", "x509", "tls", "url",
      "http", "regex", "random", "utf8", "args", "test", "tui", "kmem", "yfs",
-     "fd", "kernel", "memstat", "gui", "web", "draw", "linux", "ui", "reflect"]
+     "fd", "kernel", "memstat", "web", "draw", "ui", "reflect"]
 };
 
 // Std units that have a NAME.TARGET.y variant (S14), as [unit, target]
 // pairs. The pack, and std_units' NAME@TARGET lookup, are driven by this
 // list; a unit with no variant keeps its pack entry byte for byte.
 def std_variant_names() -> [[str]] {
-    [["gui", "web"]]
+    []
 };
 
 // The entry std_units asks for: NAME@TARGET when `name` has a variant for
@@ -7917,14 +8196,14 @@ def std_lib_src(name: str) -> str {
     let path = std_lib_path(name);
     let out = "";
     if (len(path) > 0) {
-        let t = io.text_option(fs.read_text(path));
+        let t = (match (fs.read_text(path)) { { value: v } => some(v), { error: _ } => none });
         if (!(t == none)) {
             let text = std_text(unwrap(t));
             // A std unit's target overlay (gui -> gui.web.y) is merged here:
             // a std unit compiled from disk has no splicer in the way.
             let ovp = tov.tov_path(path, res_target);
             if (ovp != "") {
-                let ot = io.text_option(fs.read_text(ovp));
+                let ot = (match (fs.read_text(ovp)) { { value: v } => some(v), { error: _ } => none });
                 if (!(ot == none)) { text = tov.tov_merge_text(text, unwrap(ot), path, ovp); };
             };
             out = std_embeds(text, dir_of(path));
@@ -7954,12 +8233,26 @@ def std_embeds(text: str, dir: str) -> str {
 // it imports beside it.
 def std_lib_path(name: str) -> str {
     let cands: [str] = [];
-    let dirs = ["src/y/std/"];
+    let is_rt = name == "rt" || name == "str" || name == "prelude";
+    let is_kern = name == "kernel" || name == "kmem" || name == "yfs" || name == "fd";
+    let dirs = if (is_rt) { ["src/y/rt/"] }
+        else if (is_kern) { ["src/y/kernel/"] }
+        else { ["src/y/std/"] };
     let d = self_dir();
     if (len(d) > 0) {
-        dirs += d + "/std/";
-        dirs += d + "/src/y/std/";
-        dirs += d + "/../src/y/std/";
+        if (is_rt) {
+            dirs += d + "/rt/";
+            dirs += d + "/src/y/rt/";
+            dirs += d + "/../src/y/rt/";
+        } else if (is_kern) {
+            dirs += d + "/kernel/";
+            dirs += d + "/src/y/kernel/";
+            dirs += d + "/../src/y/kernel/";
+        } else {
+            dirs += d + "/std/";
+            dirs += d + "/src/y/std/";
+            dirs += d + "/../src/y/std/";
+        };
     };
     foreach (dir in dirs) {
         cands += dir + name + ".y";
@@ -7968,7 +8261,7 @@ def std_lib_path(name: str) -> str {
     let out = "";
     let i = 0;
     while (len(out) == 0 && i < len(cands)) {
-        if (!(io.text_option(fs.read_text(cands[i])) == none)) { out = cands[i]; };
+        if (!((match (fs.read_text(cands[i])) { { value: v } => some(v), { error: _ } => none }) == none)) { out = cands[i]; };
         i = i + 1;
     };
     out
@@ -8102,14 +8395,15 @@ def unit_public(u: Unit, public: [str]) -> void {
             let sym = u.exports[i];
             let key = public_name(sym.name);
             let method = parser.method_key(key);
-            if (key in public || method in public && method != "" || parser.operator_word(method) != "" || key.starts_with("#convert#")) {
+            let ckey = parser.ctor_key(key);
+            if (key in public || method in public && method != "" || ckey in public && ckey != "" || parser.operator_word(method) != "" || key.starts_with("#convert#")) {
                 visible += sym;
                 effects += u.fx[i];
             };
         };
         let defaults: [DflCode] = [];
         foreach (d in u.dfl) {
-            if (public_name(d.name) in public || parser.method_key(d.name) in public && parser.method_key(d.name) != "") { defaults += d; };
+            if (public_name(d.name) in public || parser.method_key(d.name) in public && parser.method_key(d.name) != "" || parser.ctor_key(d.name) in public && parser.ctor_key(d.name) != "") { defaults += d; };
         };
         let aliases: [str] = [];
         foreach (a in u.tys) {
@@ -8808,12 +9102,12 @@ def unit_qualified(u: Unit, direct: bool, ext: [Sym], fx: [str], dfl: [Dfl]) -> 
     let ufx = unit_fx_of(u);
     for i in 0..len(u.exports) {
         let x = u.exports[i];
-        if (!direct && parser.method_key(x.name) == "") { continue; };
+        if (!direct && parser.method_key(x.name) == "" && parser.ctor_key(x.name) == "") { continue; };
         ext += { name: u.name + "." + x.name, label: x.label, typ: x.typ };
         fx += ufx[i];
     };
     foreach (d in u.dfl) {
-        if (!direct && parser.method_key(d.name) == "") { continue; };
+        if (!direct && parser.method_key(d.name) == "" && parser.ctor_key(d.name) == "") { continue; };
         let vals: [Node] = [];
         let want: [Type] = [];
         for x in u.exports { if x.name == d.name && x.typ.k == K.tfunc { want = (x.typ as TFunc).args } }
@@ -8956,13 +9250,13 @@ export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_packag
     gen_if, gen_incdec, gen_index_of, gen_join, gen_len, gen_lit, gen_lock, gen_map_field,
     gen_opassign, gen_own, gen_print, gen_push, gen_push_all, gen_rectest, gen_region, gen_sizeof, gen_slice,
     gen_sliceassign, gen_special_node, gen_store, gen_str_const, gen_sync_new, gen_syscall, gen_un,
-    gen_unwrap, gen_while, infer, infer_func_ret, infer_map_part, infer_option,
+    gen_unwrap, gen_while, gen_trycatch, infer, infer_func_ret, infer_map_part, infer_set_part, infer_option,
     meta_prepare, name_in, normnode, normtype, obj_list, pack_get, pack_get_exports, pack_get_strs,
     pack_get_strss, pack_num, pack_put, pack_strs, set_gc_mode, set_gc_stress, std_lib_names, tcode_go,
     tcode_list, tdecode_list, gen_is_some, gen_mod, gen_named_special, gen_range, gen_some, gen_typeof,
     obj_lists, pack_exports, pack_get_defaults, std_lib_index, std_resolve, tdecode_special,
     gen_clock_us, gen_opt_val, gen_ord, gen_split, gen_trim, obj_fields, pack_bodies, pack_defaults,
-    gen_chr, gen_fmt, gen_map_find, gen_prepend, pack_strss, gen_byte_at, gen_map_note,
+    gen_chr, gen_fmt, gen_map_find, gen_map_del, gen_map_reindex, gen_map_setlive, gen_set_find, gen_set_del, gen_set_reindex, gen_set_setlive, gen_set_note, gen_set_field, gen_setlit, gen_prepend, pack_strss, gen_byte_at, gen_map_note,
     gen_sleep, gen_exit, gen_argv };
 export { ir_refs, pack_ir, pack_version, pack_word, unpack_body, unpack_word, word_w };
 
@@ -8973,7 +9267,7 @@ def join_limit() -> long { JOIN_LIMIT }
 export { ArrTy, frame_object_max, join_limit, is_global_slot, stress_enabled, args1, args2, arr_elem_bytes, arr_elem_type,
     block6, elem_bytes, emit_label, env_find, file_dirs, frame_fits, gen, gen_acc_cat_rax,
     gen_acc_cat_slot, gen_as, gen_cat_operand, gen_id, gen_push_args, gen_push_args_as,
-    gen_push_value, gen_runtime_call, gen_save_value, gen_slot_move, gen_val_tostr_rax, imm_lit,
+    gen_push_value, gen_runtime_call, gen_save_value, gen_slot_move, gen_val_tostr_rax, gen_helper1, imm_lit,
     n_call1, n_call2, n_id, n_num, next_loc, next_uid, rec_leaf_imm, reserve_object,
     runtime_base, scalar_string_helper, self_dir, st_slots, st_temp, std_base_name,
     std_pack_variants, std_unit_bound, std_unit_src, store_elem_type, ty_collision, tyset_add,

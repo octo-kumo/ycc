@@ -16,9 +16,9 @@ def main() -> long {
     println(empty.remove(0, 0));
     let bytes: [byte] = [10, 20, 30, 40];
     let ba = bytes;
-    println(bytes.shift());
+    println(bytes.shift()!);
     println(bytes.remove(1));
-    println(bytes.pop());
+    println(bytes.pop()!);
     println(ba);
     println(bytes.unshift(99));
     println(bytes.push(88));

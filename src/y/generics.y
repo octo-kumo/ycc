@@ -14,10 +14,10 @@ type GenericEnv = { files: [long], mods: [str], flat: [str], libs: [GenLibrary] 
 // Synthetic aliases and library instances precede all tokens (at = -1).
 type GenInsert = { at: long, nodes: [Node] };
 type GenProgram = { toks: [Tok], inserts: [GenInsert] };
-type GenTemplate = { name: str, scope: str, library: bool, start: long, end: long,
+type GenTemplate = { name: str, scope: str, kind: str, owner: str, library: bool, start: long, end: long,
     params: [str], bounds: [Type], multiple: bool, head: Tok, id: Tok, body: [Tok], nodes: [Node] };
 type GenBinding = { param: str, arg: str };
-type GenJob = { decl: GenTemplate, name: str, args: [GenBinding], at: Tok, depth: long };
+type GenJob = { decl: GenTemplate, name: str, owner_inst: str, opt_bound: bool, args: [GenBinding], at: Tok, depth: long };
 type GenState = { env: GenericEnv, decls: [GenTemplate], jobs: [GenJob], aliases: [Node],
     instances: NameIx, arguments: NameIx, locals: [Field], errors: [Node], budget: long };
 type GenArgs = { args: [[Tok]], pos: long, tail: str };
@@ -92,6 +92,33 @@ def gen_args(st: GenState, ts: [Tok], open: long, end: long) -> GenArgs {
     { args: args, pos: end, tail: "" }
 };
 
+def gen_parse_params(st: GenState, ts: [Tok], open: long, owner_name: str, params: [str], bounds: [Type]) -> GenArgs {
+    let a = gen_args(st, ts, open, len(ts) - 1);
+    foreach (arg in a.args) {
+        let bound: Type = { k: K.tnone };
+        if len(arg) > 2 && is_punct(arg, 1, ":") {
+            let tokens = arg[:];
+            tokens += { ...ts[open], t: K.eof, v: "" };
+            let r = parse_type_full(tokens, 2);
+            if type_err(r.node).k == K.err || r.pos != len(arg) {
+                gen_error(st, arg[2], "expected a type constraint");
+                return a;
+            }
+            bound = r.node
+        }
+        bounds += bound;
+        if ((len(arg) != 1 && bound.k == K.tnone) || arg[0].t != K.id || arg[0].v in type_word_names()) {
+            gen_error(st, ts[open], "expected a type parameter name in '" + owner_name + "'");
+            return a;
+        };
+        let name = arg[0].v;
+        if (name in params) { gen_error(st, arg[0], "duplicate type parameter '" + name + "'"); return a; };
+        params += name;
+    };
+    if (len(params) == 0) { gen_error(st, ts[open], "expected a type parameter in '" + owner_name + "'"); };
+    a
+};
+
 def gen_collect(st: GenState, ts: [Tok], lib: str) -> void {
     let p = 0;
     let braces = 0;
@@ -101,8 +128,71 @@ def gen_collect(st: GenState, ts: [Tok], lib: str) -> void {
             if (h.v == "{") { braces++; } else if (h.v == "}") { braces--; };
         };
         let fn = h.t == K.kw && h.v == "def";
-        if (!(fn || (h.t == K.id && h.v == "type")) || ts[p + 1].t != K.id || !is_op(ts, p + 2, "<")) {
+        let is_ctor = fn && p + 3 < len(ts) && ts[p + 1].t == K.id && ts[p + 1].v == "new" && ts[p + 2].t == K.id && is_op(ts, p + 3, "<");
+        let is_method = fn && p + 6 < len(ts) && is_punct(ts, p + 1, "(") && ts[p + 2].t == K.id && is_punct(ts, p + 3, ":") && ts[p + 4].t == K.id && is_op(ts, p + 5, "<");
+        let is_plain = (fn || (h.t == K.id && h.v == "type")) && ts[p + 1].t == K.id && is_op(ts, p + 2, "<");
+        if (!is_ctor && !is_method && !is_plain) {
             p++;
+            continue;
+        };
+        if (is_ctor) {
+            let id = ts[p + 2];
+            if (braces != 0) { gen_error(st, id, "generic declarations must be at the top level"); return; };
+            let scope = lib == "" ? gen_scope(st.env, h) : lib;
+            let params: [str] = [];
+            let bounds: [Type] = [];
+            let a = gen_parse_params(st, ts, p + 3, id.v, params, bounds);
+            if (len(st.errors) > 0) { return; };
+            let start = a.pos;
+            if (a.tail != "" || !is_punct(ts, start, "(")) {
+                gen_error(st, id, "expected '(' after generic constructor parameters"); return;
+            };
+            let end = decl_scan.scan_decl_end(ts, start, "def");
+            if (end < 0) { gen_error(st, ts[start], "unterminated generic declaration"); return; };
+            if (!is_punct(ts, end - 1, "}")) { gen_error(st, ts[end], "expected a generic constructor body"); return; };
+            let body: [Tok] = [];
+            for i in start..end { body += ts[i]; };
+            if (is_punct(ts, end, ";")) { end++; };
+            st.decls += { name: id.v, scope: scope, kind: "ctor", owner: id.v, library: lib != "", start: p, end: end,
+                params: params, bounds: bounds, multiple: false, head: h, id: id, body: body, nodes: [] };
+            p = end;
+            continue;
+        };
+        if (is_method) {
+            let id = ts[p + 4];
+            if (braces != 0) { gen_error(st, id, "generic declarations must be at the top level"); return; };
+            let scope = lib == "" ? gen_scope(st.env, h) : lib;
+            let params: [str] = [];
+            let bounds: [Type] = [];
+            let a = gen_parse_params(st, ts, p + 5, id.v, params, bounds);
+            if (len(st.errors) > 0) { return; };
+            let mpos = a.pos;
+            if (a.tail != "" || !is_punct(ts, mpos, ")")) {
+                gen_error(st, id, "expected ')' after generic receiver type"); return;
+            };
+            let mtok = ts[mpos + 1];
+            let mname = mtok.v;
+            if (mtok.t != K.id && mtok.t != K.op) {
+                gen_error(st, mtok, "expected method name after generic receiver"); return;
+            };
+            let start = p + 1;
+            let end = decl_scan.scan_decl_end(ts, start, "def");
+            if (end < 0) { gen_error(st, ts[start], "unterminated generic declaration"); return; };
+            if (!is_punct(ts, end - 1, "}")) { gen_error(st, ts[end], "expected a generic method body"); return; };
+            // Replace `Owner<T: Bound, ...>` inside the receiver header with
+            // `Owner<T, ...>` so gen_expand expands the receiver cleanly.
+            let body: [Tok] = [];
+            for i in start..p + 6 { body += ts[i]; };
+            for i in 0..len(params) {
+                if (i > 0) { body += { ...id, t: K.punct, v: "," }; };
+                body += { ...id, t: K.id, v: params[i] };
+            };
+            body += { ...ts[mpos - 1], t: K.op, v: ">" };
+            for i in mpos..end { body += ts[i]; };
+            if (is_punct(ts, end, ";")) { end++; };
+            st.decls += { name: mname, scope: scope, kind: "method", owner: id.v, library: lib != "", start: p, end: end,
+                params: params, bounds: bounds, multiple: false, head: h, id: mtok, body: body, nodes: [] };
+            p = end;
             continue;
         };
         let id = ts[p + 1];
@@ -110,7 +200,7 @@ def gen_collect(st: GenState, ts: [Tok], lib: str) -> void {
         let scope = lib == "" ? gen_scope(st.env, h) : lib;
         let multiple = false;
         foreach (d in st.decls) {
-            if (d.scope == scope && d.name == id.v) {
+            if (d.scope == scope && d.name == id.v && d.kind != "ctor" && d.kind != "method") {
                 if fn && d.head.v == "def" {
                     multiple = true;
                     d.multiple = true;
@@ -120,31 +210,10 @@ def gen_collect(st: GenState, ts: [Tok], lib: str) -> void {
                 return;
             };
         };
-        let a = gen_args(st, ts, p + 2, len(ts) - 1);
         let params: [str] = [];
         let bounds: [Type] = [];
-        foreach (arg in a.args) {
-            let bound: Type = { k: K.tnone };
-            if len(arg) > 2 && is_punct(arg, 1, ":") {
-                let tokens = arg[:];
-                tokens += { ...id, t: K.eof, v: "" };
-                let r = parse_type_full(tokens, 2);
-                if type_err(r.node).k == K.err || r.pos != len(arg) {
-                    gen_error(st, arg[2], "expected a type constraint");
-                    return
-                }
-                bound = r.node
-            }
-            bounds += bound;
-            if ((len(arg) != 1 && bound.k == K.tnone) || arg[0].t != K.id || arg[0].v in type_word_names()) {
-                gen_error(st, id, "expected a type parameter name in '" + id.v + "'");
-                return;
-            };
-            let name = arg[0].v;
-            if (name in params) { gen_error(st, arg[0], "duplicate type parameter '" + name + "'"); return; };
-            params += name;
-        };
-        if (len(params) == 0) { gen_error(st, id, "expected a type parameter in '" + id.v + "'"); return; };
+        let a = gen_parse_params(st, ts, p + 2, id.v, params, bounds);
+        if (len(st.errors) > 0) { return; };
         let start = a.pos;
         if (fn && (a.tail != "" || !is_punct(ts, start, "("))) {
             gen_error(st, id, "expected '(' after generic function parameters"); return;
@@ -160,7 +229,7 @@ def gen_collect(st: GenState, ts: [Tok], lib: str) -> void {
         for i in start..end { body += ts[i]; };
         if (is_punct(ts, end, ";")) { end++; };
         if (import_advanced) { import_info.templates += import_qualified(scope, id.v); };
-        st.decls += { name: id.v, scope: scope, library: lib != "", start: p, end: end,
+        st.decls += { name: id.v, scope: scope, kind: fn ? "def" : "type", owner: "", library: lib != "", start: p, end: end,
             params: params, bounds: bounds, multiple: multiple, head: h, id: id, body: body, nodes: [] };
         p = end;
     };
@@ -231,24 +300,48 @@ def gen_instance(st: GenState, d: GenTemplate, args: [[Tok]], at: Tok, depth: lo
         key += ":" + arg;
     };
     let ix = nameix_get(st.instances, key);
+    let inst_name = d.name + tag + ix as str;
     if (ix < 0) {
         ix = len(st.jobs);
+        inst_name = d.name + tag + ix as str;
         nameix_put(st.instances, key, ix);
         st.budget -= len(d.body);
         if (depth > 64 || st.budget < 0) {
             gen_error(st, at, "generic specialization limit exceeded for '" + d.name + "'");
             return "";
         };
-        st.jobs += { decl: d, name: d.name + tag + ix as str, args: bindings, at: at, depth: depth };
-        types.note_generic(d.name + tag + ix as str, d.name + "<" + join(bindings.map(b => types.generic_text(b.arg)), ", ") + ">");
+        st.jobs += { decl: d, name: inst_name, owner_inst: inst_name, opt_bound: false, args: bindings, at: at, depth: depth };
+        types.note_generic(inst_name, d.name + "<" + join(bindings.map(b => types.generic_text(b.arg)), ", ") + ">");
+        if (d.kind == "type") {
+            foreach (m in st.decls) {
+                if ((m.kind != "ctor" && m.kind != "method") || m.scope != d.scope || m.owner != d.name) { continue; };
+                if (len(m.params) != len(bindings)) {
+                    gen_error(st, m.id, m.kind + " for '" + d.name + "' expects " + len(d.params) as str + " type parameters, got " + len(m.params) as str);
+                    return "";
+                };
+                let mbind: [GenBinding] = [];
+                let stricter = false;
+                for mi in 0..len(m.params) {
+                    mbind += { param: m.params[mi], arg: bindings[mi].arg };
+                    if (m.bounds[mi].k != K.tnone && d.bounds[mi].k == K.tnone) { stricter = true; };
+                };
+                st.budget -= len(m.body);
+                if (st.budget < 0) {
+                    gen_error(st, at, "generic specialization limit exceeded for '" + d.name + "'");
+                    return "";
+                };
+                let jname = m.kind == "ctor" ? inst_name : m.name + tag + len(st.jobs) as str;
+                st.jobs += { decl: m, name: jname, owner_inst: inst_name, opt_bound: stricter, args: mbind, at: at, depth: depth };
+            };
+        };
     };
-    d.name + tag + ix as str
+    inst_name
 };
 
 def gen_lookup(st: GenState, scope: str, name: str) -> long {
     for i in 0..len(st.decls) {
         let d = st.decls[i];
-        if (d.name == name && d.scope == scope) { return i; };
+        if (d.kind != "ctor" && d.kind != "method" && d.name == name && d.scope == scope) { return i; };
     };
     -1
 };
@@ -435,7 +528,7 @@ def gen_constrain(st: GenState, d: GenTemplate, got: Type, want: Type, found: [s
             };
             found[i] = spelling;
         };
-    } else if (got.k == want.k && (got.k == K.tarr || got.k == K.topt)) {
+    } else if (got.k == want.k && (got.k == K.tarr || got.k == K.tset || got.k == K.topt)) {
         self(st, d, (got as TOf).of, (want as TOf).of, found, at);
     } else if (got.k == K.tmap && want.k == K.tmap) {
         self(st, d, (got as TMap).key, (want as TMap).key, found, at);
@@ -635,10 +728,79 @@ def gen_reference(ts: [Tok], at: long) -> Type {
 
 // Only declared templates consume angle brackets. A comparison, shift,
 // literal, or another parser form (e.g. json.decode<T>) keeps its tokens.
+// For `let x: Owner<A, B> = new Owner(...)`, extract raw token slices `[A, B]`.
+def gen_new_target(st: GenState, ts: [Tok], new_pos: long, owner_name: str, expected_n: long) -> [[Tok]] {
+    let empty: [[Tok]] = [];
+    if (new_pos < 3 || !is_op(ts, new_pos - 1, "=")) { return empty; };
+    let i = new_pos - 2;
+    while (i >= 2 && !is_punct(ts, i, ";") && !is_punct(ts, i, "{") && !is_punct(ts, i, "}")) {
+        if (is_punct(ts, i, ":") && ts[i - 1].t == K.id && (ts[i - 2].v == "let" || ts[i - 2].v == "const")) {
+            let tpos = i + 1;
+            if (tpos + 2 < new_pos && ts[tpos].t == K.id && is_op(ts, tpos + 1, ".") && ts[tpos + 2].t == K.id) { tpos += 2; };
+            if (ts[tpos].t == K.id && ts[tpos].v == owner_name && is_op(ts, tpos + 1, "<")) {
+                let trial: GenState = { ...st, errors: [] };
+                let parsed = gen_args(trial, ts, tpos + 1, new_pos - 1);
+                if (len(trial.errors) == 0 && len(parsed.args) == expected_n) { return parsed.args; };
+            };
+            break;
+        };
+        i--;
+    };
+    empty
+};
+
 def gen_expand(st: GenState, ts: [Tok], lo: long, hi: long, scope: str, depth: long, check_only: bool, out: [Tok]) -> void {
     let p = lo;
     while (p < hi && len(st.errors) == 0) {
         let t = ts[p];
+        if (!check_only && t.t == K.id && t.v == "new" && p + 2 < hi && ts[p + 1].t == K.id) {
+            let np = p + 1;
+            let nq = np;
+            if (nq + 2 < hi && is_op(ts, nq + 1, ".") && ts[nq + 2].t == K.id) { nq += 2; };
+            if (nq + 1 < hi && is_punct(ts, nq + 1, "(")) {
+                let nm = ts[nq].v;
+                let ns = scope == "" ? gen_scope(st.env, ts[np]) : scope;
+                if (np != nq) { ns = ts[np].v in st.env.flat ? "" : ts[np].v; };
+                let mapped = if (import_advanced) { import_binding(ts[np].line, if (np == nq) { nm } else { ts[np].v + "." + nm }) } else { "" };
+                if (mapped != "") {
+                    let cut = index_of(mapped, ".");
+                    ns = if (cut < 0) { "" } else { mapped[:cut] };
+                    nm = mapped[cut + 1:];
+                };
+                let ix = gen_lookup(st, ns, nm);
+                if (ix < 0 && np == nq && ns != "") { ix = gen_lookup(st, "", nm); };
+                if (ix >= 0 && st.decls[ix].kind == "type") {
+                    let d = st.decls[ix];
+                    let inferred_args = gen_new_target(st, ts, p, d.name, len(d.params));
+                    if (len(inferred_args) == 0) {
+                        foreach (c in st.decls) {
+                            if (c.kind != "ctor" || c.scope != d.scope || c.owner != d.name) { continue; };
+                            let trial: GenState = { ...st, errors: [] };
+                            let r = gen_inferred(trial, c, ts, np, nq + 1, { k: K.tnone });
+                            if (len(trial.errors) == 0 && len(r.args) == len(d.params)) {
+                                inferred_args = r.args;
+                                break;
+                            };
+                        };
+                    };
+                    if (len(inferred_args) == len(d.params)) {
+                        let inputs: [[Tok]] = [];
+                        foreach (arg in inferred_args) {
+                            let inner: [Tok] = [];
+                            self(st, arg, 0, len(arg), scope, depth, false, inner);
+                            inputs += [inner];
+                        };
+                        out += t;
+                        if (!d.library && np != nq && ns != "") { out += ts[np]; out += ts[np + 1]; };
+                        let name = gen_instance(st, d, inputs, ts[np], depth);
+                        if (!d.library && np == nq && mapped != "" && ns != "") { name = ns + "." + name; };
+                        out += { ...ts[nq], v: name };
+                        p = nq + 1;
+                        continue;
+                    };
+                };
+            };
+        };
         let q = p;
         if (t.t == K.id && p + 3 < hi && is_op(ts, p + 1, ".") && ts[p + 2].t == K.id) { q += 2; };
         let implicit = q + 1 < hi && is_punct(ts, q + 1, "(");
@@ -670,7 +832,7 @@ def gen_expand(st: GenState, ts: [Tok], lo: long, hi: long, scope: str, depth: l
             if reference.k != K.tfunc { out += t; p++; continue }
             implicit = true
         }
-        if (implicit && (d.head.v != "def" || check_only || (p > 0 && ts[p - 1].v == "def"))) { out += t; p++; continue; };
+        if (implicit && (d.kind != "def" || check_only || (p > 0 && ts[p - 1].v == "def"))) { out += t; p++; continue; };
         if (!d.library) {
             let problem = private_member(import_file(d.id.line), d.name, t.line);
             if (problem != "") { gen_error(st, t, problem); return; };
@@ -728,7 +890,13 @@ def gen_expand(st: GenState, ts: [Tok], lo: long, hi: long, scope: str, depth: l
 };
 
 def gen_parse_decl(st: GenState, d: GenTemplate, name: str, at: Tok, depth: long, check_only: bool) -> Node {
-    let ts: [Tok] = [d.head, {...d.id, v: name}];
+    let ts: [Tok] = [d.head];
+    if (d.kind == "ctor") {
+        ts += { ...d.id, v: "new" };
+        ts += { ...d.id, v: name };
+    } else if (d.kind != "method") {
+        ts += { ...d.id, v: name };
+    };
     let body = d.body;
     if (d.library) {
         // Pack templates have no source file in this unit. Their nested uses
@@ -757,7 +925,7 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
     for i in 1..len(ts) {
         if (ts[i].t != K.op || ts[i].v != "<" || ts[i - 1].t != K.id) { continue; };
         let nm = ts[i - 1].v;
-        if (i >= 2 && (ts[i - 2].v == "type" || ts[i - 2].v == "def")) { user = true; };
+        if (i >= 2 && (ts[i - 2].v == "type" || ts[i - 2].v == "def" || ts[i - 2].v == "new" || ts[i - 2].v == ":")) { user = true; };
         if (nm == "Result" || nm == "Ok" || nm == "Err") { result = true; };
     };
     if (!user && !result && len(env.libs) == 0) { return { toks: ts, inserts: [] }; };
@@ -795,15 +963,18 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
         let job = st.jobs[j];
         gen_bindings = job.args;
         let d = job.decl;
+        let parsed = gen_parse_decl(st, d, job.name, job.at, job.depth + 1, false);
+        let bprefix = job.opt_bound ? "$optbound" : "$bound";
+        let btarget = (job.decl.kind == "ctor" || job.decl.kind == "method") && parsed.k == K.decl ? (parsed as Decl).name : job.name;
         for i in 0..len(d.params) {
             if d.bounds[i].k == K.tnone { continue }
             // Resolve both aliases in the same module as the specialization.
             let arg: Type = { k: K.tname, name: job.args[i].arg };
             let bound = d.bounds[i];
-            d.nodes += { eid: 0, k: K.typedef, name: "$bound" + job.name + ":" + d.params[i],
+            d.nodes += { eid: 0, k: K.typedef, name: bprefix + btarget + ":" + d.params[i],
                 typ: { k: K.tfunc, args: [arg], ret: bound, eff: 0 }, line: d.id.line, col: d.id.col }
         }
-        d.nodes += gen_parse_decl(st, d, job.name, job.at, job.depth + 1, false);
+        d.nodes += parsed;
         gen_bindings = [];
         j++;
     };

@@ -1,14 +1,13 @@
-// pulsetest [socket [pulsed]] -- exercise pulsed through std/snd.y's own stream code.
+// pulsetest [socket [pulsed]] -- exercise pulsed through std/audio.y's own stream code.
 //
 // Starts `pulsed -x -o dsp.out` (default /bin/pulsed) on `socket` (default /pulse.sock), so the
-// PCM lands in dsp.out whatever sound card there is; plays through snd.write/drain and checks the
+// PCM lands in dsp.out whatever sound card there is; plays through audio.write/drain and checks the
 // bytes: one stream passes through unchanged, two streams (22050 and 44100 Hz) mix
 // to the sum of their samples, an unknown command is refused, and EXIT ends the daemon.
 import ulib;
-import ipc;
 import io;
 import net;
-import snd;
+import audio;
 
 def be32(d: [byte], p: long) -> long {
     (d[p] << 24) | (d[p + 1] << 16) | (d[p + 2] << 8) | d[p + 3]
@@ -18,12 +17,12 @@ def nap(ms: long) -> void { syscall(7, 0, 0, ms); };
 
 /** One command reply, skipping data frames and asynchronous requests. */
 def call(socket: net.Socket, pkt: [byte]) -> [byte]? {
-    if (!io.succeeded(io.write_all(net.writer(socket), pkt))) { return none; };
+    if let { error: _ } = io.write_all(net.writer(socket), pkt) { return none; };
     let src = net.reader(socket);
     while (true) {
-        let h = io.bytes_option(io.read_exact(src, 20));
+        let h: [byte]? = if let { value: v } = io.read_exact(src, 20) { some(v) } else { none };
         if (h == none) { return none; };
-        let body = io.bytes_option(io.read_exact(src, be32(h!, 0)));
+        let body: [byte]? = if let { value: v } = io.read_exact(src, be32(h!, 0)) { some(v) } else { none };
         if (body == none) { return none; };
         if (be32(h!, 4) == 4294967295 && len(body!) >= 10 && be32(body!, 1) != 61) { return body; };
     };
@@ -32,24 +31,24 @@ def call(socket: net.Socket, pkt: [byte]) -> [byte]? {
 
 def connect(path: str) -> net.Socket? {
     for i in 0..300 {
-        if let net.Connected c = ipc.connect(path) { return some(c.value); };
+        if let { value: c } = net.connect_unix(path) { return some(c); };
         nap(20);
     };
     none
 };
 
-def open_stream(path: str, rate: long, ch: long) -> snd.Stream? {
+def open_stream(path: str, rate: long, ch: long) -> audio.Stream? {
     let peer = connect(path);
     if (peer == none) { return none; };
     let fd = peer!;
     let cookie: [byte] = [];
     let i = 0;
     while (i < 256) { cookie += 0; i = i + 1; };
-    let a = call(fd, snd.auth_packet(cookie));
-    let n = call(fd, snd.name_packet(1, "pulsetest"));
-    let r = call(fd, snd.create_packet(2, rate, ch, "pulsetest"));
+    let a = call(fd, audio.auth_packet(cookie));
+    let n = call(fd, audio.name_packet(1, "pulsetest"));
+    let r = call(fd, audio.create_packet(2, rate, ch, "pulsetest"));
     if (a == none || n == none || r == none || be32(r!, 1) != 2 || len(r!) < 25) { net.close(fd); return none; };
-    let s: snd.Stream = { socket: some(fd), device: 0, chan: be32(r!, 11), avail: be32(r!, 21), tag: 3, ok: true, rate: rate, channels: ch };
+    let s: audio.Stream = { socket: some(fd), device: 0, chan: be32(r!, 11), avail: be32(r!, 21), tag: 3, ok: true, rate: rate, channels: ch };
     some(s)
 };
 
@@ -112,9 +111,9 @@ let s1 = open_stream(path, 22050, 1);
 report("create stream", s1 != none);
 if (s1 == none) { exit(1); };
 let ramp = pcm(4000, -1);
-report("write", snd.write(s1!, ramp));
-report("drain", snd.drain(s1!));
-snd.close(s1!);
+report("write", audio.write(s1!, ramp) == none);
+report("drain", audio.drain(s1!) == none);
+audio.close(s1!);
 let out = ulib.read_all("dsp.out");
 report("ramp passes through", out != none && len(out!) == 8000 && out![0:8000] == ramp);
 
@@ -125,12 +124,12 @@ report("two streams", sa != none && sb != none);
 if (sa == none || sb == none) { exit(1); };
 let pa = pcm(4000, 1000);
 let pb = pcm(8000, 2000);
-report("write a", snd.write(sa!, pa));
-report("write b", snd.write(sb!, pb));
-report("drain a", snd.drain(sa!));
-report("drain b", snd.drain(sb!));
-snd.close(sa!);
-snd.close(sb!);
+report("write a", audio.write(sa!, pa) == none);
+report("write b", audio.write(sb!, pb) == none);
+report("drain a", audio.drain(sa!) == none);
+report("drain b", audio.drain(sb!) == none);
+audio.close(sa!);
+audio.close(sb!);
 nap(100);
 let out2 = ulib.read_all("dsp.out");
 let sum = 0;

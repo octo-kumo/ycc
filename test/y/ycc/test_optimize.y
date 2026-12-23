@@ -91,7 +91,7 @@ def simulate(body: [long]) -> [long] {
         } else if f == wir.F_MOV_R_R { regs[c] = regs[a] }
         else if f == wir.F_PUSH_I { stack += a }
         else if f == wir.F_PUSH_R { stack += regs[a] }
-        else if f == wir.F_POP_R { regs[a] = stack.pop() }
+        else if f == wir.F_POP_R { regs[a] = stack.pop()! }
         else if f == wir.F_CMP_I_R { flags = [f, regs[b], a] }
         else if f == wir.F_XOR_R_R {
             regs[c] = regs[c] ^ regs[a]

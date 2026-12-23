@@ -286,6 +286,17 @@ Store through a pointer: `*p = v` (after desugaring).
 | `p` | `Node` | Pointer expression being stored through. |
 | `v` | `Node` | Value text; how to read it depends on `k`. |
 
+### `TryCatch`
+
+AST node shape.
+
+| field | type | meaning |
+|---|---|---|
+| `body` | `Node` | The loop or function body. |
+| `handler` | `Node` | See the node description. |
+| `name` | `str` | Source name; rename.y makes it unique after parsing. |
+| `block` | `bool` | See the node description. |
+
 ### `TypeDef`
 
 Alias or record-union declaration. The renamer resolves aliases and usually removes these nodes.

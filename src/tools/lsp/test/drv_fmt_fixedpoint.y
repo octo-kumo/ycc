@@ -14,7 +14,7 @@ import fmt from "../../../y/lsp/fmt.y";
 import fs;
 import io;
 
-let got = io.text_option(fs.read_text(argv()[1]));
+let got = (if let { value: _v } = (fs.read_text(argv()[1])) { some(_v) } else { none });
 let src = got!;
 let out = fmt.fmt(src);
 

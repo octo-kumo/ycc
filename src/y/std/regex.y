@@ -43,6 +43,12 @@
 // Semantics are Perl's (leftmost, then first alternative, greedy unless lazy),
 // not POSIX's leftmost-longest: search("ab") with a|ab gives "a".
 
+export {
+    Re, Match, Error, compile, escape, match, match_at, full, search,
+    search_at, is_match, find, split, replace, replace_with,
+    group, named, start, end
+};
+
 // ── limits ────────────────────────────────────────────────────────────────
 // Each has a message (see p_rep, p_alt, build), so a pattern that would cost
 // the machine its memory says so instead of trying.
@@ -90,7 +96,7 @@ const K_ERR = 8;
 // One record, passed everywhere by reference: pos is the cursor and err the
 // first message ("" = fine). Every p_* def checks err before it uses its node.
 type PP = {
-    pat: str, pos: long, err: str,
+    pat: str, pos: long, err: str, err_pos: long,
     icase: bool, dotall: bool, multiline: bool,
     groups: long, names: { str => long }, classes: [byte]
 };
@@ -115,9 +121,8 @@ type Re = {
 // took no part, so m.caps[2 * 1] is group 1's start without a call.
 type Match = { subject: str, text: str, start: long, end: long, caps: [long], names: { str => long } };
 
-// What build() hands back: the compiled pattern, or the message. (A Re cannot
-// be spelled empty for the failure case, so the two travel apart.)
-type Built = { re: Re, err: str };
+// What build() hands back: the compiled pattern, or the error.
+type Error = { message: str, offset: long };
 
 // A running match: the program, the subject, and the scratch.
 //
@@ -326,12 +331,18 @@ def utf8_of(cp: long) -> [byte] {
 // ── the parse helpers ─────────────────────────────────────────────────────
 
 def perr_at(p: PP, msg: str) -> RErr {
-    if (p.err == "") { p.err = msg + " at byte " + p.pos as str; };
+    if (p.err == "") {
+        p.err = msg + " at byte " + p.pos as str;
+        p.err_pos = p.pos;
+    };
     { k: K_ERR }
 };
 
 def perr(p: PP, msg: str) -> RErr {
-    if (p.err == "") { p.err = msg; };
+    if (p.err == "") {
+        p.err = msg;
+        p.err_pos = p.pos;
+    };
     { k: K_ERR }
 };
 
@@ -350,7 +361,7 @@ def eat(p: PP, c: long) -> bool {
     if (peek(p) == c) { p.pos = p.pos + 1; true } else { false }
 };
 
-def name_start_p(c: long) -> bool {(c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 };
+def name_start_p(c: long) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 };
 def name_byte_p(c: long) -> bool { name_start_p(c) || is_digit_byte(c) };
 
 def read_name(p: PP) -> str {
@@ -1610,31 +1621,29 @@ def look_ok(r: Run, packed: long, sub: long, pos: long) -> bool {
 
 // ── the API ───────────────────────────────────────────────────────────────
 
-// Compile the pattern, or none; check says why. Both run the same pass.
-def build(pat: str) -> Built {
+/** Compile a regular expression pattern, returning a typed Error with offset on failure. */
+def compile(pat: str) -> Result<Re, Error> {
     let names: { str => long } = {};
-    let p: PP = { pat: pat, pos: 0, err: "",
+    let p: PP = { pat: pat, pos: 0, err: "", err_pos: 0,
         icase: false, dotall: false, multiline: false,
         groups: 0, names: names, classes: [] };
-    let empty: Re = { pattern: pat, prog: [], classes: [], nclass: 0, first: -1,
-        literal: "", need: "", anchored: false, groups: 0, names: names };
     let node = p_alt(p, 0);
-    if (p.err != "") { return { re: empty, err: p.err }; };
+    if (p.err != "") { return { error: { message: p.err, offset: p.err_pos } }; };
     if (p.pos < len(p.pat)) {
         perr_at(p, "unbalanced )");
-        return { re: empty, err: p.err };
+        return { error: { message: p.err, offset: p.err_pos } };
     };
     let looks = count_looks(node);
     if (looks > MAX_LOOK) {
         perr(p, "more than " + MAX_LOOK as str + " lookarounds in one pattern");
-        return { re: empty, err: p.err };
+        return { error: { message: p.err, offset: p.err_pos } };
     };
     let out: [long] = [];
     emit(node, out);
     emit1(out, 7, 0);                      // MATCH
     if (len(out) / 3 > MAX_INST) {
         perr(p, "the pattern needs more than " + MAX_INST as str + " instructions");
-        return { re: empty, err: p.err };
+        return { error: { message: p.err, offset: p.err_pos } };
     };
     // the prefilters: the set a match can begin with, the literal it must begin
     // with, and whether only position 0 can match
@@ -1645,15 +1654,8 @@ def build(pat: str) -> Built {
     let re: Re = { pattern: pat, prog: out, classes: p.classes, nclass: len(p.classes) / 32,
         first: first, literal: prefix_of(node, p), need: required_of(node, p),
         anchored: anchored_p(node), groups: p.groups, names: names };
-    { re: re, err: "" }
+    { value: re }
 };
-
-def compile(pat: str) -> Re? {
-    let b = build(pat);
-    if (b.err != "") { none } else { some(b.re) }
-};
-
-def check(pat: str) -> str { build(pat).err };
 
 // QuoteMeta, with a byte that will not print written as \xHH so the pattern
 // stays readable instead of carrying a control byte.
@@ -1787,7 +1789,7 @@ def make_match(re: Re, r: Run) -> Match {
 };
 
 // The first match at or after `at` (only at `at` when re.anchored), or none.
-def search_at(re: Re, s: str, at: long) -> Match? {
+def (re: Re) search_at(s: str, at: long) -> Match? {
     if (at < 0 || at > len(s)) { return none; };
     if (!need_ok(re, s)) { return none; };
     let r = new_run(re, s);
@@ -1795,7 +1797,7 @@ def search_at(re: Re, s: str, at: long) -> Match? {
     if (st < 0) { none } else { some(make_match(re, r)) }
 };
 
-def match_at(re: Re, s: str, at: long) -> Match? {
+def (re: Re) match_at(s: str, at: long) -> Match? {
     if (at < 0 || at > len(s)) { return none; };
     if (!need_ok(re, s)) { return none; };
     if (re.literal != "" && len(re.literal) > len(s) - at) { return none; };
@@ -1803,21 +1805,21 @@ def match_at(re: Re, s: str, at: long) -> Match? {
     if (run(r, at)) { some(make_match(re, r)) } else { none }
 };
 
-def match(re: Re, s: str) -> Match? { match_at(re, s, 0) };
+def (re: Re) match(s: str) -> Match? { match_at(re, s, 0) };
 
 // The whole subject, whatever (?m) does to ^ and $ elsewhere in the pattern.
 // Not just the first match checked against the end: `a|ab` matches "ab" here,
 // because the short branch fails the end anchor and the search goes on, exactly
 // as a backtracker would try the next alternative.
-def full(re: Re, s: str) -> Match? {
+def (re: Re) full(s: str) -> Match? {
     if (!need_ok(re, s)) { return none; };
     let r = new_run(re, s);
     if (run_from(r, 0, 0, len(s))) { some(make_match(re, r)) } else { none }
 };
 
-def search(re: Re, s: str) -> Match? { search_at(re, s, 0) };
+def (re: Re) search(s: str) -> Match? { search_at(re, s, 0) };
 
-def is_match(re: Re, s: str) -> bool {
+def (re: Re) is_match(s: str) -> bool {
     if (!need_ok(re, s)) { return false; };
     let r = new_run(re, s);
     seek(re, r, s, 0, first_byte(re)) >= 0
@@ -1826,7 +1828,7 @@ def is_match(re: Re, s: str) -> bool {
 // Every non-overlapping match, left to right. An empty match abutting the
 // previous one's end is skipped (Go's rule, and CPython's since 3.7) and the
 // scan moves on one byte, so `a*` over "baab" gives "", "a", "a", "".
-def find(re: Re, s: str, limit: long = -1) -> [Match] {
+def (re: Re) find(s: str, limit: long = -1) -> [Match] {
     let out: [Match] = [];
     if (!need_ok(re, s)) { return out; };
     let r = new_run(re, s);
@@ -1858,7 +1860,7 @@ def find(re: Re, s: str, limit: long = -1) -> [Match] {
 // The subject cut at every match that took bytes; a match of none splits
 // nothing. One trailing empty piece goes, as str.split drops one (the manual,
 // "Sequences and text").
-def split(re: Re, s: str) -> [str] {
+def (re: Re) split(s: str) -> [str] {
     let out: [str] = [];
     if (!need_ok(re, s)) { return [s] };
     let r = new_run(re, s);
@@ -1892,7 +1894,7 @@ def split(re: Re, s: str) -> [str] {
 // and $$ for a literal $. A group that took no part is ""; a name or count the
 // pattern does not have stays as written, so a typo shows instead of going
 // quietly.
-def replace(re: Re, s: str, rep: str) -> str {
+def (re: Re) replace(s: str, rep: str) -> str {
     let out: [str] = [];
     if (!need_ok(re, s)) { return s; };
     let r = new_run(re, s);
@@ -1924,7 +1926,7 @@ def replace(re: Re, s: str, rep: str) -> str {
 };
 
 // replace, with a function deciding what each match becomes.
-def replace_with(re: Re, s: str, f: (Match) -> str) -> str {
+def (re: Re) replace_with(s: str, f: (Match) -> str) -> str {
     let out: [str] = [];
     if (!need_ok(re, s)) { return s; };
     let r = new_run(re, s);
@@ -2021,11 +2023,11 @@ def group_num(re: Re, name: str) -> long {
         i = i + 1;
     };
     if (digits) {
-        let v = (name to long) !;
+        let v = (name to long)!;
         if (v <= re.groups) { v } else { -1 }
     } else {
         let got = re.names[name];
-        if (got == none) { -1 } else { got ! }
+        if (got == none) { -1 } else { got! }
     }
 };
 
@@ -2044,22 +2046,25 @@ def group_of(r: Run, num: long) -> str {
 
 // What group n matched: none when it took no part, which is not the same as
 // matching nothing — that is some("").
-def group(m: Match, n: long) -> str? {
+def (m: Match) group(n: long) -> str? {
     let st = m.caps[2 * n];
     if (st < 0) { none } else { some(m.subject[st:m.caps[2 * n + 1]]) }
 };
 
 // The same by name; none when the pattern has no such group.
-def named(m: Match, name: str) -> str? {
+def (m: Match) named(name: str) -> str? {
     let got = m.names[name];
     if (got == none) { none } else { group(m, got !) }
 };
 
-// Group n's start offset, -1 when it took no part.
-def start(m: Match, n: long) -> long { m.caps[2 * n] };
+// Group n's start offset, none when it took no part.
+def (m: Match) start(n: long) -> long? {
+    let st = m.caps[2 * n];
+    if (st < 0) { none } else { some(st) }
+};
 
-// Group n's end offset, -1 when it took no part.
-def end(m: Match, n: long) -> long { m.caps[2 * n + 1] };
-
-export { Re, Match, compile, check, escape, match, match_at, full, search, search_at, is_match,
-    find, split, replace, replace_with, group, named, start, end };
+// Group n's end offset, none when it took no part.
+def (m: Match) end(n: long) -> long? {
+    let en = m.caps[2 * n + 1];
+    if (en < 0) { none } else { some(en) }
+};

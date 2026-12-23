@@ -27,7 +27,7 @@ import nav from "../../../y/lsp/nav.y";
 
 import language from "../../../y/language_schema.y";
 
-let files = io.strings_option(fs.list_dir("src/y"))!;
+let files = (if let { value: _v } = (fs.list_dir("src/y")) { some(_v) } else { none })!;
 let total = 0;
 let hit = 0;
 let miss_builtin = 0;
@@ -39,7 +39,7 @@ let i = 0;
 while (i < len(files)) {
     let f = files[i];
     if (f.ends_with(".y")) {
-        let src = io.text_option(fs.read_text("src/y/" + f))!;
+        let src = (if let { value: _v } = (fs.read_text("src/y/" + f)) { some(_v) } else { none })!;
         let idx = scope.index_src(src, f);
         let sps = scan.scan_full(src).spans;
         let k = 0;
@@ -79,7 +79,7 @@ let j2 = 0;
 while (j2 < len(files)) {
     let f2 = files[j2];
     if (f2.ends_with(".y")) {
-        let src2 = io.text_option(fs.read_text("src/y/" + f2))!;
+        let src2 = (if let { value: _v } = (fs.read_text("src/y/" + f2)) { some(_v) } else { none })!;
         let idx2 = scope.index_src(src2, f2);
         let q = 0;
         while (q < len(idx2.decls)) {

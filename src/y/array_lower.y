@@ -138,54 +138,82 @@
     out += "def array_lower_sort(key: str, nargs: long, q: ArrayLowerCtx) -> Node { " + quote.mq_block(nodes) + " };\n";
     dispatch += "if (key == \"sort\" || key == \"sorted\") { return array_lower_sort(key, nargs, q); };\n";
     let header = "normtype({ k: K.tptr, to: normtype({ k: K.tlong }) })";
-    foreach (key in ["pop", "shift", "remove"]) {
+    foreach (key in ["pop", "shift", "deq", "remove"]) {
         for n in 1..(key == "remove" ? 3 : 2) {
-            let idx = key == "pop" ? quote.mq_bin("-", quote.mq_call(quote.mq_leaf("id", "len"), [a]), one) : key == "shift" ? zero : "q.args[0]";
+            let is_opt = key == "pop" || key == "shift" || key == "deq";
+            let is_front = key == "shift" || key == "deq";
+            let idx = key == "pop" ? quote.mq_bin("-", quote.mq_call(quote.mq_leaf("id", "len"), [a]), one) : is_front ? zero : "q.args[0]";
             let count = n == 2 ? "q.args[1]" : one;
             let limit = quote.mq_call(quote.mq_leaf("id", "len"), [a]);
             let ci = quote.mq_var("count");
             let ix = quote.mq_var("idx");
             let end = quote.mq_var("end");
-            let nodes = [quote.mq_decl("arr", "q.arr", "q.obj"), quote.mq_decl("idx", no_type, idx), quote.mq_decl("count", no_type, count)];
-            if (n == 2) {
-                let invalid = quote.mq_bin("||", quote.mq_bin("||", quote.mq_bin("<", ix, zero), quote.mq_bin("<", ci, zero)),
-                    quote.mq_bin("||", quote.mq_bin(">", ix, limit), quote.mq_bin(">", ci, quote.mq_bin("-", limit, ix))));
-                nodes += quote.mq_if(invalid, [quote.mq_index(a, quote.mq_leaf("num", "-1"))]);
-            };
-            let removed = n == 2 ? quote.mq_node("slice", ", arr: " + a + ", lo: " + ix + ", hi: " + quote.mq_bin("+", ix, ci)) : quote.mq_index(a, ix);
-            nodes += quote.mq_decl("out", "q.result", removed);
-            nodes += quote.mq_decl("end", no_type, quote.mq_bin("-", limit, ci));
             let word = (name: str, off: long) => quote.mq_decl(name, header, quote.mq_call(quote.mq_leaf("id", "ptr_from"),
                 [quote.mq_bin("+", quote.mq_call(quote.mq_leaf("id", "ptr_addr"), [quote.mq_var("header")]), quote.mq_leaf("num", off as str))]));
             let bump = (name: str, op: str, by: str) => quote.mq_node("store", ", p: " + quote.mq_var(name) + ", v: "
                 + quote.mq_bin(op, quote.mq_node("deref", ", e: " + quote.mq_var(name)), by));
-            if (key == "remove") {
+            let nodes: [str] = [];
+            if (is_opt) {
+                nodes += quote.mq_decl("arr", "q.arr", "q.obj");
+                nodes += quote.mq_decl("out", "q.result", quote.mq_leaf("id", "none"));
+                let body: [str] = [];
+                body += quote.mq_decl("idx", no_type, idx);
+                body += quote.mq_decl("end", no_type, quote.mq_bin("-", limit, one));
+                body += quote.mq_set("out", quote.mq_call(quote.mq_leaf("id", "some"), [quote.mq_index(a, ix)]));
+                body += quote.mq_decl("header", header, quote.mq_node("narrow", ", e: " + a + ", typ: " + header));
+                body += quote.mq_node("store", ", p: " + quote.mq_var("header") + ", v: " + end);
+                if (is_front) {
+                    body += word("cap", 8);
+                    body += bump("cap", "-", one);
+                    body += word("data", 16);
+                    let slot = quote.mq_decl("slot", header, quote.mq_call(quote.mq_leaf("id", "ptr_from"), [quote.mq_node("deref", ", e: " + quote.mq_var("data"))]));
+                    body += "(q.esz == 8 ? " + quote.mq_block([slot, quote.mq_node("store", ", p: " + quote.mq_var("slot") + ", v: " + zero)]) + " : " + quote.mq_node("void") + ")";
+                    body += bump("data", "+", "normnode({ eid: 0, k: K.num, line: q.line, col: q.col, v: q.esz as str })");
+                    body += word("front", 24);
+                    body += bump("front", "+", one);
+                } else {
+                    // Zero vacated tail slot so GC does not retain popped references.
+                    body += word("data", 16);
+                    let tail_addr = quote.mq_bin("+", quote.mq_node("deref", ", e: " + quote.mq_var("data")), quote.mq_bin("*", end, quote.mq_leaf("num", "8")));
+                    let slot = quote.mq_decl("slot", header, quote.mq_call(quote.mq_leaf("id", "ptr_from"), [tail_addr]));
+                    body += "(q.esz == 8 ? " + quote.mq_block([slot, quote.mq_node("store", ", p: " + quote.mq_var("slot") + ", v: " + zero)]) + " : " + quote.mq_node("void") + ")";
+                };
+                nodes += quote.mq_if(quote.mq_bin(">", limit, zero), body);
+                nodes += result;
+            } else {
+                nodes += quote.mq_decl("arr", "q.arr", "q.obj");
+                nodes += quote.mq_decl("idx", no_type, idx);
+                nodes += quote.mq_decl("count", no_type, count);
+                if (n == 2) {
+                    let invalid = quote.mq_bin("||", quote.mq_bin("||", quote.mq_bin("<", ix, zero), quote.mq_bin("<", ci, zero)),
+                        quote.mq_bin("||", quote.mq_bin(">", ix, limit), quote.mq_bin(">", ci, quote.mq_bin("-", limit, ix))));
+                    nodes += quote.mq_if(invalid, [quote.mq_index(a, quote.mq_leaf("num", "-1"))]);
+                };
+                let removed = n == 2 ? quote.mq_node("slice", ", arr: " + a + ", lo: " + ix + ", hi: " + quote.mq_bin("+", ix, ci)) : quote.mq_index(a, ix);
+                nodes += quote.mq_decl("out", "q.result", removed);
+                nodes += quote.mq_decl("end", no_type, quote.mq_bin("-", limit, ci));
                 nodes += quote.mq_decl("i", no_type, ix);
                 nodes += quote.mq_loop(quote.mq_bin("<", i, end), [quote.mq_put(a, i, quote.mq_index(a, quote.mq_bin("+", i, ci))), quote.mq_op("+", i, one)]);
+                nodes += quote.mq_decl("header", header, quote.mq_node("narrow", ", e: " + a + ", typ: " + header));
+                nodes += quote.mq_node("store", ", p: " + quote.mq_var("header") + ", v: " + end);
+                nodes += result;
             };
-            nodes += quote.mq_decl("header", header, quote.mq_node("narrow", ", e: " + a + ", typ: " + header));
-            nodes += quote.mq_node("store", ", p: " + quote.mq_var("header") + ", v: " + end);
-            if (key == "shift") {
-                // {len, cap, data, front}: the first slot joins the room in
-                // front (y_arr_prepend, y_arr_push), so nothing moves.
-                nodes += word("cap", 8);
-                nodes += bump("cap", "-", one);
-                nodes += word("data", 16);
-                // A reference left there would keep its block alive.
-                let slot = quote.mq_decl("slot", header, quote.mq_call(quote.mq_leaf("id", "ptr_from"), [quote.mq_node("deref", ", e: " + quote.mq_var("data"))]));
-                nodes += "(q.esz == 8 ? " + quote.mq_block([slot, quote.mq_node("store", ", p: " + quote.mq_var("slot") + ", v: " + zero)]) + " : " + quote.mq_node("void") + ")";
-                nodes += bump("data", "+", "normnode({ eid: 0, k: K.num, line: q.line, col: q.col, v: q.esz as str })");
-                nodes += word("front", 24);
-                nodes += bump("front", "+", one);
-            };
-            nodes += result;
             let name = "array_lower_" + key + n as str;
             out += "def " + name + "(q: ArrayLowerCtx) -> Node { " + quote.mq_block(nodes) + " };\n";
             dispatch += "if (key == \"" + key + "\"" + (key == "remove" ? " && len(q.args) == " + n as str : "") + ") { return " + name + "(q); };\n";
         };
     };
-    foreach (key in ["push", "unshift"]) {
-        let call = quote.mq_call(quote.mq_leaf("id", key == "push" ? "push" : "prepend"), ["q.obj", "q.args[0]"]);
+    let peek_nodes = [
+        quote.mq_decl("arr", "q.arr", "q.obj"),
+        quote.mq_decl("out", "q.result", quote.mq_leaf("id", "none")),
+        quote.mq_if(quote.mq_bin(">", quote.mq_call(quote.mq_leaf("id", "len"), [a]), zero),
+            [quote.mq_set("out", quote.mq_call(quote.mq_leaf("id", "some"), [quote.mq_index(a, quote.mq_bin("-", quote.mq_call(quote.mq_leaf("id", "len"), [a]), one))]))]),
+        result,
+    ];
+    out += "def array_lower_peek(q: ArrayLowerCtx) -> Node { " + quote.mq_block(peek_nodes) + " };\n";
+    dispatch += "if (key == \"peek\") { return array_lower_peek(q); };\n";
+    foreach (key in ["push", "enq", "unshift"]) {
+        let call = quote.mq_call(quote.mq_leaf("id", key == "unshift" ? "prepend" : "push"), ["q.obj", "q.args[0]"]);
         out += "def array_lower_" + key + "(q: ArrayLowerCtx) -> Node { " + quote.mq_call(quote.mq_leaf("id", "len"), [call]) + " };\n";
         dispatch += "if (key == \"" + key + "\") { return array_lower_" + key + "(q); };\n";
     };

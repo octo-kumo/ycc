@@ -7,11 +7,12 @@ import fs;
 import io;
 import audio;
 
+
 def le32(b: [byte], p: long) -> long {
     b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
 };
 
-let blob = io.bytes_option(fs.read("test/data/audio/fixtures.bin"))!;
+let blob = (if let { value: _v } = (fs.read("test/data/audio/fixtures.bin")) { some(_v) } else { none })!;
 println("decode");
 let p = 0;
 let files: [[byte]] = [];
@@ -27,7 +28,7 @@ while (p < blob.length) {
     let pcm = blob[q + 13 + n:q + 13 + n + m];
     p = q + 13 + n + m;
     files += file;
-    let s = audio.decode(file);
+    let s = (if let { value: _v } = (audio.decode(file)) { some(_v) } else { none });
     if (s == none) {
         println(name, " ", audio.format(file), " none");
     } else {
@@ -39,17 +40,18 @@ println("encode");
 let t = audio.tone(8000, 440.0, 250);
 println(audio.frames(t), " ", audio.seconds(t), " ", audio.sample(t, 5, 0), " ", audio.sample(t, 6, 0), " ", audio.sample(t, 9999, 0));
 let wv = audio.encode_wav(t);
-let back = audio.decode(wv)!;
+let back = (if let { value: _v } = (audio.decode(wv)) { some(_v) } else { none })!;
 println(wv.length, " ", back.rate, " ", back.channels, " ", back.pcm == t.pcm, " ", audio.format(wv));
-println(audio.save("_snd_x.wav", t), " ", audio.save("_snd_x.mp9", t), " ", audio.load("_snd_x.wav")!.pcm == t.pcm, " ", audio.load("nope.wav") == none);
+println(audio.save("_snd_x.wav", t) == none, " ", audio.save("_snd_x.mp9", t) == none, " ", (if let { value: _v } = (audio.load("_snd_x.wav")) { some(_v) } else { none })!.pcm == t.pcm, " ", (if let { value: _v } = (audio.load("nope.wav")) { some(_v) } else { none }) == none);
 fs.remove_file("_snd_x.wav");
 
 println("operations");
-let st = audio.new_sound(8000, 2, 4);
+let st = audio.create(8000, 2, 4);
 audio.set_sample(st, 0, 0, 1000);
 audio.set_sample(st, 0, 1, 3000);
 audio.set_sample(st, 3, 1, -40000);
-println(audio.sample(st, 0, 0), " ", audio.sample(st, 0, 1), " ", audio.sample(st, 3, 1), " ", audio.set_sample(st, 4, 0, 1), " ", audio.sample(st, 0, 2));
+audio.set_sample(st, 4, 0, 1);
+println(audio.sample(st, 0, 0), " ", audio.sample(st, 0, 1), " ", audio.sample(st, 3, 1), " ", audio.sample(st, 0, 2));
 let mo = audio.to_mono(st);
 println(mo.channels, " ", audio.frames(mo), " ", audio.sample(mo, 0, 0), " ", audio.sample(mo, 3, 0));
 let up = audio.resample(t, 16000);
@@ -79,7 +81,7 @@ while (k < files.length) {
                 let v = 0;
                 while (v < flips) { m[rnd(if (u < 9) { 60 } else { m.length })] = rnd(256) as byte; v = v + 1; };
             };
-            if (audio.decode(m) == none) { nones = nones + 1; };
+            if ((if let { value: _v } = (audio.decode(m)) { some(_v) } else { none }) == none) { nones = nones + 1; };
             handled = handled + 1;
             u = u + 1;
         };

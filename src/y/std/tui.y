@@ -30,6 +30,38 @@
 // it is out of scope for a merge.
 
 import utf8;
+import color;
+
+export {
+    cell_width, clip_left, clip_right,
+    Size, Surface, Pacer, Fps,
+    DEFAULT, MAX_COLS, MAX_ROWS, TCGETS, TIOCGWINSZ,
+    ECHO, ECHOE, ICANON, ICRNL, IEXTEN, IFLAG_RAW, ISIG, ISTRIP, IXON, LFLAG_RAW,
+    KEY_DELETE, KEY_DOWN, KEY_END, KEY_ESC, KEY_HOME, KEY_INSERT, KEY_LEFT,
+    KEY_NONE, KEY_PGDN, KEY_PGUP, KEY_RIGHT, KEY_UNKNOWN, KEY_UP,
+    KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8,
+    KEY_F9, KEY_F10, KEY_F11, KEY_F12, nap_us, buf_reset, buf_len, buf_at,
+    put_byte, put_num, put_str, put_csi,
+    esc_fg, esc_bg, esc_rg, esc_reset, esc_clear, esc_home, esc_cursor,
+    sgr_fg, sgr_bg, sgr_rg, sgr_reset,
+    rd16, rd32, restore_all_exit, out_flush,
+    put_at, braille_mask, frame_bytes, row_bytes, row_count, set_fd, fd, spill,
+    is_tty, raw_mode, cooked_mode, active, restore, restore_exit, arm_watchdog,
+    size, set_size, read_key, read_key_timeout, push_key, pop_key, key_pending,
+    enter_screen, leave_screen, enter_alt_screen, leave_alt_screen,
+    hide_cursor, show_cursor, clear_screen, home, cursor_to,
+    rgb, r_of, g_of, b_of, grey, lerp_rgb, clamp255,
+    new, resize, rows, cols, clear, fill, put, put_skip, get, key_at, text,
+    hline, vline, rect, fill_rect, blit,
+    utf8_len, utf8_byte, width_of,
+    ramp_index, shade, shade_ascii, shade_blocks, shade_half, shade_braille,
+    shade_len, braille, braille_cp, braille_put,
+    begin_frame, cell_same, cell_commit, flush, flush_diff, end_frame,
+    capture_on, capture_off, capture_reset, capture_len, capture_byte,
+    capture_str, capture_checksum, grid_digest, grid_text,
+    pacer, start, next, period_us, frames, dropped, lag_us,
+    fps_meter, tick, x100, avg_x100, line
+};
 
 let MAX_ROWS = 128;
 let MAX_COLS = 256;
@@ -57,23 +89,23 @@ type Surface = {
 
 // --------------------------------------------------------------- colour ----
 
-def rgb(r: long, g: long, b: long) -> long {
-    (clamp255(r) << 16) | (clamp255(g) << 8) | clamp255(b)
+def rgb(r: long, g: long, b: long) -> color.Color {
+    color.rgb(r, g, b)
 };
 
-def r_of(c: long) -> long {
+def r_of(c: color.Color) -> long {
     if (c < 0) { return 0; };
-    (c >> 16) & 255
+    color.red(c)
 };
 
-def g_of(c: long) -> long {
+def g_of(c: color.Color) -> long {
     if (c < 0) { return 0; };
-    (c >> 8) & 255
+    color.green(c)
 };
 
-def b_of(c: long) -> long {
+def b_of(c: color.Color) -> long {
     if (c < 0) { return 0; };
-    c & 255
+    color.blue(c)
 };
 
 def clamp255(v: long) -> long {
@@ -82,17 +114,14 @@ def clamp255(v: long) -> long {
     v
 };
 
-def grey(v: long) -> long {
+def grey(v: long) -> color.Color {
     let q = clamp255(v);
-    (q << 16) | (q << 8) | q
+    color.rgb(q, q, q)
 };
 
-def lerp_rgb(a: long, b: long, t: long) -> long {
+def lerp_rgb(a: color.Color, b: color.Color, t: long) -> color.Color {
     // t is 0..255: 0 gives a, 255 gives b.
-    let u = clamp255(t);
-    rgb(r_of(a) + ((r_of(b) - r_of(a)) * u + 127) / 255,
-        g_of(a) + ((g_of(b) - g_of(a)) * u + 127) / 255,
-        b_of(a) + ((b_of(b) - b_of(a)) * u + 127) / 255)
+    color.lerp(a, b, clamp255(t) * 100 / 255)
 };
 
 // ---------------------------------------------------------------- utf-8 ----
@@ -152,13 +181,13 @@ def fd() -> long {
     ofd
 };
 
-def set_fd(d: long) {
+def set_fd(d: long) -> void {
     // Anything write(2) takes.  Default 1.  The self-test captures instead of
     // writing, so it never has to redirect the descriptor.
     ofd = d;
 };
 
-def spill() {
+def spill() -> void {
     // Push whatever is buffered.  Called automatically when the buffer fills
     // (mid-row is fine) and at the end of every flush.
     if (olen > 0) {
@@ -179,7 +208,7 @@ def emit_byte(b: long) -> long {
     b
 };
 
-def emit_num(v: long) {
+def emit_num(v: long) -> void {
     // Decimal, no leading zeros.  Used for both the CUP operands (1-based row,
     // 1-based col) and the 0..255 SGR channels.
     //
@@ -203,7 +232,7 @@ def emit_num(v: long) {
     }
 };
 
-def emit_cup(r: long, c: long) {
+def emit_cup(r: long, c: long) -> void {
     // ESC [ r ; c H, 1-based.  One CUP per changed run of cells.
     emit_byte(27);
     emit_byte(91);
@@ -213,7 +242,7 @@ def emit_cup(r: long, c: long) {
     emit_byte(72);
 };
 
-def emit_sgr(fg: long, bg: long) {
+def emit_sgr(fg: long, bg: long) -> void {
     // ESC [ 0 ; fg ; bg m, assembled byte by byte.  A -1 channel emits 39 / 49
     // and skips the truecolor triple entirely.  36 bytes at worst.
     emit_byte(27);
@@ -275,16 +304,16 @@ def emit_str(t: str) -> long {
 // stream without redirecting the descriptor, and it costs one compare and one
 // store per byte while capture_on() is in force.
 
-def capture_on() {
+def capture_on() -> void {
     capn = 0;
     capon = 1;
 };
 
-def capture_off() {
+def capture_off() -> void {
     capon = 0;
 };
 
-def capture_reset() {
+def capture_reset() -> void {
     capn = 0;
 };
 
@@ -504,8 +533,8 @@ def cell_next(text: str, start: long) -> long {
         if (prev >= 0 && !(prev == 2 && g == 5)) {
             if (prev == 1 || prev == 2 || prev == 5 || g == 1 || g == 2 || g == 5) { break; };
             let hangul = (prev == 4 && (g == 4 || g == 9 || g == 6 || g == 7))
-                || ((prev == 6 || prev == 9) && (g == 9 || g == 8))
-                || ((prev == 7 || prev == 8) && g == 8);
+            || ((prev == 6 || prev == 9) && (g == 9 || g == 8))
+            || ((prev == 7 || prev == 8) && g == 8);
             if (!hangul && g != 3 && g != 17 && g != 10 && prev != 11
                 && !(ic == 1 && indic == 2) && !(joined && pict)
                 && !(g == 12 && regional == 1)) { break; };
@@ -708,11 +737,12 @@ def get(s: Surface, row: long, col: long) -> long {
 };
 
 def key_at(s: Surface, row: long, col: long) -> long {
-    // (fg << 24) | bg for the cell -- one compare instead of two when a
-    // caller is tracking changes itself.  -1 out of range.
+    // (fg << 24) | (bg & 0xffffff) for the cell -- one compare instead of two when a
+    // caller is tracking changes itself.  -1 out of range or default background.
     if (row < 0 || row >= s.rows || col < 0 || col >= s.cols) { return -1; };
     let i = row * s.cols + col;
-    (s.fg[i] << 24) | s.bg[i]
+    if (s.bg[i] < 0) { return -1; };
+    (s.fg[i] << 24) | (s.bg[i] & 0xffffff)
 };
 
 def text(s: Surface, row: long, col: long, t: str, fg: long, bg: long) -> long {
@@ -872,7 +902,7 @@ def row_count() -> long {
     rrows
 };
 
-def begin_frame() {
+def begin_frame() -> void {
     // Resets the byte accounting and the SGR state tracker.  flush and
     // flush_diff call it themselves; call it directly only when a frame
     // interleaves its own emit_str/emit_codepoint output with a flush.
@@ -888,13 +918,13 @@ def cell_same(s: Surface, i: long) -> bool {
     s.ch[i] == s.sh[i] && s.fg[i] == s.sf[i] && s.bg[i] == s.sb[i]
 };
 
-def cell_commit(s: Surface, i: long) {
+def cell_commit(s: Surface, i: long) -> void {
     s.sh[i] = s.ch[i];
     s.sf[i] = s.fg[i];
     s.sb[i] = s.bg[i];
 };
 
-def emit_cell(s: Surface, i: long) {
+def emit_cell(s: Surface, i: long) -> void {
     let cp = s.ch[i];
     // A SKIP cell emits nothing and, crucially, does NOT move the SGR
     // tracker: the terminal never received that colour, so the next real cell
@@ -1107,7 +1137,7 @@ def rd32(b: [byte], at: long) -> long {
 };
 
 // wr32 at offset `at`
-def wr32(b: [byte], at: long, v: long) {
+def wr32(b: [byte], at: long, v: long) -> void {
     b[at] = v as byte;
     b[at + 1] = ((v >> 8) & 255) as byte;
     b[at + 2] = ((v >> 16) & 255) as byte;
@@ -1130,7 +1160,7 @@ def is_tty(fd: long) -> bool {
 // is not already there. Re-reads the live struct first, so a `stty` run in
 // another shell is never clobbered from a stale copy. NOTE the order:
 // VTIME is byte 22, VMIN is byte 23.
-def set_cc(vtime_ds: long, vmin: long) {
+def set_cc(vtime_ds: long, vmin: long) -> void {
     if (!IN_RAW) {
         return;
     };
@@ -1151,13 +1181,13 @@ def set_cc(vtime_ds: long, vmin: long) {
 // blocking read settings: one byte, no timer. This is what an interactive
 // loop wants -- read_key() parks in the kernel until a key arrives. After
 // raw_mode() this costs nothing at all, because the state is cached.
-def blocking_mode() {
+def blocking_mode() -> void {
     set_cc(0, 1);
 };
 
 // timed read settings: return after vtime_ds deciseconds even with nothing
 // typed. vmin 0 means "zero bytes is a legitimate answer".
-def timeout_mode(vtime_ds: long) {
+def timeout_mode(vtime_ds: long) -> void {
     set_cc(vtime_ds, 0);
 };
 
@@ -1235,7 +1265,7 @@ def restore() -> void {
 // restore_exit(code) -- restore, then exit(code). This is the one call a
 // program should make on every exit path: it cannot be forgotten half way,
 // because there is nothing after it.
-def restore_exit(code: long) {
+def restore_exit(code: long) -> void {
     restore();
     exit(code)
 };
@@ -1388,7 +1418,7 @@ def pop_key() -> long {
 // tidiness: SQ is 16 bytes and PB is 64, so `push_key(1000)` computed
 // SQ[999] and trapped with "index out of bounds" -- on stdout, mid-frame. The
 // test for this unit found it by pushing past the end on purpose.
-def push_key(n: long) {
+def push_key(n: long) -> void {
     let room = 64 - PB_N;
     let take = n;
     if (take > room) { take = room; };     // the pushback stack's own limit
@@ -1622,7 +1652,7 @@ def read_key_timeout(ms: long) -> long {
 // output -- the module's own byte buffer, then one write(2)
 // ===========================================================================
 
-def buf_reset() {
+def buf_reset() -> void {
     ESC_LEN = 0;
 };
 
@@ -1641,7 +1671,7 @@ def buf_at(i: long) -> long {
 };
 
 // put_byte(b) -- append one byte
-def put_byte(b: long) {
+def put_byte(b: long) -> void {
     if (ESC_LEN < 64) {
         ESC_BUF[ESC_LEN] = b as byte;
     };
@@ -1651,7 +1681,7 @@ def put_byte(b: long) {
 // put_num(v) -- append a non-negative long in decimal, no leading zeros, and
 // always at least one digit (0 prints "0", which cursor_to(1,1) needs).
 // A long is at most 19 digits, so it always fits in the 64-byte buffer.
-def put_num(v: long) {
+def put_num(v: long) -> void {
     let n = v;
     if (n < 0) {
         n = 0;
@@ -1672,14 +1702,14 @@ def put_num(v: long) {
 };
 
 // put_str(s) -- append a string's bytes
-def put_str(s: str) {
+def put_str(s: str) -> void {
     for i in 0..len(s) {
         put_byte(byte_at(s, i));
     };
 };
 
 // put_csi() -- append ESC [
-def put_csi() {
+def put_csi() -> void {
     put_byte(27);
     put_byte(91);
 };
@@ -1771,25 +1801,25 @@ def esc_cursor(row: long, col: long) -> long {
 // and writes ESC_BUF with ONE write(2). Fine for setup and for occasional
 // highlights; wrong for a per-cell loop -- use the appenders there.
 // ---------------------------------------------------------------------------
-def sgr_fg(r: long, g: long, b: long) {
+def sgr_fg(r: long, g: long, b: long) -> void {
     buf_reset();
     esc_fg(r, g, b);
     out_flush();
 };
 
-def sgr_bg(r: long, g: long, b: long) {
+def sgr_bg(r: long, g: long, b: long) -> void {
     buf_reset();
     esc_bg(r, g, b);
     out_flush();
 };
 
-def sgr_rg(fr: long, fg: long, fb: long, br: long, bg: long, bb: long) {
+def sgr_rg(fr: long, fg: long, fb: long, br: long, bg: long, bb: long) -> void {
     buf_reset();
     esc_rg(fr, fg, fb, br, bg, bb);
     out_flush();
 };
 
-def sgr_reset() {
+def sgr_reset() -> void {
     buf_reset();
     esc_reset();
     out_flush();
@@ -1814,47 +1844,47 @@ def out_flush() -> void {
 // the screen-state helpers. Each is the esc_* appender plus one out_flush(), so
 // each is exactly one write(2) of a few bytes.
 // ---------------------------------------------------------------------------
-def enter_alt_screen() {
+def enter_alt_screen() -> void {
     buf_reset();
     put_csi();
     put_str("?1049h");
     out_flush();
 };
 
-def leave_alt_screen() {
+def leave_alt_screen() -> void {
     buf_reset();
     put_csi();
     put_str("?1049l");
     out_flush();
 };
 
-def hide_cursor() {
+def hide_cursor() -> void {
     buf_reset();
     put_csi();
     put_str("?25l");
     out_flush();
 };
 
-def show_cursor() {
+def show_cursor() -> void {
     buf_reset();
     put_csi();
     put_str("?25h");
     out_flush();
 };
 
-def clear_screen() {
+def clear_screen() -> void {
     buf_reset();
     esc_clear();
     out_flush();
 };
 
-def home() {
+def home() -> void {
     buf_reset();
     esc_home();
     out_flush();
 };
 
-def cursor_to(row: long, col: long) {
+def cursor_to(row: long, col: long) -> void {
     buf_reset();
     esc_cursor(row, col);
     out_flush();
@@ -1867,12 +1897,12 @@ def cursor_to(row: long, col: long) {
 // leave_screen is the exact inverse and is safe to call when
 // enter_screen() was never called.
 // ---------------------------------------------------------------------------
-def enter_screen() {
+def enter_screen() -> void {
     enter_alt_screen();
     hide_cursor();
 };
 
-def leave_screen() {
+def leave_screen() -> void {
     show_cursor();
     leave_alt_screen();
 };
@@ -1881,7 +1911,7 @@ def leave_screen() {
 // off, cursor on, cooked mode, exit. Use this instead of restore_exit()
 // unless the program never entered the alt screen (calling it anyway is
 // harmless: the two escape sequences are no-ops on a normal screen).
-def restore_all_exit(code: long) {
+def restore_all_exit(code: long) -> void {
     show_cursor();
     leave_alt_screen();
     restore_exit(code)
@@ -1899,124 +1929,88 @@ let tm_ts: [long; 2] = [0; 2];
 
 // ── the pacer ────────────────────────────────────────────────────────────
 
-type Pacer = { period_us: long, sched: long, frames: long, dropped: long, last: long };
+type Pacer = { period: long, sched: long, frame_count: long, drop_count: long, last: long };
 
-// pacer_new(fps) -> Pacer -- a pacer for `fps` frames per second.  An fps
-// below 1 (or above a million, whose period would round to 0) is clamped
-// rather than left to divide by zero.
-def pacer_new(fps: long) -> Pacer {
+/** Create a pacer for `fps` frames per second. */
+def pacer(fps: long) -> Pacer {
     let f = fps;
     if (f < 1) { f = 1; };
     let per = 1000000 / f;
     if (per < 1) { per = 1; };
-    { period_us: per, sched: clock_us(), frames: 0, dropped: 0, last: 0 }
+    { period: per, sched: clock_us(), frame_count: 0, drop_count: 0, last: 0 }
 };
 
-// pacer_start(p) -- re-base the schedule on the clock now and zero the
-// counters.  pacer_new() has already done this, so a second run of the
-// animation is the only reason to call it.
-def pacer_start(p: Pacer) {
+/** Re-base the schedule on the clock now and zero the counters. */
+def (p: Pacer) start() -> void {
     p.sched = clock_us();
-    p.frames = 0;
-    p.dropped = 0;
-    p.last = 0
+    p.frame_count = 0;
+    p.drop_count = 0;
+    p.last = 0;
 };
 
-// pacer_next(p) -> long -- one frame's wait.  See "the pacer contract".
-// Returns the microseconds slept (draw now) or the negative lag (drop the
-// frame).  Allocation-free: the deadline lives in the Pacer record.
-def pacer_next(p: Pacer) -> long {
-    p.sched = p.sched + p.period_us;
+/** One frame's wait: microseconds slept (draw now) or negative lag (drop the frame). */
+def (p: Pacer) next() -> long {
+    p.sched = p.sched + p.period;
     let d = p.sched - clock_us();
-    if (d <= 0 - p.period_us) {
-        // At least a whole frame late: draw nothing and let the schedule
-        // come back on its own, rather than trying to catch up.
-        p.dropped = p.dropped + 1;
+    if (d <= 0 - p.period) {
+        p.drop_count = p.drop_count + 1;
         p.last = d;
         d
     } else {
         let slept = 0;
         let left = d;
         while (left > 0) {
-            // Keep 1 ms in hand (as badapple80x30.y does), so that a small
-            // overshoot cannot stretch the schedule.
             let sl = left;
             if (left > 1200) { sl = left - 1000; };
             nap_us(sl);
             slept = slept + sl;
             left = p.sched - clock_us();
         };
-        p.frames = p.frames + 1;
+        p.frame_count = p.frame_count + 1;
         p.last = left;
         slept
     }
 };
 
-// pacer_period_us(p) -> long -- the frame period in microseconds.
-def pacer_period_us(p: Pacer) -> long { p.period_us };
-
-// pacer_frames(p) -> long -- frames presented (not dropped).
-def pacer_frames(p: Pacer) -> long { p.frames };
-
-// pacer_dropped(p) -> long -- frames dropped for being late.
-def pacer_dropped(p: Pacer) -> long { p.dropped };
-
-// pacer_lag_us(p) -> long -- how late the last pacer_next() found the
-// schedule: 0 or negative, and negative whenever a frame was dropped.
-def pacer_lag_us(p: Pacer) -> long { p.last };
+def (p: Pacer) period_us() -> long { p.period };
+def (p: Pacer) frames() -> long { p.frame_count };
+def (p: Pacer) dropped() -> long { p.drop_count };
+def (p: Pacer) lag_us() -> long { p.last };
 
 // ── the rate meter ───────────────────────────────────────────────────────
-//
-// A frame counter with a window.  Call fps_tick once per frame *drawn* (not
-// per frame scheduled), then read the rate.  Rates are hundredths of a
-// frame per second, because there is no float -> long (§2.4a): 3000 is
-// 30.00 fps.  fps_line() does the formatting for a status line.
 
-type Fps = { win_us: long, t_beg: long, t0: long, f0: long, n: long, x100: long };
+type Fps = { win_us: long, t_beg: long, t0: long, f0: long, n: long, rate_x100: long };
 
-// fps_new(win_us = 500000) -> Fps -- a meter over windows of `win_us`
-// microseconds (half a second by default).  A window shorter than a
-// millisecond is raised to one, so a rate is never divided by nothing.
-def fps_new(win_us: long = 500000) -> Fps {
+/** Create a frame-rate meter over windows of `win_us` microseconds. */
+def fps_meter(win_us: long = 500000) -> Fps {
     let w = win_us;
     if (w < 1000) { w = 1000; };
     let t = clock_us();
-    { win_us: w, t_beg: t, t0: t, f0: 0, n: 0, x100: 0 }
+    { win_us: w, t_beg: t, t0: t, f0: 0, n: 0, rate_x100: 0 }
 };
 
-// fps_tick(f) -- count one drawn frame, and close the window when it is
-// full.  Allocation-free, one clock read.
-def fps_tick(f: Fps) {
+/** Count one drawn frame, closing the window when full. */
+def (f: Fps) tick() -> void {
     f.n = f.n + 1;
     let t = clock_us();
     let d = t - f.t0;
     if (d >= f.win_us) {
-        f.x100 = (f.n - f.f0) * 100000000 / d;
+        f.rate_x100 = (f.n - f.f0) * 100000000 / d;
         f.t0 = t;
         f.f0 = f.n;
-    }
+    };
 };
 
-// fps_x100(f) -> long -- the rate over the last completed window, in
-// hundredths of a frame per second; 0 until the first window closes.
-def fps_x100(f: Fps) -> long { f.x100 };
+def (f: Fps) x100() -> long { f.rate_x100 };
+def (f: Fps) frames() -> long { f.n };
 
-// fps_frames(f) -> long -- frames counted since fps_new().
-def fps_frames(f: Fps) -> long { f.n };
-
-// fps_avg_x100(f) -> long -- the rate since fps_new(), in hundredths of a
-// frame per second.  Before the first frame it reports the window rate
-// rather than dividing by a zero-length span.
-def fps_avg_x100(f: Fps) -> long {
+def (f: Fps) avg_x100() -> long {
     let d = clock_us() - f.t_beg;
-    if (d < 1000) { f.x100 } else { f.n * 100000000 / d }
+    if (d < 1000) { f.rate_x100 } else { f.n * 100000000 / d }
 };
 
-// fps_line(f) -> str -- "29.94 fps now, 29.97 avg over 300 frames", for a
-// status line at the end of a run.  This one allocates (it builds a
-// string); it is not for a per-frame path.
-def fps_line(f: Fps) -> str {
-    f"{fps_x100(f) as float / 100.0:.2f} fps now, {fps_avg_x100(f) as float / 100.0:.2f} avg over {fps_frames(f)} frames"
+def (f: Fps) line() -> str {
+    f"{f.x100() as float / 100.0:.2f} fps now, {f.avg_x100() as float / 100.0:.2f} avg over {f.frames()} frames"
 };
 
 // nap_us(us) -> long -- nanosleep (syscall 35), returning the microseconds
@@ -2106,35 +2100,3 @@ def grid_text(s: Surface) -> str {
 def rows(s: Surface) -> long { s.rows };
 def cols(s: Surface) -> long { s.cols };
 def key_pending() -> long { buf_len() };
-
-export {
-    cell_width, clip_left, clip_right,
-    Size, Surface, Pacer, Fps,
-    DEFAULT, MAX_COLS, MAX_ROWS, TCGETS, TIOCGWINSZ,
-    ECHO, ECHOE, ICANON, ICRNL, IEXTEN, IFLAG_RAW, ISIG, ISTRIP, IXON, LFLAG_RAW,
-    KEY_DELETE, KEY_DOWN, KEY_END, KEY_ESC, KEY_HOME, KEY_INSERT, KEY_LEFT,
-    KEY_NONE, KEY_PGDN, KEY_PGUP, KEY_RIGHT, KEY_UNKNOWN, KEY_UP,
-    KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8,
-    KEY_F9, KEY_F10, KEY_F11, KEY_F12, nap_us, buf_reset, buf_len, buf_at,
-    put_byte, put_num, put_str, put_csi,
-    esc_fg, esc_bg, esc_rg, esc_reset, esc_clear, esc_home, esc_cursor,
-    sgr_fg, sgr_bg, sgr_rg, sgr_reset,
-    rd16, rd32, restore_all_exit, out_flush,
-    put_at, braille_mask, frame_bytes, row_bytes, row_count, set_fd, fd, spill,
-    is_tty, raw_mode, cooked_mode, active, restore, restore_exit, arm_watchdog,
-    size, set_size, read_key, read_key_timeout, push_key, pop_key, key_pending,
-    enter_screen, leave_screen, enter_alt_screen, leave_alt_screen,
-    hide_cursor, show_cursor, clear_screen, home, cursor_to,
-    rgb, r_of, g_of, b_of, grey, lerp_rgb, clamp255,
-    new, resize, rows, cols, clear, fill, put, put_skip, get, key_at, text,
-    hline, vline, rect, fill_rect, blit,
-    utf8_len, utf8_byte, width_of,
-    ramp_index, shade, shade_ascii, shade_blocks, shade_half, shade_braille,
-    shade_len, braille, braille_cp, braille_put,
-    begin_frame, cell_same, cell_commit, flush, flush_diff, end_frame,
-    capture_on, capture_off, capture_reset, capture_len, capture_byte,
-    capture_str, capture_checksum, grid_digest, grid_text,
-    pacer_new, pacer_start, pacer_next, pacer_period_us, pacer_frames,
-    pacer_dropped, pacer_lag_us,
-    fps_new, fps_tick, fps_x100, fps_frames, fps_avg_x100, fps_line
-};

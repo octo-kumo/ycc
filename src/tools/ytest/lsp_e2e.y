@@ -71,7 +71,7 @@ def run(msgs: [str], cwd: str) -> Run {
                 go = false;
             } else {
                 let reply: json.Val? = none;
-                if let json.Document doc = json.parse(out[j + 4:j + 4 + n]) { reply = some(doc.value); };
+                if let { value: doc } = json.parse(out[j + 4:j + 4 + n]) { reply = some(doc); };
                 replies += reply;
                 i = j + 4 + n;
             };

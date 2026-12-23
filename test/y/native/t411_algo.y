@@ -4,6 +4,7 @@
 // programming), not by this code. The generator is a 31-bit LCG so both sides
 // draw the same numbers.
 import algo;
+import math;
 import collections;
 
 let seed = 12345;
@@ -56,10 +57,10 @@ let i = 0;
 while (i < 12) {
     let a = rnd(2001) - 1000;
     let b = rnd(2001) - 1000;
-    println(algo.gcd(a, b), " ", algo.lcm(a, b));
+    println(math.gcd(a, b), " ", math.lcm(a, b));
     i = i + 1;
 };
-println(algo.gcd(0, 0), " ", algo.gcd(0, 7), " ", algo.lcm(0, 7), " ", algo.gcd(1 << 62, 1 << 40));
+println(math.gcd(0, 0), " ", math.gcd(0, 7), " ", math.lcm(0, 7), " ", math.gcd(1 << 62, 1 << 40));
 
 println("mulmod/powmod");
 i = 0;
@@ -67,19 +68,19 @@ while (i < 8) {
     let m = rnd63() | 1;
     let a = rnd63() % m;
     let b = rnd63() % m;
-    println(m, " ", algo.mulmod(a, b, m), " ", algo.powmod(a, b % 1000, m), " ", algo.powmod(a, 0, m));
+    println(m, " ", math.mul_mod(a, b, m), " ", math.pow_mod(a, b % 1000, m), " ", math.pow_mod(a, 0, m));
     i = i + 1;
 };
-println(algo.powmod(5, 3, 1), " ", algo.powmod(-2, 3, 7), " ", algo.mulmod(9223372036854775806, 9223372036854775806, 9223372036854775807));
+println(math.pow_mod(5, 3, 1), " ", math.pow_mod(-2, 3, 7), " ", math.mul_mod(9223372036854775806, 9223372036854775806, 9223372036854775807));
 
 println("isqrt");
 foreach (n in [0, 1, 2, 3, 4, 8, 9, 15, 16, 99, 100, 1000000, 999999999999, 4611686014132420609, 9223372036854775807, -5]) {
-    println(n, " ", algo.isqrt(n));
+    println(n, " ", math.isqrt(n));
 };
 i = 0;
 while (i < 6) {
     let n = rnd63();
-    println(n, " ", algo.isqrt(n));
+    println(n, " ", math.isqrt(n));
     i = i + 1;
 };
 
@@ -213,50 +214,50 @@ println(algo.knapsack([], [], 10), " ", algo.knapsack([5], [9], 4), " ", algo.kn
 
 // ── a heap ──
 println("heap");
-let h = collections.queue_new();
-println(collections.queue_len(h), " ", collections.queue_peek(h), " ", collections.queue_pop(h));
+let h = new collections.Queue();
+println(h.len(), " ", h.peek(), " ", h.pop());
 let keys = rnd_arr(40, 30);
 i = 0;
-while (i < keys.length) { collections.queue_push(h, keys[i], i); i = i + 1; };
-println(collections.queue_len(h), " ", collections.queue_peek(h)!.key);
+while (i < keys.length) { h.push(keys[i], i); i = i + 1; };
+println(h.len(), " ", h.peek()!.key);
 let popped: [long] = [];
 let valsok = true;
-while (collections.queue_len(h) > 0) {
-    let e = collections.queue_pop(h)!;
+while (h.len() > 0) {
+    let e = h.pop()!;
     popped += e.key;
     if (keys[e.val] != e.key) { valsok = false; };
 };
 println(popped, " ", valsok);
-let h2 = collections.queue_new();
-collections.queue_push(h2, 5, 50);
-collections.queue_push(h2, 2, 20);
-collections.queue_push(h2, 2, 21);
-collections.queue_push(h2, 9, 90);
-println(collections.queue_pop(h2)!.key, collections.queue_pop(h2)!.key, collections.queue_pop(h2)!.key, collections.queue_pop(h2)!.val, " ", collections.queue_len(h2));
+let h2 = new collections.Queue();
+h2.push(5, 50);
+h2.push(2, 20);
+h2.push(2, 21);
+h2.push(9, 90);
+println(h2.pop()!.key, h2.pop()!.key, h2.pop()!.key, h2.pop()!.val, " ", h2.len());
 
 // ── disjoint sets ──
 println("dsu");
-let d = collections.dsu_new(20);
-println(collections.dsu_sets(d), " ", collections.dsu_size(d, 3), " ", collections.dsu_same(d, 1, 2));
+let d = new collections.DSU(20);
+println(d.sets(), " ", d.size(3), " ", d.same(1, 2));
 i = 0;
 while (i < 14) {
     let a = rnd(20);
     let b = rnd(20);
-    println(a, " ", b, " ", collections.dsu_union(d, a, b), " ", collections.dsu_sets(d), " ", collections.dsu_same(d, a, b), " ", collections.dsu_size(d, a));
+    println(a, " ", b, " ", d.union(a, b), " ", d.sets(), " ", d.same(a, b), " ", d.size(a));
     i = i + 1;
 };
 let reps = "";
 i = 0;
-while (i < 20) { reps += collections.dsu_size(d, i) as str + ","; i = i + 1; };
+while (i < 20) { reps += d.size(i) as str + ","; i = i + 1; };
 println(reps);
 let roots: [long] = [];
 i = 0;
 while (i < 20) {
-    let r = collections.dsu_find(d, i);
+    let r = d.find(i);
     if (!(r in roots)) { roots += r; };
     i = i + 1;
 };
-println(roots.length, " ", collections.dsu_sets(d), " ", collections.dsu_find(d, 3) == collections.dsu_find(d, collections.dsu_find(d, 3)));
+println(roots.length, " ", d.sets(), " ", d.find(3) == d.find(d.find(3)));
 
 // ── graphs ──
 println("graphs");

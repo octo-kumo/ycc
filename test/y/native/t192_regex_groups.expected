@@ -12,18 +12,18 @@ by name: root localhost 22
 no such name: none
 numbered from a name: root
 underscore name: a
-[(a)|(b)] on [b] -> [b] at 0 | groups - [b] | spans -1..-1 0..1 | caps 0,1,-1,-1,0,1
-[(a)?b] on [b] -> [b] at 0 | groups - | spans -1..-1 | caps 0,1,-1,-1
+[(a)|(b)] on [b] -> [b] at 0 | groups - [b] | spans none..none 0..1 | caps 0,1,-1,-1,0,1
+[(a)?b] on [b] -> [b] at 0 | groups - | spans none..none | caps 0,1,-1,-1
 [a()b] on [ab] -> [ab] at 0 | groups [] | spans 1..1 | caps 0,2,1,1
-[(x)?(y)] on [y] -> [y] at 0 | groups - [y] | spans -1..-1 0..1 | caps 0,1,-1,-1,0,1
+[(x)?(y)] on [y] -> [y] at 0 | groups - [y] | spans none..none 0..1 | caps 0,1,-1,-1,0,1
 [(?:(a)|(b))+] on [ab] -> [ab] at 0 | groups [a] [b] | spans 0..1 1..2 | caps 0,2,0,1,1,2
-[(a)|(b)] on [a] -> [a] at 0 | groups [a] - | spans 0..1 -1..-1 | caps 0,1,0,1,-1,-1
-[(\d)(\d)?] on [7] -> [7] at 0 | groups [7] - | spans 0..1 -1..-1 | caps 0,1,0,1,-1,-1
+[(a)|(b)] on [a] -> [a] at 0 | groups [a] - | spans 0..1 none..none | caps 0,1,0,1,-1,-1
+[(\d)(\d)?] on [7] -> [7] at 0 | groups [7] - | spans 0..1 none..none | caps 0,1,0,1,-1,-1
 whole: 2..7 caps 2,7,2,4,5,7
 caps[2] is group 1 start: 2 and caps[5] group 2 end: 7
 accessors agree: 2 4 5 7
 group 0 is the whole match: 12-34
-group 1: none start -1 end -1
+group 1: none start none end none
 group 2: some start 0 end 1
 named:   on 04/10/2026 and 31/12/1999
 mixed:   on 10-2026 and 12-1999

@@ -188,6 +188,28 @@ def op_prec(op: str) -> long {
 // The token after `json` is the sigil opener (`{` or `[`), with no space:
 // `json{` / `json[`. The lexer keeps `json` an identifier, so this test is
 // the whole disambiguation and existing programs cannot change meaning.
+def set_sigil_at(toks: [Tok], p: long) -> bool {
+    if (tt(toks, p) != K.id || tv(toks, p) != "set") { false }
+    else if (!is_punct(toks, p + 1, "{")) { false }
+    else if (tline(toks, p + 1) != tline(toks, p)) { false }
+    else { tcol(toks, p + 1) == tcol(toks, p) + 3 }
+};
+
+def parse_set_lit(toks: [Tok], p: long) -> Parsed {
+    let ln = tline(toks, p);
+    let cl = tcol(toks, p);
+    let pos = p + 2; // skip 'set' and '{'
+    let elems: [Node] = [];
+    while (pos < len(toks) && !is_punct(toks, pos, "}") && tt(toks, pos) != K.eof) {
+        let el = parse_expr(toks, pos);
+        elems += el.node;
+        pos = el.pos;
+        if (is_punct(toks, pos, ",") || is_punct(toks, pos, ";")) { pos = pos + 1; } else { break; };
+    };
+    pos = skip_close(toks, pos, "}");
+    res({ eid: 0, k: K.setlit, elems: elems, line: ln, col: cl }, pos)
+};
+
 def json_sigil_at(toks: [Tok], p: long, opener: str) -> bool {
     if (tt(toks, p) != K.id || tv(toks, p) != "json") { false }
     else if (!is_punct(toks, p + 1, opener)) { false }
@@ -519,6 +541,13 @@ def parse_primary(toks: [Tok], p: long) -> Parsed {
         };
         if (json_sigil_at(toks, p, "{") || json_sigil_at(toks, p, "[")) {
             parse_json_primary(toks, p)
+        } else if (set_sigil_at(toks, p)) {
+            parse_set_lit(toks, p)
+        } else if (v == "new" && ctor_call_start(toks, p)) {
+            let rt = parse_type_name(toks, p + 1, false);
+            let cname = rt.node.k == K.tname ? (rt.node as TName).name : "";
+            let ar = parse_args(toks, rt.pos + 1);
+            res({ eid: 0, k: K.call, callee: { eid: 0, k: K.id, v: "#new#" + cname, line: ln, col: cl }, args: ar.args, names: ar.names, order: ar.sites, line: ln, col: cl }, skip_close(toks, ar.pos, ")"))
         } else if ((v == "json" || import_advanced) && is_op(toks, p + 1, ".") && tv(toks, p + 2) in ["encode", "decode"] && is_op(toks, p + 3, "<")
             && !import_hidden(ln, v) && import_target(ln, v + ".Val") == "json.Val") {
             parse_json_codec(toks, p)
@@ -1019,11 +1048,32 @@ def parse_is(toks: [Tok], e: Node, p: long) -> Parsed {
 
 def parse_unary(toks: [Tok], p: long) -> Parsed {
     if (is_kw(toks, p, "try")) {
+        let ln = tline(toks, p);
+        let cl = tcol(toks, p);
         nest++;
-        if (nest > MAX_NEST) { too_deep("an expression", tline(toks, p), tcol(toks, p)); };
+        if (nest > MAX_NEST) { too_deep("an expression", ln, cl); };
+        if (is_punct(toks, p + 1, "{")) {
+            let body = parse_block(toks, p + 1);
+            if (tt(toks, body.pos) == K.id && tv(toks, body.pos) == "catch" && is_punct(toks, body.pos + 1, "{")) {
+                let h = parse_match(toks, { eid: 0, k: K.void, line: ln, col: cl }, body.pos + 1, ln, cl);
+                let hstmts = (h.node as Block).stmts;
+                let hname = (hstmts[0] as Decl).name;
+                nest--;
+                return res({ eid: 0, k: K.trycatch, body: body.node, handler: hstmts[1], name: hname, block: true, line: ln, col: cl }, h.pos);
+            };
+            nest--;
+            return res({ eid: 0, k: K.un, op: "try", e: body.node, line: ln, col: cl }, body.pos);
+        };
         let inner = parse_unary(toks, p + 1);
+        if (tt(toks, inner.pos) == K.id && tv(toks, inner.pos) == "catch" && is_punct(toks, inner.pos + 1, "{")) {
+            let h = parse_match(toks, { eid: 0, k: K.void, line: ln, col: cl }, inner.pos + 1, ln, cl);
+            let hstmts = (h.node as Block).stmts;
+            let hname = (hstmts[0] as Decl).name;
+            nest--;
+            return res({ eid: 0, k: K.trycatch, body: inner.node, handler: hstmts[1], name: hname, block: false, line: ln, col: cl }, h.pos);
+        };
         nest--;
-        res({ eid: 0, k: K.un, op: "try", e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
+        res({ eid: 0, k: K.un, op: "try", e: inner.node, line: ln, col: cl }, inner.pos)
     } else if (is_op(toks, p, "-")) {
         let inner = parse_unary(toks, p + 1);
         res({ eid: 0, k: K.un, op: tv(toks, p), e: inner.node, line: tline(toks, p), col: tcol(toks, p) }, inner.pos)
@@ -1367,7 +1417,7 @@ def type_err(t: Type) -> Node {
         let ptr = t as TPtr;
         type_err(ptr.to)
     }
-    else if (k == K.tarr || k == K.treadonly || k == K.tdistinct) {
+    else if (k == K.tarr || k == K.tset || k == K.treadonly || k == K.tdistinct) {
         let arr = t as TOf;
         type_err(arr.of)
     }
@@ -1469,16 +1519,28 @@ def parse_type_record(toks: [Tok], p: long, closer: str = "") -> PType {
             if (is_punct(toks, pos, end)) {
                 break;
             } else {
+                if (closer == "" && len(fields) == 0) {
+                    if (is_name_tok(toks, pos) && is_op(toks, pos + 1, "=>")) {
+                        let kt = parse_type_name(toks, pos, false).node;
+                        let vt = parse_type_node(toks, pos + 2);
+                        let mc = tclose_res(toks, vt.pos, "}", { k: K.tmap, key: kt, of: vt.node });
+                        return parse_type_tail(toks, mc.pos, mc.node);
+                    };
+                    let is_rec_field = is_name_tok(toks, pos) && (is_punct(toks, pos + 1, ":") || (is_op(toks, pos + 1, "?") && is_punct(toks, pos + 2, ":")));
+                    if (!is_rec_field) {
+                        let et = parse_type_node(toks, pos);
+                        if (is_op(toks, et.pos, "=>")) {
+                            let vt = parse_type_node(toks, et.pos + 1);
+                            let mc = tclose_res(toks, vt.pos, "}", { k: K.tmap, key: et.node, of: vt.node });
+                            return parse_type_tail(toks, mc.pos, mc.node);
+                        };
+                        let sc = tclose_res(toks, et.pos, "}", { k: K.tset, of: et.node });
+                        return parse_type_tail(toks, sc.pos, sc.node);
+                    };
+                };
                 let fname = tv(toks, pos);
                 if (!is_name_tok(toks, pos)) {
                     return tres(terr_at(toks, pos, "a field name"), pos);
-                };
-                if (is_op(toks, pos + 1, "=>")) {
-                    // map type: the key is a type name, then =>, then V
-                    let kt = parse_type_name(toks, pos, false).node;
-                    let vt = parse_type_node(toks, pos + 2);
-                    let mc = tclose_res(toks, vt.pos, "}", { k: K.tmap, key: kt, of: vt.node });
-                    return parse_type_tail(toks, mc.pos, mc.node);
                 };
                 // `name?: T`: an optional field, of type T?
                 let fopt = is_op(toks, pos + 1, "?");
@@ -1769,7 +1831,7 @@ def parse_type_tparams(toks: [Tok], apos: long, ts0: [Type]) -> PType {
         ts0.foreach((e, ti) => {
             fields += { name: tuple_key(ti), opt: false, typ: e };
         });
-        tres({ k: K.trec, fields: fields }, apos)
+        parse_type_tail(toks, apos, { k: K.trec, fields: fields })
     }
 };
 
@@ -1866,6 +1928,30 @@ def parse_irq_record(f: Parsed, v: long, ln: long, cl: long) -> Parsed {
     }
 };
 
+// Monotonic ID for parsed methods, operators, and constructors. Using a
+// counter instead of raw token offset avoids collisions in gen_parse_decl.
+let method_seq = 0;
+def next_method_id() -> str {
+    method_seq = method_seq + 1;
+    method_seq as str
+};
+
+// `new T(...)` or `new mod.T(...)` (not `new(...)` or `new = ...` or `new[i]`).
+def ctor_call_start(toks: [Tok], p: long) -> bool {
+    if (tt(toks, p + 1) != K.id) { return false; };
+    let end = p + 2;
+    if (is_op(toks, end, ".") && tt(toks, end + 1) == K.id) { end += 2; };
+    is_punct(toks, end, "(")
+};
+
+// `def new T(...)` or `def new mod.T(...)` (distinguished from `def new(...)`).
+def ctor_decl_start(toks: [Tok], p: long) -> bool {
+    if (tt(toks, p + 1) != K.id || tv(toks, p + 1) != "new" || tt(toks, p + 2) != K.id) { return false; };
+    let end = p + 3;
+    if (is_op(toks, end, ".") && tt(toks, end + 1) == K.id) { end += 2; };
+    is_punct(toks, end, "(")
+};
+
 // An anonymous def also starts with `def (`. Only a named, explicitly
 // typed receiver followed by the method name opens a second parameter list.
 def method_start(toks: [Tok], p: long) -> bool {
@@ -1873,6 +1959,19 @@ def method_start(toks: [Tok], p: long) -> bool {
         !is_punct(toks, p + 3, ":") || tt(toks, p + 4) != K.id) { return false; };
     let end = p + 5;
     if (is_op(toks, end, ".") && tt(toks, end + 1) == K.id) { end += 2; };
+    if (is_op(toks, end, "<")) {
+        let depth = 1;
+        end += 1;
+        while (depth > 0 && tt(toks, end) != K.eof) {
+            if (is_op(toks, end, "<")) { depth++; }
+            else if (tt(toks, end) == K.op && tv(toks, end).starts_with(">")) {
+                let s = tv(toks, end);
+                let j = 0;
+                while (j < len(s) && s[j] == '>') { depth--; j++; };
+            };
+            end++;
+        };
+    };
     is_punct(toks, end, ")") && (tt(toks, end + 1) == K.id || operator_name(toks, end + 1)) && is_punct(toks, end + 2, "(")
 };
 
@@ -1900,6 +1999,13 @@ def method_key(name: str) -> str {
     rest[:index_of(rest, "#")]
 };
 
+def ctor_key(name: str) -> str {
+    let i = index_of(name, "#ctor#");
+    if (i < 0) { return ""; };
+    let rest = name[i + 6:];
+    rest[:index_of(rest, "#")]
+};
+
 def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
@@ -1910,17 +2016,45 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     // A malformed header plants its errors here; they run first in the body.
     let derrs: [Node] = [];
     let method = !isnat && method_start(toks, p);
+    let ctor = !isnat && !method && ctor_decl_start(toks, p);
+    let ctor_type: Type = { k: K.tnone };
     let receiver: Type = { k: K.tnone };
     if (method) {
         let r = parse_type_name(toks, p + 4, false);
         receiver = r.node;
-        if (receiver.k != K.tname && tt(toks, r.pos + 1) == K.id) {
+        let rpos = r.pos;
+        if (is_op(toks, rpos, "<")) {
+            // Accepted only during syntax checking of uninstantiated generic methods.
+            let depth = 1;
+            rpos += 1;
+            while (depth > 0 && tt(toks, rpos) != K.eof) {
+                if (is_op(toks, rpos, "<")) { depth++; }
+                else if (tt(toks, rpos) == K.op && tv(toks, rpos).starts_with(">")) {
+                    let s = tv(toks, rpos);
+                    let j = 0;
+                    while (j < len(s) && s[j] == '>') { depth--; j++; };
+                };
+                rpos++;
+            };
+        };
+        if (receiver.k != K.tname && tt(toks, rpos + 1) == K.id) {
             derrs += { eid: 0, k: K.err, msg: "a method receiver must have a declared type name", line: tline(toks, p + 4), col: tcol(toks, p + 4) };
         };
         if (tv(toks, p + 2) == "self") {
             derrs += { eid: 0, k: K.err, msg: "'self' names the function, not its receiver", line: tline(toks, p + 2), col: tcol(toks, p + 2) };
         };
-        pos = r.pos + 1;
+        pos = rpos + 1;
+    } else if (ctor) {
+        let r = parse_type_name(toks, p + 2, false);
+        ctor_type = r.node;
+        nln = tline(toks, p + 2);
+        ncl = tcol(toks, p + 2);
+        if (ctor_type.k != K.tname) {
+            derrs += { eid: 0, k: K.err, msg: "a constructor must name a declared type", line: nln, col: ncl };
+        } else {
+            fname = "#ctor#" + (ctor_type as TName).name + "#" + next_method_id();
+        };
+        pos = r.pos;
     };
     let op = "";
     if !isnat && (method && tt(toks, pos) == K.op || prefix_operator(toks, p)) {
@@ -1928,7 +2062,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         let why = operator_refused(op);
         if why != "" { derrs += { eid: 0, k: K.err, msg: why, line: tline(toks, pos), col: tcol(toks, pos) } }
     }
-    if (!is_punct(toks, pos, "(")) {
+    if (!ctor && !is_punct(toks, pos, "(")) {
         if (tt(toks, pos) == K.id || op != "") {
             fname = tv(toks, pos);
             nln = tline(toks, pos);
@@ -1942,7 +2076,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     } else if (isnat) {
         derrs += expect_err(toks, pos, "a name after 'ndef'");
     };
-    let hbad = !method && len(derrs) > 0;
+    let hbad = !method && !ctor && len(derrs) > 0;
     if (is_punct(toks, pos, "(")) {
         pos = pos + 1;
     } else {
@@ -1957,7 +2091,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     // passed -- rename.y fills both in)
     let defs: [Node] = [];
     if (method) {
-        fname = "#method#" + fname + "#" + p as str;
+        fname = "#method#" + fname + "#" + next_method_id();
         names += tv(toks, p + 2);
         ppos += tline(toks, p + 2) * 65536 + tcol(toks, p + 2);
         ptypes += receiver;
@@ -2038,7 +2172,7 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         if (!hbad) { derrs += expect_err(toks, pos, "',' or ')'"); }
     };
     if op != "" {
-        if !method { fname = "#method#" + op + "#" + p as str }
+        if !method { fname = "#method#" + op + "#" + next_method_id() }
         let want = method ? 2 : 1;
         let why = "";
         if len(names) != want { why = method ? "write 'def (a: T) " + op + " (b: T)'" : "write 'def " + op + "(a: T)' for one operand and 'def (a: T) " + op + " (b: T)' for two" }
@@ -2057,10 +2191,15 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         let rr = parse_type_full(toks, pos + 1);
         ret = rr.node;
         pos = rr.pos;
-        let rte = type_err(ret);
-        if (rte.k == K.err) {
-            derrs += rte;
-            ret = { k: K.tnone };
+        if (ctor) {
+            derrs += { eid: 0, k: K.err, msg: "a constructor returns its type implicitly; remove '-> ...'", line: tline(toks, pos - 1), col: tcol(toks, pos - 1) };
+            ret = ctor_type;
+        } else {
+            let rte = type_err(ret);
+            if (rte.k == K.err) {
+                derrs += rte;
+                ret = { k: K.tnone };
+            };
         };
         if (tt(toks, pos) == K.id && promise_bit(tv(toks, pos)) != 0) {
             derrs += { eid: 0, k: K.err, msg: "write '" + tv(toks, pos) + "' before '->'", line: tline(toks, pos), col: tcol(toks, pos) };
@@ -2068,6 +2207,8 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
             eff = eff | extra.bits;
             pos = extra.pos;
         };
+    } else if (ctor) {
+        ret = ctor_type;
     };
     if (isnat) {
         // `= "label"` names the assembly entry point; leave it out and the
@@ -2466,7 +2607,8 @@ def parse_let_pattern(toks: [Tok], p: long) -> Parsed {
         if b.k == K.decl { (b as Decl).kind = tv(toks, p) }
         out += b
     }
-    let last = out.pop();
+    let last = out[len(out) - 1];
+    out.remove(len(out) - 1);
     before_stmt = out;
     res(last, pos)
 }
@@ -3397,4 +3539,4 @@ def nameix_get(m: NameIx, k: str) -> long {
 };
 
 export { output_name, another_parent, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
-    method_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err, P_NOALLOC, promise_bit, promise_words };
+    method_key, ctor_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err, P_NOALLOC, promise_bit, promise_words };

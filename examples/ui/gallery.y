@@ -35,9 +35,9 @@ def buttons() {
     panel("Anything can be clicked", () => {
         ui.row(() => {
             for name in ["Ruby", "Jade", "Amber"] {
-                let c = name == "Ruby" ? 0xe11d48 : name == "Jade" ? 0x059669 : 0xd97706;
-                let box = ui.column(() => { ui.icon("sparkles", 20); ui.text(name).medium() }).pad(22, 16).round(12).color(0xffffff).center();
-                box.gradient(ui.blend(c, 0xffffff, 25), c).shadow(box.hovered() ? 3 : 1)
+                let c = name == "Ruby" ? 0xffe11d48 : name == "Jade" ? 0xff059669 : 0xffd97706;
+                let box = ui.column(() => { ui.icon("sparkles", 20); ui.text(name).medium() }).pad(22, 16).round(12).color(0xffffffff).center();
+                box.gradient(ui.lerp(c, 0xffffffff, 25), c).shadow(box.hovered() ? 3 : 1)
                 if box.clicked() { ui.toast(f"{name} it is") }
             }
         }).gap(12)
@@ -124,23 +124,23 @@ let side = 180;
 def block(s: str, tint: long) -> ui.El { ui.text(s).size(12).medium().nowrap().center().pad(12, 10).round(8).bg(ui.opacity(tint, 22)) }
 def layout() {
     panel("Rows share space by weight", () => {
-        ui.row(() => { block("fixed", 0x6366f1).w(90); block("grow", 0x0ea5e9).grow(); block("grow(2)", 0x10b981).grow(2) })
-        ui.row(() => { block("left", 0x6366f1); ui.spacer(); block("right", 0x6366f1) })
-        ui.row(() => { block("a", 0xf59e0b); block("b", 0xf59e0b); block("c", 0xf59e0b) }).between()
+        ui.row(() => { block("fixed", 0xff6366f1).w(90); block("grow", 0xff0ea5e9).grow(); block("grow(2)", 0xff10b981).grow(2) })
+        ui.row(() => { block("left", 0xff6366f1); ui.spacer(); block("right", 0xff6366f1) })
+        ui.row(() => { block("a", 0xfff59e0b); block("b", 0xfff59e0b); block("c", 0xfff59e0b) }).between()
     })
-    panel("Tiles: as many columns as fit", () => { ui.tiles(120, () => { for i in 0..7 { block(f"{i + 1}", 0xec4899) } }) })
+    panel("Tiles: as many columns as fit", () => { ui.tiles(120, () => { for i in 0..7 { block(f"{i + 1}", 0xffec4899) } }) })
     panel("Drag the divider", () => {
         ui.row(() => {
-            block("sidebar", 0x8b5cf6).w(side).align(ui.STRETCH)
+            block("sidebar", 0xff8b5cf6).w(side).align(ui.STRETCH)
             side = ui.split(side, least: 90, most: 420)
-            block("content", 0x14b8a6).grow().align(ui.STRETCH)
+            block("content", 0xff14b8a6).grow().align(ui.STRETCH)
         }).h(90).gap(6)
     })
     panel("On top of one another", () => {
         ui.stack(() => {
-            ui.column(() => {}).h(80).wide().round(10).gradient(0x6366f1, 0xec4899, across: true)
-            ui.text("Centred").bold().color(0xffffff)
-            ui.badge("Pinned", 0xffffff).at(-10, 10)
+            ui.column(() => {}).h(80).wide().round(10).gradient(0xff6366f1, 0xffec4899, across: true)
+            ui.text("Centred").bold().color(0xffffffff)
+            ui.badge("Pinned", 0xffffffff).at(-10, 10)
         }).center()
     })
 }
@@ -195,8 +195,8 @@ let hours = [4.0, 6.5, 5.0, 8.0, 7.0, 3.0, 2.0];
 def charts() {
     panel("plot", () => { ui.plot(sales, high: 190) })
     ui.tiles(300, () => {
-        panel("bars", () => { ui.bars(hours, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], high: 150, color: 0x0ea5e9) })
-        panel("plot, no fill", () => { ui.plot(hours, high: 150, color: 0xf43f5e, fill: false) })
+        panel("bars", () => { ui.bars(hours, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], high: 150, color: 0xff0ea5e9) })
+        panel("plot, no fill", () => { ui.plot(hours, high: 150, color: 0xfff43f5e, fill: false) })
     })
 }
 
@@ -227,7 +227,7 @@ def drawing() {
             turn += ui.dt() * 0.12
             for i in 0..7 {
                 let r = 28.0 + i as float * 18.0;
-                let k = ui.blend(0x6366f1, 0xec4899, i * 16);
+                let k = ui.lerp(0xff6366f1, 0xffec4899, i * 16);
                 c.ring(w / 2.0, 160.0, r, ui.opacity(k, 16), width: 10.0)
                 c.ring(w / 2.0, 160.0, r, k, width: 10.0, from: turn * (i + 1) as float, turn: 0.18 + 0.09 * i as float)
             }

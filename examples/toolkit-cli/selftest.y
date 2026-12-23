@@ -29,6 +29,7 @@ import csvio;
 import env;
 import io;
 import jsonval;
+import struct;
 import x509;
 
 let n_checks = 0;
@@ -148,7 +149,7 @@ def t_b64_all_bytes() {
     // The cross check: x509.b64_decode is a decoder this example did not
     // write. If the two disagree, one of them is wrong and this is how we
     // find out which.
-    let theirs = x509.b64_decode(enc);
+    let theirs = struct.b64_decode(enc);
     let bad = 0 - 1;
     let j = 0;
     while (j < 256 && len(theirs) == 256) {
@@ -425,7 +426,7 @@ let sub_pid = 0;
 // be defeated by a relative argv[0].
 def self_path() -> str {
     let p = argv()[0];
-    if (!p.starts_with("/")) { p = io.text_option(env.cwd())! + "/" + p; };
+    if (!p.starts_with("/")) { p = if let { value: s } = env.cwd() { s } else { "." } + "/" + p; };
     p
 };
 

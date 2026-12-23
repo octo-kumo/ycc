@@ -28,12 +28,15 @@
 //
 // Output goes to STDOUT, like `print`.  Call `group()` to make a run readable.
 
+export { group, ck, ck_eq, ck_near, ck_str, ck_bytes,
+    checks, failures, report };
+
 let n_checks: long = 0;
 let n_failed: long = 0;
 
 // group(name) -- a labelled section.  A blank line first, so the sections read
 // as sections rather than as one undifferentiated list of lines.
-def group(name: str) {
+def group(name: str) -> void {
     println("");
     println(name);
 };
@@ -127,6 +130,3 @@ def report() -> long {
         + " checks passed");
     if (n_failed > 0) { 1 } else { 0 }
 };
-
-export { group, ck, ck_eq, ck_near, ck_str, ck_bytes,
-    checks, failures, report };

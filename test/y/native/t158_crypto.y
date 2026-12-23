@@ -1,20 +1,24 @@
 // std/crypto against known answers: the RFC and FIPS vectors, and
 // RSA/ECDSA signatures made by Python's cryptography (good and tampered).
 import crypto;
-def u(s: str) -> [byte] { crypto.unhex(s) };
-def output(result: crypto.BytesResult) -> [byte] {
-    let ok = result as crypto.Bytes;
-    ok.value
+import struct;
+def u(s: str) -> [byte] { struct.unhex(s) };
+def output(result: Result<[byte], crypto.Error>) -> [byte] {
+    if let { value: v } = result { return v; };
+    exit(1);
+    []
 };
-def tampered(result: crypto.BytesResult) -> bool {
-    let failed = result as crypto.Failure;
-    failed.error.code == crypto.AUTH_FAILED
+def tampered(result: Result<[byte], crypto.Error>) -> bool {
+    if let { error: e } = result { e.code == crypto.AUTH_FAILED } else { false }
 };
 def aes(raw: [byte], block: [byte]) -> [byte] {
-    let key = crypto.aes_key(raw) as crypto.ExpandedKey;
-    output(crypto.aes_encrypt(key.value, block))
+    if let { value: key } = crypto.aes_key(raw) {
+        return output(crypto.aes_encrypt(key, block));
+    };
+    exit(1);
+    []
 };
-def show(what: str, b: [byte]) { println(what, " ", crypto.hex(b)); };
+def show(what: str, b: [byte]) { println(what, " ", struct.hex(b)); };
 show("sha256(0)", crypto.sha256(bytes("")));
 show("sha384(0)", crypto.sha384(bytes("")));
 show("sha512(0)", crypto.sha512(bytes("")));

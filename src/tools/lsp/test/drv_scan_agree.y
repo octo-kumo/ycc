@@ -133,7 +133,7 @@ let repair_bad = 0;
 let ai = 1;                       // argv[0] is this program
 while (ai < len(files)) {
     let path = files[ai];
-    let got = io.text_option(fs.read_text(path));
+    let got = (if let { value: _v } = (fs.read_text(path)) { some(_v) } else { none });
     let src = "";
     if (got != none) { src = got!; };
     if (src != "") {

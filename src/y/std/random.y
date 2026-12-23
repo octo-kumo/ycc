@@ -13,7 +13,7 @@ type Rng = { value: long };
 def seeded(v: long) -> Rng { { value: v + GOLDEN } };
 
 /** Advance the stream and return the next 64 bits. */
-def next(rng: Rng) -> long {
+def (rng: Rng) next() -> long {
     rng.value += GOLDEN;
     let z = rng.value;
     z = (z ^ (z >>> 30)) * MIX1;
@@ -23,33 +23,32 @@ def next(rng: Rng) -> long {
 
 /** Uniform on [0,n) by rejection sampling. Outside 1..2^62, return zero
 without advancing the stream. */
-def below(rng: Rng, n: long) -> long {
+def (rng: Rng) below(n: long) -> long {
     let span = TOP62 + 1;
     if (n < 1 || n > span) { return 0; };
     let limit = (span / n) * n;
-    let v = next(rng) & TOP62;
-    while (v >= limit) { v = next(rng) & TOP62; };
+    let v = rng.next() & TOP62;
+    while (v >= limit) { v = rng.next() & TOP62; };
     v % n
 };
 
 /** Uniform on [lo,hi], inclusive. An inverted range or width above 2^62
 returns lo without advancing the stream. */
-def range(rng: Rng, lo: long, hi: long) -> long {
+def (rng: Rng) range(lo: long, hi: long) -> long {
     let distance = hi - lo;
-    // A nonnegative difference that overflowed a signed long wraps negative.
     if (hi < lo || distance < 0 || distance > TOP62) { return lo; };
-    lo + below(rng, distance + 1)
+    lo + rng.below(distance + 1)
 };
 
 /** Draw with probability pct/100. At the endpoints no draw is needed. */
-def chance(rng: Rng, pct: long) -> bool {
+def (rng: Rng) chance(pct: long) -> bool {
     if (pct <= 0) { return false; };
     if (pct >= 100) { return true; };
-    below(rng, 100) < pct
+    rng.below(100) < pct
 };
 
 /** Save the exact point from which the next draw will be made. */
-def state(rng: Rng) -> long { rng.value };
+def (rng: Rng) state() -> long { rng.value };
 
 /** Restore a saved position without applying the seed offset. */
-def set_state(rng: Rng, v: long) -> void { rng.value = v };
+def (rng: Rng) set_state(v: long) -> void { rng.value = v };

@@ -4,9 +4,9 @@
 def main() -> long {
     let a = [1, 2, 3, 4];
     println(a);
-    println(a.pop());
+    println(a.pop()!);
     println(a);
-    println(a.shift());
+    println(a.shift()!);
     println(a);
     println(a.remove(0));
     println(a);

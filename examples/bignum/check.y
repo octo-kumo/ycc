@@ -810,7 +810,10 @@ def self_path() -> str {
   // first and reading the length off the binding is the workaround.
   let av = argv();
   let p = av[0];
-  if (!p.starts_with("/")) { p = io.text_option(env.cwd())! + "/" + p; };
+  if (!p.starts_with("/")) {
+    let cwd = if let { value: s } = env.cwd() { s } else { "." };
+    p = cwd + "/" + p;
+  };
   p
 }
 

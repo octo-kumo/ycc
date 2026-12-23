@@ -28,15 +28,15 @@ println(squares.reduce(max, 0)) // 16
 - Discard the result of `s += part` for amortized growth, including inside a discarded `if` arm. Checking `len(s)` or `s.length` keeps the buffer reusable. Saving a snapshot makes the next append copy.
 - `s.trim()`, `trim_start()`, `trim_end()`, ASCII `lower()`/`upper()`, `lines()` (LF/CRLF), `split(sep)` (drops one trailing empty, empty input → []). `sub in s`, `starts_with(p)`, `ends_with(p)`, `count(p)`, `replace(p,r)`, `repeat(n)`, `pad_left(w,fill)`, `pad_right`, `center`. `index_of(sub,start)`/`last_index_of(sub,from)` accept optional byte offsets, miss → -1.
 - Fixed-signature string methods also work as free functions or callbacks, e.g. `upper(s)` or `words.map(trim).map(lower)`. Supply the full argument list through a function value, including defaults. `join(xs, sep)` keeps the separator last.
-- `import std.utf8;` for code points. `utf8.chr(cp)`, `codes(s)` → [long] with replacements, `codes_strict(s)` → [long]?, `invalid_at(s)` → -1 if valid. For display cells use `tui.cell_width(s)`.
+- `import std.utf8;` for code points. `utf8.chr(cp)`, `codes(s)` → `[long]` with replacements, `codes_strict(s)` → `Result<[long], utf8.Error>`, `invalid_at(s)` → `long?`. `Builder` methods: `sb.push_byte(b)`, `sb.push_cp(cp)`, `sb.push_str(s)`, `sb.build()`. For display cells use `tui.cell_width(s)`.
 
 ## Byte regex
 
 ```y
 import std.regex;
-if let some(re) = regex.compile("id=(\\d+)") {
-    for m in regex.find(re, "id=42 id=7") { println(regex.group(m, 1)!) }
+if let { value: re } = regex.compile("id=(\\d+)") {
+    for m in re.find("id=42 id=7") { println(m.group(1)!) }
 }
 ```
 
-Compile once. `regex.check(pat)` gives error text or "". `regex.escape(s)` quotes literals. `match(re,s)` starts at 0, `search` anywhere, `full` whole, each → Match? with text/start/end. `group(m,i)`, `named(m,key)` → str?. `split(re,s)`, `replace(re,s,"$1")`, `replace_with(re,s,m => m.text.upper())`.
+Compile once: `regex.compile(pat)` returns `Result<Re, regex.Error>` (`message`, `offset`). `regex.escape(s)` quotes literals. `re.match(s)` starts at 0, `re.search(s)` anywhere, `re.full(s)` whole, each → `Match?` with `text`/`start`/`end`. `m.group(i)`, `m.named(key)` → `str?`; `regex.start(m, i)`, `regex.end(m, i)` → `long?`. `re.split(s)`, `re.replace(s,"$1")`, `re.replace_with(s,m => m.text.upper())`.

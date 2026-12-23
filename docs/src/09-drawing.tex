@@ -1,6 +1,6 @@
 \paragraph{Image methods and snapshots.}
 Call \ic{im.fill(color)} or \ic{img.fill(im, color)} and pass \ic{img.fill}
-as a function of type \ic{(img.Image, long) -> long}. Other operations include \ic{im.pixel(x, y)},
+as a function of type \ic{(img.Image, long) -> void}. Other operations include \ic{im.pixel(x, y)},
 \ic{im.set\_pixel(x, y, color)},
 \ic{im.resize(w, h, smooth)}, \ic{im.crop(x, y, w, h)} and
 \ic{im.save(path)}. The last has the same result as \ic{img.save(path, im)}.
@@ -21,22 +21,23 @@ of $-1$ (the default) means the corresponding source dimension.
 \ic{import draw;} adds drawing methods to \ty{img.Image}. For example,
 \ic{draw.line(im, x0, y0, x1, y1, ink)} and \ic{im.line(x0, y0, x1, y1, ink)}
 call the same function. No display or
-window is needed. Colours are \ty{long} values in \ic{0xRRGGBBAA} order;
-\ic{img.rgba} defaults to alpha 255. For example:
+window is needed. Colours are \ty{long} values in \ic{0xAARRGGBB} order via
+\ic{std.color}; \ic{color.rgb} sets alpha 255. For example:
 \begin{lstlisting}
+import std.color;
 import std.img as img;
 import std.draw;
-let canvas = img.new_image(320, 200);
-canvas.fill(img.rgba(255, 255, 255));
-canvas.fill_rect(10, 10, 80, 40, img.rgba(255, 80, 0, 128));
-canvas.line(0, 0, 319, 199, width: 3, color: img.rgba(0, 0, 0));
-println(canvas.save("drawing.png"));
+let canvas = img.create(320, 200);
+canvas.fill(color.rgb(255, 255, 255));
+canvas.fill_rect(10, 10, 80, 40, color.rgba(255, 80, 0, 128));
+canvas.line(0, 0, 319, 199, width: 3, color: color.rgb(0, 0, 0));
+println(canvas.save("drawing.png") == none);
 \end{lstlisting}
 
 \paragraph{Compositing.}
 Drawing uses source-over, not replacement. Transparent ink leaves even the
 hidden RGB unchanged. Opaque ink replaces the destination. For intermediate
-alpha, \ic{img.blend(src, dst)} computes the same straight RGBA colour as
+alpha, \ic{color.blend(src, dst)} computes the same straight RGBA colour as
 \ic{im.blend\_pixel(x, y, src)} over a pixel of colour \ic{dst}. For source
 and destination alphas $a$ and $b$ in $[0,255]$, let $s=255a$ and
 $d=b(255-a)$. The result alpha is $(s+d)/255$ and each colour channel is

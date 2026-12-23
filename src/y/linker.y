@@ -887,7 +887,7 @@ def arch_src(name: str) -> str {
     let found = false;
     let i = 0;
     while (!found && i < len(cands)) {
-        let t = io.text_option(fs.read_text(cands[i]));
+        let t = (match (fs.read_text(cands[i])) { { value: v } => some(v), { error: _ } => none });
         if (!(t == none)) {
             out = unwrap(t);
             found = true;

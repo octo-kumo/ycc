@@ -85,7 +85,8 @@ println(level("High"), " ", level("Low"), " ", level("Mid"))
 ## Absence, errors and cleanup
 
 - `some(v)` for presence, `none` for absence. Match both with `match o { some(x) => x, none => 0 }`. `o?.field`, `o?.method()`, `o?.[i]` propagate none, flatten optional results. Repeat `?.` at each optional link. A present array still checks bounds. A test narrows a local option to its payload: `if x { x + 1 }`, `if !x { return }`, `if x == none { return ... }`.
-- Built-in `Result<T, E>` is `Ok<T> | Err<E>` with `{value: T}` or `{error: E}`. Inside a declared result function, `try` yields success or returns the same error type early. Structural equivalents work, e.g. `io.TextResult`. Write `(try load()).field`.
+- Built-in `Result<T, E>` is `Ok<T> | Err<E>` with `{value: T}` or `{error: E}`. Inside a declared result function, `try` yields success or returns early whenever the callee's error type is assignable to the enclosing function's error type (including widening into a union such as `io.Error | json.Error`). Use `try expr catch { E e => ... }` or `try { ... } catch { E1 e => ..., E2 e => ... }` to handle or map errors inline while running pending cleanups. Write `(try load()).field`.
+- Pure in-memory types may declare `def new T(...)` constructors called as `new T(...)` (and generic receiver methods `def (x: T<U>) m(...)`). Collection hooks enable `len(x)`, `k in x`, and `for v in x`. Fallible or I/O constructors stay plain module verbs returning `Result<T, Error>`. Void-returning fallible ops return `Error?` (`none` = success).
 
 ```y
 def port(s: str) -> Result<u16, str> {

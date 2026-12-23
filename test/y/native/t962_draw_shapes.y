@@ -1,8 +1,8 @@
 import std.img;
 import std.draw;
 
-let ink = 0x1259da80;
-let a = img.new_image(5, 5);
+let ink = 0x801259da;
+let a = img.create(5, 5);
 // Mark a pixel with ! if intersecting stamps blended it multiple times.
 def show(im: img.Image, color: long) -> void {
     let y = 0;

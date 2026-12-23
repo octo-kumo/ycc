@@ -164,7 +164,7 @@ def missing_imports(text: str, dir: str, path: str) -> [Finding] {
 def context_entry(dir: str) -> str {
     let at = source_path(dir);
     while (true) {
-        let config = io.text_option(fs.read_text(at + "/.ycontext"));
+        let config = (match (fs.read_text(at + "/.ycontext")) { { value: v } => some(v), { error: _ } => none });
         if (config != none) {
             let entry = trim(config!);
             if (entry != "") {
@@ -342,15 +342,15 @@ def diagnose_cached(text: str, dir: str, path: str, pack: str, wlevel: long, cac
     };
     fs.close(fs.from_fd(wfd));
     let input = fs.from_fd(rfd);
-    let frame = io.bytes_option(fs.read_all(input));
+    let frame = (match (fs.read_all(input)) { { value: v } => some(v), { error: _ } => none });
     fs.close(input);
     let output = if (frame == none) { "" } else { from_bytes(frame!) };
     let status = if (pid < 0) { -1 } else { wait_pid(pid) };
     let start = last_index_of(output, FINDING_FRAME);
     if (status == 0 && start >= 0) {
-        if let json.Document doc = json.parse(output[start + len(FINDING_FRAME):]) {
+        if let { value: doc } = json.parse(output[start + len(FINDING_FRAME):]) {
             let findings: [Finding] = [];
-            let rows = json.as_arr(doc.value)!;
+            let rows = json.as_arr(doc)!;
             for file in json.as_arr(rows[0])! { cache.dependencies += source_path(json.as_str(file)!) }
             let roots: [str] = [];
             for root in json.as_arr(rows[1])! { roots += json.as_str(root)! }

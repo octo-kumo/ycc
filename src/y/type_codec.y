@@ -9,6 +9,7 @@
         "* tptr TPtr to:type", "[ tarr TOf of:type", "? topt TOf of:type",
         "F tarrfix TFix n:number of:type",
         "M tmap TMap key:type of:type",
+        "S tset TOf of:type",
         "> tfunc TFunc args:types ret:type eff:number",
         "U tunion TList ts:types", "T tparams TList ts:types",
         "P tpat TPat names:strings",

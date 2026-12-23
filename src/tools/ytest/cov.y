@@ -10,12 +10,12 @@ type Res = { status: long, out: str };
 def sh(cmd: str) -> Res {
     let script = process.shell("export PATH=/usr/bin:/bin; " + cmd);
     match process.capture(script, []) {
-        process.Captured ok => {
-            if (len(ok.value.stderr) > 0) { eprint(from_bytes(ok.value.stderr)); };
-            { status: ok.value.status.code, out: from_bytes(ok.value.stdout) }
+        { value: ok } => {
+            if (len(ok.stderr) > 0) { eprint(from_bytes(ok.stderr)); };
+            { status: ok.status.code, out: from_bytes(ok.stdout) }
         },
-        process.CaptureFailed err => {
-            eprint(err.error.operation + ": " + err.error.code as str + "\n");
+        { error: err } => {
+            eprint(err.operation + ": " + err.code as str + "\n");
             { status: -1, out: "" }
         }
     }

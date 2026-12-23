@@ -2,50 +2,51 @@
 import fs;
 import io;
 
-println(io.succeeded(io.write_all(fs.stdout(), bytes("fd 1 is stdout\n"))));
-println(io.succeeded(io.write_all(fs.stdout(), [])));
-println(fs.file_option(fs.open("t102_io_missing.txt")) == none);
-println(fs.file_option(fs.create(".")) == none);
-println(fs.file_option(fs.open(".", "rw")) == none);
+
+println((if let { value: _ } = (io.write_all(fs.stdout(), bytes("fd 1 is stdout\n"))) { true } else { false }));
+println((if let { value: _ } = (io.write_all(fs.stdout(), [])) { true } else { false }));
+println((if let { value: _v } = (fs.open("t102_io_missing.txt")) { some(_v) } else { none }) == none);
+println((if let { value: _v } = (fs.create(".")) { some(_v) } else { none }) == none);
+println((if let { value: _v } = (fs.open(".", "rw")) { some(_v) } else { none }) == none);
 println(fs.set_mode("t102_io_missing.txt", 384) == none);
 
 let path = "ytest_t102.txt";
-let file = fs.file_option(fs.open(path, "w+", 384))!;
+let file = (if let { value: _v } = (fs.open(path, "w+", 384)) { some(_v) } else { none })!;
 println(file.fd > 2);
 let out = fs.writer(file);
-println(io.succeeded(io.write_all(out, bytes("io:"))));
+println((if let { value: _ } = (io.write_all(out, bytes("io:"))) { true } else { false }));
 let payload: [byte] = [1, 2, 3, 0, 255];
-println(io.succeeded(io.write_all(out, payload)));
-println(io.count_option(fs.seek(file, 0, fs.CURRENT))!, " ", io.count_option(fs.seek(file, 0))!);
+println((if let { value: _ } = (io.write_all(out, payload)) { true } else { false }));
+println((if let { value: _v } = (fs.seek(file, 0, fs.CURRENT)) { some(_v) } else { none })!, " ", (if let { value: _v } = (fs.seek(file, 0)) { some(_v) } else { none })!);
 let input = fs.reader(file);
-println(io.bytes_option(io.read_exact(input, 3))!, " ", io.bytes_option(io.read_all(input))!, " ", io.bytes_option(io.read_all(input))!);
-println(io.count_option(fs.seek(file, -2, fs.END))!, " ", io.count_option(fs.seek(file, -100)));
+println((if let { value: _v } = (io.read_exact(input, 3)) { some(_v) } else { none })!, " ", (if let { value: _v } = (io.read_all(input)) { some(_v) } else { none })!, " ", (if let { value: _v } = (io.read_all(input)) { some(_v) } else { none })!);
+println((if let { value: _v } = (fs.seek(file, -2, fs.END)) { some(_v) } else { none })!, " ", (if let { value: _v } = (fs.seek(file, -100)) { some(_v) } else { none }));
 println(fs.close(file) == none, " ", fs.close(file) == none, " ", out.write(payload, 0, 1) == io.CLOSED);
-println(io.count_option(fs.size(path))!);
+println((if let { value: _v } = (fs.size(path)) { some(_v) } else { none })!);
 
 // Read-only: no writing. Invalid ranges do not consume any bytes.
-let ro = fs.file_option(fs.open(path))!;
-println(io.succeeded(fs.write_all(ro, bytes("x"))), " ", fs.read_into(ro, payload, 0, 0), " ", fs.read_into(ro, payload, 0, -5) == io.INVALID);
-println(len(io.bytes_option(fs.read_all(ro))!), " ", fs.close(ro) == none);
+let ro = (if let { value: _v } = (fs.open(path)) { some(_v) } else { none })!;
+println((if let { value: _ } = (fs.write_all(ro, bytes("x"))) { true } else { false }), " ", fs.read_into(ro, payload, 0, 0), " ", fs.read_into(ro, payload, 0, -5) == io.INVALID);
+println(len((if let { value: _v } = (fs.read_all(ro)) { some(_v) } else { none })!), " ", fs.close(ro) == none);
 
 // Append: write-only, and every write lands at the end.
-let ap = fs.file_option(fs.open_append(path))!;
-println(fs.read_into(ap, payload, 0, 1) < 0, " ", io.succeeded(fs.write_all(ap, bytes("!"))));
-println(io.count_option(fs.seek(ap, 0))!, " ", io.succeeded(fs.write_all(ap, bytes("?"))), " ", fs.close(ap) == none);
-println(io.bytes_option(fs.read(path))!);
+let ap = (if let { value: _v } = (fs.open_append(path)) { some(_v) } else { none })!;
+println(fs.read_into(ap, payload, 0, 1) < 0, " ", (if let { value: _ } = (fs.write_all(ap, bytes("!"))) { true } else { false }));
+println((if let { value: _v } = (fs.seek(ap, 0)) { some(_v) } else { none })!, " ", (if let { value: _ } = (fs.write_all(ap, bytes("?"))) { true } else { false }), " ", fs.close(ap) == none);
+println((if let { value: _v } = (fs.read(path)) { some(_v) } else { none })!);
 
 // r+: both ways, from the start, no truncation.
-let rw = fs.file_option(fs.open_update(path))!;
-println(io.succeeded(fs.write_all(rw, bytes("IO"))), " ", io.bytes_option(io.read_exact(fs.reader(rw), 1))!, " ", fs.close(rw) == none);
-println(io.bytes_option(fs.read(path))![0:4], " ", io.count_option(fs.size(path))!);
+let rw = (if let { value: _v } = (fs.open_update(path)) { some(_v) } else { none })!;
+println((if let { value: _ } = (fs.write_all(rw, bytes("IO"))) { true } else { false }), " ", (if let { value: _v } = (io.read_exact(fs.reader(rw), 1)) { some(_v) } else { none })!, " ", fs.close(rw) == none);
+println((if let { value: _v } = (fs.read(path)) { some(_v) } else { none })![0:4], " ", (if let { value: _v } = (fs.size(path)) { some(_v) } else { none })!);
 
 // x: the file must not exist; a+ reads and appends; w truncates.
-println(fs.file_option(fs.create_new(path)) == none);
+println((if let { value: _v } = (fs.create_new(path)) { some(_v) } else { none }) == none);
 let nx = path + ".new";
-let x = fs.file_option(fs.open(nx, "x+"))!;
-println(x.fd > 2, " ", io.succeeded(fs.write_all(x, bytes("new"))), " ", io.count_option(fs.seek(x, 0))!, " ", from_bytes(io.bytes_option(fs.read_all(x))!), " ", fs.close(x) == none);
-let ar = fs.file_option(fs.open(nx, "a+"))!;
-println(io.succeeded(fs.write_all(ar, bytes("er"))), " ", io.count_option(fs.seek(ar, 0))!, " ", from_bytes(io.bytes_option(fs.read_all(ar))!), " ", fs.close(ar) == none);
-let wt = fs.file_option(fs.create(nx))!;
-println(fs.close(wt) == none, " ", io.count_option(fs.size(nx))!);
+let x = (if let { value: _v } = (fs.open(nx, "x+")) { some(_v) } else { none })!;
+println(x.fd > 2, " ", (if let { value: _ } = (fs.write_all(x, bytes("new"))) { true } else { false }), " ", (if let { value: _v } = (fs.seek(x, 0)) { some(_v) } else { none })!, " ", from_bytes((if let { value: _v } = (fs.read_all(x)) { some(_v) } else { none })!), " ", fs.close(x) == none);
+let ar = (if let { value: _v } = (fs.open(nx, "a+")) { some(_v) } else { none })!;
+println((if let { value: _ } = (fs.write_all(ar, bytes("er"))) { true } else { false }), " ", (if let { value: _v } = (fs.seek(ar, 0)) { some(_v) } else { none })!, " ", from_bytes((if let { value: _v } = (fs.read_all(ar)) { some(_v) } else { none })!), " ", fs.close(ar) == none);
+let wt = (if let { value: _v } = (fs.create(nx)) { some(_v) } else { none })!;
+println(fs.close(wt) == none, " ", (if let { value: _v } = (fs.size(nx)) { some(_v) } else { none })!);
 println(fs.remove_file(path) == none, " ", fs.remove_file(nx) == none);

@@ -30,7 +30,7 @@ def main() -> long {
     let zz: [[long]] = [];
     println(zz.flat());
     let b: [byte] = [1, 2, 3];
-    println(b.pop());
+    println(b.pop()!);
     b.push(4);
     println(b);
     println(b.map((x) => x + 1));

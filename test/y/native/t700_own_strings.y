@@ -25,7 +25,7 @@ let ring = ["", "", ""];
 for i in 0..9 { ring[i % 3] = i as str }
 println(ring);
 let q: [str] = [];
-for i in 0..6 { q.push(name(i)); if q.length > 2 { println(q.shift()) } }
+for i in 0..6 { q.push(name(i)); if q.length > 2 { println(q.shift()!) } }
 println(q);
 
 // two arrays that keep everything they are given may keep the same string

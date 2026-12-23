@@ -2,6 +2,6 @@
 import fs;
 import io;
 match io.copy(fs.stdout(), fs.stdin()) {
-    io.Count => { },
-    io.Err => { exit(1); }
+    { value: _ } => { },
+    { error: _ } => { exit(1); }
 };

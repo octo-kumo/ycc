@@ -1413,7 +1413,7 @@ def load(p: str) -> bool {
 // A one-file indirection so `load` above reads as one idea.  fs.read_file
 // answers str?, and a missing or unreadable file is none -- not an error and
 // not a trap -- so the caller gets an empty buffer and a message.
-def fs_read(p: str) -> str? { io.text_option(fs.read_text(p)) };
+def fs_read(p: str) -> str? { if let { value: s } = fs.read_text(p) { some(s) } else { none } };
 
 // Save.  An empty path means "the file this buffer came from".  The text
 // always ends with a newline, as every text file should.
@@ -1423,7 +1423,7 @@ def save(p: str) -> bool {
     if (len(target) == 0) { return false; };
     let body = text();
     if (len(L) > 0) { body += "\n"; };
-    let ok = io.succeeded(fs.write_text(target, body));
+    let ok = if let { value: _ } = fs.write_text(target, body) { true } else { false };
     if (ok) {
         DIRTY = false;
         PATH = target

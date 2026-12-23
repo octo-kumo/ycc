@@ -40,7 +40,7 @@ def pe_gap(file: str) -> bool {
         let t = l.trim();
         if (t.starts_with("import") && t.length > 7 && (t[6] == 32 || t[6] == 9)) {
             let rest = t[7:].trim();
-            foreach (m in ["net", "tui", "http", "http_server", "tls", "ipc", "snd", "x11", "gui"]) {
+            foreach (m in ["net", "tui", "http", "tls", "x11", "audio"]) {
                 if (rest.starts_with(m) && rest[m.length:].trim() == ";") { return true; };
             };
         };

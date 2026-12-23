@@ -16,6 +16,7 @@ Rows are `KIND[ KIND...]|BINDING: SHAPE|CALL`. The kind column names `tags.y` co
 | `K.un` | `Un` as `un` | `gen_un(st, un)` |
 | `K.addr` | `Wrap` as `addr` | `gen_addr(st, addr)` |
 | `K.array` | `ArrLit` as `array` | `gen_array(st, array)` |
+| `K.setlit` | `ArrLit` as `s` | `gen_setlit(st, s)` |
 | `K.bin` | `Bin` as `bin` | `gen_bin(st, bin)` |
 | `K.call` | `Call` as `call` | `gen_call(st, call)` |
 | `K.kw_if` | `If` as `branch` | `gen_if(st, branch)` |
@@ -36,6 +37,7 @@ Rows are `KIND[ KIND...]|BINDING: SHAPE|CALL`. The kind column names `tags.y` co
 | `K.sliceassign` | `SliceAssign` as `assign` | `gen_sliceassign(st, assign)` |
 | `K.dotassign` | `DotAssign` as `assign` | `gen_dotassign(st, assign)` |
 | `K.store` | `Store` as `store` | `gen_store(st, store)` |
+| `K.trycatch` | `TryCatch` as `tc` | `gen_trycatch(st, tc)` |
 | _anything else_ | | `gen_special_node(st, node)` |
 
 The same generator (`dispatch_codegen.y`'s `meta_tag_dispatch`) also emits the checker's and linter's dispatch tables, from `check_dispatch.y` and `lint_dispatch.y`.

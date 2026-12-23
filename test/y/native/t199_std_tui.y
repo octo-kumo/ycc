@@ -22,7 +22,7 @@ const BG0 = -1;   // "terminal default background"
 // `which` selects the call because Y has no closures and so no function value to
 // pass; what each index means is spelled out at the assertions that use it.
 def ctl(which: long, path: str) -> str {
-    let w = fs.file_option(fs.create(path));
+    let w = (if let { value: _v } = (fs.create(path)) { some(_v) } else { none });
     if (w == none) { return "<no scratch file>" };
     tui.set_fd(w!.fd);
     if (which == 0) { tui.clear_screen() };
@@ -37,7 +37,7 @@ def ctl(which: long, path: str) -> str {
     if (which == 9) { tui.clear_screen(); tui.hide_cursor() };
     tui.set_fd(1);
     fs.close(w!);
-    let r = fs.file_option(fs.open(path));
+    let r = (if let { value: _v } = (fs.open(path)) { some(_v) } else { none });
     if (r == none) { return "<unreadable>" };
     let buf: [byte] = [0; 256];
     let n = fs.read_into(r!, buf, 0, len(buf));
@@ -69,7 +69,7 @@ def main() -> long {
     test.ck_eq("fill writes the code point", tui.get(s, 2, 3), 65);
     test.ck_eq("key_at packs fg in the high 24 bits",
         tui.key_at(s, 2, 3) >> 24, tui.rgb(1, 2, 3));
-    test.ck_eq("and bg in the low 24", tui.key_at(s, 2, 3) & 16777215, tui.rgb(4, 5, 6));
+    test.ck_eq("and bg in the low 24", tui.key_at(s, 2, 3) & 16777215, tui.rgb(4, 5, 6) & 16777215);
     // A cell whose background is DEFAULT cannot be reported by key_at, and this
     // is worth stating rather than working around: DEFAULT is -1, which is every
     // bit set, so (fg << 24) | -1 is -1 and the foreground is lost with it. A
@@ -176,7 +176,7 @@ def main() -> long {
     tui.clear(dst2, BG0);
     tui.blit(dst2, src2, 0, 0, 1, 2, 2, 2);
     test.ck_eq("blit copied a foreground", tui.key_at(dst2, 1, 2) >> 24, tui.rgb(5, 5, 5));
-    test.ck_eq("and a background", tui.key_at(dst2, 1, 2) & 16777215, tui.rgb(6, 6, 6));
+    test.ck_eq("and a background", tui.key_at(dst2, 1, 2) & 16777215, tui.rgb(6, 6, 6) & 16777215);
 
     // ─────────────────────────────────────────── the glyph ramps
     test.group("luminance ramps");
@@ -463,7 +463,7 @@ def main() -> long {
     // pointing the descriptor at a file and reading it back.
     test.group("the sgr_* forms write to the descriptor");
     let path = "t199_sgr.txt";
-    let output = fs.file_option(fs.create(path));
+    let output = (if let { value: _v } = (fs.create(path)) { some(_v) } else { none });
     if (output == none) {
         test.ck("could open a scratch file for the sgr_* check", false, "cannot create " + path);
     } else {
@@ -596,63 +596,63 @@ def main() -> long {
 
     // ─────────────────────────────────────────── the frame clock
     test.group("the pacer and the meter");
-    let p = tui.pacer_new(60);
-    test.ck("pacer_new(60) has a period", tui.pacer_period_us(p) > 0, "about 16666us");
+    let p = tui.pacer(60);
+    test.ck("pacer_new(60) has a period", p.period_us() > 0, "about 16666us");
     test.ck("near 1e6/fps",
-        tui.pacer_period_us(p) >= 16000 && tui.pacer_period_us(p) <= 17000,
-        "got " + tui.pacer_period_us(p) as str);
+        p.period_us() >= 16000 && p.period_us() <= 17000,
+        "got " + p.period_us() as str);
     test.ck("a rate below 1 is clamped, not a division by zero",
-        tui.pacer_period_us(tui.pacer_new(0)) > 0, "clamped to 1 fps");
+        tui.pacer(0).period_us() > 0, "clamped to 1 fps");
     test.ck("a rate above a million is clamped too",
-        tui.pacer_period_us(tui.pacer_new(10000000)) > 0, "the period would round to 0");
-    test.ck_eq("pacer_frames starts at 0", tui.pacer_frames(p), 0);
-    test.ck_eq("pacer_dropped starts at 0", tui.pacer_dropped(p), 0);
+        tui.pacer(10000000).period_us() > 0, "the period would round to 0");
+    test.ck_eq("pacer_frames starts at 0", p.frames(), 0);
+    test.ck_eq("pacer_dropped starts at 0", p.dropped(), 0);
 
     // pacer_next answers the microseconds it SLEPT, not a did-it-draw flag: a
     // frame that was already late returns a negative number and counts a drop.
     // So the two outcomes are told apart by the counters, which is what the
     // vendored time.y did too.
-    let waited = tui.pacer_next(p);
-    test.ck_eq("a frame in step counts as drawn", tui.pacer_frames(p), 1);
-    test.ck_eq("and nothing was dropped", tui.pacer_dropped(p), 0);
+    let waited = p.next();
+    test.ck_eq("a frame in step counts as drawn", p.frames(), 1);
+    test.ck_eq("and nothing was dropped", p.dropped(), 0);
     // The detail string is deliberately WITHOUT the measured number: this
     // file's output is compared byte for byte against a .expected, and a
     // microsecond count is not reproducible from run to run.
-    test.ck("and the wait was at most a frame", waited <= tui.pacer_period_us(p),
+    test.ck("and the wait was at most a frame", waited <= p.period_us(),
         "slept no more than one frame period");
 
     // A pacer whose next frame came due while we were doing something else must
     // DROP rather than try to catch up. At 1 fps the period is a second, so
     // waiting longer than a second is what makes the frame late -- and that is
     // why this check takes the time it does.
-    let late = tui.pacer_new(1000);      // a 1000us period
+    let late = tui.pacer(1000);      // a 1000us period
     tui.nap_us(5000);                    // five periods late
-    let behind = tui.pacer_next(late);
+    let behind = late.next();
     test.ck("a frame more than a period late counts as a drop",
-        tui.pacer_dropped(late) >= 1, "five periods late at 1000fps");
+        late.dropped() >= 1, "five periods late at 1000fps");
     test.ck("and the answer is negative, which is how a caller sees it",
         behind < 0, "a negative wait is how a drop shows up");
-    test.ck_eq("and it did not count as drawn", tui.pacer_frames(late), 0);
+    test.ck_eq("and it did not count as drawn", late.frames(), 0);
     test.ck("and the schedule did not try to catch up",
-        tui.pacer_frames(late) == 0 && tui.pacer_dropped(late) >= 1,
+        late.frames() == 0 && late.dropped() >= 1,
         "a drop is one skipped frame, not a burst of them");
 
-    tui.pacer_start(p);
-    test.ck("pacer_start re-bases the schedule", tui.pacer_frames(p) >= 0,
-        "frames " + tui.pacer_frames(p) as str);
-    test.ck("pacer_lag_us is a number", tui.pacer_lag_us(p) > -1000000,
-        "may be negative when late, got " + tui.pacer_lag_us(p) as str);
+    p.start();
+    test.ck("pacer_start re-bases the schedule", p.frames() >= 0,
+        "frames " + p.frames() as str);
+    test.ck("pacer_lag_us is a number", p.lag_us() > -1000000,
+        "may be negative when late, got " + p.lag_us() as str);
 
-    let fm = tui.fps_new(500000);
-    test.ck_eq("a new meter has no frames", tui.fps_frames(fm), 0);
-    test.ck_eq("and reads zero", tui.fps_x100(fm), 0);
-    tui.fps_tick(fm);
-    tui.fps_tick(fm);
-    test.ck("two ticks are counted", tui.fps_frames(fm) >= 1, "at least one frame");
-    test.ck("fps_line is a string", tui.fps_line(fm).length > 0, "e.g. '0.00 fps'");
-    test.ck("fps_avg_x100 is a number", tui.fps_avg_x100(fm) >= 0, "hundredths");
+    let fm = tui.fps_meter(500000);
+    test.ck_eq("a new meter has no frames", fm.frames(), 0);
+    test.ck_eq("and reads zero", fm.x100(), 0);
+    fm.tick();
+    fm.tick();
+    test.ck("two ticks are counted", fm.frames() >= 1, "at least one frame");
+    test.ck("fps_line is a string", fm.line().length > 0, "e.g. '0.00 fps'");
+    test.ck("fps_avg_x100 is a number", fm.avg_x100() >= 0, "hundredths");
     test.ck("fps_new's default window is 500000us",
-        tui.fps_new().win_us == 500000, "the documented default");
+        tui.fps_meter().win_us == 500000, "the documented default");
 
     // ─────────────────────────────────────────── the screen and cursor controls
     // These write to the output descriptor, so they are pointed at a scratch file
@@ -661,7 +661,7 @@ def main() -> long {
     // exists to avoid.
     test.group("the screen and cursor controls, by the bytes they write");
     let ctl_path = "t199_ctl.txt";
-    let ctl_file = fs.file_option(fs.create(ctl_path));
+    let ctl_file = (if let { value: _v } = (fs.create(ctl_path)) { some(_v) } else { none });
     if (ctl_file == none) {
         test.ck("could open a scratch file for the control sequences", false, "cannot create " + ctl_path);
     } else {

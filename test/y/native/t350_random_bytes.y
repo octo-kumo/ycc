@@ -10,8 +10,9 @@
 // is the point: a source that returns zeros, or the same bytes twice, fails.
 import crypto;
 def draw(n: long) -> [byte] {
-    let b = crypto.random_bytes(n) as crypto.Bytes;
-    b.value
+    if let { value: v } = crypto.random_bytes(n) { return v; };
+    exit(1);
+    []
 };
 let a = draw(16);
 let b = draw(16);
@@ -24,6 +25,6 @@ println(crypto.bytes_eq(a, b));
 println(crypto.bytes_eq(a, a));
 println(len(draw(0)));
 match crypto.random_bytes(-1) {
-    crypto.Failure f => println(f.error.message),
-    crypto.Bytes b => println(len(b.value))
+    { error: f } => println(f.message),
+    { value: b } => println(len(b))
 };

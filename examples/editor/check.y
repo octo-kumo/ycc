@@ -1137,8 +1137,8 @@ const KS_SHORT = KS_FULL + "x9x9x9";              // 20 decoded, 14 run
 def run_editor(ks: str, path: str) -> process.Output? {
     let cmd = process.command(SELF, ["--no-tty", "--keys", ks, "--rows", "10", "--cols", "44", path]);
     match process.capture(cmd, []) {
-        process.Captured result => { return some(result.value); },
-        process.CaptureFailed err => { note(err.error.operation + ": " + err.error.code as str); }
+        { value: result } => { return some(result); },
+        { error: err } => { note(err.operation + ": " + err.code as str); }
     };
     none
 };
@@ -1151,7 +1151,7 @@ def p_missing() -> long {
     // The control comes FIRST.  A `false` from buf.load is only evidence if a
     // `true` is reachable from the same call on a file that exists, or "the
     // load always fails" would satisfy the rest of this group.
-    let here = io.text_option(fs.read_text("data/demo.txt"));
+    let here = if let { value: s } = fs.read_text("data/demo.txt") { some(s) } else { none };
     ok(is_some(here), "the demo file is where the gate runs it");
     ok(buf.load("data/demo.txt"), "a file that IS there loads");
     ok(buf.nlines() > 1, "... and it brought its lines with it: " + buf.nlines() as str);
@@ -1160,7 +1160,7 @@ def p_missing() -> long {
     // And the missing one: a bool, an empty buffer, and no trap.  The name is
     // below a regular file, so it cannot exist.
     let gone = "data/demo.txt/absent";
-    ok(io.text_option(fs.read_text(gone)) == none, "the path under test really is not there");
+    ok(if let { value: s } = fs.read_text(gone) { some(s) } else { none } == none, "the path under test really is not there");
     ok(!buf.load(gone), "a file that is NOT there does not load");
     eq_long(buf.nlines(), 1, "... and leaves one empty line to draw rather than garbage");
     eq_str(buf.line_at(0), "", "... which really is empty");

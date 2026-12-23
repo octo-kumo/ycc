@@ -6,8 +6,8 @@ import io;
 def format_one(file: str, check: bool) -> bool {
     let input: str? = none;
     if file == "-" {
-        if let some(data) = io.bytes_option(fs.read_all(fs.from_fd(0))) { input = some(from_bytes(data)) }
-    } else { input = io.text_option(fs.read_text(file)) }
+        if let some(data) = (match (fs.read_all(fs.from_fd(0))) { { value: v } => some(v), { error: _ } => none }) { input = some(from_bytes(data)) }
+    } else { input = (match (fs.read_text(file)) { { value: v } => some(v), { error: _ } => none }) }
     if input == none { eprint("ycc fmt: cannot read " + file + "\n"); return false }
     let result = fmt.fmt(input!);
     if result == none {
@@ -18,22 +18,22 @@ def format_one(file: str, check: bool) -> bool {
         if result! != input! { println(file); return false }
         return true
     }
-    if file == "-" { return io.succeeded(fs.write_all(fs.from_fd(1), bytes(result!))) }
+    if file == "-" { return (match (fs.write_all(fs.from_fd(1), bytes(result!))) { { value: _ } => true, { error: _ } => false }) }
     if result! == input! { return true }
-    if io.succeeded(fs.write_text(file, result!)) { return true }
+    if (match (fs.write_text(file, result!)) { { value: _ } => true, { error: _ } => false }) { return true }
     eprint("ycc fmt: cannot write " + file + "\n");
     false
 }
 
 def format_path(file: str, check: bool) -> bool {
     if file != "-" && fs.is_dir(file, false) {
-        let entries = io.strings_option(fs.list_dir(file));
+        let entries = (match (fs.list_dir(file)) { { value: v } => some(v), { error: _ } => none });
         if entries == none { eprint("ycc fmt: cannot list " + file + "\n"); return false }
         let clean = true;
         for name in entries! {
             if name.starts_with(".") || name in ["node_modules", "_check"] { continue }
             let child = file + "/" + name;
-            let bits = io.count_option(fs.mode(child, false));
+            let bits = (match (fs.mode(child, false)) { { value: v } => some(v), { error: _ } => none });
             if bits == none { clean = false; continue }
             let mode = bits!;
             let kind = mode & 0o170000;

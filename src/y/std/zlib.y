@@ -16,10 +16,14 @@
 // block of fixed Huffman codes, found with LZ77 over a hash chain, and falls
 // back to stored blocks when that is not smaller, so its output is always valid
 // and never much bigger than its input.
+import struct;
+
 export {
-    crc32, adler32, inflate, decompress, gunzip, deflate, compress, gzip,
+    Error, crc32, adler32, inflate, decompress, gunzip, deflate, compress, gzip,
     stored
 };
+
+type Error = { message: str };
 
 // ── checksums ───────────────────────────────────────────────────────────
 
@@ -267,23 +271,24 @@ def dynamic(b: Bits, out: [byte], limit: long) -> bool {
 
 // Inflates the raw deflate stream in `d` from byte `start`; sets `used` to the
 // byte just past it in used[0].
-def run(d: [byte], start: long, limit: long, used: [long]) -> [byte]? {
+def run(d: [byte], start: long, limit: long, used: [long]) -> Result<[byte], Error> {
     let b: Bits = { d: d, pos: start, buf: 0, cnt: 0, ok: true };
     let out: [byte] = [];
     let last = 0;
     while (last == 0) {
         last = getbits(b, 1);
         let kind = getbits(b, 2);
-        if (!b.ok) { return none; };
+        if (!b.ok) { return { error: { message: "truncated deflate stream" } }; };
         if (kind == 0) {
             b.buf = 0;
             b.cnt = 0;
-            if (b.pos + 4 > d.length) { return none; };
+            if (b.pos + 4 > d.length) { return { error: { message: "truncated stored block header" } }; };
             let n = d[b.pos] | (d[b.pos + 1] << 8);
             let nn = d[b.pos + 2] | (d[b.pos + 3] << 8);
-            if (n != (nn ^ 65535)) { return none; };
+            if (n != (nn ^ 65535)) { return { error: { message: "bad stored block length" } }; };
             b.pos = b.pos + 4;
-            if (b.pos + n > d.length || out.length + n > limit) { return none; };
+            if (b.pos + n > d.length) { return { error: { message: "truncated stored block" } }; };
+            if (out.length + n > limit) { return { error: { message: "output exceeds limit" } }; };
             let k = 0;
             while (k < n) {
                 out += d[b.pos + k];
@@ -294,51 +299,55 @@ def run(d: [byte], start: long, limit: long, used: [long]) -> [byte]? {
             let lit: Huff = { count: [], symbol: [] };
             let dist: Huff = { count: [], symbol: [] };
             fixed_tables(lit, dist);
-            if (!codes(b, out, lit, dist, limit)) { return none; };
+            if (!codes(b, out, lit, dist, limit)) { return { error: { message: "invalid fixed Huffman block" } }; };
         } else if (kind == 2) {
-            if (!dynamic(b, out, limit)) { return none; };
+            if (!dynamic(b, out, limit)) { return { error: { message: "invalid dynamic Huffman block" } }; };
         } else {
-            return none;
+            return { error: { message: "reserved deflate block type" } };
         };
     };
     used[0] = b.pos;
-    some(out)
+    { value: out }
 };
 
-/** Inflates the raw deflate stream `data` (no header, no checksum), or `none`
+/** Inflates the raw deflate stream `data` (no header, no checksum), or an error
 if it is not valid or would expand past `limit` bytes. */
-def inflate(data: [byte], limit: long = 1073741824) -> [byte]? {
+def inflate(data: [byte], limit: long = 1073741824) -> Result<[byte], Error> {
     let used: [long] = [0];
     run(data, 0, limit, used)
 };
 
 /** Decompresses a zlib stream (RFC 1950: a two-byte header, deflate data, an
-Adler-32 of the result), or `none` if the header is wrong, a preset dictionary
+Adler-32 of the result), or an error if the header is wrong, a preset dictionary
 is asked for, the data is invalid, or the checksum does not match. */
-def decompress(data: [byte], limit: long = 1073741824) -> [byte]? {
-    if (data.length < 6) { return none; };
+def decompress(data: [byte], limit: long = 1073741824) -> Result<[byte], Error> {
+    if (data.length < 6) { return { error: { message: "truncated zlib stream" } }; };
     let cmf = data[0];
     let flg = data[1];
-    if (cmf & 15 != 8 || (cmf >> 4) > 7 || ((cmf << 8) | flg) % 31 != 0 || (flg & 32) != 0) { return none; };
+    if (cmf & 15 != 8 || (cmf >> 4) > 7 || ((cmf << 8) | flg) % 31 != 0) {
+        return { error: { message: "invalid zlib header" } };
+    };
+    if ((flg & 32) != 0) { return { error: { message: "preset zlib dictionary unsupported" } }; };
     let used: [long] = [0];
-    let out = run(data, 2, limit, used);
-    if (out == none) { return none; };
+    let out = try run(data, 2, limit, used);
     let p = used[0];
-    if (p + 4 > data.length) { return none; };
-    let want = (data[p] << 24) | (data[p + 1] << 16) | (data[p + 2] << 8) | data[p + 3];
-    if (adler32(out!) != want) { return none; };
-    out
+    if (p + 4 > data.length) { return { error: { message: "truncated zlib checksum" } }; };
+    let want = struct.be32(data, p);
+    if (adler32(out) != want) { return { error: { message: "zlib checksum mismatch" } }; };
+    { value: out }
 };
 
-/** Decompresses a gzip file (RFC 1952), or `none` if the header, the data or
+/** Decompresses a gzip file (RFC 1952), or an error if the header, the data or
 the CRC-32 and length trailer is wrong. Only the first member is read. */
-def gunzip(data: [byte], limit: long = 1073741824) -> [byte]? {
-    if (data.length < 18 || data[0] != 31 || data[1] != 139 || data[2] != 8) { return none; };
+def gunzip(data: [byte], limit: long = 1073741824) -> Result<[byte], Error> {
+    if (data.length < 18 || data[0] != 31 || data[1] != 139 || data[2] != 8) {
+        return { error: { message: "invalid gzip header" } };
+    };
     let flg = data[3];
     let p = 10;
     if (flg & 4 != 0) {
-        if (p + 2 > data.length) { return none; };
-        p = p + 2 + (data[p] | (data[p + 1] << 8));
+        if (p + 2 > data.length) { return { error: { message: "truncated gzip extra field" } }; };
+        p = p + 2 + struct.le16(data, p);
     };
     if (flg & 8 != 0) {
         while (p < data.length && data[p] != 0) { p = p + 1; };
@@ -349,23 +358,24 @@ def gunzip(data: [byte], limit: long = 1073741824) -> [byte]? {
         p = p + 1;
     };
     if (flg & 2 != 0) { p = p + 2; };
-    if (p >= data.length) { return none; };
+    if (p >= data.length) { return { error: { message: "truncated gzip header" } }; };
     let used: [long] = [0];
-    let out = run(data, p, limit, used);
-    if (out == none) { return none; };
+    let out = try run(data, p, limit, used);
     let q = used[0];
-    if (q + 8 > data.length) { return none; };
-    let crc = data[q] | (data[q + 1] << 8) | (data[q + 2] << 16) | (data[q + 3] << 24);
-    let size = data[q + 4] | (data[q + 5] << 8) | (data[q + 6] << 16) | (data[q + 7] << 24);
-    if (crc32(out!) != crc || (out!.length & 4294967295) != size) { return none; };
-    out
+    if (q + 8 > data.length) { return { error: { message: "truncated gzip trailer" } }; };
+    let crc = struct.le32(data, q);
+    let size = struct.le32(data, q + 4);
+    if (crc32(out) != crc || (out.length & 4294967295) != size) {
+        return { error: { message: "gzip trailer mismatch" } };
+    };
+    { value: out }
 };
 
 // ── the encoder ─────────────────────────────────────────────────────────
 
 type Out = { b: [byte], acc: long, n: long };
 
-def put(o: Out, v: long, bits: long) -> long {
+def put(o: Out, v: long, bits: long) -> void {
     o.acc = o.acc | (v << o.n);
     o.n = o.n + bits;
     while (o.n >= 8) {
@@ -373,25 +383,24 @@ def put(o: Out, v: long, bits: long) -> long {
         o.acc = o.acc >>> 8;
         o.n = o.n - 8;
     };
-    0
 };
 
 // a Huffman code is sent most significant bit first, the rest least first
-def put_code(o: Out, code: long, bits: long) -> long {
+def put_code(o: Out, code: long, bits: long) -> void {
     let r = 0;
     let i = 0;
     while (i < bits) {
         r = (r << 1) | ((code >> i) & 1);
         i = i + 1;
     };
-    put(o, r, bits)
+    put(o, r, bits);
 };
 
-def put_lit(o: Out, sym: long) -> long {
-    if (sym < 144) { put_code(o, 48 + sym, 8) }
-    else if (sym < 256) { put_code(o, 400 + sym - 144, 9) }
-    else if (sym < 280) { put_code(o, sym - 256, 7) }
-    else { put_code(o, 192 + sym - 280, 8) }
+def put_lit(o: Out, sym: long) -> void {
+    if (sym < 144) { put_code(o, 48 + sym, 8); }
+    else if (sym < 256) { put_code(o, 400 + sym - 144, 9); }
+    else if (sym < 280) { put_code(o, sym - 256, 7); }
+    else { put_code(o, 192 + sym - 280, 8); };
 };
 
 def len_sym(len: long) -> long {
@@ -508,19 +517,11 @@ def deflate(data: [byte], effort: long = 24) -> [byte] {
     o.b
 };
 
-def be32(out: [byte], v: long) -> long {
-    out += ((v >> 24) & 255) as byte;
-    out += ((v >> 16) & 255) as byte;
-    out += ((v >> 8) & 255) as byte;
-    out += v as byte;
-    0
-};
-
 /** Compresses `data` to a zlib stream (RFC 1950). */
 def compress(data: [byte], effort: long = 24) -> [byte] {
     let out: [byte] = [120, 156];
     out += deflate(data, effort);
-    be32(out, adler32(data));
+    struct.put_be32(out, adler32(data));
     out
 };
 
@@ -528,15 +529,7 @@ def compress(data: [byte], effort: long = 24) -> [byte] {
 def gzip(data: [byte], effort: long = 24) -> [byte] {
     let out: [byte] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
     out += deflate(data, effort);
-    let c = crc32(data);
-    out += c as byte;
-    out += ((c >> 8) & 255) as byte;
-    out += ((c >> 16) & 255) as byte;
-    out += ((c >> 24) & 255) as byte;
-    let s = data.length;
-    out += s as byte;
-    out += ((s >> 8) & 255) as byte;
-    out += ((s >> 16) & 255) as byte;
-    out += ((s >> 24) & 255) as byte;
+    struct.put_le32(out, crc32(data));
+    struct.put_le32(out, data.length);
     out
 };

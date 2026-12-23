@@ -29,7 +29,7 @@ def driver() {
         yt.check("AArch64 driver accepts target", c.code == 0, yt.clip(c.out, 200));
         let seed = yc.compile(yc.CYCC, flags, src, dir + "/seed", 30);
         yt.check("C and Y emit identical AArch64 images", seed.code == 0 && yt.same_file(bin, dir + "/seed"), yt.clip(seed.out, 200));
-        let b = io.bytes_option(fs.read(bin));
+        let b = (if let { value: _v } = (fs.read(bin)) { some(_v) } else { none });
         if (b == none || b!.length < 120) { yt.fail("AArch64 ELF", "missing image"); continue; };
         let image = b!;
         yt.check("ELF64 little-endian EM_AARCH64", image[4] == 2 && image[5] == 1 && image[18] == 183 && image[19] == 0, "wrong ELF header");

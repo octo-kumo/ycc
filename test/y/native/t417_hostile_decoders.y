@@ -31,23 +31,23 @@ let s64: [byte] = [0x9c, 0x45, 0xc0, 0x2c, 0x78, 0x3b, 0x6e, 0x7e, 0x9c, 0x45, 0
 let d64 = float_wav(8, s64);
 let s32: [byte] = [0x93, 0x4c, 0xc9, 0x7e, 0x93, 0x4c, 0xc9, 0xfe];
 let d32 = float_wav(4, s32);
-let a = audio.decode(d64);
-let b = audio.decode(d32);
+let a = (if let { value: _v } = (audio.decode(d64)) { some(_v) } else { none });
+let b = (if let { value: _v } = (audio.decode(d32)) { some(_v) } else { none });
 println(a != none, " ", b != none);
 if let some(s) = a { println(s.pcm[0] | (s.pcm[1] << 8), " ", s.pcm[2] | (s.pcm[3] << 8)); };
 if let some(s) = b { println(s.pcm[0] | (s.pcm[1] << 8), " ", s.pcm[2] | (s.pcm[3] << 8)); };
 
 // a BMP cut at every header boundary, and one that claims a 124-byte header
-let im = img.new_image(3, 2);
+let im = img.create(3, 2);
 let bmp = img.encode_bmp(im);
 let ok = 0;
 let cuts: [long] = [0, 13, 14, 17, 18, 25, 26, 53, 54, 58, 66, 69, 70, 100];
 foreach (cut in cuts) {
-    if (cut < bmp.length && img.decode(bmp[0:cut]) == none) { ok = ok + 1; };
+    if (cut < bmp.length && (if let { value: _v } = (img.decode(bmp[0:cut])) { some(_v) } else { none }) == none) { ok = ok + 1; };
 };
 let big = bmp[0:60];
 big[14] = 124;
 big[15] = 0;
 big[16] = 0;
 big[17] = 0;
-println(ok, " ", img.decode(big) == none);
+println(ok, " ", (if let { value: _v } = (img.decode(big)) { some(_v) } else { none }) == none);

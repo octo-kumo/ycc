@@ -38,7 +38,7 @@ println(struct.b64_decode("///"), "|", struct.b64_decode("++++"), "|", struct.b6
 println(struct.b64_decode("Zm9v YmFy"), "|", struct.b64_decode("Zm9vYmFy=="), "|", struct.b64_decode("!!!Zm9vYmFy"));
 println(struct.b64_decode(""), "|", struct.b64_decode("="), "|", struct.b64_decode("Z"));
 
-// x509 keeps its name for the same function, so PEM still works
+// x509.pem_certs uses struct.b64_decode internally
 import x509;
 let pem = "-----BEGIN CERTIFICATE-----\nZm9vYmFy\n-----END CERTIFICATE-----\n";
-println(x509.pem_certs(pem), "|", x509.b64_decode("Zm9vYmFy"));
+println(x509.pem_certs(pem), "|", struct.b64_decode("Zm9vYmFy"));

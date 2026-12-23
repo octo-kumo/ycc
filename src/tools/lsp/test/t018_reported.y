@@ -135,7 +135,7 @@ def ask(st: State, id: long, method: str, p: json.Val) -> json.Val {
     let raw = dispatch.doc_request(st, json.num(id), method, serve.params_of(p));
     let got = json.parse(raw);
     let out = json.nul();
-    if let json.Document doc = got { out = doc.value; };
+    if let { value: doc } = got { out = doc; };
     serve.field_of(serve.members_of(out), "result")
 }
 
@@ -300,7 +300,7 @@ println("-- 5. the TextMate grammar orders strings before comments");
 // the `//` inside the string literal on line 19 starts before the string's own
 // quote and wins, and half a string is painted as a comment. Asserted on the
 // file's text because the property is the ORDER.
-let gtext = io.text_option(fs.read_text(GRAMMAR));
+let gtext = (if let { value: _v } = (fs.read_text(GRAMMAR)) { some(_v) } else { none });
 if (is_some(gtext)) {
     let gi = where(gtext!, "\"#strings\"");
     let gc = where(gtext!, "\"#comments\"");

@@ -66,8 +66,8 @@ def data_err(msg: str) { die(1, msg) };
 // newline are part of the output.
 def emit(s: str) {
     match fs.write_all(fs.from_fd(1), bytes(s)) {
-        io.Err err => data_err("cannot write stdout (OS error " + err.error.code as str + ")"),
-        io.Count => { }
+        { error: err } => data_err("cannot write stdout (OS error " + err.code as str + ")"),
+        { value: _ } => { }
     };
 };
 
@@ -96,10 +96,10 @@ const INPUT_LIMIT = 16 * 1024 * 1024;
 
 def read_all_stdin() -> str {
     match fs.read_all(fs.from_fd(0), INPUT_LIMIT) {
-        io.Bytes input => { return from_bytes(input.value); },
-        io.Err err => {
-            if (err.error.code == io.LIMIT) { data_err("stdin exceeds 16 MiB"); };
-            data_err("cannot read stdin (" + err.error.code as str + ")");
+        { value: input } => { return from_bytes(input); },
+        { error: err } => {
+            if (err.code == io.LIMIT) { data_err("stdin exceeds 16 MiB"); };
+            data_err("cannot read stdin (" + err.code as str + ")");
         }
     };
     ""
@@ -108,9 +108,8 @@ def read_all_stdin() -> str {
 def read_input(path: str) -> str {
     if (path == "" || path == "-") { return read_all_stdin(); };
     match fs.read_text(path, INPUT_LIMIT) {
-        io.Text text => { return text.value; },
-        io.Err result => {
-            let err = result.error;
+        { value: text } => { return text; },
+        { error: err } => {
             if (err.code == io.LIMIT) { data_err(path + " exceeds " + INPUT_LIMIT as str + " bytes"); };
             data_err("cannot " + err.operation + " " + path + " (" + err.code as str + ")");
         }
@@ -514,13 +513,9 @@ const VERSION = "toolkit_cli 1.0 (examples/toolkit-cli)\n";
 def main() {
     let parser = args.parser(PROG, "JSON, CSV and base64 conversion from the shell", OPTS, "<command> [FILE|-]");
     let result = args.parse(parser, argv());
-    match result {
-        args.Help h => { emit(h.text); exit(0); },
-        args.Failure f => { eprint(PROG + ": " + f.error.message + "\n"); exit(2); },
-        _ => {}
-    };
-    let parsed = result as args.Success;
-    let cli = parsed.value;
+    if let { error: err } = result { eprint(PROG + ": " + err.message + "\n"); exit(2); return; };
+    let cli = (result as { value: args.Parsed }).value;
+    if let some(h) = cli.help { emit(h); exit(0); };
     let pos = cli.positional;
     if (args.has(cli, "version")) { emit(VERSION); exit(0) };
     if (len(pos) == 0) {

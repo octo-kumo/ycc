@@ -140,7 +140,7 @@ def rn_push(st: RnSt) -> RnSt {
 
 // Push and pop mutate the same scope stack, preserving outer bindings.
 def rn_pop(st: RnSt) -> RnSt {
-    st.scopes.pop();
+    st.scopes.remove(len(st.scopes) - 1);
     st
 };
 
@@ -358,6 +358,8 @@ def rn_reference(st: RnSt, name: str, line: long) -> str {
 def rn_private(name: str, line: long) -> str {
     let owner = parser.nameix_get(rn_top_files, name);
     if owner < 0 || owner == import_file(line) { return "" }
+    let ckey = parser.ctor_key(name);
+    if ckey != "" { return private_member(owner, ckey, line) }
     let key = parser.method_key(name);
     private_member(owner, key == "" ? name : key, line)
 }
@@ -535,7 +537,7 @@ def rn_prepass_one(s: Node, st: RnSt) -> RnSt {
         // A module's are its own: `m.T`, the names of its aliases in T
         // qualified the same way (rn_qual_type).
         let td = s as TypeDef;
-        if td.name.starts_with("$bound") { return st }
+        if (td.name.starts_with("$bound") || td.name.starts_with("$optbound")) { return st }
         if td.typ.k == K.tdistinct { rn_has_nominals = true; rn_note_case(td.name) }
         rn_aliases += { line: s.line, local: len(st.scopes) > 2, resolved: { k: K.tnone } };
         let m = "";
@@ -803,7 +805,9 @@ def rn_drop_typedefs(stmts: [Node], st: RnSt) -> [Node] {
             rn_line = line0;
             rn_mod = mod0;
             if te.k == K.err {
-                if td.name.starts_with("$bound") && td.name.contains("$candidate") {
+                if td.name.starts_with("$optbound") {
+                    excluded += import_qualified(rn_stmt_mod(s), td.name[9:index_of(td.name, ":")])
+                } else if td.name.starts_with("$bound") && td.name.contains("$candidate") {
                     excluded += import_qualified(rn_stmt_mod(s), td.name[6:index_of(td.name, ":")])
                 } else { out += te }
             }
@@ -838,7 +842,7 @@ def rn_constraint(st: RnSt, td: TypeDef) -> Node {
 }
 
 def rn_typedef_err(s: TypeDef, st: RnSt) -> Node {
-    if s.name.starts_with("$bound") { return rn_constraint(st, s) }
+    if s.name.starts_with("$optbound") || s.name.starts_with("$bound") { return rn_constraint(st, s) }
     let name: str = s.name;
     let id = rn_alias_index(st, name);
     if (id >= 0 && rn_reaches(st, id, true)) {
@@ -1142,6 +1146,19 @@ def rn_call(node: Call, st: RnSt) -> RnRes {
     };
     if (node.callee.k == K.id) {
         let id = node.callee as Leaf;
+        if (id.v.starts_with("#new#")) {
+            let raw = id.v[5:];
+            let nt: Type = { k: K.tname, name: raw };
+            let un = rn_unknown_type(st, nt);
+            if (un != "") { return { st: st, node: rn_unknown_err(un, node.line, node.col) }; };
+            let rt = rn_type(st, nt);
+            let rname = rt.k == K.tname ? (rt as TName).name : types.type_identity(rt);
+            if (rname == "") { rname = raw; };
+            if (rname.starts_with("~")) { rname = rname[1:]; };
+            let rargs = rn_list(node.args, st);
+            let cname: Node = { ...id, v: "#new#" + rname };
+            return { st: rargs.st, node: { ...node, callee: cname, args: rargs.nodes } };
+        };
         if (id.v == "#json.encode" || id.v == "#json.decode") {
             let arg = node.args[0] as Narrow;
             let un = rn_unknown_type(st, arg.typ);
@@ -1170,14 +1187,6 @@ def rn_call(node: Call, st: RnSt) -> RnRes {
     let a = rn_list(node.args, c.st);
     let cn = c.node;
     let call: Call = {...node, callee: cn, args: a.nodes};
-    // The old img.fill and img.set_pixel functions named the color "c".
-    // Normalize only their free-call labels, before argument binding.
-    if cn.k == K.id && "c" in call.names {
-        let name = (cn as Leaf).v;
-        if name.starts_with("img.#method#") && !name.contains("$") && parser.method_key(name) in ["fill", "set_pixel"] {
-            call.names = call.names.map(label => label == "c" ? "color" : label)
-        }
-    }
     if rn_want_defs && len(call.names) > 0 {
         let target = "";
         let line = 0;
@@ -1221,6 +1230,13 @@ def rn_if(node: If, st: RnSt) -> RnRes {
     let e: RnRes = {st: t.st, node: node.els};
     if (node.has_else) { e = rn_node(node.els, t.st); };
     {st: e.st, node: {eid: 0, k: K.kw_if, cond: c.node, then: t.node, els: e.node, has_else: node.has_else, line: node.line, col: node.col}}
+};
+
+def rn_trycatch(node: TryCatch, st: RnSt) -> RnRes {
+    let b = rn_node(node.body, st);
+    let bd = rn_bind(b.st, node.name, node.line, node.col);
+    let h = rn_node(node.handler, bd.st);
+    { st: h.st, node: { eid: 0, k: K.trycatch, body: b.node, handler: h.node, name: bd.uniq, block: node.block, line: node.line, col: node.col } }
 };
 
 def rn_blocknode(node: Block, st: RnSt) -> RnRes {
@@ -1397,8 +1413,9 @@ def rn_forrange(node: ForRange, st: RnSt) -> RnRes {
 // Function names are visible in their own body; value bindings start after
 // their initializer. Prebound functions retain the name assigned by rn_prepass.
 def rn_decl(node: Decl, st: RnSt) -> RnRes {
-    if (len(st.scopes) > 2 && node.kind == "def" && parser.method_key(node.name) != "") {
-        let err: Node = { eid: 0, k: K.err, msg: "methods must be declared at module scope", line: node.nline, col: node.ncol };
+    if (len(st.scopes) > 2 && node.kind == "def" && (parser.method_key(node.name) != "" || parser.ctor_key(node.name) != "")) {
+        let what = parser.ctor_key(node.name) != "" ? "constructors" : "methods";
+        let err: Node = { eid: 0, k: K.err, msg: what + " must be declared at module scope", line: node.nline, col: node.ncol };
         return { st: st, node: err };
     };
     let value: Node = node.v;
@@ -1664,7 +1681,7 @@ def rn_qualify(s: Node) -> Node {
 // separate from the individual bindings used by dot calls and self.
 def rn_method_alias(st: RnSt, target: str) -> RnSt {
     let key = parser.method_key(target);
-    if key == "" || parser.operator_word(key) != "" { return st }
+    if key == "" || parser.ctor_key(target) != "" || parser.operator_word(key) != "" { return st }
     let name = target[:index_of(target, "#method#")] + key;
     let prev = rn_lookup_to(st, name, 1, true);
     if prev == "" {
@@ -1782,5 +1799,5 @@ def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], impor
 
 export { BindingSite, rn_occurrences, rename_program, rename_program_x, rename_program_x2, rn_set_unit, rn_def_site, rn_def_line,
     rn_def_col, RnSt, rn_assign, rn_call, rn_dot, rn_forrange, rn_id, rn_if, rn_node, rn_typed_e,
-    rn_types_out_get, rn_types_seed_set, RnRes, rn_blocknode, rn_decl, rn_dotassign, rn_foreach, rn_list,
+    rn_types_out_get, rn_types_seed_set, RnRes, rn_blocknode, rn_trycatch, rn_decl, rn_dotassign, rn_foreach, rn_list,
     rn_matchend, rn_func };

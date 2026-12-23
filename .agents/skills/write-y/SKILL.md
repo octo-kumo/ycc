@@ -11,9 +11,9 @@ Read only the reference you need. Packed `ycc` includes std. Each Y block runs i
 - [Types and functions](references/types.md) — records, extensions, overloads, generic constraints, methods, match, enums, conversions, Result, defer
 - [Sequences and text](references/sequences.md) — arrays, maps, strings, formatting, utf8, regex
 - [Data and algorithms](references/data.md) — json, sort, collections, algo, math, random, bigint, struct, zlib
-- [CLI and I/O](references/io.md) — args, env, path, fs, io, linux, process, test
-- [Networking](references/network.md) — url, http, http_server, net, tls, ipc, crypto
-- [Graphics and sound](references/media.md) — ui (apps with buttons and text fields), img, draw, gui, tui, audio, snd
+- [CLI and I/O](references/io.md) — args, env, path, fs, io, process, test
+- [Networking](references/network.md) — url, http, net, tls, crypto
+- [Graphics and sound](references/media.md) — ui (apps with buttons and text fields), img, draw, tui, audio
 - [Projects and systems](references/systems.md) — modules, builds, targets, web, regions, threads, pointers, meta
 
 ## Start small

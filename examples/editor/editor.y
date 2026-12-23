@@ -328,13 +328,9 @@ def usage_exit() -> void { exit(2) };
 def main() -> long {
     let parser = args.parser("editor", "a Vi-style modal terminal editor, in Y", OPTS, "[file]");
     let result = args.parse(parser, argv());
-    match result {
-        args.Help h => { print(h.text); return 0; },
-        args.Failure f => { eprint("editor: " + f.error.message + "\n"); return 2; },
-        _ => {}
-    };
-    let parsed = result as args.Success;
-    let cli = parsed.value;
+    if let { error: err } = result { eprint("editor: " + err.message + "\n"); return 2; };
+    let cli = (result as { value: args.Parsed }).value;
+    if let some(h) = cli.help { print(h); return 0; };
     if (args.has(cli, "version")) {
         print(VERSION + "\n");
         return 0

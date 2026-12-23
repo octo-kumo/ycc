@@ -58,34 +58,34 @@ def stop(p: yt.Proc) {
 // or none when there was no connection or no clean end.
 def request(port: long, req: str, read: bool) -> str? {
     let connection = net.connect("127.0.0.1", port, 3);
-    if let io.Err _ = connection { return none; };
-    let c = connection as net.Connected;
-    if (req != "" && !io.succeeded(io.write_all(net.writer(c.value), bytes(req)))) {
-        net.close(c.value);
+    if let { error: _ } = connection { return none; };
+    let c = (connection as { value: net.Socket }).value;
+    if (req != "" && !(if let { value: _ } = (io.write_all(net.writer(c), bytes(req))) { true } else { false })) {
+        net.close(c);
         return none;
     };
     if (!read) {
-        net.close(c.value);
+        net.close(c);
         return some("");
     };
     let out: [byte] = [];
     let buf: [byte] = [0; 4096];
     let deadline = clock_us() + 3000000;
-    let src = net.reader(c.value);
+    let src = net.reader(c);
     let reply: str? = none;
     while (true) {
         let left = (deadline - clock_us()) / 1000;
         if (left <= 0) { break; };
-        let poll = net.wait_readable(c.value, left);
-        if let io.Err _ = poll { break; };
-        let ready = poll as net.Ready;
-        if (!ready.value) { break; };
+        let poll = net.wait_readable(c, left);
+        if let { error: _ } = poll { break; };
+        let ready = (poll as { value: bool }).value;
+        if (!ready) { break; };
         let k = src.read(buf, 0, len(buf));
         if (k < 0) { break; };
         if (k == 0) { reply = some(from_bytes(out)); break; };
         out += buf[0:k];
     };
-    net.close(c.value);
+    net.close(c);
     reply
 };
 

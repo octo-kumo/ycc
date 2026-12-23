@@ -825,13 +825,9 @@ def usage_tail() -> str {
 def main() -> long {
     let parser = args.parser("perft", "chess perft: count the leaf nodes of the move tree, threaded", OPTS, usage_tail());
     let result = args.parse(parser, argv());
-    match result {
-        args.Help h => { print(h.text); return 0; },
-        args.Failure f => { eprint("perft: " + f.error.message + "\n"); return 2; },
-        _ => {}
-    };
-    let parsed = result as args.Success;
-    let cli = parsed.value;
+    if let { error: err } = result { eprint("perft: " + err.message + "\n"); return 2; };
+    let cli = (result as { value: args.Parsed }).value;
+    if let some(h) = cli.help { print(h); return 0; };
     let nthreads = args.get_long(cli, "threads", 4);
     if (nthreads < 1) {
         eprint("perft: --threads " + nthreads as str + " is below 1\n");

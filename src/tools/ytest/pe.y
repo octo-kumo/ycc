@@ -151,7 +151,7 @@ def gate(av: [str]) -> long {
         return bad("a sealed PE's .text is not CNT_CODE|MEM_EXECUTE|MEM_READ|MEM_WRITE");
     };
     if (v.entry < v.trva || v.entry >= v.trva + v.tvsz) { return bad("the sealed entry is outside .text"); };
-    let sbytes = io.bytes_option(fs.read(out + "/seal.exe"));
+    let sbytes = (if let { value: _v } = (fs.read(out + "/seal.exe")) { some(_v) } else { none });
     if (sbytes == none || has_bytes(sbytes!, "PE SEAL OK")) { return bad("a sealed PE still holds its literal"); };
     let seal2 = pe_compile(ycc, ["--ob", "--ob-seed=9"], seal_src, out + "/seal2.exe");
     let seal3 = pe_compile(ycc, ["--ob", "--ob-seed=10"], seal_src, out + "/seal3.exe");
@@ -172,7 +172,7 @@ def pe_u32(b: [byte], o: long) -> long {
     b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)
 };
 def pe_view(path: str) -> PeView {
-    let b = io.bytes_option(fs.read(path));
+    let b = (if let { value: _v } = (fs.read(path)) { some(_v) } else { none });
     if (b == none || len(b!) < 512) { return { ok: false, entry: 0, trva: 0, tvsz: 0, chars: 0 }; };
     let x = b!;
     let pe = pe_u32(x, 60);
@@ -496,7 +496,7 @@ def cycc_win(av: [str]) -> long {
         let expand = yt.raw_cmd([lin, "--gc=auto", "--emit=source", rel]);
         expand.cwd = yc.ROOT;
         let r = yt.run(expand);
-        if (r.code != 0 || !io.succeeded(fs.write_text(d + "/root/" + rel, r.out))) {
+        if (r.code != 0 || !(if let { value: _ } = (fs.write_text(d + "/root/" + rel, r.out)) { true } else { false })) {
             eprint("cycc-win: cannot stage " + rel + "\n" + r.out + r.err);
             fs.remove_all(d);
             return 1;

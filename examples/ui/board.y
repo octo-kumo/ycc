@@ -5,7 +5,7 @@ let what = ["Sketch the logo", "Order more tea", "Answer the bank", "Plan the ga
 let tag = ["Design", "Home", "Money", "Home", "Travel", "Study", "Home"];
 let place = [0, 0, 1, 1, 1, 2, 2];
 let LANES = ["To do", "Doing", "Done"];
-let TINTS = [0x6366f1, 0xf59e0b, 0x10b981];
+let TINTS = [0xff6366f1, 0xfff59e0b, 0xff10b981];
 
 def ticket(i: long) {
     ui.column(() => {
@@ -31,7 +31,7 @@ def lane(k: long) {
     }, key: k).pad(12).gap(10).round(14).grow().tall();
     // the lane under the pointer warms up while a card is on its way
     let near = ui.smooth(ui.dragging() >= 0 && box.hovered() ? 1.0 : 0.0, key: k);
-    box.bg(ui.blend(ui.theme.sunken, TINTS[k], (near * 18.0) as long))
+    box.bg(ui.lerp(ui.theme.sunken, TINTS[k], (near * 18.0) as long))
     let i = box.dropped();
     if i >= 0 { place[i] = k }
 }

@@ -1,2 +1,2 @@
 let a: [long] = [];
-a.pop();
+println(a.pop());

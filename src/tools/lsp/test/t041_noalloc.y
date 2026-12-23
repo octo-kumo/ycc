@@ -20,8 +20,8 @@ let doc = json{"uri": uri};
 def hover_val(line: long, ch: long) -> str {
     let raw = dispatch.doc_request(st, json.num(1), "textDocument/hover",
         serve.params_of(json{"textDocument": doc, "position": {"line": line, "character": ch}}));
-    if let json.Document parsed = json.parse(raw) {
-        let m = serve.members_of(serve.field_of(serve.members_of(parsed.value), "result"));
+    if let { value: parsed } = json.parse(raw) {
+        let m = serve.members_of(serve.field_of(serve.members_of(parsed), "result"));
         return serve.str_field(serve.field_of(m, "contents"), "value")
     }
     ""

@@ -247,7 +247,7 @@ def main(av: [str]) -> long {
         eprint("pty-test: " + prog + " is not an executable file");
         return 2;
     };
-    if (!prog.starts_with("/")) { prog = io.text_option(env.cwd())! + "/" + prog; };
+    if (!prog.starts_with("/")) { prog = (if let { value: _v } = (env.cwd()) { some(_v) } else { none })! + "/" + prog; };
     let fails: [str] = [];
     if (notty) {
         fails = no_tty(prog, rows, cols, quiet);

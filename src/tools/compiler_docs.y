@@ -347,7 +347,7 @@ def dispatch_md() -> str {
 };
 
 def write(path: str, text: str) -> bool {
-    if (!io.succeeded(fs.write_text(path, text))) {
+    if (!(if let { value: _ } = (fs.write_text(path, text)) { true } else { false })) {
         eprint("compiler_docs: cannot write '" + path + "'\n");
         false
     } else {

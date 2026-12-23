@@ -32,7 +32,7 @@ import nav from "../../../y/lsp/nav.y";
 import serve from "../../../y/lsp/serve.y";
 
 foreach (f in ["src/y/tags.y", "src/y/lint.y", "src/y/types.y", "src/y/native.y"]) {
-    let src = serve.io.text_option(fs.read_text(f))!;
+    let src = (if let { value: _v } = (fs.read_text(f)) { some(_v) } else { none })!;
     let bytes = len(src);
     let h0 = heap_used();
     let t0 = clock_us();

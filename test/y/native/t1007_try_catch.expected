@@ -1,0 +1,16 @@
+recover:bad:3
+v1:10
+v2:42
+early:3
+er:-1
+er_ok:43
+block:ok:42
+defer:run
+defer:run
+block:io:open:2
+defer:run
+block:json:bad:3
+defer:run
+block:io:sync:9
+wild:other
+opt:sync:9

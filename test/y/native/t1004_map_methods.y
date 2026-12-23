@@ -1,0 +1,12 @@
+let m: {str => long} = {};
+println(m.len(), " ", m.is_empty(), " ", m.has("a"), " ", m.get("a"));
+for i in 0..40 { m.put("k" + i as str, i); };
+println(m.len(), " ", m.get("k10")!, " ", m.remove("k10")!, " ", m.remove("k10"));
+for i in 0..25 { m.remove("k" + i as str); };
+println(m.len(), " ", m.has("k5"), " ", m.has("k30"));
+let seen = 0;
+let total = 0;
+for k, v in m { seen++; total += v; };
+println(seen, " ", total);
+m.clear();
+println(m.len(), " ", m.is_empty());

@@ -15,13 +15,20 @@ let other = args.parser("other", "", [
 ]);
 
 def success(p: args.Parser, tokens: [str]) -> args.Parsed {
-    let ok = args.parse(p, tokens) as args.Success;
-    ok.value
+    if let { value: ok } = args.parse(p, tokens) { return ok; };
+    exit(1);
+    { options: [], values: [], positional: [], help: none }
 };
 
-def error(p: args.Parser, tokens: [str]) -> args.UsageError {
-    let failed = args.parse(p, tokens) as args.Failure;
-    failed.error
+def error(p: args.Parser, tokens: [str]) -> args.Error {
+    if let { error: failed } = args.parse(p, tokens) { return failed; };
+    exit(1);
+    { program: "", index: -1, message: "" }
+};
+
+def help_text(p: args.Parser, tokens: [str]) -> str {
+    if let { value: ok } = args.parse(p, tokens) { return ok.help ?? ""; };
+    ""
 };
 
 def show(a: args.Parsed) {
@@ -57,10 +64,10 @@ println(error(demo, ["demo", "-sx"]).message);
 foreach (s in ["42", "-42", "0", "-7", "+7", "", "1.5", "1.0", "42x", " 42", "0x2a", "-", "9999999999999999999"]) {
     println(s, ": ", args.num_ok(s));
 };
-let h = args.parse(demo, ["demo", "--help"]) as args.Help;
-let short = args.parse(demo, ["demo", "-h"]) as args.Help;
-println(h.text == short.text && h.text == args.usage(demo));
-print(h.text);
+let h = help_text(demo, ["demo", "--help"]);
+let short = help_text(demo, ["demo", "-h"]);
+println(h == short && h == args.usage(demo));
+print(h);
 print(args.usage(other));
 let custom = args.parser("custom", "", [{ long: "help", short: "h", kind: args.BOOL, help: "custom help" }]);
 println(args.has(success(custom, ["custom", "--help"]), "help"));

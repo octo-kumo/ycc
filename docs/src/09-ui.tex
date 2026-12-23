@@ -1,10 +1,10 @@
 \subsection{Apps (the ui module)}
 \label{sec:builtin-ui}
 
-\ic{import std.ui;} is for programs made of buttons, text fields and lists. The
-\ic{gui} module (Section~\ref{sec:builtin-gui}) is the layer for programs that
-paint their own pixels. The program describes its window again every frame with
-plain calls, and its own variables are the state:
+\ic{import std.ui;} is for programs made of buttons, text fields and lists, as
+well as displaying \ic{img.Image} bitmaps via \ic{ui.bitmap}. The program
+describes its window again every frame with plain calls, and its own variables
+are the state:
 
 \begin{lstlisting}
 import std.ui;
@@ -68,8 +68,8 @@ a page. \ic{ui.window(title, width, height)} may be left out.
   gives a component a \ic{ui.Cell} of its own (\ic{get}, \ic{set}, \ic{on},
   \ic{flip}), and \ic{ui.smooth(value)} follows a value gently. Give containers
   in a loop a \ic{key:}, so that this follows the item rather than its position.
-\item[Theme] \ic{ui.dark(on)}, \ic{ui.accent(0x6366f1)}, or assign to a field of
-  \ic{ui.theme}. Colours are \ic{0xRRGGBB}.
+\item[Theme] \ic{ui.dark(on)}, \ic{ui.accent(0xff6366f1)}, or assign to a field of
+  \ic{ui.theme}. Colours are \ic{0xAARRGGBB} (\ic{std.color}).
 \item[Tests] \ic{ui.headless(w, h)} is a window that is only memory, on a clock
   that moves 16 ms a frame. \ic{ui.send\_click("Add")} clicks the element with
   that text, \ic{ui.find(text)} says where it is (\ic{-1} for nowhere), and

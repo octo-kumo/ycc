@@ -7,7 +7,8 @@
 import fs;
 import io;
 import zlib;
-import crypto;
+import struct;
+
 
 let state = 12345;
 def rnd(m: long) -> long {
@@ -70,7 +71,7 @@ def le32(b: [byte], p: long) -> long {
 };
 
 let ins = inputs();
-let blob = io.bytes_option(fs.read("test/data/zlib/fixtures.bin"))!;
+let blob = (if let { value: _v } = (fs.read("test/data/zlib/fixtures.bin")) { some(_v) } else { none })!;
 
 println("decode");
 let p = 0;
@@ -82,7 +83,7 @@ while (p < blob.length) {
     let stream = blob[p + 6 + nl:p + 6 + nl + n];
     p = p + 6 + nl + n;
     let which = (name[1:name.index_of("_")] to long)!;
-    let out = if (kind == 0) { zlib.decompress(stream) } else if (kind == 1) { zlib.inflate(stream) } else { zlib.gunzip(stream) };
+    let out = if (kind == 0) { (if let { value: _v } = (zlib.decompress(stream)) { some(_v) } else { none }) } else if (kind == 1) { (if let { value: _v } = (zlib.inflate(stream)) { some(_v) } else { none }) } else { (if let { value: _v } = (zlib.gunzip(stream)) { some(_v) } else { none }) };
     if (out == none) {
         println(name, " ", kind, " ", n, " none");
     } else {
@@ -108,35 +109,35 @@ let text = ins[4];
 let good = zlib.compress(text);
 let gz = zlib.gzip(text);
 let rawd = zlib.deflate(text);
-println(zlib.decompress(good) != none, " ", zlib.inflate(rawd) != none, " ", zlib.gunzip(gz) != none);
-println(zlib.decompress(good[0:good.length / 2]), " ", zlib.inflate(rawd[0:rawd.length / 2]) == none);
+println((if let { value: _v } = (zlib.decompress(good)) { some(_v) } else { none }) != none, " ", (if let { value: _v } = (zlib.inflate(rawd)) { some(_v) } else { none }) != none, " ", (if let { value: _v } = (zlib.gunzip(gz)) { some(_v) } else { none }) != none);
+println((if let { value: _v } = (zlib.decompress(good[0:good.length / 2])) { some(_v) } else { none }), " ", (if let { value: _v } = (zlib.inflate(rawd[0:rawd.length / 2])) { some(_v) } else { none }) == none);
 let bad = repeat(good, 1);
 bad[bad.length - 1] = (bad[bad.length - 1] ^ 1) as byte;
-println(zlib.decompress(bad));
+println((if let { value: _v } = (zlib.decompress(bad)) { some(_v) } else { none }));
 bad = repeat(good, 1);
 bad[0] = 121;
-println(zlib.decompress(bad));
+println((if let { value: _v } = (zlib.decompress(bad)) { some(_v) } else { none }));
 bad = repeat(good, 1);
 bad[1] = (bad[1] | 32) as byte;
-println(zlib.decompress(bad));
+println((if let { value: _v } = (zlib.decompress(bad)) { some(_v) } else { none }));
 bad = repeat(gz, 1);
 bad[bad.length - 6] = (bad[bad.length - 6] ^ 1) as byte;
-println(zlib.gunzip(bad));
-println(zlib.gunzip(good), " ", zlib.decompress(gz), " ", zlib.decompress(empty), " ", zlib.gunzip(hdr));
-println(zlib.decompress(good, text.length - 1), " ", zlib.decompress(good, text.length) != none, " ", zlib.inflate(zlib.deflate(ins[2]), 99999), " ", zlib.inflate(zlib.deflate(ins[2]), 100000) != none);
-println(zlib.inflate(b7), " ", zlib.inflate(empty), " ", zlib.inflate(b3));
+println((if let { value: _v } = (zlib.gunzip(bad)) { some(_v) } else { none }));
+println((if let { value: _v } = (zlib.gunzip(good)) { some(_v) } else { none }), " ", (if let { value: _v } = (zlib.decompress(gz)) { some(_v) } else { none }), " ", (if let { value: _v } = (zlib.decompress(empty)) { some(_v) } else { none }), " ", (if let { value: _v } = (zlib.gunzip(hdr)) { some(_v) } else { none }));
+println((if let { value: _v } = (zlib.decompress(good, text.length - 1)) { some(_v) } else { none }), " ", (if let { value: _v } = (zlib.decompress(good, text.length)) { some(_v) } else { none }) != none, " ", (if let { value: _v } = (zlib.inflate(zlib.deflate(ins[2]), 99999)) { some(_v) } else { none }), " ", (if let { value: _v } = (zlib.inflate(zlib.deflate(ins[2]), 100000)) { some(_v) } else { none }) != none);
+println((if let { value: _v } = (zlib.inflate(b7)) { some(_v) } else { none }), " ", (if let { value: _v } = (zlib.inflate(empty)) { some(_v) } else { none }), " ", (if let { value: _v } = (zlib.inflate(b3)) { some(_v) } else { none }));
 
 println("encode");
-println(crypto.hex(zlib.deflate(bytes("hello"))));
-println(crypto.hex(zlib.stored(bytes("hello"))), " ", crypto.hex(zlib.stored(none0)));
+println(struct.hex(zlib.deflate(bytes("hello"))));
+println(struct.hex(zlib.stored(bytes("hello"))), " ", struct.hex(zlib.stored(none0)));
 foreach (k in [0, 1, 2, 3, 4, 5, 6, 7]) {
     let x = ins[k];
     let z = zlib.compress(x);
-    let back = zlib.decompress(z);
-    let g = zlib.gunzip(zlib.gzip(x));
-    let r1 = zlib.inflate(zlib.deflate(x, 1));
-    let r64 = zlib.inflate(zlib.deflate(x, 64));
-    let st = zlib.inflate(zlib.stored(x));
+    let back = (if let { value: _v } = (zlib.decompress(z)) { some(_v) } else { none });
+    let g = (if let { value: _v } = (zlib.gunzip(zlib.gzip(x))) { some(_v) } else { none });
+    let r1 = (if let { value: _v } = (zlib.inflate(zlib.deflate(x, 1))) { some(_v) } else { none });
+    let r64 = (if let { value: _v } = (zlib.inflate(zlib.deflate(x, 64))) { some(_v) } else { none });
+    let st = (if let { value: _v } = (zlib.inflate(zlib.stored(x))) { some(_v) } else { none });
     println(k, " ", back! == x, " ", g! == x, " ", r1! == x, " ", r64! == x, " ", st! == x, " ", z.length <= zlib.stored(x).length + 6,
         " ", zlib.deflate(x, 64).length <= zlib.deflate(x, 1).length);
 };

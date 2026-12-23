@@ -15,6 +15,16 @@
 // -- an offset past the end trips the runtime's index trap (y_oob) and
 // exits 1, so slice first for untrusted input.
 
+export { u8, u16le, u16be, u32le, u32be, u64le, u64be,
+    i8, i16le, i16be, i32le, i32be, i64le, i64be,
+    pad, fill, zeros, cstr, width_of,
+    get_u8, get_i8, get_u16le, get_u16be, get_i16le, get_i16be,
+    get_u32le, get_u32be, get_i32le, get_i32be,
+    get_u64le, get_u64be, get_i64le, get_i64be,
+    be16, be32, be64, le16, le32, le64, put_be32, put_le32,
+    hex, unhex, b64_encode, b64_decode,
+    pack, unpack };
+
 // ── byte plumbing ─────────────────────────────────────────────────────
 // The low 8 bits of v's two's-complement pattern, and the value shifted
 // right by one byte (arithmetic shift: negative values keep their sign
@@ -358,7 +368,7 @@ def b64_encode(b: [byte]) -> str {
     while (i < full) {
         let n = (b[i] * 65536) + (b[i + 1] * 256) + b[i + 2];
         out = out + b64_char((n >> 18) & 63) + b64_char((n >> 12) & 63)
-                  + b64_char((n >> 6) & 63) + b64_char(n & 63);
+        + b64_char((n >> 6) & 63) + b64_char(n & 63);
         i = i + 3;
     };
     if (full < len(b)) {
@@ -373,7 +383,7 @@ def b64_encode(b: [byte]) -> str {
             third = b64_char((n >> 6) & 63);
         };
         out = out + b64_char((n >> 18) & 63) + b64_char((n >> 12) & 63)
-                  + third + "=";
+        + third + "=";
     };
     out
 };
@@ -401,11 +411,87 @@ def b64_decode(s: str) -> [byte] {
     out
 };
 
-export { u8, u16le, u16be, u32le, u32be, u64le, u64be,
-    i8, i16le, i16be, i32le, i32be, i64le, i64be,
-    pad, fill, width_of,
-    get_u8, get_i8, get_u16le, get_u16be, get_i16le, get_i16be,
-    get_u32le, get_u32be, get_i32le, get_i32be,
-    get_u64le, get_u64be, get_i64le, get_i64be,
-    b64_encode, b64_decode,
-    pack, unpack };
+ndef y_struct_zeros(n: long) -> [byte] = "y_bytes_zero";
+
+/** Allocate `n` zero bytes. */
+def zeros(n: long) -> [byte] {
+    if (n <= 0) { return []; };
+    y_struct_zeros(n)
+};
+
+/** NUL-terminated copy of `s` as bytes. */
+def cstr(s: str) -> [byte] {
+    let out = bytes(s);
+    out += 0;
+    out
+};
+
+/** Big-endian unsigned readers (short aliases for `get_u16be`/`get_u32be`/`get_u64be`). */
+def be16(b: [byte], off: long) -> long { get_u16be(b, off) };
+def be32(b: [byte], off: long) -> long { get_u32be(b, off) };
+def be64(b: [byte], off: long) -> long { get_u64be(b, off) };
+
+/** Little-endian unsigned readers (short aliases for `get_u16le`/`get_u32le`/`get_u64le`). */
+def le16(b: [byte], off: long) -> long { get_u16le(b, off) };
+def le32(b: [byte], off: long) -> long { get_u32le(b, off) };
+def le64(b: [byte], off: long) -> long { get_u64le(b, off) };
+
+/** Append `v` as 4 big-endian bytes to `out`. */
+def put_be32(out: [byte], v: long) -> void {
+    out += ((v >> 24) & 255) as byte;
+    out += ((v >> 16) & 255) as byte;
+    out += ((v >> 8) & 255) as byte;
+    out += (v & 255) as byte;
+};
+
+/** Append `v` as 4 little-endian bytes to `out`. */
+def put_le32(out: [byte], v: long) -> void {
+    out += (v & 255) as byte;
+    out += ((v >> 8) & 255) as byte;
+    out += ((v >> 16) & 255) as byte;
+    out += ((v >> 24) & 255) as byte;
+};
+
+def hex_nibble(c: long) -> long {
+    if (c >= '0' && c <= '9') { c - '0' }
+    else if (c >= 'a' && c <= 'f') { c - 'a' + 10 }
+    else if (c >= 'A' && c <= 'F') { c - 'A' + 10 }
+    else { -1 }
+};
+
+/** Lowercase hexadecimal encoding of `b`. */
+def hex(b: [byte]) -> str {
+    let digits = "0123456789abcdef";
+    let out = "";
+    for x in b {
+        let v = x & 255;
+        let hi = v >> 4;
+        let lo = v & 15;
+        out += digits[hi:hi + 1] + digits[lo:lo + 1];
+    };
+    out
+};
+
+/** Decode hexadecimal text to bytes (skips ASCII whitespace). */
+def unhex(s: str) -> [byte] {
+    let out: [byte] = [];
+    let i = 0;
+    let hi = -1;
+    while (i < len(s)) {
+        let c = s[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ':') {
+            i += 1;
+            continue;
+        };
+        let n = hex_nibble(c);
+        if (n < 0) { return out; };
+        if (hi < 0) {
+            hi = n;
+        } else {
+            out += ((hi << 4) | n) as byte;
+            hi = -1;
+        };
+        i += 1;
+    };
+    out
+};

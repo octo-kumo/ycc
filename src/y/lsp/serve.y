@@ -372,7 +372,7 @@ def other_text(st: State, f: str) -> str {
         let got = doc_get(st, u);
         if is_some(got) { out = got !.text; }
     } else {
-        let read = io.text_option(fs.read_text(f));
+        let read = (match (fs.read_text(f)) { { value: v } => some(v), { error: _ } => none });
         if is_some(read) { out = read !; }
     }
     out

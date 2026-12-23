@@ -65,6 +65,8 @@
         "store rn_store Store",
         "ret rn_ret Wrap",
         "array rn_array ArrLit",
+        "setlit rn_array ArrLit",
+        "trycatch rn_trycatch TryCatch",
         "arrrep rn_arrrep ArrRep",
         "rec rn_reclit RecLit",
         "map rn_maplit RecLit",

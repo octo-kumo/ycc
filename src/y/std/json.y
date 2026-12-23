@@ -2,6 +2,15 @@
 // their original spelling even when no machine number can represent them.
 import sort;
 
+export {
+    Val, Num, Str, Bool, Null, Arr, Object,
+    Error, DecodeError,
+    parse, stringify, checked_stringify, pretty, escape,
+    object, array, num, real, numtext, str, boolean, nul, obj, arr,
+    field, index, as_str, as_long, as_float, as_bool, as_arr, as_obj, is_null,
+    get_long, get_str, get_arr, same, node_count, max_depth
+};
+
 type Num = { num: str };
 type Str = { s: str };
 type Bool = { b: bool };
@@ -10,23 +19,9 @@ type Arr = { items: [Val] };
 type Object = { members: { str => Val } };
 type Val = Num | Str | Bool | Null | Arr | Object;
 
-type Document = { value: Val };
-type Text = { value: str };
 type Error = { message: str, start: long, end: long };
-type Failure = { error: Error };
-type DocumentResult = Document | Failure;
-type TextResult = Text | Failure;
 type DecodeError = { path: str, expected: str };
 const MAX_DEPTH = 200;
-
-export {
-    Val, Num, Str, Bool, Null, Arr, Object,
-    Document, Text, Error, Failure, DocumentResult, TextResult, DecodeError,
-    parse, stringify, checked_stringify, pretty, escape,
-    object, array, num, real, numtext, str, boolean, nul, obj, arr,
-    field, index, as_str, as_long, as_float, as_bool, as_arr, as_obj, is_null,
-    get_long, get_str, get_arr, same, node_count, max_depth
-};
 
 // Typed mutable storage for building a value incrementally.
 def obj() -> { str => Val } { let m: { str => Val } = {}; m }
@@ -75,58 +70,58 @@ def real(x: float) -> Val {
 };
 
 /** A missing member is none; an explicit null is some(nul()). */
-def field(o: Val, k: str) -> Val? {
+def (o: Val) field(k: str) -> Val? {
     if let Object j = o { return j.members[k]; };
     none
 };
 
-def index(a: Val, i: long) -> Val? {
+def (a: Val) index(i: long) -> Val? {
     if let Arr x = a {
         if (i >= 0 && i < len(x.items)) { return some(x.items[i]); };
     };
     none
 };
 
-def as_str(v: Val) -> str? {
+def (v: Val) as_str() -> str? {
     if let Str t = v { return some(t.s); };
     none
 };
 
-def as_bool(v: Val) -> bool? {
+def (v: Val) as_bool() -> bool? {
     if let Bool x = v { return some(x.b); };
     none
 };
 
-def as_arr(v: Val) -> [Val]? {
+def (v: Val) as_arr() -> [Val]? {
     if let Arr a = v { return some(a.items); };
     none
 };
 
-def as_obj(v: Val) -> { str => Val }? {
+def (v: Val) as_obj() -> { str => Val }? {
     if let Object o = v { return some(o.members); };
     none
 };
 
-def is_null(v: Val) -> bool {
+def (v: Val) is_null() -> bool {
     if let Null { nil: _ } = v { return true; };
     false
 };
 
-def get_long(o: Val, key: str, dflt: long) -> long {
+def (o: Val) get_long(key: str, dflt: long) -> long {
     if let some(v) = field(o, key) {
         if let some(n) = as_long(v) { return n; };
     };
     dflt
 };
 
-def get_str(o: Val, key: str, dflt: str) -> str {
+def (o: Val) get_str(key: str, dflt: str) -> str {
     if let some(v) = field(o, key) {
         if let Str s = v { return s.s; };
     };
     dflt
 };
 
-def get_arr(o: Val, key: str) -> [Val]? {
+def (o: Val) get_arr(key: str) -> [Val]? {
     if let some(v) = field(o, key) { return as_arr(v); };
     none
 };
@@ -173,7 +168,7 @@ def number_end(s: str, i: long) -> long {
 def valid_number(s: str) -> bool { number_end(s, 0) == len(s) };
 
 /** Only an integer spelling within the signed 64-bit range. */
-def as_long(v: Val) -> long? {
+def (v: Val) as_long() -> long? {
     if let Num n = v {
         let s = n.num;
         if (len(s) <= 20 && valid_number(s)) { return s to long; };
@@ -210,7 +205,7 @@ def decimal_float(s: str) -> float? {
 
 /** Finite binary64, including exponent notation. Reject overflow and
 nonzero numbers that underflow to zero rather than silently changing them. */
-def as_float(v: Val) -> float? {
+def (v: Val) as_float() -> float? {
     if let Num n = v {
         if (valid_number(n.num)) { return decimal_float(n.num); };
     };
@@ -223,8 +218,8 @@ def as_float(v: Val) -> float? {
 // values outside Unicode. Caller has already handled ASCII.
 def utf8_width(s: str, i: long, first: long) -> long {
     let width = if (first >= 194 && first < 224) { 2 }
-        else if (first >= 224 && first < 240) { 3 }
-        else if (first >= 240 && first <= 244) { 4 } else { 0 };
+    else if (first >= 224 && first < 240) { 3 }
+    else if (first >= 240 && first <= 244) { 4 } else { 0 };
     if (width == 0 || width > len(s) - i) { return 0; };
     let second = byte_at(s, i + 1);
     if ((first == 224 && second < 160) || (first == 237 && second >= 160) ||
@@ -399,29 +394,31 @@ def read_value(p: Cursor, depth: long) -> Val? {
     none
 };
 
-def failure(message: str, start: long, end: long) -> Failure {
-    { error: { message: message, start: start, end: end } }
+def make_error(message: str, start: long, end: long) -> Error {
+    { message: message, start: start, end: end }
 };
 
 /** Parse exactly one value. Error offsets are zero-based byte positions;
 end is exclusive. At EOF the range is empty. Limits apply before parsing. */
-def parse(s: str, max_bytes: long = 9223372036854775807) -> DocumentResult {
-    if (max_bytes < 0) { return failure("negative byte limit", 0, 0); };
-    if (len(s) > max_bytes) { return failure("input exceeds " + max_bytes as str + " bytes", max_bytes, len(s)); };
+def parse(s: str, max_bytes: long = 9223372036854775807) -> Result<Val, Error> {
+    if (max_bytes < 0) { return { error: make_error("negative byte limit", 0, 0) }; };
+    if (len(s) > max_bytes) {
+        return { error: make_error("input exceeds " + max_bytes as str + " bytes", max_bytes, len(s)) };
+    };
     let p = { s: s, i: 0, too_deep: false };
     ws(p);
-    if (p.i == len(s)) { return failure("empty document", p.i, p.i); };
+    if (p.i == len(s)) { return { error: make_error("empty document", p.i, p.i) }; };
     let prefix = "unexpected ";
     if let some(v) = read_value(p, 0) {
         ws(p);
-        if (p.i == len(s)) { let doc: Document = { value: v }; return doc; };
+        if (p.i == len(s)) { return { value: v }; };
         prefix = "trailing ";
     };
-    if (p.too_deep) { return failure("nesting limit exceeded", p.i, p.i + 1); };
-    if (p.i == len(s)) { return failure(prefix + "end of input", p.i, p.i); };
+    if (p.too_deep) { return { error: make_error("nesting limit exceeded", p.i, p.i + 1) }; };
+    if (p.i == len(s)) { return { error: make_error(prefix + "end of input", p.i, p.i) }; };
     let c = at(p);
     let description = if (c >= 32 && c < 127) { "'" + chr(c) + "'" } else { "byte " + c as str };
-    failure(prefix + description, p.i, p.i + 1)
+    { error: make_error(prefix + description, p.i, p.i + 1) }
 };
 
 // ── Encoding ────────────────────────────────────────────────────────────
@@ -470,7 +467,7 @@ def line(w: Writer, depth: long) -> void {
     };
 };
 
-def quoted(w: Writer, s: str) -> Failure? {
+def quoted(w: Writer, s: str) -> Error? {
     if (w.checked) {
         let i = 0;
         while (i < len(s)) {
@@ -478,7 +475,7 @@ def quoted(w: Writer, s: str) -> Failure? {
             if (c < 128) { i++; }
             else {
                 let width = utf8_width(s, i, c);
-                if (width == 0) { return some(failure("invalid UTF-8", i, i + 1)); };
+                if (width == 0) { return some(make_error("invalid UTF-8", i, i + 1)); };
                 i += width;
             };
         };
@@ -491,11 +488,11 @@ def quoted(w: Writer, s: str) -> Failure? {
 
 // One traversal for both compact and pretty output. Never emit a raw
 // invalid number or an unquoted depth marker into a JSON document.
-def write_value(w: Writer, v: Val, depth: long) -> Failure? {
+def write_value(w: Writer, v: Val, depth: long) -> Error? {
     if let Str t = v { return quoted(w, t.s); };
     if let Num n = v {
         if (valid_number(n.num)) { w.parts += n.num; }
-        else if (w.checked) { return some(failure("invalid JSON number", 0, len(n.num))); }
+        else if (w.checked) { return some(make_error("invalid JSON number", 0, len(n.num))); }
         else { w.parts += "null"; };
         return none;
     };
@@ -505,7 +502,7 @@ def write_value(w: Writer, v: Val, depth: long) -> Failure? {
     };
     if (is_null(v)) { w.parts += "null"; return none; };
     if (depth >= MAX_DEPTH) {
-        if (w.checked) { return some(failure("nesting limit exceeded", 0, 0)); };
+        if (w.checked) { return some(make_error("nesting limit exceeded", 0, 0)); };
         w.parts += "null";
         return none;
     };
@@ -556,11 +553,10 @@ def pretty(v: Val, indent: long, sorted: bool) -> str {
 
 /** Report malformed values rather than substituting. Ranges refer to the
 invalid number or string; structural errors have no source bytes. */
-def checked_stringify(v: Val) -> TextResult {
+def checked_stringify(v: Val) -> Result<str, Error> {
     let w: Writer = { parts: [], width: -1, sorted: false, checked: true };
-    if let some(err) = write_value(w, v, 0) { return err; };
-    let text: Text = { value: "".join(w.parts) };
-    text
+    if let some(err) = write_value(w, v, 0) { return { error: err }; };
+    { value: "".join(w.parts) }
 };
 
 // ── Structural operations ───────────────────────────────────────────────

@@ -25,7 +25,6 @@ import io;
 import path;
 import yt;
 import yc;
-import ipc;
 import net;
 import crypto;
 
@@ -294,7 +293,7 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
         tries += 1;
     };
     let mon: net.Socket? = none;
-    if let net.Connected connected = ipc.connect(sock) { mon = some(connected.value); };
+    if let { value: connected } = net.connect_unix(sock) { mon = some(connected); };
     let good = mon != none;
     // read the serial console for `ms` milliseconds
     def pump(ms: long) {
@@ -309,13 +308,13 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
         };
     };
     def hmp(c: str) {
-        if (!io.succeeded(io.write_all(net.writer(mon!), bytes(c + "\n")))) { good = false; return; };
+        if (!(if let { value: _ } = (io.write_all(net.writer(mon!), bytes(c + "\n"))) { true } else { false })) { good = false; return; };
         pump(120);
         while (true) {
             let poll = net.wait_readable(mon!, 0);
-            if let io.Err _ = poll { good = false; break; };
-            let ready = poll as net.Ready;
-            if (!ready.value) { break; };
+            if let { error: _ } = poll { good = false; break; };
+            let ready = (poll as { value: bool }).value;
+            if (!ready) { break; };
             if (net.read(mon!, buf, 0, len(buf)) <= 0) { good = false; break; };
         };
     };
@@ -349,7 +348,7 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
         else if (verb == "shot") {
             hmp("screendump " + dir + "/" + arg + ".ppm");
             pump(400);
-            let b = io.bytes_option(fs.read(dir + "/" + arg + ".ppm"));
+            let b = (if let { value: _v } = (fs.read(dir + "/" + arg + ".ppm")) { some(_v) } else { none });
             if (b == none) { good = false; } else { got += arg + " " + crypto.hex(crypto.sha256(b!)); };
         };
         i += 1;
@@ -491,7 +490,7 @@ def suite() {
                 fs.make_dirs(yc.ROOT + "/_check/os-display");
                 foreach (g in got) {
                     let nm = g[0:g.index_of(" ")];
-                    fs.write(yc.ROOT + "/_check/os-display/" + name + "-" + nm + ".ppm", io.bytes_option(fs.read(dd + "/" + nm + ".ppm"))!);
+                    fs.write(yc.ROOT + "/_check/os-display/" + name + "-" + nm + ".ppm", (if let { value: _v } = (fs.read(dd + "/" + nm + ".ppm")) { some(_v) } else { none })!);
                 };
             };
             yt.check("display " + name + ": the screenshots match", same, "differs from " + exp + "; the pictures are in _check/os-display: " + yt.clip(join(got, " | "), 600));
@@ -502,7 +501,7 @@ def suite() {
 
 /** Does the 16-bit PCM after the 44-byte header of `path` hold a non-zero sample? */
 def wav_has_sound(path: str) -> bool {
-    let b = io.bytes_option(fs.read(path));
+    let b = (if let { value: _v } = (fs.read(path)) { some(_v) } else { none });
     if (b == none) { return false; };
     let d = b!;
     let i = 44;

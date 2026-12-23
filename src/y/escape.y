@@ -423,6 +423,10 @@ def ev_node(es: ESt, node: Node) -> long {
         let v = ev(es, a.v);
         evp(es_alloc(es), evs(v) | evc(v))
     } else if types.is_unit_lit(ex_cu, node) { ev0()
+    } else if (k == K.setlit) {
+        let s = node as ArrLit;
+        let b = ev_all(ev_list(es, s.elems));
+        evp(es_alloc(es), b)
     } else if (k == K.rec || k == K.map) {
         let r = node as RecLit;
         let b = ev_all(ev_list(es, r.vals));
@@ -441,6 +445,7 @@ def ev_node(es: ESt, node: Node) -> long {
         let rb = types.unfold(facts.checked_type(ex_cu, b.r)).k == K.tbigint;
         if (lb != rb) { es_alloc(es); };
         if (op == "in" && types.unfold(facts.checked_type(ex_cu, b.r)).k == K.tstr) { es_alloc(es); };
+        if ((op == "|" || op == "&" || op == "-") && types.unfold(facts.checked_type(ex_cu, b.l)).k == K.tset) { es_alloc(es); };
         let tk = types.unfold(facts.checked_type(ex_cu, node)).k;
         if (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" || op == "&&" || op == "||" || op == "in") {
             ev0()
@@ -457,6 +462,11 @@ def ev_node(es: ESt, node: Node) -> long {
         } else {
             evp(es_alloc(es), evs(l) | evc(l) | evs(r) | evc(r))
         }
+    } else if (k == K.trycatch) {
+        let tc = node as TryCatch;
+        let b = ev(es, tc.body);
+        let h = ev(es, tc.handler);
+        b | h
     } else if (k == K.un) {
         let u = node as Un;
         let v = ev(es, u.e);
@@ -793,13 +803,13 @@ def ev_call(es: ESt, call: Call) -> long {
                 evp(b, b)
             }
         } else if (ok == K.tarr || ok == K.tarrfix) {
-            if (key == "push" || key == "unshift" || key == "insert") {
+            if (key == "push" || key == "enq" || key == "unshift" || key == "insert") {
                 let b = ev_all(avs);
                 es_grow(es, evs(o), call);
                 es_store(es, evs(o), evp(b, 0), call);
                 es_root(es, dot.obj, evp(b, 0));
                 ev0()
-            } else if (key == "pop" || key == "shift" || key == "remove") {
+            } else if (key == "pop" || key == "shift" || key == "deq" || key == "peek" || key == "remove") {
                 if (key == "remove" && len(args) == 2) { evp(es_alloc(es), evc(o)) }
                 else if (plain(facts.checked_type(ex_cu, call))) { ev0() } else { evp(evc(o), evc(o)) }
             } else {
@@ -933,6 +943,7 @@ def find_caps(n: Node, fn: long, owner: {str => long}) -> void {
     } else if k == K.decl { if (n as Decl).v.k != K.func { owner[(n as Decl).name] = fn } }
     else if k == K.kw_foreach { owner[(n as Foreach).name] = fn }
     else if k == K.forrange { owner[(n as ForRange).name] = fn }
+    else if k == K.trycatch { owner[(n as TryCatch).name] = fn }
     node_each_child(n, (c: Node) => find_caps(c, fn, owner))
 }
 
@@ -1034,7 +1045,8 @@ def ex_collect_callees(d: long, seen: [long]) -> [long] {
     let edges: [long] = [];
     let push = (child: Node) => { todo += child; };
     while len(todo) > 0 {
-        let n = todo.pop();
+        let n = todo[len(todo) - 1];
+        todo.remove(len(todo) - 1);
         if n.k == K.id {
             let name = (n as Leaf).v;
             let fi = name == "self" ? ex_defs[d].fx : parser.nameix_get(ex_ix, name);
@@ -1223,7 +1235,8 @@ def auto_put(body: Block, stmts: [Node]) -> void {
 }
 def esc_undo() -> void {
     while len(ex_undo) > 0 {
-        let u = ex_undo.pop();
+        let u = ex_undo[len(ex_undo) - 1];
+        ex_undo.remove(len(ex_undo) - 1);
         u.body.stmts = u.was
     }
 }

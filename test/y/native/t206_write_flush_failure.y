@@ -7,12 +7,13 @@
 import fs;
 import io;
 
+
 // the std function itself, both writers
-println(io.succeeded(fs.write_text("/dev/full", "hello\n")));
-println(io.succeeded(fs.write("/dev/full", b"hello")));
+println((if let { value: _ } = (fs.write_text("/dev/full", "hello\n")) { true } else { false }));
+println((if let { value: _ } = (fs.write("/dev/full", b"hello")) { true } else { false }));
 
 // and the ordinary case, so the check is not simply refusing everything
 let p = "ynative_t206.txt";
-println(io.succeeded(fs.write_text(p, "hello\n")), " ", io.text_option(fs.read_text(p))!);
-println(io.succeeded(fs.write(p + ".bin", b"\x00\x01")), " ", io.bytes_option(fs.read(p + ".bin"))!);
+println((if let { value: _ } = (fs.write_text(p, "hello\n")) { true } else { false }), " ", (if let { value: _v } = (fs.read_text(p)) { some(_v) } else { none })!);
+println((if let { value: _ } = (fs.write(p + ".bin", b"\x00\x01")) { true } else { false }), " ", (if let { value: _v } = (fs.read(p + ".bin")) { some(_v) } else { none })!);
 println((fs.remove_file(p) == none), " ", (fs.remove_file(p + ".bin") == none));

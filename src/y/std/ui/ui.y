@@ -16,6 +16,7 @@
 // so that everything on screen agrees with what the input changed.
 import std.img;
 import std.env;
+import std.color as clr;
 import ui_mem as mem;
 import ui_event as ev;
 import ui_sys as sys;
@@ -34,7 +35,7 @@ export {
     button, icon_button, item, checkbox, toggle, radio, slider, number, input, textarea, select, tabs,
     progress, spinner, canvas, plot, bars, popup, menu, dialog, toast,
     close, state, smooth, dragging, last, key, focus_nothing, copy, set_title, open_url, width, height, time, every, dt,
-    pointer_x, pointer_y, dragged_x, dragged_y, opacity, blend, rgb, backend,
+    pointer_x, pointer_y, dragged_x, dragged_y, opacity, lerp, rgb, backend,
     START, CENTER, END, STRETCH, ARROW, HAND, IBEAM, SIZE_X, SIZE_Y, MOVE, FORBIDDEN,
     headless, idle, send_click, send_move, send_press, send_release, send_text, send_key, send_wheel, find, screenshot, frames_drawn,
     // methods of an element, a cell and a canvas
@@ -177,30 +178,30 @@ type Theme = {
 
 /** The current colours. */
 let theme: Theme = { dark: false,
-    bg: 0xf6f6f8, surface: 0xffffff, raised: 0xffffff, sunken: 0xededf0,
-    border: 0xe3e3e8, edge: 0xd2d2da,
-    text: 0x18181b, muted: 0x6a6a75, faint: 0xa0a0ab,
-    accent: 0x5b5bea, on_accent: 0xffffff,
-    good: 0x16a34a, warn: 0xd97706, bad: 0xdc2626,
-    hover: 0xf2000000, radius: 8, size: 14 };
+    bg: 0xfff6f6f8, surface: 0xffffffff, raised: 0xffffffff, sunken: 0xffededf0,
+    border: 0xffe3e3e8, edge: 0xffd2d2da,
+    text: 0xff18181b, muted: 0xff6a6a75, faint: 0xffa0a0ab,
+    accent: 0xff5b5bea, on_accent: 0xffffffff,
+    good: 0xff16a34a, warn: 0xffd97706, bad: 0xffdc2626,
+    hover: 0x0d000000, radius: 8, size: 14 };
 
 /** Use the dark colours, or the light ones. */
 def dark(on: bool) -> void {
     if on == theme.dark { return; }
     theme.dark = on;
-    theme.bg = on ? 0x0f0f12 : 0xf6f6f8;
-    theme.surface = on ? 0x18181c : 0xffffff;
-    theme.raised = on ? 0x1f1f24 : 0xffffff;
-    theme.sunken = on ? 0x08080a : 0xededf0;
-    theme.border = on ? 0x2a2a31 : 0xe3e3e8;
-    theme.edge = on ? 0x3b3b45 : 0xd2d2da;
-    theme.text = on ? 0xf2f2f5 : 0x18181b;
-    theme.muted = on ? 0xa1a1ad : 0x6a6a75;
-    theme.faint = on ? 0x6c6c78 : 0xa0a0ab;
-    theme.good = on ? 0x34c767 : 0x16a34a;
-    theme.warn = on ? 0xf0a030 : 0xd97706;
-    theme.bad = on ? 0xf25555 : 0xdc2626;
-    theme.hover = on ? 0xf0ffffff : 0xf2000000;
+    theme.bg = on ? 0xff0f0f12 : 0xfff6f6f8;
+    theme.surface = on ? 0xff18181c : 0xffffffff;
+    theme.raised = on ? 0xff1f1f24 : 0xffffffff;
+    theme.sunken = on ? 0xff08080a : 0xffededf0;
+    theme.border = on ? 0xff2a2a31 : 0xffe3e3e8;
+    theme.edge = on ? 0xff3b3b45 : 0xffd2d2da;
+    theme.text = on ? 0xfff2f2f5 : 0xff18181b;
+    theme.muted = on ? 0xffa1a1ad : 0xff6a6a75;
+    theme.faint = on ? 0xff6c6c78 : 0xffa0a0ab;
+    theme.good = on ? 0xff34c767 : 0xff16a34a;
+    theme.warn = on ? 0xfff0a030 : 0xffd97706;
+    theme.bad = on ? 0xfff25555 : 0xffdc2626;
+    theme.hover = on ? 0x0fffffff : 0x0d000000;
     sys.set_dark(on);
     again = true;
 }
@@ -210,21 +211,20 @@ def accent(c: long) -> void {
     theme.accent = c;
     // light accents want dark text
     let bright = ((c >> 16) & 255) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114;
-    theme.on_accent = bright > 165000 ? 0x111114 : 0xffffff;
+    theme.on_accent = bright > 165000 ? 0xff111114 : 0xffffffff;
 }
 
-/** `c` at `percent` of its opacity. */
-def opacity(c: long, percent: long) -> long { (c & 0xffffff) | ((255 - (255 - ((c >> 24) & 255)) * percent / 100) << 24) }
-
-/** `percent` of the way from colour a to colour b. */
-def blend(a: long, b: long, percent: long) -> long {
-    let r = (((a >> 16) & 255) * (100 - percent) + ((b >> 16) & 255) * percent) / 100;
-    let g = (((a >> 8) & 255) * (100 - percent) + ((b >> 8) & 255) * percent) / 100;
-    let l = ((a & 255) * (100 - percent) + (b & 255) * percent) / 100;
-    (r << 16) | (g << 8) | l
+/** `c` (`0xAARRGGBB`) at `percent` of its opacity. */
+def opacity(c: clr.Color, percent: long) -> clr.Color {
+    clr.with_alpha(c, clr.alpha(c) * percent / 100)
 }
 
-def rgb(r: long, g: long, b: long) -> long { ((r & 255) << 16) | ((g & 255) << 8) | (b & 255) }
+/** `percent` of the way from colour `a` to colour `b` (`0xAARRGGBB`). */
+def lerp(a: clr.Color, b: clr.Color, percent: long) -> clr.Color {
+    clr.lerp(a, b, percent)
+}
+
+def rgb(r: long, g: long, b: long) -> clr.Color { clr.rgb(r, g, b) }
 
 // ------------------------------------------------------------------ window ----
 
@@ -740,7 +740,7 @@ def slot_of(b: tree.Box) -> tree.Slot { tree.slot(b.slot as long) }
 def settle_control(b: tree.Box) -> void { b.own = (b.parent >= 0 && tree.box(b.parent as long).dir == tree.ROW ? CENTER : START) as u8; }
 def snug(e: El) -> El { settle_control(the(e)); e }
 // the accent as a colour for text
-def accent_ink() -> long { theme.dark ? blend(theme.accent, 0xffffff, 35) : theme.accent }
+def accent_ink() -> long { theme.dark ? lerp(theme.accent, 0xffffffff, 35) : theme.accent }
 
 def pad_box(b: tree.Box, l: long, t: long, r: long, d: long) -> void {
     b.pl = px(l) as i32;
@@ -940,8 +940,8 @@ def (e: El) tip(s: str) -> El {
     t.maxw = px(280) as i32;
     pad_box(t, 9, 5, 9, 6);
     round_box(t, 6);
-    t.bg = draw.ink(theme.dark ? 0xf2f2f5 : 0x232328) as u32;
-    t.fg = draw.ink(theme.dark ? 0x18181b : 0xf7f7f9) as u32;
+    t.bg = draw.ink(theme.dark ? 0xfff2f2f5 : 0xff232328) as u32;
+    t.fg = draw.ink(theme.dark ? 0xff18181b : 0xfff7f7f9) as u32;
     t.size = (12 * zoom) as i32;
     t.shadow = 2 as u8;
     tree.text_put(l, s);
@@ -1027,7 +1027,7 @@ def sidebar(body: () -> void, width = 220) -> El {
     b.sh = 1 as i32;
     b.own = STRETCH as u8;
     b.gap = px(2) as i32;
-    b.bg = draw.ink(blend(theme.bg, theme.sunken, 60)) as u32;
+    b.bg = draw.ink(lerp(theme.bg, theme.sunken, 60)) as u32;
     flag(b, tree.SCROLL_Y);
     pad_box(b, 10, 14, 10, 14);
     body();
@@ -1174,12 +1174,12 @@ def icon_text(c: long) -> str {
 /** A small pill: a status, a count. */
 def badge(s: str, c = -1) -> El {
     let k = c < 0 ? theme.accent : c;
-    snug(text(s)).size(12).medium().nowrap().pad(8, 2).round(99).color(theme.dark ? blend(k, 0xffffff, 25) : blend(k, 0, 12)).bg(opacity(k, theme.dark ? 22 : 13))
+    snug(text(s)).size(12).medium().nowrap().pad(8, 2).round(99).color(theme.dark ? lerp(k, 0xffffffff, 25) : lerp(k, 0xff000000, 12)).bg(opacity(k, theme.dark ? 22 : 13))
 }
 
 /** A person's initials in a circle, in a colour of their own. */
 def avatar(name: str, size = 32) -> El {
-    let hues = [0x6366f1, 0x0ea5e9, 0x10b981, 0xf59e0b, 0xef4444, 0xec4899, 0x8b5cf6, 0x14b8a6];
+    let hues = [0xff6366f1, 0xff0ea5e9, 0xff10b981, 0xfff59e0b, 0xffef4444, 0xffec4899, 0xff8b5cf6, 0xff14b8a6];
     let h = 7;
     for c in name { h = h * 31 + c as long }
     let c = hues[h & 7];
@@ -1188,8 +1188,8 @@ def avatar(name: str, size = 32) -> El {
     for i in 0..len(name) { if name[i] == ' ' && i + 1 < len(name) { end = i + 1; } }
     let one = len(name) > 0 ? type_set_len(name, 0) : 0;
     let two = end > 0 ? type_set_len(name, end) : 0;
-    let e = text(name[from:one] + name[end:end + two]).nowrap().center().size(size * 2 / 5).bold().color(0xffffff);
-    e.gradient(blend(c, 0xffffff, 18), c).w(size).h(size).circle().align(CENTER)
+    let e = text(name[from:one] + name[end:end + two]).nowrap().center().size(size * 2 / 5).bold().color(0xffffffff);
+    e.gradient(lerp(c, 0xffffffff, 18), c).w(size).h(size).circle().align(CENTER)
 }
 def type_set_len(s: str, i: long) -> long { let c = s[i] as long; min(c < 0xc0 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4, len(s) - i) }
 
@@ -1212,7 +1212,7 @@ def image(path: str, w = 0, h = 0) -> El {
     if k < 0 || !image_ready(i, key, k, w, h) {
         // read it, and put it in the atlas at the size it is needed
         region {
-            if let some(im) = img.load(path) { k = image_keep(key, k, im.w, im.h); image_store(i, key, k, w, h, ptr_addr(&im.px[0])); }
+            if let { value: im } = img.load(path) { k = image_keep(key, k, im.w, im.h); image_store(i, key, k, w, h, ptr_addr(&im.px[0])); }
             else { image_keep(key, k, 0, 0); }
         }
     }
@@ -1286,7 +1286,7 @@ def button(s: str, icon = "", key = -1) -> El {
     b.minh = px(34) as i32;
     pad_box(b, 14, 0, 14, 0);
     b.bg = draw.ink(theme.dark ? theme.raised : theme.surface) as u32;
-    b.bgh = draw.ink(blend(theme.dark ? theme.raised : theme.surface, theme.text, 5)) as u32;
+    b.bgh = draw.ink(lerp(theme.dark ? theme.raised : theme.surface, theme.text, 5)) as u32;
     b.bc = draw.ink(theme.edge) as u32;
     b.bw = hair(1) as u16;
     b.shadow = 1 as u8;
@@ -1301,18 +1301,18 @@ def words_in(s: str) -> long { let k = tree.make(K_TEXT, -1); tree.text_put(k, s
 def (e: El) primary() -> El {
     let b = the(e);
     let c = theme.accent;
-    e.gradient(blend(c, 0xffffff, 9), blend(c, 0, 4)).color(theme.on_accent);
+    e.gradient(lerp(c, 0xffffffff, 9), lerp(c, 0xff000000, 4)).color(theme.on_accent);
     b.bgh = b.bg;
-    b.bc = draw.ink(blend(c, 0, 14)) as u32;
+    b.bc = draw.ink(lerp(c, 0xff000000, 14)) as u32;
     e
 }
 /** The button that destroys something. */
 def (e: El) danger() -> El {
     let b = the(e);
     let c = theme.bad;
-    e.gradient(blend(c, 0xffffff, 9), blend(c, 0, 4)).color(0xffffff);
+    e.gradient(lerp(c, 0xffffffff, 9), lerp(c, 0xff000000, 4)).color(0xffffffff);
     b.bgh = b.bg;
-    b.bc = draw.ink(blend(c, 0, 14)) as u32;
+    b.bc = draw.ink(lerp(c, 0xff000000, 14)) as u32;
     e
 }
 /** Only the words until the pointer is on it. */
@@ -1424,7 +1424,7 @@ def checkbox(s: str, on: bool, key = -1) -> bool {
     let e = El(latest);
     let now = the(e).id == click_id ? !on : on;
     let t = (e.follow(now, 110) * 100.0) as long;
-    dab(0, 0, 180, 180, 50, blend(theme.surface, theme.accent, t), blend(theme.edge, blend(theme.accent, 0, 10), t));
+    dab(0, 0, 180, 180, 50, lerp(theme.surface, theme.accent, t), lerp(theme.edge, lerp(theme.accent, 0xff000000, 10), t));
     if t > 20 {
         let c = opacity(theme.on_accent, t);
         stroke(48, 93, 78, 122, 20, c);
@@ -1440,8 +1440,8 @@ def toggle(s: str, on: bool, key = -1) -> bool {
     let e = El(latest);
     let now = the(e).id == click_id ? !on : on;
     let t = (e.follow(now, 170) * 100.0) as long;
-    dab(0, 0, 360, 200, 100, blend(theme.edge, theme.accent, t));
-    dab(20 + 160 * t / 100, 28, 160, 160, 80, 0xd8000000);
+    dab(0, 0, 360, 200, 100, lerp(theme.edge, theme.accent, t));
+    dab(20 + 160 * t / 100, 28, 160, 160, 80, 0x27000000);
     dab(20 + 160 * t / 100, 20, 160, 160, 80, 0xffffff);
     paint_to(m);
     now
@@ -1453,7 +1453,7 @@ def radio(s: str, choice: long, mine: long, key = -1) -> long {
     let e = El(latest);
     let now = the(e).id == click_id ? mine : choice;
     let t = (e.follow(now == mine, 110) * 100.0) as long;
-    dab(0, 0, 180, 180, 90, blend(theme.surface, theme.accent, t), blend(theme.edge, blend(theme.accent, 0, 10), t));
+    dab(0, 0, 180, 180, 90, lerp(theme.surface, theme.accent, t), lerp(theme.edge, lerp(theme.accent, 0xff000000, 10), t));
     if t > 10 { let r = 34 * t / 100; dab(90 - r, 90 - r, r * 2, r * 2, r, theme.on_accent); }
     paint_to(m);
     now
@@ -1497,10 +1497,10 @@ def slide(v: float, lo: float, hi: float, span: float) -> float {
     let at = ((now - lo) / (span > 0.0 ? span : 1.0) * room as float) as long * 10 / zoom;
     let w = s.w as long * 10 / zoom;
     b.cmd = draw.commands() as i32;
-    dab(0, 90, w, 40, 20, blend(theme.border, theme.text, 6));
+    dab(0, 90, w, 40, 20, lerp(theme.border, theme.text, 6));
     dab(0, 90, at + 80, 40, 20, theme.accent);
-    dab(at, 40, 160, 160, 80, 0xd8000000);
-    dab(at, 30, 160, 160, 80, 0xffffff, theme.dark ? 0xffffff : theme.edge);
+    dab(at, 40, 160, 160, 80, 0x27000000);
+    dab(at, 30, 160, 160, 80, 0xffffffff, theme.dark ? 0xffffff : theme.edge);
     if press_id == b.id { dab(at + 50, 80, 60, 60, 30, theme.accent); }
     paint_to(i);
     span >= 5.0 && press_id == b.id ? now + 0.5 : now
@@ -1533,7 +1533,7 @@ def progress(part: float, c = -1) -> El {
     let w = s.w as long * 10 / zoom;
     let p = part < 0.0 ? 0.0 : part > 1.0 ? 1.0 : part;
     b.cmd = draw.commands() as i32;
-    dab(0, 0, w, 60, 30, blend(theme.border, theme.text, 4));
+    dab(0, 0, w, 60, 30, lerp(theme.border, theme.text, 4));
     if p > 0.0 { dab(0, 0, max((w as float * p) as long, 60), 60, 30, c < 0 ? theme.accent : c); }
     paint_to(i);
     El(i)
@@ -1595,7 +1595,7 @@ def field(key: long, high: long, left: long) -> long {
     b.sw = 1 as i32;
     b.minw = px(120) as i32;
     b.minh = px(high) as i32;
-    b.bg = draw.ink(theme.dark ? blend(theme.surface, theme.sunken, 45) : theme.surface) as u32;
+    b.bg = draw.ink(theme.dark ? lerp(theme.surface, theme.sunken, 45) : theme.surface) as u32;
     b.bc = draw.ink(theme.edge) as u32;
     b.bw = hair(1) as u16;
     b.size = (theme.size * zoom) as i32;
@@ -1817,7 +1817,7 @@ def select(at: long, options: [str], key = -1) -> long {
     b.minw = px(140) as i32;
     pad_box(b, 12, 0, 9, 0);
     b.bg = draw.ink(theme.dark ? theme.raised : theme.surface) as u32;
-    b.bgh = draw.ink(blend(theme.dark ? theme.raised : theme.surface, theme.text, 4)) as u32;
+    b.bgh = draw.ink(lerp(theme.dark ? theme.raised : theme.surface, theme.text, 4)) as u32;
     b.bc = draw.ink(theme.edge) as u32;
     b.bw = hair(1) as u16;
     b.shadow = 1 as u8;
@@ -1883,7 +1883,7 @@ def dialog(name: str, open: bool, body: () -> void, width = 420) -> bool {
     b.dir = tree.STACK as u8;
     b.main = CENTER as u8;
     b.cross = CENTER as u8;
-    b.bg = draw.ink(theme.dark ? 0x60000000 : 0x90101018) as u32;
+    b.bg = draw.ink(theme.dark ? 0x9f000000 : 0x6f101018) as u32;
     flag(b, tree.CLICK | tree.MODAL);
     tree.down(l);
     let i = open_box(K_CARD, tree.COLUMN, STRETCH, -1);
@@ -2178,7 +2178,7 @@ def bars(values: [float], names: [str], high = 160, color = -1) -> El {
         for i in 0..n {
             let t = hi <= 0.0 ? 0.0 : values[i] / hi * (h - 4.0);
             let x = each * i as float + (each - w) / 2.0;
-            c.gradient(x, h - t, w, t, i == over ? blend(k, theme.text, 15) : k, opacity(k, 70), 4.0);
+            c.gradient(x, h - t, w, t, i == over ? lerp(k, theme.text, 15) : k, opacity(k, 70), 4.0);
             if named { c.text(names[i], x + w / 2.0, h + 16.0, theme.muted, 11, align: CENTER); }
         }
     })
@@ -2254,9 +2254,9 @@ def screenshot(path: str) -> bool {
 def save_picture(path: str) -> bool {
     let w = sys.width();
     let h = sys.height();
-    let im = img.new_image(w, h);
+    let im = img.create(w, h);
     let to = ptr_addr(&im.px[0]);
-    if sys.read_back(to) { return im.save(path) }
+    if sys.read_back(to) { return im.save(path) == none }
     let from: *u32 = ptr_from(sys.pixels());
     let q: *u32 = ptr_from(to);
     for i in 0..w * h {
@@ -2265,5 +2265,5 @@ def save_picture(path: str) -> bool {
         q += 1;
         from += 1;
     }
-    im.save(path)
+    im.save(path) == none
 }

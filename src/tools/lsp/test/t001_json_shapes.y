@@ -66,7 +66,7 @@ println(json.escape(from_bytes(ctrl)));
 
 // Verify UTF-8 and escapes using the public parser and encoder.
 foreach (s in ["\"\\u00e9\"", "\"\\u20ac\"", "\"\\u0041\""]) {
-    if let json.Document doc = json.parse(s) { println(bytes(json.as_str(doc.value)!)); };
+    if let { value: doc } = json.parse(s) { println(bytes(json.as_str(doc)!)); };
 };
 
 // Nested builders stay mutable.

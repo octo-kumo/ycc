@@ -521,8 +521,8 @@ def nfixture(file: str, base: str) -> void {
     if (scratch) { fs.remove_all(r.cwd); };
     fs.remove_file(wasm);
     let want_ec = yt.num(yt.read(NDIR + "/" + base + ".exit").trim(), 0);
-    let wf = io.text_option(fs.read_text(NDIR + "/" + base + ".expected.web"));
-    if (wf == none) { wf = io.text_option(fs.read_text(NDIR + "/" + base + ".expected")); };
+    let wf = (if let { value: _v } = (fs.read_text(NDIR + "/" + base + ".expected.web")) { some(_v) } else { none });
+    if (wf == none) { wf = (if let { value: _v } = (fs.read_text(NDIR + "/" + base + ".expected")) { some(_v) } else { none }); };
     let want = if (wf == none) { "" } else { wf! };
     if (o.code == want_ec && o.out == want) {
         yt.pass(base);

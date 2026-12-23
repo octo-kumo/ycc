@@ -131,7 +131,7 @@ def exporter_source():
             foreach (v in xs) {{ out += sep + {encode('v', typ)}; sep = ","; }};
             out + "]"
         }};''')
-    code += ['let args = argv();', 'let text = unwrap(io.text_option(fs.read_text(args[1])));',
+    code += ['let args = argv();', 'let text = (fs.read_text(args[1]) as { value: str }).value;',
              'meta.meta_begin();',
              'let nr = nativelib.native_resolve_x(text, args[2], 0, args[1]);',
              'let parsed = nativelib.parse_resolved(lexer.tokenize(nr.src), nr);',

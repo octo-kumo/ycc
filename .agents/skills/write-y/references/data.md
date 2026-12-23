@@ -8,34 +8,35 @@ Use `import std.json;` etc. Calls under a module heading take that prefix.
 import std.json;
 type User = { name: str, active?: bool }
 match json.parse("{\"name\":\"Ada\"}", 4096) {
-    json.Failure {error} => eprint(f"{error.start} {error.message}\n"),
-    json.Document doc => {
-        match json.decode<User>(doc.value) {
-            {value} => println(value.name),
-            {error} => eprint(f"{error.path} expected {error.expected}\n")
+    { error } => eprint(f"{error.start} {error.message}\n"),
+    { value: doc } => {
+        match json.decode<User>(doc) {
+            { value } => println(value.name),
+            { error } => eprint(f"{error.path} expected {error.expected}\n")
         }
     }
 }
 ```
 
 - Separate syntax errors (byte interval `[start,end)`) from schema errors. Decode exact Y records, enums, arrays, maps keyed by strings or a field-less enum, options, str/bool/byte/long/float, including types that contain themselves. Extra keys ignored, missing optional fields → none. `json.encode(x)` → Val, `json.stringify(x)` → str. Options encode as payload or null.
-- Dynamic `let doc = json{name: "Ada", tags: [1, null], count: (n+1)};` or `json[...]` → Val. Keep the sigil adjacent. `doc.name`, `doc[key]`, `doc[0]` → Val?. Missing differs from present `json.is_null(v)`. `json.as_str(v)`, `as_long`, `as_float`, `as_bool`, `as_arr`, `as_obj` return options. `json.get_str(doc,key,default)` and `get_long` fall back.
-- `pretty(v,2,true)` sorts keys, `same(a,b)` compares trees. `checked_stringify(v)` → json.Text | json.Failure rejects malformed values.
+- Dynamic `let doc = json{name: "Ada", tags: [1, null], count: (n+1)};` or `json[...]` → Val. Keep the sigil adjacent. `doc.name`, `doc[key]`, `doc[0]` → Val?. Missing differs from present `json.is_null(v)`. `v.as_str()`, `as_long`, `as_float`, `as_bool`, `as_arr`, `as_obj` return options. `doc.get_str(key,default)` and `get_long` fall back.
+- `pretty(v,2,true)` sorts keys, `same(a,b)` compares trees. `checked_stringify(v)` → `Result<str, json.Error>` rejects malformed values.
 
-## sort and collections
+## sort, collections and sync
 
 ```y
 import std.sort;
 import std.collections as c;
 let rows = [{score: 1}, {score: 3}];
 println(sort.by(rows, (a,b) => a.score > b.score));
-let h = c.heap_new<long>((a,b) => a < b);
-c.heap_push<long>(h, 4);
-println(c.heap_pop<long>(h))
+let h = new c.Heap<long>((a,b) => a < b);
+h.push(4);
+println(h.pop())
 ```
 
-- `sort.asc(xs)`, `desc(xs)`, `by(xs,less)` make stable copies. Supply a strict **bool** comparison here. Heap `heap_peek<T>(h)` and `heap_pop<T>(h)` return T?. Keep ordering fixed.
-- `collections.queue_new()`, `queue_push(q,key,val)`, `queue_pop(q)` → optional minimum-key long pair. For FIFO use array push/shift. Disjoint sets via `dsu_new(n)`, `dsu_union(d,a,b)`, `dsu_same(d,a,b)`, `dsu_size(d,a)`.
+- `sort.asc(xs)`, `desc(xs)`, `by(xs,less)` make stable copies. Supply a strict **bool** comparison here. Heap `h.peek()` and `h.pop()` return `T?`. Keep ordering fixed.
+- `new c.Queue()`, `q.push(key,val)`, `q.pop()` → optional minimum-key long pair. `new c.Deque<T>()` for FIFO/double-ended queues, `new c.BitSet(nbits)` (`len()` is bit capacity, `count()` is popcount). Disjoint sets via `new c.DSU(n)`, `d.union(a,b)`, `d.same(a,b)`, `d.size(a)`.
+- `import std.sync;` provides `new sync.Chan<T>(cap)` (`send`/`recv`/`close`) and `new sync.SyncMap<K, V>()`.
 
 ## algo
 

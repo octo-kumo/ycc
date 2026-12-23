@@ -180,9 +180,8 @@ def pull(port: long, path: str) -> long {
     let end = off + httpc.body_len;
     let body = from_bytes(httpc.buf[off:end]);
     match json.parse(body) {
-        json.Document parsed => { doc = some(parsed.value); },
-        json.Failure failure => {
-            let err = failure.error;
+        { value: parsed } => { doc = some(parsed); },
+        { error: err } => {
             why = path + ": " + err.message + " at byte " + err.start as str;
             doc = none;
             return 0;
@@ -547,17 +546,16 @@ def selftest(port: long, seed: long) -> long {
     let mine_code = pull(port, "/api/stats");
     if (mine_code == 200) { mine = httpc.body_len; };
     match http.get(url) {
-        io.Err err => { ok(false, "std http.get", err.error.operation); },
-        http.Received got => {
-            let r = got.value;
+        { error: err } => { ok(false, "std http.get", err.operation); },
+        { value: r } => {
             match http.read(r, 1048576) {
-                io.Err err => { ok(false, "std http.read", err.error.operation); },
-                io.Bytes rb => {
-                    let same_len = r.size != none && r.size ! == len(rb.value);
+                { error: err } => { ok(false, "std http.read", err.operation); },
+                { value: rb } => {
+                    let same_len = r.size != none && r.size ! == len(rb);
                     ok(r.status == 200 && same_len && mine > 0,
                        "std http.get agrees with this client",
                        "status " + r.status as str + ", Content-Length " + r.size as str +
-                       " = " + len(rb.value) as str + " bytes read; this client got " + mine as str + " bytes");
+                       " = " + len(rb) as str + " bytes read; this client got " + mine as str + " bytes");
                 }
             };
         }
@@ -567,8 +565,8 @@ def selftest(port: long, seed: long) -> long {
     let empties = 0;
     while (m < 20) {
         let result = http.get(url);
-        if let http.Received got = result {
-            let bb = io.bytes_option(http.read(got.value, 1048576));
+        if let { value: r } = result {
+            let bb: [byte]? = if let { value: b } = http.read(r, 1048576) { some(b) } else { none };
             if (bb == none || len(bb !) == 0) { empties++; };
         } else { empties++; };
         m = m + 1;
@@ -725,8 +723,8 @@ def live(port: long, poll_ms: long) -> long {
     dash.winsize();
     let warned = false;
     let fps = 1000 / poll_ms;
-    let pacer = tui.pacer_new(fps);
-    let meter = tui.fps_new();
+    let pacer = tui.pacer(fps);
+    let meter = tui.fps_meter();
     let go = true;
     let paused = false;
     let worst = 0;
@@ -739,7 +737,7 @@ def live(port: long, poll_ms: long) -> long {
         // be the thing that waits (read_key_timeout cannot be finer than
         // 100 ms -- VTIME counts deciseconds -- so 0 is the only value a
         // frame loop may pass).
-        let waited = tui.pacer_next(pacer);
+        let waited = pacer.next();
         if (waited >= 0) {
             // pull() answers the status, so 200 is success -- writing
             // `!= 0` here made every good poll look like a failure, and
@@ -758,8 +756,8 @@ def live(port: long, poll_ms: long) -> long {
                 warned = true;
             };
             dash.paint(st, false);
-            tui.fps_tick(meter);
-            if (worst < tui.pacer_lag_us(pacer)) { worst = tui.pacer_lag_us(pacer); };
+            meter.tick();
+            if (worst < pacer.lag_us()) { worst = pacer.lag_us(); };
         };
         let k = tui.read_key_timeout(0);
         if (k == 113 || k == 27) { go = false; };        // q or ESC
@@ -770,11 +768,11 @@ def live(port: long, poll_ms: long) -> long {
     let h1 = heap_used();
     tui.leave_screen();
     print("\n");
-    print(tui.fps_line(meter) + "\n");
-    print("  frames " + tui.fps_frames(meter) as str + ", dropped " + tui.pacer_dropped(pacer) as str +
+    print(meter.line() + "\n");
+    print("  frames " + meter.frames() as str + ", dropped " + pacer.dropped() as str +
          ", worst lag " + (worst / 1000) as str + " ms, polls that failed " + misses as str + "\n");
     print("  heap over the loop: " + h0 as str + " -> " + h1 as str +
-         " (delta " + (h1 - h0) as str + " for " + tui.fps_frames(meter) as str + " frames)\n");
+         " (delta " + (h1 - h0) as str + " for " + meter.frames() as str + " frames)\n");
     let code = stop_server();
     print("  server stopped: wait_pid " + code as str + "\n");
     // The view's own exit code, NOT the server's 143 -- a SIGTERMed server
@@ -790,13 +788,9 @@ def live(port: long, poll_ms: long) -> long {
 def main() -> void {
     let parser = args.parser("httpsrv", "an HTTP server with a live dashboard, on loopback", OPTS);
     let result = args.parse(parser, argv());
-    match result {
-        args.Help h => { print(h.text); exit(0); },
-        args.Failure f => { eprint("httpsrv: " + f.error.message + "\n"); exit(2); },
-        _ => {}
-    };
-    let parsed = result as args.Success;
-    let cli = parsed.value;
+    if let { error: err } = result { eprint("httpsrv: " + err.message + "\n"); exit(2); return; };
+    let cli = (result as { value: args.Parsed }).value;
+    if let some(h) = cli.help { print(h); exit(0); };
     let port_wanted = args.get_long(cli, "port", 0);
     let samples = args.get_long(cli, "samples", 6);
     let seed = args.get_long(cli, "seed", srv.DEFAULT_SEED);

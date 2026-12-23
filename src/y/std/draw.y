@@ -2,30 +2,31 @@
 // No display or window dependency. Pixel centres and end points are integral.
 import img;
 import math;
+import color as clr;
 
 export { blend_pixel, fill_rect, rect, line, polyline, fill_ellipse, fill_circle, ellipse, circle, triangle, fill_triangle, fill_trapezoid, gradient_v, gradient_h, flood_fill, blit, Point, Bounds, in_ellipse };
 
 type Point = { x: long, y: long };
 type Bounds = { x: long, y: long, w: long, h: long };
 
-/** Composite `color` over one pixel. Unlike set_pixel, zero alpha is a no-op. */
-def (im: img.Image) blend_pixel(x: long, y: long, color: long) -> void {
-    over(im, x, y, color);
+/** Composite `c` (`0xAARRGGBB`) over one pixel. Unlike set_pixel, zero alpha is a no-op. */
+def (im: img.Image) blend_pixel(x: long, y: long, c: clr.Color) -> void {
+    over(im, x, y, c);
 };
 
-def over(im: img.Image, x: long, y: long, color: long) -> void {
-    let a = color & 255;
-    if (a == 255) { im.set_pixel(x, y, color); }
-    else if (a != 0) { im.set_pixel(x, y, img.blend(color, im.pixel(x, y))); };
+def over(im: img.Image, x: long, y: long, c: clr.Color) -> void {
+    let a = clr.alpha(c);
+    if (a == 255) { im.set_pixel(x, y, c); }
+    else if (a != 0) { im.set_pixel(x, y, clr.blend(c, im.pixel(x, y))); };
 };
 
 // Inclusive span, already clipped. Also used by flood_fill once the resulting
 // colour has been computed for the whole connected region.
-def replace_span(im: img.Image, x0: long, x1: long, y: long, color: long) -> void {
-    let r = (color >> 24) as byte;
-    let g = (color >> 16) as byte;
-    let b = (color >> 8) as byte;
-    let a = color as byte;
+def replace_span(im: img.Image, x0: long, x1: long, y: long, c: clr.Color) -> void {
+    let r = clr.red(c) as byte;
+    let g = clr.green(c) as byte;
+    let b = clr.blue(c) as byte;
+    let a = clr.alpha(c) as byte;
     let i = (y * im.w + x0) * 4;
     let end = i + (x1 - x0 + 1) * 4;
     while (i < end) {
@@ -42,7 +43,7 @@ def replace_span(im: img.Image, x0: long, x1: long, y: long, color: long) -> voi
 type Coverage = { left: long, top: long, stride: long, bits: [long] };
 
 def coverage(im: img.Image, x0: long, y0: long, x1: long, y1: long, r: long, color: long) -> Coverage? {
-    if ((color & 255) == 255) { return none; };
+    if (clr.alpha(color) == 255) { return none; };
     let left = math.max(0, x0 - r);
     let top = math.max(0, y0 - r);
     let w = math.min(im.w, x1 + r + 1) - left;
@@ -56,11 +57,11 @@ def coverage(im: img.Image, x0: long, y0: long, x1: long, y1: long, r: long, col
 };
 
 def span(im: img.Image, x0: long, x1: long, y: long, color: long, mask: Coverage?) -> void {
-    if (y < 0 || y >= im.h || (color & 255) == 0) { return; };
+    if (y < 0 || y >= im.h || clr.alpha(color) == 0) { return; };
     let x = math.max(0, x0);
     let end = math.min(im.w - 1, x1);
     if (x > end) { return; };
-    if ((color & 255) == 255) {
+    if (clr.alpha(color) == 255) {
         replace_span(im, x, end, y, color);
         return;
     };
@@ -80,7 +81,7 @@ def span(im: img.Image, x0: long, x1: long, y: long, color: long, mask: Coverage
 
 /** Fill the w by h rectangle with top left (x,y). */
 def (im: img.Image) fill_rect(x: long, y: long, w: long, h: long, color: long) -> void {
-    if (w <= 0 || h <= 0 || x >= im.w || x <= -w || (color & 255) == 0) { return; };
+    if (w <= 0 || h <= 0 || x >= im.w || x <= -w || clr.alpha(color) == 0) { return; };
     let row = math.max(0, y);
     let bottom = math.min(im.h, y + h);
     while (row < bottom) {
@@ -91,7 +92,7 @@ def (im: img.Image) fill_rect(x: long, y: long, w: long, h: long, color: long) -
 
 /** Stroke a rectangle inward, covering each corner just once. */
 def (im: img.Image) rect(x: long, y: long, w: long, h: long, color: long, width: long = 1) -> void {
-    if (w <= 0 || h <= 0 || width <= 0 || x >= im.w || x <= -w || (color & 255) == 0) { return; };
+    if (w <= 0 || h <= 0 || width <= 0 || x >= im.w || x <= -w || clr.alpha(color) == 0) { return; };
     let row = math.max(0, y);
     let bottom = math.min(im.h, y + h);
     while (row < bottom) {
@@ -147,7 +148,7 @@ def segment(im: img.Image, x0: long, y0: long, x1: long, y1: long, r: long, colo
 
 /** Inclusive line with a round brush of radius (width-1)/2. */
 def (im: img.Image) line(x0: long, y0: long, x1: long, y1: long, color: long, width: long = 1) -> void {
-    if (width <= 0 || (color & 255) == 0) { return; };
+    if (width <= 0 || clr.alpha(color) == 0) { return; };
     let r = (width - 1) / 2;
     let mask: Coverage? = none;
     if (r > 0) {
@@ -158,12 +159,12 @@ def (im: img.Image) line(x0: long, y0: long, x1: long, y1: long, color: long, wi
 
 /** Join successive points, optionally closing back to the first point. */
 def (im: img.Image) polyline(points: [Point], color: long, width: long = 1, closed: bool = false) -> void {
-    if (points.length == 0 || width <= 0 || (color & 255) == 0) { return; };
+    if (points.length == 0 || width <= 0 || clr.alpha(color) == 0) { return; };
     let r = (width - 1) / 2;
     let first = points[0];
     if (points.length == 1) { stamp(im, first.x, first.y, r, color, none); return; };
     let mask: Coverage? = none;
-    if ((color & 255) != 255) {
+    if (clr.alpha(color) != 255) {
         let x0 = first.x;
         let y0 = first.y;
         let x1 = x0;
@@ -207,7 +208,7 @@ def in_ellipse(cx: long, cy: long, rx: long, ry: long, x: long, y: long) -> bool
 };
 
 def solid_ellipse(im: img.Image, cx: long, cy: long, rx: long, ry: long, color: long) -> void {
-    if (rx < 0 || ry < 0 || (color & 255) == 0 || cx + rx < 0 || cx - rx >= im.w) { return; };
+    if (rx < 0 || ry < 0 || clr.alpha(color) == 0 || cx + rx < 0 || cx - rx >= im.w) { return; };
     let y = math.max(0, cy - ry);
     let end = math.min(im.h - 1, cy + ry);
     while (y <= end) {
@@ -228,7 +229,7 @@ def (im: img.Image) fill_circle(cx: long, cy: long, r: long, color: long) -> voi
 };
 
 def oval(im: img.Image, cx: long, cy: long, rx: long, ry: long, color: long, width: long) -> void {
-    if (rx < 0 || ry < 0 || width <= 0 || (color & 255) == 0) { return; };
+    if (rx < 0 || ry < 0 || width <= 0 || clr.alpha(color) == 0) { return; };
     let r = width / 2;
     if (cx + rx < -r || cx - rx >= im.w + r || cy + ry < -r || cy - ry >= im.h + r) { return; };
     if (rx == 0 && ry == 0) { stamp(im, cx, cy, r, color, none); return; };
@@ -272,7 +273,7 @@ def (im: img.Image) circle(cx: long, cy: long, r: long, color: long, width: long
 
 /** Join all three corners, with the same round brush as line. */
 def (im: img.Image) triangle(ax: long, ay: long, bx: long, by: long, cx: long, cy: long, color: long, width: long = 1) -> void {
-    if (width <= 0 || (color & 255) == 0) { return; };
+    if (width <= 0 || clr.alpha(color) == 0) { return; };
     let r = (width - 1) / 2;
     let mask = coverage(im, math.min(ax, math.min(bx, cx)), math.min(ay, math.min(by, cy)),
         math.max(ax, math.max(bx, cx)), math.max(ay, math.max(by, cy)), r, color);
@@ -289,7 +290,7 @@ def floor_div(n: long, d: long) -> long {
 /** Fill all integer points on or inside a nondegenerate triangle. */
 def (im: img.Image) fill_triangle(ax: long, ay: long, bx: long, by: long, cx: long, cy: long, color: long) -> void {
     let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-    if (area == 0 || (color & 255) == 0) { return; };
+    if (area == 0 || clr.alpha(color) == 0) { return; };
     let sign = if (area > 0) { 1 } else { -1 };
     let y = math.max(0, math.min(ay, math.min(by, cy)));
     let end = math.min(im.h - 1, math.max(ay, math.max(by, cy)));
@@ -321,7 +322,7 @@ def (im: img.Image) fill_triangle(ax: long, ay: long, bx: long, by: long, cx: lo
 /** Interpolate left edge and width between two inclusive horizontal rows. */
 def (im: img.Image) fill_trapezoid(x_top: long, w_top: long, x_bot: long, w_bot: long, y0: long, y1: long, color: long) -> void {
     let rows = y1 - y0;
-    if (rows <= 0 || w_top < 0 || w_bot < 0 || (color & 255) == 0) { return; };
+    if (rows <= 0 || w_top < 0 || w_bot < 0 || clr.alpha(color) == 0) { return; };
     let y = math.max(0, y0);
     let end = math.min(im.h - 1, y1);
     while (y <= end) {
@@ -399,7 +400,7 @@ def (im: img.Image) flood_fill(x: long, y: long, color: long, bounds?: Bounds) -
     };
     if (x < 0 || y < 0 || x >= im.w || y >= im.h) { return 0; };
     let old = im.pixel(x, y);
-    let replacement = img.blend(color, old);
+    let replacement = clr.blend(color, old);
     if (replacement == old) { return 0; };
     let stack: [long] = [y * im.w + x];
     let count = 0;
@@ -408,7 +409,7 @@ def (im: img.Image) flood_fill(x: long, y: long, color: long, bounds?: Bounds) -
     let y0 = y;
     let y1 = y;
     while (stack.length > 0) {
-        let index = stack.pop();
+        let index = stack.pop()!;
         let row = index / im.w;
         let left = index % im.w;
         if (im.pixel(left, row) != old) { continue; };

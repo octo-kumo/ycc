@@ -1004,8 +1004,8 @@ def run_tty(nframes: long, fps: long, stats: bool) {
     tui.enter_screen();
     tui.arm_watchdog();
 
-    let pacer = tui.pacer_new(if fps > 0 { fps } else { 1 });
-    let meter = tui.fps_new();
+    let pacer = tui.pacer(if fps > 0 { fps } else { 1 });
+    let meter = tui.fps_meter();
     let h0 = heap_used();
     let t0 = clock_us();
     let fno: long = 0;
@@ -1030,13 +1030,13 @@ def run_tty(nframes: long, fps: long, stats: bool) {
             // the schedule comes straight back.  Unpaced (`--fps 0`) there is
             // no pacer in the way and the answer is 0, which draws.
             let late: long = 0;
-            if (fps > 0) { late = tui.pacer_next(pacer); };
+            if (fps > 0) { late = pacer.next(); };
             if (late >= 0) {
                 let d0 = clock_us();
                 draw_frame(fno);
                 tui.flush_diff(SURF);
                 DRAW_US = DRAW_US + (clock_us() - d0);
-                tui.fps_tick(meter);
+                meter.tick();
                 fno = fno + 1;
                 if (nframes > 0 && fno >= nframes) { go = false; }
             }
@@ -1078,7 +1078,7 @@ def fit(rows: long, cols: long) -> void {
 
 def report(want: long, got: long, h0: long, t0: long, meter: tui.Fps) -> void {
     let el = clock_us() - t0;
-    let x100 = tui.fps_avg_x100(meter);
+    let x100 = meter.avg_x100();
     let h1 = heap_used();
     // `got` can be 0 -- the plain-text path with --frames 0 draws nothing --
     // and a divide by it would be the one trap left in this file, so the
@@ -1105,14 +1105,14 @@ def two_digits(v: long) -> str {
 // animation, and --frames 60 should not take two seconds to produce 71 KB of
 // text.  --fps 30 asks for the pacing back.
 def run_text(nframes: long, fps: long, stats: bool) {
-    let pacer = tui.pacer_new(if fps > 0 { fps } else { 1 });
-    let meter = tui.fps_new();
+    let pacer = tui.pacer(if fps > 0 { fps } else { 1 });
+    let meter = tui.fps_meter();
     let h0 = heap_used();
     let t0 = clock_us();
     let fno: long = 0;
     let go = nframes != 0;
     while (go) {
-        if (fps > 0) { tui.pacer_next(pacer); };
+        if (fps > 0) { pacer.next(); };
         // DRAW_US covers drawing AND writing, so it is the whole cost of a
         // frame on this path and the number to compare against the 33333 us a
         // 30 fps frame allows.
@@ -1120,7 +1120,7 @@ def run_text(nframes: long, fps: long, stats: bool) {
         draw_frame(fno);
         emit_text(fno, if nframes > 0 { nframes } else { 0 });
         DRAW_US = DRAW_US + (clock_us() - d0);
-        tui.fps_tick(meter);
+        meter.tick();
         fno = fno + 1;
         if (nframes > 0 && fno >= nframes) { go = false; }
     };
@@ -1130,13 +1130,9 @@ def run_text(nframes: long, fps: long, stats: bool) {
 // ── main ──
 let parser = args.parser("cube", "a rotating cube, wireframe or shaded solid, 30 fps", OPT);
 let result = args.parse(parser, argv());
-match result {
-    args.Help h => { print(h.text); exit(0); },
-    args.Failure f => { eprint("cube: " + f.error.message + "\n"); exit(1); },
-    _ => {}
-};
-let parsed = result as args.Success;
-let cli = parsed.value;
+if let { error: err } = result { eprint("cube: " + err.message + "\n"); exit(1); };
+let cli = (result as { value: args.Parsed }).value;
+if let some(h) = cli.help { print(h); exit(0); };
 // This program takes no operands, so an operand is a mistake worth naming
 // rather than a file to be quietly ignored.
 let extra = cli.positional;

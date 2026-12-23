@@ -4,13 +4,13 @@
 import json;
 
 def value(s: str) -> json.Val {
-    if let json.Document doc = json.parse(s) { return doc.value; };
+    if let { value: doc } = json.parse(s) { return doc; };
     exit(1);
     json.nul()
 };
 
 def accepts(s: str) -> bool {
-    if let json.Document { value: _ } = json.parse(s) { return true; };
+    if let { value: _ } = json.parse(s) { return true; };
     false
 };
 
@@ -67,8 +67,8 @@ foreach (t in bad_docs) {
 // ── errors carry a message and an offset ─────────────────────────────────
 foreach (s in ["{\"a\": }", "{\"a\": 1} tail", "", "{\"k\": [1, \"two\"]}"]) {
     match json.parse(s) {
-        json.Failure f => { println(f.error.message); println(f.error.start, ":", f.error.end); },
-        json.Document d => println(json.stringify(d.value))
+        { error: f } => { println(f.message); println(f.start, ":", f.end); },
+        { value: d } => println(json.stringify(d))
     };
 };
 

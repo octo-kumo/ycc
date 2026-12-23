@@ -5,8 +5,8 @@ import io;
 def run_shell(script: str) -> void {
     region {
         match process.run(process.shell(script)) {
-            process.Exited done => println(done.value.code),
-            io.Err err => println(err.error.operation)
+            { value: done } => println(done.code),
+            { error: err } => println(err.operation)
         };
     }
 };

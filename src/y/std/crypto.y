@@ -12,28 +12,33 @@
 // arithmetic happens to be: it verifies and encrypts, and its one secret
 // key (the X25519 share) lives for one handshake.
 
+import struct;
+
+export {
+    Error, AesKey, INVALID, AUTH_FAILED, Hash, Curve,
+    hex, unhex, random_bytes, bytes_eq, be_bytes, le_bytes,
+    sha256, sha384, sha512, hash_sha256, hash_sha384, hmac, hkdf_extract, hkdf_expand,
+    chacha20, poly1305, chacha_seal, chacha_open, aes_key, aes_encrypt, gcm_seal, gcm_open,
+    x25519, x25519_base, rsa_verify_pkcs1, rsa_sign_pkcs1, rsa_verify_pss, p256, p384, ecdsa_verify
+};
+
 type Error = { code: long, message: str };
-type Failure = { error: Error };
-type Bytes = { value: [byte] };
-type BytesResult = Bytes | Failure;
 type AesKey = { words: [long] };
-type ExpandedKey = { value: AesKey };
-type KeyResult = ExpandedKey | Failure;
 
 const INVALID = -22;
 const AUTH_FAILED = -74;
 
-def invalid(message: str) -> Failure {
-    { error: { code: INVALID, message: message } }
+def invalid(message: str) -> Error {
+    { code: INVALID, message: message }
 };
 
-def auth_failed() -> Failure {
-    { error: { code: AUTH_FAILED, message: "authentication failed" } }
+def auth_failed() -> Error {
+    { code: AUTH_FAILED, message: "authentication failed" }
 };
 
 // Both AEADs require a 96-bit nonce. Reject wrong lengths before indexing,
 // even for an empty plaintext or a truncated ciphertext.
-def check_chacha(key: [byte], nonce: [byte]) -> Failure? {
+def check_chacha(key: [byte], nonce: [byte]) -> Error? {
     if (len(key) != 32) {
         return some(invalid("a ChaCha20 key must be 32 bytes, " + len(key) as str + " given"));
     };
@@ -43,14 +48,14 @@ def check_chacha(key: [byte], nonce: [byte]) -> Failure? {
     none
 };
 
-def check_aes(key: [byte]) -> Failure? {
+def check_aes(key: [byte]) -> Error? {
     if (len(key) != 16 && len(key) != 24 && len(key) != 32) {
         return some(invalid("an AES key must be 16, 24 or 32 bytes, " + len(key) as str + " given"));
     };
     none
 };
 
-def check_gcm(key: [byte], nonce: [byte]) -> Failure? {
+def check_gcm(key: [byte], nonce: [byte]) -> Error? {
     if (len(nonce) != 12) {
         return some(invalid("a GCM nonce must be 12 bytes, " + len(nonce) as str + " given"));
     };
@@ -59,41 +64,12 @@ def check_gcm(key: [byte], nonce: [byte]) -> Failure? {
 
 // ── bytes ────────────────────────────────────────────────────────────────
 
-// b as lowercase hex.
-def hex(b: [byte]) -> str {
-    let digits = "0123456789abcdef";
-    let out: [byte] = [];
-    foreach (x in b) {
-        out += digits[x >> 4];
-        out += digits[x & 15];
-    };
-    from_bytes(out)
-};
-
-// The bytes a hex string spells (pairs of digits; anything else stops it).
-def unhex(s: str) -> [byte] {
-    let out: [byte] = [];
-    let i = 0;
-    while (i + 1 < len(s)) {
-        let hi = hexdigit(s[i]);
-        let lo = hexdigit(s[i + 1]);
-        if (hi < 0 || lo < 0) { return out; };
-        out += (hi * 16 + lo) as byte;
-        i = i + 2;
-    };
-    out
-};
-
-def hexdigit(c: byte) -> long {
-    if (c >= '0' && c <= '9') { c - '0' }
-    else if (c >= 'a' && c <= 'f') { c - 'a' + 10 }
-    else if (c >= 'A' && c <= 'F') { c - 'A' + 10 }
-    else { -1 }
-};
+def hex(b: [byte]) -> str { struct.hex(b) };
+def unhex(s: str) -> [byte] { struct.unhex(s) };
 
 /** Exactly n bytes from the OS, or an error. No partial output on failure. */
-def random_bytes(n: long) -> BytesResult {
-    if (n < 0) { return invalid("negative random byte count"); };
+def random_bytes(n: long) -> Result<[byte], Error> {
+    if (n < 0) { return { error: invalid("negative random byte count") }; };
     let out: [byte] = [];
     for i in 0..n { out += 0; };
     let got = 0;
@@ -206,8 +182,8 @@ def k512_tab() -> [long] {
     K512
 };
 
-def rotr32(x: long, n: long) -> long {((x >>> n) | (x << (32 - n))) & 0xffffffff };
-def rotr64(x: long, n: long) -> long {(x >>> n) | (x << (64 - n)) };
+def rotr32(x: long, n: long) -> long { ((x >>> n) | (x << (32 - n))) & 0xffffffff };
+def rotr64(x: long, n: long) -> long { (x >>> n) | (x << (64 - n)) };
 
 // data padded for a hash of block size `block` (64 or 128): a 1 bit,
 // zeros, and the length in bits, big-endian, in the last 8 bytes.
@@ -411,14 +387,12 @@ def hkdf_expand(h: Hash, prk: [byte], info: [byte], n: long) -> [byte] {
 
 // ── ChaCha20 and Poly1305 (RFC 8439) ─────────────────────────────────────
 
-def le32(b: [byte], i: long) -> long {
-    b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)
-};
+def le32(b: [byte], i: long) -> long { struct.le32(b, i) };
 
-def rotl32(x: long, n: long) -> long {((x << n) | (x >>> (32 - n))) & 0xffffffff };
+def rotl32(x: long, n: long) -> long { ((x << n) | (x >>> (32 - n))) & 0xffffffff };
 
 // The ChaCha20 quarter round on words a, b, c, d of x.
-def qround(x: [long; 16], a: long, b: long, c: long, d: long) {
+def qround(x: [long; 16], a: long, b: long, c: long, d: long) -> void {
     x[a] = (x[a] + x[b]) & 0xffffffff;
     x[d] = rotl32(x[d] ^ x[a], 16);
     x[c] = (x[c] + x[d]) & 0xffffffff;
@@ -479,9 +453,9 @@ def chacha20_block(key: [byte], counter: long, nonce: [byte]) -> [byte] {
 };
 
 // data XOR the ChaCha20 key stream from block `counter` on.
-def chacha20(key: [byte], counter: long, nonce: [byte], data: [byte]) -> BytesResult {
+def chacha20(key: [byte], counter: long, nonce: [byte], data: [byte]) -> Result<[byte], Error> {
     let err = check_chacha(key, nonce);
-    if (is_some(err)) { return err!; };
+    if (is_some(err)) { return { error: err! }; };
     { value: chacha_xor(key, counter, nonce, data) }
 };
 
@@ -504,8 +478,8 @@ def chacha_xor(key: [byte], counter: long, nonce: [byte], data: [byte]) -> [byte
 
 // The Poly1305 tag (16 bytes) of msg under the one-time key (32 bytes):
 // h = (h + block) * r mod 2^130 - 5 over 26-bit limbs, then + s.
-def poly1305(key: [byte], msg: [byte]) -> BytesResult {
-    if (len(key) != 32) { return invalid("a Poly1305 key must be 32 bytes"); };
+def poly1305(key: [byte], msg: [byte]) -> Result<[byte], Error> {
+    if (len(key) != 32) { return { error: invalid("a Poly1305 key must be 32 bytes") }; };
     { value: poly_tag(key, msg) }
 };
 
@@ -648,9 +622,9 @@ def aead_mac_data(aad: [byte], ct: [byte]) -> [byte] {
 };
 
 // ChaCha20-Poly1305 (RFC 8439 2.8): the ciphertext, then its 16-byte tag.
-def chacha_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> BytesResult {
+def chacha_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> Result<[byte], Error> {
     let err = check_chacha(key, nonce);
-    if (is_some(err)) { return err!; };
+    if (is_some(err)) { return { error: err! }; };
     let otk = chacha20_block(key, 0, nonce)[0:32];
     let ct = chacha_xor(key, 1, nonce, plain);
     ct += poly_tag(otk, aead_mac_data(aad, ct));
@@ -658,14 +632,14 @@ def chacha_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> Bytes
 };
 
 /** Authenticate before decrypting. Truncation and tampering both return AUTH_FAILED. */
-def chacha_open(key: [byte], nonce: [byte], aad: [byte], sealed: [byte]) -> BytesResult {
+def chacha_open(key: [byte], nonce: [byte], aad: [byte], sealed: [byte]) -> Result<[byte], Error> {
     let err = check_chacha(key, nonce);
-    if (is_some(err)) { return err!; };
-    if (len(sealed) < 16) { return auth_failed(); };
+    if (is_some(err)) { return { error: err! }; };
+    if (len(sealed) < 16) { return { error: auth_failed() }; };
     let ct = sealed[0:len(sealed) - 16];
     let otk = chacha20_block(key, 0, nonce)[0:32];
     let tag = poly_tag(otk, aead_mac_data(aad, ct));
-    if (!bytes_eq(tag, sealed[len(sealed) - 16:])) { return auth_failed(); };
+    if (!bytes_eq(tag, sealed[len(sealed) - 16:])) { return { error: auth_failed() }; };
     { value: chacha_xor(key, 1, nonce, ct) }
 };
 
@@ -697,7 +671,7 @@ def xtime(b: long) -> long {
     r
 };
 
-def aes_tables() {
+def aes_tables() -> void {
     if (len(TE0) > 0) { return; };
     let sbox = sbox_tab();
     // the tables outlive any region open at the first call
@@ -722,9 +696,9 @@ def aes_tables() {
 // its tail ignored -- 15 bytes read as 12, and 8 bytes as eight rounds,
 // which is no AES at all -- so it is refused by name (FIPS 197 has
 // nothing else).
-def aes_key(key: [byte]) -> KeyResult {
+def aes_key(key: [byte]) -> Result<AesKey, Error> {
     let err = check_aes(key);
-    if (is_some(err)) { return err!; };
+    if (is_some(err)) { return { error: err! }; };
     { value: { words: expand_key(key) } }
 };
 
@@ -757,7 +731,7 @@ def expand_key(key: [byte]) -> [long] {
 
 // One 16-byte block (b[off..off+16]) encrypted under round keys rk, into
 // out (four 32-bit words).
-def aes_block(rk: [long], b: [byte], off: long, out: [long; 4]) {
+def aes_block(rk: [long], b: [byte], off: long, out: [long; 4]) -> void {
     let sbox = sbox_tab();
     let nr = len(rk) / 4 - 1;
     let s0 = ((b[off] << 24) | (b[off + 1] << 16) | (b[off + 2] << 8) | b[off + 3]) ^ rk[0];
@@ -785,8 +759,8 @@ def aes_block(rk: [long], b: [byte], off: long, out: [long; 4]) {
 };
 
 // One block encrypted, as bytes.
-def aes_encrypt(key: AesKey, block: [byte]) -> BytesResult {
-    if (len(block) != 16) { return invalid("an AES block must be 16 bytes"); };
+def aes_encrypt(key: AesKey, block: [byte]) -> Result<[byte], Error> {
+    if (len(block) != 16) { return { error: invalid("an AES block must be 16 bytes") }; };
     { value: encrypt_block(key.words, block) }
 };
 
@@ -800,7 +774,7 @@ def encrypt_block(rk: [long], block: [byte]) -> [byte] {
 
 // x * y in GF(2^128) as GCM defines it (each a pair of 64-bit halves,
 // the first bit the most significant of hi): into z.
-def gf128_mul(xh: long, xl: long, yh: long, yl: long, z: [long; 2]) {
+def gf128_mul(xh: long, xl: long, yh: long, yl: long, z: [long; 2]) -> void {
     let zh = 0;
     let zl = 0;
     let vh = yh;
@@ -823,15 +797,7 @@ def gf128_mul(xh: long, xl: long, yh: long, yl: long, z: [long; 2]) {
     z[1] = zl;
 };
 
-def be64(b: [byte], i: long) -> long {
-    let v = 0;
-    let j = 0;
-    while (j < 8) {
-        v = (v << 8) | b[i + j];
-        j = j + 1;
-    };
-    v
-};
+def be64(b: [byte], i: long) -> long { struct.be64(b, i) };
 
 // GHASH_H of data (a multiple of 16 bytes).
 def ghash(hh: long, hl: long, data: [byte]) -> [long; 2] {
@@ -914,9 +880,9 @@ def gcm_j0(nonce: [byte], last: long) -> [byte] {
 
 // AES-GCM (key 16, 24 or 32 bytes, nonce 12): the ciphertext, then its
 // tag.
-def gcm_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> BytesResult {
+def gcm_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> Result<[byte], Error> {
     let err = check_gcm(key, nonce);
-    if (is_some(err)) { return err!; };
+    if (is_some(err)) { return { error: err! }; };
     let rk = expand_key(key);
     let ct = gctr(rk, gcm_j0(nonce, 2), plain);
     ct += gcm_tag(rk, gcm_j0(nonce, 1), aad, ct);
@@ -924,14 +890,14 @@ def gcm_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> BytesRes
 };
 
 /** Authenticate before decrypting. Truncation and tampering both return AUTH_FAILED. */
-def gcm_open(key: [byte], nonce: [byte], aad: [byte], sealed: [byte]) -> BytesResult {
+def gcm_open(key: [byte], nonce: [byte], aad: [byte], sealed: [byte]) -> Result<[byte], Error> {
     let err = check_gcm(key, nonce);
-    if (is_some(err)) { return err!; };
-    if (len(sealed) < 16) { return auth_failed(); };
+    if (is_some(err)) { return { error: err! }; };
+    if (len(sealed) < 16) { return { error: auth_failed() }; };
     let rk = expand_key(key);
     let ct = sealed[0:len(sealed) - 16];
     let tag = gcm_tag(rk, gcm_j0(nonce, 1), aad, ct);
-    if (!bytes_eq(tag, sealed[len(sealed) - 16:])) { return auth_failed(); };
+    if (!bytes_eq(tag, sealed[len(sealed) - 16:])) { return { error: auth_failed() }; };
     { value: gctr(rk, gcm_j0(nonce, 2), ct) }
 };
 
@@ -949,7 +915,7 @@ def fe() -> [long] {
     o
 };
 
-def fe_copy(o: [long], a: [long]) {
+def fe_copy(o: [long], a: [long]) -> void {
     let i = 0;
     while (i < 16) {
         o[i] = a[i];
@@ -957,7 +923,7 @@ def fe_copy(o: [long], a: [long]) {
     };
 };
 
-def car25519(o: [long]) {
+def car25519(o: [long]) -> void {
     let i = 0;
     while (i < 16) {
         o[i] = o[i] + 65536;
@@ -969,7 +935,7 @@ def car25519(o: [long]) {
 };
 
 // p and q swapped when b is 1.
-def sel25519(p: [long], q: [long], b: long) {
+def sel25519(p: [long], q: [long], b: long) -> void {
     let c = ~(b - 1);
     let i = 0;
     while (i < 16) {
@@ -980,7 +946,7 @@ def sel25519(p: [long], q: [long], b: long) {
     };
 };
 
-def fe_add(o: [long], a: [long], b: [long]) {
+def fe_add(o: [long], a: [long], b: [long]) -> void {
     let i = 0;
     while (i < 16) {
         o[i] = a[i] + b[i];
@@ -988,7 +954,7 @@ def fe_add(o: [long], a: [long], b: [long]) {
     };
 };
 
-def fe_sub(o: [long], a: [long], b: [long]) {
+def fe_sub(o: [long], a: [long], b: [long]) -> void {
     let i = 0;
     while (i < 16) {
         o[i] = a[i] - b[i];
@@ -996,7 +962,7 @@ def fe_sub(o: [long], a: [long], b: [long]) {
     };
 };
 
-def fe_mul(o: [long], a: [long], b: [long]) {
+def fe_mul(o: [long], a: [long], b: [long]) -> void {
     let t: [long; 31] = [0; 31];
     let i = 0;
     while (i < 16) {
@@ -1022,7 +988,7 @@ def fe_mul(o: [long], a: [long], b: [long]) {
     car25519(o);
 };
 
-def fe_inv(o: [long], x: [long]) {
+def fe_inv(o: [long], x: [long]) -> void {
     let c = fe();
     fe_copy(c, x);
     let a = 253;
@@ -1084,13 +1050,13 @@ def pack25519(n: [long]) -> [byte] {
 // 6.1 (0, 1, p-1, p, p+1 and two more) all give it, and a peer that
 // offers one would otherwise learn everything sent under that key --
 // which is none at all, so the key exchange decides nothing.
-def x25519(k: [byte], u: [byte]) -> BytesResult {
+def x25519(k: [byte], u: [byte]) -> Result<[byte], Error> {
     if (len(k) != 32 || len(u) != 32) {
-        return invalid("X25519 takes a 32-byte scalar and a 32-byte point, " + len(k) as str + " and " + len(u) as str + " given");
+        return { error: invalid("X25519 takes a 32-byte scalar and a 32-byte point, " + len(k) as str + " and " + len(u) as str + " given") };
     };
     let s = scalar_mult(k, u);
     if (is_zero(s)) {
-        return invalid("an X25519 point of low order: the shared secret is all zeros");
+        return { error: invalid("an X25519 point of low order: the shared secret is all zeros") };
     };
     { value: s }
 };
@@ -1146,8 +1112,8 @@ def scalar_mult(k: [byte], u: [byte]) -> [byte] {
 };
 
 // The X25519 base point, u = 9.
-def x25519_base(k: [byte]) -> BytesResult {
-    if (len(k) != 32) { return invalid("an X25519 scalar must be 32 bytes"); };
+def x25519_base(k: [byte]) -> Result<[byte], Error> {
+    if (len(k) != 32) { return { error: invalid("an X25519 scalar must be 32 bytes") }; };
     let u: [byte] = [9];
     while (len(u) < 32) { u += 0; };
     { value: scalar_mult(k, u) }
@@ -1160,7 +1126,7 @@ def x25519_base(k: [byte]) -> BytesResult {
 let BN_MASK = 0x3fffffff;
 
 // Limbs enough for nbytes bytes.
-def bn_limbs(nbytes: long) -> long {(8 * nbytes + 29) / 30 };
+def bn_limbs(nbytes: long) -> long { (8 * nbytes + 29) / 30 };
 
 def bn_zero(k: long) -> [long] {
     let o: [long] = [];
@@ -1270,7 +1236,7 @@ def bn_bits(a: [long]) -> long {
 };
 
 // x = 2x mod n in place (x below n).
-def bn_dbl_mod(x: [long], n: [long]) {
+def bn_dbl_mod(x: [long], n: [long]) -> void {
     let k = len(x);
     let carry = 0;
     let i = 0;
@@ -1622,7 +1588,7 @@ def pt_add(c: Curve, a: Pt, b: Pt) -> Pt {
 };
 
 // The bit of a big-endian byte string, counted from the most significant.
-def bit_at(b: [byte], i: long) -> long {(b[i / 8] >> (7 - i % 8)) & 1 };
+def bit_at(b: [byte], i: long) -> long { (b[i / 8] >> (7 - i % 8)) & 1 };
 
 // x lies on the curve with some y: y^2 = x^3 - 3x + b (Montgomery form).
 def on_curve(c: Curve, x: [long], y: [long]) -> bool {
@@ -1681,12 +1647,4 @@ def ecdsa_verify(c: Curve, qx: [byte], qy: [byte], digest: [byte], rb: [byte], s
     let xn = bn_from_bytes(bn_to_bytes(x, c.size), nm.k);
     if (bn_cmp(xn, nm.n) >= 0) { xn = bn_sub(xn, nm.n); };
     bn_cmp(xn, r) == 0
-};
-
-export {
-    Error, Failure, Bytes, BytesResult, AesKey, ExpandedKey, KeyResult, INVALID, AUTH_FAILED, Hash, Curve,
-    hex, unhex, random_bytes, bytes_eq, be_bytes, le_bytes,
-    sha256, sha384, sha512, hash_sha256, hash_sha384, hmac, hkdf_extract, hkdf_expand,
-    chacha20, poly1305, chacha_seal, chacha_open, aes_key, aes_encrypt, gcm_seal, gcm_open,
-    x25519, x25519_base, rsa_verify_pkcs1, rsa_sign_pkcs1, rsa_verify_pss, p256, p384, ecdsa_verify
 };

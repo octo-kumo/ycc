@@ -102,7 +102,7 @@ def caller_rows(file: str, target: BindingTarget, pack: str) -> [json.Val]? {
     let raw = rpc.read_frame(rpc.in_new(), pipe.rfd);
     fs.close(fs.from_fd(pipe.rfd));
     if pid < 0 || wait_pid(pid) != 0 || raw == none { return none }
-    if let json.Document doc = json.parse(raw!) { return json.as_arr(doc.value) }
+    if let { value: doc } = json.parse(raw!) { return json.as_arr(doc) }
     none
 }
 

@@ -185,12 +185,13 @@ def decode_payload(why: [str]) -> [byte] {
     if (method == 0) {
         img = data;
     } else if (method == 1 || method == 2) {
-        let out = zlib.inflate(data, raw_len);
-        if (out == none) {
-            why[0] = "inflate failed";
-            return [];
+        match zlib.inflate(data, raw_len) {
+            { value: raw } => { img = raw; },
+            { error: e } => {
+                why[0] = "inflate failed: " + e.message;
+                return [];
+            },
         };
-        img = unwrap(out);
     } else if (method == 3) {
         img = lz_decode(data);
     } else {

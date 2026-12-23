@@ -470,13 +470,9 @@ def show_help(text: str) {
 };
 let parser = args.parser("raytracer", "a reflective raytracer, in a terminal framebuffer.", OPTS);
 let result = args.parse(parser, argv());
-match result {
-    args.Help h => show_help(h.text),
-    args.Failure f => { eprint("raytracer: " + f.error.message + "\nraytracer: try --help\n"); exit(1); },
-    _ => {}
-};
-let parsed = result as args.Success;
-let cli = parsed.value;
+if let { error: err } = result { eprint("raytracer: " + err.message + "\nraytracer: try --help\n"); exit(1); };
+let cli = (result as { value: args.Parsed }).value;
+if let some(h) = cli.help { show_help(h); };
 if (len(cli.positional) > 0) {
     die("takes no operands; got '" + cli.positional[0] + "'")
 };
@@ -789,9 +785,9 @@ if (!tui.raw_mode()) {
 tui.enter_screen();
 tui.arm_watchdog();
 
-let pacer = tui.pacer_new(FPSWANT);
-let meter = tui.fps_new();
-tui.pacer_start(pacer);
+let pacer = tui.pacer(FPSWANT);
+let meter = tui.fps_meter();
+pacer.start();
 
 let frame = 0;
 let quit = false;
@@ -801,7 +797,7 @@ let bytes_sum = 0;
 let ih0 = heap_used();
 
 while (quit == false) {
-    let wait = tui.pacer_next(pacer);
+    let wait = pacer.next();
     if (wait >= 0) {
         if (paused == 0) {
             AZ = AZ + AZ_STEP;
@@ -809,12 +805,12 @@ while (quit == false) {
         };
         scene.render(SEED, frame);
         assemble(srf);
-        hud(srf, SR - 1, frame, tui.fps_x100(meter) / 100);
+        hud(srf, SR - 1, frame, meter.x100() / 100);
         bytes_sum = bytes_sum + tui.flush_diff(srf);
-        tui.fps_tick(meter);
+        meter.tick();
         frame = frame + 1;
         if (FRAMES > 0 && frame >= FRAMES) {
-            report(frame, bytes_sum, tui.fps_x100(meter) / 100, ih0, heap_used());
+            report(frame, bytes_sum, meter.x100() / 100, ih0, heap_used());
             tui.restore_all_exit(0)
         };
     };
@@ -903,5 +899,5 @@ while (quit == false) {
     }
 };
 
-report(frame, bytes_sum, tui.fps_x100(meter) / 100, ih0, heap_used());
+report(frame, bytes_sum, meter.x100() / 100, ih0, heap_used());
 tui.restore_all_exit(0);

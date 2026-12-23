@@ -12,8 +12,8 @@ web.log("this line went to the page's console");
 // GitHub's API allows requests from any page.
 let body = web.fetch("https://api.github.com/repos/octo-kumo/ycc/releases/latest");
 if body == none { println("GitHub did not answer."); exit(1) }
-if let json.Document doc = json.parse(from_bytes(body!)) {
-    if let some(release) = json.as_obj(doc.value) {
+if let { value: doc } = json.parse(from_bytes(body!)) {
+    if let some(release) = json.as_obj(doc) {
         println("latest ycc ", json.as_str(release["tag_name"] ?? json.nul()) ?? "unknown")
     }
 }

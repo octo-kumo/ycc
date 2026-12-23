@@ -5,7 +5,7 @@ import std.fs;
 import std.img;
 import std.math;
 
-let im = img.new_image(480, 300);
+let im = img.create(480, 300);
 im.gradient_v(0, 0, 480, 300, 0x1b2a49ff, 0xe8825aff);
 im.fill_circle(350, 170, 52, 0xffd9a0ff);
 
@@ -20,5 +20,5 @@ for layer in 0..3 {
     }
 }
 
-println("sunset.png: ", im.save("sunset.png") ? "saved" : "failed")
+println("sunset.png: ", im.save("sunset.png") == none ? "saved" : "failed")
 fs.write_text("notes.txt", f"{im.w} x {im.h}, {len(im.encode_png())} bytes as PNG\n");

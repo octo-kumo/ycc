@@ -3,15 +3,10 @@ import crypto;
 export {
     from_bytes_be, to_bytes_be, byte_len, gcd, pow_mod, inv_mod,
     random, is_prime, next_prime, random_prime, random_prime_bits,
-    Error, Failure, Integer, Primality, IntegerResult, PrimeResult
+    Error
 };
 
 type Error = { operation: str, code: long, message: str };
-type Failure = { error: Error };
-type Integer = { value: bigint };
-type Primality = { value: bool };
-type IntegerResult = Integer | Failure;
-type PrimeResult = Primality | Failure;
 
 /** Unsigned big-endian bytes to a non-negative bigint. */
 def from_bytes_be(b: [byte]) -> bigint {
@@ -68,7 +63,7 @@ def power(b: bigint, e: bigint, m: bigint) -> bigint {
 };
 
 /** b raised to e modulo m. Requires e >= 0 and m > 0. */
-def pow_mod(b: bigint, e: bigint, m: bigint) -> IntegerResult {
+def pow_mod(b: bigint, e: bigint, m: bigint) -> Result<bigint, Error> {
     if (e < 0n || m <= 0n) {
         return { error: { operation: "pow_mod", code: -22, message: "expected a non-negative exponent and a positive modulus" } };
     };
@@ -99,16 +94,16 @@ def inv_mod(a: bigint, m: bigint) -> bigint? {
 };
 
 /** n bytes from the OS interpreted as a non-negative integer. */
-def random(n: long) -> IntegerResult {
+def random(n: long) -> Result<bigint, Error> {
     match crypto.random_bytes(n) {
-        crypto.Bytes b => { return { value: from_bytes_be(b.value) }; },
-        crypto.Failure f => { return { error: { operation: "random", code: f.error.code, message: f.error.message } }; }
+        { value: b } => { return { value: from_bytes_be(b) }; },
+        { error: e } => { return { error: { operation: "random", code: e.code, message: e.message } }; }
     }
 };
 
 /** Miller-Rabin with 16 independent uniform bases. A true result is
 probabilistic, not a certificate of primality. */
-def is_prime(n: bigint) -> PrimeResult {
+def is_prime(n: bigint) -> Result<bool, Error> {
     if (n < 2n) { return { value: false }; };
     let small = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43];
     foreach (p in small) {
@@ -129,10 +124,10 @@ def is_prime(n: bigint) -> PrimeResult {
     while (rounds < 16) {
         let draw = random(width);
         match draw {
-            Failure f => { return f; },
-            Integer v => {
-                if (v.value < limit) {
-                    let a = v.value % span + 2n;
+            { error: e } => { return { error: e }; },
+            { value: v } => {
+                if (v < limit) {
+                    let a = v % span + 2n;
                     let x = power(a, d, n);
                     if (x != 1n && x != last) {
                         let j = 1;
@@ -151,14 +146,14 @@ def is_prime(n: bigint) -> PrimeResult {
 };
 
 /** The first probable prime strictly greater than n. */
-def next_prime(n: bigint) -> IntegerResult {
+def next_prime(n: bigint) -> Result<bigint, Error> {
     if (n < 2n) { return { value: 2n }; };
     let p = n + 1n;
     if (p % 2n == 0n) { p = p + 1n; };
     while (true) {
         match is_prime(p) {
-            Failure f => { return f; },
-            Primality test => { if (test.value) { break; }; }
+            { error: e } => { return { error: e }; },
+            { value: ok } => { if (ok) { break; }; }
         };
         p = p + 2n;
     };
@@ -166,7 +161,7 @@ def next_prime(n: bigint) -> IntegerResult {
 };
 
 /** A probable prime with exactly bits significant bits, including the top bit. */
-def random_prime_bits(bits: long) -> IntegerResult {
+def random_prime_bits(bits: long) -> Result<bigint, Error> {
     if (bits < 2) {
         return { error: { operation: "random_prime_bits", code: -22, message: "a prime needs at least two bits" } };
     };
@@ -175,17 +170,16 @@ def random_prime_bits(bits: long) -> IntegerResult {
     let p = 0n;
     while (true) {
         match crypto.random_bytes(width) {
-            crypto.Failure f => {
-                return { error: { operation: "random_prime_bits", code: f.error.code, message: f.error.message } };
+            { error: e } => {
+                return { error: { operation: "random_prime_bits", code: e.code, message: e.message } };
             },
-            crypto.Bytes bytes_out => {
-                let b = bytes_out.value;
+            { value: b } => {
                 b[0] = ((b[0] & (top - 1)) | top) as byte;
                 b[width - 1] = (b[width - 1] | 1) as byte;
                 p = from_bytes_be(b);
                 match is_prime(p) {
-                    Failure f => { return f; },
-                    Primality test => { if (test.value) { break; }; }
+                    { error: e } => { return { error: e }; },
+                    { value: ok } => { if (ok) { break; }; }
                 };
             }
         };
@@ -194,7 +188,7 @@ def random_prime_bits(bits: long) -> IntegerResult {
 };
 
 /** A probable prime with exactly n bytes and the highest bit set. */
-def random_prime(n: long) -> IntegerResult {
+def random_prime(n: long) -> Result<bigint, Error> {
     if (n < 1 || n > 9223372036854775807 / 8) {
         return { error: { operation: "random_prime", code: -22, message: "invalid random prime byte count" } };
     };

@@ -502,13 +502,9 @@ def show_help(text: str) {
 let parser = args.parser("mandelbrot",
     "a threaded Mandelbrot explorer: smooth colouring in Q30 fixed point.", OPTS);
 let result = args.parse(parser, argv());
-match result {
-    args.Help h => show_help(h.text),
-    args.Failure f => { eprint("mandelbrot: " + f.error.message + "\nmandelbrot: try --help\n"); exit(1); },
-    _ => {}
-};
-let parsed = result as args.Success;
-let cli = parsed.value;
+if let { error: err } = result { eprint("mandelbrot: " + err.message + "\nmandelbrot: try --help\n"); exit(1); };
+let cli = (result as { value: args.Parsed }).value;
+if let some(h) = cli.help { show_help(h); };
 
 if (len(cli.positional) > 0) {
     die("takes no operands; got '" + cli.positional[0] + "'")

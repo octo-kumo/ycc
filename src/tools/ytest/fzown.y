@@ -774,7 +774,7 @@ def run_list(e: Env, xs: [T]) -> long {
         if e.steps > 60000 || e.big { e.big = true; end = RET; break }
     }
     while due.length > 0 {
-        let d = due.pop();
+        let d = due.pop()!;
         let was = e.ret;
         if !d.now { run_list(e, d.t.kids[0].kids); }
         else if d.t.n == 0 { mix(e, d.v.s) }
@@ -849,7 +849,7 @@ def step(e: Env, t: T) -> long {
     else if k == "take" {
         let a = look(e, p[2]).a;
         if a.length > 0 {
-            e.l[p[0]] = vs(p[1] == "pop" ? a.pop() : p[1] == "remove" ? a.remove(0) : a.shift());
+            e.l[p[0]] = vs(p[1] == "pop" ? a.pop()! : p[1] == "remove" ? a.remove(0) : a.shift()!);
             return run_list(e, ks[0].kids)
         }
     }

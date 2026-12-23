@@ -694,7 +694,7 @@ def write_std_pack(path: str) -> void {
         eprint("error: the std pack is too large (" + nd + " bytes)\n");
         exit(1);
     }
-    if (!io.succeeded(fs.write_text(path, pack + nd + pack_magic()))) {
+    if (!(match (fs.write_text(path, pack + nd + pack_magic())) { { value: _ } => true, { error: _ } => false })) {
         eprint("error: writing '" + path + "' failed\n");
         exit(1);
     }
@@ -816,7 +816,7 @@ def compile_stub(path: str) -> [byte] {
         // A packed compiler can build a matching launcher without a source tree.
         src = STUB_SOURCE.replace("import hostos from \"./host_linux.y\";", "")
             .replace("hostos.is_arm()", target_is_aarch64() ? "true" : "false").replace("import zlib;", "import std.zlib;");
-    } else { src = io.text_option(fs.read_text(path)) ?? ""; }
+    } else { src = (match (fs.read_text(path)) { { value: v } => some(v), { error: _ } => none }) ?? ""; }
     if (len(src) == 0) { return []; }
     obf.suspend();
     let policy = hard.mask;
@@ -916,7 +916,7 @@ def write_packed(payload: str, method: str, out_path: str) -> bool {
     let outb: [byte] = [];
     outb += stub;
     outb += bytes(body + pad8(len(body)) + pack2_magic());
-    io.succeeded(fs.write(out_path, outb, 493))
+    (match (fs.write(out_path, outb, 493)) { { value: _ } => true, { error: _ } => false })
 };
 
 // Whether `s` starts with the ELF magic: --pack treats such a file as the
@@ -1059,7 +1059,7 @@ def validate_obf(debug: bool, pack: bool, asm_only: bool, dump: bool,
         exit(1);
     };
     if (len(obf_key_file_path) > 0) {
-        let kt = io.text_option(fs.read_text(obf_key_file_path));
+        let kt = (match (fs.read_text(obf_key_file_path)) { { value: v } => some(v), { error: _ } => none });
         let kb: [byte] = [];
         if (kt != none) { kb = bytes(kt!); };
         if (len(kb) < 16) {
@@ -1102,7 +1102,7 @@ def build_args(cl: [str]) -> { dir: str, debug: bool, nowarn: bool, wlevel: long
 // One unit's text, resolved: its bare imports may name the packages
 // `pkgs` and look in the source roots `roots` (native_resolve_pk).
 def build_resolve(path: str, pkgs: [str], roots: [str]) -> Resolved {
-    let src = io.text_option(fs.read_text(path));
+    let src = (match (fs.read_text(path)) { { value: v } => some(v), { error: _ } => none });
     if (src == none) {
         eprint("error: cannot read file '" + path + "'\n");
         exit(1);
@@ -1229,7 +1229,7 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
         pkg.pk_hash_str(h, nativelib.unit_iface(u))
     }
     for u in units {
-        if u.name in ps || u.exports.some(x => parser.method_key(x.name) != "") {
+        if u.name in ps || u.exports.some(x => parser.method_key(x.name) != "" || parser.ctor_key(x.name) != "") {
             pkg.pk_hash_str(h, u.name)
             pkg.pk_hash_str(h, nativelib.unit_iface(u))
         }
@@ -1382,7 +1382,7 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
             let dep = resolved[p.name]!;
             let inputs = package_inputs(dep, pkgs, units, su, imports);
             let key = build_key(cid, p.name, 5000000000 + k * 1000000000, dep, inputs.deps, ds, inputs.std, wlevel, pack);
-            let ot = io.text_option(fs.read_text(odir + "/" + p.name + ".yo"));
+            let ot = (match (fs.read_text(odir + "/" + p.name + ".yo")) { { value: v } => some(v), { error: _ } => none });
             if (ot == none) {
                 eprint("error: package '" + p.name + "' was not compiled first\n");
                 exit(1);
@@ -1563,7 +1563,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             let key = build_key(cid, p.name, base, nr, inputs.deps, ds, inputs.std, wlevel, pack);
             let opath = odir + "/" + p.name + ".yo";
             let hit = false;
-            let ot = io.text_option(fs.read_text(opath));
+            let ot = (match (fs.read_text(opath)) { { value: v } => some(v), { error: _ } => none });
             if (ot != none) {
                 let uo = nativelib.unit_unobj(unwrap(ot), key);
                 if uo.ok {
@@ -1662,7 +1662,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             eprint("built " + site + "\n");
         } else {
             if (target_is_windows()) { outp += ".exe"; };
-            if (!io.succeeded(fs.write(outp, ab.bytes, 493))) {
+            if (!(match (fs.write(outp, ab.bytes, 493)) { { value: _ } => true, { error: _ } => false })) {
                 eprint("error: writing '" + outp + "' failed\n");
                 exit(1);
             };
@@ -1693,7 +1693,7 @@ def write_obf_map() -> void {
         "mode=" + obf.mode() + "\n" +
         "seed=" + obf.seed_value() as str + "\n" +
         nasm.asm_map_text();
-    if (!io.succeeded(fs.write_text(obf_map_path, h))) {
+    if (!(match (fs.write_text(obf_map_path, h)) { { value: _ } => true, { error: _ } => false })) {
         eprint("error: writing '" + obf_map_path + "' failed\n");
         exit(1);
     };
@@ -1752,7 +1752,7 @@ def web_dir_of(path: str) -> str {
 // at all, for the tests of the messages that says so.
 def web_asset(name: str) -> str? {
     let dir = web_asset_dir();
-    if (dir != "") { return io.text_option(fs.read_text(dir + "/" + name)); };
+    if (dir != "") { return (match (fs.read_text(dir + "/" + name)) { { value: v } => some(v), { error: _ } => none }); };
     if (env.get("YHOST") != none) { return none; };
     let text = nativelib.pack_entry(self_pack(), "web/" + name);
     if (text == "") { none } else { some(text) }
@@ -1772,7 +1772,7 @@ def web_node_path() -> str {
 // The current environment, as the NUL-separated strings execve takes.
 def web_environ() -> [[byte]] {
     let out: [[byte]] = [];
-    let text = io.text_option(fs.read_text("/proc/self/environ"));
+    let text = (match (fs.read_text("/proc/self/environ")) { { value: v } => some(v), { error: _ } => none });
     if (text != none) {
         let t = unwrap(text);
         let parts = split(t, "\x00");
@@ -1826,7 +1826,7 @@ def run_web_module(module: [byte], prog: [str]) -> long {
     let copied = host != "";
     if (!copied) { host = dir + "/host"; copied = web_copy_node_host(host); };
     host += "/yhost.js";
-    if (!copied || !io.succeeded(fs.write(wpath, module, 420))) {
+    if (!copied || !(match (fs.write(wpath, module, 420)) { { value: _ } => true, { error: _ } => false })) {
         eprint("ycc: writing '" + dir + "' failed\n");
         fs.remove_all(dir);
         return 1;
@@ -1982,7 +1982,7 @@ def web_template_text(cfg: [str], base: str) -> str? {
         if (own == none) { eprint("ycc: cannot find src/web/page.html to write the page\n"); };
         return own;
     };
-    let text = io.text_option(fs.read_text(p));
+    let text = (match (fs.read_text(p)) { { value: v } => some(v), { error: _ } => none });
     if (text == none) {
         eprint("ycc: cannot read the page template '" + p + "'\n");
         return none;
@@ -2015,7 +2015,7 @@ def web_mode(path: str) -> long {
 };
 
 def web_read_bytes(path: str) -> [byte]? {
-    io.bytes_option(fs.read(path))
+    (match (fs.read(path)) { { value: v } => some(v), { error: _ } => none })
 };
 
 // The names in a directory, sorted, or none.  Linux's struct linux_dirent64:
@@ -2241,10 +2241,10 @@ def web_copy_node_host(dir: str) -> bool {
     foreach (n in nativelib.web_asset_names()) {
         if (web_ext(n) == "js") {
             let text = web_asset(n);
-            ok = ok && text != none && io.succeeded(fs.write_text(dir + "/" + n, text ?? ""));
+            ok = ok && text != none && (match (fs.write_text(dir + "/" + n, text ?? "")) { { value: _ } => true, { error: _ } => false });
         };
     };
-    ok = ok && io.succeeded(fs.write_text(dir + "/package.json", "{\"type\":\"module\"}\n"));
+    ok = ok && (match (fs.write_text(dir + "/package.json", "{\"type\":\"module\"}\n")) { { value: _ } => true, { error: _ } => false });
     ok
 };
 
@@ -2274,11 +2274,11 @@ def write_web_page(dir: str, name: str, id: str, module: [byte], cfg: [str], bas
         return false;
     };
     web_clean_site(dir);
-    let ok = io.succeeded(fs.write(dir + "/" + name + ".wasm", module, 420));
+    let ok = (match (fs.write(dir + "/" + name + ".wasm", module, 420)) { { value: _ } => true, { error: _ } => false });
     let files = web_collect_files(cfg, base);
     let bundle_url = "";
     if (files.length > 0) {
-        ok = ok && io.succeeded(fs.write(dir + "/files.bin", web_bundle_bytes(files, base), 420));
+        ok = ok && (match (fs.write(dir + "/files.bin", web_bundle_bytes(files, base), 420)) { { value: _ } => true, { error: _ } => false });
         bundle_url = "files.bin";
     };
     let module_url = name + ".wasm";
@@ -2293,7 +2293,7 @@ def write_web_page(dir: str, name: str, id: str, module: [byte], cfg: [str], bas
         html = html.replace("</body>", host + "</body>");
     };
     html = web_inline_css(html);
-    ok = ok && io.succeeded(fs.write_text(dir + "/index.html", html));
+    ok = ok && (match (fs.write_text(dir + "/index.html", html)) { { value: _ } => true, { error: _ } => false });
     if (!ok) { eprint("ycc: writing the page under '" + dir + "' failed\n"); };
     ok
 };
@@ -2325,7 +2325,7 @@ def write_web_html(path: str, name: str, id: str, module: [byte], cfg: [str], ba
         html = html.replace("</body>", host + "</body>");
     };
     html = web_inline_css(html);
-    if (!io.succeeded(fs.write_text(path, html))) {
+    if (!(match (fs.write_text(path, html)) { { value: _ } => true, { error: _ } => false })) {
         eprint("ycc: writing '" + path + "' failed\n");
         return false;
     };
@@ -2348,7 +2348,7 @@ def write_web_launcher(path: str, name: str) -> bool {
         "    : await host.runFileAsync(wasm, { argv: [\"" + name + "\"].concat(args) });\n" +
         "  process.exitCode = status & 255;\n" +
         "});\n";
-    io.succeeded(fs.write_text(path, js, 493))
+    (match (fs.write_text(path, js, 493)) { { value: _ } => true, { error: _ } => false })
 };
 
 def main(cmdline: [str]) -> long {
@@ -2442,7 +2442,7 @@ def main(cmdline: [str]) -> long {
             // Y source: that is how `ycc --pack ./ycc` wraps an already-built
             // executable (which for ycc carries the std pack this driver
             // transcodes to plain). A source file cannot start with it.
-            let rb = io.text_option(fs.read_text(file));
+            let rb = (match (fs.read_text(file)) { { value: v } => some(v), { error: _ } => none });
             if (rb != none && is_elf(unwrap(rb))) {
                 let op = out;
                 if (len(op) == 0) { op = "a.out"; };
@@ -2453,7 +2453,7 @@ def main(cmdline: [str]) -> long {
                 exit(0);
             };
         };
-        if let some(src) = io.text_option(fs.read_text(file)) {
+        if let some(src) = (match (fs.read_text(file)) { { value: v } => some(v), { error: _ } => none }) {
 
             // src is str? (read_file returns none on missing file); the
             // none case exited above, so unwrap here (loud on none).
@@ -2538,7 +2538,7 @@ def main(cmdline: [str]) -> long {
                 for fi in 0..len(fids) {
                     let fid = fids[fi];
                     if (fid >= 0 && fid < len(nrorigin.files)) {
-                        let rd = io.text_option(fs.read_text(nrorigin.files[fid]));
+                        let rd = (match (fs.read_text(nrorigin.files[fid])) { { value: v } => some(v), { error: _ } => none });
                         if (rd != none) {
                             fs.write_text(nrorigin.files[fid], lint.lint_fix_text(fid, fixes, nrorigin.file, nrorigin.line, unwrap(rd)));
                         };
@@ -2570,7 +2570,7 @@ def main(cmdline: [str]) -> long {
                 } else {
                     // Checked, like the executable path below: silently
                     // exiting 0 after a failed write hid bad -o paths.
-                    wrote = io.succeeded(fs.write_text(out, rasm));
+                    wrote = (match (fs.write_text(out, rasm)) { { value: _ } => true, { error: _ } => false });
                 };
                 ph = nativelib.phase_end(dt, "write", t0, h0);
                 dt = ph.times;
@@ -2650,10 +2650,10 @@ def main(cmdline: [str]) -> long {
                             print(wt);
                             ok = true;
                         } else {
-                            ok = io.succeeded(fs.write_text(out_path, wt));
+                            ok = (match (fs.write_text(out_path, wt)) { { value: _ } => true, { error: _ } => false });
                         };
                     } else if (args.emit == "wasm") {
-                        ok = io.succeeded(fs.write(out_path, abbytes, 420));
+                        ok = (match (fs.write(out_path, abbytes, 420)) { { value: _ } => true, { error: _ } => false });
                     } else if (target_is_web()) {
                         if (web_single) {
                             ok = write_web_html(out_path, nm, nm, abbytes, web_cfg, ".");
@@ -2663,7 +2663,7 @@ def main(cmdline: [str]) -> long {
                     } else if (args.pack) {
                         ok = write_packed(from_bytes(abbytes), args.pack_method, out_path);
                     } else {
-                        ok = io.succeeded(fs.write(out_path, abbytes, 493));
+                        ok = (match (fs.write(out_path, abbytes, 493)) { { value: _ } => true, { error: _ } => false });
                     };
                     ph = nativelib.phase_end(dt, "write", t0, h0);
                     dt = ph.times;

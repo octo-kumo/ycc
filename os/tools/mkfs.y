@@ -282,7 +282,7 @@ if (len(a) < 2) {
             if (i + 2 < len(a)) { add_dev(a[i + 1], num(a[i + 2])); };
             i = i + 1;
         } else {
-            let d: [byte]? = io.bytes_option(fs.read(a[i + 1]));
+            let d: [byte]? = if let { value: v } = fs.read(a[i + 1]) { some(v) } else { none };
             if (d == none) {
                 eprint("mkfs: cannot read " + a[i + 1] + "\n");
                 failed = true;
@@ -318,6 +318,6 @@ if (len(a) < 2) {
     if (failed) {
         eprint("mkfs: failed\n");
         exit(1);
-    } else if (io.succeeded(fs.write(a[1], img))) { eprint("mkfs: " + a[1] + " written\n"); }
+    } else if (if let { value: _ } = fs.write(a[1], img) { true } else { false }) { eprint("mkfs: " + a[1] + " written\n"); }
     else { eprint("mkfs: cannot write " + a[1] + "\n"); exit(1); };
 };

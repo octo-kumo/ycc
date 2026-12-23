@@ -318,7 +318,7 @@ def fmt(src: str) -> str? {
             };
             if (t == "}") { if (depth > 0) { depth = depth - 1; } }
             if (t == ")") { if (cont > 0) { cont = cont - 1; } }
-            if (t == "]") { if (cont > 0) { cont--; } if (len(brackets) > 0) { brackets.pop(); } }
+            if (t == "]") { if (cont > 0) { cont--; } if (len(brackets) > 0) { brackets.remove(len(brackets) - 1); } }
             was_unary = false;
         } else if (s.kind == scan.K_operator) {
             // Unary only when the operator CAN be a sign AND the previous token

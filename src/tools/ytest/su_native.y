@@ -136,11 +136,11 @@ def positive_for(file: str, base: str, target_flags: [str], runner: [str]) -> vo
     let o = yt.run(c);
     fs.remove_file(bin);
     let want_ec = yt.num(yt.read(DIR + "/" + base + ".exit").trim(), 0);
-    let want = io.text_option(fs.read_text(DIR + "/" + base + ".expected"));
+    let want = (if let { value: _v } = (fs.read_text(DIR + "/" + base + ".expected")) { some(_v) } else { none });
     // A cross arch has its own answer when the program prints YCC.arch.
     if (target_flags.length >= 2 && target_flags[0] == "--target=linux"
         && target_flags[1] == "--arch=aarch64") {
-        let wa = io.text_option(fs.read_text(DIR + "/" + base + ".expected.aarch64"));
+        let wa = (if let { value: _v } = (fs.read_text(DIR + "/" + base + ".expected.aarch64")) { some(_v) } else { none });
         if (wa != none) { want = wa; };
     };
     if (base == "t10_filewrite") {

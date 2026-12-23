@@ -1,4 +1,7 @@
 // Pure slash-separated paths. No filesystem access or resolution of . and .. .
+
+export { dirname, basename, extension, stem, join };
+
 def trimmed(p: str) -> str {
     let n = len(p);
     while (n > 1 && byte_at(p, n - 1) == 47) { n -= 1; };
@@ -42,5 +45,3 @@ def join(a: str, b: str) -> str {
     }
     else { a + "/" + b }
 };
-
-export { dirname, basename, extension, stem, join };

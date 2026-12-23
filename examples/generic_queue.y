@@ -5,14 +5,14 @@ import collections;
 type Task = { name: str, priority: long };
 
 def next<T>(queue: collections.Heap<T>) -> Result<T, str> {
-    let item = collections.heap_pop<T>(queue);
+    let item = queue.pop();
     if (item == none) { return { error: "queue is empty" }; };
     { value: item! }
 };
 
-let queue = collections.heap_new<Task>(def (a: Task, b: Task) -> bool { a.priority > b.priority });
-collections.heap_push<Task>(queue, { name: "background", priority: 1 });
-collections.heap_push<Task>(queue, { name: "urgent", priority: 9 });
+let queue = new collections.Heap<Task>(def (a: Task, b: Task) -> bool { a.priority > b.priority });
+queue.push({ name: "background", priority: 1 });
+queue.push({ name: "urgent", priority: 9 });
 while (true) {
     match next<Task>(queue) {
         Ok<Task> task => println(task.value.name),

@@ -1,8 +1,9 @@
 // Number theory, search, sequences, strings and graphs.
 // Indexed graph storage is provided by the collections module.
 import collections;
+import math;
 export {
-    gcd, lcm, mulmod, powmod, isqrt, is_prime, primes, factorize, choose,
+    is_prime, primes, factorize, choose,
     partition_point, lower_bound, upper_bound, bsearch, lower_bound_str,
     dedup, rotate, prefix_sums, next_permutation, permutations, combinations,
     kth_smallest, lis, lcs, edit_distance, kmp, z_function, knapsack,
@@ -34,73 +35,9 @@ def zero_bytes(n: long) -> [byte] {
 
 // ── numbers ─────────────────────────────────────────────────────────────
 
-/** The greatest common divisor, never negative; `gcd(0, 0)` is 0. */
-def gcd(a: long, b: long) -> long {
-    let x = if (a < 0) { -a } else { a };
-    let y = if (b < 0) { -b } else { b };
-    while (y != 0) {
-        let t = x % y;
-        x = y;
-        y = t;
-    };
-    x
-};
-
-/** The least common multiple, never negative; 0 if either argument is 0. The
-result wraps if it does not fit a `long`, like `*` does. */
-def lcm(a: long, b: long) -> long {
-    if (a == 0 || b == 0) { return 0; };
-    let g = gcd(a, b);
-    let r = (a / g) * b;
-    if (r < 0) { -r } else { r }
-};
-
 // a + b mod m for 0 <= a, b < m, without ever forming a sum that overflows
 def addmod(a: long, b: long, m: long) -> long {
     if (a >= m - b) { a - (m - b) } else { a + b }
-};
-
-/** `a * b mod m` for `0 <= a, b` and `m >= 1`, exact for every `m` a `long`
-holds: a double-and-add over the bits of `b`, so no product is ever formed. */
-def mulmod(a: long, b: long, m: long) -> long {
-    let r = 0;
-    let x = a % m;
-    let y = b;
-    while (y > 0) {
-        if (y & 1 == 1) { r = addmod(r, x, m); };
-        x = addmod(x, x, m);
-        y = y >> 1;
-    };
-    r
-};
-
-/** `b ** e mod m` for `e >= 0` and `m >= 1`. */
-def powmod(b: long, e: long, m: long) -> long {
-    if (m == 1) { return 0; };
-    let r = 1;
-    let x = b % m;
-    if (x < 0) { x = x + m; };
-    let k = e;
-    while (k > 0) {
-        if (k & 1 == 1) { r = mulmod(r, x, m); };
-        x = mulmod(x, x, m);
-        k = k >> 1;
-    };
-    r
-};
-
-/** The integer square root: the largest `r` with `r * r <= n`, or -1 for a
-negative `n`. */
-def isqrt(n: long) -> long {
-    if (n < 0) { return -1; };
-    if (n < 2) { return n; };
-    let x = n / 2 + 1;
-    let y = (x + n / x) / 2;
-    while (y < x) {
-        x = y;
-        y = (x + n / x) / 2;
-    };
-    x
 };
 
 /** Whether `n` is prime. Exact for every `long`: trial division by the small
@@ -120,12 +57,12 @@ def is_prime(n: long) -> bool {
         s = s + 1;
     };
     foreach (a in bases) {
-        let x = powmod(a, d, n);
+        let x = math.pow_mod(a, d, n);
         if (x != 1 && x != n - 1) {
             let composite = true;
             let r = 1;
             while (r < s && composite) {
-                x = mulmod(x, x, n);
+                x = math.mul_mod(x, x, n);
                 if (x == n - 1) { composite = false; };
                 r = r + 1;
             };
@@ -165,10 +102,10 @@ def rho(n: long) -> long {
         let y = 2;
         let d = 1;
         while (d == 1) {
-            x = addmod(mulmod(x, x, n), c, n);
-            y = addmod(mulmod(y, y, n), c, n);
-            y = addmod(mulmod(y, y, n), c, n);
-            d = gcd(if (x > y) { x - y } else { y - x }, n);
+            x = addmod(math.mul_mod(x, x, n), c, n);
+            y = addmod(math.mul_mod(y, y, n), c, n);
+            y = addmod(math.mul_mod(y, y, n), c, n);
+            d = math.gcd(if (x > y) { x - y } else { y - x }, n);
         };
         if (d != n) { return d; };
         c = c + 1;
@@ -231,7 +168,7 @@ def choose(n: long, k: long) -> long? {
         // r = r * (n - kk + i) / i, with the division exact at every step and
         // the multiplication checked: divide the common factor out first
         let m = n - kk + i;
-        let g = gcd(r, i);
+        let g = math.gcd(r, i);
         let r1 = r / g;
         let i1 = i / g;
         let m1 = m / i1;
@@ -444,7 +381,7 @@ def kth_smallest(a: [long], k: long) -> long? {
         let y = b[mid];
         let z = b[hi];
         let pivot = if (x < y) { if (y < z) { y } else if (x < z) { z } else { x } }
-                    else { if (x < z) { x } else if (y < z) { z } else { y } };
+        else { if (x < z) { x } else if (y < z) { z } else { y } };
         let i = lo;
         let j = hi;
         while (i <= j) {
@@ -653,7 +590,7 @@ def dfs(adj: [[long]], s: long) -> [long] {
     let seen: [byte] = zero_bytes(adj.length);
     let stack: [long] = [s];
     while (stack.length > 0) {
-        let u = stack.pop();
+        let u = stack.pop()!;
         if (seen[u] == 0) {
             seen[u] = 1;
             order += u;
@@ -700,11 +637,11 @@ def toposort(adj: [[long]]) -> [long]? {
 def dijkstra_run(adj: [[long]], w: [[long]], s: long, parent: [long]) -> [long] {
     let dist: [long] = filled(adj.length, -1);
     if (s < 0 || s >= adj.length) { return dist; };
-    let h = collections.queue_new();
+    let h = new collections.Queue();
     dist[s] = 0;
-    collections.queue_push(h, 0, s);
-    while (collections.queue_len(h) > 0) {
-        let top = collections.queue_pop(h)!;
+    h.push(0, s);
+    while (h.len() > 0) {
+        let top = h.pop()!;
         let u = top.val;
         // a stale entry: a shorter way to u was found after this one was pushed
         if (top.key == dist[u]) {
@@ -715,7 +652,7 @@ def dijkstra_run(adj: [[long]], w: [[long]], s: long, parent: [long]) -> [long] 
                 if (dist[v] < 0 || nd < dist[v]) {
                     dist[v] = nd;
                     parent[v] = u;
-                    collections.queue_push(h, nd, v);
+                    h.push(nd, v);
                 };
                 i = i + 1;
             };
@@ -761,17 +698,17 @@ joined by edges (read as undirected); labels are `0, 1, 2 ...` in the order of
 each component's lowest-numbered node. */
 def components(adj: [[long]]) -> [long] {
     let n = adj.length;
-    let d = collections.dsu_new(n);
+    let d = new collections.DSU(n);
     let u = 0;
     while (u < n) {
-        foreach (v in adj[u]) { collections.dsu_union(d, u, v); };
+        foreach (v in adj[u]) { d.union(u, v); };
         u = u + 1;
     };
     let label: [long] = filled(n, -1);
     let next = 0;
     u = 0;
     while (u < n) {
-        let r = collections.dsu_find(d, u);
+        let r = d.find(u);
         if (label[r] < 0) {
             label[r] = next;
             next = next + 1;
@@ -826,10 +763,10 @@ def kruskal(n: long, edges: [[long]]) -> [[long]] {
         i = i + 1;
     };
     let order = sort_by_weight(idx, edges);
-    let d = collections.dsu_new(n);
+    let d = new collections.DSU(n);
     let out: [[long]] = [];
     foreach (k in order) {
-        if (collections.dsu_union(d, edges[k][0], edges[k][1])) { out += edges[k]; };
+        if (d.union(edges[k][0], edges[k][1])) { out += edges[k]; };
     };
     out
 };

@@ -14,8 +14,8 @@ sleep(1);
 println("awake");
 // Scratch directory: the harness gives each run its own.
 let path = "ytest_t73.bin";
-let written = io.succeeded(fs.write(path, bytes("Y!"), 420));
+let written = match fs.write(path, bytes("Y!"), 420) { { value: _ } => true, { error: _ } => false };
 println(written);
-let data = io.text_option(fs.read_text(path));
+let data = match fs.read_text(path) { { value: s } => some(s), { error: _ } => none };
 println(unwrap(data));
 fs.remove_file(path);

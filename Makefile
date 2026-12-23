@@ -6,11 +6,11 @@
 GCC     = gcc
 
 YCC_SRCS = $(wildcard src/y/*.y src/y/lsp/*.y) src/y/std/fs.y src/y/std/net.y src/y/std/struct.y \
-           src/y/std/prelude.y src/y/std/process.y src/y/std/rt.y src/y/std/str.y src/y/std/kernel.y
+           src/y/rt/prelude.y src/y/std/process.y src/y/rt/rt.y src/y/rt/str.y src/y/kernel/kernel.y
 # Nothing is embedded in the compiler: std units and the runtime assembly are
 # compiled into the pack attached to ycc, so an edit to any of them rebuilds
 # every packed binary. cycc and a bootstrap generation read them from disk.
-STD_SRCS  = $(wildcard src/y/std/*.y) src/y/std/gui.font src/y/std/tui.unicode \
+STD_SRCS  = $(wildcard src/y/std/*.y src/y/rt/*.y src/y/kernel/*.y) src/y/std/tui.unicode \
             $(wildcard src/y/std/ui/*.* src/y/std/ui/assets/*)
 ARCH_SRCS = $(wildcard src/y/arch/*.s)
 # The JavaScript host: the pack carries each file (web_asset_names), so an edit

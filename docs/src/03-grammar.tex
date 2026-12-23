@@ -85,13 +85,13 @@ target it merges the two, so one module can have a Linux body and a web
 body without an \ic{if}:
 
 \begin{lstlisting}
-// gui.y
-def open(w: long) -> bool { ... };   // the Linux body
-// gui.web.y
-def open(w: long) -> bool { ... };   // replaces it under --target=web
+// audio.y
+def available() -> bool { ... };   // the Linux body
+// audio.web.y
+def available() -> bool { ... };   // replaces it under --target=web
 \end{lstlisting}
 
-\noindent Only the current target's file is read: \ic{gui.windows.y} is
+\noindent Only the current target's file is read: \ic{audio.windows.y} is
 ignored on the web. The merge works on declarations, not text:
 
 \begin{itemize}
@@ -118,8 +118,8 @@ the file it came from, and \ic{ycc --emit=source} prints the merged text with
 \ic{// file:line} comments. A \ic{NAME.TARGET.y} with no \ic{NAME.y} is the
 error \ic{overlay NAME.TARGET.y has no base NAME.y}. Compiling the overlay
 itself, as in \ic{ycc --target=linux NAME.linux.y}, builds the merged program.
-The standard library's files take overlays too (the web build of \ic{gui} is
-\ic{gui.web.y}), and a packed compiler links a unit's variant for the current
+The standard library's files take overlays too (the web build of \ic{audio} is
+\ic{audio.web.y}), and a packed compiler links a unit's variant for the current
 target.
 
 \subsection{Packages}
@@ -574,14 +574,18 @@ operation: \ic{(text to long)!}, \ic{(s as Circle).r}.
 Section~\ref{sec:conversions} gives the allowed conversions.
 
 \paragraph{Error propagation.}
-In a function declared to return \ic{Result<U, E>}, \ic{try e} evaluates
-a \ic{Result<T, E>} once. On success it yields the \ic{value} of type
-\ic{T}; on failure it immediately returns the \ic{error} variant,
-running pending cleanups. The two success types can differ. The error
-types must agree. The check is structural: the union of
-\ic{\{ value: T \}} and \ic{\{ error: E \}} also works. Postfix
-operators bind more tightly, so write \ic{(try load()).name} to access
-a field of the success value.
+In a function declared to return \ic{Result<U, E\_out>}, \ic{try e} evaluates
+a \ic{Result<T, E\_in>} once. On success it yields the \ic{value} of type
+\ic{T}; on failure it immediately returns the \ic{error} variant, running
+pending cleanups. The two success types can differ, and \ic{E\_in} need only be
+assignable to \ic{E\_out} (for example, widening \ic{io.Error} or
+\ic{json.Error} into \ic{io.Error | json.Error}). The check is structural: the
+union of \ic{\{ value: T \}} and \ic{\{ error: E \}} also works. An expression
+or block may attach match-style error clauses with \ic{try ... catch \{ ... \}}
+to handle or map error variants inline while still running pending cleanups on
+early exit. Void-returning fallible operations use \ic{E?} (\ic{none} means
+success). Postfix operators bind more tightly, so write
+\ic{(try load()).name} to access a field of the success value.
 
 \begin{lstlisting}
 def positive(n: long) -> Result<long, str> {
@@ -591,6 +595,11 @@ def positive(n: long) -> Result<long, str> {
 def describe(n: long) -> Result<str, str> {
     let value = try positive(n);
     { value: value as str }
+}
+type LoadError = io.Error | json.Error;
+def load_cfg(path: str) -> Result<json.Val, LoadError> {
+    let text = try fs.read_text(path);
+    json.parse(text)
 }
 \end{lstlisting}
 

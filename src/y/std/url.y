@@ -1,24 +1,24 @@
 // HTTP(S) URLs. The path includes the query and excludes the fragment.
-type Url = { secure: bool, host: str, port: long, path: str };
-type Parsed = { value: Url };
-type Err = { error: str };
-type Result = Parsed | Err;
 
-def invalid(message: str) -> Result {
-    let err: Err = { error: message };
-    err
+export { Url, Error, parse, resolve, authority, origin, format };
+
+type Url = { secure: bool, host: str, port: long, path: str };
+type Error = { message: str };
+
+def invalid(message: str) -> Result<Url, Error> {
+    { error: { message: message } }
 };
 
-def authority(u: Url) -> str {
+def (u: Url) authority() -> str {
     if ((u.secure && u.port == 443) || (!u.secure && u.port == 80)) { return u.host; };
     u.host + ":" + u.port as str
 };
 
-def origin(u: Url) -> str {
-    if (u.secure) { "https://" + authority(u) } else { "http://" + authority(u) }
+def (u: Url) origin() -> str {
+    if (u.secure) { "https://" + u.authority() } else { "http://" + u.authority() }
 };
 
-def format(u: Url) -> str { origin(u) + u.path };
+def (u: Url) format() -> str { u.origin() + u.path };
 
 // Remove literal dot segments, without decoding escaped separators, changing
 // repeated slashes or applying path rules to the query.
@@ -37,7 +37,7 @@ def normalize(path: str) -> str {
 };
 
 /** Parse an HTTP(S) URL with a DNS name or IPv4 host, without userinfo. */
-def parse(text: str) -> Result {
+def parse(text: str) -> Result<Url, Error> {
     let colon = index_of(text, ":");
     if (colon < 0 || colon + 3 > len(text) || text[colon + 1:colon + 3] != "//") {
         return invalid("expected an absolute HTTP(S) URL");
@@ -77,12 +77,11 @@ def parse(text: str) -> Result {
     let path = text[start:i];
     if (path == "" || path.starts_with("?")) { path = "/" + path; };
     let u: Url = { secure: secure, host: host, port: port, path: normalize(path) };
-    let ok: Parsed = { value: u };
-    ok
+    { value: u }
 };
 
 /** Resolve a redirect or session reference against a parsed base. */
-def resolve(base: Url, ref: str) -> Result {
+def (base: Url) resolve(ref: str) -> Result<Url, Error> {
     let i = 0;
     while (i < len(ref) && ref[i] != '/' && ref[i] != '?' && ref[i] != '#') {
         if (ref[i] == ':') { return parse(ref); };
@@ -92,11 +91,10 @@ def resolve(base: Url, ref: str) -> Result {
         if (base.secure) { return parse("https:" + ref); };
         return parse("http:" + ref);
     };
-    let root = origin(base);
+    let root = base.origin();
     if (ref.starts_with("/")) { return parse(root + ref); };
     if (ref == "" || ref.starts_with("#")) {
-        let ok: Parsed = { value: base };
-        return ok;
+        return { value: base };
     };
     let path = base.path;
     let q = index_of(path, "?");
@@ -104,5 +102,3 @@ def resolve(base: Url, ref: str) -> Result {
     if (!ref.starts_with("?")) { path = path[0:last_index_of(path, "/") + 1]; };
     parse(root + path + ref)
 };
-
-export { Url, Parsed, Err, Result, parse, resolve, authority, origin, format };

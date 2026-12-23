@@ -20,18 +20,33 @@ def compile_y(*args, cwd=ROOT, check=True):
 
 
 def lifetime(work):
-    program = """def twice<T>(x: T) -> T { x + x }
+    # Owned string assignment inside a generic loop is reclaimed by own.y in constant memory
+    # even when a numeric specialization is called first.
+    owned = """def twice<T>(x: T) -> T { x + x }
 let x = "hi"
-let start = heap_used()
+let n = twice(5)
 for i in 0..COUNT { x = twice("a") }
+println(n, " ", x)
+"""
+    source = work / "generic_owned.y"
+    source.write_text(owned.replace("COUNT", "100000"))
+    result = compile_y("check", "--gc=never", "--diagnostics=json", source, check=False)
+    assert result.returncode == 0, result
+    print("owned generic loop --gc=never check exit 0")
+    # Unproved repeated allocations through a generic string specialization must still report Y103
+    # regardless of whether a numeric specialization is called before or after it.
+    unproved = """def twice<T>(x: T) -> T { x + x }
+let m: {str => str} = {}
+let start = heap_used()
+for i in 0..COUNT { m["k"] = twice("a") }
 let used = heap_used() - start
-println(n, " ", x, " ", used)
+println(len(m), " ", used)
 """
     source = work / "generic.y"
     for marker in ["let start", "println"]:
         for n in [100000, 1000000]:
-            source.write_text(program.replace("COUNT", str(n)).replace(marker, "let n = twice(5)\n" + marker))
-            result = compile_y("check", "--diagnostics=json", source, check=False)
+            source.write_text(unproved.replace("COUNT", str(n)).replace(marker, "let n = twice(5)\n" + marker))
+            result = compile_y("check", "--gc=never", "--diagnostics=json", source, check=False)
             assert result.returncode == 1 and "Y103" in result.stderr, result
             print("numeric call before", marker, n, "check exit", result.returncode, "Y103")
 

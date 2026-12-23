@@ -328,6 +328,7 @@ def declare(n: Node, top: bool) -> void {
         let e: Type = { k: K.tunk };
         if t.k == K.tarr { e = (t as TOf).of }
         if t.k == K.tmap { e = (t as TMap).key }
+        if t.k == K.tset { e = (t as TOf).of }
         var_new(f.name, e, false, false);
         declare(f.body, false);
         loops -= 1
@@ -420,7 +421,7 @@ def look_ret(e: Node) -> void {
 
 // Kinds the rewrite may leave as they are, once it has seen to their parts.
 const PLAIN = [K.kw_if, K.rectest, K.str, K.bstr, K.num, K.bignum, K.char, K.bool, K.void, K.kw_break, K.kw_continue, K.dot, K.cast, K.convert, K.narrow, K.un, K.bin, K.array,
-    K.arrrep, K.rec, K.map, K.dotassign, K.store, K.matchend, K.deref, K.typedef];
+    K.arrrep, K.rec, K.map, K.setlit, K.dotassign, K.store, K.matchend, K.deref, K.typedef];
 
 // `defer f(x)` takes its values now and runs at the end of the scope, so what
 // it does to an array is no store or removal this pass can rewrite in place.
@@ -557,8 +558,8 @@ def look_call(c: Call) -> void {
         }
         let dest = classes[a < 0 ? 0 : a];
         if a < 0 { look(d.obj) } else { seen(d.obj) }
-        if d.key in ["push", "unshift", "insert"] {}
-        else if d.key in ["pop", "shift"] || (d.key == "remove" && len(c.args) == 1) { dest.drops = true }
+        if d.key in ["push", "enq", "unshift", "insert", "peek"] {}
+        else if d.key in ["pop", "shift", "deq"] || (d.key == "remove" && len(c.args) == 1) { dest.drops = true }
         else if d.key == "remove" { dest.drops = true; dest.shared = true }
         else { dest.shared = true }
         look_all(c.args);
@@ -602,7 +603,7 @@ def inert(t0: Type, deep: long) -> bool {
     let t = types.unfold(t0);
     if scalar(t) || t.k in [K.tstr, K.tbigint, K.tnone] { return true }
     if deep > 6 { return false }
-    if t.k == K.tarr || t.k == K.topt { return inert((t as TOf).of, deep + 1) }
+    if t.k == K.tarr || t.k == K.tset || t.k == K.topt { return inert((t as TOf).of, deep + 1) }
     if t.k == K.tarrfix { return inert((t as TFix).of, deep + 1) }
     if t.k == K.tmap { return inert((t as TMap).key, deep + 1) && inert((t as TMap).of, deep + 1) }
     if t.k == K.trec { for f in (t as TRec).fields { if !inert(f.typ, deep + 1) { return false } }; return true }
@@ -633,7 +634,9 @@ def count_visits() -> void {
     fns[0].visits = 1;
     for i in 1..len(fns) { if fns[i].value { fns[i].visits = 2; todo += i } }
     while len(todo) > 0 {
-        for i in out[todo.pop()] {
+        let cur = todo[len(todo) - 1];
+        todo.remove(len(todo) - 1);
+        for i in out[cur] {
             let s = sites[i];
             let n = s.loop || fns[s.from].visits == 2 || group[s.from] == group[s.to] ? 2 : 1;
             if n > fns[s.to].visits { fns[s.to].visits = n; todo += s.to }
@@ -772,7 +775,7 @@ def drops_in(n: Node, out: Cells) -> void {
         if c.callee.k == K.dot {
             let d = c.callee as Dot;
             let a = arr_id(d.obj);
-            if a >= 0 && frees(a) && d.key in ["pop", "shift", "remove"] { out[class_cell(a)] = true }
+            if a >= 0 && frees(a) && d.key in ["pop", "shift", "deq", "remove"] { out[class_cell(a)] = true }
             let t = type_of(d.obj).k;
             if t != K.tstr && t != K.tarr && t != K.tarrfix { out[ANY] = true }
         } else if c.callee.k != K.id || id_of(c.callee) in var_ix { out[ANY] = true }
@@ -1064,7 +1067,7 @@ def gives(st: Flow, n: Node) -> void {
         node_each_child(n, (e: Node) => gives(st, e));
         if c.callee.k == K.dot {
             let d = c.callee as Dot;
-            if d.key in ["push", "unshift", "insert"] && len(c.args) > 0 && is_str(c.args[len(c.args) - 1]) { give(st, c.args[len(c.args) - 1], store_cell(d.obj)) }
+            if d.key in ["push", "enq", "unshift", "insert"] && len(c.args) > 0 && is_str(c.args[len(c.args) - 1]) { give(st, c.args[len(c.args) - 1], store_cell(d.obj)) }
             return
         }
         if id_of(c.callee) in ["push", "prepend"] && len(c.args) == 2 && is_str(c.args[1]) { give(st, c.args[1], store_cell(c.args[0])); return }
@@ -1107,7 +1110,7 @@ def stored(n: Node, f: (Node, long) -> void) -> void {
     else if n.k == K.idxassign { f((n as IdxAssign).v, store_cell((n as IdxAssign).arr)) }
     else if n.k == K.call {
         let c = n as Call;
-        if c.callee.k == K.dot && (c.callee as Dot).key in ["push", "unshift", "insert"] && len(c.args) > 0 { f(c.args[len(c.args) - 1], store_cell((c.callee as Dot).obj)) }
+        if c.callee.k == K.dot && (c.callee as Dot).key in ["push", "enq", "unshift", "insert"] && len(c.args) > 0 { f(c.args[len(c.args) - 1], store_cell((c.callee as Dot).obj)) }
         else if id_of(c.callee) in ["push", "prepend"] && len(c.args) == 2 { f(c.args[1], store_cell(c.args[0])) }
         else if fn_of(c) >= 0 {
             let g = fns[fn_of(c)].gives;
@@ -1331,7 +1334,8 @@ def kept_arr(n: Node, c: long) -> Node {
     }
     if n.k == K.block && c >= 0 && len((n as Block).stmts) > 0 {
         let b = n as Block;
-        let tail = b.stmts.pop();
+        let tail = b.stmts[len(b.stmts) - 1];
+        b.stmts.remove(len(b.stmts) - 1);
         rw_block(b, false, false, drops(tail));
         b.stmts += kept_arr(tail, c);
         return n
@@ -1414,9 +1418,11 @@ def rw(n: Node, used: bool) -> Node {
     else if k == K.array { rw_list((n as ArrLit).elems) }
     else if k == K.arrrep { (n as ArrRep).v = kept((n as ArrRep).v) }
     else if k == K.rec || k == K.map { rw_list((n as RecLit).vals) }
+    else if k == K.setlit { rw_list((n as ArrLit).elems) }
     else if k == K.dotassign { let a = n as DotAssign; a.obj = rw(a.obj, true); a.v = kept(a.v) }
     else if k == K.store { let a = n as Store; a.p = rw(a.p, true); a.v = kept(a.v) }
     else if k == K.sliceassign { let a = n as SliceAssign; a.lo = rw(a.lo, true); a.hi = rw(a.hi, true); a.v = kept(a.v) }
+    else if k == K.trycatch { let tc = n as TryCatch; tc.body = rw(tc.body, !tc.block); tc.handler = rw(tc.handler, used) }
     else if k == K.matchend { (n as Wrap).e = rw((n as Wrap).e, true) }
     else if k == K.addr || k == K.deref { (n as Wrap).e = rw((n as Wrap).e, true) }
     n
@@ -1533,7 +1539,7 @@ def rw_call(c: Call, used: bool) -> Node {
         let d = callee as Dot;
         let a = arr_id(d.obj);
         if a >= 0 && tracked(a) {
-            if d.key in ["push", "unshift", "insert"] {
+            if d.key in ["push", "enq", "unshift", "insert"] {
                 let at = len(args) - 1;
                 let out: [Node] = [];
                 let i = "";
@@ -1548,13 +1554,29 @@ def rw_call(c: Call, used: bool) -> Node {
                 }, c, out, into);
                 return done(out, into != "", mk_id(into, long_, c), c)
             }
-            if frees(a) && d.key in ["pop", "shift", "remove"] {
+            if frees(a) && d.key in ["pop", "shift", "deq", "remove"] {
                 for i in 0..len(args) { args[i] = rw(args[i], true) }
-                return used ? own_call("str$keep", [node], tstr_(), c) : mk_free(node, c)
+                if d.key == "remove" {
+                    return used ? own_call("str$keep", [node], tstr_(), c) : mk_free(node, c)
+                }
+                let opt_t: Type = { k: K.topt, of: tstr_() };
+                let nm = tmp("p");
+                let pv = mk_id(nm, opt_t, c);
+                let test = own_call("is_some", [pv], { k: K.tbool }, c);
+                let un = own_call("unwrap", [pv], tstr_(), c);
+                if used {
+                    let kept = own_call("some", [own_call("str$keep", [un], tstr_(), c)], opt_t, c);
+                    let none_n: Node = { eid: eid(opt_t), k: K.id, v: "none", line: c.line, col: c.col };
+                    let cond: Node = { eid: eid(opt_t), k: K.kw_if, cond: test, then: mk_block([kept], opt_t, c), els: mk_block([none_n], opt_t, c), has_else: true, line: c.line, col: c.col };
+                    return mk_block([mk_let(nm, opt_t, node, c), cond], opt_t, c)
+                }
+                let empty_blk = mk_block([], tvoid_(), c);
+                let cond: Node = { eid: eid(tvoid_()), k: K.kw_if, cond: test, then: mk_block([mk_free(un, c)], tvoid_(), c), els: empty_blk, has_else: false, line: c.line, col: c.col };
+                return mk_block([mk_let(nm, opt_t, node, c), cond], tvoid_(), c)
             }
         } else if a < 0 { d.obj = val(d.obj, others(args, -1)) }
         let str_ = is_str(d.obj);
-        let arr_push = strs(type_of(d.obj)) && d.key in ["push", "unshift", "insert"];
+        let arr_push = strs(type_of(d.obj)) && d.key in ["push", "enq", "unshift", "insert"];
         for i in 0..len(args) {
             // a string method only reads, but `lines` and its like may keep
             args[i] = str_ && (is_str(c) || scalar(type_of(c)) || d.key == "split") ? val(args[i], others(args, i)) : kept(args[i])
@@ -1653,7 +1675,7 @@ def own_program(checked: CheckedUnit, origin: Origin, stmts: [Node]) -> [Diag] {
     let body = top.stmts[:];
     top.stmts = body;
     rw_block(top, false, false, none_());
-    while len(stmts) > 0 { stmts.pop(); }
+    while len(stmts) > 0 { stmts.remove(len(stmts) - 1); }
     for s in top.stmts { stmts += s };
     []
 }

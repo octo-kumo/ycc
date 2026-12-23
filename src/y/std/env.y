@@ -2,21 +2,22 @@
 import io;
 import fs;
 
+export { cwd, chdir, entries, get };
+
 /** Get the current directory, without its trailing NUL. */
-def cwd() -> io.TextResult {
+def cwd() -> Result<str, io.Error> {
     let buf: [byte; 4096] = [0; 4096];
     let n = os_call("y_os_getcwd", &buf[0], len(buf));
-    if (n < 0) { return io.error("cwd", n); };
-    if (n == 0) { return io.error("cwd", io.NO_PROGRESS); };
-    let ok: io.Text = { value: from_bytes(buf[:n - 1]) };
-    ok
+    if (n < 0) { return { error: io.error("cwd", n) }; };
+    if (n == 0) { return { error: io.error("cwd", io.NO_PROGRESS) }; };
+    { value: from_bytes(buf[:n - 1]) }
 };
 
 /** Change the process-wide working directory. */
 def chdir(dir: str) -> io.Error? {
-    if (dir.contains("\x00")) { return some(io.error("chdir", io.INVALID).error); };
+    if (dir.contains("\x00")) { return some(io.error("chdir", io.INVALID)); };
     let status = os_call("y_os_chdir", dir, len(dir));
-    if (status < 0) { return some(io.error("chdir", status).error); };
+    if (status < 0) { return some(io.error("chdir", status)); };
     none
 };
 
@@ -24,7 +25,10 @@ def chdir(dir: str) -> io.Error? {
 // environment via /proc. Scratch storage belongs to the caller, not a global.
 def block() -> str? {
     if (os_call("y_os_environ", 0, 0) != -2) {
-        return io.text_option(fs.read_text("/proc/self/environ"));
+        return match fs.read_text("/proc/self/environ") {
+            { value: t } => some(t),
+            { error: _ } => none
+        };
     };
     let buf: [byte; 98400] = [0; 98400];
     let n = os_call("y_os_environ", &buf[0], len(buf));
@@ -53,5 +57,3 @@ def get(name: str) -> str? {
     };
     none
 };
-
-export { cwd, chdir, entries, get };

@@ -18,7 +18,7 @@ let not_idempotent = 0;
 
 let i = 1;                       // argv[0] is this program
 while (i < len(files)) {
-    let got = io.text_option(fs.read_text(files[i]));
+    let got = (if let { value: _v } = (fs.read_text(files[i])) { some(_v) } else { none });
     if (got != none) {
         let src = got!;
         let once = fmt.fmt(src);

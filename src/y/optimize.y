@@ -63,7 +63,7 @@ def cleanup(body: [long]) -> [long] {
         if (terminates(f)) { dead = true; };
         at += insn.IR_W;
     };
-    while (len(body) > wp) { body.pop(); };
+    while (len(body) > wp) { body.remove(len(body) - 1); };
     body
 };
 
@@ -213,7 +213,7 @@ def fuse(body: [long]) -> [long] {
             at = (if (fused == 2) { b2 } else { b3 }) + w;
         };
     };
-    while (len(body) > wp) { body.pop(); };
+    while (len(body) > wp) { body.remove(len(body) - 1); };
     body
 };
 

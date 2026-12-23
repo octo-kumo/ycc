@@ -13,6 +13,7 @@ const NATIVE_DISPATCH = [
     "un|un: Un|gen_un(st, un)",
     "addr|addr: Wrap|gen_addr(st, addr)",
     "array|array: ArrLit|gen_array(st, array)",
+    "setlit|s: ArrLit|gen_setlit(st, s)",
     "bin|bin: Bin|gen_bin(st, bin)",
     "call|call: Call|gen_call(st, call)",
     "kw_if|branch: If|gen_if(st, branch)",
@@ -32,6 +33,7 @@ const NATIVE_DISPATCH = [
     "sliceassign|assign: SliceAssign|gen_sliceassign(st, assign)",
     "dotassign|assign: DotAssign|gen_dotassign(st, assign)",
     "store|store: Store|gen_store(st, store)",
+    "trycatch|tc: TryCatch|gen_trycatch(st, tc)",
 ];
 const NATIVE_DISPATCH_OTHERWISE = "gen_special_node(st, node)";
 export { NATIVE_DISPATCH, NATIVE_DISPATCH_OTHERWISE };

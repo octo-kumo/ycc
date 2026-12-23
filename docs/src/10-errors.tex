@@ -285,7 +285,7 @@ runs on either platform. Those PEs are run on a real Windows machine rather
 than under wine, because wine is more lenient about the alignment and import
 tables a real kernel enforces; the gates (\ic{ytest pe-gate}, \ic{pe-fixtures},
 \ic{cycc-win}) are run by hand. A Windows image is a console program unless
-\ic{subsystem = "gui"} under \ic{[package]} in \ic{y.toml} makes it a GUI one, which has no console (Section~\ref{sec:builtin-gui});
+\ic{subsystem = "gui"} under \ic{[package]} in \ic{y.toml} makes it a GUI one, which has no console (Section~\ref{sec:builtin-ui});
 \ic{ycc build --target=win} keeps its objects and writes
 \ic{build/win/NAME.exe}. \ic{--target=kernel} is the third target
 (Section~\ref{sec:os}).

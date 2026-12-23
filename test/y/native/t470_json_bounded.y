@@ -2,8 +2,8 @@ import json;
 
 def show(input: str, limit: long) -> void {
     match json.parse(input, limit) {
-        json.Document doc => println(json.stringify(doc.value)),
-        json.Failure f => println(f.error.message, " ", f.error.start, " ", f.error.end)
+        { value: doc } => println(json.stringify(doc)),
+        { error: err } => println(err.message, " ", err.start, " ", err.end)
     };
 };
 

@@ -442,16 +442,12 @@ async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yweb-browser-'));
   const site = path.join(tmp, 'site');
   const profile = path.join(tmp, 'profile');
-  const guiWhy = makeSite(site, {
+  makeSite(site, {
     'w001.wasm': 'w100_console.y',
     'persist.wasm': 'w101_persist.y',
     'hidden.wasm': 'w103_pause_hidden.y',
     'app.wasm': 'w104_app.y',
-  }, {
-    'canvas.wasm': { fixture: 'w110_canvas.y', probe: 'gui.open' },
-    'input.wasm': { fixture: 'w111_input.y', probe: 'gui.open' },
-    'resize.wasm': { fixture: 'w112_resize.y', probe: 'gui.open' },
-  });
+  }, {});
   // W8's std/web is its own half of the compiler, skipped on its own too.
   const webWhy = makeSite(site, {}, {
     'web.wasm': { fixture: 'w113_fetch.y', probe: 'web.platform' },
@@ -582,102 +578,7 @@ async function main() {
     check('the feature check names the tail-call requirement',
       feature && feature.includes('lacks WebAssembly tail calls'), JSON.stringify(feature));
 
-    // 8. w110_canvas: the presented bytes reach the canvas with B and R
-    // swapped and alpha forced, and read_back hashes the same frame.
-    if (guiWhy) {
-      console.log('skip gui: ' + guiWhy);
-    } else {
-      const rgb = (p) => p.slice(0, 3).join(',');
-      writeScenario('canvas.wasm', 'canvas test', { canvas: 'fixed', zoom: '1', smooth: 'false' });
-      await cdp.navigate(base + '?ytest=1');
-      s = await cdp.waitDone(30000);
-      done = decodeOut(s);
-      let info = await cdp.canvasInfo();
-      let out = done ? done.out : '';
-      let sz = /^size ([0-9]+) ([0-9]+)$/m.exec(out);
-      let cs = /^checksum ([0-9]+)$/m.exec(out);
-      check("w110_canvas: the canvas matches the program's read_back checksum",
-        done && done.status === 0 && sz && cs && info.w === Number(sz[1]) && info.h === Number(sz[2])
-          && info.checksum === Number(cs[1]),
-        JSON.stringify({ done: done && done.status, size: sz && sz.slice(1), canvas: [info.w, info.h],
-          programSum: cs && cs[1], canvasSum: info.checksum, out: out.slice(0, 300) }));
-      check('w110_canvas: every presented pixel is opaque', info.alpha === 255, 'min alpha ' + info.alpha);
-      check('w110_canvas: red, green and blue reach the right channels',
-        rgb(info.p00) === '255,0,0' && rgb(info.pr) === '0,255,0'
-          && rgb(info.pb) === '0,0,255' && rgb(info.pbr) === '255,255,255',
-        JSON.stringify({ p00: info.p00, pr: info.pr, pb: info.pb, pbr: info.pbr }));
-      check('w110_canvas: the program reports verify_present', /^verify true$/m.test(out), out.slice(0, 200));
-
-      // Fixed mode: the backing store stays the window size and the CSS size
-      // is window * zoom, still pixelated.
-      writeScenario('canvas.wasm', 'canvas zoom', { canvas: 'fixed', zoom: '2', smooth: 'false' });
-      await cdp.navigate(base + '?ytest=1');
-      s = await cdp.waitDone(30000);
-      done = decodeOut(s);
-      info = await cdp.canvasInfo();
-      out = done ? done.out : '';
-      cs = /^checksum ([0-9]+)$/m.exec(out);
-      check('w110_canvas: fixed zoom scales the CSS size',
-        done && done.status === 0 && info.w === 96 && info.h === 64
-          && Math.round(info.cssW) === 192 && Math.round(info.cssH) === 128
-          && info.rendering === 'pixelated' && cs && info.checksum === Number(cs[1]),
-        JSON.stringify({ canvas: [info.w, info.h], css: [info.cssW, info.cssH], rendering: info.rendering }));
-
-      // Fit mode: the backing store is the stage over the zoom, and smooth
-      // replaces pixelated scaling.
-      writeScenario('canvas.wasm', 'canvas fit', { canvas: 'fit', zoom: '1', smooth: 'true' });
-      await cdp.navigate(base + '?ytest=1');
-      s = await cdp.waitDone(30000);
-      done = decodeOut(s);
-      info = await cdp.canvasInfo();
-      out = done ? done.out : '';
-      sz = /^size ([0-9]+) ([0-9]+)$/m.exec(out);
-      cs = /^checksum ([0-9]+)$/m.exec(out);
-      check('w110_canvas: fit mode sizes the canvas from the stage',
-        done && done.status === 0 && sz && info.w === Number(sz[1]) && info.h === Number(sz[2])
-          && Math.abs(info.cssW - info.stageW) <= 2 && Math.abs(info.cssH - info.stageH) <= 2
-          && info.rendering === 'auto' && cs && info.checksum === Number(cs[1]),
-        JSON.stringify({ canvas: [info.w, info.h], stage: [info.stageW, info.stageH],
-          css: [info.cssW, info.cssH], rendering: info.rendering, size: sz && sz.slice(1),
-          programSum: cs && cs[1], canvasSum: info.checksum, out: out.slice(0, 200) }));
-
-      // 9. w111_input: the same scripted input as test/gui/x11_input.y.
-      writeScenario('input.wasm', 'input test', { canvas: 'fixed', zoom: '1', smooth: 'false' });
-      await cdp.navigate(base + '?ytest=1');
-      s = await cdp.waitPanel('ready', 15000);
-      check('w111_input: the program opened its canvas window', s.panel.includes('ready'),
-        JSON.stringify(s.panel.slice(0, 160)));
-      const flags = await cdp.dispatchInput();
-      s = await cdp.waitDone(30000);
-      done = decodeOut(s);
-      const golden = fs.readFileSync(path.join(FIXTURES, 'w111_input.expected'), 'utf8');
-      check('w111_input: synthetic events match the native golden',
-        done && done.status === 0 && done.out === golden,
-        JSON.stringify({ status: done && done.status, got: done && done.out.slice(0, 400),
-          want: golden.slice(0, 400), flags }));
-      check('w111_input: the preventDefault list and the context menu',
-        flags && !flags.arrow && !flags.ctrlC && !flags.backspace && !flags.space
-          && !flags.tab && !flags.f1 && flags.plainA && flags.contextMenu === false,
-        JSON.stringify(flags));
-
-      // 10. fit mode's ResizeObserver: the stage changes size, the program
-      // gets a Resize event with the new client size.
-      writeScenario('resize.wasm', 'resize test', { canvas: 'fit', zoom: '1', smooth: 'false' });
-      await cdp.navigate(base + '?ytest=1');
-      s = await cdp.waitPanel('size ', 15000);
-      await cdp.eval('(function(){var s=document.getElementById("stage");' +
-        's.style.flex="0 0 240px";s.style.height="240px";return s.clientHeight;})()');
-      s = await cdp.waitDone(30000);
-      done = decodeOut(s);
-      info = await cdp.canvasInfo();
-      out = done ? done.out : '';
-      const rz = /^resize ([0-9]+) ([0-9]+)$/m.exec(out);
-      check('w112_resize: fit mode delivers Resize',
-        done && done.status === 0 && rz && info.w === Number(rz[1]) && info.h === Number(rz[2])
-          && out.includes('final ' + rz[1] + ' ' + rz[2]),
-        JSON.stringify({ done: done && done.status, resize: rz && rz.slice(1), canvas: [info.w, info.h],
-          out: out.slice(0, 300), state: s.state, banner: s.banner, panel: s.panel.slice(0, 200) }));
-    }
+    // 8. w110_canvas, w111_input and w112_resize tested the retired std.gui module.
 
     // 11. w112_audio: the AudioContext, the worklet's consumed-frame
     // reports, non-silent samples, the gesture hook and muting

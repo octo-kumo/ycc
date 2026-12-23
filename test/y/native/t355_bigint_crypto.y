@@ -1,13 +1,15 @@
 import bigint;
 
-def number(result: bigint.IntegerResult) -> bigint {
-    let ok = result as bigint.Integer;
-    ok.value
+def number(result: Result<bigint, bigint.Error>) -> bigint {
+    if let { value: v } = result { return v; };
+    exit(1);
+    0n
 };
 
 def prime(n: bigint) -> bool {
-    let ok = bigint.is_prime(n) as bigint.Primality;
-    ok.value
+    if let { value: v } = bigint.is_prime(n) { return v; };
+    exit(1);
+    false
 };
 
 println(prime(97n));
@@ -24,6 +26,6 @@ println(number(bigint.next_prime(97n)));
 let narrow = number(bigint.random_prime_bits(9));
 println(narrow >= 256n && narrow < 512n && prime(narrow));
 match bigint.pow_mod(2n, 1n, 0n) {
-    bigint.Failure f => println(f.error.code < 0),
-    bigint.Integer v => println(v.value)
+    { error: f } => println(f.code < 0),
+    { value: v } => println(v)
 };

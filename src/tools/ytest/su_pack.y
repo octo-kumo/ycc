@@ -200,7 +200,7 @@ def errors_case() {
 
 // `name number` lines of the size file, comments skipped.
 def ratchet_get(name: str) -> long {
-    let t = io.text_option(fs.read_text(SIZES));
+    let t = (if let { value: _v } = (fs.read_text(SIZES)) { some(_v) } else { none });
     if (t == none) { return -1; };
     let out = -1;
     foreach (l in yt.lines(unwrap(t))) {
@@ -268,7 +268,7 @@ def encoder_case() {
             for i in (b.length - 16)..(b.length - 8) { n = n * 10 + (b[i] - 48); };
             let body = b[b.length - 16 - n:b.length - 16];
             let data = body[5:body.length];
-            let got = if (m == "store") { some(data) } else { zlib.inflate(data, 4000000) };
+            let got = if (m == "store") { some(data) } else { if let { value: _v } = zlib.inflate(data, 4000000) { some(_v) } else { none } };
             let same = got != none && len(unwrap(got)) == payload.length;
             if (same) {
                 let u = unwrap(got);
