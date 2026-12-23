@@ -46,8 +46,6 @@ const STR_FIRST = 256;
 // length is reporting a resource the wasm heap should not be asked for.
 const BODY_MAX = 134217728;
 
-def cstr(s: str) -> [byte] { struct.cstr(s) };
-def zeros(n: long) -> [byte] { struct.zeros(n) };
 
 // The caller's argument block as a fresh array, so appending (buf, cap) never
 // writes through the caller's array.
@@ -71,7 +69,7 @@ def platform() -> str {
 
 /** The handle of host function 'name': positive, or 0 when there is none. */
 def sym(name: str) -> long {
-    let b = cstr(name);
+    let b = struct.cstr(name);
     os_call("y_os_host_sym", &b[0], b.length - 1)
 };
 
@@ -94,7 +92,7 @@ loop that allocates a buffer would make the call unprovable from a checked
 def call_str(h: long, args: [long]) -> str? {
     if (h <= 0) { return none; };
     let a = args_of(args);
-    let buf: [byte] = zeros(STR_FIRST);
+    let buf: [byte] = struct.zeros(STR_FIRST);
     a += ptr_addr(&buf[0]);
     a += STR_FIRST;
     let r = os_call("y_os_host_call", h, &a[0], a.length);
@@ -107,7 +105,7 @@ def call_str(h: long, args: [long]) -> str? {
     // parameter), not a length
     if (need <= STR_FIRST || need > STR_MAX) { return none; };
     let a2 = args_of(args);
-    let buf2: [byte] = zeros(need);
+    let buf2: [byte] = struct.zeros(need);
     a2 += ptr_addr(&buf2[0]);
     a2 += need;
     let r2 = os_call("y_os_host_call", h, &a2[0], a2.length);
@@ -120,7 +118,7 @@ string; none off the web or when the script throws. */
 def eval(js: str) -> str? {
     let h = sym("web.eval");
     if (h == 0) { return none; };
-    let b = cstr(js);
+    let b = struct.cstr(js);
     call_str(h, [ptr_addr(&b[0]), b.length - 1])
 };
 
@@ -130,7 +128,7 @@ holds. Nothing off the web. */
 def log(s: str) -> void {
     let h = sym("web.log");
     if (h == 0) { return; };
-    let b = cstr(s);
+    let b = struct.cstr(s);
     let a: [long] = [ptr_addr(&b[0]), b.length - 1];
     os_call("y_os_host_call", h, &a[0], 2);
 };
@@ -140,7 +138,7 @@ the host has no query string (Node). */
 def param(name: str) -> str? {
     let h = sym("web.param");
     if (h == 0) { return none; };
-    let b = cstr(name);
+    let b = struct.cstr(name);
     call_str(h, [ptr_addr(&b[0]), b.length - 1])
 };
 
@@ -149,7 +147,7 @@ browser refused the popup. */
 def open_url(url: str) -> bool {
     let h = sym("web.open_url");
     if (h == 0) { return false; };
-    let b = cstr(url);
+    let b = struct.cstr(url);
     let a: [long] = [ptr_addr(&b[0]), b.length - 1];
     os_call("y_os_host_call", h, &a[0], 2) > 0
 };
@@ -165,7 +163,7 @@ def fetch_body(id: long) -> [byte]? {
     if (rh == 0) { return none; };
     let cap = n;
     if (cap == 0) { cap = 1; };
-    let buf: [byte] = zeros(cap);
+    let buf: [byte] = struct.zeros(cap);
     let ra: [long] = [id, ptr_addr(&buf[0]), cap];
     if (os_call("y_os_host_call", rh, &ra[0], 3) != n) { return none; };
     some(buf[0:n])
@@ -177,7 +175,7 @@ host's fetch settles. */
 def fetch(url: str) -> [byte]? {
     let h = sym("web.fetch");
     if (h == 0) { return none; };
-    let b = cstr(url);
+    let b = struct.cstr(url);
     let a: [long] = [ptr_addr(&b[0]), b.length - 1];
     let id = os_call("y_os_host_call", h, &a[0], 2);
     if (id <= 0) { return none; };

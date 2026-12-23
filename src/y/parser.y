@@ -1519,23 +1519,25 @@ def parse_type_record(toks: [Tok], p: long, closer: str = "") -> PType {
             if (is_punct(toks, pos, end)) {
                 break;
             } else {
-                if (closer == "" && len(fields) == 0) {
+                if (closer != ")" && len(fields) == 0) {
                     if (is_name_tok(toks, pos) && is_op(toks, pos + 1, "=>")) {
                         let kt = parse_type_name(toks, pos, false).node;
                         let vt = parse_type_node(toks, pos + 2);
                         let mc = tclose_res(toks, vt.pos, "}", { k: K.tmap, key: kt, of: vt.node });
-                        return parse_type_tail(toks, mc.pos, mc.node);
+                        return if (closer == "") { parse_type_tail(toks, mc.pos, mc.node) } else { mc };
                     };
-                    let is_rec_field = is_name_tok(toks, pos) && (is_punct(toks, pos + 1, ":") || (is_op(toks, pos + 1, "?") && is_punct(toks, pos + 2, ":")));
-                    if (!is_rec_field) {
-                        let et = parse_type_node(toks, pos);
-                        if (is_op(toks, et.pos, "=>")) {
-                            let vt = parse_type_node(toks, et.pos + 1);
-                            let mc = tclose_res(toks, vt.pos, "}", { k: K.tmap, key: et.node, of: vt.node });
-                            return parse_type_tail(toks, mc.pos, mc.node);
+                    if (closer == "") {
+                        let is_rec_field = is_name_tok(toks, pos) && (is_punct(toks, pos + 1, ":") || (is_op(toks, pos + 1, "?") && is_punct(toks, pos + 2, ":")));
+                        if (!is_rec_field) {
+                            let et = parse_type_node(toks, pos);
+                            if (is_op(toks, et.pos, "=>")) {
+                                let vt = parse_type_node(toks, et.pos + 1);
+                                let mc = tclose_res(toks, vt.pos, "}", { k: K.tmap, key: et.node, of: vt.node });
+                                return parse_type_tail(toks, mc.pos, mc.node);
+                            };
+                            let sc = tclose_res(toks, et.pos, "}", { k: K.tset, of: et.node });
+                            return parse_type_tail(toks, sc.pos, sc.node);
                         };
-                        let sc = tclose_res(toks, et.pos, "}", { k: K.tset, of: et.node });
-                        return parse_type_tail(toks, sc.pos, sc.node);
                     };
                 };
                 let fname = tv(toks, pos);

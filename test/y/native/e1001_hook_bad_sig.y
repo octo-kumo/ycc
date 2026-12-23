@@ -1,4 +1,4 @@
-// expect-error: must return an option
+// expect-error: 'next()' on { i: long } must return an option 'T?', got long
 type Bad = { n: long };
 type BadIt = { i: long };
 def (b: Bad) iter() -> BadIt { { i: 0 } }

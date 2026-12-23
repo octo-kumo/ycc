@@ -30,6 +30,7 @@
 
 import fx;
 import { isqrt } from std.math;
+import color;
 import tui;
 
 // ───────────────────────────────────────────────────────────────── scale ────
@@ -272,7 +273,7 @@ def plane_t(ox: long, oy: long, oz: long,
 // lum(c) -- BT.601 luma of a packed colour, 0..255.  The weights sum to 256, so
 // the shift is exact at full white.
 def lum(c: long) -> long {
-    (tui.r_of(c) * 77 + tui.g_of(c) * 151 + tui.b_of(c) * 28) >> 8
+    (color.red(c) * 77 + color.green(c) * 151 + color.blue(c) * 28) >> 8
 };
 
 // diffuse_level(nx, ny, nz) -- how lit a surface with this unit normal is,
@@ -334,16 +335,16 @@ def sky(dx: long, dy: long, dz: long) -> long {
     let t = (dy >> 9) + 128;
     if (t < 0) { t = 0; };
     if (t > 255) { t = 255; };
-    let col = tui.lerp_rgb(SKYH, SKYZ, t);
+    let col = color.lerp(SKYH, SKYZ, t * 100 / 255);
     let g = (dx * LNX + dy * LNY + dz * LNZ) >> 16;
     if (g > 0) {
         // g^8, so the sun is a small disc rather than half the sky
         let g2 = (g * g) >> 16;
         let g4 = (g2 * g2) >> 16;
         let g8 = (g4 * g4) >> 16;
-        let r = tui.r_of(col) + ((SPMAX * g8) >> 16);
-        let gg = tui.g_of(col) + ((SPMAX * g8) >> 16);
-        let b = tui.b_of(col) + ((SPMAX * g8) >> 16);
+        let r = color.red(col) + ((SPMAX * g8) >> 16);
+        let gg = color.green(col) + ((SPMAX * g8) >> 16);
+        let b = color.blue(col) + ((SPMAX * g8) >> 16);
         col = tui.rgb(r, gg, b);
     };
     col
@@ -375,7 +376,7 @@ def object_rgb(obj: long, hx: long, hy: long, hz: long) -> long {
         let t = (((hy + 65536) * 255) / 327680) ;
         if (t < 0) { t = 0; };
         if (t > 255) { t = 255; };
-        tui.lerp_rgb(POBJ[OBJ_WALL], WALLHI, t)
+        color.lerp(POBJ[OBJ_WALL], WALLHI, t * 100 / 255)
     } else {
         POBJ[obj]
     }
@@ -390,9 +391,9 @@ def shade_local(obj: long, hx: long, hy: long, hz: long,
     let base = object_rgb(obj, hx, hy, hz);
     let lv = diffuse_level(nx, ny, nz);
     let sp = specular_level(nx, ny, nz, dx, dy, dz) * SPMAX / 255;
-    let r = tui.r_of(base) * lv / 255 + sp;
-    let g = tui.g_of(base) * lv / 255 + sp;
-    let b = tui.b_of(base) * lv / 255 + sp;
+    let r = color.red(base) * lv / 255 + sp;
+    let g = color.green(base) * lv / 255 + sp;
+    let b = color.blue(base) * lv / 255 + sp;
     tui.rgb(r, g, b)
 };
 
@@ -416,16 +417,16 @@ def fog(col: long, t: long, dx: long, dy: long, dz: long) -> long {
     let f = ((t - FOG0) * 255) / (FOG1 - FOG0);
     if (f < 0) { f = 0; };
     if (f > 255) { f = 255; };
-    tui.lerp_rgb(col, sky(dx, dy, dz), f)
+    color.lerp(col, sky(dx, dy, dz), f * 100 / 255)
 };
 
 // mix(a, b, k) -- a*k/255 + b*(255-k)/255.  The reflectivity blend, so a part
 // mirror is a part mirror rather than a binary one.
 def mix(a: long, b: long, k: long) -> long {
     let ia = 255 - k;
-    tui.rgb((tui.r_of(a) * k + tui.r_of(b) * ia) / 255,
-           (tui.g_of(a) * k + tui.g_of(b) * ia) / 255,
-           (tui.b_of(a) * k + tui.b_of(b) * ia) / 255)
+    tui.rgb((color.red(a) * k + color.red(b) * ia) / 255,
+           (color.green(a) * k + color.green(b) * ia) / 255,
+           (color.blue(a) * k + color.blue(b) * ia) / 255)
 };
 
 // reflect(dx, dy, dz, nx, ny, nz) -- d - 2(d.n)n, the mirror formula for a unit
@@ -597,9 +598,9 @@ def trace(ox: long, oy: long, oz: long,
 // set of hand-picked values, so a new look is one line and the geometry is
 // never touched.  The table is built once per palette change, never per pixel.
 def tintc(c: long, p: long) -> long {
-    let r = tui.r_of(c);
-    let g = tui.g_of(c);
-    let b = tui.b_of(c);
+    let r = color.red(c);
+    let g = color.green(c);
+    let b = color.blue(c);
     if (p == 1) {
         let nb = (b * 4) / 3;
         if (nb > 255) { nb = 255; };

@@ -1,3 +1,4 @@
+import color;
 import tui;
 // fb_test.y — the acceptance suite for std tui's surface half
 //
@@ -171,9 +172,9 @@ ok(has3, "the 3-byte half block reaches the stream as e2 96 88", "not found");
 // Colour packing round-trips.
 println("-- colour --");
 let c = tui.rgb(12, 34, 56);
-eq(tui.r_of(c), 12, "r_of");
-eq(tui.g_of(c), 34, "g_of");
-eq(tui.b_of(c), 56, "b_of");
+eq(color.red(c), 12, "color.red");
+eq(color.green(c), 34, "color.green");
+eq(color.blue(c), 56, "color.blue");
 eq(tui.rgb(0, 0, 0), 0xff000000, "black is 0xff000000");
 
 // ---------------------------------------------------------------- 5

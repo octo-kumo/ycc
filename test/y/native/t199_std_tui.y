@@ -6,6 +6,7 @@
 // draw path is a pure function of the surface plus the previous frame, so a
 // headless test can check the bytes a terminal would have received.
 import fs;
+import std.color;
 import tui from "../../../src/y/std/tui.y";
 import test from "../../../src/y/std/test.y";
 
@@ -119,22 +120,22 @@ def main() -> long {
 
     // ─────────────────────────────────────────── colour is one integer
     test.group("colour is one integer");
-    test.ck_eq("rgb packs the channels", tui.g_of(tui.rgb(10, 20, 30)), 20);
-    test.ck_eq("r_of reads the red back", tui.r_of(tui.rgb(10, 20, 30)), 10);
-    test.ck_eq("b_of reads the blue back", tui.b_of(tui.rgb(10, 20, 30)), 30);
-    test.ck_eq("grey is r=g=b", tui.g_of(tui.grey(77)), 77);
+    test.ck_eq("rgb packs the channels", color.green(tui.rgb(10, 20, 30)), 20);
+    test.ck_eq("color.red reads the red back", color.red(tui.rgb(10, 20, 30)), 10);
+    test.ck_eq("color.blue reads the blue back", color.blue(tui.rgb(10, 20, 30)), 30);
+    test.ck_eq("grey is r=g=b", color.green(tui.grey(77)), 77);
     test.ck_eq("clamp255 holds 300", tui.clamp255(300), 255);
     test.ck_eq("clamp255 holds -5", tui.clamp255(-5), 0);
     test.ck_eq("clamp255 passes 128", tui.clamp255(128), 128);
-    // t is 0..255, so the ends are 0 and 255 and a clamp applies
+    // t is 0..100 for color.lerp, clamped at both ends
     test.ck_eq("lerp at 0 is the first end",
-        tui.lerp_rgb(tui.rgb(1, 1, 1), tui.rgb(9, 9, 9), 0), tui.rgb(1, 1, 1));
+        color.lerp(tui.rgb(1, 1, 1), tui.rgb(9, 9, 9), 0), tui.rgb(1, 1, 1));
     test.ck_eq("lerp at 255 is the second",
-        tui.lerp_rgb(tui.rgb(1, 1, 1), tui.rgb(9, 9, 9), 255), tui.rgb(9, 9, 9));
+        color.lerp(tui.rgb(1, 1, 1), tui.rgb(9, 9, 9), 100), tui.rgb(9, 9, 9));
     test.ck_eq("lerp past 255 is clamped, not a wrap",
-        tui.lerp_rgb(tui.rgb(1, 1, 1), tui.rgb(9, 9, 9), 999), tui.rgb(9, 9, 9));
+        color.lerp(tui.rgb(1, 1, 1), tui.rgb(9, 9, 9), 999), tui.rgb(9, 9, 9));
     test.ck_eq("lerp at the midpoint of 0..200",
-        tui.r_of(tui.lerp_rgb(tui.rgb(0, 0, 0), tui.rgb(200, 0, 0), 128)), 100);
+        color.red(color.lerp(tui.rgb(0, 0, 0), tui.rgb(200, 0, 0), 50)), 100);
 
     // ─────────────────────────────────────────── runs and boxes
     test.group("runs and boxes");

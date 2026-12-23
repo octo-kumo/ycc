@@ -34,7 +34,8 @@ let et = web.eval("throw new Error('no')");
 print("evalthrow " + (if (et == none) { "none" } else { "some" }) + "\n");
 
 web.log("log line");
-let f = web.fetch("file://" + io.text_option(env.cwd())! + "/test/web/w040_data.txt");
+let cwd = (if let { value: _v } = env.cwd() { some(_v) } else { none })!;
+let f = web.fetch("file://" + cwd + "/test/web/w040_data.txt");
 print("file " + (if (f == none) { "none" } else { from_bytes(f!) }));
 let r = web.fetch("test/web/w040_data.txt");
 print("relative " + (if (r == none) { "none" } else { from_bytes(r!) }));

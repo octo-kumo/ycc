@@ -17,7 +17,10 @@ let quit = false;
 let drops = 0;
 
 def send(fd: net.Socket, text: str) -> bool {
-    io.succeeded(io.write_all(net.writer(fd), bytes(text)))
+    match fd.writer().write_all(bytes(text)) {
+        { value: _ } => true,
+        { error: _ } => false
+    }
 };
 
 def reply(fd: net.Socket, status: str, extra: str, body: str) -> bool {
@@ -145,11 +148,11 @@ def serve(fd: net.Socket) {
 };
 
 let listener = net.listen(port, 8);
-if let io.Err err = listener { println(err.error); exit(2); };
-let lfd = listener as net.Connected;
+if let { error: err } = listener { println(err); exit(2); };
+let lfd = (listener as { value: net.Socket }).value;
 print("ready\n");
 while (!quit) {
-    let conn = net.accept(lfd.value) as net.Connected;
-    serve(conn.value);
+    let conn = (lfd.accept() as { value: net.Socket }).value;
+    serve(conn);
 };
-net.close(lfd.value);
+lfd.close();

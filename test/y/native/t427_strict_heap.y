@@ -78,7 +78,7 @@ for i in 0..2 { println(find(["p" + i as str], "p0") != none); }
 let re_res = regex.compile("[0-9]+");
 if let { error: _ } = re_res { exit(1); };
 let re = (re_res as { value: regex.Re }).value;
-for i in 0..2 { println(regex.search(re, "ab 12") != none); } // expect-warning: heap: the call to 'regex.search' repeats in a loop, and nothing frees it
+for i in 0..2 { println(regex.search(re, "ab 12") != none); } // expect-warning: heap: the call to 'search' repeats in a loop, and nothing frees it
 
 // In a def that repeats: why it does.
 def fact(n: long) -> [long] {

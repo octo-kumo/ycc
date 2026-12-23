@@ -9,8 +9,11 @@ let requests = 0;
 def handler(peer: net.Socket) -> bool {
     requests += 1;
     if (requests >= limit) { return false; };
-    if let io.Err _ = io.read_exact(net.reader(peer), 4) { return false; };
-    io.succeeded(io.write_all(net.writer(peer), bytes("tcp-ok")))
+    if let { error: _ } = peer.reader().read_exact(4) { return false; };
+    match peer.writer().write_all(bytes("tcp-ok")) {
+        { value: _ } => true,
+        { error: _ } => false
+    }
 };
 
 if let some(err) = net.serve(port, handler) {

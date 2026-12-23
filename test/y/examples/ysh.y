@@ -48,8 +48,8 @@ def run_command(cmd: process.Command) -> long {
     let code = 127;
     region {
         match process.run(cmd) {
-            process.Exited done => {
-                code = if (done.value.signal == 0) { done.value.code } else { 128 + done.value.signal };
+            { value: done } => {
+                code = if (done.signal == 0) { done.code } else { 128 + done.signal };
             },
             _ => {}
         };

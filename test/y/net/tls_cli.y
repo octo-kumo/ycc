@@ -5,20 +5,19 @@ import io;
 import fs;
 
 let port = (argv()[1] to long)!;
-let pem = fs.read_text(argv()[2]) as io.Text;
+let pem = (fs.read_text(argv()[2]) as { value: str }).value;
 let host = argv()[3];
-let result = tls.connect(host, port, { anchors: pem.value, alpn: "http/1.1", timeout: 10 });
-if let io.Err err = result {
-    println("ERROR ", err.error.operation);
+let result = tls.connect(host, port, { anchors: pem, alpn: "http/1.1", timeout: 10 });
+if let { error: err } = result {
+    println("ERROR ", err.operation);
 } else {
-    let ok = result as tls.Connected;
-    let c = ok.value;
-    let src = tls.reader(c);
-    let sent = io.write_all(tls.writer(c), bytes("GET / HTTP/1.0\r\n\r\n"));
+    let c = (result as { value: tls.Conn }).value;
+    let src = c.reader();
+    let sent = c.writer().write_all(bytes("GET / HTTP/1.0\r\n\r\n"));
     let buf: [byte] = [0; 67];
     let total = 0;
     let first = "";
-    if (io.succeeded(sent)) {
+    if let { value: _ } = sent {
         while (true) {
             let n = src.read(buf, 1, 65);
             if (n <= 0) { break; };
@@ -26,7 +25,7 @@ if let io.Err err = result {
             total += n;
         };
     };
-    let closed = tls.close(c);
+    let closed = c.close();
     let problem = tls.failure(c);
     if (problem == none) { problem = closed; };
     let why = if (problem != none) { problem!.operation } else { "" };

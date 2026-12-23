@@ -387,7 +387,6 @@ def hkdf_expand(h: Hash, prk: [byte], info: [byte], n: long) -> [byte] {
 
 // ── ChaCha20 and Poly1305 (RFC 8439) ─────────────────────────────────────
 
-def le32(b: [byte], i: long) -> long { struct.le32(b, i) };
 
 def rotl32(x: long, n: long) -> long { ((x << n) | (x >>> (32 - n))) & 0xffffffff };
 
@@ -414,13 +413,13 @@ def chacha20_block(key: [byte], counter: long, nonce: [byte]) -> [byte] {
     s[3] = 0x6b206574;
     let i = 0;
     while (i < 8) {
-        s[4 + i] = le32(key, 4 * i);
+        s[4 + i] = struct.le32(key, 4 * i);
         i = i + 1;
     };
     s[12] = counter & 0xffffffff;
-    s[13] = le32(nonce, 0);
-    s[14] = le32(nonce, 4);
-    s[15] = le32(nonce, 8);
+    s[13] = struct.le32(nonce, 0);
+    s[14] = struct.le32(nonce, 4);
+    s[15] = struct.le32(nonce, 8);
     let x: [long; 16] = [0; 16];
     i = 0;
     while (i < 16) {
@@ -485,11 +484,11 @@ def poly1305(key: [byte], msg: [byte]) -> Result<[byte], Error> {
 
 def poly_tag(key: [byte], msg: [byte]) -> [byte] {
     let m26 = 0x3ffffff;
-    let r0 = le32(key, 0) & 0x3ffffff;
-    let r1 = (le32(key, 3) >> 2) & 0x3ffff03;
-    let r2 = (le32(key, 6) >> 4) & 0x3ffc0ff;
-    let r3 = (le32(key, 9) >> 6) & 0x3f03fff;
-    let r4 = (le32(key, 12) >> 8) & 0x00fffff;
+    let r0 = struct.le32(key, 0) & 0x3ffffff;
+    let r1 = (struct.le32(key, 3) >> 2) & 0x3ffff03;
+    let r2 = (struct.le32(key, 6) >> 4) & 0x3ffc0ff;
+    let r3 = (struct.le32(key, 9) >> 6) & 0x3f03fff;
+    let r4 = (struct.le32(key, 12) >> 8) & 0x00fffff;
     let s1 = r1 * 5;
     let s2 = r2 * 5;
     let s3 = r3 * 5;
@@ -515,11 +514,11 @@ def poly_tag(key: [byte], msg: [byte]) -> [byte] {
             i = i + 1;
         };
         blk[n] = 1;
-        h0 = h0 + (le32(blk, 0) & m26);
-        h1 = h1 + ((le32(blk, 3) >> 2) & m26);
-        h2 = h2 + ((le32(blk, 6) >> 4) & m26);
-        h3 = h3 + ((le32(blk, 9) >> 6) & m26);
-        h4 = h4 + ((le32(blk, 12) >> 8) | (blk[16] << 24));
+        h0 = h0 + (struct.le32(blk, 0) & m26);
+        h1 = h1 + ((struct.le32(blk, 3) >> 2) & m26);
+        h2 = h2 + ((struct.le32(blk, 6) >> 4) & m26);
+        h3 = h3 + ((struct.le32(blk, 9) >> 6) & m26);
+        h4 = h4 + ((struct.le32(blk, 12) >> 8) | (blk[16] << 24));
         let d0 = h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1;
         let d1 = h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2;
         let d2 = h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3;
@@ -585,14 +584,14 @@ def poly_tag(key: [byte], msg: [byte]) -> [byte] {
     let w1 = ((h1 >> 6) | (h2 << 20)) & 0xffffffff;
     let w2 = ((h2 >> 12) | (h3 << 14)) & 0xffffffff;
     let w3 = ((h3 >> 18) | (h4 << 8)) & 0xffffffff;
-    let f = w0 + le32(key, 16);
+    let f = w0 + struct.le32(key, 16);
     let out: [byte] = [];
     out += le_bytes(f, 4);
-    f = w1 + le32(key, 20) + (f >> 32);
+    f = w1 + struct.le32(key, 20) + (f >> 32);
     out += le_bytes(f, 4);
-    f = w2 + le32(key, 24) + (f >> 32);
+    f = w2 + struct.le32(key, 24) + (f >> 32);
     out += le_bytes(f, 4);
-    f = w3 + le32(key, 28) + (f >> 32);
+    f = w3 + struct.le32(key, 28) + (f >> 32);
     out += le_bytes(f, 4);
     out
 };

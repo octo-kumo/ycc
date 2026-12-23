@@ -210,7 +210,7 @@
       "patterns": [
         {
           "name": "keyword.control.flow.y",
-          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|defer|try|match|distinct|enum|readonly|noalloc|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|packed|bits|as|to|is|convert)\\b"
+          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|defer|try|match|distinct|enum|readonly|noalloc|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|packed|bits|as|to|is|convert|new|catch)\\b"
         },
         {
           "name": "keyword.control.region.y",

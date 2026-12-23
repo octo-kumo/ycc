@@ -18,14 +18,14 @@ type Entry = { key: long, val: long };
 def new Queue() { { keys: [], vals: [] } };
 
 /** Number of pairs in the queue. */
-def (q: Queue) len() -> long { len(q.keys) };
+def (q: Queue) len() -> long { q.keys.length };
 
 /** True when the queue has no entries. */
-def (q: Queue) is_empty() -> bool { len(q.keys) == 0 };
+def (q: Queue) is_empty() -> bool { q.keys.length == 0 };
 
 /** Insert a pair in O(log n). */
 def (q: Queue) push(key: long, val: long) -> void {
-    let i = len(q.keys);
+    let i = q.keys.length;
     q.keys += key;
     q.vals += val;
     while (i > 0) {
@@ -41,7 +41,7 @@ def (q: Queue) push(key: long, val: long) -> void {
 
 /** Return the least pair by key, or none for an empty queue. */
 def (q: Queue) peek() -> Entry? {
-    if (len(q.keys) == 0) { return none; };
+    if (q.keys.length == 0) { return none; };
     some({ key: q.keys[0], val: q.vals[0] })
 };
 
@@ -51,7 +51,7 @@ def (q: Queue) pop() -> Entry? {
     if (top == none) { return none; };
     let key = q.keys.pop()!;
     let val = q.vals.pop()!;
-    let n = len(q.keys);
+    let n = q.keys.length;
     if (n == 0) { return top; };
     let i = 0;
     while (2 * i + 1 < n) {
@@ -81,7 +81,7 @@ def new DSU(n: long) {
 };
 
 /** Total number of elements tracked. */
-def (d: DSU) len() -> long { len(d.parent) };
+def (d: DSU) len() -> long { d.parent.length };
 
 /** The representative of the set containing x. */
 def (d: DSU) find(x: long) -> long {
@@ -171,14 +171,14 @@ def (b: BitSet) count() -> long {
 
 /** Bitwise AND in place against `other`. */
 def (b: BitSet) and_with(other: BitSet) -> void {
-    let n = if (len(b.words) < len(other.words)) { len(b.words) } else { len(other.words) };
+    let n = if (b.words.length < other.words.length) { b.words.length } else { other.words.length };
     for i in 0..n { b.words[i] = b.words[i] & other.words[i]; };
-    for i in n..len(b.words) { b.words[i] = 0; };
+    for i in n..b.words.length { b.words[i] = 0; };
 };
 
 /** Bitwise OR in place against `other`. */
 def (b: BitSet) or_with(other: BitSet) -> void {
-    let n = if (len(b.words) < len(other.words)) { len(b.words) } else { len(other.words) };
+    let n = if (b.words.length < other.words.length) { b.words.length } else { other.words.length };
     for i in 0..n { b.words[i] = b.words[i] | other.words[i]; };
 };
 

@@ -32,11 +32,10 @@ type Image = { w: long, h: long, px: [byte] };
 for the earth). */
 const MAX_PIXELS = 134217728;
 
-def zeros(n: long) -> [byte] { struct.zeros(n) };
 
 /** A `w` by `h` image, every pixel transparent black. */
 def create(w: long, h: long) -> Image {
-    let im: Image = { w: w, h: h, px: zeros(w * h * 4) };
+    let im: Image = { w: w, h: h, px: struct.zeros(w * h * 4) };
     im
 };
 
@@ -121,12 +120,8 @@ def (im: Image) restore(source: Image, sx: long = 0, sy: long = 0, w: long = -1,
     };
 };
 
-def be32(d: [byte], p: long) -> long { struct.be32(d, p) };
-def be16(d: [byte], p: long) -> long { struct.be16(d, p) };
-def le32(d: [byte], p: long) -> long { struct.le32(d, p) };
-def le16(d: [byte], p: long) -> long { struct.le16(d, p) };
 def sle32(d: [byte], p: long) -> long {
-    let v = le32(d, p);
+    let v = struct.le32(d, p);
     if (v >= 2147483648) { v - 4294967296 } else { v }
 };
 
@@ -177,16 +172,16 @@ def png_decode(d: [byte]) -> Image? {
     let ended = false;
     let p = 8;
     while (p + 12 <= d.length && !ended) {
-        let len = be32(d, p);
+        let len = struct.be32(d, p);
         if (p + 12 + len > d.length) { return none; };
-        if (crc_of(d, p + 4, len + 4) != be32(d, p + 8 + len)) { return none; };
+        if (crc_of(d, p + 4, len + 4) != struct.be32(d, p + 8 + len)) { return none; };
         let ty = from_bytes(d[p + 4:p + 8]);
         let body = d[p + 8:p + 8 + len];
         if (ty == "IHDR") {
             if (len != 13 || seen) { return none; };
             seen = true;
-            w = be32(body, 0);
-            h = be32(body, 4);
+            w = struct.be32(body, 0);
+            h = struct.be32(body, 4);
             depth = body[8];
             ct = body[9];
             inter = body[12];
@@ -279,7 +274,7 @@ def png_decode(d: [byte]) -> Image? {
                         rr = to8(v, depth);
                         gg = rr;
                         bb = rr;
-                        if (trns.length >= 2 && be16(trns, 0) == v) { aa = 0; };
+                        if (trns.length >= 2 && struct.be16(trns, 0) == v) { aa = 0; };
                     } else if (ct == 2) {
                         let v0 = sample(raw, b, x * 3, depth);
                         let v1 = sample(raw, b, x * 3 + 1, depth);
@@ -287,7 +282,7 @@ def png_decode(d: [byte]) -> Image? {
                         rr = to8(v0, depth);
                         gg = to8(v1, depth);
                         bb = to8(v2, depth);
-                        if (trns.length >= 6 && be16(trns, 0) == v0 && be16(trns, 2) == v1 && be16(trns, 4) == v2) { aa = 0; };
+                        if (trns.length >= 6 && struct.be16(trns, 0) == v0 && struct.be16(trns, 2) == v1 && struct.be16(trns, 4) == v2) { aa = 0; };
                     } else if (ct == 3) {
                         let v = sample(raw, b, x, depth);
                         if (v * 3 + 2 >= pal.length) { return none; };
@@ -428,7 +423,7 @@ def scale_mask(v: long, bits: long) -> long {
 
 /** BI_RLE8 / BI_RLE4 data from `start` as the plain padded rows BI_RGB holds. */
 def rle_expand(d: [byte], start: long, w: long, h: long, bpp: long, rb: long) -> [byte] {
-    let buf = zeros(rb * h);
+    let buf = struct.zeros(rb * h);
     let p = start;
     let x = 0;
     let y = 0;
@@ -486,23 +481,23 @@ def rle_put(buf: [byte], rb: long, w: long, h: long, bpp: long, x: long, y: long
 def bmp_decode(d0: [byte]) -> Image? {
     let d = d0;
     if (d.length < 26 || d[0] != 66 || d[1] != 77) { return none; };
-    let dataoff = le32(d, 10);
-    let hs = le32(d, 14);
+    let dataoff = struct.le32(d, 10);
+    let hs = struct.le32(d, 14);
     let w = 0;
     let h = 0;
     let bpp = 0;
     let comp = 0;
     let ncol = 0;
     if (hs == 12) {
-        w = le16(d, 18);
-        h = le16(d, 20);
-        bpp = le16(d, 24);
+        w = struct.le16(d, 18);
+        h = struct.le16(d, 20);
+        bpp = struct.le16(d, 24);
     } else if (hs >= 40 && hs <= d.length - 14) {
         w = sle32(d, 18);
         h = sle32(d, 22);
-        bpp = le16(d, 28);
-        comp = le32(d, 30);
-        ncol = le32(d, 46);
+        bpp = struct.le16(d, 28);
+        comp = struct.le32(d, 30);
+        ncol = struct.le32(d, 46);
     } else {
         return none;
     };
@@ -519,15 +514,15 @@ def bmp_decode(d0: [byte]) -> Image? {
     let p = 14 + hs;
     if (comp == 3) {
         if (hs >= 52) {
-            rm = le32(d, 54);
-            gm = le32(d, 58);
-            bm = le32(d, 62);
-            if (hs >= 56) { am = le32(d, 66); };
+            rm = struct.le32(d, 54);
+            gm = struct.le32(d, 58);
+            bm = struct.le32(d, 62);
+            if (hs >= 56) { am = struct.le32(d, 66); };
         } else {
             if (p + 12 > d.length) { return none; };
-            rm = le32(d, p);
-            gm = le32(d, p + 4);
-            bm = le32(d, p + 8);
+            rm = struct.le32(d, p);
+            gm = struct.le32(d, p + 4);
+            bm = struct.le32(d, p + 8);
             p = p + 12;
         };
     } else if (bpp == 16) {
@@ -581,7 +576,7 @@ def bmp_decode(d0: [byte]) -> Image? {
                 g = d[b + x * 3 + 1];
                 r = d[b + x * 3 + 2];
             } else {
-                let v = if (bpp == 32) { le32(d, b + x * 4) } else { le16(d, b + x * 2) };
+                let v = if (bpp == 32) { struct.le32(d, b + x * 4) } else { struct.le16(d, b + x * 2) };
                 if (comp == 0 && bpp == 32) {
                     bl = v & 255;
                     g = (v >> 8) & 255;
@@ -786,8 +781,8 @@ def (im: Image) encode_ppm() -> [byte] {
 not cover, and its transparent colour, are transparent. */
 def gif_decode(d: [byte]) -> Image? {
     if (d.length < 14 || d[0] != 71 || d[1] != 73 || d[2] != 70) { return none; };
-    let w = le16(d, 6);
-    let h = le16(d, 8);
+    let w = struct.le16(d, 6);
+    let h = struct.le16(d, 8);
     if (!sized(w, h)) { return none; };
     let fl = d[10];
     let p = 13;
@@ -813,10 +808,10 @@ def gif_decode(d: [byte]) -> Image? {
             p = p + 1;
         } else if (t == 44) {
             if (p + 9 > d.length) { return none; };
-            let fx = le16(d, p);
-            let fy = le16(d, p + 2);
-            let fw = le16(d, p + 4);
-            let fh = le16(d, p + 6);
+            let fx = struct.le16(d, p);
+            let fy = struct.le16(d, p + 2);
+            let fw = struct.le16(d, p + 4);
+            let fh = struct.le16(d, p + 6);
             let ff = d[p + 8];
             p = p + 9;
             let ct = gct;
@@ -1264,7 +1259,7 @@ def idct(coef: [long], o: long, ws: [long], plane: [byte], po: long, stride: lon
 `w` by `h`: libjpeg's triangle filter for 2:1 horizontally (and 2:1 vertically),
 a copy of the nearest sample otherwise. */
 def upsample(pl: [byte], stride: long, cw: long, ch: long, hx: long, vy: long, w: long, h: long) -> [byte] {
-    let out = zeros(w * h);
+    let out = struct.zeros(w * h);
     let y = 0;
     while (y < h) {
         let x = 0;
@@ -1329,7 +1324,7 @@ def jpeg_decode(d: [byte]) -> Image? {
         if (m == 255) { p = p + 1; continue; };
         if (m == 0 || (m >= 208 && m <= 215) || m == 216 || m == 1) { p = p + 2; continue; };
         if (m == 217) { break; };
-        let len = be16(d, p + 2);
+        let len = struct.be16(d, p + 2);
         if (len < 2 || p + 2 + len > d.length) { return none; };
         let q = p + 4;
         let end = p + 2 + len;
@@ -1343,7 +1338,7 @@ def jpeg_decode(d: [byte]) -> Image? {
                 let k = 0;
                 while (k < 64) {
                     if (q + 1 + pq > end) { return none; };
-                    if (pq == 1) { t[ZZ[k]] = be16(d, q); } else { t[ZZ[k]] = d[q]; };
+                    if (pq == 1) { t[ZZ[k]] = struct.be16(d, q); } else { t[ZZ[k]] = d[q]; };
                     q = q + 1 + pq;
                     k = k + 1;
                 };
@@ -1367,8 +1362,8 @@ def jpeg_decode(d: [byte]) -> Image? {
             sof = true;
             j.prog = m == 194;
             if (d[q] != 8) { return none; };
-            j.h = be16(d, q + 1);
-            j.w = be16(d, q + 3);
+            j.h = struct.be16(d, q + 1);
+            j.w = struct.be16(d, q + 3);
             let nc = d[q + 5];
             if (!sized(j.w, j.h) || (nc != 1 && nc != 3) || len < 8 + nc * 3) { return none; };
             let i = 0;
@@ -1393,7 +1388,7 @@ def jpeg_decode(d: [byte]) -> Image? {
             return none;
         } else if (m == 221) {
             if (len < 4) { return none; };
-            j.ri = be16(d, q);
+            j.ri = struct.be16(d, q);
         } else if (m == 238) {
             if (len >= 14 && d[q] == 65 && d[q + 1] == 100 && d[q + 2] == 111 && d[q + 3] == 98 && d[q + 4] == 101) { adobe = d[q + 11]; };
         } else if (m == 218) {
@@ -1474,7 +1469,7 @@ def jpeg_decode(d: [byte]) -> Image? {
     foreach (c in comps) {
         if (qt[c.tq].length != 64) { return none; };
         let stride = c.bw * 8;
-        let pl = zeros(stride * c.bh * 8);
+        let pl = struct.zeros(stride * c.bh * 8);
         let by = 0;
         while (by < c.bh) {
             let bx = 0;

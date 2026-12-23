@@ -31,12 +31,12 @@ def peak_nonzero(d: [byte]) -> { peak: long, nonzero: long } {
 let path = argv()[1];
 let s = audio.tone(22050, 440.0, 400);
 println("devs ", audio.available());
-println("play ", audio.play(s));
+println("play ", audio.play(s) == none);
 println("rate ", s.rate, " channels ", s.channels);
 println("frames ", audio.frames(s), " ms ", audio.frames(s) * 1000 / s.rate);
 println("bytes ", s.pcm.length);
 
-let b = io.bytes_option(fs.read(path));
+let b = if let { value: _v } = fs.read(path) { some(_v) } else { none };
 if (b == none) {
     println("wav missing");
 } else {

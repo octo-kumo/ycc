@@ -240,7 +240,7 @@ def dispatch(line: str) -> long {
             0
         } else {
             let code = match process.run(process.shell(trimmed)) {
-                process.Exited done => done.value.code,
+                { value: done } => done.code,
                 _ => 127
             };
             if (code != 0) {

@@ -22,6 +22,7 @@ import args;
 import scene;
 import sink;
 import check;
+import color;
 import tui;
 
 // ─────────────────────────────────────────────────────────── glyph modes ───
@@ -144,7 +145,7 @@ def cell_half(s: tui.Surface, r: long, c: long) -> void {
     } else if (lvl == 2) {
         tui.put(s, r, c, cp, cl, cu);
     } else {
-        tui.put(s, r, c, cp, tui.lerp_rgb(cu, cl, 128), cu);
+        tui.put(s, r, c, cp, color.lerp(cu, cl, 50), cu);
     }
 };
 
@@ -187,9 +188,9 @@ def cell_braille(s: tui.Surface, r: long, c: long) -> void {
         VS[k] = scene.shit(i) * 255;
         if (scene.shit(i) != 0) {
             let col = scene.scol(i);
-            sr = sr + tui.r_of(col);
-            sg = sg + tui.g_of(col);
-            sb = sb + tui.b_of(col);
+            sr = sr + color.red(col);
+            sg = sg + color.green(col);
+            sb = sb + color.blue(col);
             n = n + 1;
         };
         k = k + 1;
@@ -207,7 +208,7 @@ def cell_braille(s: tui.Surface, r: long, c: long) -> void {
 // tint(c, k) -- c's channels scaled by k over 255, so 255 is the colour itself
 // and 128 is half of it.  Two multiplies and two divisions a channel.
 def tint(c: long, k: long) -> long {
-    tui.rgb((tui.r_of(c) * k) / 255, (tui.g_of(c) * k) / 255, (tui.b_of(c) * k) / 255)
+    tui.rgb((color.red(c) * k) / 255, (color.green(c) * k) / 255, (color.blue(c) * k) / 255)
 };
 
 // assemble(s) -- the whole cell pass, zero allocation of any kind.

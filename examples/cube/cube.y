@@ -33,6 +33,7 @@
 
 import fx;
 import args;
+import color;
 import tui;
 
 // ════════════════════════════════════════════════════════════════════ scene ══
@@ -324,7 +325,7 @@ def tint(v: long) -> long {
     if (CMODE == C_MONO) { return tui.DEFAULT; };
     let p = peak(CMODE);
     if (CMODE == C_GRAY) { return tui.grey(v); };
-    tui.rgb(tui.r_of(p) * v / 255, tui.g_of(p) * v / 255, tui.b_of(p) * v / 255)
+    tui.rgb(color.red(p) * v / 255, color.green(p) * v / 255, color.blue(p) * v / 255)
 };
 
 // The page behind everything.

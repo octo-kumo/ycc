@@ -26,11 +26,11 @@ let done = 0;
 let ticks = 0;
 
 let t = spawn {
-    let st = audio.open_output(22050, 1, "thread")!;
+    let st = (if let { value: _v } = audio.open_output(22050, 1, "thread") { some(_v) } else { none })!;
     let tone = audio.tone(22050, 330.0, 50);
     let i = 0;
     while (i < 8) {
-        if (!audio.write(st, tone.pcm)) { done = -1; i = 8; }
+        if (audio.write(st, tone.pcm) != none) { done = -1; i = 8; }
         else { chunks = chunks + 1; bytes = bytes + tone.pcm.length; i = i + 1; };
     };
     audio.drain(st);
@@ -47,7 +47,7 @@ println("done ", done);
 println("main ticks > 0 ", ticks > 0);
 println("bytes ", bytes);
 
-let b = io.bytes_option(fs.read(path));
+let b = if let { value: _v } = fs.read(path) { some(_v) } else { none };
 if (b == none) {
     println("wav missing");
 } else {

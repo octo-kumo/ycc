@@ -305,7 +305,6 @@ def client_hello(host: str, random: [byte], sid: [byte], pub: [byte], alpn: str)
 };
 
 // The 16-bit big-endian number at b[i].
-def be16(b: [byte], i: long) -> long { struct.be16(b, i) };
 
 // The server's X25519 share from a ServerHello body (setting c.suite), or
 // [] after fail().
@@ -328,7 +327,7 @@ def server_hello(c: Conn, b: [byte], sid: [byte]) -> [byte] {
         return none_b;
     };
     p = p + 1 + sl;
-    let suite = be16(b, p);
+    let suite = struct.be16(b, p);
     if (suite != 0x1301 && suite != 0x1302 && suite != 0x1303) {
         fail(c, "the server chose a cipher suite not offered");
         return none_b;
@@ -338,18 +337,18 @@ def server_hello(c: Conn, b: [byte], sid: [byte]) -> [byte] {
     let key: [byte] = [];
     let v13 = false;
     if (p + 2 <= len(b)) {
-        let end = p + 2 + be16(b, p);
+        let end = p + 2 + struct.be16(b, p);
         p = p + 2;
         while (p + 4 <= end && end <= len(b)) {
-            let et = be16(b, p);
-            let el = be16(b, p + 2);
+            let et = struct.be16(b, p);
+            let el = struct.be16(b, p + 2);
             let d = p + 4;
             if (d + el > end) {
                 fail(c, "a malformed ServerHello");
                 return none_b;
             };
-            if (et == 43 && el == 2 && be16(b, d) == 0x0304) { v13 = true; };
-            if (et == 51 && el >= 4 && be16(b, d) == 0x1d && be16(b, d + 2) == 32 && el == 36) { key = b[d + 4:d + 36]; };
+            if (et == 43 && el == 2 && struct.be16(b, d) == 0x0304) { v13 = true; };
+            if (et == 51 && el >= 4 && struct.be16(b, d) == 0x1d && struct.be16(b, d + 2) == 32 && el == 36) { key = b[d + 4:d + 36]; };
             p = d + el;
         };
     };
@@ -377,7 +376,7 @@ def cert_list(b: [byte]) -> [[byte]] {
         if (p + 3 + n + 2 > end) { return out; };
         out += [b[p + 3:p + 3 + n]];
         p = p + 3 + n;
-        p = p + 2 + be16(b, p);
+        p = p + 2 + struct.be16(b, p);
     };
     out
 };
@@ -484,7 +483,7 @@ def handshake(c: Conn, o: Opts, alpn: str) -> bool {
             };
         } else if (m.typ == 15) {
             if (len(certs) == 0 || len(m.body) < 4) { return fail(c, "a CertificateVerify without a certificate"); };
-            let scheme = be16(m.body, 0);
+            let scheme = struct.be16(m.body, 0);
             let sig = m.body[4:len(m.body)];
             if (!x509.verify_signed(certs[0], scheme, verify_content(h.f(tr)), sig)) {
                 return fail(c, "the server's CertificateVerify signature does not hold");
@@ -526,11 +525,11 @@ def handshake(c: Conn, o: Opts, alpn: str) -> bool {
 // The protocol an EncryptedExtensions body chose by ALPN ("" for none).
 def ee_alpn(b: [byte]) -> str {
     if (len(b) < 2) { return ""; };
-    let end = 2 + be16(b, 0);
+    let end = 2 + struct.be16(b, 0);
     let p = 2;
     while (p + 4 <= end && end <= len(b)) {
-        let et = be16(b, p);
-        let el = be16(b, p + 2);
+        let et = struct.be16(b, p);
+        let el = struct.be16(b, p + 2);
         if (et == 16 && el >= 3 && p + 4 + el <= end) {
             let n: long = b[p + 6];
             if (p + 7 + n <= end) { return from_bytes(b[p + 7:p + 7 + n]); };

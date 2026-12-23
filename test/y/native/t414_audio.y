@@ -48,6 +48,8 @@ fs.remove_file("_snd_x.wav");
 println("operations");
 let st = audio.create(8000, 2, 4);
 audio.set_sample(st, 0, 0, 1000);
+let wrapped = audio.from_pcm(8000, 2, st.pcm);
+if (wrapped.rate != 8000 || wrapped.channels != 2 || wrapped.pcm.length != st.pcm.length) { exit(1); };
 audio.set_sample(st, 0, 1, 3000);
 audio.set_sample(st, 3, 1, -40000);
 audio.set_sample(st, 4, 0, 1);

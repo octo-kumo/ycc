@@ -146,7 +146,7 @@ def one(cc: str) -> void {
     probe(cc, "scratch and escaping store", "let out:[long]=[]; let saved=[0]; for i in 0..4 { let a=[i]; saved=a; out+=a[0] }; println(saved,out);", [], "", false);
     probe(cc, "retained slice element", "let out:[[long]]=[]; let a=[1,2]; for i in 0..2 { out+=a[:i] }; println(out);", [], "", false);
     probe(cc, "retained slice bound", "let out:[long]=[]; let a=[1,2]; let saved=[0]; for i in 0..2 { out+=a[:{saved=[i]; i}] }; println(saved,out);", [], "", false);
-    let read = "import std.fs;\nimport std.io;\nmatch fs.read(argv()[0]) { io.Bytes t => println(len(t.value)>0), io.Err => println(\"missing\") }";
+    let read = "import std.fs;\nimport std.io;\nmatch fs.read(argv()[0]) { { value: t } => println(len(t)>0), { error: _ } => println(\"missing\") }";
     probe(cc, "file read", read, [], "true\n", true);
     probe(cc, "file read source", read, ["--std=source"], "true\n", true);
     probe(cc, "recursive scratch", "def sum(n:long)->long { let a=[n]; if(n==0){a[0]}else{a[0]+self(n-1)} }; println(sum(100));", [], "5050\n", true);

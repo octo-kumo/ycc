@@ -19,9 +19,9 @@ ok   utf8_len(4-byte) = 4
 [1;1H[0;38;2;0;0;0;48;2;0;0;0mé[0;39;48;2;0;0;0m [0;38;2;0;0;0;48;2;0;0;0m█[0;39;48;2;0;0;0m     [2;1H        ok   a 2-byte glyph reaches the stream as c3 a9
 ok   the 3-byte half block reaches the stream as e2 96 88
 -- colour --
-ok   r_of
-ok   g_of
-ok   b_of
+ok   color.red
+ok   color.green
+ok   color.blue
 ok   black is 0
 -- ramps --
 ok   shade_half ascends over 0..10

@@ -86,6 +86,7 @@
 
 import fx;
 import { isqrt } from std.math;
+import color;
 import tui;
 
 // ---------------------------------------------------------------- shape ----
@@ -385,7 +386,7 @@ def torus_draw(s: tui.Surface, gm: long) -> void {
                 if (PAL.flat != 0) {
                     fg = PAL.mono_fg;
                 } else {
-                    fg = tui.lerp_rgb(PAL.lo, PAL.hi, bl);
+                    fg = color.lerp(PAL.lo, PAL.hi, bl * 100 / 255);
                 };
                 n = n + 1;
             };

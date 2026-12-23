@@ -95,22 +95,22 @@ def send_to(fd: long, data: [byte], from: [byte; 16]) -> long {
 
 // The full answer to a truncated query, over one TCP connection.
 def serve_tcp(listener: net.Socket) {
-    if let net.Connected c = net.accept(listener) {
-        let src = net.reader(c.value);
-        if let io.Bytes prefix = io.read_exact(src, 2) {
-            let size = prefix.value[0] * 256 + prefix.value[1];
-            if let io.Bytes got = io.read_exact(src, size) {
+    if let { value: c } = listener.accept() {
+        let src = c.reader();
+        if let { value: prefix } = src.read_exact(2) {
+            let size = prefix[0] * 256 + prefix[1];
+            if let { value: got } = src.read_exact(size) {
                 let top: [byte] = [192, 12];
                 let addr: [byte] = [10, 7, 8, 9];
-                let full = reply(got.value, false, 0, 1, rr(top, 1, addr));
+                let full = reply(got, false, 0, 1, rr(top, 1, addr));
                 let msg: [byte] = [];
                 msg += ((len(full) >> 8) & 255) as byte;
                 msg += (len(full) & 255) as byte;
                 msg += full;
-                io.write_all(net.writer(c.value), msg);
+                c.writer().write_all(msg);
             };
         };
-        net.close(c.value);
+        c.close();
     };
 };
 
@@ -123,8 +123,8 @@ a[4] = 127;
 a[7] = 1;
 if (syscall(49, ufd, &a[0], 16) != 0) { exit(2); };
 let opened = net.listen(port, 4);
-if let io.Err _ = opened { exit(2); };
-let listener = opened as net.Connected;
+if let { error: _ } = opened { exit(2); };
+let listener = (opened as { value: net.Socket }).value;
 print("ready\n");
 while (true) {
     let buf: [byte; 512] = [0; 512];
@@ -138,7 +138,7 @@ while (true) {
             send_to(ufd, reply(q, false, 0, 3, two_body(q)), from);
         } else if (name == "trunc.test") {
             send_to(ufd, reply(q, true, 0, 0, []), from);
-            serve_tcp(listener.value);
+            serve_tcp(listener);
         } else if (name == "garbage.test") {
             let junk: [byte] = [192, 12, 0, 1, 0, 1, 0, 0];
             send_to(ufd, reply(q, false, 0, 5, junk), from);

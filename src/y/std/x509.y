@@ -4,7 +4,7 @@
 //
 //     import x509;
 //     let why = x509.verify_chain(chain, "example.com", time_us() / 1000000);
-//     // "" when the chain is good; else what is wrong with it
+//     // none when the chain is good; else some(Error)
 //
 // A chain is the DER of the server's certificates, its own first. It is
 // good when some path leads from that certificate to a trust anchor
@@ -181,14 +181,6 @@ let OID_RSA = "2a864886f70d010101";
 let OID_EC = "2a8648ce3d0201";
 let OID_P256 = "2a8648ce3d030107";
 let OID_P384 = "2b81040022";
-
-def bad_cert(der: [byte]) -> Cert {
-    {
-        ok: false, der: der, tbs: [], sig_alg: "", sig: [], issuer: [], subject: [],
-        not_before: 0, not_after: -1, key_alg: "", key_curve: "", key: [], is_ca: false, dns: [],
-        ips: [], ext: no_ext()
-    }
-};
 
 // NameConstraints' GeneralSubtrees; false when malformed. A minimum or a
 // maximum (RFC 5280 allows neither) counts as malformed.

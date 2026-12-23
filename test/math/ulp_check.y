@@ -185,7 +185,7 @@ def main() -> long {
     let path = "";
     let a = argv();
     if (len(a) > 1) { path = a[1]; };
-    let text = io.text_option(fs.read_text(path))!;
+    let text = (if let { value: _v } = fs.read_text(path) { some(_v) } else { none })!;
     let lines = text.split("\n");
     let worst: long = 0;
     let worst_name = "";

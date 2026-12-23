@@ -9,7 +9,7 @@ a surface and its cells
   ok    fill writes the code point
           got 65, want 65
   ok    key_at packs fg in the high 24 bits
-          got 66051, want 66051
+          got 4278256131, want 4278256131
   ok    and bg in the low 24
           got 263430, want 263430
   ok    key_at of a DEFAULT-background cell is -1, fg and all
@@ -44,9 +44,9 @@ a surface and its cells
 colour is one integer
   ok    rgb packs the channels
           got 20, want 20
-  ok    r_of reads the red back
+  ok    color.red reads the red back
           got 10, want 10
-  ok    b_of reads the blue back
+  ok    color.blue reads the blue back
           got 30, want 30
   ok    grey is r=g=b
           got 77, want 77
@@ -57,11 +57,11 @@ colour is one integer
   ok    clamp255 passes 128
           got 128, want 128
   ok    lerp at 0 is the first end
-          got 65793, want 65793
+          got 4278255873, want 4278255873
   ok    lerp at 255 is the second
-          got 592137, want 592137
+          got 4278782217, want 4278782217
   ok    lerp past 255 is clamped, not a wrap
-          got 592137, want 592137
+          got 4278782217, want 4278782217
   ok    lerp at the midpoint of 0..200
           got 100, want 100
 
@@ -95,7 +95,7 @@ runs and boxes
   ok    and stopped at the rectangle
           got 32, want 32
   ok    blit copied a foreground
-          got 328965, want 328965
+          got 4278519045, want 4278519045
   ok    and a background
           got 394758, want 394758
 
@@ -335,7 +335,7 @@ a surface read back as text
   ok    grid_text has no escape sequences
           plain text only
   ok    grid_digest is stable
-          got -1338351556488496112, want -1338351556488496112
+          got -2667199301701501936, want -2667199301701501936
   ok    grid_digest moves when a cell does
           two different surfaces differ
   ok    and moves when only the CHARACTER does

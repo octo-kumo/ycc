@@ -393,7 +393,7 @@ arbitrary-precision arithmetic.
 \item[\ic{algo.gcd(a, b)}, \ic{algo.lcm(a, b)}] The greatest common divisor
   (never negative; \ic{gcd(0, 0)} is 0) and the least common multiple (0 if
   either is 0; it wraps if it does not fit).
-\item[\ic{algo.mulmod(a, b, m)}, \ic{algo.powmod(b, e, m)}] \ic{a * b mod m} and
+\item[\ic{math.mul\_mod(a, b, m)}, \ic{math.pow\_mod(b, e, m)}] \ic{a * b mod m} and
   \ic{b ** e mod m} for \ic{m >= 1} and \ic{e >= 0}, exact for every \ty{m} a
   \ty{long} holds: no product is ever formed.
 \item[\ic{algo.isqrt(n)}] The largest \ic{r} with \ic{r * r <= n}; \ic{-1}
@@ -451,21 +451,21 @@ arbitrary-precision arithmetic.
 \ic{import collections;} supplies the indexed data structures used by
 the graph algorithms below.
 \begin{description}[style=nextline,leftmargin=5.2em]
-\item[\ic{collections.queue\_new()}, \ic{collections.queue\_len(q)}]
+\item[\ic{new collections.Queue()}, \ic{q.len()}]
   An empty min-priority queue of \ic{(key, val)} long pairs
   (type \ic{collections.Queue}) and how many pairs it holds.
-\item[\ic{collections.queue\_push(q, key, val)}, \ic{collections.queue\_pop(q)},
-  \ic{collections.queue\_peek(q)}] Insert a pair; remove and return the pair
+\item[\ic{q.push(key, val)}, \ic{q.pop()},
+  \ic{q.peek()}] Insert a pair; remove and return the pair
   with the smallest key; return it without removing. Insertion and removal
   take O($\log n$), peek takes O(1). Both lookups return
   \ic{collections.Entry?} with fields \ic{key} and \ic{val}, or \ic{none}
   for an empty queue. Equal keys have no specified order.
-\item[\ic{collections.dsu\_new(n)}, \ic{collections.dsu\_find(d, x)}]
+\item[\ic{new collections.DSU(n)}, \ic{d.find(x)}]
   Disjoint sets over \ic{0 .. n - 1} (type \ic{collections.DSU}), each
   element alone, with path halving and union by size; and the representative
   of \ty{x}'s set.
-\item[\ic{collections.dsu\_union(d, a, b)}, \ic{collections.dsu\_same(d, a, b)},
-  \ic{collections.dsu\_size(d, x)}, \ic{collections.dsu\_sets(d)}]
+\item[\ic{d.union(a, b)}, \ic{d.same(a, b)},
+  \ic{d.size(x)}, \ic{d.sets()}]
   Merge two sets (true if they were different); whether two elements
   share a set; the size of \ty{x}'s set; and how many sets there are.
 \end{description}
@@ -1901,10 +1901,11 @@ frame clock and the frame meter.
   a frame border is made of.
 \item[\ic{tui.blit(dst, src, sr, sc, dr, dc, rows, cols)}] A rectangle of one
   surface onto another.
-\item[\ic{tui.rgb(r, g, b)}, \ic{tui.grey(v)}, \ic{tui.lerp\_rgb(a, b, t)},
-  \ic{tui.clamp255(v)}] Colour, and \ic{tui.r\_of(c)}, \ic{tui.g\_of(c)},
-  \ic{tui.b\_of(c)} to take one apart. A colour is one integer, so a frame buffer
-  of them is an array of integers.
+\item[\ic{tui.rgb(r, g, b)}, \ic{tui.grey(v)},
+  \ic{tui.clamp255(v)}] Colour, packed as \ic{0xAARRGGBB} (\ic{std.color}). Use
+  \ic{color.red(c)}, \ic{color.green(c)}, \ic{color.blue(c)} and
+  \ic{color.lerp(a, b, t)} to inspect or interpolate colours. A colour is one
+  integer, so a frame buffer of them is an array of integers.
 \item[\ic{tui.begin\_frame()}, \ic{tui.cell\_same(s, i)},
   \ic{tui.cell\_commit(s, i)}] The diff's three steps: start a
   frame, ask whether a cell already holds what you want, and write it if not.
@@ -1958,18 +1959,18 @@ frame clock and the frame meter.
 \item[\ic{tui.utf8\_len(cp)}, \ic{tui.utf8\_byte(cp, i)}, \ic{tui.width\_of(cp)}] A
   code point's UTF-8 length and bytes, and how many terminal columns it occupies
   --- 2 for a wide CJK or emoji glyph, 0 for a combining mark.
-\item[\ic{tui.pacer\_new(fps)}] A \ic{Pacer} for a frame rate, with the period
+\item[\ic{tui.pacer(fps)}] A \ic{Pacer} for a frame rate, with the period
   clamped so a rate below 1 or above a million cannot divide by zero.
-  \ic{tui.pacer\_next(p)} draws the next frame or skips it, and returns
+  \ic{p.next()} draws the next frame or skips it, and returns
   the microseconds it slept (at least \textbf{0}, so the frame is due) or the
   negative lag when the frame was \emph{dropped} --- the sign is the yes-or-no
-  and the magnitude is the number; \ic{tui.pacer\_start(p)} re-bases the schedule for a second run;
-  \ic{tui.pacer\_period\_us(p)} the period, \ic{tui.pacer\_frames(p)} and
-  \ic{tui.pacer\_dropped(p)} the counters, and \ic{tui.pacer\_lag\_us(p)} how far behind
+  and the magnitude is the number; \ic{p.start()} re-bases the schedule for a second run;
+  \ic{p.period\_us()} the period, \ic{p.frames()} and
+  \ic{p.dropped()} the counters, and \ic{p.lag\_us()} how far behind
   the schedule is.
-\item[\ic{tui.fps\_new(win\_us = 500000)}, \ic{tui.fps\_tick(f)},
-  \ic{tui.fps\_x100(f)}, \ic{tui.fps\_avg\_x100(f)}, \ic{tui.fps\_frames(f)},
-  \ic{tui.fps\_line(f)}] A sliding-window frame meter. The window defaults to half
+\item[\ic{tui.fps\_meter(win\_us = 500000)}, \ic{f.tick()},
+  \ic{f.x100()}, \ic{f.avg\_x100()}, \ic{f.frames()},
+  \ic{f.line()}] A sliding-window frame meter. The window defaults to half
   a second, which at 30 fps holds about 15 frames --- so one frame either way is
   6.7\% and the reading cannot resolve 29 from 30. Measure a \emph{sustained}
   rate from outside the meter, over seconds, or you will file a defect against a

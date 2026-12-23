@@ -613,7 +613,7 @@ def st(t: T, pad: str) -> str {
     else if k == "sort" { t.s + ".sort((x, y) => x < y ? -1 : x == y ? 0 : 1);" }
     else if k == "pop" || k == "shift" { "if " + t.s + ".length > 0 { " + t.s + "." + k + "(); }" }
     else if k == "take" {
-        "if " + p[2] + ".length > 0 {\n" + pad + "    let " + p[0] + " = " + p[2] + "." + p[1] + (p[1] == "remove" ? "(0);\n" : "();\n") + body_text(ks[0].kids, pad + "    ") + pad + "}"
+        "if " + p[2] + ".length > 0 {\n" + pad + "    let " + p[0] + " = " + p[2] + "." + p[1] + (p[1] == "remove" ? "(0);\n" : "()!;\n") + body_text(ks[0].kids, pad + "    ") + pad + "}"
     }
     else if k == "if" { "if (" + se(ks[0]) + ") " + braces(ks[1], pad) + (ks.length > 2 ? " else " + braces(ks[2], pad) : "") }
     else if k == "for" { "for " + t.s + " in 0.." + t.n as str + " " + braces(ks[0], pad) }

@@ -50,7 +50,7 @@ export {
     size, set_size, read_key, read_key_timeout, push_key, pop_key, key_pending,
     enter_screen, leave_screen, enter_alt_screen, leave_alt_screen,
     hide_cursor, show_cursor, clear_screen, home, cursor_to,
-    rgb, r_of, g_of, b_of, grey, lerp_rgb, clamp255,
+    rgb, grey, clamp255,
     new, resize, rows, cols, clear, fill, put, put_skip, get, key_at, text,
     hline, vline, rect, fill_rect, blit,
     utf8_len, utf8_byte, width_of,
@@ -93,21 +93,6 @@ def rgb(r: long, g: long, b: long) -> color.Color {
     color.rgb(r, g, b)
 };
 
-def r_of(c: color.Color) -> long {
-    if (c < 0) { return 0; };
-    color.red(c)
-};
-
-def g_of(c: color.Color) -> long {
-    if (c < 0) { return 0; };
-    color.green(c)
-};
-
-def b_of(c: color.Color) -> long {
-    if (c < 0) { return 0; };
-    color.blue(c)
-};
-
 def clamp255(v: long) -> long {
     if (v < 0) { return 0; };
     if (v > 255) { return 255; };
@@ -117,11 +102,6 @@ def clamp255(v: long) -> long {
 def grey(v: long) -> color.Color {
     let q = clamp255(v);
     color.rgb(q, q, q)
-};
-
-def lerp_rgb(a: color.Color, b: color.Color, t: long) -> color.Color {
-    // t is 0..255: 0 gives a, 255 gives b.
-    color.lerp(a, b, clamp255(t) * 100 / 255)
 };
 
 // ---------------------------------------------------------------- utf-8 ----

@@ -1,4 +1,4 @@
-// expect-error: cannot propagate
+// expect-error: 'try' cannot propagate { msg: str } into catch handler expecting { code: long }
 type IoErr = { code: long };
 type JsonErr = { msg: str };
 

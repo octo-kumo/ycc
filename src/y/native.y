@@ -8233,7 +8233,7 @@ def std_embeds(text: str, dir: str) -> str {
 // it imports beside it.
 def std_lib_path(name: str) -> str {
     let cands: [str] = [];
-    let is_rt = name == "rt" || name == "str" || name == "prelude";
+    let is_rt = name == "rt" || name == "str" || name == "prelude" || name == "memstat";
     let is_kern = name == "kernel" || name == "kmem" || name == "yfs" || name == "fd";
     let dirs = if (is_rt) { ["src/y/rt/"] }
         else if (is_kern) { ["src/y/kernel/"] }

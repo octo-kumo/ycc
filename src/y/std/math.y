@@ -27,6 +27,30 @@
 // index-by-index over the caller's own array, and the only heap use is the
 // `[long]` a caller passes in for the generators.
 
+export {
+    min, max, abs, clamp, sign, gcd, lcm, isqrt, popcount, ctz, clz, next_pow2,
+    mul_mod, pow_mod, inv_mod,
+    fmin, fmax, fabs, fsign, lerp, is_nan, isnan, is_finite, is_inf,
+    pi, e, tau, ln2, ln10, sqrt2, phi, nan, inf, neg_zero,
+    sqrt, fbits, bitsf,
+    LONG_MIN, LONG_MAX,
+    add_checked, sub_checked, mul_checked,
+    add_wrapping, sub_wrapping, mul_wrapping,
+    add_saturating, sub_saturating, mul_saturating,
+    parse_long,
+    floor, ceil, trunc, round, fract, is_signed_zero, frexp, ldexp, nextafter,
+    cbrt, hypot,
+    exp, exp_y, exp2, log, log_y, log2, log10, log_z, z_lo, log2_dd, log2_lo,
+    sin, sin_y, cos, cos_y, tan, atan, atan2, asin, acos, sin_cos_k,
+    cosh, tanh, sinh, expm1, log1p, pow, pow_y,
+    splitmix64, rotl, seed_xoshiro256, xoshiro256pp, xoshiro256ss, rand_unit, rand_range,
+    fsum, fsum_y, fsum_kahan, fdot, fdot_y, fmin_of, fmin_of_y, fmax_of, fmax_of_y,
+    fscale, fscale_y, faxpy, faxpy_y, fmean, fvariance,
+    exp_k, exp_kl, log_k, log_kl, sin_k, sin_kl, cos_k, cos_kl,
+    sinh_k, sinh_kl, asin_k, asin_kl, atan_k, atan_kl, tanh_k, tanh_kl,
+    poly_split, poly_exp, poly_log, poly_sin, poly_cos, poly_sinh, poly_asin, poly_atan, poly_tanh
+};
+
 // ── integers ────────────────────────────────────────────────────────────────
 
 ndef min(a: long, b: long) -> long = "y_num_min";

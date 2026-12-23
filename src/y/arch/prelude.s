@@ -1874,7 +1874,7 @@ y_heap_used_main:
     mov y_heap_base(%rip), %rdx
     sub %rdx, %rax
     ret
-# y_mem_gc_all() / y_mem_gc_live() / y_mem_gc_last(): the collector's state for std/memstat.y -- the head
+# y_mem_gc_all() / y_mem_gc_live() / y_mem_gc_last(): the collector's state for rt/memstat.y -- the head
 # of the chunk list ({base, end, bitmap, next, dedicated} descriptors), the bytes the last cycle found
 # live, and the bytes handed out (the main heap's `used`) when it ended.
 y_mem_gc_all:

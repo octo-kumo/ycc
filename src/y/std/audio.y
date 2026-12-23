@@ -35,8 +35,6 @@ type Sound = { rate: long, channels: long, pcm: [byte] };
 promises more than any file holds). */
 const MAX_BYTES = 1073741824;
 
-def le16(d: [byte], p: long) -> long { struct.le16(d, p) };
-def le32(d: [byte], p: long) -> long { struct.le32(d, p) };
 
 def fl(n: long) -> float {
     let f = n as float;
@@ -172,16 +170,16 @@ def wav_decode(d: [byte]) -> Sound? {
     let have_fmt = false;
     while (p + 8 <= d.length) {
         let id = from_bytes(d[p:p + 4]);
-        let len = le32(d, p + 4);
+        let len = struct.le32(d, p + 4);
         let body = p + 8;
         if (id == "fmt ") {
             if (len < 16 || body + len > d.length) { return none; };
-            tag = le16(d, body);
-            ch = le16(d, body + 2);
-            rate = le32(d, body + 4);
-            align = le16(d, body + 12);
-            bits = le16(d, body + 14);
-            if (tag == 65534 && len >= 26) { tag = le16(d, body + 24); };
+            tag = struct.le16(d, body);
+            ch = struct.le16(d, body + 2);
+            rate = struct.le32(d, body + 4);
+            align = struct.le16(d, body + 12);
+            bits = struct.le16(d, body + 14);
+            if (tag == 65534 && len >= 26) { tag = struct.le16(d, body + 24); };
             have_fmt = true;
         } else if (id == "data") {
             if (!have_fmt) { return none; };
@@ -230,7 +228,7 @@ def wav_decode(d: [byte]) -> Sound? {
 };
 
 def f32_at(d: [byte], o: long) -> float {
-    let b = le32(d, o);
+    let b = struct.le32(d, o);
     let sign = if (b >> 31 == 1) { -1.0 } else { 1.0 };
     let e = (b >> 23) & 255;
     let m = b & 8388607;
@@ -240,8 +238,8 @@ def f32_at(d: [byte], o: long) -> float {
 };
 
 def f64_at(d: [byte], o: long) -> float {
-    let hi = le32(d, o + 4);
-    let lo = le32(d, o);
+    let hi = struct.le32(d, o + 4);
+    let lo = struct.le32(d, o);
     let sign = if (hi >> 31 == 1) { -1.0 } else { 1.0 };
     let e = (hi >> 20) & 2047;
     let m = ((hi & 1048575) << 32) | lo;

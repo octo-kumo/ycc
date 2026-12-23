@@ -7,6 +7,8 @@
 //   def getters(t: reflect.Type) -> str { ... }
 //   ... getters(type(Config)) ...
 
+export { Type, Field, Case };
+
 /** A type as `type(T)` describes it.
 
 `name` is the type as the asking file writes it. `kind` is one of int, float,
@@ -27,5 +29,3 @@ type Field = { name: str, type: Type, optional: bool };
 /** A case of an enum, with the fields all cases share first. The enum's own
 `fields` are the shared ones. */
 type Case = { name: str, fields: [Field] };
-
-export { Type, Field, Case };

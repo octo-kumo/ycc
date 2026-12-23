@@ -110,6 +110,8 @@ def via_path(cc: str) {
     fs.copy(cc, inst + "/ycc-installed");
     fs.set_mode(inst + "/ycc-installed", 0o755);
     yt.sh("cp -r " + yt.q(yc.ROOT + "/src/y/std") + " " + yt.q(inst + "/std") + " && cp -r "
+        + yt.q(yc.ROOT + "/src/y/rt") + " " + yt.q(inst + "/rt") + " && cp -r "
+        + yt.q(yc.ROOT + "/src/y/kernel") + " " + yt.q(inst + "/kernel") + " && cp -r "
         + yt.q(yc.ROOT + "/src/y/arch") + " " + yt.q(inst + "/arch"));
     try_("ycc-installed", inst, "std units found through PATH beside the binary");
     // the checkout's directory behind it on PATH: the module beside it wins
@@ -798,7 +800,7 @@ def optimization_modes() -> void {
 
 def check_command(cc: str) -> void {
     let dir = yt.tmp_dir("check");
-    yt.write(dir + "/main.y", "import fs;\nimport io;\nlet data = (if let { value: _v } = (fs.read_text(\"x\"));\nprintln(data == none);\n");
+    yt.write(dir + "/main.y", "import fs;\nimport io;\nlet data = (if let { value: _v } = (fs.read_text(\"x\")) { some(_v) } else { none });\nprintln(data == none);\n");
     let good = in_dir(dir, [cc, "check", "main.y"], 15);
     yt.check("check succeeds without writing an executable (" + base(cc) + ")",
         good.code == 0 && !fs.exists(dir + "/a.out"), good.out);
