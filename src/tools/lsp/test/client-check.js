@@ -693,17 +693,21 @@ function main() {
         const sync = () => request('textDocument/documentSymbol', mainDoc);
         await sync();
         check('lifetime: a prompt loop needs no GC', diagnosticsFor(mainUri).length === 0, JSON.stringify(diagnosticsFor(mainUri)));
-        change(23, 'let xs: [str] = []\nfor i in 0..10 { xs += i as str }\nprintln(xs)');
+        // A list whose end points back at itself: no owner can free it.
+        change(23, 'type Node = { name: str, next: Node? };\nlet last: Node? = none;\nfor i in 0..10 {\n'
+            + '    let n: Node = { name: i as str, next: last };\n    last = some(n);\n    if i > 5 { last!.next = last }\n}\nprintln(last!.name)');
         await sync();
         const lifetimeError = () => diagnosticsFor(mainUri).some(d => d.message.includes('lifetime:'));
-        check('lifetime errors reach the editor', lifetimeError(), JSON.stringify(diagnosticsFor(mainUri)));
+        check('lifetime: the default mode falls back to the GC', diagnosticsFor(mainUri).length === 0, JSON.stringify(diagnosticsFor(mainUri)));
         const manifest = path.join(ws, 'y.toml');
         const setGC = async (mode, type = 2) => {
             fs.writeFileSync(manifest, '[package]\nname = "demo"\ngc = "' + mode + '"\n');
             changedFile(manifest, type);
             await sync();
         };
-        await setGC('auto', 1);
+        await setGC('never', 1);
+        check('lifetime errors reach the editor', lifetimeError(), JSON.stringify(diagnosticsFor(mainUri)));
+        await setGC('auto');
         check('y.toml: auto suppresses the unproved allocation', diagnosticsFor(mainUri).length === 0);
         await setGC('never');
         check('y.toml: edits recheck open buffers', lifetimeError());

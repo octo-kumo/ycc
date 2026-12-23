@@ -438,6 +438,21 @@ def dump_ast_go(ast: Block, renamed: bool, owned: bool = false) -> void {
     print(join(out, "\n") + "\n");
 };
 
+// Where the spliced lines came from, when that is not one file from its first
+// line: `# lines 96-180: sim.y:78`. A reader can then place every line:col.
+def dump_origin(files: [str], file: [long], line: [long]) -> void {
+    let out: [str] = [];
+    let from = 0;
+    for i in 1..len(file) + 1 {
+        if i < len(file) && file[i] == file[from] && line[i] - line[from] == i - from { continue }
+        if file[from] >= 0 && file[from] < len(files) {
+            out += f"# lines {from + 1}-{i}: {files[file[from]]}:{line[from]}\n"
+        }
+        from = i
+    }
+    if len(out) > 1 || (len(out) == 1 && len(file) > 0 && line[0] != 1) { print(join(out, "")) }
+}
+
 def dump_ast(ast: Block) -> void {
     dump_ast_go(ast, false)
 };
@@ -622,4 +637,4 @@ def dump_ir(bodies: [[long]], btext: [[str]], labels: [str], opt: bool) -> void 
     };
 };
 
-export { dump_tokens, dump_ast, dump_renamed, dump_owned, dump_types, dump_ir };
+export { dump_origin, dump_tokens, dump_ast, dump_renamed, dump_owned, dump_types, dump_ir };

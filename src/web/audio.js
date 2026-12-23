@@ -110,9 +110,9 @@ class YAudioProcessor extends AudioWorkletProcessor {
         this.readFrame = 0;
       }
     }
-    this.consumed += frames;
+    this.consumed += wrote; // silence after an underrun is not the program's
     if (this.reportedAt < 0) this.reportedAt = currentTime;
-    if (currentTime - this.reportedAt >= 20 / 1000) {
+    if (currentTime - this.reportedAt >= 20 / 1000 || (wrote > 0 && this.blocks.length === 0)) {
       this.reportedAt = currentTime;
       this.port.postMessage({ type: 'consumed', frames: this.consumed, peak: this.peak });
       this.peak = 0;
@@ -496,10 +496,10 @@ export class BrowserSink {
 
   // The wait object core.js's block()/serviceWaits() understand: ready() is
   // polled after every consume report, resume() supplies the write's result.
-  waitFor(stream) {
+  waitFor(stream, below = RESUME_MS) {
     const self = this;
     const wait = {
-      ready: () => stream.closed || stream.failed || !self.running() || self.queuedMs(stream) < RESUME_MS,
+      ready: () => stream.closed || stream.failed || !self.running() || self.queuedMs(stream) < below,
       resume: () => 0n,
       _promise: null,
       // The scheduler reads wait.promise again on every pass.  A promise that
@@ -519,6 +519,13 @@ export class BrowserSink {
       },
     };
     return wait;
+  }
+
+  // The wait until everything written has been played, or null if there is
+  // nothing to wait for.
+  playedOut(stream) {
+    if (stream.closed || stream.failed || !this.running() || this.hidden || this.queuedMs(stream) <= 0) return null;
+    return this.waitFor(stream, 1);
   }
 
   onMessage(stream, msg) {
@@ -787,10 +794,18 @@ export class Audio {
     const stream = this.handles.get(handle);
     if (!stream) return 0;
     this.handles.delete(handle);
-    try {
-      this.sink.close(stream);
-    } catch (e) { /* the sink is gone */ }
-    return 0;
+    const end = () => {
+      try {
+        this.sink.close(stream);
+      } catch (e) { /* the sink is gone */ }
+      return 0;
+    };
+    // std/snd's drain() returns at once here: closing is what waits for the
+    // sound to end, or its last quarter of a second would be cut off.
+    const wait = typeof this.sink.playedOut === 'function' ? this.sink.playedOut(stream) : null;
+    if (wait === null || !this.host || typeof this.host.block !== 'function') return end();
+    wait.resume = () => BigInt(end());
+    return this.host.block(wait);
   }
 
   finish() {

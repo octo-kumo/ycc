@@ -300,7 +300,7 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | `docs/` | the manual (LaTeX), `TARGETS.md` (target ABIs) and `compiler/` (the compiler tour) |
 | `examples/` | example programs |
 | `test/`, `bench/` | test corpora and benchmarks |
-| `tools/` | obfuscation audit, bootstrap helpers and the semantic oracle |
+| `tools/` | obfuscation audit, bootstrap helpers, the semantic oracle, the web lowering fuzzer and the browser release assets |
 
 ## Building and testing
 
@@ -313,6 +313,7 @@ $ make test-slow        # the 16 slow suites
 $ make test-all         # all 31
 $ ./ytest list          # the suite names; ./ytest port native runs a subset
 $ make semantic-oracle  # independent native and web semantic checks
+$ make web-release      # the compiler for web pages, built and checked
 $ make bench-project    # cold and warm package build measurements
 ```
 

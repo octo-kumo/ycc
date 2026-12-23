@@ -5,7 +5,8 @@ name: release
 # is vMAJOR.MINOR.PATCH: MAJOR.MINOR from the VERSION file, PATCH one past the
 # highest existing tag for that pair (0 for a new pair). Edit VERSION to start
 # a new minor or major line. Assets: ycc (Linux x86-64), ycc-aarch64, ycc.exe,
-# ycc.wasm and the VS Code extension built from the same commit.
+# ycc.wasm, ycc-web.js (the compiler for web pages: the utilbox playground loads
+# the latest one) and the VS Code extension built from the same commit.
 
 on:
   workflow_run:
@@ -36,9 +37,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc make libgc1 libgc-dev python3
       - name: Bootstrap
         run: tools/ci-bootstrap.sh
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - name: Version
+        run: |
+          base=$(tr -d '[:space:]' < VERSION)
+          last=$(git tag -l "v${base}.*" | sed "s/^v${base}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)
+          echo "TAG=v${base}.$(( ${last:--1} + 1 ))" >> "$GITHUB_ENV"
       - name: Build release assets
         run: |
           # ci already ran the fast suites on this commit; make ycc
@@ -53,16 +59,12 @@ jobs:
           ./ycc --std-pack dist/exe.pack </dev/null
           cat dist/exe.pack >> dist/ycc.exe
           rm dist/exe.pack
-          ./ycc --target=web --emit=wasm --gc=never -o dist/ycc.wasm src/y/ycc.y </dev/null
+          make web-release WEB_VERSION="$TAG" WEB_OUT=dist BOOT="$BOOT" </dev/null
           chmod 755 dist/ycc dist/ycc-aarch64
           make lsp-vsix ytest BOOT="$BOOT" VSIX_OUT=dist/y-lang.vsix </dev/null
           YCC="$PWD/dist/ycc" ./ytest lsp-e2e </dev/null
           python3 -m zipfile -e dist/y-lang.vsix "$RUNNER_TEMP/y-vsix"
           node src/tools/lsp/test/activation-check.js "$RUNNER_TEMP/y-vsix/extension" dist/ycc
-          (cd dist && sha256sum ycc ycc-aarch64 ycc.exe ycc.wasm *.vsix > SHA256SUMS)
+          (cd dist && sha256sum ycc ycc-aarch64 ycc.exe ycc.wasm ycc-web.js *.vsix > SHA256SUMS)
       - name: Tag and publish
-        run: |
-          base=$(tr -d '[:space:]' < VERSION)
-          last=$(git tag -l "v${base}.*" | sed "s/^v${base}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)
-          v="v${base}.$(( ${last:--1} + 1 ))"
-          gh release create "$v" dist/* --target "${{ github.event.workflow_run.head_sha }}" --title "$v" --generate-notes
+        run: gh release create "$TAG" dist/* --target "${{ github.event.workflow_run.head_sha }}" --title "$TAG" --generate-notes

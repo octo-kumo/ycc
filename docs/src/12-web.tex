@@ -46,8 +46,10 @@ call parks the thread and the scheduler resumes the next one, and
 \ic{pause\_hidden} freezes a hidden page's clock and scheduler.  A raw Linux
 syscall is answered by the VFS when it has a plausible answer and refused
 with the errno the program would get from a kernel that does not have the
-feature; \ic{fork}, child processes, sockets and \ic{obfuscate} are refused by
-design, each with its reason in \ic{test/y/native/*.skip.web}.
+feature; \ic{execve}, sockets and \ic{obfuscate} are refused by
+design, each with its reason in \ic{test/y/native/*.skip.web}.  \ic{fork}
+copies the program's memory into a second instance of the module, which the
+same scheduler runs; pipes, \ic{wait4} and \ic{kill} connect the two.
 
 \paragraph{The host API.} \ic{y\_os\_host\_sym(name, len)} returns a
 positive index for a host function and 0 when there is none;
@@ -104,17 +106,19 @@ eval'd).
 
 \paragraph{What runs.} The whole \ic{test/y/native} corpus runs through the
 Node host, and the fixtures that need a system the web does not have skip
-with a reason: \ic{fork}, sockets, child processes, and obfuscation.  Threads,
+with a reason: \ic{execve} and obfuscation.  Threads, forked processes,
 sleep order, preemption, the collector, NaN and division flags, the token
 burst, big bodies, traps, checked builds, stdin, the page API, gui and sound
 all have web fixtures.
-Performance and size are measured, not guessed: the wasm module is several
-times a native build's work but a browser runs it inside a frame, and the
-network cost is the module's gzip size.
+The optimizer passes are those of a native build, and the lowering keeps
+registers in wasm locals and turns loops and comparisons into wasm's own.
+Arithmetic loops run within about twice a native build's time; code that
+calls a small function at every step is three to four times slower, because
+every Y call goes through a tail call.  The network cost is the module's gzip
+size.
 
-\paragraph{Limits.} A web build has no \ic{fork}, child processes,
+\paragraph{Limits.} A web build cannot start another program and has no
 sockets, \ic{/proc/self/mem} or \ic{ptrace}; a program that needs a real
-kernel stays native.  \ic{--pack}, \ic{--ob}, \ic{--target=kernel} and
-\ic{-g} either refuse the target or are not part of it.  The host is not a
+kernel stays native.  \ic{--pack} and \ic{--ob} refuse the target.  The host is not a
 security boundary: a page's JavaScript can read its own module and memory as
 any page can, and a save in IndexedDB is the player's.

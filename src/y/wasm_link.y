@@ -516,17 +516,59 @@ def wasm_apply_fix(d: WData, labels: [WLabel], lay: WLayout) -> AsmBytes {
 // from inside the chunk: case 0, a call return point, the target of a call or
 // of a branch from another chunk, and an address-taken label.  Flags live
 // into one of these is the S6 compile error; the lowering raises it.
-def wl_mark_label(ext: [[long]], labels: [WLabel], lmap: [AsmLabel], name: str) -> void {
+// from: the chunk the reference is in when only a transfer out of it counts,
+// or -1.
+def wl_mark_label(ext: [[long]], labels: [WLabel], lmap: [AsmLabel], name: str, how: long, from: long) -> void {
     let li = asm.labmap_get(lmap, name);
     if (li.sec < 0) { return; };
     let l = labels[li.off];
     if (!l.code || l.chunk < 0) { return; };
-    if (l.chunk >= len(ext)) { return; };
+    if (l.chunk >= len(ext) || l.chunk == from) { return; };
     let e = ext[l.chunk];
     if (l.kase >= 0 && l.kase < len(e)) {
-        e[l.kase] = 1;
+        e[l.kase] = e[l.kase] | how;
         ext[l.chunk] = e;
     };
+};
+
+// Per chunk and case, how code outside the chunk can enter it (ENT_IN,
+// ENT_CALL): called or address-taken labels, targets of other chunks' jumps,
+// what follows a call or a syscall, and the case a chunk before falls into.
+def wasm_ents(chunks: [WChunk], items: [WItem], labels: [WLabel],
+    lmap: [AsmLabel], emap: [AsmLabel]) -> [[long]] {
+    let ents: [[long]] = [];
+    for ch in chunks {
+        let e: [long] = [];
+        for k in 0..len(ch.cases) {
+            let how = if (k == 0) { ENT_IN } else { 0 };
+            for name in ch.labels[k] {
+                if (asm.labmap_get(emap, name).sec >= 0 || name == "_start") { how = ENT_IN | ENT_CALL; };
+            };
+            e += how;
+        };
+        ents += [e];
+    };
+    for ci in 0..len(chunks) {
+        let ch = chunks[ci];
+        for k in 0..len(ch.cases) {
+            let to = if (k + 1 < len(ch.cases)) { ch.cases[k + 1] } else { len(ch.items) };
+            for p in ch.cases[k]..to {
+                let it = items[ch.items[p]];
+                if (it.kind != "ins") { continue; };
+                let calls = it.mn == "call";
+                if ((calls || it.mn == "syscall") && k + 1 < len(ch.cases)) {
+                    let e = ents[ci];
+                    e[k + 1] = e[k + 1] | ENT_IN;
+                    ents[ci] = e;
+                };
+                for op in it.ops {
+                    if (op.k == K.lbl && calls) { wl_mark_label(ents, labels, lmap, op.name, ENT_IN | ENT_CALL, -1); }
+                    else if (op.k == K.lbl) { wl_mark_label(ents, labels, lmap, op.name, ENT_IN, ci); };
+                };
+            };
+        };
+    };
+    ents
 };
 
 def wasm_ext(chunks: [WChunk], items: [WItem], labels: [WLabel],
@@ -559,14 +601,14 @@ def wasm_ext(chunks: [WChunk], items: [WItem], labels: [WLabel],
                 let op = it.ops[k];
                 if (op.k == K.lbl) {
                     if (it.mn == "call" || is_branch) {
-                        wl_mark_label(ext, labels, lmap, op.name);
+                        wl_mark_label(ext, labels, lmap, op.name, 1, if (is_branch) { ci } else { -1 });
                     };
                     if (asm.labmap_get(emap, op.name).sec >= 0) {
-                        wl_mark_label(ext, labels, lmap, op.name);
+                        wl_mark_label(ext, labels, lmap, op.name, 1, -1);
                     };
                 } else if (op.k == K.mem && op.rip) {
                     if (asm.labmap_get(emap, op.lbl).sec >= 0) {
-                        wl_mark_label(ext, labels, lmap, op.lbl);
+                        wl_mark_label(ext, labels, lmap, op.lbl, 1, -1);
                     };
                 };
             };
@@ -729,6 +771,7 @@ def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool)
     if (st.chunk < 0) { return wasm_fail("web: _start label was not placed in a chunk (internal)"); };
     let entry = wl.wl_token(st.chunk, st.kase);
     let exts = wasm_ext(chunks, items, labels, lmap, emap);
+    let ents = wasm_ents(chunks, items, labels, lmap, emap);
     // ── the module ──
     we.we_reset();
     we.we_set_table(len(chunks));
@@ -797,8 +840,7 @@ def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool)
             chunk_fi0: chunk_fi0, chunk_ty: chunk_ty,
             trap_fi: trap_fi, sys_fi: sys_fi,
             cond_fi: cond_fi, divs_fi: divs_fi, divu_fi: divu_fi,
-            token_base: wl.TOKEN_BASE,
-            debug: debug, ext: exts[ti], tail: tail };
+            debug: debug, ext: exts[ti], ents: ents[ti], tail: tail };
         tails[ti] = wl.wl_tail_live(tctx, chunks[ti], items, tail);
         ti--;
     };
@@ -815,8 +857,7 @@ def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool)
             chunk_fi0: chunk_fi0, chunk_ty: chunk_ty,
             trap_fi: trap_fi, sys_fi: sys_fi,
             cond_fi: cond_fi, divs_fi: divs_fi, divu_fi: divu_fi,
-            token_base: wl.TOKEN_BASE,
-            debug: debug, ext: exts[ci], tail: etail };
+            debug: debug, ext: exts[ci], ents: ents[ci], tail: etail };
         let body = wl.wl_chunk_body(ctx, chunks[ci], items,
             if (ci + 1 < len(chunks)) { ci + 1 } else { -1 });
         we.we_code(body);
@@ -903,7 +944,7 @@ def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool)
         + "gui=" + guiv as str + "\n"
         + "audio=" + audiov as str + "\n";
     we.we_custom("yweb", yw);
-    let bytes = we.we_finish(chunk_fis, names, debug);
+    let bytes = we.we_finish(chunk_fis, names, wl.wl_global_names(), debug);
     let times: [Timing] = [];
     { ok: true, bytes: bytes, error: "", times: times, items: len(items) }
 };
@@ -977,7 +1018,7 @@ def wl_probe_one(mn: str, ops: [Operand], where: str) -> str {
     let ctx: WCtx = { labels: labels, lmap: lm, checked: false,
         chunk: 0, kase: 0, ncases: 1, chunk_fi0: 2, chunk_ty: 0,
         trap_fi: 0, sys_fi: 1, cond_fi: 3, divs_fi: 4, divu_fi: 5,
-        token_base: wl.TOKEN_BASE, debug: false, ext: [0], tail: 0 };
+        debug: false, ext: [0], ents: [ENT_IN], tail: 0 };
     wl.wl_probe_reset();
     wl.wl_chunk_body(ctx, ch, items, -1);
     let e = wl.wl_err;

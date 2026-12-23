@@ -229,6 +229,7 @@ export class Vfs {
     this.stdout = opts.stdout || ((b) => { let o = 0; while (o < b.length) o += this.fs.writeSync(1, b, o, b.length - o); });
     this.stderr = opts.stderr || ((b) => { let o = 0; while (o < b.length) o += this.fs.writeSync(2, b, o, b.length - o); });
     this.stdin = opts.stdin || null;
+    this.stdinReady = opts.stdinReady || null;
     this.memoryPages = opts.memoryPages || (() => 0);
     this.mapsFn = opts.maps || null;
     this.threadsFn = opts.threads || null;
@@ -248,6 +249,19 @@ export class Vfs {
 
   now() {
     return this.nowFn();
+  }
+
+  // The descriptors of a forked process: its own table on the same open
+  // descriptions, over the same files. `own` replaces what asks the process.
+  fork(own) {
+    const child = Object.assign(Object.create(Vfs.prototype), this, own);
+    child.fds = new Map();
+    for (const [fd, e] of this.fds) {
+      child.fds.set(fd, { ...e });
+      e.ofd.refs = (e.ofd.refs || 1) + 1;
+      this._refOfd(e.ofd);
+    }
+    return child;
   }
 
   getcwd() {
@@ -1414,7 +1428,7 @@ export class Vfs {
     const wantOut = (events & (POLL.OUT | POLL.WRNORM)) !== 0;
     switch (ofd.kind) {
       case 'stdin':
-        if (wantIn) r |= POLL.IN;
+        if (wantIn && (!this.stdinReady || this.stdinReady())) r |= POLL.IN;
         break;
       case 'stdout':
       case 'stderr':
@@ -1489,6 +1503,16 @@ export class Vfs {
     if (!e) return -E.EBADF;
     e.cloexec = !!on;
     return 0;
+  }
+
+  isStdin(fd) {
+    const e = this.fds.get(fd);
+    return !!e && e.ofd.kind === 'stdin';
+  }
+
+  isStdio(fd) {
+    const e = this.fds.get(fd);
+    return !!e && (e.ofd.kind === 'stdin' || e.ofd.kind === 'stdout' || e.ofd.kind === 'stderr');
   }
 
   // Number of bytes immediately readable, for FIONREAD.

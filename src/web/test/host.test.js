@@ -1051,7 +1051,7 @@ test('uname, sysinfo, rlimits, getrusage, times, ids, getrandom', () => {
 
 test('refused syscalls answer the errno S9 names', () => {
   const calls = [
-    [57, -E.ENOSYS], [58, -E.ENOSYS], [59, -E.ENOSYS], [61, -E.ECHILD],
+    [58, -E.ENOSYS], [59, -E.ENOSYS], [61, -E.ECHILD],
     [41, -E.EAFNOSUPPORT], [53, -E.EAFNOSUPPORT], [42, -E.ENOTSOCK],
     [101, -E.EPERM], [291, -E.ENOSYS], [294, -E.ENOSYS], [9999, -E.ENOSYS],
   ].map(([nr, want]) => ({ nr, want }));
@@ -1066,6 +1066,28 @@ test('refused syscalls answer the errno S9 names', () => {
   calls.forEach((c, i) => {
     assert.equal(I64(out, i * 8), BigInt(c.want), 'syscall ' + c.nr);
   });
+});
+
+test('fork: the child has its own memory, and wait4 collects its status', () => {
+  const { status, out } = run([
+    { op: 'sys', nr: 57, args: [], out: 'pid', outAfter: true },
+    { op: 'branchZero', to: 'child', else: 'parent' },
+    { op: 'label', name: 'child' },
+    { op: 'put', addr: 'mine', value: 7 },
+    { op: 'exit', code: 5 },
+    { op: 'label', name: 'parent' },
+    { op: 'sys', nr: 61, args: [-1, { addr: 'st' }, 0, 0, 0, 0], out: 'got' },
+    { op: 'emit', slot: 'pid' },
+    { op: 'emit', slot: 'got' },
+    { op: 'emit', slot: 'st' },
+    { op: 'emit', slot: 'mine' },
+    { op: 'exit', code: 0 },
+  ]);
+  assert.equal(status, 0);
+  assert.ok(I64(out, 0) > 1n, 'the pid');
+  assert.equal(I64(out, 8), I64(out, 0), 'wait4 answers the child');
+  assert.equal(I64(out, 16), 5n << 8n, 'its status');
+  assert.equal(I64(out, 24), 0n, 'its write stays its own');
 });
 
 test('kill and tgkill: fatal signals end with 128+sig, others are ignored', () => {

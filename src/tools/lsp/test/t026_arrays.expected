@@ -1,0 +1,22 @@
+-- signatures against the checker
+map: map((long, long) -> U) -> [U] | r is [str]
+filter: filter((long, long) -> bool) -> [long] | r is [long]
+reduce: reduce((U, long) -> U, U) -> U | r is long
+find: find((long, long) -> bool) -> long? | r is long?
+index: index(long) -> long | r is long
+all: all((long, long) -> bool) -> bool | r is bool
+some: some((long, long) -> bool) -> bool | r is bool
+sort: sort((long, long) -> long) -> [long] | r is [long]
+sorted: sorted((long, long) -> long) -> [long] | r is [long]
+push: push(long) -> long | r is long
+pop: pop() -> long | r is long
+shift: shift() -> long | r is long
+unshift: unshift(long) -> long | r is long
+remove: remove(long) -> long | r is long
+-- completion
+array: all filter find flat foreach index insert length map pop push reduce remove shift some sort sorted unshift
+flat of nested: ) -> [float]
+prefix: filter find
+fixed: all filter find foreach index length map reduce some sort sorted
+-- signature help
+insert(long, str) -> void

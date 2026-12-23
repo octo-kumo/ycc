@@ -1,0 +1,61 @@
+// Array members for completion, hover and signature help. `T` stands for the
+// element type. The checker (types.y, the array methods) decides what is legal;
+// t014_strm asks it about every entry here.
+import types from "../types.y";
+
+type ArrayHelp = { name: str, signature: str, doc: str, resizes: bool };
+
+const ARRAY_HELP: [ArrayHelp] = [
+    { name: "map", signature: "map((T, long) -> U) -> [U]", doc: "A new array of what the function returns for each element.", resizes: false },
+    { name: "filter", signature: "filter((T, long) -> bool) -> [T]", doc: "A new array of the elements the function accepts.", resizes: false },
+    { name: "reduce", signature: "reduce((U, T) -> U, U) -> U", doc: "Combine the elements into one value, from the second argument on.", resizes: false },
+    { name: "foreach", signature: "foreach((T, long) -> void) -> void", doc: "Call the function with each element and its index.", resizes: false },
+    { name: "find", signature: "find((T, long) -> bool) -> T?", doc: "The first element the function accepts, or none.", resizes: false },
+    { name: "index", signature: "index(T) -> long", doc: "The position of a value, or -1.", resizes: false },
+    { name: "all", signature: "all((T, long) -> bool) -> bool", doc: "Whether the function accepts every element.", resizes: false },
+    { name: "some", signature: "some((T, long) -> bool) -> bool", doc: "Whether the function accepts at least one element.", resizes: false },
+    { name: "sort", signature: "sort((T, T) -> long) -> [T]", doc: "Sort in place. The function returns a negative number, 0 or a positive one.", resizes: false },
+    { name: "sorted", signature: "sorted((T, T) -> long) -> [T]", doc: "A sorted copy. The function returns a negative number, 0 or a positive one.", resizes: false },
+    { name: "push", signature: "push(T) -> long", doc: "Add a value at the end. Returns the new length.", resizes: true },
+    { name: "pop", signature: "pop() -> T", doc: "Remove and return the last element.", resizes: true },
+    { name: "shift", signature: "shift() -> T", doc: "Remove and return the first element.", resizes: true },
+    { name: "unshift", signature: "unshift(T) -> long", doc: "Add a value at the start. Returns the new length.", resizes: true },
+    { name: "insert", signature: "insert(long, T) -> void", doc: "Put a value at an index and move the rest up.", resizes: true },
+    { name: "remove", signature: "remove(long) -> T", doc: "Remove and return the element at an index. With a count, remove and return that many.", resizes: true },
+    { name: "flat", signature: "flat() -> T", doc: "Join an array of arrays into one.", resizes: false },
+];
+
+// `T` as a whole word: "[T]" but not "Tree".
+def with_element(signature: str, elem: str) -> str {
+    let out = "";
+    for i in 0..len(signature) {
+        let c = signature[i];
+        let next = if i + 1 < len(signature) { signature[i + 1] } else { ' ' };
+        let alone = !(next >= 'a' && next <= 'z') && !(next >= 'A' && next <= 'Z');
+        out += if c == 'T' && alone { elem } else { chr(c) }
+    }
+    out
+}
+
+def element_of(t: Type) -> Type? {
+    if t.k == K.tarr { return some((t as TOf).of) }
+    if t.k == K.tarrfix { return some((t as TFix).of) }
+    none
+}
+
+/** The members of an array type, with its own element type in each signature. */
+def array_members(t: Type) -> [ArrayHelp] {
+    let out: [ArrayHelp] = [];
+    if let some(elem) = element_of(t) {
+        for entry in ARRAY_HELP {
+            if entry.resizes && t.k == K.tarrfix { continue }
+            if entry.name == "flat" && element_of(elem) == none { continue }
+            out += { ...entry, signature: with_element(entry.signature, tstr(elem)) }
+        }
+    }
+    out
+}
+
+def array_member(t: Type, name: str) -> ArrayHelp? { array_members(t).find(m => m.name == name) }
+
+export { ArrayHelp, array_members, array_member };

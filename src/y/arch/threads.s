@@ -287,7 +287,9 @@ y_join_wait:
     mov $202, %rax
     lea 48(%rbx), %rdi
     xor %esi, %esi
-    mov $2, %rdx
+# Sleep while the word still is the thread's id: with any other value the
+# kernel answers EAGAIN at once and this loop spins until the thread ends.
+    mov 48(%rbx), %rdx
     mov %rsp, %r10
     syscall
     add $16, %rsp

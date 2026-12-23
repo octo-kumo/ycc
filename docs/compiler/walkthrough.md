@@ -403,8 +403,8 @@ $ ./ycc --target=web --emit=wat x.y | head
 
 The web backend lowers the machine IR to WebAssembly instructions and emits a
 module. [`wasm_link.y`](../../src/y/wasm_link.y) classifies code vs. data and
-lays out chunks; [`wasm_lower.y`](../../src/y/wasm_lower.y) maps IR forms to
-wasm; [`wasm_enc.y`](../../src/y/wasm_enc.y) writes the binary sections. The
+lays out chunks; [`wasm_lower.y`](../../src/y/wasm_lower.y) turns each into a
+wasm function with structured loops and registers in locals; [`wasm_enc.y`](../../src/y/wasm_enc.y) writes the binary sections. The
 page or Node launcher supplies the host functions through
 [`src/y/web/yhost.js`](../../src/web/yhost.js).
 

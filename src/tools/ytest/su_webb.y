@@ -27,8 +27,8 @@ def init() {
     BROWSER = yt.env("WEB_BROWSER", "");
     if (BROWSER == "") {
         let home = yt.env("HOME", "");
-        let cands = [home + "/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome",
-            home + "/.cache/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell"];
+        let cands = [home + "/.cache/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell",
+            home + "/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome"];
         foreach (c in cands) {
             if (BROWSER == "" && fs.is_file(c)) { BROWSER = c; };
         };

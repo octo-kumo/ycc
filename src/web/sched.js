@@ -77,7 +77,9 @@ export class Scheduler {
     this.started = kernel.now ? kernel.now() : 0;
   }
 
-  addThread(t) {
+  // `host` is the process the thread belongs to: the first one or a fork.
+  addThread(t, host = this.kernel) {
+    t.host = host;
     if (!Number.isInteger(t.id)) t.id = this.threads.length + 1;
     if (!t.state) t.state = 'runnable';
     if (t.needsLoad === undefined) t.needsLoad = true;
@@ -87,9 +89,14 @@ export class Scheduler {
     return t;
   }
 
-  liveCount() {
+  removeProcess(host) {
+    for (const t of this.threads) if (t.host === host) t.state = 'dead';
+    this.threads = this.threads.filter((t) => t.host !== host);
+  }
+
+  liveCount(host = this.kernel) {
     let n = 0;
-    for (const t of this.threads) if (t.state !== 'dead') n++;
+    for (const t of this.threads) if (t.host === host && t.state !== 'dead') n++;
     return n;
   }
 
@@ -168,12 +175,12 @@ export class Scheduler {
     return until;
   }
 
-  finalStatus() {
+  finalStatus(host = this.kernel) {
     // The process status is the main thread's, or the last thread's if it
     // ended through exit(2) after the main thread was gone.
-    const main = this.kernel.mainThread;
+    const main = host.mainThread;
     if (main && main.exitCode !== undefined && main.exitReason === 'exit') return main.exitCode & 255;
-    return this.kernel.exitStatus & 255;
+    return host.exitStatus & 255;
   }
 
   // The synchronous loop (Node's default for tests and the plain CLI).
@@ -204,25 +211,25 @@ export class Scheduler {
       this.current = t;
       t.state = 'running';
       if (t.wakeResult !== undefined) {
-        this.kernel.applyWake(t, t.wakeResult);
+        t.host.applyWake(t, t.wakeResult);
         t.wakeResult = undefined;
       }
       if (t.needsLoad) {
-        this.kernel.loadContext(t);
+        t.host.loadContext(t);
         t.needsLoad = false;
       }
-      this.kernel.setFuel(this.fuel);
+      t.host.setFuel(this.fuel);
       this.slices++;
 
       let exc = null;
       const t0 = this.perf ? nowMs() : 0;
       try {
-        this.kernel.resume(t.pc);
+        t.host.resume(t.pc);
       } catch (e) {
         exc = e;
       }
       if (this.perf) this.sliceMs.push(nowMs() - t0);
-      status = this.finish(t, exc);
+      status = this.settle(t, this.finish(t, exc));
     }
     return status;
   }
@@ -244,16 +251,12 @@ export class Scheduler {
           break;
         }
         const until = this.earliestTimer();
-        if (Number.isFinite(until)) {
-          await this.kernel.sleepUntilAsync(until);
-          continue;
-        }
         const promises = [];
         for (const th of this.threads) {
           if (th.state === 'blocked' && th.wait && th.wait.promise) promises.push(th.wait.promise);
         }
-        if (promises.length > 0) {
-          await Promise.race(promises);
+        if (Number.isFinite(until) || promises.length > 0) {
+          await this.kernel.waitAny(until, promises);
           continue;
         }
         if (this.serviceWaits() === 0) {
@@ -265,28 +268,39 @@ export class Scheduler {
       this.current = t;
       t.state = 'running';
       if (t.wakeResult !== undefined) {
-        this.kernel.applyWake(t, t.wakeResult);
+        t.host.applyWake(t, t.wakeResult);
         t.wakeResult = undefined;
       }
       if (t.needsLoad) {
-        this.kernel.loadContext(t);
+        t.host.loadContext(t);
         t.needsLoad = false;
       }
-      this.kernel.setFuel(this.fuel);
+      t.host.setFuel(this.fuel);
       this.slices++;
 
       let exc = null;
       const t0 = this.perf ? nowMs() : 0;
       try {
-        this.kernel.resume(t.pc);
+        t.host.resume(t.pc);
       } catch (e) {
         exc = e;
       }
       if (this.perf) this.sliceMs.push(nowMs() - t0);
-      status = this.finish(t, exc);
+      status = this.settle(t, this.finish(t, exc));
       if (status === null) await this.kernel.yieldLoop();
     }
     return status;
+  }
+
+  // The first process's status ends the run. A fork's goes to its parent.
+  settle(t, status) {
+    if (status === null || t.host === this.kernel) return status;
+    if (this.message) {
+      t.host.vfs.write(2, new TextEncoder().encode(this.message + '\n'));
+      this.message = null;
+    }
+    t.host.endProcess(t.host.trapped ? t.host.trapSignal : status << 8);
+    return null;
   }
 
   // Returns a status to end the process, or null to continue scheduling.
@@ -296,37 +310,37 @@ export class Scheduler {
       if (exc instanceof YWhy) {
         reason = exc.reason;
         if (reason === WHY.EXIT) {
-          const st = exc.status === undefined ? this.kernel.exitStatus : exc.status;
-          this.kernel.exitStatus = st;
+          const st = exc.status === undefined ? t.host.exitStatus : exc.status;
+          t.host.exitStatus = st;
           t.exitReason = 'group';
           return st & 255;
         }
       } else if (exc instanceof YTrap) {
-        this.kernel.trapped = true;
-        this.kernel.trapSignal = exc.signal;
+        t.host.trapped = true;
+        t.host.trapSignal = exc.signal;
         return statusForSignal(exc.signal);
       } else if (exc instanceof WebAssembly.RuntimeError) {
         this.message = `segmentation fault (wasm: ${exc.message})`;
-        this.kernel.trapped = true;
-        this.kernel.trapSignal = 11;
+        t.host.trapped = true;
+        t.host.trapSignal = 11;
         return STATUS.SIGSEGV;
       } else if (isWasmStackOverflow(exc)) {
         this.message = `segmentation fault (wasm: ${exc.message})`;
-        this.kernel.trapped = true;
-        this.kernel.trapSignal = 11;
+        t.host.trapped = true;
+        t.host.trapSignal = 11;
         return STATUS.SIGSEGV;
       } else {
         throw exc;
       }
     } else {
-      reason = this.kernel.why();
+      reason = t.host.why();
       if (reason === WHY.NONE) {
         throw new Error('module returned from resume without setting $why (host/ABI bug)');
       }
     }
 
     if (reason === WHY.EXIT) {
-      return this.kernel.exitStatus & 255;
+      return t.host.exitStatus & 255;
     }
 
     if (reason === WHY.THREAD_EXIT) {
@@ -335,15 +349,15 @@ export class Scheduler {
       t.wait = null;
       // No ctx_save: the thread is gone.  The kernel clears ctid, wakes a
       // join futex and releases the context page.
-      this.kernel.threadExit(t);
+      t.host.threadExit(t);
       this.current = null;
-      if (!this.hasLiveThreads()) return this.finalStatus();
+      if (this.liveCount(t.host) === 0) return this.finalStatus(t.host);
       return null;
     }
 
     // ctx_save is the only way to read $pc back; the registers also have to
     // reach the context before another thread can run.
-    this.kernel.saveContext(t);
+    t.host.saveContext(t);
 
     switch (reason) {
       case WHY.PREEMPT:
@@ -354,8 +368,8 @@ export class Scheduler {
       }
       case WHY.BLOCK: {
         t.state = 'blocked';
-        t.wait = (exc instanceof YWhy && exc.wait) || this.kernel.pendingWait || null;
-        this.kernel.pendingWait = null;
+        t.wait = (exc instanceof YWhy && exc.wait) || t.host.pendingWait || null;
+        t.host.pendingWait = null;
         if (t.wait === null) throw new Error('blocked without a wait object (host bug)');
         return null;
       }

@@ -1,19 +1,25 @@
 // wasm_lower.y — lower the shared machine IR to wasm for the web target.
 //
-// The model: a chunk is one wasm function (param i32 entry)
-// whose body is a dispatch loop (loop + br_table over cases).  A branch
-// inside a chunk is a br to the case's block; a transfer to another chunk is
-// a tail call (return_call); call pushes a token and tail-calls, ret pops it
-// and does return_call_indirect.  So the wasm stack never grows and every
-// Y control transfer is one tail call.
+// The model: a chunk is one wasm function (param i32 entry) holding one Y
+// function, cut into cases at its labels and after its calls. The parameter
+// says which case to start at. A transfer to another chunk is a tail call
+// (return_call); call pushes a token and tail-calls, ret pops it and does
+// return_call_indirect. So the wasm stack never grows and every Y control
+// transfer is one tail call.
 //
 // Registers live in i64/f64 locals inside a chunk and in wasm globals between
 // chunks; the Y stack stays in linear memory exactly as the Linux program
-// keeps it.  The flag state of S6 lives in its own locals (fop/fsz/fa/fb/fr/
-// fx/fy/fcf), which producers write when a backward liveness pass says the
-// flags can be read, and which a consumer either folds into the exact
-// comparison (when the producer is known statically in the same straight-line
-// run) or asks the internal $cond function for.
+// keeps it. A chunk is lowered in two steps. The first writes each case's code
+// and notes where the machine has to be in the globals and where control goes
+// (WEv). The second knows the whole chunk: which registers a case may have
+// changed, which it still needs, and which cases form loops. It threads the
+// pieces into nested blocks and loops, stores only what changed and loads only
+// what is needed (wl_thread).
+//
+// The flag state of S6 lives in its own locals (fop/fsz/fa/fb/fr/fx/fy/fcf).
+// A consumer in the same straight-line run as its producer becomes one wasm
+// comparison (wl_cond); the state is written out only for the others, which
+// ask the internal $cond function (wl_plan decides).
 import we from "./wasm_enc.y";
 import asm from "./asm.y";
 import xenc from "./enc64.y";
@@ -43,33 +49,29 @@ const G_RM = 45;
 const L_E = 0;
 const L_R0 = 1;
 const L_X0 = 17;
-const L_S = 33;
+const L_AD = 33;    // a byte address, as wasm wants it
 const L_TA = 34;
 const L_TB = 35;
 const L_TR = 36;
 const L_TM = 37;
 const L_T0 = 38;
 const L_T1 = 39;
-const L_FT0 = 40;
-const L_FT1 = 41;
-const L_TI0 = 42;
-const L_TI1 = 43;
-const L_TI2 = 44;
+const L_TI0 = 40;
 // S6's flag state (the same shape as the $f* globals, so a suspension is a
 // copy in and out).
-const L_FOP = 45;
-const L_FSZ = 46;
-const L_FA = 47;
-const L_FB = 48;
-const L_FR = 49;
-const L_FX = 50;
-const L_FY = 51;
-const L_FCF = 52;
+const L_FOP = 41;
+const L_FSZ = 42;
+const L_FA = 43;
+const L_FB = 44;
+const L_FR = 45;
+const L_FX = 46;
+const L_FY = 47;
+const L_FCF = 48;
 // SSE temporaries: dst, src, result.
-const L_FD = 53;
-const L_FS = 54;
-const L_FR2 = 55;
-const L_T2 = 56;
+const L_FD = 49;
+const L_FS = 50;
+const L_FR2 = 51;
+const L_T2 = 52;
 
 // S7 tokens: 2^40 + chunk * 2^20 + case.
 const TOKEN_BASE = 1099511627776;
@@ -111,9 +113,8 @@ def wl_mask(sz: long) -> long {
     if (sz >= 64) { -1 } else { (1 << sz) - 1 }
 };
 
-// The most negative value of a size, and the most positive one.
+// The most negative value of a size.
 def wl_minv(sz: long) -> long { (wl_mask(sz) >>> 1) + 1 };
-def wl_maxv(sz: long) -> long { wl_mask(sz) >>> 1 };
 
 // The bits of x86's default NaN (0xFFF8000000000000 = -(2^51)), as a signed
 // long.  Note 2^51, not 2^52: the mantissa's quiet bit is bit 51.
@@ -121,14 +122,22 @@ def wl_default_nan() -> long { -2251799813685248 };
 // The quiet bit of a double (0x0008000000000000).
 def wl_quiet_bit() -> long { 2251799813685248 };
 
+// What each global holds, in the order of the G_ constants.
+def wl_global_names() -> [str] {
+    let out = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"];
+    for i in 8..16 { out += "r" + i as str; };
+    for i in 0..16 { out += "xmm" + i as str; };
+    out + ["fs", "flag_op", "flag_size", "flag_a", "flag_b", "flag_result", "flag_x", "flag_y", "flag_cf",
+        "pc", "why", "fuel", "quotient", "remainder"]
+};
+
 def wl_locals() -> [long] {
     let out: [long] = [];
     for i in 0..16 { out += we.VT_I64; };
     for i in 0..16 { out += we.VT_F64; };
     out += we.VT_I32;
     for i in 0..6 { out += we.VT_I64; };
-    for i in 0..2 { out += we.VT_F64; };
-    for i in 0..3 { out += we.VT_I32; };
+    out += we.VT_I32;
     out += we.VT_I32;   // fop
     out += we.VT_I32;   // fsz
     out += we.VT_I64;   // fa
@@ -189,18 +198,20 @@ def wl_addr(ctx: WCtx, op: Operand, where: str, allow_code: bool) -> void {
         if (op.rip) {
             wb_const_i64(wl_lab_value(ctx, op.lbl, where, allow_code));
         } else {
-            wb_const_i64(op.disp);
-            if (op.base >= 0) {
-                wb_local_get(L_R0 + op.base);
-                wb_op("i64.add");
-            };
+            let any = op.base >= 0;
+            if (any) { wb_local_get(L_R0 + op.base); };
             if (op.idx >= 0) {
                 wb_local_get(L_R0 + op.idx);
                 if (op.scale != 1) {
-                    wb_const_i64(op.scale);
-                    wb_op("i64.mul");
+                    wb_const_i64(wl_log2(op.scale));
+                    wb_op("i64.shl");
                 };
-                wb_op("i64.add");
+                if (any) { wb_op("i64.add"); };
+                any = true;
+            };
+            if (op.disp != 0 || !any) {
+                wb_const_i64(op.disp);
+                if (any) { wb_op("i64.add"); };
             };
         }
     } else if (op.k == K.fs) {
@@ -219,28 +230,61 @@ def wl_addr(ctx: WCtx, op: Operand, where: str, allow_code: bool) -> void {
     };
 };
 
-// TM holds a byte address; validate it when checked and wrap it to wasm32.
-def wl_addr_from_tm(ctx: WCtx) -> void {
-    if (ctx.checked) {
-        wb_local_get(L_TM);
-        wb_const_i64(32);
-        wb_op("i64.shr_u");
-        wb_op("i64.eqz");
-        wb_if("chk");
-        wb_else();
-        wb_const_i32(11);
-        wb_call(ctx.trap_fi);
-        wb_unreachable();
-        wb_end();
-    };
-    wb_local_get(L_TM);
-    wb_op("i32.wrap_i64");
+def wl_log2(scale: long) -> long {
+    if (scale == 8) { 3 } else if (scale == 4) { 2 } else if (scale == 2) { 1 } else { 0 }
 };
 
-def wl_addr_tm(ctx: WCtx, op: Operand, where: str, allow_code: bool) -> void {
-    wl_addr(ctx, op, where, allow_code);
-    wb_local_set(L_TM);
-    wl_addr_from_tm(ctx);
+// A constant address or displacement as the i32 it wraps to.
+def wl_low32(v: long) -> long { (v << 32) >> 32 };
+
+// Leave the byte address of a memory operand on the stack, as wasm32 wants
+// it, and return the constant offset the access itself adds. wasm adds the
+// offset without wrapping, so only a displacement too small to bring a
+// pointer below 0 back to real memory may go there.
+const EA_MAX_OFFSET = 1024;
+def wl_ea(ctx: WCtx, op: Operand, where: str) -> long {
+    if (ctx.checked) {
+        wl_addr(ctx, op, where, false);
+        wb_local_set(L_TM);
+        wl_chk_local(ctx, L_TM);
+        wb_local_get(L_TM);
+        wb_op("i32.wrap_i64");
+        return 0;
+    };
+    let disp = 0;
+    if (op.k == K.mem && !op.rip && (op.base >= 0 || op.idx >= 0)) {
+        if (op.base >= 0) {
+            wb_local_get(L_R0 + op.base);
+            wb_op("i32.wrap_i64");
+        };
+        if (op.idx >= 0) {
+            wb_local_get(L_R0 + op.idx);
+            wb_op("i32.wrap_i64");
+            if (op.scale != 1) {
+                wb_const_i32(wl_log2(op.scale));
+                wb_op("i32.shl");
+            };
+            if (op.base >= 0) { wb_op("i32.add"); };
+        };
+        disp = op.disp;
+    } else if (op.k == K.fs) {
+        wb_global_get(G_FS);
+        wb_op("i32.wrap_i64");
+        disp = op.disp;
+    } else {
+        let v = 0;
+        if (op.k == K.mem && op.rip) { v = wl_lab_value(ctx, op.lbl, where, false); }
+        else if (op.k == K.mem) { v = op.disp; }
+        else if (op.k == K.lbl) { v = wl_lab_value(ctx, op.name, where, false); }
+        else if (op.k == K.imm) { v = op.v; }
+        else { wl_fail("web: bad memory operand at " + where); };
+        wb_const_i32(wl_low32(v));
+        return 0;
+    };
+    if (disp >= 0 && disp < EA_MAX_OFFSET) { return disp; };
+    wb_const_i32(wl_low32(disp));
+    wb_op("i32.add");
+    0
 };
 
 // The checked-address guard on a register holding a byte address (the Y stack
@@ -274,12 +318,6 @@ def wl_store_name(sz: long) -> str {
     else { "i64.store8" }
 };
 
-def wl_load_tm(sz: long, signed: bool) -> void {
-    wb_local_get(L_TM);
-    wb_op("i32.wrap_i64");
-    wb_mem(wl_load_name(sz, signed), 0, 0);
-};
-
 // The extension a *signed* value of size sz needs inside an i64.
 def wl_sx(sz: long) -> void {
     if (sz == 8) { wb_op("i64.extend8_s"); }
@@ -296,13 +334,20 @@ def wl_xmm(op: Operand) -> bool {
     (op.k == K.reg || op.k == K.ind) && op.size == 128
 };
 
+// The operand's low sz bits, zero extended.
 def wl_get(ctx: WCtx, op: Operand, sz: long, where: str) -> void {
+    wl_get_low(ctx, op, sz, where);
+    if (wl_reg(op) && sz < 64) {
+        wb_const_i64(wl_mask(sz));
+        wb_op("i64.and");
+    };
+};
+
+// The same, but a register's bits above sz are left in: for a user that
+// ignores them.
+def wl_get_low(ctx: WCtx, op: Operand, sz: long, where: str) -> void {
     if (wl_reg(op)) {
         wb_local_get(L_R0 + op.n);
-        if (sz < 64) {
-            wb_const_i64(wl_mask(sz));
-            wb_op("i64.and");
-        };
     } else if (op.k == K.imm) {
         wb_const_i64(op.v & wl_mask(sz));
     } else if (op.k == K.diff) {
@@ -310,8 +355,8 @@ def wl_get(ctx: WCtx, op: Operand, sz: long, where: str) -> void {
     } else if (op.k == K.lbl) {
         wb_const_i64(wl_lab_value(ctx, op.name, where, true));
     } else if (op.k == K.mem || op.k == K.fs) {
-        wl_addr_tm(ctx, op, where, false);
-        wb_mem(wl_load_name(sz, false), 0, 0);
+        let off = wl_ea(ctx, op, where);
+        wb_mem(wl_load_name(sz, false), 0, off);
     } else {
         wl_fail("web: unsupported operand in '" + where + "'");
         wb_const_i64(0);
@@ -321,31 +366,30 @@ def wl_get(ctx: WCtx, op: Operand, sz: long, where: str) -> void {
 // Store the i64 on the stack in register operand op at size sz.  A 16- or
 // 8-bit write merges into the old value, exactly as x86 does.
 def wl_put_reg(op: Operand, sz: long) -> void {
-    if (sz >= 64) {
-        wb_local_set(L_R0 + op.n);
-    } else if (sz == 32) {
-        wb_const_i64(4294967295);
+    if (sz < 64) {
+        wb_const_i64(wl_mask(sz));
         wb_op("i64.and");
-        wb_local_set(L_R0 + op.n);
-    } else {
-        wb_local_set(L_T0);
+    };
+    wl_put_low(op, sz);
+};
+
+// The same for a value whose bits above sz are already zero.
+def wl_put_low(op: Operand, sz: long) -> void {
+    if (sz < 32) {
         wb_local_get(L_R0 + op.n);
         wb_const_i64(~wl_mask(sz));
         wb_op("i64.and");
-        wb_local_get(L_T0);
-        wb_const_i64(wl_mask(sz));
-        wb_op("i64.and");
         wb_op("i64.or");
-        wb_local_set(L_R0 + op.n);
     };
+    wb_local_set(L_R0 + op.n);
 };
 
 def wl_get_f(ctx: WCtx, op: Operand, where: str) -> void {
     if (wl_xmm(op)) {
         wb_local_get(L_X0 + op.n);
     } else if (op.k == K.mem || op.k == K.fs) {
-        wl_addr_tm(ctx, op, where, false);
-        wb_mem("f64.load", 0, 0);
+        let off = wl_ea(ctx, op, where);
+        wb_mem("f64.load", 0, off);
     } else {
         wl_fail("web: bad xmm operand at " + where);
         wb_const_f64(0);
@@ -380,12 +424,17 @@ def wl_size(it: WItem) -> long {
 };
 
 // ── the flag state and its liveness (S6) ────────────────────────────────
-// The producer knowledge for the "same straight-line run" fast path.  It is
-// dropped at every case start (a label is a join) and whenever a producer's
-// effect on the flags is only known at run time (a %cl shift).
+// What the last producer left, for a consumer in the same straight-line run:
+// its operation and size, and where its operands and result are. It is dropped
+// at every case start (a label is a join) and whenever a producer's effect on
+// the flags is only known at run time (a %cl shift).
+type WFlagVal = { konst: bool, v: long };     // a constant, or a local
 let fl_have = false;
 let fl_op = 0;
 let fl_sz = 64;
+let fl_a: WFlagVal = { konst: true, v: 0 };
+let fl_b: WFlagVal = { konst: true, v: 0 };
+let fl_r: WFlagVal = { konst: true, v: 0 };
 
 // Per-case and per-item liveness of wl_chunk_body's analysis, in the same
 // order as the chunk's item positions.
@@ -394,13 +443,28 @@ let wl_live_after: [long] = [];
 let wl_live_in: [long] = [];
 let wl_fentry = false;
 let wl_cur_live = 0;
+// The class, condition and target case of each item, and the item being
+// lowered with the end of its case.
+let wl_kinds: [long] = [];
+let wl_prevs: [long] = [];
+let wl_ccs: [long] = [];
+let wl_targets: [long] = [];
+let wl_pos = 0;
+let wl_to = 0;
+// Per case, how it can be entered from outside (ENT_IN, ENT_CALL).
+let wl_ent: [long] = [];
+
+def wl_case_end(ch: WChunk, k: long) -> long {
+    if (k + 1 < len(ch.cases)) { ch.cases[k + 1] } else { len(ch.items) }
+};
 
 def wl_fl_reset() -> void { fl_have = false; };
 
 // What an instruction does to the flags.
 type WFC = { kd: long, fop: long, prev: long };
 // kd: 0 none, 1 producer, 2 producer that leaves undefined flags (div),
-// 3 conditional branch, 4 setcc, 5 unconditional transfer.
+// 3 conditional branch, 4 setcc, 5 unconditional transfer, 6 a -g marker.
+const WK_LOC = 6;
 def wl_fclass(it: WItem) -> WFC {
     let mr = it.mn;
     if (mr == "add") { { kd: 1, fop: FOP_ADD, prev: 0 } }
@@ -416,7 +480,7 @@ def wl_fclass(it: WItem) -> WFC {
         let fop = if (mr == "shl" || mr == "sal") { FOP_SHL }
             else if (mr == "shr") { FOP_SHR } else { FOP_SAR };
         let op = it.ops[0];
-        if (op.k == K.imm && (op.v & 63) == 0) { { kd: 0, fop: 0, prev: 0 } }
+        if (op.k == K.imm && (op.v & (if (wl_size(it) < 64) { 31 } else { 63 })) == 0) { { kd: 0, fop: 0, prev: 0 } }
         else if (op.k == K.imm) { { kd: 1, fop: fop, prev: 0 } }
         else { { kd: 1, fop: fop, prev: 2 } }
     }
@@ -471,16 +535,22 @@ def wl_live_run(ctx: WCtx, ch: WChunk, items: [WItem], tail: long) -> void {
     let kinds: [long] = [];
     let prevs: [long] = [];
     let targets: [long] = [];
+    let ccs: [long] = [];
     for p in 0..n {
         let it = items[ch.items[p]];
         let fc = wl_fclass(it);
-        kinds += fc.kd;
+        kinds += if (it.kind == "loc") { WK_LOC } else { fc.kd };
         prevs += fc.prev;
+        ccs += if (fc.kd == 3) { wl_jcc_cc(it.mn).cc } else if (fc.kd == 4) { wl_setcc_cc(it.mn).cc } else { 0 };
         let t = -1;
         if (fc.kd == 3) { t = wl_target_case(ctx, it.ops[0]); }
         else if (it.mn == "jmp") { if (len(it.ops) > 0) { t = wl_target_case(ctx, it.ops[0]); }; };
         targets += t;
     };
+    wl_kinds = kinds;
+    wl_prevs = prevs;
+    wl_ccs = ccs;
+    wl_targets = targets;
     let pass = 0;
     let changed = true;
     while (changed && pass < 200) {
@@ -488,7 +558,6 @@ def wl_live_run(ctx: WCtx, ch: WChunk, items: [WItem], tail: long) -> void {
         pass++;
         let p = n - 1;
         while (p >= 0) {
-            let it = items[ch.items[p]];
             let kd = kinds[p];
             let hard = kd == 5;
             let fall = 0;
@@ -515,13 +584,13 @@ def wl_live_run(ctx: WCtx, ch: WChunk, items: [WItem], tail: long) -> void {
                 la = fall;
                 lb = 0;
             } else if (kd == 3) {
-                let cc = wl_jcc_cc(it.mn).cc;
+                let cc = ccs[p];
                 let use = FL_ANY;
                 if (wl_uses_cf(cc)) { use = use | FL_CF; };
                 lb = fall | tgt | use;
                 la = fall;
             } else if (kd == 4) {
-                let cc = wl_setcc_cc(it.mn).cc;
+                let cc = ccs[p];
                 let use = FL_ANY;
                 if (wl_uses_cf(cc)) { use = use | FL_CF; };
                 lb = fall | use;
@@ -553,6 +622,16 @@ def wl_live_run(ctx: WCtx, ch: WChunk, items: [WItem], tail: long) -> void {
 def wl_analyze(ctx: WCtx, ch: WChunk, items: [WItem], tail: long) -> void {
     wl_live_run(ctx, ch, items, tail);
     let nc = len(ch.cases);
+    // A backward branch may run out of fuel, and the host then resumes at its
+    // target.
+    wl_ent = [];
+    for k in 0..nc { wl_ent += if (k < len(ctx.ents)) { ctx.ents[k] } else { ENT_IN }; };
+    for k in 0..nc {
+        for p in ch.cases[k]..wl_case_end(ch, k) {
+            let t = wl_targets[p];
+            if (t >= 0 && t <= k) { wl_ent[t] = wl_ent[t] | ENT_IN; };
+        };
+    };
     wl_fentry = false;
     for k in 0..nc {
         let ex = 0;
@@ -564,7 +643,7 @@ def wl_analyze(ctx: WCtx, ch: WChunk, items: [WItem], tail: long) -> void {
                 wl_fail("web: flags are live into " + nm + " across a call or jump (not supported on --target=web)");
                 return;
             };
-            wl_fentry = true;
+            if (wl_ent[k] != 0) { wl_fentry = true; };
         };
     };
 };
@@ -576,80 +655,153 @@ def wl_tail_live(ctx: WCtx, ch: WChunk, items: [WItem], tail: long) -> long {
     wl_case0
 };
 
-// Record the flag state a producer leaves, when a consumer can read it.
-def wl_frec(fop: long, sz: long) -> void {
-    fl_have = false;
-    if (wl_cur_live == 0) { return; };
-    wb_const_i32(fop);
-    wb_local_set(L_FOP);
-    wb_const_i32(sz);
-    wb_local_set(L_FSZ);
-    wb_local_get(L_TA);
-    wb_local_set(L_FA);
-    wb_local_get(L_TB);
-    wb_local_set(L_FB);
-    wb_local_get(L_TR);
-    wb_local_set(L_FR);
-    fl_have = true;
+// ── folding a condition into one comparison ──────────────────────────────
+// Which of a producer's operands (a, b) and result (r) a condition needs, or
+// WANT_ALL when it needs $cond and so the whole state in its locals.
+const WANT_A = 1;
+const WANT_B = 2;
+const WANT_R = 4;
+const WANT_ALL = 15;
+
+def wl_want(fop: long, cc: long) -> long {
+    let sign_zero = cc <= 1 || cc == 10 || cc == 11;
+    if (fop == FOP_SUB) {
+        if (cc <= 9) { WANT_A | WANT_B } else if (sign_zero) { WANT_R } else { WANT_ALL }
+    } else if (fop == FOP_UCOMI) {
+        if (cc <= 1 || (cc >= 6 && cc <= 9) || cc == 12 || cc == 13) { WANT_A | WANT_B } else { WANT_ALL }
+    } else if (fop == FOP_LOGIC) {
+        // CF and OF are 0
+        if (cc == 6 || cc == 7) { 0 } else if (cc <= 11) { WANT_R } else { WANT_ALL }
+    } else if (fop == FOP_ADD && (cc == 6 || cc == 7)) {
+        WANT_A | WANT_R
+    } else if (sign_zero) { WANT_R }
+    else { WANT_ALL }
+};
+
+// What the producer at wl_pos has to keep, from the consumers its flags reach.
+// wl_near tells whether they all follow before anything writes a register, so
+// that an operand may stay where it is.
+let wl_near = false;
+def wl_plan(fop: long) -> long {
+    wl_near = true;
+    if (wl_cur_live == 0) { return 0; };
+    let want = 0;
+    let moved = false;
+    for q in (wl_pos + 1)..wl_to {
+        let kd = wl_kinds[q];
+        let t = wl_targets[q];
+        let far = t >= 0 && t < len(wl_live_in) && wl_live_in[t] != 0;
+        if (kd == 3 || kd == 4) {
+            want = want | wl_want(fop, wl_ccs[q]);
+            if (far) { return WANT_ALL; };
+            if (moved) { wl_near = false; };
+            if (kd == 4) { moved = true; };
+        } else if (kd == 1) {
+            // inc/dec may keep the old CF, a %cl shift the whole old state
+            return if (wl_prevs[q] != 0 && wl_live_before[q] != 0) { WANT_ALL } else { want };
+        } else if (kd == 2) {
+            return want;
+        } else if (kd == 5) {
+            return if (far) { WANT_ALL } else { want };
+        } else if (kd == 0) {
+            moved = true;
+        };
+    };
+    if (wl_live_after[wl_to - 1] != 0) { WANT_ALL } else { want }
+};
+
+def wl_val(v: WFlagVal) -> void {
+    if (v.konst) { wb_const_i64(v.v); } else { wb_local_get(v.v); };
+};
+def wl_in(n: long) -> WFlagVal { { konst: false, v: n } };
+
+// The producer has left a, b and r in L_FA, L_FB and L_FR as far as `want`
+// asks (its caller may point fl_a, fl_b and fl_r elsewhere afterwards).
+def wl_flags(fop: long, sz: long, want: long) -> void {
+    fl_have = wl_cur_live != 0;
+    if (!fl_have) { return; };
     fl_op = fop;
     fl_sz = sz;
+    fl_a = wl_in(L_FA);
+    fl_b = wl_in(L_FB);
+    fl_r = wl_in(L_FR);
+    if (want == WANT_ALL) {
+        wb_const_i32(fop);
+        wb_local_set(L_FOP);
+        wb_const_i32(sz);
+        wb_local_set(L_FSZ);
+    };
 };
 
 // An inc/dec reads the CF of the state it replaces when CF is live after it.
 def wl_fsave_cf(ctx: WCtx) -> void {
     if ((wl_cur_live & FL_CF) != 0) {
-        if (fl_have) { wl_fv_cf(); }
-        else { wl_call_cond(6); };
+        wl_cond(6);
         wb_local_set(L_FCF);
     };
 };
 
-// zf from r
-def wl_fv_zf() -> void {
-    wb_local_get(L_FR);
-    wb_op("i64.eqz");
+// a against b, by condition.
+const WL_CMP: [str] = ["i64.eq", "i64.ne", "i64.lt_s", "i64.ge_s", "i64.le_s", "i64.gt_s",
+    "i64.lt_u", "i64.ge_u", "i64.le_u", "i64.gt_u"];
+
+// Condition cc as an i32.
+def wl_cond(cc: long) -> void {
+    if (!fl_have || wl_want(fl_op, cc) == WANT_ALL) { wl_call_cond(cc); }
+    else if (fl_op == FOP_UCOMI) { wl_cond_f(cc); }
+    else if (fl_op == FOP_SUB && cc <= 9) {
+        if (cc <= 1 && fl_b.konst && fl_b.v == 0) {
+            wl_val(fl_a);
+            wb_op("i64.eqz");
+            if (cc == 1) { wb_op("i32.eqz"); };
+        } else {
+            let signed = cc >= 2 && cc <= 5;
+            wl_val(fl_a);
+            if (signed) { wl_sx(fl_sz); };
+            wl_val(fl_b);
+            if (signed) { wl_sx(fl_sz); };
+            wb_op(WL_CMP[cc]);
+        };
+    } else if (fl_op == FOP_ADD && (cc == 6 || cc == 7)) {
+        // a carry out leaves the sum below either addend
+        wl_val(fl_r);
+        wl_val(fl_a);
+        wb_op(if (cc == 6) { "i64.lt_u" } else { "i64.ge_u" });
+    } else if (cc == 6 || cc == 7) {
+        wb_const_i32(cc - 6);
+    } else if (cc <= 1 || cc >= 8 && cc <= 9) {
+        wl_val(fl_r);
+        wb_op("i64.eqz");
+        if (cc % 2 == 1) { wb_op("i32.eqz"); };
+    } else {
+        // the result's sign, and with OF = 0 its order against 0
+        wl_val(fl_r);
+        wl_sx(fl_sz);
+        wb_const_i64(0);
+        wb_op(WL_CMP[if (cc >= 10) { cc - 8 } else { cc }]);
+    };
 };
 
-// sf: bit sz-1 of r
-def wl_fv_sf() -> void {
-    wb_local_get(L_FR);
-    wb_const_i32(fl_sz - 1);
-    wb_op("i64.extend_i32_u");
-    wb_op("i64.shr_u");
-    wb_const_i64(1);
-    wb_op("i64.and");
-    wb_op("i64.eqz");
-    wb_op("i32.eqz");
-};
-
-// pf: even parity of r's low byte, as i32 (1 = even)
-def wl_fv_pf() -> void {
-    wb_local_get(L_FR);
-    wb_const_i64(255);
-    wb_op("i64.and");
-    wb_local_set(L_T1);
-    wb_local_get(L_T1); wb_const_i64(4); wb_op("i64.shr_u");
-    wb_local_get(L_T1); wb_op("i64.xor"); wb_local_set(L_T1);
-    wb_local_get(L_T1); wb_const_i64(2); wb_op("i64.shr_u");
-    wb_local_get(L_T1); wb_op("i64.xor"); wb_local_set(L_T1);
-    wb_local_get(L_T1); wb_const_i64(1); wb_op("i64.shr_u");
-    wb_local_get(L_T1); wb_op("i64.xor"); wb_local_set(L_T1);
-    wb_local_get(L_T1);
-    wb_const_i64(1);
-    wb_op("i64.and");
-    wb_op("i64.eqz");
-};
-
-// sign of ((x ^ r) & (y ^ r)) at bit sz-1
-def wl_fv_of_xy(x: long, y: long) -> void {
-    wb_local_get(x); wb_local_get(L_FR); wb_op("i64.xor");
-    wb_local_get(y); wb_local_get(L_FR); wb_op("i64.xor");
-    wb_op("i64.and");
-    wb_const_i32(fl_sz - 1);
-    wb_op("i64.extend_i32_u");
-    wb_op("i64.shr_u");
-    wb_const_i64(1); wb_op("i64.and");
-    wb_op("i64.eqz"); wb_op("i32.eqz");
+// After ucomisd: unordered sets ZF, PF and CF.
+def wl_cond_f(cc: long) -> void {
+    let x = fl_a.v;
+    let y = fl_b.v;
+    if (cc <= 1) {
+        wb_local_get(x); wb_local_get(y); wb_op("f64.lt");
+        wb_local_get(x); wb_local_get(y); wb_op("f64.gt");
+        wb_op("i32.or");
+        if (cc == 0) { wb_op("i32.eqz"); };
+    } else if (cc >= 12) {
+        let op = if (cc == 12) { "f64.ne" } else { "f64.eq" };
+        wb_local_get(x); wb_local_get(x); wb_op(op);
+        wb_local_get(y); wb_local_get(y); wb_op(op);
+        wb_op(if (cc == 12) { "i32.or" } else { "i32.and" });
+    } else {
+        wb_local_get(x);
+        wb_local_get(y);
+        wb_op(if (cc <= 7) { "f64.ge" } else { "f64.gt" });
+        if (cc % 2 == 0) { wb_op("i32.eqz"); };
+    };
 };
 
 // The 64-bit signed multiply's overflow: $imul_of, from a and b in locals
@@ -685,150 +837,6 @@ def wl_emit_imul_of(la: long, lb: long) -> void {
     wb_end();
     wb_end();
     wb_end();
-};
-
-def wl_fv_of() -> void {
-    if (fl_op == FOP_ADD) {
-        wl_fv_of_xy(L_FA, L_FB);
-    } else if (fl_op == FOP_SUB) {
-        wb_local_get(L_FA); wb_local_get(L_FB); wb_op("i64.xor");
-        wb_local_get(L_FA); wb_local_get(L_FR); wb_op("i64.xor");
-        wb_op("i64.and");
-        wb_const_i32(fl_sz - 1); wb_op("i64.extend_i32_u");
-        wb_op("i64.shr_u"); wb_const_i64(1); wb_op("i64.and");
-        wb_op("i64.eqz"); wb_op("i32.eqz");
-    } else if (fl_op == FOP_INC || fl_op == FOP_DEC) {
-        wb_local_get(L_FR);
-        wb_const_i64(if (fl_op == FOP_INC) { wl_minv(fl_sz) } else { wl_maxv(fl_sz) });
-        wb_op("i64.eq");
-    } else if (fl_op == FOP_NEG) {
-        wb_local_get(L_FA);
-        wb_const_i64(wl_minv(fl_sz));
-        wb_op("i64.eq");
-    } else if (fl_op == FOP_SHL) {
-        wb_local_get(L_FB); wb_const_i64(1); wb_op("i64.eq");
-        wb_if("shl1");
-        wl_fv_cf();
-        wl_fv_sf();
-        wb_op("i32.xor");
-        wb_else();
-        wb_const_i32(0);
-        wb_end();
-    } else if (fl_op == FOP_SHR) {
-        wb_local_get(L_FB); wb_const_i64(1); wb_op("i64.eq");
-        wb_if("shr1");
-        wl_fv_sf();
-        wb_else();
-        wb_const_i32(0);
-        wb_end();
-    } else if (fl_op == FOP_IMUL) {
-        if (fl_sz >= 64) {
-            wl_emit_imul_of(L_FA, L_FB);
-        } else {
-            wb_local_get(L_FA); wb_local_get(L_FB); wb_op("i64.mul");
-            wb_local_set(L_T1);
-            wb_local_get(L_T1);
-            wl_sx(fl_sz);
-            wb_local_get(L_T1);
-            wb_op("i64.ne");
-        };
-    } else {
-        wb_const_i32(0);
-    };
-};
-
-// cf
-def wl_fv_cf() -> void {
-    if (fl_op == FOP_ADD) {
-        wb_local_get(L_FR); wb_local_get(L_FA); wb_op("i64.lt_u");
-    } else if (fl_op == FOP_SUB) {
-        wb_local_get(L_FA); wb_local_get(L_FB); wb_op("i64.lt_u");
-    } else if (fl_op == FOP_LOGIC) {
-        wb_const_i32(0);
-    } else if (fl_op == FOP_INC || fl_op == FOP_DEC) {
-        wb_local_get(L_FCF);
-    } else if (fl_op == FOP_NEG) {
-        wb_local_get(L_FA); wb_op("i64.eqz"); wb_op("i32.eqz");
-    } else if (fl_op == FOP_SHL) {
-        wb_local_get(L_FA);
-        wb_const_i32(fl_sz);
-        wb_op("i64.extend_i32_u");
-        wb_local_get(L_FB);
-        wb_op("i64.sub");
-        wb_op("i64.shr_u");
-        wb_const_i64(1); wb_op("i64.and"); wb_op("i32.wrap_i64");
-    } else if (fl_op == FOP_SHR || fl_op == FOP_SAR) {
-        wb_local_get(L_FA);
-        wb_local_get(L_FB);
-        wb_const_i64(1);
-        wb_op("i64.sub");
-        wb_op("i64.shr_u");
-        wb_const_i64(1); wb_op("i64.and"); wb_op("i32.wrap_i64");
-    } else if (fl_op == FOP_IMUL) {
-        wl_fv_of();
-    } else {
-        wb_const_i32(0);
-    };
-};
-
-// UCOMI: x in FX, y in FY.
-def wl_fv_uc_u() -> void {
-    wb_local_get(L_FX); wb_local_get(L_FX); wb_op("f64.ne");
-    wb_local_get(L_FY); wb_local_get(L_FY); wb_op("f64.ne");
-    wb_op("i32.or");
-};
-
-def wl_fv_ucf() -> void {
-    if (fl_op == FOP_UCOMI) {
-        wl_fv_uc_u();
-        wb_if_r("ucf", we.VT_I32);
-        wb_const_i32(1);
-        wb_else();
-        wb_local_get(L_FX); wb_local_get(L_FY); wb_op("f64.lt");
-        wb_end();
-    } else {
-        wl_fv_cf();
-    };
-};
-
-def wl_fv_ucz() -> void {
-    if (fl_op == FOP_UCOMI) {
-        wl_fv_uc_u();
-        wb_if_r("ucz", we.VT_I32);
-        wb_const_i32(1);
-        wb_else();
-        wb_local_get(L_FX); wb_local_get(L_FY); wb_op("f64.eq");
-        wb_end();
-    } else {
-        wl_fv_zf();
-    };
-};
-
-def wl_fv_ucpf() -> void {
-    if (fl_op == FOP_UCOMI) { wl_fv_uc_u(); } else { wl_fv_pf(); };
-};
-
-def wl_fv_ucsf() -> void {
-    if (fl_op == FOP_UCOMI) { wb_const_i32(0); } else { wl_fv_sf(); };
-};
-
-// The i32 condition for cc, from the specialised producer.
-def wl_cond_emit(cc: long) -> void {
-    if (cc == 0) { wl_fv_ucz(); }
-    else if (cc == 1) { wl_fv_ucz(); wb_op("i32.eqz"); }
-    else if (cc == 2) { wl_fv_ucsf(); wl_fv_of(); wb_op("i32.ne"); }
-    else if (cc == 3) { wl_fv_ucsf(); wl_fv_of(); wb_op("i32.eq"); }
-    else if (cc == 4) { wl_fv_ucz(); wl_fv_ucsf(); wl_fv_of(); wb_op("i32.ne"); wb_op("i32.or"); }
-    else if (cc == 5) { wl_fv_ucz(); wb_op("i32.eqz"); wl_fv_ucsf(); wl_fv_of(); wb_op("i32.eq"); wb_op("i32.and"); }
-    else if (cc == 6) { wl_fv_ucf(); }
-    else if (cc == 7) { wl_fv_ucf(); wb_op("i32.eqz"); }
-    else if (cc == 8) { wl_fv_ucf(); wl_fv_ucz(); wb_op("i32.or"); }
-    else if (cc == 9) { wl_fv_ucf(); wb_op("i32.eqz"); wl_fv_ucz(); wb_op("i32.eqz"); wb_op("i32.and"); }
-    else if (cc == 10) { wl_fv_ucsf(); }
-    else if (cc == 11) { wl_fv_ucsf(); wb_op("i32.eqz"); }
-    else if (cc == 12) { wl_fv_ucpf(); }
-    else if (cc == 14) { wl_fv_of(); }
-    else { wl_fv_ucpf(); wb_op("i32.eqz"); };
 };
 
 // The general consumer: $cond(cc, op, size, a, b, r, x, y, fcf) (S6).
@@ -869,100 +877,102 @@ def wl_fl_load() -> void {
     wb_global_get(G_FCF); wb_local_set(L_FCF);
 };
 
+// ── what a case leaves for the second step ───────────────────────────────
+// SYNC: the machine has to be in the globals here. GO: control goes to case
+// `to` of this chunk, if the i32 on the stack is not 0 when `cond` is set.
+// LOC: a -g marker. `at` is where in the first step's code it stands, and
+// `def`, `wrote` and `clean` say what its instruction had done to the
+// registers by then (`clean`: it had synced already).
+const WE_SYNC = 1;
+const WE_GO = 2;
+const WE_LOC = 3;
+type WEv = {
+    kind: long, at: long, item: long, to: long, cond: bool, file: long, line: long,
+    def: long, wrote: long, clean: bool
+};
+let wl_evs: [WEv] = [];
+let wl_clean = false;
+
+def wl_event(kind: long, to: long, cond: bool, file: long, line: long) -> void {
+    wl_evs += { kind: kind, at: we.wb_pos(), item: wl_pos, to: to, cond: cond, file: file, line: line,
+        def: we.wb_def, wrote: we.wb_wrote, clean: wl_clean };
+    wb_cut();
+};
+
 // ── control transfers ────────────────────────────────────────────────────
 def wl_sync() -> void {
-    for i in 0..16 {
-        wb_local_get(L_R0 + i);
-        wb_global_set(G_R0 + i);
+    wl_event(WE_SYNC, 0, false, 0, 0);
+    if (len(we.wb_ctl) == 0) {
+        we.wb_clear_wrote();
+        wl_clean = true;
     };
-    for i in 0..16 {
-        wb_local_get(L_X0 + i);
-        wb_global_set(G_X0 + i);
+};
+
+// Store the registers of a mask in their globals.
+def wl_store(mask: long) -> void {
+    for i in 0..we.WB_REGS {
+        if ((mask >>> i) & 1 == 1) {
+            wb_local_get(L_R0 + i);
+            wb_global_set(G_R0 + i);
+        };
     };
 };
 
 // $fuel -= 1; when it runs out, hand the machine back to JS with the PC of
-// the transfer's target (S8's preemption point).  fl asks for the flag
-// state to go to the globals too, for a resume case that reads it.
-def wl_fuel(ctx: WCtx, tchunk: long, tkase: long, fl: bool) -> void {
+// the transfer's target (S8's preemption point). wl_fuel_end closes it, after
+// the caller has set that PC and stored what is not in the globals yet.
+def wl_fuel_if() -> void {
     wb_global_get(G_FUEL);
     wb_const_i32(1);
     wb_op("i32.sub");
+    wb_local_set(L_TI0);
+    wb_local_get(L_TI0);
     wb_global_set(G_FUEL);
-    wb_global_get(G_FUEL);
+    wb_local_get(L_TI0);
     wb_const_i32(0);
-    wb_op("i32.le_s");
+    wb_op("i32.lt_s");
     wb_if("fuel");
     wb_const_i32(2);
     wb_global_set(G_WHY);
-    wb_const_i64(wl_token(tchunk, tkase));
+};
+def wl_fuel_end() -> void {
     wb_global_set(G_PC);
-    if (fl) { wl_fl_stash(); };
-    wl_sync();
     wb_return();
     wb_end();
 };
 
-// The prologue's fuel point: the entry case is in $e, not a constant.
+// A call's fuel point, at the case the parameter names.
 def wl_fuel_entry(ctx: WCtx) -> void {
-    wb_global_get(G_FUEL);
-    wb_const_i32(1);
-    wb_op("i32.sub");
-    wb_global_set(G_FUEL);
-    wb_global_get(G_FUEL);
-    wb_const_i32(0);
-    wb_op("i32.le_s");
-    wb_if("fuel0");
-    wb_const_i32(2);
-    wb_global_set(G_WHY);
-    wb_const_i64(TOKEN_BASE + ctx.chunk * TOKEN_CHUNK);
+    wl_fuel_if();
+    wb_const_i64(wl_token(ctx.chunk, 0));
     wb_local_get(L_E);
     wb_op("i64.extend_i32_u");
     wb_op("i64.add");
-    wb_global_set(G_PC);
-    wl_sync();
-    wb_return();
-    wb_end();
-};
-
-def wl_br_case(ctx: WCtx, j: long, cond: bool) -> void {
-    if (j > ctx.kase) {
-        if (cond) { wb_br_if("b" + j as str); }
-        else { wb_br("b" + j as str); };
-    } else {
-        let fl = false;
-        if (j < len(wl_live_in)) { fl = (wl_live_in[j] & FL_ANY) != 0; };
-        if (cond) {
-            wb_if("bk");
-            wb_const_i32(j);
-            wb_local_set(L_S);
-            wl_fuel(ctx, ctx.chunk, j, fl);
-            wb_br("L");
-            wb_end();
-        } else {
-            wb_const_i32(j);
-            wb_local_set(L_S);
-            wl_fuel(ctx, ctx.chunk, j, fl);
-            wb_br("L");
-        };
-    };
+    wl_fuel_end();
 };
 
 // A transfer to another chunk: leave the machine in globals, tail-call.
 def wl_cross(ctx: WCtx, tchunk: long, tkase: long) -> void {
     wl_sync();
-    wl_fuel(ctx, tchunk, tkase, false);
+    wl_fuel_if();
+    wb_const_i64(wl_token(tchunk, tkase));
+    wl_fuel_end();
     wb_const_i32(tkase);
     wb_return_call(ctx.chunk_fi0 + tchunk);
 };
 
-def wl_push_token(ctx: WCtx, tok: long) -> void {
+// rsp += delta, leaving its new value on the stack.
+def wl_move_sp(ctx: WCtx, delta: long) -> void {
     wb_local_get(L_R0 + 4);
-    wl_chk_local(ctx, L_R0 + 4);
-    wb_const_i64(8);
-    wb_op("i64.sub");
+    wb_const_i64(delta);
+    wb_op("i64.add");
     wb_local_set(L_R0 + 4);
+    wl_chk_local(ctx, L_R0 + 4);
     wb_local_get(L_R0 + 4);
+};
+
+def wl_push_token(ctx: WCtx, tok: long) -> void {
+    wl_move_sp(ctx, -8);
     wb_op("i32.wrap_i64");
     wb_const_i64(tok);
     wb_mem("i64.store", 3, 0);
@@ -976,31 +986,22 @@ def wl_decode_indirect(ctx: WCtx, n: long) -> void {
     wb_const_i64(1);
     wb_op("i64.ne");
     wb_if("tokbad");
-    wb_const_i32(11);
-    wb_call(ctx.trap_fi);
-    wb_unreachable();
+    wl_trap(ctx, 11);
     wb_end();
     wb_local_get(n);
-    wb_const_i64(TOKEN_MASK);
-    wb_op("i64.and");
     wb_op("i32.wrap_i64");
+    wb_const_i32(TOKEN_MASK);
+    wb_op("i32.and");
     wb_local_get(n);
     wb_const_i64(20);
     wb_op("i64.shr_u");
-    wb_const_i64(TOKEN_MASK);
-    wb_op("i64.and");
     wb_op("i32.wrap_i64");
+    wb_const_i32(TOKEN_MASK);
+    wb_op("i32.and");
     wb_return_call_indirect(ctx.chunk_ty, 0);
 };
 
 def wl_trap(ctx: WCtx, sig: long) -> void {
-    wb_const_i32(sig);
-    wb_call(ctx.trap_fi);
-    wb_unreachable();
-};
-
-// The trap body inside an if (no fall-through: the block stays unreachable).
-def wl_trap_in_if(ctx: WCtx, sig: long) -> void {
     wb_const_i32(sig);
     wb_call(ctx.trap_fi);
     wb_unreachable();
@@ -1030,8 +1031,6 @@ def wl_syscall(ctx: WCtx) -> void {
     wb_const_i64(0);
     wb_local_set(L_R0 + 11);
     wb_global_get(G_WHY);
-    wb_const_i32(0);
-    wb_op("i32.ne");
     wb_if("yield");
     wl_sync();
     wb_return();
@@ -1039,171 +1038,188 @@ def wl_syscall(ctx: WCtx) -> void {
 };
 
 // ── ALU with a recorded flag producer ────────────────────────────────────
+// Every producer below puts its operands and result into L_FA, L_FB and L_FR
+// only as far as the plan wants them.
+def wl_keep(want: long, bit: long, n: long) -> void {
+    if ((want & bit) != 0) { wb_local_set(n); wb_local_get(n); };
+};
+
+// A source that can stay where it is until the condition reads it.
+def wl_stays(op: Operand, sz: long) -> bool {
+    wl_near && sz >= 64 && (op.k == K.imm || wl_reg(op))
+};
+def wl_stay(op: Operand) -> WFlagVal {
+    if (op.k == K.imm) { { konst: true, v: op.v } } else { wl_in(L_R0 + op.n) }
+};
+
+// dst = f(dst): wl_open leaves dst's value on the stack, and wl_close stores
+// the value the caller made of it. Below 64 bits the value may have anything
+// above sz while nothing is wanted.
+let wl_off = 0;
+def wl_open(ctx: WCtx, dst: Operand, sz: long, want: long, where: str) -> void {
+    if (wl_reg(dst)) {
+        if (want == 0) { wl_get_low(ctx, dst, sz, where); } else { wl_get(ctx, dst, sz, where); };
+    } else {
+        wl_off = wl_ea(ctx, dst, where);
+        wb_local_set(L_AD);
+        wb_local_get(L_AD);
+        wb_local_get(L_AD);
+        wb_mem(wl_load_name(sz, false), 0, wl_off);
+    };
+    wl_keep(want, WANT_A, L_FA);
+};
+def wl_close(dst: Operand, sz: long, want: long) -> void {
+    if (sz < 64 && (wl_reg(dst) || (want & WANT_R) != 0)) {
+        wb_const_i64(wl_mask(sz));
+        wb_op("i64.and");
+    };
+    wl_keep(want, WANT_R, L_FR);
+    if (wl_reg(dst)) { wl_put_low(dst, sz); } else { wb_mem(wl_store_name(sz), 0, wl_off); };
+};
+
 def wl_alu(ctx: WCtx, it: WItem, fop: long, opname: str) -> void {
     let sz = wl_size(it);
     let src = it.ops[0];
     let dst = it.ops[1];
-    if (wl_reg(dst)) {
-        wl_get(ctx, dst, sz, it.where);
-        wb_local_set(L_TA);
-        wl_get(ctx, src, sz, it.where);
-        wb_local_set(L_TB);
-        wb_local_get(L_TA);
-        wb_local_get(L_TB);
-        wb_op(opname);
-        if (sz < 64) {
-            wb_const_i64(wl_mask(sz));
-            wb_op("i64.and");
-        };
-        wb_local_set(L_TR);
-        wl_frec(fop, sz);
-        wb_local_get(L_TR);
-        wl_put_reg(dst, sz);
-    } else {
-        wl_addr(ctx, dst, it.where, false);
-        wb_local_set(L_TM);
-        wl_addr_from_tm(ctx);
-        wb_mem(wl_load_name(sz, false), 0, 0);
-        wb_local_set(L_TA);
-        wl_get(ctx, src, sz, it.where);
-        wb_local_set(L_TB);
-        wb_local_get(L_TA);
-        wb_local_get(L_TB);
-        wb_op(opname);
-        if (sz < 64) {
-            wb_const_i64(wl_mask(sz));
-            wb_op("i64.and");
-        };
-        wb_local_set(L_TR);
-        wl_frec(fop, sz);
-        wl_addr_from_tm(ctx);
-        wb_local_get(L_TR);
-        wb_mem(wl_store_name(sz), 0, 0);
+    let want = wl_plan(fop);
+    let near = wl_near && wl_reg(dst) && sz >= 64;
+    let same = wl_reg(src) && wl_reg(dst) && src.n == dst.n;
+    if (opname == "i64.xor" && same && sz >= 32 && want == 0) {
+        wb_const_i64(0);
+        wb_local_set(L_R0 + dst.n);
+        wl_flags(fop, sz, want);
+        return;
     };
+    // A register result is still in its register for a consumer right after.
+    let keep = if (near && want != WANT_ALL) { want & ~WANT_R } else { want };
+    let b_stays = want != WANT_ALL && !same && wl_stays(src, sz);
+    if (b_stays) { keep = keep & ~WANT_B; };
+    wl_open(ctx, dst, sz, keep, it.where);
+    if (keep == 0) { wl_get_low(ctx, src, sz, it.where); } else { wl_get(ctx, src, sz, it.where); };
+    wl_keep(keep, WANT_B, L_FB);
+    wb_op(opname);
+    wl_close(dst, sz, keep);
+    wl_flags(fop, sz, want);
+    if (near && want != WANT_ALL) { fl_r = wl_in(L_R0 + dst.n); };
+    if (b_stays) { fl_b = wl_stay(src); };
 };
 
 // cmp/test: a flag producer that writes nothing.
 def wl_cmp(ctx: WCtx, it: WItem, fop: long, opname: str) -> void {
     let sz = wl_size(it);
-    let a = it.ops[0];
-    let b = it.ops[1];
-    if (wl_reg(b)) {
+    let b = it.ops[0];
+    let a = it.ops[1];
+    let want = wl_plan(fop);
+    let full = want == WANT_ALL;
+    let a_stays = !full && wl_stays(a, sz);
+    let b_stays = !full && wl_stays(b, sz);
+    let same = wl_reg(a) && wl_reg(b) && a.n == b.n;
+    // test r, r: the result is r itself
+    let r_stays = same && a_stays && fop == FOP_LOGIC;
+    let r = (want & WANT_R) != 0 && !r_stays;
+    if (!a_stays && (full || r || (want & WANT_A) != 0)) {
+        wl_get(ctx, a, sz, it.where);
+        wb_local_set(L_FA);
+    };
+    if (!b_stays && (full || r || (want & WANT_B) != 0)) {
         wl_get(ctx, b, sz, it.where);
-        wb_local_set(L_TA);
-    } else {
-        wl_addr(ctx, b, it.where, false);
-        wb_local_set(L_TM);
-        wl_addr_from_tm(ctx);
-        wb_mem(wl_load_name(sz, false), 0, 0);
-        wb_local_set(L_TA);
+        wb_local_set(L_FB);
     };
-    wl_get(ctx, a, sz, it.where);
-    wb_local_set(L_TB);
-    wb_local_get(L_TA);
-    wb_local_get(L_TB);
-    wb_op(opname);
-    if (sz < 64) {
-        wb_const_i64(wl_mask(sz));
-        wb_op("i64.and");
+    let av = if (a_stays) { wl_stay(a) } else { wl_in(L_FA) };
+    let bv = if (b_stays) { wl_stay(b) } else { wl_in(L_FB) };
+    if (r) {
+        wl_val(av);
+        wl_val(bv);
+        wb_op(opname);
+        if (sz < 64) {
+            wb_const_i64(wl_mask(sz));
+            wb_op("i64.and");
+        };
+        wb_local_set(L_FR);
     };
-    wb_local_set(L_TR);
-    wl_frec(fop, sz);
+    wl_flags(fop, sz, want);
+    if (!full) {
+        fl_a = av;
+        fl_b = bv;
+        if (r_stays) { fl_r = av; };
+    };
 };
 
 def wl_shift(ctx: WCtx, it: WItem, fop: long, opname: str) -> void {
     let sz = wl_size(it);
     let src = it.ops[0];
     let dst = it.ops[1];
-    let imm = src.k == K.imm;
-    let c0 = if (imm) { src.v & (if (sz >= 64) { 63 } else { 31 }) } else { 0 };
-    if (imm && c0 == 0) {
-        // A shift by zero does not touch the flags at all; the destination
-        // still receives its own value.
-        wl_get(ctx, dst, sz, it.where);
-        wl_put_reg(dst, sz);
+    let bits = if (sz >= 64) { 63 } else { 31 };
+    if (src.k == K.imm) {
+        let c = src.v & bits;
+        if (c == 0) {
+            // It does not touch the flags at all; a 32-bit one still clears
+            // the destination's upper half.
+            if (wl_reg(dst)) { wl_get(ctx, dst, sz, it.where); wl_put_low(dst, sz); };
+            return;
+        };
+        let want = wl_plan(fop);
+        // shr reads the bits above sz; sar extends for itself
+        wl_open(ctx, dst, sz, if (fop == FOP_SHR) { want | WANT_R } else { want }, it.where);
+        if (fop == FOP_SAR) { wl_sx(sz); };
+        wb_const_i64(c);
+        wb_op(opname);
+        wl_close(dst, sz, want);
+        if (want == WANT_ALL) {
+            wb_const_i64(c);
+            wb_local_set(L_FB);
+        };
+        wl_flags(fop, sz, want);
         return;
     };
-    wl_get(ctx, src, 64, it.where);
-    wb_const_i64(if (sz >= 64) { 63 } else { 31 });
-    wb_op("i64.and");
-    wb_local_set(L_TB);
-    wl_get(ctx, dst, sz, it.where);
-    wb_local_set(L_TA);
-    if (fop == FOP_SAR && sz < 64) {
-        wb_local_get(L_TA);
-        wl_sx(sz);
-    } else {
-        wb_local_get(L_TA);
-    };
-    wb_local_get(L_TB);
-    wb_op(opname);
-    if (sz < 64) {
-        wb_const_i64(wl_mask(sz));
+    wl_get_low(ctx, src, 64, it.where);
+    if (sz < 64 || wl_cur_live != 0) {
+        wb_const_i64(bits);
         wb_op("i64.and");
     };
-    wb_local_set(L_TR);
-    if (imm) {
-        wl_frec(fop, sz);
-    } else {
-        // A runtime count: the flags change only when the masked count is
-        // not zero, so the state is written conditionally and cannot be
-        // folded at compile time.
-        fl_have = false;
+    wb_local_set(L_TB);
+    wl_open(ctx, dst, sz, if (fop == FOP_SHR) { WANT_R } else { 0 }, it.where);
+    if (wl_cur_live != 0) {
+        wb_local_set(L_TA);
+        wb_local_get(L_TA);
+    };
+    if (fop == FOP_SAR) { wl_sx(sz); };
+    wb_local_get(L_TB);
+    wb_op(opname);
+    if (wl_cur_live != 0) {
+        wb_local_set(L_TR);
+        wb_local_get(L_TR);
+    };
+    wl_close(dst, sz, 0);
+    // A runtime count: the flags change only when the masked count is not
+    // zero, so the state is written conditionally and cannot be folded.
+    fl_have = false;
+    if (wl_cur_live != 0) {
         wb_local_get(L_TB);
-        wb_const_i64(0);
-        wb_op("i64.ne");
+        wb_op("i64.eqz");
+        wb_op("i32.eqz");
         wb_if("sh0");
-        if (wl_cur_live != 0) {
-            wb_const_i32(fop); wb_local_set(L_FOP);
-            wb_const_i32(sz); wb_local_set(L_FSZ);
-            wb_local_get(L_TA); wb_local_set(L_FA);
-            wb_local_get(L_TB); wb_local_set(L_FB);
-            wb_local_get(L_TR); wb_local_set(L_FR);
-        };
+        wb_const_i32(fop); wb_local_set(L_FOP);
+        wb_const_i32(sz); wb_local_set(L_FSZ);
+        wb_local_get(L_TA); wb_const_i64(wl_mask(sz)); wb_op("i64.and"); wb_local_set(L_FA);
+        wb_local_get(L_TB); wb_local_set(L_FB);
+        wb_local_get(L_TR); wb_const_i64(wl_mask(sz)); wb_op("i64.and"); wb_local_set(L_FR);
         wb_end();
     };
-    wb_local_get(L_TR);
-    wl_put_reg(dst, sz);
 };
 
 def wl_incdec(ctx: WCtx, it: WItem, fop: long, delta: long) -> void {
     let sz = wl_size(it);
+    wl_fsave_cf(ctx);
+    let want = wl_plan(fop);
     let dst = it.ops[0];
-    if (wl_reg(dst)) {
-        wl_get(ctx, dst, sz, it.where);
-        wb_local_set(L_TA);
-        wl_fsave_cf(ctx);
-        wb_local_get(L_TA);
-        wb_const_i64(delta);
-        wb_op("i64.add");
-        if (sz < 64) {
-            wb_const_i64(wl_mask(sz));
-            wb_op("i64.and");
-        };
-        wb_local_set(L_TR);
-        wl_frec(fop, sz);
-        wb_local_get(L_TR);
-        wl_put_reg(dst, sz);
-    } else {
-        wl_addr(ctx, dst, it.where, false);
-        wb_local_set(L_TM);
-        wl_addr_from_tm(ctx);
-        wb_mem(wl_load_name(sz, false), 0, 0);
-        wb_local_set(L_TA);
-        wl_fsave_cf(ctx);
-        wb_local_get(L_TA);
-        wb_const_i64(delta);
-        wb_op("i64.add");
-        if (sz < 64) {
-            wb_const_i64(wl_mask(sz));
-            wb_op("i64.and");
-        };
-        wb_local_set(L_TR);
-        wl_frec(fop, sz);
-        wl_addr_from_tm(ctx);
-        wb_local_get(L_TR);
-        wb_mem(wl_store_name(sz), 0, 0);
-    };
+    let near = wl_near && wl_reg(dst) && sz >= 64 && want != WANT_ALL;
+    wl_open(ctx, dst, sz, if (near) { 0 } else { want }, it.where);
+    wb_const_i64(delta);
+    wb_op("i64.add");
+    wl_close(dst, sz, if (near) { 0 } else { want });
+    wl_flags(fop, sz, want);
+    if (near) { fl_r = wl_in(L_R0 + dst.n); };
 };
 
 // ── mov, lea, push/pop ───────────────────────────────────────────────────
@@ -1222,9 +1238,9 @@ def wl_mov(ctx: WCtx, it: WItem) -> void {
         };
     } else if (wl_xmm(a)) {
         if (b.k == K.mem || b.k == K.fs) {
-            wl_addr_tm(ctx, b, it.where, false);
+            let off = wl_ea(ctx, b, it.where);
             wl_get_f(ctx, a, it.where);
-            wb_mem("f64.store", 0, 0);
+            wb_mem("f64.store", 0, off);
         } else {
             wl_get_f(ctx, a, it.where);
             wb_op("i64.reinterpret_f64");
@@ -1232,11 +1248,11 @@ def wl_mov(ctx: WCtx, it: WItem) -> void {
         };
     } else if (wl_reg(b)) {
         wl_get(ctx, a, sz, it.where);
-        wl_put_reg(b, sz);
+        wl_put_low(b, sz);
     } else {
-        wl_addr_tm(ctx, b, it.where, false);
-        wl_get(ctx, a, sz, it.where);
-        wb_mem(wl_store_name(sz), 0, 0);
+        let off = wl_ea(ctx, b, it.where);
+        wl_get_low(ctx, a, sz, it.where);
+        wb_mem(wl_store_name(sz), 0, off);
     };
 };
 
@@ -1244,44 +1260,44 @@ def wl_movx(ctx: WCtx, it: WItem, ssz: long, signed: bool) -> void {
     let a = it.ops[0];
     let b = it.ops[1];
     if (wl_reg(a)) {
-        wb_local_get(L_R0 + a.n);
-        wb_const_i64(wl_mask(ssz));
-        wb_op("i64.and");
-        if (signed) { wl_sx(ssz); };
+        if (signed) {
+            wb_local_get(L_R0 + a.n);
+            wl_sx(ssz);
+        } else {
+            wl_get(ctx, a, ssz, it.where);
+        };
     } else {
-        wl_addr_tm(ctx, a, it.where, false);
-        wb_mem(wl_load_name(ssz, signed), 0, 0);
+        let off = wl_ea(ctx, a, it.where);
+        wb_mem(wl_load_name(ssz, signed), 0, off);
     };
     wl_put_reg(b, 64);
 };
 
 def wl_push(ctx: WCtx, it: WItem) -> void {
     let a = it.ops[0];
-    wl_get(ctx, a, 64, it.where);
-    wb_local_set(L_T0);
-    wb_local_get(L_R0 + 4);
-    wl_chk_local(ctx, L_R0 + 4);
-    wb_const_i64(8);
-    wb_op("i64.sub");
-    wb_local_set(L_R0 + 4);
-    wb_local_get(L_R0 + 4);
+    // An operand that reads rsp or memory comes before rsp moves.
+    let plain = a.k == K.imm || a.k == K.lbl || (wl_reg(a) && a.n != 4);
+    if (!plain) {
+        wl_get(ctx, a, 64, it.where);
+        wb_local_set(L_T0);
+    };
+    wl_move_sp(ctx, -8);
     wb_op("i32.wrap_i64");
-    wb_local_get(L_T0);
+    if (plain) { wl_get(ctx, a, 64, it.where); } else { wb_local_get(L_T0); };
     wb_mem("i64.store", 3, 0);
 };
 
 def wl_pop(ctx: WCtx, it: WItem) -> void {
     let a = it.ops[0];
-    wb_local_get(L_R0 + 4);
     wl_chk_local(ctx, L_R0 + 4);
+    wb_local_get(L_R0 + 4);
     wb_op("i32.wrap_i64");
     wb_mem("i64.load", 3, 0);
-    wb_local_set(L_T0);
+    // rsp moves first, so that `pop %rsp` keeps what it popped
     wb_local_get(L_R0 + 4);
     wb_const_i64(8);
     wb_op("i64.add");
     wb_local_set(L_R0 + 4);
-    wb_local_get(L_T0);
     wl_put_reg(a, 64);
 };
 
@@ -1291,111 +1307,112 @@ def wl_lea(ctx: WCtx, it: WItem) -> void {
     wl_put_reg(dst, dst.size);
 };
 
-def wl_setcc(ctx: WCtx, it: WItem, cc: long) -> void {
-    if (fl_have) { wl_cond_emit(cc); }
-    else { wl_call_cond(cc); };
+// setcc %al; movzbq %al, %reg: the two together are one register write.
+let wl_skip = -1;
+def wl_setcc(ctx: WCtx, it: WItem, items: [WItem], ch: WChunk, cc: long) -> void {
+    wl_cond(cc);
     wb_op("i64.extend_i32_u");
-    wl_put_reg(it.ops[0], 8);
+    let dst = it.ops[0];
+    let q = wl_pos + 1;
+    while (q < wl_to && wl_kinds[q] == WK_LOC) { q++; };
+    if (q < wl_to && wl_reg(dst)) {
+        let next = items[ch.items[q]];
+        if (next.mn == "movzbq" && wl_reg(next.ops[0]) && next.ops[0].n == dst.n && next.ops[1].n == dst.n) {
+            wb_local_set(L_R0 + dst.n);
+            wl_skip = q;
+            return;
+        };
+    };
+    if (wl_reg(dst)) { wl_put_low(dst, 8); }
+    else {
+        wb_local_set(L_T0);
+        let off = wl_ea(ctx, dst, it.where);
+        wb_local_get(L_T0);
+        wb_mem("i64.store8", 0, off);
+    };
 };
 
 def wl_xchg(ctx: WCtx, it: WItem) -> void {
     let ma = it.ops[0];
     let mb = it.ops[1];
     if (wl_reg(ma) && wl_reg(mb)) {
-        wl_get(ctx, ma, 64, it.where);
-        wb_local_set(L_T0);
-        wl_get(ctx, mb, 64, it.where);
-        wb_local_set(L_T1);
-        wb_local_get(L_T1);
-        wl_put_reg(ma, 64);
-        wb_local_get(L_T0);
-        wl_put_reg(mb, 64);
-    } else if (wl_reg(ma)) {
-        // reg <- mem
-        wl_addr_tm(ctx, mb, it.where, false);
-        wb_mem("i64.load", 3, 0);
-        wb_local_set(L_T0);
-        wl_addr(ctx, mb, it.where, false);
-        wb_local_set(L_TM);
-        wl_addr_from_tm(ctx);
-        wl_get(ctx, ma, 64, it.where);
-        wb_mem("i64.store", 3, 0);
-        wb_local_get(L_T0);
-        wl_put_reg(ma, 64);
+        wb_local_get(L_R0 + ma.n);
+        wb_local_get(L_R0 + mb.n);
+        wb_local_set(L_R0 + ma.n);
+        wb_local_set(L_R0 + mb.n);
     } else {
-        // mem <- reg
-        wl_addr_tm(ctx, ma, it.where, false);
-        wb_mem("i64.load", 3, 0);
-        wb_local_set(L_T0);
-        wl_addr(ctx, ma, it.where, false);
-        wb_local_set(L_TM);
-        wl_addr_from_tm(ctx);
-        wl_get(ctx, mb, 64, it.where);
-        wb_mem("i64.store", 3, 0);
-        wb_local_get(L_T0);
-        wl_put_reg(mb, 64);
+        let reg = if (wl_reg(ma)) { ma } else { mb };
+        let off = wl_ea(ctx, if (wl_reg(ma)) { mb } else { ma }, it.where);
+        wb_local_set(L_AD);
+        wb_local_get(L_AD);
+        wb_mem("i64.load", 3, off);
+        wb_local_get(L_AD);
+        wb_local_get(L_R0 + reg.n);
+        wb_mem("i64.store", 3, off);
+        wb_local_set(L_R0 + reg.n);
     };
 };
 
 // ── SSE (S5) ─────────────────────────────────────────────────────────────
 // The exact NaN rule: quiet(dst) if dst was NaN, else quiet(src) if src was
 // NaN, else x86's default NaN.
-def wl_nan_fix() -> void {
-    wb_local_get(L_FR2); wb_local_get(L_FR2); wb_op("f64.ne");
+def wl_quiet(n: long) -> void {
+    wb_local_get(n);
+    wb_op("i64.reinterpret_f64");
+    wb_const_i64(wl_quiet_bit());
+    wb_op("i64.or");
+};
+
+// The f64 on the stack, made of locals d and s. A NaN becomes the one x86
+// gives: the first operand that is one, made quiet, or the default NaN when the
+// operation itself made it.
+def wl_nan_fix(d: long, s: long) -> void {
+    wb_local_set(L_FR2);
+    wb_local_get(L_FR2);
+    wb_local_get(L_FR2);
+    wb_op("f64.ne");
     wb_if("nan");
-    wb_local_get(L_FD); wb_local_get(L_FD); wb_op("f64.ne");
-    wb_if("nand");
-    wb_local_get(L_FD); wb_op("i64.reinterpret_f64");
-    wb_const_i64(wl_quiet_bit());
-    wb_op("i64.or");
-    wb_op("f64.reinterpret_i64");
-    wb_local_set(L_FR2);
-    wb_else();
-    wb_local_get(L_FS); wb_local_get(L_FS); wb_op("f64.ne");
-    wb_if("nans");
-    wb_local_get(L_FS); wb_op("i64.reinterpret_f64");
-    wb_const_i64(wl_quiet_bit());
-    wb_op("i64.or");
-    wb_op("f64.reinterpret_i64");
-    wb_local_set(L_FR2);
-    wb_else();
-    wb_const_i64(wl_default_nan());
+    wl_quiet(d);
+    if (s != d) {
+        wl_quiet(s);
+        wb_const_i64(wl_default_nan());
+        wb_local_get(s); wb_local_get(s); wb_op("f64.ne");
+        wb_op("select");
+    } else {
+        wb_const_i64(wl_default_nan());
+    };
+    wb_local_get(d); wb_local_get(d); wb_op("f64.ne");
+    wb_op("select");
     wb_op("f64.reinterpret_i64");
     wb_local_set(L_FR2);
     wb_end();
-    wb_end();
-    wb_end();
+    wb_local_get(L_FR2);
+};
+
+// The local a source is in: its own register, or tmp after a load.
+def wl_src_f(ctx: WCtx, op: Operand, tmp: long, where: str) -> long {
+    if (wl_xmm(op)) { return L_X0 + op.n; };
+    wl_get_f(ctx, op, where);
+    wb_local_set(tmp);
+    tmp
 };
 
 def wl_sse_arith(ctx: WCtx, it: WItem, opname: str) -> void {
-    let src = it.ops[0];
-    let dst = it.ops[1];
-    wl_get_f(ctx, dst, it.where);
-    wb_local_set(L_FD);
-    wl_get_f(ctx, src, it.where);
-    wb_local_set(L_FS);
-    wb_local_get(L_FD);
-    wb_local_get(L_FS);
+    let src = wl_src_f(ctx, it.ops[0], L_FS, it.where);
+    let dst = wl_src_f(ctx, it.ops[1], L_FD, it.where);
+    wb_local_get(dst);
+    wb_local_get(src);
     wb_op(opname);
-    wb_local_set(L_FR2);
-    wl_nan_fix();
-    wb_local_get(L_FR2);
-    wl_put_f(dst, it.where);
+    wl_nan_fix(dst, src);
+    wl_put_f(it.ops[1], it.where);
 };
 
 def wl_sqrtsd(ctx: WCtx, it: WItem) -> void {
-    let src = it.ops[0];
-    let dst = it.ops[1];
-    wl_get_f(ctx, src, it.where);
-    wb_local_set(L_FS);
-    wb_local_get(L_FS);
-    wb_local_set(L_FD);
-    wb_local_get(L_FS);
+    let src = wl_src_f(ctx, it.ops[0], L_FS, it.where);
+    wb_local_get(src);
     wb_op("f64.sqrt");
-    wb_local_set(L_FR2);
-    wl_nan_fix();
-    wb_local_get(L_FR2);
-    wl_put_f(dst, it.where);
+    wl_nan_fix(src, src);
+    wl_put_f(it.ops[1], it.where);
 };
 
 def wl_sse_bits(ctx: WCtx, it: WItem, opname: str) -> void {
@@ -1411,24 +1428,28 @@ def wl_sse_bits(ctx: WCtx, it: WItem, opname: str) -> void {
 };
 
 def wl_ucomisd(ctx: WCtx, it: WItem) -> void {
-    let src = it.ops[0];
-    let dst = it.ops[1];
-    wl_get_f(ctx, dst, it.where);
-    wb_local_set(L_FX);
-    wl_get_f(ctx, src, it.where);
-    wb_local_set(L_FY);
-    fl_have = false;
-    if (wl_cur_live != 0) {
-        wb_const_i32(FOP_UCOMI); wb_local_set(L_FOP);
-        wb_const_i32(64); wb_local_set(L_FSZ);
+    let want = wl_plan(FOP_UCOMI);
+    let near = wl_near && want != WANT_ALL;
+    let x = L_FX;
+    let y = L_FY;
+    if (near) {
+        x = wl_src_f(ctx, it.ops[1], L_FX, it.where);
+        y = wl_src_f(ctx, it.ops[0], L_FY, it.where);
+    } else {
+        wl_get_f(ctx, it.ops[1], it.where);
+        wb_local_set(L_FX);
+        wl_get_f(ctx, it.ops[0], it.where);
+        wb_local_set(L_FY);
+    };
+    wl_flags(FOP_UCOMI, 64, want);
+    if (want == WANT_ALL) {
         wb_const_i64(0); wb_local_set(L_FA);
         wb_const_i64(0); wb_local_set(L_FB);
         wb_const_i64(0); wb_local_set(L_FR);
         wb_const_i32(0); wb_local_set(L_FCF);
-        fl_have = true;
-        fl_op = FOP_UCOMI;
-        fl_sz = 64;
     };
+    fl_a = wl_in(x);
+    fl_b = wl_in(y);
 };
 
 def wl_cvtsi2sd(ctx: WCtx, it: WItem) -> void {
@@ -1443,8 +1464,8 @@ def wl_cvtsi2sd(ctx: WCtx, it: WItem) -> void {
             wl_sx(ssz);
         };
     } else {
-        wl_addr_tm(ctx, src, it.where, false);
-        wb_mem(wl_load_name(ssz, true), 0, 0);
+        let off = wl_ea(ctx, src, it.where);
+        wb_mem(wl_load_name(ssz, true), 0, off);
     };
     wb_op("f64.convert_i64_s");
     wl_put_f(dst, it.where);
@@ -1460,16 +1481,11 @@ def wl_cvttsd2si(ctx: WCtx, it: WItem) -> void {
     let minv = if (bits == 32) { 2147483648 } else { wl_minv(64) };
     wl_get_f(ctx, src, it.where);
     wb_local_set(L_FD);
-    wb_local_get(L_FD); wb_local_get(L_FD); wb_op("f64.eq");
+    // false for a NaN; -lim itself gives the same integer either way
     wb_local_get(L_FD);
+    wb_op("f64.abs");
     wb_const_f64(lim);
     wb_op("f64.lt");
-    wb_op("i32.and");
-    wb_local_get(L_FD);
-    wb_const_f64(lim);
-    wb_op("f64.neg");
-    wb_op("f64.ge");
-    wb_op("i32.and");
     wb_if_r("cvt", we.VT_I64);
     wb_local_get(L_FD);
     if (bits == 32) { wb_op("i32.trunc_f64_s"); wb_op("i64.extend_i32_u"); }
@@ -1562,6 +1578,12 @@ def wl_bsr(ctx: WCtx, it: WItem) -> void {
 };
 
 // ── idiv / div (S5's 128-bit helpers and their trap edges) ───────────────
+// A divisor that does not depend on the rdx cqo writes.
+def wl_div_reads_rax(op: Operand) -> bool {
+    if (wl_reg(op)) { op.n != 2 } else { op.k == K.mem && op.base != 2 && op.idx != 2 }
+};
+// cqo; idiv: the dividend is rax alone. wl_item tells which cqo it skipped.
+let wl_cqo = -1;
 def wl_div(ctx: WCtx, it: WItem, signed: bool) -> void {
     let sz = wl_size(it);
     let src = it.ops[0];
@@ -1570,54 +1592,58 @@ def wl_div(ctx: WCtx, it: WItem, signed: bool) -> void {
     wb_local_get(L_T0);
     wb_op("i64.eqz");
     wb_if("dz");
-    wl_trap_in_if(ctx, 8);
+    wl_trap(ctx, 8);
     wb_end();
     if (sz >= 64) {
-        if (signed) {
+        let plain = signed && wl_cqo == wl_pos;
+        if (!plain) {
             wb_local_get(L_R0 + 2);
-            wb_local_get(L_R0);
-            wb_const_i64(63);
-            wb_op("i64.shr_s");
-            wb_op("i64.eq");
-        } else {
-            wb_local_get(L_R0 + 2);
-            wb_op("i64.eqz");
+            if (signed) {
+                wb_local_get(L_R0);
+                wb_const_i64(63);
+                wb_op("i64.shr_s");
+                wb_op("i64.eq");
+            } else {
+                wb_op("i64.eqz");
+            };
+            wb_if("dfast");
         };
-        wb_if("dfast");
         if (signed) {
-            wb_local_get(L_R0);
-            wb_const_i64(wl_minv(64));
-            wb_op("i64.eq");
             wb_local_get(L_T0);
             wb_const_i64(-1);
             wb_op("i64.eq");
-            wb_op("i32.and");
             wb_if("dovf");
-            wl_trap_in_if(ctx, 8);
+            wb_local_get(L_R0);
+            wb_const_i64(wl_minv(64));
+            wb_op("i64.eq");
+            wb_if("dmin");
+            wl_trap(ctx, 8);
+            wb_end();
             wb_end();
         };
+        // one division, and the remainder from it: rax - quotient * divisor
+        wb_local_get(L_R0);
         wb_local_get(L_R0);
         wb_local_get(L_T0);
         wb_op(if (signed) { "i64.div_s" } else { "i64.div_u" });
-        wb_local_set(L_T1);
+        wb_local_set(L_R0);
         wb_local_get(L_R0);
         wb_local_get(L_T0);
-        wb_op(if (signed) { "i64.rem_s" } else { "i64.rem_u" });
-        wb_local_set(L_T2);
-        wb_local_get(L_T1);
-        wb_local_set(L_R0);
-        wb_local_get(L_T2);
+        wb_op("i64.mul");
+        wb_op("i64.sub");
         wb_local_set(L_R0 + 2);
-        wb_else();
-        wb_local_get(L_R0 + 2);
-        wb_local_get(L_R0);
-        wb_local_get(L_T0);
-        wb_call(if (signed) { ctx.divs_fi } else { ctx.divu_fi });
-        wb_global_get(G_Q);
-        wb_local_set(L_R0);
-        wb_global_get(G_RM);
-        wb_local_set(L_R0 + 2);
-        wb_end();
+        if (!plain) {
+            wb_else();
+            wb_local_get(L_R0 + 2);
+            wb_local_get(L_R0);
+            wb_local_get(L_T0);
+            wb_call(if (signed) { ctx.divs_fi } else { ctx.divu_fi });
+            wb_global_get(G_Q);
+            wb_local_set(L_R0);
+            wb_global_get(G_RM);
+            wb_local_set(L_R0 + 2);
+            wb_end();
+        };
     } else {
         wb_local_get(L_R0 + 2);
         wb_const_i64(4294967295);
@@ -1660,7 +1686,7 @@ def wl_div(ctx: WCtx, it: WItem, signed: bool) -> void {
             wb_op("i64.eq");
             wb_op("i32.and");
             wb_if("dovf32");
-            wl_trap_in_if(ctx, 8);
+            wl_trap(ctx, 8);
             wb_end();
             wb_local_get(L_TA);
             wb_local_get(L_TB);
@@ -1711,7 +1737,7 @@ def wl_div(ctx: WCtx, it: WItem, signed: bool) -> void {
             wb_op("i64.eq");
             wb_op("i32.and");
             wb_if("dovfw");
-            wl_trap_in_if(ctx, 8);
+            wl_trap(ctx, 8);
             wb_end();
             wb_local_get(L_TA);
             wb_local_get(L_TB);
@@ -1744,7 +1770,7 @@ def wl_div(ctx: WCtx, it: WItem, signed: bool) -> void {
             wb_op("i64.gt_u");
         };
         wb_if("dovfq");
-        wl_trap_in_if(ctx, 8);
+        wl_trap(ctx, 8);
         wb_end();
         wb_local_get(L_T1);
         wb_const_i64(4294967295);
@@ -1829,7 +1855,7 @@ def wl_jmp_target(ctx: WCtx, it: WItem) -> void {
         if (!l.code) {
             wl_fail("web: jump to data label '" + op.name + "' at " + it.where);
         } else if (l.chunk == ctx.chunk) {
-            wl_br_case(ctx, l.kase, false);
+            wl_event(WE_GO, l.kase, false, 0, 0);
         } else {
             wl_cross(ctx, l.chunk, l.kase);
         };
@@ -1837,8 +1863,8 @@ def wl_jmp_target(ctx: WCtx, it: WItem) -> void {
 };
 
 def wl_ret(ctx: WCtx, extra: long) -> void {
-    wb_local_get(L_R0 + 4);
     wl_chk_local(ctx, L_R0 + 4);
+    wb_local_get(L_R0 + 4);
     wb_op("i32.wrap_i64");
     wb_mem("i64.load", 3, 0);
     wb_local_set(L_T0);
@@ -1854,88 +1880,40 @@ def wl_ret(ctx: WCtx, extra: long) -> void {
 def wl_ind_target(ctx: WCtx, op: Operand, where: str) -> long {
     if (op.k == K.ind) { L_R0 + op.n }
     else {
-        wl_addr_tm(ctx, op, where, false);
-        wb_mem("i64.load", 3, 0);
+        let off = wl_ea(ctx, op, where);
+        wb_mem("i64.load", 3, off);
         wb_local_set(L_T1);
         L_T1
     }
 };
 
 def wl_fuel_reg(ctx: WCtx, n: long) -> void {
-    wb_global_get(G_FUEL);
-    wb_const_i32(1);
-    wb_op("i32.sub");
-    wb_global_set(G_FUEL);
-    wb_global_get(G_FUEL);
-    wb_const_i32(0);
-    wb_op("i32.le_s");
-    wb_if("fuelr");
-    wb_const_i32(2);
-    wb_global_set(G_WHY);
+    wl_fuel_if();
     wb_local_get(n);
-    wb_global_set(G_PC);
-    wl_sync();
-    wb_return();
-    wb_end();
+    wl_fuel_end();
 };
 
 def wl_neg(ctx: WCtx, it: WItem) -> void {
     let sz = wl_size(it);
     let a = it.ops[0];
-    if (wl_reg(a)) {
-        wl_get(ctx, a, sz, it.where);
-        wb_local_set(L_TA);
-        wb_const_i64(0);
-        wb_local_get(L_TA);
-        wb_op("i64.sub");
-        if (sz < 64) { wb_const_i64(wl_mask(sz)); wb_op("i64.and"); };
-        wb_local_set(L_TR);
-        wl_frec(FOP_NEG, sz);
-        wb_local_get(L_TR);
-        wl_put_reg(a, sz);
-    } else {
-        wl_addr(ctx, a, it.where, false);
-        wb_local_set(L_TM);
-        wl_addr_from_tm(ctx);
-        wb_mem(wl_load_name(sz, false), 0, 0);
-        wb_local_set(L_TA);
-        wb_const_i64(0);
-        wb_local_get(L_TA);
-        wb_op("i64.sub");
-        if (sz < 64) { wb_const_i64(wl_mask(sz)); wb_op("i64.and"); };
-        wb_local_set(L_TR);
-        wl_frec(FOP_NEG, sz);
-        wl_addr_from_tm(ctx);
-        wb_local_get(L_TR);
-        wb_mem(wl_store_name(sz), 0, 0);
-    };
+    let want = wl_plan(FOP_NEG);
+    wl_open(ctx, a, sz, want, it.where);
+    wb_const_i64(-1);
+    wb_op("i64.mul");
+    wl_close(a, sz, want);
+    wl_flags(FOP_NEG, sz, want);
 };
 
 def wl_not(ctx: WCtx, it: WItem) -> void {
     let sz = wl_size(it);
     let a = it.ops[0];
-    if (wl_reg(a)) {
-        wl_get(ctx, a, sz, it.where);
-        wb_const_i64(-1);
-        wb_op("i64.xor");
-        if (sz < 64) { wb_const_i64(wl_mask(sz)); wb_op("i64.and"); };
-        wl_put_reg(a, sz);
-    } else {
-        wl_addr(ctx, a, it.where, false);
-        wb_local_set(L_TM);
-        wl_addr_from_tm(ctx);
-        wb_mem(wl_load_name(sz, false), 0, 0);
-        wb_const_i64(-1);
-        wb_op("i64.xor");
-        if (sz < 64) { wb_const_i64(wl_mask(sz)); wb_op("i64.and"); };
-        wb_local_set(L_T0);
-        wl_addr_from_tm(ctx);
-        wb_local_get(L_T0);
-        wb_mem(wl_store_name(sz), 0, 0);
-    };
+    wl_open(ctx, a, sz, 0, it.where);
+    wb_const_i64(-1);
+    wb_op("i64.xor");
+    wl_close(a, sz, 0);
 };
 
-def wl_item(ctx: WCtx, it: WItem) -> void {
+def wl_item(ctx: WCtx, ch: WChunk, items: [WItem], it: WItem) -> void {
     if (wl_err != "") { return; };
     let mn = it.mn;
     let jc = wl_jcc_cc(mn);
@@ -1972,10 +1950,9 @@ def wl_item(ctx: WCtx, it: WItem) -> void {
             if (!l.code) {
                 wl_fail("web: jump to data label '" + op.name + "' at " + it.where);
             } else {
-                if (fl_have) { wl_cond_emit(jc.cc); }
-                else { wl_call_cond(jc.cc); };
+                wl_cond(jc.cc);
                 if (l.chunk == ctx.chunk) {
-                    wl_br_case(ctx, l.kase, true);
+                    wl_event(WE_GO, l.kase, true, 0, 0);
                 } else {
                     wb_if("xj");
                     wl_cross(ctx, l.chunk, l.kase);
@@ -1984,7 +1961,7 @@ def wl_item(ctx: WCtx, it: WItem) -> void {
             };
         };
     } else if (sc.ok) {
-        wl_setcc(ctx, it, sc.cc);
+        wl_setcc(ctx, it, items, ch, sc.cc);
     } else if (mn == "syscall") {
         wl_syscall(ctx);
     } else if (mn == "ud2") {
@@ -2002,8 +1979,8 @@ def wl_item(ctx: WCtx, it: WItem) -> void {
         wb_local_get(L_R0 + 1);
         wb_op("i64.eqz");
         wb_br_if("rsout");
-        wb_local_get(L_R0 + 7);
         wl_chk_local(ctx, L_R0 + 7);
+        wb_local_get(L_R0 + 7);
         wb_op("i32.wrap_i64");
         wb_local_get(L_R0);
         wb_mem("i64.store", 3, 0);
@@ -2075,10 +2052,17 @@ def wl_item(ctx: WCtx, it: WItem) -> void {
     } else if (mn == "div") {
         wl_div(ctx, it, false);
     } else if (mn == "cqo") {
-        wb_local_get(L_R0);
-        wb_const_i64(63);
-        wb_op("i64.shr_s");
-        wb_local_set(L_R0 + 2);
+        let q = wl_pos + 1;
+        while (q < wl_to && wl_kinds[q] == WK_LOC) { q++; };
+        if (q < wl_to && items[ch.items[q]].mn == "idiv" && wl_size(items[ch.items[q]]) >= 64
+            && wl_div_reads_rax(items[ch.items[q]].ops[0])) {
+            wl_cqo = q;
+        } else {
+            wb_local_get(L_R0);
+            wb_const_i64(63);
+            wb_op("i64.shr_s");
+            wb_local_set(L_R0 + 2);
+        };
     } else if (mn == "movsd") {
         wl_mov(ctx, it);
     } else if (mn == "addsd") {
@@ -2115,65 +2099,363 @@ def wl_item(ctx: WCtx, it: WItem) -> void {
     };
 };
 
-// ── a whole chunk: prologue, dispatch loop, cases, exits ─────────────────
+// ── the second step: loops ───────────────────────────────────────────────
+// A backward branch makes a loop from its target (the header) to its source,
+// grown until any two loops nest or are apart. A loop is named by its header.
+let wl_loop_to: [long] = [];     // per case: the last case of its loop, or -1
+let wl_loop_in: [long] = [];     // per case: the innermost loop it is in, or -1
+let wl_loop_up: [long] = [];     // per header: the loop around it, or -1
+// A loop that is entered past its header, from outside the chunk or the loop:
+// its header sends the case number in L_E on.
+let wl_loop_sel: [bool] = [];
+// Per case: a forward branch, or a header that sends control on, goes there.
+let wl_landing: [bool] = [];
+let wl_past: [bool] = [];        // such a branch enters a loop past its header
+
+// The outermost loop that has case j but not case k (every loop has not -1).
+def wl_loop_between(k: long, j: long) -> long {
+    let r = wl_loop_in[j];
+    let out = -1;
+    while (r >= 0 && !(k >= r && k <= wl_loop_to[r])) { out = r; r = wl_loop_up[r]; };
+    out
+};
+// The same inside loop `outer` (-1: the whole chunk).
+def wl_loop_under(outer: long, j: long) -> long {
+    let r = wl_loop_in[j];
+    let out = -1;
+    while (r >= 0 && r != outer) { out = r; r = wl_loop_up[r]; };
+    out
+};
+
+def wl_loops(nc: long, gos: [WEv], from: [long]) -> void {
+    wl_loop_to = [];
+    wl_loop_in = [];
+    wl_loop_up = [];
+    wl_loop_sel = [];
+    wl_landing = [];
+    wl_past = [];
+    for k in 0..nc {
+        wl_loop_to += -1; wl_loop_in += -1; wl_loop_up += -1;
+        wl_loop_sel += false; wl_landing += false; wl_past += false;
+    };
+    for g in 0..len(gos) {
+        let j = gos[g].to;
+        if (j <= from[g] && from[g] > wl_loop_to[j]) { wl_loop_to[j] = from[g]; };
+    };
+    let h = nc - 1;
+    while (h >= 0) {
+        if (wl_loop_to[h] >= 0) {
+            let x = h + 1;
+            while (x <= wl_loop_to[h]) {
+                let t = wl_loop_to[x];
+                if (t > wl_loop_to[h]) { wl_loop_to[h] = t; };
+                x = if (t >= 0) { t + 1 } else { x + 1 };
+            };
+        };
+        h--;
+    };
+    let cur = -1;
+    for k in 0..nc {
+        while (cur >= 0 && k > wl_loop_to[cur]) { cur = wl_loop_up[cur]; };
+        if (wl_loop_to[k] >= 0) { wl_loop_up[k] = cur; cur = k; };
+        wl_loop_in[k] = cur;
+    };
+    for g in 0..len(gos) {
+        let k = from[g];
+        let j = gos[g].to;
+        if (j > k) {
+            let r = wl_loop_between(k, j);
+            wl_landing[if (r >= 0) { r } else { j }] = true;
+            if (r >= 0 && r != j) { wl_past[j] = true; };
+        };
+    };
+    for j in 0..nc {
+        if (wl_ent[j] == 0 && !wl_past[j]) { continue; };
+        let r = wl_loop_in[j];
+        let at = j;
+        while (r >= 0) {
+            if (r != j) { wl_loop_sel[r] = true; wl_landing[at] = true; at = r; };
+            r = wl_loop_up[r];
+        };
+        wl_landing[at] = true;
+    };
+};
+
+// ── the second step: registers ───────────────────────────────────────────
+// Two passes over the instructions of a chunk. Forward: which registers may
+// have changed since the globals last held them. Backward: which locals are
+// still needed, by an instruction or by a store of a register that changed on
+// another path. What is needed where control comes in is loaded there.
+let wl_uses: [long] = [];        // per item, from we.wb_use, wb_def and wb_wrote
+let wl_defs: [long] = [];
+let wl_wrote: [long] = [];
+let wl_cleans: [bool] = [];
+let wl_falls: [bool] = [];       // per case: its end can be reached
+let wl_changed: [long] = [];        // per event: the registers changed by then
+let wl_end_mask = 0;             // and at the end of the chunk
+
+def wl_dirty(ch: WChunk) -> void {
+    let nc = len(ch.cases);
+    let at: [long] = [];
+    for k in 0..nc { at += 0; };
+    wl_changed = [];
+    for e in 0..len(wl_evs) { wl_changed += 0; };
+    let again = true;
+    while (again) {
+        again = false;
+        let e = 0;
+        for k in 0..nc {
+            let d = at[k];
+            for p in ch.cases[k]..wl_case_end(ch, k) {
+                while (e < len(wl_evs) && wl_evs[e].item == p) {
+                    let ev = wl_evs[e];
+                    let m = if (ev.clean) { ev.wrote } else { d | ev.wrote };
+                    wl_changed[e] = m;
+                    if (ev.kind == WE_GO && (at[ev.to] | m) != at[ev.to]) {
+                        at[ev.to] = at[ev.to] | m;
+                        if (ev.to <= k) { again = true; };
+                    };
+                    e++;
+                };
+                d = if (wl_cleans[p]) { wl_wrote[p] } else { d | wl_wrote[p] };
+            };
+            if (wl_falls[k]) {
+                if (k + 1 < nc) { at[k + 1] = at[k + 1] | d; } else { wl_end_mask = d; };
+            };
+        };
+    };
+};
+
+// The registers to load where the chunk is entered.
+def wl_needed(ch: WChunk) -> long {
+    let nc = len(ch.cases);
+    let at: [long] = [];
+    for k in 0..nc { at += 0; };
+    let again = true;
+    while (again) {
+        again = false;
+        let e = len(wl_evs) - 1;
+        let k = nc - 1;
+        while (k >= 0) {
+            let live = if (!wl_falls[k]) { 0 } else if (k + 1 < nc) { at[k + 1] } else { wl_end_mask };
+            let p = wl_case_end(ch, k) - 1;
+            while (p >= ch.cases[k]) {
+                let go = 0;
+                let sync = 0;
+                while (e >= 0 && wl_evs[e].item == p) {
+                    let ev = wl_evs[e];
+                    if (ev.kind == WE_GO) {
+                        go = go | at[ev.to];
+                        if (ev.to <= k) { sync = sync | wl_changed[e]; };
+                    } else if (ev.kind == WE_SYNC) {
+                        sync = sync | (wl_changed[e] & ~ev.def);
+                    };
+                    e--;
+                };
+                live = wl_uses[p] | sync | ((live | go) & ~wl_defs[p]);
+                p--;
+            };
+            if (live != at[k]) {
+                at[k] = live;
+                if (wl_loop_to[k] >= 0) { again = true; };
+            };
+            k--;
+        };
+    };
+    let out = 0;
+    for k in 0..nc { if (wl_ent[k] != 0) { out = out | at[k]; }; };
+    out
+};
+
+// ── the second step: threading ───────────────────────────────────────────
+// Frames are numbered: a block by the case it ends before, a loop by its
+// header plus WL_LOOP, the way out for a bad case number WL_BAD.
+const WL_LOOP = 1048576;
+const WL_BAD = 2097152;
+let wl_code: [byte] = [];        // the first step's
+let wl_at: [long] = [];          // per case, where it starts there
+let wl_ev = 0;                   // the next event
+
+// Put the case number a loop header has to send on in L_E.
+def wl_select(j: long) -> void {
+    wb_const_i32(j);
+    wb_local_set(L_E);
+};
+
+def wl_go(ctx: WCtx, k: long, e: long) -> void {
+    let ev = wl_evs[e];
+    let j = ev.to;
+    if (j > k) {
+        let r = wl_loop_between(k, j);
+        let to = if (r >= 0) { r } else { j };
+        if (r >= 0 && wl_loop_sel[r]) {
+            if (ev.cond) { wb_if("go"); };
+            wl_select(j);
+            wb_br_id(to);
+            if (ev.cond) { wb_end(); };
+        } else if (ev.cond) { wb_br_if_id(to); }
+        else { wb_br_id(to); };
+        return;
+    };
+    if (ev.cond) { wb_if("back"); };
+    if (wl_loop_sel[j]) { wl_select(j); };
+    wl_fuel_if();
+    wl_store(wl_changed[e]);
+    if ((wl_live_in[j] & FL_ANY) != 0) { wl_fl_stash(); };
+    wb_const_i64(wl_token(ctx.chunk, j));
+    wl_fuel_end();
+    wb_br_id(WL_LOOP + j);
+    if (ev.cond) { wb_end(); };
+};
+
+def wl_case(ctx: WCtx, ch: WChunk, k: long) -> void {
+    let at = wl_at[k];
+    let last = wl_case_end(ch, k);
+    while (wl_ev < len(wl_evs) && wl_evs[wl_ev].item < last) {
+        let ev = wl_evs[wl_ev];
+        wb_copy(wl_code, at, ev.at);
+        at = ev.at;
+        if (ev.kind == WE_SYNC) { wl_store(wl_changed[wl_ev]); }
+        else if (ev.kind == WE_GO) { wl_go(ctx, k, wl_ev); }
+        else { wl_locrow(ctx.chunk_fi0 + ctx.chunk, we.wb_pos(), ev.file, ev.line); };
+        wl_ev++;
+    };
+    wb_copy(wl_code, at, wl_at[k + 1]);
+    if (wl_falls[k] && k + 1 < len(ch.cases)) {
+        let r = wl_loop_between(k, k + 1);
+        if (r >= 0 && wl_loop_sel[r]) { wl_select(k + 1); };
+    };
+};
+
+// The cases lo..hi of loop `outer` (-1: the whole chunk) as nested blocks.
+def wl_level(ctx: WCtx, ch: WChunk, outer: long, lo: long, hi: long) -> void {
+    let parts: [long] = [];
+    let k = lo;
+    while (k <= hi) {
+        parts += k;
+        k = if (wl_loop_to[k] >= 0 && k != outer) { wl_loop_to[k] + 1 } else { k + 1 };
+    };
+    let sel = false;
+    let last = lo;
+    if (outer >= 0) { sel = wl_loop_sel[outer]; last = hi; }
+    else {
+        for j in lo..(hi + 1) { if (wl_ent[j] != 0 && j > last) { last = j; sel = true; }; };
+        if (sel) { wb_block_id(WL_BAD); };
+    };
+    let i = len(parts) - 1;
+    while (i > 0) {
+        if (wl_landing[parts[i]]) { wb_block_id(parts[i]); };
+        i--;
+    };
+    if (sel) {
+        wb_block_id(lo);
+        let ids: [long] = [];
+        for j in lo..(last + 1) {
+            let known = wl_ent[j] != 0 || (outer >= 0 && wl_past[j]);
+            let r = wl_loop_under(outer, j);
+            ids += if (known) { if (r >= 0) { r } else { j } } else if (outer >= 0) { lo } else { WL_BAD };
+        };
+        wb_local_get(L_E);
+        if (lo > 0) { wb_const_i32(lo); wb_op("i32.sub"); };
+        wb_br_table_id(ids, if (outer >= 0) { lo } else { WL_BAD });
+        wb_end();
+    };
+    if (outer < 0 && (wl_ent[0] & ENT_CALL) != 0) { wl_fuel_entry(ctx); };
+    for q in 0..len(parts) {
+        let part = parts[q];
+        if (q > 0 && wl_landing[part]) { wb_end(); };
+        if (wl_loop_to[part] >= 0 && part != outer) {
+            wb_loop_id(WL_LOOP + part);
+            wl_level(ctx, ch, part, part, wl_loop_to[part]);
+            wb_end();
+        } else {
+            wl_case(ctx, ch, part);
+        };
+    };
+};
+
+// ── a whole chunk ────────────────────────────────────────────────────────
 def wl_chunk_body(ctx: WCtx, ch: WChunk, items: [WItem], next_chunk: long) -> [byte] {
     wl_err = "";
     wl_cond_fi = ctx.cond_fi;
     wl_analyze(ctx, ch, items, ctx.tail);
-    if (wl_err != "") {
-        we.wb_reset([]);
-        return we.wb_finish();
-    };
-    we.wb_reset(wl_locals());
-    for i in 0..16 {
-        wb_global_get(G_R0 + i);
-        wb_local_set(L_R0 + i);
-        wb_global_get(G_X0 + i);
-        wb_local_set(L_X0 + i);
-    };
-    if (wl_fentry) { wl_fl_load(); };
-    wb_local_get(L_E);
-    wb_local_set(L_S);
-    wl_fuel_entry(ctx);
-    wb_loop("L");
-    wb_block("trap");
-    let n = ctx.ncases;
-    let j = n - 1;
-    while (j >= 0) {
-        wb_block("b" + j as str);
-        j--;
-    };
-    wb_local_get(L_S);
-    let bnames: [str] = [];
-    for k in 0..n { bnames += "b" + k as str; };
-    wb_br_table(bnames, "trap");
+    we.wb_reset([]);
+    if (wl_err != "") { return we.wb_finish(); };
+    let nc = len(ch.cases);
+    wl_evs = [];
+    wl_uses = [];
+    wl_defs = [];
+    wl_wrote = [];
+    wl_cleans = [];
+    wl_falls = [];
+    wl_at = [];
+    wl_skip = -1;
+    wl_cqo = -1;
+    let gos: [WEv] = [];
+    let from: [long] = [];
     let k = 0;
-    while (k < n && wl_err == "") {
-        wb_end();
+    while (k < nc && wl_err == "") {
+        wl_at += we.wb_pos();
+        wb_cut();
         wl_fl_reset();
         let ck: WCtx = { ...ctx, kase: k };
-        let from = ch.cases[k];
-        let to = len(ch.items);
-        if (k + 1 < len(ch.cases)) { to = ch.cases[k + 1]; };
-        let p = from;
-        while (p < to && wl_err == "") {
+        wl_to = wl_case_end(ch, k);
+        let falls = true;
+        for p in ch.cases[k]..wl_to {
             let it = items[ch.items[p]];
-            if (it.kind == "loc") {
-                wl_locrow(ctx.chunk_fi0 + ctx.chunk, we.wb_pos(), it.file, it.line);
-            } else {
-                wl_cur_live = if (p < len(wl_live_after)) { wl_live_after[p] } else { 0 };
-                wl_item(ck, it);
+            wl_pos = p;
+            we.wb_track();
+            wl_clean = false;
+            let e = len(wl_evs);
+            if (it.kind == "loc") { wl_event(WE_LOC, 0, false, it.file, it.line); }
+            else if (p != wl_skip) {
+                wl_cur_live = wl_live_after[p];
+                wl_item(ck, ch, items, it);
+                falls = wl_kinds[p] != 5;
             };
-            p++;
+            for i in e..len(wl_evs) {
+                if (wl_evs[i].kind == WE_GO) { gos += wl_evs[i]; from += k; };
+            };
+            wl_uses += we.wb_use;
+            wl_defs += we.wb_def;
+            wl_wrote += we.wb_wrote;
+            wl_cleans += wl_clean;
         };
+        wl_falls += falls;
         k++;
     };
-    if (wl_err == "") {
-        wl_sync();
+    if (wl_err != "") { return we.wb_finish(); };
+    wl_at += we.wb_pos();
+    wl_code = we.wb_code;
+    wl_loops(nc, gos, from);
+    wl_end_mask = 0;
+    wl_dirty(ch);
+    let load = wl_needed(ch);
+
+    we.wb_reset(wl_locals());
+    for i in 0..we.WB_REGS {
+        if ((load >>> i) & 1 == 1) {
+            wb_global_get(G_R0 + i);
+            wb_local_set(L_R0 + i);
+        };
+    };
+    if (wl_fentry) { wl_fl_load(); };
+    // Case 0 takes the fuel check of a call in passing; a call to another case
+    // makes it everyone's.
+    let calls = false;
+    for j in 1..nc { calls = calls || (wl_ent[j] & ENT_CALL) != 0; };
+    if (calls) {
+        wl_fuel_entry(ctx);
+        wl_ent[0] = ENT_IN;
+    };
+    wl_ev = 0;
+    wl_level(ctx, ch, -1, 0, nc - 1);
+    if (wl_falls[nc - 1]) {
+        wl_store(wl_end_mask);
         if (next_chunk >= 0) {
             // The next chunk may be a cap split of this run and read the
             // flags at its case 0: hand them over in the globals.
-            wl_fl_stash();
+            if (ctx.tail != 0) { wl_fl_stash(); };
             wb_const_i32(0);
             wb_return_call(ctx.chunk_fi0 + next_chunk);
         } else {
@@ -2181,12 +2463,10 @@ def wl_chunk_body(ctx: WCtx, ch: WChunk, items: [WItem], next_chunk: long) -> [b
             wb_global_set(G_WHY);
             wb_return();
         };
+    };
+    if (len(we.wb_ctl) > 0) {
         wb_end();
-        wb_const_i32(11);
-        wb_call(ctx.trap_fi);
-        wb_unreachable();
-        wb_end();
-        wb_unreachable();
+        wl_trap(ctx, 11);
     } else {
         wb_unreachable();
     };
@@ -2387,7 +2667,8 @@ def wl_cond_body() -> [byte] {
     wb_local_get(1); wb_const_i32(FOP_IMUL); wb_op("i32.eq");
     wb_if("oimul");
     wl_emit_imul_of(l_a, l_b);
-    wb_local_set(l_of);
+    wb_local_tee(l_of);
+    wb_local_set(l_cf);
     wb_end();
     wb_end();
     wb_end();
@@ -2649,5 +2930,5 @@ export { G_R0, G_X0, G_FS, G_FOP, G_FSZ, G_FA, G_FB, G_FR, G_FX, G_FY,
     wl_err, wl_fail, wl_token, wl_locals, wl_jcc_cc, wl_setcc_cc,
     wl_fl_reset, wl_chunk_body, wl_tail_live, wl_cond_body, wl_divu_body, wl_divs_body,
     wl_resume_body, wl_ctx_save_body, wl_ctx_load_body,
-    wl_set_fuel_body, wl_set_why_body, wl_why_body,
+    wl_global_names, wl_set_fuel_body, wl_set_why_body, wl_why_body,
     wl_locs_reset, wl_locs, wl_probe_reset };

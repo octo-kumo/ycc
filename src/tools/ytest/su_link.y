@@ -256,6 +256,12 @@ def no_arch() {
     yt.check("a pack-less compiler with no src/y/arch names the missing runtime file",
         r.code == 1 && r.out.contains("error: the arch runtime 'prelude.s': not in this compiler's std pack, and no src/y/arch/prelude.s beside it or in the working directory"),
         "exit " + r.code as str + ": " + yt.clip(r.out, 160));
+    // the pack also carries the web host, so writing one needs src/web
+    yt.sh("cp -R " + yt.q(yc.ROOT + "/src/y/arch") + " " + yt.q(d + "/src/y/arch"));
+    let w = in_dir(d, [d + "/bin/cycc", "--std-pack", "p.pack"]);
+    yt.check("--std-pack with no src/web names the missing host file",
+        w.code == 1 && w.out.contains("error: cannot read src/web/abi.js for the std pack"),
+        "exit " + w.code as str + ": " + yt.clip(w.out, 160));
 };
 
 def body() {

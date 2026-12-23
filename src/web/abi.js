@@ -142,6 +142,7 @@ export function decodeToken(token) {
 export const E = Object.freeze({
   EPERM: 1,
   ENOENT: 2,
+  ESRCH: 3,
   EINTR: 4,
   EIO: 5,
   ENXIO: 6,

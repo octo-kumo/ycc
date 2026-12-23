@@ -182,7 +182,7 @@ def sline(s: tui.Surface, row: long, col: long, v: long) -> long {
     let at = col;
     let i = 12 - n;
     while (i < 12) {
-        tui.put(s, row, at, d[i], 150, PAL_BG[cm]);
+        tui.put(s, row, at, d[i], tui.rgb(150, 160, 170), PAL_BG[cm]);
         at = at + 1;
         i = i + 1;
     };

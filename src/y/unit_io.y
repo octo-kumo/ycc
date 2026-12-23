@@ -422,7 +422,9 @@ def std_generic_pack(name: str) -> str {
     join(out, "")
 };
 
-def std_generic_data(name: str, pack: str) -> str {
+// Entry `name` of the pack, or "" when the pack is another version's or
+// lacks it.
+def pack_entry(pack: str, name: str) -> str {
     let ver = pack_version();
     if pack.starts_with(ver) {
         let cur = { s: pack, p: len(ver) };
@@ -430,11 +432,16 @@ def std_generic_data(name: str, pack: str) -> str {
         for i in 0..count {
             let nm = pack_get(cur);
             let size = pack_len(cur);
-            if nm == "generic." + name { return pack_plain(pack[cur.p:cur.p + size]) }
+            if nm == name { return pack_plain(pack[cur.p:cur.p + size]) }
             cur.p += size
         }
     }
-    std_generic_pack(name)
+    ""
+}
+
+def std_generic_data(name: str, pack: str) -> str {
+    let packed = pack_entry(pack, "generic." + name);
+    if packed != "" { packed } else { std_generic_pack(name) }
 }
 
 def std_generic_digest(snames: [str], pack: str) -> str {
@@ -451,7 +458,8 @@ def std_pack(units: [Unit]) -> str {
     let sets = arch_set_names();
     let us = std_pack_variants(units);
     let templates = std_generic_names();
-    out = pack_put(out, (len(us) + len(templates) + len(sets)) as str);
+    let assets = web_asset_names();
+    out = pack_put(out, (len(us) + len(templates) + len(sets) + len(assets)) as str);
     us.foreach((u) => {
         out = pack_put(out, u.name);
         out = pack_put(out, pack_store(pack_unit_fields(u)));
@@ -461,18 +469,36 @@ def std_pack(units: [Unit]) -> str {
         out = pack_put(out, pack_store(std_generic_pack(name)));
     };
     let linux = arch_blocks(arch_lines_of("linux"));
-    let none: [PBlk] = [];
+    let whole: [PBlk] = [];
     sets.foreach((w) => {
         out = pack_put(out, "arch." + w);
         if (w == "linux") {
-            out = pack_put(out, pack_store(arch_pack_set(check_os_call_names(linux, w), none)));
-        } else if (w == "win" || w == "kernel" || w == "web") {
+            out = pack_put(out, pack_store(arch_pack_set(check_os_call_names(linux, w), whole)));
+        } else if (("arch." + w) in arch_delta_names()) {
             out = pack_put(out, pack_store(arch_pack_set(check_os_call_names(arch_blocks(arch_lines_of(w)), w), linux)));
         } else {
-            out = pack_put(out, pack_store(arch_pack_set(arch_blocks(arch_lines_of(w)), none)));
+            out = pack_put(out, pack_store(arch_pack_set(arch_blocks(arch_lines_of(w)), whole)));
         };
     });
+    foreach (name in assets) {
+        let text = io.text_option(fs.read_text("src/web/" + name));
+        if (text == none) { eprint("error: cannot read src/web/" + name + " for the std pack\n"); exit(1); };
+        out = pack_put(out, "web/" + name);
+        out = pack_put(out, pack_store(unwrap(text)));
+    };
     join(out, "")
+};
+
+// The preludes the pack writes as differences from the Linux one. The writer
+// (std_pack) and the reader (arch_unpack) must agree on this list.
+def arch_delta_names() -> [str] { ["arch.win", "arch.web", "arch.kernel"] };
+
+// The web host's files (src/web): the page a site is written from and the
+// modules that run it. The pack carries each as "web/NAME", so an installed
+// compiler builds for the web without its sources.
+def web_asset_names() -> [str] {
+    ["abi.js", "audio.js", "browser.js", "bytes.js", "core.js", "gui.js", "memfs.js", "page.css",
+        "page.html", "page.js", "sched.js", "store.js", "tty.js", "vfs.js", "web.js", "yhost.js"]
 };
 
 // Every arch block set the pack carries (arch_set).
@@ -560,7 +586,7 @@ def arch_unpack(pack: str, entry: str) -> ArchGot {
                     // a Windows block shared with the Linux prelude is a
                     // reference to it (arch_pack_set)
                     let base: [PBlk] = [];
-                    if (entry == "arch.win" || entry == "arch.kernel") { base = arch_set("linux"); };
+                    if (entry != "arch.linux" && entry in arch_delta_names()) { base = arch_set("linux"); };
                     ok = true;
                     for b in 0..nb {
                         if (pack_get(c) == "r") {

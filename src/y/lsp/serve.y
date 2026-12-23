@@ -15,6 +15,7 @@ import scan from "./scan.y";
 import scope from "./scope.y";
 import nav from "./nav.y";
 import strm from "./strm.y";
+import arrays from "./array_help.y";
 import builtinhelp from "./builtin_help.y";
 import xref from "./xref.y";
 import argbind from "../arguments.y";
@@ -1206,6 +1207,15 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
     if (u.text != "") {
         let w: Hit = h !;
         let gd = doc_get(st, str_field(field_of(p, "textDocument"), "uri"));
+        // An array's own method, before a string method of the same name
+        // or a function that happens to have it.
+        if after_dot(u.text, w.off) && gd != none {
+            let spans = doc_spans(gd!);
+            let receiver = type_of_object(st, gd!, w.line, object_col(u.text, spans, w.off), w.off);
+            if let some(m) = arrays.array_member(receiver, w.name) {
+                return hover_msg(id, w, "```y\n" + m.signature + "\n```\n\n" + m.doc)
+            }
+        }
         // A receiver declaration or callable field can have the same
         // spelling as a string intrinsic. A typed callee takes precedence.
         if (after_dot(u.text, w.off) && strm.is_method(w.name)) {
@@ -1324,8 +1334,8 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
         //
         // Which members depends on the type of the expression before the dot, and
         // with 9.2 A2 that type is the CHECKER's, not a guess: a record offers its
-        // own fields, and only a `str` offers the string methods (strm.matching,
-        // also the compiler's table). Anything else -- a number, an array, a
+        // own fields, only a `str` offers the string methods (strm.matching, also
+        // the compiler's table) and an array offers its own. Anything else -- a number, a
         // type the checker could not resolve -- offers nothing, which is the honest
         // answer and what `isIncomplete` then covers.
         // `after_member` and not a bare `if`, because the member list and the NAME
@@ -1370,6 +1380,15 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                     };
                     members_done = true;
                 };
+            };
+            // An array offers its length and the methods the checker knows,
+            // with its own element type in their signatures.
+            if (otype == K.tarr || otype == K.tarrfix) {
+                if ("length".starts_with(prefix)) { items += field_item("length", "long"); };
+                foreach (m in arrays.array_members(obj)) {
+                    if (m.name.starts_with(prefix)) { items += method_item(m.name, m.signature, m.doc); };
+                };
+                members_done = true;
             };
             // The string-method list is offered for a `str` and for NOTHING ELSE
             // except the case the checker could not type at all.
@@ -1864,12 +1883,13 @@ def completion_item(dcl: IdxDecl) -> json.Val {
 }
 
 // Method completion describes the explicit arguments, not the receiver.
-def method_item(name: str, signature: str) -> json.Val {
+def method_item(name: str, signature: str, doc: str = "") -> json.Val {
     let o = json.obj();
     o["label"] = json.str(name);
     o["sortText"] = json.str(sort_text(name));
     o["kind"] = json.num(2);
     o["detail"] = json.str(signature);
+    if doc != "" { o["documentation"] = json.str(doc) }
     let te = json.obj();
     te["newText"] = json.str(name);
     o["textEdit"] = json.object(te);

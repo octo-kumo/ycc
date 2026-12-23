@@ -5,6 +5,7 @@ import serve from "./serve.y";
 import scan from "./scan.y";
 import pos from "./pos.y";
 import strm from "./strm.y";
+import arrays from "./array_help.y";
 import builtinhelp from "./builtin_help.y";
 
 // Split only at commas at the outermost parameter depth. A callback,
@@ -68,7 +69,15 @@ def signature_help(st: State, id: json.Val, p: { str => json.Val }) -> str {
         serve.member_object_name(doc.text, spans, name.off));
     let label = "";
     let docs = "";
-    if found != none && found!.dcl.detail.starts_with("(") {
+    let own: ArrayHelp? = none;
+    if member {
+        let col = serve.object_col(doc.text, spans, name.off);
+        own = arrays.array_member(serve.type_of_object(st, doc, where.line, col, name.off), key)
+    }
+    if own != none {
+        label = own!.signature;
+        docs = own!.doc
+    } else if found != none && found!.dcl.detail.starts_with("(") {
         label = key + found!.dcl.detail;
         docs = found!.dcl.doc
     } else if member && strm.is_method(key) {

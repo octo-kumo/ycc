@@ -626,6 +626,9 @@ class MmapAllocator {
   }
 }
 
+// The signals that end a process here. None is ever delivered to a handler.
+const FATAL = new Set([SIG.SIGKILL, SIG.SIGTERM, SIG.SIGINT]);
+
 // ---------------------------------------------------------------------------
 // The process: one module instance, one vfs, one fd table, env/argv, cwd.
 // ---------------------------------------------------------------------------
@@ -673,7 +676,8 @@ function writeStat(dv, st) {
 
 export class Host {
   constructor(bytes, opts = {}) {
-    const checked = validateModule(bytes);
+    // A caller that runs one module many times passes validateModule's result.
+    const checked = bytes && bytes.module && bytes.info ? bytes : validateModule(bytes);
     if (!checked.ok) {
       throw new HostError('invalid web module:\n  ' + checked.errors.join('\n  '));
     }
@@ -697,6 +701,9 @@ export class Host {
     this.trapSignal = 0;
     this.asyncMode = false;
     this.platform = opts.platform || null;
+    this.tty = opts.tty || null;
+    this.console = opts.console || null;
+    this.wakeSleep = null;
     // The audio platform is installed by yhost.js/page.js; core
     // only routes the four private numbers here.  A host without one answers
     // 0/-ENOSYS exactly as W3 did.
@@ -704,7 +711,12 @@ export class Host {
     this.hidden = false;
     this.hiddenAt = 0;
     this.hiddenWaiters = [];
-    this.nextTid = 2;
+    // The processes of this run: fork() adds one, all share the scheduler.
+    this.pid = 1;
+    this.parent = null;
+    this.children = new Map();   // pid -> the child, until wait4 collects it
+    this.waitStatus = null;      // the wait(2) status once it has ended
+    this.procs = { nextId: 2, spare: [] };
     this.sliceMs = opts.sliceMs === undefined ? 8 : Number(opts.sliceMs);
     this.hrtimeBase = 0n;
     this.monoBaseMs = typeof performance?.now === 'function' ? performance.now() : Date.now();
@@ -725,27 +737,15 @@ export class Host {
       exePath: this.exePath,
       stdout: this.stdout,
       stderr: this.stderr,
-      stdin: opts.stdin,
+      stdin: opts.stdin || (this.console ? (n) => this.console.read(n) : undefined),
+      stdinReady: this.console ? () => this.console.hasData() || this.console.eof : null,
       now: () => this.now(),
       maps: () => this.memoryRanges(),
-      threads: () => (this.sched ? this.sched.liveCount() : 1),
+      threads: () => (this.sched ? this.sched.liveCount(this) : 1),
       memoryPages: () => Math.floor((this.memory ? this.memory.buffer.byteLength : 0) / 65536),
     });
 
-    this.memory = null;
-    this.exports = null;
-    this.instance = null;
-    this.imports = {
-      y: {
-        sys: (...a) => this.sys(...a),
-        trap: (sig) => {
-          throw new YTrap(sig);
-        },
-      },
-    };
-    this.instance = new WebAssembly.Instance(this.module, this.imports);
-    this.exports = this.instance.exports;
-    this.memory = this.exports.memory;
+    this.attach(this.instantiate());
     if (!(this.memory instanceof WebAssembly.Memory)) {
       throw new HostError('export "memory" is not a WebAssembly.Memory');
     }
@@ -767,6 +767,28 @@ export class Host {
     this.mainThread = this.makeThread(this.info.entry, stack.rsp, 1);
     this.sched = new Scheduler(this, { fuel: this.fuel, trace: this.trace, sliceMs: this.sliceMs });
     this.sched.addThread(this.mainThread);
+  }
+
+  // An instance calls the host through `slot`, so that a forked process that
+  // has ended can pass its instance on to the next one.
+  instantiate() {
+    const slot = { host: null };
+    const instance = new WebAssembly.Instance(this.module, {
+      y: {
+        sys: (...a) => slot.host.sys(...a),
+        trap: (sig) => {
+          throw new YTrap(sig);
+        },
+      },
+    });
+    return { slot, instance };
+  }
+
+  attach(loaded) {
+    loaded.slot.host = this;
+    this.loaded = loaded;
+    this.exports = loaded.instance.exports;
+    this.memory = this.exports.memory;
   }
 
   makeThread(pc, rsp, id) {
@@ -870,6 +892,7 @@ export class Host {
   }
 
   now() {
+    if (this.parent) return this.parent.now(); // one clock: the page pauses the first process
     if (this.hidden) return this.hiddenAt - this.pausedMs;
     return performance.now() - this.pausedMs;
   }
@@ -924,10 +947,19 @@ export class Host {
     else sleepSync(ms);
   }
 
-  async sleepUntilAsync(deadline) {
+  // Sleep until the deadline, one of the promises, or notifyFd: input that
+  // arrives while another thread sleeps is served at once.
+  async waitAny(deadline, promises) {
     const ms = deadline - this.now();
     if (ms <= 0) return;
-    await new Promise((resolve) => setTimeout(resolve, Math.ceil(ms)));
+    let timer = null;
+    const woken = new Promise((resolve) => {
+      this.wakeSleep = resolve;
+      if (Number.isFinite(ms)) timer = setTimeout(resolve, Math.ceil(ms));
+    });
+    await Promise.race([woken, ...promises]);
+    if (timer !== null) clearTimeout(timer);
+    this.wakeSleep = null;
   }
 
   async yieldLoop() {
@@ -953,7 +985,7 @@ export class Host {
     let n = 0;
     for (const t of this.sched.threads) {
       if (n >= count) break;
-      if (t.state !== 'blocked' || !t.wait || t.wait.kind !== 'futex') continue;
+      if (t.host !== this || t.state !== 'blocked' || !t.wait || t.wait.kind !== 'futex') continue;
       if (t.wait.addr !== addr) continue;
       if (bitset !== 0 && (t.wait.bitset & bitset) === 0) continue;
       if (this.sched.wakeThread(t, 0n)) n++;
@@ -967,7 +999,7 @@ export class Host {
     let n = 0;
     for (const t of this.sched.threads) {
       if (n >= count2) break;
-      if (t.state !== 'blocked' || !t.wait || t.wait.kind !== 'futex') continue;
+      if (t.host !== this || t.state !== 'blocked' || !t.wait || t.wait.kind !== 'futex') continue;
       if (t.wait.addr !== fromAddr) continue;
       if (bitset !== 0 && (t.wait.bitset & bitset) === 0) continue;
       t.wait.addr = addr;
@@ -979,7 +1011,7 @@ export class Host {
   futexWaiters(addr) {
     let n = 0;
     for (const t of this.sched.threads) {
-      if (t.state !== 'blocked' || !t.wait || t.wait.kind !== 'futex') continue;
+      if (t.host !== this || t.state !== 'blocked' || !t.wait || t.wait.kind !== 'futex') continue;
       if (t.wait.addr === addr) n++;
     }
     return n;
@@ -987,6 +1019,7 @@ export class Host {
 
   notifyFd() {
     if (this.sched) this.sched.serviceWaits();
+    if (this.wakeSleep) this.wakeSleep();
   }
 
   threadExit(thread) {
@@ -1141,7 +1174,7 @@ export class Host {
   requestExit(status, group = true) {
     const st = status & 255;
     const t = this.sched.current;
-    if (!group && t && this.sched.liveCount() > 1) {
+    if (!group && t && this.sched.liveCount(this) > 1) {
       t.exitCode = st;
       t.exitReason = 'exit';
       if (this.hasSetWhy) {
@@ -1212,7 +1245,7 @@ export class Host {
   }
 
   // Every syscall S9 lists for Node is here.  Still refused, with the errno a
-  // program expects: fork/exec (ENOSYS), wait4 (ECHILD), sockets
+  // program expects: exec (ENOSYS), sockets
   // (EAFNOSUPPORT/ENOTSOCK), epoll/inotify (ENOSYS), ptrace (EPERM), and every
   // number not in the Linux table (ENOSYS).
   dispatch(nr, a) {
@@ -1375,6 +1408,10 @@ export class Host {
         return this.sysClone3(a[0], a[1]);
       case SYS.futex:
         return this.sysFutex(a[0], a[1], a[2], a[3], a[4], a[5]);
+      case SYS.fork:
+        return this.sysFork();
+      case SYS.wait4:
+        return this.sysWait4(a[0] | 0, a[1], a[2]);
       case SYS.set_tid_address:
         return this.sysSetTidAddress(a[0]);
       case SYS.get_robust_list:
@@ -1382,11 +1419,11 @@ export class Host {
       case SYS.set_robust_list:
         return 0;
       case SYS.gettid:
-        return this.sched.current ? this.sched.current.id : 1;
+        return this.sched.current ? this.sched.current.id : this.pid;
       case SYS.getpid:
-        return 1;
+        return this.pid;
       case SYS.getppid:
-        return 0;
+        return this.parent ? this.parent.pid : 0;
       case SYS.getuid:
       case SYS.geteuid:
       case SYS.getgid:
@@ -1405,9 +1442,9 @@ export class Host {
       case SYS.kill:
         return this.sysKill(a[0], a[1]);
       case SYS.tkill:
-        return this.sysKill(0, a[1]);
+        return this.sysKill(this.pid, a[1]);
       case SYS.tgkill:
-        return this.sysKill(a[1], a[2]);
+        return this.sysKill(a[0], a[2]);
       case SYS.arch_prctl:
         return this.sysArchPrctl(a[0], a[1]);
       case SYS.clock_gettime:
@@ -1447,13 +1484,10 @@ export class Host {
         return 0;
 
       // -- refused exactly as S9 says ---------------------------------------
-      case SYS.fork:
       case SYS.vfork:
       case SYS.execve:
       case SYS.execveat:
         return -E.ENOSYS;
-      case SYS.wait4:
-        return -E.ECHILD;
       case SYS.socket:
       case SYS.socketpair:
         return -E.EAFNOSUPPORT;
@@ -1543,8 +1577,11 @@ export class Host {
       },
     };
     if (block.kind === 'timerfd-read' && Number.isFinite(block.timerfd.next)) wait.until = block.timerfd.next;
-    if (block.kind === 'stdin-console' && typeof block.stdin.waitPromise === 'function') {
-      wait.promise = block.stdin.waitPromise();
+    if (block.kind === 'stdin-console') {
+      const ms = this.tty ? this.tty.readTimeout() : Infinity;
+      if (ms === 0) return 0;
+      if (Number.isFinite(ms)) wait.until = this.now() + ms;
+      if (typeof block.stdin.waitPromise === 'function') wait.promise = block.stdin.waitPromise();
     }
     return this.block(wait);
   }
@@ -2009,7 +2046,13 @@ export class Host {
   // succeeds, every other signal is accepted and never delivered.
   sysKill(pid, sig) {
     sig = sig & 0xff;
+    const target = pid > 0 && pid !== this.pid ? this.children.get(pid) : this;
+    if (!target) return -E.ESRCH;
     if (sig === 0) return 0;
+    if (target !== this) {
+      if (target.waitStatus === null && FATAL.has(sig)) target.endProcess(sig);
+      return 0;
+    }
     if (sig === SIG.SIGKILL || sig === SIG.SIGTERM || sig === SIG.SIGINT) {
       return this.requestExit(128 + sig, true);
     }
@@ -2246,8 +2289,11 @@ export class Host {
       },
     };
     if (block.kind === 'timerfd-read' && Number.isFinite(block.timerfd.next)) wait.until = block.timerfd.next;
-    if (block.kind === 'stdin-console' && typeof block.stdin.waitPromise === 'function') {
-      wait.promise = block.stdin.waitPromise();
+    if (block.kind === 'stdin-console') {
+      const ms = this.tty ? this.tty.readTimeout() : Infinity;
+      if (ms === 0) return 0;
+      if (Number.isFinite(ms)) wait.until = this.now() + ms;
+      if (typeof block.stdin.waitPromise === 'function') wait.promise = block.stdin.waitPromise();
     }
     return this.block(wait);
   }
@@ -2327,7 +2373,7 @@ export class Host {
     if (typeof r === 'number') return r;
     dv.setInt32(0, r.readFd, true);
     dv.setInt32(4, r.writeFd, true);
-    return r.writeFd;
+    return 0;
   }
 
   sysIoctl(fd, req, arg) {
@@ -2349,7 +2395,7 @@ export class Host {
       if (typeof cur === 'number' && cur < 0) return cur;
       return this.vfs.setFdFlags(fd, on ? cur | O.NONBLOCK : cur & ~O.NONBLOCK);
     }
-    // TCGETS/TCSETS/TIOCGWINSZ answer -ENOTTY in S9.
+    if (this.tty && this.vfs.isStdio(fd)) return this.tty.ioctl(req, (n) => this.memoryBytes(arg, n));
     return -E.ENOTTY;
   }
 
@@ -2564,8 +2610,10 @@ export class Host {
       until = this.now() + timeout;
     }
     until = this.pollDeadline(list, until);
+    const input = this.console && list.some((p) => this.vfs.isStdin(p.fd));
     const wait = {
       kind: 'poll',
+      promise: input ? this.console.waitPromise() : undefined,
       fds: list,
       ready: () => this.pollCompute(list) > 0,
       resume: () => BigInt(this.pollWrite(list)),
@@ -2691,6 +2739,88 @@ export class Host {
     });
   }
 
+  // -- processes ------------------------------------------------------------
+
+  // fork(2): the child is a second instance of the module with a copy of this
+  // memory. It shares the open descriptions, as on Linux, and the scheduler
+  // runs its threads among ours. There is no copy-on-write: a fork costs a
+  // copy of the memory in use.
+  sysFork() {
+    const thread = this.sched.current;
+    if (!thread) return -E.EINVAL;
+    this.saveContext(thread);
+    const child = Object.assign(Object.create(Host.prototype), this);
+    try {
+      child.attach(this.procs.spare.pop() || this.instantiate());
+      const more = this.memory.buffer.byteLength - child.memory.buffer.byteLength;
+      if (more > 0) child.memory.grow(more / 65536);
+    } catch (e) {
+      return -E.ENOMEM;
+    }
+    const from = new Uint8Array(this.memory.buffer);
+    const to = new Uint8Array(child.memory.buffer);
+    to.set(from.subarray(0, this.mmap.base));
+    child.mmap = new MmapAllocator(child.memory, this.info.heapLo);
+    for (const r of this.mmap.allocs) {
+      to.set(from.subarray(r.start, r.end), r.start);
+      child.mmap.allocs.push({ ...r });
+    }
+    child.pid = this.procs.nextId++;
+    child.parent = this;
+    child.children = new Map();
+    child.waitStatus = null;
+    child.exitStatus = 0;
+    child.pendingWait = null;
+    child.audio = null; // the sound stream stays with the process that opened it
+    child.vfs = this.vfs.fork({
+      nowFn: () => child.now(),
+      mapsFn: () => child.memoryRanges(),
+      threadsFn: () => child.sched.liveCount(child),
+      memoryPages: () => child.memoryPages(),
+    });
+    child.setCtxWord(thread.ctx, CTX.R0, 0n);
+    child.mainThread = {
+      id: child.pid, ctx: thread.ctx, pc: thread.pc, state: 'runnable', needsLoad: true,
+      wait: null, ctid: 0, ownsCtx: true, exitCode: 0,
+    };
+    this.sched.addThread(child.mainThread, child);
+    this.children.set(child.pid, child);
+    return child.pid;
+  }
+
+  // The end of a forked process. `status` is what wait(2) reports: the exit
+  // code times 256, or the signal.
+  endProcess(status) {
+    this.waitStatus = status;
+    this.sched.removeProcess(this);
+    for (const fd of [...this.vfs.fds.keys()]) this.vfs.close(fd);
+    for (const child of this.children.values()) {
+      if (child.waitStatus === null) child.parent = this.parent; // still running, and nobody's to collect
+    }
+    this.children.clear();
+    // Two is what a server with a worker that forks needs; each holds the
+    // memory of a whole process.
+    if (this.procs.spare.length < 2) this.procs.spare.push(this.loaded);
+    this.loaded = this.exports = this.memory = this.mmap = null;
+    this.notifyFd();
+  }
+
+  sysWait4(pid, statusPtr, options) {
+    if (statusPtr !== 0 && this.memoryDataView(statusPtr, 4) === null) return -E.EFAULT;
+    const mine = (c) => pid <= 0 || c.pid === pid;
+    if (![...this.children.values()].some(mine)) return -E.ECHILD;
+    const ended = () => [...this.children.values()].find((c) => mine(c) && c.waitStatus !== null);
+    const collect = () => {
+      const c = ended();
+      this.children.delete(c.pid);
+      if (statusPtr !== 0) this.memoryDataView(statusPtr, 4).setInt32(0, c.waitStatus, true);
+      return c.pid;
+    };
+    if (ended()) return collect();
+    if (options & 1) return 0; // WNOHANG
+    return this.block({ kind: 'child', ready: () => ended() !== undefined, resume: () => BigInt(collect()) });
+  }
+
   // -- threads --------------------------------------------------------------
 
   writeTid(ptr, id) {
@@ -2711,7 +2841,7 @@ export class Host {
     if (flags & (CLONE.CHILD_SETTID | CLONE.CHILD_CLEARTID)) {
       if (this.memoryDataView(ctid, 4) === null) return -E.EFAULT;
     }
-    const id = this.nextTid++;
+    const id = this.procs.nextId++;
     let ctx;
     try {
       ctx = this.mmap.alloc(CTX_SIZE, 16, 'kernel');
@@ -2736,9 +2866,9 @@ export class Host {
       ownsCtx: true,
       exitCode: 0,
       exitReason: 'exit',
-      tgid: parent.tgid || 1,
+      tgid: this.pid,
     };
-    this.sched.addThread(child);
+    this.sched.addThread(child, this);
     if (flags & CLONE.PARENT_SETTID) this.writeTid(ptid, id);
     if (flags & CLONE.CHILD_SETTID) this.writeTid(ctid, id);
     return id;
@@ -2788,7 +2918,7 @@ export class Host {
     dv.setBigInt64(0, BigInt(Math.floor(this.now() / 1000)), true);
     dv.setBigUint64(32, total, true);
     dv.setBigUint64(40, total, true);
-    dv.setUint16(80, this.sched ? this.sched.liveCount() : 1, true);
+    dv.setUint16(80, this.sched ? this.sched.liveCount(this) : 1, true);
     dv.setBigUint64(88, total, true);
     dv.setBigUint64(96, total, true);
     dv.setUint32(104, 1, true);

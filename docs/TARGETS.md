@@ -254,15 +254,28 @@ the runtime blocks are `src/y/arch/prelude.s` with the replacements in
 `src/y/arch/web.s` (the audio and host-call entries, and -ENOSYS for what only a
 Linux process can do).
 
-The shared IR is lowered into **chunks**: a chunk is a wasm function with one
-entry case per label, a `br_table` dispatcher and a loop; every transfer is a
+The shared IR, after the same optimizer passes as a native build, is lowered
+into **chunks**: a chunk is a wasm function holding one Y function, cut into
+cases at its labels and after its calls. Every transfer to another chunk is a
 `return_call` (or `return_call_indirect` for a token), so Y's stack grows in
 linear memory, not in the engine's. A code address is a token
 `2^40 + (chunk << 20) + case`; it can never be a wasm32 pointer. The register
-file and flags live in wasm globals, copied through a 512-byte context by
+file and flags live in wasm globals between chunks, copied through a 512-byte context by
 `ctx_save`/`ctx_load`; the host schedules green threads at syscalls and fuel
 points and reads the yield reason from `why()`. `set_why` is the host's way to
 set that reason before `resume`.
+
+Inside a chunk the registers are locals (global *n* in local *n* + 1), and
+`wasm_lower.y` makes structured code of the cases: a backward branch becomes a
+`loop`, a forward one a `block`, and a `br_table` remains only over the cases
+that something outside can enter (a call, a return address, the host after a
+fuel stop). A chunk loads only the registers it can read before writing them
+and stores only those it has changed. A compare and the branch or `setcc` that
+follows it are one wasm comparison; the full flag state is written only for a
+consumer in another case. `-g` keeps the function and global names and the
+`ysrc` section (function, offset, `file:line`).
+`tools/web-fuzz.py` runs random instruction sequences natively and as wasm and
+compares every register and memory word; run it after changing the lowering.
 
 The module exports `memory`, `resume(i64)`, `ctx_save(i32)`, `ctx_load(i32)`,
 `set_fuel(i32)`, `why() -> i32` and `set_why(i32)`. The `yweb` custom section
@@ -286,11 +299,17 @@ JavaScript host (S9). Statuses are `exit_group(n) & 255`, `128 + signal` for a
 trap (SIGILL 132, SIGTRAP 133, SIGFPE 136, SIGSEGV 139), 139 for any other wasm
 trap, and 134 for a host bug.
 
+The host runs processes as well as threads. `fork` copies the memory, the
+register context and the descriptor table; the child is scheduled beside its
+parent, `wait4`, `kill` and `pipe` work between them, and a trap in a child
+ends only the child. There is no `execve`.
+
 Sound uses the four private audio numbers: the Node host records the
 interleaved 16-bit samples to a WAV with `--audio=FILE.wav` (nothing blocks),
 and the browser host plays them through an inline `AudioWorklet` (a
 `ScriptProcessorNode` fallback when a CSP refuses the Blob URL); a browser
-`write` blocks the green thread while more than 250 ms is queued, and the first
+`write` blocks the green thread while more than 250 ms is queued, `close` until
+what was written has been played, and the first
 pointer or key gesture resumes the context and drops backlog beyond 100 ms.
 
 The std pack carries `gui@web` beside the base units: `src/y/std/gui.y` merged
@@ -347,3 +366,30 @@ that fits in fixed mode. A `[web] template` page keeps the four placeholders
 single file under `build/web/NAME.html` when `single = "true"`, and a Node
 launcher under `build/web/bin/NAME`. The launcher keeps its host in
 `build/web/bin/host/`.
+
+## The compiler in a page
+
+`make web-release` writes the two browser assets of a release into `WEB_OUT`
+and runs `src/web/test/release.test.mjs` on them:
+
+- `ycc.wasm`, the compiler itself built for `--target=web`, with its std pack.
+- `ycc-web.js`, one classic script with that module, the embedding runtime
+  (`src/web/embed.js`) and the examples of `examples/play/index.json`.
+
+GitHub answers a release download without CORS headers, so a page cannot
+`fetch` one, but it can load a script from anywhere:
+
+```html
+<script>
+  function yccRelease({ format, protocol, version, files }) { /* 1, 1, "v0.1.10", ... */ }
+</script>
+<script src="https://github.com/OWNER/REPO/releases/latest/download/ycc-web.js"></script>
+```
+
+`files` holds the bytes of `ycc.wasm`, `embed.js` and `examples.json`.
+`embed.js` defines `Yweb`: `Yweb.serveCompiler(self)` in a Worker compiles and
+runs the language server (`ycc lsp`), and `Yweb.serveProgram(window, post)` in
+a frame of its own runs one program with its console, window, sound and files.
+Everything goes through messages; the comment at the top of `embed.js` lists
+them. A page deployed today meets the releases of tomorrow: adding fields and
+events is fine, and changing what one means needs a new `PROTOCOL`.

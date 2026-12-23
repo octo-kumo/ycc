@@ -23,6 +23,14 @@ jobs:
         run: make cycc ycc ynew ytest </dev/null
       - name: Fast suites
         run: CYCC="$PWD/cycc" YCC="$PWD/ycc" YREF="$PWD/ynew" YPORT_SELF=0 make test-fast </dev/null
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # The release job runs these too: a push must not pass here and fail there.
+      - name: Language server and editor client
+        run: make lsp-ext lsp-e2e </dev/null
+      - name: Compiler for web pages
+        run: make web-release </dev/null
       - name: Package checks with the C seed and native compiler
         run: |
           CYCC="$PWD/cycc" YREF="$PWD/ynew" YCC="$PWD/ynew" timeout -k 5s 120s ./ytest -j4 pkg </dev/null

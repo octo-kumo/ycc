@@ -79,8 +79,42 @@ def wstr(s: str) -> [long] {
 };
 
 let wb_code: [byte] = [];
+// The open frames, innermost last: a name, and a number for the frames that
+// wasm_lower.y's threading opens (-1 for a named one).
 let wb_ctl: [str] = [];
+let wb_ids: [long] = [];
 let wb_err = "";
+
+// What the code written since wb_track does with the register locals 1..32,
+// as masks (bit n - 1 for local n). A write inside a frame may not happen, so
+// it leaves the old value needed: it counts as a use and not as a definition.
+const WB_REGS = 32;
+let wb_use = 0;      // needs the value from before
+let wb_def = 0;      // certainly written
+let wb_wrote = 0;    // written on some path
+// The last local.set, while nothing follows it: `set x, get x` is `tee x`.
+let wb_set_at = 0;
+let wb_set_end = -1;
+let wb_set_loc = 0;
+
+def wb_track() -> void { wb_use = 0; wb_def = 0; wb_wrote = 0; };
+def wb_clear_wrote() -> void { wb_wrote = 0; };
+/** Keep the next instruction apart from the ones before it. */
+def wb_cut() -> void { wb_set_end = -1; };
+def wb_reads(n: long) -> void {
+    if (n > 0 && n <= WB_REGS) { wb_use = wb_use | ((1 << (n - 1)) & ~wb_def); };
+};
+def wb_writes(n: long) -> void {
+    if (n > 0 && n <= WB_REGS) {
+        let bit = 1 << (n - 1);
+        wb_wrote = wb_wrote | bit;
+        if (len(wb_ctl) == 0) { wb_def = wb_def | bit; } else { wb_use = wb_use | (bit & ~wb_def); };
+    };
+};
+/** Append bytes from..to of another body. */
+def wb_copy(src: [byte], from: long, to: long) -> void {
+    for i in from..to { wb_code += src[i]; };
+};
 
 def wb_err_get() -> str { wb_err };
 def wb_set_err(e: str) -> void { if (wb_err == "") { wb_err = e; }; };
@@ -91,7 +125,9 @@ def wb_pos() -> long { len(wb_code) };
 def wb_reset(locals: [long]) -> void {
     wb_code = [];
     wb_ctl = [];
+    wb_ids = [];
     wb_err = "";
+    wb_cut();
     let groups: [long] = [];
     let i = 0;
     while (i < len(locals)) {
@@ -151,9 +187,25 @@ def wb_const_f64(bits: long) -> void {
     for i in 0..8 { wb_code += ((bits >>> (8 * i)) & 255) as byte; };
 };
 
-def wb_local_get(n: long) -> void { wb_op("local.get"); wb_u32(n); };
-def wb_local_set(n: long) -> void { wb_op("local.set"); wb_u32(n); };
-def wb_local_tee(n: long) -> void { wb_op("local.tee"); wb_u32(n); };
+def wb_local_get(n: long) -> void {
+    wb_reads(n);
+    if (wb_set_end == len(wb_code) && wb_set_loc == n) {
+        wb_code[wb_set_at] = 0x22 as byte;
+        wb_cut();
+        return;
+    };
+    wb_op("local.get");
+    wb_u32(n);
+};
+def wb_local_set(n: long) -> void {
+    wb_writes(n);
+    wb_set_at = len(wb_code);
+    wb_set_loc = n;
+    wb_op("local.set");
+    wb_u32(n);
+    wb_set_end = len(wb_code);
+};
+def wb_local_tee(n: long) -> void { wb_writes(n); wb_op("local.tee"); wb_u32(n); };
 def wb_global_get(n: long) -> void { wb_op("global.get"); wb_u32(n); };
 def wb_global_set(n: long) -> void { wb_op("global.set"); wb_u32(n); };
 
@@ -163,15 +215,18 @@ def wb_mem(op: str, align: long, offset: long) -> void {
     wb_u32(offset);
 };
 
-def wb_block(nm: str) -> void { wb_op("block"); wb_raw(0x40); wb_ctl += nm; };
-def wb_loop(nm: str) -> void { wb_op("loop"); wb_raw(0x40); wb_ctl += nm; };
-def wb_if(nm: str) -> void { wb_op("if"); wb_raw(0x40); wb_ctl += nm; };
+def wb_open(nm: str, id: long) -> void { wb_ctl += nm; wb_ids += id; };
+def wb_block(nm: str) -> void { wb_op("block"); wb_raw(0x40); wb_open(nm, -1); };
+def wb_loop(nm: str) -> void { wb_op("loop"); wb_raw(0x40); wb_open(nm, -1); };
+def wb_if(nm: str) -> void { wb_op("if"); wb_raw(0x40); wb_open(nm, -1); };
+def wb_block_id(id: long) -> void { wb_op("block"); wb_raw(0x40); wb_open("", id); };
+def wb_loop_id(id: long) -> void { wb_op("loop"); wb_raw(0x40); wb_open("", id); };
 // An if whose arms leave one value of type vt (0x7f i32, 0x7e i64, 0x7c f64).
-def wb_if_r(nm: str, vt: long) -> void { wb_op("if"); wb_raw(vt); wb_ctl += nm; };
+def wb_if_r(nm: str, vt: long) -> void { wb_op("if"); wb_raw(vt); wb_open(nm, -1); };
 def wb_else() -> void { wb_op("else"); };
 def wb_end() -> void {
     wb_op("end");
-    if (len(wb_ctl) > 0) { wb_ctl = wb_ctl[0:len(wb_ctl) - 1]; };
+    if (len(wb_ctl) > 0) { wb_ctl.pop(); wb_ids.pop(); };
 };
 
 def wb_depth(nm: str) -> long {
@@ -186,15 +241,24 @@ def wb_depth(nm: str) -> long {
     d
 };
 
-def wb_br(nm: str) -> void { wb_op("br"); wb_u32(wb_depth(nm)); };
-def wb_br_if(nm: str) -> void { wb_op("br_if"); wb_u32(wb_depth(nm)); };
-def wb_br_table(names: [str], dflt: str) -> void {
+/** How far out the nearest frame numbered `id` is. */
+def wb_depth_id(id: long) -> long {
+    let i = len(wb_ids) - 1;
+    while (i >= 0 && wb_ids[i] != id) { i--; };
+    if (i < 0) { wb_set_err("branch to unknown frame " + id as str); return 0; };
+    len(wb_ids) - 1 - i
+};
+def wb_br_id(id: long) -> void { wb_op("br"); wb_u32(wb_depth_id(id)); };
+def wb_br_if_id(id: long) -> void { wb_op("br_if"); wb_u32(wb_depth_id(id)); };
+def wb_br_table_id(ids: [long], dflt: long) -> void {
     wb_op("br_table");
-    wb_u32(len(names));
-    for i in 0..len(names) { wb_u32(wb_depth(names[i])); };
-    wb_u32(wb_depth(dflt));
+    wb_u32(len(ids));
+    for i in 0..len(ids) { wb_u32(wb_depth_id(ids[i])); };
+    wb_u32(wb_depth_id(dflt));
 };
 
+def wb_br(nm: str) -> void { wb_op("br"); wb_u32(wb_depth(nm)); };
+def wb_br_if(nm: str) -> void { wb_op("br_if"); wb_u32(wb_depth(nm)); };
 def wb_call(fi: long) -> void { wb_op("call"); wb_u32(fi); };
 def wb_return_call(fi: long) -> void { wb_op("return_call"); wb_u32(fi); };
 def wb_call_indirect(ty: long, table: long) -> void {
@@ -361,7 +425,19 @@ def wsec(id: long, payload: [byte]) -> [byte] {
     out
 };
 
-def we_finish(table_funcs: [long], names: [str], debug: bool) -> [byte] {
+def bnames(out: [byte], sub: long, first: long, names: [str]) -> void {
+    let p: [byte] = [];
+    bu32(p, len(names));
+    for i in 0..len(names) {
+        bu32(p, first + i);
+        bname(p, names[i]);
+    };
+    out += sub as byte;
+    bu32(out, len(p));
+    for i in 0..len(p) { out += p[i]; };
+};
+
+def we_finish(table_funcs: [long], names: [str], gnames: [str], debug: bool) -> [byte] {
     let out: [byte] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
     let p: [byte] = [];
     bu32(p, len(we_types));
@@ -449,20 +525,13 @@ def we_finish(table_funcs: [long], names: [str], debug: bool) -> [byte] {
         out += wsec(SEC_CUSTOM, cp);
     };
     if (debug) {
-        // The name section: subsection 1, a vec of (function index, name).
-        // Chunks are the only functions worth naming; the helpers keep their
-        // numbers, so a diagnostic reads "name" for the code it names.
-        let inner: [byte] = [];
-        bu32(inner, len(names));
-        for i in 0..len(names) {
-            bu32(inner, len(we_imports) + i);
-            bname(inner, names[i]);
-        };
+        // The name section: subsection 1 names the functions and 7 the globals,
+        // each a vec of (index, name). Locals need none: a chunk keeps register
+        // global n in local n + 1.
         let np: [byte] = [];
         bname(np, "name");
-        np += 0x01;
-        bu32(np, len(inner));
-        for i in 0..len(inner) { np += inner[i]; };
+        bnames(np, 1, len(we_imports), names);
+        bnames(np, 7, 0, gnames);
         out += wsec(SEC_CUSTOM, np);
     };
     out
@@ -530,16 +599,21 @@ type WCtx = {
     cond_fi: long,
     divs_fi: long,
     divu_fi: long,
-    token_base: long,
     debug: bool,
     // Per case: 1 when the case is an external entry (S6's rule).
     ext: [long],
+    // Per case: ENT_IN when code outside the chunk or the host can start
+    // there, ENT_CALL when a call can (those take a fuel check).
+    ents: [long],
     // The flag state the fall-through into the next chunk needs (S6): the
     // next chunk's case 0 live-in when that chunk is a cap split.
     tail: long
 };
 
 type WData = { sec: long, off: long, bytes: [byte], fix: [Fixup], size: long };
+
+const ENT_IN = 1;
+const ENT_CALL = 2;
 
 // One -g ysrc row: the function, the byte offset in its body, and the
 // source position a .loc marker put there.
@@ -551,7 +625,8 @@ export { VT_I32, VT_I64, VT_F64, VT_FUNCREF, SEC_CUSTOM, SEC_TYPE, SEC_IMPORT, S
     CTX_FCF, CTX_RESERVED, CTX_SIZE, wleb, wsleb, wle64, wstr, wb_err_get, wb_set_err, wb_pos, wb_reset,
     wb_op, wb_raw, wb_u32, wb_s32, wb_s64, wb_const_i32, wb_const_i64, wb_const_f64, wb_local_get,
     wb_local_set, wb_local_tee, wb_global_get, wb_global_set, wb_mem, wb_block, wb_loop, wb_if, wb_if_r,
-    wb_else, wb_end, wb_depth, wb_br, wb_br_if, wb_br_table, wb_call, wb_return_call, wb_call_indirect,
+    wb_else, wb_end, wb_depth, wb_br, wb_br_if, wb_depth_id, wb_br_id, wb_br_if_id, wb_br_table_id, wb_block_id, wb_loop_id,
+    wb_use, wb_def, wb_wrote, wb_code, wb_ctl, WB_REGS, wb_track, wb_clear_wrote, wb_cut, wb_copy, ENT_IN, ENT_CALL, wb_call, wb_return_call, wb_call_indirect,
     wb_return_call_indirect, wb_return, wb_unreachable, wb_drop, wb_finish, we_reset, we_set_memory,
     we_set_table, we_type, we_import_func, we_func, we_code, we_global_i32, we_global_i64, we_global_f64,
     we_export, we_data, we_custom, we_custom_bytes, we_finish, wsec, WChunk, WCtx, WData, WItem, WLabel,

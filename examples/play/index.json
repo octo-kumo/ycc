@@ -1,0 +1,19 @@
+[
+  { "id": "hello", "group": "Console", "title": "Hello", "about": "Records, map and formatted text", "files": ["play/hello.y"] },
+  { "id": "shapes", "group": "Console", "title": "Shapes", "about": "Unions, methods and match", "files": ["play/shapes.y"] },
+  { "id": "guess", "group": "Console", "title": "Guess the number", "about": "Reads what you type", "files": ["play/guess.y"] },
+  { "id": "threads", "group": "Console", "title": "Threads", "about": "Counts primes in four threads", "files": ["play/threads.y"] },
+  { "id": "queue", "group": "Console", "title": "Priority queue", "about": "Generics and Result", "files": ["generic_queue.y"] },
+  { "id": "todo", "group": "Window", "title": "To-do list", "about": "An app with std/ui", "files": ["ui/todo.y"] },
+  { "id": "pulse", "group": "Window", "title": "Dashboard", "about": "Charts, a table and a command palette", "files": ["ui/pulse.y"] },
+  { "id": "gallery", "group": "Window", "title": "Controls", "about": "Every control std/ui has", "files": ["ui/gallery.y"] },
+  { "id": "plasma", "group": "Window", "title": "Plasma", "about": "Your own pixels with std/gui", "files": ["play/plasma.y"] },
+  { "id": "snake", "group": "Terminal", "title": "Snake", "about": "Keys and colour with std/tui", "files": ["play/snake.y"] },
+  { "id": "cube", "group": "Terminal", "title": "Cube", "about": "3D in a terminal, turned with the arrow keys", "files": ["cube/cube.y", "cube/fx.y"] },
+  { "id": "life", "group": "Terminal", "title": "Game of Life", "about": "Conway's automaton, with an editor", "files": ["life/life.y", "life/fx.y", "life/rle.y", "life/sim.y"] },
+  { "id": "donut", "group": "Terminal", "title": "Donut", "about": "The spinning ASCII torus", "files": ["donut/donut.y", "donut/fx.y", "donut/textout.y", "donut/torus.y"] },
+  { "id": "mandelbrot", "group": "Terminal", "title": "Mandelbrot", "about": "Zoom into the set", "files": ["mandelbrot/mandelbrot.y", "mandelbrot/fx.y", "mandelbrot/mandel.y", "mandelbrot/render.y", "mandelbrot/textout.y"] },
+  { "id": "tune", "group": "Sound and files", "title": "Plucked string", "about": "Synthesised sound with std/snd", "files": ["play/tune.y"] },
+  { "id": "poster", "group": "Sound and files", "title": "Sunset", "about": "Draws a PNG and writes it", "files": ["play/poster.y"] },
+  { "id": "page", "group": "Sound and files", "title": "The page", "about": "JavaScript and the network with std/web", "files": ["play/page.y"] }
+]

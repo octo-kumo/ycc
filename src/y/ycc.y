@@ -1726,25 +1726,36 @@ def assemble_for_target(parts: [nasm.LinkPart], debug: bool, seal_key: long) -> 
     }
 };
 
-// The web host is a pack asset in a packed binary (D11); a W3 compiler reads
-// it from the checkout or from beside itself, and $YHOST overrides both.
-def web_host_path() -> str {
-    if let some(host) = env.get("YHOST") { return host; };
-    if (fs.exists("src/web/yhost.js")) { return "src/web/yhost.js"; };
+// The directory of the web host's files when they are on disk: $YHOST names
+// its yhost.js, else the checkout, else beside the compiler. "" when they are
+// not, which is how an installed compiler runs: its std pack carries them.
+def web_asset_dir() -> str {
+    if let some(host) = env.get("YHOST") { return web_dir_of(host); };
+    if (fs.exists("src/web/yhost.js")) { return "src/web"; };
     let buf: [byte; 4096] = [0; 4096];
     let n = hostos.readlink("/proc/self/exe", &buf[0], 4096);
     if (n > 0) {
-        let exe = from_bytes(buf[0:n]);
-        let sl = last_index_of(exe, "/");
-        if (sl > 0) {
-            let dir = exe[0:sl];
-            let a = dir + "/src/web/yhost.js";
-            if (fs.exists(a)) { return a; };
-            let b = dir + "/yhost.js";
-            if (fs.exists(b)) { return b; };
-        };
+        let dir = web_dir_of(from_bytes(buf[0:n]));
+        if (fs.exists(dir + "/src/web/yhost.js")) { return dir + "/src/web"; };
+        if (fs.exists(dir + "/yhost.js")) { return dir; };
     };
     ""
+};
+
+def web_dir_of(path: str) -> str {
+    if (path == "") { return ""; };
+    let cut = last_index_of(path, "/");
+    if (cut < 0) { "." } else { path[:cut] }
+};
+
+// The host file `name`, or none. An empty $YHOST is a compiler with no host
+// at all, for the tests of the messages that says so.
+def web_asset(name: str) -> str? {
+    let dir = web_asset_dir();
+    if (dir != "") { return io.text_option(fs.read_text(dir + "/" + name)); };
+    if (env.get("YHOST") != none) { return none; };
+    let text = nativelib.pack_entry(self_pack(), "web/" + name);
+    if (text == "") { none } else { some(text) }
 };
 
 def web_node_path() -> str {
@@ -1795,13 +1806,11 @@ def web_cstrs(items: [[byte]]) -> [long] {
 // node on the host (D10); the child inherits our stdio and environment.
 def run_web_module(module: [byte], prog: [str]) -> long {
     let node = web_node_path();
-    let host = web_host_path();
-    if (node == "" || host == "") {
+    if (node == "" || web_asset("yhost.js") == none) {
         eprint("ycc: running a web program needs node ≥ 22 (set NODE=/path/to/node)\n");
         return 1;
     };
     let code = 0;
-    region {
     let tmp = "/tmp";
     let te = env.get("TMPDIR");
     if (te != none) { if (len(unwrap(te)) > 0) { tmp = unwrap(te); }; };
@@ -1812,11 +1821,17 @@ def run_web_module(module: [byte], prog: [str]) -> long {
         return 1;
     };
     let wpath = dir + "/prog.wasm";
-    if (!io.succeeded(fs.write(wpath, module, 420))) {
-        eprint("ycc: writing '" + wpath + "' failed\n");
-        fs.remove_dir(dir);
+    // node reads its modules from files: the ones on disk, or the pack's
+    let host = web_asset_dir();
+    let copied = host != "";
+    if (!copied) { host = dir + "/host"; copied = web_copy_node_host(host); };
+    host += "/yhost.js";
+    if (!copied || !io.succeeded(fs.write(wpath, module, 420))) {
+        eprint("ycc: writing '" + dir + "' failed\n");
+        fs.remove_all(dir);
         return 1;
     };
+    region {
     let av: [[byte]] = [];
     let args: [str] = [node, "--disable-wasm-trap-handler", host, "run", wpath];
     args += prog;
@@ -1846,9 +1861,8 @@ def run_web_module(module: [byte], prog: [str]) -> long {
     let status = ws[0] | (ws[1] << 8);
     let low = status % 128;
     if (low == 0) { code = (status / 256) % 256; } else { code = 128 + low; };
-    fs.remove_file(wpath);
-    fs.remove_dir(dir);
     };
+    fs.remove_all(dir);
     code
 };
 
@@ -1956,35 +1970,17 @@ def web_config_json(cfg: [str], name: str, id: str, module_url: str, files_bin: 
         + "}"
 };
 
-// The page template: [web] template first, then $YWEB_PAGE, then the
-// checkout's src/web/page.html, then one beside the compiler.
-def web_page_path() -> str {
-    if let some(page) = env.get("YWEB_PAGE") { return page; };
-    if (fs.exists("src/web/page.html")) { return "src/web/page.html"; };
-    let buf: [byte; 4096] = [0; 4096];
-    let n = hostos.readlink("/proc/self/exe", &buf[0], 4096);
-    if (n > 0) {
-        let exe = from_bytes(buf[0:n]);
-        let sl = last_index_of(exe, "/");
-        if (sl > 0) {
-            let dir = exe[0:sl];
-            let a = dir + "/src/web/page.html";
-            if (fs.exists(a)) { return a; };
-            let b = dir + "/page.html";
-            if (fs.exists(b)) { return b; };
-        };
-    };
-    ""
-};
-
 def web_template_text(cfg: [str], base: str) -> str? {
+    // [web] template first, then $YWEB_PAGE, then the host's own page.html
     let t = web_get(cfg, "template", "");
     let p = t;
     if (len(t) > 0 && t[:1] != "/") { p = pkg.pk_join(base, t); };
-    if (len(t) == 0) { p = web_page_path(); };
+    let page = env.get("YWEB_PAGE");
+    if (len(t) == 0 && page != none) { p = unwrap(page); };
     if (len(p) == 0) {
-        eprint("ycc: cannot find src/web/page.html to write the page\n");
-        return none;
+        let own = if (page == none) { web_asset("page.html") } else { none };
+        if (own == none) { eprint("ycc: cannot find src/web/page.html to write the page\n"); };
+        return own;
     };
     let text = io.text_option(fs.read_text(p));
     if (text == none) {
@@ -1994,21 +1990,10 @@ def web_template_text(cfg: [str], base: str) -> str? {
     text
 };
 
-// The directory holding the host's JS: beside the host web_host_path found.
-def web_asset_dir() -> str {
-    let host = web_host_path();
-    if (host == "") { return ""; };
-    let sl = last_index_of(host, "/");
-    if (sl >= 0) { host[0:sl] } else { "." }
-};
-
-// The browser entry the page loads.  page.js is the browser's own entry
-// (W5); yhost.js is the Node CLI, and older checkouts have only that.
-def web_entry(asset: str) -> str {
-    let e = env.get("YWEB_ENTRY");
-    if (e != none && len(unwrap(e)) > 0) { return unwrap(e); };
-    if (fs.exists(asset + "/page.js")) { return "page.js"; };
-    "yhost.js"
+// The browser entry the page loads: page.js, unless $YWEB_ENTRY names another.
+def web_entry() -> str {
+    if let some(e) = env.get("YWEB_ENTRY") { if (e != "") { return e; }; };
+    "page.js"
 };
 
 // Host-side filesystem helpers for the site writer.
@@ -2168,19 +2153,14 @@ def web_b64(b: [byte]) -> str {
 
 // The host's ES modules, each with its sibling imports rewritten to the
 // import-map names the inline page creates (yweb:NAME).
-def web_host_js(asset: str) -> WebJs {
+def web_host_js() -> WebJs {
     let names: [str] = [];
     let texts: [str] = [];
-    let ls = web_list_dir(asset);
-    if (ls != none) {
-        foreach (n in unwrap(ls)) {
-            if (web_ext(n) == "js") { names += n; };
-        };
+    foreach (n in nativelib.web_asset_names()) {
+        if (web_ext(n) == "js") { names += n; };
     };
-    names = web_sort(names);
     foreach (n in names) {
-        let t = io.text_option(fs.read_text(asset + "/" + n));
-        let text = if (t == none) { "" } else { unwrap(t) };
+        let text = web_asset(n) ?? "";
         foreach (dep in names) {
             text = text.replace("\"./" + dep + "\"", "\"yweb:" + dep + "\"");
             text = text.replace("'./" + dep + "'", "'yweb:" + dep + "'");
@@ -2193,8 +2173,8 @@ def web_host_js(asset: str) -> WebJs {
 // The inline host: a classic script makes one Blob URL per module and adds
 // the import map, then a module script imports the entry.  Blob URLs keep one
 // instance per module, so the host's state is shared as in the site.
-def web_inline_host(asset: str, entry: str) -> str {
-    let js = web_host_js(asset);
+def web_inline_host(entry: str) -> str {
+    let js = web_host_js();
     let parts: [str] = [];
     parts += "<script>\nconst YWEB_SRC = {";
     for i in 0..len(js.names) {
@@ -2239,8 +2219,8 @@ def web_fill(t: str, title: str, cfg: str, host: str, module_url: str) -> str {
 
 // A single-file page has no sibling page.css: put it in a <style> where the
 // template links it.
-def web_inline_css(html: str, asset: str) -> str {
-    let css = io.text_option(fs.read_text(asset + "/page.css"));
+def web_inline_css(html: str) -> str {
+    let css = web_asset("page.css");
     let pos = last_index_of(html, "page.css");
     if (css == none || pos < 0) { return html; };
     let s = pos;
@@ -2255,16 +2235,13 @@ def web_inline_css(html: str, asset: str) -> str {
 // The Node launcher's host: yhost.js and the modules it imports, in one
 // private directory.  The browser site no longer needs them; they are here
 // only so build/web/bin/NAME is self-contained.
-def web_copy_node_host(dir: str, asset: str) -> bool {
+def web_copy_node_host(dir: str) -> bool {
     if ((fs.make_dirs(dir) != none) && !fs.is_dir(dir)) { return false; };
-    let ls = web_list_dir(asset);
-    if (ls == none) { return false; };
     let ok = true;
-    foreach (n in unwrap(ls)) {
+    foreach (n in nativelib.web_asset_names()) {
         if (web_ext(n) == "js") {
-            let b = web_read_bytes(asset + "/" + n);
-            if (b == none) { ok = false; }
-            else { ok = ok && io.succeeded(fs.write(dir + "/" + n, unwrap(b), 420)); };
+            let text = web_asset(n);
+            ok = ok && text != none && io.succeeded(fs.write_text(dir + "/" + n, text ?? ""));
         };
     };
     ok = ok && io.succeeded(fs.write_text(dir + "/package.json", "{\"type\":\"module\"}\n"));
@@ -2286,8 +2263,7 @@ def web_clean_site(dir: str) -> void {
 // index.html (one file, no eleven sibling modules) and the page's stylesheet
 // is inline too; NAME.wasm and an optional files.bin are the only siblings.
 def write_web_page(dir: str, name: str, id: str, module: [byte], cfg: [str], base: str) -> bool {
-    let asset = web_asset_dir();
-    if (asset == "") {
+    if (web_asset("yhost.js") == none) {
         eprint("ycc: cannot find src/web/yhost.js to write the page\n");
         return false;
     };
@@ -2306,17 +2282,17 @@ def write_web_page(dir: str, name: str, id: str, module: [byte], cfg: [str], bas
         bundle_url = "files.bin";
     };
     let module_url = name + ".wasm";
-    let entry = web_entry(asset);
+    let entry = web_entry();
     let cfgj = web_config_json(cfg, name, id, module_url, bundle_url, "", "");
     let html = web_fill(unwrap(tmpl), web_html_escape(web_get(cfg, "title", name)), cfgj, entry, module_url);
     let tag = "<script type=\"module\" src=\"" + entry + "\"></script>";
-    let host = web_inline_host(asset, entry);
+    let host = web_inline_host(entry);
     if (html.contains(tag)) {
         html = html.replace(tag, host);
     } else {
         html = html.replace("</body>", host + "</body>");
     };
-    html = web_inline_css(html, asset);
+    html = web_inline_css(html);
     ok = ok && io.succeeded(fs.write_text(dir + "/index.html", html));
     if (!ok) { eprint("ycc: writing the page under '" + dir + "' failed\n"); };
     ok
@@ -2325,8 +2301,7 @@ def write_web_page(dir: str, name: str, id: str, module: [byte], cfg: [str], bas
 // --web=single=true: one self-contained file.  The module and the bundle are
 // data: URLs; the host is inline as in the site.
 def write_web_html(path: str, name: str, id: str, module: [byte], cfg: [str], base: str) -> bool {
-    let asset = web_asset_dir();
-    if (asset == "") {
+    if (web_asset("yhost.js") == none) {
         eprint("ycc: cannot find src/web/yhost.js to write the page\n");
         return false;
     };
@@ -2339,17 +2314,17 @@ def write_web_html(path: str, name: str, id: str, module: [byte], cfg: [str], ba
     };
     let module_url = name + ".wasm";
     let module_b64 = web_b64(module);
-    let entry = web_entry(asset);
+    let entry = web_entry();
     let cfgj = web_config_json(cfg, name, id, module_url, "", module_b64, files_b64);
     let html = web_fill(unwrap(tmpl), web_html_escape(web_get(cfg, "title", name)), cfgj, entry, module_url);
     let tag = "<script type=\"module\" src=\"" + entry + "\"></script>";
-    let host = web_inline_host(asset, entry);
+    let host = web_inline_host(entry);
     if (html.contains(tag)) {
         html = html.replace(tag, host);
     } else {
         html = html.replace("</body>", host + "</body>");
     };
-    html = web_inline_css(html, asset);
+    html = web_inline_css(html);
     if (!io.succeeded(fs.write_text(path, html))) {
         eprint("ycc: writing '" + path + "' failed\n");
         return false;
@@ -2361,8 +2336,7 @@ def write_web_html(path: str, name: str, id: str, module: [byte], cfg: [str], ba
 def write_web_launcher(path: str, name: str) -> bool {
     let d = pkg.pk_dir_of(path);
     if ((fs.make_dirs(d) != none) && !fs.is_dir(d)) { return false; };
-    let asset = web_asset_dir();
-    if (asset == "" || !web_copy_node_host(d + "/host", asset)) { return false; };
+    if (!web_copy_node_host(d + "/host")) { return false; };
     let js = "#!/usr/bin/env -S node --disable-wasm-trap-handler\n" +
         "import(\"node:path\").then(async (path) => {\n" +
         "  const url = await import(\"node:url\");\n" +
@@ -2521,6 +2495,9 @@ def main(cmdline: [str]) -> long {
             let toks = lexer.tokenize(nrsrc);
             ph = nativelib.phase_end(dt, "tokenize", t0, h0);
             dt = ph.times; t0 = ph.t; h0 = ph.h;
+            if args.dump_stage in ["tokens", "ast", "renamed", "owned"] {
+                dumper.dump_origin(nrorigin.files, nrorigin.file, nrorigin.line)
+            }
             if (args.dump_stage == "tokens") {
                 dumper.dump_tokens(toks);
                 exit(0);

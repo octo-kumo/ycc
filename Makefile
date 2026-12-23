@@ -13,8 +13,8 @@ YCC_SRCS = $(wildcard src/y/*.y src/y/lsp/*.y) src/y/std/fs.y src/y/std/net.y sr
 STD_SRCS  = $(wildcard src/y/std/*.y) src/y/std/gui.font src/y/std/tui.unicode \
             $(wildcard src/y/std/ui/*.* src/y/std/ui/assets/*)
 ARCH_SRCS = $(wildcard src/y/arch/*.s)
-# The JavaScript host: concatenated into the pack's web.host entry,
-# so an edit under src/web rebuilds every packed binary.
+# The JavaScript host: the pack carries each file (web_asset_names), so an edit
+# under src/web rebuilds every packed binary.
 WEB_SRCS  = $(wildcard src/web/*.js src/web/*.json src/web/*.html src/web/*.css)
 OS_SRCS   = $(wildcard os/kernel/*.y os/uland/*.y os/tools/*.y os/assets/font8x16.bin os/assets/wallpaper.yvg)
 
@@ -278,6 +278,15 @@ bench-ir: ytest $(BASE) $(NEW_DEP)
 .PHONY: bench-project
 bench-project: ytest $(NEW_DEP)
 	./ytest bench-project $(NEW) $(or $(ROUNDS),5)
+
+## web-release the browser release assets, built and checked (needs node):
+##             WEB_OUT/ycc.wasm and WEB_OUT/ycc-web.js, named WEB_VERSION
+WEB_OUT     ?= _check/web-release
+WEB_VERSION ?= v$(shell cat VERSION).0-dev
+web-release: ycc
+	python3 tools/web-release.py ./ycc "$(WEB_OUT)" "$(WEB_VERSION)"
+	node --disable-wasm-trap-handler src/web/test/release.test.mjs "$(WEB_OUT)/ycc-web.js"
+.PHONY: web-release
 
 ## web-browser the browser tests in headless Chromium and Firefox
 web-browser: ycc ytest

@@ -1,0 +1,8 @@
+pipe 0
+2 lines, 50 bytes
+codes 15, mine 1 2
+runtime error: index out of bounds
+collected true 256
+no child -10
+grandchild 42 3
+eof 0

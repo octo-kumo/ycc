@@ -205,11 +205,11 @@ println("-- completion after a `.` is the object's OWN members");
 println("p. with `a` typed offers: " + labels(st, 20, 7, col_of(7, ".a", 0) + 2));
 println("p. with `b` typed offers: " + labels(st, 21, 8, col_of(8, ".b", 0) + 2));
 println("a str offers the methods: " + labels(st, 22, 11, col_of(11, "split", 0)));
-// `g` is a `[str]`, and an array's member is not a field of a record: the answer
-// is NOTHING, and specifically not the 26 string methods. This is the line that
+// `g` is a `[str]`: the answer is the array's own `length` (t026_arrays has the
+// rest) and specifically not the 26 string methods. This is the line that
 // keeps the fallback honest -- a wrong entry in a completion list reads as a fact
 // about the language.
-println("an array offers not the string methods: " + labels(st, 23, 13, col_of(13, ".length", 0) + 7));
+println("an array offers its own members only: " + labels(st, 23, 13, col_of(13, ".length", 0) + 7));
 println("the string methods would have been: " + labels(st, 24, 11, col_of(11, "split", 0)));
 
 // Same spelling as a string method and as an unrelated record method.
