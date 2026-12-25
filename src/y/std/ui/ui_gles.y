@@ -103,13 +103,29 @@ def conf_addr() -> long { ptr_addr(&CONF[0]) }
 def find_display(win: long) -> long {
     if win != 0 {
         let open_x = dl.sym("libX11.so.6", "XOpenDisplay");
-        let get = dl.sym(EGL, "eglGetDisplay");
-        if open_x == 0 || get == 0 { return 0 }
+        if open_x == 0 { return 0 }
         let x = dl.call1(open_x, 0);
         if x == 0 { return 0 }
         // Xlib's default error handler ends the process; any harmless function will do
         let handler = dl.sym("libX11.so.6", "XSetErrorHandler");
         if handler != 0 { dl.call1(handler, dl.sym("libc.so.6", "getpid")); }
+        let plat = dl.sym(EGL, "eglGetPlatformDisplay");
+        let plat_ext = 0;
+        if plat != 0 {
+            let d = dl.call3(plat, 0x31d5, x, 0);
+            if d != 0 { return d }
+        }
+        let proc = dl.sym(EGL, "eglGetProcAddress");
+        if proc != 0 {
+            plat_ext = dl.call1(proc, dl.cstr("eglGetPlatformDisplayEXT"));
+            if plat_ext != 0 {
+                let d = dl.call3(plat_ext, 0x31d5, x, 0);
+                if d != 0 { return d }
+            }
+        }
+        if plat != 0 || plat_ext != 0 { return 0 }
+        let get = dl.sym(EGL, "eglGetDisplay");
+        if get == 0 { return 0 }
         return dl.call1(get, x)
     }
     let get = dl.sym(EGL, "eglGetProcAddress");
