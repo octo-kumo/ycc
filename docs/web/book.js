@@ -3,15 +3,20 @@
  * Engine loading protocol mirrors utilbox/yplayground:
  *   1. Check ?engine= same-origin/localhost override or IndexedDB cache
  *   2. Fetch https://api.github.com/repos/octo-kumo/ycc/releases/latest -> ycc-web.js
- *   3. Evaluate ycc-web.js inside a sandboxed <iframe sandbox="allow-scripts">
+ *   3. Load it with a <script src> inside a sandboxed <iframe sandbox="allow-scripts">
+ *      (release downloads have no CORS headers, so fetch() cannot read them)
  *   4. Unpack gzipped base64 compiler files via DecompressionStream("gzip")
- *   5. Compile Y -> Wasm / inspect stages, and execute via Yweb.serveProgram
+ *   5. Compile Y -> Wasm / inspect stages via Yweb.serveCompiler in a worker,
+ *      and execute via Yweb.serveProgram
  */
 (function () {
   "use strict";
 
   const DATA = window.Y_BOOK_DATA || { version: "0.1", chapters: [], examples: [] };
   const REPO_LATEST_API = "https://api.github.com/repos/octo-kumo/ycc/releases/latest";
+  const REPO_LATEST_ASSET = "https://github.com/octo-kumo/ycc/releases/latest/download/ycc-web.js";
+  const PROTOCOL = 1; // of src/web/embed.js
+  const OUTPUT_MAX = 1 << 20;
   const IDB_NAME = "ycc-handbook-engine";
   const IDB_STORE = "releases";
 
@@ -104,24 +109,36 @@
     }).join("\n");
   }
 
+  // One pass over the text, so no rule sees the markup another one made.
+  const STAGE_RULES = {
+    wasm: [
+      ["com", /;;[^\n]*/],
+      ["str", /"(?:[^"\\\n]|\\.)*"/],
+      ["fn", /\$[A-Za-z0-9_.$]+/],
+      ["kw", /\b(?:module|func|param|result|local|global|memory|export|import|call|if|else|loop|block|br|br_if|return)\b/],
+      ["ty", /\b(?:i32|i64|f32|f64|v128|funcref)\b/],
+      ["num", /\b(?:0x[0-9a-fA-F]+|[0-9]+)\b/]
+    ],
+    dump: [
+      ["str", /"(?:[^"\\\n]|\\.)*"/],
+      ["ty", /\b(?:Decl|Func|Call|Block|Leaf|Bin|Un|If|For|ForRange|Foreach|Return|Let|Const|RecLit|ArrLit|Assign|Index|Slice|Match|Region|Drop|Free|Move|Borrow|Owned|Escapes|Local)\b/],
+      ["kw", /\b(?:long|int|float|bool|str|void|u8|u16|u32|u64|i32|i64|fn|region|stack|heap|gc)\b/],
+      ["num", /\b(?:[0-9]+:[0-9]+|0x[0-9a-fA-F]+|[0-9]+)\b/],
+      ["op", /->|=>|::|@[A-Za-z0-9_]+/]
+    ]
+  };
+
   function highlightStage(src, stage) {
-    if (stage === "wasm") {
-      return escHtml(src)
-        .replace(/(;;[^\n]*)/g, '<span class="tok-com">$1</span>')
-        .replace(/\b(module|func|param|result|local|global|memory|export|import|call|if|else|loop|block|br|br_if|return)\b/g, '<span class="tok-kw">$1</span>')
-        .replace(/\b(i32|i64|f32|f64|v128|funcref)\b/g, '<span class="tok-ty">$1</span>')
-        .replace(/(\$[A-Za-z0-9_.$]+)/g, '<span class="tok-fn">$1</span>')
-        .replace(/\b(0x[0-9a-fA-F]+|[0-9]+)\b/g, '<span class="tok-num">$1</span>');
+    if (stage === "bytes") return escHtml(src);
+    const rules = STAGE_RULES[stage === "wasm" ? "wasm" : "dump"];
+    const re = new RegExp(rules.map(([, r]) => `(${r.source})`).join("|"), "g");
+    let out = "", last = 0;
+    for (const m of src.matchAll(re)) {
+      const kind = rules[m.slice(1).findIndex((g) => g !== undefined)][0];
+      out += escHtml(src.slice(last, m.index)) + `<span class="tok-${kind}">${escHtml(m[0])}</span>`;
+      last = m.index + m[0].length;
     }
-    if (stage === "tokens" || stage === "ast" || stage === "renamed" || stage === "types" || stage === "owned" || stage === "lifetime" || stage === "ir" || stage === "ir-opt") {
-      return escHtml(src)
-        .replace(/\b(Decl|Func|Call|Block|Leaf|Bin|Un|If|For|ForRange|Foreach|Return|Let|Const|RecLit|ArrLit|Assign|Index|Slice|Match|Region|Drop|Free|Move|Borrow|Owned|Escapes|Local)\b/g, '<span class="tok-ty">$1</span>')
-        .replace(/\b(long|int|float|bool|str|void|u8|u16|u32|u64|i32|i64|fn|region|stack|heap|gc)\b/g, '<span class="tok-kw">$1</span>')
-        .replace(/(&quot;[^&]*&quot;|"[^"]*")/g, '<span class="tok-str">$1</span>')
-        .replace(/\b([0-9]+:[0-9]+|0x[0-9a-fA-F]+|[0-9]+)\b/g, '<span class="tok-num">$1</span>')
-        .replace(/(->|=>|::|@[A-Za-z0-9_]+)/g, '<span class="tok-op">$1</span>');
-    }
-    return escHtml(src);
+    return out + escHtml(src.slice(last));
   }
 
   function highlightCodeBlock(codeEl) {
@@ -140,9 +157,13 @@
 
   const Engine = {
     state: "idle", // idle | loading | ready | offline
-    tag: "",
-    files: null,
+    wasm: null,
+    embed: "",
     loadPromise: null,
+    compilerFrame: null,
+    compilerPort: null,
+    waiting: new Map(),
+    nextId: 1,
 
     setPill(state, text) {
       this.state = state;
@@ -199,198 +220,221 @@
       return new Uint8Array(buf);
     },
 
-    evalReleaseScript(scriptText) {
+    // GitHub sends release downloads without CORS headers, so fetch() cannot
+    // read one. A <script> can load it, in a frame with an origin of its own.
+    loadRelease(url) {
       return new Promise((resolve, reject) => {
-        const iframe = document.createElement("iframe");
-        iframe.setAttribute("sandbox", "allow-scripts");
-        iframe.style.display = "none";
-        const onMsg = (ev) => {
-          if (ev.source !== iframe.contentWindow) return;
-          cleanup();
-          if (ev.data && ev.data.release) resolve(ev.data.release);
-          else reject(new Error(ev.data?.error || "Invalid ycc-web.js payload"));
-        };
-        const timer = setTimeout(() => {
-          cleanup();
-          reject(new Error("Timed out loading ycc-web.js"));
-        }, 15000);
-        function cleanup() {
+        const frame = this.sandboxed(`<script>
+          const say = (m) => parent.postMessage(m, "*");
+          self.yccRelease = (release) => say({ release });
+          onerror = (m) => say({ error: String(m) });
+        </script><script src="${new URL(url, location.href).href.replace(/&/g, "&amp;")}" onerror="say({ error: 'the ycc-web.js download did not load' })"></script>`);
+        const stop = () => {
           clearTimeout(timer);
           window.removeEventListener("message", onMsg);
-          iframe.remove();
-        }
+          frame.remove();
+        };
+        const onMsg = (ev) => {
+          if (ev.source !== frame.contentWindow) return;
+          stop();
+          const release = ev.data && ev.data.release;
+          if (!release) reject(new Error(ev.data?.error || "invalid ycc-web.js payload"));
+          else if (release.protocol !== PROTOCOL) reject(new Error(`ycc-web.js ${release.version} speaks protocol ${release.protocol}, this page knows ${PROTOCOL}`));
+          else resolve(release);
+        };
+        const timer = setTimeout(() => { stop(); reject(new Error("the ycc-web.js download took too long")); }, 120000);
         window.addEventListener("message", onMsg);
-        iframe.srcdoc = `<script>
-          self.yccRelease = function(release) { parent.postMessage({ release: release }, "*"); };
-          window.onerror = function(m) { parent.postMessage({ error: String(m) }, "*"); };
-        </script><script>${scriptText.replace(/<\/script>/gi, "<\\/script>")}</script>`;
-        document.body.appendChild(iframe);
+        document.body.appendChild(frame);
       });
     },
 
-    async load(forceRefresh = false) {
-      if (this.files && !forceRefresh) return this.files;
-      if (this.loadPromise && !forceRefresh) return this.loadPromise;
+    sandboxed(srcdoc) {
+      const frame = document.createElement("iframe");
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.hidden = true;
+      frame.srcdoc = srcdoc;
+      return frame;
+    },
 
-      this.loadPromise = (async () => {
+    async findRelease(forceRefresh) {
+      const customUrl = new URLSearchParams(location.search).get("engine");
+      if (customUrl) {
+        const url = new URL(customUrl, location.href);
+        if (url.origin !== location.origin && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
+          throw new Error("?engine= override must be same-origin or localhost");
+        }
+        return { tag: "local", release: await this.loadRelease(url.href) };
+      }
+
+      let saved = await this.idbGet("latest");
+      if (saved && saved.release?.protocol !== PROTOCOL) saved = null;
+      let url = REPO_LATEST_ASSET;
+      try {
+        const res = await fetch(REPO_LATEST_API, {
+          headers: { Accept: "application/vnd.github+json" },
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+        const meta = await res.json();
+        if (saved && !forceRefresh && saved.tag === meta.tag_name) return saved;
+        url = (meta.assets || []).find((a) => a.name === "ycc-web.js")?.browser_download_url || url;
+      } catch (err) {
+        // Offline or over the API's hourly limit: the saved copy will do, and
+        // without one the fixed address still leads to the latest release.
+        if (saved && !forceRefresh) return saved;
+      }
+      try {
+        const release = await this.loadRelease(url);
+        const packed = { tag: release.version, release };
+        await this.idbSet("latest", packed);
+        return packed;
+      } catch (err) {
+        if (saved) return saved;
+        throw err;
+      }
+    },
+
+    load(forceRefresh = false) {
+      if (this.loadPromise && !forceRefresh) return this.loadPromise;
+      const loading = (async () => {
         this.setPill("busy", "engine: loading…");
         try {
-          const params = new URLSearchParams(location.search);
-          const customUrl = params.get("engine");
-          let packed = null;
-
-          if (customUrl) {
-            const url = new URL(customUrl, location.href);
-            if (url.origin !== location.origin && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
-              throw new Error("?engine= override must be same-origin or localhost");
-            }
-            const text = await (await fetch(url.href)).text();
-            packed = { tag: "local", release: await this.evalReleaseScript(text) };
-          } else {
-            if (!forceRefresh) {
-              packed = await this.idbGet("latest");
-            }
-            if (!packed) {
-              const metaRes = await fetch(REPO_LATEST_API, {
-                headers: { Accept: "application/vnd.github+json" }
-              });
-              if (!metaRes.ok) throw new Error(`GitHub API HTTP ${metaRes.status}`);
-              const meta = await metaRes.json();
-              const asset = (meta.assets || []).find((a) => a.name === "ycc-web.js");
-              if (!asset) throw new Error("ycc-web.js asset not found in latest release");
-              const jsRes = await fetch(asset.browser_download_url);
-              if (!jsRes.ok) throw new Error(`Failed to download ycc-web.js (${jsRes.status})`);
-              const jsText = await jsRes.text();
-              const release = await this.evalReleaseScript(jsText);
-              packed = { tag: meta.tag_name || "latest", release };
-              await this.idbSet("latest", packed);
-            }
-          }
-
-          const unpacked = {};
-          const relFiles = packed.release.files || packed.release;
-          for (const [k, v] of Object.entries(relFiles)) {
-            if (typeof v === "string") {
-              unpacked[k] = await this.gunzipBase64(v);
-            } else {
-              unpacked[k] = v;
-            }
-          }
-          this.tag = packed.tag;
-          this.files = unpacked;
-          this.setPill("ready", `engine: ${packed.tag}`);
-          return this.files;
+          const { tag, release } = await this.findRelease(forceRefresh);
+          const [wasm, embed] = await Promise.all(
+            ["ycc.wasm", "embed.js"].map((name) => this.gunzipBase64(release.files[name]))
+          );
+          this.wasm = wasm;
+          this.embed = new TextDecoder().decode(embed);
+          await this.startCompiler();
+          this.setPill("ready", `engine: ${tag}`);
         } catch (err) {
           this.setPill("offline", "engine: offline");
-          this.loadPromise = null;
-          throw err;
+          if (this.loadPromise === loading) this.loadPromise = null;
+          throw new Error("Could not load the compiler: " + err.message);
         }
       })();
+      this.loadPromise = loading;
+      return loading;
+    },
 
-      return this.loadPromise;
+    // The messages below are the contract in the compiler's src/web/embed.js.
+
+    // The compiler runs in a worker that belongs to a sandboxed frame.
+    startCompiler() {
+      this.compilerFrame?.remove();
+      for (const done of this.waiting.values()) done({ status: 130, stdout: "", stderr: "The compiler was restarted.\n", files: {} });
+      this.waiting.clear();
+      return new Promise((resolve, reject) => {
+        const pipe = new MessageChannel();
+        const frame = this.sandboxed(`<script>onmessage = (e) => {
+          const code = e.data + "\\nonmessage = (e) => Yweb.serveCompiler(e.ports[0]);";
+          const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+          worker.postMessage(0, [e.ports[0]]);
+        };</script>`);
+        frame.onload = () => {
+          frame.contentWindow.postMessage(this.embed, "*", [pipe.port2]);
+          pipe.port1.postMessage({ type: "init", wasm: this.wasm });
+        };
+        pipe.port1.onmessage = ({ data: m }) => {
+          if (m.type === "ready") resolve();
+          else if (m.type === "failed") reject(new Error(m.message));
+          else if (m.type === "done") {
+            this.waiting.get(m.id)?.(m);
+            this.waiting.delete(m.id);
+          }
+        };
+        this.compilerFrame = frame;
+        this.compilerPort = pipe.port1;
+        document.body.appendChild(frame);
+      });
+    },
+
+    compile(args, source, want) {
+      return new Promise((resolve) => {
+        const id = this.nextId++;
+        const timer = setTimeout(() => {
+          this.waiting.delete(id);
+          this.loadPromise = this.startCompiler();
+          this.loadPromise.catch(() => { this.loadPromise = null; });
+          resolve({ status: 124, stdout: "", stderr: "The compiler was stopped after 30 seconds.\n", files: {} });
+        }, 30000);
+        this.waiting.set(id, (r) => { clearTimeout(timer); resolve(r); });
+        this.compilerPort.postMessage({ type: "run", id, args, files: { "main.y": source }, want });
+      });
+    },
+
+    // One run of a program, in a sandboxed frame of its own.
+    execute(wasm, args) {
+      return new Promise((resolve) => {
+        const pipe = new MessageChannel();
+        const decoders = { 1: new TextDecoder(), 2: new TextDecoder() };
+        let output = "";
+        const finish = (ok, note) => {
+          clearTimeout(timer);
+          pipe.port1.close();
+          frame.remove();
+          if (note) output += (output && !output.endsWith("\n") ? "\n" : "") + note;
+          resolve({ ok, output });
+        };
+        const timer = setTimeout(() => finish(false, "Stopped after 15 seconds."), 15000);
+        pipe.port1.onmessage = ({ data: m }) => {
+          if (m.type === "ready") {
+            if (m.problem) finish(false, m.problem);
+            else pipe.port1.postMessage({ type: "start", wasm, args: ["main", ...args], files: {}, stdin: new Uint8Array(0), muted: true });
+          } else if (m.type === "output") {
+            output += decoders[m.fd === 2 ? 2 : 1].decode(m.data, { stream: true });
+            if (output.length > OUTPUT_MAX) finish(false, "Stopped: too much output.");
+            else pipe.port1.postMessage({ type: "ack", bytes: m.data.length });
+          } else if (m.type === "exit") {
+            const ok = m.status === 0 && !m.signal;
+            finish(ok, m.message || (ok ? "" : `exit status ${m.status}`));
+          }
+        };
+        const frame = this.sandboxed(`<!doctype html><meta charset="utf-8"><body><script>onmessage = (e) => {
+          onmessage = null;
+          const port = e.ports[0], code = document.createElement("script");
+          code.textContent = e.data;
+          document.head.append(code);
+          const receive = Yweb.serveProgram(window, (m, move) => port.postMessage(m, move || []));
+          port.onmessage = (e) => receive(e.data);
+        };</script>`);
+        frame.onload = () => frame.contentWindow.postMessage(this.embed, "*", [pipe.port2]);
+        document.body.appendChild(frame);
+      });
     },
 
     async runCode(source, opts = {}) {
+      await this.load();
       const t0 = performance.now();
-      const files = await this.load(false);
       const stage = opts.stage || "run";
-      const gc = opts.gc || "auto";
-      const optFlag = opts.opt ? ["-O"] : [];
-      const progArgs = opts.args ? opts.args.trim().split(/\s+/).filter(Boolean) : [];
+      const flags = ["--target=web", `--gc=${opts.gc || "auto"}`, `--optimize=${opts.opt || "speed"}`];
+      const build = stage === "run" || stage === "bytes";
+      if (build) flags.push("--emit=wasm", "-g", "-o", "out.wasm");
+      else flags.push("--warnings=none", stage === "wasm" ? "--emit=wat" : `--dump=${stage}`);
 
-      const ywebBytes = files["yweb.js"] || files["runtime.js"];
-      const yccWasm = files["ycc.wasm"];
-      if (!ywebBytes || !yccWasm) {
-        throw new Error("Loaded ycc-web.js bundle is missing ycc.wasm or runtime.");
-      }
-
-      const ywebSrc = new TextDecoder().decode(ywebBytes);
-      const args = stage === "run"
-        ? ["--target=wasm", `--gc=${gc}`, ...optFlag, "-o", "out.wasm", "main.y"]
-        : [`--dump-${stage}`, `--gc=${gc}`, ...optFlag, "main.y"];
-
-      return new Promise((resolve, reject) => {
-        const iframe = document.createElement("iframe");
-        iframe.setAttribute("sandbox", "allow-scripts");
-        iframe.style.display = "none";
-
-        const channel = new MessageChannel();
-        const timer = setTimeout(() => {
-          cleanup();
-          reject(new Error("Execution timed out (15s)"));
-        }, 15000);
-
-        function cleanup() {
-          clearTimeout(timer);
-          channel.port1.close();
-          iframe.remove();
-        }
-
-        channel.port1.onmessage = (ev) => {
-          const msg = ev.data || {};
-          if (msg.type === "done") {
-            cleanup();
-            resolve({
-              ok: msg.ok,
-              output: msg.output || "",
-              stderr: msg.stderr || "",
-              stage,
-              ms: Math.round(performance.now() - t0)
-            });
-          }
-        };
-
-        iframe.onload = () => {
-          iframe.contentWindow.postMessage(
-            { type: "exec", yccWasm, source, args, stage, progArgs },
-            "*",
-            [channel.port2]
-          );
-        };
-
-        iframe.srcdoc = `<script>${ywebSrc.replace(/<\/script>/gi, "<\\/script>")}</script><script>
-          window.addEventListener("message", async (ev) => {
-            if (!ev.data || ev.data.type !== "exec") return;
-            const port = ev.ports[0];
-            const { yccWasm, source, args, stage, progArgs } = ev.data;
-            let stdout = "", stderr = "";
-            try {
-              const fsMap = { "main.y": new TextEncoder().encode(source) };
-              const comp = await Yweb.serveProgram(window, yccWasm, {
-                args: ["ycc", ...args],
-                files: fsMap,
-                onStdout: (s) => { stdout += s; },
-                onStderr: (s) => { stderr += s; }
-              });
-              if (comp.exitCode !== 0) {
-                port.postMessage({ type: "done", ok: false, output: stdout, stderr: stderr || "Compilation failed." });
-                return;
-              }
-              if (stage !== "run") {
-                port.postMessage({ type: "done", ok: true, output: stdout, stderr });
-                return;
-              }
-              const outWasm = comp.files && comp.files["out.wasm"];
-              if (!outWasm) {
-                port.postMessage({ type: "done", ok: false, output: stdout, stderr: stderr || "Compiler produced no out.wasm." });
-                return;
-              }
-              let runOut = "", runErr = "";
-              const run = await Yweb.serveProgram(window, outWasm, {
-                args: ["main", ...progArgs],
-                onStdout: (s) => { runOut += s; },
-                onStderr: (s) => { runErr += s; }
-              });
-              port.postMessage({ type: "done", ok: run.exitCode === 0, output: runOut, stderr: runErr });
-            } catch (e) {
-              port.postMessage({ type: "done", ok: false, output: stdout, stderr: String(e) });
-            }
-          });
-        </script>`;
-        document.body.appendChild(iframe);
-      });
+      const done = (ok, output) => ({ ok, output, ms: Math.round(performance.now() - t0) });
+      const comp = await this.compile([...flags, "main.y"], source, build ? ["out.wasm"] : []);
+      if (comp.status !== 0) return done(false, comp.stdout + comp.stderr || "Compilation failed.");
+      if (!build) return done(true, comp.stdout);
+      const wasm = comp.files["out.wasm"];
+      if (!wasm) return done(false, comp.stderr || "The compiler produced no module.");
+      if (stage === "bytes") return done(true, hexDump(wasm));
+      const run = await this.execute(wasm, (opts.args || "").trim().split(/\s+/).filter(Boolean));
+      return done(run.ok, run.output);
     }
   };
+
+  function hexDump(bytes, max = 65536) {
+    const rows = [];
+    for (let at = 0; at < bytes.length && at < max; at += 16) {
+      const row = Array.from(bytes.subarray(at, at + 16));
+      rows.push(at.toString(16).padStart(8, "0") + "  " +
+        row.map((b) => b.toString(16).padStart(2, "0")).join(" ").padEnd(47) + "  " +
+        row.map((b) => (b > 31 && b < 127 ? String.fromCharCode(b) : ".")).join(""));
+    }
+    if (bytes.length > max) rows.push(`… ${bytes.length - max} more bytes`);
+    return rows.join("\n");
+  }
 
   // ── App State & Targeted DOM Rendering (Zero Flash) ──────────────────────
 
@@ -540,13 +584,11 @@
         try {
           const res = await Engine.runCode(ta.value, { stage: "run", gc: "auto" });
           out.className = res.ok ? "runnable-out" : "runnable-out error";
-          out.textContent = (res.ok ? (res.output || "(no output)") : (res.stderr || res.output || "Error")) +
+          out.textContent = (res.output || (res.ok ? "(no output)" : "Error")) +
             `\n[done in ${res.ms}ms]`;
         } catch (err) {
           out.className = "runnable-out error";
-          out.textContent =
-            "Could not reach GitHub Releases for ycc-web.js (" + err.message + ").\n" +
-            "Serve this site over HTTP(S) with GitHub access, or pass ?engine=/path/to/ycc-web.js for a local build.";
+          out.textContent = err.message;
         } finally {
           runBtn.disabled = false;
         }
@@ -646,7 +688,7 @@
     const out = $("sandbox-output");
     const stage = $("opt-stage").value;
     const gc = $("opt-gc").value;
-    const opt = $("opt-opt").checked;
+    const opt = $("opt-opt").checked ? "size" : "speed";
     const args = $("opt-args").value;
 
     $("sandbox-out-label").textContent = stage === "run" ? "Output" : `Inspect: ${stage}`;
@@ -664,12 +706,10 @@
           out.innerHTML = highlightStage(res.output || "(empty stage output)", stage);
         }
       } else {
-        out.textContent = res.stderr || res.output || "Compilation failed.";
+        out.textContent = res.output || "Compilation failed.";
       }
     } catch (err) {
-      out.textContent =
-        "Could not reach GitHub Releases for ycc-web.js (" + err.message + ").\n" +
-        "When published on GitHub Pages (or served with ?engine=/ycc-web.js), this compiles and runs live in the browser.";
+      out.textContent = err.message;
     } finally {
       btn.disabled = false;
     }

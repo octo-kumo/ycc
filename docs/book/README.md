@@ -36,5 +36,5 @@ By default, the web site fetches the latest `ycc-web.js` release asset from
 local web build, run `make web-release`, serve the repo root over HTTP, and open:
 
 ```text
-http://localhost:8000/docs/build/site/?engine=/ycc-web.js
+http://localhost:8000/docs/build/site/?engine=/_check/web-release/ycc-web.js
 ```
