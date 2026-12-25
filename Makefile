@@ -393,6 +393,32 @@ compiler-docs-check: ycc $(COMPILER_DOC_SRCS)
 	  diff -ru $(COMPILER_DOC_OUT) "$$d/generated" || { \
 	    echo "compiler-docs-check: generated pages are stale; run 'make compiler-docs'"; exit 1; }
 
+## book        build the unified Handbook + Reference web site (docs/build/site)
+## book-check  extract and run every ```y,runnable example in docs/book/
+## book-pdf    build docs/build/handbook.pdf from docs/book/*.md (needs tectonic)
+BOOK_SRCS = src/tools/bookgen.y $(wildcard docs/book/*.md) $(wildcard docs/src/*.tex) $(wildcard docs/web/*)
+.PHONY: book book-check book-pdf
+book: ycc $(BOOK_SRCS)
+	@mkdir -p _check docs/build/site
+	./ycc --gc=auto -o _check/bookgen src/tools/bookgen.y </dev/null
+	./_check/bookgen --out docs/build/site --tex docs/build/handbook.tex </dev/null
+
+book-check: ycc $(BOOK_SRCS)
+	@d=$$(mktemp -d -t y-book-check.XXXXXXXX) || exit $$?; trap 'rm -rf "$$d"' EXIT; \
+	  ./ycc --gc=auto -o "$$d/bookgen" src/tools/bookgen.y </dev/null || exit $$?; \
+	  "$$d/bookgen" --extract-examples "$$d/ex" </dev/null || exit $$?; \
+	  rc=0; n=0; for f in "$$d/ex"/*.y; do \
+	    n=$$((n + 1)); \
+	    if ! ./ycc run "$$f" >/dev/null; then echo "FAIL: $$f"; rc=1; fi; \
+	  done; \
+	  echo "book-check: verified $$n runnable examples"; exit $$rc
+
+book-pdf: book
+	@command -v "$(TECTONIC)" >/dev/null 2>&1 || test -x "$(TECTONIC)" \
+	  || { echo "make book-pdf: no tectonic, skipped"; exit 0; }
+	cd docs/src && (cat _preamble.tex ../build/handbook.tex _postamble.tex \
+	  | "$(TECTONIC)" -Z continue-on-errors --outdir ../build - && mv ../build/texput.pdf ../build/handbook.pdf)
+
 ## docs        the manual, docs/build/manual.pdf (needs tectonic; fails on any
 ##             LaTeX error or over/underfull box)
 DOC_OUT = docs/build

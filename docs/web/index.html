@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Y Programming Language — Handbook &amp; Reference</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Roboto:ital,wght@0,400;0,500;0,700;1,400&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="book.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-left">
+    <button id="menu-toggle" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="#chapter/01-getting-started" id="brand-link">
+      <span class="brand-mark">Y</span>
+      <span class="brand-title">Handbook &amp; Reference</span>
+    </a>
+    <span class="version-badge" id="version-badge">v0.1</span>
+  </div>
+  <nav class="top-tabs" aria-label="Primary views">
+    <button class="top-tab active" data-view="book" type="button">Book</button>
+    <button class="top-tab" data-view="reference" type="button">Reference</button>
+    <button class="top-tab" data-view="sandbox" type="button">Sandbox</button>
+    <button class="top-tab" data-view="examples" type="button">Examples</button>
+  </nav>
+  <div class="topbar-right">
+    <div class="search-box">
+      <input id="search-input" type="search" placeholder="Search ( / )" autocomplete="off" aria-label="Search handbook and reference">
+      <div id="search-results" class="search-results" hidden></div>
+    </div>
+    <span id="engine-pill" class="engine-pill" title="Browser ycc-web.js compiler status">engine: idle</span>
+    <button id="theme-toggle" class="icon-btn" type="button" title="Toggle light/dark theme">Light</button>
+  </div>
+</header>
+
+<div class="shell" id="shell">
+  <aside class="sidebar" id="sidebar" aria-label="Chapters">
+    <div class="sidebar-inner" id="sidebar-nav"></div>
+  </aside>
+
+  <main class="main-col" id="main-col">
+    <!-- Reading View (Book & Reference) -->
+    <div id="view-reader" class="view-panel">
+      <article class="doc-article">
+        <div class="doc-meta" id="doc-meta"></div>
+        <h1 class="doc-title" id="doc-title"></h1>
+        <div class="doc-body" id="doc-body"></div>
+        <nav class="pager" id="doc-pager" aria-label="Chapter navigation">
+          <button id="prev-btn" class="pager-btn" type="button"></button>
+          <button id="next-btn" class="pager-btn" type="button"></button>
+        </nav>
+      </article>
+    </div>
+
+    <!-- Sandbox View -->
+    <div id="view-sandbox" class="view-panel" hidden>
+      <div class="sandbox-bar">
+        <div class="sandbox-bar-left">
+          <select id="sandbox-preset" class="select-ctrl" aria-label="Load example"></select>
+          <button id="sandbox-run" class="primary-btn" type="button">Run</button>
+          <button id="sandbox-reset" class="ghost-btn" type="button">Reset</button>
+        </div>
+        <div class="sandbox-bar-right">
+          <div class="popover-anchor">
+            <button id="options-toggle" class="ghost-btn" type="button" aria-expanded="false" aria-controls="options-popover">Options ▾</button>
+            <div id="options-popover" class="options-popover" hidden>
+              <div class="opt-group">
+                <label class="opt-label" for="opt-stage">Inspect stage</label>
+                <select id="opt-stage" class="select-ctrl full">
+                  <option value="run">Run (Wasm output)</option>
+                  <option value="tokens">tokens</option>
+                  <option value="ast">ast</option>
+                  <option value="renamed">renamed</option>
+                  <option value="types">types</option>
+                  <option value="owned">owned</option>
+                  <option value="lifetime">lifetime</option>
+                  <option value="ir">ir</option>
+                  <option value="ir-opt">ir-opt</option>
+                  <option value="wasm">wasm (WAT)</option>
+                  <option value="bytes">bytes (hex)</option>
+                </select>
+              </div>
+              <div class="opt-group">
+                <label class="opt-label" for="opt-gc">Memory mode</label>
+                <select id="opt-gc" class="select-ctrl full">
+                  <option value="auto">--gc=auto</option>
+                  <option value="off">--gc=off</option>
+                  <option value="on">--gc=on</option>
+                </select>
+              </div>
+              <div class="opt-group">
+                <label class="opt-check">
+                  <input id="opt-opt" type="checkbox">
+                  <span>Optimize (-O)</span>
+                </label>
+              </div>
+              <div class="opt-group">
+                <label class="opt-label" for="opt-args">Program args</label>
+                <input id="opt-args" type="text" class="text-ctrl full" placeholder="arg1 arg2">
+              </div>
+              <div class="opt-foot">
+                <button id="opt-reload-engine" class="ghost-btn full" type="button">Reload latest ycc-web.js</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="sandbox-grid">
+        <div class="sandbox-pane">
+          <div class="pane-head">
+            <span>main.y</span>
+            <span class="pane-hint">Ctrl+Enter to run</span>
+          </div>
+          <div class="editor-wrap">
+            <pre class="editor-hl" aria-hidden="true"><code id="sandbox-hl" class="lang-y"></code></pre>
+            <textarea id="sandbox-editor" class="editor-input" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-label="Y source code editor"></textarea>
+          </div>
+        </div>
+        <div class="sandbox-pane">
+          <div class="pane-head">
+            <span id="sandbox-out-label">Output</span>
+            <span id="sandbox-timing" class="pane-hint"></span>
+          </div>
+          <pre class="sandbox-output" id="sandbox-output">Press Run to compile and execute with ycc-web.js.</pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Examples Directory View -->
+    <div id="view-examples" class="view-panel" hidden>
+      <div class="examples-head">
+        <h1 class="doc-title">Runnable Examples</h1>
+        <p class="examples-sub">Every runnable snippet from the Handbook, verified with <code>ycc</code> in CI. Open any snippet directly in the Sandbox.</p>
+        <div class="examples-filter">
+          <input id="examples-filter-input" type="search" class="text-ctrl" placeholder="Filter examples by title or chapter...">
+        </div>
+      </div>
+      <div id="examples-grid" class="examples-grid"></div>
+    </div>
+  </main>
+
+  <aside class="toc-col" id="toc-col" aria-label="On this page">
+    <div class="toc-inner">
+      <div class="toc-title">On this page</div>
+      <nav id="toc-nav" class="toc-nav"></nav>
+    </div>
+  </aside>
+</div>
+
+<script src="book-data.js"></script>
+<script src="book.js"></script>
+</body>
+</html>

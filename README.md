@@ -120,8 +120,12 @@ Memory is managed without a collector where the compiler can prove allocation
 lifetimes: temporary work gets its own regions and strings are freed by their
 owner. A program it cannot prove gets a collector, or an error with `--gc=never`.
 
-The full definition (grammar, type system, standard library, targets, Y-OS)
-is the manual in `docs/`, built with Tectonic: `make docs`.
+New to Y? Read the interactive **Handbook & Reference** on GitHub Pages
+(built locally with `make book`, checked with `make book-check`, source in
+[`docs/book/`](docs/book/)). Every runnable example executes in the browser
+against the latest `ycc-web.js` release. The formal specification (grammar,
+type system, standard library, targets, Y-OS) lives in `docs/src/` and is
+included both in the web site and as a Tectonic PDF via `make docs`.
 
 ## Learning how the compiler works
 
@@ -298,8 +302,9 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | `src/y/lsp/` | Integrated language server and formatter |
 | `src/tools/lsp/` | VS Code extension and editor tests |
 | `src/tools/ytest/` | `ytest`: the test framework, every suite and tool |
+| `src/tools/bookgen.y` | unified Handbook + Reference web site and LaTeX generator |
 | `os/` | Y-OS: kernel modules, userland, filesystem builder |
-| `docs/` | the manual (LaTeX), `TARGETS.md` (target ABIs) and `compiler/` (the compiler tour) |
+| `docs/` | `book/` (Handbook Markdown), `src/` (Reference LaTeX), `web/` (unified site shell), `TARGETS.md`, and `compiler/` |
 | `examples/` | example programs |
 | `test/`, `bench/` | test corpora and benchmarks |
 | `tools/` | obfuscation audit, bootstrap helpers, the semantic oracle, the web lowering fuzzer and the browser release assets |
