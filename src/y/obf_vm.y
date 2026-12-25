@@ -481,12 +481,8 @@ def translate(ir: [long], txt: [str]) -> TRes {
                 code = push8(code, enc(S_ADD_R), slot(ir[at + 3]),
                     slot(ir[at + 1]), 0, 0, 0, 0, 0);
             } else if (f == insn.F_SUB_I_R && ir[at + 3] == 64) {
-                if (ir[at + 2] == insn.R_RSP && ir[at + 1] > MAX_FRAME) {
-                    ok = false;
-                } else {
-                    code = push8(code, enc(S_SUB_I), ir[at + 1],
-                        slot(ir[at + 2]), 0, 0, 0, 0, 0);
-                };
+                code = push8(code, enc(S_SUB_I), ir[at + 1],
+                    slot(ir[at + 2]), 0, 0, 0, 0, 0);
             } else if (f == insn.F_SUB_R_R && ir[at + 2] == 64
                 && ir[at + 4] == 64) {
                 code = push8(code, enc(S_SUB_R), slot(ir[at + 3]),
@@ -709,7 +705,7 @@ def translate(ir: [long], txt: [str]) -> TRes {
                 if (wintgt.target_is_aarch64()) {
                     ok = false;
                 } else {
-                    code += enc(S_CQO);
+                    code = push8(code, enc(S_CQO), 0, 0, 0, 0, 0, 0, 0);
                 };
             } else if ((f == insn.F_IDIV_R || f == insn.F_DIV_R)
                 && ir[at + 2] == 64) {
@@ -825,16 +821,29 @@ def mov_i_d(o: [long], v: long, base: long, disp: long) -> [long] {
 
 def vreg_disp(sl: long) -> long { CTX_OFF + CTX_VREG + 8 * sl };
 
+def frame_need(ir: [long]) -> long {
+    let total = 0;
+    let at = 0;
+    while (at < len(ir)) {
+        if (ir[at] == insn.F_SUB_I_R && ir[at + 3] == 64 && ir[at + 2] == insn.R_RSP && ir[at + 1] > 0) {
+            total += ir[at + 1];
+        };
+        at += insn.IR_W;
+    };
+    total
+};
+
 def wrapper(original: long, n: long, code_label: long,
-        mlabs: [long], ret_imm: bool, fk: long, map_label: long) -> [long] {
+        mlabs: [long], ret_imm: bool, fk: long, map_label: long,
+        vrs_off: long, area: long) -> [long] {
     let table_off = CTX_OFF - 8 * len(mlabs);
     let o: [long] = [];
     o = push8(o, insn.IR_LABEL, original, 0, 0, 0, 0, 0, 0);
     o = push8(o, insn.F_PUSH_R, insn.R_RBP, 64, 0, 0, 0, 0, 0);
     o = push8(o, insn.F_MOV_R_R, insn.R_RSP, 64, insn.R_RBP, 64, 0, 0, 0);
-    o = push8(o, insn.F_SUB_I_R, VM_AREA, insn.R_RSP, 64, 0, 0, 0, 0);
+    o = push8(o, insn.F_SUB_I_R, area, insn.R_RSP, 64, 0, 0, 0, 0);
     for sl in 0..16 { o = mov_i_d(o, 0, insn.R_RBP, vreg_disp(sl)); };
-    o = lea_d(o, insn.R_RBP, VRS_OFF, insn.R_RAX);
+    o = lea_d(o, insn.R_RBP, vrs_off, insn.R_RAX);
     o = mov_d(o, insn.R_RBP, vreg_disp(slot(insn.R_RSP)), insn.R_RAX);
     o = lea_p(o, code_label, insn.R_RAX);
     o = mov_d(o, insn.R_RBP, CTX_OFF + CTX_CODE, insn.R_RAX);
@@ -861,7 +870,7 @@ def wrapper(original: long, n: long, code_label: long,
     };
     for k in 0..n {
         o = mov_r_d(o, insn.R_RAX, insn.R_RBP, 16 + 8 * k);
-        o = mov_d(o, insn.R_RBP, VRS_OFF + 8 + 8 * k, insn.R_RAX);
+        o = mov_d(o, insn.R_RBP, vrs_off + 8 + 8 * k, insn.R_RAX);
     };
     o = lea_d(o, insn.R_RBP, CTX_OFF, insn.R_RDI);
     o = push8(o, insn.F_CALL_L, vm_interp, 0, 0, 0, 0, 0, 0);
@@ -928,8 +937,12 @@ def compile(ir: [long], txt: [str], name: str) -> VmFn {
             let code_label = lbl.lbl_fresh("yvmx_code_" + (vm_bc_count + 1) as str);
             let fk = vm_mix64(vm_seed + vm_bc_count * 0x9E3779B97F4A7C15) | 1;
             let map_label = lbl.lbl_fresh("yvmx_map_" + (vm_bc_count + 1) as str);
+            let top_need = 512 + 8 * len(t.mlabs) + 8 * t.n + 64;
+            let vrs_off = -((top_need + 15) & ~15);
+            let vstack = frame_need(ir) + 8 * stack_need(ir) + 512;
+            let area = ((-vrs_off) + vstack + 15) & ~15;
             let w = wrapper(original, t.n, code_label, t.mlabs, t.ret_imm, fk,
-                map_label);
+                map_label, vrs_off, area);
             vm_used = true;
             vm_bc_count += 1;
             obf.note_vm_bc();

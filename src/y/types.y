@@ -1466,10 +1466,17 @@ let tc_index: bool = false;
 // Registration and use share this predicate: extending `to` cannot change
 // the interpretation of a built-in pair (including aliases of that pair).
 
+def distinct_pair(a: Type, b: Type) -> bool {
+    if (nominal(a) == nominal(b)) { return false; };
+    if (nominal(a) != "" && nominal(b) != "") { return false; };
+    a.k == b.k && (a.k in [K.tbool, K.tstr, K.tarr, K.tarrfix, K.trec, K.topt, K.tmap, K.tset]) && teq_shape(a, b)
+};
+
 def builtin_conversion(g: Type, w: Type, checked: bool) -> bool {
     g.k == K.tunk || w.k == K.tunk || (is_num_kind(g) && is_num_kind(w))
-        || (checked && g.k == K.tstr && is_num_kind(w))
-        || (w.k == K.tstr && formattable(g))
+        || (checked && g.k == K.tstr && nominal(g) == "" && is_num_kind(w))
+        || (w.k == K.tstr && nominal(w) == "" && formattable(g))
+        || distinct_pair(g, w)
         || (g.k == K.tunion && union_accepts(w, g))
         || (w.k == K.tunion && union_accepts(g, w))
         || (is_value_type(w) && teq(g, w))
@@ -2008,8 +2015,7 @@ def typeof_eq(st: TcSt, bin: Bin, lt: Type, rt: Type) -> TcRes {
         tc_res({ k: K.tbool }, type_operands(st, bin, lt, rt, type_numeric_result(lt, rt)))
     }
     else if (lt.k == K.tstr) {
-        if (rt.k == K.tstr) { tc_res({ k: K.tbool }, st) }
-        else if (rt.k == K.tunk) { tc_res({ k: K.tbool }, st) }
+        if (rt.k == K.tunk) { tc_res({ k: K.tbool }, st) }
         else {
             st = fail(st, "'" + op + "' compares " + tstr(lt) + " with " + tstr(rt), line, col);
             tc_res({ k: K.tbool }, st)
@@ -2775,7 +2781,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         flow_end(mark);
         st = r.st;
         if let some(made) = typeof_operator(st, bin, op, [bin.l, bin.r], [l.typ, r.typ]) { return made }
-        if (len(qualified_types) > 0 && is_num_kind(l.typ) && is_num_kind(r.typ) && nominal(l.typ) != nominal(r.typ)) {
+        if (len(qualified_types) > 0 && (is_num_kind(l.typ) || l.typ.k == K.tstr) && (is_num_kind(r.typ) || r.typ.k == K.tstr) && nominal(l.typ) != nominal(r.typ)) {
             return tc_res(t_unk(), fail(st, "cannot mix " + tstr(l.typ) + " and " + tstr(r.typ) + " without an explicit conversion", bin.line, bin.col));
         };
         if (op in ["+", "-", "*", "/", "%"]) { typeof_arith(st, bin, l.typ, r.typ) }
@@ -3290,7 +3296,6 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         }
     } else if (k == K.dotassign) {
         let assign = node as DotAssign;
-        st = const_store(st, assign.obj, assign.line, assign.col);
         // s.f = v — in-place record field write. The object may be a plain
         // variable (`id` arm) or any record-valued expression (`a[0].f`,
         // `x.y.f` — else arm); the field must exist in its static shape
@@ -3298,6 +3303,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         if (assign.obj.k == K.id && !flow_known(assign.obj)) {
             let id = assign.obj as Leaf;
             let got = lookup(st.bindings, id.v);
+            st = const_store_typed(st, assign.obj, got.typ, assign.line, assign.col);
             facts.checked_set_type(st.cu, id, got.typ);
             if (got.kind == "") {
                 st = fail(st, "undefined variable '" + id.v + "'", assign.line, assign.col);
@@ -3327,7 +3333,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             // General object (`a[0].f = v`, `x.y.f = v`): the object
             // expression's static type must be a record with the field.
             let obr = typeof_expr(st, assign.obj);
-            st = obr.st;
+            st = const_store_typed(obr.st, assign.obj, obr.typ, assign.line, assign.col);
             if (obr.typ.k == K.trec) {
                 let ft = trec_field_type(obr.typ, assign.key);
                 if (ft.k == K.tnone) {
@@ -3352,10 +3358,10 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         }
     } else if (k == K.idxassign) {
         let assign = node as IdxAssign;
-        st = const_store(st, assign.arr, assign.line, assign.col);
         if (assign.arr.k == K.id && !flow_known(assign.arr)) {
             let id = assign.arr as Leaf;
             let got = lookup(st.bindings, id.v);
+            st = const_store_typed(st, assign.arr, got.typ, assign.line, assign.col);
             facts.checked_set_type(st.cu, id, got.typ);
             if (got.kind == "") {
                 st = fail(st, "undefined variable '" + id.v + "'", assign.line, assign.col);
@@ -3390,7 +3396,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             // General base (`grid[0][1] = v`, `rec.v[i] = v`): the base
             // expression's static type must be an array of the value type.
             let br = typeof_expr(st, assign.arr);
-            st = br.st;
+            st = const_store_typed(br.st, assign.arr, br.typ, assign.line, assign.col);
             if (unfold(br.typ).k == K.tarrfix || unfold(br.typ).k == K.tarr) {
                 let ix = typeof_expr(st, assign.idx);
                 st = ix.st;
@@ -3601,10 +3607,16 @@ def typeof_narrow(st: TcSt, node: Narrow) -> TcRes {
         // the subject instead would bind the whole union.
         tc_res(tu, r.st)
     } else if (tk == K.trec || tk == K.tpat) {
-        let bound = narrow_type(pat_subject(r.typ, t), t);
-        tc_res(is_readonly(r.typ) ? read_view(bound) : bound, r.st)
-    } else if tk == K.tarr || tk == K.tmap {
-        tc_res(is_readonly(r.typ) ? read_view(tu) : tu, r.st)
+        let ps = pat_subject(r.typ, t);
+        let bound = narrow_type(ps, t);
+        let mem = unfold(ps).k == K.tunion && tk != K.tpat ? union_member(unfold(ps), t) : ps;
+        let ro = is_readonly(r.typ) || is_readonly(ps) || is_readonly(bound) || (mem.k != K.tnone && is_readonly(mem));
+        tc_res(ro ? read_view(bound) : bound, r.st)
+    } else if tk == K.tarr || tk == K.tmap || tk == K.tset {
+        let ps = pat_subject(r.typ, t);
+        let mem = unfold(ps).k == K.tunion ? union_member(unfold(ps), t) : ps;
+        let ro = is_readonly(r.typ) || is_readonly(ps) || (mem.k != K.tnone && is_readonly(mem));
+        tc_res(ro ? read_view(tu) : tu, r.st)
     } else {
         tc_res(t_unk(), r.st)
     }
@@ -3615,9 +3627,8 @@ def typeof_matchend(st: TcSt, node: Wrap) -> TcRes { tc_res(t_unk(), typeof_expr
 
 // a[lo:hi] = src: a is an array, src an array of the same element type.
 def typeof_sliceassign(st: TcSt, node: SliceAssign) -> TcRes {
-    st = const_store(st, node.arr, node.line, node.col);
     let ar = typeof_expr(st, node.arr);
-    st = ar.st;
+    st = const_store_typed(ar.st, node.arr, ar.typ, node.line, node.col);
     let slo = node.lo;
     let shi = node.hi;
     if (!(slo.k == K.void)) {
@@ -4053,8 +4064,8 @@ def const_root(st: TcSt, tgt: Node) -> str {
 };
 
 // A store through a const name, refused where the store happens.
-def const_store(st: TcSt, tgt: Node, line: long, col: long) -> TcSt {
-    if (len(qualified_types) > 0 && is_readonly(base_type(st, tgt))) {
+def const_store_typed(st: TcSt, tgt: Node, bt: Type, line: long, col: long) -> TcSt {
+    if (len(qualified_types) > 0 && is_readonly(bt)) {
         return fail(st, "cannot modify through readonly view", line, col);
     };
     let root = const_root(st, tgt);
@@ -4063,16 +4074,21 @@ def const_store(st: TcSt, tgt: Node, line: long, col: long) -> TcSt {
     } else { st }
 };
 
+def const_store(st: TcSt, tgt: Node, line: long, col: long) -> TcSt {
+    let bt = len(qualified_types) > 0 ? base_type(st, tgt) : t_unk();
+    const_store_typed(st, tgt, bt, line, col)
+};
+
 // `++`/`--` and `op=` store back into their target. A plain const name keeps
 // the message it always had (a package's globals are consts, and
 // src/tools/ytest/su_pkg.y pins all three forms); a name reached through a place says
 // which name it was.
 def const_check(st: TcSt, tgt: Node, tt: Type, op: str, line: long, col: long) -> TcSt {
     if (len(qualified_types) > 0) {
-        let base = tgt;
-        if (tgt.k == K.dot) { base = (tgt as Dot).obj; };
-        if (tgt.k == K.index) { base = (tgt as Index).arr; };
-        if (is_readonly(base_type(st, base))) { return fail(st, "cannot modify through readonly view", line, col); };
+        let bt = if (tgt.k == K.dot) { base_type(st, (tgt as Dot).obj) }
+            else if (tgt.k == K.index) { base_type(st, (tgt as Index).arr) }
+            else { tt };
+        if (is_readonly(bt)) { return fail(st, "cannot modify through readonly view", line, col); };
     };
     let root = const_root(st, tgt);
     if (len(root) == 0) {
@@ -4122,7 +4138,14 @@ def place_check(st: TcSt, tgt: Node, tt: Type, op: str, line: long, col: long) -
 def base_type(st: TcSt, e: Node) -> Type {
     if (e.k == K.id) {
         let id = e as Leaf;
-        lookup(st.bindings, id.v).typ
+        let decl = lookup(st.bindings, id.v).typ;
+        if (flow_known(e)) {
+            let ft = flow_type(id.v)!;
+            return is_readonly(decl) ? read_view(ft) : ft;
+        };
+        decl
+    } else if (e.eid > 0) {
+        facts.checked_type(st.cu, e)
     } else {
         let none: [Diag] = [];
         typeof_expr(st_errors(st, none), e).typ
@@ -4309,7 +4332,8 @@ def fmt_number(spec: str, a: long, b: long) -> long {
 };
 
 def fmt_kind(t: Type) -> long {
-    if (int_width(t) != 0) { 1 } else if (t.k == K.tfloat) { 2 } else { 0 }
+    let u = unfold(t);
+    if (int_width(u) != 0 || u.k == K.tbigint) { 1 } else if (u.k == K.tfloat) { 2 } else { 0 }
 };
 
 // What is wrong with the spec f for a value of kind `kind` (fmt_kind) and
@@ -4774,7 +4798,7 @@ def closure_ret(t: Type) -> Type {
 // function gives for each index. Both give xs.
 def typeof_fill(st: TcSt, node: Call, elem: Type, at: Type) -> TcRes {
     let of = (node.callee as Dot).obj;
-    st = const_store(st, of, node.line, node.col);
+    st = const_store_typed(st, of, at, node.line, node.col);
     if len(node.args) != 1 { return tc_res(at, fail(st, "'array.fill' takes 1 arg, got " + len(node.args) as str, node.line, node.col)) }
     let before = len(st.errors);
     let long_t = type_node({ k: K.tlong });
@@ -4825,7 +4849,7 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
     let na = len(args);
     let what = "'array." + key + "'";
     if (key == "pop" || key == "shift" || key == "deq") {
-        st = const_store(st, dot.obj, node.line, node.col);
+        st = const_store_typed(st, dot.obj, at, node.line, node.col);
         st = arr_fixed_guard(st, at, key, node.line, node.col);
         if (na != 0) {
             st = fail(st, what + " takes no args, got " + na as str, node.line, node.col);
@@ -4837,7 +4861,7 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
         };
         tc_res(type_node({ k: K.topt, of: elem }), st)
     } else if (key == "push" || key == "enq" || key == "unshift") {
-        st = const_store(st, dot.obj, node.line, node.col);
+        st = const_store_typed(st, dot.obj, at, node.line, node.col);
         st = arr_fixed_guard(st, at, key, node.line, node.col);
         if (na != 1) {
             st = fail(st, what + " takes 1 arg, got " + na as str, node.line, node.col);
@@ -4847,7 +4871,7 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
         };
         tc_res(type_node({ k: K.tlong }), st)
     } else if (key == "insert") {
-        st = const_store(st, dot.obj, node.line, node.col);
+        st = const_store_typed(st, dot.obj, at, node.line, node.col);
         st = arr_fixed_guard(st, at, key, node.line, node.col);
         if (na != 2) {
             st = fail(st, what + " takes 2 args, got " + na as str, node.line, node.col);
@@ -4860,7 +4884,7 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
         };
         tc_res(type_node({ k: K.tvoid }), st)
     } else if (key == "remove") {
-        st = const_store(st, dot.obj, node.line, node.col);
+        st = const_store_typed(st, dot.obj, at, node.line, node.col);
         st = arr_fixed_guard(st, at, key, node.line, node.col);
         if (na < 1 || na > 2) {
             st = fail(st, what + " takes 1 or 2 args, got " + na as str, node.line, node.col);
@@ -4940,7 +4964,7 @@ def typeof_arr_method(st: TcSt, node: Call, key: str, at: Type) -> TcRes {
             tc_res(acc, st)
         }
     } else if (key == "sort" || key == "sorted") {
-        if (key == "sort") { st = const_store(st, dot.obj, node.line, node.col); };
+        if (key == "sort") { st = const_store_typed(st, dot.obj, at, node.line, node.col); };
         if (na != 1) {
             st = fail(st, what + " takes 1 arg, got " + na as str, node.line, node.col);
             tc_res(t_unk(), st)
@@ -5405,7 +5429,7 @@ def typeof_map_method(st: TcSt, node: Call, key: str, mt: Type) -> TcRes {
     let na = len(args);
     let what = "'map." + key + "'";
     if (key == "get" || key == "remove" || key == "has") {
-        if (key == "remove") { st = const_store(st, dot.obj, node.line, node.col); };
+        if (key == "remove") { st = const_store_typed(st, dot.obj, mt, node.line, node.col); };
         if (na != 1) {
             st = fail(st, what + " takes 1 arg, got " + na as str, node.line, node.col);
         } else {
@@ -5416,7 +5440,7 @@ def typeof_map_method(st: TcSt, node: Call, key: str, mt: Type) -> TcRes {
         return tc_res(ret, st);
     };
     if (key == "put") {
-        st = const_store(st, dot.obj, node.line, node.col);
+        st = const_store_typed(st, dot.obj, mt, node.line, node.col);
         if (na != 2) {
             st = fail(st, what + " takes 2 args, got " + na as str, node.line, node.col);
         } else {
@@ -5428,7 +5452,7 @@ def typeof_map_method(st: TcSt, node: Call, key: str, mt: Type) -> TcRes {
         return tc_res(type_node({ k: K.tvoid }), st);
     };
     if (key == "clear") {
-        st = const_store(st, dot.obj, node.line, node.col);
+        st = const_store_typed(st, dot.obj, mt, node.line, node.col);
         if (na != 0) { st = fail(st, what + " takes no args, got " + na as str, node.line, node.col); };
         return tc_res(type_node({ k: K.tvoid }), st);
     };
@@ -5447,7 +5471,7 @@ def typeof_set_method(st: TcSt, node: Call, key: str, styp: Type) -> TcRes {
     let na = len(args);
     let what = "'set." + key + "'";
     if (key == "add" || key == "remove" || key == "has") {
-        if (key == "add" || key == "remove") { st = const_store(st, dot.obj, node.line, node.col); };
+        if (key == "add" || key == "remove") { st = const_store_typed(st, dot.obj, styp, node.line, node.col); };
         if (na != 1) {
             st = fail(st, what + " takes 1 arg, got " + na as str, node.line, node.col);
         } else {
@@ -5466,7 +5490,7 @@ def typeof_set_method(st: TcSt, node: Call, key: str, styp: Type) -> TcRes {
         return tc_res(key == "subset" ? type_node({ k: K.tbool }) : styp, st);
     };
     if (key == "clear") {
-        st = const_store(st, dot.obj, node.line, node.col);
+        st = const_store_typed(st, dot.obj, styp, node.line, node.col);
         if (na != 0) { st = fail(st, what + " takes no args, got " + na as str, node.line, node.col); };
         return tc_res(type_node({ k: K.tvoid }), st);
     };
@@ -6687,7 +6711,9 @@ def flow_leaves(s: Node) -> bool {
     if s.k == K.call { return flow_is((s as Call).callee, "exit") }
     if s.k == K.block {
         let stmts = (s as Block).stmts;
-        return len(stmts) > 0 && flow_leaves(stmts[len(stmts) - 1])
+        let i = len(stmts);
+        while (i > 0 && stmts[i - 1].k == K.void) { i--; };
+        return i > 0 && flow_leaves(stmts[i - 1])
     }
     s.k == K.kw_if && (s as If).has_else && flow_leaves((s as If).then) && flow_leaves((s as If).els)
 }
@@ -6898,8 +6924,31 @@ def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
         };
         tc_res(want, st)
     } else if (nk == K.rec) {
-        let target = lit_target(node as RecLit, want);
-        if (target.k == K.tnone) { typeof_expr(st, node) } else { typeof_lit(st, node as RecLit, target) }
+        let rec_node = node as RecLit;
+        let target = lit_target(rec_node, want);
+        if (target.k != K.tnone) {
+            typeof_lit(st, rec_node, target)
+        } else if ("..." in rec_node.keys && unfold(want).k == K.trec && nominal(unfold(want)) == "") {
+            let r = typeof_expr(st, node);
+            let wu = unfold(want);
+            let adopted = false;
+            if (r.typ.k == K.trec) {
+                let rfs = (r.typ as TRec).fields;
+                let rkeys: [str] = [];
+                foreach (rf in rfs) { rkeys += rf.name; };
+                if (lit_fits(wu, rkeys)) {
+                    let ok = true;
+                    foreach (rf in rfs) {
+                        let ft = trec_field_type(wu, rf.name);
+                        if (!tcompat(rf.typ, ft) && !(field_opt(wu, rf.name) && opt_wraps(rf.typ, ft))) { ok = false; };
+                    };
+                    if (ok) { adopted = true; };
+                };
+            };
+            if (adopted) { tc_res(want, r.st) } else { r }
+        } else {
+            typeof_expr(st, node)
+        }
     } else if nk == K.array && unfold(want).k == K.tarr && (node as ArrLit).elems.some(flow_known) {
         // A narrowed variable among them is an element as declared.
         let elems = (node as ArrLit).elems;
@@ -7688,7 +7737,7 @@ export { note_generic, generic_text, case_list, enum_name, enum_named, of_enum, 
     pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype,
     pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, filter_result,
     os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member,
-    unfold, members, union_parts, try_parts, try_parts_any, pat_members, lit_target, lit_elems_take, opt_wraps, t_mutex,
+    unfold, members, union_parts, try_parts, try_parts_any, pat_members, lit_target, lit_elems_take, field_opt, opt_wraps, t_mutex,
     t_sem, tcanon, tcanon_shared, tsig, str_sorted, rec_names, type_names, member_fields,
     member_field_type, is_prim_type, is_boxable_type, box_field_name, str_method, fmt_spec, fmt_kind,
     expr_type, type_index_on, type_index_off, check_unit,

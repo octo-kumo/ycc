@@ -359,6 +359,72 @@ def y_fmt_i(v: long, code: long, width: long) -> str {
     }
 };
 
+// Arbitrary-precision bigint formatting: d x X o b c.
+def y_fmt_big(v: bigint, code: long, width: long) -> str {
+    let ty = code % 256;
+    let e = chr(48)[0:0];
+    if (ty == 99) {
+        y_fmt_pad(e, chr(v as long), code, width)
+    } else {
+        let base = 10;
+        if (ty == 120 || ty == 88) { base = 16; } else if (ty == 111) { base = 8; } else if (ty == 98) { base = 2; }
+        let neg = v < 0n;
+        let q = if (neg) { 0n - v } else { v };
+        let pre = y_fmt_sign(neg, code, e);
+        let g = 3;
+        if (base != 10) {
+            if (code / 16777216 / 4 % 2 == 1) { pre = pre + chr(48) + chr(ty); }
+            g = 4;
+        }
+        let b = base as bigint;
+        let a = if (ty == 88) { 55 } else { 87 };
+        let out: [str] = [];
+        let go = true;
+        while (go) {
+            let r = (q % b) as long;
+            if (r < 10) { out *= chr(48 + r); } else { out *= chr(a + r); };
+            q = q / b;
+            go = q != 0n;
+        };
+        y_fmt_num(pre, join(out, e), e, code, width, g)
+    }
+};
+
+// Unsigned 64-bit integer formatting: d x X o b c.
+def y_fmt_u(v: long, code: long, width: long) -> str {
+    let ty = code % 256;
+    let e = chr(48)[0:0];
+    if (ty == 99) {
+        y_fmt_pad(e, chr(v), code, width)
+    } else {
+        let base = 10;
+        if (ty == 120 || ty == 88) { base = 16; } else if (ty == 111) { base = 8; } else if (ty == 98) { base = 2; }
+        let pre = y_fmt_sign(false, code, e);
+        let g = 3;
+        if (base != 10) {
+            if (code / 16777216 / 4 % 2 == 1) { pre = pre + chr(48) + chr(ty); }
+            g = 4;
+        }
+        y_fmt_num(pre, y_fmt_udigits(v, base, ty == 88), e, code, width, g)
+    }
+};
+
+def y_fmt_udigits(v: long, base: long, up: bool) -> str {
+    let q: u64 = v as u64;
+    let b: u64 = base as u64;
+    let a = 87;
+    if (up) { a = 55; }
+    let out: [str] = [];
+    let go = true;
+    while (go) {
+        let r = (q % b) as long;
+        if (r < 10) { out *= chr(48 + r); } else { out *= chr(a + r); };
+        q = q / b;
+        go = q != (0 as u64);
+    };
+    join(out, chr(48)[0:0])
+};
+
 // The digits of |v| in base 2, 8, 10 or 16 (`up`: A-F). Taken on the
 // negative side, where every long has a twin (the most negative one has
 // none on the other).

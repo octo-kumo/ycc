@@ -17,8 +17,9 @@ def y_print_hstr(s: str) -> long {
 // logical half by five gives the same quotient, which fits a signed long.
 def y_u64_to_str(x: long) -> str {
     if (x >= 0) { return x as str; };
-    let q = (x >>> 1) / 5;
-    (q as str) + chr(48 + (x - q * 10))
+    let h = x >>> 1;
+    let q = h / 5;
+    (q as str) + chr(48 + (h % 5) * 2 + (x & 1))
 };
 def y_bool_tostr(b: bool) -> str {
     if (b) { "true" } else { "false" }
@@ -457,15 +458,21 @@ def y_str_lastidx(hay: str, needle: str, from: long) -> long {
 //
 // y_map_find_* give the entry index of k, or len(keys) when it is absent.
 
+def y_map_hash_long(k: long) -> long {
+    let u = (k as u64) * (11400714819323198485 as u64);
+    (u as long) >>> 32
+};
+
 def y_map_hash_str(k: str) -> long {
-    let h = -3750763034362895579;
+    let h: u64 = 14695981039346656037;
     let i = 0;
     let n = k.length;
     while (i < n) {
-        h = (h ^ k[i]) * 1099511628211;
+        h = (h ^ (k[i] as u64)) * (1099511628211 as u64);
         i = i + 1;
     };
-    h ^ (h >>> 29)
+    let hl = h as long;
+    hl ^ (hl >>> 29)
 };
 
 def y_map_find_long(ks: [long], ix: [long], k: long) -> long {
@@ -479,7 +486,7 @@ def y_map_find_long(ks: [long], ix: [long], k: long) -> long {
         };
     } else {
         let mask = cap - 1;
-        let s = ((k * -7046029254386353131) >>> 32) & mask;
+        let s = y_map_hash_long(k) & mask;
         let e = ix[s];
         while (e != 0) {
             if (e > 0 && ks[e - 1] == k) { r = e - 1; e = 0; } else {
@@ -503,7 +510,7 @@ def y_map_del_long(ks: [long], ix: [long], k: long) -> long {
         return n;
     };
     let mask = cap - 1;
-    let s = ((k * -7046029254386353131) >>> 32) & mask;
+    let s = y_map_hash_long(k) & mask;
     let e = ix[s];
     while (e != 0) {
         if (e > 0 && ks[e - 1] == k) {
@@ -522,7 +529,7 @@ def y_map_del_long(ks: [long], ix: [long], k: long) -> long {
 def y_map_slot_float(k: float, mask: long) -> long {
     let b = y_float_bits(k);
     if (k == 0.0) { b = 0; };
-    ((b * -7046029254386353131) >>> 32) & mask
+    y_map_hash_long(b) & mask
 };
 
 def y_map_find_float(ks: [float], ix: [long], k: float) -> long {
@@ -650,13 +657,13 @@ def y_map_note_long(ks: [long], ix: [long]) -> long {
         y_map_clear(ix, cap);
         let j = 0;
         while (j < n) {
-            let s = ((ks[j] * -7046029254386353131) >>> 32) & (cap - 1);
+            let s = y_map_hash_long(ks[j]) & (cap - 1);
             while (ix[s] != 0) { s = (s + 1) & (cap - 1); };
             ix[s] = j + 1;
             j = j + 1;
         };
     } else {
-        let s = ((ks[n - 1] * -7046029254386353131) >>> 32) & (cap - 1);
+        let s = y_map_hash_long(ks[n - 1]) & (cap - 1);
         while (ix[s] > 0) { s = (s + 1) & (cap - 1); };
         ix[s] = n;
     };
@@ -713,7 +720,7 @@ def y_map_reindex_long(ks: [long], ix: [long]) -> long {
     y_map_clear(ix, cap);
     let j = 0;
     while (j < n) {
-        let s = ((ks[j] * -7046029254386353131) >>> 32) & (cap - 1);
+        let s = y_map_hash_long(ks[j]) & (cap - 1);
         while (ix[s] != 0) { s = (s + 1) & (cap - 1); };
         ix[s] = j + 1;
         j = j + 1;

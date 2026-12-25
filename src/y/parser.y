@@ -699,7 +699,10 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
     // to a temp and wraps the rest of the chain in `if temp is some`. A chain
     // may hold several (`a?.b?.c`), so they stack and unwind LIFO.
     let props: [PropCtx] = [];
+    let chain = 0;
     while (go) {
+        if (chain > 0 && nest + chain > MAX_NEST) { too_deep("an expression", tline(toks, pos), tcol(toks, pos)); };
+        chain++;
         if (is_punct(toks, pos, "(") && (is_id_named(node, "sizeof") || is_id_named(node, "offsetof"))) {
             // sizeof(T) and offsetof(T, field): the first argument is a TYPE, kept as
             // a Narrow node (the resolved type travels with it); offsetof's field is
@@ -973,7 +976,10 @@ def parse_binary(toks: [Tok], p: long, min_prec: long) -> Parsed {
         left = tail.node;
         pos = tail.pos;
     };
+    let chain = 0;
     while (true) {
+        if (chain > 0 && nest + chain > MAX_NEST * 2) { too_deep("an expression", tline(toks, pos), tcol(toks, pos)); };
+        chain++;
         let op = tv(toks, pos);
         let prec = 0;
         if (tt(toks, pos) == K.op) { prec = op_prec(op); }
@@ -999,10 +1005,17 @@ def parse_binary(toks: [Tok], p: long, min_prec: long) -> Parsed {
             let next_min = prec + 1;
             if (op == "::") {
                 next_min = prec;
-            }
-            let right_r = parse_binary(toks, pos + 1, next_min);
-            left = { eid: 0, k: K.bin, op: op, l: left, r: right_r.node, line: tline(toks, pos), col: tcol(toks, pos) };
-            pos = right_r.pos;
+                nest++;
+                if (nest > MAX_NEST * 2) { too_deep("an expression", tline(toks, pos), tcol(toks, pos)); };
+                let right_r = parse_binary(toks, pos + 1, next_min);
+                nest--;
+                left = { eid: 0, k: K.bin, op: op, l: left, r: right_r.node, line: tline(toks, pos), col: tcol(toks, pos) };
+                pos = right_r.pos;
+            } else {
+                let right_r = parse_binary(toks, pos + 1, next_min);
+                left = { eid: 0, k: K.bin, op: op, l: left, r: right_r.node, line: tline(toks, pos), col: tcol(toks, pos) };
+                pos = right_r.pos;
+            };
         };
     };
     res(left, pos)
@@ -1046,7 +1059,20 @@ def parse_is(toks: [Tok], e: Node, p: long) -> Parsed {
     res({ eid: 0, k: K.rectest, e, typ, line: tline(toks, p), col: tcol(toks, p) }, pos)
 }
 
+let unest = 0;
+
 def parse_unary(toks: [Tok], p: long) -> Parsed {
+    if (is_op(toks, p, "-") || is_op(toks, p, "!") || is_op(toks, p, "~") || is_op(toks, p, "&") || is_op(toks, p, "*") || is_op(toks, p, "++") || is_op(toks, p, "--")) {
+        unest++;
+        if (unest > MAX_NEST * 2) { too_deep("an expression", tline(toks, p), tcol(toks, p)); };
+        let r = parse_unary_go(toks, p);
+        unest--;
+        return r;
+    };
+    parse_unary_go(toks, p)
+};
+
+def parse_unary_go(toks: [Tok], p: long) -> Parsed {
     if (is_kw(toks, p, "try")) {
         let ln = tline(toks, p);
         let cl = tcol(toks, p);
@@ -2697,7 +2723,10 @@ def parse_if(toks: [Tok], p: long) -> Parsed {
     // The optional else branch updates the AST bookkeeping.
     if (is_kw(toks, pos, "else")) {
         if (is_kw(toks, pos + 1, "if")) {
+            nest++;
+            if (nest > MAX_NEST * 2) { too_deep("a statement", tline(toks, pos + 1), tcol(toks, pos + 1)); };
             let ei = parse_if(toks, pos + 1);
+            nest--;
             else_b = ei.node;
             pos = ei.pos;
         } else {
@@ -2725,9 +2754,18 @@ def parse_if_let(toks: [Tok], p: long) -> Parsed {
     let else_b: Node = { eid: 0, k: K.void, line: ln, col: cl };
     let has_else = false;
     if (is_kw(toks, pos, "else")) {
-        let eb = is_kw(toks, pos + 1, "if") ? parse_if(toks, pos + 1) : parse_block(toks, pos + 1);
-        else_b = eb.node;
-        pos = eb.pos;
+        if (is_kw(toks, pos + 1, "if")) {
+            nest++;
+            if (nest > MAX_NEST * 2) { too_deep("a statement", tline(toks, pos + 1), tcol(toks, pos + 1)); };
+            let eb = parse_if(toks, pos + 1);
+            nest--;
+            else_b = eb.node;
+            pos = eb.pos;
+        } else {
+            let eb = parse_block(toks, pos + 1);
+            else_b = eb.node;
+            pos = eb.pos;
+        };
         has_else = true;
     };
     let stmts: [Node] = [let_node(tmp, subj.node, ln, cl)];
@@ -3540,5 +3578,5 @@ def nameix_get(m: NameIx, k: str) -> long {
     if (hs[s] < 0) { -1 } else { let vals = m.vals; vals[s] }
 };
 
-export { output_name, another_parent, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
+export { output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
     method_key, ctor_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err, P_NOALLOC, promise_bit, promise_words };

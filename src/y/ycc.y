@@ -440,6 +440,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             pick_gc(a[5:]);
         } else if (a == "--diagnostics=json") {
             diagnostic_json = true;
+            too_deep_json = true;
         } else if (a == "--no-meta" || a == "--no-raw") {
             allow_meta_flag = false;
             nativelib.set_allow_meta(false);
@@ -1681,7 +1682,10 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     };
 };
 
-def dump_source(src: str, origin: Origin) -> void {
+def dump_source(src: str, origin: Origin, stds: [str]) -> void {
+    foreach (m in stds) {
+        if (!(m in ["prelude", "str", "rt"])) { print("import std." + m + ";\n"); };
+    };
     let lines = split(src, "\n");
     let prev = "\x01none";
     lines.foreach((l, i) => {
@@ -2498,7 +2502,7 @@ def main(cmdline: [str]) -> long {
             let nrsrc = nr.src;
             let nrorigin = nr.origin;
             if (args.dump) {
-                dump_source(nrsrc, nrorigin);
+                dump_source(nrsrc, nrorigin, nr.std);
                 exit(0);
             };
             let toks = lexer.tokenize(nrsrc);

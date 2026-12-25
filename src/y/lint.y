@@ -1865,15 +1865,76 @@ def fx_byte_at(line: str, col: long) -> str {
 };
 
 // 1.9: `A == true` / `A != false` -> `A`, and the negated pair -> `!A`.
+// Same length as `s`, blanking string/char interiors, `/* ... */`, and `// ...`.
+def fx_blank_code(s: str) -> str {
+    let out = "";
+    let q = 0;
+    let blk = false;
+    let i = 0;
+    while (i < len(s)) {
+        let c = s[i];
+        if (blk) {
+            if (c == 42 && i + 1 < len(s) && s[i + 1] == 47) { out += "  "; i += 2; blk = false; }
+            else { out += " "; i++; };
+        } else if (q != 0) {
+            if (c == 92 && i + 1 < len(s)) { out += "  "; i += 2; }
+            else if (c == q) { q = 0; out += s[i:i + 1]; i++; }
+            else { out += " "; i++; };
+        } else if (c == 34 || c == 39) {
+            q = c;
+            out += s[i:i + 1];
+            i++;
+        } else if (c == 47 && i + 1 < len(s) && s[i + 1] == 47) {
+            while (i < len(s)) { out += " "; i++; };
+        } else if (c == 47 && i + 1 < len(s) && s[i + 1] == 42) {
+            out += "  ";
+            i += 2;
+            blk = true;
+        } else {
+            out += s[i:i + 1];
+            i++;
+        };
+    };
+    out
+};
+
 def fx_bool(line: str, op: str, lit: str, col: long) -> str {
-    let i = fx_find(line, op, col - 1);
+    let clean = fx_blank_code(line);
+    let i = col - 1;
+    if (i < 0 || i + len(op) > len(clean) || clean[i:i + len(op)] != op) {
+        i = -1;
+        let k = if (col > 1) { col - 1 } else { 0 };
+        while (k + len(op) <= len(clean)) {
+            if (clean[k:k + len(op)] == op) { i = k; break; };
+            k++;
+        };
+    };
     if (i < 0) { return line; };
-    let j = fx_ws(line, i + len(op));
-    if (j + len(lit) > len(line) || line[j:j + len(lit)] != lit) { return line; };
+    let j = fx_ws(clean, i + len(op));
+    if (j + len(lit) > len(clean) || clean[j:j + len(lit)] != lit) { return line; };
+    if (j + len(lit) < len(clean) && fx_ident(clean[j + len(lit)])) { return line; };
     let neg = (op == "!=") == (lit == "true");
-    let a = fx_strip(line[:i]);
-    let head = fx_indent(line);
-    if (neg) { head + "!" + a + line[j + len(lit):] } else { head + a + line[j + len(lit):] }
+    let end = i;
+    while (end > 0 && (clean[end - 1] == ' ' || clean[end - 1] == '\t')) { end--; };
+    let start = end;
+    let depth = 0;
+    while (start > 0) {
+        let ch = clean[start - 1];
+        if (ch == ')' || ch == ']' || ch == '}') { depth++; start--; }
+        else if (ch == '(' || ch == '[' || ch == '{') {
+            if (depth == 0) { break; };
+            depth--;
+            start--;
+        } else if (depth == 0 && (ch == '=' || ch == '>' || ch == '<' || ch == '!' || ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '%' || ch == '^' || ch == ',' || ch == ';' || ch == '?' || ch == ':' || ch == '&' || ch == '|' || ch == ' ' || ch == '\t')) {
+            break;
+        } else { start--; };
+    };
+    if (depth != 0) { return line; };
+    if (start > 0 && clean[start - 1] == '!') { return line; };
+    if (index_of(line[start:j + len(lit)], "/*") >= 0 || index_of(line[start:j + len(lit)], "*/") >= 0) { return line; };
+    let a = fx_strip(line[start:end]);
+    if (len(a) == 0 || a == "if" || a == "while" || a == "let" || a == "return") { return line; };
+    if (neg) { line[:start] + "!" + a + line[j + len(lit):] } else { line[:start] + a + line[j + len(lit):] }
 };
 
 // The `lo` of `let var = lo;`, or "".
@@ -2665,6 +2726,217 @@ def fx_block_lines(lines: [str], ln: long, col: long) -> [str] {
 
 // The next read of `name` at or after `from`: an occurrence that is not a
 // record field's label (`b:`) and not a field name (`x.b`).
+def fx_word_before(line: str, end_pos: long, word: str) -> bool {
+    let wl = len(word);
+    if (end_pos < wl - 1) { return false; };
+    let start = end_pos - wl + 1;
+    if (line[start:end_pos + 1] != word) { return false; };
+    start == 0 || !fx_ident(line[start - 1])
+};
+
+def fx_has_if_let(line: str) -> bool {
+    let p = fx_find(line, "if", 0);
+    while (p >= 0) {
+        let w = fx_ws(line, p + 2);
+        if (w + 3 <= len(line) && line[w:w + 3] == "let" && (w + 3 == len(line) || !fx_ident(line[w + 3]))) {
+            return true;
+        };
+        p = fx_find(line, "if", p + 2);
+    };
+    false
+};
+
+// True when `pos` sits inside a generic type-argument list `ident<...>`
+// (including compound/nested/qualified forms like `f<u8?>`, `id<[T]>`, `Box<(T, long)>`).
+def fx_in_type_args(line: str, pos: long) -> bool {
+    let j = pos - 1;
+    let d = 0;
+    let ad = 0;
+    while (j >= 0) {
+        let c = line[j];
+        if (c == 41 || c == 93 || c == 125) {
+            d++;
+        } else if (c == 40 || c == 91 || c == 123) {
+            if (d > 0) { d--; };
+        } else if (c == 62) {
+            let is_arrow = j > 0 && (line[j - 1] == 45 || line[j - 1] == 61);
+            let is_cmp = (j + 1 < len(line) && line[j + 1] == 61) || (j > 0 && line[j - 1] == 62);
+            if (!is_arrow && !is_cmp) { ad++; };
+        } else if (c == 60) {
+            let is_cmp = (j + 1 < len(line) && (line[j + 1] == 61 || line[j + 1] == 60)) || (j > 0 && line[j - 1] == 60);
+            if (!is_cmp) {
+                if (ad > 0) {
+                    ad--;
+                } else {
+                    let b = j - 1;
+                    while (b >= 0 && (line[b] == 32 || line[b] == 9)) { b--; };
+                    if (b < 0 || !fx_ident(line[b])) { return false; };
+                    // Verify matching `>` after `pos` with only type-like tokens inside
+                    let k = j + 1;
+                    let fd = 0;
+                    let fad = 1;
+                    while (k < len(line) && fad > 0) {
+                        let ck = line[k];
+                        if (ck == 40 || ck == 91 || ck == 123) { fd++; }
+                        else if (ck == 41 || ck == 93 || ck == 125) {
+                            if (fd == 0) { return false; };
+                            fd--;
+                        } else if (ck == 60) {
+                            if (k + 1 < len(line) && (line[k + 1] == 61 || line[k + 1] == 60)) { return false; };
+                            fad++;
+                        } else if (ck == 62) {
+                            let arr_k = k > 0 && (line[k - 1] == 45 || line[k - 1] == 61);
+                            if (!arr_k) {
+                                if (k + 1 < len(line) && line[k + 1] == 61) { return false; };
+                                fad--;
+                                if (fad == 0) { return k > pos; };
+                            };
+                        } else if (ck == 38 || ck == 43 || ck == 47 || ck == 37 || ck == 33) {
+                            return false;
+                        } else if (ck == 61 && !(k + 1 < len(line) && line[k + 1] == 62)) {
+                            return false;
+                        } else if (ck == 59 && fd == 0) {
+                            return false;
+                        };
+                        k++;
+                    };
+                    return false;
+                };
+            };
+        } else if (d == 0 && (c == 38 || c == 43 || c == 47 || c == 37 || c == 33 || c == 59)) {
+            return false;
+        } else if (d == 0 && c == 61 && !(j + 1 < len(line) && line[j + 1] == 62)) {
+            return false;
+        };
+        j--;
+    };
+    false
+};
+
+// End offset of a Y type expression starting at `start` (returns `start` if none).
+// Handles `readonly`, `*`, balanced `(...)`/`[...]`/`{...}`, qualified names,
+// `<...>` type arguments, `?`, `|` unions (not `||`), `noalloc`, and `->` function types.
+def fx_type_end(line: str, start: long, allow_paren: bool) -> long {
+    let n = len(line);
+    let p = fx_ws(line, start);
+    if (p >= n) { return start; };
+    while (p + 8 <= n && line[p:p + 8] == "readonly" && (p + 8 == n || !fx_ident(line[p + 8]))) {
+        p = fx_ws(line, p + 8);
+    };
+    while (p < n && line[p] == 42) {
+        p = fx_ws(line, p + 1);
+    };
+    if (p >= n) { return start; };
+    let c = line[p];
+    if ((allow_paren && c == 40) || c == 91 || c == 123) {
+        let d = 1;
+        p++;
+        while (p < n && d > 0) {
+            let ck = line[p];
+            if (ck == 40 || ck == 91 || ck == 123) { d++; }
+            else if (ck == 41 || ck == 93 || ck == 125) { d--; };
+            p++;
+        };
+        if (d != 0) { return n; };
+    } else if (fx_ident(c)) {
+        while (p < n && fx_ident(line[p])) { p++; };
+        while (p + 1 < n && line[p] == 46 && fx_ident(line[p + 1])) {
+            p++;
+            while (p < n && fx_ident(line[p])) { p++; };
+        };
+        let gp = fx_ws(line, p);
+        if (gp < n && line[gp] == 60 && !(gp + 1 < n && (line[gp + 1] == 61 || line[gp + 1] == 60))) {
+            let ad = 1;
+            let fd = 0;
+            let k = gp + 1;
+            let ok = true;
+            while (k < n && ad > 0) {
+                let ck = line[k];
+                if (ck == 40 || ck == 91 || ck == 123) { fd++; }
+                else if (ck == 41 || ck == 93 || ck == 125) {
+                    if (fd == 0) { ok = false; break; };
+                    fd--;
+                } else if (ck == 60) {
+                    if (k + 1 < n && (line[k + 1] == 61 || line[k + 1] == 60)) { ok = false; break; };
+                    ad++;
+                } else if (ck == 62) {
+                    let arr_k = k > 0 && (line[k - 1] == 45 || line[k - 1] == 61);
+                    if (!arr_k) {
+                        if (k + 1 < n && line[k + 1] == 61) { ok = false; break; };
+                        ad--;
+                    };
+                } else if (ck == 59 && fd == 0) {
+                    ok = false; break;
+                };
+                k++;
+            };
+            if (ok && ad == 0) { p = k; };
+        };
+    } else {
+        return start;
+    };
+    while (true) {
+        let q = fx_ws(line, p);
+        if (q < n && line[q] == 63) {
+            p = q + 1;
+            continue;
+        };
+        if (q < n && line[q] == 124 && !(q + 1 < n && line[q + 1] == 124)) {
+            let nxt = self(line, q + 1, true);
+            if (nxt > q + 1) { p = nxt; continue; };
+        };
+        let r = q;
+        if (r + 7 <= n && line[r:r + 7] == "noalloc" && (r + 7 == n || !fx_ident(line[r + 7]))) {
+            r = fx_ws(line, r + 7);
+        };
+        if (r + 1 < n && line[r] == 45 && line[r + 1] == 62) {
+            let nxt = self(line, r + 2, true);
+            if (nxt > r + 2) { p = nxt; continue; };
+        };
+        break;
+    };
+    p
+};
+
+// True when `pos` sits inside a type after `as`, `to`, `is`, `->`, `new`, or `type(`
+// (including `as { x: T }`, `as (long, T)`, `as [(long, T)]`, `new R()`, `new Box<long>()`).
+def fx_in_cast_type(line: str, pos: long) -> bool {
+    let i = 0;
+    while (i < pos) {
+        let c = line[i];
+        if (c == 45 && i + 1 < pos && line[i + 1] == 62) {
+            let ts = fx_ws(line, i + 2);
+            let te = fx_type_end(line, ts, true);
+            if (pos >= ts && pos < te) { return true; };
+            i += 2;
+            continue;
+        };
+        if (fx_ident(c)) {
+            let j = i + 1;
+            while (j < len(line) && fx_ident(line[j])) { j++; };
+            let after_dot = i > 0 && line[i - 1] == 46;
+            if (!after_dot && j <= pos) {
+                let w = line[i:j];
+                if (w == "as" || w == "to" || w == "is" || w == "new") {
+                    let ts = fx_ws(line, j);
+                    let te = fx_type_end(line, ts, w != "new");
+                    if (pos >= ts && pos < te) { return true; };
+                } else if (w == "type") {
+                    let op = fx_ws(line, j);
+                    if (op < pos && line[op] == 40) {
+                        let te = fx_type_end(line, op, true);
+                        if (pos > op && pos < te) { return true; };
+                    };
+                };
+            };
+            i = j;
+            continue;
+        };
+        i++;
+    };
+    false
+};
+
 def fx_find_read(line: str, name: str, from: long) -> long {
     let i = fx_find(line, name, from);
     while (i >= 0) {
@@ -2673,9 +2945,13 @@ def fx_find_read(line: str, name: str, from: long) -> long {
         // `x.b` is a field; `0..b` is a range, whose second dot is no field
         let isfield = p >= 0 && line[p] == 46 && !(p > 0 && line[p - 1] == 46);
         let after = fx_ws(line, i + len(name));
-        // a record field's label (`{ b: v }`, `, b: v`), not a slice bound
-        // (`a[b:]`) and not a plain value
-        if (!isfield && !(after < len(line) && line[after] == 58 && p >= 0 && (line[p] == 123 || line[p] == 44))) { return i; };
+        // a record field or named-arg label (`{ b: v }`, `, b: v`, `(b: v)`),
+        // a lambda/match binder (`b =>`), or a type/cast/generic-arg position
+        let islabel = after < len(line) && line[after] == 58 && p >= 0 && (line[p] == 123 || line[p] == 44 || line[p] == 40);
+        let isarrow = after + 1 < len(line) && line[after] == 61 && line[after + 1] == 62;
+        let iscast = fx_in_cast_type(line, i);
+        let isgen = fx_in_type_args(line, i);
+        if (!isfield && !islabel && !isarrow && !iscast && !isgen) { return i; };
         i = fx_find(line, name, i + len(name));
     };
     -1
@@ -2702,24 +2978,63 @@ def fx_inline(x: str, ln: long, lines: [str]) -> [str] {
     let dline = lines[ln - 1];
     // `if let some(b) = E` binds like a `let` but is not one, and there is
     // no binding line to drop
-    if (index_of(fx_nocomment(dline), "if let") >= 0) { return lines; };
-    let q = fx_find(dline, "let", 0);
-    if (q < 0) { return lines; };
-    let xi = fx_find(dline, x, q);
-    if (xi < 0) { return lines; };
-    let e = fx_ws(dline, xi + len(x));
-    if (e >= len(dline) || dline[e] != 61) { return lines; };
+    let dclean = fx_blank_code(dline);
+    if (fx_has_if_let(dclean)) { return lines; };
+    if (index_of(dline, "/*") >= 0 || index_of(dline, "*/") >= 0 || index_of(dline, "\"\"\"") >= 0 || index_of(dline, "f\"") >= 0) { return lines; };
+    let q = fx_find(dclean, "let", 0);
+    if (q < 0 || fx_strip(dclean[:q]) != "") { return lines; };
+    let xi = fx_find(dclean, x, q + 3);
+    if (xi < 0 || fx_strip(dclean[q + 3:xi]) != "") { return lines; };
+    let e = fx_ws(dclean, xi + len(x));
+    if (e >= len(dclean) || dclean[e] != 61) { return lines; };
     let rest = dline[e + 1:];
-    let sc = index_of(fx_blank_strings(rest), ";");
-    if (sc < 0) { return lines; };
+    let clean = dclean[e + 1:];
+    let sc = -1;
+    let depth = 0;
+    for k in 0..len(clean) {
+        let ch = clean[k];
+        if (ch == 40 || ch == 91 || ch == 123) { depth++; }
+        else if (ch == 41 || ch == 93 || ch == 125) {
+            if (depth == 0) { return lines; };
+            depth--;
+        } else if (ch == 59 && depth == 0) {
+            sc = k;
+            break;
+        };
+    };
+    if (sc < 0 || depth != 0 || fx_strip(clean[sc + 1:]) != "") { return lines; };
     let expr = fx_strip(rest[:sc]);
     if (expr == "") { return lines; };
     let nl = ln + 1;
-    while (nl <= len(lines) && fx_strip(fx_nocomment(lines[nl - 1])) == "") { nl = nl + 1; };
+    while (nl <= len(lines) && fx_strip(fx_blank_code(lines[nl - 1])) == "") {
+        if (index_of(lines[nl - 1], "/*") >= 0 || index_of(lines[nl - 1], "*/") >= 0) { return lines; };
+        nl = nl + 1;
+    };
     if (nl > len(lines)) { return lines; };
     let rline = lines[nl - 1];
-    let ri = fx_find_read(fx_blank_strings(fx_nocomment(rline)), x, 0);
+    if (index_of(rline, "/*") >= 0 || index_of(rline, "*/") >= 0 || index_of(rline, "\"\"\"") >= 0 || index_of(rline, "f\"") >= 0) { return lines; };
+    let rclean = fx_blank_code(rline);
+    // Do not inline into multi-statement lines or lines with pattern bindings, lambdas, match arms, loops, or declarations
+    let semi_r = index_of(rclean, ";");
+    if (semi_r >= 0 && fx_strip(rclean[semi_r + 1:]) != "") { return lines; };
+    if (index_of(rclean, "=>") >= 0 || fx_find(rclean, "match", 0) >= 0 || fx_find(rclean, "for", 0) >= 0 || fx_find(rclean, "foreach", 0) >= 0 || fx_find(rclean, "def", 0) >= 0 || fx_find(rclean, "type", 0) >= 0 || fx_has_if_let(rclean)) { return lines; };
+    if (fx_find(rclean, "let", 0) >= 0 || fx_find(rclean, "const", 0) >= 0) {
+        let lq = fx_find(rclean, "let", 0);
+        if (lq >= 0) {
+            let lw = fx_ws(rclean, lq + 3);
+            if (lw < len(rclean) && (rclean[lw] == 40 || rclean[lw] == 123 || fx_find(rclean, "some", lw) == lw)) { return lines; };
+            if (fx_find(rclean, "else", lq + 3) >= 0) { return lines; };
+        };
+    };
+    let rstart = 0;
+    let eqp = index_of(rclean, "=");
+    if ((fx_find(rclean, "let", 0) >= 0 || fx_find(rclean, "const", 0) >= 0) && eqp >= 0) {
+        rstart = eqp + 1;
+    };
+    let ri = fx_find_read(rclean, x, rstart);
     if (ri < 0) { return lines; };
+    // Reject if `x` appears again as a read on the same line
+    if (fx_find_read(rclean, x, ri + len(x)) >= 0) { return lines; };
     let ins = expr;
     if (!fx_simple(expr)) { ins = "(" + expr + ")"; };
     lines[nl - 1] = rline[:ri] + ins + rline[ri + len(x):];
@@ -3381,8 +3696,11 @@ def lint_func(st: LintSt, node: Func) -> void {
     // A `-> void` def's body value is dropped, so its tail's calls are
     // statements there: this is what a second --warnings=fix pass voids.
     let wt = st.tailflow;
+    let wv = st.voidfn;
     st.tailflow = true;
+    st.voidfn = node.ret.k == K.tvoid;
     lint_stmts(st, body.stmts, !st.voidfn, false);
+    st.voidfn = wv;
     st.tailflow = wt;
 };
 
@@ -3844,7 +4162,7 @@ def lint_report(st: LintSt, t: LintTy) -> long {
             told += false;
         };
         occ_id += id;
-        if (o.alias != "") {
+        if (o.alias != "" && !o.alias.starts_with("$")) {
             if (alias_of[id] == "") {
                 alias_of[id] = o.alias;
             } else if (alias_of[id] != o.alias) {
@@ -3878,11 +4196,17 @@ def lint_report(st: LintSt, t: LintTy) -> long {
             o.rep = true;
         } else if (o.decl) {
         } else if (alias_of[id] != "") {
-            lint_warn(st, "the type " + types.tstr(o.typ) + " is already declared as '" + alias_of[id] + "'; use the alias", o.line, o.col);
+            let ts = types.tstr(o.typ);
+            if (index_of(ts, "$arg") < 0) {
+                lint_warn(st, "the type " + ts + " is already declared as '" + alias_of[id] + "'; use the alias", o.line, o.col);
+            };
             o.rep = true;
         } else if (counts[id] >= 2) {
             if (!told[id]) {
-                lint_warn(st, "the type " + types.tstr(o.typ) + " is written out " + counts[id] as str + " times; name it with `type`", o.line, o.col);
+                let ts = types.tstr(o.typ);
+                if (index_of(ts, "$arg") < 0) {
+                    lint_warn(st, "the type " + ts + " is written out " + counts[id] as str + " times; name it with `type`", o.line, o.col);
+                };
                 told[id] = true;
             };
             o.rep = true;

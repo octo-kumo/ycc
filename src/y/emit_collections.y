@@ -347,7 +347,7 @@ def gen_cat_conv(st: EmitSt, node: Bin, lt: Type) -> EmitSt {
     let cl = node.col;
     let r = next_uid(st);
     st = r.st;
-    let t1 = "y_t" + r.uid as str;
+    let t1 = "$mt" + r.uid as str;
     let noelems: [Node] = [];
     let da: Decl = { eid: 0, k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "l", v: node.l, line: ln, col: cl, nline: ln, ncol: cl };
     let db: Decl = { eid: 0, k: K.decl, kind: "let", typ: normtype({ k: K.tnone }), name: t1 + "r", v: node.r, line: ln, col: cl, nline: ln, ncol: cl };
@@ -1129,7 +1129,7 @@ def gen_map_get(st: EmitSt, node: Index, mode: str) -> EmitSt {
     let cl = node.col;
     let r = next_uid(st);
     st = r.st;
-    let t = "y_t" + r.uid as str;
+    let t = "$mt" + r.uid as str;
     let m: Node = n_id(t + "m", ln, cl);
     let i: Node = n_id(t + "i", ln, cl);
     let n: Node = n_id(t + "n", ln, cl);
@@ -1193,7 +1193,7 @@ def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
     let cl = node.col;
     let r = next_uid(st);
     st = r.st;
-    let t = "y_t" + r.uid as str;
+    let t = "$mt" + r.uid as str;
     let m: Node = n_id(t + "m", ln, cl);
     let k: Node = n_id(t + "k", ln, cl);
     let i: Node = n_id(t + "i", ln, cl);
@@ -1602,7 +1602,7 @@ def set_add_ast(t: str, s: Node, kval: Node, et: Type, hashed: bool, ret_bool: b
         do_cmp += set_compact_block(t + "g", s, et, ln, cl);
         miss += n_if(
             n_bin("&&", n_bin(">", n_call1("len", dd, ln, cl), n_num("0", ln, cl), ln, cl),
-                n_bin(">", n_bin("*", n_call1("len", ks, ln, cl), n_num("2", ln, cl), ln, cl), n_call1("len", zi, ln, cl), ln, cl), ln, cl),
+                n_bin(">", n_bin("*", n_bin("+", n_call1("len", ks, ln, cl), n_num("1", ln, cl), ln, cl), n_num("2", ln, cl), ln, cl), n_call1("len", zi, ln, cl), ln, cl), ln, cl),
             block_of(do_cmp, ln, cl), zero_blk(ln, cl), ln, cl);
     };
     miss += n_call2("push", ks, k, ln, cl);

@@ -115,6 +115,7 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     fi
 };
 
+let life_unboxed: {long => bool} = {};
 def life_lambda(node: Node) -> str { "$life$" + node.eid as str };
 
 def life_callback(st: LifeSt, arg: Node, at: Node, repeated: bool) -> void {
@@ -124,9 +125,13 @@ def life_callback(st: LifeSt, arg: Node, at: Node, repeated: bool) -> void {
     let ct = life_type(st, arg);
     let noalloc_cb = ct.k == K.tfunc && ((ct as TFunc).eff & parser.P_NOALLOC) != 0;
     let is_direct = arg.k == K.func || (arg.k == K.id && types.bind_kind(name) == "func");
-    let raw = if (!noalloc_cb && !is_direct) { L_RAW_ALLOC } else { 0 };
-    life_use(st, at, name, (if (len(name) == 0) { L_UNKNOWN } else { 0 }) | raw, "this callback");
-    if (noalloc_cb) { st.uses[len(st.uses) - 1].noalloc = true; };
+    if (noalloc_cb) {
+        life_use(st, at, "", 0, "this callback");
+        st.uses[len(st.uses) - 1].noalloc = true;
+    } else {
+        let raw = if (!is_direct) { L_RAW_ALLOC } else { 0 };
+        life_use(st, at, name, (if (len(name) == 0) { L_UNKNOWN } else { 0 }) | raw, "this callback");
+    };
     st.loops = old;
 };
 
@@ -178,7 +183,7 @@ def life_walk(st: LifeSt, node: Node) -> void {
         } else {
             // A typed reference to a statically chosen function has that
             // function's effects until the binding can be written through.
-            if d.typ.k == K.tfunc && d.v.k == K.id {
+            if (d.typ.k == K.tfunc || life_type(st, d.v).k == K.tfunc) && d.v.k == K.id {
                 let target = (d.v as Leaf).v;
                 if types.bind_kind(target) == "func" { st.aliases[d.name] = target }
             }
@@ -190,8 +195,23 @@ def life_walk(st: LifeSt, node: Node) -> void {
         life_fn(st, f, life_lambda(node));
         st.values += life_lambda(node);
         life_alloc(st, node, "this closure");
+    } else if (k == K.block) {
+        let b = node as Block;
+        let bt = life_type(st, node);
+        let n = len(b.stmts);
+        for i in 0..n {
+            let s = b.stmts[i];
+            if ((i + 1 < n || bt.k == K.tvoid) && s.k == K.call && s.eid != 0) {
+                life_unboxed[s.eid] = true;
+            };
+            self(st, s);
+        };
     } else if (k == K.call) {
         let c = node as Call;
+        if (c.callee.k == K.id && len(c.args) == 1 && c.args[0].k == K.call && c.args[0].eid != 0) {
+            let cn = (c.callee as Leaf).v;
+            if (cn == "unwrap" || cn == "is_some") { life_unboxed[c.args[0].eid] = true; };
+        };
         life_call(st, c);
     } else if k == K.ret && st.loops > 0 && escape.no_jump((node as Wrap).e) {
         // A return expression runs at most once per invocation. Loops in
@@ -297,7 +317,25 @@ def life_call(st: LifeSt, c: Call) -> void {
     if (len(name) > 0) {
         st.calls += { name: if (name == "self") { st.fns[st.cur].name } else { name }, args: c.args };
     };
-    if (len(c.order) == 0) { life_list(st, c.args); }
+    let direct_cb = false;
+    if (callee.k == K.dot && len(c.args) > 0) {
+        let dd = callee as Dot;
+        let dt = life_type(st, dd.obj);
+        if ((dt.k == K.tarr || dt.k == K.tarrfix) && dd.key in ["foreach", "all", "some", "reduce", "map", "filter", "find", "sort", "sorted"]) {
+            let a0 = c.args[0];
+            if (a0.k == K.func || (a0.k == K.id && life_type(st, a0).k == K.tfunc)) { direct_cb = true; };
+        };
+    };
+    if (direct_cb) {
+        let a0 = c.args[0];
+        if (a0.k == K.func) {
+            life_fn(st, a0 as Func, life_lambda(a0));
+            st.values += life_lambda(a0);
+        } else if (a0.k == K.id) {
+            st.values += (a0 as Leaf).v;
+        };
+        for ai in 1..len(c.args) { life_walk(st, c.args[ai]); };
+    } else if (len(c.order) == 0) { life_list(st, c.args); }
     else { foreach (slot in c.order) { life_walk(st, c.args[slot]); }; };
     if name.starts_with("str$") {
         if name == "str$dup" { life_alloc(st, c, "this borrowed string's copy") }
@@ -314,11 +352,12 @@ def life_call(st: LifeSt, c: Call) -> void {
                 life_alloc(st, c, "the string method '" + d.key + "'");
             };
         } else if (t.k == K.tarr || t.k == K.tarrfix) {
-            let in_place = d.key in ["pop", "shift", "deq", "peek", "remove", "index", "foreach", "all", "some", "reduce", "sort"];
+            let unboxed_opt = (d.key in ["pop", "shift", "deq", "peek"]) && c.eid != 0 && (c.eid in life_unboxed);
+            let in_place = unboxed_opt || (d.key in ["remove", "index", "foreach", "all", "some", "reduce", "sort"]);
             let grows = d.key in ["push", "enq", "unshift", "insert"];
             if (grows) { life_raw_alloc(st, c, "the array method '" + d.key + "'"); }
             else if (!in_place) { life_alloc(st, c, "the array method '" + d.key + "'"); }
-            else if (d.key != "pop" && d.key != "shift" && d.key != "deq" && d.key != "peek" && d.key != "remove") {
+            else if (!unboxed_opt && !(d.key in ["remove", "foreach", "all", "some", "reduce", "index"])) {
                 if (len(life_owned) == 0 || !(c.eid in life_owned)) { life_use(st, c, "", L_ALLOC, "the array method '" + d.key + "'"); };
             };
             if (d.key == "remove" && len(c.args) == 2) { life_alloc(st, c, "this removed array"); };
@@ -331,12 +370,31 @@ def life_call(st: LifeSt, c: Call) -> void {
                     if (d.key == "sort" || d.key == "sorted") { actual = [elem, elem]; };
                     if (d.key == "reduce" && len(c.args) > 1) { actual = [life_type(st, c.args[1]), elem]; };
                     life_callback_args(st, a, actual, c);
+                    if (d.key == "reduce") {
+                        let ft = life_type(st, a);
+                        if (a.k == K.func) {
+                            let f = a as Func;
+                            ft = { k: K.tfunc, args: f.ptypes, ret: f.ret, eff: f.eff };
+                        };
+                        if (ft.k == K.tfunc && types.alloc_conversion((ft as TFunc).ret, life_type(st, c), false)) {
+                            let old = st.loops;
+                            st.loops = old + 1;
+                            life_alloc(st, c, "this reduce accumulator's conversion");
+                            st.loops = old;
+                        };
+                    };
                 };
+            };
+        } else if (t.k == K.tmap || t.k == K.tset) {
+            if (d.key in ["len", "is_empty", "has", "clear"]) {
+                // In-place or read-only map/set methods allocate nothing.
+            } else {
+                life_alloc(st, c, "the map method '" + d.key + "'");
             };
         } else {
             let ct = life_type(st, callee);
             let ok = ct.k == K.tfunc && ((ct as TFunc).eff & parser.P_NOALLOC) != 0;
-            life_use(st, c, "", if (ok) { L_UNKNOWN } else { L_UNKNOWN | L_RAW_ALLOC }, "this call through a function value");
+            life_use(st, c, "", if (ok) { 0 } else { L_UNKNOWN | L_RAW_ALLOC }, "this call through a function value");
             if (ok) { st.uses[len(st.uses) - 1].noalloc = true; };
         };
     } else if (callee.k == K.func) {
@@ -346,7 +404,7 @@ def life_call(st: LifeSt, c: Call) -> void {
         life_walk(st, callee);
         let ct = life_type(st, callee);
         let ok = ct.k == K.tfunc && ((ct as TFunc).eff & parser.P_NOALLOC) != 0;
-        life_use(st, c, "", if (ok) { L_UNKNOWN } else { L_UNKNOWN | L_RAW_ALLOC }, "this call through a function value");
+        life_use(st, c, "", if (ok) { 0 } else { L_UNKNOWN | L_RAW_ALLOC }, "this call through a function value");
         if (ok) { st.uses[len(st.uses) - 1].noalloc = true; };
     } else if (name == "self") {
         life_use(st, c, st.fns[st.cur].name, 0, "this recursive call");
@@ -377,7 +435,14 @@ def life_call(st: LifeSt, c: Call) -> void {
                     life_alloc(st, c, "this value's formatting");
                 };
             };
-        } else if (life_ref(life_type(st, c)) && name != "unwrap" && name != "opt$val" && name != "argv" && name != "ptr_from") {
+        } else if (name == "opt$val") {
+            if (len(c.args) > 0) {
+                let at = life_type(st, c.args[0]);
+                if (at.k != K.topt && at.k != K.tvoid) {
+                    life_alloc(st, c, "this optional chain");
+                };
+            };
+        } else if (life_ref(life_type(st, c)) && name != "unwrap" && name != "argv" && name != "ptr_from") {
             life_alloc(st, c, "the call to '" + name + "'");
         };
     } else if (types.bind_kind(name) != "func") {
@@ -386,7 +451,7 @@ def life_call(st: LifeSt, c: Call) -> void {
         let ct = life_type(st, callee);
         let ok = ct.k == K.tfunc && ((ct as TFunc).eff & parser.P_NOALLOC) != 0;
         if (ok) {
-            life_use(st, c, name, 0, "the call to '" + life_disp(name) + "'");
+            life_use(st, c, "", 0, "the call to '" + life_disp(name) + "'");
             st.uses[len(st.uses) - 1].noalloc = true;
         } else {
             life_use(st, c, name, L_RAW_ALLOC, "the call to '" + life_disp(name) + "'");

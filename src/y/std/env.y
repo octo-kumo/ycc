@@ -23,16 +23,30 @@ def chdir(dir: str) -> io.Error? {
 
 // Windows supplies a UTF-8 environment block; Linux exposes the initial
 // environment via /proc. Scratch storage belongs to the caller, not a global.
+def try_environ(cap: long) -> str? {
+    let dyn = io.buffer(cap);
+    let m = os_call("y_os_environ", &dyn[0], cap);
+    if (m > 0) { some(from_bytes(dyn[:m])) } else { none }
+};
+
 def block() -> str? {
-    if (os_call("y_os_environ", 0, 0) != -2) {
-        return match fs.read_text("/proc/self/environ") {
-            { value: t } => some(t),
-            { error: _ } => none
-        };
-    };
     let buf: [byte; 98400] = [0; 98400];
     let n = os_call("y_os_environ", &buf[0], len(buf));
-    if (n > 0) { some(from_bytes(buf[:n])) } else { none }
+    if (n >= 0) { return if (n > 0) { some(from_bytes(buf[:n])) } else { none }; };
+    if (n == -3 || n == -2) {
+        match fs.read_text("/proc/self/environ") {
+            { value: t } => { return some(t); },
+            { error: _ } => {}
+        };
+        if let some(t) = try_environ(262144) { return some(t); };
+        if let some(t) = try_environ(1048576) { return some(t); };
+        if let some(t) = try_environ(4194304) { return some(t); };
+        return try_environ(16777216);
+    };
+    match fs.read_text("/proc/self/environ") {
+        { value: t } => some(t),
+        { error: _ } => none
+    }
 };
 
 /** Snapshot of the environment as NAME=value entries. */

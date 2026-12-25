@@ -322,7 +322,7 @@ def fstr_expr_end(src: str, lo: long) -> long {
         } else if (depth > 0) {
             if (c == ')' || c == ']' || c == '}') { depth--; }
             i = i + 1;
-        } else if (c == '?' && i + 1 < n && src[i + 1] == 46) {
+        } else if (c == '?' && i + 1 < n && (src[i + 1] == 46 || src[i + 1] == 63)) {
             // `?.` (option propagation) is one token and opens no ternary,
             // so a format spec's `:` after it is the spec's own -- without
             // this, `f"{o?.p:x}"` reads as the ternary `o ? .p : x`.

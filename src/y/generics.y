@@ -410,9 +410,1398 @@ def gen_operator(ts: [Tok], op: str, l: Type, r: Type) -> Type {
     { k: K.tnone }
 }
 
+def gen_unfold_type(st: GenState, ts: [Tok], t: Type) -> Type {
+    let cur = t;
+    for _ in 0..64 {
+        let u = gen_unfold_alias(st, cur);
+        if (u.k != K.tname) { return u; };
+        let nm = (u as TName).name;
+        let stepped = false;
+        for i in 1..len(ts) - 2 {
+            if (ts[i - 1].v == "type" && ts[i].t == K.id && ts[i].v == nm && is_op(ts, i + 1, "=")) {
+                if (i + 2 < len(ts) && ts[i + 2].v == "distinct") { return u; };
+                let parsed = parse_type_full(ts, i + 2);
+                if (parsed.node.k == K.tdistinct) { return u; };
+                cur = parsed.node;
+                stepped = true;
+                break;
+            };
+        };
+        if (!stepped) {
+            for job in st.jobs {
+                if (job.name == nm && job.decl.kind == "type") {
+                    let jbody = job.decl.body;
+                    let eq = 0;
+                    while (eq < len(jbody) && !is_op(jbody, eq, "=")) { eq++; };
+                    if (eq + 1 < len(jbody)) {
+                        if (jbody[eq + 1].v == "distinct") { return u; };
+                        let saved_b = gen_bindings;
+                        gen_bindings = job.args;
+                        let parsed = parse_type_full(jbody, eq + 1);
+                        gen_bindings = saved_b;
+                        if (parsed.node.k == K.tdistinct) { return u; };
+                        if (type_err(parsed.node).k != K.err) {
+                            cur = parsed.node;
+                            stepped = true;
+                        };
+                    };
+                    break;
+                };
+            };
+        };
+        if (!stepped) { return u; };
+    };
+    cur
+};
+
+def gen_unwrap_ro(st: GenState, ts: [Tok], t: Type) -> Type {
+    let cur = t;
+    for _ in 0..16 {
+        cur = gen_unfold_type(st, ts, cur);
+        if (cur.k == K.treadonly) { cur = (cur as TOf).of; }
+        else { break; };
+    };
+    cur
+};
+
+def gen_mentions_param(st: GenState, ts: [Tok], t: Type, params: [str], depth: long) -> bool {
+    if (depth > 16 || t.k == K.tnone || t.k == K.err) { return false; };
+    if (t.k == K.tname) {
+        let nm = (t as TName).name;
+        if (gen_param_index(params, nm) >= 0) { return true; };
+        let u = gen_unfold_type(st, ts, t);
+        if (u.k != K.tname) { return self(st, ts, u, params, depth + 1); };
+        return false;
+    };
+    if (t.k == K.topt || t.k == K.tarr || t.k == K.tset || t.k == K.treadonly) {
+        return self(st, ts, (t as TOf).of, params, depth + 1);
+    };
+    if (t.k == K.tarrfix) { return self(st, ts, (t as TFix).of, params, depth + 1); };
+    if (t.k == K.tmap) {
+        let mp = t as TMap;
+        return self(st, ts, mp.key, params, depth + 1) || self(st, ts, mp.of, params, depth + 1);
+    };
+    if (t.k == K.tptr) { return self(st, ts, (t as TPtr).to, params, depth + 1); };
+    if (t.k == K.trec) {
+        for f in (t as TRec).fields {
+            if (self(st, ts, f.typ, params, depth + 1)) { return true; };
+        };
+        return false;
+    };
+    if (t.k == K.tunion) {
+        for ut in (t as TList).ts {
+            if (self(st, ts, ut, params, depth + 1)) { return true; };
+        };
+        return false;
+    };
+    if (t.k == K.tfunc) {
+        let fn = t as TFunc;
+        for at in fn.args {
+            if (self(st, ts, at, params, depth + 1)) { return true; };
+        };
+        return self(st, ts, fn.ret, params, depth + 1);
+    };
+    false
+};
+
+def gen_is_int_lit(n: Node) -> bool {
+    n.k == K.num || (n.k == K.un && (n as Un).op == "-" && (n as Un).e.k == K.num)
+};
+
+def gen_pat_end(ts: [Tok], lo: long, hi: long) -> long {
+    let d = 0;
+    for k in lo..hi {
+        if (is_punct(ts, k, "(") || is_punct(ts, k, "[") || is_punct(ts, k, "{")) { d++; }
+        else if (is_punct(ts, k, ")") || is_punct(ts, k, "]") || is_punct(ts, k, "}")) { if (d > 0) { d--; }; }
+        else if (d == 0 && ts[k].v == "if") { return k; };
+    };
+    hi
+};
+
+def gen_pat_binds(ts: [Tok], lo: long, hi: long, name: str) -> bool {
+    let end = gen_pat_end(ts, lo, hi);
+    for k in lo..end {
+        if (ts[k].t == K.id && ts[k].v == name) {
+            if (k > 0 && is_op(ts, k - 1, ".")) { continue; };
+            if (k + 1 < end && (is_punct(ts, k + 1, "(") || is_punct(ts, k + 1, ":"))) { continue; };
+            return true;
+        };
+    };
+    false
+};
+
+def gen_arrow_seen(ts: [Tok], arrow_pos: long, before: long) -> bool {
+    let p = arrow_pos + 1;
+    if (p > before) { return false; };
+    if (p < before && is_punct(ts, p, "{")) { return gen_close(ts, p + 1, before) >= before; };
+    let depth = 0;
+    for j in p..before {
+        if (is_punct(ts, j, "(") || is_punct(ts, j, "[") || is_punct(ts, j, "{")) { depth++; }
+        else if (is_punct(ts, j, ")") || is_punct(ts, j, "]") || is_punct(ts, j, "}")) {
+            if (depth == 0) { return false; };
+            depth--;
+        } else if (depth == 0 && (is_punct(ts, j, ";") || is_punct(ts, j, ","))) {
+            return false;
+        };
+    };
+    true
+};
+
+def gen_if_let_in_then(ts: [Tok], eq_pos: long, before: long) -> bool {
+    let p = eq_pos + 1;
+    let d = 0;
+    while (p < before) {
+        if (d == 0 && is_punct(ts, p, "{")) {
+            let cl = gen_close(ts, p + 1, before);
+            if (cl >= before) { return true; };
+            p = cl + 1;
+            // After the `then` block closes, `if let` binding is out of scope
+            if (p < len(ts) && ts[p].v == "else") { return false; };
+            return false;
+        };
+        if (is_punct(ts, p, "(") || is_punct(ts, p, "[") || is_punct(ts, p, "{")) { d++; }
+        else if (is_punct(ts, p, ")") || is_punct(ts, p, "]") || is_punct(ts, p, "}")) {
+            if (d == 0) { return false; };
+            d--;
+        } else if (d == 0 && is_punct(ts, p, ";")) {
+            return false;
+        };
+        p++;
+    };
+    false
+};
+
+def gen_after_init(ts: [Tok], eq_pos: long, before: long) -> bool {
+    let p = eq_pos + 1;
+    let d = 0;
+    while (p < before) {
+        if (d == 0 && is_punct(ts, p, ";")) { return true; };
+        if (d == 0 && p > eq_pos + 1 && ts[p].newline) {
+            let prev = ts[p - 1];
+            let cur = ts[p];
+            let prev_cont = prev.t == K.op || is_punct(ts, p - 1, ",") || is_punct(ts, p - 1, "(") || is_punct(ts, p - 1, "[") || is_punct(ts, p - 1, "{") || is_punct(ts, p - 1, ".");
+            let cur_cont = cur.t == K.op || is_punct(ts, p, ".") || is_punct(ts, p, "(") || is_punct(ts, p, "[") || is_punct(ts, p, ")") || is_punct(ts, p, "]") || is_punct(ts, p, "}") || cur.v == "else";
+            if (!prev_cont && !cur_cont) { return true; };
+        };
+        if (is_punct(ts, p, "(") || is_punct(ts, p, "[") || is_punct(ts, p, "{")) { d++; }
+        else if (is_punct(ts, p, ")") || is_punct(ts, p, "]") || is_punct(ts, p, "}")) {
+            if (d == 0) { return true; };
+            d--;
+        };
+        p++;
+    };
+    if (d == 0 && before > eq_pos + 1 && before < len(ts) && ts[before].newline) {
+        let prev = ts[before - 1];
+        let cur = ts[before];
+        let prev_cont = prev.t == K.op || is_punct(ts, before - 1, ",") || is_punct(ts, before - 1, "(") || is_punct(ts, before - 1, "[") || is_punct(ts, before - 1, "{") || is_punct(ts, before - 1, ".");
+        let cur_cont = cur.t == K.op || is_punct(ts, before, ".") || is_punct(ts, before, "(") || is_punct(ts, before, "[") || is_punct(ts, before, ")") || is_punct(ts, before, "]") || is_punct(ts, before, "}") || cur.v == "else";
+        if (!prev_cont && !cur_cont) { return true; };
+    };
+    false
+};
+
+def gen_decl_eq_pos(ts: [Tok], name_pos: long, before: long) -> long {
+    let p = name_pos + 1;
+    if (p < before && is_op(ts, p, "=")) { return p; };
+    if (p < before && is_punct(ts, p, ":")) {
+        let tr = parse_type_full(ts, p + 1);
+        if (tr.pos < before && is_op(ts, tr.pos, "=")) { return tr.pos; };
+    };
+    -1
+};
+
+def gen_is_toplevel(ts: [Tok], pos: long) -> bool {
+    let f = import_file(ts[pos].line);
+    let d = 0;
+    for k in 0..pos {
+        if (import_file(ts[k].line) != f) { continue; };
+        if (is_punct(ts, k, "{")) { d++; }
+        else if (is_punct(ts, k, "}") && d > 0) { d--; };
+    };
+    d == 0
+};
+
+def gen_is_bound(st: GenState, ts: [Tok], before: long, name: str, arg_line: long) -> bool {
+    gen_is_bound_after(st, ts, before, name, arg_line, 0)
+};
+
+def gen_is_bound_after(st: GenState, ts: [Tok], before: long, name: str, arg_line: long, after_line: long) -> bool {
+    for local in st.locals { if (name == local.name) { return true; }; };
+    let braces = 0;
+    let i = before - 1;
+    while (i > 0) {
+        if (is_punct(ts, i, "}")) { braces++; }
+        else if (is_punct(ts, i, "{") && braces > 0) { braces--; }
+        else if (braces == 0 && import_file(ts[i].line) == import_file(arg_line)) {
+            if (ts[i].t == K.id && ts[i].v == name) {
+                let decl = ts[i - 1].v == "let" || ts[i - 1].v == "const";
+                if (is_punct(ts, i + 1, ":") && ((ts[i - 1].v == "(" || ts[i - 1].v == ",") && gen_param_seen(ts, i, before))) { return true; };
+                if (decl && (after_line == 0 || ts[i].line > after_line || arg_line < after_line || !gen_is_toplevel(ts, i)) && (is_punct(ts, i + 1, ":") || is_op(ts, i + 1, "="))) {
+                    let eq = gen_decl_eq_pos(ts, i, before);
+                    if (eq < 0 || gen_after_init(ts, eq, before)) { return true; };
+                };
+                let is_loop = (ts[i - 1].v == "for" || (ts[i - 1].v == "(" && i >= 2 && ts[i - 2].v == "foreach")) && i + 2 < len(ts) && ts[i + 1].v == "in";
+                if (is_loop) { return true; };
+                if (ts[i - 1].v == "," && i >= 3 && ts[i - 3].v == "for" && i + 2 < len(ts) && ts[i + 1].v == "in") { return true; };
+            } else if (is_op(ts, i, "=")) {
+                // Check `let <pattern> = ...` / `if let <pattern> = ...` / `while let <pattern> = ...` / `const <pattern> = ...`
+                let k = i - 1;
+                let d = 0;
+                while (k >= 0) {
+                    if (is_punct(ts, k, ")") || is_punct(ts, k, "}") || is_punct(ts, k, "]")) { d++; }
+                    else if (is_punct(ts, k, "(") || is_punct(ts, k, "{") || is_punct(ts, k, "[")) {
+                        if (d == 0) { break; };
+                        d--;
+                    } else if (d == 0 && (ts[k].v == "let" || ts[k].v == "const")) {
+                        if ((after_line == 0 || ts[k].line > after_line || arg_line < after_line || !gen_is_toplevel(ts, k)) && gen_pat_binds(ts, k + 1, i, name)) {
+                            let is_if_let = k > 0 && ts[k].v == "let" && (ts[k - 1].v == "if" || ts[k - 1].v == "while");
+                            if (is_if_let) {
+                                if (gen_if_let_in_then(ts, i, before)) { return true; };
+                            } else {
+                                if (gen_after_init(ts, i, before)) { return true; };
+                            };
+                        };
+                        break;
+                    } else if (d == 0 && (is_punct(ts, k, ";") || is_op(ts, k, "=") || is_op(ts, k, "=>"))) {
+                        break;
+                    };
+                    k--;
+                };
+            } else if (ts[i].v == "if") {
+                // Match arm guard `<pat> if <guard> => ...` when `before` lies in `<guard>`
+                let fwd = before;
+                let fd = 0;
+                let in_guard = false;
+                while (fwd < len(ts)) {
+                    if (is_punct(ts, fwd, "(") || is_punct(ts, fwd, "[") || is_punct(ts, fwd, "{")) { fd++; }
+                    else if (is_punct(ts, fwd, ")") || is_punct(ts, fwd, "]") || is_punct(ts, fwd, "}")) {
+                        if (fd == 0) { break; };
+                        fd--;
+                    } else if (fd == 0 && is_op(ts, fwd, "=>")) { in_guard = true; break; }
+                    else if (fd == 0 && (is_punct(ts, fwd, ";") || is_punct(ts, fwd, ","))) { break; };
+                    fwd++;
+                };
+                if (in_guard) {
+                    let k = i - 1;
+                    let d = 0;
+                    while (k >= 0) {
+                        if (is_punct(ts, k, ")") || is_punct(ts, k, "}") || is_punct(ts, k, "]")) { d++; }
+                        else if (is_punct(ts, k, "(") || is_punct(ts, k, "{") || is_punct(ts, k, "[")) {
+                            if (d == 0) { break; };
+                            d--;
+                        } else if (d == 0 && (is_punct(ts, k, ",") || is_punct(ts, k, ";") || is_op(ts, k, "=>"))) {
+                            break;
+                        };
+                        k--;
+                    };
+                    if (gen_pat_binds(ts, k + 1, i, name)) { return true; };
+                };
+            } else if (is_op(ts, i, "=>") && gen_arrow_seen(ts, i, before)) {
+                // Check match arm `<pattern> => ...` or unannotated lambda `name => ...`
+                let k = i - 1;
+                let d = 0;
+                while (k >= 0) {
+                    if (is_punct(ts, k, ")") || is_punct(ts, k, "}") || is_punct(ts, k, "]")) { d++; }
+                    else if (is_punct(ts, k, "(") || is_punct(ts, k, "{") || is_punct(ts, k, "[")) {
+                        if (d == 0) { break; };
+                        d--;
+                    } else if (d == 0 && (is_punct(ts, k, ",") || is_punct(ts, k, ";") || is_punct(ts, k, ":") || is_op(ts, k, "=") || is_op(ts, k, "=>"))) {
+                        break;
+                    };
+                    k--;
+                };
+                if (gen_pat_binds(ts, k + 1, i, name)) { return true; };
+            };
+        };
+        i--;
+    };
+    false
+};
+
+def gen_skip_default(ts: [Tok], j: long) -> long {
+    let d = 0;
+    while (j < len(ts)) {
+        if (is_punct(ts, j, "(") || is_punct(ts, j, "[") || is_punct(ts, j, "{")) { d++; }
+        else if (is_punct(ts, j, ")") || is_punct(ts, j, "]") || is_punct(ts, j, "}")) {
+            if (d == 0) { break; };
+            d--;
+        } else if (d == 0 && is_punct(ts, j, ",")) { break; };
+        j++;
+    };
+    j
+};
+
+def gen_def_info(ts: [Tok], i: long) -> { pnames: [str], ptypes: [Type], opt: [bool], after: long } {
+    let pnames: [str] = [];
+    let ptypes: [Type] = [];
+    let opt: [bool] = [];
+    let j = i + 2;
+    while (j < len(ts) && !is_punct(ts, j, ")")) {
+        if (ts[j].t == K.id && is_op(ts, j + 1, "?") && is_punct(ts, j + 2, ":")) {
+            let pn = ts[j].v;
+            let tr = parse_type_full(ts, j + 3);
+            pnames += pn;
+            ptypes += tr.node;
+            opt += true;
+            j = tr.pos;
+        } else if (ts[j].t == K.id && is_punct(ts, j + 1, ":")) {
+            let pn = ts[j].v;
+            let tr = parse_type_full(ts, j + 2);
+            pnames += pn;
+            ptypes += tr.node;
+            j = tr.pos;
+            if (is_op(ts, j, "=")) {
+                opt += true;
+                j = gen_skip_default(ts, j + 1);
+            } else {
+                opt += false;
+            };
+        } else if (ts[j].t == K.id && is_op(ts, j + 1, "=")) {
+            let pn = ts[j].v;
+            let de = parse_expr(ts, j + 2);
+            pnames += pn;
+            ptypes += litt.lit_type(de.node);
+            opt += true;
+            j = gen_skip_default(ts, j + 2);
+        } else {
+            j++;
+        };
+        if (is_punct(ts, j, ",")) { j++; };
+    };
+    if (j < len(ts) && is_punct(ts, j, ")")) { j++; };
+    { pnames, ptypes, opt, after: j }
+};
+
+def gen_param_index(params: [str], nm: str) -> long {
+    for i in 0..len(params) { if (params[i] == nm) { return i; }; };
+    -1
+};
+
+def gen_bind_param(st: GenState, ts: [Tok], pt: Type, at: Type, params: [str], bound: [Type], arg_node: Node) -> bool {
+    if (pt.k == K.tname) {
+        let ti = gen_param_index(params, (pt as TName).name);
+        if (ti >= 0) {
+            if (at.k == K.tnone) { return true; };
+            if (bound[ti].k == K.tnone) {
+                bound[ti] = at;
+                return true;
+            };
+            let ub = gen_unfold_type(st, ts, bound[ti]);
+            let ua = gen_unfold_type(st, ts, at);
+            return types.teq(ub, ua);
+        };
+        if (at.k != K.tnone) {
+            let upt = gen_unfold_type(st, ts, pt);
+            let uat = gen_unfold_type(st, ts, at);
+            return types.tcompat(uat, upt) || (uat.k == K.tlong && gen_is_int_lit(arg_node) && types.is_num_kind(upt));
+        };
+        return true;
+    };
+    if (at.k == K.tnone) { return true; };
+    let uat = gen_unfold_type(st, ts, at);
+    if (pt.k == K.topt && uat.k == K.topt) {
+        return self(st, ts, (pt as TOf).of, (uat as TOf).of, params, bound, arg_node);
+    };
+    if (pt.k == K.tarr && uat.k == K.tarr) {
+        return self(st, ts, (pt as TOf).of, (uat as TOf).of, params, bound, arg_node);
+    };
+    if (pt.k == K.tset && uat.k == K.tset) {
+        return self(st, ts, (pt as TOf).of, (uat as TOf).of, params, bound, arg_node);
+    };
+    if (pt.k == K.treadonly) {
+        let inner_at = uat.k == K.treadonly ? (uat as TOf).of : uat;
+        return self(st, ts, (pt as TOf).of, inner_at, params, bound, arg_node);
+    };
+    if (pt.k == K.tarrfix && uat.k == K.tarrfix) {
+        let pf = pt as TFix;
+        let af = uat as TFix;
+        return pf.n == af.n && self(st, ts, pf.of, af.of, params, bound, arg_node);
+    };
+    if (pt.k == K.tarrfix && uat.k == K.tarr && arg_node.k == K.array) {
+        let pf = pt as TFix;
+        return len((arg_node as ArrLit).elems) == pf.n && self(st, ts, pf.of, (uat as TOf).of, params, bound, arg_node);
+    };
+    if (pt.k == K.tptr && uat.k == K.tptr) {
+        return self(st, ts, (pt as TPtr).to, (uat as TPtr).to, params, bound, arg_node);
+    };
+    if (pt.k == K.tmap && uat.k == K.tmap) {
+        return self(st, ts, (pt as TMap).key, (uat as TMap).key, params, bound, arg_node) &&
+            self(st, ts, (pt as TMap).of, (uat as TMap).of, params, bound, arg_node);
+    };
+    if (pt.k == K.trec && uat.k == K.trec) {
+        let pfs = (pt as TRec).fields;
+        let afs = (uat as TRec).fields;
+        for pf in pfs {
+            let found_f = false;
+            for af in afs {
+                if (af.name == pf.name) {
+                    found_f = true;
+                    if (!self(st, ts, pf.typ, af.typ, params, bound, arg_node)) { return false; };
+                    break;
+                };
+            };
+            if (!found_f && !pf.opt) { return false; };
+        };
+        return true;
+    };
+    if (pt.k == K.tfunc && uat.k == K.tfunc) {
+        let pfn = pt as TFunc;
+        let afn = uat as TFunc;
+        if (len(pfn.args) != len(afn.args)) { return false; };
+        for fi in 0..len(pfn.args) {
+            if (!self(st, ts, pfn.args[fi], afn.args[fi], params, bound, arg_node)) { return false; };
+        };
+        return self(st, ts, pfn.ret, afn.ret, params, bound, arg_node);
+    };
+    if (pt.k == K.tunion) {
+        let pus = (pt as TList).ts;
+        if (uat.k == K.tunion) {
+            let aus = (uat as TList).ts;
+            if (len(pus) != len(aus)) { return false; };
+            let used_p: [bool] = [];
+            let used_a: [bool] = [];
+            for _ in 0..len(pus) { used_p += false; used_a += false; };
+            // First match concrete (non-parametric) formal union members
+            for pi in 0..len(pus) {
+                let sub_m = gen_subst_params(st, pus[pi], params, bound);
+                if (!sub_m.ok) { continue; };
+                let upm = gen_unfold_type(st, ts, sub_m.typ);
+                let hit = -1;
+                for ai in 0..len(aus) {
+                    if (used_a[ai]) { continue; };
+                    if (types.teq(gen_unfold_type(st, ts, aus[ai]), upm)) { hit = ai; break; };
+                };
+                if (hit < 0) {
+                    for ai in 0..len(aus) {
+                        if (used_a[ai]) { continue; };
+                        if (types.tcompat(gen_unfold_type(st, ts, aus[ai]), upm)) { hit = ai; break; };
+                    };
+                };
+                if (hit < 0) { return false; };
+                used_p[pi] = true;
+                used_a[hit] = true;
+            };
+            // Then match remaining parametric formal members against remaining actual members
+            for pi in 0..len(pus) {
+                if (used_p[pi]) { continue; };
+                let hit = -1;
+                let best_b: [Type] = [];
+                for ai in 0..len(aus) {
+                    if (used_a[ai]) { continue; };
+                    let trial: [Type] = bound[:];
+                    if (self(st, ts, pus[pi], aus[ai], params, trial, arg_node)) {
+                        hit = ai;
+                        best_b = trial;
+                        break;
+                    };
+                };
+                if (hit < 0) { return false; };
+                used_p[pi] = true;
+                used_a[hit] = true;
+                for bi in 0..len(bound) { bound[bi] = best_b[bi]; };
+            };
+            return true;
+        };
+        // Non-union actual passed to union formal (e.g. `42` -> `T | str`):
+        // first check concrete non-parametric members, then unique parametric member.
+        for pm in pus {
+            let sub_m = gen_subst_params(st, pm, params, bound);
+            if (sub_m.ok) {
+                let upm = gen_unfold_type(st, ts, sub_m.typ);
+                if (types.teq(uat, upm) || (uat.k == K.tlong && gen_is_int_lit(arg_node) && types.is_num_kind(upm))) {
+                    return true;
+                };
+            };
+        };
+        let matched = -1;
+        let best_bound: [Type] = [];
+        for ui in 0..len(pus) {
+            let trial: [Type] = bound[:];
+            if (self(st, ts, pus[ui], uat, params, trial, arg_node)) {
+                if (matched >= 0) { return false; };
+                matched = ui;
+                best_bound = trial;
+            };
+        };
+        if (matched >= 0) {
+            for bi in 0..len(bound) { bound[bi] = best_bound[bi]; };
+            return true;
+        };
+        return false;
+    };
+    let upt = gen_unfold_type(st, ts, pt);
+    types.tcompat(uat, upt) || (uat.k == K.tlong && gen_is_int_lit(arg_node) && types.is_num_kind(upt))
+};
+
+def gen_subst_params(st: GenState, t: Type, params: [str], bound: [Type]) -> { ok: bool, typ: Type } {
+    if (t.k == K.err || t.k == K.tnone) { return { ok: false, typ: { k: K.tnone } }; };
+    if (t.k == K.tname) {
+        let nm = (t as TName).name;
+        let ti = gen_param_index(params, nm);
+        if (ti >= 0) {
+            if (bound[ti].k != K.tnone) { return { ok: true, typ: bound[ti] }; };
+            return { ok: false, typ: { k: K.tnone } };
+        };
+        // Reject unexpanded generic type template names (e.g. Box from Box<T>)
+        for d in st.decls {
+            if (d.name == nm && d.kind == "type") { return { ok: false, typ: { k: K.tnone } }; };
+        };
+        return { ok: true, typ: t };
+    };
+    if (t.k == K.topt || t.k == K.tarr || t.k == K.tset || t.k == K.treadonly) {
+        let r = self(st, (t as TOf).of, params, bound);
+        if (!r.ok) { return { ok: false, typ: { k: K.tnone } }; };
+        return { ok: true, typ: { k: t.k, of: r.typ } };
+    };
+    if (t.k == K.tarrfix) {
+        let fx = t as TFix;
+        let r = self(st, fx.of, params, bound);
+        if (!r.ok) { return { ok: false, typ: { k: K.tnone } }; };
+        return { ok: true, typ: { k: K.tarrfix, n: fx.n, of: r.typ } };
+    };
+    if (t.k == K.tmap) {
+        let mp = t as TMap;
+        let rk = self(st, mp.key, params, bound);
+        let rv = self(st, mp.of, params, bound);
+        if (!rk.ok || !rv.ok) { return { ok: false, typ: { k: K.tnone } }; };
+        return { ok: true, typ: { k: K.tmap, key: rk.typ, of: rv.typ } };
+    };
+    if (t.k == K.tptr) {
+        let r = self(st, (t as TPtr).to, params, bound);
+        if (!r.ok) { return { ok: false, typ: { k: K.tnone } }; };
+        return { ok: true, typ: { k: K.tptr, to: r.typ } };
+    };
+    if (t.k == K.trec) {
+        let nf: [Field] = [];
+        for f in (t as TRec).fields {
+            let rf = self(st, f.typ, params, bound);
+            if (!rf.ok) { return { ok: false, typ: { k: K.tnone } }; };
+            nf += { ...f, typ: rf.typ };
+        };
+        return { ok: true, typ: { k: K.trec, fields: nf } };
+    };
+    if (t.k == K.tunion) {
+        let nts: [Type] = [];
+        for ut in (t as TList).ts {
+            let ru = self(st, ut, params, bound);
+            if (!ru.ok) { return { ok: false, typ: { k: K.tnone } }; };
+            nts += ru.typ;
+        };
+        return { ok: true, typ: { k: K.tunion, ts: nts } };
+    };
+    if (t.k == K.tfunc) {
+        let fn = t as TFunc;
+        let nargs: [Type] = [];
+        for at in fn.args {
+            let ra = self(st, at, params, bound);
+            if (!ra.ok) { return { ok: false, typ: { k: K.tnone } }; };
+            nargs += ra.typ;
+        };
+        let rr = self(st, fn.ret, params, bound);
+        if (!rr.ok) { return { ok: false, typ: { k: K.tnone } }; };
+        return { ok: true, typ: { k: K.tfunc, args: nargs, ret: rr.typ, eff: fn.eff } };
+    };
+    { ok: true, typ: t }
+};
+
+def gen_generic_def_ret(st: GenState, ts: [Tok], before: long, c: Call, name: str, arg_ts: [Type], depth: long) -> Type {
+    let sc = gen_scope(st.env, ts[before]);
+    let scoped_cands: [long] = [];
+    let global_cands: [long] = [];
+    for di in 0..len(st.decls) {
+        let d = st.decls[di];
+        if (d.name != name || d.head.v != "def" || d.kind == "ctor" || d.kind == "method") { continue; };
+        if (sc != "" && d.scope == sc) { scoped_cands += di; }
+        else if (d.scope == "") { global_cands += di; };
+    };
+    let dcands = len(scoped_cands) > 0 ? scoped_cands : global_cands;
+    if (len(dcands) == 0) { return { k: K.tnone }; };
+    let best_cost = 2147483647;
+    let best_results: [Type] = [];
+    for di in dcands {
+        let d = st.decls[di];
+        let body = d.body;
+        let open = 0;
+        while (open < len(body) && !is_punct(body, open, "(")) { open++; };
+        if (open >= len(body)) { continue; };
+        let saved = gen_bindings;
+        gen_bindings = [];
+        let info = gen_def_info(body, open - 1);
+        gen_bindings = saved;
+        let np = len(info.pnames);
+        let na = len(c.args);
+        if (na > np) { continue; };
+        let slots: [long] = [];
+        for _ in 0..np { slots += -1; };
+        let map_ok = true;
+        for k in 0..na {
+            let slot = k;
+            if (len(c.names) > k && c.names[k] != "") {
+                let lbl = c.names[k];
+                slot = -1;
+                for pi in 0..np { if (info.pnames[pi] == lbl) { slot = pi; break; }; };
+                if (slot < 0) { map_ok = false; break; };
+            };
+            if (slot >= np || slots[slot] >= 0) { map_ok = false; break; };
+            slots[slot] = k;
+        };
+        if (!map_ok) { continue; };
+        for pi in 0..np {
+            if (slots[pi] < 0 && !info.opt[pi]) { map_ok = false; break; };
+        };
+        if (!map_ok) { continue; };
+        let bound: [Type] = [];
+        for _ in 0..len(d.params) { bound += { k: K.tnone }; };
+        let bind_ok = true;
+        let all_args_known = true;
+        for pi in 0..np {
+            let ai = slots[pi];
+            if (ai < 0) { continue; };
+            if (arg_ts[ai].k == K.tnone) { all_args_known = false; continue; };
+            if (!gen_bind_param(st, ts, info.ptypes[pi], arg_ts[ai], d.params, bound, c.args[ai])) {
+                bind_ok = false;
+                break;
+            };
+        };
+        if (!bind_ok) { continue; };
+        // Pass 2: infer remaining type params from untyped lambda arguments
+        if (!all_args_known) {
+            for pi in 0..np {
+                let ai = slots[pi];
+                if (ai < 0 || arg_ts[ai].k != K.tnone || c.args[ai].k != K.func) { continue; };
+                let fpt = gen_unfold_type(st, ts, info.ptypes[pi]);
+                if (fpt.k != K.tfunc) { continue; };
+                let fn_pt = fpt as TFunc;
+                let lf = c.args[ai] as Func;
+                let fn_locals: [Field] = [];
+                for k in 0..len(lf.params) {
+                    let pt: Type = { k: K.tnone };
+                    if (k < len(lf.ptypes) && lf.ptypes[k].k != K.tnone) { pt = lf.ptypes[k]; }
+                    else if (k < len(fn_pt.args)) {
+                        let sp = gen_subst_params(st, fn_pt.args[k], d.params, bound);
+                        if (sp.ok) { pt = sp.typ; };
+                    };
+                    if (pt.k != K.tnone) { fn_locals += { name: lf.params[k], opt: false, typ: pt }; };
+                };
+                for loc in st.locals { fn_locals += loc; };
+                let lret = if (lf.ret.k != K.tnone) { lf.ret } else { gen_actual({ ...st, locals: fn_locals }, ts, before, lf.body, depth + 1) };
+                if (lret.k != K.tnone) {
+                    if (!gen_bind_param(st, ts, fn_pt.ret, lret, d.params, bound, lf.body)) {
+                        bind_ok = false;
+                        break;
+                    };
+                };
+            };
+        };
+        if (bind_ok && all_args_known) {
+            for bi in 0..len(bound) {
+                if (bound[bi].k == K.tnone) { bind_ok = false; break; };
+            };
+        };
+        if (!bind_ok) { continue; };
+        let j = info.after;
+        if (j + 1 >= len(body) || !is_op(body, j, "->")) { continue; };
+        let saved2 = gen_bindings;
+        gen_bindings = [];
+        let ret_p = parse_type_full(body, j + 1);
+        gen_bindings = saved2;
+        if (type_err(ret_p.node).k == K.err) { continue; };
+        if (ret_p.pos < len(body) && is_op(body, ret_p.pos, "<")) { continue; };
+        let sub = gen_subst_params(st, ret_p.node, d.params, bound);
+        if (sub.ok) {
+            let cost = np - na;
+            for pi in 0..np {
+                let ai = slots[pi];
+                if (ai < 0) { continue; };
+                let wsub = gen_subst_params(st, info.ptypes[pi], d.params, bound);
+                if (wsub.ok) {
+                    let uw = gen_unfold_type(st, ts, wsub.typ);
+                    let ua = gen_unfold_type(st, ts, arg_ts[ai]);
+                    if (uw.k == K.treadonly) { uw = (uw as TOf).of; };
+                    if (ua.k == K.treadonly) { ua = (ua as TOf).of; };
+                    if (!types.teq(ua, uw)) { cost += 65536; };
+                };
+            };
+            if (cost < best_cost) {
+                best_cost = cost;
+                best_results = [sub.typ];
+            } else if (cost == best_cost) {
+                best_results += sub.typ;
+            };
+        };
+    };
+    if (len(best_results) == 1) { return best_results[0]; };
+    if (len(best_results) > 1) {
+        let u0 = gen_unfold_type(st, ts, best_results[0]);
+        let same = true;
+        for ri in 1..len(best_results) {
+            if (!types.teq(gen_unfold_type(st, ts, best_results[ri]), u0)) { same = false; break; };
+        };
+        if (same) { return best_results[0]; };
+    };
+    { k: K.tnone }
+};
+
+def gen_def_ret(st: GenState, ts: [Tok], before: long, c: Call, name: str, depth: long) -> { found: bool, typ: Type } {
+    if (len(st.jobs) > 0) {
+        for job in st.jobs {
+            if (job.name == name && job.decl.head.v == "def") {
+                let jbody = job.decl.body;
+                let open = 0;
+                while (open < len(jbody) && !is_punct(jbody, open, "(")) { open++; };
+                if (open < len(jbody)) {
+                    let saved_b = gen_bindings;
+                    gen_bindings = job.args;
+                    let info = gen_def_info(jbody, open - 1);
+                    let j = info.after;
+                    let rtyp: Type = { k: K.tnone };
+                    if (j + 1 < len(jbody) && is_op(jbody, j, "->")) {
+                        // Substitute job.args tokens in return type slice so nested generic types like Box<T> expand cleanly
+                        let rstart = j + 1;
+                        let rend = rstart;
+                        let rd = 0;
+                        while (rend < len(jbody)) {
+                            if (rd == 0 && (is_punct(jbody, rend, "{") || is_punct(jbody, rend, ";") || is_op(jbody, rend, "=>"))) {
+                                // Only break on `{` if it's not starting a record return type
+                                if (!is_punct(jbody, rend, "{") || rend > rstart) { break; };
+                            };
+                            if (is_punct(jbody, rend, "(") || is_punct(jbody, rend, "[") || is_punct(jbody, rend, "{")) { rd++; }
+                            else if (is_punct(jbody, rend, ")") || is_punct(jbody, rend, "]") || is_punct(jbody, rend, "}")) { if (rd > 0) { rd--; }; };
+                            rend++;
+                        };
+                        let rtoks: [Tok] = [];
+                        for rk in rstart..rend {
+                            let tk = jbody[rk];
+                            if (tk.t == K.id) {
+                                for jb in job.args {
+                                    if (jb.param == tk.v) { tk = { ...tk, v: jb.arg }; break; };
+                                };
+                            };
+                            rtoks += tk;
+                        };
+                        rtoks += { ...jbody[0], t: K.eof, v: "" };
+                        let expanded: [Tok] = [];
+                        gen_expand(st, rtoks, 0, len(rtoks) - 1, "", depth + 1, false, expanded);
+                        expanded += { ...jbody[0], t: K.eof, v: "" };
+                        let rp = parse_type_full(expanded, 0);
+                        if (type_err(rp.node).k != K.err) { rtyp = rp.node; };
+                    };
+                    gen_bindings = saved_b;
+                    if (rtyp.k != K.tnone) { return { found: true, typ: rtyp }; };
+                };
+            };
+        };
+    };
+    if (gen_is_bound(st, ts, before, name, c.line)) {
+        let ft = gen_unfold_type(st, ts, gen_actual(st, ts, before, c.callee, depth + 1));
+        if (ft.k == K.tfunc) { return { found: true, typ: (ft as TFunc).ret }; };
+        return { found: true, typ: { k: K.tnone } };
+    };
+    // Pass 1: enclosing local scopes visible at `before` (innermost scope shadows outer/top-level)
+    let local_cands: [long] = [];
+    let scope_found = false;
+    let braces = 0;
+    let bi = before - 1;
+    while (bi > 0) {
+        if (is_punct(ts, bi, "}")) { braces++; }
+        else if (is_punct(ts, bi, "{")) {
+            if (braces > 0) { braces--; }
+            else if (len(local_cands) > 0) { scope_found = true; break; };
+        } else if (braces == 0 && ts[bi].v == name && ts[bi - 1].v == "def" && is_punct(ts, bi + 1, "(") && import_file(ts[bi].line) == import_file(c.line)) {
+            local_cands += bi;
+        };
+        bi--;
+    };
+    let cands: [long] = [];
+    if (scope_found) {
+        cands = local_cands;
+    } else {
+        // Pass 2: top-level `def`s in the same file (brace depth 0)
+        let td = 0;
+        for fi in 1..len(ts) - 1 {
+            if (is_punct(ts, fi, "{")) { td++; }
+            else if (is_punct(ts, fi, "}") && td > 0) { td--; }
+            else if (td == 0 && ts[fi].v == name && ts[fi - 1].v == "def" && is_punct(ts, fi + 1, "(") && import_file(ts[fi].line) == import_file(c.line)) {
+                cands += fi;
+            };
+        };
+    };
+    let arg_ts: [Type] = [];
+    for a in c.args { arg_ts += gen_actual(st, ts, before, a, depth + 1); };
+    if (len(cands) == 0) {
+        let gr = gen_generic_def_ret(st, ts, before, c, name, arg_ts, depth);
+        if (gr.k != K.tnone) { return { found: true, typ: gr }; };
+        return { found: false, typ: { k: K.tnone } };
+    };
+    let matched: [long] = [];
+    let exact: [long] = [];
+    let exact_arity: [long] = [];
+    for ci in cands {
+        let info = gen_def_info(ts, ci);
+        let np = len(info.pnames);
+        let na = len(c.args);
+        if (na > np) { continue; };
+        let slots: [long] = [];
+        for _ in 0..np { slots += -1; };
+        let map_ok = true;
+        for k in 0..na {
+            let slot = k;
+            if (len(c.names) > k && c.names[k] != "") {
+                let lbl = c.names[k];
+                slot = -1;
+                for pi in 0..np { if (info.pnames[pi] == lbl) { slot = pi; break; }; };
+                if (slot < 0) { map_ok = false; break; };
+            };
+            if (slot >= np || slots[slot] >= 0) { map_ok = false; break; };
+            slots[slot] = k;
+        };
+        if (!map_ok) { continue; };
+        for pi in 0..np {
+            if (slots[pi] < 0 && !info.opt[pi]) { map_ok = false; break; };
+        };
+        if (!map_ok) { continue; };
+        let ok_compat = true;
+        let ok_exact = true;
+        for pi in 0..np {
+            let ai = slots[pi];
+            if (ai < 0) { continue; };
+            let pt = gen_unfold_type(st, ts, info.ptypes[pi]);
+            let at = gen_unfold_type(st, ts, arg_ts[ai]);
+            if (at.k != K.tnone && pt.k != K.tnone) {
+                if (!types.teq(at, pt)) { ok_exact = false; };
+                if (!types.tcompat(at, pt) && !(at.k == K.tlong && gen_is_int_lit(c.args[ai]) && types.is_num_kind(pt))) { ok_compat = false; };
+            };
+        };
+        if (ok_compat) { matched += ci; };
+        if (ok_exact) {
+            exact += ci;
+            if (na == np) { exact_arity += ci; };
+        };
+    };
+    let pick = -1;
+    if (len(exact_arity) == 1) { pick = exact_arity[0]; }
+    else if (len(exact) == 1) { pick = exact[0]; }
+    else if (len(matched) == 1) {
+        let gr = gen_generic_def_ret(st, ts, before, c, name, arg_ts, depth);
+        if (gr.k != K.tnone) { return { found: true, typ: gr }; };
+        pick = matched[0];
+    };
+    if (pick < 0) {
+        // Fallback to generic overload if a generic `def name<...>` exists
+        let gr = gen_generic_def_ret(st, ts, before, c, name, arg_ts, depth);
+        if (gr.k != K.tnone) { return { found: true, typ: gr }; };
+        return { found: true, typ: { k: K.tnone } };
+    };
+    let info = gen_def_info(ts, pick);
+    let j = info.after;
+    if (j + 1 < len(ts) && is_op(ts, j, "->")) {
+        return { found: true, typ: parse_type_full(ts, j + 1).node };
+    };
+    // Inferred-return `def` without `->`: infer body with parameter types seeded.
+    let bp = j;
+    if (is_op(ts, bp, "=>")) { bp++; };
+    if (bp < len(ts) && (is_punct(ts, bp, "{") || is_op(ts, j, "=>"))) {
+        let fn_locals: [Field] = [];
+        for k in 0..len(info.pnames) {
+            fn_locals += { name: info.pnames[k], opt: false, typ: info.ptypes[k] };
+        };
+        for loc in st.locals { fn_locals += loc; };
+        let body = parse_expr(ts, bp).node;
+        let rt = gen_actual({ ...st, locals: fn_locals }, ts, pick - 1, body, depth + 1);
+        return { found: true, typ: rt };
+    };
+    { found: true, typ: { k: K.tnone } }
+};
+
+def gen_lambda_param_index(ts: [Tok], lo: long, hi: long, name: str) -> long {
+    if (hi == lo + 1 && ts[lo].t == K.id && ts[lo].v == name) { return 0; };
+    if (is_punct(ts, lo, "(") && is_punct(ts, hi - 1, ")")) {
+        let idx = 0;
+        let p = lo + 1;
+        let d = 0;
+        while (p < hi - 1) {
+            let slo = p;
+            while (p < hi - 1) {
+                if (is_punct(ts, p, "(") || is_punct(ts, p, "[") || is_punct(ts, p, "{")) { d++; }
+                else if (is_punct(ts, p, ")") || is_punct(ts, p, "]") || is_punct(ts, p, "}")) { d--; }
+                else if (d == 0 && is_punct(ts, p, ",")) { break; };
+                p++;
+            };
+            if (slo < p && ts[slo].t == K.id && ts[slo].v == name) { return idx; };
+            idx++;
+            if (p < hi - 1 && is_punct(ts, p, ",")) { p++; };
+        };
+    };
+    -1
+};
+
+def gen_lambda_param_type(st: GenState, ts: [Tok], k: long, arrow_pos: long, name: str, depth: long) -> Type {
+    let lpi = gen_lambda_param_index(ts, k + 1, arrow_pos, name);
+    if (lpi < 0 || k < 0) { return { k: K.tnone }; };
+    // Case A: `let cb: (P0, ...) -> R = <lambda>`
+    if (is_op(ts, k, "=")) {
+        let j = k - 1;
+        let d = 0;
+        while (j >= 0) {
+            if (is_punct(ts, j, ")") || is_punct(ts, j, "]") || is_punct(ts, j, "}")) { d++; }
+            else if (is_punct(ts, j, "(") || is_punct(ts, j, "[") || is_punct(ts, j, "{")) {
+                if (d == 0) { break; };
+                d--;
+            } else if (d == 0 && is_punct(ts, j, ":")) {
+                let ft = gen_unfold_type(st, ts, parse_type_full(ts, j + 1).node);
+                if (ft.k == K.tfunc && lpi < len((ft as TFunc).args)) { return (ft as TFunc).args[lpi]; };
+                break;
+            } else if (d == 0 && (is_punct(ts, j, ";") || ts[j].v == "let" || ts[j].v == "const")) {
+                break;
+            };
+            j--;
+        };
+        return { k: K.tnone };
+    };
+    // Case C: record-literal field lambda `{ ..., field: <lambda>, ... }`
+    if (is_punct(ts, k, ":") && k >= 2 && ts[k - 1].t == K.id) {
+        let field_name = ts[k - 1].v;
+        let rp = k - 2;
+        let rd = 0;
+        let brace_pos = -1;
+        while (rp >= 0) {
+            if (is_punct(ts, rp, ")") || is_punct(ts, rp, "]") || is_punct(ts, rp, "}")) { rd++; }
+            else if (is_punct(ts, rp, "(") || is_punct(ts, rp, "[") || is_punct(ts, rp, "{")) {
+                if (rd == 0) {
+                    if (is_punct(ts, rp, "{")) { brace_pos = rp; };
+                    break;
+                };
+                rd--;
+            };
+            rp--;
+        };
+        if (brace_pos > 0) {
+            let expected_rec: Type = { k: K.tnone };
+            let bp = brace_pos - 1;
+            if (is_op(ts, bp, "=")) {
+                let j = bp - 1;
+                let jd = 0;
+                while (j >= 0) {
+                    if (is_punct(ts, j, ")") || is_punct(ts, j, "]") || is_punct(ts, j, "}")) { jd++; }
+                    else if (is_punct(ts, j, "(") || is_punct(ts, j, "[") || is_punct(ts, j, "{")) {
+                        if (jd == 0) { break; };
+                        jd--;
+                    } else if (jd == 0 && is_punct(ts, j, ":")) {
+                        expected_rec = parse_type_full(ts, j + 1).node;
+                        break;
+                    } else if (jd == 0 && (is_punct(ts, j, ";") || ts[j].v == "let" || ts[j].v == "const")) {
+                        break;
+                    };
+                    j--;
+                };
+            } else {
+                let clabel = "";
+                let cscan = bp;
+                if (is_punct(ts, bp, ":") && bp >= 2 && ts[bp - 1].t == K.id && (is_punct(ts, bp - 2, "(") || is_punct(ts, bp - 2, ","))) {
+                    clabel = ts[bp - 1].v;
+                    cscan = bp - 2;
+                };
+                if (is_punct(ts, cscan, "(") || is_punct(ts, cscan, ",")) {
+                    let cp = cscan;
+                    let cd = 0;
+                    let carg_idx = 0;
+                    let copen = -1;
+                    while (cp >= 0) {
+                        if (is_punct(ts, cp, ")") || is_punct(ts, cp, "]") || is_punct(ts, cp, "}")) { cd++; }
+                        else if (is_punct(ts, cp, "(") || is_punct(ts, cp, "[") || is_punct(ts, cp, "{")) {
+                            if (cd == 0) {
+                                if (is_punct(ts, cp, "(")) { copen = cp; };
+                                break;
+                            };
+                            cd--;
+                        } else if (cd == 0 && is_punct(ts, cp, ",")) {
+                            carg_idx++;
+                        };
+                        cp--;
+                    };
+                    if (copen > 0 && ts[copen - 1].t == K.id) {
+                        let cfname = ts[copen - 1].v;
+                        for ti in 1..len(ts) {
+                            if (ts[ti].t == K.id && ts[ti].v == cfname && ts[ti - 1].v == "def" && ti + 1 < len(ts) && is_punct(ts, ti + 1, "(")) {
+                                let cinfo = gen_def_info(ts, ti);
+                                let cpi = carg_idx;
+                                if (clabel != "") {
+                                    cpi = -1;
+                                    for pk in 0..len(cinfo.pnames) { if (cinfo.pnames[pk] == clabel) { cpi = pk; break; }; };
+                                };
+                                if (cpi >= 0 && cpi < len(cinfo.ptypes)) {
+                                    expected_rec = cinfo.ptypes[cpi];
+                                    break;
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+            if (expected_rec.k != K.tnone) {
+                let urec = gen_unwrap_ro(st, ts, expected_rec);
+                if (urec.k == K.trec) {
+                    let ft = gen_unfold_type(st, ts, types.member_field_type(urec, field_name));
+                    if (ft.k == K.tfunc && lpi < len((ft as TFunc).args)) { return (ft as TFunc).args[lpi]; };
+                };
+            };
+        };
+    };
+    // Case B: `callee(arg0, ..., <lambda>, ...)` or named arg `callee(..., label: <lambda>, ...)`
+    let arg_label = "";
+    let scan_k = k;
+    if (is_punct(ts, k, ":") && k >= 2 && ts[k - 1].t == K.id && (is_punct(ts, k - 2, "(") || is_punct(ts, k - 2, ","))) {
+        arg_label = ts[k - 1].v;
+        scan_k = k - 2;
+    };
+    if (is_punct(ts, scan_k, "(") || is_punct(ts, scan_k, ",")) {
+        let p = scan_k;
+        let d = 0;
+        let arg_idx = 0;
+        let open_pos = -1;
+        while (p >= 0) {
+            if (is_punct(ts, p, ")") || is_punct(ts, p, "]") || is_punct(ts, p, "}")) { d++; }
+            else if (is_punct(ts, p, "(") || is_punct(ts, p, "[") || is_punct(ts, p, "{")) {
+                if (d == 0) {
+                    if (is_punct(ts, p, "(")) { open_pos = p; };
+                    break;
+                };
+                d--;
+            } else if (d == 0 && is_punct(ts, p, ",")) {
+                arg_idx++;
+            };
+            p--;
+        };
+        if (open_pos <= 0) { return { k: K.tnone }; };
+        let cpos = open_pos - 1;
+        // Subcase B1: `<recv>.<method>(<lambda>, ...)` (array methods + record-field callbacks)
+        if (cpos >= 2 && (ts[cpos].t == K.id || ts[cpos].v == "foreach") && is_op(ts, cpos - 1, ".")) {
+            let mname = ts[cpos].v;
+            let rt = gen_unwrap_ro(st, ts, gen_receiver(st, ts, cpos - 1));
+            if (arg_idx == 0 && mname in ["map", "filter", "foreach", "all", "some", "every", "find", "sort", "sorted", "reduce", "fill"]) {
+                if (rt.k == K.tarr || rt.k == K.tarrfix) {
+                    let elem = types.arr_elem_of(rt);
+                    if (mname == "fill") { if (lpi == 0) { return { k: K.tlong }; }; return { k: K.tnone }; };
+                    if (mname == "sort" || mname == "sorted") { return elem; };
+                    if (mname == "reduce") {
+                        if (lpi == 1) { return elem; };
+                        if (lpi == 0) {
+                            let pa = parse_args(ts, open_pos + 1);
+                            if (len(pa.args) >= 2) { return gen_actual(st, ts, open_pos, pa.args[1], depth + 1); };
+                        };
+                        return { k: K.tnone };
+                    };
+                    if (lpi == 0) { return elem; };
+                    if (lpi == 1) { return { k: K.tlong }; };
+                };
+            };
+            if (rt.k == K.trec) {
+                let ft = gen_unfold_type(st, ts, types.member_field_type(rt, mname));
+                if (ft.k == K.tfunc && arg_idx < len((ft as TFunc).args)) {
+                    let pt = gen_unfold_type(st, ts, (ft as TFunc).args[arg_idx]);
+                    if (pt.k == K.tfunc && lpi < len((pt as TFunc).args)) { return (pt as TFunc).args[lpi]; };
+                };
+            };
+            return { k: K.tnone };
+        };
+        // Subcase B2: `fname(...)` or `fname<...>(...)`
+        let fname = "";
+        let name_pos = cpos;
+        let has_targs = false;
+        let targs_open = -1;
+        if (is_op(ts, cpos, ">")) {
+            let td = 1;
+            let tp = cpos - 1;
+            while (tp > 0 && td > 0) {
+                if (is_op(ts, tp, ">")) { td++; }
+                else if (is_op(ts, tp, "<")) { td--; };
+                if (td == 0) { break; };
+                tp--;
+            };
+            if (td == 0 && tp > 0 && ts[tp - 1].t == K.id) {
+                fname = ts[tp - 1].v;
+                name_pos = tp - 1;
+                has_targs = true;
+                targs_open = tp;
+            };
+        } else if (ts[cpos].t == K.id) {
+            fname = ts[cpos].v;
+        };
+        if (fname != "") {
+            // Check lexical shadowing (local let/const/param) FIRST so shadowed top-level defs never win
+            if (!has_targs && gen_is_bound(st, ts, name_pos, fname, ts[name_pos].line)) {
+                let id_leaf: Node = { eid: 0, k: K.id, v: fname, line: ts[name_pos].line, col: ts[name_pos].col };
+                let ft = gen_unfold_type(st, ts, gen_actual(st, ts, name_pos, id_leaf, depth + 1));
+                if (ft.k == K.tfunc && arg_idx < len((ft as TFunc).args)) {
+                    let pt = gen_unfold_type(st, ts, (ft as TFunc).args[arg_idx]);
+                    if (pt.k == K.tfunc && lpi < len((pt as TFunc).args)) { return (pt as TFunc).args[lpi]; };
+                };
+                return { k: K.tnone };
+            };
+            // Non-generic top-level `def fname(...)`
+            if (!has_targs) {
+                let found_t: Type = { k: K.tnone };
+                let multi = false;
+                for ti in 1..len(ts) {
+                    if (ts[ti].t == K.id && ts[ti].v == fname && ts[ti - 1].v == "def" && ti + 1 < len(ts) && is_punct(ts, ti + 1, "(")) {
+                        let info = gen_def_info(ts, ti);
+                        let pi = arg_idx;
+                        if (arg_label != "") {
+                            pi = -1;
+                            for pk in 0..len(info.pnames) { if (info.pnames[pk] == arg_label) { pi = pk; break; }; };
+                        };
+                        if (pi >= 0 && pi < len(info.ptypes)) {
+                            let pt = gen_unfold_type(st, ts, info.ptypes[pi]);
+                            if (pt.k == K.tfunc && lpi < len((pt as TFunc).args)) {
+                                let cand = (pt as TFunc).args[lpi];
+                                if (found_t.k == K.tnone) { found_t = cand; }
+                                else if (!types.teq(gen_unfold_type(st, ts, found_t), gen_unfold_type(st, ts, cand))) { multi = true; };
+                            };
+                        };
+                    };
+                };
+                if (!multi && found_t.k != K.tnone) { return found_t; };
+            };
+            // Generic higher-order `def fname<...>(...)`
+            let gfound: Type = { k: K.tnone };
+            let gmulti = false;
+            let pa = parse_args(ts, open_pos + 1);
+            let exp_types: [Type] = [];
+            if (has_targs) {
+                let ga = gen_args(st, ts, targs_open, cpos + 1);
+                for arg_ts in ga.args {
+                    let tcopy: [Tok] = arg_ts[:];
+                    tcopy += { ...ts[cpos], t: K.eof, v: "" };
+                    exp_types += parse_type_full(tcopy, 0).node;
+                };
+            };
+            for di in 0..len(st.decls) {
+                let d = st.decls[di];
+                if (d.name != fname || d.head.v != "def" || d.kind == "ctor" || d.kind == "method") { continue; };
+                let body = d.body;
+                let bop = 0;
+                while (bop < len(body) && !is_punct(body, bop, "(")) { bop++; };
+                if (bop >= len(body)) { continue; };
+                let saved = gen_bindings;
+                gen_bindings = [];
+                let info = gen_def_info(body, bop - 1);
+                gen_bindings = saved;
+                let np = len(info.pnames);
+                let target_pi = arg_idx;
+                if (arg_label != "") {
+                    target_pi = -1;
+                    for pk in 0..np { if (info.pnames[pk] == arg_label) { target_pi = pk; break; }; };
+                };
+                if (target_pi < 0 || target_pi >= np) { continue; };
+                let bound: [Type] = [];
+                for _ in 0..len(d.params) { bound += { k: K.tnone }; };
+                if (has_targs) {
+                    if (len(exp_types) != len(d.params)) { continue; };
+                    for bi in 0..len(d.params) { bound[bi] = exp_types[bi]; };
+                } else {
+                    for ai in 0..len(pa.args) {
+                        if (pa.args[ai].k == K.func) { continue; };
+                        let slot = ai;
+                        if (ai < len(pa.names) && pa.names[ai] != "") {
+                            slot = -1;
+                            for pk in 0..np { if (info.pnames[pk] == pa.names[ai]) { slot = pk; break; }; };
+                        };
+                        if (slot < 0 || slot >= np) { continue; };
+                        let at = gen_actual(st, ts, name_pos, pa.args[ai], depth + 1);
+                        if (at.k != K.tnone) { gen_bind_param(st, ts, info.ptypes[slot], at, d.params, bound, pa.args[ai]); };
+                    };
+                };
+                let fpt = gen_unfold_type(st, ts, info.ptypes[target_pi]);
+                if (fpt.k == K.tfunc && lpi < len((fpt as TFunc).args)) {
+                    let sub = gen_subst_params(st, (fpt as TFunc).args[lpi], d.params, bound);
+                    if (sub.ok) {
+                        let cand = sub.typ;
+                        if (gfound.k == K.tnone) { gfound = cand; }
+                        else if (!types.teq(gen_unfold_type(st, ts, gfound), gen_unfold_type(st, ts, cand))) { gmulti = true; };
+                    };
+                } else {
+                    let sub = gen_subst_params(st, info.ptypes[target_pi], d.params, bound);
+                    if (sub.ok) {
+                        let pt = gen_unfold_type(st, ts, sub.typ);
+                        if (pt.k == K.tfunc && lpi < len((pt as TFunc).args)) {
+                            let cand = (pt as TFunc).args[lpi];
+                            if (gfound.k == K.tnone) { gfound = cand; }
+                            else if (!types.teq(gen_unfold_type(st, ts, gfound), gen_unfold_type(st, ts, cand))) { gmulti = true; };
+                        };
+                    };
+                };
+            };
+            if (!gmulti && gfound.k != K.tnone) { return gfound; };
+        };
+    };
+    { k: K.tnone }
+};
+
+def gen_enum_variant_types(ts: [Tok], ename: str, vname: str) -> [Type] {
+    for i in 1..len(ts) - 2 {
+        if (ts[i - 1].v == "enum" && ts[i].t == K.id && ts[i].v == ename && is_punct(ts, i + 1, "{")) {
+            let close = gen_close(ts, i + 2, len(ts));
+            let p = i + 2;
+            while (p < close) {
+                if (ts[p].t == K.id && ts[p].v == vname && p + 1 < close && is_punct(ts, p + 1, "(")) {
+                    let out: [Type] = [];
+                    let q = p + 2;
+                    while (q < close && !is_punct(ts, q, ")")) {
+                        let pt = parse_type_full(ts, q);
+                        if (type_err(pt.node).k == K.err) { break; };
+                        out += pt.node;
+                        q = pt.pos;
+                        if (q < close && is_punct(ts, q, ",")) { q++; };
+                    };
+                    return out;
+                };
+                p++;
+            };
+        };
+    };
+    []
+};
+
+def gen_enum_variant_rec(ts: [Tok], ename: str, vname: str) -> Type {
+    for i in 1..len(ts) - 2 {
+        if (ts[i - 1].v == "enum" && ts[i].t == K.id && ts[i].v == ename && is_punct(ts, i + 1, "{")) {
+            let close = gen_close(ts, i + 2, len(ts));
+            let p = i + 2;
+            while (p < close) {
+                if (ts[p].t == K.id && ts[p].v == vname && p + 1 < close && is_punct(ts, p + 1, "{")) {
+                    let pt = parse_type_full(ts, p + 1);
+                    if (pt.node.k == K.trec) { return pt.node; };
+                    return { k: K.tnone };
+                };
+                p++;
+            };
+        };
+    };
+    { k: K.tnone }
+};
+
+def gen_extract_pat_type(st: GenState, ts: [Tok], lo: long, hi: long, name: str, subj: Type) -> Type {
+    hi = gen_pat_end(ts, lo, hi);
+    if (lo >= hi) { return { k: K.tnone }; };
+    // Typed union pattern `<Type> <name>` (e.g. `long x`, `[long] xs`, `Box b`)
+    if (hi >= lo + 2 && ts[hi - 1].t == K.id && ts[hi - 1].v == name && ts[lo].v != "some") {
+        let pt = parse_type_full(ts, lo);
+        if (pt.pos == hi - 1 && type_err(pt.node).k != K.err) { return pt.node; };
+    };
+    // Tagged-enum payload pattern `Enum.Variant(p0, ...)`
+    if (lo + 5 <= hi && ts[lo].t == K.id && is_op(ts, lo + 1, ".") && ts[lo + 2].t == K.id && is_punct(ts, lo + 3, "(") && is_punct(ts, hi - 1, ")")) {
+        let vtypes = gen_enum_variant_types(ts, ts[lo].v, ts[lo + 2].v);
+        if (len(vtypes) > 0) {
+            let p = lo + 4;
+            let idx = 0;
+            while (p < hi - 1 && idx < len(vtypes)) {
+                let slo = p;
+                let d = 0;
+                while (p < hi - 1) {
+                    if (is_punct(ts, p, "(") || is_punct(ts, p, "[") || is_punct(ts, p, "{")) { d++; }
+                    else if (is_punct(ts, p, ")") || is_punct(ts, p, "]") || is_punct(ts, p, "}")) { d--; }
+                    else if (d == 0 && is_punct(ts, p, ",")) { break; };
+                    p++;
+                };
+                if (gen_pat_binds(ts, slo, p, name)) { return self(st, ts, slo, p, name, vtypes[idx]); };
+                idx++;
+                if (p < hi - 1 && is_punct(ts, p, ",")) { p++; };
+            };
+        };
+        return { k: K.tnone };
+    };
+    if (subj.k == K.tnone) { return { k: K.tnone }; };
+    let u = gen_unwrap_ro(st, ts, subj);
+    // Bare identifier pattern `name`
+    if (hi == lo + 1 && ts[lo].t == K.id && ts[lo].v == name) { return subj; };
+    // `some(<inner>)`
+    if (lo + 3 <= hi && ts[lo].v == "some" && is_punct(ts, lo + 1, "(") && is_punct(ts, hi - 1, ")")) {
+        if (u.k == K.topt) { return self(st, ts, lo + 2, hi - 1, name, (u as TOf).of); };
+        return { k: K.tnone };
+    };
+    // Array destructuring pattern `[p0, p1, ...rest]`
+    if (is_punct(ts, lo, "[") && is_punct(ts, hi - 1, "]") && (u.k == K.tarr || u.k == K.tarrfix)) {
+        let elem = types.arr_elem_of(u);
+        let p = lo + 1;
+        while (p < hi - 1) {
+            let slo = p;
+            let d = 0;
+            while (p < hi - 1) {
+                if (is_punct(ts, p, "(") || is_punct(ts, p, "[") || is_punct(ts, p, "{")) { d++; }
+                else if (is_punct(ts, p, ")") || is_punct(ts, p, "]") || is_punct(ts, p, "}")) { d--; }
+                else if (d == 0 && is_punct(ts, p, ",")) { break; };
+                p++;
+            };
+            let shi = p;
+            if (slo < shi && is_op(ts, slo, "...")) {
+                if (gen_pat_binds(ts, slo + 1, shi, name)) { return self(st, ts, slo + 1, shi, name, { k: K.tarr, of: elem }); };
+            } else if (gen_pat_binds(ts, slo, shi, name)) {
+                return self(st, ts, slo, shi, name, elem);
+            };
+            if (p < hi - 1 && is_punct(ts, p, ",")) { p++; };
+        };
+        return { k: K.tnone };
+    };
+    // Tuple pattern `(p0, p1, ...)`
+    if (is_punct(ts, lo, "(") && is_punct(ts, hi - 1, ")") && u.k == K.trec) {
+        let p = lo + 1;
+        let idx = 0;
+        while (p < hi - 1) {
+            let slo = p;
+            let d = 0;
+            while (p < hi - 1) {
+                if (is_punct(ts, p, "(") || is_punct(ts, p, "[") || is_punct(ts, p, "{")) { d++; }
+                else if (is_punct(ts, p, ")") || is_punct(ts, p, "]") || is_punct(ts, p, "}")) { d--; }
+                else if (d == 0 && is_punct(ts, p, ",")) { break; };
+                p++;
+            };
+            let shi = p;
+            if (gen_pat_binds(ts, slo, shi, name)) {
+                let ft = types.member_field_type(u, "$" + idx as str);
+                return self(st, ts, slo, shi, name, ft);
+            };
+            idx++;
+            if (p < hi - 1 && is_punct(ts, p, ",")) { p++; };
+        };
+        return { k: K.tnone };
+    };
+    // Record pattern `{ f0, f1: p1, ... }`
+    if (is_punct(ts, lo, "{") && is_punct(ts, hi - 1, "}") && u.k == K.trec) {
+        let p = lo + 1;
+        while (p < hi - 1) {
+            let slo = p;
+            let d = 0;
+            while (p < hi - 1) {
+                if (is_punct(ts, p, "(") || is_punct(ts, p, "[") || is_punct(ts, p, "{")) { d++; }
+                else if (is_punct(ts, p, ")") || is_punct(ts, p, "]") || is_punct(ts, p, "}")) { d--; }
+                else if (d == 0 && is_punct(ts, p, ",")) { break; };
+                p++;
+            };
+            let shi = p;
+            if (slo < shi && ts[slo].t == K.id) {
+                let fname = ts[slo].v;
+                let sub_lo = slo;
+                if (slo + 1 < shi && is_punct(ts, slo + 1, ":")) { sub_lo = slo + 2; };
+                if (gen_pat_binds(ts, sub_lo, shi, name)) {
+                    let ft = types.member_field_type(u, fname);
+                    return self(st, ts, sub_lo, shi, name, ft);
+                };
+            };
+            if (p < hi - 1 && is_punct(ts, p, ",")) { p++; };
+        };
+        return { k: K.tnone };
+    };
+    { k: K.tnone }
+};
+
 def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) -> Type {
     if (depth > 32) { return { k: K.tnone }; };
     if (arg.k == K.cast) { return (arg as Narrow).typ; };
+    if (arg.k == K.narrow) {
+        let nr = arg as Narrow;
+        if (nr.typ.k == K.tpat) { return self(st, ts, before, nr.e, depth + 1); };
+        return nr.typ;
+    };
     if (arg.k == K.bin) {
         let bin = arg as Bin;
         let l = self(st, ts, before, bin.l, depth + 1);
@@ -427,18 +1816,108 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
         let fields: [Field] = [];
         for i in 0..len(rec.keys) {
             let ft = self(st, ts, before, rec.vals[i], depth + 1);
-            if (rec.keys[i] == "..." || ft.k == K.tnone) { return { k: K.tnone }; };
-            fields += { name: rec.keys[i], opt: false, typ: ft };
+            if (ft.k == K.tnone) { return { k: K.tnone }; };
+            if (rec.keys[i] == "...") {
+                let was_ro = gen_unfold_type(st, ts, ft).k == K.treadonly;
+                let st_t = gen_unwrap_ro(st, ts, ft);
+                if (st_t.k != K.trec) { return { k: K.tnone }; };
+                for sf0 in (st_t as TRec).fields {
+                    let sft: Type = sf0.typ;
+                    if (was_ro) {
+                        let usf = gen_unfold_type(st, ts, sft);
+                        if (usf.k != K.treadonly && (usf.k in [K.trec, K.tmap, K.tset, K.tarr, K.tarrfix, K.tunion, K.topt, K.tpack, K.tptr])) {
+                            sft = { k: K.treadonly, of: sft };
+                        };
+                    };
+                    let sf: Field = { name: sf0.name, opt: sf0.opt, typ: sft };
+                    let replaced = false;
+                    for fi in 0..len(fields) {
+                        if (fields[fi].name == sf.name) { fields[fi] = sf; replaced = true; break; };
+                    };
+                    if (!replaced) { fields += sf; };
+                };
+            } else {
+                let nf: Field = { name: rec.keys[i], opt: false, typ: ft };
+                let replaced = false;
+                for fi in 0..len(fields) {
+                    if (fields[fi].name == nf.name) { fields[fi] = nf; replaced = true; break; };
+                };
+                if (!replaced) { fields += nf; };
+            };
         };
         return { k: K.trec, fields: fields };
+    } else if (arg.k == K.map) {
+        let mp = arg as RecLit;
+        if (len(mp.vals) > 0) {
+            let vt = self(st, ts, before, mp.vals[0], depth + 1);
+            if (vt.k != K.tnone) { return { k: K.tmap, key: { k: K.tstr }, of: vt }; };
+        };
+    } else if (arg.k == K.setlit) {
+        let sl = arg as ArrLit;
+        if (len(sl.elems) > 0) {
+            let et = self(st, ts, before, sl.elems[0], depth + 1);
+            if (et.k != K.tnone) { return { k: K.tset, of: et }; };
+        };
+    } else if (arg.k == K.func) {
+        let f = arg as Func;
+        let all_typed = true;
+        for pt in f.ptypes { if (pt.k == K.tnone) { all_typed = false; break; }; };
+        if (all_typed) {
+            let fn_locals: [Field] = [];
+            for k in 0..len(f.params) {
+                fn_locals += { name: f.params[k], opt: false, typ: f.ptypes[k] };
+            };
+            for loc in st.locals { fn_locals += loc; };
+            let rt = if (f.ret.k != K.tnone) { f.ret } else { self({ ...st, locals: fn_locals }, ts, before, f.body, depth + 1) };
+            if (rt.k != K.tnone) { return { k: K.tfunc, args: f.ptypes, ret: rt, eff: f.eff }; };
+        };
+    } else if (arg.k == K.fstr) {
+        return { k: K.tstr };
+    } else if (arg.k == K.kw_if) {
+        let ie = arg as If;
+        let tt = self(st, ts, before, ie.then, depth + 1);
+        if (tt.k != K.tnone) { return tt; };
+        if (ie.has_else) { return self(st, ts, before, ie.els, depth + 1); };
+    } else if (arg.k == K.block) {
+        let stmts = (arg as Block).stmts;
+        if (len(stmts) > 0) {
+            let blk_locals: [Field] = st.locals[:];
+            for si in 0..len(stmts) - 1 {
+                let s0 = stmts[si];
+                if (s0.k == K.decl) {
+                    let dl = s0 as Decl;
+                    let dt: Type = if (dl.typ.k != K.tnone) { dl.typ } else { self({ ...st, locals: blk_locals }, ts, before, dl.v, depth + 1) };
+                    let next_locals: [Field] = [{ name: dl.name, opt: false, typ: dt }];
+                    for loc in blk_locals { next_locals += loc; };
+                    blk_locals = next_locals;
+                };
+            };
+            return self({ ...st, locals: blk_locals }, ts, before, stmts[len(stmts) - 1], depth + 1);
+        };
+    } else if (arg.k == K.un) {
+        let u = arg as Un;
+        if (u.op == "!") { return { k: K.tbool }; };
+        let inner = self(st, ts, before, u.e, depth + 1);
+        if (u.op == "-" || u.op == "~") { return inner; };
     } else if (arg.k == K.index) {
-        let base = self(st, ts, before, (arg as Index).arr, depth + 1);
+        let base = gen_unwrap_ro(st, ts, self(st, ts, before, (arg as Index).arr, depth + 1));
         if (base.k == K.tarr || base.k == K.tarrfix) { return types.arr_elem_of(base); };
         if (base.k == K.tstr) { return { k: K.tbyte }; };
+        if (base.k == K.tmap) { return { k: K.topt, of: (base as TMap).of }; };
     } else if (arg.k == K.dot) {
         let dot = arg as Dot;
-        let base = self(st, ts, before, dot.obj, depth + 1);
+        let base = gen_unwrap_ro(st, ts, self(st, ts, before, dot.obj, depth + 1));
+        if (base.k == K.tname) {
+            let bn = (base as TName).name;
+            let dp = -1;
+            for bi in 0..len(bn) { if (bn[bi] == 46) { dp = bi; break; }; };
+            if (dp > 0 && dp + 1 < len(bn)) {
+                let er = gen_enum_variant_rec(ts, bn[0:dp], bn[dp + 1:]);
+                if (er.k == K.trec) { base = er; };
+            };
+        };
         if (base.k == K.trec) { return types.member_field_type(base, dot.key); };
+        if (dot.key == "length" && (base.k == K.tarr || base.k == K.tarrfix || base.k == K.tstr || base.k == K.tmap || base.k == K.tset || base.k == K.tnone)) { return { k: K.tlong }; };
         if base.k == K.tnone { return gen_enum(ts, dot.obj) }
     } else if arg.k == K.arrrep {
         return { k: K.tarrfix, of: self(st, ts, before, (arg as ArrRep).v, depth + 1), n: (arg as ArrRep).n }
@@ -454,36 +1933,80 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
         let c = arg as Call;
         if c.callee.k == K.dot {
             let dot = c.callee as Dot;
+            let recv_t = gen_unwrap_ro(st, ts, self(st, ts, before, dot.obj, depth + 1));
+            if (recv_t.k == K.trec) {
+                let ft = types.member_field_type(recv_t, dot.key);
+                if (ft.k == K.tfunc) { return (ft as TFunc).ret; };
+            };
             if dot.key == "map" && len(c.args) == 1 {
-                let base = self(st, ts, before, dot.obj, depth + 1);
-                let elem = types.arr_elem_of(base);
+                let elem = types.arr_elem_of(recv_t);
                 if elem.k != K.tunk {
                     let rt = gen_map_result(st, ts, before, c.args[0], elem, depth + 1);
                     if rt.k != K.tnone { return { k: K.tarr, of: rt } }
                 }
             }
             if dot.key in ["filter", "sorted", "sort"] {
-                let base = self(st, ts, before, dot.obj, depth + 1);
-                return dot.key == "filter" ? types.filter_result(base) : base
+                return dot.key == "filter" ? types.filter_result(recv_t) : recv_t
+            }
+            if dot.key in ["all", "some", "has", "is_empty", "starts_with", "ends_with", "contains"] { return { k: K.tbool } }
+            if dot.key in ["len", "index", "index_of", "last_index_of", "count"] { return { k: K.tlong } }
+            if dot.key in ["pop", "shift", "deq", "peek", "find"] {
+                let elem = types.arr_elem_of(recv_t);
+                if elem.k != K.tunk { return { k: K.topt, of: elem } }
+            }
+            if dot.key in ["get", "remove"] {
+                if recv_t.k == K.tmap { return { k: K.topt, of: (recv_t as TMap).of } }
+            }
+            if dot.key == "reduce" && len(c.args) >= 2 {
+                return self(st, ts, before, c.args[1], depth + 1)
+            }
+            if dot.obj.k == K.id && (dot.obj as Leaf).v == "math" && !gen_is_bound(st, ts, before, "math", arg.line) {
+                if dot.key in ["sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "log", "log2", "log10", "pow", "floor", "ceil", "round", "fabs", "hypot", "sinh", "cosh", "tanh"] {
+                    return { k: K.tfloat }
+                }
+                if dot.key in ["abs", "min", "max", "clamp"] && len(c.args) == types.numeric_arity(dot.key) {
+                    let res: Type = { k: K.tlong };
+                    let ok = true;
+                    let arg_ts: [Type] = [];
+                    for ai in 0..len(c.args) {
+                        let ak = self(st, ts, before, c.args[ai], depth + 1);
+                        if (ak.k == K.tnone || !types.is_num_kind(ak)) { ok = false; break; };
+                        arg_ts += ak;
+                        res = types.type_numeric_result(res, ak);
+                    };
+                    if (ok) {
+                        for ai in 0..len(arg_ts) {
+                            let ak = arg_ts[ai];
+                            if (!types.tcompat(ak, res) && !(ak.k == K.tlong && gen_is_int_lit(c.args[ai]))) { ok = false; break; };
+                        };
+                    };
+                    if (ok) { return res; };
+                }
             }
         }
-        if (c.callee.k == K.id && (c.callee as Leaf).v == "some" && len(c.args) == 1) {
-            return { k: K.topt, of: self(st, ts, before, c.args[0], depth + 1) };
-        };
         if (c.callee.k == K.id) {
             let name = (c.callee as Leaf).v;
-            if name == "range" { return { k: K.tarr, of: { k: K.tlong } } }
-            for i in 1..len(ts) - 1 {
-                if (ts[i].v != name || ts[i - 1].v != "def" || !is_punct(ts, i + 1, "(")) { continue; };
-                let nesting = 1;
-                let j = i + 2;
-                while (j < len(ts) && nesting > 0) {
-                    if (is_punct(ts, j, "(")) { nesting++; };
-                    if (is_punct(ts, j, ")")) { nesting--; };
-                    j++;
-                };
-                if (j + 1 < len(ts) && is_op(ts, j, "->")) { return parse_type_full(ts, j + 1).node; };
+            let dr = gen_def_ret(st, ts, before, c, name, depth);
+            if (dr.found) { return dr.typ; };
+            if (name == "some" && len(c.args) == 1) {
+                return { k: K.topt, of: self(st, ts, before, c.args[0], depth + 1) };
             };
+            if (name == "unwrap" && len(c.args) == 1) {
+                let inner = self(st, ts, before, c.args[0], depth + 1);
+                if (inner.k == K.topt) { return (inner as TOf).of; };
+            };
+            if name == "range" { return { k: K.tarr, of: { k: K.tlong } } }
+            if name == "len" { return { k: K.tlong } }
+            if name in ["chr", "join", "trim", "from_bytes"] { return { k: K.tstr } }
+            if name == "bytes" { return { k: K.tarr, of: { k: K.tbyte } } }
+            if name == "keys" && len(c.args) == 1 {
+                let mt = self(st, ts, before, c.args[0], depth + 1);
+                if mt.k == K.tmap { return { k: K.tarr, of: (mt as TMap).key } }
+            }
+            if name == "values" && len(c.args) == 1 {
+                let mt = self(st, ts, before, c.args[0], depth + 1);
+                if mt.k == K.tmap { return { k: K.tarr, of: (mt as TMap).of } }
+            }
         };
     } else if (arg.k == K.id) {
         let name = (arg as Leaf).v;
@@ -493,21 +2016,196 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
         while (i > 0) {
             if (is_punct(ts, i, "}")) { braces++; }
             else if (is_punct(ts, i, "{") && braces > 0) { braces--; }
-            else if (braces == 0 && ts[i].t == K.id && ts[i].v == name && import_file(ts[i].line) == import_file(arg.line)) {
-                let decl = ts[i - 1].v == "let" || ts[i - 1].v == "const";
-                if (is_punct(ts, i + 1, ":") && (decl || (ts[i - 1].v == "(" || ts[i - 1].v == ",") && gen_param_seen(ts, i, before))) {
-                    let at = i + 2;
-                    if is_op(ts, at + 1, "<") && gen_lookup(st, gen_scope(st.env, ts[i]), ts[at].v) >= 0 {
-                        let end = gen_args(st, ts, at + 1, len(ts) - 1);
-                        let alias: [Tok] = [];
-                        gen_expand(st, ts, at, end.pos, "", depth + 1, false, alias);
-                        alias += ts[len(ts) - 1];
-                        return parse_type_full(alias, 0).node
-                    }
-                    return parse_type_full(ts, at).node;
-                };
-                if (decl && is_op(ts, i + 1, "=")) {
-                    return self(st, ts, i - 1, parse_expr(ts, i + 2).node, depth + 1);
+            else if (braces == 0 && import_file(ts[i].line) == import_file(arg.line)) {
+                if (ts[i].t == K.id && ts[i].v == name) {
+                    let decl = ts[i - 1].v == "let" || ts[i - 1].v == "const";
+                    let is_param = (ts[i - 1].v == "(" || ts[i - 1].v == ",") && gen_param_seen(ts, i, before);
+                    let decl_ok = decl && (gen_decl_eq_pos(ts, i, before) < 0 || gen_after_init(ts, gen_decl_eq_pos(ts, i, before), before));
+                    if (is_punct(ts, i + 1, ":") && (decl_ok || is_param)) {
+                        let at = i + 2;
+                        if (ts[at].v == "readonly" && at + 2 < len(ts) && is_op(ts, at + 2, "<") && gen_lookup(st, gen_scope(st.env, ts[i]), ts[at + 1].v) >= 0) {
+                            let end = gen_args(st, ts, at + 2, len(ts) - 1);
+                            let alias: [Tok] = [];
+                            gen_expand(st, ts, at + 1, end.pos, "", depth + 1, false, alias);
+                            alias += ts[len(ts) - 1];
+                            return { k: K.treadonly, of: parse_type_full(alias, 0).node };
+                        };
+                        if is_op(ts, at + 1, "<") && gen_lookup(st, gen_scope(st.env, ts[i]), ts[at].v) >= 0 {
+                            let end = gen_args(st, ts, at + 1, len(ts) - 1);
+                            let alias: [Tok] = [];
+                            gen_expand(st, ts, at, end.pos, "", depth + 1, false, alias);
+                            alias += ts[len(ts) - 1];
+                            return parse_type_full(alias, 0).node
+                        }
+                        return parse_type_full(ts, at).node;
+                    };
+                    if (decl && is_op(ts, i + 1, "=") && gen_after_init(ts, i + 1, before)) {
+                        return self(st, ts, i - 1, parse_expr(ts, i + 2).node, depth + 1);
+                    };
+                    let is_loop = (ts[i - 1].v == "for" || (ts[i - 1].v == "(" && i >= 2 && ts[i - 2].v == "foreach")) && i + 2 < len(ts) && ts[i + 1].v == "in";
+                    if (is_loop) {
+                        let pe = parse_expr(ts, i + 2);
+                        if (pe.pos < len(ts) && ts[pe.pos].v == "..") { return { k: K.tlong }; };
+                        let it = gen_unwrap_ro(st, ts, self(st, ts, i - 1, pe.node, depth + 1));
+                        if (it.k == K.tarr || it.k == K.tarrfix) { return types.arr_elem_of(it); };
+                        if (it.k == K.tstr) { return { k: K.tbyte }; };
+                        if (it.k == K.tmap) { return (it as TMap).key; };
+                        if (it.k == K.tset) { return (it as TOf).of; };
+                    };
+                } else if (is_op(ts, i, "=")) {
+                    let k = i - 1;
+                    let d = 0;
+                    while (k >= 0) {
+                        if (is_punct(ts, k, ")") || is_punct(ts, k, "}") || is_punct(ts, k, "]")) { d++; }
+                        else if (is_punct(ts, k, "(") || is_punct(ts, k, "{") || is_punct(ts, k, "[")) {
+                            if (d == 0) { break; };
+                            d--;
+                        } else if (d == 0 && (ts[k].v == "let" || ts[k].v == "const")) {
+                            if (k + 1 < i && ts[k + 1].t == K.id && (k + 2 == i || is_punct(ts, k + 2, ":"))) { break; };
+                            if (gen_pat_binds(ts, k + 1, i, name)) {
+                                let is_if_let = k > 0 && ts[k].v == "let" && (ts[k - 1].v == "if" || ts[k - 1].v == "while");
+                                let in_scope = is_if_let ? gen_if_let_in_then(ts, i, before) : gen_after_init(ts, i, before);
+                                if (in_scope) {
+                                    // Check for optional `: Type` annotation between pattern and `=`
+                                    let pat_hi = i;
+                                    let colon_pos = -1;
+                                    let cd = 0;
+                                    let ck = i - 1;
+                                    while (ck > k) {
+                                        if (is_punct(ts, ck, ")") || is_punct(ts, ck, "}") || is_punct(ts, ck, "]")) { cd++; }
+                                        else if (is_punct(ts, ck, "(") || is_punct(ts, ck, "{") || is_punct(ts, ck, "[")) { cd--; }
+                                        else if (cd == 0 && is_punct(ts, ck, ":")) { colon_pos = ck; break; };
+                                        ck--;
+                                    };
+                                    let subj_t: Type = { k: K.tnone };
+                                    if (colon_pos > k) {
+                                        pat_hi = colon_pos;
+                                        subj_t = parse_type_full(ts, colon_pos + 1).node;
+                                    } else {
+                                        subj_t = self(st, ts, k, parse_expr(ts, i + 1).node, depth + 1);
+                                    };
+                                    return gen_extract_pat_type(st, ts, k + 1, pat_hi, name, subj_t);
+                                };
+                            };
+                            break;
+                        } else if (d == 0 && (is_punct(ts, k, ";") || is_op(ts, k, "=") || is_op(ts, k, "=>"))) {
+                            break;
+                        };
+                        k--;
+                    };
+                } else if (ts[i].v == "if") {
+                    let fwd = before;
+                    let fd = 0;
+                    let in_guard = false;
+                    while (fwd < len(ts)) {
+                        if (is_punct(ts, fwd, "(") || is_punct(ts, fwd, "[") || is_punct(ts, fwd, "{")) { fd++; }
+                        else if (is_punct(ts, fwd, ")") || is_punct(ts, fwd, "]") || is_punct(ts, fwd, "}")) {
+                            if (fd == 0) { break; };
+                            fd--;
+                        } else if (fd == 0 && is_op(ts, fwd, "=>")) { in_guard = true; break; }
+                        else if (fd == 0 && (is_punct(ts, fwd, ";") || is_punct(ts, fwd, ","))) { break; };
+                        fwd++;
+                    };
+                    if (in_guard) {
+                        let k = i - 1;
+                        let d = 0;
+                        while (k >= 0) {
+                            if (is_punct(ts, k, ")") || is_punct(ts, k, "}") || is_punct(ts, k, "]")) { d++; }
+                            else if (is_punct(ts, k, "(") || is_punct(ts, k, "{") || is_punct(ts, k, "[")) {
+                                if (d == 0) { break; };
+                                d--;
+                            } else if (d == 0 && (is_punct(ts, k, ",") || is_punct(ts, k, ";") || is_op(ts, k, "=>"))) {
+                                break;
+                            };
+                            k--;
+                        };
+                        if (gen_pat_binds(ts, k + 1, i, name) && k >= 0 && (is_punct(ts, k, "{") || is_punct(ts, k, ","))) {
+                            let mb = k;
+                            let md = 0;
+                            while (mb > 0) {
+                                if (is_punct(ts, mb, "}")) { md++; }
+                                else if (is_punct(ts, mb, "{")) { if (md == 0) { break; }; md--; };
+                                mb--;
+                            };
+                            if (mb > 0 && is_punct(ts, mb, "{")) {
+                                let mk = mb - 1;
+                                let mpd = 0;
+                                while (mk >= 0) {
+                                    if (is_punct(ts, mk, ")") || is_punct(ts, mk, "]") || is_punct(ts, mk, "}")) { mpd++; }
+                                    else if (is_punct(ts, mk, "(") || is_punct(ts, mk, "[") || is_punct(ts, mk, "{")) {
+                                        if (mpd == 0) { break; };
+                                        mpd--;
+                                    } else if (mpd == 0 && ts[mk].v == "match") {
+                                        let msubj = self(st, ts, mk, parse_expr(ts, mk + 1).node, depth + 1);
+                                        return gen_extract_pat_type(st, ts, k + 1, i, name, msubj);
+                                    } else if (mpd == 0 && (is_punct(ts, mk, ";") || is_op(ts, mk, "=") || is_op(ts, mk, "=>"))) {
+                                        break;
+                                    };
+                                    mk--;
+                                };
+                            };
+                        };
+                    };
+                } else if (is_op(ts, i, "=>") && gen_arrow_seen(ts, i, before)) {
+                    let k = i - 1;
+                    let d = 0;
+                    while (k >= 0) {
+                        if (is_punct(ts, k, ")") || is_punct(ts, k, "}") || is_punct(ts, k, "]")) { d++; }
+                        else if (is_punct(ts, k, "(") || is_punct(ts, k, "{") || is_punct(ts, k, "[")) {
+                            if (d == 0) { break; };
+                            d--;
+                        } else if (d == 0 && (is_punct(ts, k, ",") || is_punct(ts, k, ";") || is_punct(ts, k, ":") || is_op(ts, k, "=") || is_op(ts, k, "=>"))) {
+                            break;
+                        };
+                        k--;
+                    };
+                    if (gen_pat_binds(ts, k + 1, i, name)) {
+                        // Only treat `=>` as a `match <subj> { ... }` arm when preceded by `{` or `,`
+                        // with no unclosed `(` or `[` before the enclosing `{`.
+                        let is_match_arm = false;
+                        if (k >= 0 && (is_punct(ts, k, "{") || is_punct(ts, k, ","))) {
+                            let mb = k;
+                            let md = 0;
+                            let pd = 0;
+                            let aborted = false;
+                            while (mb > 0) {
+                                if (is_punct(ts, mb, "}")) { md++; }
+                                else if (is_punct(ts, mb, "{")) {
+                                    if (md == 0) { break; };
+                                    md--;
+                                } else if (md == 0) {
+                                    if (is_punct(ts, mb, ")") || is_punct(ts, mb, "]")) { pd++; }
+                                    else if (is_punct(ts, mb, "(") || is_punct(ts, mb, "[")) {
+                                        if (pd == 0) { aborted = true; break; };
+                                        pd--;
+                                    };
+                                };
+                                mb--;
+                            };
+                            if (!aborted && mb > 0 && is_punct(ts, mb, "{")) {
+                                let mk = mb - 1;
+                                let mpd = 0;
+                                while (mk >= 0) {
+                                    if (is_punct(ts, mk, ")") || is_punct(ts, mk, "]") || is_punct(ts, mk, "}")) { mpd++; }
+                                    else if (is_punct(ts, mk, "(") || is_punct(ts, mk, "[") || is_punct(ts, mk, "{")) {
+                                        if (mpd == 0) { break; };
+                                        mpd--;
+                                    } else if (mpd == 0 && ts[mk].v == "match") {
+                                        is_match_arm = true;
+                                        let msubj = self(st, ts, mk, parse_expr(ts, mk + 1).node, depth + 1);
+                                        return gen_extract_pat_type(st, ts, k + 1, i, name, msubj);
+                                    } else if (mpd == 0 && (is_punct(ts, mk, ";") || is_op(ts, mk, "=") || is_op(ts, mk, "=>"))) {
+                                        break;
+                                    };
+                                    mk--;
+                                };
+                            };
+                        };
+                        if (!is_match_arm) {
+                            return gen_lambda_param_type(st, ts, k, i, name, depth);
+                        };
+                        return { k: K.tnone };
+                    };
                 };
             };
             i--;
@@ -516,23 +2214,297 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
     litt.lit_type(arg)
 };
 
-def gen_constrain(st: GenState, d: GenTemplate, got: Type, want: Type, found: [str], at: Tok) -> void {
+def gen_resolve_args(st: GenState, t: Type, depth: long) -> Type {
+    if (depth > 16) { return t; };
+    if (t.k == K.tname) {
+        let nm = (t as TName).name;
+        if (len(nm) >= 4 && nm[0:4] == "$arg") {
+            let u = gen_unfold_alias(st, t);
+            if (u.k != K.tname || (u as TName).name != nm) { return self(st, u, depth + 1); };
+        };
+        return t;
+    };
+    if (t.k == K.topt || t.k == K.tarr || t.k == K.tset || t.k == K.treadonly) {
+        return { k: t.k, of: self(st, (t as TOf).of, depth + 1) };
+    };
+    if (t.k == K.tarrfix) {
+        let fx = t as TFix;
+        return { k: K.tarrfix, n: fx.n, of: self(st, fx.of, depth + 1) };
+    };
+    if (t.k == K.tmap) {
+        let mp = t as TMap;
+        return { k: K.tmap, key: self(st, mp.key, depth + 1), of: self(st, mp.of, depth + 1) };
+    };
+    if (t.k == K.tptr) {
+        return { k: K.tptr, to: self(st, (t as TPtr).to, depth + 1) };
+    };
+    if (t.k == K.trec) {
+        let nf: [Field] = [];
+        for f in (t as TRec).fields { nf += { ...f, typ: self(st, f.typ, depth + 1) }; };
+        return { k: K.trec, fields: nf };
+    };
+    if (t.k == K.tunion) {
+        let nts: [Type] = [];
+        for ut in (t as TList).ts { nts += self(st, ut, depth + 1); };
+        return { k: K.tunion, ts: nts };
+    };
+    if (t.k == K.tfunc) {
+        let fn = t as TFunc;
+        let nargs: [Type] = [];
+        for at in fn.args { nargs += self(st, at, depth + 1); };
+        return { k: K.tfunc, args: nargs, ret: self(st, fn.ret, depth + 1), eff: fn.eff };
+    };
+    t
+};
+
+def gen_unfold_alias(st: GenState, t: Type) -> Type {
+    if (t.k != K.tname) { return t; };
+    let nm = (t as TName).name;
+    foreach (al in st.aliases) {
+        if (al.k == K.typedef && (al as TypeDef).name == nm) {
+            let ty = (al as TypeDef).typ;
+            if (ty.k != K.tdistinct) { return ty; };
+        };
+    };
+    foreach (jb in st.jobs) {
+        if (jb.name == nm && jb.decl.kind == "type" && jb.decl.head.v != "distinct") {
+            let td = jb.decl;
+            let eq = 0;
+            while (eq < len(td.body) && !is_op(td.body, eq, "=")) { eq++; };
+            if (eq + 1 < len(td.body)) {
+                let sub: [Tok] = [];
+                for k in eq + 1..len(td.body) {
+                    let tk = td.body[k];
+                    let replaced = false;
+                    if (tk.t == K.id) {
+                        for pi in 0..len(jb.args) {
+                            if (tk.v == jb.args[pi].param) {
+                                sub += { ...tk, t: K.id, v: jb.args[pi].arg };
+                                replaced = true;
+                                break;
+                            };
+                        };
+                    };
+                    if (!replaced) { sub += tk; };
+                };
+                sub += { ...jb.at, t: K.eof, v: "" };
+                let parsed = parse_type_full(sub, 0);
+                if (parsed.node.k != K.tdistinct) { return parsed.node; };
+            };
+        };
+    };
+    foreach (dl in st.decls) {
+        foreach (nd in dl.nodes) {
+            if (nd.k == K.typedef && (nd as TypeDef).name == nm) {
+                let ty = (nd as TypeDef).typ;
+                if (ty.k != K.tdistinct) { return ty; };
+            };
+        };
+    };
+    t
+};
+
+def gen_subst_type(t: Type, params: [str], found: [str]) -> Type {
+    if (t.k == K.tname) {
+        let nm = (t as TName).name;
+        for i in 0..len(params) {
+            if (nm == params[i] && found[i] != "") {
+                let toks = lexer.tokenize(found[i]);
+                return parse_type_full(toks, 0).node;
+            };
+        };
+        return t;
+    };
+    if (t.k == K.tarr || t.k == K.tset || t.k == K.topt || t.k == K.treadonly) {
+        return { k: t.k, of: self((t as TOf).of, params, found) };
+    };
+    if (t.k == K.tmap) {
+        let m = t as TMap;
+        return { k: K.tmap, key: self(m.key, params, found), of: self(m.of, params, found) };
+    };
+    if (t.k == K.tfunc) {
+        let f = t as TFunc;
+        let na: [Type] = [];
+        foreach (a in f.args) { na += self(a, params, found); };
+        return { k: K.tfunc, args: na, ret: self(f.ret, params, found), eff: f.eff };
+    };
+    t
+};
+
+def gen_parse_formal(st: GenState, d: GenTemplate, body: [Tok], at: long) -> PType {
+    if (at + 1 < len(body) && body[at].t == K.id && is_op(body, at + 1, "<")) {
+        let ix = gen_lookup(st, d.scope, body[at].v);
+        if (ix >= 0 && st.decls[ix].head.v == "type") {
+            let td = st.decls[ix];
+            let ga = gen_args(st, body, at + 1, len(body));
+            if (len(ga.args) == len(td.params)) {
+                let eq = 0;
+                while (eq < len(td.body) && !is_op(td.body, eq, "=")) { eq++; };
+                if (eq + 1 < len(td.body)) {
+                    let sub: [Tok] = [];
+                    for k in eq + 1..len(td.body) {
+                        let tk = td.body[k];
+                        let replaced = false;
+                        if (tk.t == K.id) {
+                            for pi in 0..len(td.params) {
+                                if (tk.v == td.params[pi]) {
+                                    foreach (at_tok in ga.args[pi]) { sub += at_tok; };
+                                    replaced = true;
+                                    break;
+                                };
+                            };
+                        };
+                        if (!replaced) { sub += tk; };
+                    };
+                    sub += { ...body[at], t: K.eof, v: "" };
+                    let parsed = parse_type_full(sub, 0);
+                    if (parsed.node.k != K.tdistinct) {
+                        return { node: parsed.node, pos: ga.pos };
+                    };
+                };
+            };
+        };
+    };
+    parse_type_full(body, at)
+};
+
+def gen_let_want(st: GenState, ts: [Tok], before: long) -> Type {
+    let i = before - 1;
+    if (i < 3 || !is_op(ts, i, "=")) { return { k: K.tnone }; };
+    let eq = i;
+    let depth = 0;
+    i--;
+    while (i >= 2) {
+        if (is_punct(ts, i, ")") || is_punct(ts, i, "]") || is_punct(ts, i, "}")) { depth++; }
+        else if (is_punct(ts, i, "(") || is_punct(ts, i, "[") || is_punct(ts, i, "{")) {
+            if (depth == 0) { break; };
+            depth--;
+        } else if (depth == 0 && is_punct(ts, i, ";")) { break; }
+        else if (depth == 0 && is_punct(ts, i, ":") && ts[i - 1].t == K.id && (ts[i - 2].v == "let" || ts[i - 2].v == "const")) {
+            let seg = ts[i + 1:eq];
+            seg += { ...ts[eq], t: K.eof, v: "" };
+            return parse_type_full(seg, 0).node;
+        };
+        i--;
+    };
+    { k: K.tnone }
+};
+
+def gen_constrain(st: GenState, ts: [Tok], d: GenTemplate, got: Type, want: Type, found: [str], at: Tok) -> void {
     if (got.k == K.tnone) { return; };
     if (want.k == K.tname) {
         let nm = (want as TName).name;
-        for i in 0..len(d.params) {
-            if (nm != d.params[i]) { continue; };
-            let spelling = types.tstr(got);
-            if (found[i] != "" && found[i] != spelling) {
-                gen_error(st, at, "ambiguous type argument '" + nm + "' for '" + d.name + "': " + found[i] + " and " + spelling);
+        let pi = gen_param_index(d.params, nm);
+        if (pi >= 0) {
+            let rg = gen_resolve_args(st, got, 0);
+            let spelling = types.tstr(rg);
+            if (found[pi] != "" && found[pi] != spelling) {
+                if ((found[pi] == "long" && spelling == "float") || (found[pi] == "float" && spelling == "long")) {
+                    found[pi] = "float";
+                } else {
+                    gen_error(st, at, "ambiguous type argument '" + nm + "' for '" + d.name + "': " + found[pi] + " and " + spelling);
+                };
+            } else {
+                found[pi] = spelling;
             };
-            found[i] = spelling;
+        } else {
+            let uw = gen_unfold_type(st, ts, want);
+            if (uw.k != K.tname) { self(st, ts, d, got, uw, found, at); };
         };
+    } else if (got.k == K.tname && gen_unfold_type(st, ts, got).k != K.tname) {
+        self(st, ts, d, gen_unfold_type(st, ts, got), want, found, at);
+    } else if (want.k == K.treadonly) {
+        let inner = if (got.k == K.treadonly) { (got as TOf).of } else { got };
+        self(st, ts, d, inner, (want as TOf).of, found, at);
     } else if (got.k == want.k && (got.k == K.tarr || got.k == K.tset || got.k == K.topt)) {
-        self(st, d, (got as TOf).of, (want as TOf).of, found, at);
+        self(st, ts, d, (got as TOf).of, (want as TOf).of, found, at);
+    } else if (got.k == K.tarrfix && want.k == K.tarrfix) {
+        self(st, ts, d, (got as TFix).of, (want as TFix).of, found, at);
     } else if (got.k == K.tmap && want.k == K.tmap) {
-        self(st, d, (got as TMap).key, (want as TMap).key, found, at);
-        self(st, d, (got as TMap).of, (want as TMap).of, found, at);
+        self(st, ts, d, (got as TMap).key, (want as TMap).key, found, at);
+        self(st, ts, d, (got as TMap).of, (want as TMap).of, found, at);
+    } else if (got.k == K.trec && want.k == K.trec) {
+        let gfs = (got as TRec).fields;
+        let wfs = (want as TRec).fields;
+        foreach (wf in wfs) {
+            foreach (gf in gfs) {
+                if (gf.name == wf.name) { self(st, ts, d, gf.typ, wf.typ, found, at); };
+            };
+        };
+    } else if (got.k == K.tfunc && want.k == K.tfunc) {
+        let gf = got as TFunc;
+        let wf = want as TFunc;
+        let m = if (len(gf.args) < len(wf.args)) { len(gf.args) } else { len(wf.args) };
+        for i in 0..m { self(st, ts, d, gf.args[i], wf.args[i], found, at); };
+        self(st, ts, d, gf.ret, wf.ret, found, at);
+    } else if (want.k == K.tunion) {
+        let wts = (want as TList).ts;
+        if (got.k == K.tunion) {
+            let gts = (got as TList).ts;
+            if (len(gts) <= len(wts)) {
+                let used_g: [bool] = [];
+                let used_w: [bool] = [];
+                for _ in 0..len(gts) { used_g += false; };
+                for _ in 0..len(wts) { used_w += false; };
+                // First cancel out concrete (non-parametric) want members regardless of order
+                for wi in 0..len(wts) {
+                    let wm = wts[wi];
+                    if (gen_mentions_param(st, ts, wm, d.params, 0)) { continue; };
+                    let uw = gen_unfold_type(st, ts, wm);
+                    for gi in 0..len(gts) {
+                        if (used_g[gi]) { continue; };
+                        let ug = gen_unfold_type(st, ts, gts[gi]);
+                        if (types.teq(ug, uw)) { used_w[wi] = true; used_g[gi] = true; break; };
+                    };
+                };
+                // Then match remaining parametric want members against remaining got members
+                let rem_g = 0;
+                for gi in 0..len(gts) { if (!used_g[gi]) { rem_g++; }; };
+                let rem_p = 0;
+                for wi in 0..len(wts) {
+                    if (!used_w[wi] && gen_mentions_param(st, ts, wts[wi], d.params, 0)) { rem_p++; };
+                };
+                if (rem_g > 0 && rem_g == rem_p) {
+                    for wi in 0..len(wts) {
+                        if (used_w[wi] || !gen_mentions_param(st, ts, wts[wi], d.params, 0)) { continue; };
+                        for gi in 0..len(gts) {
+                            if (used_g[gi]) { continue; };
+                            used_w[wi] = true;
+                            used_g[gi] = true;
+                            self(st, ts, d, gts[gi], wts[wi], found, at);
+                            break;
+                        };
+                    };
+                };
+            };
+        } else {
+            let ugot = gen_unfold_type(st, ts, got);
+            let exact = false;
+            for wm in wts {
+                if (!gen_mentions_param(st, ts, wm, d.params, 0)) {
+                    let uw = gen_unfold_type(st, ts, wm);
+                    if (types.teq(ugot, uw)) { exact = true; break; };
+                };
+            };
+            if (!exact) {
+                let param_ms: [Type] = [];
+                for wm in wts {
+                    if (!gen_mentions_param(st, ts, wm, d.params, 0)) { continue; };
+                    let uwm = wm;
+                    if (uwm.k == K.tname && gen_param_index(d.params, (uwm as TName).name) < 0) {
+                        uwm = gen_unfold_type(st, ts, uwm);
+                    };
+                    if (uwm.k == K.tname && gen_param_index(d.params, (uwm as TName).name) >= 0) {
+                        param_ms += uwm;
+                    } else if (uwm.k == K.treadonly) {
+                        param_ms += uwm;
+                    } else if (uwm.k == ugot.k && (uwm.k == K.tarr || uwm.k == K.tarrfix || uwm.k == K.topt || uwm.k == K.trec || uwm.k == K.tmap || uwm.k == K.tset || uwm.k == K.tptr || uwm.k == K.tfunc)) {
+                        param_ms += uwm;
+                    };
+                };
+                if (len(param_ms) == 1) { self(st, ts, d, got, param_ms[0], found, at); };
+            };
+        };
     };
 };
 
@@ -543,27 +2515,137 @@ def gen_inferred(st: GenState, d: GenTemplate, ts: [Tok], start: long, open: lon
     let inputs: [Type] = [];
     if reference.k == K.tfunc { inputs = (reference as TFunc).args }
     else {
-        actual = parse_args(ts, open + 1);
-        for arg in actual.args { inputs += gen_actual(st, ts, start, arg, 0) }
+        // Check for nested explicit generic call arguments `fname<T...>(...)`
+        // that parse_args would misparse as `<`/`>` comparisons.
+        let close = gen_close(ts, open + 1, len(ts));
+        let has_nested_gen = false;
+        let scan = open + 1;
+        while (scan + 1 < close) {
+            if (ts[scan].t == K.id && is_op(ts, scan + 1, "<") && gen_lookup(st, gen_scope(st.env, ts[scan]), ts[scan].v) >= 0) {
+                has_nested_gen = true;
+                break;
+            };
+            scan++;
+        };
+        if (has_nested_gen) {
+            let expanded_args: [Tok] = [];
+            gen_expand(st, ts, open + 1, close, "", 1, false, expanded_args);
+            expanded_args += ts[close];
+            expanded_args += ts[len(ts) - 1];
+            actual = parse_args(expanded_args, 0);
+            for arg in actual.args {
+                if arg.k == K.func { inputs += { k: K.tnone } }
+                else { inputs += gen_actual(st, ts, start, arg, 0) }
+            };
+        } else {
+            actual = parse_args(ts, open + 1);
+            for arg in actual.args {
+                if arg.k == K.func { inputs += { k: K.tnone } }
+                else { inputs += gen_actual(st, ts, start, arg, 0) }
+            };
+        };
     }
     // A template's own T must not resolve to an enclosing caller's T.
     let saved = gen_bindings;
     gen_bindings = [];
+    let formals: [Type] = [];
     let pos = 1;
     for i in 0..len(inputs) {
         if (i < len(actual.names) && actual.names[i] != "") {
             pos = 1;
             while (pos + 2 < len(d.body) && is_punct(d.body, pos + 1, ":") && d.body[pos].v != actual.names[i]) {
-                pos = parse_type_full(d.body, pos + 2).pos + 1;
+                pos = gen_parse_formal(st, d, d.body, pos + 2).pos + 1;
             };
             if (pos + 2 >= len(d.body) || !is_punct(d.body, pos + 1, ":")) { break; };
         };
         if (pos + 2 >= len(d.body) || !is_punct(d.body, pos + 1, ":")) { break; };
-        let formal = parse_type_full(d.body, pos + 2);
+        let formal = gen_parse_formal(st, d, d.body, pos + 2);
+        formals += formal.node;
+        pos = formal.pos + 1;
+    };
+    // Pass 1: non-lambda arguments first (handles applyRev(x => x > 0, 3)).
+    for i in 0..len(formals) {
+        if (i < len(actual.args) && actual.args[i].k == K.func) { continue; };
         let at = ts[start];
         if i < len(actual.args) { at = { ...at, line: actual.args[i].line, col: actual.args[i].col } }
-        gen_constrain(st, d, inputs[i], formal.node, found, at);
-        pos = formal.pos + 1;
+        gen_constrain(st, ts, d, inputs[i], formals[i], found, at);
+    };
+    // Pass 2: multi-pass lambda inference (handles mapVal & chained pipe).
+    if (reference.k != K.tfunc) {
+        for round in 0..len(formals) {
+            let progress = false;
+            for i in 0..len(formals) {
+                if (i >= len(actual.args) || actual.args[i].k != K.func || formals[i].k != K.tfunc) { continue; };
+                let fn = actual.args[i] as Func;
+                let wf = gen_subst_type(formals[i], d.params, found) as TFunc;
+                let locals: [Field] = st.locals[:];
+                let ptypes: [Type] = [];
+                for k in 0..len(fn.params) {
+                    let pt: Type = { k: K.tnone };
+                    if (k < len(fn.ptypes) && fn.ptypes[k].k != K.tnone) { pt = fn.ptypes[k]; }
+                    else if (k < len(wf.args)) { pt = wf.args[k]; };
+                    ptypes += pt;
+                    if (pt.k != K.tnone) { locals += { name: fn.params[k], typ: pt, opt: false }; };
+                };
+                let rt = if (fn.ret.k != K.tnone) { fn.ret } else { gen_actual({ ...st, locals: locals }, ts, start, fn.body, 0) };
+                let fgot: Type = { k: K.tfunc, args: ptypes, ret: rt, eff: fn.eff };
+                let before_f = found[:];
+                let at = { ...ts[start], line: actual.args[i].line, col: actual.args[i].col };
+                gen_constrain(st, ts, d, fgot, formals[i], found, at);
+                for fi in 0..len(found) { if (found[fi] != before_f[fi]) { progress = true; }; };
+            };
+            if (!progress) { break; };
+        };
+    };
+    // Pass 3: return-type-only inference from `let x: Target = f()`.
+    let missing = false;
+    for i in 0..len(found) { if (found[i] == "") { missing = true; }; };
+    if (missing && reference.k != K.tfunc) {
+        let want_ret = gen_let_want(st, ts, start);
+        if (want_ret.k != K.tnone) {
+            let rp = 0;
+            let pdepth = 0;
+            while (rp < len(d.body)) {
+                if (is_punct(d.body, rp, "(")) { pdepth++; }
+                else if (is_punct(d.body, rp, ")")) {
+                    pdepth--;
+                    if (pdepth == 0) { rp++; break; };
+                };
+                rp++;
+            };
+            while (rp < len(d.body) && d.body[rp].v == "noalloc") { rp++; };
+            if (rp + 1 < len(d.body) && is_op(d.body, rp, "->")) {
+                let ret_formal = gen_parse_formal(st, d, d.body, rp + 1).node;
+                gen_constrain(st, ts, d, want_ret, ret_formal, found, ts[start]);
+            };
+        };
+    };
+    // G4 Option B: if a record literal satisfies a record constraint with omitted optional fields, coerce T to the bound.
+    for i in 0..len(found) {
+        if (found[i] != "" && i < len(d.bounds) && d.bounds[i].k == K.tname) {
+            let bname = (d.bounds[i] as TName).name;
+            if (!(bname in ["Ordered", "Number", "Integer"]) && found[i].starts_with("{")) {
+                let rec_toks = lexer.tokenize(found[i]);
+                let rec_t = parse_type_full(rec_toks, 0).node;
+                if (rec_t.k == K.trec) {
+                    // Check if bound type definition in ts is a record with optional fields
+                    for ti in 1..len(ts) - 3 {
+                        if (ts[ti].v == bname && ts[ti - 1].v == "type" && is_op(ts, ti + 1, "=")) {
+                            let bt = parse_type_full(ts, ti + 2).node;
+                            if (bt.k == K.trec) {
+                                let bfs = (bt as TRec).fields;
+                                let rfs = (rec_t as TRec).fields;
+                                let has_opt = bfs.some(bf => bf.opt);
+                                let fits = has_opt && bfs.all(bf => (bf.opt && !rfs.some(rf => rf.name == bf.name)) || rfs.some(rf => rf.name == bf.name && (types.teq(bf.typ, rf.typ) || (bf.opt && types.opt_wraps(rf.typ, bf.typ)))));
+                                let subset = rfs.all(rf => bfs.some(bf => bf.name == rf.name));
+                                if (fits && subset) { found[i] = bname; };
+                            };
+                            break;
+                        };
+                    };
+                };
+            };
+        };
     };
     gen_bindings = saved;
     let args: [[Tok]] = [];
@@ -832,7 +2914,7 @@ def gen_expand(st: GenState, ts: [Tok], lo: long, hi: long, scope: str, depth: l
             if reference.k != K.tfunc { out += t; p++; continue }
             implicit = true
         }
-        if (implicit && (d.kind != "def" || check_only || (p > 0 && ts[p - 1].v == "def"))) { out += t; p++; continue; };
+        if (implicit && (d.kind != "def" || check_only || (p > 0 && ts[p - 1].v == "def") || (p == q && gen_is_bound_after(st, ts, p, nm, t.line, d.id.line)))) { out += t; p++; continue; };
         if (!d.library) {
             let problem = private_member(import_file(d.id.line), d.name, t.line);
             if (problem != "") { gen_error(st, t, problem); return; };

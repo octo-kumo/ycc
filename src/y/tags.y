@@ -29,10 +29,16 @@ def nest_reset() { nest = 0; 0 };
 // Past the limit: say what was too deep and stop. `what` names the walk
 // ("an expression", "a type", "a statement"), since a program can be too deep
 // in more than one way.
+let too_deep_json = false;
+
 def too_deep(what: str, line: long, col: long) -> void {
-    eprint(line as str + ":" + col as str + ": error: " + what +
-        " nests deeper than " + MAX_NEST as str + ", the compiler's limit\n");
+    let msg = what + " nests deeper than " + MAX_NEST as str + ", the compiler's limit";
+    if (too_deep_json) {
+        eprint("{\"code\":\"Y108\",\"severity\":\"error\",\"message\":\"" + msg + "\",\"file\":\"\",\"line\":" + line as str + ",\"column\":" + col as str + "}\n");
+    } else {
+        eprint(line as str + ":" + col as str + ": error: " + msg + "\n");
+    };
     exit(1);
 };
 
-export { K, KTAGS, ktag, MAX_NEST, nest, nest_reset, too_deep };
+export { K, KTAGS, ktag, MAX_NEST, nest, nest_reset, too_deep, too_deep_json };

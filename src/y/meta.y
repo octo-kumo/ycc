@@ -363,6 +363,13 @@ def run_image_exec(b: [byte], av: [str], envs: [str], want_out: bool) -> RunRes 
                 !generator_limit(0, 5) || !generator_limit(9, 3758096384)) { exit(126); };
             syscall(hostos.nr(SYS_DUP2), pp.wfd, GUEST_FD, 0);
             syscall(hostos.nr(SYS_CLOSE), pp.wfd);
+            if (source_diag.diagnostic_json) {
+                let dn = syscall(hostos.nr(257), -100, "/dev/null", 1, 0);
+                if (dn >= 0) {
+                    syscall(hostos.nr(SYS_DUP2), dn, 2, 0);
+                    syscall(hostos.nr(SYS_CLOSE), dn);
+                };
+            };
         };
         // argv and envp in one array of pointers, each list ended by a 0.
         let strings: [[byte]] = [];

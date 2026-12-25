@@ -17,7 +17,7 @@ type Fx = { g: bool, p: long, r: long, a: bool, cp: long, why: str };
 // A def to summarise: its name, its function, its summary's index.
 type EDef = { name: str, func: Func, fx: long };
 type ESt = { mode: long, ix: NameIx, vs: [long], vc: [long], rd: [bool], again: bool, heap: long, lit: long, me: str, allp: long, fresh_write: bool,
-    g: bool, p: long, r: long, a: bool, cp: long, why: str, esc: bool, explicit: bool, errs: [Diag], pl: [bool], anon: long, rec: bool, nobox: bool };
+    g: bool, p: long, r: long, a: bool, cp: long, why: str, esc: bool, explicit: bool, errs: [Diag], pl: [bool], anon: long, rec: bool, nobox: bool, try_ev: [long] };
 
 // The summaries by name: the defs of this unit and the externs it calls.
 let ex_cu = facts.checked_new(0);
@@ -41,6 +41,7 @@ let ex_dof: [long] = [];
 // The bindings some closure keeps: each lives in a cell of its own, made anew
 // whenever the binding is.
 let ex_caps: {str => bool} = {};
+let ex_cell_ev: {str => long} = {};
 
 def pbit(i: long) -> long {
     if (i < 14) { 8 << i } else { E_GLOB }
@@ -65,7 +66,7 @@ def fx_new() -> Fx { { g: false, p: 0, r: 0, a: false, cp: 0, why: "" } };
 
 def es_new(mode: long) -> ESt {
     { mode: mode, ix: parser.nameix_new(16), vs: [], vc: [], rd: [], again: false, heap: 0, lit: 0, me: "", allp: 0, fresh_write: false,
-        g: false, p: 0, r: 0, a: false, cp: 0, why: "", esc: false, explicit: false, errs: [], pl: [], anon: 0, rec: false, nobox: false }
+        g: false, p: 0, r: 0, a: false, cp: 0, why: "", esc: false, explicit: false, errs: [], pl: [], anon: 0, rec: false, nobox: false, try_ev: [] }
 };
 
 // ── types: only "can a value of this type hold a reference" matters ──────
@@ -464,14 +465,22 @@ def ev_node(es: ESt, node: Node) -> long {
         }
     } else if (k == K.trycatch) {
         let tc = node as TryCatch;
+        es.try_ev += 0;
         let b = ev(es, tc.body);
+        let caught = es.try_ev.pop() ?? 0;
+        if (len(tc.name) > 0) { es_bind(es, tc.name, caught); };
         let h = ev(es, tc.handler);
         b | h
     } else if (k == K.un) {
         let u = node as Un;
         let v = ev(es, u.e);
         if (u.op == "try") {
-            ev_return(es, node, v);
+            if (len(es.try_ev) > 0) {
+                let ti = len(es.try_ev) - 1;
+                es.try_ev[ti] = es.try_ev[ti] | v;
+            } else {
+                ev_return(es, node, v);
+            };
             if (plain(facts.checked_type(ex_cu, node))) { ev0() } else { evp(evc(v), evc(v)) }
         } else if (u.op == "defer" || u.op == "!" || (evs(v) | evc(v)) == 0) { ev0() } else { evp(es_alloc(es), 0) }
     } else if (k == K.addr) {
@@ -516,8 +525,9 @@ def ev_node(es: ESt, node: Node) -> long {
         ev_call(es, call)
     } else if (k == K.func) {
         let func = node as Func;
+        let cap_p = es_cap_prov(es, func);
         ev_lit(es, func, true);
-        evp(es_alloc(es), 0)
+        evp(es_alloc(es) | cap_p, cap_p)
     } else if (k == K.decl) {
         let d = node as Decl;
         if (d.v.k == K.func) {
@@ -526,8 +536,8 @@ def ev_node(es: ESt, node: Node) -> long {
             ev_lit(es, func, false);
         } else {
             let v = ev(es, d.v);
-            es_cell(es, d.name);
-            es_bind(es, d.name, v);
+            let cv = es_cell_ev(es, d.name);
+            es_bind(es, d.name, evp(evs(v) | cv, evc(v)));
         };
         ev0()
     } else if (k == K.assign) {
@@ -599,24 +609,26 @@ def ev_node(es: ESt, node: Node) -> long {
         ev(es, f.lo);
         ev(es, f.hi);
         es_cell(es, f.name);
+        es_bind(es, f.name, ev0());
         ev(es, f.body);
         es_loop(es, node);
         ev0()
     } else if (k == K.opassign) {
         let o = node as OpAssign;
-        ev_opassign(es, o);
         // Compound assignment is a value too: ir_push and similar builders
         // return their array with a final `a += item`.
-        ev(es, o.tgt)
+        ev_opassign(es, o)
     } else if (k == K.incdec) {
         let i = node as IncDec;
-        let old = ev(es, i.tgt);
         if (types.unfold(facts.checked_type(ex_cu, i.tgt)).k == K.tbigint) {
             let a: OpAssign = { eid: 0, k: K.opassign, tgt: i.tgt, op: if (i.op == "++") { "+" } else { "-" },
                 v: { eid: 0, k: K.num, v: "1", line: i.line, col: i.col }, line: i.line, col: i.col };
-            ev_opassign(es, a);
+            let old = ev_opassign(es, a);
             if (i.pre) { evp(es_alloc(es), 0) } else { old }
-        } else { ev0() }
+        } else {
+            ev(es, i.tgt);
+            ev0()
+        }
     } else if (k == K.idxassign) {
         let a = node as IdxAssign;
         let o = ev(es, a.arr);
@@ -679,14 +691,13 @@ def ev_node(es: ESt, node: Node) -> long {
 // `t op= v`. On a name: an array grows in place (its memory takes the
 // element); a string, a bigint is a new value bound to the name. On a member
 // or an element: the same, with the container taking the new value.
-def ev_opassign(es: ESt, node: OpAssign) -> void {
+def ev_opassign(es: ESt, node: OpAssign) -> long {
     let tgt = node.tgt;
     let v = ev(es, node.v);
     let t = facts.checked_type(ex_cu, tgt);
     if (types.unfold(t).k == K.tptr) {
         // += and -= move the address within the same storage.
-        ev(es, tgt);
-        return;
+        return ev(es, tgt);
     };
     if (tgt.k == K.id) {
         let leaf = tgt as Leaf;
@@ -704,25 +715,43 @@ def ev_opassign(es: ESt, node: OpAssign) -> void {
                 if (loc) { es_join(es, n, nv); } else { es_outer(es, n, nv, node); };
             };
         };
+        return ev(es, tgt);
     } else {
-        let tv = ev(es, tgt);
+        let tv: long = ev0();
         let cont = E_GLOB;
         if (tgt.k == K.dot) {
             let d = tgt as Dot;
-            cont = evs(ev(es, d.obj));
+            let o = ev(es, d.obj);
+            cont = evs(o);
+            tv = if (plain(t)) { ev0() } else if (d.key == "ptr") { evp(evs(o) | evc(o), evc(o)) } else { evp(evc(o), evc(o)) };
         } else if (tgt.k == K.index) {
             let x = tgt as Index;
-            cont = evs(ev(es, x.arr));
+            let nobox = es.nobox;
+            es.nobox = false;
+            let a = ev(es, x.arr);
+            ev(es, x.idx);
+            let at = types.unfold(facts.checked_type(ex_cu, x.arr));
+            if (at.k == K.tmap && !nobox) {
+                if (es_alloc(es) == E_FRESH) {
+                    es_hit(es, evs(a), tgt, if (es.mode == 0) { "keeps a map read's box in a map it was given or a global" } else { "this map read keeps a box of the entry in a map made outside the region (read it with '!' or test it with is_some)" });
+                };
+            };
+            cont = evs(a);
+            tv = if (at.k == K.tmap) { evp(es_alloc(es) | evc(a), evc(a)) } else if (plain(t)) { ev0() } else { evp(evc(a), evc(a)) };
+        } else {
+            tv = ev(es, tgt);
         };
         if (!plain(t)) {
             if (types.unfold(t).k == K.tarr) {
                 es_grow(es, evs(tv), node);
                 es_store(es, evs(tv), v, node);
+                tv = tv | evp(0, evs(v) | evc(v));
             } else {
                 es_store(es, cont, evp(es_alloc(es), 0), node);
             };
             es_root(es, tgt, v);
         };
+        return tv;
     };
 };
 
@@ -811,6 +840,7 @@ def ev_call(es: ESt, call: Call) -> long {
                 ev0()
             } else if (key == "pop" || key == "shift" || key == "deq" || key == "peek" || key == "remove") {
                 if (key == "remove" && len(args) == 2) { evp(es_alloc(es), evc(o)) }
+                else if (key != "remove") { evp(es_alloc(es), evc(o)) }
                 else if (plain(facts.checked_type(ex_cu, call))) { ev0() } else { evp(evc(o), evc(o)) }
             } else {
                 // the iterating methods call what they are given
@@ -897,8 +927,17 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
         ev0()
     } else if (n == "argv") {
         evp(E_GLOB, E_GLOB)
-    } else if (n == "unwrap" || n == "opt$val") {
+    } else if (n == "unwrap") {
         if (len(avs) > 0 && !plain(facts.checked_type(ex_cu, call))) { evp(evc(avs[0]), evc(avs[0])) } else { ev0() }
+    } else if (n == "opt$val") {
+        if (len(args) > 0) {
+            let at = types.unfold(facts.checked_type(ex_cu, args[0]));
+            if (at.k == K.topt || at.k == K.tvoid) {
+                avs[0]
+            } else {
+                evp(es_alloc(es), ev_all(avs))
+            }
+        } else { ev0() }
     } else if (n == "some") {
         let b = ev_all(avs);
         evp(es_alloc(es), b)
@@ -925,7 +964,33 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
     }
 };
 
-def es_cell(es: ESt, name: str) -> void { if len(ex_caps) > 0 && name in ex_caps { es_alloc(es) } }
+def es_cell_ev(es: ESt, name: str) -> long {
+    if (len(ex_caps) > 0 && name in ex_caps) {
+        let ev = es_alloc(es);
+        ex_cell_ev[name] = ev;
+        ev
+    } else { 0 }
+}
+def es_cell(es: ESt, name: str) -> void { es_cell_ev(es, name); }
+
+def es_cap_prov_walk(es: ESt, n: Node, out: [long]) -> bool {
+    let k = n.k;
+    if (k == K.id || k == K.assign) {
+        let name = k == K.id ? (n as Leaf).v : (n as Assign).name;
+        if (es_local(es, name) >= 0) {
+            let v = es_name(es, name);
+            out[0] = out[0] | evs(v) | evc(v) | (ex_cell_ev[name] ?? 0);
+        };
+        if (k == K.id) { return false; };
+    };
+    true
+}
+
+def es_cap_prov(es: ESt, func: Func) -> long {
+    let out: [long] = [0];
+    parser.node_walk(func.body, (child: Node) => es_cap_prov_walk(es, child, out));
+    out[0]
+}
 def esc_captured(name: str) -> bool { len(ex_caps) > 0 && name in ex_caps }
 
 // Fill ex_caps: names are unique, so a name bound in one function and read in
@@ -1127,10 +1192,14 @@ def summarise() -> void {
 let ex_errs: [Diag] = [];
 let ex_self = "";
 
-def region_check(body: Node, explicit: bool) -> ESt {
+def region_check(body: Node, explicit: bool, loop_var: str = "") -> ESt {
     let es = es_new(1);
     es.explicit = explicit;
     es.me = ex_self;
+    if (loop_var != "" && esc_captured(loop_var)) {
+        es_cell(es, loop_var);
+        es_bind(es, loop_var, ev0());
+    };
     es_run(es, body);
     es
 };
@@ -1437,7 +1506,7 @@ def auto_loop(loop: Node) -> void {
     if body.k != K.block { return }
     parts += body;
     let all: Node = { eid: 0, k: K.block, stmts: parts, line: body.line, col: body.col };
-    let es = region_check(all, false);
+    let es = region_check(all, false, name);
     if !es.esc && (es.a || esc_captured(name)) {
         ex_wrapped++;
         let blk = body as Block;
@@ -1486,6 +1555,7 @@ def auto_loops(node: Node) -> void {
 // wrapped in place; esc_exports then gives the top-level defs' summaries.
 def esc_find_caps(stmts: [Node]) -> void {
     ex_caps = {};
+    ex_cell_ev = {};
     let owner: {str => long} = {};
     for s in stmts {
         // a top-level `let` is a static cell, closure or not

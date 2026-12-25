@@ -3230,6 +3230,9 @@ y_argv_init:
     push %r15
     mov 24(%rbp), %rbx
     mov 16(%rbp), %r13
+    lea 8(%rbx,%r13,8), %rax
+    lea y_heap(%rip), %rcx
+    mov %rax, 120(%rcx)
     mov %r13, %rax
     shl $3, %rax
     cmp $8, %rax
@@ -4146,6 +4149,36 @@ y_os_map:
 # there is nothing to answer here; the Windows half (wsys.s) converts the
 # environment block.
 y_os_environ:
+    mov 16(%rsp), %rdi
+    mov 8(%rsp), %rsi
+    test %rdi, %rdi
+    jz yoenv_none
+    lea y_heap(%rip), %r8
+    mov 120(%r8), %r8
+    test %r8, %r8
+    jz yoenv_none
+    xor %eax, %eax
+yoenv_entry:
+    mov (%r8), %r9
+    test %r9, %r9
+    jz yoenv_done
+    add $8, %r8
+yoenv_byte:
+    cmp %rsi, %rax
+    jge yoenv_over
+    movzbq (%r9), %rcx
+    mov %cl, (%rdi,%rax,1)
+    inc %rax
+    inc %r9
+    test %rcx, %rcx
+    jnz yoenv_byte
+    jmp yoenv_entry
+yoenv_done:
+    ret
+yoenv_over:
+    mov $-3, %rax
+    ret
+yoenv_none:
     mov $-1, %rax
     ret
 

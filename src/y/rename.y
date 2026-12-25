@@ -831,8 +831,9 @@ def rn_constraint(st: RnSt, td: TypeDef) -> Node {
         ok = types.teq(got, need);
         if need.k == K.trec && got.k == K.trec {
             let fields = (got as TRec).fields;
-            ok = (need as TRec).fields.all(f => fields.some(g =>
-                f.name == g.name && f.opt == g.opt && types.teq(f.typ, g.typ)))
+            ok = (need as TRec).fields.all(f =>
+                (f.opt && !fields.some(g => g.name == f.name)) ||
+                fields.some(g => f.name == g.name && (types.teq(f.typ, g.typ) || (f.opt && types.opt_wraps(g.typ, f.typ)))))
         }
     }
     if ok { return { eid: 0, k: K.void, line: td.line, col: td.col } }
