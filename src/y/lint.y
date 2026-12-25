@@ -2814,17 +2814,31 @@ def fx_in_type_args(line: str, pos: long) -> bool {
 };
 
 // End offset of a Y type expression starting at `start` (returns `start` if none).
-// Handles `readonly`, `*`, balanced `(...)`/`[...]`/`{...}`, qualified names,
-// `<...>` type arguments, `?`, `|` unions (not `||`), `noalloc`, and `->` function types.
-def fx_type_end(line: str, start: long, allow_paren: bool) -> long {
+// Handles arbitrary prefix order (`readonly`, `packed`, `bits`, `*`), balanced
+// `(...)`/`[...]`/`{...}`, qualified names, `<...>` type args, `?`, `extends`
+// parent lists, optional `|` unions (only when `allow_union`), `noalloc`, and `->`.
+def fx_type_end(line: str, start: long, allow_paren: bool, allow_union: bool) -> long {
     let n = len(line);
     let p = fx_ws(line, start);
     if (p >= n) { return start; };
-    while (p + 8 <= n && line[p:p + 8] == "readonly" && (p + 8 == n || !fx_ident(line[p + 8]))) {
-        p = fx_ws(line, p + 8);
-    };
-    while (p < n && line[p] == 42) {
-        p = fx_ws(line, p + 1);
+    while (p < n) {
+        if (line[p] == 42) {
+            p = fx_ws(line, p + 1);
+            continue;
+        };
+        if (p + 8 <= n && line[p:p + 8] == "readonly" && (p + 8 == n || !fx_ident(line[p + 8]))) {
+            p = fx_ws(line, p + 8);
+            continue;
+        };
+        if (p + 6 <= n && line[p:p + 6] == "packed" && (p + 6 == n || !fx_ident(line[p + 6]))) {
+            p = fx_ws(line, p + 6);
+            continue;
+        };
+        if (p + 4 <= n && line[p:p + 4] == "bits" && (p + 4 == n || !fx_ident(line[p + 4]))) {
+            p = fx_ws(line, p + 4);
+            continue;
+        };
+        break;
     };
     if (p >= n) { return start; };
     let c = line[p];
@@ -2881,8 +2895,12 @@ def fx_type_end(line: str, start: long, allow_paren: bool) -> long {
             p = q + 1;
             continue;
         };
-        if (q < n && line[q] == 124 && !(q + 1 < n && line[q + 1] == 124)) {
-            let nxt = self(line, q + 1, true);
+        if (q + 7 <= n && line[q:q + 7] == "extends" && (q + 7 == n || !fx_ident(line[q + 7]))) {
+            let nxt = self(line, q + 7, false, false);
+            if (nxt > q + 7) { p = nxt; continue; };
+        };
+        if (allow_union && q < n && line[q] == 124 && !(q + 1 < n && line[q + 1] == 124)) {
+            let nxt = self(line, q + 1, true, true);
             if (nxt > q + 1) { p = nxt; continue; };
         };
         let r = q;
@@ -2890,7 +2908,7 @@ def fx_type_end(line: str, start: long, allow_paren: bool) -> long {
             r = fx_ws(line, r + 7);
         };
         if (r + 1 < n && line[r] == 45 && line[r + 1] == 62) {
-            let nxt = self(line, r + 2, true);
+            let nxt = self(line, r + 2, true, allow_union);
             if (nxt > r + 2) { p = nxt; continue; };
         };
         break;
@@ -2898,15 +2916,15 @@ def fx_type_end(line: str, start: long, allow_paren: bool) -> long {
     p
 };
 
-// True when `pos` sits inside a type after `as`, `to`, `is`, `->`, `new`, or `type(`
-// (including `as { x: T }`, `as (long, T)`, `as [(long, T)]`, `new R()`, `new Box<long>()`).
+// True when `pos` sits inside a type after `as`, `to`, `is`, `->`, `new`, `extends`,
+// `type(`, `sizeof(`, or `offsetof(`.
 def fx_in_cast_type(line: str, pos: long) -> bool {
     let i = 0;
     while (i < pos) {
         let c = line[i];
         if (c == 45 && i + 1 < pos && line[i + 1] == 62) {
             let ts = fx_ws(line, i + 2);
-            let te = fx_type_end(line, ts, true);
+            let te = fx_type_end(line, ts, true, true);
             if (pos >= ts && pos < te) { return true; };
             i += 2;
             continue;
@@ -2919,12 +2937,16 @@ def fx_in_cast_type(line: str, pos: long) -> bool {
                 let w = line[i:j];
                 if (w == "as" || w == "to" || w == "is" || w == "new") {
                     let ts = fx_ws(line, j);
-                    let te = fx_type_end(line, ts, w != "new");
+                    let te = fx_type_end(line, ts, w != "new", w == "is");
                     if (pos >= ts && pos < te) { return true; };
-                } else if (w == "type") {
+                } else if (w == "extends") {
+                    let ts = fx_ws(line, j);
+                    let te = fx_type_end(line, ts, false, false);
+                    if (pos >= ts && pos < te) { return true; };
+                } else if (w == "type" || w == "sizeof" || w == "offsetof") {
                     let op = fx_ws(line, j);
                     if (op < pos && line[op] == 40) {
-                        let te = fx_type_end(line, op, true);
+                        let te = fx_type_end(line, op, true, true);
                         if (pos > op && pos < te) { return true; };
                     };
                 };

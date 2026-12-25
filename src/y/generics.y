@@ -412,15 +412,46 @@ def gen_operator(ts: [Tok], op: str, l: Type, r: Type) -> Type {
 
 def gen_unfold_type(st: GenState, ts: [Tok], t: Type) -> Type {
     let cur = t;
-    for _ in 0..64 {
+    let seen: [str] = [];
+    let limit = len(ts) + len(st.jobs) + 64;
+    for _ in 0..limit {
         let u = gen_unfold_alias(st, cur);
         if (u.k != K.tname) { return u; };
         let nm = (u as TName).name;
+        let cyc = false;
+        for sn in seen { if (sn == nm) { cyc = true; break; }; };
+        if (cyc) { return u; };
+        seen += nm;
         let stepped = false;
         for i in 1..len(ts) - 2 {
             if (ts[i - 1].v == "type" && ts[i].t == K.id && ts[i].v == nm && is_op(ts, i + 1, "=")) {
-                if (i + 2 < len(ts) && ts[i + 2].v == "distinct") { return u; };
-                let parsed = parse_type_full(ts, i + 2);
+                if ((i >= 2 && ts[i - 2].v == "distinct") || (i + 2 < len(ts) && ts[i + 2].v == "distinct")) { return u; };
+                let at = i + 2;
+                if (at + 1 < len(ts) && ts[at].t == K.id && is_op(ts, at + 1, "<") && gen_lookup(st, gen_scope(st.env, ts[at]), ts[at].v) >= 0) {
+                    let end = gen_args(st, ts, at + 1, len(ts) - 1);
+                    let alias: [Tok] = [];
+                    gen_expand(st, ts, at, end.pos, "", 1, false, alias);
+                    alias += ts[len(ts) - 1];
+                    let ep = parse_type_full(alias, 0);
+                    if (type_err(ep.node).k != K.err) {
+                        cur = ep.node;
+                        stepped = true;
+                        break;
+                    };
+                };
+                if (at + 2 < len(ts) && ts[at].v == "readonly" && ts[at + 1].t == K.id && is_op(ts, at + 2, "<") && gen_lookup(st, gen_scope(st.env, ts[at + 1]), ts[at + 1].v) >= 0) {
+                    let end = gen_args(st, ts, at + 2, len(ts) - 1);
+                    let alias: [Tok] = [];
+                    gen_expand(st, ts, at + 1, end.pos, "", 1, false, alias);
+                    alias += ts[len(ts) - 1];
+                    let ep = parse_type_full(alias, 0);
+                    if (type_err(ep.node).k != K.err) {
+                        cur = { k: K.treadonly, of: ep.node };
+                        stepped = true;
+                        break;
+                    };
+                };
+                let parsed = parse_type_full(ts, at);
                 if (parsed.node.k == K.tdistinct) { return u; };
                 cur = parsed.node;
                 stepped = true;
@@ -430,6 +461,7 @@ def gen_unfold_type(st: GenState, ts: [Tok], t: Type) -> Type {
         if (!stepped) {
             for job in st.jobs {
                 if (job.name == nm && job.decl.kind == "type") {
+                    if (job.decl.head.v == "distinct") { return u; };
                     let jbody = job.decl.body;
                     let eq = 0;
                     while (eq < len(jbody) && !is_op(jbody, eq, "=")) { eq++; };
@@ -851,6 +883,7 @@ def gen_bind_param(st: GenState, ts: [Tok], pt: Type, at: Type, params: [str], b
         for fi in 0..len(pfn.args) {
             if (!self(st, ts, pfn.args[fi], afn.args[fi], params, bound, arg_node)) { return false; };
         };
+        if (pfn.ret.k == K.tvoid) { return true; };
         return self(st, ts, pfn.ret, afn.ret, params, bound, arg_node);
     };
     if (pt.k == K.tunion) {
@@ -916,6 +949,7 @@ def gen_bind_param(st: GenState, ts: [Tok], pt: Type, at: Type, params: [str], b
         let matched = -1;
         let best_bound: [Type] = [];
         for ui in 0..len(pus) {
+            if (!gen_mentions_param(st, ts, pus[ui], params, 0)) { continue; };
             let trial: [Type] = bound[:];
             if (self(st, ts, pus[ui], uat, params, trial, arg_node)) {
                 if (matched >= 0) { return false; };
@@ -933,7 +967,9 @@ def gen_bind_param(st: GenState, ts: [Tok], pt: Type, at: Type, params: [str], b
     types.tcompat(uat, upt) || (uat.k == K.tlong && gen_is_int_lit(arg_node) && types.is_num_kind(upt))
 };
 
-def gen_subst_params(st: GenState, t: Type, params: [str], bound: [Type]) -> { ok: bool, typ: Type } {
+type GenSubst = { ok: bool, typ: Type };
+
+def gen_subst_params(st: GenState, t: Type, params: [str], bound: [Type]) -> GenSubst {
     if (t.k == K.err || t.k == K.tnone) { return { ok: false, typ: { k: K.tnone } }; };
     if (t.k == K.tname) {
         let nm = (t as TName).name;
@@ -1085,10 +1121,10 @@ def gen_generic_def_ret(st: GenState, ts: [Tok], before: long, c: Call, name: st
                 };
                 for loc in st.locals { fn_locals += loc; };
                 let lret = if (lf.ret.k != K.tnone) { lf.ret } else { gen_actual({ ...st, locals: fn_locals }, ts, before, lf.body, depth + 1) };
-                if (lret.k != K.tnone) {
-                    if (!gen_bind_param(st, ts, fn_pt.ret, lret, d.params, bound, lf.body)) {
-                        bind_ok = false;
-                        break;
+                if (lret.k != K.tnone && fn_pt.ret.k != K.tvoid) {
+                    let trial: [Type] = bound[:];
+                    if (gen_bind_param(st, ts, fn_pt.ret, lret, d.params, trial, lf.body)) {
+                        for bi in 0..len(bound) { bound[bi] = trial[bi]; };
                     };
                 };
             };
@@ -1106,8 +1142,52 @@ def gen_generic_def_ret(st: GenState, ts: [Tok], before: long, c: Call, name: st
         let ret_p = parse_type_full(body, j + 1);
         gen_bindings = saved2;
         if (type_err(ret_p.node).k == K.err) { continue; };
-        if (ret_p.pos < len(body) && is_op(body, ret_p.pos, "<")) { continue; };
-        let sub = gen_subst_params(st, ret_p.node, d.params, bound);
+        let sub: GenSubst = { ok: false, typ: { k: K.tnone } };
+        if (ret_p.pos < len(body) && is_op(body, ret_p.pos, "<")) {
+            let rstart = j + 1;
+            let rend = rstart;
+            let rd = 0;
+            while (rend < len(body)) {
+                if (rd == 0 && (is_punct(body, rend, "{") || is_punct(body, rend, ";") || is_op(body, rend, "=>"))) {
+                    if (!is_punct(body, rend, "{") || rend > rstart) { break; };
+                };
+                if (is_punct(body, rend, "(") || is_punct(body, rend, "[") || is_punct(body, rend, "{")) { rd++; }
+                else if (is_punct(body, rend, ")") || is_punct(body, rend, "]") || is_punct(body, rend, "}")) { if (rd > 0) { rd--; }; };
+                rend++;
+            };
+            let all_sub_ok = true;
+            let rtoks: [Tok] = [];
+            for rk in rstart..rend {
+                let tk = body[rk];
+                let is_rec_label = tk.t == K.id && rk + 1 < rend && (is_punct(body, rk + 1, ":") || (is_op(body, rk + 1, "?") && rk + 2 < rend && is_punct(body, rk + 2, ":")));
+                if (tk.t == K.id && !is_rec_label) {
+                    let bpi = gen_param_index(d.params, tk.v);
+                    if (bpi >= 0) {
+                        if (bound[bpi].k == K.tnone) { all_sub_ok = false; break; };
+                        let bstr = types.tstr(gen_resolve_args(st, bound[bpi], 0));
+                        let bsafe = bstr.replace("$", "__YCC_DOLLAR__");
+                        let bts = lexer.tokenize(bsafe);
+                        for bti in 0..len(bts) - 1 {
+                            let bt = bts[bti];
+                            if (bt.v.contains("__YCC_DOLLAR__")) { bt = { ...bt, v: bt.v.replace("__YCC_DOLLAR__", "$") }; };
+                            rtoks += bt;
+                        };
+                        continue;
+                    };
+                };
+                rtoks += tk;
+            };
+            if (all_sub_ok && len(rtoks) > 0) {
+                rtoks += { ...body[0], t: K.eof, v: "" };
+                let expanded: [Tok] = [];
+                gen_expand(st, rtoks, 0, len(rtoks) - 1, "", depth + 1, false, expanded);
+                expanded += { ...body[0], t: K.eof, v: "" };
+                let ep = parse_type_full(expanded, 0);
+                if (type_err(ep.node).k != K.err) { sub = { ok: true, typ: ep.node }; };
+            };
+        } else {
+            sub = gen_subst_params(st, ret_p.node, d.params, bound);
+        };
         if (sub.ok) {
             let cost = np - na;
             for pi in 0..np {
@@ -1172,7 +1252,8 @@ def gen_def_ret(st: GenState, ts: [Tok], before: long, c: Call, name: str, depth
                         let rtoks: [Tok] = [];
                         for rk in rstart..rend {
                             let tk = jbody[rk];
-                            if (tk.t == K.id) {
+                            let is_rec_label = tk.t == K.id && rk + 1 < rend && (is_punct(jbody, rk + 1, ":") || (is_op(jbody, rk + 1, "?") && rk + 2 < rend && is_punct(jbody, rk + 2, ":")));
+                            if (tk.t == K.id && !is_rec_label) {
                                 for jb in job.args {
                                     if (jb.param == tk.v) { tk = { ...tk, v: jb.arg }; break; };
                                 };
@@ -1900,10 +1981,22 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
         let inner = self(st, ts, before, u.e, depth + 1);
         if (u.op == "-" || u.op == "~") { return inner; };
     } else if (arg.k == K.index) {
-        let base = gen_unwrap_ro(st, ts, self(st, ts, before, (arg as Index).arr, depth + 1));
-        if (base.k == K.tarr || base.k == K.tarrfix) { return types.arr_elem_of(base); };
-        if (base.k == K.tstr) { return { k: K.tbyte }; };
-        if (base.k == K.tmap) { return { k: K.topt, of: (base as TMap).of }; };
+        let raw_base = self(st, ts, before, (arg as Index).arr, depth + 1);
+        let was_ro = gen_unfold_type(st, ts, raw_base).k == K.treadonly;
+        let base = gen_unwrap_ro(st, ts, raw_base);
+        let elem: Type = { k: K.tnone };
+        if (base.k == K.tarr || base.k == K.tarrfix) { elem = types.arr_elem_of(base); }
+        else if (base.k == K.tstr) { return { k: K.tbyte }; }
+        else if (base.k == K.tmap) { elem = { k: K.topt, of: (base as TMap).of }; };
+        if (elem.k != K.tnone) {
+            if (was_ro) {
+                let ue = gen_unfold_type(st, ts, elem);
+                if (ue.k != K.treadonly && (ue.k in [K.trec, K.tmap, K.tset, K.tarr, K.tarrfix, K.tunion, K.topt, K.tpack, K.tptr])) {
+                    return { k: K.treadonly, of: elem };
+                };
+            };
+            return elem;
+        };
     } else if (arg.k == K.dot) {
         let dot = arg as Dot;
         let base = gen_unwrap_ro(st, ts, self(st, ts, before, dot.obj, depth + 1));
@@ -2040,6 +2133,28 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
                         return parse_type_full(ts, at).node;
                     };
                     if (decl && is_op(ts, i + 1, "=") && gen_after_init(ts, i + 1, before)) {
+                        let istart = i + 2;
+                        if (istart + 1 < before && ts[istart].t == K.id && is_op(ts, istart + 1, "<") && gen_lookup(st, gen_scope(st.env, ts[istart]), ts[istart].v) >= 0) {
+                            let iend = istart;
+                            let id = 0;
+                            while (iend < before) {
+                                if (id == 0 && is_punct(ts, iend, ";")) { break; };
+                                if (id == 0 && iend > istart && ts[iend].newline) {
+                                    let prev = ts[iend - 1];
+                                    let cur = ts[iend];
+                                    let prev_cont = prev.t == K.op || is_punct(ts, iend - 1, ",") || is_punct(ts, iend - 1, "(") || is_punct(ts, iend - 1, "[") || is_punct(ts, iend - 1, "{") || is_punct(ts, iend - 1, ".");
+                                    let cur_cont = cur.t == K.op || is_punct(ts, iend, ".") || is_punct(ts, iend, "(") || is_punct(ts, iend, "[") || is_punct(ts, iend, ")") || is_punct(ts, iend, "]") || is_punct(ts, iend, "}") || cur.v == "else";
+                                    if (!prev_cont && !cur_cont) { break; };
+                                };
+                                if (is_punct(ts, iend, "(") || is_punct(ts, iend, "[") || is_punct(ts, iend, "{")) { id++; }
+                                else if (is_punct(ts, iend, ")") || is_punct(ts, iend, "]") || is_punct(ts, iend, "}")) { if (id > 0) { id--; }; };
+                                iend++;
+                            };
+                            let expanded_init: [Tok] = [];
+                            gen_expand(st, ts, istart, iend, "", depth + 1, false, expanded_init);
+                            expanded_init += ts[len(ts) - 1];
+                            return self(st, ts, i - 1, parse_expr(expanded_init, 0).node, depth + 1);
+                        };
                         return self(st, ts, i - 1, parse_expr(ts, i + 2).node, depth + 1);
                     };
                     let is_loop = (ts[i - 1].v == "for" || (ts[i - 1].v == "(" && i >= 2 && ts[i - 2].v == "foreach")) && i + 2 < len(ts) && ts[i + 1].v == "in";
@@ -2441,40 +2556,34 @@ def gen_constrain(st: GenState, ts: [Tok], d: GenTemplate, got: Type, want: Type
         let wts = (want as TList).ts;
         if (got.k == K.tunion) {
             let gts = (got as TList).ts;
-            if (len(gts) <= len(wts)) {
-                let used_g: [bool] = [];
-                let used_w: [bool] = [];
-                for _ in 0..len(gts) { used_g += false; };
-                for _ in 0..len(wts) { used_w += false; };
-                // First cancel out concrete (non-parametric) want members regardless of order
-                for wi in 0..len(wts) {
-                    let wm = wts[wi];
-                    if (gen_mentions_param(st, ts, wm, d.params, 0)) { continue; };
-                    let uw = gen_unfold_type(st, ts, wm);
-                    for gi in 0..len(gts) {
-                        if (used_g[gi]) { continue; };
-                        let ug = gen_unfold_type(st, ts, gts[gi]);
-                        if (types.teq(ug, uw)) { used_w[wi] = true; used_g[gi] = true; break; };
-                    };
+            let used_g: [bool] = [];
+            let used_w: [bool] = [];
+            for _ in 0..len(gts) { used_g += false; };
+            for _ in 0..len(wts) { used_w += false; };
+            // First cancel out concrete (non-parametric) want members regardless of order
+            for wi in 0..len(wts) {
+                let wm = wts[wi];
+                if (gen_mentions_param(st, ts, wm, d.params, 0)) { continue; };
+                let uw = gen_unfold_type(st, ts, wm);
+                for gi in 0..len(gts) {
+                    if (used_g[gi]) { continue; };
+                    let ug = gen_unfold_type(st, ts, gts[gi]);
+                    if (types.teq(ug, uw)) { used_w[wi] = true; used_g[gi] = true; break; };
                 };
-                // Then match remaining parametric want members against remaining got members
-                let rem_g = 0;
-                for gi in 0..len(gts) { if (!used_g[gi]) { rem_g++; }; };
-                let rem_p = 0;
-                for wi in 0..len(wts) {
-                    if (!used_w[wi] && gen_mentions_param(st, ts, wts[wi], d.params, 0)) { rem_p++; };
-                };
-                if (rem_g > 0 && rem_g == rem_p) {
-                    for wi in 0..len(wts) {
-                        if (used_w[wi] || !gen_mentions_param(st, ts, wts[wi], d.params, 0)) { continue; };
-                        for gi in 0..len(gts) {
-                            if (used_g[gi]) { continue; };
-                            used_w[wi] = true;
-                            used_g[gi] = true;
-                            self(st, ts, d, gts[gi], wts[wi], found, at);
-                            break;
-                        };
-                    };
+            };
+            // Then match remaining parametric want members against remaining got members
+            let rem_gts: [Type] = [];
+            for gi in 0..len(gts) { if (!used_g[gi]) { rem_gts += gts[gi]; }; };
+            let rem_pwi: [long] = [];
+            for wi in 0..len(wts) {
+                if (!used_w[wi] && gen_mentions_param(st, ts, wts[wi], d.params, 0)) { rem_pwi += wi; };
+            };
+            if (len(rem_gts) > 0 && len(rem_pwi) == 1 && wts[rem_pwi[0]].k == K.tname && gen_param_index(d.params, (wts[rem_pwi[0]] as TName).name) >= 0) {
+                let combined: Type = if (len(rem_gts) == 1) { rem_gts[0] } else { { k: K.tunion, ts: rem_gts } };
+                self(st, ts, d, combined, wts[rem_pwi[0]], found, at);
+            } else if (len(rem_gts) > 0 && len(rem_gts) == len(rem_pwi)) {
+                for ri in 0..len(rem_pwi) {
+                    self(st, ts, d, rem_gts[ri], wts[rem_pwi[ri]], found, at);
                 };
             };
         } else {
@@ -2655,7 +2764,15 @@ def gen_inferred(st: GenState, d: GenTemplate, ts: [Tok], start: long, open: lon
             break;
         };
         if found[i].contains("$") {
-            args += [[{ ...ts[start], t: K.id, v: found[i] }]];
+            let safe = found[i].replace("$", "__YCC_DOLLAR__");
+            let tokens = lexer.tokenize(safe);
+            let fixed: [Tok] = [];
+            for ti in 0..len(tokens) - 1 {
+                let tk = tokens[ti];
+                if (tk.v.contains("__YCC_DOLLAR__")) { tk = { ...tk, v: tk.v.replace("__YCC_DOLLAR__", "$") }; };
+                fixed += tk;
+            };
+            args += [fixed];
             continue
         }
         let tokens = lexer.tokenize(found[i]);

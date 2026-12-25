@@ -745,7 +745,6 @@ def ev_opassign(es: ESt, node: OpAssign) -> long {
             if (types.unfold(t).k == K.tarr) {
                 es_grow(es, evs(tv), node);
                 es_store(es, evs(tv), v, node);
-                tv = tv | evp(0, evs(v) | evc(v));
             } else {
                 es_store(es, cont, evp(es_alloc(es), 0), node);
             };
