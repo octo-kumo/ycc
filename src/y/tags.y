@@ -1,7 +1,7 @@
 // One ordered vocabulary generates both the numeric fields and diagnostic names.
 // Append new tags to preserve the numbers stored in packs.
 #{
-    let names = ("a addr array arrrep assign bad bin block bool bstr call char decl deref diff dot dotassign err file for foreach forrange fs func git h id idxassign if imm incdec ind index kw lbl loc map matchend mem narrow num opassign optarg path rec rectest reg ret rev s slice sliceassign store str t tarr tarrfix tbool tbyte terr tfloat tfunc tinfer tlong tmap tname tnone topt tparams tpat tpend tptr trec tref tstr tunion tunk tvoid typedef un void while break continue bignum tbigint punct op bigint ferr fstr eof comment stray doc tint tpack cast convert convdef tdistinct treadonly tset setlit trycatch").split(" ");
+    let names = ("a addr array arrrep assign bad bin block bool bstr call char decl deref diff dot dotassign err file for foreach forrange fs func git h id idxassign if imm incdec ind index kw lbl loc map matchend mem narrow num opassign optarg path rec rectest reg ret rev s slice sliceassign store str t tarr tarrfix tbool tbyte terr tfloat tfunc tinfer tlong tmap tname tnone topt tparams tpat tpend tptr trec tref tstr tunion tunk tvoid typedef un void while break continue bignum tbigint punct op bigint ferr fstr eof comment stray doc tint tpack cast convert convdef tdistinct treadonly tset setlit trycatch tf32").split(" ");
     let fields = "";
     let quoted = "";
     for i in 0..len(names) {

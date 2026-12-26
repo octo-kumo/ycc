@@ -392,6 +392,17 @@ def enc_mov(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
         enc_err(at, "mov form")
     }
 };
+def enc_lock_rm(buf: [byte], at: long, a: Operand, b: Operand, opc: long, wide: bool) -> Encoded {
+    if (op_size(a) != (wide ? 64 : 32) || b.k != K.mem) {
+        enc_err(at, "lock rm form")
+    } else {
+        let t = mem_tail(b, a.n);
+        let n = put(buf, at, 240);
+        n = put_rex(buf, n, rex_rm(wide, a.n, b));
+        enc_mem_result(buf, mem_tail_put(buf, put3(buf, n, 15, opc, t.modrm), t), t)
+    }
+};
+
 // xchg r64, mem (either order): REX.W 87 /r, locked by the processor
 // (the threads' mutexes).
 def enc_xchg(buf: [byte], at: long, a: Operand, b: Operand) -> Encoded {
@@ -733,6 +744,34 @@ def enc_ucomisd(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     }
 };
 
+def enc_ss_arith(buf: [byte], at: long, mn: str, dst: Operand, src: Operand) -> Encoded {
+    let op = 88;
+    if (mn == "subss") { op = 92; }
+    else if (mn == "mulss") { op = 89; }
+    else if (mn == "divss") { op = 94; };
+    enc_ss_rr(buf, at, 243, false, op, dst, src)
+};
+
+def enc_ss_rr(buf: [byte], at: long, pfx: long, w: bool, opc: long, dst: Operand, src: Operand) -> Encoded {
+    // Only CVTSI2SS (2A) and CVTTSS2SI (2C) take a general register.
+    if (op_size(src) != (opc == 42 ? 64 : 128) || op_size(dst) != (opc == 44 ? 64 : 128)) {
+        enc_err(at, "ss reg form")
+    } else {
+        let n = put(buf, at, pfx);
+        n = put_rex(buf, n, rex(w, dst.n, -1, src.n));
+        enc_ok(put3(buf, n, 15, opc, modrm(3, dst.n, src.n)), [])
+    }
+};
+
+def enc_ucomiss(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
+    if (op_size(dst) != 128 || op_size(src) != 128) {
+        enc_err(at, "ucomiss form")
+    } else {
+        let n = put_rex(buf, at, rex(false, dst.n, -1, src.n));
+        enc_ok(put3(buf, n, 15, 46, modrm(3, dst.n, src.n)), [])
+    }
+};
+
 def enc_sqrtsd(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     // F2 0F 51 /r  — sqrtsd %xmm, %xmm
     if (dst.k != K.reg) {
@@ -1022,6 +1061,7 @@ def enc_lidt(buf: [byte], at: long, o: Operand) -> Encoded {
 export { Operand, Fixup, Encoded, MemTail, r64, reg_num, reg_size, enc_insn, enc_form, enc_branch_long,
     fixup, byte_of, scratch, le16, le32, le64, enc_err, enc_mov, enc_push, need1, enc_dispatch_movb,
     enc_pop, need2, enc_jmp, enc_movzbq, enc_call, enc_ldx, enc_lea, enc_dispatch_movl, enc_jcc,
-    enc_xchg, enc_dispatch_add, enc_dispatch_ret, enc_stx, put2, enc_bswap, enc_shift, enc_sse_arith,
+    enc_xchg, enc_lock_rm, enc_dispatch_add, enc_dispatch_ret, enc_stx, put2, enc_bswap, enc_shift, enc_sse_arith,
+    enc_ss_arith, enc_ss_rr, enc_ucomiss,
     enc_sqrtsd, enc_ucomisd, enc_cvtsi2sd, enc_cvttsd2si, enc_movq, enc_movsd, enc_imul, enc_bsr,
     enc_unary, enc_setcc, put, enc_dispatch_cmpb, enc_ok, enc_outb, enc_inb, enc_lidt };

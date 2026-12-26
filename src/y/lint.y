@@ -373,7 +373,7 @@ def lint_var_scal(st: LintSt, name: str) -> bool {
 // not been asked about (a parameter).
 def lint_tscal(typ: Type) -> bool {
     let k: long = typ.k;
-    k == K.tlong || k == K.tfloat || k == K.tbyte || k == K.tint || k == K.tstr || k == K.tbool
+    k == K.tlong || k == K.tf32 || k == K.tfloat || k == K.tbyte || k == K.tint || k == K.tstr || k == K.tbool
 };
 
 // Whether a type and initializer make a binding an array. A slice of a str
@@ -1367,7 +1367,7 @@ def lint_short_fold(st: LintSt, decl: Decl, loop: Foreach) -> void {
         let lit = decl.v as Leaf;
         // An explicit nonnumeric annotation or bigint needs a different
         // callback accumulator type; do not guess it from a numeric literal.
-        if (decl.typ.k != K.tnone && decl.typ.k != K.tlong && decl.typ.k != K.tfloat) { return; };
+        if (decl.typ.k != K.tnone && decl.typ.k != K.tlong && decl.typ.k != K.tfloat && decl.typ.k != K.tf32) { return; };
         if (len(lit.v) == 0 || lit.v[len(lit.v) - 1] == 'n') { return; };
         if (op.op == "+" && op.tgt.k == K.id && lint_refactor_expr(op.v) && !lint_find(op.v, decl.name, 0)) {
             let target = op.tgt as Leaf;
@@ -2904,8 +2904,15 @@ def fx_type_end(line: str, start: long, allow_paren: bool, allow_union: bool) ->
             if (nxt > q + 1) { p = nxt; continue; };
         };
         let r = q;
-        if (r + 7 <= n && line[r:r + 7] == "noalloc" && (r + 7 == n || !fx_ident(line[r + 7]))) {
-            r = fx_ws(line, r + 7);
+        while (r < n) {
+            let pw = 0;
+            if (r + 13 <= n && line[r:r + 13] == "deterministic" && (r + 13 == n || !fx_ident(line[r + 13]))) { pw = 13; }
+            else if (r + 7 <= n && line[r:r + 7] == "noalloc" && (r + 7 == n || !fx_ident(line[r + 7]))) { pw = 7; }
+            else if (r + 7 <= n && line[r:r + 7] == "compute" && (r + 7 == n || !fx_ident(line[r + 7]))) { pw = 7; }
+            else if (r + 5 <= n && line[r:r + 5] == "total" && (r + 5 == n || !fx_ident(line[r + 5]))) { pw = 5; }
+            else if (r + 4 <= n && line[r:r + 4] == "pure" && (r + 4 == n || !fx_ident(line[r + 4]))) { pw = 4; };
+            if (pw == 0) { break; };
+            r = fx_ws(line, r + pw);
         };
         if (r + 1 < n && line[r] == 45 && line[r + 1] == 62) {
             let nxt = self(line, r + 2, true, allow_union);
@@ -4184,7 +4191,7 @@ def lint_report(st: LintSt, t: LintTy) -> long {
             told += false;
         };
         occ_id += id;
-        if (o.alias != "" && !o.alias.starts_with("$")) {
+        if (o.alias != "" && !o.alias.contains("$")) {
             if (alias_of[id] == "") {
                 alias_of[id] = o.alias;
             } else if (alias_of[id] != o.alias) {

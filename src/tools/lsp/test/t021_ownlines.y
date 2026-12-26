@@ -199,4 +199,4 @@ println("it. offers exactly Item's fields: "
 let last = past(13, "use({");
 let h2 = ask(st, 3, "textDocument/hover", at(13, last));
 println("hover on the call's `use` is a signature: "
-    + (index_of(hover_str(h2), "use(it: Item, n: long) noalloc -> long") >= 0) as str);
+    + (index_of(hover_str(h2), "use(it: Item, n: long) -> long") >= 0) as str);

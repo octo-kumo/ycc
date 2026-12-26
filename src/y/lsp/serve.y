@@ -1113,17 +1113,9 @@ def name_in_list(xs: [str], n: str) -> bool {
 // what an editor renders -- a fenced code block for the signature so the
 // parentheses and the colon survive, and the doc comment as prose beneath.
 def detail_with_promises(detail: str, eff: long) -> str {
-    let pw = parser.promise_words(eff);
-    if (pw == "") { return detail; };
-    let add: [str] = [];
-    for word in pw.split(" ") {
-        if (!detail.contains(" " + word)) { add += word; };
-    };
-    if (len(add) == 0) { return detail; };
-    let words = join(add, " ");
-    let arrow = index_of(detail, " -> ");
-    if (arrow >= 0) { detail[0:arrow] + " " + words + detail[arrow:] }
-    else { detail + " " + words }
+    let desc = parser.promise_desc(eff);
+    if (desc == "") { return detail; };
+    detail + "  [" + desc + "]"
 };
 
 def hover_text(dcl: IdxDecl) -> str {

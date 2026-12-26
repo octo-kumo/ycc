@@ -36,7 +36,8 @@ make ycc
 - `make cycc` — GCC builds the seed. Needs `libgc.so.1` (Boehm GC); no Y
   executable is required. Build it at `-O1`: at `-O0` GCC keeps enough boxed
   temporaries per frame that deeply nested input can overflow the host stack
-  before Y's own nesting guard runs.
+  before Y's own nesting guard runs. The seed raises its soft stack limit to
+  16 MiB if needed, up to the host hard limit.
 - `make ycc` — the seed compiles current Y, attaches the pack stub and the std
   pack, and checks that the result reproduces itself byte for byte.
 - `make ynew` — a compiler supporting the current syntax (`BOOT`, default `./cycc`) builds
@@ -58,8 +59,7 @@ make ycc
   build it (without or with the collector), compare the generator's fixtures
   with native Y, and compile Hello World with the generated compiler.
 - `make cycc.exe` — cross-build the seed for Windows with mingw (no collector,
-  no meta execution; an 8 MiB stack, since MinGW's 1 MiB default overflows
-  before the nesting guard).
+  no meta execution; a 16 MiB stack to cover the same nesting depth as Linux).
 - `make asan` / `make test-asan` — the seed under ASan+UBSan, without the
   collector; use bounded fixtures.
 

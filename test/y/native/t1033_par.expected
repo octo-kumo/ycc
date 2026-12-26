@@ -1,0 +1,10 @@
+cpus_ok=true
+for_range=999000
+for_2d=0 7 77
+scope=111 222
+pipe_len=500 first=0 last=2994
+reduce=499510
+map_reduce_to=1000 499.5 499500.0
+nested=0 77
+view2=23 clamp=7 pad=-7
+after_close=10

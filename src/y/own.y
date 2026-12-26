@@ -612,7 +612,7 @@ def inert(t0: Type, deep: long) -> bool {
 }
 def scalar(t: Type) -> bool {
     let k = types.unfold(t).k;
-    k == K.tlong || k == K.tbool || k == K.tbyte || k == K.tfloat || k == K.tvoid || k == K.tint
+    k == K.tlong || k == K.tbool || k == K.tbyte || k == K.tf32 || k == K.tfloat || k == K.tvoid || k == K.tint
 }
 
 // ── 3. who can own ───────────────────────────────────────────────────────

@@ -48,6 +48,8 @@ import resolve from "./resolve.y";
 import packcodec from "./pack_codec.y";
 import unitio from "./unit_io.y";
 import linker from "./linker.y";
+import spirv from "./gpu_spirv.y";
+import wgsl from "./gpu_wgsl.y";
 import emitcollections from "./emit_collections.y";
 
 // Collection is allowed, and avoided where lifetime.y or own.y can prove that
@@ -1630,7 +1632,7 @@ def lowered_type(st: EmitSt, node: Node) -> Type {
     if k == K.void { return { k: K.tvoid } }
     if k == K.bin {
         let b = node as Bin;
-        return types.binary_result(b.op, infer(st, b.l), infer(st, b.r))
+        return types.binary_result(b, infer(st, b.l), infer(st, b.r))
     }
     if k == K.un { return { k: K.tbool } }
     if k == K.call { return lowered_call(st, node as Call) }
@@ -2420,9 +2422,28 @@ def gen_stmt(st: EmitSt, node: Node) -> EmitSt {
         }
     } else if (node.k == K.call && is_arr_opt_call(st, node)) {
         gen_arr_opt_method(st, node as Call, "drop")
+    } else if (node.k == K.call && is_dead_pure_call(st, node as Call)) {
+        st
     } else {
         gen(st, node)
     }
+};
+
+def is_pure_leaf(n: Node) -> bool {
+    n.k == K.num || n.k == K.bool || n.k == K.char || n.k == K.str || n.k == K.id || n.k == K.void
+};
+
+def is_dead_pure_call(st: EmitSt, c: Call) -> bool {
+    if (hard.enabled(hard.OVERFLOW) || c.callee.k != K.id) { return false; };
+    let name = (c.callee as Leaf).v;
+    let slot = env_find(st, name);
+    if (slot.kind != SK.none && slot.kind != SK.func) { return false; };
+    let need = parser.P_PURE | parser.P_TOTAL;
+    if ((lifetime.life_promises(name) & need) != need) { return false; };
+    foreach (a in c.args) {
+        if (!is_pure_leaf(a)) { return false; };
+    };
+    true
 };
 
 def gen_sappend(st: EmitSt, v: Node, var_lbl: long, var_disp: long,
@@ -3022,6 +3043,11 @@ def gen_un(st: EmitSt, node: Un) -> EmitSt {
         if (ut.k == K.tbigint) {
             st = gen_helper1(st, "y_bigint_neg");
             st
+        } else if (ut.k == K.tf32) {
+            // flip bit 31: -0.0f is negative zero, -nanf stays nanf
+            st = emit_insn(st, insn.F_MOV_I_R, 1, insn.R_RCX, 64, 0, 0, 0, 0);
+            st = emit_insn(st, insn.F_SHL_I_R, 31, insn.R_RCX, 64, 0, 0, 0, 0);
+            emit_insn(st, insn.F_XOR_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0)
         } else if (ut.k == K.tfloat) {
             // flip the sign bit: -0.0 is a negative zero, -nan a nan
             st = emit_insn(st, insn.F_MOV_I_R, 1, insn.R_RCX, 64, 0, 0, 0, 0);
@@ -3352,7 +3378,12 @@ def cat_parts(st: EmitSt, e: Node, out: [Node], room: long) -> void {
 // Unknown operands retain the historical string-pointer interpretation.
 def gen_cat_operand(st: EmitSt, node: Node, t: Type) -> EmitSt {
     st = gen(st, node);
-    if (t.k == K.tbyte) { gen_helper1(st, "y_str_chr") }
+    if (t.k == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        gen_helper1(st, "y_float_tostr")
+    } else if (t.k == K.tbyte) { gen_helper1(st, "y_str_chr") }
     else if (t.k == K.tlong || t.k == K.tint || t.k == K.tbool || t.k == K.tfloat || t.k == K.tbigint) {
         gen_helper1(st, scalar_string_helper(t))
     } else { st }
@@ -3379,10 +3410,57 @@ def leaf_expr(n: Node) -> bool {
     }
 };
 
+def gen_f32_bin(st: EmitSt, node: Bin, single: Type) -> EmitSt {
+    let op = node.op;
+    st = gen_as(st, node.l, single);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = gen_as(st, node.r, single);
+    st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM1, 128, 0, 0, 0);
+    st = emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+    if (op == "+" || op == "-" || op == "*" || op == "/") {
+        let fop = if (op == "+") { insn.F_ADDSS_R_R } else if (op == "-") { insn.F_SUBSS_R_R }
+            else if (op == "*") { insn.F_MULSS_R_R } else { insn.F_DIVSS_R_R };
+        st = emit_insn(st, fop, insn.R_XMM1, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        emit_insn(st, insn.F_MOVL_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
+    } else if (op == "%") {
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM1, 128, insn.R_XMM1, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CALL_L, lbl_new("y_fmod"), 0, 0, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSD2SS_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        emit_insn(st, insn.F_MOVL_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
+    } else if (op == "<" || op == "<=") {
+        st = emit_insn(st, insn.F_UCOMISS_R_R, insn.R_XMM0, 128, insn.R_XMM1, 128, 0, 0, 0);
+        st = emit_insn(st, op == "<" ? insn.F_SETA_R : insn.F_SETAE_R, insn.R_RAX, 8, 0, 0, 0, 0, 0);
+        emit_insn(st, insn.F_MOVZBQ_R_R, insn.R_RAX, 8, insn.R_RAX, 64, 0, 0, 0)
+    } else if (op == ">" || op == ">=") {
+        st = emit_insn(st, insn.F_UCOMISS_R_R, insn.R_XMM1, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, op == ">" ? insn.F_SETA_R : insn.F_SETAE_R, insn.R_RAX, 8, 0, 0, 0, 0, 0);
+        emit_insn(st, insn.F_MOVZBQ_R_R, insn.R_RAX, 8, insn.R_RAX, 64, 0, 0, 0)
+    } else {
+        st = emit_insn(st, insn.F_UCOMISS_R_R, insn.R_XMM1, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, op == "==" ? insn.F_SETE_R : insn.F_SETNE_R, insn.R_RAX, 8, 0, 0, 0, 0, 0);
+        st = emit_insn(st, op == "==" ? insn.F_SETNP_R : insn.F_SETP_R, insn.R_RCX, 8, 0, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVZBQ_R_R, insn.R_RAX, 8, insn.R_RAX, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVZBQ_R_R, insn.R_RCX, 8, insn.R_RCX, 64, 0, 0, 0);
+        op == "==" ? emit_insn(st, insn.F_AND_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0) : emit_insn(st, insn.F_OR_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0)
+    }
+};
+
 def gen_float_bin(st: EmitSt, node: Bin, lt: Type, rt: Type) -> EmitSt {
+    if lt.k == K.tf32 || rt.k == K.tf32 {
+        let t = types.numeric_operands(node, lt, rt);
+        if t.k == K.tf32 { return gen_f32_bin(st, node, t) }
+    }
     let op = node.op;
     st = gen(st, node.l);
-    if (!(lt.k == K.tfloat)) {
+    if (lt.k == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+    } else if (!(lt.k == K.tfloat)) {
         st = emit_insn(st, insn.F_CVTSI2SD_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
         st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
     };
@@ -3396,7 +3474,11 @@ def gen_float_bin(st: EmitSt, node: Bin, lt: Type, rt: Type) -> EmitSt {
     } else {
         st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
         st = gen(st, node.r);
-        if (!(rt.k == K.tfloat)) {
+        if (rt.k == K.tf32) {
+            st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+            st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+            st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        } else if (!(rt.k == K.tfloat)) {
             st = emit_insn(st, insn.F_CVTSI2SD_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
             st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
         };
@@ -3474,7 +3556,7 @@ def gen_str_cmp(st: EmitSt, node: Bin, op: str) -> EmitSt {
 };
 
 def eq_elem_loop(t: Type) -> bool {
-    t.k == K.topt || t.k == K.tarr || t.k == K.tfloat || t.k == K.tbigint
+    t.k == K.topt || t.k == K.tarr || t.k == K.tf32 || t.k == K.tfloat || t.k == K.tbigint
 };
 
 // The left operand pushed, the right one in %rax: pops the left and leaves
@@ -3504,6 +3586,16 @@ def gen_eq_vals(st: EmitSt, t: Type) -> EmitSt {
     } else if (t.k == K.tstr) {
         st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
         gen_runtime_call(st, "y_str_eq", 16)
+    } else if (t.k == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM1, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_UCOMISS_R_R, insn.R_XMM1, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_SETE_R, insn.R_RAX, 8, 0, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_SETNP_R, insn.R_RCX, 8, 0, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVZBQ_R_R, insn.R_RAX, 8, insn.R_RAX, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVZBQ_R_R, insn.R_RCX, 8, insn.R_RCX, 64, 0, 0, 0);
+        emit_insn(st, insn.F_AND_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0)
     } else if (t.k == K.tfloat) {
         // as gen_float_bin's ==: equal, and ordered -- NaN is equal to nothing,
         // itself included, which is what setnp is for
@@ -3571,11 +3663,14 @@ def gen_eq_arr_deep(st: EmitSt, et: Type) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_0_R, insn.R_RCX, -1, 1, -1, -1, insn.R_RSI, 64);
     st = emit_insn(st, insn.F_CMP_R_R, insn.R_RSI, 64, insn.R_RDX, 64, 0, 0, 0);
     st = emit_insn(st, insn.F_JGE_L, lsame, 0, 0, 0, 0, 0, 0);
+    let esz = et.k == K.tf32 ? 4 : 8;
+    let eop = et.k == K.tf32 ? insn.F_MOVL_M_R : insn.F_MOV_M_R;
+    let esw = et.k == K.tf32 ? 32 : 64;
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RCX, -1, 1, 16, -1, insn.R_RCX, 64);
-    st = emit_insn(st, insn.F_MOV_M_R, insn.R_RCX, insn.R_RDX, 8, 0, -1, insn.R_RCX, 64);
+    st = emit_insn(st, eop, insn.R_RCX, insn.R_RDX, esz, 0, -1, insn.R_RCX, esw);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RSP, -1, 1, 8, -1, insn.R_RAX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, 16, -1, insn.R_RAX, 64);
-    st = emit_insn(st, insn.F_MOV_M_R, insn.R_RAX, insn.R_RDX, 8, 0, -1, insn.R_RAX, 64);
+    st = emit_insn(st, eop, insn.R_RAX, insn.R_RDX, esz, 0, -1, insn.R_RAX, esw);
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
     st = gen_eq_vals(st, et);
     st = emit_jz(st, ldiff);
@@ -3666,7 +3761,7 @@ def gen_bin_rest(st: EmitSt, node: Bin) -> EmitSt {
         // + - * / % and every comparison go through the runtime bigint
         // helpers. Integer operands widen exactly.
         gen_bigint_bin(st, node, lt, rt)
-    } else if (lt.k == K.tfloat || rt.k == K.tfloat) {
+    } else if (lt.k == K.tfloat || rt.k == K.tfloat || lt.k == K.tf32 || rt.k == K.tf32) {
         gen_float_bin(st, node, lt, rt)
     } else if ((op == "==" || op == "!=") && (lt.k == K.tstr || rt.k == K.tstr)) {
         st = gen_push_args(st, [node.l, node.r]);
@@ -3977,7 +4072,7 @@ def gen_push_args_as(st: EmitSt, node: Call, ptypes: [Type]) -> EmitSt {
 
 // The declared kinds gen_conv converts a value into.
 def conv_kind(wk: long) -> bool {
-    wk == K.tfloat || wk == K.tbyte || wk == K.tint || wk == K.tbigint || wk == K.tptr
+    wk == K.tf32 || wk == K.tfloat || wk == K.tbyte || wk == K.tint || wk == K.tbigint || wk == K.tptr
 };
 
 // A value of static type `got` stored where `want` is declared needs code
@@ -3987,7 +4082,8 @@ def needs_conv(got: Type, want: Type) -> bool {
     let gk: long = got.k;
     let wk: long = want.k;
     if (gk == wk) { false }
-    else if (wk == K.tfloat) { types.int_width(got) != 0 }
+    else if (wk == K.tf32) { gk == K.tfloat || types.int_width(got) != 0 }
+    else if (wk == K.tfloat) { gk == K.tf32 || types.int_width(got) != 0 }
     else if (wk == K.tbyte || wk == K.tint) { !types.tcompat(got, want) }
     else if (wk == K.tbigint) { true }
     else if (wk == K.tptr) { gk == K.tstr }
@@ -4016,6 +4112,25 @@ def gen_conv(st: EmitSt, got: Type, want: Type) -> EmitSt {
     let wk: long = want.k;
     if (gk == wk) {
         st
+    } else if (wk == K.tfloat && gk == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0)
+    } else if (wk == K.tf32 && gk == K.tfloat) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSD2SS_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        emit_insn(st, insn.F_MOVL_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
+    } else if (wk == K.tf32 && types.unsigned_word(got)) {
+        st = gen_helper1(st, "y_cast_u64_float");
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSD2SS_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        emit_insn(st, insn.F_MOVL_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
+    } else if (wk == K.tf32 && types.int_width(got) != 0) {
+        st = emit_insn(st, insn.F_CVTSI2SS_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        emit_insn(st, insn.F_MOVL_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
     } else if (wk == K.tfloat && types.unsigned_word(got)) {
         gen_helper1(st, "y_cast_u64_float")
     } else if (wk == K.tfloat && types.int_width(got) != 0) {
@@ -4025,6 +4140,11 @@ def gen_conv(st: EmitSt, got: Type, want: Type) -> EmitSt {
         gen_int_cast(st, types.int_width(want))
     } else if (wk == K.tbigint && types.unsigned_word(got)) {
         gen_helper1(st, "y_bigint_from_u64")
+    } else if (wk == K.tbigint && gk == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        gen_helper1(st, "y_bigint_from_float")
     } else if (wk == K.tbigint && gk == K.tfloat) {
         gen_helper1(st, "y_bigint_from_float")
     } else if (wk == K.tbigint) {
@@ -4070,6 +4190,13 @@ def gen_as(st: EmitSt, node: Node, want0: Type) -> EmitSt {
         let wo = want as TOf;
         st = gen_as(st, args[0], wo.of);
         st = gen_box_rax(st);
+    } else if (wk == K.tf32 && types.is_untyped_float_lit(node)) {
+        let n = node;
+        let neg = false;
+        while n.k == K.un { n = (n as Un).e; neg = !neg }
+        let bits = flit_bits((n as Leaf).v, true);
+        if neg { bits ^= 0x80000000 }
+        return emit_insn(st, insn.F_MOV_I_R, bits, insn.R_RAX, 64, 0, 0, 0, 0);
     } else {
         st = gen(st, node);
     };
@@ -4414,6 +4541,12 @@ def gen_print_scalar(st: EmitSt, arg: Node, t: Type) -> EmitSt {
             st = gen_helper1(st, "y_print_hstr");
             emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
         }
+    } else if (t.k == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        st = gen_helper1(st, "y_print_float");
+        emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
     } else if (t.k == K.tfloat) {
         st = gen_helper1(st, "y_print_float");
         emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
@@ -5972,7 +6105,7 @@ def hexval_ch(c: str) -> long {
 def lit_is_float(s: str) -> bool {
     // the one prefix test (lexer.y radix_of); this was a copy of types.y's
     if (radix_of(s) != 0) { false } else {
-        let f = false;
+        let f = types.num_is_f32(s);
         if (index_of(s, ".") >= 0) { f = true; }
         if (index_of(s, "e") >= 0) { f = true; }
         if (index_of(s, "E") >= 0) { f = true; }
@@ -6166,7 +6299,7 @@ def flit_scaled(digs: [long], n: long, dp: long, t: long, flags: [bool]) -> [lon
 };
 
 // The significand, the round bit and the exponent, then ONE rounding.
-def flit_finish(digs: [long], ndig: long, dp: long, neg: bool) -> long {
+def flit_finish(digs: [long], ndig: long, dp: long, neg: bool, single: bool) -> long {
     let flags = [false, false];
     let t = 62 - ((ndig + dp) * 33219 / 10000) + 4;
     if (dp < 0 && t < 0 - dp) { t = 0 - dp; };
@@ -6190,11 +6323,11 @@ def flit_finish(digs: [long], ndig: long, dp: long, neg: bool) -> long {
         p85 = flit_copy(p62, n);
         flit_dmul(p85, 8388608, n);
     };
+    let sign = if neg { single ? 0x80000000 : 0x8000000000000000 } else { 0 };
     if (flags[1]) {
-        if (neg) { 0xFFF0000000000000 } else { 0x7FF0000000000000 }
+        sign | (single ? 0x7f800000 : 0x7ff0000000000000)
     } else if (flit_dzero(a, n)) {
-        // below the smallest subnormal
-        if (neg) { 0x8000000000000000 } else { 0 }
+        sign
     } else {
         let p53 = flit_dfrom(9007199254740992, n);               // 2^53
         let p54 = flit_dfrom(18014398509481984, n);              // 2^54
@@ -6218,6 +6351,20 @@ def flit_finish(digs: [long], ndig: long, dp: long, neg: bool) -> long {
         let wide = a[0];
         if (n > 1) { wide = wide + a[1] * FLIT_BASE; };
         let e = 53 + down - t;               // the value is in [2^e, 2^(e+1))
+        if single {
+            // Round the original decimal, not a binary64 approximation.
+            // Keep 24 of the 54 bits, fewer below the normal range.
+            if e > 127 { return sign | 0x7f800000 }
+            if e < -150 { return sign }
+            let shift = 30 + max(0, -126 - e);
+            let fraction = wide >> shift;
+            let rest = wide & ((1 << shift) - 1);
+            let half = 1 << (shift - 1);
+            if rest > half || (rest == half && (flags[0] || (fraction & 1) != 0)) { fraction++ }
+            // The implicit leading bit and a rounding carry both add
+            // directly into the exponent, including at the normal boundary.
+            return sign | ((max(0, e + 126) << 23) + fraction)
+        }
         // A subnormal's significand is the value on the 2^-1074 grid: value is
         // a * 2^(down - t), so the fraction is a shifted right by t - down - 1074
         // -- which is one bit short of -e - 1022, and every subnormal literal
@@ -6285,7 +6432,7 @@ def flit_ebase(s: str) -> long {
 
 // The IEEE-754 bits a decimal float literal denotes, rounded once to nearest
 // even -- the same value strtod, C's printf and Python's float() give.
-def flit_bits(s: str) -> long {
+def flit_bits(s: str, single: bool = false) -> long {
     let eb = flit_ebase(s);
     let neg = s[0:1] == "-";
     let ndig = 0;
@@ -6343,9 +6490,10 @@ def flit_bits(s: str) -> long {
     if (sticky) {
         if (!flit_dpush(a, 1, n0)) { over = true; };
     };
+    let sign = if neg { single ? 0x80000000 : 0x8000000000000000 } else { 0 };
     if (!seen) {
         // 0.0, 0e999 -- zero, with the literal's sign
-        if (neg) { 0x8000000000000000 } else { 0 }
+        sign
     } else {
         // the explicit exponent, clamped: a long digit run must not wrap, and
         // types.y rejects a literal whose magnitude is out of range before here
@@ -6369,12 +6517,10 @@ def flit_bits(s: str) -> long {
         if (over) {
             // more digits than the limbs hold: nothing but inf or zero
             if (ex - nfrac > 400) {
-                if (neg) { 0xFFF0000000000000 } else { 0x7FF0000000000000 }
-            } else {
-                if (neg) { 0x8000000000000000 } else { 0 }
-            }
+                sign | (single ? 0x7f800000 : 0x7ff0000000000000)
+            } else { sign }
         } else {
-            flit_finish(a, ndig, ex + exp_adj - nfrac, neg)
+            flit_finish(a, ndig, ex + exp_adj - nfrac, neg, single)
         }
     }
 };
@@ -6393,8 +6539,15 @@ def num_i64(s: str) -> long {
     if (neg) { 0 - v } else { v }
 };
 
+def flit_bits_f32(s: str) -> long {
+    let raw = types.num_is_f32(s) ? s[:len(s) - 1] : s;
+    flit_bits(raw, true)
+};
+
 def gen_lit(st: EmitSt, node: Leaf) -> EmitSt {
-    if (lit_is_float(node.v)) {
+    if (types.num_is_f32(node.v)) {
+        emit_insn(st, insn.F_MOV_I_R, flit_bits_f32(node.v), insn.R_RAX, 64, 0, 0, 0, 0)
+    } else if (lit_is_float(node.v)) {
         // Float literal: its IEEE-754 bits, decided above. Floats live in %rax
         // as raw bits; only arithmetic and comparison use %xmm.
         emit_insn(st, insn.F_MOV_I_R, flit_bits(node.v), insn.R_RAX, 64, 0, 0, 0, 0)
@@ -6497,6 +6650,7 @@ def gen_sizeof(st: EmitSt, node: Call, name: str) -> EmitSt {
 def pack_mem_type(t: Type) -> Type {
     let u = types.unfold(t);
     if (u.k == K.tint || u.k == K.tbyte) { u }
+    else if (u.k == K.tf32) { normtype({ k: K.tint, w: 4, sg: false, be: false }) }
     else if (u.k == K.tbool) { normtype({ k: K.tbyte }) }
     else { normtype({ k: K.tlong }) }
 };
@@ -7062,6 +7216,11 @@ def gen_val_tostr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
         gen_map_repr_rax(st, t, path + t)
     } else if (tk == K.tset) {
         gen_set_repr_rax(st, t, path + t)
+    } else if (tk == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        gen_helper1(st, "y_float_tostr")
     } else {
         gen_helper1(st, scalar_string_helper(t))
     }
@@ -7087,6 +7246,7 @@ def gen_acc_cat_slot(st: EmitSt, off: long, s: str) -> EmitSt {
 
 def elem_bytes(t: Type) -> long {
     if (t.k == K.tint) { (t as TInt).w }
+    else if (t.k == K.tf32) { 4 }
     else if (t.k == K.tbyte) { 1 } else { 8 }
 };
 
@@ -7104,6 +7264,181 @@ def arr_elem_bytes(t: Type) -> long {
 // The stride of a pointer and the width of its loads and stores agree.
 def ptr_width(t: Type) -> long {
     if (t.k == K.tptr) { elem_bytes((t as TPtr).to) } else { 8 }
+};
+
+def pack_u32_le_b(out: [byte], v: long) -> void {
+    out += (v & 0xff) as byte;
+    out += ((v >>> 8) & 0xff) as byte;
+    out += ((v >>> 16) & 0xff) as byte;
+    out += ((v >>> 24) & 0xff) as byte;
+};
+
+def gpu_find_func(st: EmitSt, node: Node) -> Func? {
+    if (node.k == K.func) { return some(node as Func); };
+    if (node.k == K.id) {
+        let nm = (node as Leaf).v;
+        foreach (d in st.unit.array_defs) {
+            if (d.name == nm) { return some(d.func); };
+        };
+    };
+    none
+};
+
+// A kernel also has a host body. There is no invocation ID, workgroup
+// storage or barrier outside a dispatch; never fabricate a value or pointer.
+def gen_gpu_host_trap(st: EmitSt) -> EmitSt {
+    emit_insn(st, insn.F_UD2, 0, 0, 0, 0, 0, 0, 0)
+};
+
+def gen_gpu_kernel(st: EmitSt, node: Call, mode: str) -> EmitSt {
+    let args: [Node] = node.args;
+    let fopt = gpu_find_func(st, args[0]);
+    if (fopt == none) {
+        eprint("error: gpu_kernel requires a top-level compute function or lambda\n");
+        exit(1);
+        return gen_str_const(st, "");
+    };
+    let fnode = unwrap(fopt);
+    if fnode.ret.k == K.tnone { fnode = { ...fnode, ret: fn_ret(st, fnode) } }
+    let fname = if (args[0].k == K.id) { (args[0] as Leaf).v } else { "" };
+    if (fname != "") {
+        let pr = lifetime.life_promises(fname);
+        if ((pr & parser.P_COMPUTE) == 0) {
+            let cut = index_of(fname, "$");
+            let dname = if (cut > 0) { fname[:cut] } else { fname };
+            eprint("error: gpu_kernel requires a compute (C) function: '" + dname + "'\n");
+            exit(1);
+            return gen_str_const(st, "");
+        };
+    };
+    let lx = 64;
+    let ly = 1;
+    let lz = 1;
+    if (mode == "dispatch" && len(args) == 4) {
+        lx = spirv.spv_parse_int((args[1] as Leaf).v);
+        ly = spirv.spv_parse_int((args[2] as Leaf).v);
+        lz = spirv.spv_parse_int((args[3] as Leaf).v);
+    };
+    let evk = 4;
+    let blob = if (mode == "map" || mode == "filter" || mode == "reduce") {
+        let pt0 = if (len(fnode.ptypes) > 0) { fnode.ptypes[0] } else { type_node({ k: K.tf32 }) };
+        evk = if (pt0.k == K.tf32) { 4 } else if (pt0.k == K.tint && types.int_width(pt0) == 32) { 3 } else if (pt0.k == K.tlong) { 5 } else if (pt0.k == K.tfloat) { 6 } else { 2 };
+        if (mode == "map") { spirv.compile_map_kernel(fnode, evk, st.unit.checked) }
+        else if (mode == "filter") { spirv.compile_filter_kernel(fnode, evk, st.unit.checked) }
+        else { spirv.compile_reduce_kernel(fnode, evk, st.unit.checked) }
+    } else {
+        spirv.spv_compile_kernel(fnode, lx, ly, lz, st.unit.checked)
+    };
+    if (!blob.ok) {
+        eprint("error: GPU SPIR-V lowering failed: " + blob.err + "\n");
+        exit(1);
+        return gen_str_const(st, "");
+    };
+    for i in 0..len(blob.f32_lit_words) {
+        blob.words[blob.f32_lit_words[i]] = flit_bits_f32(blob.f32_lit_strs[i]);
+    };
+    let wgsl_res = if (mode == "map") { wgsl.wgsl_compile_map_kernel(fnode, evk, st.unit.checked) }
+        else if (mode == "filter") { wgsl.wgsl_compile_filter_kernel(fnode, evk, st.unit.checked) }
+        else if (mode == "reduce") { wgsl.wgsl_compile_reduce_kernel(fnode, evk, st.unit.checked) }
+        else { wgsl.wgsl_compile_kernel(fnode, lx, ly, lz, st.unit.checked) };
+    if !wgsl_res.ok && res_target == "web" {
+        eprintln("error: GPU WGSL lowering failed: ", wgsl_res.err);
+        exit(1)
+    }
+    let wgsl_src = if (wgsl_res.ok) { wgsl_res.src } else { "" };
+    let spv_len = len(blob.words) * 4;
+    let wgsl_len = len(wgsl_src);
+    let raw: [byte] = [];
+    let mag = bytes("YGPK0001");
+    for i in 0..len(mag) { raw += mag[i]; };
+    pack_u32_le_b(raw, spv_len);
+    pack_u32_le_b(raw, wgsl_len);
+    pack_u32_le_b(raw, blob.n_params);
+    pack_u32_le_b(raw, blob.n_bufs);
+    pack_u32_le_b(raw, blob.pc_bytes);
+    pack_u32_le_b(raw, blob.local_x);
+    pack_u32_le_b(raw, blob.local_y);
+    pack_u32_le_b(raw, blob.local_z);
+    pack_u32_le_b(raw, blob.flags);
+    for i in 0..len(blob.param_kinds) { pack_u32_le_b(raw, blob.param_kinds[i]); };
+    for i in 0..len(blob.words) { pack_u32_le_b(raw, blob.words[i]); };
+    let wb = bytes(wgsl_src);
+    for i in 0..len(wb) { raw += wb[i]; };
+    gen_str_const(st, from_bytes(raw))
+};
+
+def gen_sqrtf(st: EmitSt, node: Call) -> EmitSt {
+    let args: [Node] = node.args;
+    st = gen_as(st, args[0], type_node({ k: K.tf32 }));
+    st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+    st = emit_insn(st, insn.F_SQRTSS_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+    emit_insn(st, insn.F_MOVL_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0)
+};
+
+// atomic_add/cas/min/max(arr, idx, val[, desired]) -> old element value.
+// Uses LOCK XADD / LOCK CMPXCHG on x86-64, ldaxr/stlxr on AArch64.
+def gen_atomic(st: EmitSt, node: Call, name: str) -> EmitSt {
+    let args: [Node] = node.args;
+    let at = infer(st, args[0]);
+    let elem = arr_elem_type(at);
+    let ew = types.int_width(elem);
+    let is32 = ew == 32 || ew == -32;
+    let is_signed = ew < 0;
+    let esz = is32 ? 4 : 8;
+    st = gen_push_value(st, args[0]);
+    st = gen_push_value(st, args[1]);
+    if (name == "atomic_cas") {
+        st = gen_push_value(st, args[2]);
+        st = gen_as(st, args[3], elem);
+        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_R8, 64, 0, 0, 0); // desired
+        st = emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0); // expected -> %rax
+    } else {
+        st = gen_as(st, args[2], elem);
+        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_R8, 64, 0, 0, 0); // val -> %r8
+    };
+    st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0); // idx
+    st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0); // arr header
+    st = check_index(st, at, args[0], args[1], insn.R_RDX);
+    // Compute element address in %r11.
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 16, -1, insn.R_R11, 64);
+    st = emit_insn(st, insn.F_LEA_M_R, insn.R_R11, insn.R_RCX, esz, 0, -1, insn.R_R11, 64);
+    if (name == "atomic_add") {
+        let op = is32 ? insn.F_LOCK_XADDL_R_0 : insn.F_LOCK_XADD_R_0;
+        st = emit_insn(st, op, insn.R_R8, is32 ? 32 : 64, insn.R_R11, -1, 1, -1, -1);
+        st = emit_insn(st, insn.F_MOV_R_R, insn.R_R8, 64, insn.R_RAX, 64, 0, 0, 0);
+    } else if (name == "atomic_cas") {
+        if (is32) { st = emit_insn(st, insn.F_MOVL_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0); };
+        let op = is32 ? insn.F_LOCK_CMPXCHGL_R_0 : insn.F_LOCK_CMPXCHG_R_0;
+        st = emit_insn(st, op, insn.R_R8, is32 ? 32 : 64, insn.R_R11, -1, 1, -1, -1);
+    } else {
+        // atomic_min / atomic_max: CAS loop. %r8 = candidate, %r11 = elem ptr.
+        let rloop = next_loc(st);
+        let rdone = next_loc(st);
+        st = emit_insn(st, is32 ? insn.F_MOVL_M_R : insn.F_MOV_0_R, insn.R_R11, -1, 1, is32 ? 0 : -1, -1, insn.R_RAX, is32 ? 32 : 64);
+        st = emit_label(st, rloop);
+        if (is32 && is_signed) {
+            st = emit_insn(st, insn.F_MOVSLQ_R_R, insn.R_RAX, 32, insn.R_RCX, 64, 0, 0, 0);
+            st = emit_insn(st, insn.F_MOVSLQ_R_R, insn.R_R8, 32, insn.R_RDX, 64, 0, 0, 0);
+            st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
+        } else {
+            st = emit_insn(st, insn.F_CMP_R_R, insn.R_R8, 64, insn.R_RAX, 64, 0, 0, 0);
+        };
+        let skip = if (name == "atomic_min") {
+            is_signed ? insn.F_JLE_L : insn.F_JBE_L
+        } else {
+            is_signed ? insn.F_JGE_L : insn.F_JAE_L
+        };
+        st = emit_insn(st, skip, rdone, 0, 0, 0, 0, 0, 0);
+        let cop = is32 ? insn.F_LOCK_CMPXCHGL_R_0 : insn.F_LOCK_CMPXCHG_R_0;
+        st = emit_insn(st, cop, insn.R_R8, is32 ? 32 : 64, insn.R_R11, -1, 1, -1, -1);
+        st = emit_insn(st, insn.F_JNE_L, rloop, 0, 0, 0, 0, 0, 0);
+        st = emit_label(st, rdone);
+    };
+    if (is32) {
+        if (is_signed) { emit_insn(st, insn.F_MOVSLQ_R_R, insn.R_RAX, 32, insn.R_RAX, 64, 0, 0, 0) }
+        else { emit_insn(st, insn.F_MOVL_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0) }
+    } else { st }
 };
 
 // `*p` where p is a pointer (its value in %rax): the load into %rax. A sized
@@ -7142,6 +7477,8 @@ def gen_ptr_load(st: EmitSt, pt: Type) -> EmitSt {
             };
         };
         st
+    } else if (to.k == K.tf32) {
+        emit_insn(st, insn.F_MOVL_M_R, insn.R_RAX, -1, 1, 0, -1, insn.R_RAX, 32)
     } else if (ptr_width(pt) == 1) {
         emit_insn(st, insn.F_MOVZBQ_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64)
     } else {
@@ -7466,6 +7803,9 @@ def gen_conversion(st: EmitSt, node: Narrow) -> EmitSt {
     let from = types.unfold(src);
     let dest = types.unfold(node.typ);
     let checked = node.k == K.convert;
+    if !checked && dest.k == K.tf32 && types.is_untyped_float_lit(node.e) {
+        return gen_as(st, node.e, dest)
+    }
     st = gen(st, node.e);
     if (from.k == K.tunion && !union_within(from, dest)
         && (dest.k != K.tstr || (checked && types.union_member(from, dest).k != K.tnone))) {
@@ -7487,6 +7827,10 @@ def gen_conversion(st: EmitSt, node: Narrow) -> EmitSt {
     } else if (dest.k == K.tunion) {
         st = gen_convert(st, src, node.typ, false);
     } else if (from.k == K.tstr) {
+        if (dest.k == K.tf32) {
+            st = gen_helper1(st, "y_str_tofloat");
+            return gen_opt_float_to_f32(st, false);
+        };
         if (dest.k == K.tfloat) { return gen_helper1(st, "y_str_tofloat"); };
         if (dest.k == K.tbigint) { return gen_helper1(st, "y_parse_bigint"); };
         if (width == -64) { return gen_helper1(st, "y_str_tolong"); };
@@ -7499,20 +7843,100 @@ def gen_conversion(st: EmitSt, node: Narrow) -> EmitSt {
             return gen_runtime_call(st, "y_check_int", 24);
         };
         if (!types.tcompat(from, dest)) { st = gen_int_cast(st, width); };
+    } else if (width != 0 && from.k == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        return gen_width_helper(st, checked ? "y_check_float_int" : "y_cast_float_int", width);
     } else if (width != 0 && from.k == K.tfloat) {
         return gen_width_helper(st, checked ? "y_check_float_int" : "y_cast_float_int", width);
     } else if (width != 0 && from.k == K.tbigint) {
         return gen_width_helper(st, checked ? "y_check_bigint_int" : "y_cast_bigint_int", width);
+    } else if (dest.k == K.tf32 && from.k == K.tbigint) {
+        if (checked) {
+            st = gen_helper1(st, "y_check_bigint_float");
+            return gen_opt_float_to_f32(st, true);
+        };
+        st = gen_helper1(st, "y_cast_bigint_float");
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSD2SS_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        return emit_insn(st, insn.F_MOVL_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0);
     } else if (dest.k == K.tfloat && from.k == K.tbigint) {
         return gen_helper1(st, checked ? "y_check_bigint_float" : "y_cast_bigint_float");
+    } else if (checked && dest.k == K.tf32 && from.k == K.tfloat) {
+        return gen_check_float_to_f32(st);
+    } else if (checked && dest.k == K.tf32 && (word == -64 || word == 64)) {
+        st = gen_width_helper(st, "y_check_int_float", word == 64 ? 1 : 0);
+        return gen_opt_float_to_f32(st, true);
+    } else if (checked && dest.k == K.tf32 && (word == -32 || word == 32)) {
+        st = emit_insn(st, insn.F_CVTSI2SD_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        return gen_check_float_to_f32(st);
     } else if (checked && dest.k == K.tfloat && (word == -64 || word == 64)) {
         return gen_width_helper(st, "y_check_int_float", word == 64 ? 1 : 0);
+    } else if (checked && dest.k == K.tbigint && from.k == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+        return gen_helper1(st, "y_check_float_bigint");
     } else if (checked && dest.k == K.tbigint && from.k == K.tfloat) {
         return gen_helper1(st, "y_check_float_bigint");
     } else {
         st = gen_conv(st, from, dest);
     };
     if (checked) { gen_box_rax(st) } else { st }
+};
+
+// Narrow a boxed float? in %rax to f32? in place. When exact is true,
+// require bit-exact f64 -> f32 -> f64 round-trip; otherwise only reject
+// overflow to f32 infinity/NaN (matching y_str_tofloat).
+def gen_opt_float_to_f32(st: EmitSt, exact: bool) -> EmitSt {
+    let done = next_loc(st);
+    st = emit_jz(st, done);
+    st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RCX, 64);
+    st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RCX, 64, insn.R_XMM0, 128, 0, 0, 0);
+    st = emit_insn(st, insn.F_CVTSD2SS_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RDX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOVL_R_R, insn.R_RDX, 32, insn.R_RDX, 32, 0, 0, 0);
+    let ok = next_loc(st);
+    if (exact) {
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RDI, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDI, 64, insn.R_RCX, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_JE_L, ok, 0, 0, 0, 0, 0, 0);
+    } else {
+        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_RDI, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_AND_I_R, 2147483647, insn.R_RDI, 64, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_CMP_I_R, 2139095040, insn.R_RDI, 64, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_JL_L, ok, 0, 0, 0, 0, 0, 0);
+    };
+    st = emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 64, insn.R_RAX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JMP_L, done, 0, 0, 0, 0, 0, 0);
+    st = emit_label(st, ok);
+    st = emit_insn(st, insn.F_MOV_R_0, insn.R_RDX, 64, insn.R_RAX, -1, 1, -1, -1);
+    emit_label(st, done)
+};
+
+// Checked float (in %rax) -> f32? (in %rax): succeeds only on exact round-trip.
+def gen_check_float_to_f32(st: EmitSt) -> EmitSt {
+    let ok = next_loc(st);
+    let done = next_loc(st);
+    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RCX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RCX, 64, insn.R_XMM0, 128, 0, 0, 0);
+    st = emit_insn(st, insn.F_CVTSD2SS_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RDX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOVL_R_R, insn.R_RDX, 32, insn.R_RDX, 32, 0, 0, 0);
+    st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+    st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RDI, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDI, 64, insn.R_RCX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JE_L, ok, 0, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 64, insn.R_RAX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JMP_L, done, 0, 0, 0, 0, 0, 0);
+    st = emit_label(st, ok);
+    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_RAX, 64, 0, 0, 0);
+    st = gen_box_rax(st);
+    emit_label(st, done)
 };
 
 def gen_width_helper(st: EmitSt, name: str, width: long) -> EmitSt {
@@ -7554,7 +7978,11 @@ def gen_fmt(st: EmitSt, node: Call) -> EmitSt {
             gen_runtime_call(st, types.unfold(t).k == K.tbigint ? "y_fmt_big" : types.unsigned_word(t) ? "y_fmt_u" : "y_fmt_i", 24)
         } else {
             st = gen(st, a0);
-            if (types.unfold(t).k == K.tbigint) {
+            if (types.unfold(t).k == K.tf32) {
+                st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
+                st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+                st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RAX, 64, 0, 0, 0);
+            } else if (types.unfold(t).k == K.tbigint) {
                 st = gen_helper1(st, "y_cast_bigint_float");
             } else if (kind == 1) {
                 st = emit_insn(st, insn.F_CVTSI2SD_R_R, insn.R_RAX, 64, insn.R_XMM0, 128, 0, 0, 0);
@@ -7708,9 +8136,11 @@ def gen_argv(st: EmitSt, node: Call) -> EmitSt {
 
 def gen_store(st: EmitSt, node: Store) -> EmitSt {
     let spt = infer(st, node.p);
-    let sw = ptr_width(spt);
     let sto: Type = type_node({ k: K.tnone });
-    if (sw == 8 && spt.k == K.tptr) { let ptr = spt as TPtr; sto = types.pointee_value(ptr.to); }
+    if spt.k == K.tptr {
+        let to = (spt as TPtr).to;
+        if to.k == K.tf32 || elem_bytes(to) == 8 { sto = types.pointee_value(to) }
+    }
     st = gen_push_value(st, node.p);
     st = gen_as(st, node.v, sto);
     st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
@@ -7891,10 +8321,6 @@ def func_type(st: EmitSt, func: Func) -> FuncTy {
     { k: K.tfunc, args: func.ptypes, ret: fn_ret(st, func), eff: func.eff }
 };
 
-def node_has_promise(n: Node) -> bool {
-    if (n.k == K.func && (n as Func).eff != 0) { return true; };
-    node_any_child(n, (c: Node) => node_has_promise(c))
-};
 
 def find_dup(stmts: [Node], origin: Origin) -> [Diag] {
     let names: [str] = [];
@@ -8197,6 +8623,8 @@ def std_lib_deps(name: str) -> [str] {
         ["crypto", "x509", "net", "io", "struct"]
     } else if (name == "http") {
         ["net", "tls", "io", "url"]
+    } else if (name == "gpu") {
+        ["par", "env", "struct"]
     } else if (name == "yfs") {
         ["kmem"]
     } else if (name == "fd") {
@@ -8221,7 +8649,7 @@ def std_lib_names() -> [str] {
     ["color", "struct", "math", "sort", "collections", "sync", "algo", "zlib", "io", "path", "fs", "env", "process",
      "json", "img", "net", "audio", "crypto", "bigint", "x509", "tls", "url",
      "http", "regex", "random", "utf8", "args", "test", "tui", "kmem", "yfs",
-     "fd", "kernel", "memstat", "web", "draw", "ui", "reflect"]
+     "fd", "kernel", "memstat", "web", "draw", "ui", "reflect", "par", "gpu"]
 };
 
 // Std units that have a NAME.TARGET.y variant (S14), as [unit, target]
@@ -8427,9 +8855,16 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
         sstd = nr.std;
         ogen = nr.ogen;
     };
-    let ast = parser.parse_program(lexer.tokenize(ssrc));
+    let env: GenericEnv = { files: origin.file, mods: origin.mods, flat: imports, libs: [] };
+    let ast = parser.parse_program(lexer.tokenize(ssrc), env);
     let xt = externs_none();
-    if (len(sstd) > 0) { xt = unit_externs(prev, sstd, [], pkgs); };
+    if (len(sstd) > 0) {
+        // The pack builds every library in order, not just this one's imports.
+        // Only the resolved closure contributes methods and initializer effects.
+        let deps: [Unit] = [];
+        for u in prev { if u.name in sstd { deps += u } }
+        xt = unit_externs(deps, sstd, [], pkgs);
+    };
     let r = compile_unit(ast, imports, origin, true, 0, name, std_unit_base(name), xt, ogen);
     if (!r.ok) {
         r.errors.foreach((e) => {
@@ -8636,8 +9071,6 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     // Expression ids start over in each unit, and an editor checks many.
     escape.esc_owned({}, {});
     lifetime.life_own({});
-    let process_region = false;
-    foreach (n in ast3.stmts) { if (escape.esc_process_region(n, false)) { process_region = true; }; };
     let lifetime_dump = dump_stage == "lifetime" && len(name) == 0;
     // std/ui keeps no string across a frame without storage of its own, but it leans on
     // regions the way a program does. Its regions are part of the pack, so no flag of the
@@ -8648,8 +9081,6 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let result = types.check_unit(ast3, ext, numbered.max_eid);
     let cu = result.checked;
     let errors = result.errors;
-    let has_promises = len(facts.checked_promises(cu)) > 0 || node_any_list(ast3.stmts, (n: Node) => node_has_promise(n));
-    let lifetimes = lifetime_dump || dump_stage == "owned" || len(name) > 0 || process_region || prove || has_promises;
     if (!allow_raw && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
         check_raw(ast3, errors);
     };
@@ -8676,7 +9107,9 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let linted = false;
     if (len(errors) == 0) {
         errors = escape_unit(cu, ast3, defs, ext, xt.fx, auto_regions && user_unit && !target_is_kernel());
-        if (len(errors) == 0 && lifetimes) {
+        // Emission consults inferred promises even in explicit GC modes.
+        // Never let it see another unit's summaries.
+        if (len(errors) == 0) {
             let xnames: [str] = [];
             let xfx: [str] = [];
             for xi in 0..len(ext) {
@@ -9314,7 +9747,7 @@ export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_packag
     obj_lists, pack_exports, pack_get_defaults, std_lib_index, std_resolve, tdecode_special,
     gen_clock_us, gen_opt_val, gen_ord, gen_split, gen_trim, obj_fields, pack_bodies, pack_defaults,
     gen_chr, gen_fmt, gen_map_find, gen_map_del, gen_map_reindex, gen_map_setlive, gen_set_find, gen_set_del, gen_set_reindex, gen_set_setlive, gen_set_note, gen_set_field, gen_setlit, gen_prepend, pack_strss, gen_byte_at, gen_map_note,
-    gen_sleep, gen_exit, gen_argv };
+    gen_sleep, gen_exit, gen_argv, gen_atomic, gen_sqrtf, gen_gpu_kernel, gen_gpu_host_trap };
 export { ir_refs, pack_ir, pack_version, pack_word, unpack_body, unpack_word, word_w };
 
 def is_global_slot(slot: Slot) -> bool { slot.kind == SK.global }

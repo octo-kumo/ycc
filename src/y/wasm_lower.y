@@ -467,7 +467,7 @@ type WFC = { kd: long, fop: long, prev: long };
 const WK_LOC = 6;
 def wl_fclass(it: WItem) -> WFC {
     let mr = it.mn;
-    if (mr == "add") { { kd: 1, fop: FOP_ADD, prev: 0 } }
+    if (mr == "add" || mr == "lock_xadd" || mr == "lock_xaddl") { { kd: 1, fop: FOP_ADD, prev: 0 } }
     else if (mr == "sub") { { kd: 1, fop: FOP_SUB, prev: 0 } }
     else if (mr == "and" || mr == "or" || mr == "xor") { { kd: 1, fop: FOP_LOGIC, prev: 0 } }
     else if (mr == "cmp") { { kd: 1, fop: FOP_SUB, prev: 0 } }
@@ -486,7 +486,8 @@ def wl_fclass(it: WItem) -> WFC {
     }
     else if (mr == "idiv" || mr == "div") { { kd: 2, fop: 0, prev: 0 } }
     else if (mr == "bsr") { { kd: 1, fop: FOP_BSRZ, prev: 0 } }
-    else if (mr == "ucomisd") { { kd: 1, fop: FOP_UCOMI, prev: 0 } }
+    else if (mr == "ucomisd" || mr == "ucomiss") { { kd: 1, fop: FOP_UCOMI, prev: 0 } }
+    else if (mr == "lock_cmpxchg" || mr == "lock_cmpxchgl") { { kd: 1, fop: FOP_SUB, prev: 0 } }
     else if (wl_jcc_cc(mr).ok) { { kd: 3, fop: 0, prev: 0 } }
     else if (wl_setcc_cc(mr).ok) { { kd: 4, fop: 0, prev: 0 } }
     else if (mr == "jmp" || mr == "call" || mr == "ret" || mr == "ud2" || mr == "int3") {
@@ -1332,6 +1333,53 @@ def wl_setcc(ctx: WCtx, it: WItem, items: [WItem], ch: WChunk, cc: long) -> void
     };
 };
 
+// Web threads can switch only at explicit yield points. Keep each read,
+// conditional write and flag update together in one straight-line sequence.
+def wl_xadd(ctx: WCtx, it: WItem, sz: long) -> void {
+    let want = wl_plan(FOP_ADD);
+    let reg = it.ops[0];
+    let mem = it.ops[1];
+    wl_open(ctx, mem, sz, want | WANT_A, it.where);
+    if ((want & WANT_B) != 0) { wl_get(ctx, reg, sz, it.where); }
+    else { wl_get_low(ctx, reg, sz, it.where); };
+    wl_keep(want, WANT_B, L_FB);
+    wb_op("i64.add");
+    wl_close(mem, sz, want);
+    wb_local_get(L_FA);
+    wb_local_set(L_R0 + reg.n);
+    wl_flags(FOP_ADD, sz, want);
+};
+
+def wl_cmpxchg(ctx: WCtx, it: WItem, sz: long) -> void {
+    let want = wl_plan(FOP_SUB);
+    let off = wl_ea(ctx, it.ops[1], it.where);
+    wb_local_set(L_AD);
+    wb_local_get(L_AD);
+    wb_mem(wl_load_name(sz, false), 0, off);
+    wb_local_set(L_FB);
+    wb_local_get(L_R0);
+    if (sz < 64) { wb_const_i64(wl_mask(sz)); wb_op("i64.and"); };
+    wb_local_set(L_FA);
+    // CMPXCHG sets the flags for accumulator - old memory.
+    wb_local_get(L_FA);
+    wb_local_get(L_FB);
+    if ((want & WANT_R) != 0) {
+        wb_op("i64.sub");
+        if (sz < 64) { wb_const_i64(wl_mask(sz)); wb_op("i64.and"); };
+        wb_local_set(L_FR);
+        wb_local_get(L_FR);
+        wb_op("i64.eqz");
+    } else { wb_op("i64.eq"); };
+    wb_if("cas");
+    wb_local_get(L_AD);
+    wb_local_get(L_R0 + it.ops[0].n);
+    wb_mem(wl_store_name(sz), 0, off);
+    wb_end();
+    wb_local_get(L_FB);
+    wb_local_set(L_R0);
+    wl_flags(FOP_SUB, sz, want);
+};
+
 def wl_xchg(ctx: WCtx, it: WItem) -> void {
     let ma = it.ops[0];
     let mb = it.ops[1];
@@ -1427,12 +1475,74 @@ def wl_sse_bits(ctx: WCtx, it: WItem, opname: str) -> void {
     wl_put_f(dst, it.where);
 };
 
+def wl_get_ss(n: long) -> void {
+    wb_local_get(L_X0 + n);
+    wb_op("i64.reinterpret_f64");
+    wb_op("i32.wrap_i64");
+    wb_op("f32.reinterpret_i32");
+};
+
+// Replace the low lane only, as legacy scalar SSE does.
+def wl_put_ss(n: long) -> void {
+    wb_op("i32.reinterpret_f32");
+    wb_op("i64.extend_i32_u");
+    wb_local_get(L_X0 + n);
+    wb_op("i64.reinterpret_f64");
+    wb_const_i64(-4294967296);
+    wb_op("i64.and");
+    wb_op("i64.or");
+    wb_op("f64.reinterpret_i64");
+    wb_local_set(L_X0 + n);
+};
+
+// Prefer this operand's quieted NaN over the fallback bits on the stack.
+def wl_prefer_nan_ss(n: long) -> void {
+    wb_local_set(L_TI0);
+    wl_get_ss(n);
+    wb_op("i32.reinterpret_f32");
+    wb_const_i32(0x400000);
+    wb_op("i32.or");
+    wb_local_get(L_TI0);
+    wl_get_ss(n); wl_get_ss(n); wb_op("f32.ne");
+    wb_op("select");
+};
+
+def wl_arith_ss(it: WItem) -> void {
+    let mn = it.mn;
+    let dst = it.ops[1].n;
+    let src = it.ops[0].n;
+    if (mn != "sqrtss") { wl_get_ss(dst); };
+    wl_get_ss(src);
+    let op = if (mn == "addss") { "f32.add" } else if (mn == "subss") { "f32.sub" }
+        else if (mn == "mulss") { "f32.mul" } else if (mn == "divss") { "f32.div" } else { "f32.sqrt" };
+    wb_op(op);
+    wb_op("i32.reinterpret_f32");
+    wb_local_set(L_TI0);
+    wb_local_get(L_TI0);
+    wb_const_i32(0x7fffffff);
+    wb_op("i32.and");
+    wb_const_i32(0x7f800000);
+    wb_op("i32.gt_u");
+    wb_if("nan");
+    wb_const_i32(-4194304); // 0xffc00000, x86's invalid-operation NaN
+    wl_prefer_nan_ss(src);
+    if (mn != "sqrtss" && dst != src) { wl_prefer_nan_ss(dst); };
+    wb_local_set(L_TI0);
+    wb_end();
+    wb_local_get(L_TI0);
+    wb_op("f32.reinterpret_i32");
+    wl_put_ss(dst);
+};
+
 def wl_ucomisd(ctx: WCtx, it: WItem) -> void {
     let want = wl_plan(FOP_UCOMI);
     let near = wl_near && want != WANT_ALL;
     let x = L_FX;
     let y = L_FY;
-    if (near) {
+    if (it.mn == "ucomiss") {
+        wl_get_ss(it.ops[1].n); wb_op("f64.promote_f32"); wb_local_set(L_FX);
+        wl_get_ss(it.ops[0].n); wb_op("f64.promote_f32"); wb_local_set(L_FY);
+    } else if (near) {
         x = wl_src_f(ctx, it.ops[1], L_FX, it.where);
         y = wl_src_f(ctx, it.ops[0], L_FY, it.where);
     } else {
@@ -1479,7 +1589,10 @@ def wl_cvttsd2si(ctx: WCtx, it: WItem) -> void {
     let bits = if (ssz == 32) { 32 } else { 64 };
     let lim = if (bits == 32) { 4703607502818349056 } else { 4890909195324358656 };
     let minv = if (bits == 32) { 2147483648 } else { wl_minv(64) };
-    wl_get_f(ctx, src, it.where);
+    if (it.mn == "cvttss2si") {
+        wl_get_ss(src.n);
+        wb_op("f64.promote_f32");
+    } else { wl_get_f(ctx, src, it.where); };
     wb_local_set(L_FD);
     // false for a NaN; -lim itself gives the same integer either way
     wb_local_get(L_FD);
@@ -2039,6 +2152,10 @@ def wl_item(ctx: WCtx, ch: WChunk, items: [WItem], it: WItem) -> void {
         wl_neg(ctx, it);
     } else if (mn == "not") {
         wl_not(ctx, it);
+    } else if (mn == "lock_xadd" || mn == "lock_xaddl") {
+        wl_xadd(ctx, it, mn == "lock_xadd" ? 64 : 32);
+    } else if (mn == "lock_cmpxchg" || mn == "lock_cmpxchgl") {
+        wl_cmpxchg(ctx, it, mn == "lock_cmpxchg" ? 64 : 32);
     } else if (mn == "xchg") {
         wl_xchg(ctx, it);
     } else if (mn == "bsr") {
@@ -2075,12 +2192,26 @@ def wl_item(ctx: WCtx, ch: WChunk, items: [WItem], it: WItem) -> void {
         wl_sse_arith(ctx, it, "f64.div");
     } else if (mn == "sqrtsd") {
         wl_sqrtsd(ctx, it);
-    } else if (mn == "ucomisd") {
+    } else if (mn == "ucomisd" || mn == "ucomiss") {
         wl_ucomisd(ctx, it);
     } else if (mn == "cvtsi2sd") {
         wl_cvtsi2sd(ctx, it);
-    } else if (mn == "cvttsd2si") {
+    } else if (mn == "cvttsd2si" || mn == "cvttss2si") {
         wl_cvttsd2si(ctx, it);
+    } else if (mn == "addss" || mn == "subss" || mn == "mulss" || mn == "divss" || mn == "sqrtss") {
+        wl_arith_ss(it);
+    } else if (mn == "cvtss2sd") {
+        wl_get_ss(it.ops[0].n);
+        wb_op("f64.promote_f32");
+        wb_local_set(L_X0 + it.ops[1].n);
+    } else if (mn == "cvtsd2ss") {
+        wb_local_get(L_X0 + it.ops[0].n);
+        wb_op("f32.demote_f64");
+        wl_put_ss(it.ops[1].n);
+    } else if (mn == "cvtsi2ss") {
+        wb_local_get(L_R0 + it.ops[0].n);
+        wb_op("f32.convert_i64_s");
+        wl_put_ss(it.ops[1].n);
     } else if (mn == "xorpd") {
         wl_sse_bits(ctx, it, "i64.xor");
     } else if (mn == "andpd") {

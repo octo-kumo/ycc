@@ -352,6 +352,34 @@ def y_num_fclamp(x: float, lo: float, hi: float) -> float {
     if (x < lo) { lo } else if (x > hi) { hi } else { x }
 };
 
+// Binary32 numeric helpers operate on zero-extended raw IEEE-754 bits so
+// rt.y stays compilable by the C seed prior to a bootstrap checkpoint.
+def y_f32_isnan(x: long) -> bool { (x & 0x7fffffff) > 0x7f800000 };
+def y_f32_ord(x: long) -> long {
+    let m = x & 0x7fffffff;
+    if ((x & 0x80000000) != 0) { -1 - m } else { m }
+};
+def y_f32_val(x: long) -> long {
+    let m = x & 0x7fffffff;
+    if (m == 0) { 0 } else if ((x & 0x80000000) != 0) { 0 - m } else { m }
+};
+def y_num_emin(a: long, b: long) -> long {
+    if (y_f32_isnan(a)) { b }
+    else if (y_f32_isnan(b)) { a }
+    else if (y_f32_ord(a) < y_f32_ord(b)) { a } else { b }
+};
+def y_num_emax(a: long, b: long) -> long {
+    if (y_f32_isnan(a)) { b }
+    else if (y_f32_isnan(b)) { a }
+    else if (y_f32_ord(a) > y_f32_ord(b)) { a } else { b }
+};
+def y_num_eabs(x: long) -> long { x & 0x7fffffff };
+def y_num_eclamp(x: long, lo: long, hi: long) -> long {
+    if (!y_f32_isnan(x) && !y_f32_isnan(lo) && y_f32_val(x) < y_f32_val(lo)) { lo }
+    else if (!y_f32_isnan(x) && !y_f32_isnan(hi) && y_f32_val(x) > y_f32_val(hi)) { hi }
+    else { x }
+};
+
 // Test the discarded fraction directly, including subnormals and both zeros.
 // At exponent 52 and above every finite binary64 value is integral.
 def y_float_integral(x: float) -> bool {

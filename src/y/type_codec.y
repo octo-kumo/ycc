@@ -2,7 +2,7 @@
 // Recursive aliases and record/packed fields have stateful codecs in native.y.
 #{
     let shapes = [
-        "l tlong", "b tbyte", "f tfloat", "g tbigint", "o tbool",
+        "l tlong", "b tbyte", "e tf32", "f tfloat", "g tbigint", "o tbool",
         "s tstr", "v tvoid", "u tunk", "n tnone",
         "N tname TName name:string",
         "I tint TInt w:digit sg:sign be:endian",

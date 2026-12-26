@@ -317,13 +317,15 @@ def vm_run(vm: Vm, d: str, script: str, args: str) -> yt.Res {
 };
 
 // Copy the tree `from` into `to` (files only; names as they are).
-def copy_tree(from: str, to: str) {
-    fs.make_dirs(to);
-    foreach (n in yt.ls(from)) {
+def copy_tree(from: str, to: str) -> io.Error? {
+    try fs.make_dirs(to);
+    let names = try fs.list_dir(from);
+    foreach (n in names) {
         let p = from + "/" + n;
-        if (fs.is_dir(p, false)) { copy_tree(p, to + "/" + n); }
-        else { fs.copy(p, to + "/" + n); };
+        if (fs.is_dir(p, false)) { try self(p, to + "/" + n); }
+        else { try fs.copy(p, to + "/" + n); };
     };
+    none
 };
 
 // What a fixture's file asks for beside it: its `// flags:` and `// scratch`.
@@ -343,26 +345,28 @@ def probe(src: str) -> Probe {
     { flags: flags, scratch: scratch }
 };
 
-// A fresh <share_local>/ytest-pe-<time> holding the runner scripts and the repo's
-// test tree (a fixture reads test/data and src/y/std/fs.y from the repo root). A
-// new name every run: a Windows SMB client caches directory listings for seconds,
-// and a reused name showed it the last run's files.
-def vm_prepare(vm: Vm) -> str {
+// A new name every run: a Windows SMB client caches directory listings for
+// seconds, and a reused name showed it the last run's files.
+def vm_prepare(vm: Vm) -> str? {
     let d = vm.share_local + "/ytest-pe-" + clock_us() as str;
     foreach (old in yt.ls(vm.share_local)) {
         if (old.starts_with("ytest-pe-")) { fs.remove_all(vm.share_local + "/" + old); };
     };
-    fs.make_dirs(d + "/out");
-    foreach (s in ["run.ps1", "cycc.ps1"]) { fs.copy(yc.ROOT + "/test/pe/vm/" + s, d + "/" + s); };
-    copy_tree(yc.ROOT + "/test", d + "/root/test");
-    fs.make_dirs(d + "/root/src/y");
-    copy_tree(yc.ROOT + "/src/y/std", d + "/root/src/y/std");
-    copy_tree(yc.ROOT + "/src/y/arch", d + "/root/src/y/arch");
-    // the compiler's own modules, which test/y/ycc imports
-    foreach (n in yt.ls(yc.ROOT + "/src/y")) {
-        if (n.ends_with(".y")) { fs.copy(yc.ROOT + "/src/y/" + n, d + "/root/src/y/" + n); };
+    try {
+        try fs.make_dirs(d + "/out");
+        foreach (s in ["run.ps1", "cycc.ps1"]) { try fs.copy(yc.ROOT + "/test/pe/vm/" + s, d + "/" + s); };
+        try copy_tree(yc.ROOT + "/test", d + "/root/test");
+        // The unpacked seed reads rt, kernel, std and arch from disk. Keep
+        // the whole module tree intact for fixtures importing the compiler.
+        try copy_tree(yc.ROOT + "/src/y", d + "/root/src/y");
+    } catch {
+        io.Error e => {
+            eprintln("pe: cannot stage ", d, ": ", e.operation, " ", e.code);
+            fs.remove_all(d);
+            return none;
+        }
     };
-    d
+    some(d)
 };
 
 // ── every fixture, run on Windows ────────────────────────────────────────
@@ -392,7 +396,7 @@ def fixtures(av: [str]) -> long {
     } else {
         files = yt.files(nat, "t", ".y") + yt.files(pdir, "", ".y");
     };
-    let d = vm_prepare(vm);
+    let some(d) = vm_prepare(vm) else { return 1; };
     let manifest: [str] = [];
     let rows: [str] = [];
     let skipped = 0;
@@ -414,7 +418,11 @@ def fixtures(av: [str]) -> long {
         names += src;
         manifest += base + " " + (if (pr.scratch || dir == pdir) { "1" } else { "0" }) + " " + (if (dir == pdir) { "pe" } else { "y/native" });
     };
-    fs.write_text(d + "/manifest.txt", join(manifest, "\n") + "\n");
+    if let { error: e } = fs.write_text(d + "/manifest.txt", join(manifest, "\n") + "\n") {
+        eprintln("pe: cannot stage manifest: ", e.operation, " ", e.code);
+        fs.remove_all(d);
+        return 1;
+    };
     say("running " + names.length as str + " fixtures on the Windows machine");
     let run = vm_run(vm, d, "run.ps1", "-Timeout " + vm.timeout as str);
     if (!fs.is_file(d + "/res/DONE")) {
@@ -479,14 +487,17 @@ def cycc_win(av: [str]) -> long {
     files = nometa;
     let sfiles = yt.files(yc.ROOT + "/test/y/examples", "", ".y") + yt.files(yc.ROOT + "/test/y/audit", "t4", ".y");
     if (sfiles.length > 8) { sfiles = sfiles[0:8]; };
-    let d = vm_prepare(vm);
-    // Expand isolated generator modules before
-    // handing them to a host without fork. Keep the Linux oracle on the
-    // original tree, including for the assembly examples.
-    let generators = yt.files(yc.ROOT + "/src/y", "", ".y") + sfiles;
-    foreach (p in yt.tree(yc.ROOT + "/test/y/native", ".y")) {
-        if (path.basename(p).starts_with("meta_") || path.dirname(p) != yc.ROOT + "/test/y/native") {
-            generators += p;
+    let some(d) = vm_prepare(vm) else { return 1; };
+    // Expand isolated generators (including nested compiler modules and
+    // fixture helpers) for the host without fork. The Linux oracle still
+    // compiles the originals, including the assembly examples.
+    let generators = yt.tree(yc.ROOT + "/src/y", ".y") + sfiles;
+    foreach (dn in ["native", "ycc"]) {
+        let dir = yc.ROOT + "/test/y/" + dn;
+        foreach (p in yt.tree(dir, ".y")) {
+            if (path.basename(p).starts_with("meta_") || path.dirname(p) != dir) {
+                generators += p;
+            };
         };
     };
     foreach (p in generators) {
@@ -502,12 +513,20 @@ def cycc_win(av: [str]) -> long {
             return 1;
         };
     };
-    fs.copy(win, d + "/cycc.exe");
     // one line a job: "elf|S", the path relative to the repo root
     let jobs: [str] = [];
     foreach (f in files) { jobs += "elf " + f[len(yc.ROOT) + 1:]; };
     foreach (f in sfiles) { jobs += "S " + f[len(yc.ROOT) + 1:]; };
-    fs.write_text(d + "/jobs.txt", join(jobs, "\n") + "\n");
+    try {
+        try fs.copy(win, d + "/cycc.exe");
+        try fs.write_text(d + "/jobs.txt", join(jobs, "\n") + "\n");
+    } catch {
+        io.Error e => {
+            eprintln("cycc-win: cannot stage compiler jobs: ", e.operation, " ", e.code);
+            fs.remove_all(d);
+            return 1;
+        }
+    };
     say("compiling " + files.length as str + " programs with cycc.exe on the Windows machine");
     let run = vm_run(vm, d, "cycc.ps1", "-Timeout 180");
     if (!fs.is_file(d + "/res/DONE")) {
@@ -532,6 +551,7 @@ def cycc_win(av: [str]) -> long {
         if (why == "") { same += 1; } else {
             differ += 1;
             println("DIFF  " + f + " (" + why + ")");
+            if (l.err != werr) { println("      stderr " + yt.first_diff(l.err, werr)); };
         };
         n += 1;
     };
@@ -545,6 +565,7 @@ def cycc_win(av: [str]) -> long {
         if (l.code == code && l.err == err && l.out == w) { same += 1; } else {
             differ += 1;
             println("DIFF  " + f + " (-S listing)");
+            if (l.err != err) { println("      stderr " + yt.first_diff(l.err, err)); };
         };
         n += 1;
     };

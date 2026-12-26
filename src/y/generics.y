@@ -1891,7 +1891,7 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
             let made = gen_operator(ts, bin.op, l, r);
             if made.k != K.tnone || !(bin.op in ["==", "!=", "<", ">", "<=", ">=", "in", "&&", "||"]) { return made }
         }
-        if (l.k != K.tnone && r.k != K.tnone) { return types.binary_result(bin.op, l, r); };
+        if (l.k != K.tnone && r.k != K.tnone) { return types.binary_result(bin, l, r); };
     } else if (arg.k == K.rec) {
         let rec = arg as RecLit;
         let fields: [Field] = [];
@@ -2090,6 +2090,11 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
             };
             if name == "range" { return { k: K.tarr, of: { k: K.tlong } } }
             if name == "len" { return { k: K.tlong } }
+            if name == "sqrtf" { return { k: K.tf32 } }
+            if name in ["atomic_add", "atomic_cas", "atomic_min", "atomic_max"] && len(c.args) > 0 {
+                let arr = self(st, ts, before, c.args[0], depth + 1);
+                if arr.k == K.tarr || arr.k == K.tarrfix { return types.arr_elem_of(arr) }
+            }
             if name in ["chr", "join", "trim", "from_bytes"] { return { k: K.tstr } }
             if name == "bytes" { return { k: K.tarr, of: { k: K.tbyte } } }
             if name == "keys" && len(c.args) == 1 {
@@ -2722,7 +2727,7 @@ def gen_inferred(st: GenState, d: GenTemplate, ts: [Tok], start: long, open: lon
                 };
                 rp++;
             };
-            while (rp < len(d.body) && d.body[rp].v == "noalloc") { rp++; };
+            while (rp < len(d.body) && parser.promise_bit(d.body[rp].v) != 0) { rp++; };
             if (rp + 1 < len(d.body) && is_op(d.body, rp, "->")) {
                 let ret_formal = gen_parse_formal(st, d, d.body, rp + 1).node;
                 gen_constrain(st, ts, d, want_ret, ret_formal, found, ts[start]);

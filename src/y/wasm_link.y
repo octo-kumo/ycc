@@ -153,6 +153,7 @@ def wp_insline(line: str, lno: long) -> void {
     let hs = index_of(line, "#");
     if (hs >= 0) { line = trim(line[0:hs]); };
     if (line == "") { return; };
+    line = asm.normalize_lock(line);
     let sp = index_of(line, " ");
     let tab = index_of(line, "\t");
     let cut = sp;
@@ -958,11 +959,14 @@ def wl_probe_sse(mn: str) -> bool {
     mn == "movsd" || mn == "addsd" || mn == "subsd" || mn == "mulsd" || mn == "divsd"
     || mn == "sqrtsd" || mn == "ucomisd" || mn == "cvtsi2sd" || mn == "cvttsd2si"
     || mn == "xorpd" || mn == "andpd" || mn == "orpd"
+    || mn == "addss" || mn == "subss" || mn == "mulss" || mn == "divss"
+    || mn == "sqrtss" || mn == "ucomiss" || mn == "cvtss2sd" || mn == "cvtsd2ss"
 };
 
 def wl_probe_reg(mn: str, i: long) -> str {
-    if (mn == "cvtsi2sd") { if (i == 0) { return "%rax"; }; return "%xmm0"; };
-    if (mn == "cvttsd2si") { if (i == 0) { return "%xmm0"; }; return "%rax"; };
+    if (mn == "cvtsi2sd" || mn == "cvtsi2ss") { if (i == 0) { return "%rax"; }; return "%xmm0"; };
+    if (mn == "cvttsd2si" || mn == "cvttss2si") { if (i == 0) { return "%xmm0"; }; return "%rax"; };
+    if (mn == "lock_cmpxchgl" || mn == "lock_xaddl") { return "%eax"; };
     if (wl_probe_sse(mn)) { return "%xmm0"; };
     if (mn == "movzbq" || mn == "movsbq" || mn == "movb" || mn == "cmpb" || mn == "testb"
         || mn.starts_with("set")) {

@@ -25,7 +25,7 @@ definition of mod.helper -> file:///tmp/ylsp/t015_ws/mod.y:1:4
 hover of mod.helper carries the signature: true
 definition of twice -> file:///tmp/ylsp/t015_ws/mod.y:1:4
 definition of M.TOP -> file:///tmp/ylsp/t015_ws/mod.y:5:4
-hover on helper.helper: ```y|helper(n: long) noalloc -> long|```||doubles a number
+hover on helper.helper: ```y|helper(n: long) -> long  [CPT — compute, pure, total (implies noalloc, deterministic)]|```||doubles a number
 hover on helper.TOP: ```y|TOP: long = 7|```
 -- and what it refuses
 a name no file declares: true

@@ -9,15 +9,15 @@ some: some((long, long) -> bool) -> bool | r is bool
 sort: sort((long, long) -> long) -> [long] | r is [long]
 sorted: sorted((long, long) -> long) -> [long] | r is [long]
 push: push(long) -> long | r is long
-pop: pop() -> long | r is long
-shift: shift() -> long | r is long
+pop: pop() -> long? | r is long?
+shift: shift() -> long? | r is long?
 unshift: unshift(long) -> long | r is long
 remove: remove(long) -> long | r is long
 fill: fill(long) -> [long] | r is [long]
 -- completion
-array: all fill filter find flat foreach index insert length map pop push reduce remove shift some sort sorted unshift
+array: all deq enq fill filter find flat foreach index insert length map peek pop push reduce remove shift some sort sorted unshift
 flat of nested: ) -> [float]
 prefix: fill filter find
-fixed: all fill filter find foreach index length map reduce some sort sorted
+fixed: all fill filter find foreach index length map peek reduce some sort sorted
 -- signature help
 insert(long, str) -> void

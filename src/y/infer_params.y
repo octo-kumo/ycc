@@ -31,8 +31,8 @@ def bin_hint(op: str, other: Node) -> Type {
     if (ht.k != K.tnone) {
         if (op == "+" && ht.k == K.tstr) { out = { k: K.tstr }; }
         else if (index_of("+-*/%", op) >= 0) {
-            if (types.int_width(ht) != 0 || ht.k == K.tfloat || ht.k == K.tbigint) {
-                if (ht.k == K.tfloat || ht.k == K.tint) { out = ht; }
+            if (types.int_width(ht) != 0 || ht.k == K.tf32 || ht.k == K.tfloat || ht.k == K.tbigint) {
+                if (ht.k == K.tf32 || ht.k == K.tfloat || ht.k == K.tint) { out = ht; }
                 else { out = { k: K.tlong }; };
             };
         }
@@ -138,6 +138,10 @@ def infer_calls(n: Node, ix: NameIx, defs: [InferFunc]) -> void {
                         // Mixed literal calls can suggest float. The checker
                         // still requires each integer to fit exactly.
                         if ((old.k == K.tlong && hint.k == K.tfloat) || (old.k == K.tfloat && hint.k == K.tlong)) {
+                            d.hints[i] = { k: K.tfloat };
+                        } else if ((old.k == K.tlong && hint.k == K.tf32) || (old.k == K.tf32 && hint.k == K.tlong)) {
+                            d.hints[i] = { k: K.tf32 };
+                        } else if ((old.k == K.tf32 && hint.k == K.tfloat) || (old.k == K.tfloat && hint.k == K.tf32)) {
                             d.hints[i] = { k: K.tfloat };
                         } else {
                             d.hints[i] = hint_merge(old, hint);

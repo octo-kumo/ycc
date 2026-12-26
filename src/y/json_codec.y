@@ -66,7 +66,7 @@ def codec_supported(t: Type, seen: [str]) -> bool {
         return (m.key.k == K.tstr || plain_enum(m.key)) && self(m.of, seen);
     };
     if (types.enum_name(t) != "") { return types.union_parts(t).all((m) => codec_supported(types.unfold(m), seen)); };
-    t.k in [K.tbool, K.tlong, K.tfloat, K.tbyte, K.tstr]
+    t.k in [K.tbool, K.tlong, K.tf32, K.tfloat, K.tbyte, K.tstr]
 };
 
 // An enum none of whose cases has fields.
@@ -86,7 +86,7 @@ def codec_again(c: Codec, r: TRef) -> long {
 def codec_encode(c: Codec, t: Type, x: str) -> str {
     if (t.k == K.tstr) { return "json.str(" + x + ")"; };
     if (t.k == K.tbool) { return "json.boolean(" + x + ")"; };
-    if (t.k == K.tfloat) { return "json.real(" + x + ")"; };
+    if (t.k == K.tfloat || t.k == K.tf32) { return "json.real(" + x + ")"; };
     if (t.k == K.tlong || t.k == K.tbyte) { return "json.num(" + x + ")"; };
     if (t.k == K.tref) {
         let i = codec_again(c, t as TRef) as str;
@@ -251,6 +251,7 @@ def codec_decode(c: Codec, t: Type, x: str, path: str) -> str {
     let shown = types.tstr(t);
     let method = shown;
     if (t.k == K.tbyte) { method = "long"; };
+    if (t.k == K.tf32) { method = "float"; };
     if (t.k == K.trec || t.k == K.tmap) { method = "obj"; };
     if (t.k == K.tarr) { method = "arr"; };
     c.code += "let " + v + "o = json.as_" + method + "(" + x + ");";
@@ -278,6 +279,10 @@ def codec_decode(c: Codec, t: Type, x: str, path: str) -> str {
         };
         let value = self(c, m.of, v + "x[" + v + "k]!", here);
         c.code += v + "[" + key + "] = " + value + "; };";
+    } else if (t.k == K.tf32) {
+        c.code += "let " + v + " = " + v + "x as f32;";
+        // Match json.as_float: reject overflow and nonzero underflow.
+        codec_guard(c, v + "x != 0.0 && " + v + " * 0.5f == " + v, path, shown);
     } else if (t.k == K.tbyte) {
         codec_guard(c, v + "x < 0 || " + v + "x > 255", path, shown);
         c.code += "let " + v + " = " + v + "x as byte;";

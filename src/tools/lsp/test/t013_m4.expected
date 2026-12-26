@@ -17,7 +17,7 @@ a document that is not open: true
 -- hover
 kind markdown
 value ```y
-twice(x: long) noalloc -> long
+twice(x: long) -> long  [CPT — compute, pure, total (implies noalloc, deterministic)]
 ```
 
 doubles a number
@@ -34,11 +34,11 @@ base
 hover on nothing: true
 -- completion
 isIncomplete true
-every label: twice,base,use,print,println,eprint,eprintln,syscall,len,sizeof,offsetof,push,some,is_some,unwrap,values,trim,ord,byte_at,chr,index_of,mod,min,max,abs,clamp,prepend,last_index_of,join,split,clock_us,time_us,sleep,heap_used,keys,spawn,fork,wait_pid,mutex,sem,lock,try_lock,post,wait,wait_for,exit,argv,range,typeof,bytes,from_bytes,ptr_addr,ptr_from,os_call,jmp_at,self,none,readline,type
+every label: twice,base,use,print,println,eprint,eprintln,syscall,len,sizeof,offsetof,push,some,is_some,unwrap,values,trim,ord,byte_at,chr,index_of,mod,min,max,abs,clamp,prepend,last_index_of,join,split,clock_us,time_us,sleep,heap_used,keys,spawn,fork,wait_pid,mutex,sem,lock,try_lock,post,wait,wait_for,exit,argv,range,typeof,bytes,from_bytes,ptr_addr,ptr_from,os_call,jmp_at,self,none,atomic_add,atomic_cas,atomic_min,atomic_max,sqrtf,gpu_kernel,gpu_map_kernel,gpu_filter_kernel,gpu_reduce_kernel,gpu_global_id,gpu_global_id_y,gpu_global_id_z,gpu_local_id,gpu_local_id_y,gpu_group_id,gpu_group_id_y,gpu_group_size,gpu_barrier,gpu_shared_f32,gpu_shared_i32,gpu_shared_u32,readline,type
 prefix `tw`: twice
-inside use(): twice,base,use,local,print,println,eprint,eprintln,syscall,len,sizeof,offsetof,push,some,is_some,unwrap,values,trim,ord,byte_at,chr,index_of,mod,min,max,abs,clamp,prepend,last_index_of,join,split,clock_us,time_us,sleep,heap_used,keys,spawn,fork,wait_pid,mutex,sem,lock,try_lock,post,wait,wait_for,exit,argv,range,typeof,bytes,from_bytes,ptr_addr,ptr_from,os_call,jmp_at,self,none,readline,type
-at use()'s closing brace: twice,base,use,print,println,eprint,eprintln,syscall,len,sizeof,offsetof,push,some,is_some,unwrap,values,trim,ord,byte_at,chr,index_of,mod,min,max,abs,clamp,prepend,last_index_of,join,split,clock_us,time_us,sleep,heap_used,keys,spawn,fork,wait_pid,mutex,sem,lock,try_lock,post,wait,wait_for,exit,argv,range,typeof,bytes,from_bytes,ptr_addr,ptr_from,os_call,jmp_at,self,none,readline,type
-at top level: twice,base,use,print,println,eprint,eprintln,syscall,len,sizeof,offsetof,push,some,is_some,unwrap,values,trim,ord,byte_at,chr,index_of,mod,min,max,abs,clamp,prepend,last_index_of,join,split,clock_us,time_us,sleep,heap_used,keys,spawn,fork,wait_pid,mutex,sem,lock,try_lock,post,wait,wait_for,exit,argv,range,typeof,bytes,from_bytes,ptr_addr,ptr_from,os_call,jmp_at,self,none,readline,type
+inside use(): twice,base,use,local,print,println,eprint,eprintln,syscall,len,sizeof,offsetof,push,some,is_some,unwrap,values,trim,ord,byte_at,chr,index_of,mod,min,max,abs,clamp,prepend,last_index_of,join,split,clock_us,time_us,sleep,heap_used,keys,spawn,fork,wait_pid,mutex,sem,lock,try_lock,post,wait,wait_for,exit,argv,range,typeof,bytes,from_bytes,ptr_addr,ptr_from,os_call,jmp_at,self,none,atomic_add,atomic_cas,atomic_min,atomic_max,sqrtf,gpu_kernel,gpu_map_kernel,gpu_filter_kernel,gpu_reduce_kernel,gpu_global_id,gpu_global_id_y,gpu_global_id_z,gpu_local_id,gpu_local_id_y,gpu_group_id,gpu_group_id_y,gpu_group_size,gpu_barrier,gpu_shared_f32,gpu_shared_i32,gpu_shared_u32,readline,type
+at use()'s closing brace: twice,base,use,print,println,eprint,eprintln,syscall,len,sizeof,offsetof,push,some,is_some,unwrap,values,trim,ord,byte_at,chr,index_of,mod,min,max,abs,clamp,prepend,last_index_of,join,split,clock_us,time_us,sleep,heap_used,keys,spawn,fork,wait_pid,mutex,sem,lock,try_lock,post,wait,wait_for,exit,argv,range,typeof,bytes,from_bytes,ptr_addr,ptr_from,os_call,jmp_at,self,none,atomic_add,atomic_cas,atomic_min,atomic_max,sqrtf,gpu_kernel,gpu_map_kernel,gpu_filter_kernel,gpu_reduce_kernel,gpu_global_id,gpu_global_id_y,gpu_global_id_z,gpu_local_id,gpu_local_id_y,gpu_group_id,gpu_group_id_y,gpu_group_size,gpu_barrier,gpu_shared_f32,gpu_shared_i32,gpu_shared_u32,readline,type
+at top level: twice,base,use,print,println,eprint,eprintln,syscall,len,sizeof,offsetof,push,some,is_some,unwrap,values,trim,ord,byte_at,chr,index_of,mod,min,max,abs,clamp,prepend,last_index_of,join,split,clock_us,time_us,sleep,heap_used,keys,spawn,fork,wait_pid,mutex,sem,lock,try_lock,post,wait,wait_for,exit,argv,range,typeof,bytes,from_bytes,ptr_addr,ptr_from,os_call,jmp_at,self,none,atomic_add,atomic_cas,atomic_min,atomic_max,sqrtf,gpu_kernel,gpu_map_kernel,gpu_filter_kernel,gpu_reduce_kernel,gpu_global_id,gpu_global_id_y,gpu_global_id_z,gpu_local_id,gpu_local_id_y,gpu_group_id,gpu_group_id_y,gpu_group_size,gpu_barrier,gpu_shared_f32,gpu_shared_i32,gpu_shared_u32,readline,type
 -- completion items carry the declaration's own detail
   twice detail: (x: long) -> long
   twice detail has the return type too: true
@@ -46,11 +46,11 @@ at top level: twice,base,use,print,println,eprint,eprintln,syscall,len,sizeof,of
   twice textEdit: twice
   found: 1
 -- the builtins come from the compiler's own list
-typable builtins 54, missing from the list 0
+typable builtins 75, missing from the list 0
 no `opt$test` in the list: true
 no `#fmt` in the list: true
 -- and the PREDICATE agrees with the list
-names 74, accepted by is_intrinsic_name 74, disagreed 0
+names 109, accepted by is_intrinsic_name 109, disagreed 0
 non-builtins wrongly accepted: 0
 -- the index the requests agree on
 definition and hover agree: true

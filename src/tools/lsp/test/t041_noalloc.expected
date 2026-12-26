@@ -1,13 +1,20 @@
 pure: ```y
-pure(x: long) noalloc -> long
+pure(x: long) -> long  [CPT — compute, pure, total (implies noalloc, deterministic)]
 ```
 allocs: ```y
-allocs(n: long) -> [long]
+allocs(n: long) -> [long]  [PT — pure, total (implies deterministic)]
 ```
 explicit: ```y
-explicit(x: long) noalloc -> long
+explicit(x: long) noalloc -> long  [CPT — compute, pure, total (implies noalloc, deterministic)]
 ```
-hints: {"jsonrpc":"2.0","id":2,"result":[{"position":{"line":0,"character":17},"label":" noalloc","kind":1}]}
+variable: ```y
+long
+```
+
+```y
+total
+```
+hints: {"jsonrpc":"2.0","id":2,"result":[{"position":{"line":0,"character":17},"label":" CPT","kind":1},{"position":{"line":1,"character":19},"label":" PT","kind":1},{"position":{"line":2,"character":21},"label":" CPT","kind":1}]}
 diag 2:49 'mix' is noalloc, but calls 'label', which allocates
 fmt:
 def mix(buf: [float]) noalloc -> void { buf[0] = 1.0 }

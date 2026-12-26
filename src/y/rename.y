@@ -822,7 +822,7 @@ def rn_constraint(st: RnSt, td: TypeDef) -> Node {
     let got = types.unfold(rn_type(st, pair.args[0]));
     let ok = false;
     if bound in ["Ordered", "Number", "Integer"] {
-        ok = (types.is_num_kind(got) && (bound != "Integer" || got.k != K.tfloat))
+        ok = (types.is_num_kind(got) && (bound != "Integer" || (got.k != K.tfloat && got.k != K.tf32)))
             || (bound == "Ordered" && got.k == K.tstr)
     } else {
         let unknown = rn_unknown_type(st, pair.ret);

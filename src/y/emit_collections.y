@@ -39,7 +39,7 @@ def gen_sliceassign(st: EmitSt, node: SliceAssign) -> EmitSt {
 // bool or float element cannot, and neither can a packed [byte], so the
 // collector may skip the data block's payload (y_alloc_pf's bit 2).
 def elem_pf(t: Type) -> bool {
-    t.k == K.tlong || t.k == K.tbool || t.k == K.tfloat || t.k == K.tbyte || t.k == K.tint
+    t.k == K.tlong || t.k == K.tbool || t.k == K.tf32 || t.k == K.tfloat || t.k == K.tbyte || t.k == K.tint
 };
 
 // The array header is in %rax: mark the block its data pointer names as
@@ -78,7 +78,7 @@ def gen_arr_insert_method(st: EmitSt, node: Call) -> EmitSt {
 // as a literal. External functions have no body available here.
 
 def fusion_scalar(t: Type) -> bool {
-    t.k == K.tlong || t.k == K.tbool || t.k == K.tbyte || t.k == K.tint || t.k == K.tfloat
+    t.k == K.tlong || t.k == K.tbool || t.k == K.tbyte || t.k == K.tint || t.k == K.tf32 || t.k == K.tfloat
 }
 
 // Fusion interleaves formerly separate passes. Only move total scalar
@@ -152,37 +152,65 @@ def array_fused(st: EmitSt, node: Call, q: ArrayLowerCtx) -> Node {
         let stage = stages[j];
         let key = (stage.callee as Dot).key;
         let fn = fusion_callback(st, stage.args[0]);
-        if fn.k != K.func { return no }
-        let f = fn as Func;
-        if f.label != "" || f.body.k != K.block || len(f.params) > 2 { return no }
-        let stmts = (f.body as Block).stmts;
-        if len(stmts) != 1 || !fusion_expr(stmts[0], f.params) { return no }
         let signature = infer(st, stage.args[0]);
         if signature.k != K.tfunc { return no }
         let ft = signature as TFunc;
         if !fusion_scalar(ft.ret) || !ft.args.all(t => fusion_scalar(t)) { return no }
+        let stage_expr = no;
+        let f_params: [str] = [];
+        if (fn.k == K.func) {
+            let f = fn as Func;
+            if f.label != "" || f.body.k != K.block || len(f.params) > 2 { return no }
+            let stmts = (f.body as Block).stmts;
+            if (len(stmts) == 1 && fusion_expr(stmts[0], f.params)) {
+                stage_expr = stmts[0];
+                f_params = f.params;
+            }
+        }
         let first = j == len(stages) - 1;
         let idx = i;
-        if !first && key != "reduce" && len(f.params) == 2 {
+        let indexed = key != "reduce" && len(ft.args) == 2;
+        if !first && indexed {
             idx = n_id(q.prefix + "idx" + j as str, ln, cl);
             setup += n_decl(idx.v, zero, ln, cl)
         }
-        // Use typed bindings to preserve argument conversions, including
-        // byte promotion. Renaming has made the parameter names unique.
         let args = key == "reduce" ? args2(out, value) : args2(value, idx);
-        for p in 0..len(f.params) { body += n_decl_typ(f.params[p], args[p], ft.args[p], ln, cl) }
-        if first || (key != "reduce" && len(f.params) == 2) {
+        if (stage_expr.k == K.void) {
+            // Named pure+total callback: call it directly inside the fused loop.
+            if (stage.args[0].k != K.id) { return no };
+            let cname = (stage.args[0] as Leaf).v;
+            let pt_need = parser.P_PURE | parser.P_TOTAL;
+            if ((lifetime.life_promises(cname) & pt_need) != pt_need) { return no };
+            // The counter advances before a filter can continue. Capture
+            // the current index just as the inlined parameter binding does.
+            if indexed {
+                let current = q.prefix + "current" + j as str;
+                body += n_decl(current, idx, ln, cl);
+                args[1] = n_id(current, ln, cl)
+            }
+            let cargs: [Node] = [];
+            for ai in 0..len(ft.args) { cargs += args[ai]; };
+            let empty_order: [long] = [];
+            let empty_names: [str] = [];
+            let call_node: Call = { eid: 0, k: K.call, callee: stage.args[0], args: cargs, names: empty_names, order: empty_order, line: ln, col: cl };
+            stage_expr = call_node;
+        } else {
+            // Use typed bindings to preserve argument conversions, including
+            // byte promotion. Renaming has made the parameter names unique.
+            for p in 0..len(f_params) { body += n_decl_typ(f_params[p], args[p], ft.args[p], ln, cl) }
+        }
+        if first || indexed {
             body += n_assign(idx.v, n_bin("+", idx, one, ln, cl), ln, cl)
         }
         if key == "filter" {
             let skip: Node = { eid: 0, k: K.kw_continue, v: "", line: ln, col: cl };
-            let reject: Node = { eid: 0, k: K.un, op: "!", e: stmts[0], line: ln, col: cl };
+            let reject: Node = { eid: 0, k: K.un, op: "!", e: stage_expr, line: ln, col: cl };
             body += n_if(reject, skip, no, ln, cl)
         } else if key == "map" {
             value = n_id(q.prefix + "v" + j as str, ln, cl);
-            body += n_decl_typ(value.v, stmts[0], ft.ret, ln, cl)
+            body += n_decl_typ(value.v, stage_expr, ft.ret, ln, cl)
         } else {
-            body += n_assign(out.v, stmts[0], ln, cl)
+            body += n_assign(out.v, stage_expr, ln, cl)
         }
     }
     if !reduce { body += { eid: 0, k: K.opassign, op: "+", tgt: out, v: value, line: ln, col: cl } }
@@ -549,9 +577,9 @@ def elem_load(st: EmitSt, elem: Type, base: long, idx: long, dst: long) -> EmitS
     else if (width == -8) { op = insn.F_MOVSBQ_M_R; }
     else if (width == 16) { op = insn.F_MOVZWQ_M_R; }
     else if (width == -16) { op = insn.F_MOVSWQ_M_R; }
-    else if (width == 32) { op = insn.F_MOVL_M_R; }
+    else if (width == 32 || elem.k == K.tf32) { op = insn.F_MOVL_M_R; }
     else if (width == -32) { op = insn.F_MOVSLQ_M_R; };
-    emit_insn(st, op, dst, idx, elem_bytes(elem), 0, -1, dst, width == 32 ? 32 : 64)
+    emit_insn(st, op, dst, idx, elem_bytes(elem), 0, -1, dst, width == 32 || elem.k == K.tf32 ? 32 : 64)
 };
 
 def elem_store(st: EmitSt, esz: long, base: long, idx: long, offset: long, src: long) -> EmitSt {
@@ -927,7 +955,7 @@ def gen_join(st: EmitSt, node: Call) -> EmitSt {
     let ek = eltyp.k;
     if (ek == K.tstr && jargs[0].k == K.array && len((jargs[0] as ArrLit).elems) <= join_limit()) {
         gen_stack_join(st, (jargs[0] as ArrLit).elems, jargs[1], false)
-    } else if (ek == K.tlong || ek == K.tint || ek == K.tbyte || ek == K.tbool || ek == K.tfloat || ek == K.tbigint) {
+    } else if (ek == K.tlong || ek == K.tint || ek == K.tbyte || ek == K.tbool || ek == K.tfloat || ek == K.tf32 || ek == K.tbigint) {
         gen_join_conv(st, node, eltyp)
     } else {
         st = gen_push_args(st, node.args);
@@ -964,8 +992,13 @@ def gen_join_conv(st: EmitSt, node: Call, elem: Type) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_0_R, insn.R_RDX, -1, 1, -1, -1, insn.R_RCX, 64);
     st = emit_slot_bound(st, ioff, r2);
     st = elem_load(st, elem, insn.R_RDX, insn.R_RAX, insn.R_RCX);
+    if (elem.k == K.tf32) {
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_RCX, 64, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_CVTSS2SD_R_R, insn.R_XMM0, 128, insn.R_XMM0, 128, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOVQ_R_R, insn.R_XMM0, 128, insn.R_RCX, 64, 0, 0, 0);
+    };
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-    st = gen_runtime_call(st, scalar_string_helper(elem), 8);
+    st = gen_runtime_call(st, elem.k == K.tf32 ? "y_float_tostr" : scalar_string_helper(elem), 8);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, ioff, -1, insn.R_RCX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, doff, -1, insn.R_RDX, 64);
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 16, -1, insn.R_RDX, 64);

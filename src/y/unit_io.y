@@ -410,7 +410,7 @@ def pack_get_defaults(cur: Cursor) -> [DflCode] {
 
 // A polymorphic std definition is compiled in the consuming unit. Store
 // its lexical tokens, not source text or a fixed list of instantiations.
-def std_generic_names() -> [str] { ["sort", "collections", "sync"] };
+def std_generic_names() -> [str] { ["sort", "collections", "sync", "par"] };
 
 def std_generic_pack(name: str) -> str {
     let ts = lexer.tokenize(std_unit_src(name + ".generic"));

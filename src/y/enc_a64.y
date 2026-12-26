@@ -329,6 +329,33 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
         if (mn != "not") { c = a64_mov(c, 25, 16); };
         return a64_store(c, ops[0], 16, size);
     };
+    if (mn == "lock_xadd" || mn == "lock_xaddl") {
+        let w64 = mn == "lock_xadd";
+        c = a64_memaddr(c, ops[1]);
+        let r = a64_reg(ops[0].n);
+        c = a64_word(c, 0xd5033bbf); // dmb ish
+        c = a64_word(c, (if (w64) { 0xc85ffe50 } else { 0x885ffe50 })); // ldaxr x16/w16, [x18]
+        c = a64_word(c, (w64 ? 0xab000219 : 0x2b000219) | (r << 16)); // adds x25/w25, x16/w16, r
+        c = a64_word(c, w64 ? 0xc811fe59 : 0x8811fe59); // stlxr w17, x25/w25, [x18]
+        c = a64_word(c, 0x35ffffb1); // cbnz w17, .-12
+        c = a64_word(c, 0xd5033bbf);
+        c = a64_carry(c, 2);
+        return a64_mov(c, r, 16);
+    };
+    if (mn == "lock_cmpxchg" || mn == "lock_cmpxchgl") {
+        let w64 = mn == "lock_cmpxchg";
+        c = a64_memaddr(c, ops[1]);
+        let r = a64_reg(ops[0].n);
+        c = a64_word(c, 0xd5033bbf); // dmb ish
+        c = a64_word(c, (if (w64) { 0xc85ffe50 } else { 0x885ffe50 })); // ldaxr x16/w16, [x18]
+        c = a64_word(c, w64 ? 0xeb100019 : 0x6b100019); // subs x25/w25, x0/w0, x16/w16
+        c = a64_word(c, 0x54000061); // b.ne .+12
+        c = a64_word(c, (if (w64) { 0xc811fe40 } else { 0x8811fe40 }) | r); // stlxr w17, r, [x18]
+        c = a64_word(c, 0x35ffff91); // cbnz w17, .-16
+        c = a64_word(c, 0xd5033bbf);
+        c = a64_carry(c, 3);
+        return a64_mov(c, 0, 16);
+    };
     if (mn == "xchg") {
         c = a64_memaddr(c, ops[1]);
         let r = a64_reg(ops[0].n);
@@ -397,7 +424,10 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
         };
         return c;
     };
-    if (mn in ["movsd", "addsd", "subsd", "mulsd", "divsd", "sqrtsd", "ucomisd", "cvtsi2sd", "cvttsd2si", "xorpd", "andpd", "orpd"]) {
+    if (mn in ["addss", "subss", "mulss", "divss", "sqrtss", "cvtsi2ss", "cvtss2sd", "cvtsd2ss"]) {
+        return a64_f32(c, mn, ops);
+    };
+    if (mn in ["movsd", "addsd", "subsd", "mulsd", "divsd", "sqrtsd", "ucomisd", "ucomiss", "cvtsi2sd", "cvttsd2si", "cvttss2si", "xorpd", "andpd", "orpd"]) {
         return a64_float(c, mn, ops);
     };
     { ...c, err: "unsupported AArch64 instruction '" + mn + "'" }
@@ -422,6 +452,43 @@ def a64_nan(c: A64Code, source: long, dest: long) -> A64Code {
     a64_word(c, 0xd51b4217)
 };
 
+def a64_f32(c: A64Code, mn: str, ops: [Operand]) -> A64Code {
+    let s = ops[0];
+    let d = ops[1];
+    if (mn == "cvtss2sd") { return a64_word(c, 0x1e22c000 | (s.n << 5) | d.n); };
+    // Legacy scalar SSE leaves the rest of the destination intact. Compute
+    // into s31 first so both original inputs remain available for NaN repair.
+    if (mn == "cvtsd2ss") {
+        c = a64_word(c, 0x1e62401f | (s.n << 5));
+    } else if (mn == "cvtsi2ss") {
+        c = a64_word(c, 0x9e22001f | (a64_reg(s.n) << 5));
+    } else {
+        let lhs = mn == "sqrtss" ? s.n : d.n;
+        if (mn == "sqrtss") {
+            c = a64_word(c, 0x1e21c01f | (s.n << 5));
+        } else {
+            let op = if (mn == "addss") { 0x1e202800 } else if (mn == "subss") { 0x1e203800 }
+                else if (mn == "mulss") { 0x1e200800 } else { 0x1e201800 };
+            c = a64_word(c, op | (s.n << 16) | (lhs << 5) | 31);
+        };
+        c = a64_word(c, 0xd53b4217); // mrs x23, nzcv
+        c = a64_word(c, 0x1e3f23e0); // fcmp s31, s31
+        let finite = len(c.bytes);
+        c = a64_word(c, 0x54000007); // b.vc end
+        // Quiet the first NaN operand, or use x86's invalid-operation NaN.
+        c = a64_word(c, 0x1e202000 | (lhs << 16) | (lhs << 5));
+        c = a64_word(c, 0x1e206c1f | (s.n << 16) | (lhs << 5)); // fcsel s31, lhs, src, vs
+        c = a64_word(c, 0x1e3f23e0);
+        c = a64_imm(c, 16, 0xffc00000);
+        c = a64_word(c, 0x1e27021d); // fmov s29, w16
+        c = a64_word(c, 0x1e3d6fff); // fcsel s31, s31, s29, vs
+        c = a64_word(c, 0x1e3f2bff); // fadd s31, s31, s31
+        c = a64_end(c, finite);
+        c = a64_word(c, 0xd51b4217);
+    };
+    a64_word(c, 0x6e0407e0 | d.n) // ins vD.s[0], v31.s[0]
+};
+
 def a64_float(c: A64Code, mn: str, ops: [Operand]) -> A64Code {
     let s = ops[0];
     let d = ops[1];
@@ -430,14 +497,19 @@ def a64_float(c: A64Code, mn: str, ops: [Operand]) -> A64Code {
         c = a64_load(c, s, 16, 64);
         return a64_word(c, 0x9e620000 | (16 << 5) | d.n);
     };
-    if (mn == "cvttsd2si") {
+    if (mn == "cvttsd2si" || mn == "cvttss2si") {
+        // Exact widening lets both forms use the x86 indefinite-integer guard.
+        if (mn == "cvttss2si") {
+            c = a64_word(c, 0x1e22c01f | (s.n << 5)); // fcvt d31, sN
+            sr = 31;
+        };
         c = a64_word(c, 0xd53b4214);
-        c = a64_word(c, 0x9e660010 | (s.n << 5));
+        c = a64_word(c, 0x9e660010 | (sr << 5));
         c = a64_imm(c, 17, 0x7fffffffffffffff);
         c = a64_word(c, 0x8a110210);
         c = a64_imm(c, 17, 0x43e0000000000000);
         c = a64_word(c, 0xeb11021f);
-        c = a64_word(c, 0x9e780000 | (s.n << 5) | a64_reg(d.n));
+        c = a64_word(c, 0x9e780000 | (sr << 5) | a64_reg(d.n));
         c = a64_imm(c, 16, -9223372036854775808);
         c = a64_word(c, 0x9a800000 | (a64_reg(d.n) << 16) | (2 << 12) | (16 << 5) | a64_reg(d.n));
         return a64_word(c, 0xd51b4214);
@@ -459,18 +531,18 @@ def a64_float(c: A64Code, mn: str, ops: [Operand]) -> A64Code {
         c = a64_word(c, 0x1e61c000 | (sr << 5) | d.n);
         return a64_nan(c, 30, d.n);
     };
-    if (mn == "ucomisd") {
-        c = a64_word(c, 0x1e602000 | (sr << 16) | (d.n << 5));
+    if (mn == "ucomisd" || mn == "ucomiss") {
+        c = a64_word(c, (mn == "ucomiss" ? 0x1e202000 : 0x1e602000) | (sr << 16) | (d.n << 5));
         c = a64_carry(c, 3);
         // Unordered: x86 ZF=PF=CF=1; ARM has V=1, Z=0, C=1.
         c = a64_word(c, 0x9a9f77f0); // cset x16, vs
         c = a64_word(c, 0xaa100318); // orr x24, x24, x16
         c = a64_word(c, 0x9a9f67f9); // cset x25, vc
-        c = a64_word(c, 0x540000a7); // b.vc .+20
-        c = a64_imm(c, 16, 0x60000000);
-        c = a64_word(c, 0xd51b4210); // msr nzcv, x16 (Z=C=1)
-        c = a64_word(c, 0xd503201f);
-        return c;
+        // ZF means equal or unordered. SF and OF are both clear, even
+        // when FCMP set N for an ordered less-than result.
+        c = a64_word(c, 0x9a9f07f0); // cset x16, ne
+        c = a64_word(c, 0x8a190210); // and x16, x16, x25
+        return a64_word(c, 0xea10021f); // tst x16, x16
     };
     let op = if (mn == "addsd") { 0x1e602800 } else if (mn == "subsd") { 0x1e603800 }
         else if (mn == "mulsd") { 0x1e600800 } else if (mn == "divsd") { 0x1e601800 }
@@ -498,6 +570,7 @@ def a64_runtime() -> A64Code {
     let old = [0,1,3,8,9,10,11,12,16,17,19,20,24,25,28,32,35,39,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,60,61,62,63,72,73,74,75,79,80,81,95,96,97,98,99,100,102,104,107,108,110,111,112,131,157,186,202,217,218,228,230,231,232,233,234,257,258,260,262,263,264,267,268,269,270,271,273,274,278,281,288,291,293,294,295,296,302,316,318,319,322,332];
     let nums = [63,64,57,62,222,226,215,214,29,67,65,66,124,216,233,23,101,172,198,203,202,206,207,211,212,210,200,201,204,205,199,208,209,93,260,129,160,25,32,82,83,17,49,50,166,169,163,165,179,153,174,176,175,177,173,154,156,132,167,178,98,61,96,113,115,94,22,21,131,56,34,54,79,35,38,78,53,48,72,73,99,100,76,22,242,20,59,26,69,70,261,276,278,279,281,291];
     old += [138, 437]; nums += [44, 437];
+    old += [204]; nums += [123];
     old += [59, 13, 15, 101]; nums += [221, 134, 139, 117];
     for i in 0..len(old) {
         c = a64_word(c, 0xf100001f | (old[i] << 10)); // cmp x0, old

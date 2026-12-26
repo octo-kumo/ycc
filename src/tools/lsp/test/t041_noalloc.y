@@ -11,7 +11,9 @@ let src = join([
     "def pure(x: long) -> long { x * 2 }",
     "def allocs(n: long) -> [long] { [n] }",
     "def explicit(x: long) noalloc -> long { pure(x) }",
-    "println(pure(1), allocs(1).length, explicit(1));"
+    "println(pure(1), allocs(1).length, explicit(1));",
+    "let total = 1;",
+    "println(total);"
 ], "\n");
 
 serve.note_open(st, serve.params_of(json{"textDocument": {"uri": uri, "version": 1, "languageId": "y", "text": src}}));
@@ -29,6 +31,7 @@ def hover_val(line: long, ch: long) -> str {
 println("pure: ", hover_val(3, 9));
 println("allocs: ", hover_val(3, 19));
 println("explicit: ", hover_val(3, 38));
+println("variable: ", hover_val(5, 9));
 
 let hints_raw = dispatch.doc_request(st, json.num(2), "textDocument/inlayHint",
     serve.params_of(json{"textDocument": doc, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 3, "character": 0}}}));

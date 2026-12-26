@@ -59,7 +59,7 @@ println(counts) // [2, 1]
 ```
 
 - A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. Copy retained data there, including nested references. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains state until exit. Close OS resources in every mode.
-- Mark hot or real-time functions `noalloc` (`def mix(buf: [float]) noalloc -> void { ... }`) to forbid every allocation in every `--gc` mode: heap literals, strings, slices, `some`, capturing closures, `region { ... }`, array growth (`+=`, `*=`, `push`, `prepend`, `unshift`, `insert`), `spawn`, unaudited `ndef`, and calls through non-`noalloc` function values. In-place array writes (`a[i] = v`, `pop`, `shift`, 1-arg `remove`, `index`, `foreach`/`all`/`some`/`reduce`/`sort` with `noalloc` callbacks), traps and `exit` are allowed. `ycc --dump=lifetime` shows inferred promises.
+- Mark functions with effect promises before `->` (or `{`): `noalloc` (`N`, zero heap allocation), `deterministic` (`D`, no I/O/clock/env/random), `pure` (`P`, implies `D` + no observable mutation), `compute` (`C`, implies `D` + `N` + GPU-kernel-safe types/ops), and `total` (`T`, no traps/panics/exit/OOB/div0/unwrap `!`, no `while`/C-style `for`/unbounded recursion; finite `for i in lo..hi` and `for x in xs` allowed). `ycc --dump=lifetime` shows inferred promises. The compiler can eliminate unused calls that are both pure and total. In-place array writes (`a[i] = v`, `pop`, `shift`, 1-arg `remove`, `index`, `foreach`/`all`/`some`/`reduce`/`sort` with `noalloc` callbacks), traps and `exit` are allowed under `noalloc`.
 - `clock_us()` monotonic intervals, `time_us()` epoch, `sleep(ms)`. Measure `heap_used()` deltas, `memstat.report()` for details.
 
 ## Concurrency
@@ -71,7 +71,14 @@ wait ready;
 println(join t)
 ```
 
-`spawn` shares captures. Join before program end. Guard shared mutations and reads via `let m = mutex();`, `lock m { ... }` or nonblocking `try_lock m { ... }` → bool. `wait_for(ready,ms)` → bool consumes a permit on success. For external programs see [process](io.md).
+`spawn` shares captures. Join before program end. Guard shared mutations and reads via `let m = mutex();`, `lock m { ... }` or nonblocking `try_lock m { ... }` → bool. `wait_for(ready,ms)` → bool consumes a permit on success. On mutable `[i32]`/`[u32]`/`[long]`/`[u64]`, `atomic_add(a, i, v)`, `atomic_cas(a, i, expected, desired)`, `atomic_min(a, i, v)` and `atomic_max(a, i, v)` return the previous element. For external programs see [process](io.md).
+
+### N-core CPU (`std.par`) and GPU compute (`std.gpu`)
+
+- `import std.par;` provides `par.threads()`, `par.each(lo, hi, f)` and persistent pools: `let p = par.pool(n)` (`0` = auto), `p.for_range(lo, hi, f)`, `p.for_2d(w, h, f)`, `p.scope(sc => { sc.spawn(() => ...); })`, then `p.close()`. Zero-copy `par.view2`/`view3`/`view4` have `.get`; `view2` also has `.clamped` and `.at`. Pipeline stages are eager: `par.arr(xs).filter(...).map(...).sort().reduce(...)` or `.collect()`. Use `par.map_to<T, U>(pa, f)` / `par.reduce_to<T, U>(pa, init, op, combine)` for type-changing steps.
+- `import std.gpu;` compiles `compute` (`C`) functions to Vulkan SPIR-V and WebGPU WGSL. Pass `gpu_kernel(fn)` or `gpu_kernel(fn, lx, ly, lz)` with positive constant dimensions to `gpu.kernel`. `gpu.default()` returns an error when no hardware GPU is present. `gpu.cpu(n)` supports host buffers, not shader dispatch; use `std.par` for CPU computation.
+- Value-returning fallible ops return `Result<T, gpu.Error>`; `copy_to`, `dispatch`, `dispatch_2d`, `dispatch_3d` and `wait` return `gpu.Error?` (`none` on success). Use `gpu.devices()`, `gpu.open(idx)`, `dev.upload_f32`/`i32`/`u32`, `dev.alloc_*`, `dev.batch()`, `bt.dispatch` / `bt.dispatch_2d` / `bt.dispatch_3d`, `bt.barrier()`, `bt.submit()`, `fence.wait()` / `fence.poll()`, `buf.read_*()`, `buf.free()` and `dev.close()`. For pipelines use `buf.map_f32(try gpu.kernel(gpu_map_kernel(f)))`, `buf.filter_f32(...)`, `buf.sort_f32()`, `buf.reduce_f32(init, ...)`.
+- Dispatch-only intrinsics `gpu_global_id()`/`_y`/`_z`, `gpu_local_id()`/`_y`, `gpu_group_id()`/`_y`, `gpu_group_size()`, `gpu_shared_f32(N)`/`i32`/`u32` (constant `N` from 1 to 16384) and `gpu_barrier()` trap if executed directly on the host. `sqrtf` and `atomic_*` also work on the host.
 
 ## Layout and generation
 

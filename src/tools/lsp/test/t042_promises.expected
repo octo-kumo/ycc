@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":1,"result":[{"position":{"line":0,"character":25},"label":" CPT","kind":1},{"position":{"line":1,"character":46},"label":" C","kind":1},{"position":{"line":2,"character":21},"label":" PT","kind":1},{"position":{"line":3,"character":17},"label":" CP","kind":1},{"position":{"line":3,"character":33},"label":": long","kind":1}]}

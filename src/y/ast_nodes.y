@@ -5,14 +5,15 @@
     import codegen from "./shape_codegen.y";
     let schema = codegen.meta_shape_codegen("Node", "node", "k:long line:long col:long eid:long", shapes.AST_SHAPES, [], []);
 
-// Renaming can reuse leaves (e.g. a default argument). Give repeated
-// occurrences their own record before assigning dense unit-local IDs.
+// Imported defaults (line zero) can survive across compilation passes.
+// Never stamp them with an ID belonging to one tree. Repeated occurrences
+// of already numbered nodes also need their own record.
     let arms = "";
     let walks = "";
     for shape in shapes.AST_SHAPES {
         let parts = shape.split(" ");
         let walk = "";
-        let body = "let shared = orig.eid != 0; let n = orig; if shared { n = { ...orig }; }; ids.next++; n.eid = ids.next; ";
+        let body = "let shared = orig.eid != 0 || orig.line == 0; let n = orig; if shared { n = { ...orig }; }; ids.next++; n.eid = ids.next; ";
         for item in parts[1:] {
             let pair = item.split(":");
             let f = "n." + pair[0];

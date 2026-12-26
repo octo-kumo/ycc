@@ -221,7 +221,7 @@ println("range end char " + at_char(field(h1, "range"), "end") as str);
 // was tested one token too far, so `def f() -> long {` -- a single-word return
 // type, which is most defs -- showed `f()` and read as though Y had no return
 // types. Pinned here because the bug looks like a missing feature.
-println("return type present: " + (index_of(json.as_str(c1)!, ") noalloc -> long") > 0) as str);
+println("return type present: " + (index_of(json.as_str(c1)!, ") -> long  [") > 0) as str);
 
 // A `let` with no annotation has no signature to show, so the hover shows the
 // name -- and, since the checker's type index (LSP.md 9.2 A2), the type the

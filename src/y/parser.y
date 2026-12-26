@@ -1718,6 +1718,7 @@ def type_word_names() -> [str] {
     out += "bool";
     out += "str";
     out += "float";
+    out += "f32";
     out += "bigint";
     out += "void";
     out += "mutex";
@@ -1782,6 +1783,7 @@ def parse_type_name(toks: [Tok], p: long, storage: bool) -> PType {
     else if (nm == "byte") { tres({ k: K.tbyte }, p + 1) }
     else if (nm == "bool") { tres({ k: K.tbool }, p + 1) }
     else if (nm == "str") { tres({ k: K.tstr }, p + 1) }
+    else if (nm == "f32") { tres({ k: K.tf32 }, p + 1) }
     else if (nm == "float") { tres({ k: K.tfloat }, p + 1) }
     else if (nm == "bigint") { tres({ k: K.tbigint }, p + 1) }
     else if (nm == "void") { tres({ k: K.tvoid }, p + 1) }
@@ -1807,16 +1809,69 @@ def parse_type_name(toks: [Tok], p: long, storage: bool) -> PType {
 };
 
 // Function promises: bitmask so more promises can be added without reshaping the AST.
-const P_NOALLOC = 1;
+const P_NOALLOC       = 1;
+const P_DETERMINISTIC = 2;
+const P_PURE          = 4;  // implies P_DETERMINISTIC
+const P_COMPUTE       = 8;  // implies P_NOALLOC | P_DETERMINISTIC
+const P_TOTAL         = 16; // strict total: no traps/panics/exit/while/unbounded recursion
 
 def promise_bit(name: str) -> long {
-    if (name == "noalloc") { P_NOALLOC } else { 0 }
+    if (name == "noalloc") { P_NOALLOC }
+    else if (name == "deterministic") { P_DETERMINISTIC }
+    else if (name == "pure") { P_PURE }
+    else if (name == "compute") { P_COMPUTE }
+    else if (name == "total") { P_TOTAL }
+    else { 0 }
+};
+
+def promise_expand(eff: long) -> long {
+    let e = eff;
+    if ((e & P_PURE) != 0) { e = e | P_DETERMINISTIC; };
+    if ((e & P_COMPUTE) != 0) { e = e | P_NOALLOC | P_DETERMINISTIC; };
+    e
+};
+
+// Compact uppercase badges with subsumption (C hides N,D; P hides D) in C,P,T,N,D order.
+def promise_badges(eff: long) -> str {
+    let e = promise_expand(eff);
+    let out = "";
+    if ((e & P_COMPUTE) != 0) { out += "C"; };
+    if ((e & P_PURE) != 0) { out += "P"; };
+    if ((e & P_TOTAL) != 0) { out += "T"; };
+    if ((e & P_NOALLOC) != 0 && (e & P_COMPUTE) == 0) { out += "N"; };
+    if ((e & P_DETERMINISTIC) != 0 && (e & P_COMPUTE) == 0 && (e & P_PURE) == 0) { out += "D"; };
+    out
 };
 
 def promise_words(eff: long) -> str {
+    let e = eff;
     let out: [str] = [];
-    if ((eff & P_NOALLOC) != 0) { out += "noalloc"; };
+    if ((e & P_COMPUTE) != 0) { out += "compute"; };
+    if ((e & P_PURE) != 0) { out += "pure"; };
+    if ((e & P_TOTAL) != 0) { out += "total"; };
+    if ((e & P_NOALLOC) != 0 && (e & P_COMPUTE) == 0) { out += "noalloc"; };
+    if ((e & P_DETERMINISTIC) != 0 && (e & P_COMPUTE) == 0 && (e & P_PURE) == 0) { out += "deterministic"; };
     join(out, " ")
+};
+
+def promise_desc(eff: long) -> str {
+    let e = promise_expand(eff);
+    let badge = promise_badges(e);
+    if (badge == "") { return ""; };
+    let shown: [str] = [];
+    let implied: [str] = [];
+    if ((e & P_COMPUTE) != 0) { shown += "compute"; };
+    if ((e & P_PURE) != 0) { shown += "pure"; };
+    if ((e & P_TOTAL) != 0) { shown += "total"; };
+    if ((e & P_NOALLOC) != 0) {
+        if ((e & P_COMPUTE) != 0) { implied += "noalloc"; } else { shown += "noalloc"; };
+    };
+    if ((e & P_DETERMINISTIC) != 0) {
+        if ((e & P_COMPUTE) != 0 || (e & P_PURE) != 0) { implied += "deterministic"; } else { shown += "deterministic"; };
+    };
+    let s = badge + " — " + join(shown, ", ");
+    if (len(implied) > 0) { s += " (implies " + join(implied, ", ") + ")"; };
+    s
 };
 
 def parse_promises(toks: [Tok], p: long) -> { bits: long, pos: long } {
@@ -3579,4 +3634,5 @@ def nameix_get(m: NameIx, k: str) -> long {
 };
 
 export { output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
-    method_key, ctor_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err, P_NOALLOC, promise_bit, promise_words };
+    method_key, ctor_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err,
+    P_NOALLOC, P_DETERMINISTIC, P_PURE, P_COMPUTE, P_TOTAL, promise_bit, promise_expand, promise_badges, promise_words, promise_desc };

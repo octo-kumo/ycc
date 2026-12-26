@@ -13,7 +13,7 @@ YCC_SRCS = $(wildcard src/y/*.y src/y/lsp/*.y) src/y/std/fs.y src/y/std/net.y sr
 # compiled into the pack attached to ycc, so an edit to any of them rebuilds
 # every packed binary. cycc and a bootstrap generation read them from disk.
 STD_SRCS  = $(wildcard src/y/std/*.y src/y/rt/*.y src/y/kernel/*.y) src/y/std/tui.unicode \
-            $(wildcard src/y/std/ui/*.* src/y/std/ui/assets/*)
+            $(wildcard src/y/std/ui/*.* src/y/std/ui/assets/* src/y/std/gpu/*.*)
 ARCH_SRCS = $(wildcard src/y/arch/*.s)
 # The JavaScript host: the pack carries each file (web_asset_names), so an edit
 # under src/web rebuilds every packed binary.
@@ -169,7 +169,7 @@ else
 MINGW ?= x86_64-w64-mingw32-gcc
 endif
 cycc.exe: bootstrap/ycc.c $(BOOT_RUNTIME) $(BOOT_HEADERS)
-	$(MINGW) -std=gnu99 -O1 -g -Wl,--stack,8388608 -Itools/bootstrap -Isrc/c bootstrap/ycc.c $(BOOT_RUNTIME) -lm -o cycc.exe
+	$(MINGW) -std=gnu99 -O1 -g -Wl,--stack,16777216 -Itools/bootstrap -Isrc/c bootstrap/ycc.c $(BOOT_RUNTIME) -lm -o cycc.exe
 
 ## pe-test     the Windows gates: PEs run on a real Windows machine named in the
 ##             git-ignored .pe-vm.conf (pe-vm.conf.example; ssh to a VM, or the

@@ -41,6 +41,9 @@ let ex_dof: [long] = [];
 // The bindings some closure keeps: each lives in a cell of its own, made anew
 // whenever the binding is.
 let ex_caps: {str => bool} = {};
+// A new binding may cease to denote its initializer, even across a loop
+// back edge or a write through a closure. Names are unique after renaming.
+let ex_rebound: {str => bool} = {};
 let ex_cell_ev: {str => long} = {};
 
 def pbit(i: long) -> long {
@@ -74,7 +77,7 @@ def es_new(mode: long) -> ESt {
 // A type whose values are plain words: nothing to free, nothing to keep.
 def plain(t: Type) -> bool {
     let k = types.unfold(t).k;
-    k == K.tlong || k == K.tbool || k == K.tbyte || k == K.tfloat || k == K.tvoid || k == K.tint
+    k == K.tlong || k == K.tbool || k == K.tbyte || k == K.tf32 || k == K.tfloat || k == K.tvoid || k == K.tint
 };
 
 // ── the scope's bindings ─────────────────────────────────────────────────
@@ -991,6 +994,7 @@ def es_cap_prov(es: ESt, func: Func) -> long {
     out[0]
 }
 def esc_captured(name: str) -> bool { len(ex_caps) > 0 && name in ex_caps }
+def esc_rebound(name: str) -> bool { name in ex_rebound }
 
 // Fill ex_caps: names are unique, so a name bound in one function and read in
 // another is captured, unless the program's top level declares it.
@@ -1000,6 +1004,9 @@ def find_caps(n: Node, fn: long, owner: {str => long}) -> void {
         let name = k == K.id ? (n as Leaf).v : (n as Assign).name;
         if (owner[name] ?? fn) != fn { ex_caps[name] = true }
         if k == K.id { return }
+        ex_rebound[name] = true
+    } else if k == K.addr && (n as Wrap).e.k == K.id {
+        ex_rebound[((n as Wrap).e as Leaf).v] = true
     } else if k == K.func {
         for p in (n as Func).params { owner[p] = n.eid }
         self((n as Func).body, n.eid, owner);
@@ -1063,7 +1070,8 @@ def fx_of_def(d: EDef, rec: bool) -> Fx {
 // boundary.
 def numeric_runtime(label: str) -> bool {
     label in ["y_num_min", "y_num_max", "y_num_abs", "y_num_clamp", "y_num_fmin", "y_num_fmax", "y_num_fabs",
-        "y_num_fclamp", "y_num_umin", "y_num_umax", "y_num_uclamp", "y_decimal"]
+        "y_num_fclamp", "y_num_emin", "y_num_emax", "y_num_eabs", "y_num_eclamp",
+        "y_num_umin", "y_num_umax", "y_num_uclamp", "y_decimal"]
 };
 
 // A ndef's body is not here to read. Unless audited, it may allocate
@@ -1224,7 +1232,7 @@ def no_jump(node: Node) -> bool {
 // A region whose only statement exits the process has no observer after its
 // lifetime ends. Its callees may keep scratch in globals until that exit.
 // Keep this syntactic: a user function named exit may return normally.
-def esc_process_region(node: Node, bound: bool = true) -> bool {
+def esc_process_region(node: Node) -> bool {
     if (node.k != K.call) { return false; };
     let c = node as Call;
     if (!is_named(c.callee, "region$") || len(c.args) != 1 || c.args[0].k != K.block) { return false; };
@@ -1233,7 +1241,7 @@ def esc_process_region(node: Node, bound: bool = true) -> bool {
     if (len(b.stmts) == 2 && b.stmts[1].k != K.void) { return false; };
     let e = b.stmts[0] as Call;
     let kind = types.bind_kind("exit");
-    is_named(e.callee, "exit") && (!bound || kind == "intrinsic" || kind == "")
+    is_named(e.callee, "exit") && (kind == "intrinsic" || kind == "")
         && len(e.args) == 1 && no_jump(e.args[0])
 };
 
@@ -1554,6 +1562,7 @@ def auto_loops(node: Node) -> void {
 // wrapped in place; esc_exports then gives the top-level defs' summaries.
 def esc_find_caps(stmts: [Node]) -> void {
     ex_caps = {};
+    ex_rebound = {};
     ex_cell_ev = {};
     let owner: {str => long} = {};
     for s in stmts {
@@ -1675,7 +1684,7 @@ def esc_functions(eligible: NameIx) -> void {
 
 // L6 includes writes through aliases and calls from recursive functions, L7
 // the cells of captured bindings.
-const FX_VERSION = "L8";
+const FX_VERSION = "L9";
 
 // g, p, r, a, cp and why, tab-separated.
 def fx_encode(f: Fx) -> str {
@@ -1773,4 +1782,4 @@ def frame_locals(body: Node, captured: [str]) -> {str => bool} {
     candidates
 }
 
-export { esc_captured, esc_find_caps, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };
+export { esc_captured, esc_rebound, esc_find_caps, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };

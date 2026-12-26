@@ -5,7 +5,6 @@
 // written to BEFORE each call, so a trap, a timeout or the memory cap leaves
 // the offending input behind. The same SEED always gives the same inputs.
 import fs;
-import io;
 import audio;
 import img;
 import zlib;
@@ -39,10 +38,17 @@ def keep(files: [[byte]], f: [byte]) -> long {
     0
 };
 
+def read_must(p: str) -> [byte] {
+    match fs.read(p) {
+        { value: b } => b,
+        { error: _ } => { eprintln("read failed: ", p); exit(1); [] }
+    }
+};
+
 // fixtures.bin layouts, as the t41x fixtures read them
 def audio_seeds() -> [[byte]] {
     let files: [[byte]] = [];
-    let blob = io.bytes_option(fs.read("test/data/audio/fixtures.bin"))!;
+    let blob = read_must("test/data/audio/fixtures.bin");
     let p = 0;
     while (p < blob.length) {
         let nl = blob[p];
@@ -57,7 +63,7 @@ def audio_seeds() -> [[byte]] {
 
 def img_seeds() -> [[byte]] {
     let files: [[byte]] = [];
-    let blob = io.bytes_option(fs.read("test/data/img/fixtures.bin"))!;
+    let blob = read_must("test/data/img/fixtures.bin");
     let p = 0;
     while (p < blob.length) {
         let nl = blob[p];
@@ -68,7 +74,7 @@ def img_seeds() -> [[byte]] {
         keep(files, blob[q + 12:q + 12 + n]);
         p = q + 12 + n + w * h * 4;
     };
-    let im = img.new_image(5, 3);
+    let im = img.create(5, 3);
     files += img.encode_png(im);
     files += img.encode_bmp(im);
     files += img.encode_ppm(im);
@@ -77,7 +83,7 @@ def img_seeds() -> [[byte]] {
 
 def zlib_seeds() -> [[byte]] {
     let files: [[byte]] = [];
-    let blob = io.bytes_option(fs.read("test/data/zlib/fixtures.bin"))!;
+    let blob = read_must("test/data/zlib/fixtures.bin");
     let p = 0;
     while (p < blob.length) {
         let nl = blob[p];
@@ -151,8 +157,9 @@ def feed(target: str, d: [byte]) -> long {
     } else if (target == "json") {
         json.parse(from_bytes(d));
     } else if (target == "regex") {
-        let re = regex.compile(from_bytes(d));
-        if (re != none) { regex.match(re!, "aabcd foo 12 abcabc xxxy"); };
+        if let { value: re } = regex.compile(from_bytes(d)) {
+            re.match("aabcd foo 12 abcabc xxxy");
+        };
     } else {
         utf8.codes(from_bytes(d));
     };

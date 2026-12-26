@@ -33,7 +33,28 @@ const builtin_docs: {str => str} = {
     "time_us": "Read wall clock time in microseconds.",
     "sleep": "Pause for the given number of milliseconds.",
     "heap_used": "Return the number of bytes allocated on the heap.",
-    "exit": "Terminate the program with this exit code."
+    "exit": "Terminate the program with this exit code.",
+    "sqrtf": "Return the IEEE-754 single-precision square root of an f32 value.",
+    "atomic_add": "Atomically add value to items[index] and return the previous element value.",
+    "atomic_cas": "Atomically replace items[index] with desired when it equals expected; return the previous value.",
+    "atomic_min": "Atomically store min(items[index], value) and return the previous element value.",
+    "atomic_max": "Atomically store max(items[index], value) and return the previous element value.",
+    "gpu_kernel": "Compile a compute function to a GPU SPIR-V/WGSL kernel descriptor.",
+    "gpu_map_kernel": "Compile a 1-arg compute function to a GPU map kernel descriptor.",
+    "gpu_filter_kernel": "Compile a 1-arg compute predicate to a GPU filter kernel descriptor.",
+    "gpu_reduce_kernel": "Compile a 2-arg associative compute function to a GPU reduction kernel descriptor.",
+    "gpu_global_id": "Return the X component of the current GPU thread's global invocation ID.",
+    "gpu_global_id_y": "Return the Y component of the current GPU thread's global invocation ID.",
+    "gpu_global_id_z": "Return the Z component of the current GPU thread's global invocation ID.",
+    "gpu_local_id": "Return the X component of the current GPU thread's workgroup-local ID.",
+    "gpu_local_id_y": "Return the Y component of the current GPU thread's workgroup-local ID.",
+    "gpu_group_id": "Return the X component of the current GPU workgroup ID.",
+    "gpu_group_id_y": "Return the Y component of the current GPU workgroup ID.",
+    "gpu_group_size": "Return the X dimension of the current GPU workgroup size.",
+    "gpu_barrier": "Synchronize all threads and workgroup shared memory within the current GPU workgroup.",
+    "gpu_shared_f32": "Declare a fixed-size f32 workgroup-shared array inside a GPU compute kernel.",
+    "gpu_shared_i32": "Declare a fixed-size i32 workgroup-shared array inside a GPU compute kernel.",
+    "gpu_shared_u32": "Declare a fixed-size u32 workgroup-shared array inside a GPU compute kernel."
 };
 
 def builtin_help(name: str) -> BuiltinHelp {
@@ -72,6 +93,16 @@ def builtin_help(name: str) -> BuiltinHelp {
     else if name == "ptr_from" { detail = "(address: long) -> *T" }
     else if name == "syscall" { detail = "(number: long, args...) -> long" }
     else if name == "os_call" { detail = "(name: str, args...) -> long" }
+    else if name == "sqrtf" { detail = "(x: f32) -> f32" }
+    else if name == "atomic_add" || name == "atomic_min" || name == "atomic_max" { detail = "(items: [T], index: long, value: T) -> T" }
+    else if name == "atomic_cas" { detail = "(items: [T], index: long, expected: T, desired: T) -> T" }
+    else if name == "gpu_kernel" { detail = "(fn, lx?: long, ly?: long, lz?: long) -> str" }
+    else if name == "gpu_map_kernel" || name == "gpu_filter_kernel" || name == "gpu_reduce_kernel" { detail = "(fn) -> str" }
+    else if name in ["gpu_global_id", "gpu_global_id_y", "gpu_global_id_z", "gpu_local_id", "gpu_local_id_y", "gpu_group_id", "gpu_group_id_y", "gpu_group_size"] { detail = "() -> long" }
+    else if name == "gpu_barrier" { detail = "() -> void" }
+    else if name == "gpu_shared_f32" { detail = "(count: long) -> [f32]" }
+    else if name == "gpu_shared_i32" { detail = "(count: long) -> [i32]" }
+    else if name == "gpu_shared_u32" { detail = "(count: long) -> [u32]" }
     let doc = builtin_docs[name] ?? "";
     { signature: detail == "" ? "" : name + detail, doc: doc }
 }

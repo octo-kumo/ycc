@@ -24,7 +24,13 @@ def generations() {
     let d = yt.tmp_dir("fp");
     let src = yc.ROOT + "/src/y/ycc.y";
     let g2 = d + "/gen2";
-    let r = capped([ycc_bin(), "--gc=never", "-o", g2, src], 60);
+    let vres = capped([ycc_bin(), "--version"], 15);
+    let vout = vres.out.trim();
+    let vflags: [str] = [];
+    if (vres.code == 0 && vout.starts_with("ycc ") && len(vout) > 4) {
+        vflags = ["-D", "YCC_VERSION=" + vout[4:]];
+    };
+    let r = capped([ycc_bin()] + vflags + ["--gc=never", "-o", g2, src], 60);
     yt.check("ycc compiles its own source", r.code == 0, yt.clip(r.out, 200));
     yt.check("ycc's own source compiles without a warning", yt.size(g2) > 0 && r.out == "", yt.clip(r.out, 300));
     // ./ycc carries its stub and its std pack; generation 2 is bare, so both
@@ -33,13 +39,13 @@ def generations() {
     yt.check("generation 2 (and its stub and std pack) is byte-identical to ./ycc",
         yt.size(g2) > 0 && yc.attach_pack(g2, packed) && yt.same_file(ycc_bin(), packed),
         "sizes: " + yt.size(ycc_bin()) as str + " vs " + yt.size(packed) as str);
-    let listing = capped([ycc_bin(), "--gc=never", "--emit=asm", "-o", d + "/self.s", src], 60);
+    let listing = capped([ycc_bin()] + vflags + ["--gc=never", "--emit=asm", "-o", d + "/self.s", src], 60);
     let text = if (listing.code == 0) { yt.read(d + "/self.s") } else { "" };
     yt.check("self-hosted compiler has no collector or marker", listing.code == 0
         && !text.contains("\ny_gc_collect:") && !text.contains("\ny_gc_mark:"), yt.clip(listing.out, 300));
     // Each self-hosted generation uses the same std pack as the installed
     // compiler. Source-built packs are independently compared by the C audit.
-    let g3 = capped([packed, "--gc=never", "-o", d + "/gen3", src], 60);
+    let g3 = capped([packed] + vflags + ["--gc=never", "-o", d + "/gen3", src], 60);
     yt.check("generation 3 reproduces generation 2", g3.code == 0 && yt.same_file(g2, d + "/gen3"),
         "self-built compiler is not stable");
     // a bit-stable compiler still has to work
@@ -64,7 +70,7 @@ def std_clean() {
     yt.write(d + "/std.y", "import fs;\nimport net;\nimport struct;\nimport crypto;\nimport x509;\nimport tls;\n"
         + "import http;\nimport regex;\nimport json;\nprint(\"ok\\n\");\n");
     let bad = "";
-    foreach (f in [d + "/std.y"] + yt.files(yc.ROOT + "/src/y/std", "", ".y") + yt.files(yc.ROOT + "/src/y/std/ui", "", ".y")) {
+    foreach (f in [d + "/std.y"] + yt.files(yc.ROOT + "/src/y/std", "", ".y") + yt.files(yc.ROOT + "/src/y/std/ui", "", ".y") + yt.files(yc.ROOT + "/src/y/std/gpu", "", ".y")) {
         if (yt.is_variant(f)) { } else {
         let b = path.basename(f);
         if (b != "kernel.y" && b != "kmem.y" && b != "yfs.y" && b != "fd.y") {

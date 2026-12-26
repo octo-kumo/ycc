@@ -33,7 +33,7 @@
 
 // Promotion priority is independent of operator validation and machine lowering.
 #{
-    let numeric = ["long", "byte", "int", "float", "bigint"];
+    let numeric = ["long", "byte", "int", "f32", "float", "bigint"];
     let test = "";
     foreach (kind in numeric) {
         if (test != "") { test += " || "; };
@@ -41,7 +41,7 @@
     };
     let out = "def is_num_kind(t: Type) -> bool { " + test + " };\n";
     out += "def type_numeric_result(left: Type, right: Type) -> Type {\n";
-    foreach (kind in ["bigint", "float"]) {
+    foreach (kind in ["bigint", "float", "f32"]) {
         out += "if (left.k == K.t" + kind + " || right.k == K.t" + kind + ") { return type_node({k: K.t" + kind + "}); };\n";
     };
     out + "if (unsigned_word(left)) { return left; }; if (unsigned_word(right)) { return right; }; type_node({k: K.tlong}) };\n"

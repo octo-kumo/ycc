@@ -146,7 +146,7 @@ def ir_render(ir: [long], txt: [str], at: long, fno: long) -> str {
         if (i >= 0 && i < len(txt)) { txt[i] } else { "# INTERNAL: bad text item" }
     } else {
         let fo = ir_form(f);
-        let line = "    " + fo.mn;
+        let line = fo.mn.starts_with("lock_") ? "    lock " + fo.mn[5:] : "    " + fo.mn;
         let kinds = fo.kinds;
         let i = 0;
         let w = at + 1;

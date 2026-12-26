@@ -1,0 +1,18 @@
+f32 5.00
+float 1.75
+sum=15.0 len=5
+v=1.50 -2.25 3.00
+sqrt=3.0 mod=1.5
+cmp=true true true true true
+nan=false true false false 0
+cast=3 42 true
+eq=true
+pf=200 199
+num=-2.0 3.5 4.25 5.0 3.0
+nan_mm=2.0 2.0
+join=1.500000,-2.250000,3.000000
+big=12 12 true
+frombig=123.0 16777216.0 true
+fromstr=1.5 true true
+fromflt=1.5 true
+fromint=16777216.0 true 16777216.0 true

@@ -133,6 +133,16 @@ def scan_full(src: str) -> { spans: [Span], bad: [Span] } {
     while (i < len(toks)) {
         let tk = toks[i];
         let k = kind_of(src, tk);
+        // A promise is contextual only in a signature. In particular,
+        // "total" is often a binding, parameter, field or method name.
+        if k == K_contextual && is_promise(tk.v) {
+            let j = i + 1;
+            while j < len(toks) && (toks[j].t == K.comment || toks[j].t == K.doc || (toks[j].t == K.id && is_promise(toks[j].v))) { j++ }
+            let p = i - 1;
+            while p >= 0 && (toks[p].t == K.comment || toks[p].t == K.doc) { p-- }
+            let header = p >= 0 && (toks[p].v == ")" || is_promise(toks[p].v));
+            if j >= len(toks) || !(toks[j].v == "->" || (header && toks[j].v == "{")) { k = K_ident }
+        }
         if (k == K_contextual && tk.v == "convert" && decl_scan.scan_conversion_eq(toks, i) < 0) {
             k = K_ident;
         };

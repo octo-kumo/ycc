@@ -96,3 +96,8 @@ y_os_lib_start:
 y_os_map:
     mov $-38, %rax
     ret
+
+#=== replace: y_os_cpu_count ===
+y_os_cpu_count:
+    mov $1, %rax
+    ret

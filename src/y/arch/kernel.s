@@ -873,3 +873,8 @@ y_os_exe_path:
 y_os_system_certs:
     xor %eax, %eax
     ret
+
+#=== replace: y_os_cpu_count ===
+y_os_cpu_count:
+    mov $1, %eax
+    ret

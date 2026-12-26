@@ -2778,9 +2778,9 @@ ycat_ok:
 # front, IN PLACE (the header never moves — every alias sees it).
 # The header's fourth word, front, counts the free element slots
 # before data in its block: a prepend with front > 0 steps data
-# back one slot. Otherwise the elements move to a new block with
-# max(len, 8) slots of room in front and the same room behind, so
-# n prepends cost O(n) moves in all, like n pushes.
+# back one slot. Otherwise move the elements right by max(len, 8)
+# slots, reusing tail space left by pops when possible. The move is
+# disjoint and pays for at least len prepends, just as for y_arr_push.
 y_arr_prepend:
     push %rbp
     mov %rsp, %rbp
@@ -2812,6 +2812,14 @@ yapd_grow:
     mov $8, %r14
 yapd_room:
     mov 8(%rbx), %rdi
+    lea (%rcx,%r14,1), %rdx
+    cmp %rdx, %rdi
+    jb yapd_alloc
+    sub %r14, %rdi
+    mov %rdi, 8(%rbx)
+    mov 16(%rbx), %rax
+    jmp yapd_move
+yapd_alloc:
     add %r14, %rdi
     imul %r9, %rdi
     push %rcx
@@ -2825,8 +2833,10 @@ yapd_plain:
 yapd_ok:
     pop %r9
     pop %rcx
+yapd_move:
     mov 16(%rbx), %r15
     mov %r14, %r13
+    mov %rax, %r14
     dec %r13
     mov %r13, 24(%rbx)
     imul %r9, %r13
@@ -2840,6 +2850,19 @@ yapd_ok:
     add %r9, %rdi
     imul %r9, %rcx
     call y_mem_copy
+# Vacated word slots in a reused block must not keep pointers alive.
+    cmp %r15, %r14
+    jne yapd_copied
+    cmp $8, %r9
+    jne yapd_copied
+    xor %eax, %eax
+yapd_clear:
+    test %rcx, %rcx
+    jz yapd_copied
+    sub $8, %rcx
+    mov %rax, (%r15,%rcx,1)
+    jmp yapd_clear
+yapd_copied:
     mov (%rbx), %rcx
 yapd_put:
     mov %r13, %rax
@@ -4220,4 +4243,43 @@ y_proc_self_exe: .string "/proc/self/exe"
 # entries from the OS trust store, or -1 on Linux where std/x509 reads PEM files.
 y_os_system_certs:
     mov $-1, %rax
+    ret
+
+# y_os_cpu_count() -> number of usable logical CPUs (cpusets / taskset).
+# sched_getaffinity needs room for the kernel's entire mask, not only
+# the CPUs in this task's set. Allow up to 8192 logical CPUs.
+y_os_cpu_count:
+    sub $1024, %rsp
+    mov $0, %rdi
+    mov $1024, %rsi
+    mov %rsp, %rdx
+    mov $204, %eax
+    call y_gc_syscall
+    test %rax, %rax
+    jle yocc_one
+    mov %rax, %rcx
+    xor %eax, %eax
+    xor %r8, %r8
+yocc_byte:
+    cmp %rcx, %r8
+    jge yocc_done
+    movzbq (%rsp,%r8,1), %rdx
+yocc_bit:
+    test %rdx, %rdx
+    jz yocc_next
+    mov %rdx, %r9
+    and $1, %r9
+    add %r9, %rax
+    shr $1, %rdx
+    jmp yocc_bit
+yocc_next:
+    inc %r8
+    jmp yocc_byte
+yocc_done:
+    test %rax, %rax
+    jnz yocc_ret
+yocc_one:
+    mov $1, %rax
+yocc_ret:
+    add $1024, %rsp
     ret

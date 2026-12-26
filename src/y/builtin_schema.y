@@ -72,6 +72,13 @@ const BUILTIN_LOWERINGS = [
     "heap_used|gen_heap_used(st, node)",
     "exit|gen_exit(st, node)",
     "argv|gen_argv(st, node)",
+    "atomic_add atomic_cas atomic_min atomic_max|gen_atomic(st, node, name)",
+    "sqrtf|gen_sqrtf(st, node)",
+    "gpu_kernel|gen_gpu_kernel(st, node, \"dispatch\")",
+    "gpu_map_kernel|gen_gpu_kernel(st, node, \"map\")",
+    "gpu_filter_kernel|gen_gpu_kernel(st, node, \"filter\")",
+    "gpu_reduce_kernel|gen_gpu_kernel(st, node, \"reduce\")",
+    "gpu_global_id gpu_global_id_y gpu_global_id_z gpu_local_id gpu_local_id_y gpu_group_id gpu_group_id_y gpu_group_size gpu_barrier gpu_shared_f32 gpu_shared_i32 gpu_shared_u32|gen_gpu_host_trap(st)",
 ];
 // Result types independent of arguments; fixed signatures above supply the rest.
 const BUILTIN_RESULTS = [
@@ -94,6 +101,13 @@ const BUILTIN_RESULTS = [
     "#fmt|normtype({ k: K.tstr })",
     "join?len(node.args) != 1|normtype({ k: K.tstr })",
     "from_bytes|normtype({ k: K.tstr })",
+    "atomic_add atomic_cas atomic_min atomic_max|arr_elem_of(infer(st, node.args[0]))",
+    "sqrtf|normtype({ k: K.tf32 })",
+    "gpu_kernel gpu_map_kernel gpu_filter_kernel gpu_reduce_kernel|normtype({ k: K.tstr })",
+    "gpu_global_id gpu_global_id_y gpu_global_id_z gpu_local_id gpu_local_id_y gpu_group_id gpu_group_id_y gpu_group_size|normtype({ k: K.tlong })",
+    "gpu_barrier|normtype({ k: K.tvoid })",
+    "gpu_shared_f32|normtype({ k: K.tarr, of: normtype({ k: K.tf32 }) })",
+    "gpu_shared_i32 gpu_shared_u32|normtype({ k: K.tarr, of: normtype({ k: K.tint, w: 4, sg: name == \"gpu_shared_i32\", be: false }) })",
     "ptr_addr|normtype({ k: K.tlong })",
     "ptr_from|normtype({ k: K.tptr, to: normtype({ k: K.tunk }) })",
     "os_call|type_node({ k: K.tlong })",

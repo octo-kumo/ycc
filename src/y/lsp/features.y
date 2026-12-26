@@ -153,19 +153,20 @@ def annotation_items(st: State, d: Doc, selection: RequestRange, actions: bool) 
                 else { have = have | parser.promise_bit(txt); };
                 r++;
             };
-            let missing_bits = eff & ~have;
+            let missing_bits = parser.promise_expand(eff) & ~parser.promise_expand(have);
             if (missing_bits == 0) { continue; };
-            let missing = parser.promise_words(missing_bits);
+            let badge = parser.promise_badges(missing_bits);
+            let words = parser.promise_words(missing_bits);
             let ctok = spans[close_i];
             let cline = ctok.line - 1;
             let cch = pos.doc_u16(src, ctok.line, ctok.end - src.starts[ctok.line - 1]);
             let ckey = scope.pos_key(cline, cch);
-            let hint = " " + missing;
+            let hint = " " + badge;
             if actions {
                 let start = scope.pos_key(decl.line, decl.ch);
                 if ckey < selection.first || start > selection.last { continue }
-                let edit = single_edit(d.uri, name_range(cline, cch, 0), hint);
-                let title = "Add '" + missing + "' to '" + decl.name + "'";
+                let edit = single_edit(d.uri, name_range(cline, cch, 0), " " + words);
+                let title = "Add '" + words + "' to '" + decl.name + "'";
                 out += json{"title": title, "kind": "refactor.rewrite", "edit": edit}
             } else {
                 if ckey < selection.first || ckey >= selection.last { continue }

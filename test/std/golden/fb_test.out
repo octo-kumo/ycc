@@ -22,7 +22,7 @@ ok   the 3-byte half block reaches the stream as e2 96 88
 ok   color.red
 ok   color.green
 ok   color.blue
-ok   black is 0
+ok   black is 0xff000000
 -- ramps --
 ok   shade_half ascends over 0..10
 ok   shade_half(0) is a space

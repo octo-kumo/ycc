@@ -669,6 +669,22 @@ static Yv *cg_pop(Yv *a) {
     Yv *v=ya_get(a,(ylong)a->u.a.len-1);--a->u.a.len;return v;
 }
 static Yv *cg_remove(Yv *a,Yv *idx) {
+    if (yv_tag(a) == Y_REC) {
+        const char *key = cg_map_key(idx);
+        for (size_t i = 0; i < a->u.r.len; ++i) {
+            if (strcmp(a->u.r.keys[i], key)) continue;
+            Yv *value = a->u.r.vals[i];
+            size_t last = --a->u.r.len;
+            char **keys = a->u.r.keys;
+            Yv **vals = a->u.r.vals;
+            memmove(keys+i, keys+i+1, (last-i)*sizeof(*keys));
+            memmove(vals+i, vals+i+1, (last-i)*sizeof(*vals));
+            keys[last] = NULL;
+            vals[last] = NULL;
+            return value;
+        }
+        return yv_none();
+    }
     if(yv_tag(a)!=Y_ARR){fputs("bootstrap: remove of non-array\n",stderr);exit(1);}
     ylong i=yv_l(idx);
     if(i<0 || (size_t)i>=a->u.a.len){fputs("bootstrap: remove index out of bounds\n",stderr);exit(1);}

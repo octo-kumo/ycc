@@ -6,12 +6,14 @@
 # `scratch`, else in the copy of the repo root. NAME.args (the raw command line
 # tail), NAME.env (K=V lines) and NAME.stdin sit beside the fixture's source.
 param([string]$Share, [int]$Timeout = 30)
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 $work = Join-Path $env:TEMP 'ytest-pe-run'
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $work, "$work\res", "$work\scratch" | Out-Null
-robocopy "$Share\out" "$work\out" /E /NFL /NDL /NJH /NJS | Out-Null
-robocopy "$Share\root" "$work\root" /E /NFL /NDL /NJH /NJS | Out-Null
+robocopy "$Share\out" "$work\out" /E /R:0 /NFL /NDL /NJH /NJS | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "Cannot stage fixture binaries (robocopy $LASTEXITCODE)" }
+robocopy "$Share\root" "$work\root" /E /R:0 /NFL /NDL /NJH /NJS | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "Cannot stage fixture sources (robocopy $LASTEXITCODE)" }
 New-Item -ItemType Directory "$Share\res" -Force | Out-Null
 
 function Finish($name, $code) { "$code" | Set-Content "$work\res\$name.exit" }
@@ -62,5 +64,6 @@ foreach ($line in Get-Content "$Share\manifest.txt") {
   else { Finish $name $p.ExitCode }
 }
 
-robocopy "$work\res" "$Share\res" /E /NFL /NDL /NJH /NJS | Out-Null
+robocopy "$work\res" "$Share\res" /E /R:0 /NFL /NDL /NJH /NJS | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "Cannot return fixture results (robocopy $LASTEXITCODE)" }
 'DONE' | Set-Content "$Share\res\DONE"

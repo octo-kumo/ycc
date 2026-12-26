@@ -945,6 +945,11 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                 toks += mktok(K.bigint, strip_seps(src[start:i - 1]), line, startcol, start, i);
             } else if (bval >= 0) {
                 toks += mktok(K.char, chr(bval), line, startcol, start, i);
+            } else if (radix == 0 && src[i:i + 1] == "f" && !lex_word_slice(src[i + 1:i + 2])) {
+                // `1.5f` / `2f`: a 32-bit IEEE-754 float literal (f32).
+                i++;
+                col++;
+                toks += mktok(K.num, strip_seps(src[start:i]), line, startcol, start, i);
             } else if (src[i:i + 1] == "b" && !lex_word_slice(src[i + 1:i + 2])) {
                 // `129b`: a BYTE literal, and the same node `'a'` builds.
                 // A hex literal cannot take this suffix (`0x1Fb` is the hex

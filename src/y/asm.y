@@ -1133,7 +1133,15 @@ def asm_align(line: str, lno: long, sec: long, offs: [long], rest: str) -> AsmCo
     }
 };
 
+// The IR and encoder recipes use one token for a LOCK-prefixed instruction.
+def normalize_lock(line: str) -> str {
+    if (line.starts_with("lock ") || line.starts_with("lock\t")) {
+        "lock_" + trim(line[5:])
+    } else { line }
+};
+
 def asm_insn(line: str, lno: long, sec: long, offs: [long]) -> AsmContent {
+    line = normalize_lock(line);
     let sp = index_of(line, " ");
     let tab = index_of(line, "\t");
     let cut = sp;
@@ -1284,6 +1292,7 @@ def ir_parse_line(line: str) -> [long] {
     if (len(line) == 0 || (line[0] != 32 && line[0] != 9) || len(t) == 0 || t[0] == '.') {
         none
     } else {
+        t = normalize_lock(t);
         let sp = index_of(t, " ");
         let mn = t;
         let rest = "";
@@ -2604,6 +2613,6 @@ def ycc_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> { ok: bo
 def asm_map_text() -> str { asm_obf_map };
 
 export { a64_listing, asm_assemble, ycc_assemble, part_ir, part_text, LinkPart, ir_parse_line,
-    labmap_new, labmap_put, labmap_get, hash_str, asm_map_text, asm_map_enable, split_ops, parse_operand,
+    labmap_new, labmap_put, labmap_get, hash_str, asm_map_text, asm_map_enable, normalize_lock, split_ops, parse_operand,
     asm_directive, asm_strdata, asm_quad, asm_section, ir_operands, ir_decode, is_num_text, AsmLabel, AsmNum,
     AsmOutI, Timing, AsmBytes };

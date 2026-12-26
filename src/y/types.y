@@ -480,6 +480,7 @@ def tcanon_go(out: [str], t: Type, stack: [str]) -> [str] {
     if (k == K.tlong) { out += "l"; out }
     else if (k == K.tbyte) { out += "b"; out }
     else if (k == K.tfloat) { out += "f"; out }
+    else if (k == K.tf32) { out += "e"; out }
     else if (k == K.tbigint) { out += "g"; out }
     else if (k == K.tbool) { out += "o"; out }
     else if (k == K.tstr) { out += "s"; out }
@@ -720,10 +721,12 @@ def unsigned_word(t: Type) -> bool {
 };
 
 def widens(got: Type, want: Type) -> bool {
+    if (got.k == K.tf32 && want.k == K.tfloat) { return true; };
     let a = int_width(got);
     if (a == 0) { return false; };
     if (want.k == K.tbigint) { return true; };
     if (want.k == K.tfloat) { return a >= -54 && a <= 53; };
+    if (want.k == K.tf32) { return a >= -25 && a <= 24; };
     let b = int_width(want);
     if (a < 0) { b <= a } else if (b < 0) { a < -b } else { a <= b }
 };
@@ -765,6 +768,7 @@ def tstr_shape(t: Type) -> str {
     else if (t.k == K.tlong) { "long" }
     else if (t.k == K.tbyte) { "byte" }
     else if (t.k == K.tfloat) { "float" }
+    else if (t.k == K.tf32) { "f32" }
     else if (t.k == K.tbigint) { "bigint" }
     else if (t.k == K.tbool) { "bool" }
     else if (t.k == K.tstr) { "str" }
@@ -899,6 +903,7 @@ def prim_field_name(t: Type) -> str {
     else if (t.k == K.tstr) { "$str" }
     else if (t.k == K.tbool) { "$bool" }
     else if (t.k == K.tfloat) { "$float" }
+    else if (t.k == K.tf32) { "$f32" }
     else if (t.k == K.tbigint) { "$bigint" }
     else { "$?" }
 };
@@ -1102,8 +1107,24 @@ def num_net_exp(s: str) -> long {
     ex - nfrac
 };
 
+def num_is_f32(s: str) -> bool {
+    radix_of(s) == 0 && len(s) > 1 && s[len(s) - 1] == 'f'
+};
+
+def is_untyped_float_lit(e: Node) -> bool {
+    if (e.k == K.num) {
+        let s = (e as Leaf).v;
+        return num_is_float(s) && !num_is_f32(s);
+    };
+    if (e.k == K.un) {
+        let u = e as Un;
+        return u.op == "-" && self(u.e);
+    };
+    false
+};
+
 def num_is_float(s: str) -> bool {
-    radix_of(s) == 0 && (s.contains(".") || s.contains("e") || s.contains("E"))
+    radix_of(s) == 0 && (num_is_f32(s) || s.contains(".") || s.contains("e") || s.contains("E"))
 };
 
 def num_mantissa_zero(s: str) -> bool {
@@ -1350,7 +1371,7 @@ def wide_literal(e: Node) -> bool {
     e.k == K.num && !num_is_float((e as Leaf).v) && int_lit_class((e as Leaf).v) == 1
 };
 
-def integer_constant(e: Node) -> long? {
+def integer_constant(e: Node, allow_block: bool = true) -> long? {
     if (e.k == K.num || e.k == K.char) {
         let lit = e as Leaf;
         if (num_is_float(lit.v) || int_lit_class(lit.v) != 0) { return none; };
@@ -1363,16 +1384,16 @@ def integer_constant(e: Node) -> long? {
     if (e.k == K.un) {
         let u = e as Un;
         if (long_min_literal(u)) { return some(1 << 63); };
-        let x = self(u.e);
+        let x = self(u.e, allow_block);
         if (x == none) { return none; };
         if (u.op == "-") { return some(0 - x!); };
         if (u.op == "~") { return some(~x!); };
     };
     if (e.k == K.bin) {
         let b = e as Bin;
-        let a = self(b.l);
+        let a = self(b.l, allow_block);
         if (a == none) { return none; };
-        let r = self(b.r);
+        let r = self(b.r, allow_block);
         if (r == none) { return none; };
         let x = a!;
         let y = r!;
@@ -1390,9 +1411,9 @@ def integer_constant(e: Node) -> long? {
             if (b.op == ">>>") { return some(x >>> y); };
         };
     };
-    if (e.k == K.block) {
+    if (allow_block && e.k == K.block) {
         let b = e as Block;
-        if (len(b.stmts) > 0) { return self(b.stmts[len(b.stmts) - 1]); };
+        if (len(b.stmts) > 0) { return self(b.stmts[len(b.stmts) - 1], allow_block); };
     };
     none
 };
@@ -1408,8 +1429,13 @@ def constant_fits(e: Node, want: Type) -> bool {
     };
     if (e.k == K.num && len(qualified_types) == 0) {
         let s = (e as Leaf).v;
-        // a double holds the ones with 53 significant bits
-        if (wide_literal(e)) { return want.k == K.tfloat && (lex_int_value(s, 0) & 2047) == 0; };
+        // A wide decimal has 64 significant positions, of which a float
+        // retains 53 and an f32 retains 24.
+        if (wide_literal(e)) {
+            let low = lex_int_value(s, 0);
+            if want.k == K.tf32 { return (low & ((1 << 40) - 1)) == 0 }
+            return want.k == K.tfloat && (low & 2047) == 0;
+        };
         // the 64 bits as written, not the long they also spell
         if (radix_of(s) != 0 && int_lit_class(s) == 0 && int_width(want) == 64) { return true; };
     };
@@ -1421,6 +1447,13 @@ def integer_fits(v: long, want: Type) -> bool {
     if (len(qualified_types) > 0 && nominal(want) != "") { return false; };
     if (want.k == K.tfloat) {
         while (v > 9007199254740992 || v < -9007199254740992) {
+            if ((v & 1) != 0) { return false; };
+            v = v >> 1;
+        };
+        return true;
+    };
+    if (want.k == K.tf32) {
+        while (v > 16777216 || v < -16777216) {
             if ((v & 1) != 0) { return false; };
             v = v >> 1;
         };
@@ -1440,6 +1473,7 @@ def converts(got: Type, want: Type, e: Node) -> bool {
     if tcompat(got, want) { return true }
     let g = unfold(got);
     let w = unfold(want);
+    if g.k == K.tfloat && w.k == K.tf32 && is_untyped_float_lit(e) { return true; };
     (g.k == K.tlong || wide_literal(e)) && is_num_kind(w) && constant_fits(e, w)
 }
 
@@ -1860,8 +1894,18 @@ def type_array_sum(left: Type, right: Type) -> Type {
     type_node({k: K.tarr, of: arr_elem_of(source)})
 };
 
+// An unsuffixed decimal beside f32 is a single-precision operand, not
+// a reason to promote the operation to binary64.
+def numeric_operands(bin: Bin, lt: Type, rt: Type) -> Type {
+    if (lt.k == K.tf32 && is_untyped_float_lit(bin.r)) || (rt.k == K.tf32 && is_untyped_float_lit(bin.l)) {
+        return type_node({ k: K.tf32 })
+    }
+    type_numeric_result(lt, rt)
+}
+
 // Result typing shared with native inference; callers validate the operands.
-def binary_result(op: str, lt: Type, rt: Type) -> Type {
+def binary_result(bin: Bin, lt: Type, rt: Type) -> Type {
+    let op = bin.op;
     let left = unfold(lt);
     let right = unfold(rt);
     if (op in ["+", "-", "*", "/", "%", "::"]) {
@@ -1872,7 +1916,7 @@ def binary_result(op: str, lt: Type, rt: Type) -> Type {
         if (op == "+" && (type_is_array(left) || type_is_array(right))) { return type_array_sum(left, right); };
         if (op == "::") { return type_node({k: K.tarr, of: arr_elem_of(right)}); };
         if (op == "+" && (left.k == K.tstr || right.k == K.tstr)) { return type_node({k: K.tstr}); };
-        return type_numeric_result(left, right);
+        return numeric_operands(bin, left, right);
     };
     if (is_bits_op(op)) {
         if ((op == "|" || op == "&") && left.k == K.tset) { return lt; };
@@ -1902,7 +1946,7 @@ def typeof_arith(st: TcSt, bin: Bin, lt: Type, rt: Type) -> TcRes {
         let st2 = expect_type(st, rt, lt, "set difference", line, col);
         return tc_res(lt, st2);
     };
-    let result = type_numeric_result(lt, rt);
+    let result = numeric_operands(bin, lt, rt);
     tc_res(result, type_operands(st, bin, lt, rt, result))
 };
 
@@ -2000,7 +2044,7 @@ def typeof_cmp(st: TcSt, bin: Bin, lt: Type, rt: Type) -> TcRes {
         st = expect_type(st, rt, { k: K.tstr }, "'" + op + "' right operand", line, col);
         tc_res({ k: K.tbool }, st)
     } else {
-        tc_res(type_node({k: K.tbool}), type_operands(st, bin, lt, rt, type_numeric_result(lt, rt)))
+        tc_res(type_node({k: K.tbool}), type_operands(st, bin, lt, rt, numeric_operands(bin, lt, rt)))
     }
 };
 
@@ -2012,7 +2056,7 @@ def typeof_eq(st: TcSt, bin: Bin, lt: Type, rt: Type) -> TcRes {
     // Nested ifs throughout (house style — one kind per arm).
     if (teq(lt, rt)) { tc_res({ k: K.tbool }, st) }
     else if (is_num_kind(lt) && is_num_kind(rt)) {
-        tc_res({ k: K.tbool }, type_operands(st, bin, lt, rt, type_numeric_result(lt, rt)))
+        tc_res({ k: K.tbool }, type_operands(st, bin, lt, rt, numeric_operands(bin, lt, rt)))
     }
     else if (lt.k == K.tstr) {
         if (rt.k == K.tunk) { tc_res({ k: K.tbool }, st) }
@@ -2117,7 +2161,7 @@ def cond_test(st: TcSt, n: Node, t: Type) -> Node? {
         let size: Node = { eid: facts.fresh_eid(st.cu), k: K.dot, obj: n, key: "length", line: n.line, col: n.col, nline: n.line, ncol: n.col };
         return some(cond_bin(st, "!=", typed(st, size, type_node({ k: K.tlong })), cond_leaf(st, n, K.num, "0", type_node({ k: K.tlong }))))
     }
-    if t.k != K.tfloat { return none }
+    if t.k != K.tfloat && t.k != K.tf32 { return none }
     // A nan is neither below nor above zero. Read the value once.
     let name = n.k == K.id ? (n as Leaf).v : "$cond" + facts.fresh_eid(st.cu) as str;
     let below = cond_bin(st, "<", cond_leaf(st, n, K.id, name, t), cond_leaf(st, n, K.num, "0.0", t));
@@ -2193,7 +2237,7 @@ def or_type(lt: Type, rt: Type, r: Node) -> Type? {
     let b = unfold(rt);
     if b.k == K.tvoid || b.k == K.tnone { return none }
     if l.k != K.topt {
-        let value = l.k != K.tbool && (int_width(l) != 0 || l.k in [K.tbigint, K.tstr, K.tfloat]);
+        let value = l.k != K.tbool && (int_width(l) != 0 || l.k in [K.tbigint, K.tstr, K.tfloat, K.tf32]);
         return value && converts(rt, lt, r) ? some(lt) : none
     }
     let of = (l as TOf).of;
@@ -2302,7 +2346,9 @@ def tcompat(got: Type, want: Type) -> bool {
     else if (got.k == K.tfunc && want.k == K.tfunc) {
         let g = got as TFunc;
         let w = want as TFunc;
-        ((g.eff & w.eff) == w.eff) && teq_list(g.args, w.args, 0) && (teq(g.ret, w.ret) || w.ret.k == K.tvoid)
+        let ge = parser.promise_expand(g.eff);
+        let we = parser.promise_expand(w.eff);
+        ((ge & we) == we) && teq_list(g.args, w.args, 0) && (teq(g.ret, w.ret) || w.ret.k == K.tvoid)
     }
     else if (want.k == K.tunion) { union_accepts(got, want) }
     else if (got.k == K.tunion) { false }
@@ -2524,13 +2570,14 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
     } else if (k == K.num) {
         let lit = node as Leaf;
         if (num_is_float(lit.v)) {
-            let dp = num_net_exp(lit.v);
-            if (dp > 100000 || dp < 0 - 100000) {
-                if (!num_mantissa_zero(lit.v)) {
-                    st = fail(st, "float literal magnitude out of range (a double holds 10^-308 to 10^308)", lit.line, lit.col);
-                }
+            let single = num_is_f32(lit.v);
+            let raw = single ? lit.v[:len(lit.v) - 1] : lit.v;
+            let dp = num_net_exp(raw);
+            if (dp > 100000 || dp < 0 - 100000) && !num_mantissa_zero(raw) {
+                let msg = single ? "f32 literal magnitude out of range" : "float literal magnitude out of range (a double holds 10^-308 to 10^308)";
+                st = fail(st, msg, lit.line, lit.col);
             };
-            tc_res(type_node({ k: K.tfloat }), st)
+            tc_res(type_node({ k: single ? K.tf32 : K.tfloat }), st)
         } else {
             let size = int_lit_class(lit.v);
             if (size == 2) {
@@ -2658,8 +2705,8 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         } else if ((un.op == "-" || un.op == "~") && unsigned_word(r.typ)) {
             tc_res(r.typ, st)
         } else if (un.op == "-") {
-            if (r.typ.k == K.tfloat) {
-                tc_res(type_node({ k: K.tfloat }), st)
+            if (r.typ.k == K.tfloat || r.typ.k == K.tf32) {
+                tc_res(r.typ, st)
             } else if (r.typ.k == K.tbigint) {
                 tc_res(type_node({ k: K.tbigint }), st)
             } else {
@@ -2804,7 +2851,7 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             if ((op == "|" || op == "&") && unfold(l.typ).k == K.tset) {
                 tc_res(l.typ, expect_type(st, r.typ, l.typ, "set operation '" + op + "'", bin.line, bin.col))
             } else {
-                let result = binary_result(op, l.typ, r.typ);
+                let result = binary_result(bin, l.typ, r.typ);
                 tc_res(result, type_operands(st, bin, l.typ, r.typ, result))
             }
         }
@@ -3701,6 +3748,7 @@ def pack_scalar_size(t: Type) -> long {
     let u = unfold(t);
     if (u.k == K.tint) { let ti = u as TInt; ti.w }
     else if (u.k == K.tbyte || u.k == K.tbool) { 1 }
+    else if (u.k == K.tf32) { 4 }
     else if (u.k == K.tlong || u.k == K.tfloat || u.k == K.tptr) { 8 }
     else { -1 }
 };
@@ -4241,7 +4289,9 @@ def opassign_check(st: TcSt, node: OpAssign, tt: Type, vt: Type) -> TcRes {
             st = fail(st, "bigints support only '+', '-', '*', '/' and '%' with '='", node.line, node.col);
             tc_res(t_unk(), st)
         }
-    } else if (int_width(tt) != 0 || tt.k == K.tfloat) {
+    } else if ((tt.k == K.tf32 || tt.k == K.tfloat) && is_bits_op(op)) {
+        tc_res(t_unk(), fail(st, "'" + op + "=' needs an integer target, got " + tstr(tt), node.line, node.col))
+    } else if (int_width(tt) != 0 || tt.k == K.tfloat || tt.k == K.tf32) {
         st = expect_value(st, vt, tt, node.v, "'" + op + "=' value", node.line, node.col);
         tc_res(tt, st)
     } else if (tt.k == K.tunk || tt.k == K.tnone) {
@@ -4333,7 +4383,7 @@ def fmt_number(spec: str, a: long, b: long) -> long {
 
 def fmt_kind(t: Type) -> long {
     let u = unfold(t);
-    if (int_width(u) != 0 || u.k == K.tbigint) { 1 } else if (u.k == K.tfloat) { 2 } else { 0 }
+    if (int_width(u) != 0 || u.k == K.tbigint) { 1 } else if (u.k == K.tfloat || u.k == K.tf32) { 2 } else { 0 }
 };
 
 // What is wrong with the spec f for a value of kind `kind` (fmt_kind) and
@@ -4403,7 +4453,7 @@ def typeof_put(st: TcSt, node: Call) -> TcRes {
     st = r.st;
     let t = unfold(r.typ);
     if (t.k == K.tunk) { return tc_res(text, st); }
-    if (!(t.k in [K.tstr, K.tlong, K.tint, K.tbyte, K.tbool, K.tfloat, K.tbigint] || int_width(t) != 0 || is_num_kind(t) || is_unit(t) || enum_name(r.typ) != "")) {
+    if (!(t.k in [K.tstr, K.tlong, K.tint, K.tbyte, K.tbool, K.tf32, K.tfloat, K.tbigint] || int_width(t) != 0 || is_num_kind(t) || is_unit(t) || enum_name(r.typ) != "")) {
         let help = t.k == K.tarr || t.k == K.tarrfix ? "; join its parts first, as in 'join(parts, \"\\n\")'" : "";
         return tc_res(text, fail(st, "a quote takes a string, number, bool or enum case, got " + tstr(r.typ) + help, node.line, node.col));
     }
@@ -4519,7 +4569,8 @@ def os_call_names() -> [str] {
         "y_os_ioctl", "y_os_tty_read", "y_os_setsid",
         "y_os_audio_devs", "y_os_audio_open", "y_os_audio_write", "y_os_audio_close", "y_os_environ",
         "y_os_system_certs",
-        "y_os_gui_sym", "y_os_gui_call", "y_os_gui_wndproc", "y_os_lib_call", "y_os_lib_start", "y_os_map", "y_os_host_sym", "y_os_host_call"]
+        "y_os_gui_sym", "y_os_gui_call", "y_os_gui_wndproc", "y_os_lib_call", "y_os_lib_start", "y_os_map", "y_os_host_sym", "y_os_host_call",
+        "y_os_cpu_count"]
 };
 
 // When structurally equal receivers share a method name, prefer the
@@ -4563,8 +4614,9 @@ def overload_value(st: TcSt, node: Node, want: Type, names: [str]) -> TcRes {
     }
     let chosen_ft = lookup(st.bindings, found).typ as TFunc;
     let want_ft = want as TFunc;
-    if ((chosen_ft.eff & want_ft.eff) != want_ft.eff) {
-        facts.checked_add_promise(st.cu, found, want_ft.eff, id.line, id.col);
+    let required = parser.promise_expand(want_ft.eff);
+    if ((parser.promise_expand(chosen_ft.eff) & required) != required) {
+        facts.checked_add_promise(st.cu, found, required, id.line, id.col);
     };
     if tc_index { tci_note(node, want) }
     facts.checked_set_type(st.cu, node, want)
@@ -4596,7 +4648,7 @@ def overload_rank(call: Call, actual: [Type], ft: TFunc, sig: Dfl) -> long {
         if got.k == K.tnone {
             if want.k != K.tfunc { return -1 }
         } else if !teq(got, want) {
-            if !tcompat(got, want) && !(got.k == K.tlong && is_num_kind(want) && constant_fits(call.args[i], want)) {
+            if !converts(got, want, call.args[i]) {
                 return -1
             }
             cost += 65536
@@ -5000,6 +5052,7 @@ type BuiltinMember = { st: TcSt, name: str }
 def numeric_member(st: TcSt, op: str, t: Type) -> BuiltinMember {
     let prefix = "y_num_";
     if unsigned_word(t) { prefix = "y_num_u" }
+    else if t.k == K.tf32 { prefix = "y_num_e" }
     else if t.k == K.tfloat { prefix = "y_num_f" }
     else if t.k == K.tbigint { prefix = "y_bigint_" }
     let args: [Type] = [];
@@ -5067,6 +5120,12 @@ def typeof_numeric(st: TcSt, node: Call, original: Node, name: str, count: long)
         actual += t;
         result = type_numeric_result(result, t);
     };
+    if result.k == K.tfloat && actual.some(t => t.k == K.tf32) {
+        result = type_node({ k: K.tf32 });
+        for i in 0..count {
+            if actual[i].k == K.tfloat && !is_untyped_float_lit(node.args[i]) { result = actual[i]; break }
+        }
+    }
     for i in 0..count {
         let arg = node.args[i];
         let t = actual[i];
@@ -5084,6 +5143,20 @@ def typeof_numeric(st: TcSt, node: Call, original: Node, name: str, count: long)
     let member = numeric_member(st, name, result);
     overload_select(member.st, node, original, [member.name], actual)
 };
+
+// Shader dimensions are embedded in the descriptor. Fold only expressions
+// that can be discarded without skipping side effects.
+def gpu_size_arg(st: TcSt, arg: Node, what: str, limit: long) -> TcSt {
+    let r = typeof_expr(st, arg);
+    st = expect_value(r.st, r.typ, type_node({ k: K.tlong }), arg, what, arg.line, arg.col);
+    let size = integer_constant(arg, false);
+    if size == none || size! < 1 || size! > limit {
+        return fail(st, what + " must be a constant integer in 1.." + limit as str, arg.line, arg.col)
+    }
+    let lit: Node = { eid: arg.eid, k: K.num, v: size! as str, line: arg.line, col: arg.col };
+    lower_site(st, arg, lit);
+    st
+}
 
 // Fixed signatures share arity checks, ordered evaluation and type checking.
 // Most validate each argument immediately; split historically evaluates both first.
@@ -5949,6 +6022,67 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                     tc_res(type_node({ k: K.tlong }), st)
                 }
             }
+        } else if (name == "atomic_add" || name == "atomic_cas" || name == "atomic_min" || name == "atomic_max") {
+            let need = name == "atomic_cas" ? 4 : 3;
+            if (len(cargs) != need) {
+                st = fail(st, name + " takes " + need as str + " arguments", node.line, node.col);
+                return tc_res(type_node({ k: K.tlong }), st);
+            };
+            let ra = typeof_expr(st, cargs[0]);
+            st = ra.st;
+            let at = unfold(ra.typ);
+            let elem: Type = t_unk();
+            if (at.k == K.tarr || at.k == K.tarrfix) {
+                st = const_store_typed(st, cargs[0], ra.typ, node.line, node.col);
+                elem = unfold(arr_elem_of(at));
+                let ew = int_width(elem);
+                if (ew != 32 && ew != -32 && ew != 64 && ew != -64) {
+                    st = fail(st, name + " needs an array of i32, u32, long or u64, got " + tstr(at), node.line, node.col);
+                };
+            } else if (at.k != K.tunk) {
+                st = fail(st, name + " needs an array as its first argument, got " + tstr(at), node.line, node.col);
+            };
+            let ri = typeof_expr(st, cargs[1]);
+            st = expect_value(ri.st, ri.typ, type_node({ k: K.tlong }), cargs[1], name + " index", node.line, node.col);
+            for ai in 2..need {
+                let rv = typeof_expr(st, cargs[ai]);
+                st = elem.k != K.tunk ? expect_value(rv.st, rv.typ, elem, cargs[ai], name + " value", node.line, node.col) : rv.st;
+            };
+            tc_res(elem.k != K.tunk ? elem : type_node({ k: K.tlong }), st)
+        } else if (name == "sqrtf") {
+            if (len(cargs) != 1) {
+                st = fail(st, "sqrtf takes 1 argument (f32)", node.line, node.col);
+                return tc_res(type_node({ k: K.tf32 }), st);
+            };
+            let rx = typeof_expr(st, cargs[0]);
+            st = expect_value(rx.st, rx.typ, type_node({ k: K.tf32 }), cargs[0], "sqrtf argument", node.line, node.col);
+            tc_res(type_node({ k: K.tf32 }), st)
+        } else if (name in ["gpu_global_id", "gpu_global_id_y", "gpu_global_id_z", "gpu_local_id", "gpu_local_id_y", "gpu_group_id", "gpu_group_id_y", "gpu_group_size", "gpu_barrier"]) {
+            if len(cargs) != 0 { st = fail(st, name + " takes no arguments", node.line, node.col) }
+            tc_res(type_node({ k: name == "gpu_barrier" ? K.tvoid : K.tlong }), st)
+        } else if (name == "gpu_shared_f32" || name == "gpu_shared_i32" || name == "gpu_shared_u32") {
+            let et: Type = if (name == "gpu_shared_f32") { type_node({ k: K.tf32 }) }
+                else { type_node({ k: K.tint, w: 4, sg: name == "gpu_shared_i32", be: false }) };
+            if (len(cargs) != 1) { st = fail(st, name + " takes 1 constant integer size", node.line, node.col); }
+            else { st = gpu_size_arg(st, cargs[0], name + " size", 16384); };
+            tc_res(type_node({ k: K.tarr, of: et }), st)
+        } else if (name in ["gpu_kernel", "gpu_map_kernel", "gpu_filter_kernel", "gpu_reduce_kernel"]) {
+            if (len(cargs) < 1 || (name == "gpu_kernel" && len(cargs) != 1 && len(cargs) != 4) || (name != "gpu_kernel" && len(cargs) != 1)) {
+                st = fail(st, name + " expects a compute function (or fn, lx, ly, lz)", node.line, node.col);
+                return tc_res(type_node({ k: K.tstr }), st);
+            };
+            let rf = typeof_expr(st, cargs[0]);
+            st = rf.st;
+            let ft = unfold(rf.typ);
+            if (ft.k != K.tfunc && ft.k != K.tunk) {
+                st = fail(st, name + " requires a function, got " + tstr(ft), node.line, node.col);
+            };
+            if (name == "gpu_kernel" && len(cargs) == 4) {
+                for ai in 1..4 {
+                    st = gpu_size_arg(st, cargs[ai], "workgroup size", 0xffffffff);
+                };
+            };
+            tc_res(type_node({ k: K.tstr }), st)
         } else if (name == "ptr_from") {
             if (len(cargs) != 1) {
                 st = fail(st, "ptr_from takes exactly 1 argument (an integer)", node.line, node.col);
@@ -6797,7 +6931,7 @@ def typeof_if(st: TcSt, branch: If, want: Type) -> TcRes {
     let e = typeof_arm(t.st, branch.els, want);
     flow_end(mark);
     st = e.st;
-    if teq(t.typ, e.typ) {
+    if teq(t.typ, e.typ) && !(t.typ.k == K.tfloat && unfold(want).k == K.tf32) {
         // An arm of unknown type -- typically a self call, whose type is the
         // one being inferred -- takes the other's.
         return tc_res((t.typ.k == K.tunk && e.typ.k != K.tnone) || is_readonly(e.typ) ? e.typ : t.typ, st)
@@ -6884,7 +7018,7 @@ def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
         if op != "" {
             let ft = unfold(want) as TFunc;
             let t = ft.ret;
-            if (t.k == K.tlong || t.k == K.tbigint || t.k == K.tfloat || unsigned_word(t)) && nominal(t) == "" {
+            if (t.k == K.tlong || t.k == K.tbigint || t.k == K.tfloat || t.k == K.tf32 || unsigned_word(t)) && nominal(t) == "" {
                 let member = numeric_member(st, op, t);
                 return overload_value(member.st, node, want, [member.name])
             }
@@ -6895,10 +7029,12 @@ def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
             let got = lookup(st.bindings, name);
             if (got.kind == "func" && got.typ.k == K.tfunc) {
                 let gf = got.typ as TFunc;
-                if ((gf.eff & wf.eff) != wf.eff && teq_list(gf.args, wf.args, 0) && (teq(gf.ret, wf.ret) || wf.ret.k == K.tvoid)) {
+                let ge = parser.promise_expand(gf.eff);
+                let we = parser.promise_expand(wf.eff);
+                if ((ge & we) != we && teq_list(gf.args, wf.args, 0) && (teq(gf.ret, wf.ret) || wf.ret.k == K.tvoid)) {
                     st = check_visible(st, got, name, node.line, node.col);
-                    facts.checked_add_promise(st.cu, name, wf.eff, node.line, node.col);
-                    let promised: Type = type_node({ k: K.tfunc, args: gf.args, ret: gf.ret, eff: gf.eff | wf.eff });
+                    facts.checked_add_promise(st.cu, name, we, node.line, node.col);
+                    let promised: Type = type_node({ k: K.tfunc, args: gf.args, ret: gf.ret, eff: ge | we });
                     if (tc_index) { tci_note(node, promised); };
                     facts.checked_set_type(st.cu, node, promised);
                     return tc_res(promised, st);
@@ -6986,6 +7122,11 @@ def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
         let call = node as Call;
         let args: [Node] = call.args;
         let wo = unfold(want) as TOf;
+        if len(args) == 1 && wo.of.k == K.tf32 && is_untyped_float_lit(args[0]) {
+            let r = typeof_expr(st, args[0]);
+            args[0] = arm_as(r.st, args[0], wo.of);
+            return tc_res(want, r.st)
+        }
         let target: Type = type_node({ k: K.tnone });
         if (len(args) == 1 && args[0].k == K.rec) { target = lit_target(args[0] as RecLit, wo.of); };
         if (target.k == K.tnone) { typeof_expr(st, node) } else {
@@ -7745,4 +7886,4 @@ export { note_generic, generic_text, case_list, enum_name, enum_named, of_enum, 
     method_choices, Diag, FmtSpec, JsonSites, StrMethod, TcSt, arr_elem_of, arr_plus_kind,
     converter_exports, disp, err_at, json_infer, sm_mk, t_unk, teq_fields, teq_list, teq_ordered,
     type_node, typeof_block, typeof_call, typeof_conversion, typeof_decl, typeof_matchend, typeof_narrow,
-    typeof_rectest, typeof_sliceassign, typeof_special_node, TcRes };
+    typeof_rectest, typeof_sliceassign, typeof_special_node, num_is_f32, is_untyped_float_lit, numeric_operands, TcRes };

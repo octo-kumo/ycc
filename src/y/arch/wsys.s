@@ -2774,3 +2774,28 @@ yoep_fail:
     mov $-1, %rax
     jmp yoep_done
 ywn_y_os_exe_path_GetModuleFileNameW: .string "GetModuleFileNameW"
+
+#=== replace: y_os_cpu_count ===
+y_os_cpu_count:
+    push %rbp
+    mov %rsp, %rbp
+    sub $112, %rsp
+    and $-16, %rsp
+    lea yw_apis(%rip), %rcx
+    add $400, %rcx
+    lea ywn_y_os_cpu_count_GetSystemInfo(%rip), %r8
+    call y_w_api_k32
+    test %rax, %rax
+    jz yocc_w_one
+    lea 48(%rsp), %rcx
+    call *%rax
+    movl 80(%rsp), %eax
+    test %eax, %eax
+    jnz yocc_w_done
+yocc_w_one:
+    mov $1, %eax
+yocc_w_done:
+    mov %rbp, %rsp
+    pop %rbp
+    ret
+ywn_y_os_cpu_count_GetSystemInfo: .string "GetSystemInfo"

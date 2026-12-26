@@ -662,7 +662,7 @@ def path_from(s: Search, path: [Cert]) -> str {
 // time now (Unix seconds) with these trust anchors; else some(Error).
 def verify_chain_with(chain: [[byte]], host: str, now: long, anchors: [Cert]) -> Error? {
     if (len(chain) == 0) { return some({ message: "no certificate" }); };
-    let leafo: Cert? = match parse_cert(chain[0]) { { value: v } => some(v), { error: e } => none };
+    let leafo: Cert? = match parse_cert(chain[0]) { { value: v } => some(v), { error: _ } => none };
     if (leafo == none) { return some({ message: "malformed certificate" }); };
     let leaf = leafo!;
     if (!in_period(leaf, now)) { return some({ message: "certificate has expired or is not yet valid" }); };

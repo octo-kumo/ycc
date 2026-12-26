@@ -3,7 +3,19 @@
 #include "host.h"
 
 #ifndef _WIN32
+#include <sys/resource.h>
 #include <sys/wait.h>
+
+/* The generated type checker can use over 8 MiB for a legal 1000-level
+ * expression. Match cycc.exe's stack reserve, respecting the host hard limit. */
+__attribute__((constructor)) static void y_host_stack(void) {
+    const rlim_t size = 16 * 1024 * 1024;
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur < size) {
+        limit.rlim_cur = limit.rlim_max < size ? limit.rlim_max : size;
+        (void)setrlimit(RLIMIT_STACK, &limit);
+    }
+}
 #endif
 
 /* wait_pid(pid): the child's exit status (128 + signal when it was killed),
