@@ -275,6 +275,10 @@ def enc_err(at: long, msg: str) -> Encoded {
     { at: at, fix: [], err: msg, br: -1 }
 };
 
+// Encoded fixup lists are read-only. Most instructions have none.
+const no_fixups: [Fixup] = [];
+def enc_plain(at: long) -> Encoded { enc_ok(at, no_fixups) }
+
 def enc_ok(at: long, fx: [Fixup]) -> Encoded {
     { at: at, fix: fx, err: "", br: -1 }
 };
@@ -302,9 +306,9 @@ def enc_push(buf: [byte], at: long, o: Operand) -> Encoded {
     if (o.k == K.imm) {
         // 6A ib for a byte's worth, 68 id otherwise; either is sign-extended
         if (fits8(o.v)) {
-            enc_ok(put2(buf, at, 106, o.v & 255), [])
+            enc_plain(put2(buf, at, 106, o.v & 255))
         } else if (o.v >= -2147483648 && o.v <= 2147483647) {
-            enc_ok(put_le32(buf, put(buf, at, 104), o.v), [])
+            enc_plain(put_le32(buf, put(buf, at, 104), o.v))
         } else {
             enc_err(at, "push needs imm32")
         }
@@ -317,7 +321,7 @@ def enc_push(buf: [byte], at: long, o: Operand) -> Encoded {
     } else if (op_size(o) != 64) {
         enc_err(at, "push needs r64")
     } else {
-        enc_ok(put(buf, (put_rex(buf, at, rex(false, -1, -1, o.n))), 80 + (o.n % 8)), [])
+        enc_plain(put(buf, (put_rex(buf, at, rex(false, -1, -1, o.n))), 80 + (o.n % 8)))
     }
 };
 
@@ -327,14 +331,14 @@ def enc_pop(buf: [byte], at: long, o: Operand) -> Encoded {
     } else if (op_size(o) != 64) {
         enc_err(at, "pop needs r64")
     } else {
-        enc_ok(put(buf, (put_rex(buf, at, rex(false, -1, -1, o.n))), 88 + (o.n % 8)), [])
+        enc_plain(put(buf, (put_rex(buf, at, rex(false, -1, -1, o.n))), 88 + (o.n % 8)))
     }
 };
 
 def enc_mov(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     if (dst.k == K.reg && src.k == K.reg) {
         if (op_size(dst) == 64 && op_size(src) == 64) {
-            enc_ok(put2(buf, (put_rex(buf, at, rex(true, src.n, -1, dst.n))), 137, modrm(3, src.n, dst.n)), [])
+            enc_plain(put2(buf, (put_rex(buf, at, rex(true, src.n, -1, dst.n))), 137, modrm(3, src.n, dst.n)))
         } else {
             enc_err(at, "mov reg,reg size mix")
         }
@@ -343,14 +347,14 @@ def enc_mov(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
             if (src.v >= 0 && src.v <= 4294967295) {
                 // B8+r id: the 32-bit move zero-extends, so a value that fits
                 // unsigned in 32 bits costs five bytes rather than C7's seven
-                enc_ok(put_le32(buf, (put(buf, (put_rex(buf, at, rex(false, -1, -1, dst.n))), 184 + (dst.n % 8))), src.v), [])
+                enc_plain(put_le32(buf, (put(buf, (put_rex(buf, at, rex(false, -1, -1, dst.n))), 184 + (dst.n % 8))), src.v))
             } else if (src.v >= -2147483648 && src.v <= 2147483647) {
-                enc_ok(put_le32(buf, (put2(buf, (put_rex(buf, at, rex(true, -1, -1, dst.n))), 199, modrm(3, 0, dst.n))), src.v), [])
+                enc_plain(put_le32(buf, (put2(buf, (put_rex(buf, at, rex(true, -1, -1, dst.n))), 199, modrm(3, 0, dst.n))), src.v))
             } else {
-                enc_ok(put_le64(buf, (put(buf, (put_rex(buf, at, rex(true, -1, -1, dst.n))), 184 + (dst.n % 8))), src.v), [])
+                enc_plain(put_le64(buf, (put(buf, (put_rex(buf, at, rex(true, -1, -1, dst.n))), 184 + (dst.n % 8))), src.v))
             }
         } else if (op_size(dst) == 32) {
-            enc_ok(put_le32(buf, (put(buf, (put_rex(buf, at, rex(false, -1, -1, dst.n))), 184 + (dst.n % 8))), src.v), [])
+            enc_plain(put_le32(buf, (put(buf, (put_rex(buf, at, rex(false, -1, -1, dst.n))), 184 + (dst.n % 8))), src.v))
         } else {
             enc_err(at, "mov imm size")
         }
@@ -366,7 +370,7 @@ def enc_mov(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
         // mov %seg:disp32, r64: the segment prefix (0x64 %fs, 0x65 %gs -- the
         // operand's `n`), REX.W, 8B, a SIB with no base and no index (an
         // absolute disp32)
-        enc_ok(put_le32(buf, (put(buf, (put2(buf, (put(buf, (put(buf, at, 100 + src.n)), rex(true, dst.n, -1, -1))), 139, modrm(0, dst.n, 4))), 37)), src.disp), [])
+        enc_plain(put_le32(buf, (put(buf, (put2(buf, (put(buf, (put(buf, at, 100 + src.n)), rex(true, dst.n, -1, -1))), 139, modrm(0, dst.n, 4))), 37)), src.disp))
     } else if (dst.k == K.reg && src.k == K.mem) {
         if (op_size(dst) == 64) {
             let t = mem_tail(src, dst.n);
@@ -424,7 +428,7 @@ def enc_mem_result(buf: [byte], at: long, t: MemTail) -> Encoded {
     if (t.modrm < 0) {
         enc_err(at, "bad memory form")
     } else if (t.rip_lbl == "") {
-        enc_ok(at, [])
+        enc_plain(at)
     } else {
         enc_ok(put_le32(buf, at, 0), [fixup(at, "rip32", t.rip_lbl, "")])
     }
@@ -470,7 +474,7 @@ def enc_movb_imm(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
 
 def enc_movzbq(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     if (dst.k == K.reg && op_size(dst) == 64 && src.k == K.reg && op_size(src) == 8) {
-        enc_ok(put3(buf, (put_rex(buf, at, rex(true, dst.n, -1, src.n))), 15, 182, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put_rex(buf, at, rex(true, dst.n, -1, src.n))), 15, 182, modrm(3, dst.n, src.n)))
     } else if (dst.k == K.reg && op_size(dst) == 64 && src.k == K.mem) {
         // movzbq mem8 -> r64 (single-byte loads for string data)
         let t = mem_tail(src, dst.n);
@@ -495,7 +499,7 @@ def enc_ldx(buf: [byte], at: long, dst: Operand, src: Operand, w: bool, esc: boo
     } else if (src.k == K.reg) {
         let n = put_rex(buf, at, rex(w, dst.n, -1, src.n));
         if (esc) { n = put2(buf, n, 15, opc); } else { n = put(buf, n, opc); };
-        enc_ok(put(buf, n, modrm(3, dst.n, src.n)), [])
+        enc_plain(put(buf, n, modrm(3, dst.n, src.n)))
     } else {
         enc_err(at, "load-extend form")
     }
@@ -519,7 +523,7 @@ def enc_bswap(buf: [byte], at: long, r: Operand, w: bool) -> Encoded {
     if (r.k != K.reg) {
         enc_err(at, "bswap form")
     } else {
-        enc_ok(put2(buf, (put_rex(buf, at, rex(w, 0, -1, r.n))), 15, 200 + r.n % 8), [])
+        enc_plain(put2(buf, (put_rex(buf, at, rex(w, 0, -1, r.n))), 15, 200 + r.n % 8))
     }
 };
 
@@ -542,7 +546,7 @@ def enc_arith(buf: [byte], at: long, op: str, dst: Operand, src: Operand) -> Enc
         else if (op == "or") { base = 9; }
         else if (op == "cmp") { base = 57; }
         else if (op == "test") { base = 133; }
-        enc_ok(put2(buf, (put_rex(buf, at, rex(true, src.n, -1, dst.n))), base, modrm(3, src.n, dst.n)), [])
+        enc_plain(put2(buf, (put_rex(buf, at, rex(true, src.n, -1, dst.n))), base, modrm(3, src.n, dst.n)))
     } else if (op == "cmp" && dst.k == K.reg && op_size(dst) == 64 && src.k == K.mem) {
         // cmp mem, r64 (3B /r): a bounds check against the length in memory
         let t = mem_tail(src, dst.n);
@@ -554,7 +558,7 @@ def enc_arith(buf: [byte], at: long, op: str, dst: Operand, src: Operand) -> Enc
 
 def enc_test32(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     if (op_size(dst) == 32 && op_size(src) == 32) {
-        enc_ok(put2(buf, (put_rex(buf, at, rex(false, src.n, -1, dst.n))), 133, modrm(3, src.n, dst.n)), [])
+        enc_plain(put2(buf, (put_rex(buf, at, rex(false, src.n, -1, dst.n))), 133, modrm(3, src.n, dst.n)))
     } else {
         enc_err(at, "test32 form")
     }
@@ -562,7 +566,7 @@ def enc_test32(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
 
 def enc_xor32(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     if (dst.k == K.reg && op_size(dst) == 32 && src.k == K.reg && op_size(src) == 32) {
-        enc_ok(put2(buf, (put_rex(buf, at, rex(false, src.n, -1, dst.n))), 49, modrm(3, src.n, dst.n)), [])
+        enc_plain(put2(buf, (put_rex(buf, at, rex(false, src.n, -1, dst.n))), 49, modrm(3, src.n, dst.n)))
     } else {
         enc_err(at, "xor32 form")
     }
@@ -621,11 +625,11 @@ def enc_alu_imm_body(buf: [byte], at: long, op: str, dst: Operand, v: long) -> E
     let ext = alu_ext(op);
     let r = rex((op_size(dst) == 64), -1, -1, dst.n);
     if (fits8(v)) {
-        enc_ok(put(buf, (put2(buf, (put_rex(buf, at, r)), 131, modrm(3, ext, dst.n))), u8(v)), [])
+        enc_plain(put(buf, (put2(buf, (put_rex(buf, at, r)), 131, modrm(3, ext, dst.n))), u8(v)))
     } else if (v < -2147483648 || v > 2147483647) {
         enc_err(at, "an immediate does not fit in 32 bits")
     } else {
-        enc_ok(put_le32(buf, (put2(buf, (put_rex(buf, at, r)), 129, modrm(3, ext, dst.n))), v), [])
+        enc_plain(put_le32(buf, (put2(buf, (put_rex(buf, at, r)), 129, modrm(3, ext, dst.n))), v))
     }
 };
 
@@ -649,7 +653,7 @@ def enc_test_imm_body(buf: [byte], at: long, dst: Operand, v: long) -> Encoded {
         // a sign-extended imm32 and put_le32 would keep the low four bytes.
         enc_err(at, "an immediate does not fit in 32 bits")
     } else {
-        enc_ok(put_le32(buf, (put2(buf, (put_rex(buf, at, r)), 247, modrm(3, 0, dst.n))), v), [])
+        enc_plain(put_le32(buf, (put2(buf, (put_rex(buf, at, r)), 247, modrm(3, 0, dst.n))), v))
     }
 };
 
@@ -665,7 +669,7 @@ def enc_shift(buf: [byte], at: long, mn: str, dst: Operand, cnt: Operand) -> Enc
         enc_err(at, mn + " dst")
     } else if (cnt.k == K.reg) {
         if (cnt.n == 1 && op_size(cnt) == 8) {
-            enc_ok(put2(buf, (put_rex(buf, at, rex(true, -1, -1, dst.n))), 211, modrm(3, ext, dst.n)), [])
+            enc_plain(put2(buf, (put_rex(buf, at, rex(true, -1, -1, dst.n))), 211, modrm(3, ext, dst.n)))
         } else {
             enc_err(at, mn + " count register is %cl")
         }
@@ -673,7 +677,7 @@ def enc_shift(buf: [byte], at: long, mn: str, dst: Operand, cnt: Operand) -> Enc
         if (cnt.v < 0 || cnt.v > 63) {
             enc_err(at, mn + " count range")
         } else {
-            enc_ok(put(buf, (put2(buf, (put_rex(buf, at, rex(true, -1, -1, dst.n))), 193, modrm(3, ext, dst.n))), u8(cnt.v)), [])
+            enc_plain(put(buf, (put2(buf, (put_rex(buf, at, rex(true, -1, -1, dst.n))), 193, modrm(3, ext, dst.n))), u8(cnt.v)))
         }
     } else {
         enc_err(at, mn + " count")
@@ -698,7 +702,7 @@ def enc_sse_arith(buf: [byte], at: long, mn: str, dst: Operand, src: Operand) ->
     if (dst.k != K.reg || op_size(dst) != 128) {
         enc_err(at, "sse dst")
     } else if (src.k == K.reg) {
-        enc_ok(put3(buf, (put_rex(buf, (put(buf, at, 242)), rex(false, dst.n, -1, src.n))), 15, sse_op(mn), modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put_rex(buf, (put(buf, at, 242)), rex(false, dst.n, -1, src.n))), 15, sse_op(mn), modrm(3, dst.n, src.n)))
     } else if (src.k == K.mem) {
         let t = mem_tail(src, dst.n);
         enc_mem_result(buf, mem_tail_put(buf, put(buf, (put2(buf, (put_rex(buf, put(buf, at, 242), rex_rm(false, dst.n, src))), 15, sse_op(mn))), t.modrm), t), t)
@@ -712,7 +716,7 @@ def enc_sse_arith(buf: [byte], at: long, mn: str, dst: Operand, src: Operand) ->
 def enc_movsd(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     if (dst.k == K.reg && op_size(dst) == 128) {
         if (src.k == K.reg && op_size(src) == 128) {
-            enc_ok(put3(buf, (put_rex(buf, (put(buf, at, 242)), rex(false, dst.n, -1, src.n))), 15, 16, modrm(3, dst.n, src.n)), [])
+            enc_plain(put3(buf, (put_rex(buf, (put(buf, at, 242)), rex(false, dst.n, -1, src.n))), 15, 16, modrm(3, dst.n, src.n)))
         } else if (src.k == K.mem) {
             let t = mem_tail(src, dst.n);
             enc_mem_result(buf, mem_tail_put(buf, put(buf, (put2(buf, (put_rex(buf, put(buf, at, 242), rex_rm(false, dst.n, src))), 15, 16)), t.modrm), t), t)
@@ -735,7 +739,7 @@ def enc_ucomisd(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     if (dst.k != K.reg || op_size(dst) != 128) {
         enc_err(at, "ucomisd dst")
     } else if (src.k == K.reg) {
-        enc_ok(put3(buf, (put_rex(buf, (put(buf, at, 102)), rex(false, dst.n, -1, src.n))), 15, 46, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put_rex(buf, (put(buf, at, 102)), rex(false, dst.n, -1, src.n))), 15, 46, modrm(3, dst.n, src.n)))
     } else if (src.k == K.mem) {
         let t = mem_tail(src, dst.n);
         enc_mem_result(buf, mem_tail_put(buf, put(buf, (put2(buf, (put_rex(buf, put(buf, at, 102), rex_rm(false, dst.n, src))), 15, 46)), t.modrm), t), t)
@@ -759,7 +763,7 @@ def enc_ss_rr(buf: [byte], at: long, pfx: long, w: bool, opc: long, dst: Operand
     } else {
         let n = put(buf, at, pfx);
         n = put_rex(buf, n, rex(w, dst.n, -1, src.n));
-        enc_ok(put3(buf, n, 15, opc, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, n, 15, opc, modrm(3, dst.n, src.n)))
     }
 };
 
@@ -768,7 +772,7 @@ def enc_ucomiss(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
         enc_err(at, "ucomiss form")
     } else {
         let n = put_rex(buf, at, rex(false, dst.n, -1, src.n));
-        enc_ok(put3(buf, n, 15, 46, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, n, 15, 46, modrm(3, dst.n, src.n)))
     }
 };
 
@@ -779,7 +783,7 @@ def enc_sqrtsd(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     } else if (src.k != K.reg) {
         enc_err(at, "sqrtsd src")
     } else {
-        enc_ok(put3(buf, (put_rex(buf, (put(buf, at, 242)), rex(false, dst.n, -1, src.n))), 15, 81, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put_rex(buf, (put(buf, at, 242)), rex(false, dst.n, -1, src.n))), 15, 81, modrm(3, dst.n, src.n)))
     }
 };
 
@@ -789,7 +793,7 @@ def enc_cvtsi2sd(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     } else if (src.k != K.reg) {
         enc_err(at, "cvtsi2sd src")
     } else {
-        enc_ok(put3(buf, (put(buf, (put(buf, at, 242)), rex(true, dst.n, -1, src.n))), 15, 42, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put(buf, (put(buf, at, 242)), rex(true, dst.n, -1, src.n))), 15, 42, modrm(3, dst.n, src.n)))
     }
 };
 
@@ -801,7 +805,7 @@ def enc_cvttsd2si(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded 
     } else if (src.k != K.reg) {
         enc_err(at, "cvttsd2si src")
     } else {
-        enc_ok(put3(buf, (put(buf, (put(buf, at, 242)), rex(true, dst.n, -1, src.n))), 15, 44, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put(buf, (put(buf, at, 242)), rex(true, dst.n, -1, src.n))), 15, 44, modrm(3, dst.n, src.n)))
     }
 };
 
@@ -813,10 +817,10 @@ def enc_movq(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     } else if (src.k != K.reg) {
         enc_err(at, "movq src")
     } else if (op_size(dst) == 128 && op_size(src) == 128) {
-        enc_ok(put3(buf, (put_rex(buf, (put(buf, at, 243)), rex(false, dst.n, -1, src.n))), 15, 126, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put_rex(buf, (put(buf, at, 243)), rex(false, dst.n, -1, src.n))), 15, 126, modrm(3, dst.n, src.n)))
     } else if (op_size(dst) == 128) {
         // into an xmm: the xmm is the reg field, the gpr the rm field
-        enc_ok(put3(buf, (put(buf, (put(buf, at, 102)), rex(true, dst.n, -1, src.n))), 15, 110, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put(buf, (put(buf, at, 102)), rex(true, dst.n, -1, src.n))), 15, 110, modrm(3, dst.n, src.n)))
     } else if (op_size(src) != 128) {
         // Neither side is an xmm, so this is not a float move at all. Taking
         // it as one would quietly read an SSE register and write a GPR (or the
@@ -825,13 +829,13 @@ def enc_movq(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
         enc_err(at, "movq needs an xmm register")
     } else {
         // out of an xmm: 66 REX.W 0F 7E /r is reg=xmm, rm=r/m64
-        enc_ok(put3(buf, (put(buf, (put(buf, at, 102)), rex(true, src.n, -1, dst.n))), 15, 126, modrm(3, src.n, dst.n)), [])
+        enc_plain(put3(buf, (put(buf, (put(buf, at, 102)), rex(true, src.n, -1, dst.n))), 15, 126, modrm(3, src.n, dst.n)))
     }
 };
 
 def enc_imul(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     if (dst.k == K.reg && op_size(dst) == 64 && src.k == K.reg && op_size(src) == 64) {
-        enc_ok(put3(buf, (put_rex(buf, at, rex(true, dst.n, -1, src.n))), 15, 175, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put_rex(buf, at, rex(true, dst.n, -1, src.n))), 15, 175, modrm(3, dst.n, src.n)))
     } else {
         enc_err(at, "imul form")
     }
@@ -842,7 +846,7 @@ def enc_imul(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
 // below it, a word of the start map at a time.
 def enc_bsr(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
     if (dst.k == K.reg && op_size(dst) == 64 && src.k == K.reg && op_size(src) == 64) {
-        enc_ok(put3(buf, (put_rex(buf, at, rex(true, dst.n, -1, src.n))), 15, 189, modrm(3, dst.n, src.n)), [])
+        enc_plain(put3(buf, (put_rex(buf, at, rex(true, dst.n, -1, src.n))), 15, 189, modrm(3, dst.n, src.n)))
     } else {
         enc_err(at, "bsr form")
     }
@@ -863,7 +867,7 @@ def enc_unary(buf: [byte], at: long, op: str, o: Operand) -> Encoded {
         else if (op == "not") { ext = 2; }
         else if (op == "dec") { ext = 1; opc = 255; }
         else if (op == "inc") { ext = 0; opc = 255; }
-        enc_ok(put2(buf, (put_rex(buf, at, rex(true, -1, -1, o.n))), opc, modrm(3, ext, o.n)), [])
+        enc_plain(put2(buf, (put_rex(buf, at, rex(true, -1, -1, o.n))), opc, modrm(3, ext, o.n)))
     }
 };
 
@@ -882,7 +886,7 @@ def enc_unary_mem(buf: [byte], at: long, op: str, o: Operand) -> Encoded {
 
 def enc_jmp(buf: [byte], at: long, o: Operand, lng: bool) -> Encoded {
     if (o.k == K.ind) {
-        enc_ok(put2(buf, (put_rex(buf, at, rex(false, 0, -1, o.n))), 255, modrm(3, 4, o.n)), [])
+        enc_plain(put2(buf, (put_rex(buf, at, rex(false, 0, -1, o.n))), 255, modrm(3, 4, o.n)))
     } else if (o.k != K.lbl) {
         enc_err(at, "jmp target")
     } else if (lng) {
@@ -895,7 +899,7 @@ def enc_jmp(buf: [byte], at: long, o: Operand, lng: bool) -> Encoded {
 def enc_call(buf: [byte], at: long, o: Operand) -> Encoded {
     if (o.k == K.ind) {
         // call *%reg — FF /2, used for closure code pointers.
-        enc_ok(put2(buf, (put_rex(buf, at, rex(false, 0, -1, o.n))), 255, modrm(3, 2, o.n)), [])
+        enc_plain(put2(buf, (put_rex(buf, at, rex(false, 0, -1, o.n))), 255, modrm(3, 2, o.n)))
     } else if (o.k != K.lbl) {
         enc_err(at, "call target")
     } else {
@@ -918,7 +922,7 @@ def enc_setcc(buf: [byte], at: long, code: long, o: Operand) -> Encoded {
     if (o.k != K.reg || op_size(o) != 8) {
         enc_err(at, "setcc form")
     } else {
-        enc_ok(put3(buf, (put_rex(buf, at, rex(false, -1, -1, o.n))), 15, code, modrm(3, 0, o.n)), [])
+        enc_plain(put3(buf, (put_rex(buf, at, rex(false, -1, -1, o.n))), 15, code, modrm(3, 0, o.n)))
     }
 };
 
@@ -1013,8 +1017,8 @@ def enc_dispatch_cmpb(buf: [byte], at: long, mn: str, ops: [Operand], lng: bool)
 
 def enc_dispatch_ret(buf: [byte], at: long, mn: str, ops: [Operand], lng: bool) -> Encoded {
     if (len(ops) == 1 && ops[0].k == K.imm) {
-        enc_ok(put3(buf, at, 194, ops[0].v & 255, (ops[0].v >> 8) & 255), [])
-    } else { enc_ok(put(buf, at, 195), []) }
+        enc_plain(put3(buf, at, 194, ops[0].v & 255, (ops[0].v >> 8) & 255))
+    } else { enc_plain(put(buf, at, 195)) }
 };
 import encshapes from "./encoder_shapes.y";
 // ── the kernel's own instructions ───────────────────────────────────────
@@ -1024,9 +1028,9 @@ def enc_outb(buf: [byte], at: long, src: Operand, port: Operand) -> Encoded {
     if (src.k != K.reg || op_size(src) != 8 || src.n != 0) {
         enc_err(at, "outb needs %al as its source")
     } else if (port.k == K.reg && op_size(port) == 16 && port.n == 2) {
-        enc_ok(put(buf, at, 238), [])
+        enc_plain(put(buf, at, 238))
     } else if (port.k == K.imm && port.v >= 0 && port.v <= 255) {
-        enc_ok(put(buf, (put(buf, at, 230)), port.v), [])
+        enc_plain(put(buf, (put(buf, at, 230)), port.v))
     } else {
         enc_err(at, "outb port is $imm8 or %dx")
     }
@@ -1037,9 +1041,9 @@ def enc_inb(buf: [byte], at: long, port: Operand, dst: Operand) -> Encoded {
     if (dst.k != K.reg || op_size(dst) != 8 || dst.n != 0) {
         enc_err(at, "inb needs %al as its destination")
     } else if (port.k == K.reg && op_size(port) == 16 && port.n == 2) {
-        enc_ok(put(buf, at, 236), [])
+        enc_plain(put(buf, at, 236))
     } else if (port.k == K.imm && port.v >= 0 && port.v <= 255) {
-        enc_ok(put(buf, (put(buf, at, 228)), port.v), [])
+        enc_plain(put(buf, (put(buf, at, 228)), port.v))
     } else {
         enc_err(at, "inb port is $imm8 or %dx")
     }

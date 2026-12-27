@@ -8,7 +8,7 @@ let lbl_next = 0;
 def lbl_reindex(cap: long) -> void {
     let m = asm.labmap_new(cap);
     lbl_names.foreach((e, i) => {
-        m = (asm.labmap_put(m, e, 1, i)).map;
+        asm.labmap_put(m, e, 1, i);
     });
     lbl_ix = m
 };
@@ -20,7 +20,7 @@ def lbl_new(name: str) -> long {
     if (g.sec >= 0) {
         g.off
     } else {
-        lbl_ix = (asm.labmap_put(lbl_ix, name, 1, lbl_next)).map;
+        asm.labmap_put(lbl_ix, name, 1, lbl_next);
         let id = lbl_next;
         lbl_names += name;
         lbl_next++;

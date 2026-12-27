@@ -5,9 +5,21 @@ on:
     branches: [master]
     paths:
       - "docs/book/**"
+      - "docs/compiler/examples/*.y"
       - "docs/src/**"
       - "docs/web/**"
       - "src/tools/bookgen.y"
+      - "src/tools/book_api.y"
+      - "src/c/**"
+      - "src/y/**"
+      - "src/web/**"
+      - "bootstrap/**"
+      - "tools/bootstrap/**"
+      - "tools/web-release.py"
+      - "tools/check-book.sh"
+      - "tools/check-book-site.mjs"
+      - "examples/**"
+      - "Makefile"
       - "VERSION"
       - ".github/workflows/pages.yml"
   workflow_run:
@@ -32,52 +44,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Install runtime dependencies (Boehm GC)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libgc-dev
 
-      - name: Download latest released ycc (with bootstrap fallback)
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # API listings are read from this checkout. Test the examples against
+      # those exact interfaces, not an older release's bundled library.
+      - name: Build matching compiler, verify examples and generate site
         run: |
-          set -euo pipefail
-          mkdir -p _check
-          URL=$(gh release view --repo "${{ github.repository }}" --json assets \
-            --jq '.assets[] | select(.name == "ycc") | .url' 2>/dev/null || true)
-          if [ -n "$URL" ]; then
-            echo "Downloading latest released ycc..."
-            curl -fSL -H "Authorization: Bearer $GH_TOKEN" "$URL" -o _check/ycc
-            chmod +x _check/ycc
-            ./_check/ycc --version || true
-          else
-            echo "No release asset found; bootstrapping ycc from source..."
-            make && make ycc
-            cp ./ycc _check/ycc
-          fi
-
-      - name: Compile bookgen.y with ycc
-        run: |
-          ./_check/ycc --gc=auto -o _check/bookgen src/tools/bookgen.y
-
-      - name: Extract and verify all runnable Handbook examples
-        run: |
-          ./_check/bookgen --extract-examples _check/book-examples
-          fail=0
-          count=0
-          for f in _check/book-examples/*.y; do
-            count=$((count + 1))
-            if ! ./_check/ycc run "$f" >/dev/null; then
-              echo "::error file=$f::Runnable handbook example failed"
-              fail=$((fail + 1))
-            fi
-          done
-          echo "Verified $count runnable handbook examples ($fail failures)"
-          test "$fail" -eq 0
-
-      - name: Build unified Handbook + Reference site
-        run: |
-          ./_check/bookgen --out docs/build/site --tex docs/build/handbook.tex
+          make book-check book-web
           touch docs/build/site/.nojekyll
 
       - name: Setup Pages

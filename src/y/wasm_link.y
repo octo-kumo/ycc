@@ -681,7 +681,7 @@ def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool)
     };
     let lm = asm.labmap_new(len(labels) * 2 + 16);
     for i in 0..len(labels) {
-        lm = asm.labmap_put(lm, labels[i].name, 0, i).map;
+        asm.labmap_put(lm, labels[i].name, 0, i);
     };
     let lmap = lm;
     // entry-forcing labels: call targets, address-taken code, _start
@@ -701,13 +701,13 @@ def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool)
                         // address-taken label (lea/.quad, below) and _start.
                         // A branch target is not an entry: it stays a case
                         // inside its chunk.
-                        if (it.mn == "call") { emap = asm.labmap_put(emap, op.name, 0, 1).map; };
+                        if (it.mn == "call") { asm.labmap_put(emap, op.name, 0, 1); };
                     };
                 } else if (op.k == K.mem && op.rip) {
                     let li = asm.labmap_get(lmap, op.lbl);
                     if (li.sec >= 0 && labels[li.off].code) {
                         if (it.mn == "lea") {
-                            emap = asm.labmap_put(emap, op.lbl, 0, 1).map;
+                            asm.labmap_put(emap, op.lbl, 0, 1);
                         } else if (labels[li.off].data_end) {
                             let lm2 = labels[li.off];
                             labels[li.off] = { ...lm2, code: false };
@@ -745,7 +745,7 @@ def wasm_assemble(parts: [LinkPart], debug: bool, stack_hi: long, checked: bool)
         for k in 0..len(d.fix) {
             let li = asm.labmap_get(lmap, d.fix[k].lbl);
             if (li.sec >= 0 && labels[li.off].code) {
-                emap = asm.labmap_put(emap, d.fix[k].lbl, 0, 1).map;
+                asm.labmap_put(emap, d.fix[k].lbl, 0, 1);
             };
         };
     };
@@ -1013,7 +1013,7 @@ def wl_probe_one(mn: str, ops: [Operand], where: str) -> str {
     ];
     let lm = asm.labmap_new(16);
     for i in 0..len(labels) {
-        lm = asm.labmap_put(lm, labels[i].name, 0, i).map;
+        asm.labmap_put(lm, labels[i].name, 0, i);
     };
     let items: [WItem] = [wl_probe_fi(mn, ops, where)];
     let cases: [long] = [0];

@@ -46,7 +46,7 @@ exit(main(argv()))
 
 - `args.parser("app","summary",[{long:"out",short:"o",kind:args.STR,help:"file"}],"INPUT")` → `Parser`. Also BOOL, NUM. `p.parse(argv())` skips program and returns `Result<args.Parsed, args.Error>` (with `.help: str?` for `--help`). Methods: `a.has("out")`, `a.get_str("out","-")`, `a.get_long("n",1)`.
 - `env.get(name)` → `str?`, `env.cwd()` → `Result<str, io.Error>`, `env.chdir(p)` → `io.Error?`. Slash paths via `path.dirname(p)`, `basename`, `stem`, `extension` (no dot), `join(a,b)` (absolute b replaces a).
-- `process.command(program,["arg"])` keeps arguments separate. Reserve `process.shell(script)` for trusted scripts. `cmd.run()` → `Result<process.Status, io.Error>` (`code`/`signal`, including nonzero exit). `process.succeeded(result)` checks zero exit. `cmd.capture(b"",limit)` → `Result<process.Capture, process.Error>`.
+- `process.command(program,["arg"])` keeps arguments separate. Reserve `process.shell(script)` for trusted scripts. `cmd.run()` → `Result<process.Status, io.Error>` (`code`/`signal`, including nonzero exit). `process.succeeded(result)` checks zero exit. `cmd.capture(b"",limit)` → `Result<process.Output, process.Error>`.
 
 ## Tests
 

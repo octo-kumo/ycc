@@ -6,9 +6,9 @@
 
 \begin{abstract}
 This document is the language definition of \textsf{Y}, a small
-statically-checked systems language that compiles directly to static
-x86-64 executables --- Linux ELF by default, a Windows PE, a freestanding
-kernel image, or a WebAssembly module for the web --- on request. It records the complete surface language, its type
+statically checked systems language. It targets Linux ELF (x86-64 or
+AArch64), Windows PE, a freestanding kernel image and WebAssembly.
+It records the surface language, its type
 system, and its evaluation semantics --- with particular precision for the
 mutating array operators (\ic{+=}, \ic{*=}), the
 increment/decrement and compound-assignment families, and their

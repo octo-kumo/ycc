@@ -9,7 +9,7 @@ disable-model-invocation: true
 Read only the reference you need. Packed `ycc` includes std. Each Y block runs independently.
 
 - [Types and functions](references/types.md) — records, extensions, overloads, generic constraints, methods, match, enums, conversions, Result, defer
-- [Sequences and text](references/sequences.md) — arrays, maps, strings, formatting, utf8, regex
+- [Sequences and text](references/sequences.md) — arrays, maps, sets, strings, formatting, utf8, regex
 - [Data and algorithms](references/data.md) — json, sort, collections, algo, math, random, bigint, struct, zlib
 - [CLI and I/O](references/io.md) — args, env, path, fs, io, process, test
 - [Networking](references/network.md) — url, http, net, tls, crypto
@@ -35,6 +35,10 @@ for w, n in counts { println(w, " ", n) }
 - Repeat `def` with distinct parameter types for overloads. Use `type User = { id: long } extends Named, Tracked;` to combine record fields. Use `T: Named` when a generic needs those fields and should accept extra ones. A callback such as `numbers.map(identity)` can infer generic arguments from the element type.
 - Arrays, records and maps alias. `xs += x` mutates, `xs + x` copies. `{name: "Y"}` is a record, `{"name": "Y"}` a map. Map reads `m[k]` yield options.
 - `print(a, b)` concatenates values on stdout. `eprint(a, b)` uses stderr. `println` and `eprintln` append one LF, even with zero arguments. `readline()` → `str?`, `argv()[0]` is the program. Put each `import std.fs;` on its own line, then call `fs.read_text(...)`. Use `//`, `/* ... */`, `/** hover docs */`. Avoid reserved `y_` names. A program may name its own function after a builtin (`clamp`, `len`): modules it imports keep the builtin unless they import that function.
+
+## Handbook (optional)
+
+In a compiler checkout, `docs/book/SUMMARY.md` orders the lessons and `docs/book/12-targets-and-stdlib.md` links every public module. `make book-check` verifies tagged examples. `make book-web` builds a searchable site and a single offline HTML book with a matching compiler. Its Examples view includes the linked project sources as well as standalone lessons. These are optional; a packed `ycc` is enough to use this skill and its references.
 
 ## Verify
 

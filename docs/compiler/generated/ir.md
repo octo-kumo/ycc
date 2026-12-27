@@ -197,3 +197,17 @@ print names while the packed stream stays numeric.
 | 143 | `F_UD2` | `ud2` |  | `` |  | fb | -1 |
 | 144 | `F_ENDBR64` | `endbr64` |  | `` |  | fn | 0 |
 | 145 | `F_JO_L` | `jo` | `LBL` | `l` | n | fu | 0 |
+| 146 | `F_ADDSS_R_R` | `addss` | `REG`, `REG` | `wwww` | r,rw | fn | 0 |
+| 147 | `F_SUBSS_R_R` | `subss` | `REG`, `REG` | `wwww` | r,rw | fn | 0 |
+| 148 | `F_MULSS_R_R` | `mulss` | `REG`, `REG` | `wwww` | r,rw | fn | 0 |
+| 149 | `F_DIVSS_R_R` | `divss` | `REG`, `REG` | `wwww` | r,rw | fn | 0 |
+| 150 | `F_SQRTSS_R_R` | `sqrtss` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 151 | `F_UCOMISS_R_R` | `ucomiss` | `REG`, `REG` | `wwww` | r,r | fs | 0 |
+| 152 | `F_CVTSI2SS_R_R` | `cvtsi2ss` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 153 | `F_CVTTSS2SI_R_R` | `cvttss2si` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 154 | `F_CVTSS2SD_R_R` | `cvtss2sd` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 155 | `F_CVTSD2SS_R_R` | `cvtsd2ss` | `REG`, `REG` | `wwww` | r,w | fn | 0 |
+| 156 | `F_LOCK_XADD_R_0` | `lock_xadd` | `REG`, `MEM0` | `wwwwwwl` | rw,rw | fs | 0 |
+| 157 | `F_LOCK_XADDL_R_0` | `lock_xaddl` | `REG`, `MEM0` | `wwwwwwl` | rw,rw | fs | 0 |
+| 158 | `F_LOCK_CMPXCHG_R_0` | `lock_cmpxchg` | `REG`, `MEM0` | `wwwwwwl` | r,rw | fs | 1 |
+| 159 | `F_LOCK_CMPXCHGL_R_0` | `lock_cmpxchgl` | `REG`, `MEM0` | `wwwwwwl` | r,rw | fs | 1 |

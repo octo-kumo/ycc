@@ -1,51 +1,98 @@
 # Getting Started
 
-This book introduces Y from the basics: values, control flow, arrays, records, functions, error handling, checked lifetimes, and targets.
+You can write a complete Y program in one line. Save the next line as `hello.y`, or use Run in the web edition. There is no special `main` function to find: the program starts at the top of the file.
 
-## What Y is
-
-Y is a small, statically checked systems language. Its compiler, `ycc`, is written in Y and compiles directly to static Linux (x86-64 and AArch64) ELF executables, Windows PE32+ binaries (`--target=win`), freestanding kernel images (`--target=kernel`), or WebAssembly modules (`--target=web`) without a C compiler, assembler, or linker.
-
-## Building ycc locally
-
-On Linux x86-64 with GCC and `libgc.so.1` installed, build the compiler from the repository root:
-
-```console
-$ make          # GCC builds ./cycc from bootstrap/ycc.c
-$ make ycc      # cycc builds ./ycc and verifies byte-identical self-compile
-```
-
-A built `ycc` binary carries the standard library and runtime precompiled inside itself, so it can be copied anywhere.
-
-## First program
-
-Top-level statements run directly, with no `main` function required. Edit the example below and click Run:
+## Say hello
 
 ```y,runnable
-println("hello, world");
-let year = 2026;
-println("ycc", year);
+println("hello, world")
 ```
 
-From a terminal, `./ycc run hello.y` compiles and executes the file in one step. Pass `-o hello` to write a standalone executable:
-
-```console
-$ ./ycc hello.y -o hello && ./hello
+```output
 hello, world
 ```
 
-## Projects with y.toml
+The quotation marks delimit the text. They are not part of the output. The parentheses tell Y to call `println` with that text. After writing it, `println` starts a new line.
 
-Multi-file projects use a `y.toml` manifest. Running `ycc build` caches compiled objects and dependencies, and `ycc build --target=web` produces a deployable web site:
+Change the greeting and run it again. If you leave off the closing quote, the compiler cannot tell where the text ends. Put the quote back before continuing.
 
-```toml
-[package]
-name = "app"
-lib = "src/lib.y"
+## Get a compiler
 
-[bin]
-app = "src/main.y"
+If you have the packed `ycc` executable for your system, put it on your search path. Check the version before starting. The compiler carries the standard library; you do not have to install each module.
 
-[dependencies]
-json = { path = "../json" }
+```sh
+ycc --version
+ycc --help
 ```
+
+To build instead, start in the repository root on Linux with GNU Make, GCC and the Boehm collector (`libgc.so.1`). The first build uses the checked-in C seed. Later in the book we will see how Y compiles itself.
+
+```sh
+make ycc
+./ycc --version
+```
+
+The examples below use `ycc`. If you are using the checkout, substitute `./ycc` when in the repository root, or the absolute path to that file from elsewhere.
+
+## Check before running
+
+```sh
+ycc check hello.y
+```
+
+A successful check need not print anything. It reads the program and checks it without executing the print call. To see a diagnostic, temporarily change `println` to `printlnn`. Read the first reported position and the name the compiler could not resolve. Undo the edit. For a guided look at this error and others, see [Read and Repair a Diagnostic](diagnostics.md).
+
+## Run once
+
+```console
+$ ycc run hello.y
+hello, world
+```
+
+Here `$` is the shell prompt. Type only what follows it. The second line is your program's output.
+
+## Keep the executable
+
+```sh
+ycc hello.y -o hello
+./hello
+```
+
+The first command writes an executable. Only the second runs it. Change the source and run `./hello` again: you still have the old greeting until you compile again. Use `run` for short experiments and `-o` when somebody else will run the result.
+
+## Control line breaks
+
+```y,runnable
+print("one")
+print("two")
+println()
+println("three")
+```
+
+```output
+onetwo
+three
+```
+
+The first line is `onetwo`, with no space. The empty call ends that line. The next call writes `three` on its own line.
+
+## Separate the pieces yourself
+
+```y,runnable
+println("room", " ", 7)
+```
+
+```output
+room 7
+```
+
+The arguments are written in order. The space comes from the middle argument, not from the commas. Use `eprint` and `eprintln` for diagnostics on the separate standard error stream. That leaves standard output available for another program to consume.
+
+## Follow a path through the book
+
+- New to Y? Start with [values](02-values-and-types.md). Each runnable block is a fresh program. Predict its output before running it.
+- Building a project? Visit [modules and packages](08-modules-and-packages.md) and the [standard library directory](12-targets-and-stdlib.md).
+- Looking for practice? Print [ticket totals](practice-tickets.md), build a [reading list](practice-reading-list.md), then validate a [score sheet](practice-scores.md). Each exercise starts with fixed input and includes a worked solution.
+- Curious about implementation? Take the [compiler walkthrough](compiler-front-end.md) with a working checkout. Use the Language Reference for the full grammar and operator tables.
+
+Some examples need a terminal, a second file or a device. Their introductions describe how to run them locally. You do not need those facilities to work through the basics.

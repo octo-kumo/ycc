@@ -1,0 +1,247 @@
+# std.ui — Build a window
+
+Describe what the window should contain **this frame**. Your variables hold the data that survives. The library manages short-lived visual state such as hover, focus and scrolling. Run the window examples locally on a graphical desktop. The tests at the end use a headless window. The full web and PDF editions show the frame each window program draws without user input. A screenshot checks the layout; it does not prove that a click works.
+
+For more practice, [size and arrange elements](ui-layout.md) and then handle [input and feedback](ui-events.md). For the exact signature of a control or style, search the public API at the end of this chapter.
+
+## Open a window
+
+```y,ui alt="A window headed Shopping list."
+import std.ui;
+ui.window("Notes", 360, 90)
+while ui.frame() {
+    ui.title("Shopping list")
+}
+```
+
+`window` sets the title and the initial width and height in logical pixels. Without it, `frame` opens a default window. We will set small sizes explicitly so that you can compare the results. Each successful `frame` begins another description of the contents. Close the window to finish. For a snapshot instead, save this as `notes.y` and run `UI_SHOT=notes.png ycc run notes.y` in a fresh directory on Linux. This selects a headless window and saves a single frame before exiting. The loop can sleep when idle; you do not need your own busy wait.
+
+## Respond to a button
+
+```y,ui alt="Count: 0 above an Add button."
+import std.ui;
+ui.window("Counter", 320, 141)
+let count = 0
+while ui.frame() {
+    ui.title(f"Count: {count}")
+    if ui.button("Add").clicked() { count += 1 }
+}
+```
+
+Keep `count` outside the loop or the next frame will reset it. The button returns an element. Its `clicked` method reports a particular event, not the whole interval the pointer is down. A frame can be described again after input. Perform one-time actions in response to events rather than unconditionally while drawing.
+
+## Keep edited text
+
+```y,ui alt="An empty Your name field and a greeting waiting for a name."
+import std.ui;
+ui.window("Greeting", 360, 115)
+let name = ""
+while ui.frame() {
+    name = ui.input(name, hint: "Your name")
+    ui.text("Hello, " + name)
+}
+```
+
+Pass the old text in and store the result. Ignoring it loses the edit. This value-in, value-out convention also applies to `checkbox`, `toggle`, `slider`, `tabs` and `select`. Use `ui.last()` immediately after a value-returning control to inspect its element, for example `ui.last().submitted()`.
+
+## Store a selection
+
+```y,ui alt="An unchecked Show notes box. The note is hidden."
+import std.ui;
+ui.window("Options", 320, 117)
+let show_notes = false
+while ui.frame() {
+    show_notes = ui.checkbox("Show notes", show_notes)
+    if show_notes { ui.text("Bring a pencil") }
+}
+```
+
+Click once to reveal the note and once more to hide it. The checkbox receives the old Boolean, unlike a button whose click is an event. The same pattern works for a toggle. With `radio` or `tabs` keep the chosen index instead of a separate Boolean for each choice.
+
+## Constrain an input
+
+```y,ui alt="A slider and a progress bar, both one quarter full."
+import std.ui;
+ui.window("Level", 360, 100)
+let percent = 25
+while ui.frame() {
+    percent = ui.slider(percent, 0, 100)
+    ui.progress(percent as float / 100.0)
+}
+```
+
+The integer arguments select the integer overload. A slider with all three arguments written as floats instead gives continuous values. The progress indicator expects a **fraction**, so 25 must become 0.25. If exact increments matter, try `number` with a step.
+
+## Arrange a row
+
+```y,ui alt="Status at the left and a green Ready badge at the right."
+import std.ui;
+ui.window("Status", 360, 78)
+while ui.frame() {
+    ui.row(() => {
+        ui.text("Status").bold()
+        ui.spacer()
+        ui.badge("Ready")
+    }).gap(8)
+}
+```
+
+The callback describes children. `spacer` occupies spare room. The method after the closing parenthesis styles the row, not its last child. Use `column` vertically, `grid` for a fixed column count and `tiles` when the available width should determine the count.
+
+Element handles last for a frame. In a changing list, use stable `key` values for repeated containers so visual state stays with an item when it moves. For a long list use `ui.list` to describe visible rows.
+
+## Style one element
+
+```y,ui alt="A bold Draft label inside a padded, rounded border."
+import std.ui;
+ui.window("Label", 280, 94)
+while ui.frame() {
+    ui.text("Draft").bold().pad(8).border().round()
+}
+```
+
+Each method returns an element, so all four apply to the same text. Padding is the distance **inside** its border. A parent's `gap` is between separate children. Try taking away only the padding. Then replace `bold` with `muted` and compare.
+
+## Keep local interface state
+
+```y,ui alt="A More button with the details collapsed."
+import std.ui;
+ui.window("More", 280, 120)
+while ui.frame() {
+    let details = ui.state()
+    if ui.button("More").clicked() { details.flip() }
+    if details.on() { ui.text("Version 1") }
+}
+```
+
+The returned `Cell` belongs to this place in the interface. It begins at zero. `flip` toggles it and `on` tests it; use `get` and `set` for an integer. When the place is no longer described the library may forget that state. Store a document you need to keep in application data instead.
+
+## Describe only visible rows
+
+```y,ui alt="The first five entries in a long list."
+import std.ui;
+ui.window("Entries", 320, 180)
+while ui.frame() {
+    ui.list(10000, 28, i => {
+        ui.text(f"Entry {i + 1}")
+    })
+}
+```
+
+The first number is the total count, the second a row height in logical pixels. The callback receives the zero-based index. Scrolling changes which indices are requested. Do not count callback invocations as visits to all your data. For a short heterogeneous set of children, `scroll` around a column can be simpler. To reveal an element that is already in the layout, call its `scroll_here()` in response to a selection change. Calling it on every frame would fight a user scrolling elsewhere.
+
+## Ask for confirmation
+
+```y,ui alt="A Details dialog says Saved locally and has an OK button."
+import std.ui;
+ui.window("Details", 480, 260)
+let open = true
+while ui.frame() {
+    if ui.button("Details").clicked() { open = true }
+    open = ui.dialog("Details", open, () => {
+        ui.text("Saved locally")
+        if ui.button("OK").clicked() { ui.close() }
+    })
+}
+```
+
+The dialog starts open. Close it with OK and use Details to reopen it. The OK button calls `ui.close()` from inside the dialog. Assign the return value outside its body. This avoids competing writes to `open`. A menu similarly attaches a callback to an element. Keep slow I/O out of the frame loop; check for completed work on a timer such as `ui.every(100)`.
+
+## Draw in local coordinates
+
+```y,ui alt="A blue circle centered in a rectangular canvas."
+import std.ui;
+ui.window("Circle", 320, 140)
+while ui.frame() {
+    ui.canvas(100, c => {
+        let x = c.width() / 2.0
+        let y = c.height() / 2.0
+        c.circle(x, y, 16.0, ui.rgb(40, 90, 180))
+    })
+}
+```
+
+The canvas gets a height of 100 and takes the available width. Its origin is its own top left. The circle therefore stays centered on resize without knowing the window position. Use `c.pointer_x()` and `c.pointer_y()` for the same local coordinate system. For a graph of existing numbers, start with [a plot or bar chart](ui-data.md) instead of drawing every segment yourself.
+
+## Show existing pixels
+
+```y,ui alt="A solid green square enlarged from a small bitmap."
+import std.img;
+import std.ui;
+ui.window("Swatch", 220, 136)
+let swatch = img.create(16, 16)
+swatch.fill(img.rgb(70, 140, 80))
+while ui.frame() {
+    ui.bitmap(swatch, 96, 96)
+}
+```
+
+The image is made once outside the loop. The display dimensions need not match its stored dimensions. If you change pixels in the same image, pass an updated `version` number for the new contents. For reading a picture directly from a file, `image` takes a path instead.
+
+## Test a layout headlessly
+
+```y,native
+import std.ui;
+ui.headless(360, 180)
+for i in 0..40 {
+    if ui.frame() { ui.title("Welcome") }
+}
+println(ui.find("Welcome") >= 0)
+```
+
+```output
+true
+```
+
+The fixed number of steps makes this a finite test. `find` looks for an element by its visible text. `screenshot` can save an image for visual inspection. To present an image from [std.img](std-img.md) in your own view, use `ui.bitmap` and advance its version when pixels change.
+
+## Test an event
+
+```y,native
+import std.ui;
+ui.headless(360, 180)
+let count = 0
+def step() -> void {
+    if ui.frame() {
+        if ui.button("Add").clicked() { count += 1 }
+    }
+}
+for i in 0..40 { step() }
+ui.send_click("Add")
+for i in 0..40 { step() }
+println(count)
+```
+
+```output
+1
+```
+
+Lay out the button first, send one click and step the view again. Expect 1, not the number of frames. Use `send_text` and `send_key` to exercise an input, or `send_press`, `send_move` and `send_release` to separate stages of a pointer gesture.
+
+## Test typing without a desktop
+
+```y,native
+import std.ui;
+ui.headless(360, 180)
+let name = ""
+def step() -> void {
+    if ui.frame() {
+        name = ui.input(name)
+        ui.last().autofocus()
+    }
+}
+for i in 0..40 { step() }
+ui.send_text("Ada")
+for i in 0..40 { step() }
+println(name)
+```
+
+```output
+Ada
+```
+
+The input must have focus before the text arrives. This checks the edit path without tying the test to a particular screen coordinate. The fixed loops bound the test; a real window instead keeps stepping until it closes.
+
+## Read a larger window
+
+Begin with [the counter](../../examples/ui/hello.y). Compare its one persistent value with the tasks in [the to-do window](../../examples/ui/todo.y). Next use [the gallery](../../examples/ui/gallery.y) to look up just one control. The [example project guide](example-projects.md) suggests a reading order for the board, dashboard and paint program.

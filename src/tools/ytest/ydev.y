@@ -605,8 +605,8 @@ def main_check(av: [str]) -> long {
     let t = path.dirname(st[0]);
     fs.copy(yc.CYCC, t + "/cycc");
     fs.set_mode(t + "/cycc", 0o755);
-    // a pack-less copy finds std/ and arch/ beside itself
-    foreach (d in ["std", "arch"]) {
+    // A pack-less copy finds the runtime and libraries beside itself.
+    foreach (d in ["std", "rt", "kernel", "arch"]) {
         let from = yt.cz(yc.ROOT + "/src/y/" + d);
         let to = yt.cz(t + "/" + d);
         syscall(88, &from[0], &to[0]);
@@ -619,7 +619,7 @@ def main_check(av: [str]) -> long {
     println("check: new " + new_name + ", base " + base_name + " (full output: _check/)");
     println("\n== 1/3 verify");
     let t0 = clock_us();
-    let c = yt.cmd([t + "/cycc", "--gc=never", "-o", t + "/self", yc.ROOT + "/src/y/ycc.y"]);
+    let c = yt.cmd([t + "/cycc"] + yc.version_flags(st[1]) + ["--gc=never", "-o", t + "/self", yc.ROOT + "/src/y/ycc.y"]);
     c.merge = true;
     c.timeout = 900;
     let r = yt.run(c);

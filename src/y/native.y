@@ -889,7 +889,7 @@ def fntab_of(syms: [Sym], ids: [long]) -> FnTab {
     while (i >= 0) {
         let e = syms[i];
         if (len(e.name) > 0) {
-            m = (asm.labmap_put(m, e.name, i, 0)).map;
+            asm.labmap_put(m, e.name, i, 0);
         };
         i = i - 1;
     };
@@ -1527,7 +1527,7 @@ def env_index_all(st: EmitSt, env: [Slot], grow: bool) -> void {
         // marks) are no name and no lookup can ask for one -- and indexing
         // them would rebuild on every one of them, since they repeat
         if (len(e.name) > 0) {
-            m = (asm.labmap_put(m, e.name, i, 0)).map;
+            asm.labmap_put(m, e.name, i, 0);
         };
         i = i - 1;
     };
@@ -1548,7 +1548,7 @@ def env_index_add(st: EmitSt, env: [Slot]) -> void {
             // newest slot needs the rebuild (which walks backwards)
             env_index_all(st, env, false)
         } else {
-            st.unit.env_ix = (asm.labmap_put(st.unit.env_ix, e.name, len(env) - 1, 0)).map;
+            asm.labmap_put(st.unit.env_ix, e.name, len(env) - 1, 0);
         };
     };
 };
@@ -1894,16 +1894,13 @@ def uses_math(refs: [str]) -> bool {
     while ((i < len(refs)) && (!found)) {
         let r: str = refs[i];
         let n = len(r);
-        // y_sqrt 6, y_fbits 7, y_bitsf 7, y_to_int 8, y_int_trap 10, and the
-        // length-first names of the bulk kernels: y_dot/y_sum 5, y_exp/y_log/
-        // y_pow/y_sin/y_cos 5, y_min_of/y_max_of/y_scale/y_axpy 8
+        // Each kernel must pull in math.s even if it is the only math call.
         found = (n == 5 && (r == "y_exp" || r == "y_log" || r == "y_pow"
             || r == "y_sin" || r == "y_cos" || r == "y_dot"
             || r == "y_sum"))
-        || (n == 6 && r == "y_sqrt")
-        || (n == 7 && (r == "y_fbits" || r == "y_bitsf"))
-        || (n == 8 && (r == "y_to_int" || r == "y_min_of" || r == "y_max_of"
-            || r == "y_scale" || r == "y_axpy"))
+        || (n == 6 && (r == "y_sqrt" || r == "y_axpy"))
+        || (n == 7 && (r == "y_fbits" || r == "y_bitsf" || r == "y_scale"))
+        || (n == 8 && (r == "y_to_int" || r == "y_min_of" || r == "y_max_of"))
         || (n == 10 && (r == "y_int_trap" || r == "y_len_stop"))
         // the encoder's own form probes: y_sse_forms, y_sse_flags,
         // y_test_imm
@@ -5976,6 +5973,9 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
                     gen_closure_binding(st, node.name, func, caps)
                 }
             }
+        } else if node.v.k == K.index && node.v.eid in st.unit.checked.local_options {
+            st = gen_map_get(st, node.v as Index, "local");
+            bind_decl(st, node.name, infer(st, node.v))
         } else if (node.v.k == K.arrrep) {
             let rep = node.v as ArrRep;
             // heap array: [v; n] allocates a header {len, cap, data}.
@@ -6005,6 +6005,14 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
             bind_decl(st, node.name, t)
         } else if (node.v.k == K.array) {
             let array = node.v as ArrLit;
+            if node.name in st.unit.checked.scalar_arrays {
+                let elem: Type = { k: K.tlong };
+                for i, e in array.elems {
+                    st = gen_as(st, e, elem);
+                    st = bind_decl(st, node.name + "$item" + i as str, elem)
+                }
+                return st
+            }
             // Heap array literal. The DECLARED element type decides the
             // element width: `let b: [byte] = [104, 105]` packs, and the
             // literal's own elements only ever infer as long.
@@ -6622,6 +6630,10 @@ def gen_bigint_bin(st: EmitSt, node: Bin, lt: Type, rt: Type) -> EmitSt {
 
 def gen_index(st: EmitSt, node: Index) -> EmitSt {
     let garr = node.arr;
+    if garr.k == K.id && (garr as Leaf).v in st.unit.checked.scalar_arrays {
+        let name = (garr as Leaf).v + "$item" + (node.idx as Leaf).v;
+        return gen_id(st, n_id(name, node.line, node.col))
+    }
     let bt = infer(st, garr);
     let elem = arr_elem_type(bt);
     st = gen_push_value(st, garr);
@@ -8352,7 +8364,7 @@ def find_dup(stmts: [Node], origin: Origin) -> [Diag] {
         if (slot < 0) {
             top += -1;
             slot = len(top) - 1;
-            ix = (asm.labmap_put(ix, nj, slot, 0)).map;
+            asm.labmap_put(ix, nj, slot, 0);
         };
         let other = -1;
         let q = top[slot];
@@ -9124,9 +9136,12 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
                 checked && !calls, user_unit, len(name) == 0);
             if calls && (len(name) > 0 || !lifetime.life_proven()) {
-                escape.esc_functions(lifetime.life_scratch());
-                errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
-                    checked, user_unit, len(name) == 0);
+                // The first pass suppressed reclamation errors. Revisit an
+                // unchanged tree only when those diagnostics are needed.
+                if lifetime.life_place() || (checked && !lifetime.life_proven()) {
+                    errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
+                        checked, user_unit, len(name) == 0)
+                }
                 // Strings that outlive an iteration: give each an owner that
                 // frees it, then place the regions round what is left.
                 if (checked && len(name) == 0 && len(errors) > 0 && !lifetime.life_proven()) || (trial && len(errors) == 0 && !lifetime.life_proven()) {
@@ -9145,8 +9160,9 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                         errors = escape_unit(cu, ast3, defs, ext, xt.fx, true);
                         if len(errors) == 0 {
                             errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, false, user_unit, true);
-                            escape.esc_functions(lifetime.life_scratch());
-                            errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, false, user_unit, true)
+                            if lifetime.life_place() {
+                                errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, false, user_unit, true)
+                            }
                         }
                     }
                     else if len(two) > 0 { errors = two }
@@ -9158,8 +9174,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                         let regions = escape_unit(cu, ast3, defs, ext, xt.fx, true);
                         errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, true, user_unit, true);
                         if len(regions) > 0 { errors = regions }
-                        else if len(errors) > 0 {
-                            escape.esc_functions(lifetime.life_scratch());
+                        else if len(errors) > 0 && lifetime.life_place() {
                             errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, true, user_unit, true)
                         }
                     }

@@ -394,30 +394,39 @@ compiler-docs-check: ycc $(COMPILER_DOC_SRCS)
 	    echo "compiler-docs-check: generated pages are stale; run 'make compiler-docs'"; exit 1; }
 
 ## book        build the unified Handbook + Reference web site (docs/build/site)
-## book-check  extract and run every ```y,runnable example in docs/book/
+## book-web    include this checkout's browser compiler and a self-contained HTML book (needs node)
+## book-check  verify Handbook examples and standard library coverage
 ## book-pdf    build docs/build/handbook.pdf from docs/book/*.md (needs tectonic)
-BOOK_SRCS = src/tools/bookgen.y $(wildcard docs/book/*.md) $(wildcard docs/src/*.tex) $(wildcard docs/web/*)
-.PHONY: book book-check book-pdf
-book: ycc $(BOOK_SRCS)
-	@mkdir -p _check docs/build/site
+.PHONY: book book-web book-previews book-check book-pdf
+BOOK_PREVIEWS = _check/book-previews
+_check/bookgen: ycc src/tools/bookgen.y src/tools/book_api.y
+	@mkdir -p _check
 	./ycc --gc=auto -o _check/bookgen src/tools/bookgen.y </dev/null
+
+book: _check/bookgen
 	./_check/bookgen --out docs/build/site --tex docs/build/handbook.tex </dev/null
 
-book-check: ycc $(BOOK_SRCS)
-	@d=$$(mktemp -d -t y-book-check.XXXXXXXX) || exit $$?; trap 'rm -rf "$$d"' EXIT; \
-	  ./ycc --gc=auto -o "$$d/bookgen" src/tools/bookgen.y </dev/null || exit $$?; \
-	  "$$d/bookgen" --extract-examples "$$d/ex" </dev/null || exit $$?; \
-	  rc=0; n=0; for f in "$$d/ex"/*.y; do \
-	    n=$$((n + 1)); \
-	    if ! ./ycc run "$$f" >/dev/null; then echo "FAIL: $$f"; rc=1; fi; \
-	  done; \
-	  echo "book-check: verified $$n runnable examples"; exit $$rc
+book-previews: _check/bookgen
+	./tools/check-book.sh --previews "$(BOOK_PREVIEWS)"
 
-book-pdf: book
+book-web: book-previews web-release
+	./_check/bookgen --previews "$(BOOK_PREVIEWS)" --engine "$(WEB_OUT)/ycc-web.js" --standalone docs/build/handbook.html </dev/null
+	node tools/check-book-site.mjs "$(BOOK_PREVIEWS)"
+
+book-check: _check/bookgen
+	./tools/check-book.sh
+
+book-pdf: book-previews
 	@command -v "$(TECTONIC)" >/dev/null 2>&1 || test -x "$(TECTONIC)" \
-	  || { echo "make book-pdf: no tectonic, skipped"; exit 0; }
-	cd docs/src && (cat _preamble.tex ../build/handbook.tex _postamble.tex \
-	  | "$(TECTONIC)" -Z continue-on-errors --outdir ../build - && mv ../build/texput.pdf ../build/handbook.pdf)
+	  || { echo "make book-pdf: tectonic is required"; exit 1; }
+	@mkdir -p docs/build
+	@set -e; d=$$(mktemp -d "$(CURDIR)/docs/build/handbook.XXXXXXXX"); trap 'rm -rf "$$d"' EXIT; \
+	  ./_check/bookgen --previews "$(BOOK_PREVIEWS)" --out "$$d/site" --tex "$$d/handbook.tex" </dev/null; \
+	  (cat docs/src/_preamble.tex "$$d/handbook.tex" docs/src/_postamble.tex \
+	    | "$(TECTONIC)" --outdir "$$d" --keep-logs -); \
+	  if grep -E '^! |^(Overfull|Underfull) \\hbox|^Overfull \\vbox' "$$d/texput.log"; then exit 1; fi; \
+	  mv "$$d/handbook.tex" docs/build/handbook.tex; \
+	  mv "$$d/texput.pdf" docs/build/handbook.pdf
 
 ## docs        the manual, docs/build/manual.pdf (needs tectonic; fails on any
 ##             LaTeX error or over/underfull box)

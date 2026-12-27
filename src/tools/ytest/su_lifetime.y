@@ -32,7 +32,7 @@ def probe(cc: str, name: str, src: str, extra: [str], want: str, accepted: bool,
 };
 
 // The default: the program runs, and has a collector only when it needs one.
-def default_mode(cc: str, name: str, src: str, want: str, collector: bool) -> void {
+def default_mode(cc: str, name: str, src: str, want: str, collector: bool, slots: bool = false) -> void {
     let d = yt.tmp_dir("lifetime");
     let file = d + "/main.y";
     yt.write(file, src);
@@ -44,6 +44,10 @@ def default_mode(cc: str, name: str, src: str, want: str, collector: bool) -> vo
     let asm = yt.run(yt.raw_cmd([cc, "--emit=asm", file]));
     yt.check("lifetime default " + name + (collector ? " has a collector" : " has no collector"),
         asm.code == 0 && asm.out.contains("y_gc_collect:") == collector, yt.clip(asm.out, 200));
+    if slots {
+        yt.check("lifetime " + name + " needs no loop arena",
+            asm.code == 0 && !asm.out.contains("y_region_auto_enter"), yt.clip(asm.out, 200))
+    }
     fs.remove_all(d);
 };
 
@@ -52,7 +56,10 @@ def defaults(cc: str) -> void {
     default_mode(cc, "list of records", task + "for i in 0..3 { let what = f\"task {i}\"; tasks.push({ what: what, done: false }) }; println(tasks[2].what, len(tasks))", "task 23\n", true);
     default_mode(cc, "strings with one owner", "let a: [str] = []; for i in 0..9 { a.push(i as str); if a.length > 2 { a.shift() } }; println(a)", "[7, 8]\n", false);
     default_mode(cc, "string with two owners", "let last = \"\"; let kept: [str] = []; for i in 0..3 { last = i as str; kept.push(last); println(last) }; println(kept)", "0\n1\n2\n[0, 1, 2]\n", true);
-    default_mode(cc, "temporary loop", "let s=0; for i in 0..100 { let a=[i,i+1]; s += a[0]; }; println(s)", "4950\n", false);
+    default_mode(cc, "temporary loop", "let s=0; for i in 0..100 { let a=[i,i+1]; s += a[0]; }; println(s)", "4950\n", false, true);
+    default_mode(cc, "two scalar appends", "let a:[long]=[]; for i in 0..2 { let p=[i,i+1]; a+=p[1]; a+=p[0] }; println(a)", "[1, 0, 2, 1]\n", false, true);
+    default_mode(cc, "map counter", "let m:{long=>long}={}; for i in 0..5 { m[0]=(m[0] ?? 0)+1 }; println(m[0]!)", "5\n", false, true);
+    default_mode(cc, "saved options", "let m:{long=>long}={}; let a:[long?]=[]; for i in 0..3 { m[0]=i; let x=m[0]; if is_some(x) { a+=x } }; println(a[0]!,a[1]!,a[2]!)", "012\n", true);
     default_mode(cc, "thread", "let t=spawn(()=>{for i in 0..3 {println([i]);}}); join(t);", "[0]\n[1]\n[2]\n", true);
 };
 
@@ -117,6 +124,18 @@ def one(cc: str) -> void {
     probe(cc, "bigint increment", "let kept=0n; for i in 0..3 { kept++; }; println(kept);", [], "", false);
     probe(cc, "push conversion", "type V=long|str; let kept:[V]=[]; for i in 0..3 { kept.push(i); }; println(kept.length);", [], "", false);
     probe(cc, "removed array scratch", "let a=[1,2,3]; for i in 0..3 { let b=a.remove(0,1); println(b.length); };", [], "1\n1\n1\n", true);
+    let factory = "def make(k:long)->(long)->long { (x:long)=>x+k }; ";
+    let sum = "let n=0; for i in 0..10 { let add=make(i); n+=add(10) }; println(n)";
+    probe(cc, "factory returning a literal", factory + sum, [], "145\n", true);
+    probe(cc, "factory returning a named closure", "def make(k:long)->(long)->long { def add(x:long)->long { x+k }; add }; " + sum, [], "145\n", true);
+    let saved = "let saved:[[long]]=[]; ";
+    let keep = "(x:long)=>{ saved += [x]; x }";
+    probe(cc, "factory with an alternate return", saved + "def make(k:long)->(long)->long { if k>0 { return " + keep + " }; (x:long)=>x+k }; " + sum, [], "", false);
+    probe(cc, "factory result reassigned", saved + factory + sum.replace("n+=add", "add=" + keep + "; n+=add"), [], "", false);
+    let repeat = "def twice(f:()->long)->long { let n=0; for i in 0..2 { n+=f() }; n }; ";
+    probe(cc, "callback invocation scratch", repeat + "let v=21; println(twice(()=>{ let tmp=[v;4096]; tmp[7] }))", [], "42\n", true);
+    probe(cc, "loop inside callback", repeat + "println(twice(()=>{ let s=0; for i in 0..7 { let tmp=[i;4096]; s+=tmp[7] }; s }))", [], "42\n", true);
+    probe(cc, "callback retaining scratch", saved + repeat + "println(twice(()=>{ let tmp=[1]; saved+=tmp; tmp[0] }))", [], "", false);
     probe(cc, "callback promotions", "let a=[1,2,3].map(def(n:bigint)->long { 1 }); println(a.length);", [], "", false);
     probe(cc, "lock callback effects", "let m=mutex(); let kept:[[long]]=[]; lock(m, ()=>{ for i in 0..3 { kept += [i]; }; }); println(kept.length);", [], "", false);
     probe(cc, "lock callback strings", "let m=mutex(); let kept:[str]=[]; lock(m, ()=>{ for i in 0..3 { kept += i as str; }; }); println(kept);", [], "[0, 1, 2]\n", true);

@@ -84,7 +84,7 @@ record shape. Extension composes fields only. Methods continue to use
 the receiver's declared identity.
 
 The constraints \ic{Integer}, \ic{Number} and \ic{Ordered} accept
-integer types including \ic{bigint}. \ic{Number} also admits \ic{float},
+integer types including \ic{bigint}. \ic{Number} also admits \ic{float} and \ic{f32},
 and \ic{Ordered} admits numbers and strings. Constraints can appear on
 generic functions and type aliases. Specialization and overload selection
 both finish at compile time.
@@ -101,6 +101,7 @@ type & domain & notes \\
 \ic{u8}, \ic{u16}, \ic{u32}, \ic{u64} & unsigned integers & \ic{u8} is \ic{byte} \\
 \ic{bool}  & \ic{true}, \ic{false} & \\
 \ic{float} & IEEE-754 binary64 & \\
+\ic{f32} & IEEE-754 binary32 & literal suffix \ic{f} \\
 \ic{str}   & immutable byte strings & length-prefixed; may hold NUL \\
 \bottomrule
 \end{tabular}
@@ -220,7 +221,9 @@ of such a type is created as it too:
 
 \begin{lstlisting}
 type Opts = { url: str, timeout?: long, tag?: str };
-def get(path: str, opts?: Opts) -> str { ... }
+def get(path: str, opts?: Opts) -> str {
+    (opts?.url ?? "") + path
+}
 get("/");
 get("/", { url: "x" });                 // timeout, tag: none
 get("/", { url: "x", timeout: 5 });     // timeout: some(5)
@@ -362,9 +365,13 @@ same condition and yields a \ic{Circle?}: \ic{some} with the member, or
 performs this check for you: \ic{let c: Circle = s;} is a type error.
 
 \begin{lstlisting}
+type Circle = { r: float };
+type Rect = { w: float, h: float };
+type Shape = Circle | Rect;
 def radius(s: Shape) -> float {
     (s as Circle).r           // traps if s holds a Rect
 };
+let s: Shape = { w: 3.0, h: 4.0 };
 if let some(r) = s to Rect {
     println(r.w, " by ", r.h);
 };
@@ -570,11 +577,16 @@ Section~\ref{sec:maps}.
 
 \ty{K} is a hashable key type (an enum whose cases have no fields, a
 fixed-width integer, \ic{str},
-\ic{bool} or \ic{float}), but a \textbf{map literal only accepts \ic{str}
+\ic{bool}, \ic{f32} or \ic{float}), but a \textbf{map literal only accepts \ic{str}
 keys} --- the checker's inference for a literal fixes the key type to
 \ic{str}, so \ic{\{ 1: 5 \}} infers a shape rather than a map. Build a
 non-\ic{str}-keyed map from an annotated empty literal and store into
 it (Section~\ref{sec:maps}).
+
+\ic{\{K\}} is a set of distinct elements of a hashable type \ty{K}.
+The key restrictions are the same as for a map. Unlike a map, a set
+admits non-string members directly in a literal, as in
+\ic{set\{3, 5\}} (Section~\ref{sec:sets}).
 
 \subsection{Options and pointers}
 \label{sec:type-options}
@@ -664,9 +676,9 @@ let x: Label = if (ok) { 1 } else { "one" };    // fine: each arm is a Label
 \subsection{Functions}
 
 \ic{(T, T, ...) -> R}, or with a promise \ic{(T, ...) noalloc -> R}
-(Section~\ref{sec:promises}). Every parameter has a type: written, or the
-type of its default value (\ic{punct = "!"}); a parameter with neither is
-an error. Return types are inferred when omitted and checked when written.
+(Section~\ref{sec:promises}). Parameter types can be written explicitly
+or inferred from literal hints (Section~\ref{sec:functions}).
+Return types are inferred when omitted and checked when written.
 A \ic{noalloc} function type fits where the same signature without
 \ic{noalloc} is expected, but a plain function value does not satisfy a
 \ic{noalloc} parameter or variable.
@@ -680,8 +692,9 @@ Every value has a type the program states or the checker can see; there
 is no unknown type. Where the type cannot be inferred, annotate:
 
 \begin{itemize}[nosep]
-\item \ic{def} parameters are annotated, or have a default.
-  The error is \ic{parameter 'x' has no type (annotate it)}.
+\item For a named \ic{def}, a literal default, a literal in the body
+  or literal arguments at calls can supply a parameter type. If none
+  gives the checker enough information, annotate the parameter.
 \item Return types are inferred from the body when omitted: the type of
   its trailing value, or \ic{void} when it ends in a statement. Written or
   inferred, every \ic{return} and the body's trailing value must conform,

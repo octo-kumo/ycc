@@ -5224,6 +5224,9 @@ def register_method(name: str, ft: Type, line: long, col: long, errors: [Diag]) 
     if (key == "") { return; };
     let f = ft as TFunc;
     if parser.operator_word(key) != "" { register_operator(name, key, f, line, col, errors); return }
+    // Recovery for a refused prefix operator can leave a method-shaped
+    // declaration with no receiver. Keep the parser's diagnostic.
+    if len(f.args) == 0 { return }
     let receiver = f.args[0];
     let identity = type_identity(receiver);
     if (identity.starts_with("~")) { identity = identity[1:]; };

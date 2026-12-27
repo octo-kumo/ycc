@@ -83,7 +83,7 @@ def framing() {
     };
     yt.check("the pack decodes and parses field by field (" + nfields as str + " field totals)",
         ok[0] && st.contains("version ycc-std-pack 16") && st.contains(" units, 10 arch sets")
-        && st.contains("\ngui@web ") && st.contains("\ndraw ") && st.contains("\nprocess ") && st.contains("\njson "), yt.clip(st, 160));
+        && st.contains("\nui ") && st.contains("\nweb ") && st.contains("\ndraw ") && st.contains("\nprocess ") && st.contains("\njson "), yt.clip(st, 160));
 };
 
 // 3. linking from the pack == compiling std from source
@@ -168,7 +168,7 @@ def markers() {
     yt.check("std line markers: none plain, numbered and mapped under -g",
         s.code == 0 && g.code == 0 && !plain && numbered && len(files) > 0 && hi <= len(files)
         && files[0] == ".file 1 \"" + D + "/all.y\"" && marks.contains("\"std/process.y\"")
-        && marks.contains("\"std/prelude.y\"") && marks.contains("\"std/str.y\"") && marks.contains("\"std/rt.y\""),
+        && marks.contains("\"std/prelude.y\"") && marks.contains("\"std/str.y\"") && marks.contains("\"std/rt/rt.y\""),
         join(files, "|"));
 };
 
@@ -178,7 +178,7 @@ def markers() {
 // the gap between a program that never hashes and one that does.
 def crypto_tables() {
     yt.write(D + "/cryi.y", "import crypto;\nprintln(\"hi\");\n");
-    yt.write(D + "/cry0.y", "import crypto;\nmatch crypto.random_bytes(16) { crypto.Bytes b => println(len(b.value)), crypto.Failure f => eprint(f.error.message) };\n");
+    yt.write(D + "/cry0.y", "import crypto;\nmatch crypto.random_bytes(16) { {value: b} => println(len(b)), {error: e} => eprint(e.message) };\n");
     yt.write(D + "/hi.y", "println(\"hi\");\n");
     yt.write(D + "/cry1.y", "import crypto;\ndef u(s: str) -> [byte] { crypto.unhex(s) };\nprintln(crypto.hex(crypto.sha256(bytes(\"abc\"))));\n");
     let err = "";
@@ -248,7 +248,9 @@ def no_arch() {
     let d = D + "/noarch";
     fs.make_dirs(d + "/src/y");
     fs.make_dirs(d + "/bin");
-    yt.sh("cp -R " + yt.q(yc.ROOT + "/src/y/std") + " " + yt.q(d + "/src/y/std"));
+    for dir in ["std", "rt", "kernel"] {
+        yt.sh("cp -R " + yt.q(yc.ROOT + "/src/y/" + dir) + " " + yt.q(d + "/src/y/" + dir))
+    }
     fs.copy(yc.CYCC, d + "/bin/cycc");
     fs.set_mode(d + "/bin/cycc", 0o755);
     yt.write(d + "/p.y", "println(1);\n");

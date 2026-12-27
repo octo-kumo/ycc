@@ -22,7 +22,7 @@ if len(argv()) == 2 { println(fetch(argv()[1])) }
 - `Response` has `status`, `reason`, lowercase `headers` map, `size` (`long?`), `url`, `body` (`io.Reader`). Methods: `res.text(limit)`, `res.read(limit)` consume **and close**, returning `Result<str | [byte], io.Error>`. Use `res.discard()` to close without reading (e.g. after inspecting a redirect when `redirects: 0`). For reuse `let s = http.session({base: base});`, `defer s.close();`, `s.get("/items")`.
 - `http.get`, `tls.connect`, `net.connect` and `crypto` hashing work under `--gc=never` inside a `region`.
 - `import std.url;` gives `url.parse(text)`, `base.resolve(ref)` → `Result<url.Url, url.Error>` (`secure`, `host`, `port`, `path`). `u.format()`, `u.authority()`, `u.origin()` rebuild.
-- HTTP server helpers live in `std.http`: `http.serve(8080, head => http.response(200,"ok"), max_requests: 1)` → `io.Error?`. Blocking, handler gets request headers and returns a complete response. For bodies use `http.read_head(reader,limit)` → `Result<http.Head, io.Error>`. Consume `.remainder` before reading more.
+- HTTP server helpers live in `std.http`: `http.serve(8080, head => http.response(200,"ok"), max_requests: 1)` → `io.Error?`. Blocking, handler gets request headers and returns a complete response. For bodies use `http.read_head(reader,limit)` → `Result<http.RequestHead, io.Error>`. Consume `.remainder` before reading more.
 
 ## Streams
 

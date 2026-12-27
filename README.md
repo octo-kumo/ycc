@@ -120,12 +120,17 @@ Memory is managed without a collector where the compiler can prove allocation
 lifetimes: temporary work gets its own regions and strings are freed by their
 owner. A program it cannot prove gets a collector, or an error with `--gc=never`.
 
-New to Y? Read the interactive **Handbook & Reference** on GitHub Pages
-(built locally with `make book`, checked with `make book-check`, source in
-[`docs/book/`](docs/book/)). Every runnable example executes in the browser
-against the latest `ycc-web.js` release. The formal specification (grammar,
-type system, standard library, targets, Y-OS) lives in `docs/src/` and is
-included both in the web site and as a Tectonic PDF via `make docs`.
+New to Y? Start with [the Handbook](docs/book/SUMMARY.md). Follow the
+[practice projects](docs/book/practice-tickets.md), look up a
+[standard library module](docs/book/12-targets-and-stdlib.md) or trace a
+[program through the compiler](docs/book/compiler-front-end.md).
+The interactive Handbook & Reference on GitHub Pages includes searchable
+API declarations, [example project sources](docs/book/example-projects.md)
+and a matching browser compiler. Build the same site and
+an offline HTML book with `make book-web`, check examples with `make book-check`,
+or build the Handbook PDF with `make book-pdf`. See [the build guide](docs/book/)
+for the lightweight `make book` alternative. The [formal reference](docs/src/)
+is also available separately as a PDF via `make docs`.
 
 ## Learning how the compiler works
 
@@ -296,13 +301,13 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | path | contents |
 |---|---|
 | `src/y/` | the compiler (`ycc.y` is the driver) and its runtime assembly (`arch/`) |
-| `src/y/std/` | the standard library (`fs`, `net`, `http`, `tls`, `json`, `regex`, `gui`, `tui`, `math`, …) |
+| `src/y/std/` | the standard library (`fs`, `net`, `http`, `tls`, `json`, `regex`, `ui`, `tui`, `math`, …) |
 | `src/web/` | the JavaScript host for `--target=web` |
 | `src/c/`, `bootstrap/`, `tools/bootstrap/` | the generated C seed and its runtime (`PORTING.md`) |
 | `src/y/lsp/` | Integrated language server and formatter |
 | `src/tools/lsp/` | VS Code extension and editor tests |
 | `src/tools/ytest/` | `ytest`: the test framework, every suite and tool |
-| `src/tools/bookgen.y` | unified Handbook + Reference web site and LaTeX generator |
+| `src/tools/bookgen.y`, `src/tools/book_api.y` | Handbook, formal reference and standard library API generator |
 | `os/` | Y-OS: kernel modules, userland, filesystem builder |
 | `docs/` | `book/` (Handbook Markdown), `src/` (Reference LaTeX), `web/` (unified site shell), `TARGETS.md`, and `compiler/` |
 | `examples/` | example programs |

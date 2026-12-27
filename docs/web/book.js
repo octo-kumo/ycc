@@ -1,8 +1,8 @@
 /* Y Handbook & Reference — Client Runtime & ycc-web.js Bridge
  *
  * Engine loading protocol mirrors utilbox/yplayground:
- *   1. Check ?engine= same-origin/localhost override or IndexedDB cache
- *   2. Fetch https://api.github.com/repos/octo-kumo/ycc/releases/latest -> ycc-web.js
+ *   1. Prefer ?engine= same-origin/localhost override or the book's matching compiler
+ *   2. For lightweight builds, fall back to the latest GitHub release + IndexedDB
  *   3. Load it with a <script src> inside a sandboxed <iframe sandbox="allow-scripts">
  *      (release downloads have no CORS headers, so fetch() cannot read them)
  *   4. Unpack gzipped base64 compiler files via DecompressionStream("gzip")
@@ -26,17 +26,18 @@
     "let", "const", "def", "type", "if", "else", "for", "foreach", "while",
     "in", "match", "return", "break", "continue", "defer", "import", "from",
     "export", "as", "to", "region", "noalloc", "spawn", "join", "lock",
-    "meta", "native", "extends", "true", "false", "none", "some"
+    "self", "fork", "try_lock", "post", "wait", "extends", "true", "false", "none", "some", "try",
+    "catch", "enum", "is", "distinct", "new", "convert", "readonly", "heap",
+    "compute", "pure", "total", "deterministic", "embed", "packed", "bits", "ndef"
   ]);
 
   const Y_TY = new Set([
     "long", "int", "float", "bool", "str", "byte", "bigint", "void",
-    "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64",
-    "Result", "Ok", "Err", "Box", "Shared", "Ptr", "Error"
+    "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "mutex", "sem"
   ]);
 
   function escHtml(s) {
-    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
   function highlightY(src) {
@@ -56,14 +57,14 @@
         j = Math.min(n, j + 2);
         out += `<span class="tok-com">${escHtml(src.slice(i, j))}</span>`;
         i = j;
-      } else if ((ch === "f" && src[i + 1] === '"') || ch === '"' || ch === "'") {
-        const q = ch === "f" ? '"' : ch;
-        let j = ch === "f" ? i + 2 : i + 1;
-        while (j < n && src[j] !== q) {
-          if (src[j] === "\\") j += 2;
-          else j++;
+      } else if (((ch === "f" || ch === "b") && src[i + 1] === '"') || ch === '"' || ch === "'") {
+        let j = ch === "f" || ch === "b" ? i + 1 : i;
+        const q = src.startsWith('"""', j) ? '"""' : src[j];
+        j += q.length;
+        while (j < n && !src.startsWith(q, j)) {
+          j += src[j] === "\\" ? 2 : 1;
         }
-        if (j < n) j++;
+        if (j < n) j += q.length;
         out += `<span class="tok-str">${escHtml(src.slice(i, j))}</span>`;
         i = j;
       } else if (/[0-9]/.test(ch)) {
@@ -222,13 +223,16 @@
 
     // GitHub sends release downloads without CORS headers, so fetch() cannot
     // read one. A <script> can load it, in a frame with an origin of its own.
-    loadRelease(url) {
+    loadRelease(url, embedded) {
       return new Promise((resolve, reject) => {
+        const script = embedded
+          ? `<script>${embedded}</script>`
+          : `<script src="${escHtml(new URL(url, location.href).href)}" onerror="say({ error: 'the ycc-web.js download did not load' })"></script>`;
         const frame = this.sandboxed(`<script>
           const say = (m) => parent.postMessage(m, "*");
           self.yccRelease = (release) => say({ release });
           onerror = (m) => say({ error: String(m) });
-        </script><script src="${new URL(url, location.href).href.replace(/&/g, "&amp;")}" onerror="say({ error: 'the ycc-web.js download did not load' })"></script>`);
+        </script>${script}`);
         const stop = () => {
           clearTimeout(timer);
           window.removeEventListener("message", onMsg);
@@ -264,6 +268,10 @@
           throw new Error("?engine= override must be same-origin or localhost");
         }
         return { tag: "local", release: await this.loadRelease(url.href) };
+      }
+      if (DATA.engine) {
+        const release = await this.loadRelease(DATA.engine, document.getElementById("ycc-bundle")?.textContent);
+        return { tag: release.version, release };
       }
 
       let saved = await this.idbGet("latest");
@@ -438,19 +446,25 @@
 
   // ── App State & Targeted DOM Rendering (Zero Flash) ──────────────────────
 
+  const portable = DATA.examples.filter((ex) => ex.mode === "runnable");
+  const projectFiles = Object.keys(DATA.projects || {}).sort();
+  const chapters = new Map(DATA.chapters.map((ch) => [ch.id, ch]));
   const State = {
     view: "book",
-    chapterId: DATA.chapters[0]?.id || "",
-    sandboxCode: DATA.examples[0]?.code || 'println("hello from Y");\n',
-    sandboxOrig: DATA.examples[0]?.code || 'println("hello from Y");\n',
-    sandboxExampleId: DATA.examples[0]?.id || ""
+    chapterId: "",
+    lastChapter: {},
+    sandboxCode: portable[0]?.code || 'println("hello from Y");\n',
+    sandboxOrig: portable[0]?.code || 'println("hello from Y");\n'
   };
 
   const $ = (id) => document.getElementById(id);
 
   function initTheme() {
-    const saved = sessionStorage.getItem("y-book-theme");
-    if (saved === "light") document.documentElement.classList.add("light");
+    try {
+      if (sessionStorage.getItem("y-book-theme") === "light") {
+        document.documentElement.classList.add("light");
+      }
+    } catch { /* Storage can be disabled, including for file: URLs. */ }
     updateThemeBtn();
   }
 
@@ -478,10 +492,7 @@
         btn.className = "nav-link";
         btn.dataset.chapterId = ch.id;
         btn.innerHTML = `<span class="nav-num">${escHtml(ch.num)}</span><span>${escHtml(ch.title)}</span>`;
-        btn.addEventListener("click", () => {
-          openChapter(ch.id);
-          $("sidebar").classList.remove("open");
-        });
+        btn.addEventListener("click", () => openChapter(ch.id));
         frag.appendChild(btn);
       }
     }
@@ -493,6 +504,8 @@
     document.querySelectorAll(".nav-link").forEach((el) => {
       el.classList.toggle("active", el.dataset.chapterId === State.chapterId);
     });
+    const active = document.querySelector(".nav-link.active");
+    if (active) active.scrollIntoView({ block: "nearest" });
   }
 
   function setView(viewName) {
@@ -503,14 +516,21 @@
     $("view-reader").hidden = !(viewName === "book" || viewName === "reference");
     $("view-sandbox").hidden = viewName !== "sandbox";
     $("view-examples").hidden = viewName !== "examples";
+    if (viewName === "examples" && !$("examples-grid").childElementCount) {
+      renderExamples();
+    }
 
     const shell = $("shell");
     const tocCol = $("toc-col");
     const sidebar = $("sidebar");
+    sidebar.classList.remove("open");
+    $("menu-toggle").setAttribute("aria-expanded", "false");
+    $("menu-toggle").hidden = viewName === "sandbox" || viewName === "examples";
     if (viewName === "sandbox" || viewName === "examples") {
       tocCol.hidden = true;
       sidebar.hidden = true;
       shell.className = "shell full-width";
+      window.scrollTo({ top: 0 });
     } else {
       tocCol.hidden = false;
       sidebar.hidden = false;
@@ -526,6 +546,7 @@
 
       const card = document.createElement("div");
       card.className = "runnable-card";
+      card.id = exId;
       card.innerHTML = `
         <div class="runnable-head">
           <span class="runnable-title">${escHtml(title)}</span>
@@ -598,42 +619,55 @@
     });
   }
 
-  function openChapter(id, pushHash = true) {
+  function navigate(hash) {
+    if (location.hash !== hash) history.pushState(null, "", hash);
+  }
+
+  function openChapter(id, anchor = "", fromHash = false) {
     const idx = DATA.chapters.findIndex((c) => c.id === id);
     if (idx < 0) return;
     const ch = DATA.chapters[idx];
+    const alreadyOpen = State.chapterId === id;
     State.chapterId = ch.id;
+    State.lastChapter[ch.kind] = id;
     setView(ch.kind === "reference" ? "reference" : "book");
     updateActiveNav();
+    // Preserve edits and output on jumps within the current lesson.
+    if (alreadyOpen) return scrollToSection(id, anchor, fromHash);
 
     $("doc-meta").textContent = `${ch.part} · ${ch.num}`;
     $("doc-title").textContent = ch.title;
+    document.title = ch.title + " | Y Handbook & Reference";
 
     const body = $("doc-body");
     body.innerHTML = ch.html;
     enhanceRunnableBlocks(body);
     body.querySelectorAll("pre.static-code code").forEach(highlightCodeBlock);
 
-    // Internal chapter links
-    body.querySelectorAll("a[data-chapter]").forEach((a) => {
+    // A modified click still opens the linked chapter or repository page.
+    body.querySelectorAll("a[data-chapter], a[data-project]").forEach((a) => {
       a.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        openChapter(a.dataset.chapter);
+        if (a.dataset.project) showProject(a.dataset.project);
+        else openChapter(a.dataset.chapter, a.dataset.anchor);
       });
     });
 
     // Right TOC
     const tocNav = $("toc-nav");
     tocNav.innerHTML = "";
+    $("toc-col").scrollTop = 0;
     for (const h of ch.headings || []) {
+      if (h.level === 4) continue; // API search anchors
       const a = document.createElement("a");
       a.className = `toc-link level-${h.level}`;
-      a.href = `#${h.id}`;
+      a.href = `#chapter/${ch.id}/${h.id}`;
       a.textContent = h.text;
       a.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        const target = document.getElementById(h.id);
-        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+        scrollToSection(ch.id, h.id);
       });
       tocNav.appendChild(a);
     }
@@ -658,10 +692,24 @@
       nextBtn.onclick = null;
     }
 
-    if (pushHash) {
-      history.replaceState(null, "", `#chapter/${ch.id}`);
-    }
-    window.scrollTo({ top: 0 });
+    scrollToSection(ch.id, anchor, fromHash);
+  }
+
+  function scrollToSection(id, anchor, fromHash = false) {
+    const target = anchor && document.getElementById(anchor);
+    const found = target && $("doc-body").contains(target);
+    if (!fromHash) navigate(`#chapter/${id}` + (found ? "/" + anchor : ""));
+    if (found) target.scrollIntoView({ block: "start" });
+    else window.scrollTo({ top: 0 });
+  }
+
+  function readRoute() {
+    $("project-dialog").close();
+    const hash = location.hash;
+    if (hash === "#sandbox" || hash === "#examples") return setView(hash.slice(1));
+    const [, id, anchor] = hash.split("/");
+    const found = hash.startsWith("#chapter/") && chapters.has(id);
+    openChapter(found ? id : DATA.chapters[0]?.id, found ? anchor : "", true);
   }
 
   // ── Sandbox ──────────────────────────────────────────────────────────────
@@ -674,13 +722,12 @@
 
   function loadIntoSandbox(code, exId = "") {
     State.sandboxOrig = code;
-    State.sandboxExampleId = exId;
     if (exId && $("sandbox-preset").querySelector(`option[value="${exId}"]`)) {
       $("sandbox-preset").value = exId;
     }
     syncSandboxEditor(code);
     setView("sandbox");
-    history.replaceState(null, "", "#sandbox");
+    navigate("#sandbox");
   }
 
   async function runSandbox() {
@@ -718,10 +765,11 @@
   function initSandbox() {
     const preset = $("sandbox-preset");
     preset.innerHTML = "";
-    for (const ex of DATA.examples) {
+    for (const ex of portable) {
       const opt = document.createElement("option");
       opt.value = ex.id;
-      opt.textContent = `${ex.chapter} — ${ex.title}`;
+      const chapter = chapters.get(ex.chapter);
+      opt.textContent = `${chapter.num} ${chapter.title.split(" — ")[0]} — ${ex.title}`;
       preset.appendChild(opt);
     }
     preset.addEventListener("change", () => {
@@ -774,53 +822,140 @@
 
   // ── Examples Directory ───────────────────────────────────────────────────
 
-  function renderExamples(filter = "") {
+  // The API index calls this std.fs.File.seek. A program imports std.fs
+  // and calls file.seek(...). Let either spelling find the worked example.
+  function matchText(query) {
+    const words = query.replace(/^std\./, "").split(".");
+    const name = words.at(-1);
+    if (!chapters.has("std-" + words[0]) || !/^\w+$/.test(name)) {
+      return (text) => text.includes(query);
+    }
+    // Older project files often spell "import std.fs;" as "import fs;".
+    const use = new RegExp("\\b(?:import|from)\\s+(?:std\\.)?" + words[0] + "(?:;|\\s+as\\b)");
+    if (words.length === 1) return (text) => text.includes(query) || use.test(text);
+    const member = new RegExp("\\." + name + "\\b");
+    return (text) => text.includes(query) || (use.test(text) && member.test(text));
+  }
+
+  function showProject(file) {
+    const dialog = $("project-dialog");
+    $("project-file").value = file;
+    $("project-code").innerHTML = highlightY(DATA.projects[file]);
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector("pre").scrollTo(0, 0);
+  }
+
+  function renderProjects(grid, matches) {
+    const files = projectFiles.filter((file) =>
+      matches(file.toLowerCase()) || matches(DATA.projects[file].toLowerCase()));
+    $("examples-count").textContent = files.length + " of " + projectFiles.length;
+    if (!files.length) grid.textContent = "No matching project files.";
+    for (const file of files) {
+      const card = document.createElement("div");
+      card.className = "ex-card";
+      const lines = DATA.projects[file].trimEnd().split("\n");
+      card.innerHTML = `
+        <div class="ex-card-head"><span class="ex-card-title">${escHtml(file)}</span></div>
+        <pre><code class="lang-y">${highlightY(lines.slice(0, 8).join("\n"))}</code></pre>
+        <div class="ex-card-foot">
+          <button type="button" class="ghost-btn">Read source</button>
+          <span class="ex-card-chap">${lines.length} lines</span>
+        </div>`;
+      card.querySelector("button").addEventListener("click", () => showProject(file));
+      grid.appendChild(card);
+    }
+  }
+
+  function renderExamples() {
     const grid = $("examples-grid");
-    const q = filter.trim().toLowerCase();
-    const list = DATA.examples.filter((ex) =>
-      !q || ex.title.toLowerCase().includes(q) || ex.chapter.toLowerCase().includes(q) || ex.code.toLowerCase().includes(q)
-    );
+    const q = $("examples-filter-input").value.trim().toLowerCase();
+    const mode = $("examples-mode").value;
+    const matches = matchText(q);
     grid.innerHTML = "";
+    if (mode === "source") return renderProjects(grid, matches);
+    const list = DATA.examples.filter((ex) =>
+      (!mode || mode === ex.mode) && (!q || ex.title.toLowerCase().includes(q) ||
+        chapters.get(ex.chapter).title.toLowerCase().includes(q) || matches(ex.code.toLowerCase()))
+    );
+    $("examples-count").textContent = list.length + " of " + DATA.examples.length;
+    if (!list.length) grid.textContent = "No matching examples.";
     for (const ex of list) {
       const card = document.createElement("div");
       card.className = "ex-card";
       card.innerHTML = `
         <div class="ex-card-head">
           <span class="ex-card-title">${escHtml(ex.title)}</span>
-          <span class="ex-card-chap">${escHtml(ex.chapter)}</span>
+          <span class="ex-card-chap">${escHtml(chapters.get(ex.chapter).title.split(" — ")[0])}</span>
         </div>
         <pre><code class="lang-y">${highlightY(ex.code)}</code></pre>
         <div class="ex-card-foot">
           <button type="button" class="ghost-btn act-chap">Read chapter</button>
-          <button type="button" class="primary-btn act-open">Open in Sandbox</button>
+          ${ex.mode === "runnable"
+            ? '<button type="button" class="primary-btn act-open">Open in Sandbox</button>'
+            : `<span class="ex-card-chap">${escHtml(ex.context)}</span>`}
         </div>
       `;
-      card.querySelector(".act-chap").addEventListener("click", () => openChapter(ex.chapter));
-      card.querySelector(".act-open").addEventListener("click", () => loadIntoSandbox(ex.code, ex.id));
+      card.querySelector(".act-chap").addEventListener("click", () => openChapter(ex.chapter, ex.id));
+      card.querySelector(".act-open")?.addEventListener("click", () => loadIntoSandbox(ex.code, ex.id));
       grid.appendChild(card);
     }
   }
 
   // ── Search ───────────────────────────────────────────────────────────────
 
+  // Use the static chapter text, not the current DOM (which can contain
+  // edits and program output). Index a section only once, on the first query.
+  function indexSections() {
+    const result = [];
+    const template = document.createElement("template");
+    for (const ch of DATA.chapters) {
+      const chapter = { title: ch.title, meta: `${ch.part} · ${ch.num}`, chapterId: ch.id, text: "" };
+      result.push(chapter);
+      const sections = new Map();
+      for (const h of ch.headings) {
+        const entry = { title: h.text, meta: `${ch.num} ${ch.title}`, chapterId: ch.id, anchor: h.id, text: "" };
+        result.push(entry);
+        sections.set(h.id, entry);
+      }
+      template.innerHTML = ch.html;
+      let current = chapter;
+      for (const block of template.content.children) {
+        if (sections.has(block.id)) current = sections.get(block.id);
+        const text = " " + block.textContent.toLowerCase().replace(/\s+/g, " ");
+        current.text += text;
+        if (block.matches(".runnable-block, pre[id]:not([id^=api-])")) {
+          current.examples = (current.examples || "") + text;
+        }
+      }
+    }
+    return result;
+  }
+
   function initSearch() {
     const input = $("search-input");
     const box = $("search-results");
+    let index;
 
     function runSearch() {
       const q = input.value.trim().toLowerCase();
       if (!q) { box.hidden = true; return; }
-      const hits = [];
-      for (const ch of DATA.chapters) {
-        if (ch.title.toLowerCase().includes(q)) {
-          hits.push({ title: ch.title, meta: `${ch.part} · ${ch.num}`, chapterId: ch.id });
-        }
-        for (const h of ch.headings || []) {
-          if (h.text.toLowerCase().includes(q)) {
-            hits.push({ title: h.text, meta: `${ch.num} ${ch.title}`, chapterId: ch.id, anchor: h.id });
-          }
-        }
+      index ??= indexSections();
+      const matches = matchText(q);
+      const guide = "std-" + q.replace(/^std\./, "").split(".")[0];
+      const hits = index.filter((s) => s.title.toLowerCase().includes(q) || (q.length >= 2 && matches(s.text)));
+      // A query like "read_text" should reach the declaration first,
+      // followed by related headings and then the lessons using it.
+      function rank(hit) {
+        const title = hit.title.toLowerCase();
+        const name = title.split(" — ")[0];
+        if (name === q || name.endsWith("." + q)) return 0;
+        if (name.endsWith(" " + q)) return 1;
+        if (name.startsWith(q) || name.includes("." + q)) return 2;
+        if (title.includes(q)) return 3;
+        if (!hit.examples || !matches(hit.examples)) return 6;
+        return hit.chapterId === guide ? 4 : 5;
       }
+      hits.sort((a, b) => rank(a) - rank(b));
       box.innerHTML = "";
       if (hits.length === 0) {
         box.innerHTML = '<div class="search-item"><div class="search-item-meta">No matches</div></div>';
@@ -833,10 +968,7 @@
           btn.addEventListener("click", () => {
             box.hidden = true;
             input.value = "";
-            openChapter(hit.chapterId);
-            if (hit.anchor) {
-              setTimeout(() => document.getElementById(hit.anchor)?.scrollIntoView({ block: "start" }), 20);
-            }
+            openChapter(hit.chapterId, hit.anchor);
           });
           box.appendChild(btn);
         }
@@ -845,11 +977,15 @@
     }
 
     input.addEventListener("input", runSearch);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") box.hidden = true;
+      if (e.key === "Enter" && !box.hidden) box.querySelector("button")?.click();
+    });
     document.addEventListener("click", (e) => {
       if (!box.hidden && !box.contains(e.target) && e.target !== input) box.hidden = true;
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "/" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
+      if (e.key === "/" && !$("project-dialog").open && !document.activeElement.matches("input, textarea, select")) {
         e.preventDefault();
         input.focus();
       }
@@ -859,21 +995,24 @@
   // ── Bootstrap ────────────────────────────────────────────────────────────
 
   function init() {
+    history.scrollRestoration = "manual";
     initTheme();
     $("version-badge").textContent = "v" + (DATA.version || "0.1");
     renderSidebar();
     initSandbox();
-    renderExamples();
     initSearch();
 
     $("theme-toggle").addEventListener("click", () => {
       const isLight = document.documentElement.classList.toggle("light");
-      sessionStorage.setItem("y-book-theme", isLight ? "light" : "dark");
+      try {
+        sessionStorage.setItem("y-book-theme", isLight ? "light" : "dark");
+      } catch { /* The theme still works for this page. */ }
       updateThemeBtn();
     });
 
     $("menu-toggle").addEventListener("click", () => {
-      $("sidebar").classList.toggle("open");
+      const open = $("sidebar").classList.toggle("open");
+      $("menu-toggle").setAttribute("aria-expanded", String(open));
     });
 
     $("brand-link").addEventListener("click", (e) => {
@@ -884,37 +1023,27 @@
     document.querySelectorAll(".top-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         const v = btn.dataset.view;
-        if (v === "book") {
-          const cur = DATA.chapters.find((c) => c.id === State.chapterId && c.kind === "handbook");
-          openChapter(cur ? cur.id : (DATA.chapters.find((c) => c.kind === "handbook")?.id || DATA.chapters[0]?.id));
-        } else if (v === "reference") {
-          const cur = DATA.chapters.find((c) => c.id === State.chapterId && c.kind === "reference");
-          openChapter(cur ? cur.id : (DATA.chapters.find((c) => c.kind === "reference")?.id || DATA.chapters[0]?.id));
-        } else if (v === "sandbox") {
-          setView("sandbox");
-          history.replaceState(null, "", "#sandbox");
-        } else if (v === "examples") {
-          setView("examples");
-          history.replaceState(null, "", "#examples");
+        if (v === "book" || v === "reference") {
+          const kind = v === "book" ? "handbook" : "reference";
+          openChapter(State.lastChapter[kind] || DATA.chapters.find((c) => c.kind === kind)?.id);
+        } else {
+          setView(v);
+          navigate("#" + v);
         }
       });
     });
 
-    $("examples-filter-input").addEventListener("input", (e) => renderExamples(e.target.value));
+    const modes = new Map(DATA.examples.map((ex) => [ex.mode, ex.context]));
+    for (const [mode, name] of modes) $("examples-mode").add(new Option(name, mode));
+    if (projectFiles.length) $("examples-mode").add(new Option("Project sources", "source"));
+    for (const file of projectFiles) $("project-file").add(new Option(file, file));
+    $("project-file").addEventListener("change", (e) => showProject(e.target.value));
+    $("project-close").addEventListener("click", () => $("project-dialog").close());
+    $("examples-filter-input").addEventListener("input", renderExamples);
+    $("examples-mode").addEventListener("change", renderExamples);
 
-    // Initial route from hash
-    const hash = location.hash || "";
-    if (hash === "#sandbox") {
-      setView("sandbox");
-    } else if (hash === "#examples") {
-      setView("examples");
-    } else if (hash.startsWith("#chapter/")) {
-      const cid = hash.slice("#chapter/".length);
-      if (DATA.chapters.some((c) => c.id === cid)) openChapter(cid, false);
-      else if (DATA.chapters[0]) openChapter(DATA.chapters[0].id, false);
-    } else if (DATA.chapters[0]) {
-      openChapter(DATA.chapters[0].id, false);
-    }
+    window.addEventListener("hashchange", readRoute);
+    readRoute();
   }
 
   document.addEventListener("DOMContentLoaded", init);

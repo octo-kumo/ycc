@@ -2632,6 +2632,10 @@ def gen_inferred(st: GenState, d: GenTemplate, ts: [Tok], start: long, open: lon
         // Check for nested explicit generic call arguments `fname<T...>(...)`
         // that parse_args would misparse as `<`/`>` comparisons.
         let close = gen_close(ts, open + 1, len(ts));
+        if close == len(ts) {
+            gen_error(st, ts[open], "expected ')' to close generic call to '" + d.name + "'");
+            return { args: [], pos: open, tail: "" }
+        }
         let has_nested_gen = false;
         let scan = open + 1;
         while (scan + 1 < close) {
@@ -2647,17 +2651,10 @@ def gen_inferred(st: GenState, d: GenTemplate, ts: [Tok], start: long, open: lon
             expanded_args += ts[close];
             expanded_args += ts[len(ts) - 1];
             actual = parse_args(expanded_args, 0);
-            for arg in actual.args {
-                if arg.k == K.func { inputs += { k: K.tnone } }
-                else { inputs += gen_actual(st, ts, start, arg, 0) }
-            };
-        } else {
-            actual = parse_args(ts, open + 1);
-            for arg in actual.args {
-                if arg.k == K.func { inputs += { k: K.tnone } }
-                else { inputs += gen_actual(st, ts, start, arg, 0) }
-            };
-        };
+        } else { actual = parse_args(ts, open + 1) }
+        for arg in actual.args {
+            inputs += arg.k == K.func ? { k: K.tnone } : gen_actual(st, ts, start, arg, 0)
+        }
     }
     // A template's own T must not resolve to an enclosing caller's T.
     let saved = gen_bindings;

@@ -106,6 +106,14 @@ allocations and geometric array growth are allowed. A return expression
 that cannot jump back into the loop runs at most once per invocation.
 Its own loops and repeated calls to the function still count.
 
+An immutable binding can keep the call target of a closure factory if the
+factory has a single fallthrough result naming a known function or a
+function literal. Each call still makes its own environment. Early returns,
+`try` exits and rebinding leave the target unknown. A repeatedly called
+anonymous function with a scalar or void result can release scratch on
+return when escape analysis proves that no reference reaches a parameter,
+capture or global. Recursive callbacks still need a separate proof.
+
 A whole program the proof still rejects goes through `own.y`, which gives every
 string kept past a loop turn one owner and frees it when that owner is
 overwritten, removed from its array or goes out of scope. The regions placed
@@ -162,14 +170,30 @@ its own mapping. Builds without a collector disable this fallback and keep
 reclaiming large turns. The loop region covers the condition and step,
 even with an empty body.
 
+A loop-local `[long]` literal with one to eight elements can use individual
+frame slots when every use reads a constant in-bounds index. The initializer
+still evaluates every element once in order. Aliasing, rebinding, writes,
+address-taking, captures and dynamic indices keep the array representation.
+The proof belongs to the checked unit and is shared by escape analysis,
+lifetime analysis and native emission. Source-level `noalloc` rules still apply.
+
+For a map with `long` values, a local lookup result used only for presence
+tests and unwrapping can keep the value in a frame slot. This includes the
+temporary in `m[k] ?? fallback`. The lookup runs once: later insertions and
+overwrites cannot change the saved result. Passing the option on, capturing
+it or assigning to the binding keeps the ordinary boxed representation.
+Map writes must account for the lifetime of both the key and the value.
+
 When a whole loop or repeatedly called helper cannot use one region,
-`escape.y` groups statements through the last use of their local bindings
-and checks each group separately. A scalar append or direct call can
-save its arguments in frame slots in source order, release scratch,
-then grow the array or invoke the callee. Every saved argument must
-survive the release. A later use, including a capture, keeps the binding
-live. Deferred actions keep their original scope. L6 summaries account
-for writes through aliases and calls from recursive functions. Rebuild
+`escape.y` groups statements through the last use of their references and
+captured bindings. An uncaptured scalar used later can keep its slot
+outside the group. Its initializer stays at the original evaluation point.
+A scalar append or direct call can save arguments in frame slots in source
+order, release scratch, then grow the array or invoke the callee. A direct
+call may also save an existing array, record, map or set. The checker treats
+each saved argument as a store into outside memory to rule out references
+to scratch. Deferred actions keep their original scope. L10 summaries account
+for retained map keys, writes through aliases and calls from recursive functions. Rebuild
 older packages to use their proofs.
 
 Direct bulk appends such as

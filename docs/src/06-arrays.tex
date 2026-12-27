@@ -239,7 +239,7 @@ println(hdr);              // b'AB\x00'
 println(hdr[0:2]);         // b'AB'
 \end{lstlisting}
 
-\noindent \ic{\bs{std/struct.y}} builds on this with pack/unpack
+\noindent \ic{std.struct} builds on this with pack/unpack
 helpers for file headers and binary layouts (\ic{u32be}, \ic{get\_i16le},
 \ic{pack}, \ic{unpack}, \ldots).
 
@@ -260,6 +260,7 @@ call & returns & meaning \\
 \ic{a.filter(f)}  & \ic{[T]} & a new array of the elements \ic{f} accepts \\
 \ic{a.all(f)}     & \ic{bool} & every element accepted (true for an empty array) \\
 \ic{a.some(f)}    & \ic{bool} & some element accepted (false for an empty array) \\
+\ic{a.peek()}     & \ic{T?} & the last element, or \ic{none}; no removal \\
 \ic{a.find(f)}    & \ic{T?} & the first element \ic{f} accepts, or \ic{none} \\
 \ic{a.index(x)}   & \ic{long} & the first index whose element equals \ic{x}, else $-1$ \\
 \ic{a.reduce(f, init)} & \ic{R} & fold \ic{f(acc, v)} over the array from \ic{init} \\
@@ -278,8 +279,8 @@ alias sees:
 \toprule
 call & returns & meaning \\
 \midrule
-\ic{a.pop()}          & \ic{T} & remove and return the last element \\
-\ic{a.shift()}        & \ic{T} & remove and return the first element \\
+\ic{a.pop()}          & \ic{T?} & remove the last element, if present \\
+\ic{a.shift()}        & \ic{T?} & remove the first element, if present \\
 \ic{a.remove(i)}      & \ic{T} & remove and return element \ic{i} \\
 \ic{a.remove(i, n)}   & \ic{[T]} & remove \ic{n} elements at \ic{i} and return them \\
 \ic{a.push(x)}        & \ic{long} & append \ic{x}; the new length \\
@@ -318,8 +319,10 @@ retain their evaluation order.
 An empty array answers each method's
 identity: \ic{all} is true, \ic{some} is false, \ic{find} is \ic{none},
 \ic{index} is $-1$, and \ic{map}/\ic{filter}/\ic{flat} are empty.
-\ic{pop} and \ic{shift} on an empty array are a runtime error
-(``index out of bounds''). \ic{remove(i)} checks that \ic{i} is in
+\ic{peek}, \ic{pop} and \ic{shift} return \ic{none} for an empty
+array and \ic{some(value)} when there is an element. The queue spellings
+\ic{enq(x)} and \ic{deq()} are aliases of \ic{push(x)} and \ic{shift()}.
+In contrast, \ic{remove(i)} checks that \ic{i} is in
 \ic{[0, len)}. \ic{remove(i, n)} requires \ic{i} in \ic{[0, len]},
 \ic{n >= 0}, and \ic{n <= len - i}; a zero count removes nothing,
 including at the end of an empty array. Invalid removals trap before changing
@@ -329,7 +332,7 @@ end of an empty array. An out-of-range index traps before changing the array.
 \paragraph{Constants and fixed arrays.} Calling a method that mutates a
 \ic{const} array is the usual \ic{cannot modify 'a': it is a constant}.
 A length-changing method (\ic{pop}, \ic{shift}, \ic{remove}, \ic{push},
-\ic{unshift}, \ic{insert}) on a fixed \ic{[T; N]} is rejected like
+\ic{unshift}, \ic{insert}, \ic{enq}, \ic{deq}) on a fixed \ic{[T; N]} is rejected like
 \ic{+=} is, because the length is part of its type
 (``cannot resize fixed array \ic{[long; 3]} with \ic{'.pop'}''); the
 read-only methods, \ic{sort} and \ic{fill}, which keep the length, are fine.

@@ -429,13 +429,9 @@ def block_falls_b(text: str, b: [byte], lo: long, hi: long) -> bool {
 
 def namemap_build(names: [str]) -> [AsmLabel] {
     let m = asm.labmap_new(len(names) * 2 + 16);
-    names.foreach((e, i) => {
-        let nm: str = e;
-        if (len(nm) > 0) {
-            // First insert wins, as a scan for the first match did.
-            m = (asm.labmap_put(m, nm, i, 0)).map;
-        }
-    });
+    for i, name in names {
+        if name != "" { asm.labmap_put(m, name, i, 0) }
+    }
     m
 };
 
@@ -447,20 +443,19 @@ def namemap_get(m: [AsmLabel], name: str) -> long {
 // Mark every names[i] some entry of `roots` points at, then close over kept
 // blocks: their own references and (for code that runs into the next block)
 // their successor. `falls[i]` says block i falls through to block i+1.
-def shake_keep(names: [str], refs: [[str]], falls: [bool], keep: [bool], roots: [str]) -> [bool] {
-    let n = len(names);
-    let map = namemap_build(names);
-    roots.foreach((e) => {
-        let idx = namemap_get(map, e);
-        if (idx >= 0) { keep[idx] = true; }
-    });
+def shake_keep(map: [AsmLabel], refs: [[str]], falls: [bool], keep: [bool], roots: [str]) -> [bool] {
+    let n = len(keep);
+    for root in roots {
+        let idx = namemap_get(map, root);
+        if idx >= 0 { keep[idx] = true }
+    }
     let work: [long] = [];
     for i in 0..n { if keep[i] { work += i } }
     let head = 0;
     while head < len(work) {
         let b = work[head];
         head++
-        if falls[b] && b + 1 < n && !keep[b + 1] {
+        if len(falls) > 0 && falls[b] && b + 1 < n && !keep[b + 1] {
             keep[b + 1] = true
             work += b + 1
         }
@@ -556,7 +551,7 @@ def shake_refs(text: str, root_refs: [str]) -> str {
             };
             k++;
         };
-        keep = shake_keep(names, refs, falls, keep, root_refs);
+        keep = shake_keep(namemap_build(names), refs, falls, keep, root_refs);
         // reassemble kept blocks (their byte ranges), in order
         let pieces: [str] = [];
         k = 0;
@@ -741,40 +736,20 @@ def shake_prelude(pb: PBlocks, roots: [str]) -> PShake {
     let blks = pb.blks;
     let nb = len(blks);
     let keep: [bool] = [];
-    let scanned: [bool] = [];
-    let k = 0;
-    while (k < nb) {
-        let bk: PBlk = blks[k];
-        keep += len(bk.name) == 0;
-        scanned += false;
-        k++;
-    };
-    roots.foreach((e) => {
-        let idx = namemap_get(pb.ix, e);
-        if (idx >= 0) { keep[idx] = true; };
-    });
-    let more = true;
-    while (more) {
-        more = false;
-        for b in 0..nb {
-            if (keep[b] && !(scanned[b])) {
-                scanned[b] = true;
-                more = true;
-                let bk: PBlk = blks[b];
-                if (b + 1 < nb && bk.falls) { keep[b + 1] = true; };
-                bk.refs.foreach((e) => {
-                    let idx = namemap_get(pb.ix, e);
-                    if (idx >= 0) { keep[idx] = true; };
-                });
-            };
-        };
-    };
+    let refs: [[str]] = [];
+    let falls: [bool] = [];
+    for b in blks {
+        keep += b.name == "";
+        refs += b.refs;
+        falls += b.falls
+    }
+    shake_keep(pb.ix, refs, falls, keep, roots);
     let ir: [long] = [];
     let txt: [str] = [];
     let out: [str] = [];
     let knames: [str] = [];
     let krefs: [[str]] = [];
-    k = 0;
+    let k = 0;
     while (k < nb) {
         if (keep[k]) {
             let bk: PBlk = blks[k];
@@ -934,7 +909,7 @@ def a64_raw_gc_blocks(core: [PBlk]) -> [PBlk] {
     let m = asm.labmap_new(16);
     for i in 0..len(names) {
         renamed += "y_a64_raw_" + names[i];
-        m = asm.labmap_put(m, names[i], 1, i).map;
+        asm.labmap_put(m, names[i], 1, i);
     };
     let extra: [PBlk] = [];
     foreach (b in core) {
@@ -978,47 +953,26 @@ def unkept_refs(refs: [str], bmap: [AsmLabel], keep: [bool]) -> [str] {
     out
 };
 
-def prune_bodies(labels: [str], refs: [[str]], extra_roots: [str]) -> { refs: [str], keep: [bool] } {
-    let nb = len(labels);
+// Body names stay fixed as pruning discovers new roots. Reuse their
+// index across all passes. Each body ends independently, so none falls
+// through to the next one.
+def prune_bodies(index: [AsmLabel], refs: [[str]], roots: [str]) -> { refs: [str], keep: [bool] } {
     let keep: [bool] = [];
-    let falls: [bool] = [];
-    let i = 0;
-    while (i < nb) {
-        keep += false;
-        falls += false;
-        i++;
-    };
-    let roots: [str] = [];
-    roots += extra_roots;
-    if ((namemap_get(namemap_build(labels), "_start")) >= 0) {
-        roots += "_start";
+    for _ in refs { keep += false }
+    shake_keep(index, refs, [], keep, roots);
+    let out: [str] = [];
+    for i, body in refs {
+        if keep[i] { out += body }
     }
-    // A kernel image has no `_start` among the program's bodies: that name
-    // belongs to the 32-bit trampoline in the header, and the program's top
-    // level is `y_kernel_main`, which the trampoline calls.
-    if ((namemap_get(namemap_build(labels), "y_kernel_main")) >= 0) {
-        roots += "y_kernel_main";
-    }
-    keep = shake_keep(labels, refs, falls, keep, roots);
-    let outrefs: [str] = [];
-    i = 0;
-    while (i < nb) {
-        if (keep[i]) {
-            refs[i].foreach((e) => {
-                outrefs += e;
-            });
-        }
-        i++;
-    };
-    { refs: outrefs, keep: keep }
-};
+    if hard.enabled(hard.CANARY | hard.HEAP) { out += "y_os_random" }
+    if hard.enabled(hard.CANARY) { out += "y_os_write" }
+    { refs: out, keep }
+}
 
 const UNIT_FORM = "unit ";
 def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str], dup_old: [str], dup_new: [str] } {
     let m = asm.labmap_new(len(refs) * 2 + 64);
-    refs.foreach((e) => {
-        m = (asm.labmap_put(m, e, 1, 0)).map;
-    });
+    for ref in refs { asm.labmap_put(m, ref, 1, 0) }
     let nall = len(allrod);
     // text -> the index of the winner in `win`, plus loser pairs
     let texts = asm.labmap_new(nall * 2 + 64);
@@ -1039,7 +993,7 @@ def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str
                     dup_old += lbl;
                     dup_new += win[seen.off];
                 } else {
-                    texts = (asm.labmap_put(texts, text, 1, len(win))).map;
+                    asm.labmap_put(texts, text, 1, len(win));
                     win += lbl;
                     pieces += lbl + ":\n.quad " + pair[1] as str + "\n.string \"" + text + "\"\n";
                 };
@@ -1077,7 +1031,7 @@ def dup_y_label(deps: [Unit], prog: Unit) -> void {
                         eprint("error: duplicate y_ name '" + lb + "': '" + first + "' and '" + u.name + "' both define it -- a y_ name is a fixed label generated code calls by, not a name in a namespace, so only one body could be linked; rename one\n");
                         exit(1);
                     } else {
-                        m = (asm.labmap_put(m, lb, i + 1, 0)).map;
+                        asm.labmap_put(m, lb, i + 1, 0);
                     };
                 };
             };
@@ -1383,11 +1337,13 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         extra += "y_kernel_pf";
         extra += "y_kernel_user_fault";
     };
-    let shaken = prune_bodies(labels, refs, extra);
+    // Kernel images enter through a trampoline. Unknown roots are ignored.
+    extra += "_start";
+    extra += "y_kernel_main";
+    let bmap = namemap_build(labels);
+    let shaken = prune_bodies(bmap, refs, extra);
     let keep = shaken.keep;
     let body_refs = shaken.refs;
-    if (hard.enabled(hard.CANARY | hard.HEAP)) { body_refs += "y_os_random"; }
-    if (hard.enabled(hard.CANARY)) { body_refs += "y_os_write"; }
     // The target's prelude (on Windows with the NT syscall self-test, which
     // the _start prologue calls: it goes through the prelude so the shaker sees
     // what it references).
@@ -1458,25 +1414,20 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         });
         // The CELLS stay: a dead cell is one `.bss` slot, which costs no file
         // bytes, and keeping it is the conservative half of this pass.
-        shaken = prune_bodies(labels, refs, extra);
+        shaken = prune_bodies(bmap, refs, extra);
         keep = shaken.keep;
         body_refs = shaken.refs;
-        if (hard.enabled(hard.CANARY | hard.HEAP)) { body_refs += "y_os_random"; }
-        if (hard.enabled(hard.CANARY)) { body_refs += "y_os_write"; }
         pb = prelude_with(core_lines, thr, mth, rgn, own);
         ps = shake_prelude(pb, body_refs);
     };
     // A kept prelude block may call a Y helper (none does today): the
     // helper is kept too, and everything shaken again from there.
-    let bmap = namemap_build(labels);
     let more = unkept_refs(ps.refs, bmap, keep);
     while (len(more) > 0) {
         extra += more;
-        shaken = prune_bodies(labels, refs, extra);
+        shaken = prune_bodies(bmap, refs, extra);
         keep = shaken.keep;
         body_refs = shaken.refs;
-        if (hard.enabled(hard.CANARY | hard.HEAP)) { body_refs += "y_os_random"; }
-        if (hard.enabled(hard.CANARY)) { body_refs += "y_os_write"; }
         if ((!thr && uses_threads(body_refs)) || (!mth && uses_math(body_refs)) || (!rgn && uses_regions(body_refs)) || (!own && uses_own(body_refs))) {
             if (uses_threads(body_refs)) { thr = true; };
             if (uses_math(body_refs)) { mth = true; };
@@ -1506,9 +1457,7 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     // its reachability set.
     let const_refs: [str] = [];
     const_refs += ps.refs;
-    body_refs.foreach((e) => {
-        const_refs += [e];
-    });
+    const_refs += body_refs;
     // The rodata first, because it decides the labels the bodies use: one
     // block per distinct literal text, the losers recorded.
     tyset_reset();
@@ -1540,7 +1489,7 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     // in one probe each.
     let dupmap = asm.labmap_new(len(dup_old) * 2 + 64);
     dup_old.foreach((e, di) => {
-        dupmap = (asm.labmap_put(dupmap, e, 1, di)).map;
+        asm.labmap_put(dupmap, e, 1, di);
     });
     let parts: [LinkPart] = [];
     // The bytecode interpreter is x86-64 machine code; AArch64 keeps the
@@ -1576,9 +1525,9 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     if (target_is_kernel()) {
         // Whether some unit defines the trap handler decides whether the
         // generated stubs call it or fall back to a halt.
-        let has_trap = namemap_get(namemap_build(labels), "y_kernel_trap") >= 0;
-        let has_pf = namemap_get(namemap_build(labels), "y_kernel_pf") >= 0;
-        let has_uf = namemap_get(namemap_build(labels), "y_kernel_user_fault") >= 0;
+        let has_trap = namemap_get(bmap, "y_kernel_trap") >= 0;
+        let has_pf = namemap_get(bmap, "y_kernel_pf") >= 0;
+        let has_uf = namemap_get(bmap, "y_kernel_user_fault") >= 0;
         parts += [part_text(arch.kernel_irq_text(has_trap, has_pf, has_uf))];
     };
     // The bodies, kept, as parts: their items, with the `.loc` markers moved

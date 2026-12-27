@@ -24,12 +24,7 @@ def generations() {
     let d = yt.tmp_dir("fp");
     let src = yc.ROOT + "/src/y/ycc.y";
     let g2 = d + "/gen2";
-    let vres = capped([ycc_bin(), "--version"], 15);
-    let vout = vres.out.trim();
-    let vflags: [str] = [];
-    if (vres.code == 0 && vout.starts_with("ycc ") && len(vout) > 4) {
-        vflags = ["-D", "YCC_VERSION=" + vout[4:]];
-    };
+    let vflags = yc.version_flags(ycc_bin());
     let r = capped([ycc_bin()] + vflags + ["--gc=never", "-o", g2, src], 60);
     yt.check("ycc compiles its own source", r.code == 0, yt.clip(r.out, 200));
     yt.check("ycc's own source compiles without a warning", yt.size(g2) > 0 && r.out == "", yt.clip(r.out, 300));

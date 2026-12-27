@@ -11,11 +11,13 @@ in diagnostics are 1-based line and column, the column counted in bytes.
 
 \begin{lstlisting}
 // a line comment runs to the end of the line
-/* a block comment
-   does not nest: the first */ closes it */
+/* A block comment spans lines.
+   It ends at the first closing delimiter. */
 \end{lstlisting}
 
-\noindent Comments are whitespace: they separate tokens and nothing more.
+\noindent Block comments do not nest. Comments separate tokens. A
+documentation comment (\ic{/** ... */}) before a declaration can also
+supply editor hover text.
 
 \subsection{Meta blocks}
 
@@ -23,8 +25,10 @@ A \emph{meta block} is compile-time code whose value becomes source text.
 There are two forms, and they differ only in where the text lands:
 
 \begin{lstlisting}
-let count = #{ tally(n) }#;   // expression position: where the block was
-#{ emit_table(); }#           // alone on a line: there, as statements
+// Expression position: the initializer becomes 6.
+let count = #{ 2 * 3 }#;
+// Statement position: the program prints count.
+#{ "println(count)" }#
 \end{lstlisting}
 
 \noindent A block is \emph{not} a token and \ic{\#} is \emph{not} an escape
@@ -161,7 +165,7 @@ marks as written, without the blanks at either end. \ic{\#\{ expr \}\#} inside i
 block emits, and it works anywhere a string does:
 
 \begin{lstlisting}
-import reflect;
+import std.reflect;
 type Config = { host: str, port: long };
 
 def printer(t: reflect.Type) -> str {
@@ -170,7 +174,8 @@ def printer(t: reflect.Type) -> str {
     ${ def show(v: #{t.name}#) -> str { let out = ""; #{body}# out } }$
 }
 #{ printer(type(Config)) }#
-#{ ${ println(show({ host: "local", port: 80 })); }$ }#   // host=local;port=80;
+// The generated call prints host=local;port=80;
+#{ ${ println(show({ host: "local", port: 80 })); }$ }#
 \end{lstlisting}
 
 \noindent An insert holds one expression of the file around the quote: a
@@ -200,10 +205,10 @@ type YccBuild = { target: str, os: str, arch: str, format: str, host: str,
 \end{lstlisting}
 
 \noindent and \ic{const YCC: YccBuild}, one value per build: \ic{target} is
-\ic{linux}, \ic{aarch64}, \ic{windows}, \ic{kernel} or \ic{web};
+\ic{linux}, \ic{win}, \ic{kernel} or \ic{web};
 \ic{os} is \ic{linux}, \ic{windows}, \ic{none} or \ic{web}; \ic{arch} is
-\ic{x86\_64}, \ic{aarch64} or \ic{wasm32}; \ic{format} is the writer's
-(\ic{elf}, \ic{pe} or \ic{kelf}); \ic{host} is where the compiler runs;
+\ic{x64}, \ic{aarch64} or \ic{wasm32}; \ic{format} is the writer's
+(\ic{elf}, \ic{pe}, \ic{wasm} or \ic{kelf}); \ic{host} is where the compiler runs;
 \ic{debug} is \ic{-g}; \ic{gc} is the \ic{--gc} wish; \ic{root} and
 \ic{out} are the command line's spellings, empty under \ic{ycc build};
 \ic{defines} and \ic{values} are aligned and sorted by name.
@@ -213,7 +218,8 @@ Six helpers read it: \ic{ycc\_define(name) -> str?} answers a value or
 \ic{ycc\_flag(name) -> bool} is false for a missing define and for the
 spellings \ic{""}, \ic{"0"}, \ic{"false"}, \ic{"no"} and \ic{"off"},
 \ic{ycc\_target\_is(names) -> bool} takes one name or a comma-separated
-list (\ic{"web"}, \ic{"linux,aarch64"}), \ic{ycc\_quote(s) -> str} is
+list (\ic{"web"}, \ic{"linux,aarch64"}) and matches any name against
+the target, OS or architecture, \ic{ycc\_quote(s) -> str} is
 \ic{s} as a Y string literal, and \ic{ycc\_consts() -> str} is the text of
 three declarations, \ic{const YCC\_TARGET}, \ic{YCC\_OS} and
 \ic{YCC\_ARCH}.
@@ -237,13 +243,14 @@ other byte below \ic{0x20} and \ic{0x7f} as
 \ic{\textbackslash xNN}, and bytes at or above \ic{0x80} as they are
 (UTF-8).
 
-\paragraph{Choosing code by target.} A file with a block may hold only
-declarations at its top level, so target-dependent code belongs in a module:
+\paragraph{Choosing code by target.} Use a declaration-only module
+to avoid executing top-level actions during generation. This test uses
+\ic{YCC.os == "windows"}, equivalent here to \ic{YCC.target == "win"}:
 
 \begin{lstlisting}
 // platform.y
 #{ ycc_consts() }#
-#{ if (YCC.target == "windows") { "def note(s: str) -> void { eprint(s + \"\\n\"); };" }
+#{ if (YCC.os == "windows") { "def note(s: str) -> void { eprint(s + \"\\n\"); };" }
    else { "def note(s: str) -> void { println(s); };" } }#
 \end{lstlisting}
 
@@ -254,20 +261,17 @@ a block is the point and is allowed.
 
 \subsection{Identifiers and keywords}
 
-A \emph{word character} is a letter (\ic{A}--\ic{Z}, \ic{a}--\ic{z}), a
-digit (\ic{0}--\ic{9}) or \ic{\_}, and an identifier is one word character
-followed by any number of them:
+An identifier begins with an ASCII letter (\ic{A}--\ic{Z} or
+\ic{a}--\ic{z}) or an underscore. Subsequent characters can also be
+decimal digits (\ic{0}--\ic{9}).
 
 \begin{align*}
-\ty{identifier} &::= \ty{isalpha}~\{~\ty{isalnum}~\}
+\ty{start} &::= \ty{letter} \mid \ic{\_} \\
+\ty{identifier} &::= \ty{start}~\{~\ty{start} \mid \ty{digit}~\}
 \end{align*}
 
-\noindent \ic{isalpha} and \ic{isalnum} are the same test, a word
-character: a digit may begin a name in the grammar, but a leading digit
-always begins a number literal instead, so none does in practice. So
-\ic{\_} is a word character and a digit is ordinary inside a name ---
-\ic{is\_digit}, \ic{t0} and \ic{r64} are each a single identifier, not
-three tokens.
+\noindent Thus \ic{is\_digit}, \ic{t0} and \ic{r64} are each a single
+identifier. A leading digit begins a number literal, never a name.
 
 The prefix \ic{y\_} is \emph{reserved} for the compiler's own generated
 code, which calls its runtime helpers by those fixed names. A program may
@@ -330,9 +334,11 @@ after the first digit of the whole part, of the fraction and of the
 exponent: \ic{1\_000.5}, \ic{0.000\_001}, \ic{1e1\_0} (\ic{1.\_5} and
 \ic{1e\_5} are parse errors). A dot followed by a non-digit is
 \emph{not} a fractional part --- \ic{a..b} lexes as \ic{a}, \ic{..},
-\ic{b}. Float literals are IEEE-754 binary64 (\ty{float}).
+\ic{b}. A floating literal defaults to IEEE-754 binary64 (\ty{float}).
+The suffix \ic{f} requests binary32 (\ic{2.0f}). An expected \ic{f32}
+type can also supply this context, as in \ic{let x: f32 = 2.0}.
 
-The compiler decides a float literal's value itself, and rounds it
+For binary64 the compiler decides the literal's value itself and rounds it
 \emph{once}, to nearest even, from the digits as written --- so a
 literal is the double \ic{strtod}, C's \ic{printf} and Python's \ic{float}
 would give, however many digits it has: \ic{9007199254740991.0} is

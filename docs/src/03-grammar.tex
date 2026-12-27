@@ -14,9 +14,10 @@ import fs;                     // a module by name: fs.read_text(...)
 \end{lstlisting}
 
 \noindent An \ic{export \{ a, b \}} clause, when present, lists what a
-file offers to importers; its list may run over several lines. It is
-\emph{by convention} the last statement of a file, but nothing enforces
-that: a clause anywhere in the file has the same effect. Every import form respects the list, including qualified access, flat
+file offers to importers; its list may run over several lines. A clause
+anywhere in the file has the same effect. Public standard modules put
+one export list near the top. Every import form respects the list,
+including qualified access, flat
 source imports, methods and generic specializations. Put executable code
 on a separate line after an import or export.
 Paths resolve relative to the
@@ -24,9 +25,9 @@ importing file's directory, and \ic{.} and \ic{..} segments fold, so
 one file reached by two spellings --- \ic{"./m/sub/../m.y"} and
 \ic{"./m.y"} --- is spliced once. The fold is lexical: a \ic{..} that
 would leave the root is kept as written. A missing module is a fatal
-error. Without a
-path, \ic{import fs;} finds a module by name: \ic{fs.y} next to the
-importing file first, then the standard library's \ic{std/fs.y}. An
+error. Without a path, \ic{import fs;} looks for a package dependency, a
+sibling \ic{fs.y}, configured source roots and then the standard library.
+Use \ic{import std.fs;} to select the standard module explicitly. An
 import takes a line of its own: only the text up to the semicolon names
 the module, and anything after it on that line is dropped --- a second
 statement written there never runs, so do not put one there.
@@ -68,7 +69,7 @@ other modules, the name still means the builtin.
 A file's bytes can be compiled in as a string: on a line of its own,
 
 \begin{lstlisting}
-embed HELP from "help.txt";   // const HELP = "<the file's bytes>";
+embed HELP from "help.txt";
 \end{lstlisting}
 
 \noindent declares the \ic{const} with the file's contents, read when the
@@ -79,19 +80,25 @@ is a fatal error, and line numbers after the declaration are unchanged.
 \label{sec:overlays}
 
 A file \ic{NAME.y} may carry a file for one target beside it:
-\ic{NAME.TARGET.y}, where \ic{TARGET} is \ic{linux}, \ic{windows},
-\ic{aarch64}, \ic{kernel} or \ic{web}. When the compiler builds for that
-target it merges the two, so one module can have a Linux body and a web
-body without an \ic{if}:
+\ic{NAME.TARGET.y}, where \ic{TARGET} is \ic{linux}, \ic{win},
+\ic{kernel} or \ic{web}. The suffix names a target, not a processor:
+both Linux architectures select \ic{NAME.linux.y}. When the compiler
+builds for that target it merges the two files, so one module can have a
+default body and a web body without an \ic{if}:
 
 \begin{lstlisting}
-// audio.y
-def available() -> bool { ... };   // the Linux body
-// audio.web.y
-def available() -> bool { ... };   // replaces it under --target=web
+// display.y
+def kind() -> str { "ordinary" }
 \end{lstlisting}
 
-\noindent Only the current target's file is read: \ic{audio.windows.y} is
+\noindent In a separate file alongside it:
+
+\begin{lstlisting}
+// display.web.y
+def kind() -> str { "page" }       // replaces it under --target=web
+\end{lstlisting}
+
+\noindent Only the current target's file is read: \ic{display.win.y} is
 ignored on the web. The merge works on declarations, not text:
 
 \begin{itemize}
@@ -118,9 +125,6 @@ the file it came from, and \ic{ycc --emit=source} prints the merged text with
 \ic{// file:line} comments. A \ic{NAME.TARGET.y} with no \ic{NAME.y} is the
 error \ic{overlay NAME.TARGET.y has no base NAME.y}. Compiling the overlay
 itself, as in \ic{ycc --target=linux NAME.linux.y}, builds the merged program.
-The standard library's files take overlays too (the web build of \ic{audio} is
-\ic{audio.web.y}), and a packed compiler links a unit's variant for the current
-target.
 
 \subsection{Packages}
 
@@ -234,14 +238,16 @@ Git runs through \ic{/bin/sh} with the compiler's environment.
 \ty{typeParams} ::={}& \ic{<}~\ty{param}~\{,\ty{param}\}~\ic{>}\\
 \ty{param} ::={}& \ty{name}~[\ic{:}~\ty{type}]\\
 \ty{typeArgs} ::={}& \ic{<}~\ty{type}~\{,\ty{type}\}~\ic{>}\\
-\ty{promises} ::={}& \ic{noalloc} && \text{(Section~\ref{sec:promises})}
+\ty{promises} ::={}& \ty{promise}~\{~\ty{promise}~\} && \text{(Section~\ref{sec:promises})}\\
+\ty{promise} ::={}& \ic{noalloc} \mid \ic{deterministic} \mid \ic{pure} \mid \ic{compute} \mid \ic{total}
 \end{align*}
 
 \ty{params} is a comma-separated list of \ty{name}~\ic{:}~\ty{type},
 each optionally followed by a default (\ic{name: T = literal}), a literal or
 an enum's case. A parameter with a default may leave its type out: it is the
-default's (\ic{punct = "!"} is a \ic{str}, \ic{c = Color.Red} a \ic{Color}). Every parameter has a type --- one with
-neither is an error, \ic{parameter 'x' has no type (annotate it)}.
+default's (\ic{punct = "!"} is a \ic{str}, \ic{c = Color.Red} a \ic{Color}). For a named function, a literal
+in the body or literal arguments at its calls can also supply an omitted
+type (Section~\ref{sec:functions}). Annotate ambiguous parameters.
 Return types are optional (inferred from the body,
 Section~\ref{sec:annotations}). A \ic{const} name cannot be rebound: \ic{=},
 the compound assignments and \ic{++}/\ic{--} on it are rejected
@@ -279,7 +285,12 @@ one after it &
 \noindent The third is the reading order: optional parameters come last.
 
 \begin{lstlisting}
-def draw(canvas: Canvas, fg?: Color, bg?: Color) -> void { ... };
+type Canvas = { name: str };
+type Color = { r: long };
+def draw(canvas: Canvas, fg?: Color, bg?: Color) -> void {
+    println(canvas.name, ": ", fg, ", ", bg)
+}
+let cv = { name: "card" };
 draw(cv);                     // fg, bg: none
 draw(cv, {r: 255});           // fg: some({r: 255}); bg: none
 \end{lstlisting}
@@ -337,7 +348,7 @@ println(hash2("abc", "abd") < 0);
 
 \begin{align*}
 \ty{type} ::={}& \ic{long} \mid \ic{int} \mid \ic{byte} \mid \ic{bool}
-              \mid \ic{float} \mid \ic{str} \mid \ic{bigint} \mid \ic{void} \\
+              \mid \ic{float} \mid \ic{f32} \mid \ic{str} \mid \ic{bigint} \mid \ic{void} \\
   |~& \ic{i8} \mid \ic{i16} \mid \ic{i32} \mid \ic{i64}
      \mid \ic{u8} \mid \ic{u16} \mid \ic{u32} \mid \ic{u64} \\
   |~& \ic{mutex} \mid \ic{sem}                   && \text{(Section~\ref{sec:builtin-threads})}\\
@@ -353,6 +364,7 @@ println(hash2("abc", "abd") < 0);
                                                  && \text{(tuple)}\\
   |~& \ic{\{}~[\ty{field}~\{,~\ty{field}\}]~\ic{\}}~[\ic{extends}~\ty{parent}~\{,~\ty{parent}\}]\\
   |~& \ic{\{}~\ty{type}~\ic{=>}~\ty{type}~\ic{\}}  && \text{(map)}\\
+  |~& \ic{\{}~\ty{type}~\ic{\}}                    && \text{(set)}\\
   |~& \ty{type}~\ic{|}~\ty{type}                 && \text{(union)}\\
   |~& \ic{packed}~\ic{\{}~\ldots~\ic{\}}
      \mid \ic{bits}~\ic{u8}~\ic{\{}~\ldots~\ic{\}}
@@ -393,9 +405,13 @@ rejected at the \ic{|} --- so a union used in a nested position goes
 through an alias, as recursive types do:
 
 \begin{lstlisting}
+type Circle = { r: float };
+type Rect = { w: float, h: float };
 type Shape = Circle | Rect;
 let shapes: [Shape] = [];       // the union, named
-def area(s: Shape) -> float { ... };
+def area(s: Shape) -> float {
+    if s is Circle { 3.14159 * s.r * s.r } else { s.w * s.h }
+}
 \end{lstlisting}
 
 \subsection{Statements}
@@ -437,7 +453,8 @@ a ';' after it to make it a statement}.
 
 \paragraph{Loops.}
 \ic{for x in values} iterates
-array elements, map keys in insertion order, or string bytes. The loop
+array elements, map keys or set members in insertion order, or string
+bytes. The loop
 evaluates the collection once and reads it directly on each turn. A growing
 collection can extend the loop, and removing an item can shift an item
 past the current position. The spelling \ic{foreach (x in values)} has
@@ -511,6 +528,7 @@ option and \ic{long n} narrows one of longs. The subject is read once. The
        \mid \ic{(}~\ty{expr}~\ic{,}~\ty{expr}~\{,\ty{expr}\}~\ic{)} \\
   |~& \ic{[}~[\ty{expr}~\{,\ty{expr}\}]~\ic{]}
        \mid \ic{[}~\ty{expr}~\ic{;}~\ty{nat}~\ic{]} \\
+  |~& \ic{set}~\ic{\{}~[\ty{expr}~\{,\ty{expr}\}]~\ic{\}} && \text{(set literal)}\\
   |~& \ic{b}~\ty{string} \mid \ty{character}                && \text{(byte string / byte)} \\
   |~& \ic{f}~\ty{string}                && \text{(format string)} \\
   |~& \ic{\{}~[\ty{name}~\ic{:}~\ty{expr}~\{,\ldots\}]~\ic{\}}
@@ -596,10 +614,22 @@ def describe(n: long) -> Result<str, str> {
     let value = try positive(n);
     { value: value as str }
 }
+\end{lstlisting}
+
+\noindent When two operations have different error types, a caller can
+provide both alternatives. Each \ic{try} forwards the individual error
+into the caller's error union. Return a new success case: the complete
+result type of \ic{json.parse} is not the result type of \ic{load\_cfg}.
+
+\begin{lstlisting}
+import std.fs;
+import std.io;
+import std.json;
 type LoadError = io.Error | json.Error;
 def load_cfg(path: str) -> Result<json.Val, LoadError> {
-    let text = try fs.read_text(path);
-    json.parse(text)
+    let text = try fs.read_text(path, 4096);
+    let doc = try json.parse(text);
+    { value: doc }
 }
 \end{lstlisting}
 

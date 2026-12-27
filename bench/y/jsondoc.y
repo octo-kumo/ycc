@@ -16,8 +16,10 @@ def doc(n: long) -> json.Val {
 };
 def run() -> long {
     let text = json.stringify(doc(8000));
-    if let json.Document back = json.parse(text) { return len(text) + json.node_count(back.value); };
-    exit(1);
+    match json.parse(text) {
+        { value: back } => { return len(text) + json.node_count(back) },
+        { error: _ } => exit(1)
+    }
     0
 };
 println(run());

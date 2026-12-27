@@ -149,6 +149,16 @@ def ref_run(file: str, stdin: str, secs: long) -> yt.Res {
     o
 };
 
+// A byte comparison needs the same embedded version as the built compiler.
+def version_flags(compiler: str) -> [str] {
+    let r = yt.exe2([compiler, "--version"]);
+    let text = r.out.trim();
+    if r.code == 0 && text.starts_with("ycc ") && len(text) > 4 {
+        return ["-D", "YCC_VERSION=" + text[4:]]
+    }
+    return []
+}
+
 /** `compiler` (bare, no pack) with the pack stub and the std pack attached,
 exactly as the Makefile's PACKSTUB does:
 `base || STUB || LEN8 || "YCCSTUB1" || stdpack || LEN8 || "YCCPACK1"`.
@@ -175,4 +185,4 @@ def attach_pack(compiler: str, out: str, builder: str = "") -> bool {
 };
 
 export { ROOT, CYCC, YREF, YCC, init, have_ycc, rel, abs_path, compile, run_bin, port_check, Par, parity,
-    parity_case, ref_run, bar, attach_pack, PROG_MEM_KB };
+    parity_case, ref_run, bar, version_flags, attach_pack, PROG_MEM_KB };

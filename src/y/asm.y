@@ -442,114 +442,68 @@ def hash_str(s: str) -> long {
     h ^ (h >> 13)
 };
 
+// The empty string is a valid literal key. Vacant slots share a sentinel
+// with a negative section. Lookups borrow the stored record so layout
+// changes are visible to every branch targeting it.
 def labmap_new(cap: long) -> [AsmLabel] {
+    let empty: AsmLabel = { name: "", sec: -1, off: 0, at_item: 0 };
     let m: [AsmLabel] = [];
-    for i in 0..cap {
-        m += { name: "", sec: 0, off: 0, at_item: 0 };
-    };
+    for _ in 0..cap { m += empty }
     m
-};
+}
 
-def labmap_put(m: [AsmLabel], name: str, sec: long, off: long) -> { map: [AsmLabel], dup: bool } {
-    let cap = len(m);
-    let i = hash_str(name) % cap;
-    let dup = false;
-    let done = false;
-    let n = 0;
-    while (!done) {
+def labmap_slot(m: [AsmLabel], name: str) -> long {
+    if len(m) == 0 { return -1 }
+    let i = hash_str(name) % len(m);
+    for _ in 0..len(m) {
         let e = m[i];
-        if (e.name.length == 0) {
-            m[i] = { name: name, sec: sec, off: off, at_item: 0 };
-            done = true;
-        } else if (e.name == name) {
-            dup = true;
-            done = true;
-        } else {
-            i = i + 1;
-            if (i >= cap) { i = 0; }
-        };
-        n++;
-        if (n > cap) { done = true; }
-    };
-    { map: m, dup: dup }
-};
+        if e.sec < 0 || e.name == name { return i }
+        i++;
+        if i == len(m) { i = 0 }
+    }
+    return -1
+}
 
-def labmap_get(m: [AsmLabel], name: str) -> { sec: long, off: long } {
-    let cap = len(m);
-    let i = hash_str(name) % cap;
-    let found_sec = -1;
-    let found_off = 0;
-    let done = false;
-    let n = 0;
-    while (!done) {
-        let e = m[i];
-        if (e.name.length == 0) {
-            done = true;
-        } else if (e.name == name) {
-            found_sec = e.sec;
-            found_off = e.off;
-            done = true;
-        } else {
-            i = i + 1;
-            if (i >= cap) { i = 0; }
-        };
-        n++;
-        if (n > cap) { done = true; }
-    };
-    { sec: found_sec, off: found_off }
-};
+// Insert once. A duplicate or full table leaves the first entry intact.
+def labmap_put(m: [AsmLabel], name: str, sec: long, off: long) -> bool {
+    let i = labmap_slot(m, name);
+    if i < 0 || m[i].sec >= 0 { return false }
+    m[i] = { name, sec, off, at_item: 0 };
+    true
+}
 
-// Build the index from pass-1 labels; reports the first duplicate name
-// ("" when clean). Replaces the old O(L^2) definition-site scans — our
-// emitter only feeds unique labels, and no test pins dup positions.
+def labmap_get(m: [AsmLabel], name: str) -> AsmLabel {
+    let i = labmap_slot(m, name);
+    if i >= 0 { m[i] } else { { name: "", sec: -1, off: 0, at_item: 0 } }
+}
+
 def labmap_build(labels: [AsmLabel]) -> { map: [AsmLabel], dup: str } {
-    let m = labmap_new((len(labels) * 2 + 16));
+    let m = labmap_new(len(labels) * 2 + 16);
     let dup = "";
-    for i in 0..len(labels) {
-        let e = labels[i];
-        let r = labmap_put(m, e.name, e.sec, e.off);
-        m = r.map;
-        if (r.dup) { dup = e.name; }
-    };
-    { map: m, dup: dup }
-};
+    for e in labels {
+        let i = labmap_slot(m, e.name);
+        if m[i].sec < 0 { m[i] = e } else { dup = e.name }
+    }
+    { map: m, dup }
+}
 
+// A label offset is relative to its section. Parse the optional addend
+// only on a miss, e.g. a reference to a table entry as `tab+8(%rip)`.
 def label_addr(lmap: [AsmLabel], code_len: long, pad: long, name: str) -> AsmAddr {
     let e = labmap_get(lmap, name);
-    if (e.sec < 0) {
-        // `tab+8`: the eighth byte of a table, which is how one label serves a
-        // whole coefficient table. Only on a miss, so the cost is nothing on
-        // every jump and every ordinary rip reference.
+    let add = 0;
+    if e.sec < 0 {
         let plus = index_of(name, "+");
-        if (plus > 0) {
-            label_addr_off(lmap, code_len, pad, name, plus)
-        } else {
-            { ok: false, addr: 0 }
-        }
-    } else if (e.sec == 0) {
-        { ok: true, addr: e.off }
-    } else {
-        { ok: true, addr: code_len + pad + e.off }
+        if plus <= 0 { return { ok: false, addr: 0 } }
+        let off = trim(name[plus + 1:]);
+        if !is_num_text(off) { return { ok: false, addr: 0 } }
+        e = labmap_get(lmap, name[:plus]);
+        if e.sec < 0 { return { ok: false, addr: 0 } }
+        add = (off to long)!
     }
-};
-
-// The `name+off` half of label_addr. It re-reads `name` rather than taking the
-// two halves, so the lookup key is the same string the label map holds.
-def label_addr_off(lmap: [AsmLabel], code_len: long, pad: long, name: str, plus: long) -> AsmAddr {
-    let off = trim(name[plus + 1:]);
-    if (!is_num_text(off)) {
-        { ok: false, addr: 0 }
-    } else {
-        let e = labmap_get(lmap, name[0:plus]);
-        if (e.sec < 0) {
-            { ok: false, addr: 0 }
-        } else if (e.sec == 0) {
-            { ok: true, addr: e.off + (off to long) ! }
-        } else {
-            { ok: true, addr: code_len + pad + e.off + (off to long) ! }
-        }
-    }
-};
+    if e.sec != 0 { add += code_len + pad }
+    { ok: true, addr: e.off + add }
+}
 
 // ── pass 1: parse lines into items ─────────────────────────────────────
 
@@ -594,35 +548,24 @@ def asm_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> AsmOutI 
     let operands: [[Operand]] = [];
     for f in 0..insn.ir_nforms() { operands += ir_operands(f); };
     let buf = enc.scratch();
-    let err = "";
-    pi = 0;
-    while (pi < len(segs)) {
-        if (err != "") {
-            pi = len(segs);
+    for sg in segs {
+        if st.err != "" { break }
+        if len(sg.ir) > 0 {
+            st = asm_ir_items(sg.ir, sg.txt, sg.fno, sg.loc, st.sec,
+                st.offs, st.items, st.labels, st.err, st.lno + 1, operands, buf)
         } else {
-            let sg = segs[pi];
-            if (len(sg.ir) > 0) {
-                let r = asm_ir_items(sg.ir, sg.txt, sg.fno, sg.loc, st.sec,
-                    st.offs, st.items, st.labels, st.err,
-                    st.lno + 1, operands, buf);
-                st = asm_ir_st(r.sec, r.offs, r.items, r.labels, r.err, r.lno);
-            } else {
-                let lines = sg.lines;
-                let li = 0;
-                while (li < len(lines) && st.err == "") {
-                    st = asm_st_seg(st, lines, li);
-                    li++;
-                };
-            };
-            pi++;
-        };
-    };
+            for li in 0..len(sg.lines) {
+                if st.err != "" { break }
+                st = asm_st_seg(st, sg.lines, li)
+            }
+        }
+    }
     let items = st.items;
     let labels = st.labels;
     if (asm_a64_want_listing && target_is_aarch64() && st.err == "") {
         asm_a64_listing = asm_render_a64(items, labels);
     };
-    err = st.err;
+    let err = st.err;
     let tr0 = clock_us();
     let hr0 = heap_used();
     if (err != "") {
@@ -1263,27 +1206,24 @@ def ir_where(lblname: str, n: long) -> str {
     if (lblname == "") { "item " + n as str } else { lblname + "+" + n as str }
 };
 
-def ir_enc_item(ir: [long], at: long, sec: long, offs: [long], ops: [Operand], buf: [byte]) -> AsmContent {
+def ir_enc_item(ir: [long], at: long, sec: long, offs: [long], ops: [Operand], buf: [byte], items: [AsmItem]) -> str {
     let f = ir[at];
     let fo = insn.ir_form(f);
     ir_decode(ir, at, fo.kinds, ops);
-    if (target_is_aarch64()) { return asm_a64_encode(fo.mn, ops, "", sec, offs); };
-    // The encoder writes into the same scratch the text path uses, and a
-    // branch is asked for in the short form: asm_relax grows the ones that
-    // turn out to be out of range.
-    let r = enc.enc_form(buf, 0, f, fo.mn, ops, false);
-    if (r.err != "") {
-        { err: r.err + " in '" + fo.mn + "'", sec: sec,
-            offs: offs,
-            item: { sec: -1, off: 0, len: 0, kind: "", bytes: [], fix: [], br: -1 } }
-    } else {
-        let blen = r.at;
-        let item = { sec: sec, off: offs[sec], len: blen, kind: "insn",
-            bytes: buf[0:blen], fix: r.fix, br: r.br };
-        offs[sec] = offs[sec] + blen;
-        { err: "", sec: sec, offs: offs, item: item }
+    if target_is_aarch64() {
+        let r = asm_a64_encode(fo.mn, ops, "", sec, offs);
+        if r.err == "" { items += r.item }
+        return r.err
     }
-};
+    // Append directly. Only the encoded bytes and relocations outlive
+    // this call. Branches start short and grow during relaxation.
+    let r = enc.enc_form(buf, 0, f, fo.mn, ops, false);
+    if r.err != "" { return r.err + " in '" + fo.mn + "'" }
+    items += { sec, off: offs[sec], len: r.at, kind: "insn",
+        bytes: buf[:r.at], fix: r.fix, br: r.br };
+    offs[sec] += r.at;
+    ""
+}
 
 // ── a line of hand-written assembly, as an item ─────────────────────────
 def ir_parse_line(line: str) -> [long] {
@@ -1397,12 +1337,13 @@ def ir_same_as_line(item: [long], line: str) -> bool {
         let noi: [AsmItem] = [];
         let nol: [AsmLabel] = [];
         let st = asm_assemble_line([line], 0, 0, 0, [0, 0, 0], noi, nol, "");
-        let r = ir_enc_item(item, 0, 0, [0, 0, 0], ir_operands(item[0]), enc.scratch());
-        if (st.err != "" || r.err != "" || len(st.items) != 1 || len(st.labels) != 0) {
+        let encoded: [AsmItem] = [];
+        let err = ir_enc_item(item, 0, 0, [0, 0, 0], ir_operands(item[0]), enc.scratch(), encoded);
+        if (st.err != "" || err != "" || len(st.items) != 1 || len(st.labels) != 0) {
             false
         } else {
             let a = st.items[0];
-            let b = r.item;
+            let b = encoded[0];
             let same = a.sec == b.sec && a.len == b.len && a.kind == b.kind && a.br == b.br
                 && len(a.fix) == len(b.fix) && len(a.bytes) == len(b.bytes);
             let i = 0;
@@ -1496,14 +1437,10 @@ def asm_ir_items(ir: [long], txt: [str], fno: long, loc: bool, sec: long, offs: 
             err = st.err;
             lno++;
         } else {
-            let r = ir_enc_item(ir, at, sec, offs, operands[f], buf);
-            offs = r.offs;
-            if (r.err != "") {
-                err = ir_where(cur, n) + ": " + r.err;
-            } else {
-                items += r.item;
-            };
-        };
+            err = ir_enc_item(ir, at, sec, offs, operands[f], buf, items);
+            if err != "" { err = ir_where(cur, n) + ": " + err }
+        }
+        if err != "" { break }
         at += insn.IR_W;
         n++;
     };
@@ -1526,151 +1463,86 @@ def asm_ir_st(sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err
 let RELAX_ROUNDS = 8;
 
 def asm_relax(items: [AsmItem], labels: [AsmLabel], debug: bool) -> void {
-    // Relaxation updates each item in place. Read section and length
-    // from the item rather than maintaining parallel copies of both.
-    let brs: [long] = [];
-    items.foreach((e, i) => {
-        if (e.br >= 0 && e.sec == 0) { brs += i; };
-    });
-    let cum: [long] = [];
-    for i in 0..(len(items) + 1) { cum += 0; }
-    let rlmap = relax_map(labels);
-    let rounds = 0;
-    let again = true;
-    while (again && rounds < RELAX_ROUNDS) {
-        rounds++;
-        // Round 1 has nothing to place: pass 1 laid the items and the labels
-        // out with every branch short, which is exactly this round's frozen
-        // layout.
-        again = relax_round(items, labels, rlmap, brs, cum, rounds == 1);
-    };
-    if (again) { relax_all_long(items, labels); };
-    // One last placement, at the final lengths: the rounds place the labels
-    // from the lengths they started with, so the last round's growers leave
-    // every label stale by what they added -- and every label-relative fixup
-    // (rel32, rip32, imm32diff) is measured against these.
-    relax_place(items, labels, debug);
-    rounds
-};
+    let branches: [long] = [];
+    for i, it in items {
+        if it.br >= 0 && it.sec == 0 && it.len == 2 { branches += i }
+    }
+    if len(branches) > 0 {
+        let index = labmap_build(labels).map;
+        let targets: [AsmLabel] = [];
+        for i in branches { targets += labmap_get(index, items[i].fix[0].lbl) }
+        let buf = enc.scratch();
+        for round in 0..RELAX_ROUNDS {
+            if !relax_round(items, labels, branches, targets, buf) { break }
+            if round + 1 == RELAX_ROUNDS {
+                // Bound convergence by falling back to all long branches.
+                for i in branches { if items[i].len == 2 { relax_grow(items[i], buf) } }
+            }
+        }
+    }
+    relax_place(items, labels, debug)
+}
 
-// The relaxation's own name -> label map, built once. It is the assembler's
-// labmap with `off` carrying the label's INDEX in `labels` rather than an
-// address: an address moves every round (that is the whole point) while an
-// index does not, so one build serves every round instead of one per round.
-def relax_map(labels: [AsmLabel]) -> [AsmLabel] {
-    let m = labmap_new((len(labels) * 2 + 16));
-    for i in 0..len(labels) {
-        m = (labmap_put(m, labels[i].name, 0, i)).map;
-    };
-    m
-};
+// Measure every displacement against the layout at the start of this round.
+// Only short branches need a new source offset. Move labels after all the
+// decisions, merging two lists already ordered by item position.
+def relax_round(items: [AsmItem], labels: [AsmLabel], branches: [long], targets: [AsmLabel], buf: [byte]) -> bool {
+    let grown: [long] = [];
+    let delta = 0;
+    for j, i in branches {
+        let it = items[i];
+        if it.len != 2 { continue }
+        let target = targets[j];
+        let d = target.off - (it.off + 2);
+        it.off += delta;
+        // Unknown targets are diagnosed in pass 2.
+        if target.sec != 0 || d < -128 || d > 127 {
+            relax_grow(it, buf);
+            grown += i;
+            delta += it.len - 2
+        }
+    }
+    if len(grown) == 0 { return false }
+    let k = 0;
+    delta = 0;
+    for lb in labels {
+        if lb.sec != 0 { continue }
+        while k < len(grown) && grown[k] < lb.at_item {
+            delta += items[grown[k]].len - 2;
+            k++
+        }
+        lb.off += delta
+    }
+    true
+}
 
-// One round: place the .text labels (unless `first`, when pass 1's offsets
-// are already this round's), then grow every short branch whose target is out
-// of range. Returns true if anything grew.
-def relax_round(items: [AsmItem], labels: [AsmLabel], rlmap: [AsmLabel], brs: [long], cum: [long], first: bool) -> bool {
-    if (!first) {
-        // cum[k] is where item k starts in .text at the current lengths; the
-        // label before item `at_item` is therefore at cum[at_item].
-        let at = 0;
-        items.foreach((e, i) => {
-            cum[i] = at;
-            if (e.sec == 0) { at += e.len; };
-        });
-        cum[len(items)] = at;
-        for j in 0..len(labels) {
-            let lb = labels[j];
-            if (lb.sec == 0) {
-                labels[j] = { name: lb.name, sec: 0, off: cum[lb.at_item], at_item: lb.at_item };
-            };
-        };
-    };
-    let grew = false;
-    brs.foreach((i) => {
-        // len 2 is the short form; a grower is already long.
-        if (items[i].len == 2) {
-            let it = items[i];
-            let fx = it.fix[0];
-            let li = relax_target(rlmap, fx.lbl);
-            let here = 0;
-            here = first ? it.off : cum[i];
-            // An unknown target is pass 2's error to report, and a target
-            // outside .text has no address to measure yet: grow both, so
-            // nothing here can be wrong in a way pass 2 would not catch.
-            if (li >= 0 && labels[li].sec == 0) {
-                let d = labels[li].off - (here + 2);
-                if (d < -128 || d > 127) {
-                    relax_grow(items, i, fx.lbl);
-                    grew = true;
-                };
-            } else {
-                relax_grow(items, i, fx.lbl);
-                grew = true;
-            };
-        };
-    });
-    grew
-};
+def relax_grow(it: AsmItem, buf: [byte]) -> void {
+    let r = enc.enc_branch_long(buf, 0, it.br, it.fix[0].lbl);
+    it.len = r.at;
+    it.bytes = buf[:r.at];
+    it.fix = r.fix
+}
 
-// The label a branch names, or -1 when the map does not have it.
-def relax_target(rlmap: [AsmLabel], lbl: str) -> long {
-    let e = labmap_get(rlmap, lbl);
-    if (e.sec < 0) { -1 } else { e.off }
-};
-
-// Re-encode item `i` in the long form, from what it recorded (`br`) and what
-// its fixup names. Returns the new length.
-def relax_grow(items: [AsmItem], i: long, lbl: str) -> void {
-    let it = items[i];
-    let buf = enc.scratch();
-    let r = enc.enc_branch_long(buf, 0, it.br, lbl);
-    items[i] = { sec: it.sec, off: it.off, len: r.at, kind: it.kind, bytes: buf[0:r.at], fix: r.fix, br: it.br };
-    r.at
-};
-
-// The bound case: every branch long, which is the pre-relaxation encoding.
-def relax_all_long(items: [AsmItem], labels: [AsmLabel]) -> void {
-    let n = 0;
-    items.foreach((it, i) => {
-        if (it.sec == 0 && it.br >= 0 && it.len == 2) {
-            relax_grow(items, i, it.fix[0].lbl);
-            n++;
-        };
-    });
-    n
-};
-
-// The final placement: the labels at the final lengths (always -- pass 2
-// measures every fixup against them), and the item offsets too, but only for
-// -g: they are one record rebuild per item, and the line table is their only
-// reader.
+// Final offsets for all sections, including debug line markers.
 def relax_place(items: [AsmItem], labels: [AsmLabel], debug: bool) -> void {
-    let offs: [long] = [0, 0, 0];
-    let i = 0;
+    let offs = [0, 0, 0];
     let j = 0;
-    while (i < len(items)) {
-        while (j < len(labels) && labels[j].at_item <= i) {
+    for i, it in items {
+        while j < len(labels) && labels[j].at_item <= i {
             let lb = labels[j];
-            labels[j] = { name: lb.name, sec: lb.sec, off: offs[lb.sec], at_item: lb.at_item };
-            j++;
-        };
-        let s = items[i].sec;
-        if (s >= 0) {
-            if (debug) {
-                let it = items[i];
-                items[i] = { sec: it.sec, off: offs[s], len: it.len, kind: it.kind, bytes: it.bytes, fix: it.fix, br: it.br };
-            };
-            offs[s] = offs[s] + items[i].len;
-        };
-        i++;
-    };
-    while (j < len(labels)) {
-        let lb = labels[j];
-        labels[j] = { name: lb.name, sec: lb.sec, off: offs[lb.sec], at_item: lb.at_item };
-        j++;
-    };
-    offs[0]
-};
+            lb.off = offs[lb.sec];
+            j++
+        }
+        if it.sec >= 0 {
+            if debug { it.off = offs[it.sec] }
+            offs[it.sec] += it.len
+        }
+    }
+    for k in j..len(labels) {
+        let lb = labels[k];
+        lb.off = offs[lb.sec]
+    }
+}
 
 // ── pass 2: layout, fixups, ELF ────────────────────────────────────────
 
@@ -1820,30 +1692,17 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
         let code: [byte] = [];
         let ro: [byte] = [];
         let err = "";
-        let i = 0;
-        while (i < len(items)) {
-            if (err != "") {
-                i = len(items);
-            } else {
-                let it = items[i];
-                if (it.sec == 0) {
-                    let r = patch_item(code, it, lmap, code_len, pad, image_base);
-                    if (r.err != "") {
-                        err = r.err;
-                    } else {
-                        code = r.bytes;
-                    };
-                } else if (it.sec == 1) {
-                    let r = patch_item(ro, it, lmap, code_len, pad, image_base);
-                    if (r.err != "") {
-                        err = r.err;
-                    } else {
-                        ro = r.bytes;
-                    };
-                };
-                i++;
-            };
-        };
+        for it in items {
+            // File and line markers also have fixup records, but no bytes.
+            if it.len == 0 || (it.sec != 0 && it.sec != 1) { continue }
+            let dest = it.sec == 0 ? code : ro;
+            for fx in it.fix {
+                err = patch_fix(it, fx, len(dest), lmap, code_len, pad, image_base);
+                if err != "" { break }
+            }
+            if err != "" { break }
+            dest += it.bytes
+        }
         if (err != "") {
             { ok: false, bytes: [], error: err,
                 times: [ { name: "l:labmap", us: lt1 - lt0, heap: lh1 - lh0 } ] }
@@ -1858,8 +1717,8 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
                 seal.crypt_range(ro, 0, len(ro), seal_key, first, rec);
                 let all = code[preg.off:] + ro;
                 let ih = seal.hash_image(seal_key, all, 0, len(all));
-                code = patch64(code, plen.off, first + len(ro));
-                code = patch64(code, phx.off, ih);
+                patch64(code, plen.off, first + len(ro));
+                patch64(code, phx.off, ih);
             } else if (seal_key != 0) {
                 let first = len(code) - clear.off;
                 let page = if (target_is_aarch64()) { 65536 } else { 4096 };
@@ -1872,7 +1731,7 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
                         times: [ { name: "l:labmap", us: lt1 - lt0, heap: lh1 - lh0 } ] };
                 };
                 let mkey = seal_key ^ seal.MAC_DOMAIN;
-                code = patch64(code, mcount.off, npages);
+                patch64(code, mcount.off, npages);
                 let pi = 0;
                 while (pi < npages) {
                     let at = pi * page;
@@ -1886,7 +1745,7 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
                         chunk = ro[r0:r0 + n];
                     };
                     let mac = seal.hash_image(mkey, chunk, 0, n);
-                    code = patch64(code, macs.off + 8 * pi, mac);
+                    patch64(code, macs.off + 8 * pi, mac);
                     pi += 1;
                 };
                 let rec = seal.recipe(seal_key);
@@ -1903,7 +1762,7 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
                         times: [ { name: "l:labmap", us: lt1 - lt0,
                             heap: lh1 - lh0 } ] };
                 };
-                code = patch64(code, hx.off, ih);
+                patch64(code, hx.off, ih);
             };
             let lt2 = clock_us();
             let lh2 = heap_used();
@@ -2002,222 +1861,80 @@ def pe_image(code: [byte], ro: [byte], entry_off: long, bss_len: long, syms: [El
         coff, pe.pe_imports(), sealed)
 };
 
-def patch_item(code: [byte], it: AsmItem, lmap: [AsmLabel], code_len: long,
-        pad: long, image_base: long) -> AsmBytes {
+// Relocations patch the item's own byte array in place. The common case
+// with no fixups only appends bytes and allocates no per-item result.
+def patch_fix(it: AsmItem, fx: Fixup, base: long, lmap: [AsmLabel], code_len: long, pad: long, image_base: long) -> str {
+    let kind = fx.kind;
+    let at = fx.off;
     let bytes = it.bytes;
-    let err = "";
-    // NOTE: single gate (see asm_strdata note): insn-vs-other shapes
-    // never mix in one chain.
-    if (it.kind != "insn") {
-        // A data item's absolute label word is the only fixup a table needs;
-        // the value is the image base plus the section-relative address.
-        let f = 0;
-        while (f < len(it.fix) && err == "") {
-            let fx = it.fix[f];
-            if (fx.kind == "diff32" || fx.kind == "diff64") {
-                let a = label_addr(lmap, code_len, pad, fx.lbl);
-                let b = label_addr(lmap, code_len, pad, fx.lbl2);
-                let d = a.addr - b.addr;
-                if (!a.ok || !b.ok) { err = "undefined label in " + fx.lbl + "-" + fx.lbl2; }
-                else if (fx.kind == "diff64") { bytes = patch64(bytes, fx.off, d); }
-                else if (d < -2147483648 || d > 2147483647) { err = "label difference out of range"; }
-                else { bytes = patch32(bytes, fx.off, d); }
-            } else if (fx.kind == "abs64" && hard.enabled(hard.PIE)) {
-                err = "absolute relocation in PIE: " + fx.lbl;
-            } else if (fx.kind == "abs64") {
-                let t = label_addr(lmap, code_len, pad, fx.lbl);
-                if (!t.ok) {
-                    err = "undefined label '" + fx.lbl + "'";
-                } else {
-                    bytes = patch64(bytes, fx.off, t.addr + image_base);
-                };
-            };
-            f++;
-        };
-        patch_item_finish(code, bytes, err)
-    } else {
-        patch_item_loop(code, it, lmap, code_len, pad, image_base, bytes, err)
-    }
-};
-
-def patch_item_loop(code: [byte], it: AsmItem, lmap: [AsmLabel], code_len: long, pad: long, image_base: long, bytes: [byte], err: str) -> AsmBytes {
-    let base = len(code);
-    let fxlist = it.fix;
-    let f = 0;
-    while (f < len(fxlist)) {
-        if (err != "") {
-            f = len(fxlist);
-        } else {
-            let fx = fxlist[f];
-            // at is instruction-relative: bytes is the ITEM's list, and the
-            // rel target is relative to the instruction END (base + it.len).
-            let at = fx.off;
-            if (fx.kind == "rel32" || fx.kind == "rip32") {
-                let rr = patch_item_rel(lmap, code_len, pad, fx, bytes, base, it, at);
-                bytes = rr.bytes;
-                if (rr.err != "") { err = rr.err; }
-            } else if (fx.kind == "rel8") {
-                let r8 = patch_item_rel8(lmap, code_len, pad, fx, bytes, base, it, at);
-                bytes = r8.bytes;
-                if (r8.err != "") { err = r8.err; }
-            } else {
-                let rk = patch_item_kind2(lmap, code_len, pad, fx, bytes, base, it, at, image_base);
-                bytes = rk.bytes;
-                if (rk.err != "") { err = rk.err; }
-            };
-            f++;
-        };
-    };
-    patch_item_finish(code, bytes, err)
-};
-
-def pe_no_abs(kind: str) -> bool {
-    if (kind in ["rel32", "rel8", "rip32", "imm32diff"]) { true }
-    else { false }
-};
-
-def patch_item_kind2(lmap: [AsmLabel], code_len: long, pad: long, fx: Fixup, bytes: [byte], base: long, it: AsmItem, at: long, image_base: long) -> AsmBytes {
-    // (split: non-rel32 kinds; `{bytes,err}` built ONLY here + callees.)
-    if (fx.kind == "a64branch" || fx.kind == "a64adrp" || fx.kind == "a64addr" || fx.kind == "a64diff") {
-        patch_item_a64(lmap, code_len, pad, fx, bytes, base, at)
-    } else if (fx.kind == "rip32") {
-        patch_item_rel(lmap, code_len, pad, fx, bytes, base, it, at)
-    } else if (fx.kind == "abs64") {
-        if (hard.enabled(hard.PIE)) { return { bytes: bytes, err: "absolute relocation in PIE: " + fx.lbl }; }
-        patch_item_abs64(lmap, code_len, pad, fx, bytes, at, image_base)
-    } else if (!pe_no_abs(fx.kind)) {
-        // rel32 and rel8 never reach here (patch_item_loop handles them); what
-        // is left is the diff form, or a kind no no-relocation image can hold.
-        { bytes: bytes, err: "absolute fixup kind '" + fx.kind + "' has no representation in a no-relocation image" }
-    } else {
-        patch_item_diff(lmap, code_len, pad, fx, bytes, base, it)
-    }
-};
-
-def patch_item_a64(lmap: [AsmLabel], code_len: long, pad: long, fx: Fixup, bytes: [byte], base: long, at: long) -> AsmBytes {
+    if kind == "abs64" && hard.enabled(hard.PIE) { return "absolute relocation in PIE: " + fx.lbl }
     let t = label_addr(lmap, code_len, pad, fx.lbl);
-    if (!t.ok) { return { bytes: bytes, err: "undefined label '" + fx.lbl + "'" }; };
+    if kind == "diff32" || kind == "diff64" {
+        let other = label_addr(lmap, code_len, pad, fx.lbl2);
+        if !t.ok || !other.ok { return "undefined label in " + fx.lbl + "-" + fx.lbl2 }
+        let d = t.addr - other.addr;
+        if kind == "diff64" { patch64(bytes, at, d) }
+        else if d < -2147483648 || d > 2147483647 { return "label difference out of range" }
+        else { patch32(bytes, at, d) }
+        return ""
+    }
+    if !t.ok { return "undefined label '" + fx.lbl + "'" }
     let v = t.addr;
+    if kind == "imm32diff" || kind == "a64diff" {
+        let other = label_addr(lmap, code_len, pad, fx.lbl2);
+        if !other.ok { return "undefined label '" + fx.lbl2 + "'" }
+        v -= other.addr
+    }
+    // x86 displacements are relative to the end of the instruction.
+    if kind == "rel32" || kind == "rip32" { patch32(bytes, at, v - (base + it.len)) }
+    else if kind == "rel8" {
+        let d = v - (base + it.len);
+        if d < -128 || d > 127 { return "short branch out of range: " + fx.lbl }
+        bytes[at] = (d & 255) as byte
+    }
+    else if kind == "abs64" { patch64(bytes, at, v + image_base) }
+    else if kind == "imm32diff" { patch32(bytes, at, v) }
+    else if kind == "a64branch" || kind == "a64adrp" || kind == "a64addr" || kind == "a64diff" {
+        return patch_a64(fx, bytes, base, at, v)
+    } else { return "absolute fixup kind '" + kind + "' has no representation in a no-relocation image" }
+    ""
+}
+
+def patch_a64(fx: Fixup, bytes: [byte], base: long, at: long, v: long) -> str {
     if (fx.kind == "a64addr") { v += asm_a64_base; };
     if (fx.kind == "a64adrp") {
         let addr = asm_a64_base + v;
         let pages = (addr >> 12) - ((asm_a64_base + base + at) >> 12);
         if (pages < -1048576 || pages >= 1048576) {
-            return { bytes: bytes, err: "ADRP out of range: " + fx.lbl };
+            return "ADRP out of range: " + fx.lbl;
         }
         let reg = bytes[at] & 31;
-        bytes = patch32(bytes, at, 0x90000000 | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5) | reg);
-        bytes = patch32(bytes, at + 4, 0x91000000 | ((addr & 4095) << 10) | (reg << 5) | reg);
+        patch32(bytes, at, 0x90000000 | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5) | reg);
+        patch32(bytes, at + 4, 0x91000000 | ((addr & 4095) << 10) | (reg << 5) | reg);
     } else if (fx.kind == "a64branch") {
         let d = v - (base + at);
         if (d % 4 != 0 || d < -134217728 || d >= 134217728) {
-            return { bytes: bytes, err: "AArch64 branch out of range or unaligned: " + fx.lbl };
+            return "AArch64 branch out of range or unaligned: " + fx.lbl;
         };
         let op = (bytes[at + 3] << 24) & 0xfc000000;
-        bytes = patch32(bytes, at, op | ((d >> 2) & 0x3ffffff));
+        patch32(bytes, at, op | ((d >> 2) & 0x3ffffff));
     } else {
-        if (fx.kind == "a64diff") {
-            let t2 = label_addr(lmap, code_len, pad, fx.lbl2);
-            if (!t2.ok) { return { bytes: bytes, err: "undefined label '" + fx.lbl2 + "'" }; };
-            v -= t2.addr;
-        };
         for i in 0..4 {
             let d = bytes[at + 4 * i] & 31;
             let op = if (i == 0) { 0xd2800000 } else { 0xf2800000 | (i << 21) };
-            bytes = patch32(bytes, at + 4 * i, op | (((v >>> (16 * i)) & 65535) << 5) | d);
+            patch32(bytes, at + 4 * i, op | (((v >>> (16 * i)) & 65535) << 5) | d);
         };
     };
-    { bytes: bytes, err: "" }
+    ""
 };
 
-def patch_item_rel(lmap: [AsmLabel], code_len: long, pad: long, fx: Fixup, bytes: [byte], base: long, it: AsmItem, at: long) -> AsmBytes {
-    // rel32/rip32: target - address past the instruction.
-    // NOTE: fx/it stay BARE holes (see types.y typeof_def note): single
-    // reads unify.
-    let t = label_addr(lmap, code_len, pad, fx.lbl);
-    if (!t.ok) {
-        { bytes: bytes, err: "undefined label '" + fx.lbl + "'" }
-    } else {
-        // label_addr has already added `tab+8(%rip)`'s 8, so this is the
-        // target less the address past the instruction.
-        { bytes: patch32(bytes, at, (t.addr - (base + it.len))), err: "" }
-    }
-};
+def patch32(bytes: [byte], at: long, v: long) -> void {
+    for i in 0..4 { bytes[at + i] = ((v >>> (8 * i)) & 255) as byte }
+}
 
-def patch_item_rel8(lmap: [AsmLabel], code_len: long, pad: long, fx: Fixup, bytes: [byte], base: long, it: AsmItem, at: long) -> AsmBytes {
-    let t = label_addr(lmap, code_len, pad, fx.lbl);
-    if (!t.ok) {
-        { bytes: bytes, err: "undefined label '" + fx.lbl + "'" }
-    } else {
-        { bytes: patch8(bytes, at, (t.addr - (base + it.len))), err: "" }
-    }
-};
-
-def patch_item_abs64(lmap: [AsmLabel], code_len: long, pad: long,
-        fx: Fixup, bytes: [byte], at: long, image_base: long) -> AsmBytes {
-    let t = label_addr(lmap, code_len, pad, fx.lbl);
-    if (!t.ok) {
-        { bytes: bytes, err: "undefined label '" + fx.lbl + "'" }
-    } else {
-        { bytes: patch64(bytes, at, t.addr + image_base), err: "" }
-    }
-};
-
-def patch_item_diff(lmap: [AsmLabel], code_len: long, pad: long, fx: Fixup, bytes: [byte], base: long, it: AsmItem) -> AsmBytes {
-    // (split: diff-shape fixups only; `{bytes,err}` built ONLY here.)
-    // NOTE: fx/it stay BARE holes (see types.y typeof_def note): single
-    // reads unify.
-    let ta = label_addr(lmap, code_len, pad, fx.lbl);
-    if (!ta.ok) {
-        { bytes: bytes, err: "undefined label '" + fx.lbl + "'" }
-    } else {
-        let dd = patch_item_diff2(lmap, code_len, pad, fx, bytes, ta.addr);
-        { bytes: dd.bytes, err: dd.err }
-    }
-};
-
-def patch_item_diff2(lmap: [AsmLabel], code_len: long, pad: long, fx: Fixup, bytes: [byte], ta: long) -> AsmBytes {
-    let tb = label_addr(lmap, code_len, pad, fx.lbl2);
-    if (!tb.ok) {
-        { bytes: bytes, err: "undefined label '" + fx.lbl2 + "'" }
-    } else {
-        { bytes: patch32(bytes, fx.off, ta - tb.addr), err: "" }
-    }
-};
-
-def patch_item_finish(code: [byte], bytes: [byte], err: str) -> AsmBytes {
-    // In place: `code + bytes` built a fresh copy of the whole code buffer
-    // per instruction (O(n^2) arena; ~30 GB on the self-compile).
-    code += bytes;
-    { bytes: code, err: err }
-};
-
-def patch32(bytes: [byte], at: long, v: long) -> [byte] {
-    let b = enc.le32(v);
-    bytes[at] = b[0];
-    bytes[at + 1] = b[1];
-    bytes[at + 2] = b[2];
-    bytes[at + 3] = b[3];
-    bytes
-};
-
-def patch64(bytes: [byte], at: long, v: long) -> [byte] {
-    let out = bytes;
-    let i = 0;
-    while (i < 8) {
-        out[at + i] = ((v >>> (8 * i)) & 255) as byte;
-        i += 1;
-    };
-    out
-};
-
-def patch8(bytes: [byte], at: long, v: long) -> [byte] {
-    // The low byte of a rel8 displacement, which is two's complement: v + 256
-    // before the modulo because Y's % truncates toward zero and a negative
-    // displacement must land on its high byte (v - 128 stores 128, not -128).
-    bytes[at] = ((v + 256) % 256) as byte;
-    bytes
-};
+def patch64(bytes: [byte], at: long, v: long) -> void {
+    for i in 0..8 { bytes[at + i] = ((v >>> (8 * i)) & 255) as byte }
+}
 
 // ── PE unwind data (.pdata and .xdata) ──────────────────────────────────
 

@@ -46,10 +46,10 @@ println(h.pop())
 ## Numbers
 
 - `math.min`, `math.max`, `math.abs` and `math.clamp` use the same promotion rules as the prelude. Select a callback with matching inputs and result, all `long`, `u64`, `float` or `bigint`.
-- `math.add_checked(a,b)` → long? (none on overflow), also sub/mul and `_saturating` variants. `gcd`, `lcm`, `isqrt`, `popcount`. Floats → `math.pi`, `sqrt`, `hypot`, `sin`, `cos`, `atan2(y,x)`, `exp`, `log`, `pow(x,y)`, `floor`, `ceil`, `round`, `is_finite`, `is_nan`. [float] → `fsum`, `fmean`, `fvariance`, `fdot(a,b)`.
+- `math.add_checked(a,b)` → long? (none on overflow), also sub/mul and `_saturating` variants. `gcd`, `lcm`, `isqrt`, `popcount`. Floats → `math.pi`, `sqrt`, `hypot`, `sin`, `cos`, `atan2(y,x)`, `exp`, `log`, `pow(x,y)`, `floor`, `ceil`, `round`, `is_finite`, `is_nan`. [float] → `fsum`, `fmean`, `fvariance`, `fdot(a,b)`. `math.fscale(a,k)` and `math.faxpy(a,k,b)` mutate `a`: multiply by `k` or add `k*b` element by element. Keep paired arrays the same length.
 - `bigint.from_bytes_be(b)`, `to_bytes_be(x,n)` (low n magnitude bytes), `byte_len(x)`. Reproducible randomness via `let r = random.seeded(42);`, `random.below(r,n)` excludes n, `range(r,lo,hi)` includes hi, `chance(r,pct)` → bool.
 
 ## Binary
 
 - `struct.pack("u32be,i16le",[42,-2])` → [byte], `unpack(fmt,b)` → [long]. `u16le(n)`, `get_u16le(b,offset)` and i/u 8/16/32/64 (no suffix for 8). Check length first. `b64_encode(b)`, `b64_decode(s)` (skips nonalphabet, stops at =).
-- `zlib.compress(b)` ↔ `decompress(b,limit)`, `gzip` ↔ `gunzip`, raw `deflate` ↔ `inflate`. Decoders give [byte]? with output byte limit. `crc32(b)`, `adler32(b)`.
+- `zlib.compress(b)` ↔ `decompress(b,limit)`, `gzip` ↔ `gunzip`, raw `deflate` ↔ `inflate`. Decoders return `Result<[byte], zlib.Error>`. Bound the expanded byte count and handle `{ error: e }`. `crc32(b)`, `adler32(b)`.

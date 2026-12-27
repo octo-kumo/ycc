@@ -17,7 +17,7 @@ type Fx = { g: bool, p: long, r: long, a: bool, cp: long, why: str };
 // A def to summarise: its name, its function, its summary's index.
 type EDef = { name: str, func: Func, fx: long };
 type ESt = { mode: long, ix: NameIx, vs: [long], vc: [long], rd: [bool], again: bool, heap: long, lit: long, me: str, allp: long, fresh_write: bool,
-    g: bool, p: long, r: long, a: bool, cp: long, why: str, esc: bool, explicit: bool, errs: [Diag], pl: [bool], anon: long, rec: bool, nobox: bool, try_ev: [long] };
+    g: bool, p: long, r: long, a: bool, cp: long, why: str, esc: bool, explicit: bool, errs: [Diag], pl: [bool], anon: long, rec: bool, try_ev: [long] };
 
 // The summaries by name: the defs of this unit and the externs it calls.
 let ex_cu = facts.checked_new(0);
@@ -69,7 +69,7 @@ def fx_new() -> Fx { { g: false, p: 0, r: 0, a: false, cp: 0, why: "" } };
 
 def es_new(mode: long) -> ESt {
     { mode: mode, ix: parser.nameix_new(16), vs: [], vc: [], rd: [], again: false, heap: 0, lit: 0, me: "", allp: 0, fresh_write: false,
-        g: false, p: 0, r: 0, a: false, cp: 0, why: "", esc: false, explicit: false, errs: [], pl: [], anon: 0, rec: false, nobox: false, try_ev: [] }
+        g: false, p: 0, r: 0, a: false, cp: 0, why: "", esc: false, explicit: false, errs: [], pl: [], anon: 0, rec: false, try_ev: [] }
 };
 
 // ── types: only "can a value of this type hold a reference" matters ──────
@@ -286,7 +286,7 @@ def edisp(name: str) -> str {
 def es_loop(es: ESt, loop: Node) -> void {
     if (es.mode == 0 && es.rec && es.lit == es.anon) {
         ex_loops += loop;
-        ex_lme += es.me;
+        ex_lme += es.lit == 0 ? es.me : "";
     };
 };
 
@@ -438,13 +438,8 @@ def ev_node(es: ESt, node: Node) -> long {
     } else if (k == K.bin) {
         let b = node as Bin;
         let op = b.op;
-        // `m[k] == none` and `!= none` test the entry without a box
-        let cmpn = (op == "==" || op == "!=") && (is_named(b.l, "none") || is_named(b.r, "none"));
-        es.nobox = cmpn;
         let l = ev(es, b.l);
-        es.nobox = cmpn;
         let r = ev(es, b.r);
-        es.nobox = false;
         let lb = types.unfold(facts.checked_type(ex_cu, b.l)).k == K.tbigint;
         let rb = types.unfold(facts.checked_type(ex_cu, b.r)).k == K.tbigint;
         if (lb != rb) { es_alloc(es); };
@@ -503,12 +498,11 @@ def ev_node(es: ESt, node: Node) -> long {
         if (plain(facts.checked_type(ex_cu, node))) { ev0() } else if (d.key == "ptr") { evp(evs(o) | evc(o), evc(o)) } else { evp(evc(o), evc(o)) }
     } else if (k == K.index) {
         let x = node as Index;
-        let nobox = es.nobox;
-        es.nobox = false;
         let a = ev(es, x.arr);
         ev(es, x.idx);
         let at = types.unfold(facts.checked_type(ex_cu, x.arr));
-        if (at.k == K.tmap && !nobox) {
+        if at.k == K.tmap && (direct_option(node) || node.eid in ex_cu.local_options) { return evp(evc(a), evc(a)) }
+        if at.k == K.tmap {
             // a read `m[k]` boxes the entry and keeps the box in the map
             // (native.y gen_map_get "opt"): a store into the map
             if (es_alloc(es) == E_FRESH) {
@@ -533,7 +527,10 @@ def ev_node(es: ESt, node: Node) -> long {
         evp(es_alloc(es) | cap_p, cap_p)
     } else if (k == K.decl) {
         let d = node as Decl;
-        if (d.v.k == K.func) {
+        if d.v.k == K.array && d.name in ex_cu.scalar_arrays {
+            for e in (d.v as ArrLit).elems { ev(es, e) }
+            es_bind(es, d.name, ev0())
+        } else if (d.v.k == K.func) {
             let func = d.v as Func;
             es_bind(es, d.name, evp(E_FRESH, 0));
             ev_lit(es, func, false);
@@ -635,14 +632,18 @@ def ev_node(es: ESt, node: Node) -> long {
     } else if (k == K.idxassign) {
         let a = node as IdxAssign;
         let o = ev(es, a.arr);
-        ev(es, a.idx);
+        let key = ev(es, a.idx);
         let v = ev(es, a.v);
         let at = types.unfold(facts.checked_type(ex_cu, a.arr));
-        if (at.k == K.tmap) {
+        // On a miss the map keeps the key as well as the value. Even a
+        // heap allocation can retain a key borrowed from an inner region.
+        let stored = v;
+        if at.k == K.tmap {
             es_grow(es, evs(o), node);
-        };
-        if (at.k == K.tptr) { es_store(es, E_GLOB, v, node); } else { es_store(es, evs(o), v, node); };
-        es_root(es, a.arr, v);
+            stored |= key
+        }
+        es_store(es, at.k == K.tptr ? E_GLOB : evs(o), stored, node);
+        es_root(es, a.arr, stored);
         v
     } else if (k == K.dotassign) {
         let a = node as DotAssign;
@@ -729,12 +730,10 @@ def ev_opassign(es: ESt, node: OpAssign) -> long {
             tv = if (plain(t)) { ev0() } else if (d.key == "ptr") { evp(evs(o) | evc(o), evc(o)) } else { evp(evc(o), evc(o)) };
         } else if (tgt.k == K.index) {
             let x = tgt as Index;
-            let nobox = es.nobox;
-            es.nobox = false;
             let a = ev(es, x.arr);
             ev(es, x.idx);
             let at = types.unfold(facts.checked_type(ex_cu, x.arr));
-            if (at.k == K.tmap && !nobox) {
+            if at.k == K.tmap {
                 if (es_alloc(es) == E_FRESH) {
                     es_hit(es, evs(a), tgt, if (es.mode == 0) { "keeps a map read's box in a map it was given or a global" } else { "this map read keeps a box of the entry in a map made outside the region (read it with '!' or test it with is_some)" });
                 };
@@ -833,6 +832,12 @@ def ev_call(es: ESt, call: Call) -> long {
                 let b = es_alloc(es);
                 evp(b, b)
             }
+        } else if ok == K.tmap && key == "put" {
+            let stored = evp(ev_all(avs), 0);
+            es_grow(es, evs(o), call);
+            es_store(es, evs(o), stored, call);
+            es_root(es, dot.obj, stored);
+            ev0()
         } else if (ok == K.tarr || ok == K.tarrfix) {
             if (key == "push" || key == "enq" || key == "unshift" || key == "insert") {
                 let b = ev_all(avs);
@@ -878,10 +883,7 @@ def ev_call(es: ESt, call: Call) -> long {
             es.heap = es.heap - 1;
             ev0()
         } else {
-            // `m[k]!` and `is_some(m[k])` read the entry without a box
-            if ((n == "unwrap" || n == "is_some") && len(args) == 1) { es.nobox = true; };
             let avs = ev_arguments(es, call);
-            es.nobox = false;
             if (es_local(es, n) >= 0) {
                 // a closure of the scope: walked where it was written
                 let cv = es_name(es, n);
@@ -891,6 +893,9 @@ def ev_call(es: ESt, call: Call) -> long {
             } else if (n == "self") {
                 let si = parser.nameix_get(ex_ix, es.me);
                 if (es.lit > 0 || si < 0) {
+                    if es.lit == 0 && si < 0 && es.mode == 1 {
+                        es_fail(es, "cannot prove what this recursive callback keeps", call)
+                    }
                     let any = E_FRESH | E_GLOB | es.allp;
                     if (plain(facts.checked_type(ex_cu, call))) { ev0() } else { evp(any, any) }
                 } else {
@@ -996,26 +1001,51 @@ def es_cap_prov(es: ESt, func: Func) -> long {
 def esc_captured(name: str) -> bool { len(ex_caps) > 0 && name in ex_caps }
 def esc_rebound(name: str) -> bool { name in ex_rebound }
 
+// Only an immediate test or unwrap can skip an option box. Remember
+// the exact operand, so a nested map access never inherits that proof.
+let ex_direct: {long => bool} = {};
+def direct_option(n: Node) -> bool { n.eid != 0 && n.eid in ex_direct }
+
+def note_option(n: Node) -> void {
+    if n.eid != 0 && (n.k == K.index || n.k == K.id) { ex_direct[n.eid] = true }
+}
+
 // Fill ex_caps: names are unique, so a name bound in one function and read in
 // another is captured, unless the program's top level declares it.
-def find_caps(n: Node, fn: long, owner: {str => long}) -> void {
+def find_caps(n: Node, fn: long, owner: {str => long}, options: {str => Index}) -> void {
     let k = n.k;
     if k == K.id || k == K.assign {
         let name = k == K.id ? (n as Leaf).v : (n as Assign).name;
         if (owner[name] ?? fn) != fn { ex_caps[name] = true }
-        if k == K.id { return }
+        if k == K.id {
+            if len(options) > 0 && !direct_option(n) { options.remove(name) }
+            return
+        }
         ex_rebound[name] = true
+    } else if k == K.call {
+        let c = n as Call;
+        if len(c.args) == 1 && (is_named(c.callee, "unwrap") || is_named(c.callee, "is_some")) { note_option(c.args[0]) }
+    } else if k == K.bin {
+        let b = n as Bin;
+        if b.op == "==" || b.op == "!=" {
+            if is_named(b.l, "none") { note_option(b.r) }
+            if is_named(b.r, "none") { note_option(b.l) }
+        }
     } else if k == K.addr && (n as Wrap).e.k == K.id {
         ex_rebound[((n as Wrap).e as Leaf).v] = true
     } else if k == K.func {
         for p in (n as Func).params { owner[p] = n.eid }
-        self((n as Func).body, n.eid, owner);
+        self((n as Func).body, n.eid, owner, options);
         return
-    } else if k == K.decl { if (n as Decl).v.k != K.func { owner[(n as Decl).name] = fn } }
+    } else if k == K.decl {
+        let d = n as Decl;
+        if d.v.k != K.func { owner[d.name] = fn }
+        if d.v.k == K.index && d.v.eid != 0 { options[d.name] = d.v as Index }
+    }
     else if k == K.kw_foreach { owner[(n as Foreach).name] = fn }
     else if k == K.forrange { owner[(n as ForRange).name] = fn }
     else if k == K.trycatch { owner[(n as TryCatch).name] = fn }
-    node_each_child(n, (c: Node) => find_caps(c, fn, owner))
+    node_each_child(n, (c: Node) => find_caps(c, fn, owner, options))
 }
 
 // ── 1. summaries ─────────────────────────────────────────────────────────
@@ -1389,10 +1419,20 @@ def auto_call(body: Block, c: Call) -> void {
     for i in 0..len(c.args) {
         let arg = c.args[i];
         let t = params[i];
-        if !plain(t) && (arg.k != K.id || types.unfold(t).k != K.tarr) { return }
+        if !plain(t) {
+            // A borrowed container may survive the split. auto_finish checks
+            // the saved value as an outer store, including its contents.
+            if arg.k != K.id || !(types.unfold(t).k in [K.tarr, K.trec, K.tmap, K.tset]) { return }
+        }
         if !types.teq(t, facts.checked_type(ex_cu, arg)) || facts.checked_alloc(ex_cu, arg) { return }
     }
     auto_finish(body, body.stmts[:len(body.stmts) - 1], c, params, "")
+}
+
+def auto_slot(name: str, typ: Type, at: Node) -> Node {
+    { eid: auto_void(), k: K.decl, kind: "let", name, typ,
+        v: { eid: auto_id({ k: K.tlong }), k: K.num, v: "0", line: at.line, col: at.col },
+        line: at.line, col: at.col, nline: at.line, ncol: at.col }
 }
 
 // Save argument values outside the region. Checking the assignments as
@@ -1404,8 +1444,7 @@ def auto_finish(body: Block, prefix: [Node], c: Call, params: [Type], writeback:
     let args: [Node] = [];
     for i in 0..len(c.args) {
         let id = "$arg" + ex_wrapped as str + "_" + i as str;
-        slots += { eid: auto_void(), k: K.decl, kind: "let", name: id, typ: params[i],
-            v: { eid: auto_id({ k: K.tlong }), k: K.num, v: "0", line: c.line, col: c.col }, line: c.line, col: c.col, nline: c.line, ncol: c.col };
+        slots += auto_slot(id, params[i], c)
         args += { eid: auto_id(params[i]), k: K.id, v: id, line: c.line, col: c.col }
     }
     for i in 0..len(args) {
@@ -1454,17 +1493,39 @@ def auto_groups(body: Block, dropped: bool) -> void {
     let out: [Node] = [];
     let first = 0;
     let end = 0;
+    let live = 0;
     for i in 0..len(xs) {
         let s = xs[i];
         if s.k == K.decl {
-            let last = ends[(s as Decl).name] ?? i;
-            if last > end { end = last }
+            let d = s as Decl;
+            let last = ends[d.name] ?? i;
+            if last > live { live = last }
+            // A scalar can carry the result of a scratch computation across
+            // the boundary. Its cell must not be shared with a closure.
+            if last > end && (esc_captured(d.name) || !plain(types.bind_type(d.name))) { end = last }
         }
         if i < end { continue }
         let group: Block = { ...body, stmts: xs[first:i + 1] };
         let discard = dropped || i + 1 < len(xs);
         let es = region_check(group, false);
+        if i < live && es.esc {
+            // Fall back to the original group without retrying every prefix.
+            end = live;
+            continue
+        }
         if !es.esc && es.a && discard {
+            // Only move the slot. Keep the initializer in evaluation order,
+            // including any early exits. The group owns a slice of xs.
+            if i < live {
+                for j in 0..len(group.stmts) {
+                    let stmt = group.stmts[j];
+                    if stmt.k != K.decl { continue }
+                    let d = stmt as Decl;
+                    if (ends[d.name] ?? i) <= i { continue }
+                    out += auto_slot(d.name, types.bind_type(d.name), d);
+                    group.stmts[j] = { eid: auto_void(), k: K.assign, name: d.name, v: d.v, line: d.line, col: d.col }
+                }
+            }
             // Keep this distinct from the marker for a whole loop, which
             // also covers its condition and step.
             group.eid = auto_void();
@@ -1482,9 +1543,49 @@ def auto_groups(body: Block, dropped: bool) -> void {
             }
             out += group.stmts
         }
-        first = i + 1
+        first = i + 1;
+        live = i
     }
     auto_put(body, out)
+}
+
+// Split a small loop-local literal into scalar slots when every use is
+// a constant in-bounds read. The emitter still evaluates every element,
+// once and in order. Any alias, write, address or capture needs the array.
+def loop_slots(body: Block) -> void {
+    let sizes: {str => long} = {};
+    for stmt in body.stmts {
+        if stmt.k != K.decl { continue }
+        let d = stmt as Decl;
+        if d.v.k != K.array || esc_captured(d.name) || esc_rebound(d.name) { continue }
+        let elems = (d.v as ArrLit).elems;
+        if len(elems) == 0 || len(elems) > 8 || facts.checked_alloc(ex_cu, d.v) { continue }
+        let t = types.unfold(types.bind_type(d.name));
+        if t.k != K.tarr || types.unfold(types.arr_elem_of(t)).k != K.tlong { continue }
+        sizes[d.name] = len(elems)
+    }
+    if len(sizes) == 0 { return }
+    parser.node_walk(body, n => {
+        if n.k == K.id {
+            sizes.remove((n as Leaf).v)
+            return false
+        }
+        let target = n;
+        if n.k == K.addr { target = (n as Wrap).e }
+        else if n.k == K.incdec { target = (n as IncDec).tgt }
+        else if n.k == K.opassign { target = (n as OpAssign).tgt }
+        if target.k == K.index {
+            let x = target as Index;
+            if x.arr.k == K.id && x.idx.k == K.num && n.k == K.index {
+                let key = (x.idx as Leaf).v;
+                let size = sizes[(x.arr as Leaf).v] ?? 0;
+                if len(key) == 1 && key[0] >= '0' && key[0] - '0' < size { return false }
+            }
+            if x.arr.k == K.id { sizes.remove((x.arr as Leaf).v) }
+        }
+        true
+    });
+    for name in sizes { ex_cu.scalar_arrays[name] = true }
 }
 
 def auto_loop(loop: Node) -> void {
@@ -1511,6 +1612,7 @@ def auto_loop(loop: Node) -> void {
         body = f.body;
     };
     if body.k != K.block { return }
+    loop_slots(body as Block);
     parts += body;
     let all: Node = { eid: 0, k: K.block, stmts: parts, line: body.line, col: body.col };
     let es = region_check(all, false, name);
@@ -1526,13 +1628,15 @@ def auto_loop(loop: Node) -> void {
     }
 }
 
-// The top level's loops (a def's are kept by es_loop), not into the defs.
+// Named functions have their own summary walk. Top-level callback literals
+// have no such pass, so visit their loops here.
 def auto_loops(node: Node) -> void {
     let k = node.k;
     if (k == K.decl) {
         let d = node as Decl;
         if (d.v.k != K.func) { self(d.v); };
     } else if (k == K.func) {
+        self((node as Func).body)
     } else if (k == K.kw_while) {
         let w = node as While;
         self(w.body);
@@ -1560,15 +1664,18 @@ def auto_loops(node: Node) -> void {
 // (fx_decode), `tops` the names of its top-level defs. Returns the errors of
 // its explicit regions; when `auto` is on, the loop bodies that qualify are
 // wrapped in place; esc_exports then gives the top-level defs' summaries.
-def esc_find_caps(stmts: [Node]) -> void {
+def esc_find_caps(stmts: [Node]) -> {str => Index} {
+    let options: {str => Index} = {};
     ex_caps = {};
     ex_rebound = {};
+    ex_direct = {};
     ex_cell_ev = {};
     let owner: {str => long} = {};
     for s in stmts {
         // a top-level `let` is a static cell, closure or not
-        if s.k == K.decl { find_caps((s as Decl).v, 0, owner) } else { find_caps(s, 0, owner) }
+        if s.k == K.decl { find_caps((s as Decl).v, 0, owner, options) } else { find_caps(s, 0, owner, options) }
     }
+    options
 };
 
 def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnames: [str], xfx: [str], auto: bool) -> [Diag] {
@@ -1576,6 +1683,8 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
     ex_fx = [];
     ex_defs = [];
     ex_cu = cu;
+    cu.scalar_arrays = {};
+    cu.local_options = {};
     ex_has_region = cu.saw_region;
     ex_loops = [];
     ex_lme = [];
@@ -1600,7 +1709,19 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
         ex_fx += if (len(func.label) > 0) { fx_ndef(func.label) } else { fx_new() };
         i++;
     };
-    esc_find_caps(stmts);
+    // Collect candidates during the capture walk, including nested blocks
+    // such as the temporary introduced by ??. Only tests and unwrap may
+    // read a frame-backed option, and the payload must need no conversion.
+    let options = esc_find_caps(stmts);
+    for name, x in options {
+        if esc_captured(name) || esc_rebound(name) || facts.checked_alloc(cu, x) { continue }
+        let t = types.unfold(facts.checked_type(cu, x.arr));
+        if t.k != K.tmap || types.unfold((t as TMap).of).k != K.tlong { continue }
+        let bound = types.unfold(types.bind_type(name));
+        if bound.k == K.topt && types.unfold((bound as TOf).of).k == K.tlong {
+            cu.local_options[x.eid] = true
+        }
+    }
     summarise();
     i = 0;
     while (ex_has_region && i < len(stmts)) {
@@ -1657,10 +1778,31 @@ def esc_owned(lends: {long => bool}, lent: {long => bool}) -> void {
     ex_lent = lent
 }
 
+def auto_function(b: Block, rt: Type) -> void {
+    let value: Node = { ...b, eid: auto_id(rt) };
+    if rt.k != K.tvoid { value = { eid: auto_void(), k: K.ret, e: value, line: b.line, col: b.col } }
+    auto_put(b, [auto_region(value)])
+}
+
+// Anonymous callbacks have no exported summary. Check their bodies as
+// independent scopes: captures and parameters live outside the invocation.
+// A scalar tail cannot carry scratch back to the higher-order caller.
+def esc_callback(func: Func) -> bool {
+    if func.body.k != K.block { return false }
+    let rt = func.ret;
+    if rt.k == K.tnone || rt.k == K.tinfer || rt.k == K.tunk { rt = facts.checked_ret(ex_cu, func) }
+    if !plain(rt) { return false }
+    let es = region_check(func.body, false);
+    if es.esc || !es.a { return false }
+    auto_function(func.body as Block, rt);
+    true
+}
+
 // A call can have a shorter lifetime than its enclosing loop. Prefer one
 // region per invocation. A helper that grows caller-owned memory may still
 // have smaller groups of temporaries that die before the growth.
-def esc_functions(eligible: NameIx) -> void {
+def esc_functions(eligible: NameIx) -> bool {
+    let before = len(ex_undo);
     foreach (d in ex_defs) {
         let f = ex_fx[d.fx];
         let body = d.func.body;
@@ -1670,21 +1812,20 @@ def esc_functions(eligible: NameIx) -> void {
         let rt = d.func.ret;
         if rt.k == K.tnone || rt.k == K.tinfer || rt.k == K.tunk { rt = facts.checked_ret(ex_cu, d.func) }
         if !f.g && f.p == 0 && f.cp == 0 && ((evs(f.r) | evc(f.r)) & E_FRESH) == 0 {
-            let ib: Node = { ...b, eid: auto_id(rt) };
-            let value: Node = ib;
-            if rt.k != K.tvoid { value = { eid: auto_void(), k: K.ret, e: ib, line: body.line, col: body.col } }
-            auto_put(b, [auto_region(value)])
+            auto_function(b, rt)
         } else if f.g || f.p != 0 {
             ex_self = d.name;
             auto_groups(b, rt.k == K.tvoid);
             ex_self = ""
         }
     }
+    len(ex_undo) != before
 }
 
 // L6 includes writes through aliases and calls from recursive functions, L7
 // the cells of captured bindings.
-const FX_VERSION = "L9";
+// L10 includes references retained as map keys.
+const FX_VERSION = "L10";
 
 // g, p, r, a, cp and why, tab-separated.
 def fx_encode(f: Fx) -> str {
@@ -1782,4 +1923,4 @@ def frame_locals(body: Node, captured: [str]) -> {str => bool} {
     candidates
 }
 
-export { esc_captured, esc_rebound, esc_find_caps, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };
+export { direct_option, esc_captured, esc_rebound, esc_find_caps, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_callback, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };

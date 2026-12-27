@@ -8,6 +8,7 @@ type PromiseCheck = { name: str, eff: long, line: long, col: long };
 type CheckedUnit = {
     max_eid: long, expr_type: [Type], expr_alloc: [bool], expr_ctx: [long],
     inferred_ret: [Type], fn_types: {str => Type}, method_target: [str],
+    scalar_arrays: {str => bool}, local_options: {long => bool},
     json_shape: [long], saw_region: bool, promises: [PromiseCheck]
 };
 
@@ -27,7 +28,7 @@ def checked_ensure(cu: CheckedUnit, eid: long) -> void {
 
 def checked_new(max_eid: long) -> CheckedUnit {
     let cu: CheckedUnit = { max_eid, expr_type: [{ k: K.tunk }], expr_alloc: [false], expr_ctx: [0],
-        inferred_ret: [{ k: K.tnone }], fn_types: {}, method_target: [""], json_shape: [-1], saw_region: false, promises: [] };
+        inferred_ret: [{ k: K.tnone }], fn_types: {}, method_target: [""], scalar_arrays: {}, local_options: {}, json_shape: [-1], saw_region: false, promises: [] };
     checked_ensure(cu, max_eid);
     cu
 }

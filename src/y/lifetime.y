@@ -36,8 +36,8 @@ type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, 
 const SEEN = 1;
 const UNSEEN = 2;
 // cur_locals contains every local binding, true only for fresh local storage.
-type LifeSt = { cu: CheckedUnit, fns: [LifeFn], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, given: [str], mut_globals: {str => bool}, cur_locals: {str => bool}, cur_range: {str => str}, iterated: [str], imports: long, cur: long, loops: long, regions: long, heap: bool, process: bool, closed: bool };
-let life_state: LifeSt = { cu: facts.checked_new(0), fns: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: false };
+type LifeSt = { cu: CheckedUnit, fns: [LifeFn], literals: [Func], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, given: [str], mut_globals: {str => bool}, cur_locals: {str => bool}, cur_range: {str => str}, iterated: [str], imports: long, cur: long, loops: long, regions: long, heap: bool, process: bool, closed: bool };
+let life_state: LifeSt = { cu: facts.checked_new(0), fns: [], literals: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: false };
 let life_init = 0;
 
 // Audited runtime assembly primitives. All other ndefs require a proof the
@@ -172,6 +172,26 @@ def life_list(st: LifeSt, nodes: [Node]) -> void {
     foreach (n in nodes) { life_walk(st, n); };
 };
 
+// A closure factory can have one code target even when every call builds
+// a different environment. Only trust a single fallthrough result. Explicit
+// returns, try exits and mutable function variables keep indirect effects.
+def life_factory(st: LifeSt, name: str, body: Node) -> void {
+    if body.k != K.block { return }
+    let xs = (body as Block).stmts;
+    if len(xs) == 0 { return }
+    let last = xs[len(xs) - 1];
+    let target = "";
+    if last.k == K.func { target = life_lambda(last) }
+    else if last.k == K.id {
+        target = (last as Leaf).v;
+        if types.bind_kind(target) != "func" || escape.esc_rebound(target) { return }
+    } else { return }
+    let i = parser.nameix_get(st.ix, target);
+    if i > st.imports && st.fns[i].body && escape.no_jump(body) {
+        parser.nameix_put(st.ix, "$return$" + name, i)
+    }
+}
+
 def life_fn(st: LifeSt, func: Func, name: str) -> long {
     let fi = len(st.fns);
     let params: [str] = [];
@@ -182,12 +202,13 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
         let ab = life_asm_bits(func.label);
         if ((func.eff & parser.P_NOALLOC) != 0) { ab & ~L_RAW_ALLOC } else { ab }
     } else { 0 };
+    let ret = func.ret;
+    if ret.k == K.tnone || ret.k == K.tinfer || ret.k == K.tunk { ret = facts.checked_ret(st.cu, func) }
     if (len(func.label) == 0) {
         let sig_ok = true;
         foreach (pt in func.ptypes) {
             if (pt.k != K.tnone && !life_compute_param(pt)) { sig_ok = false; break; };
         };
-        let ret = func.ret.k == K.tnone ? facts.checked_ret(st.cu, func) : func.ret;
         if (sig_ok && ret.k != K.tnone && !life_compute_value(ret)) { sig_ok = false; };
         if (!sig_ok) { init_bits = init_bits | L_NONCOMPUTE; };
     };
@@ -213,6 +234,8 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     if (len(func.label) == 0) {
         for p in func.params { life_cell(st, func.body, p) }
         life_walk(st, func.body);
+        if types.unfold(ret).k == K.tfunc { life_factory(st, name, func.body) }
+        if name.starts_with("$life$") { st.literals += func }
     };
     // Defaults are evaluated at a call too.
     life_list(st, func.defs);
@@ -313,12 +336,21 @@ def life_walk(st: LifeSt, node: Node) -> void {
         } else {
             // A typed reference to a statically chosen function has that
             // function's effects until the binding can be written through.
-            if (d.typ.k == K.tfunc || life_type(st, d.v).k == K.tfunc) && d.v.k == K.id {
-                let target = (d.v as Leaf).v;
-                if types.bind_kind(target) == "func" { st.aliases[d.name] = target }
+            if (d.typ.k == K.tfunc || life_type(st, d.v).k == K.tfunc) && !escape.esc_rebound(d.name) {
+                let source = d.v.k == K.call ? (d.v as Call).callee : d.v;
+                if source.k == K.id {
+                    let target = (source as Leaf).v;
+                    if types.bind_kind(target) == "func" {
+                        st.aliases[d.name] = d.v.k == K.call ? "$return$" + target : target
+                    }
+                }
             }
             life_cell(st, node, d.name);
-            self(st, d.v)
+            if d.v.k == K.array && d.name in st.cu.scalar_arrays {
+                // Preserve source-level noalloc diagnostics in every GC mode.
+                life_raw_alloc(st, d.v, "this allocation");
+                life_list(st, (d.v as ArrLit).elems)
+            } else { self(st, d.v) }
         }
     } else if (k == K.func) {
         let f = node as Func;
@@ -484,12 +516,18 @@ def life_walk(st: LifeSt, node: Node) -> void {
             life_mut_target(st, a.arr, "this indexed store");
             let safe = a.arr.k == K.id && a.idx.k == K.id && (st.cur_range[(a.idx as Leaf).v] ?? "") == (a.arr as Leaf).v;
             if (!safe) { life_use(st, node, "", L_MAY_TRAP, "this indexed store"); };
-            if (life_type(st, a.arr).k == K.tmap) { life_alloc(st, node, "this map insertion"); };
+            // Keys, values, cached boxes and the hash index are growing
+            // arrays. Overwriting an entry only replaces the value and
+            // clears its cache. Key and value effects were visited above.
+            if life_type(st, a.arr).k == K.tmap { life_raw_alloc(st, node, "this map insertion") }
         } else if (k == K.index) {
             let a = node as Index;
             let safe = a.arr.k == K.id && a.idx.k == K.id && (st.cur_range[(a.idx as Leaf).v] ?? "") == (a.arr as Leaf).v;
             if (!safe) { life_use(st, node, "", L_MAY_TRAP, "this indexing"); };
-            if (life_type(st, a.arr).k == K.tmap) { life_alloc(st, node, "this map read's option box"); };
+            if life_type(st, a.arr).k == K.tmap {
+                if escape.direct_option(node) || node.eid in st.cu.local_options { life_raw_alloc(st, node, "this map read's option box") }
+                else { life_alloc(st, node, "this map read's option box") }
+            }
         } else if (k == K.id) {
             let id_name = (node as Leaf).v;
             if (st.cur > 0 && (id_name in st.mut_globals || (escape.esc_captured(id_name) && !(id_name in st.cur_locals)))) {
@@ -616,7 +654,9 @@ def life_call(st: LifeSt, c: Call) -> void {
             if (d.key in ["clear", "add", "remove", "delete", "set", "insert", "put"]) {
                 life_mut_target(st, d.obj, "the map/set method '" + d.key + "'", d.key in ["add", "set", "insert", "put"]);
             };
-            if (d.key in ["len", "is_empty", "has", "clear"]) {
+            if t.k == K.tmap && d.key == "put" {
+                life_raw_alloc(st, c, "the map method 'put'")
+            } else if (d.key in ["len", "is_empty", "has", "clear"]) {
                 // In-place or read-only map/set methods allocate nothing.
             } else {
                 life_alloc(st, c, "the map method '" + d.key + "'");
@@ -660,10 +700,12 @@ def life_call(st: LifeSt, c: Call) -> void {
             foreach (a in c.args) {
                 if (a.k == K.func || life_type(st, a).k == K.tfunc) { life_callback(st, a, c, false); };
             };
-        } else if (name == "jmp_at" || name == "ptr_from") {
+        } else if (name == "jmp_at") {
             life_use(st, c, "", L_UNKNOWN | L_RAW_ALLOC | L_NONDET | L_NONCOMPUTE | L_MAY_TRAP, "the call to '" + name + "'");
-        } else if (name == "ptr_addr") {
-            life_use(st, c, "", L_NONCOMPUTE, "ptr_addr");
+        } else if (name == "ptr_addr" || name == "ptr_from") {
+            // Representation changes only. Escape analysis still treats the
+            // pointee of an arbitrary address as potentially region-local.
+            life_use(st, c, "", L_NONCOMPUTE, name);
         } else if (name == "os_call" || name == "syscall") {
             life_use(st, c, "", L_NONDET | L_NONCOMPUTE | L_MAY_TRAP, "the call to '" + name + "'");
         } else if (name == "push" || name == "prepend") {
@@ -789,15 +831,17 @@ def life_map(bits: long, u: LifeUse, recursive: bool) -> long {
 
 // An old pack must never silently make an unknown call safe.
 // The first six fields remain escape.y's format.
+// Read both effect words from one split. Initializer-only imports discard
+// the function word, but must still contribute to the program proof.
 def life_decode(s: str) -> long {
-    let p = split(s, "\t");
-    if (len(p) >= 9 && p[6] == escape.FX_VERSION) { life_num(p[7]) } else { L_UNKNOWN | L_EFFECT_ALL }
-};
-
-def life_decode_init(s: str) -> long {
-    let parts = split(s, "\t");
-    if (len(parts) >= 9 && parts[6] == escape.FX_VERSION) { life_num(parts[8]) } else { L_UNKNOWN }
-};
+    let fields = split(s, "\t");
+    if len(fields) < 9 || fields[6] != escape.FX_VERSION {
+        life_init |= L_UNKNOWN;
+        return L_UNKNOWN | L_EFFECT_ALL
+    }
+    life_init |= life_num(fields[8]);
+    life_num(fields[7])
+}
 
 def life_num(s: str) -> long {
     let n = s to long;
@@ -877,15 +921,14 @@ def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
 };
 
 def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
-    let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [], eff: 0, line: 0, col: 0 }], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
+    let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [], eff: 0, line: 0, col: 0 }], literals: [], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
     life_unboxed = {};
     st.imports = len(names);
     life_init = 0;
-    foreach (summary in import_inits) { life_init = life_init | life_decode_init(summary); };
+    for summary in import_inits { life_decode(summary); }
     for i in 0..len(names) {
         parser.nameix_put(st.ix, names[i], len(st.fns));
         st.fns += { name: names[i], bits: life_decode(fx[i]), body: false, params: [], eff: 0, line: 0, col: 0 };
-        life_init = life_init | life_decode_init(fx[i]);
     };
     life_list(st, stmts);
     for name in st.aliases {
@@ -915,32 +958,45 @@ def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], f
             };
         };
     };
+    // Index sites in both directions once. SCC detection needs the
+    // destination functions, while diagnostics need the original sites.
     let outs: [[long]] = [];
-    for i in 0..len(st.fns) { let a: [long] = []; outs += a; };
+    let edges: [[long]] = [];
+    let rev: [[long]] = [];
     let targets: [long] = [];
-    foreach (u in st.uses) {
-        let t = if (len(u.name) > 0) { parser.nameix_get(st.ix, u.name) } else { -1 };
+    for _ in st.fns {
+        let callees: [long] = [];
+        let sites: [long] = [];
+        let callers: [long] = [];
+        outs += callees;
+        edges += sites;
+        rev += callers
+    }
+    for i, u in st.uses {
+        let t = u.name == "" ? -1 : parser.nameix_get(st.ix, u.name);
         targets += t;
-        if (t >= 0) { outs[u.from] += t; };
+        edges[u.from] += i;
+        if t < 0 { continue }
+        outs[u.from] += t;
+        rev[t] += i;
         if u.seen == 0 && t > 0 && t <= st.imports && (st.fns[t].bits & L_CALLS) != 0 { u.seen = UNSEEN }
-    };
+    }
     let cyc = lint.heap_sccs(outs);
     for fi in 1..len(st.fns) {
         if (cyc[fi] && st.fns[fi].body) {
             st.fns[fi].bits = st.fns[fi].bits | L_NONCOMPUTE | L_MAY_TRAP;
         };
     };
-    let edges: [[long]] = [];
-    for i in 0..len(st.fns) { edges += [[]]; };
-    for i in 0..len(st.uses) { edges[st.uses[i].from] += i; };
     let graph: LifeGraph = { origin: origin, targets: targets, cyc: cyc, imported: fx, edges: edges };
     life_graph = some(graph);
     // Monotone bit sets: work backwards through the caller graph.
-    let rev: [[long]] = [];
     let queue: [long] = [];
     let queued: [bool] = [];
-    for i in 0..len(st.fns) { let a: [long] = []; rev += a; queue += i; queued += true; };
-    for i in 0..len(st.uses) { if (targets[i] >= 0) { rev[targets[i]] += i; }; };
+    for i in 0..len(st.fns) {
+        let needed = len(rev[i]) > 0;
+        if needed { queue += i }
+        queued += needed
+    }
     // Seed each caller with its own sites, then revisit its callers on change.
     for i in 0..len(st.uses) {
         let u = st.uses[i];
@@ -962,17 +1018,18 @@ def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], f
             let b = f.bits | life_map(st.fns[t].bits, u, cyc[u.from]);
             if (b != f.bits) {
                 f.bits = b;
-                if (!queued[u.from]) { queued[u.from] = true; queue += u.from; };
+                if !queued[u.from] && len(rev[u.from]) > 0 { queued[u.from] = true; queue += u.from }
             };
         };
     };
     let errors: [Diag] = [];
-    foreach (u in st.uses) {
-        if (u.from == 0 && (checked || u.process)) {
-            let t = if (len(u.name) > 0) { parser.nameix_get(st.ix, u.name) } else { -1 };
+    for i in edges[0] {
+        let u = st.uses[i];
+        if checked || u.process {
+            let t = targets[i];
             let bits = if (t >= 0) { st.fns[t].bits } else if (len(u.name) > 0) { L_UNKNOWN } else { u.bits };
-            if ((life_map(bits, u, false) & L_BAD) != 0) {
-                let bad = life_map(bits, u, false) & L_BAD;
+            let bad = life_map(bits, u, false) & L_BAD;
+            if bad != 0 {
                 let cause = life_cause(st, graph, u, t, bad);
                 let msg = "lifetime: cannot prove reclamation for " + u.what;
                 if (cause != "") { msg += "\n  " + cause; };
@@ -1117,7 +1174,7 @@ def life_proven() -> bool { (life_init & L_BAD) == 0 }
 
 // Only introduce call regions along paths that can actually repeat
 // outside a region. An exported function may also have unseen callers.
-def life_scratch() -> NameIx {
+def life_place() -> bool {
     let st = life_state;
     let graph = life_graph!;
     let names = parser.nameix_new(64);
@@ -1146,7 +1203,14 @@ def life_scratch() -> NameIx {
             if count > visits[t] { visits[t] = count; queue += t }
         }
     }
-    names
+    let changed = escape.esc_functions(names);
+    for func in st.literals {
+        // A recursive "self" needs a parameter escape summary, which an
+        // anonymous function does not have.
+        let i = parser.nameix_get(names, life_lambda(func));
+        if i >= 0 && !graph.cyc[i] && escape.esc_callback(func) { changed = true }
+    }
+    changed
 }
 
 def life_effects(bits: long) -> str {
@@ -1185,4 +1249,4 @@ def life_dump(origin: Origin) -> void {
     };
 };
 
-export { life_own, life_analyze, life_export, life_proven, life_scratch, life_dump, life_promises, life_fn_promises };
+export { life_own, life_analyze, life_export, life_proven, life_place, life_dump, life_promises, life_fn_promises };

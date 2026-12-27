@@ -4,14 +4,15 @@
 \textsf{Y} is a small imperative language with a static checker, designed
 so that a complete implementation of the language fits in one head: the
 compiler is written in \textsf{Y} itself (\ic{src/y/}) and compiles a
-program to a \emph{static} x86-64 ELF executable using only
-its own assembler and ELF writer --- no system assembler, linker, or C
-toolchain is involved at run time or at build time of user programs.
+program to a Linux ELF executable using its own assembler and ELF writer.
+For Linux, \ic{--arch=x64} selects x86-64 and \ic{--arch=aarch64} selects
+64-bit Arm. Compiling user programs does not require a system assembler,
+linker or C toolchain.
 
-Two further targets come from the same pipeline: \ic{--target=win}
-writes a PE32+ executable (Section~\ref{sec:toolchain}) and
-\ic{--target=kernel} writes a freestanding image that boots on bare metal
-(Section~\ref{sec:os}).
+The same pipeline supports other targets. \ic{--target=win} writes a
+PE32+ executable (Section~\ref{sec:toolchain}), \ic{--target=kernel}
+writes a freestanding image (Section~\ref{sec:os}), and
+\ic{--target=web} produces WebAssembly (Section~\ref{sec:web}).
 
 \subsection*{Implementations}
 

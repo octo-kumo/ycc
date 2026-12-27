@@ -46,7 +46,7 @@ for i in 0..3 {
         rec.n = parts.length;
         let z = seen["z"];
         let zz = seen["z"]!;
-        print(z == none || zz == 0 || seen["q"] == none || is_some(seen["q"]));
+        print(z, zz == 0 || seen["q"] == none || is_some(seen["q"]));
         keep("a" + i as str);
         grow(counts);
         let t = spawn(worker);

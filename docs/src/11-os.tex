@@ -1,9 +1,9 @@
 \section{Y-OS and yunix}
 \label{sec:os}
 
-\textsf{Y} has a second compilation target beside the hosted Linux ELF:
-\ic{ycc --target=kernel} compiles a program that boots on bare metal, and \emph{Y-OS}
-is a small operating system built from such programs. It is a target, not a
+\ic{ycc --target=kernel} builds a freestanding program that boots on
+bare metal. \emph{Y-OS} is a small operating system built from such
+programs. It is a target, not a
 mode on top of Linux: \ic{res\_target} becomes \ic{"kernel"} and everything
 downstream that would otherwise assume an operating system changes behind one
 predicate, \ic{target\_is\_kernel()}. A hosted compile is untouched
@@ -26,7 +26,7 @@ $ qemu-system-x86_64 -kernel prog.elf -serial stdio -display none
 \noindent The output is an ELF32 Multiboot-1 payload: the entry is 32-bit
 code that builds paging, sets PAE/LME/PG and far-jumps into long mode,
 because that is the mode a Multiboot loader starts an image in --- the one
-step the in-tree assembler cannot express, whose encoder is x86-64 only. The
+step the in-tree x86-64 encoder cannot express as 64-bit instructions. The
 image is linked at 1\,MB, the serial port COM1 is its output, and \ic{print}
 and \ic{println} work there unchanged (\ic{y\_os\_write} is replaced by a COM1
 writer). There is no libc, no Linux and no \ic{/bin}.
@@ -39,15 +39,15 @@ and float cores are pure computation and are used as they are, and the tree
 shaker drops what the program does not call exactly as it does for a hosted
 program.
 
-A kernel refuses the std units that are one Linux system call away from
-working --- \ic{fs}, \ic{net}, \ic{process}, \ic{prelude}, \ic{crypto}, \ic{x509},
+A kernel refuses modules that need unavailable host services --- \ic{fs}, \ic{net}, \ic{process}, \ic{prelude}, \ic{crypto}, \ic{x509},
 \ic{tls}, \ic{http}, \ic{tui}, \ic{args}, \ic{random}, \ic{test}, \ic{img},
-\ic{draw}, \ic{audio}, \ic{ipc} and \ic{snd} --- each with a one-line reason
+\ic{draw}, \ic{audio}, \ic{ui}, \ic{env} and \ic{bigint} --- each with a reason
 (\ic{kernel\_std\_why}), because ``not available'' without one reads as a
 compiler limitation. The rule is a deny list, not an allow list: a unit that
 is plain computation (\ic{json}, \ic{regex}, \ic{math}, \ic{struct}, \ic{utf8})
-is available in a kernel the day it lands. The reverse rule is \ic{std/kernel},
-which is \ic{ndef}s into assembly only a kernel image has, so a hosted compile
+is available in a kernel the day it lands. The reverse rule applies to
+\ic{kernel}: its native declarations refer to assembly only a kernel
+image has, so a hosted compile
 refuses \ic{import kernel} and says so. Both rules fire only when the unit
 resolved \emph{is} the standard one: a program's own \ic{kernel.y} or \ic{fs.y}
 beside it shadows std and stays its own business.
@@ -118,7 +118,7 @@ stays to reap orphans.
 kernel: the programs are ordinary \ic{ycc} programs because the kernel
 implements the Linux system-call interface the runtime already speaks.
 \ic{os/kernel/*.y} are modules of the kernel program \ic{boot.y}, and the
-system call table is \ic{sys.y}: \ic{std/kernel.y}'s dispatcher calls
+system call table is \ic{sys.y}: \ic{src/y/kernel/kernel.y}'s dispatcher calls
 \ic{y\_os\_sys} first for every number, and an answer of
 \ic{kernel.SYS\_FALLBACK} hands the call to the kernel's own built-in handler
 --- what worked before yunix --- so a stub keeps today's behaviour until its
@@ -158,7 +158,7 @@ module & what it owns \\
 \end{tabular}
 \end{center}
 
-\noindent The hooks the modules plug into live in \ic{std/kernel.y}: the
+\noindent The hooks the modules plug into live in \ic{src/y/kernel/kernel.y}: the
 syscall entry \ic{y\_os\_sys}, the lifecycle calls \ic{y\_os\_task\_forked},
 \ic{y\_os\_task\_exec}, \ic{y\_os\_task\_exited} and \ic{y\_os\_task\_switch},
 and \ic{block\_restart}/\ic{wake\_chan}/\ic{wake\_expired}. A system call that

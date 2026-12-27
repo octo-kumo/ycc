@@ -54,8 +54,26 @@ caller discards its result. Other result types must agree.
 \subsection{Promises}
 \label{sec:promises}
 
-A function header or function type may carry \ic{noalloc} before
-\ic{->} (or before \ic{\{} when the return type is omitted):
+Write promises after the parameters, before \ic{->} or the opening
+brace of a body with an inferred return type. Separate promises with
+spaces. Function types can require promises of callbacks too.
+
+\begin{description}[style=nextline,leftmargin=5.2em]
+\item[\ic{deterministic}] No observations such as I/O, time, environment
+  or random input. Mutation through an argument is not excluded.
+\item[\ic{pure}] Includes \ic{deterministic} and rules out observable
+  mutation. Building and returning a fresh result is allowed.
+\item[\ic{noalloc}] No allocation. This does not rule out mutation or traps.
+\item[\ic{compute}] Includes \ic{deterministic} and \ic{noalloc} and
+  restricts types and operations to those supported by compute kernels.
+\item[\ic{total}] Normal completion must be provable. Unproved traps,
+  explicit exit, unbounded recursion, \ic{while} and C-style loops fail
+  this check. Finite range and collection loops can qualify.
+\end{description}
+
+\noindent In particular, \ic{pure} alone does not promise termination.
+The compiler can discard an unused call proved both pure and total.
+Here the function and the callback type require only \ic{noalloc}:
 
 \begin{lstlisting}
 def mix(buf: [float], scale: float) noalloc -> void {
@@ -81,10 +99,11 @@ counts as allocating unless its static type also says \ic{noalloc}; a
 named \ic{def} whose inferred promise satisfies \ic{noalloc} may be
 passed where a \ic{noalloc} function type is expected. Runtime traps and
 \ic{exit} are allowed, as are in-place array updates (\ic{a[i] = v},
-\ic{pop}, \ic{shift}, one-argument \ic{remove}, \ic{index}, and
+one-argument \ic{remove}, \ic{index}, and
 \ic{foreach}, \ic{all}, \ic{some}, \ic{reduce}, \ic{sort} with
-\ic{noalloc} callbacks). \ic{noalloc} is contextual and stays an ordinary
-name outside a function header or function type.
+\ic{noalloc} callbacks). The option-returning array methods \ic{pop},
+\ic{shift} and \ic{peek} can allocate and are not allowed. Promise names
+are contextual outside a function header or function type.
 
 \subsection{Tail calls}
 
@@ -140,11 +159,14 @@ bindings, so closures created in different iterations see different
 cells (``\ic{let} semantics''):
 
 \begin{lstlisting}
+let fns: [() -> long] = [];
+let i = 0;
 while (i < 3) {
     let x = i;
     fns += def() -> long { x };
     i = i + 1;
 };
+for f in fns { println(f()) }  // 0, then 1, then 2
 \end{lstlisting}
 
 \noindent The \emph{loop variable} of a \ic{for x in a..b} or a
@@ -162,17 +184,18 @@ foreach (e in [7, 8, 9]) {
 };
 \end{lstlisting}
 
-\noindent A binding that is \emph{not} a loop variable --- one declared
-before the loop, or the \ic{let} inside its body --- is a single cell,
-and every closure the loop makes shares it, so they all see where the
-loop ended:
+\noindent A binding declared \emph{before} the loop is a single cell.
+Every closure the loop makes shares it. Compare this with the fresh
+\ic{let x} inside the first loop above:
 
 \begin{lstlisting}
+let fns: [() -> long] = [];
 let k = 0;
 while (k < 3) {
     k = k + 1;
     fns += def() -> long { k };     // one k, shared: every call says 3
 };
+for f in fns { println(f()) }  // 3, then 3, then 3
 \end{lstlisting}
 
 \subsection{Options}

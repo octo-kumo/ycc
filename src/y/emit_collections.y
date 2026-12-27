@@ -1181,6 +1181,14 @@ def gen_map_get(st: EmitSt, node: Index, mode: str) -> EmitSt {
         hit += n_num("0", ln, cl);
         sts += n_if(n_bin("==", i, n, ln, cl), block_of(miss, ln, cl), block_of(hit, ln, cl), ln, cl);
         sts += n_idx(map_field(m, "vals", ln, cl), i, ln, cl);
+    } else if mode == "local" {
+        // Reserve the payload in the declaration's block, outside the
+        // lookup's temporaries. A later overwrite cannot change the result.
+        let slot = t + "payload";
+        st = gen(st, n_decl(slot, n_num("0", ln, cl), ln, cl));
+        let hit: [Node] = [n_assign(slot, n_idx(map_field(m, "vals", ln, cl), i, ln, cl), ln, cl)];
+        hit += { eid: 0, k: K.addr, e: n_id(slot, ln, cl), line: ln, col: cl };
+        sts += n_if(n_bin("<", i, n, ln, cl), block_of(hit, ln, cl), n_id("none", ln, cl), ln, cl)
     } else if (mode == "dot") {
         // `m.k`: the entry, or stop with the key in the
         // message -- the checker has already said this read is V, not V?.

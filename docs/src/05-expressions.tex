@@ -239,10 +239,15 @@ yields the new value of the place (\ic{\{ x += 2 \}}).
 
 \paragraph{Examples.}
 \begin{lstlisting}
-a[f()]++;         // { let y_t = f(); let v = a[y_t];
-                  //   a[y_t] = v + 1; v }   -- f() runs once
-rec.v[g()] += 1;  // g() once; the read and the write use the same element
-x.y.z += e;       // x and x.y evaluated once
+let a = [1];
+let rec = { v: [2] };
+let x = { y: { z: 3 } };
+def f() -> long { 0 }
+def g() -> long { 0 }
+a[f()]++;         // f() once; the same position is read and written
+rec.v[g()] += 1;  // g() once
+x.y.z += 4;       // x and x.y evaluated once
+println(a[0], " ", rec.v[0], " ", x.y.z);   // 2 3 7
 \end{lstlisting}
 
 \paragraph{Arrays.} On array targets \ic{+=} and \ic{*=} are

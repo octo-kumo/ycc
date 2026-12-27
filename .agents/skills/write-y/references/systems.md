@@ -27,7 +27,7 @@ demo = "main.y"
 - `ycc build` replays warnings from cached package objects. Changing the warning level, a consumed std interface or a std generic template invalidates the affected objects. Use `--build-plan` to see cache decisions and `--std=source` to work with local std sources.
 - `--optimize=speed` is the default. `--optimize=size` selects size-oriented rewrites for the output architecture at link time. Use `--dump=ir-opt` to inspect the result.
 - Linux default, `--arch=aarch64` for Linux ARM, `--target=win` for PE, `--target=web --web=single=true -o demo.html` for a page. If web assets are missing from the pack, provide matching `src/y/arch/` and `src/web/` beside ycc.
-- `target.os` and `target.arch` identify the build (e.g. "windows", "x64"). A sibling `mod.web.y` or `mod.windows.y` can replace mod.y functions with matching headers. `import std.web;` exposes `web.available()`, `param(name)` → str?, `log(s)`, `fetch(url)` → [byte]?. Freestanding `--target=kernel` uses std.kernel, no hosted I/O.
+- `target.os` and `target.arch` identify the build (e.g. "windows", "x64"). A sibling `mod.web.y` or `mod.win.y` can replace `mod.y` functions with matching headers. Use the target spelling: `win` even though `target.os` is `"windows"`, and `linux` on either Linux architecture. `import std.web;` exposes `web.available()`, `param(name)` → str?, `log(s)`, `fetch(url)` → [byte]?. Freestanding `--target=kernel` uses std.kernel, no hosted I/O.
 
 ## Lifetimes
 
@@ -58,8 +58,23 @@ for line in ["red blue", "green"] { count_line(counts, line) }
 println(counts) // [2, 1]
 ```
 
+- For counts, `counts[key] = (counts[key] ?? 0) + 1` can avoid allocating an option box on each read. A local `long?` from a map lookup used only for presence checks and unwrapping keeps the value from the time of the read, even if the entry changes.
+- For several appends, read the scalar results before growing the destination. The compiler can release the temporary storage after the last read, even when several numbers are used later. A small loop-local `[long]` literal read only at constant in-bounds indices can use individual slots without a region. Aliasing, writes and captures keep the array representation.
+
+```y
+let out: [long] = []
+for i in 0..3 {
+    let row = [i; 1024]
+    let first = row[0]
+    let last = row[1023]
+    out += first
+    out += last
+}
+println(out) // [0, 0, 1, 1, 2, 2]
+```
+
 - A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. Copy retained data there, including nested references. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains state until exit. Close OS resources in every mode.
-- Mark functions with effect promises before `->` (or `{`): `noalloc` (`N`, zero heap allocation), `deterministic` (`D`, no I/O/clock/env/random), `pure` (`P`, implies `D` + no observable mutation), `compute` (`C`, implies `D` + `N` + GPU-kernel-safe types/ops), and `total` (`T`, no traps/panics/exit/OOB/div0/unwrap `!`, no `while`/C-style `for`/unbounded recursion; finite `for i in lo..hi` and `for x in xs` allowed). `ycc --dump=lifetime` shows inferred promises. The compiler can eliminate unused calls that are both pure and total. In-place array writes (`a[i] = v`, `pop`, `shift`, 1-arg `remove`, `index`, `foreach`/`all`/`some`/`reduce`/`sort` with `noalloc` callbacks), traps and `exit` are allowed under `noalloc`.
+- Mark functions with effect promises before `->` (or `{`): `noalloc` (`N`, zero heap allocation), `deterministic` (`D`, no I/O/clock/env/random), `pure` (`P`, implies `D` + no observable mutation), `compute` (`C`, implies `D` + `N` + GPU-kernel-safe types/ops), and `total` (`T`, no traps/panics/exit/OOB/div0/unwrap `!`, no `while`/C-style `for`/unbounded recursion; finite `for i in lo..hi` and `for x in xs` allowed). `ycc --dump=lifetime` shows inferred promises. The compiler can eliminate unused calls that are both pure and total. Option-returning array `pop`, `shift` and `peek` can allocate. In-place array writes (`a[i] = v`, 1-arg `remove`, `index`, `foreach`/`all`/`some`/`reduce`/`sort` with `noalloc` callbacks), traps and `exit` are allowed under `noalloc`.
 - `clock_us()` monotonic intervals, `time_us()` epoch, `sleep(ms)`. Measure `heap_used()` deltas, `memstat.report()` for details.
 
 ## Concurrency
@@ -84,7 +99,7 @@ println(join t)
 
 - Prefer [struct](data.md) for binary I/O. Use `type Header = packed { size: u32be, flags: u8 };` for inline wire layout in declaration order. `sizeof(Header)`, `offsetof(Header, flags)`. `type Flags = bits u8 { ready, mode: 3, _: 4 };` starts at low bit. Avoid managed references in packed memory.
 - `let p = &a[i];` gives `*T`, `*p` reads, `*p = v;` writes, `p + 1` steps one element. Never retain pointers across storage moves or return addresses of locals. Prefer checked std functions. `--no-raw` rejects direct raw operations, assembly declarations and meta in project code.
-- Meta runs Y at compile time. `const MODE = #{ ycc_quote(ycc_define("MODE") ?? "dev") }#;` uses `-D MODE=prod`. Result becomes source text, so quote strings. Keep outside def/type bodies in a declarations-only module. Top-level effects also run during generation. Inspect with `ycc --emit=source main.y`, disable with `--no-meta`.
+- Meta runs Y at compile time. `const MODE = #{ ycc_quote(ycc_define("MODE") ?? "dev") }#;` uses `-D MODE=prod`. Result becomes source text, so quote strings. Keep outside def/type bodies in a declarations-only module. Top-level effects also run during generation. `YCC.target` is the target (e.g. `"win"`), `YCC.os` the OS (`"windows"`), `YCC.arch` the architecture (`"x64"`). Inspect with `ycc --emit=source main.y`, disable with `--no-meta`.
 - Write generated code as a quote, `${ code }$`, a `str` holding the code. `#{ expr }#` inside inserts text: `${ def get_#{name}#() -> #{type}# { #{value}# } }$`. Inside a literal of the quote the text is escaped, so `"#{name}#"` needs no `ycc_quote`. Inserts take strings, numbers, bools and enum cases; `join` arrays first. Quotes work in ordinary functions too.
 - `type(Config)` describes a type: `.name`, `.kind` ("record", "enum", "array", "int", ...), `.fields` (`name`, `type`, `optional`), `.cases` (`name`, `fields`) and `.of` (element types). A declared type nested inside has only its name and kind. `import reflect;` names the results, as in `def printer(t: reflect.Type) -> str`.
 

@@ -328,6 +328,7 @@ so the list cannot rot.
 | `src/y/parser.y` | `msg: e.msg` | Re-raises a type-syntax error (`terr`) as an expression error; the `terr` site is checked. |
 | `src/y/rename.y` | `rn_graph_errors += { eid: 0, k: K.err, msg: msg` | Forwards record inheritance errors tested by `native/e954_record_parents.y`. |
 | `src/y/types.y` | `fail(st, msg + disp(id.v)` | Forwards ambiguous and unmatched overload errors tested by `native/e953_overloads.y`. |
+| `src/y/types.y` | `fail(st, msg, lit.line, lit.col)` | Selects the f32 or float magnitude message. Checked by `native/e1048_f32_ops.y` and `native/e164_float_literal_exponent.y`. |
 | `src/y/rename.y` | `msg: problem, line:` | Reads and assignments forward the module visibility error from `private_member`. See `native/e994_hidden_method.y`. |
 | `src/y/rename.y` | `msg: name, line: line, col: col` | `rn_unknown_err` forwards the existing union or export diagnostic. See `native/e983_union_duplicate.y` and `native/e985_exports.y`. |
 | `src/y/rename.y` | `errors += { eid: 0, k: K.err, msg: e.msg` | Forwards the import parser's diagnostic at its original source position. The message comes from the offending directive, as checked by `native/e905_import_wildcard.y`. |

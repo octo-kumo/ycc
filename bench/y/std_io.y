@@ -18,21 +18,21 @@ def make_chunk() -> str {
     out
 };
 
-def run() -> long {
+def run() -> Result<long, io.Error> {
     let path = "std_io_bench_" + syscall(39) as str + ".dat";
     let chunk = bytes(make_chunk());
     let size = len(chunk);
     let chunks = 32;
-    let file = fs.file_option(fs.create(path))!;
+    let file = try fs.create(path);
     let i = 0;
     let written = 0;
     while (i < chunks) {
-        if (io.succeeded(fs.write_all(file, chunk))) { written += size; };
+        written += try file.write_all(chunk);
         i = i + 1;
     };
-    if (fs.close(file) != none) { exit(1); };
+    if (file.close() != none) { exit(1); };
 
-    let input = fs.file_option(fs.open(path))!;
+    let input = try fs.open(path);
     let buffer: [long; 8192] = [0; 8192];
     let total = 0;
     let checksum = 0;
@@ -45,10 +45,13 @@ def run() -> long {
             checksum += 520;
         };
     };
-    fs.close(input);
+    input.close();
     fs.remove_file(path);
     if (written != chunks * size || total != written) { exit(1); };
-    checksum
-};
+    { value: checksum }
+}
 
-println(run());
+match run() {
+    { value: checksum } => println(checksum),
+    { error: _ } => exit(1)
+}

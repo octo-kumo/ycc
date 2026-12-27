@@ -92,5 +92,8 @@ println(fact(3));
 for i in 0..2 { println(label(i)); println(outer()); }
 let xs = [4, 5];
 let ys = xs.map(cb);
-xs.foreach((e) => { println([e]); }); // expect-warning: heap: this array literal repeats: a function literal is passed as a value, and nothing frees it
+// The printed array dies on return. A retained array still needs a warning.
+xs.foreach((e) => { println([e]); });
+let retained: [[long]] = [];
+xs.foreach(e => { retained += [e]; }); // expect-warning: heap: this array literal repeats: a function literal is passed as a value, and nothing frees it
 println(ys);

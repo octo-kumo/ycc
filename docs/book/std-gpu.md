@@ -1,0 +1,448 @@
+# std.gpu — Dispatch a compute kernel
+
+There are three separate jobs: compile a computation, put data on a device, and submit work. Test those boundaries independently. An ordinary Y array is not a device buffer.
+
+## Ask what is available
+
+```y,native
+import std.gpu;
+println(gpu.devices().length)
+```
+
+A count of zero is a valid outcome. `gpu.open(index)` selects an enumerated device and `gpu.default()` can return an error when no hardware device is available. The implementation targets Vulkan on supported desktops and WebGPU on the web. For parallel CPU computation use [std.par](std-par.md).
+
+## Select a device
+
+```y,check
+import std.gpu;
+if gpu.available() {
+    for info in gpu.devices() {
+        println(info.index, ": ", info.name)
+    }
+}
+```
+
+Use the index from an entry, not a guess based on a device name. Runtime availability, the number of devices and the success of **opening** a device are three different facts. A software Vulkan implementation can appear in this list too.
+
+## Open one enumerated device
+
+```y,check
+import std.gpu;
+let devices = gpu.devices()
+if devices.length > 0 {
+    match gpu.open(devices[0].index) {
+        { value: dev } => {
+            println(dev.info.name)
+            dev.close()
+        },
+        { error: e } => eprintln(e.msg)
+    }
+}
+```
+
+The second listing opens and closes the first enumerated device only. A list can be empty, even when the program compiled successfully. The next examples deliberately choose a CPU buffer device to avoid requiring a particular adapter.
+
+## Test the buffer path without a GPU
+
+```y,native
+import std.gpu;
+def round_trip() -> Result<[f32], gpu.Error> {
+    let device = gpu.cpu()
+    defer device.close()
+    let buf = try device.upload_f32([1.0f, 2.0f])
+    defer buf.free()
+    buf.read_f32()
+}
+match round_trip() {
+    { value: values } => println(values.length),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+```output
+2
+```
+
+The CPU device supports host buffer operations, not shader dispatch. `device.is_cpu()` distinguishes it. For unsigned elements, match `upload_u32` or `alloc_u32` with `read_u32`. Match the upload and read element types. A size passed to `alloc_f32` counts elements, not bytes. Free the buffer before closing its device. With the two defers above that order follows automatically.
+
+## Copy between buffers
+
+```y,native
+import std.gpu;
+def copy_pair() -> Result<[i32], gpu.Error> {
+    let dev = gpu.cpu()
+    defer dev.close()
+    let xs: [i32] = [3, 5, 8]
+    let src = try dev.upload_i32(xs)
+    defer src.free()
+    let dst = try dev.alloc_i32(2)
+    defer dst.free()
+    try src.copy_to(dst)
+    dst.read_i32()
+}
+match copy_pair() {
+    { value } => println(value),
+    { error } => eprintln(error.msg)
+}
+```
+
+```output
+[3, 5]
+```
+
+The destination has room for two elements. `copy_to` copies as much as fits, without resizing either buffer. Use the same device and element kind on both sides. If truncation would be a mistake in your program, check the sizes before copying.
+
+## Keep unsigned elements unsigned
+
+```y,native
+import std.gpu;
+def copy_words() -> Result<[u32], gpu.Error> {
+    let dev = gpu.cpu()
+    defer dev.close()
+    let words: [u32] = [1, 255]
+    let src = try dev.upload_u32(words)
+    defer src.free()
+    let dst = try dev.alloc_u32(2)
+    defer dst.free()
+    try src.copy_to(dst)
+    dst.read_u32()
+}
+match copy_words() {
+    { value: xs } => println(xs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+```output
+[1, 255]
+```
+
+The destination size is **two elements**, not eight bytes. The buffer remembers the element kind. Changing just the reader to `read_i32` would not request a numerical conversion.
+
+## Describe a kernel
+
+```y,native
+import std.gpu;
+def double(xs: [f32]) compute -> void {
+    let i = gpu_global_id()
+    if i < len(xs) { xs[i] *= 2.0f; }
+}
+match gpu.kernel(gpu_kernel(double)) {
+    { value: _ } => println("kernel ready"),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+```output
+kernel ready
+```
+
+The compiler builtin `gpu_kernel` describes a named compute function. `gpu.kernel` reads the description. The body here runs only on dispatch. Do not call `gpu_global_id` directly on the CPU. Guard the index because a final group can contain more invocations than useful elements.
+
+For two- or three-dimensional work use the corresponding global coordinates. Explicit local sizes in `gpu_kernel(fn, lx, ly, lz)` must be positive constants. Shared arrays belong to a workgroup. A workgroup barrier coordinates its invocations, not separate dispatches.
+
+## Work together within one group
+
+Here is a kernel for **one group of four invocations** and a buffer of **four** elements. Each invocation exchanges its value with a neighbor. This example constructs the kernel and inspects its layout without dispatching it.
+
+```y,native
+import std.gpu;
+def swap_pairs(xs: [i32]) compute -> void {
+    let i = gpu_local_id()
+    let tile = gpu_shared_i32(4)
+    tile[i] = xs[i]
+    gpu_barrier()
+    xs[i] = tile[i ^ 1]
+}
+match gpu.kernel(gpu_kernel(swap_pairs, 4, 1, 1)) {
+    { value: k } => println(k.local_x),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+```output
+4
+```
+
+The local IDs are 0, 1, 2 and 3. Flipping the low bit pairs 0 with 1 and 2 with 3. Every invocation must reach the barrier: the neighboring write must finish before the read. A return from only some lanes before the barrier is not a valid bounds check.
+
+For multiple groups, `gpu_local_id()` starts over within each group. Use `gpu_group_id()` to distinguish groups or `gpu_global_id()` for a global index. Use `gpu_global_id_y()` for a row and `gpu_global_id_z()` for a plane. Use `gpu_local_id_y()` or `gpu_group_id_y()` for the corresponding local or group index in y. `gpu_group_size()` is the local **x** size, not the product of all three dimensions. `gpu_shared_f32` and `gpu_shared_u32` provide shared storage with other element types.
+
+## Submit and wait
+
+This complete example needs a supported device. It is compiled in the book checks, not assumed to have run on every machine.
+
+```y,check
+import std.gpu;
+def double(xs: [f32]) compute -> void {
+    let i = gpu_global_id()
+    if i < len(xs) { xs[i] *= 2.0f; }
+}
+def run() -> Result<[f32], gpu.Error> {
+    let dev = try gpu.default()
+    defer dev.close()
+    let data = try dev.upload_f32([1.0f, 2.0f])
+    defer data.free()
+    let kernel = try gpu.kernel(gpu_kernel(double))
+    let batch = try dev.batch()
+    try batch.dispatch(2, kernel, [gpu.buf_arg(data)])
+    let fence = try batch.submit()
+    try fence.wait()
+    data.read_f32()
+}
+match run() {
+    { value: xs } => println(xs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+The arguments follow the kernel's parameter order. Wrap a buffer with `buf_arg` and scalar values with the matching `f32_arg`, `i32_arg` or `u32_arg`. A dispatch records work; submission returns a fence. Wait for completion before reading or freeing the buffer. A successful run doubles the values to 2 and 4.
+
+`dispatch_2d` takes width and height. `dispatch_3d` adds depth. Supply the logical extent, not a workgroup count: the batch rounds each axis up to whole groups. `fence.poll()` can check readiness without waiting; it does not replace checking `wait()` for a completion error.
+
+Separate dependent dispatches within a batch with `batch.barrier()`. For an elementwise float pipeline, the buffer helpers `map_f32`, `filter_f32`, `sort_f32` and `reduce_f32` provide higher-level operations. Retain the returned buffers and release each owner exactly once.
+
+## Supply a scalar alongside a buffer
+
+```y,check
+import std.gpu;
+def add_step(xs: [f32], step: f32) compute -> void {
+    let i = gpu_global_id()
+    if i < len(xs) { xs[i] += step }
+}
+def shift() -> Result<[f32], gpu.Error> {
+    let dev = try gpu.default()
+    defer dev.close()
+    let data = try dev.upload_f32([1.0f, 4.0f])
+    defer data.free()
+    let k = try gpu.kernel(gpu_kernel(add_step))
+    let batch = try dev.batch()
+    let args = [gpu.buf_arg(data), gpu.f32_arg(0.5f)]
+    try batch.dispatch(2, k, args)
+    let fence = try batch.submit()
+    try fence.wait()
+    data.read_f32()
+}
+match shift() {
+    { value: xs } => println(xs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+The first argument varies by index. The second is the same half unit for every invocation. The two answers should be 1.5 and 4.5. A scalar is not a one-element buffer. Pass the argument kinds in the same order as the parameters.
+
+## Order two dependent passes
+
+```y,check
+import std.gpu;
+def double(xs: [f32]) compute -> void {
+    let i = gpu_global_id()
+    if i < len(xs) { xs[i] *= 2.0f }
+}
+def twice() -> Result<[f32], gpu.Error> {
+    let dev = try gpu.default()
+    defer dev.close()
+    let data = try dev.upload_f32([1.0f, 4.0f])
+    defer data.free()
+    let k = try gpu.kernel(gpu_kernel(double))
+    let batch = try dev.batch()
+    let args = [gpu.buf_arg(data)]
+    try batch.dispatch(2, k, args)
+    batch.barrier()
+    try batch.dispatch(2, k, args)
+    let fence = try batch.submit()
+    try fence.wait()
+    data.read_f32()
+}
+match twice() {
+    { value: xs } => println(xs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+The intermediate values are 2 and 8. The second pass reads those same slots, so its inputs depend on writes by the first pass. The final answers should be 4 and 16. The batch barrier separates **dispatches**. A `gpu_barrier()` inside `double` would instead synchronize a single workgroup within one dispatch. The fence serves a third purpose: the host waits for the submitted work.
+
+## Assign one invocation to each cell
+
+Map the six elements of a buffer to two rows of three. Predict the value at column 2, row 1.
+
+```y,check
+import std.gpu;
+def mark(out: [i32], width: i32) compute -> void {
+    let x = gpu_global_id()
+    let y = gpu_global_id_y()
+    if x < width && y < 2 {
+        out[y * width + x] = (10 * y + x) as i32
+    }
+}
+def grid() -> Result<[i32], gpu.Error> {
+    let dev = try gpu.default()
+    defer dev.close()
+    let data = try dev.alloc_i32(6)
+    defer data.free()
+    let k = try gpu.kernel(gpu_kernel(mark, 2, 2, 1))
+    let batch = try dev.batch()
+    let args = [gpu.buf_arg(data), gpu.i32_arg(3 as i32)]
+    try batch.dispatch_2d(3, 2, k, args)
+    let fence = try batch.submit()
+    try fence.wait()
+    data.read_i32()
+}
+match grid() {
+    { value: xs } => println(xs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+The flat result should be `[0, 1, 2, 10, 11, 12]`. This is the same layout as the [CPU grid](std-par.md). Each group is two cells wide. A logical width of three requires **two groups**. Column 3 belongs to a group but not to the data. Testing only a flat index could let that column write into the next row. Check each coordinate instead.
+
+## Stack two planes
+
+```y,check
+import std.gpu;
+def label(out: [u32], first: u32) compute -> void {
+    let x = gpu_global_id()
+    let y = gpu_global_id_y()
+    let z = gpu_global_id_z()
+    if x < 2 && y < 2 && z < 2 {
+        let i = (z * 2 + y) * 2 + x
+        out[i] = (first + z) as u32
+    }
+}
+def planes() -> Result<[u32], gpu.Error> {
+    let dev = try gpu.default()
+    defer dev.close()
+    let data = try dev.alloc_u32(8)
+    defer data.free()
+    let k = try gpu.kernel(gpu_kernel(label, 2, 2, 1))
+    let batch = try dev.batch()
+    let args = [gpu.buf_arg(data), gpu.u32_arg(7 as u32)]
+    try batch.dispatch_3d(2, 2, 2, k, args)
+    let fence = try batch.submit()
+    try fence.wait()
+    data.read_u32()
+}
+match planes() {
+    { value: xs } => println(xs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+The first four cells are in plane 0 and take the value 7. The next four take 8. The local depth is one; the **global** depth is two. Using a local z coordinate for the label would give both planes the same value.
+
+## Generate a map kernel from a scalar function
+
+```y,native
+import std.gpu;
+def square(x: f32) compute -> f32 { x * x }
+match gpu.kernel(gpu_map_kernel(square)) {
+    { value: k } => println(k.n_bufs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+```output
+2
+```
+
+The function describes the computation for one number. The generated kernel has two buffers: the input and a separate output. Pass the kernel to `input.map_f32(k)` and check the result before using the new buffer. Free that output even if you still need the input.
+
+The related helpers have different contracts:
+
+- `gpu_filter_kernel` takes a predicate from `f32` to `bool`. `filter_f32` computes flags, then compacts the matching values on the host.
+- `gpu_reduce_kernel` takes a pair of `f32` values and produces one `f32`. `reduce_f32` combines adjacent pairs and includes the seed once. With an empty input it returns the seed.
+- `sort_f32` returns a buffer but currently sorts on the host. Include transfers when comparing timings.
+
+## Sort a buffer on the host
+
+```y,native
+import std.gpu;
+def ordered() -> Result<[f32], gpu.Error> {
+    let dev = gpu.cpu()
+    defer dev.close()
+    let src = try dev.upload_f32([3.0f, 1.0f, 2.0f])
+    defer src.free()
+    let sorted = try src.sort_f32()
+    defer sorted.free()
+    sorted.read_f32()
+}
+match ordered() {
+    { value: xs } => println(xs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+```output
+[1.000000, 2.000000, 3.000000]
+```
+
+Sorting returns another buffer. This works even on `gpu.cpu()` because the current implementation reads values back, sorts on the host and uploads the result. The next steps really dispatch work and need a compute device.
+
+## Map into a separate buffer
+
+The following three programs use `gpu.default()`. Check the selected device before running them. Each example uses the same resource pattern so you can concentrate on the operation.
+
+```y,check
+import std.gpu;
+def square(x: f32) compute -> f32 { x * x }
+def squares() -> Result<[f32], gpu.Error> {
+    let dev = try gpu.default()
+    defer dev.close()
+    let src = try dev.upload_f32([2.0f, 3.0f])
+    defer src.free()
+    let kernel = try gpu.kernel(gpu_map_kernel(square))
+    let dst = try src.map_f32(kernel)
+    defer dst.free()
+    dst.read_f32()
+}
+match squares() {
+    { value: xs } => println(xs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+Expect 4 and 9, in that order. The scalar function knows nothing about indices. The compiler-generated map kernel reads one element, evaluates `square` and writes to the corresponding position in the output.
+
+## Keep matching values
+
+```y,check
+import std.gpu;
+def positive(x: f32) compute -> bool { x > 0.0f }
+def selected() -> Result<[f32], gpu.Error> {
+    let dev = try gpu.default()
+    defer dev.close()
+    let src = try dev.upload_f32([3.0f, -2.0f, 1.0f])
+    defer src.free()
+    let kernel = try gpu.kernel(gpu_filter_kernel(positive))
+    let dst = try src.filter_f32(kernel)
+    defer dst.free()
+    dst.read_f32()
+}
+match selected() {
+    { value: xs } => println(xs),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+The predicate produces three decisions. The output buffer contains two **numbers**, 3 followed by 1. It is neither a list of decisions nor a sorted copy. If nothing matches, expect an empty result rather than the number zero.
+
+## Include a seed just once
+
+```y,check
+import std.gpu;
+def add(x: f32, y: f32) compute -> f32 { x + y }
+def total() -> Result<f32, gpu.Error> {
+    let dev = try gpu.default()
+    defer dev.close()
+    let src = try dev.upload_f32([1.0f, 2.0f, 3.0f])
+    defer src.free()
+    let kernel = try gpu.kernel(gpu_reduce_kernel(add))
+    src.reduce_f32(10.0f, kernel)
+}
+match total() {
+    { value: x } => println(x),
+    { error: e } => eprintln(e.msg)
+}
+```
+
+The answer is 16, not 36. The seed contributes ten to the **final** total, not ten per input. Unlike the previous two operations this one returns a scalar, so there is no output buffer for the caller to free. With general floating-point values the grouping of additions can affect rounding.

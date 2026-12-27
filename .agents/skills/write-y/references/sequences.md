@@ -13,13 +13,19 @@ println(squares.reduce(max, 0)) // 16
 
 - `[T]` grows. `let xs: [str] = [];` supplies missing context. `[v; 8]` repeats a value, `[T; 8]` fixes length. `range(n)` allocates indices. Use `0..n` in loops.
 - `len(a)` or `a.length`. Zero-based `a[i]` traps out of bounds. `a[lo:hi]` copies a clamped half-open range. `a[:]` shallow-copies even fixed arrays to growable arrays. `a[i:j] = b` needs an in-bounds span of exactly len(b).
-- `a += x` pushes one, `a += xs` extends, `a *= x` prepends one. `rows += [1, 2]` adds one row to `[[long]]`. `a + b`, `a + x`, `x :: a` allocate. `a.push(x)`/`unshift(x)` give new length. `insert(i,x)`, `remove(i)` → element, `remove(i,n)` → removed slice. Guard empty `pop()`/`shift()`.
+- `a += x` pushes one, `a += xs` extends, `a *= x` prepends one. `rows += [1, 2]` adds one row to `[[long]]`. `a + b`, `a + x`, `x :: a` allocate. `a.push(x)`/`unshift(x)` give new length. `insert(i,x)`, `remove(i)` → element, `remove(i,n)` → removed slice. `peek()` reads the last item, `pop()` removes the last and `shift()` removes the first. All return `T?`, `none` when empty. `enq(x)` and `deq()` alias `push(x)` and `shift()`.
 - `map`, `filter`, `foreach`, `all`, `some`, `find` take `x => ...` or `(x,i) => ...`. `filter` returns a new growable `[T]` even for a fixed `[T; N]` input. `find` → T?, `index(x)` → -1 on miss. `flat()` removes one level. `x in a` tests membership. The compiler can combine consecutive `filter` and `map` calls and a final `reduce` into one loop for simple scalar expressions. Indices count inputs to each stage. Callbacks with observable effects keep their original order.
 - `a.sort(cmp)` mutates, `a.sorted(cmp)` copies. Negative puts first before second. For longs avoid overflow with `(x,y) => x < y ? -1 : x > y ? 1 : 0`. Both are stable. `a.fill(v)` overwrites every element and `a.fill(i => ...)` computes each from its index; use the second for elements that are arrays, maps or records, which `fill(v)` would share. Both return `a`. `push`, `pop` and `shift` are constant time, so an array works as a queue.
 
 ## Maps
 
 `let m: {str => long} = {};` or `let m = {"x": 1};`. Literal keys are quoted. For integer, bool or float keys start with a typed empty map. `k in m` tests presence, `m[k]` → V?, `m[k] = v` inserts or updates. `m.x` asserts string key x exists, `m.length` counts. `for k in m` visits insertion order. `keys(m)`, `values(m)` copy in that order.
+
+`m.get(k)` → `V?`, `m.put(k,v)` → `void`, `m.has(k)` → `bool`, `m.remove(k)` → previous `V?`. `clear()` empties the shared map. `len()` counts entries and `is_empty()` tests for zero. Updating a key keeps its place; removing then reinserting puts it last.
+
+## Sets
+
+`let s: {str} = set{}` or `let s = set{"blue", "green"}`. Elements must be hashable. `x in s` and `s.has(x)` test membership. `s.add(x)` and `s.remove(x)` return true only on change. `s.clear()` also affects aliases. `for x in s` and `s.to_array()` use insertion order. Union `a | b`, intersection `a & b` and difference `a - b` give new sets. `a.subset(b)` tests inclusion. Equality compares membership.
 
 ## Text
 

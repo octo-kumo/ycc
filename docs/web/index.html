@@ -12,7 +12,7 @@
 <body>
 <header class="topbar">
   <div class="topbar-left">
-    <button id="menu-toggle" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">☰</button>
+    <button id="menu-toggle" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
     <a class="brand" href="#chapter/01-getting-started" id="brand-link">
       <span class="brand-mark">Y</span>
       <span class="brand-title">Handbook &amp; Reference</span>
@@ -27,7 +27,7 @@
   </nav>
   <div class="topbar-right">
     <div class="search-box">
-      <input id="search-input" type="search" placeholder="Search ( / )" autocomplete="off" aria-label="Search handbook and reference">
+      <input id="search-input" type="search" placeholder="Search book &amp; APIs  /" autocomplete="off" aria-label="Search chapters, examples, text and APIs">
       <div id="search-results" class="search-results" hidden></div>
     </div>
     <span id="engine-pill" class="engine-pill" title="Browser ycc-web.js compiler status">engine: idle</span>
@@ -101,7 +101,7 @@
                 <input id="opt-args" type="text" class="text-ctrl full" placeholder="arg1 arg2">
               </div>
               <div class="opt-foot">
-                <button id="opt-reload-engine" class="ghost-btn full" type="button">Reload latest ycc-web.js</button>
+                <button id="opt-reload-engine" class="ghost-btn full" type="button">Reload compiler</button>
               </div>
             </div>
           </div>
@@ -131,10 +131,14 @@
     <!-- Examples Directory View -->
     <div id="view-examples" class="view-panel" hidden>
       <div class="examples-head">
-        <h1 class="doc-title">Runnable Examples</h1>
-        <p class="examples-sub">Every runnable snippet from the Handbook, verified with <code>ycc</code> in CI. Open any snippet directly in the Sandbox.</p>
+        <h1 class="doc-title">Handbook Examples</h1>
+        <p class="examples-sub">Open a portable example in the Sandbox or jump to its explanation. Other examples need a local compiler, a web page or a device. Choose <strong>Project sources</strong> to search complete files from <code>examples/</code>.</p>
         <div class="examples-filter">
-          <input id="examples-filter-input" type="search" class="text-ctrl" placeholder="Filter examples by title or chapter...">
+          <input id="examples-filter-input" type="search" class="text-ctrl" placeholder="Filter by title, module or code" aria-label="Filter examples by title, module or code">
+          <select id="examples-mode" class="select-ctrl" aria-label="Filter by how to use the example">
+            <option value="">All chapter examples</option>
+          </select>
+          <span id="examples-count" role="status"></span>
         </div>
       </div>
       <div id="examples-grid" class="examples-grid"></div>
@@ -148,6 +152,14 @@
     </div>
   </aside>
 </div>
+
+<dialog id="project-dialog" aria-label="Project source">
+  <div class="project-bar">
+    <select class="select-ctrl" id="project-file" aria-label="Select a project file"></select>
+    <button type="button" class="ghost-btn" id="project-close">Close</button>
+  </div>
+  <pre tabindex="0"><code id="project-code" class="lang-y"></code></pre>
+</dialog>
 
 <script src="book-data.js"></script>
 <script src="book.js"></script>
