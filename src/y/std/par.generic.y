@@ -1,32 +1,3 @@
-// Generic zero-copy N-D views and parallel array pipelines for std.par.
-
-// ── Zero-copy N-D views ────────────────────────────────────────────────────
-
-type View2<T> = { data: [T], h: long, w: long };
-type View3<T> = { data: [T], d: long, h: long, w: long };
-type View4<T> = { data: [T], n: long, c: long, h: long, w: long };
-
-def view2<T>(data: [T], h: long, w: long) -> View2<T> { { data: data, h: h, w: w } }
-def view3<T>(data: [T], d: long, h: long, w: long) -> View3<T> { { data: data, d: d, h: h, w: w } }
-def view4<T>(data: [T], n: long, c: long, h: long, w: long) -> View4<T> { { data: data, n: n, c: c, h: h, w: w } }
-
-def (v: View2<T>) get(y: long, x: long) -> T { v.data[y * v.w + x] };
-def (v: View2<T>) set(y: long, x: long, val: T) -> void { v.data[y * v.w + x] = val; };
-def (v: View2<T>) clamped(y: long, x: long) -> T {
-    let cy = if (y < 0) { 0 } else if (y >= v.h) { v.h - 1 } else { y };
-    let cx = if (x < 0) { 0 } else if (x >= v.w) { v.w - 1 } else { x };
-    v.data[cy * v.w + cx]
-};
-def (v: View2<T>) at(y: long, x: long, pad: T) -> T {
-    if (y < 0 || y >= v.h || x < 0 || x >= v.w) { pad } else { v.data[y * v.w + x] }
-};
-
-def (v: View3<T>) get(z: long, y: long, x: long) -> T { v.data[(z * v.h + y) * v.w + x] };
-def (v: View3<T>) set(z: long, y: long, x: long, val: T) -> void { v.data[(z * v.h + y) * v.w + x] = val; };
-
-def (v: View4<T>) get(i: long, k: long, y: long, x: long) -> T { v.data[((i * v.c + k) * v.h + y) * v.w + x] };
-def (v: View4<T>) set(i: long, k: long, y: long, x: long, val: T) -> void { v.data[((i * v.c + k) * v.h + y) * v.w + x] = val; };
-
 // ── Parallel array pipelines (explicit .collect() materialization) ─────────
 
 type ParArr<T> = {
@@ -228,6 +199,90 @@ def reduce_to<T, U>(pa: ParArr<T>, init: U, op: (U, T) -> U, combine: (U, U) -> 
     };
     total
 };
+
+// Keep one summary per contiguous block. Chunk hints can increase the
+// number of blocks, but never create empty blocks or overflow n + size.
+def par_block_size<T>(pa: ParArr<T>) -> long {
+    let n = len(pa.data);
+    let workers = pa.p.n;
+    let chunk = pa.chunk;
+    if workers <= 1 || n < 256 { n }
+    else if chunk > 0 { min(n, chunk) }
+    else { 1 + (n - 1) / workers }
+}
+
+/** Reduce with a fresh independent accumulator per block. The factory
+must produce a neutral element and combine must preserve block order. */
+def reduce_with<T, U>(pa: ParArr<T>, init: () -> U, op: (U, T) -> U, combine: (U, U) -> U) -> U {
+    let src = pa.data;
+    let n = len(src);
+    if !n { return init(); }
+    let size = par_block_size<T>(pa);
+    let count = 1 + (n - 1) / size;
+    let parts: [U] = [];
+    for i in 0..count { parts += init(); }
+    pa.p.for_range(0, count, b => {
+        let start = b * size;
+        let acc = parts[b];
+        for i in start..(start + min(size, n - start)) { acc = op(acc, src[i]); }
+        parts[b] = acc;
+    });
+    let total = parts[0];
+    for i in 1..count { total = combine(total, parts[i]); }
+    total
+}
+
+// A pure associative operation permits regrouping, not reordering. Use
+// the first item as each block's local prefix and apply init exactly once.
+def par_prefix<T>(pa: ParArr<T>, init: T, op: (T, T) -> T, exclusive: bool) -> ParArr<T> {
+    let src = pa.data;
+    let n = len(src);
+    if !n { return pa; }
+    let out = src[:];
+    let size = par_block_size<T>(pa);
+    let count = 1 + (n - 1) / size;
+    if count == 1 {
+        let acc = init;
+        for i in 0..n {
+            if exclusive { out[i] = acc; }
+            if !exclusive || i + 1 < n { acc = op(acc, src[i]); }
+            if !exclusive { out[i] = acc; }
+        }
+    } else {
+        pa.p.for_range(0, count, b => {
+            let start = b * size;
+            for i in (start + 1)..(start + min(size, n - start)) {
+                out[i] = op(out[i - 1], src[i]);
+            }
+        });
+        let offsets: [T] = [init];
+        for b in 1..count { offsets += op(offsets[b - 1], out[b * size - 1]); }
+        pa.p.for_range(0, count, b => {
+            let start = b * size;
+            let stop = start + min(size, n - start);
+            let base = offsets[b];
+            if exclusive {
+                // Work backwards so the previous local prefix is still intact.
+                let i = stop - 1;
+                while i > start { out[i] = op(base, out[i - 1]); i--; }
+                out[start] = base;
+            } else {
+                for i in start..stop { out[i] = op(base, out[i]); }
+            }
+        });
+    }
+    { data: out, p: pa.p, chunk: pa.chunk }
+}
+
+/** Inclusive ordered prefixes. The operation must be pure and associative. */
+def (pa: ParArr<T>) scan(init: T, op: (T, T) -> T) -> ParArr<T> {
+    par_prefix<T>(pa, init, op, false)
+}
+
+/** Exclusive ordered prefixes: the first output is init. */
+def (pa: ParArr<T>) scan_exclusive(init: T, op: (T, T) -> T) -> ParArr<T> {
+    par_prefix<T>(pa, init, op, true)
+}
 
 def par_msort<T>(a: [T], tmp: [T], lo: long, hi: long, cmp: (T, T) -> long) -> void {
     let n = hi - lo;

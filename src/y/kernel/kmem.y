@@ -31,79 +31,22 @@ def kzero(dst: long, n: long) -> void {
     if (n > 0) { y_kzero(dst, n); };
 };
 
-def peek_word(addr: long) -> long {
-    let p: *long = ptr_from(addr + DIRECT_BASE);
-    *p
-};
+// Ordinary RAM only. The address is already in bytes; use it directly.
+// Narrow stores must not read adjacent bytes, and unaligned reads must not
+// lose the part crossing a word boundary. Use mmio(T, base) for devices.
+def peek_va8(addr: long) -> long { let p: *byte = ptr_from(addr); *p }
+def peek_va16(addr: long) -> long { let p: *u16 = ptr_from(addr); *p }
+def peek_va32(addr: long) -> long { let p: *u32 = ptr_from(addr); *p }
+def peek_va64(addr: long) -> long { let p: *long = ptr_from(addr); *p }
 
-def poke_word(addr: long, v: long) -> void {
-    let p: *long = ptr_from(addr + DIRECT_BASE);
-    *p = v;
-};
+def poke_va8(addr: long, v: long) -> void { let p: *byte = ptr_from(addr); *p = v as byte; }
+def poke_va16(addr: long, v: long) -> void { let p: *u16 = ptr_from(addr); *p = v as u16; }
+def poke_va32(addr: long, v: long) -> void { let p: *u32 = ptr_from(addr); *p = v as u32; }
+def poke_va64(addr: long, v: long) -> void { let p: *long = ptr_from(addr); *p = v; }
 
-def peek32(addr: long) -> long {
-    let sh = (addr & 7) * 8;
-    ((peek_word(addr - (addr & 7)) >> sh) << 32) >>> 32
-};
-
-def poke32(addr: long, v: long) -> void {
-    let base = addr - (addr & 7);
-    let sh = (addr & 7) * 8;
-    let w = peek_word(base);
-    let mask = 4294967295 << sh;
-    poke_word(base, (w & ~mask) | (((v << 32) >>> 32) << sh));
-};
-
-def peek_va64(addr: long) -> long {
-    let p: *long = ptr_from(addr);
-    *p
-};
-
-def poke_va64(addr: long, v: long) -> void {
-    let p: *long = ptr_from(addr);
-    *p = v;
-};
-
-def peek64(addr: long) -> long {
-    peek32(addr) | (peek32(addr + 4) << 32)
-};
-
-def poke64(addr: long, v: long) -> void {
-    poke32(addr, v);
-    poke32(addr + 4, v >> 32);
-};
-
-def peek8(addr: long) -> long {
-    let sh = (addr & 7) * 8;
-    (peek_word(addr - (addr & 7)) >> sh) & 255
-};
-
-def poke8(addr: long, v: long) -> void {
-    let base = addr - (addr & 7);
-    let sh = (addr & 7) * 8;
-    let w = peek_word(base);
-    let mask = 255 << sh;
-    poke_word(base, (w & ~mask) | ((v & 255) << sh));
-};
-
-def peek_va8(addr: long) -> long {
-    let sh = (addr & 7) * 8;
-    (peek_va64(addr - (addr & 7)) >> sh) & 255
-};
-
-def poke_va32(addr: long, v: long) -> void {
-    let base = addr - (addr & 7);
-    let sh = (addr & 7) * 8;
-    let w = peek_va64(base);
-    let mask = 4294967295 << sh;
-    poke_va64(base, (w & ~mask) | (((v << 32) >>> 32) << sh));
-};
-
-def poke_va8(addr: long, v: long) -> void {
-    let base = addr - (addr & 7);
-    let sh = (addr & 7) * 8;
-    let w = peek_va64(base);
-    let mask = 255 << sh;
-    poke_va64(base, (w & ~mask) | ((v & 255) << sh));
-};
-
+def peek8(addr: long) -> long { peek_va8(DIRECT_BASE + addr) }
+def peek32(addr: long) -> long { peek_va32(DIRECT_BASE + addr) }
+def peek64(addr: long) -> long { peek_va64(DIRECT_BASE + addr) }
+def poke8(addr: long, v: long) -> void { poke_va8(DIRECT_BASE + addr, v); }
+def poke32(addr: long, v: long) -> void { poke_va32(DIRECT_BASE + addr, v); }
+def poke64(addr: long, v: long) -> void { poke_va64(DIRECT_BASE + addr, v); }

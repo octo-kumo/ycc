@@ -112,7 +112,7 @@ let failed = net.serve(9001, peer => {
     if sent != 1 { eprintln("send: ", sent) }
     false
 }, timeout: 3)
-if let some(e) = failed { eprintln(e.operation, ": ", e.code) }
+if let { error: e } = failed { eprintln(e.operation, ": ", e.code) }
 ```
 
 The callback borrows `peer`. `serve` closes it after the callback returns. Here `false` means **stop serving normally**, not “the write failed”. The callback reports any write problem itself. With larger buffers you would need to handle short writes.
@@ -124,22 +124,21 @@ Run this in a second terminal while the preceding server is waiting.
 ```y,check
 import std.net;
 import std.io;
-def receive() -> io.Error? {
+def receive() -> Result<void, io.Error> {
     let socket = try net.connect("127.0.0.1", 9001)
     defer socket.close()
     try socket.set_timeout(3)
     let ready = try socket.wait_readable(1000)
     if !ready {
         println("timeout")
-        return none
+        return;
     }
     let buf = io.buffer(1)
     let n = socket.read(buf, 0, 1)
-    if n < 0 { return some(io.error("receive", n)) }
+    if n < 0 { fail io.error("receive", n) }
     if n == 0 { println("closed") } else { println(from_bytes(buf)) }
-    none
 }
-if let some(e) = receive() { eprintln(e.operation, ": ", e.code) }
+if let { error: e } = receive() { eprintln(e.operation, ": ", e.code) }
 ```
 
 Expect `!`. The one-second wait and the three-second socket timeout are **different limits**. To observe a clean end instead, run the pair on an unused port with a server callback that simply returns `false`. A close can make the socket ready; the read distinguishes it from data.

@@ -25,9 +25,9 @@ let port = (if let { value: _v } = (net.local_port(listener)) { some(_v) } else 
 let client = (if let { value: _v } = (net.connect("127.0.0.1", port)) { some(_v) } else { none })!;
 let server = (if let { value: _v } = (net.accept(listener)) { some(_v) } else { none })!;
 println((if let { value: _v } = (io.write_all(net.writer(client), bytes("GET /gone HTTP/1.1\r\nHost: local\r\n\r\n"))) { some(_v) } else { none })!);
-println(http.handle(server, handler) == none);
-println(net.close(server) == none);
+println(http.handle(server, handler) is Ok<void>);
+println(net.close(server) is Ok<void>);
 let response = (if let { value: _v } = (io.read_all(net.reader(client), 1024)) { some(_v) } else { none })!;
 println(from_bytes(response) == r404);
-println(net.close(client) == none);
-println(net.close(listener) == none);
+println(net.close(client) is Ok<void>);
+println(net.close(listener) is Ok<void>);

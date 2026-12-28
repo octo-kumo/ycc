@@ -2,7 +2,7 @@
 import std.struct;
 
 export {
-    Error, DeviceInfo, Kernel,
+    Error, DeviceInfo, Kernel, Program, GroupEntry, HostArg,
     PK_I64, PK_I32, PK_U32, PK_F32, PK_F64, PK_BOOL, PK_BUF_BASE,
     DEV_OTHER, DEV_INTEGRATED, DEV_DISCRETE, DEV_VIRTUAL, DEV_CPU,
     parse_kernel, err,
@@ -40,7 +40,17 @@ type DeviceInfo = {
     max_group_z: long,
 };
 
+// In-memory only. See gpu_host.y: the first three arguments are group
+// coordinates; one array in each HostArg holds its buffer or scalar.
+type HostArg = {
+    floats: [f32], signed: [i32], unsigned: [u32],
+    wide: [long], doubles: [float], flags: [bool]
+}
+type GroupEntry = (long, long, long, [HostArg]) -> void
+type Program = { raw: str, group: GroupEntry }
+
 type Kernel = {
+    group?: GroupEntry,
     raw: str,
     spirv: [byte],
     wgsl: str,

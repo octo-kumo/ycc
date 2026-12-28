@@ -1,0 +1,15 @@
+input
+23
+[run, store, run, store, store, run, write, store, store, run]
+5
+23
+outer
+12
+5
+2
+ok
+23
+unit
+5
+11
+8

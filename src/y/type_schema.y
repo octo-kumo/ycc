@@ -14,7 +14,7 @@ const TYPE_SHAPES = [
     "TInt w:long sg:bool be:bool",
     "TPack fields:[Field] bk:long",
     "TRef name:str tmp:str to:Type",
-    "TInfer rets:[RetNote]",
+    "TInfer rets:[RetNote] failures:[Type]",
     "TFree free:bool",
     "TPend self:bool used:bool",
     "Err",

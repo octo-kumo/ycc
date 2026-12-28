@@ -508,12 +508,12 @@ def gen_mentions_param(st: GenState, ts: [Tok], t: Type, params: [str], depth: l
     if (t.k == K.topt || t.k == K.tarr || t.k == K.tset || t.k == K.treadonly) {
         return self(st, ts, (t as TOf).of, params, depth + 1);
     };
-    if (t.k == K.tarrfix) { return self(st, ts, (t as TFix).of, params, depth + 1); };
+    if (t.k == K.tarrfix || t.k == K.tview) { return self(st, ts, (t as TFix).of, params, depth + 1); };
     if (t.k == K.tmap) {
         let mp = t as TMap;
         return self(st, ts, mp.key, params, depth + 1) || self(st, ts, mp.of, params, depth + 1);
     };
-    if (t.k == K.tptr) { return self(st, ts, (t as TPtr).to, params, depth + 1); };
+    if (t.k == K.tptr || t.k == K.tmmio) { return self(st, ts, (t as TPtr).to, params, depth + 1); };
     if (t.k == K.trec) {
         for f in (t as TRec).fields {
             if (self(st, ts, f.typ, params, depth + 1)) { return true; };
@@ -844,7 +844,7 @@ def gen_bind_param(st: GenState, ts: [Tok], pt: Type, at: Type, params: [str], b
         let inner_at = uat.k == K.treadonly ? (uat as TOf).of : uat;
         return self(st, ts, (pt as TOf).of, inner_at, params, bound, arg_node);
     };
-    if (pt.k == K.tarrfix && uat.k == K.tarrfix) {
+    if (pt.k == uat.k && pt.k in [K.tarrfix, K.tview]) {
         let pf = pt as TFix;
         let af = uat as TFix;
         return pf.n == af.n && self(st, ts, pf.of, af.of, params, bound, arg_node);
@@ -853,7 +853,7 @@ def gen_bind_param(st: GenState, ts: [Tok], pt: Type, at: Type, params: [str], b
         let pf = pt as TFix;
         return len((arg_node as ArrLit).elems) == pf.n && self(st, ts, pf.of, (uat as TOf).of, params, bound, arg_node);
     };
-    if (pt.k == K.tptr && uat.k == K.tptr) {
+    if (pt.k == uat.k && pt.k in [K.tptr, K.tmmio]) {
         return self(st, ts, (pt as TPtr).to, (uat as TPtr).to, params, bound, arg_node);
     };
     if (pt.k == K.tmap && uat.k == K.tmap) {
@@ -989,11 +989,11 @@ def gen_subst_params(st: GenState, t: Type, params: [str], bound: [Type]) -> Gen
         if (!r.ok) { return { ok: false, typ: { k: K.tnone } }; };
         return { ok: true, typ: { k: t.k, of: r.typ } };
     };
-    if (t.k == K.tarrfix) {
+    if (t.k == K.tarrfix || t.k == K.tview) {
         let fx = t as TFix;
         let r = self(st, fx.of, params, bound);
         if (!r.ok) { return { ok: false, typ: { k: K.tnone } }; };
-        return { ok: true, typ: { k: K.tarrfix, n: fx.n, of: r.typ } };
+        return { ok: true, typ: { k: t.k, n: fx.n, of: r.typ } };
     };
     if (t.k == K.tmap) {
         let mp = t as TMap;
@@ -1002,10 +1002,10 @@ def gen_subst_params(st: GenState, t: Type, params: [str], bound: [Type]) -> Gen
         if (!rk.ok || !rv.ok) { return { ok: false, typ: { k: K.tnone } }; };
         return { ok: true, typ: { k: K.tmap, key: rk.typ, of: rv.typ } };
     };
-    if (t.k == K.tptr) {
+    if (t.k == K.tptr || t.k == K.tmmio) {
         let r = self(st, (t as TPtr).to, params, bound);
         if (!r.ok) { return { ok: false, typ: { k: K.tnone } }; };
-        return { ok: true, typ: { k: K.tptr, to: r.typ } };
+        return { ok: true, typ: { k: t.k, to: r.typ } };
     };
     if (t.k == K.trec) {
         let nf: [Field] = [];
@@ -1560,7 +1560,7 @@ def gen_lambda_param_type(st: GenState, ts: [Tok], k: long, arrow_pos: long, nam
             let mname = ts[cpos].v;
             let rt = gen_unwrap_ro(st, ts, gen_receiver(st, ts, cpos - 1));
             if (arg_idx == 0 && mname in ["map", "filter", "foreach", "all", "some", "every", "find", "sort", "sorted", "reduce", "fill"]) {
-                if (rt.k == K.tarr || rt.k == K.tarrfix) {
+                if (rt.k == K.tarr || rt.k == K.tarrfix || rt.k == K.tview) {
                     let elem = types.arr_elem_of(rt);
                     if (mname == "fill") { if (lpi == 0) { return { k: K.tlong }; }; return { k: K.tnone }; };
                     if (mname == "sort" || mname == "sorted") { return elem; };
@@ -1906,7 +1906,7 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
                     let sft: Type = sf0.typ;
                     if (was_ro) {
                         let usf = gen_unfold_type(st, ts, sft);
-                        if (usf.k != K.treadonly && (usf.k in [K.trec, K.tmap, K.tset, K.tarr, K.tarrfix, K.tunion, K.topt, K.tpack, K.tptr])) {
+                        if (usf.k != K.treadonly && (usf.k in [K.trec, K.tmap, K.tset, K.tarr, K.tarrfix, K.tview, K.tunion, K.topt, K.tpack, K.tptr, K.tmmio])) {
                             sft = { k: K.treadonly, of: sft };
                         };
                     };
@@ -1975,23 +1975,27 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
             };
             return self({ ...st, locals: blk_locals }, ts, before, stmts[len(stmts) - 1], depth + 1);
         };
+    } else if arg.k == K.trycatch && !(arg as TryCatch).block {
+        let body = self(st, ts, before, (arg as TryCatch).body, depth + 1);
+        return types.try_parts(gen_unfold_type(st, ts, body)).ok
     } else if (arg.k == K.un) {
         let u = arg as Un;
         if (u.op == "!") { return { k: K.tbool }; };
         let inner = self(st, ts, before, u.e, depth + 1);
         if (u.op == "-" || u.op == "~") { return inner; };
+        if u.op == "try" { return types.try_parts(gen_unfold_type(st, ts, inner)).ok }
     } else if (arg.k == K.index) {
         let raw_base = self(st, ts, before, (arg as Index).arr, depth + 1);
         let was_ro = gen_unfold_type(st, ts, raw_base).k == K.treadonly;
         let base = gen_unwrap_ro(st, ts, raw_base);
         let elem: Type = { k: K.tnone };
-        if (base.k == K.tarr || base.k == K.tarrfix) { elem = types.arr_elem_of(base); }
+        if (base.k == K.tarr || base.k == K.tarrfix || base.k == K.tview) { elem = types.arr_elem_of(base); }
         else if (base.k == K.tstr) { return { k: K.tbyte }; }
         else if (base.k == K.tmap) { elem = { k: K.topt, of: (base as TMap).of }; };
         if (elem.k != K.tnone) {
             if (was_ro) {
                 let ue = gen_unfold_type(st, ts, elem);
-                if (ue.k != K.treadonly && (ue.k in [K.trec, K.tmap, K.tset, K.tarr, K.tarrfix, K.tunion, K.topt, K.tpack, K.tptr])) {
+                if (ue.k != K.treadonly && (ue.k in [K.trec, K.tmap, K.tset, K.tarr, K.tarrfix, K.tview, K.tunion, K.topt, K.tpack, K.tptr, K.tmmio])) {
                     return { k: K.treadonly, of: elem };
                 };
             };
@@ -2010,7 +2014,7 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
             };
         };
         if (base.k == K.trec) { return types.member_field_type(base, dot.key); };
-        if (dot.key == "length" && (base.k == K.tarr || base.k == K.tarrfix || base.k == K.tstr || base.k == K.tmap || base.k == K.tset || base.k == K.tnone)) { return { k: K.tlong }; };
+        if (dot.key == "length" && (base.k == K.tarr || base.k == K.tarrfix || base.k == K.tview || base.k == K.tstr || base.k == K.tmap || base.k == K.tset || base.k == K.tnone)) { return { k: K.tlong }; };
         if base.k == K.tnone { return gen_enum(ts, dot.obj) }
     } else if arg.k == K.arrrep {
         return { k: K.tarrfix, of: self(st, ts, before, (arg as ArrRep).v, depth + 1), n: (arg as ArrRep).n }
@@ -2027,6 +2031,19 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
         if c.callee.k == K.dot {
             let dot = c.callee as Dot;
             let recv_t = gen_unwrap_ro(st, ts, self(st, ts, before, dot.obj, depth + 1));
+            if dot.key == "view" && len(c.args) == 1 && recv_t.k in [K.tarr, K.tarrfix, K.tview] {
+                let shape = c.args[0];
+                let rank = 0;
+                if shape.k == K.array { rank = len((shape as ArrLit).elems) }
+                else {
+                    let dims = self(st, ts, before, shape, depth + 1);
+                    if dims.k == K.tarrfix { rank = (dims as TFix).n }
+                }
+                if rank > 0 {
+                    let elem = recv_t.k == K.tview ? (recv_t as TFix).of : types.arr_elem_of(recv_t);
+                    return types.result_type({k: K.tview, of: elem, n: rank}, {k: K.tshape})
+                }
+            }
             if (recv_t.k == K.trec) {
                 let ft = types.member_field_type(recv_t, dot.key);
                 if (ft.k == K.tfunc) { return (ft as TFunc).ret; };
@@ -2093,7 +2110,7 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
             if name == "sqrtf" { return { k: K.tf32 } }
             if name in ["atomic_add", "atomic_cas", "atomic_min", "atomic_max"] && len(c.args) > 0 {
                 let arr = self(st, ts, before, c.args[0], depth + 1);
-                if arr.k == K.tarr || arr.k == K.tarrfix { return types.arr_elem_of(arr) }
+                if arr.k == K.tarr || arr.k == K.tarrfix || arr.k == K.tview { return types.arr_elem_of(arr) }
             }
             if name in ["chr", "join", "trim", "from_bytes"] { return { k: K.tstr } }
             if name == "bytes" { return { k: K.tarr, of: { k: K.tbyte } } }
@@ -2167,7 +2184,7 @@ def gen_actual(st: GenState, ts: [Tok], before: long, arg: Node, depth: long) ->
                         let pe = parse_expr(ts, i + 2);
                         if (pe.pos < len(ts) && ts[pe.pos].v == "..") { return { k: K.tlong }; };
                         let it = gen_unwrap_ro(st, ts, self(st, ts, i - 1, pe.node, depth + 1));
-                        if (it.k == K.tarr || it.k == K.tarrfix) { return types.arr_elem_of(it); };
+                        if (it.k == K.tarr || it.k == K.tarrfix || it.k == K.tview) { return types.arr_elem_of(it); };
                         if (it.k == K.tstr) { return { k: K.tbyte }; };
                         if (it.k == K.tmap) { return (it as TMap).key; };
                         if (it.k == K.tset) { return (it as TOf).of; };
@@ -2347,16 +2364,16 @@ def gen_resolve_args(st: GenState, t: Type, depth: long) -> Type {
     if (t.k == K.topt || t.k == K.tarr || t.k == K.tset || t.k == K.treadonly) {
         return { k: t.k, of: self(st, (t as TOf).of, depth + 1) };
     };
-    if (t.k == K.tarrfix) {
+    if (t.k == K.tarrfix || t.k == K.tview) {
         let fx = t as TFix;
-        return { k: K.tarrfix, n: fx.n, of: self(st, fx.of, depth + 1) };
+        return { k: t.k, n: fx.n, of: self(st, fx.of, depth + 1) };
     };
     if (t.k == K.tmap) {
         let mp = t as TMap;
         return { k: K.tmap, key: self(st, mp.key, depth + 1), of: self(st, mp.of, depth + 1) };
     };
-    if (t.k == K.tptr) {
-        return { k: K.tptr, to: self(st, (t as TPtr).to, depth + 1) };
+    if (t.k == K.tptr || t.k == K.tmmio) {
+        return { k: t.k, to: self(st, (t as TPtr).to, depth + 1) };
     };
     if (t.k == K.trec) {
         let nf: [Field] = [];
@@ -2538,7 +2555,7 @@ def gen_constrain(st: GenState, ts: [Tok], d: GenTemplate, got: Type, want: Type
         self(st, ts, d, inner, (want as TOf).of, found, at);
     } else if (got.k == want.k && (got.k == K.tarr || got.k == K.tset || got.k == K.topt)) {
         self(st, ts, d, (got as TOf).of, (want as TOf).of, found, at);
-    } else if (got.k == K.tarrfix && want.k == K.tarrfix) {
+    } else if (got.k == want.k && got.k in [K.tarrfix, K.tview]) {
         self(st, ts, d, (got as TFix).of, (want as TFix).of, found, at);
     } else if (got.k == K.tmap && want.k == K.tmap) {
         self(st, ts, d, (got as TMap).key, (want as TMap).key, found, at);
@@ -2612,7 +2629,7 @@ def gen_constrain(st: GenState, ts: [Tok], d: GenTemplate, got: Type, want: Type
                         param_ms += uwm;
                     } else if (uwm.k == K.treadonly) {
                         param_ms += uwm;
-                    } else if (uwm.k == ugot.k && (uwm.k == K.tarr || uwm.k == K.tarrfix || uwm.k == K.topt || uwm.k == K.trec || uwm.k == K.tmap || uwm.k == K.tset || uwm.k == K.tptr || uwm.k == K.tfunc)) {
+                    } else if (uwm.k == ugot.k && (uwm.k == K.tarr || uwm.k == K.tarrfix || uwm.k == K.tview || uwm.k == K.topt || uwm.k == K.trec || uwm.k == K.tmap || uwm.k == K.tset || uwm.k == K.tptr || uwm.k == K.tmmio || uwm.k == K.tfunc)) {
                         param_ms += uwm;
                     };
                 };
@@ -3174,6 +3191,13 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
             let bound = d.bounds[i];
             d.nodes += { eid: 0, k: K.typedef, name: bprefix + btarget + ":" + d.params[i],
                 typ: { k: K.tfunc, args: [arg], ret: bound, eff: 0 }, line: d.id.line, col: d.id.col }
+        }
+        // Resolve the success payload after substitutions and aliases.
+        // The private marker never appears on a user-written record.
+        if parsed.k == K.typedef && d.library && (d.name == "Result" || d.name == "Ok") {
+            let ty = (parsed as TypeDef).typ;
+            let ok = ty.k == K.tunion ? (ty as TList).ts[0] : ty;
+            (ok as TRec).fields[0].name = "$resultValue";
         }
         d.nodes += parsed;
         gen_bindings = [];

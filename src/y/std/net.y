@@ -33,13 +33,12 @@ def connect_unix(path: str) -> Result<Socket, io.Error> {
 };
 
 /** Release a socket once, invalidating every borrowed reader and writer. */
-def (s: Socket) close() -> io.Error? {
-    if (s.handle < 0) { return none; };
+def (s: Socket) close() -> Result<void, io.Error> {
+    if (s.handle < 0) { return; };
     let fd = s.handle;
     s.handle = -1;
     let code = os_call("y_os_closesocket", fd);
-    if (code < 0) { return some(io.error("close socket", code)); };
-    none
+    if (code < 0) { fail io.error("close socket", code); };
 };
 
 /** Receive up to count bytes. A nonempty read returns zero only on EOF. */
@@ -88,16 +87,15 @@ def (s: Socket) wait_readable(ms: long) -> Result<bool, io.Error> {
 const MAX_TIMEOUT = 4294967;
 
 /** Set receive and send timeouts in seconds; zero disables them. */
-def (s: Socket) set_timeout(seconds: long) -> io.Error? {
-    if (seconds < 0 || seconds > MAX_TIMEOUT) { return some(io.error("socket timeout", io.INVALID)); };
-    if (s.handle < 0) { return some(io.error("socket timeout", io.CLOSED)); };
+def (s: Socket) set_timeout(seconds: long) -> Result<void, io.Error> {
+    if (seconds < 0 || seconds > MAX_TIMEOUT) { fail io.error("socket timeout", io.INVALID); };
+    if (s.handle < 0) { fail io.error("socket timeout", io.CLOSED); };
     let tv: [long; 2] = [0; 2];
     tv[0] = seconds;
     let r = os_call("y_os_setsockopt", s.handle, 1, 20, &tv[0], 16);
-    if (r < 0) { return some(io.error("receive timeout", r)); };
+    if (r < 0) { fail io.error("receive timeout", r); };
     r = os_call("y_os_setsockopt", s.handle, 1, 21, &tv[0], 16);
-    if (r < 0) { return some(io.error("send timeout", r)); };
-    none
+    if (r < 0) { fail io.error("send timeout", r); };
 };
 
 // sockaddr_in: the family in host order and the port in network order.
@@ -118,7 +116,7 @@ def dial(host: str, port: long, kind: long, timeout: long) -> Result<Socket, io.
     let fd = os_call("y_os_socket", 2, kind | 524288, 0);
     if (fd < 0) { return { error: io.error("socket", fd) }; };
     let s: Socket = { handle: fd };
-    if let some(err) = s.set_timeout(timeout) {
+    if let {error: err} = s.set_timeout(timeout) {
         s.close();
         return { error: err };
     };
@@ -187,8 +185,8 @@ def (s: Socket) local_port() -> Result<long, io.Error> {
 
 /** Handle borrowed connections sequentially. Return false from the handler
  to stop normally. The loop closes each connection and the listener. */
-def serve(port: long, handler: (Socket) -> bool, timeout: long = 30) -> io.Error? {
-    if (timeout < 0 || timeout > MAX_TIMEOUT) { return some(io.error("socket timeout", io.INVALID)); };
+def serve(port: long, handler: (Socket) -> bool, timeout: long = 30) -> Result<void, io.Error> {
+    if (timeout < 0 || timeout > MAX_TIMEOUT) { fail io.error("socket timeout", io.INVALID); };
     let listener = try listen(port);
     let more = true;
     let failure: io.Error? = none;
@@ -197,15 +195,16 @@ def serve(port: long, handler: (Socket) -> bool, timeout: long = 30) -> io.Error
         match incoming {
             { error: err } => { failure = some(err); break; },
             { value: peer } => {
-                failure = peer.set_timeout(timeout);
+                try peer.set_timeout(timeout) catch e => { failure = some(e); };
                 if (failure == none) { more = handler(peer); };
                 let closed = peer.close();
-                if (failure == none) { failure = closed; };
+                if (failure == none) { try closed catch e => { failure = some(e); }; };
             }
         };
     };
     let closed = listener.close();
-    if (failure != none) { failure } else { closed }
+    if let some(e) = failure { fail e; }
+    closed
 };
 
 // ── names: hosts file, then DNS (RFC 1035) ─────────────────────────────

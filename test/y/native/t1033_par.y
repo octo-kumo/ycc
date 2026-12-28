@@ -45,8 +45,8 @@ p.for_range(0, 8, (r: long) => {
 });
 println("nested=", nested[0], " ", nested[63]);
 
-let v = par.view2(grid, 8, 8);
-println("view2=", v.get(2, 3), " clamp=", v.clamped(-1, 9), " pad=", v.at(9, 9, -7));
+let v = try grid.view([8, 8]) catch { _ => { exit(1); } };
+println("view=", v[2][3], " clamp=", v.clamped(-1, 9), " pad=", v.at(9, 9, -7));
 
 p.close();
 // Running on a closed pool falls back inline instead of hanging.

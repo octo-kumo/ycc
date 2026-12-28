@@ -1,4 +1,4 @@
 kernels_ok=true
 cpu_ok=true
-vk_ok=true
+workgroups_ok=true
 done

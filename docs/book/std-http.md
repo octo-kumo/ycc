@@ -71,7 +71,7 @@ Use an isolated development environment and an unused port. This example listens
 
 ```y,check
 import std.http;
-if let some(e) = http.serve(8080, head => {
+if let { error: e } = http.serve(8080, head => {
     let body = "hello"
     let reply = http.response(200, body)
     if head.starts_with("HEAD ") {
@@ -120,7 +120,7 @@ import std.http;
 match http.head("http://127.0.0.1:8080/") {
     { value: res } => {
         println(res.headers["content-length"] ?? "unspecified")
-        if let some(e) = res.discard() { eprintln(e.code) }
+        if let { error: e } = res.discard() { eprintln(e.code) }
     },
     { error: e } => eprintln(e.operation, ": ", e.code)
 }
@@ -140,7 +140,7 @@ def inspect() -> void {
     match session.get("/") {
         { value: res } => {
             println(res.status)
-            if let some(e) = res.discard() { eprintln(e.code) }
+            if let { error: e } = res.discard() { eprintln(e.code) }
         },
         { error: e } => eprintln(e.code)
     }
@@ -160,7 +160,7 @@ If your program already accepted a socket, do not start another listener to hand
 import std.http;
 import std.io;
 import std.net;
-def one_request() -> io.Error? {
+def one_request() -> Result<void, io.Error> {
     let listener = try net.listen(0)
     defer listener.close()
     let port = try listener.local_port()
@@ -169,7 +169,7 @@ def one_request() -> io.Error? {
     defer peer.close()
     http.handle(peer, head => http.response(200, "hello"))
 }
-if let some(e) = one_request() { eprintln(e.operation, ": ", e.code) }
+if let { error: e } = one_request() { eprintln(e.operation, ": ", e.code) }
 ```
 
 Replace `8080` in `get.y` with the reported port. Expect the same `hello`. Use `read_head` directly instead of `handle` if you also need to read a body.

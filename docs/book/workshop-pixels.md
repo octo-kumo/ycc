@@ -117,7 +117,7 @@ def legend() -> img.Image {
     image
 }
 let key = legend()
-if let some(e) = key.save("legend.png") {
+if let { error: e } = key.save("legend.png") {
     eprintln(e.message)
 } else {
     match img.load("legend.png") {

@@ -748,6 +748,16 @@ def optimization_ir() -> void {
     yt.check("local records and array storage fit in the frame", !locals.contains("call y_alloc"), locals);
     let closure = listing("def call(n: long) { let inc = (x: long) => x + n; inc(1) }");
     yt.check("only the shared capture cell needs allocation", closure.count("call y_alloc") == 1, closure);
+    let reshape = listing("def make(xs: [long], n: long) noalloc -> Result<View[long; 2], ShapeError> { xs.view([-1, n]) }")
+    yt.check("reshape returns both cases in caller storage", reshape.contains("call y_view_shape")
+        && !reshape.contains("call y_alloc"), reshape)
+    let tile = listing("def swap(w: WorkItem, xs: [i32]) compute -> void { let i = w.local_x(); " +
+        "let tile = w.shared_i32(256); tile[i] = xs[i]; w.barrier(); xs[i] = tile[i ^ 1]; }\n" +
+        "let k = gpu_kernel(swap, 256, 1, 1)")
+    // The descriptor and function value are built in _start, not once per group.
+    let entry = tile.split("# function _start")[0]
+    yt.check("CPU group scratch and live lanes fit in its frame", entry.contains("$group")
+        && !entry.contains("call y_alloc"), entry)
     let loop = listing("def scan(a: [long]) { for i in 0..len(a) { a[i] = a[i] + 1 } }");
     yt.check("same-array range load and store", !loop.contains("y_oob"), loop);
     let unsafe = listing("def scan(a: [long], b: [long]) { for i in 0..a.length { b[i] = a[i] } }");
@@ -759,6 +769,24 @@ def optimization_ir() -> void {
         !fused.contains("call y_alloc") && !fused.contains("y_arr_push") && !fused.contains("call *") && !fused.contains("y_oob"), fused);
     let array = listing("def copy(xs: [long]) { xs.filter(x => x > 0).map((x,i) => x+i) }");
     yt.check("only the final output is appended to", array.count("call y_arr_push") == 1, array);
+    // Inspect optimized IR, not merely the value left by the last store.
+    yt.write(d + "/port.y", "type Port = packed { a: u8, _: byte, b: u16, c: u32, d: long }\n" +
+        "def turn(base: long) noalloc -> long { let r = mmio(Port, base); " +
+        "r.a = 1; r.b = 5; r.c = 6; r.d = 7; r.d = 7; " +
+        "let x = r.d; let y = r.d; x + y + r.c + r.b + r.a }")
+    for goal in ["speed", "size"] {
+        let p = in_dir(d, [yc.YCC, "--optimize=" + goal, "--dump=ir-opt", "port.y"], 30)
+        let ir = p.out
+        yt.check("MMIO access widths and repetitions (" + goal + ")", p.code == 0 && !ir.contains("call y_alloc")
+            && ir.count("mov %rax, (%rcx)") == 2 && ir.count("mov (%rax), %rax") == 2
+            && ir.contains("movb %al, (%rcx)") && ir.contains("movw %ax, 0(%rcx)") && ir.contains("movl %eax, 0(%rcx)")
+            && ir.contains("movzbq (%rax), %rax") && ir.contains("movzwq 0(%rax), %rax") && ir.contains("movl 0(%rax), %eax"), ir)
+    }
+    for flag in ["--no-raw", "--target=web", "--arch=aarch64"] {
+        let p = in_dir(d, [yc.YCC, "check", flag, "port.y"], 30)
+        let issue = flag == "--no-raw" ? "'mmio' is forbidden by --no-raw" : "MMIO requires a native x64 target"
+        yt.check("MMIO rejected with " + flag, p.code != 0 && p.out.contains(issue), p.out)
+    }
     fs.remove_all(d)
 }
 
@@ -880,7 +908,7 @@ def paint_example() -> void {
                 let im = demo!;
                 img.set_pixel(im, 0, 0, img.pixel(im, 0, 0) ^ (1 << 24));
                 let changed = dir + "/changed.png";
-                if (yt.check("write changed PNG", img.save(changed, im) == none, changed)) {
+                if (yt.check("write changed PNG", img.save(changed, im) is Ok<void>, changed)) {
                     let bad = yc.run_bin(bin, ["--verify", changed], "", 10 * yt.SCALE);
                     yt.check("Paint detects one changed alpha byte", bad.code == 1 &&
                         bad.out.contains("decoded demo matches original RGBA pixels"), yt.clip(bad.out, 800));

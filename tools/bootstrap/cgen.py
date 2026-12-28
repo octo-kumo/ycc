@@ -94,6 +94,16 @@ class Generator:
         return 'CgEnv *parent=env;CgEnv *env __attribute__((cleanup(cg_env_drop)))=cg_scope(parent);'
 
     def binary(self, op, a, b, left, right):
+        if op in {'+', '-'} and 'tptr' in (left.get('tag'), right.get('tag')):
+            if left.get('tag') != 'tptr':
+                a, b, left, right = b, a, right, left
+            width = int_width(left.get('of', {}))
+            if not width:
+                raise ValueError('unsupported pointer element in arithmetic')
+            stride = abs(width) // 8
+            if right.get('tag') == 'tptr':
+                return f'yv_long((yv_l({a})-yv_l({b}))/{stride})'
+            return f'yv_long((ylong)((uint64_t)yv_l({a}){op}(uint64_t)yv_l({b})*{stride}))'
         if op == 'in' and right.get('tag') == 'tmap':
             return f'yv_bool(yr_has({b},cg_map_key({a})))'
         if op == '+' and 'tstr' in (left.get('tag'), right.get('tag')):
@@ -331,6 +341,11 @@ class Generator:
         if k=='matchend': return self.expr(n['e'])
         if k=='rectest':
             return self.seq([self.expr(n['e'])],lambda x:f'yv_bool({self.type_test(x[0],n["typ"])})')
+        if k=='deref':
+            width = int_width(self.type_of(n))
+            if not width:
+                raise ValueError('unsupported pointer load at ' + str(n['line']))
+            return f'cg_load_integer({self.expr(n["e"])},{width})'
         if k=='addr':
             child=n['e']
             if kind(child)!='index': raise ValueError('address of non-array place is not implemented')
@@ -435,22 +450,22 @@ class Generator:
                 'env.get':'fs_getenv({0})','env.entries':'cg_environ()','env.cwd':'cg_cwd()',
                 'fs.read_text':'cg_io_result("read",read_file({0}))',
                 'fs.write_text':'cg_written(write_file({0},{1}),{1})',
-                'fs.make_dir':'cg_io_status("make_dir",yv_truth(fs_make_dir({0},yv_l({1}))))',
-                'fs.make_dirs':'cg_io_status("make_dir",yv_truth(fs_make_dirs({0})))',
+                'fs.make_dir':'cg_void_result(cg_io_status("make_dir",yv_truth(fs_make_dir({0},yv_l({1})))))',
+                'fs.make_dirs':'cg_void_result(cg_io_status("make_dir",yv_truth(fs_make_dirs({0}))))',
                 'fs.is_dir':'('+follow+'?fs_is_dir({0}):yv_bool((fs_path_mode_itself({0}) & 61440) == 16384))',
                 'fs.exists':'yv_bool('+follow+'?access({0}->u.s.p,F_OK)==0:fs_path_mode_itself({0})>=0)',
                 'fs.mode':'cg_mode({0},'+follow+')',
                 'fs.is_file':'fs_is_file({0})',
-                'fs.remove_dir':'cg_io_status("remove_dir",yv_truth(fs_remove_dir({0})))',
-                'fs.remove_file':'cg_io_status("remove_file",remove_file({0}))',
+                'fs.remove_dir':'cg_void_result(cg_io_status("remove_dir",yv_truth(fs_remove_dir({0}))))',
+                'fs.remove_file':'cg_void_result(cg_io_status("remove_file",remove_file({0})))',
                 'fs.open':'cg_open({0},{1})' if len(args)>1 else 'cg_open({0},ys("r"))',
                 'fs.create_new':'cg_open({0},ys("x"))',
                 'fs.file_option':'cg_field({0},"value")',
                 'fs.from_fd':'yr(1,"fd",{0})',
-                'fs.rename':'cg_io_status("rename",yv_truth(fs_rename({0},{1})))',
+                'fs.rename':'cg_void_result(cg_io_status("rename",yv_truth(fs_rename({0},{1}))))',
                 'fs.read_into':'yv_long(fs_read_into(yv_l(cg_field({0},"fd")),{1},yv_l({2}),yv_l({3})))',
                 'fs.seek':'cg_seek({0},{1},{2})',
-                'fs.close':'cg_close({0})',
+                'fs.close':'cg_void_result(cg_close({0}))',
                 'fs.read':'cg_io_result("read",fs_read_bytes({0}))',
                 'fs.list_dir':'cg_io_result("list_dir",fs_list_dir({0}))',
                 'fs.read_all':'cg_io_result("read",read_all_bytes(yv_l(cg_field({0},"fd"))))',

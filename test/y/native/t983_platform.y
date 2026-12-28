@@ -27,7 +27,7 @@ if (target.os == "web") {
         { value: info } => println(info.total > 0),
         { error: err } => println(err.code)
     };
-    println(fs.close(f) == none);
+    println(fs.close(f) is Ok<void>);
     println((if let { value: _v } = (fs.open_path("/proc/self")) { some(_v) } else { none }) == none);
 };
 let s = sem(1);

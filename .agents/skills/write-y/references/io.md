@@ -34,9 +34,9 @@ exit(main(argv()))
 
 ## Files and streams
 
-- Fallible operations return `Result<T, io.Error>` (`{ value: T } | { error: io.Error }`, where `io.Error` is `{ operation: str, code: long }`). Void-returning fallible operations return `io.Error?` (`none` = success). `io.LIMIT` means too large.
+- Fallible operations return `Result<T, io.Error>` (`{ value: T } | { error: io.Error }`, where `io.Error` is `{ operation: str, code: long }`). Void-returning fallible operations return `Result<void, io.Error>`. `io.LIMIT` means too large.
 - `fs.read(path,limit)`, `read_text`, `read_lines` → `Result<[byte] | str | [str], io.Error>`. `fs.write(path,b)`, `write_text(path,s)` truncate, `append`/`append_text` extend. These and `fs.copy(src,dst)` return `Result<long, io.Error>`.
-- `fs.exists(p)`, `is_file`, `is_dir` → bool. `list_dir(p)` → sorted names via `Result<[str], io.Error>`. `size(p)`, `mode(p)` → `Result<long, io.Error>`. `make_dirs(p)`, `rename(src,dst)`, `remove_file(p)`, `remove_dir(p)` → `io.Error?`.
+- `fs.exists(p)`, `is_file`, `is_dir` → bool. `list_dir(p)` → sorted names via `Result<[str], io.Error>`. `size(p)`, `mode(p)` → `Result<long, io.Error>`. `make_dirs(p)`, `rename(src,dst)`, `remove_file(p)`, `remove_dir(p)` → `Result<void, io.Error>`.
 - `let f = try fs.open(path);` inside a `Result<..., io.Error>` function gives an owned `File`. Modes r/w/a/x (read/truncate/append/create new), add + for both directions. `defer f.close();` for cleanup, close explicitly and check errors when writes matter. `f.reader()`, `f.writer()` borrow until close. `f.seek(offset,fs.START)` → `Result<long, io.Error>`.
 - `f.space()` → `Result<fs.Space, io.Error>` (`total`/`used`/`avail` in bytes). On Linux `fs.open_path(p)` opens without following symlinks, `fs.mount_id(f)` → `Result<long, io.Error>`.
 - `fs.stdin()` is a Reader, `fs.stdout()`/`stderr()` Writers. `io.copy(dst,src)`, `w.write_all(b)` → `Result<long, io.Error>`. `r.read_exact(n)`, `r.read_all(limit)` → `Result<[byte], io.Error>`. These leave streams open.
@@ -45,7 +45,7 @@ exit(main(argv()))
 ## Arguments, paths, processes
 
 - `args.parser("app","summary",[{long:"out",short:"o",kind:args.STR,help:"file"}],"INPUT")` → `Parser`. Also BOOL, NUM. `p.parse(argv())` skips program and returns `Result<args.Parsed, args.Error>` (with `.help: str?` for `--help`). Methods: `a.has("out")`, `a.get_str("out","-")`, `a.get_long("n",1)`.
-- `env.get(name)` → `str?`, `env.cwd()` → `Result<str, io.Error>`, `env.chdir(p)` → `io.Error?`. Slash paths via `path.dirname(p)`, `basename`, `stem`, `extension` (no dot), `join(a,b)` (absolute b replaces a).
+- `env.get(name)` → `str?`, `env.cwd()` → `Result<str, io.Error>`, `env.chdir(p)` → `Result<void, io.Error>`. Slash paths via `path.dirname(p)`, `basename`, `stem`, `extension` (no dot), `join(a,b)` (absolute b replaces a).
 - `process.command(program,["arg"])` keeps arguments separate. Reserve `process.shell(script)` for trusted scripts. `cmd.run()` → `Result<process.Status, io.Error>` (`code`/`signal`, including nonzero exit). `process.succeeded(result)` checks zero exit. `cmd.capture(b"",limit)` → `Result<process.Output, process.Error>`.
 
 ## Tests

@@ -36,8 +36,8 @@ type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, 
 const SEEN = 1;
 const UNSEEN = 2;
 // cur_locals contains every local binding, true only for fresh local storage.
-type LifeSt = { cu: CheckedUnit, fns: [LifeFn], literals: [Func], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, given: [str], mut_globals: {str => bool}, cur_locals: {str => bool}, cur_range: {str => str}, iterated: [str], imports: long, cur: long, loops: long, regions: long, heap: bool, process: bool, closed: bool };
-let life_state: LifeSt = { cu: facts.checked_new(0), fns: [], literals: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: false };
+type LifeSt = { cu: CheckedUnit, fns: [LifeFn], literals: [Func], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, given: [str], mut_globals: {str => bool}, cur_locals: {str => bool}, cur_range: {str => str}, iterated: [str], imports: long, cur: long, ret: Type, handler: Type, loops: long, regions: long, heap: bool, process: bool, closed: bool };
+let life_state: LifeSt = { cu: facts.checked_new(0), fns: [], literals: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, ret: {k: K.tnone}, handler: {k: K.tnone}, loops: 0, regions: 0, heap: false, process: false, closed: false };
 let life_init = 0;
 
 // Audited runtime assembly primitives. All other ndefs require a proof the
@@ -72,7 +72,7 @@ def life_compute_value(t: Type) -> bool {
 
 def life_compute_param(t: Type) -> bool {
     let u = types.unfold(t);
-    if (life_compute_value(u)) { return true; };
+    if (u.k == K.twork || life_compute_value(u)) { return true; };
     if (u.k == K.tarr) { return life_compute_value((u as TOf).of); };
     false
 };
@@ -143,7 +143,7 @@ def life_type(st: LifeSt, node: Node) -> Type { types.unfold(facts.checked_type(
 
 def life_ref(t: Type) -> bool {
     let k = t.k;
-    k == K.tstr || k == K.tarr || k == K.tarrfix || k == K.trec || k == K.tunion || k == K.tmap || k == K.tset || k == K.topt || k == K.tbigint || k == K.tfunc
+    k == K.tstr || k == K.tarr || k == K.tarrfix || k == K.tview || k == K.trec || k == K.tunion || k == K.tmap || k == K.tset || k == K.topt || k == K.tbigint || k == K.tfunc
 };
 
 def life_use(st: LifeSt, node: Node, name: str, bits: long, what: str) -> void {
@@ -205,6 +205,10 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     let ret = func.ret;
     if ret.k == K.tnone || ret.k == K.tinfer || ret.k == K.tunk { ret = facts.checked_ret(st.cu, func) }
     if (len(func.label) == 0) {
+        // The linked OS can replace a y_os_ hook, including the empty
+        // lifecycle defaults in kernel.y. Neither a call nor its callers
+        // are pure just because the default body has no effects.
+        if name.starts_with("y_os_") { init_bits |= L_NONDET | L_NONCOMPUTE }
         let sig_ok = true;
         foreach (pt in func.ptypes) {
             if (pt.k != K.tnone && !life_compute_param(pt)) { sig_ok = false; break; };
@@ -215,6 +219,10 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     st.fns += { name: name, bits: init_bits, body: len(func.label) == 0, params: params, eff: parser.promise_expand(func.eff), line: func.line, col: func.col };
     if (len(name) > 0) { parser.nameix_put(st.ix, name, fi); };
     let cur = st.cur;
+    let outer_ret = st.ret;
+    let outer_handler = st.handler;
+    st.ret = ret;
+    st.handler = { k: K.tnone };
     let loops = st.loops;
     let regions = st.regions;
     let heap = st.heap;
@@ -240,6 +248,8 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     // Defaults are evaluated at a call too.
     life_list(st, func.defs);
     st.cur = cur;
+    st.ret = outer_ret;
+    st.handler = outer_handler;
     st.loops = loops;
     st.regions = regions;
     st.heap = heap;
@@ -316,10 +326,33 @@ def life_loop(st: LifeSt, nodes: [Node], at: Node, name: str) -> void {
     st.loops--
 }
 
+// A direct propagation usually reuses the error record. Converting a
+// primitive to a union needs a box, and an ordinary Result cannot return
+// the inline error record of a reshape. Keep this in step with gen_try.
+def life_try(st: LifeSt, u: Un) -> void {
+    let operand = life_type(st, u.e);
+    let src = types.try_parts(operand);
+    let dst = types.try_parts(st.ret);
+    let caught = st.handler.k != K.tnone;
+    let payload = caught ? st.handler : dst.err_payload;
+    if payload.k == K.tunion && types.is_boxable_type(src.err_payload) {
+        life_alloc(st, u, "widening this error into a union")
+    } else if !caught && !types.view_rank(st.ret) && (types.view_rank(operand) || !types.teq(src.err, dst.err)) {
+        life_alloc(st, u, "returning this error in a new Result")
+    }
+}
+
 def life_walk(st: LifeSt, node: Node) -> void {
     if (facts.checked_alloc(st.cu, node)) { life_alloc(st, node, "this implicit allocating conversion"); };
     let k = node.k;
-    if (k == K.decl) {
+    if k == K.trycatch && (node as TryCatch).block {
+        let tc = node as TryCatch;
+        let outer = st.handler;
+        st.handler = st.cu.catch_types[tc.eid]!;
+        life_walk(st, tc.body);
+        st.handler = outer;
+        life_walk(st, tc.handler);
+    } else if (k == K.decl) {
         let d = node as Decl;
         if (d.kind == "let" || d.kind == "const") {
             if (st.cur == 0) {
@@ -456,7 +489,8 @@ def life_walk(st: LifeSt, node: Node) -> void {
             };
         }
         node_each_child(node, (child: Node) => life_walk(st, child));
-        if types.is_unit_lit(st.cu, node) { return }
+        if types.is_unit_lit(st.cu, node) || (k == K.rec && node.eid in st.cu.inline_results)
+            || (k == K.arrrep && node.eid in st.cu.group_scratch) { return }
         if (k == K.array || k == K.arrrep || k == K.rec || k == K.map || k == K.setlit || k == K.bstr || k == K.bignum || k == K.slice) {
             life_alloc(st, node, "this allocation");
         } else if (k == K.cast || k == K.convert) {
@@ -473,7 +507,8 @@ def life_walk(st: LifeSt, node: Node) -> void {
         } else if (k == K.bin || k == K.un) {
             if (k == K.un) {
                 let u = node as Un;
-                if (u.op == "try" || u.op == "defer") { return; };
+                if u.op == "try" { life_try(st, u); return; }
+                if u.op == "defer" { return; }
             };
             let result = life_type(st, node);
             if (life_ref(result)) { life_alloc(st, node, "this allocating expression"); };
@@ -485,10 +520,15 @@ def life_walk(st: LifeSt, node: Node) -> void {
             };
         } else if (k == K.dotassign || k == K.sliceassign) {
             let tgt = if (k == K.dotassign) { (node as DotAssign).obj } else { (node as SliceAssign).arr };
+            if k == K.dotassign && life_type(st, tgt).k == K.tmmio {
+                life_use(st, node, "", L_NONDET | L_MUT_ARG | L_NONCOMPUTE | L_MAY_TRAP, "this MMIO write")
+            }
             life_mut_target(st, tgt, "this mutation");
             if (k == K.sliceassign) { life_use(st, node, "", L_MAY_TRAP, "this slice assignment"); };
         } else if (k == K.str && st.cur > 0) {
             life_use(st, node, "", L_NONCOMPUTE, "this string literal");
+        } else if k == K.dot && life_type(st, (node as Dot).obj).k == K.tmmio {
+            life_use(st, node, "", L_NONDET | L_NONCOMPUTE | L_MAY_TRAP, "this MMIO read")
         } else if (k == K.addr || (k == K.dot && (node as Dot).key == "ptr" && life_type(st, node).k == K.tptr)) {
             life_use(st, node, "", L_NONCOMPUTE, "this host pointer");
         } else if (k == K.store || k == K.deref) {
@@ -557,6 +597,10 @@ def life_arithmetic(st: LifeSt, at: Node, op: str, rhs: Node, t: Type) -> void {
 def life_call(st: LifeSt, c: Call) -> void {
     let callee = c.callee;
     let name = if (callee.k == K.id) { let l = callee as Leaf; l.v } else { "" };
+    if callee.k == K.dot && facts.checked_type(st.cu, (callee as Dot).obj).k == K.twork {
+        life_list(st, c.args);
+        return;
+    }
     if (name == "region$" || name == "region$auto" || name == "heap$") {
         if (name == "region$") { life_raw_alloc(st, c, "this region block"); };
         life_use(st, c, "", L_NONCOMPUTE, "this region block");
@@ -579,6 +623,17 @@ def life_call(st: LifeSt, c: Call) -> void {
     if (callee.k == K.dot && len(c.args) > 0) {
         let dd = callee as Dot;
         let dt = life_type(st, dd.obj);
+        if dt.k == K.tview || (dd.key == "view" && (dt.k == K.tarr || dt.k == K.tarrfix)) {
+            life_walk(st, dd.obj);
+            if dd.key == "view" && c.args[0].k == K.array {
+                life_list(st, (c.args[0] as ArrLit).elems);
+            } else if dd.key == "view" && c.args[0].k == K.arrrep {
+                life_walk(st, (c.args[0] as ArrRep).v);
+            } else { life_list(st, c.args); }
+            life_use(st, c, "", L_NONCOMPUTE, "this view operation");
+            if dd.key != "view" { life_use(st, c, "", L_MAY_TRAP, "this view sample"); }
+            return;
+        }
         if ((dt.k == K.tarr || dt.k == K.tarrfix) && dd.key in ["foreach", "all", "some", "reduce", "map", "filter", "find", "sort", "sorted"]) {
             let a0 = c.args[0];
             if (a0.k == K.func || (a0.k == K.id && life_type(st, a0).k == K.tfunc)) { direct_cb = true; };
@@ -682,9 +737,6 @@ def life_call(st: LifeSt, c: Call) -> void {
             life_use(st, c, "", L_MAY_TRAP, "the call to '" + name + "'");
         } else if (name == "sqrtf") {
             // Pure, total, noalloc, compute scalar intrinsic.
-        } else if (name in ["gpu_global_id", "gpu_global_id_y", "gpu_global_id_z", "gpu_local_id", "gpu_local_id_y", "gpu_group_id", "gpu_group_id_y", "gpu_group_size", "gpu_barrier", "gpu_shared_f32", "gpu_shared_i32", "gpu_shared_u32"]) {
-            // Valid in compute kernels, but a direct host call traps.
-            life_use(st, c, "", L_MAY_TRAP, "the call to '" + name + "'");
         } else if (name in ["gpu_kernel", "gpu_map_kernel", "gpu_filter_kernel", "gpu_reduce_kernel"]) {
             life_use(st, c, "", L_NONCOMPUTE, "the call to '" + name + "'");
         } else if (name == "byte_at" || (name == "mod" && !life_nonzero_int(c.args[1]))) {
@@ -702,6 +754,8 @@ def life_call(st: LifeSt, c: Call) -> void {
             };
         } else if (name == "jmp_at") {
             life_use(st, c, "", L_UNKNOWN | L_RAW_ALLOC | L_NONDET | L_NONCOMPUTE | L_MAY_TRAP, "the call to '" + name + "'");
+        } else if name == "mmio" {
+            life_use(st, c, "", L_NONCOMPUTE | L_MAY_TRAP, "checking an MMIO address")
         } else if (name == "ptr_addr" || name == "ptr_from") {
             // Representation changes only. Escape analysis still treats the
             // pointee of an arbitrary address as potentially region-local.
@@ -921,7 +975,7 @@ def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
 };
 
 def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
-    let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [], eff: 0, line: 0, col: 0 }], literals: [], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, loops: 0, regions: 0, heap: false, process: false, closed: closed };
+    let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [], eff: 0, line: 0, col: 0 }], literals: [], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, ret: {k: K.tnone}, handler: {k: K.tnone}, loops: 0, regions: 0, heap: false, process: false, closed: closed };
     life_unboxed = {};
     st.imports = len(names);
     life_init = 0;

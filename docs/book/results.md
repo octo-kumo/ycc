@@ -13,7 +13,7 @@ if let { value: n } = answer { println(n) }
 42
 ```
 
-`Result<T, E>` is the built-in union `Ok<T> | Err<E>`. The first parameter is the success type. Its record has a field called `value`. Even a successful zero is distinct from an error.
+`Result<T, E>` is the built-in union `Ok<T> | Err<E>`. The first parameter is the success type. A non-void success has a field called `value`. Even a successful zero is distinct from an error.
 
 ## Describe failure
 
@@ -88,30 +88,83 @@ println(width)
 
 The catch arm supplies the same type as a successful lookup. Use this for an intentional policy, not to erase a useful diagnostic. Here 80 is the documented default for a missing width.
 
+## Infer a result or handle it locally
+
+`fail e` returns an error from the current function. In a function without a declared result, an escaping `fail` or propagating `try` asks the compiler to infer `Result<T, E>`. Plain success returns and the final expression give T. Unhandled errors form E, a union in order of first appearance with duplicates removed. A handled error, or one inside a nested callback, does not join the outer E.
+
+```y,runnable
+type Problem = { message: str }
+def width(n: long) {
+    if n < 1 { fail { message: "positive width required" } }
+    n
+}
+def area(n: long) {
+    let w = try width(n)
+    w * w
+}
+let fallback = try area(0) catch e => len(e.message)
+println(fallback)
+println(area(3).fold(x => x + 1, e => 0))
+```
+
+```output
+23
+10
+```
+
+Both functions return `Result<long, Problem>`. The short catch binds the error **payload**. Its fallback must have the success type unless it exits. `fold` evaluates the receiver once and invokes one callback; their outputs must agree but can differ from the input. Use an explicit contract if recursion leaves a cycle, there is no success path, or you want a Result inside a Result. Existing `{ value: ... }` and `{ error: ... }` returns still work in a declared Result function.
+
+`fail` is contextual at the start of a statement. `fail(x)` still calls a function. `fail -1` signals a negative error; `fail - 1` subtracts from a variable. Bind a parenthesized error expression to a name before writing `fail name`.
+
 ## Report failure without a success payload
 
 ```y,runnable
 type Problem = { message: str }
-def validate(n: long) -> Problem? {
-    if n < 0 { return some({ message: "negative" }) }
-    none
+def validate(n: long) -> Result<void, Problem> {
+    if n < 0 { fail { message: "negative" } }
 }
-if let some(e) = validate(-1) { println(e.message) }
+try validate(-1) catch e => println(e.message)
+println(validate(0).fold(() => "ok", e => e.message))
 ```
 
 ```output
 negative
+ok
 ```
 
-`void` cannot be stored in a result field. For an operation with nothing to return on success, Y libraries use an optional error. Read it carefully: **none means success**. This is the convention for many writes and closes.
+Falling through or `return;` produces `Ok<void>`. This case has **no field**. You can also write `{} as Ok<void>` explicitly. Neither a plain empty record nor a user field of type `void` is a substitute. Use `try validate(n);` as a statement, test `is Ok<void>`, or match `Ok<void> _` and `Err<Problem> e`. A void-success callback takes zero arguments.
+
+## Migrate optional errors
+
+Writes, closes and other fallible actions with nothing to return now use `Result<void, E>`. Update callback annotations and forwarding functions as well as direct calls.
+
+| Previously | Now |
+| --- | --- |
+| `-> E?` (failure only) | `-> Result<void, E>` |
+| `return none` for success | `return;` or finish the block |
+| `return some(e)` | `fail e` or `return { error: e }` |
+| `if let some(e) = file.close()` | `if let { error: e } = file.close()` |
+| `file.close() == none` | `file.close() is Ok<void>` |
+
+`try` and `try … catch` no longer accept **any option**. A missing lookup or a stream's optional stored error is still normal absence. Use `if let some(x) = opt`, `match` or `??`. To adapt a legacy error-only option, explicitly return a failure on presence:
+
+```y,runnable
+def adapt(problem: str?) -> Result<void, str> {
+    if let some(e) = problem { fail e }
+}
+println(adapt(none) is Ok<void>)
+```
+
+```output
+true
+```
 
 ## Handle several operations together
 
 ```y,runnable
 type Problem = { message: str }
-def require_name(s: str) -> Problem? {
-    if s == "" { return some({ message: "missing name" }) }
-    none
+def require_name(s: str) -> Result<void, Problem> {
+    if s == "" { fail { message: "missing name" } }
 }
 try {
     try require_name("Ada")
@@ -162,7 +215,7 @@ flush buffer
 close file
 ```
 
-The last registration runs first. This lets a buffer finish while its file is still open. Early return and propagation by `try` also run pending cleanups. Traps and `exit` do not. If a program needs an exit code, let the work function return before calling `exit` outside it.
+The last registration runs first. This lets a buffer finish while its file is still open. Early return, `fail` and propagation by `try` also run pending cleanups. Traps and `exit` do not. If a program needs an exit code, let the work function return before calling `exit` outside it.
 
 ## Choose when to read
 

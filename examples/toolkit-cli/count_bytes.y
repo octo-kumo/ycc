@@ -18,7 +18,7 @@ def main(args: [str]) -> long {
         total += count;
         count = fs.read_into(file, buffer, 0, len(buffer));
     };
-    if (fs.close(file) != none || count < 0) {
+    if (!(fs.close(file) is Ok<void>) || count < 0) {
         eprint("cannot read or close " + args[1] + "\n");
         return 1;
     };

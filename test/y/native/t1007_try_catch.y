@@ -16,9 +16,8 @@ def fail_regex() -> Result<long, RegexErr> {
     { error: { pattern: "x[", pos: 1 } }
 }
 
-def check_opt(ok: bool) -> IoErr? {
-    if (ok) { none }
-    else { some({ operation: "sync", code: 9 }) }
+def sync(ok: bool) -> Result<void, IoErr> {
+    if !ok { fail { operation: "sync", code: 9 } }
 }
 
 // Expression form: recover with value
@@ -55,7 +54,7 @@ def run_block(mode: long) -> void {
         let s = try read_cfg(mode != 1);
         let text = if (mode == 2) { "xx" } else { s };
         let n = try parse_cfg(text);
-        try check_opt(mode != 3);
+        try sync(mode != 3);
         println(f"block:ok:{n}");
     } catch {
         IoErr e => println(f"block:io:{e.operation}:{e.code}"),
@@ -79,7 +78,7 @@ def run_wild() -> void {
 }
 run_wild();
 
-// Expression form on Error?
-try check_opt(false) catch {
-    IoErr e => println(f"opt:{e.operation}:{e.code}"),
+// Expression form on void success
+try sync(false) catch {
+    IoErr e => println(f"void:{e.operation}:{e.code}"),
 };

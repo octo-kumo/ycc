@@ -16,6 +16,7 @@ import obf from "./obfuscate.y";
 import seal from "./seal.y";
 import meta from "./meta.y";
 import pkg from "./pkg.y";
+import cache from "./build_cache.y";
 import settings from "./build_settings.y";
 import process;
 import lint from "./lint.y";
@@ -134,6 +135,8 @@ def usage() -> void {
     print("       ycc run [OPTIONS] FILE [-- ARG...]\n");
     print("       ycc build [OPTIONS] [DIR]\n");
     print("       ycc vendor [DIR]\n");
+    print("       ycc clean [DIR]     clear project build caches\n");
+    print("       ycc cache stats|prune   inspect or clear standalone images\n");
     print("       ycc fmt [--check] FILE|DIR...   (use - for stdin)\n");
     print("       ycc lsp [--stdio] [--root DIR] [-W] [--std=source]\n");
     print("       ycc upgrade [--check] [--tag=TAG] [--force]\n");
@@ -164,7 +167,8 @@ def usage() -> void {
     print("      --no-raw             reject raw pointer access, syscalls, ndefs and meta\n");
     print("      --locked             require matching Git pins in y.lock (build/vendor)\n");
     print("      --offline            use local pinned dependencies without fetching\n");
-    print("      --build-plan         print resolved build inputs and object-cache decisions\n");
+    print("      --build-plan         print build inputs and cache decisions\n");
+    print("      --no-cache           compile without reading or updating build caches\n");
     print("      --gc=MODE            auto (default), never (checked), always, stress or poison\n");
     print("      --std=pack|source    bundled std units (default) or compile sources\n");
     print("  -D, --define NAME[=VALUE]  define a build input a meta block reads\n");
@@ -252,6 +256,7 @@ let cli_gc_set = false;
 let package_locked = false;
 let package_offline = false;
 let package_plan = false;
+let use_cache = true;
 let allow_meta_flag = true;
 let allow_raw_flag = true;
 let cli_harden = "";
@@ -452,7 +457,9 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             package_locked = true;
         } else if (project && a == "--offline") {
             package_offline = true;
-        } else if (project && a == "--build-plan") {
+        } else if (a == "--no-cache") {
+            use_cache = false;
+        } else if (a == "--build-plan") {
             package_plan = true;
         } else if (a[0:9] == "--target=") {
             let name = a[9:];
@@ -670,8 +677,9 @@ def read_file_exact(f: fs.File, n: long) -> [byte]? {
 };
 
 def open_self_file() -> fs.File? {
-    let exe = self_exe();
-    if (exe == "") { exe = "/proc/self/exe"; };
+    // Linux can execute a packed compiler from an anonymous memfd. The
+    // proc link opens it; the readlink text "/memfd:… (deleted)" does not.
+    let exe = hostos.is_windows() ? self_exe() : "/proc/self/exe";
     match fs.open(exe) {
         { value: f } => some(f),
         { error: _ } => none
@@ -1114,7 +1122,7 @@ def build_args(cl: [str]) -> { dir: str, debug: bool, nowarn: bool, wlevel: long
 
 // One unit's text, resolved: its bare imports may name the packages
 // `pkgs` and look in the source roots `roots` (native_resolve_pk).
-def build_resolve(path: str, pkgs: [str], roots: [str]) -> Resolved {
+def build_resolve(path: str, pkgs: [str], roots: [str], slot: str, cid: str, name: str) -> Resolved {
     let src = (match (fs.read_text(path)) { { value: v } => some(v), { error: _ } => none });
     if (src == none) {
         eprint("error: cannot read file '" + path + "'\n");
@@ -1123,7 +1131,7 @@ def build_resolve(path: str, pkgs: [str], roots: [str]) -> Resolved {
     // A meta pass per unit: a block in package A cannot see package B, so each
     // unit gets its own generator.
     meta.meta_begin();
-    nativelib.native_resolve_pk(unwrap(src), pkg.pk_dir_of(path), path, pkgs, roots)
+    nativelib.resolve_cached(src!, pkg.pk_dir_of(path), path, pkgs, roots, slot, cid, package_plan, name)
 };
 
 // The std units among `names`, in link order.
@@ -1153,12 +1161,11 @@ def std_order(names: [str]) -> [str] {
     out
 };
 
-def longs_text(xs: [long]) -> str {
-    let out: [str] = [];
-    xs.foreach((e) => {
-        out += e as str;
-    });
-    join(out, ",")
+// Origin coordinates are nonnegative 32-bit values. Feed the words directly
+// rather than formatting and joining two decimal strings per source line.
+def hash_coordinates(h: PkHash, xs: [long]) -> void {
+    pkg.pk_mix(h, len(xs));
+    for x in xs { pkg.pk_mix(h, x) }
 };
 
 // A dependency's factory can expose a type defined one or more levels
@@ -1220,18 +1227,25 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
         pkg.pk_hash_str(h, "web-defines=" + web_get(web_cfg, "defines", ""));
     };
     pkg.pk_hash_str(h, nr.src);
+    pkg.pk_hash_str(h, join(nr.imports, "\x00"));
+    pkg.pk_mix(h, len(nr.ogen));
+    for flag in nr.ogen { pkg.pk_mix(h, flag ? 1 : 0) }
     let o = nr.origin;
+    pkg.pk_hash_str(h, o.nuser as str);
+    hash_coordinates(h, o.scope.owners);
+    for template in o.scope.templates { pkg.pk_hash_str(h, template) }
     pkg.pk_hash_str(h, join(o.files, "\n"));
     // Import directives disappear from the spliced text, but changing a
     // selection, alias or export list can change the resulting interface.
     pkg.pk_hash_str(h, join(o.mods, "\n"));
     foreach (b in o.scope.bindings) {
         pkg.pk_hash_str(h, b.owner as str + ":" + b.target as str + ":" + b.module + ":" + b.member + ":" + b.local);
+        hash_coordinates(h, [b.line, b.col, b.member_col, b.file, b.source_line, b.alias ? 1 : 0]);
     };
     foreach (names in o.scope.public) { pkg.pk_hash_str(h, len(names) as str + ":" + join(names, ",")); };
     foreach (issue in o.scope.issues) { pkg.pk_hash_str(h, issue.msg); };
-    pkg.pk_hash_str(h, longs_text(o.file));
-    pkg.pk_hash_str(h, longs_text(o.line));
+    hash_coordinates(h, o.file);
+    hash_coordinates(h, o.line);
     pkg.pk_hash_str(h, join(nr.std, ","));
     let ps = nr.pkgs;
     pkg.pk_hash_str(h, join(ps, ","));
@@ -1248,6 +1262,64 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
         }
     }
     pkg.pk_hash_text(h)
+};
+
+// Only the bundled std ties all runtime and library bytes to the compiler
+// identity. Source builds, obfuscation and kernel IRQ state are not reusable.
+def cache_eligible(pack: str) -> bool {
+    use_cache && pack != "" && obf.mode() == "off" && !target_is_kernel() && !target_is_web()
+};
+
+def entry_fingerprint(cid: str, nr: Resolved, ds: Defs, debug: bool, wlevel: long, pack: str, deps: [Unit], std: [str]) -> str {
+    let h = pkg.pk_hash_new();
+    pkg.pk_hash_str(h, build_key(cid, "", 0, nr, [], ds, [], wlevel, pack));
+    pkg.pk_hash_str(h, debug as str);
+    pkg.pk_hash_str(h, optim.goal());
+    pkg.pk_hash_str(h, res_subsystem as str);
+    pkg.pk_hash_str(h, join(std, ","));
+    // compile_entry observes even indirect initializers and whether a
+    // dependency requires argv/environment initialization in _start.
+    for u in deps {
+        pkg.pk_hash_str(h, u.name);
+        pkg.pk_hash_str(h, u.init);
+        pkg.pk_hash_str(h, nativelib.unit_iface(u));
+        let argv_needed = u.refs.some(refs => "y_argv" in refs || "y_os_environ" in refs);
+        pkg.pk_hash_str(h, argv_needed as str);
+    }
+    pkg.pk_hash_text(h)
+};
+
+def cached_image(path: str, key: str, nr: Resolved, nowarn: bool, bare: bool, name: str) -> [byte] {
+    let text = match fs.read_text(path) { { value: v } => v, { error: _ } => "" };
+    let hit = nativelib.image_unobj(text, key);
+    if package_plan { eprint("plan " + name + " image " + (len(hit.image) > 0 ? "hit " : "miss ") + key + "\n") }
+    if !nowarn && len(hit.warnings) > 0 { print_native_warnings(hit.warnings, nr.origin, bare) }
+    hit.image
+};
+
+def write_executable(path: str, image: [byte], cached: bool = false) -> void {
+    // Preserve the output timestamp on a no-op build, but restore a deleted,
+    // modified or non-executable destination from the validated image.
+    if cached {
+        let mode = match fs.mode(path, false) { { value: m } => m, { error: _ } => 0 };
+        if (mode & 0o170777) == 0o100755 {
+            if let { value: data } = fs.read(path, len(image)) {
+                if data == image { return }
+            }
+        }
+    }
+    if fs.write(path, image, 493) is Err<io.Error> {
+        eprint("error: writing '" + path + "' failed\n");
+        exit(1);
+    }
+};
+
+def run_native(file: str, image: [byte], prog: [str]) -> void {
+    let av: [str] = [file];
+    av += prog;
+    let rr = meta.run_image(image, av, env.entries(), false);
+    if !rr.ok { eprint("error: " + rr.err + "\n"); exit(1) }
+    exit(rr.sig > 0 ? 128 + rr.sig : rr.status);
 };
 
 def plan_input(name: str, nr: Resolved, units: [Unit], deps: [str]) -> void {
@@ -1379,7 +1451,8 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
     for k in 0..target + 1 {
         let p = pkgs[k];
         if k == target || p.name in want {
-            let dep = build_resolve(p.lib, p.deps, p.roots);
+            let slot = cache_eligible(pack) ? odir + "/" + p.name : "";
+            let dep = build_resolve(p.lib, p.deps, p.roots, slot, cid, p.name);
             resolved[p.name] = dep
             imports[p.name] = dep.std
             needs += dep.std
@@ -1426,7 +1499,7 @@ def build_dispatch_level(dir: str, pkgs: [PkNode], odir: str, lo: long, hi: long
     let n = 0;
     // --std=source has no pack, so a child would compile the std units from
     // source before its own package: far more than the package costs.
-    if (!std_src && hi - lo > 1) {
+    if (use_cache && !std_src && hi - lo > 1) {
         let exe = self_exe();
         if (len(exe) > 0) {
             let flags = build_child_flags(debug, nowarn, wlevel, defines);
@@ -1504,7 +1577,10 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     let odir = bdir + "/obj";
     pkg.pk_mkdir(pkg.pk_join(dir, "build"));
     pkg.pk_mkdir(bdir);
-    pkg.pk_mkdir(odir);
+    if use_cache { pkg.pk_mkdir(odir) }
+    let pack = std_src ? "" : self_pack();
+    let cid = use_cache || package_plan ? pkg.pk_self_id() : "";
+    let reuse = cache_eligible(pack);
     // every unit's text: the packages' (each importing its own
     // dependencies), then the bins' (the project's, and its lib)
     let nrs: [Resolved] = [];
@@ -1512,7 +1588,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     let k = 0;
     while (k < len(pkgs)) {
         let p = pkgs[k];
-        nrs += build_resolve(p.lib, p.deps, p.roots);
+        nrs += build_resolve(p.lib, p.deps, p.roots, reuse ? odir + "/" + p.name : "", cid, p.name);
         imports[p.name] = nrs[k].std;
         k++;
     };
@@ -1521,7 +1597,8 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     if (len(g.lib) > 0) { bdeps += g.name; }
     let b = 0;
     while (b < len(bins)) {
-        nrs += build_resolve(bins[b].path, bdeps, g.roots);
+        let name = bins[b].name;
+        nrs += build_resolve(bins[b].path, bdeps, g.roots, reuse ? odir + "/" + name + ".yi" : "", cid, name);
         b++;
     };
     let needs: [str] = [];
@@ -1530,10 +1607,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         needs += nrs[k].std;
         k++;
     };
-    let pack = "";
-    if (!std_src) { pack = self_pack(); }
     let su = nativelib.std_units(std_order(needs), pack);
-    let cid = pkg.pk_self_id();
     if (package_plan) {
         eprint("plan compiler " + cid + "\n");
         eprint("plan target " + wintgt.target_os() + "/" + wintgt.target_arch() + "\n");
@@ -1541,6 +1615,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         eprint("plan meta defines " + join(names, ",") + "\n");
     };
     let units: [Unit] = [];
+    let object_keys: [str] = [];
     k = 0;
     while (k < len(pkgs)) {
         // A level: the longest run of packages from k that depend only on what
@@ -1570,10 +1645,12 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             let nr = nrs[k];
             let base = 5000000000 + k * 1000000000;
             let inputs = package_inputs(nr, pkgs, units, su, imports);
-            let key = build_key(cid, p.name, base, nr, inputs.deps, ds, inputs.std, wlevel, pack);
+            let key = use_cache ? build_key(cid, p.name, base, nr, inputs.deps, ds, inputs.std, wlevel, pack) : "";
+            object_keys += key;
             let opath = odir + "/" + p.name + ".yo";
             let hit = false;
-            let ot = (match (fs.read_text(opath)) { { value: v } => some(v), { error: _ } => none });
+            let ot: str? = none;
+            if use_cache { ot = match fs.read_text(opath) { { value: v } => some(v), { error: _ } => none } }
             if (ot != none) {
                 let uo = nativelib.unit_unobj(unwrap(ot), key);
                 if uo.ok {
@@ -1587,7 +1664,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                 plan_input(p.name, nr, units, deps);
                 let pin = p.pin;
                 if (pin.tree != "") { eprint("plan " + p.name + " git " + pin.commit + " " + pin.tree + "\n"); };
-                let decision = if (hit) { if (existing[k - wave_start]) { "hit" } else { "built by worker" } }
+                let decision = if !use_cache { "disabled" } else if (hit) { if (existing[k - wave_start]) { "hit" } else { "built by worker" } }
                     else if (ot == none) { "miss (no object)" } else { "miss (incompatible or invalid object)" };
                 eprint("plan " + p.name + " cache " + decision + " " + key + "\n");
             };
@@ -1601,7 +1678,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                 if (!nowarn) {
                     print_native_warnings(r.warnings, nr.origin, false);
                 };
-                if (!pkg.pk_publish(opath, nativelib.unit_obj(r.unit, key, r.warnings))) {
+                if (use_cache && !pkg.pk_publish(opath, nativelib.unit_obj(r.unit, key, r.warnings))) {
                     eprint("error: writing '" + opath + "' failed\n");
                     exit(1);
                 };
@@ -1616,12 +1693,14 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         let nr = nrs[len(pkgs) + b];
         let reach = build_reach(nr.pkgs, pkgs, nrs);
         let linked: [Unit] = [];
+        let linked_keys: [str] = [];
         let lneeds: [str] = [];
         lneeds += nr.std;
         k = 0;
         while (k < len(pkgs)) {
             if (reach[k]) {
                 linked += units[k];
+                linked_keys += object_keys[k];
                 lneeds += nrs[k].std;
             }
             k++;
@@ -1640,7 +1719,35 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             if (pkg.pk_has(lstd, su1.name)) { bstd += su1; }
             k++;
         };
-        let r = nativelib.emit_program(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, debug, wlevel, bstd, linked);
+        let outp = bdir + "/" + bn.name;
+        if target_is_windows() { outp += ".exe" }
+        let slot = odir + "/" + bn.name;
+        let entry_key = "";
+        let image_key = "";
+        let saved = "";
+        if cache_eligible(nativelib.arch_pack) {
+            let fingerprint = entry_fingerprint(cid, nr, ds, debug, wlevel, pack, linked, lstd);
+            // A private body change can reuse the entry IR but must relink.
+            image_key = fingerprint + ":" + join(linked_keys, ",");
+            let image = cached_image(slot + ".yi", image_key, nr, nowarn, false, bn.name);
+            if len(image) > 0 {
+                write_executable(outp, image, true);
+                eprint("built " + outp + "\n");
+                b++;
+                continue;
+            }
+            // Without separately compiled dependencies there is no relink
+            // case: the complete image covers every reusable entry.
+            if len(linked) > 0 {
+                entry_key = fingerprint;
+                saved = match fs.read_text(slot + ".ye") { { value: v } => v, { error: _ } => "" };
+            }
+        } else if package_plan { eprint("plan " + bn.name + " image disabled\n") }
+        let publish: [str] = [];
+        let r = nativelib.project_entry(nr, debug, wlevel, bstd, linked, entry_key, saved, publish);
+        if entry_key != "" && package_plan {
+            eprint("plan " + bn.name + " entry " + (len(publish) == 0 && r.ok ? "hit" : "miss") + "\n");
+        }
         if (!r.ok) {
             print_native_errors(r.errors, nr.origin, false);
             exit(1);
@@ -1655,7 +1762,10 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             exit(1);
         }
         write_obf_map();
-        let outp = bdir + "/" + bn.name;
+        if image_key != "" {
+            if len(publish) > 0 { pkg.pk_publish(slot + ".ye", publish[0]); }
+            pkg.pk_publish(slot + ".yi", nativelib.image_obj(ab.bytes, image_key, r.warnings));
+        }
         if (target_is_web()) {
             // D10: build/web/NAME/ is the site, build/web/bin/NAME the Node
             // launcher, and [web] single = "true" adds build/web/NAME.html.
@@ -1671,11 +1781,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             };
             eprint("built " + site + "\n");
         } else {
-            if (target_is_windows()) { outp += ".exe"; };
-            if (!(match (fs.write(outp, ab.bytes, 493)) { { value: _ } => true, { error: _ } => false })) {
-                eprint("error: writing '" + outp + "' failed\n");
-                exit(1);
-            };
+            write_executable(outp, ab.bytes);
             eprint("built " + outp + "\n");
         };
         b++;
@@ -1828,7 +1934,7 @@ def run_web_module(module: [byte], prog: [str]) -> long {
     if (te != none) { if (len(unwrap(te)) > 0) { tmp = unwrap(te); }; };
     let pid = syscall(hostos.nr(39));
     let dir = tmp + "/yccweb-" + pid as str;
-    if ((fs.make_dir(dir, 448) != none)) {
+    if ((fs.make_dir(dir, 448) is Err<io.Error>)) {
         eprint("ycc: cannot make a temporary directory for the web run ('" + dir + "')\n");
         return 1;
     };
@@ -2248,7 +2354,7 @@ def web_inline_css(html: str) -> str {
 // private directory.  The browser site no longer needs them; they are here
 // only so build/web/bin/NAME is self-contained.
 def web_copy_node_host(dir: str) -> bool {
-    if ((fs.make_dirs(dir) != none) && !fs.is_dir(dir)) { return false; };
+    if ((fs.make_dirs(dir) is Err<io.Error>) && !fs.is_dir(dir)) { return false; };
     let ok = true;
     foreach (n in nativelib.web_asset_names()) {
         if (web_ext(n) == "js") {
@@ -2281,7 +2387,7 @@ def write_web_page(dir: str, name: str, id: str, module: [byte], cfg: [str], bas
     };
     let tmpl = web_template_text(cfg, base);
     if (tmpl == none) { return false; };
-    if ((fs.make_dirs(dir) != none) && !fs.is_dir(dir)) {
+    if ((fs.make_dirs(dir) is Err<io.Error>) && !fs.is_dir(dir)) {
         eprint("ycc: cannot make the page directory '" + dir + "'\n");
         return false;
     };
@@ -2347,7 +2453,7 @@ def write_web_html(path: str, name: str, id: str, module: [byte], cfg: [str], ba
 // build/web/bin/NAME: W5's plain Node launcher for the site beside it.
 def write_web_launcher(path: str, name: str) -> bool {
     let d = pkg.pk_dir_of(path);
-    if ((fs.make_dirs(d) != none) && !fs.is_dir(d)) { return false; };
+    if ((fs.make_dirs(d) is Err<io.Error>) && !fs.is_dir(d)) { return false; };
     if (!web_copy_node_host(d + "/host")) { return false; };
     let js = "#!/usr/bin/env -S node --disable-wasm-trap-handler\n" +
         "import(\"node:path\").then(async (path) => {\n" +
@@ -2364,6 +2470,8 @@ def write_web_launcher(path: str, name: str) -> bool {
 };
 
 def main(cmdline: [str]) -> long {
+    if len(cmdline) > 1 && cmdline[1] == "cache" { return cache.manage(cmdline[2:]) }
+    if len(cmdline) > 1 && cmdline[1] == "clean" { return cache.clean_project(cmdline[2:]) }
     if (len(cmdline) > 1 && cmdline[1] == "fmt") { return formatter.format_main(cmdline[2:]); };
     if (len(cmdline) > 1 && cmdline[1] == "upgrade") { return upgrader.upgrade_main(cmdline[2:]); };
     if (len(cmdline) > 1 && cmdline[1] == "lsp") {
@@ -2473,7 +2581,8 @@ def main(cmdline: [str]) -> long {
             let src2 = src;
             // The build a generator sees (YCC): the command line, the target
             // and the defines, fixed before anything resolves.
-            set_meta_build(file, out, defs_resolve([], args.defines), args.debug);
+            let ds = defs_resolve([], args.defines);
+            set_meta_build(file, out, ds, args.debug);
             // One meta pass per program: the pass is ON for the program's own
             // resolve and OFF for the generator's (meta_compile_gen), so
             // meta_begin here and nothing else -- resolve_unit's meta_prepare
@@ -2482,7 +2591,8 @@ def main(cmdline: [str]) -> long {
             // A meta block's generator is compiled during the resolve below and
             // links the std units as the program does: from this binary's pack
             // (none under --std=source, so from source).
-            if (!args.std_src) { nativelib.set_meta_pack(self_pack()); 0; }
+            let pack = "";
+            if (!args.std_src) { pack = self_pack(); nativelib.set_meta_pack(pack); }
             // get base dir from file path (use last slash, like C compiler's strrchr)
             let last_slash = last_index_of(file, "/");
             let base_dir = ".";
@@ -2496,7 +2606,13 @@ def main(cmdline: [str]) -> long {
             let tstart = t0;
             let hstart = h0;
             let dt: [Timing] = [];
-            let nr = nativelib.native_resolve_x(src2, base_dir, 0, file);
+            let slot = "";
+            if cache_eligible(pack) && !check_only && !args.asm_only && !args.fix &&
+                !args.timing && !args.pack && args.dump_stage == "" && args.emit == "" && !args.dump {
+                slot = cache.standalone_slot(file, res_target, res_arch);
+            }
+            let cid = slot == "" ? "" : pkg.pk_self_id();
+            let nr = nativelib.resolve_cached(src2, base_dir, file, [], [], slot, cid, package_plan, file);
             let ph = nativelib.phase_end(dt, "resolve", t0, h0);
             dt = ph.times; t0 = ph.t; h0 = ph.h;
             let nrsrc = nr.src;
@@ -2505,6 +2621,16 @@ def main(cmdline: [str]) -> long {
                 dump_source(nrsrc, nrorigin, nr.std);
                 exit(0);
             };
+            let key = "";
+            if slot != "" {
+                key = entry_fingerprint(cid, nr, ds, args.debug, args.wlevel, pack, [], nr.std);
+                let image = cached_image(slot, key, nr, args.nowarn, true, file);
+                if len(image) > 0 {
+                    if args.run { run_native(file, image, args.prog) }
+                    write_executable(out == "" ? "a.out" : out, image, true);
+                    return 0;
+                }
+            } else if package_plan { eprint("plan " + file + " image disabled\n") }
             let toks = lexer.tokenize(nrsrc);
             ph = nativelib.phase_end(dt, "tokenize", t0, h0);
             dt = ph.times; t0 = ph.t; h0 = ph.h;
@@ -2527,8 +2653,6 @@ def main(cmdline: [str]) -> long {
             // or (--std=source, or a ycc with none) compiled from their sources
             // on disk.
             let nrstd = nr.std;
-            let pack = "";
-            if (!args.std_src) { pack = self_pack(); 0; }
             let su = nativelib.std_units(std_order(nrstd), pack);
             ph = nativelib.phase_end(dt, "std", t0, h0);
             dt = ph.times; t0 = ph.t; h0 = ph.h;
@@ -2625,17 +2749,12 @@ def main(cmdline: [str]) -> long {
                     1
                 } else {
                     write_obf_map();
+                    if slot != "" && nativelib.arch_pack != "" {
+                        pkg.pk_publish(slot, nativelib.image_obj(ab.bytes, key, r.warnings));
+                    }
                     if (args.run) {
                         if (target_is_web()) { exit(run_web_module(ab.bytes, args.prog)); };
-                        let av: [str] = [file];
-                        av += args.prog;
-                        let rr = meta.run_image(ab.bytes, av, env.entries(), false);
-                        if (!rr.ok) {
-                            eprint("error: " + rr.err + "\n");
-                            exit(1);
-                        } else {
-                            if (rr.sig > 0) { exit(128 + rr.sig); } else { exit(rr.status); };
-                        }
+                        run_native(file, ab.bytes, args.prog);
                     };
                     let out_path = out;
                     let nm = file;

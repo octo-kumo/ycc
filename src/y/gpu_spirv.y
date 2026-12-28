@@ -856,15 +856,19 @@ def emit_expr(st: SpvSt, node: Node, hint_vk: long) -> SpvVal {
             if (bi < 0) { spv_fail(st, "len() in GPU kernel requires a buffer parameter"); return { id: get_const_i32(st, 0), vk: VK_I32 }; };
             if (st.bufs[bi].is_shared) { return { id: get_const_i32(st, st.bufs[bi].shared_cap), vk: VK_I32 }; };
             return load_pc_member(st, st.bufs[bi].len_member, VK_I32);
-        } else if (cname == "gpu_global_id") { return load_builtin_comp(st, "gid", 0); }
-        else if (cname == "gpu_global_id_y") { return load_builtin_comp(st, "gid", 1); }
-        else if (cname == "gpu_global_id_z") { return load_builtin_comp(st, "gid", 2); }
-        else if (cname == "gpu_local_id") { return load_builtin_comp(st, "lid", 0); }
-        else if (cname == "gpu_local_id_y") { return load_builtin_comp(st, "lid", 1); }
-        else if (cname == "gpu_group_id") { return load_builtin_comp(st, "wid", 0); }
-        else if (cname == "gpu_group_id_y") { return load_builtin_comp(st, "wid", 1); }
-        else if (cname == "gpu_group_size") { return { id: get_const_i32(st, st.local_x), vk: VK_I32 }; }
-        else if (cname == "gpu_barrier") {
+        } else if (cname == "global_x") { return load_builtin_comp(st, "gid", 0); }
+        else if (cname == "global_y") { return load_builtin_comp(st, "gid", 1); }
+        else if (cname == "global_z") { return load_builtin_comp(st, "gid", 2); }
+        else if (cname == "local_x") { return load_builtin_comp(st, "lid", 0); }
+        else if (cname == "local_y") { return load_builtin_comp(st, "lid", 1); }
+        else if (cname == "local_z") { return load_builtin_comp(st, "lid", 2); }
+        else if (cname == "group_x") { return load_builtin_comp(st, "wid", 0); }
+        else if (cname == "group_y") { return load_builtin_comp(st, "wid", 1); }
+        else if (cname == "group_z") { return load_builtin_comp(st, "wid", 2); }
+        else if (cname == "size_x") { return { id: get_const_i32(st, st.local_x), vk: VK_I32 }; }
+        else if (cname == "size_y") { return { id: get_const_i32(st, st.local_y), vk: VK_I32 }; }
+        else if (cname == "size_z") { return { id: get_const_i32(st, st.local_z), vk: VK_I32 }; }
+        else if (cname == "barrier") {
             let scope_wg = get_const_u32(st, 2); // Workgroup
             let sem_acqrel_wg = get_const_u32(st, 0x108); // AcquireRelease | WorkgroupMemory
             emit_op(st.body_code, OP_CONTROL_BARRIER, [scope_wg, scope_wg, sem_acqrel_wg]);
@@ -1015,14 +1019,14 @@ def emit_stmt(st: SpvSt, node: Node) -> void {
     } else if (node.k == K.decl) {
         let d = node as Decl;
         let hint = spv_vk_of_type(d.typ);
-        // Support `let tile = gpu_shared_f32(256)` etc.
+        // Support `let tile = shared_f32(256)` etc.
         if (d.v.k == K.call) {
             let cc = d.v as Call;
-            let cn = if (cc.callee.k == K.id) { (cc.callee as Leaf).v } else { "" };
-            if ((cn == "gpu_shared_f32" || cn == "gpu_shared_i32" || cn == "gpu_shared_u32") && len(cc.args) == 1 && cc.args[0].k == K.num) {
+            let cn = norm_gpu_call_name(cc.callee);
+            if ((cn == "shared_f32" || cn == "shared_i32" || cn == "shared_u32") && len(cc.args) == 1 && cc.args[0].k == K.num) {
                 let cap = spv_parse_int((cc.args[0] as Leaf).v);
-                if (cap <= 0 || cap > 16384) { spv_fail(st, "gpu_shared size must be 1..16384"); return; };
-                let evk = if (cn == "gpu_shared_f32") { VK_F32 } else if (cn == "gpu_shared_u32") { VK_U32 } else { VK_I32 };
+                if (cap <= 0 || cap > 16384) { spv_fail(st, "shared storage size must be 1..16384"); return; };
+                let evk = if (cn == "shared_f32") { VK_F32 } else if (cn == "shared_u32") { VK_U32 } else { VK_I32 };
                 let arr_t = new_id(st);
                 emit_op(st.types, OP_TYPE_ARRAY, [arr_t, spv_type_id(st, evk), get_const_u32(st, cap)]);
                 let ptr_t = get_ptr_type(st, SC_WORKGROUP, arr_t);
@@ -1378,25 +1382,6 @@ def spv_compile_kernel(fn_node: Func, lx: long, ly: long, lz: long, checked: Che
     finish_module(st, main_id, entry_lbl)
 };
 
-def check_callback(st: SpvSt, fn_node: Func, mode: str) -> void {
-    let arity = mode == "reduce" ? 2 : 1;
-    let name = "gpu_" + mode + "_kernel";
-    if (len(fn_node.params) != arity) {
-        spv_fail(st, name + " requires a callback with " + (arity == 1 ? "1 parameter" : "2 parameters"));
-        return;
-    };
-    let elem = types.unfold(fn_node.ptypes[0]);
-    if (!(elem.k in [K.tf32, K.tfloat, K.tlong] || (elem.k == K.tint && types.int_width(elem) in [-32, 32]))) {
-        spv_fail(st, name + " requires a numeric scalar element type");
-    } else if (mode == "reduce" && !types.teq(elem, fn_node.ptypes[1])) {
-        spv_fail(st, name + " requires matching parameter types");
-    } else if (mode == "filter") {
-        if (fn_node.ret.k != K.tbool) { spv_fail(st, name + " requires a callback returning bool"); };
-    } else if (!types.teq(elem, fn_node.ret)) {
-        spv_fail(st, name + " requires a callback returning its element type");
-    };
-};
-
 // Both explicit returns and a callback's tail must write the output. A
 // filter represents its boolean in the storage buffer as a 32-bit flag.
 def emit_result(st: SpvSt, node: Node) -> void {
@@ -1421,8 +1406,6 @@ def emit_callback(st: SpvSt, body: Node, gid: SpvVal, result_vk: long, merge: lo
 // Built-in wrapper for `buf.map(fn)` where `fn: (T) -> T`.
 def compile_map_kernel(fn_node: Func, elem_vk: long, checked: CheckedUnit) -> KernelBlob {
     let st = new_spv_st(64, 1, 1, checked);
-    check_callback(st, fn_node, "map");
-    if (st.err != "") { return finish_module(st, 0, 0); };
     let main_id = new_id(st);
     let entry_lbl = new_id(st);
     let _ = declare_buffer(st, "$in", elem_vk, 0);
@@ -1452,8 +1435,6 @@ def compile_map_kernel(fn_node: Func, elem_vk: long, checked: CheckedUnit) -> Ke
 // Built-in wrapper for `buf.filter(pred)` pass 1: writes flags[i] = pred(in[i]) ? 1 : 0.
 def compile_filter_kernel(fn_node: Func, elem_vk: long, checked: CheckedUnit) -> KernelBlob {
     let st = new_spv_st(64, 1, 1, checked);
-    check_callback(st, fn_node, "filter");
-    if (st.err != "") { return finish_module(st, 0, 0); };
     let main_id = new_id(st);
     let entry_lbl = new_id(st);
     let _ = declare_buffer(st, "$in", elem_vk, 0);
@@ -1483,8 +1464,6 @@ def compile_filter_kernel(fn_node: Func, elem_vk: long, checked: CheckedUnit) ->
 // Built-in wrapper for `buf.reduce(init, op)` (single-step tree reduction pass).
 def compile_reduce_kernel(fn_node: Func, elem_vk: long, checked: CheckedUnit) -> KernelBlob {
     let st = new_spv_st(64, 1, 1, checked);
-    check_callback(st, fn_node, "reduce");
-    if (st.err != "") { return finish_module(st, 0, 0); };
     let main_id = new_id(st);
     let entry_lbl = new_id(st);
     let _ = declare_buffer(st, "$in", elem_vk, 0);

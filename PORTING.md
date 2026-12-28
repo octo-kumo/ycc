@@ -12,13 +12,32 @@ by hand; regenerate it with `make bootstrap-update`.
 | `src/c/` | the seed's boxed value runtime (`yv.c`, `yv.h`, `ylong.h`) and host shim (`host.c`, `host.h`) |
 | `tools/bootstrap/` | the generator (`cgen.py`, `yast.py`), closures and syscall buffers (`runtime.h`), the collector glue (`gc.h`) and its fixtures |
 
+## Building across the Result migration
+
+The tracked seed predates `fail` and `Result<void, E>`. Until the next
+bootstrap checkpoint, build an intermediate compiler in a full checkout:
+
+```sh
+mkdir -p _check
+tools/bootstrap-result.sh refs/ycc.ref _check/transition
+make BOOT=./_check/transition dev SUITES="native ycc"
+```
+
+The script combines the current compiler with the standard library and
+three I/O clients from `2374fda` in a temporary tree. The intermediate
+compiler reads the new library from disk. You can also start with
+`make cycc` and pass `./cycc` instead of `refs/ycc.ref`. Neither the seed nor
+the reference is replaced. Keep passing `BOOT=./_check/transition` when
+rebuilding. Generation parity checks the self-hosted compiler, not the C
+seed. Regenerate the seed separately at the next checkpoint.
+
 ## Building across the print change
 
 A compiler from immediately before the output rename needs an intermediate
 parser to read the new calls and newline separators. In a full checkout,
 run the following with a packed compiler from that revision. The script
 builds in a temporary directory using the previous sources from Git.
-Current checkouts and CI build directly from the tracked C seed.
+This older transition is not needed for the Result migration.
 
 ```sh
 mkdir -p _check bootstrap

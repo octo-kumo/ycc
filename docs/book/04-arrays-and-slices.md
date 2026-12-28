@@ -134,6 +134,33 @@ println(corners)
 
 On the left the number is part of the type. On the right it is a repetition count. A fixed length does not make the elements constant. You may write an existing slot, but you cannot grow the array.
 
+## View a flat array in several dimensions
+
+```y,runnable
+let xs = range(30)
+let cube = try xs.view([2, -1, 5]) catch e => { exit(e.code) }
+let page = cube[1]
+let grid = try page.view([5, 3]) catch e => { exit(e.code) }
+println(cube[1][2][4], " ", grid[4][2])
+grid[0][0] = 90
+println(xs[15], " ", cube.length, " ", page.length)
+```
+
+```output
+29 29
+90 2 3
+```
+
+No import is needed. `xs.view(shape)` returns `Result<View[long; 3], ShapeError>` here. Rank comes from a nonempty shape literal or a fixed integer array such as `[long; 3]`, not a dynamic `[long]`. It is between 1 and 1024. The compiler evaluates dimensions once from left to right; they can be runtime values. The count must match exactly. One `-1` infers a dimension if the other dimensions have a nonzero product dividing the count. For empty input `[0, 5]` and `[-1, 5]` succeed, but `[0, -1]` is ambiguous.
+
+`ShapeError.code` is 1 for an invalid dimension (including a second `-1`), 2 for ambiguous inference, 3 for product or stride overflow, and 4 for a count mismatch. Formatting an explanation is up to the caller.
+
+The last axis varies fastest. `len`, `.length` and iteration use the outer axis. Each partial index yields an aliasing subview. Reshaping that subview keeps its start and count. A view is not a nested array: rows cannot be replaced, nor can you resize through it. Readonly access stays readonly. Each index is checked separately. Growth via an alias never changes the shape; a shrunken backing array traps at a missing element. Never race a resize against readers.
+
+For two dimensions, `grid.at(y, x, pad)` returns the padding outside the rectangle. `grid.clamped(y, x)` uses the nearest element and traps if either extent is zero. These rules do not bypass a backing-length check.
+
+A reshape keeps metadata inline, not a wrapper chain. Store the view, its entire Result, or the extracted error. An individual case record borrowed in a match or cast is for field access only; do not return or capture that record. See [parallel examples](std-par.md) for stencil and grid code.
+
 ## Copy part of an array
 
 ```y,runnable

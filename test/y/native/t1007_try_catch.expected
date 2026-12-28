@@ -13,4 +13,4 @@ block:json:bad:3
 defer:run
 block:io:sync:9
 wild:other
-opt:sync:9
+void:sync:9

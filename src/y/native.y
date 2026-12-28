@@ -45,12 +45,14 @@ import dumper from "./dump.y";
 import fs;
 import io;
 import resolve from "./resolve.y";
+import rescache from "./resolve_cache.y";
 import packcodec from "./pack_codec.y";
 import unitio from "./unit_io.y";
 import linker from "./linker.y";
 import spirv from "./gpu_spirv.y";
 import wgsl from "./gpu_wgsl.y";
 import emitcollections from "./emit_collections.y";
+import emitviews from "./emit_views.y";
 
 // Collection is allowed, and avoided where lifetime.y or own.y can prove that
 // everything is reclaimed without it. never makes the lack of a proof an error.
@@ -487,11 +489,13 @@ def import_used(lines: [str], skip: long, name: str) -> bool {
     let pat = name + ".";
     for j in 0..len(lines) {
         if (j != skip) {
-            let t = trim(lines[j]);
-            if (t[:2] != "//" && t[:7] != "import ") {
-                let ln = lines[j];
-                if (name == "json" && (ln.contains("json{") || ln.contains("json["))) { return true; };
-                let at = index_of(ln, pat);
+            let ln = lines[j];
+            let at = index_of(ln, pat);
+            let literal = name == "json" && (ln.contains("json{") || ln.contains("json["));
+            if at < 0 && !literal { continue }
+            let t = trim(ln);
+            if (!t.starts_with("//") && !t.starts_with("import ")) {
+                if literal { return true }
                 let off = 0;
                 while (at >= 0) {
                     let p = off + at;
@@ -839,7 +843,7 @@ def embed_decl(trimmed: str, base_dir: str) -> str {
     let path = path_part[1:len(path_part) - 1];
     let full = norm_path(base_dir + "/" + path);
     if (path[:1] == "/") { full = norm_path(path); }
-    let data = (match (fs.read_text(full)) { { value: v } => some(v), { error: _ } => none });
+    let data = resolution_read(full);
     if (data == none) {
         eprint("error: cannot embed '" + path + "' (resolved to '" + full + "')\n");
         exit(1);
@@ -1054,7 +1058,7 @@ type EmitFunc = Func | EmitMain;
 // rg_offs holds frame offsets for region/heap entries and action indices
 // for deferred calls. Only entries inside a jump target unwind.
 type FuncCtx = {
-    frame_max: long, brk_label: long, cont_label: long,
+    frame_max: long, inline_bytes: long, brk_label: long, cont_label: long,
     loop_names: [str], loop_brks: [long], loop_conts: [long],
     defer_label_delta: long, deferred: [Node], rg_kinds: [long], rg_offs: [long], rg_loops: [long],
     index_bounds: [IndexBound], frame_candidates: {str => bool}, frame_bytes: long,
@@ -1063,7 +1067,7 @@ type FuncCtx = {
 };
 
 def func_context() -> FuncCtx {
-    { frame_max: 0, brk_label: -1, cont_label: -1, loop_names: [], loop_brks: [], loop_conts: [],
+    { frame_max: 0, inline_bytes: 0, brk_label: -1, cont_label: -1, loop_names: [], loop_brks: [], loop_conts: [],
         defer_label_delta: 0, deferred: [], rg_kinds: [], rg_offs: [], rg_loops: [],
         index_bounds: [], frame_candidates: {}, frame_bytes: 0, box_set: {}, app_set: {},
         catch_lbls: [], catch_offs: [], catch_marks: [], catch_errs: [] }
@@ -1655,7 +1659,7 @@ def lowered_type(st: EmitSt, node: Node) -> Type {
     if k == K.trycatch {
         let tc = node as TryCatch;
         if tc.block { return normtype({ k: K.tvoid }) }
-        let src = types.try_parts_any(infer(st, tc.body));
+        let src = types.try_parts(infer(st, tc.body));
         return if src.err.k != K.tnone { src.ok } else { types.t_unk() }
     }
     if k == K.dot {
@@ -2304,11 +2308,7 @@ def box_capture(st: EmitSt, name: str) -> EmitSt {
         st
     } else {
         st = gen_id(st, { eid: 0, k: K.id, v: name, line: 0, col: 0 });
-        st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOV_I_R, 8, insn.R_RDI, 64, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_CALL_L, lbl_new("y_alloc"), 0, 0, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_MOV_R_0, insn.R_RDX, 64, insn.R_RAX, -1, 1, -1, -1);
+        st = gen_value_box(st, e.typ);
         let boff = (st.slots + 1) * -8;
         st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, boff, -1);
         let st2 = { ...st, slots: st.slots + 1 };
@@ -2642,6 +2642,27 @@ def app_cells(gl: [Sym], stmts: [Node]) -> [Sym] {
 
 def frame_local(st: EmitSt, name: str) -> bool { st.fn.frame_candidates[name] ?? false }
 
+// View temporaries and workgroup scratch must survive nested blocks and cleanup calls. Relocate
+// these frame addresses below ordinary reusable slots once their peak is
+// known. No synthetic address reaches optimization or a target encoder.
+const INLINE_FRAME = 4294967296;
+def inline_space(st: EmitSt, bytes: long) -> EmitSt {
+    st.fn.inline_bytes += (bytes + 7) & -8;
+    emit_insn(st, insn.F_LEA_D_R, insn.R_RBP, -1, 1, INLINE_FRAME + st.fn.inline_bytes, -1, insn.R_RAX, 64)
+}
+
+def finish_inline_frame(st: EmitSt) -> void {
+    if !st.fn.inline_bytes { return; }
+    let i = 0;
+    while i < len(st.ir) {
+        if st.ir[i] == insn.F_LEA_D_R && st.ir[i + 1] == insn.R_RBP && st.ir[i + 4] > INLINE_FRAME {
+            st.ir[i + 4] = INLINE_FRAME - st.ir[i + 4] - st.fn.frame_max * 8;
+        }
+        i += insn.IR_W;
+    }
+    st.fn.frame_max += st.fn.inline_bytes / 8;
+}
+
 const FRAME_OBJECT_MAX = 512;
 def frame_fits(st: EmitSt, bytes: long) -> bool {
     bytes > 0 && bytes <= FRAME_OBJECT_MAX && st.fn.frame_bytes + ((bytes + 7) & -8) <= 1024 && st.temp == 0
@@ -2777,58 +2798,69 @@ def gen_indirect(st: EmitSt, node: Call, callee: Node) -> EmitSt {
     let args: [Node] = node.args;
     let n = len(args);
     let iptypes = fn_args_of(infer(st, callee));
+    let bytes = view_bytes(infer(st, node));
     st = gen_push_value(st, callee);
+    if bytes { st = view_push(inline_space(st, bytes), insn.R_RAX); }
     st = gen_push_args_as(st, node, iptypes);
     // Reload the closure (it sits just below the n pushed args) and call
     // through its code pointer.
-    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RSP, -1, 1, 8 * n, -1, insn.R_RAX, 64);
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RSP, -1, 1, 8 * n + (bytes ? 8 : 0), -1, insn.R_RAX, 64);
     st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64);
     st = emit_insn(st, insn.F_CALL_IND, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    // the callee popped the arguments (pops_args); the closure is left
-    emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RSP, 64, 0, 0, 0, 0)
+    // the callee popped the arguments (pops_args); the closure and optional return address are left
+    emit_insn(st, insn.F_ADD_I_R, bytes ? 16 : 8, insn.R_RSP, 64, 0, 0, 0, 0)
 };
 
-// Wrap the value in %rax inside `{ error: %rax }` with descriptor for `err_rec`.
-def gen_wrap_err_rax(st: EmitSt, err_rec: Type) -> EmitSt {
-    let dr = ty_desc(st, err_rec);
+// Wrap the value in %rax inside the destination's Err case.
+def gen_wrap_err_rax(st: EmitSt, result: Type) -> EmitSt {
+    let parts = types.try_parts(result);
+    let extra = view_bytes(parts.err_payload);
+    let dr = ty_desc(st, parts.err);
     st = dr.st;
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = reserve_object(st, 24, false);
+    st = types.view_rank(result) ? inline_space(st, 16) : reserve_object(st, 24 + extra, false);
     st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RCX, 64, 0, 0, 0);
     st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RAX, 64);
     st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RCX, -1, 1, 0, -1);
     st = emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
     st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RCX, -1, 1, 8, -1);
+    if extra {
+        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0);
+        st = inline_view_field(st, parts.err_payload, 8, 24);
+        return emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RAX, 64, 0, 0, 0, 0)
+    }
     emit_insn(st, insn.F_LEA_D_R, insn.R_RCX, -1, 1, 8, -1, insn.R_RAX, 64)
 };
 
-// Both Result variants have a single slot and no common fields. The Err
-// descriptor check uses the callee's error variant; when widening into an
+// Both Result variants have a descriptor, including payload-free Ok<void>.
+// Compare against the concrete Err variant, never the outer union.
+def gen_result_test(st: EmitSt, err: Type, jump: long, target: long) -> EmitSt {
+    let dr = ty_desc(st, err);
+    st = dr.st;
+    st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, -8, -1, insn.R_RCX, 64);
+    st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
+    st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
+    emit_insn(st, jump, target, 0, 0, 0, 0, 0, 0)
+}
+
+// The Err descriptor check uses the callee's error variant; when widening into an
 // outer union or jumping to a `try { ... } catch { ... }` block, extract and
 // widen the payload before unwinding.
 def gen_try(st: EmitSt, src_t: Type) -> EmitSt {
-    let src = types.try_parts_any(src_t);
+    let src = types.try_parts(src_t);
     let ok = next_loc(st);
     let in_catch = len(st.fn.catch_lbls) > 0;
-    let dst = types.try_parts_any(cur_fn_ret(st));
-    if (src.is_opt) {
-        st = emit_jz(st, ok);
-        st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64);
-    } else {
-        let dr = ty_desc(st, src.err);
-        st = dr.st;
-        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, -8, -1, insn.R_RCX, 64);
-        st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
-        st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
-        st = emit_insn(st, insn.F_JNE_L, ok, 0, 0, 0, 0, 0, 0);
-        if (!in_catch && !dst.is_opt && types.teq(src.err, dst.err)) {
-            st = gen_rg_leave_to(st, -1);
-            st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
-            st = emit_label(st, ok);
-            return gen_slot_move(st, 0, false);
-        };
-        st = gen_slot_move(st, 0, false);
-    };
+    let dst = types.try_parts(cur_fn_ret(st));
+    st = gen_result_test(st, src.err, insn.F_JNE_L, ok);
+    // A non-view Result normally returns its existing error record.
+    // It cannot return a pointer into this frame's inline reshape.
+    if !in_catch && types.teq(src.err, dst.err) && (!types.view_rank(src_t) || types.view_rank(cur_fn_ret(st))) {
+        st = gen_rg_leave_to(st, -1);
+        st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
+        st = emit_label(st, ok);
+        return src.ok.k == K.tvoid ? st : gen_slot_move(st, 0, false);
+    }
+    st = gen_slot_move(st, 0, false);
     if (in_catch) {
         let top = len(st.fn.catch_lbls) - 1;
         let dst_p = st.fn.catch_errs[top];
@@ -2843,96 +2875,35 @@ def gen_try(st: EmitSt, src_t: Type) -> EmitSt {
         if (dst.err_payload.k == K.tunion && !types.teq(src.err_payload, dst.err_payload)) {
             st = gen_convert(st, src.err_payload, dst.err_payload, false);
         };
-        st = if (dst.is_opt) { gen_box_rax(st) } else { gen_wrap_err_rax(st, dst.err) };
+        st = gen_wrap_err_rax(st, cur_fn_ret(st));
         st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
     };
     st = emit_label(st, ok);
-    if (src.is_opt) { emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0) }
+    if (src.ok.k == K.tvoid) { emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0) }
     else { gen_slot_move(st, 0, false) }
-};
-
-def collect_catch_emit_types(n: Node, out: [Type]) -> bool {
-    if (n.k == K.kw_if) {
-        let b = n as If;
-        if (b.cond.k == K.rectest) {
-            let rt = b.cond as Narrow;
-            if (rt.typ.k == K.tunion) {
-                for m in types.union_parts(rt.typ) { out += m; };
-            } else {
-                out += rt.typ;
-            };
-        } else if (b.cond.k == K.bin && (b.cond as Bin).op == "||") {
-            collect_catch_emit_types((b.cond as Bin).l, out);
-            collect_catch_emit_types((b.cond as Bin).r, out);
-        };
-        return if (b.has_else) { collect_catch_emit_types(b.els, out) } else { false };
-    } else if (n.k == K.block) {
-        let stmts = (n as Block).stmts;
-        if (len(stmts) == 1) { return collect_catch_emit_types(stmts[0], out); };
-        return true;
-    };
-    true
-};
-
-def collect_body_try_errs(st: EmitSt, n: Node, out: [Type]) -> void {
-    if (n.k == K.trycatch && (n as TryCatch).block) { return; };
-    if (n.k == K.func) { return; };
-    if (n.k == K.un && (n as Un).op == "try") {
-        let src = types.try_parts_any(infer(st, (n as Un).e));
-        if (src.err.k != K.tnone) {
-            let p = src.err_payload;
-            if (!out.some((a) => types.teq(a, p))) { out += p; };
-        };
-    };
-    node_each_child(n, (c: Node) => collect_body_try_errs(st, c, out));
 };
 
 def gen_trycatch(st: EmitSt, tc: TryCatch) -> EmitSt {
     if (!tc.block) {
-        let src = types.try_parts_any(infer(st, tc.body));
+        let src = types.try_parts(infer(st, tc.body));
         let lerr = next_loc(st);
         let ldone = next_loc(st);
         st = gen(st, tc.body);
-        if (src.is_opt) {
-            st = emit_insn(st, insn.F_TEST_R_R, insn.R_RAX, 64, insn.R_RAX, 64, 0, 0, 0);
-            st = emit_insn(st, insn.F_JNE_L, lerr, 0, 0, 0, 0, 0, 0);
-            st = emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0);
-            st = emit_insn(st, insn.F_JMP_L, ldone, 0, 0, 0, 0, 0, 0);
-            st = emit_label(st, lerr);
-            st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64);
-        } else {
-            let dr = ty_desc(st, src.err);
-            st = dr.st;
-            st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, -8, -1, insn.R_RCX, 64);
-            st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RDX, 64);
-            st = emit_insn(st, insn.F_CMP_R_R, insn.R_RDX, 64, insn.R_RCX, 64, 0, 0, 0);
-            st = emit_insn(st, insn.F_JE_L, lerr, 0, 0, 0, 0, 0, 0);
-            st = gen_slot_move(st, 0, false);
-            st = emit_insn(st, insn.F_JMP_L, ldone, 0, 0, 0, 0, 0, 0);
-            st = emit_label(st, lerr);
-            st = gen_slot_move(st, 0, false);
-        };
+        st = gen_result_test(st, src.err, insn.F_JE_L, lerr);
+        if src.ok.k != K.tvoid { st = gen_slot_move(st, 0, false); }
+        st = emit_insn(st, insn.F_JMP_L, ldone, 0, 0, 0, 0, 0, 0);
+        st = emit_label(st, lerr);
+        st = gen_slot_move(st, 0, false);
         let depth = st.slots;
         let eoff = (depth + 1) * -8;
         st = st_slots(st, depth + 1);
         st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, eoff, -1);
         st = env_define(st, tc.name, SK.local, eoff, -1, "", src.err_payload);
-        st = gen(st, tc.handler);
+        st = gen_as(st, tc.handler, src.ok);
         st = st_slots(st, depth);
         return emit_label(st, ldone);
     };
-    let ts: [Type] = [];
-    let has_wild = collect_catch_emit_types(tc.handler, ts);
-    if (has_wild) {
-        let seen: [Type] = [];
-        collect_body_try_errs(st, tc.body, seen);
-        for c in seen {
-            if (!ts.some((a) => types.teq(a, c))) { ts += c; };
-        };
-    };
-    let catch_err: Type = if (len(ts) == 1) { ts[0] }
-        else if (len(ts) > 1) { normtype({ k: K.tunion, ts: ts }) }
-        else { types.t_unk() };
+    let catch_err = st.unit.checked.catch_types[tc.eid]!;
     let depth = st.slots;
     let eoff = (depth + 1) * -8;
     st = st_slots(st, depth + 1);
@@ -4035,6 +4006,15 @@ def gen_push_args(st: EmitSt, args: [Node]) -> EmitSt {
     st
 };
 
+// A view parameter has value semantics for its descriptor. The caller
+// owns this copy: a later argument or the callee can rebind the original.
+def gen_arg_value(st: EmitSt, arg: Node, ptypes: [Type], i: long) -> EmitSt {
+    if i >= len(ptypes) { return gen(st, arg) }
+    let t = ptypes[i];
+    st = gen_as(st, arg, t);
+    if types.view_rank(t) { view_snapshot(st, t, -1) } else { st }
+}
+
 // Evaluate once in source order, storing converted values by parameter.
 // Tail recursion needs the same staging before overwriting any parameter.
 def gen_arg_slots(st: EmitSt, node: Call, ptypes: [Type], base: long) -> EmitSt {
@@ -4045,7 +4025,7 @@ def gen_arg_slots(st: EmitSt, node: Call, ptypes: [Type], base: long) -> EmitSt 
     st = { ...st, slots: depth + temps + len(node.args), temp: 0 };
     for j in 0..len(node.args) {
         let i = if (len(node.order) == 0) { j } else { node.order[j] };
-        st = i < len(ptypes) ? gen_as(st, node.args[i], ptypes[i]) : gen(st, node.args[i]);
+        st = gen_arg_value(st, node.args[i], ptypes, i);
         st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, base - 8 * i, -1);
     };
     st_temp(st_slots(st, depth), temps)
@@ -4061,7 +4041,7 @@ def gen_push_args_as(st: EmitSt, node: Call, ptypes: [Type]) -> EmitSt {
         return st;
     };
     for i in 0..len(args) {
-        st = i < len(ptypes) ? gen_as(st, args[i], ptypes[i]) : gen(st, args[i]);
+        st = gen_arg_value(st, args[i], ptypes, i);
         st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
     };
     st
@@ -4186,7 +4166,7 @@ def gen_as(st: EmitSt, node: Node, want0: Type) -> EmitSt {
         let args: [Node] = call.args;
         let wo = want as TOf;
         st = gen_as(st, args[0], wo.of);
-        st = gen_box_rax(st);
+        st = gen_value_box(st, wo.of);
     } else if (wk == K.tf32 && types.is_untyped_float_lit(node)) {
         let n = node;
         let neg = false;
@@ -4320,6 +4300,7 @@ def fn_args_of(t: Type) -> [Type] {
 
 // Element type of an array type (tnone for anything else).
 def arr_elem_type(t: Type) -> Type {
+    if t.k == K.tview { return types.arr_elem_of(t) }
     if (t.k == K.tarr) {
         let arr = t as TOf;
         arr.of
@@ -4362,7 +4343,13 @@ def gen_call(st: EmitSt, node: Call) -> EmitSt {
         if (callee.k == K.dot) {
             let dot = callee as Dot;
             let rt = infer(st, dot.obj);
-            if (rt.k == K.tstr) {
+            if rt.k == K.twork {
+                gen_gpu_host_trap(st)
+            } else if dot.key == "view" && rt.k in [K.tarr, K.tarrfix, K.tview] {
+                gen_view(st, node, dot, rt)
+            } else if rt.k == K.tview {
+                gen_view_sample(st, node, dot, (rt as TFix).of)
+            } else if (rt.k == K.tstr) {
                 gen_method(st, node)
             } else if (rt.k == K.tarr || rt.k == K.tarrfix) {
                 gen_arr_method(st, node)
@@ -4750,9 +4737,12 @@ def gen_direct(st: EmitSt, node: Call, name: str) -> EmitSt {
         if (soff >= 0) {
             st = emit_push_slot(st, soff);
         }
+        let bytes = view_bytes(infer(st, node));
+        if bytes { st = view_push(inline_space(st, bytes), insn.R_RAX); }
         st = gen_push_args_as(st, node, dptypes);
         st = emit_insn(st, insn.F_CALL_L, label, 0, 0, 0, 0, 0, 0);
         let nbytes = pops_args(label) ? 0 : len(node.args) * 8;
+        if bytes { nbytes += 8; }
         if (soff >= 0) {
             nbytes = nbytes + 8;
         }
@@ -5187,12 +5177,19 @@ def is_self_call(st: EmitSt, node: Call) -> bool {
 def gen_tail_call(st: EmitSt, node: Call) -> EmitSt {
     let n = len(node.args);
     let base = (st.slots + st.temp + 1) * -8;
-    st = gen_arg_slots(st, node, fn_args_of(cur_fn_type(st)), base);
+    let args = fn_args_of(cur_fn_type(st));
+    st = gen_arg_slots(st, node, args, base);
     // copy the locals over the parameter slots (param k: 16 + 8*(n-1-k))
     for j in 0..n {
         let po = 16 + 8 * (n - 1 - j);
         st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, base - 8 * j, -1, insn.R_RAX, 64);
-        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, po, -1);
+        if j < len(args) && types.view_rank(args[j]) {
+            // This frame is about to disappear. Reuse the caller's
+            // descriptor, not the address of our staging copy.
+            st = view_set_param(st, args[j], po)
+        } else {
+            st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RBP, -1, 1, po, -1)
+        }
     };
     // tear down this frame and re-enter the prologue; the return address
     // of the original call stays where it is, so the caller sees a normal
@@ -5625,6 +5622,11 @@ def gen_convert(st: EmitSt, src0: Type, want0: Type, check: bool) -> EmitSt {
     let w = types.unfold(want0);
     let sk: long = s.k;
     let wk: long = w.k;
+    // A narrowed case may outlive a reassignment of its Result. Keep
+    // the tag and payload together in this frame, not in the source slot.
+    if sk == K.tunion && wk == K.trec && types.view_rank(s) {
+        st = view_snapshot(st, s, -1)
+    }
     if (types.is_boxable_type(s) && wk == K.tunion) {
         gen_box_prim(st, s, w)
     } else if (sk == K.tunion && types.is_boxable_type(w)) {
@@ -5691,6 +5693,7 @@ def gen_tag_cmp(st: EmitSt, t: Type) -> EmitSt {
 
 def gen_reclit(st: EmitSt, node: RecLit, want: Type, local: bool = false) -> EmitSt {
     if types.is_unit(want) { return gen_unit(st, want, insn.R_RAX) }
+    if !len(node.keys) && types.is_void_ok(infer(st, node)) { return gen_unit(st, types.void_ok(), insn.R_RAX) }
     let mvals: [Node] = node.vals;
     let mkeys: [str] = node.keys;
     let nent = len(mvals);
@@ -5747,7 +5750,14 @@ def gen_reclit(st: EmitSt, node: RecLit, want: Type, local: bool = false) -> Emi
         if (!lf) { parked = true; };
     };
     // Only a complete literal initializes every field on each iteration.
-    st = reserve_object(st, 8 * n + 16, local && n == nent && !("..." in mkeys));
+    let extra = 0;
+    if rtu.k == K.trec {
+        for field in (rtu as TRec).fields { extra += view_bytes(field.typ); }
+    }
+    let size = 8 * n + 16 + extra;
+    if node.eid in st.unit.checked.inline_results {
+        st = inline_space(st, size)
+    } else { st = reserve_object(st, size, local && n == nent && !("..." in mkeys)) }
     if (parked) { st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0); };
     st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RCX, 64, 0, 0, 0);
     st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, dr.label, insn.R_RAX, 64);
@@ -5782,7 +5792,7 @@ def gen_reclit(st: EmitSt, node: RecLit, want: Type, local: bool = false) -> Emi
                         st = emit_insn(st, insn.F_PUSH_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
                         st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
                         st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 8 * rec_slot(sfs2, sf2.name), -1, insn.R_RAX, 64);
-                        st = gen_box_rax(st);
+                        st = gen_value_box(st, sf2.typ);
                         st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
                         st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
                         st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RCX, -1, 1, 8 + mi2 * 8, -1);
@@ -5792,6 +5802,11 @@ def gen_reclit(st: EmitSt, node: RecLit, want: Type, local: bool = false) -> Emi
                         st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 8 * rec_slot(sfs2, sf2.name), -1, insn.R_RSI, 64);
                         st = emit_insn(st, insn.F_MOV_R_D, insn.R_RSI, 64, insn.R_RCX, -1, 1, 8 + mi2 * 8, -1);
                     };
+                    if extra && types.view_rank(ft2) {
+                        st = view_push(st, insn.R_RDX);
+                        st = embed_literal_field(st, rtu, slots, sf2.name);
+                        st = view_pop(st, insn.R_RDX);
+                    }
                 });
             };
             st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
@@ -5801,20 +5816,20 @@ def gen_reclit(st: EmitSt, node: RecLit, want: Type, local: bool = false) -> Emi
                 // a plain T for an optional field: some(v)
                 let fo = ft as TOf;
                 st = gen_as(st, mv, fo.of);
-                st = gen_box_rax(st);
+                st = gen_value_box(st, fo.of);
             } else {
                 st = gen_as(st, mv, ft);
             };
             st = emit_insn(st, insn.F_MOV_0_R, insn.R_RSP, -1, 1, 0, -1, insn.R_RCX, 64);
             st = emit_insn(st, insn.F_MOV_R_D, insn.R_RAX, 64, insn.R_RCX, -1, 1, 8 + (mfield_idx(slots, mk)) * 8, -1);
         };
+        if extra && mk != "..." { st = embed_literal_field(st, rtu, slots, mk) }
     };
-    if (parked) {
-        st = emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-        emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RAX, 64, 0, 0, 0, 0)
-    } else {
-        emit_insn(st, insn.F_LEA_D_R, insn.R_RCX, -1, 1, 8, -1, insn.R_RAX, 64)
+    if parked {
+        st = view_pop(st, insn.R_RAX);
+        return emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RAX, 64, 0, 0, 0, 0)
     }
+    emit_insn(st, insn.F_LEA_D_R, insn.R_RCX, -1, 1, 8, -1, insn.R_RAX, 64)
 };
 
 // Field mk of a literal made as rtu takes mv with no code but mv's own load,
@@ -6057,6 +6072,7 @@ def gen_decl(st: EmitSt, node: Decl) -> EmitSt {
 // to its global cell (see emit_program), any other takes a fresh slot.
 def bind_decl(st: EmitSt, name: str, t: Type) -> EmitSt {
     let ge = env_find(st, name);
+    if types.view_rank(t) { st = view_snapshot(st, t, ge.kind == SK.global ? ge.label : -1) }
     if (ge.kind == SK.global) {
         st = emit_insn(st, insn.F_MOV_R_P, insn.R_RAX, 64, -1, -1, 1, 0, ge.label);
         env_define(st, name, SK.global, 0, ge.label, "", t)
@@ -6074,6 +6090,14 @@ def bind_decl(st: EmitSt, name: str, t: Type) -> EmitSt {
 def gen_assign(st: EmitSt, node: Assign) -> EmitSt {
     let e = env_find(st, node.name);
     st = gen_as(st, node.v, e.typ);
+    if e.kind == SK.param && types.view_rank(e.typ) { return view_set_param(st, e.typ, e.off) }
+    if types.view_rank(e.typ) && e.kind in [SK.capture, SK.box] {
+        st = view_push(st, insn.R_RAX);
+        st = gen_cap_ptr(st, node.name);
+        st = emit_insn(st, insn.F_LEA_D_R, insn.R_RAX, -1, 1, 8, -1, insn.R_RDX, 64);
+        return view_copy(view_pop(st, insn.R_RAX), e.typ)
+    }
+    if types.view_rank(e.typ) { st = view_snapshot(st, e.typ, e.kind == SK.global ? e.label : -1) }
     if (e.kind == SK.capture) {
         let idx = leading_long(e.mark);
         st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, e.off, -1, insn.R_RCX, 64);
@@ -6636,6 +6660,11 @@ def gen_index(st: EmitSt, node: Index) -> EmitSt {
     }
     let bt = infer(st, garr);
     let elem = arr_elem_type(bt);
+    if bt.k == K.tview {
+        st = gen_view_index(st, garr, node.idx);
+        if (bt as TFix).n > 1 { return st }
+        return elem_load(view_bounds(st), elem, insn.R_RDX, insn.R_RCX, insn.R_RAX)
+    }
     st = gen_push_value(st, garr);
     st = gen(st, node.idx);
     st = emit_pop_left(st);
@@ -6643,10 +6672,30 @@ def gen_index(st: EmitSt, node: Index) -> EmitSt {
     elem_load(st, elem, insn.R_RAX, insn.R_RCX, insn.R_RAX)
 };
 
+// The binding is just its address. Validate the whole unsigned address
+// range and the strongest alignment once, without touching the device.
+def gen_mmio(st: EmitSt, pk: Type, base: Node) -> EmitSt {
+    st = gen(st, base);
+    if base.k == K.num { return st } // checked by typeof_mmio
+    let bad = lbl_new("y_mmio_stop");
+    st = emit_insn(st, insn.F_TEST_R_R, insn.R_RAX, 64, insn.R_RAX, 64, 0, 0, 0);
+    st = emit_insn(st, insn.F_JZ_L, bad, 0, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_CMP_I_R, -types.pack_size(pk), insn.R_RAX, 64, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_JA_L, bad, 0, 0, 0, 0, 0, 0);
+    let mask = types.mmio_align(pk) - 1;
+    if mask != 0 {
+        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RCX, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_AND_I_R, mask, insn.R_RCX, 64, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_JNZ_L, bad, 0, 0, 0, 0, 0, 0)
+    }
+    st
+};
+
 def gen_sizeof(st: EmitSt, node: Call, name: str) -> EmitSt {
     let args: [Node] = node.args;
     let nar = args[0] as Narrow;
     let pk = types.unfold(nar.typ);
+    if name == "mmio" { return gen_mmio(st, pk, args[1]) }
     let v = types.pack_size(pk);
     if (name == "offsetof") {
         let kn = args[1] as Leaf;
@@ -6681,6 +6730,11 @@ def pack_bits_ptr(bk: long) -> Type {
     };
     normtype({ k: K.tptr, to: mt })
 };
+
+// A blank IR_TEXT item is an opaque compiler boundary: no peephole,
+// scheduling or pure-range optimization may span a volatile access.
+// The assembler emits zero bytes for it. Device fences remain explicit.
+def mmio_boundary(st: EmitSt) -> EmitSt { emit(st, "") };
 
 // Field `key` of the packed value whose address is in %rax: its value in %rax (a
 // nested pack or an array stays an address).
@@ -6777,7 +6831,10 @@ def gen_dotassign(st: EmitSt, node: DotAssign) -> EmitSt {
         st = gen_push_value(st, dobj);
         st = gen_as(st, node.v, types.pack_value_type(dpk, dpf));
         st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
-        return gen_pack_store(st, dpk, dkey)
+        if dt.k == K.tmmio { st = mmio_boundary(st) }
+        st = gen_pack_store(st, dpk, dkey);
+        if dt.k == K.tmmio { st = mmio_boundary(st) }
+        return st
     };
     if (dt.k == K.tmap) {
         // `m.k = v` is the entry, exactly as `m["k"] = v` (types.y
@@ -6796,6 +6853,20 @@ def gen_dotassign(st: EmitSt, node: DotAssign) -> EmitSt {
     st = gen_push_value(st, dobj);
     st = gen_as(st, node.v, rec_field_type(dt, dkey));
     st = emit_insn(st, insn.F_POP_R, insn.R_RDX, 64, 0, 0, 0, 0, 0);
+    let field = rec_field_type(dt, dkey);
+    if types.view_rank(field) {
+        // Update the existing inline descriptor. A union's common field
+        // can be in different slots in different concrete records.
+        if dt.k == K.tunion {
+            st = view_push(st, insn.R_RAX);
+            st = emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_RAX, 64, 0, 0, 0);
+            st = gen_union_slot(st, dt, dkey, false);
+            st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0);
+            st = view_pop(st, insn.R_RAX);
+        } else { st = view_load(st, insn.R_RDX, 8 * idx, insn.R_RDX); }
+        if field.k == K.tunion { st = emit_insn(st, insn.F_SUB_I_R, 8, insn.R_RDX, 64, 0, 0, 0, 0); }
+        return view_copy(st, field)
+    }
     if (dt.k == K.tunion) {
         gen_union_slot(st, dt, dkey, true)
     } else {
@@ -7165,6 +7236,17 @@ def gen_idxassign(st: EmitSt, node: IdxAssign) -> EmitSt {
     let garr = node.arr;
     let bt: Type = infer(st, garr);
     let iaesz = arr_elem_bytes(bt);
+    if bt.k == K.tview {
+        let elem = (bt as TFix).of;
+        st = gen_view_index(st, garr, node.idx);
+        st = view_push(st, insn.R_RDX);
+        st = view_push(st, insn.R_RCX);
+        st = gen_as(st, node.v, elem);
+        st = view_pop(st, insn.R_RCX);
+        st = view_pop(st, insn.R_RDX);
+        st = view_load(view_bounds(st), insn.R_RDX, 16, insn.R_R11);
+        return store_indexed(st, elem, elem_bytes(elem))
+    }
     st = gen_push_value(st, garr);
     st = gen_push_value(st, node.idx);
     st = gen_as(st, node.v, store_elem_type(bt, iaesz));
@@ -7174,7 +7256,23 @@ def gen_idxassign(st: EmitSt, node: IdxAssign) -> EmitSt {
     // Keep the array in rdx and the assignment result in rax. Store
     // directly from the value register, including record references.
     st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, 16, -1, insn.R_R11, 64);
-    elem_store(st, iaesz, insn.R_R11, insn.R_RCX, 0, insn.R_RAX)
+    store_indexed(st, arr_elem_type(bt), iaesz)
+};
+
+// On entry the element index is in rcx, the data pointer in r11 and
+// the RHS in rax. Assignment returns the original (unpacked) RHS.
+def store_indexed(st: EmitSt, elem: Type, esz: long) -> EmitSt {
+    if elem.k != K.tunion || esz <= 8 {
+        return elem_store(st, esz, insn.R_R11, insn.R_RCX, 0, insn.R_RAX)
+    }
+    st = view_push(st, insn.R_RAX);
+    st = view_push(st, insn.R_RCX);
+    st = view_push(st, insn.R_R11);
+    st = view_pack(st, elem);
+    st = view_pop(st, insn.R_R11);
+    st = view_pop(st, insn.R_RCX);
+    st = elem_store(st, esz, insn.R_R11, insn.R_RCX, 0, insn.R_RAX);
+    view_pop(st, insn.R_RAX)
 };
 
 // ── value formatting ───────────────────────────────────────────────────
@@ -7210,7 +7308,7 @@ def gen_val_tostr_rax(st: EmitSt, t: Type, path: [Type]) -> EmitSt {
     let named = t;
     t = types.unfold(t);
     let tk = t.k;
-    if (type_on_path(t, path)) {
+    if (tk == K.tview || tk == K.tmmio || type_on_path(t, path)) {
         gen_str_const(st, "<" + types.tstr(named) + ">")
     } else if (tk == K.tstr) {
         st
@@ -7257,6 +7355,7 @@ def gen_acc_cat_slot(st: EmitSt, off: long, s: str) -> EmitSt {
 // ── element size ───────────────────────────────────────────────────────
 
 def elem_bytes(t: Type) -> long {
+    if types.view_rank(t) { return view_bytes(t) }
     if (t.k == K.tint) { (t as TInt).w }
     else if (t.k == K.tf32) { 4 }
     else if (t.k == K.tbyte) { 1 } else { 8 }
@@ -7331,6 +7430,10 @@ def gen_gpu_kernel(st: EmitSt, node: Call, mode: str) -> EmitSt {
         ly = spirv.spv_parse_int((args[2] as Leaf).v);
         lz = spirv.spv_parse_int((args[3] as Leaf).v);
     };
+    // WorkItem is supplied by dispatch, never serialized as a shader argument.
+    if mode == "dispatch" && len(fnode.ptypes) && fnode.ptypes[0].k == K.twork {
+        fnode = { ...fnode, params: fnode.params[1:], ptypes: fnode.ptypes[1:] };
+    }
     let evk = 4;
     let blob = if (mode == "map" || mode == "filter" || mode == "reduce") {
         let pt0 = if (len(fnode.ptypes) > 0) { fnode.ptypes[0] } else { type_node({ k: K.tf32 }) };
@@ -7540,9 +7643,14 @@ def gen_dot(st: EmitSt, node: Dot) -> EmitSt {
     let t = infer(st, dobj);
     let tk = t.k;
     let tpk = types.pack_of(t);
+    if tk == K.tshape { return gen(st, dobj) }
+    if tk == K.tview { return gen_prop(st, dobj, dkey, node.line, node.col) }
     if (tpk.k == K.tpack) {
         st = gen(st, dobj);
-        gen_pack_load(st, tpk, dkey)
+        if tk == K.tmmio { st = mmio_boundary(st) }
+        st = gen_pack_load(st, tpk, dkey);
+        if tk == K.tmmio { st = mmio_boundary(st) }
+        st
     } else if (tk == K.tarr || tk == K.tarrfix || tk == K.tstr || tk == K.tset) {
         gen_prop(st, dobj, dkey, node.line, node.col)
     } else if (tk == K.tunion) {
@@ -7710,7 +7818,20 @@ def gen_opt_val(st: EmitSt, node: Call) -> EmitSt {
 def gen_some(st: EmitSt, node: Call) -> EmitSt {
     let args: [Node] = node.args;
     st = gen(st, args[0]);
-    gen_box_rax(st)
+    gen_value_box(st, infer(st, args[0]))
+};
+
+// Some and mutable captures already own one box. Keep any view metadata
+// inside that allocation, rather than borrowing a temporary in this frame.
+def gen_value_box(st: EmitSt, t: Type) -> EmitSt {
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    let extra = view_bytes(t);
+    st = emit_insn(st, insn.F_MOV_I_R, 8 + extra, insn.R_RDI, 64, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_CALL_L, lbl_new("y_alloc"), 0, 0, 0, 0, 0, 0);
+    st = view_pop(st, insn.R_RDX);
+    st = view_store(st, insn.R_RDX, insn.R_RAX, 0);
+    if extra { st = inline_view_field(st, t, 0, 8); }
+    st
 };
 
 // The value in %rax boxed: some(v), the box in %rax.
@@ -7829,7 +7950,7 @@ def gen_conversion(st: EmitSt, node: Narrow) -> EmitSt {
         st = emit_jz(st, done);
         st = emit_insn(st, insn.F_MOV_R_R, insn.R_RCX, 64, insn.R_RAX, 64, 0, 0, 0);
         st = gen_convert(st, src, node.typ, false);
-        st = gen_box_rax(st);
+        st = gen_value_box(st, dest);
         return emit_label(st, done);
     };
     let width = types.int_width(dest);
@@ -8203,7 +8324,7 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
     };
     if (!(is_main)) {
         let mycaps = fn_captures(func, st.fns.ix, selfname);
-        let cloff = 16 + nargs * 8;
+        let cloff = 16 + nargs * 8 + (types.view_rank(cur_fn_ret(f)) ? 8 : 0);
         mycaps.foreach((e, c) => {
             let cn: str = e;
             // Capture types come from the creation site (the enclosing env
@@ -8237,6 +8358,14 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
     };
     f = gen_tail(f, func.body);
     if (f.slots + f.temp > f.fn.frame_max) { f.fn.frame_max = f.slots + f.temp; };
+    let returned = cur_fn_ret(f);
+    if !is_main && types.view_rank(returned) {
+        f = emit_label(f, f.end_label);
+        f = view_load(f, insn.R_RBP, 16 + nargs * 8, insn.R_RDX);
+        f = view_copy(f, returned);
+        f = { ...f, end_label: next_loc(f) };
+    }
+    finish_inline_frame(f);
     let frame = arch.arch_frame(f.fn.frame_max);
     // The body is one IR stream: the prologue, what the body emitted, the
     // epilogue (see ir.y). The text the linker and -S read is rendered from
@@ -8459,6 +8588,7 @@ def global_entries(st: EmitSt, gdecls: [Node], gbase: long) -> [Sym] {
         let gn = decl_name(d);
         let t = st.unit.checked.fn_types[gn] ?? d.typ;
         let lbl = arch.arch_global_label(gbase + i, gn);
+        if types.view_rank(t) { lbl = "yg_buf" + view_bytes(t) as str + "_" + lbl }
         // Only the main program (base zero). Standard units travel in
         // a target-independent pack. Keep the byte count in the
         // internal symbol so cached units carry their own BSS layout.
@@ -9007,7 +9137,11 @@ let allow_raw = true;
 
 def set_allow_raw(on: bool) -> void { allow_raw = on; };
 
-def raw_operation(node: Node) -> str {
+def raw_operation(cu: CheckedUnit, node: Node) -> str {
+    if node.k == K.dot || node.k == K.dotassign {
+        let obj = node.k == K.dot ? (node as Dot).obj : (node as DotAssign).obj;
+        if types.unfold(facts.checked_type(cu, obj)).k == K.tmmio { return "MMIO register access" }
+    }
     if (node.k == K.addr || node.k == K.deref || node.k == K.store) { return "raw pointer access"; };
     if (node.k == K.decl) {
         let decl = node as Decl;
@@ -9018,18 +9152,18 @@ def raw_operation(node: Node) -> str {
         let call = node as Call;
         if (call.callee.k == K.id) {
             let id = call.callee as Leaf;
-            if (id.v in ["syscall", "os_call", "ptr_from", "ptr_addr", "jmp_at"]) { return "'" + id.v + "'"; };
+            if (id.v in ["syscall", "os_call", "ptr_from", "ptr_addr", "jmp_at", "mmio"]) { return "'" + id.v + "'"; };
         };
     };
     ""
 };
 
-def check_raw(node: Node, errors: [Diag]) -> void {
-    let operation = raw_operation(node);
+def check_raw(cu: CheckedUnit, node: Node, errors: [Diag]) -> void {
+    let operation = raw_operation(cu, node);
     if (operation != "") {
         errors += err_at(operation + " is forbidden by --no-raw", node.line, node.col, "Y105");
     };
-    node_each_child(node, (child: Node) => check_raw(child, errors));
+    node_each_child(node, (child: Node) => check_raw(cu, child, errors));
 };
 
 // Compile one unit through the front end and emitter.
@@ -9094,7 +9228,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let cu = result.checked;
     let errors = result.errors;
     if (!allow_raw && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
-        check_raw(ast3, errors);
+        check_raw(cu, ast3, errors);
     };
 
     if (dump_stage == "types" && len(name) == 0 && len(errors) == 0) {
@@ -9682,8 +9816,7 @@ def compile_package(ast: Block, nr: Resolved, name: str, base: long, wlevel: lon
 // and the packages `deps` (`ycc build`: every package it links, each
 // after those it imports) and linked with them. `nr` is the program's
 // resolution: the std units it binds itself, the packages it imports.
-def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool = false, lint_errors: bool = false) -> { ok: bool, asm: [LinkPart], errors: [Diag], warnings: [Diag], times: [Timing], seal: long } {
-    let seal_key = obf.begin(nr.src);
+def compile_entry(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool, lint_errors: bool) -> UnitRes {
     let xt = unit_externs(std, nr.std, deps, nr.pkgs);
     let inits: [str] = [];
     let units: [Unit] = [];
@@ -9724,10 +9857,45 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
         r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only, lint_errors);
     };
     own_try = false;
-    let times = r.times;
+    r
+};
+
+type ProgramResult = { ok: bool, asm: [LinkPart], errors: [Diag], warnings: [Diag], times: [Timing], seal: long };
+
+def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool = false, lint_errors: bool = false) -> ProgramResult {
+    let seal_key = obf.begin(nr.src);
+    let r = compile_entry(ast, nr, debug, wlevel, std, deps, check_only, lint_errors);
     if (check_only) {
-        return { ok: r.ok, asm: [], errors: r.errors, warnings: r.warnings, times: times, seal: 0 };
+        return { ok: r.ok, asm: [], errors: r.errors, warnings: r.warnings, times: r.times, seal: 0 };
     };
+    finish_entry(r, debug, std, deps, seal_key)
+};
+
+// Entry objects carry the ownership proof as well as the emitted IR. Neither
+// the proof nor the decision to link the collector can be inferred from IR.
+def project_entry(nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], key: str, saved: str, publish: [str]) -> ProgramResult {
+    let seal_key = obf.begin(nr.src);
+    if saved != "" {
+        let hit = unit_unobj(saved, key);
+        if hit.ok && hit.unit.name in ["entry", "proven"] {
+            let proven = hit.unit.name == "proven";
+            hit.unit.name = "";
+            let r: UnitRes = { ok: true, errors: [], warnings: hit.warnings, times: [], unit: hit.unit, proven };
+            return finish_entry(r, debug, std, deps, seal_key);
+        }
+    }
+    let ast = parse_resolved(lexer.tokenize(nr.src), nr);
+    let r = compile_entry(ast, nr, debug, wlevel, std, deps, false, false);
+    if r.ok && key != "" {
+        r.unit.name = r.proven ? "proven" : "entry";
+        publish += unit_obj(r.unit, key, r.warnings);
+        r.unit.name = "";
+    }
+    finish_entry(r, debug, std, deps, seal_key)
+};
+
+def finish_entry(r: UnitRes, debug: bool, std: [Unit], deps: [Unit], seal_key: long) -> ProgramResult {
+    let times = r.times;
     if (r.ok) {
         dup_y_label(deps, r.unit);
         let pt = clock_us();
@@ -9744,10 +9912,10 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
 
 // Public entry points for tools and the driver.
 
-export { set_allow_meta, set_allow_raw, emit_program, zero_bytes, compile_package, set_meta_pack,
+export { set_allow_meta, set_allow_raw, emit_program, project_entry, image_obj, image_unobj, arch_pack, zero_bytes, compile_package, set_meta_pack,
     set_source_overlay, set_editor_sources, source_read, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names,
     std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic,
-    unit_obj, unit_unobj, unit_iface, std_generic_digest, native_resolve, native_resolve_x, native_resolve_pk,
+    unit_obj, unit_unobj, unit_iface, std_generic_digest, native_resolve, native_resolve_x, native_resolve_pk, resolve_cached,
     parse_resolved, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text,
     is_intrinsic_name, intrinsic_names, set_dump_stage, DflCode, EmitSt, blob_refs, emit_insn, gc_mode,
     gc_stress, set_gc_poison, poison_enabled, gen_addr, gen_array, gen_assign, gen_biglit, gen_bin, gen_block, gen_bstr, gen_call,
@@ -9769,10 +9937,10 @@ def is_global_slot(slot: Slot) -> bool { slot.kind == SK.global }
 def frame_object_max() -> long { FRAME_OBJECT_MAX }
 def join_limit() -> long { JOIN_LIMIT }
 
-export { ArrTy, frame_object_max, join_limit, is_global_slot, stress_enabled, args1, args2, arr_elem_bytes, arr_elem_type,
+export { inline_space, ty_desc, rec_field_type, ArrTy, frame_object_max, join_limit, is_global_slot, stress_enabled, args1, args2, arr_elem_bytes, arr_elem_type,
     block6, elem_bytes, emit_label, env_find, file_dirs, frame_fits, gen, gen_acc_cat_rax,
     gen_acc_cat_slot, gen_as, gen_cat_operand, gen_id, gen_push_args, gen_push_args_as,
-    gen_push_value, gen_runtime_call, gen_save_value, gen_slot_move, gen_val_tostr_rax, gen_helper1, imm_lit,
+    rcx_free_leaf, gen_push_value, gen_runtime_call, gen_save_value, gen_slot_move, gen_val_tostr_rax, gen_helper1, imm_lit,
     n_call1, n_call2, n_id, n_num, next_loc, next_uid, rec_leaf_imm, reserve_object,
     runtime_base, scalar_string_helper, self_dir, st_slots, st_temp, std_base_name,
     std_pack_variants, std_unit_bound, std_unit_src, store_elem_type, ty_collision, tyset_add,

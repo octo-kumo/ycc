@@ -2950,7 +2950,7 @@ def fx_in_cast_type(line: str, pos: long) -> bool {
                     let ts = fx_ws(line, j);
                     let te = fx_type_end(line, ts, false, false);
                     if (pos >= ts && pos < te) { return true; };
-                } else if (w == "type" || w == "sizeof" || w == "offsetof") {
+                } else if (w == "type" || w == "sizeof" || w == "offsetof" || w == "mmio") {
                     let op = fx_ws(line, j);
                     if (op < pos && line[op] == 40) {
                         let te = fx_type_end(line, op, true, true);
@@ -4008,9 +4008,9 @@ def lint_tk(t: LintTy, ty: Type, rec: bool, parent: long) -> str {
     if (k == K.tname) {
         let name = ty as TName;
         lint_tk_name(t, name.name)
-    } else if (k == K.tptr) {
+    } else if (k == K.tptr || k == K.tmmio) {
         let ptr = ty as TPtr;
-        "*" + lint_tk(t, ptr.to, rec, parent)
+        (k == K.tptr ? "*" : "MMIO:") + lint_tk(t, ptr.to, rec, parent)
     } else if (k == K.tarr) {
         let arr = ty as TOf;
         "[" + lint_tk(t, arr.of, rec, parent) + "]"

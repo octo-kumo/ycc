@@ -8,5 +8,14 @@ kept def -(a: Vec) -> Vec { a }
 kept match v { (a, b) if a < b => 1, A | B => 2 }
 kept let some(x) = o else { return };
 kept for i, x in xs { }
+kept fail -1
+kept fail - 1
+kept fail(2)
+kept fail -= 1
+kept fail [3, 4]
+kept fail[1]
+kept fail !false
+kept fail!
+kept fail ~0
 if a < b { (c) }
 let d = a * b + c << 2;

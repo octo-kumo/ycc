@@ -43,11 +43,10 @@ The second phase begins after doubling finishes. The two passes share a pool, no
 ## Address a rectangular grid
 
 ```y,native
-import std.par;
 let cells = [10, 11, 12, 20, 21, 22]
-let grid = par.view2(cells, 2, 3)
-println(grid.get(1, 2))
-grid.set(0, 0, 99)
+let grid = try cells.view([2, 3]) catch { _ => { exit(1); } }
+println(grid[1][2])
+grid[0][0] = 99
 println(cells[0])
 ```
 
@@ -56,30 +55,32 @@ println(cells[0])
 99
 ```
 
-A view is not a copy. It describes two rows of three and addresses them as `(row, column)`. Supply dimensions consistent with the backing length. `clamped` chooses an edge cell outside the rectangle, while `at` takes a padding value. For work distribution, distinguish `p.for_2d(width, height, f)` from the view constructor's height-first order.
+A view is not a copy. It describes two rows of three and addresses them as `(row, column)`. The result is `Result<View[long; 2], ShapeError>`. Supply sizes whose product equals the backing length. Use one `-1` to infer an extent when the other sizes have nonzero product. A shape literal or fixed-size array determines the rank at compile time. Each index checks its own axis and the final access checks the current backing length. Resizing the array does not reshape existing views. Do not resize it concurrently with a reader.
+
+`ShapeError.code` is 1 for an invalid dimension, 2 for ambiguous inference, 3 for overflow, or 4 for a size mismatch. A partial index (such as `grid[0]`) is another view and may be reshaped within its own extent. You can update elements but cannot replace rows. Views need no import.
+
+`clamped` chooses an edge cell outside the rectangle, while `at` takes a padding value. For work distribution, distinguish `p.for_2d(width, height, f)` from the view constructor's height-first order.
 
 ## Add a depth coordinate
 
 ```y,native
-import std.par;
 let data = [10, 11, 12, 13, 20, 21, 22, 23]
-let volume = par.view3(data, 2, 2, 2)
-println(volume.get(1, 0, 1))
+let volume = try data.view([2, 2, 2]) catch { _ => { exit(1); } }
+println(volume[1][0][1])
 ```
 
 ```output
 21
 ```
 
-The first argument to `get` selects a plane. Each plane contains two rows of two values. Skip the first four values to reach plane 1. Stay on row 0, then move one column right. No third array was allocated.
+The first index selects a plane. Each plane contains two rows of two values. Skip the first four values to reach plane 1. Stay on row 0, then move one column right. No third array was allocated.
 
 ## Give each item several channels
 
 ```y,native
-import std.par;
 let values = [10, 11, 20, 21, 30, 31]
-let samples = par.view4(values, 1, 3, 1, 2)
-println(samples.get(0, 2, 0, 1))
+let samples = try values.view([1, 3, 1, 2]) catch { _ => { exit(1); } }
+println(samples[0][2][0][1])
 ```
 
 ```output
@@ -93,9 +94,9 @@ Read the dimensions as item count, channel count, height and width. Channel 2 st
 ```y,native
 import std.par;
 let cells = [0, 0, 0, 0, 0, 0]
-let grid = par.view2(cells, 2, 3)
+let grid = try cells.view([2, 3]) catch { _ => { exit(1); } }
 par.for_2d(3, 2, (x, y) => {
-    grid.set(y, x, 10 * y + x);
+    grid[y][x] = 10 * y + x;
 })
 println(cells)
 ```
@@ -109,8 +110,7 @@ Trace the last cell: the scheduler supplies `x = 2` and `y = 1`. The view takes 
 ## Choose a boundary condition
 
 ```y,native
-import std.par;
-let grid = par.view2([10, 20, 30, 40], 2, 2)
+let grid = try [10, 20, 30, 40].view([2, 2]) catch { _ => { exit(1); } }
 println(grid.at(-1, 1, 0))
 println(grid.clamped(-1, 1))
 ```
@@ -120,7 +120,7 @@ println(grid.clamped(-1, 1))
 20
 ```
 
-The sample is just above the top-right cell. One policy gives a constant padding value. The other repeats the closest edge. Clamping assumes a nonempty rectangle. For more axes, `view3` takes depth, height and width; `view4` takes batch, channel, height and width. In each case the last coordinate changes fastest.
+The sample is just above the top-right cell. One policy gives a constant padding value. The other repeats the closest edge. Clamping assumes a nonempty rectangle. For more axes, use `.view([depth, height, width])` or `.view([batch, channels, height, width])`. In each case the last coordinate changes fastest.
 
 ## Collect a parallel transformation
 
@@ -233,6 +233,41 @@ println(total)
 ```
 
 The first callback adds **one string** to a running count. The second joins **two counts**. Here a partial count of 3 and another of 4 would give 7, the same as scanning both strings in one worker. The empty input must give 0. The current implementation uses `par_scalar_seed` to decide whether the initial value can safely start several partial reductions. An array or record used as a mutable accumulator would be shared, so that case uses a sequential reduction.
+
+## Prefixes and private accumulators
+
+A scan keeps each running total. An exclusive scan gives the offsets at
+which to write variable-length items. The seed is used once. The operation
+must be pure and associative; blocks can regroup values but never reorder them.
+
+```y,native
+import std.par;
+let sizes = par.arr([2, 3, 5])
+println(sizes.scan(0, (a, b) => a + b).collect())
+println(sizes.scan_exclusive(0, (a, b) => a + b).collect())
+```
+
+```output
+[2, 5, 10]
+[0, 2, 5]
+```
+
+For mutable partial results, use a factory instead of sharing one seed.
+Each block gets a fresh neutral accumulator. Empty input calls the factory
+once. The final merge proceeds from left to right.
+
+```y,native
+import std.par;
+let data = par.arr([2, 7, 4, 2])
+let bins = par.reduce_with<long, [long]>(data, () => [0, 0],
+    (counts, x) => { counts[x % 2]++; counts },
+    (a, b) => [a[0] + b[0], a[1] + b[1]])
+println(bins)
+```
+
+```output
+[3, 1]
+```
 
 ## Choose task granularity
 

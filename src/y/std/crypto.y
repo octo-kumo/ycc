@@ -38,26 +38,24 @@ def auth_failed() -> Error {
 
 // Both AEADs require a 96-bit nonce. Reject wrong lengths before indexing,
 // even for an empty plaintext or a truncated ciphertext.
-def check_chacha(key: [byte], nonce: [byte]) -> Error? {
+def check_chacha(key: [byte], nonce: [byte]) -> Result<void, Error> {
     if (len(key) != 32) {
-        return some(invalid("a ChaCha20 key must be 32 bytes, " + len(key) as str + " given"));
+        fail invalid("a ChaCha20 key must be 32 bytes, " + len(key) as str + " given");
     };
     if (len(nonce) != 12) {
-        return some(invalid("a ChaCha20 nonce must be 12 bytes, " + len(nonce) as str + " given"));
+        fail invalid("a ChaCha20 nonce must be 12 bytes, " + len(nonce) as str + " given");
     };
-    none
 };
 
-def check_aes(key: [byte]) -> Error? {
+def check_aes(key: [byte]) -> Result<void, Error> {
     if (len(key) != 16 && len(key) != 24 && len(key) != 32) {
-        return some(invalid("an AES key must be 16, 24 or 32 bytes, " + len(key) as str + " given"));
+        fail invalid("an AES key must be 16, 24 or 32 bytes, " + len(key) as str + " given");
     };
-    none
 };
 
-def check_gcm(key: [byte], nonce: [byte]) -> Error? {
+def check_gcm(key: [byte], nonce: [byte]) -> Result<void, Error> {
     if (len(nonce) != 12) {
-        return some(invalid("a GCM nonce must be 12 bytes, " + len(nonce) as str + " given"));
+        fail invalid("a GCM nonce must be 12 bytes, " + len(nonce) as str + " given");
     };
     check_aes(key)
 };
@@ -460,8 +458,7 @@ def chacha20_block(key: [byte], counter: long, nonce: [byte]) -> [byte] {
 
 // data XOR the ChaCha20 key stream from block `counter` on.
 def chacha20(key: [byte], counter: long, nonce: [byte], data: [byte]) -> Result<[byte], Error> {
-    let err = check_chacha(key, nonce);
-    if (is_some(err)) { return { error: err! }; };
+    try check_chacha(key, nonce);
     { value: chacha_xor(key, counter, nonce, data) }
 };
 
@@ -629,8 +626,7 @@ def aead_mac_data(aad: [byte], ct: [byte]) -> [byte] {
 
 // ChaCha20-Poly1305 (RFC 8439 2.8): the ciphertext, then its 16-byte tag.
 def chacha_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> Result<[byte], Error> {
-    let err = check_chacha(key, nonce);
-    if (is_some(err)) { return { error: err! }; };
+    try check_chacha(key, nonce);
     let otk = chacha20_block(key, 0, nonce)[0:32];
     let ct = chacha_xor(key, 1, nonce, plain);
     ct += poly_tag(otk, aead_mac_data(aad, ct));
@@ -639,8 +635,7 @@ def chacha_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> Resul
 
 /** Authenticate before decrypting. Truncation and tampering both return AUTH_FAILED. */
 def chacha_open(key: [byte], nonce: [byte], aad: [byte], sealed: [byte]) -> Result<[byte], Error> {
-    let err = check_chacha(key, nonce);
-    if (is_some(err)) { return { error: err! }; };
+    try check_chacha(key, nonce);
     if (len(sealed) < 16) { return { error: auth_failed() }; };
     let ct = sealed[0:len(sealed) - 16];
     let otk = chacha20_block(key, 0, nonce)[0:32];
@@ -703,8 +698,7 @@ def aes_tables() -> void {
 // which is no AES at all -- so it is refused by name (FIPS 197 has
 // nothing else).
 def aes_key(key: [byte]) -> Result<AesKey, Error> {
-    let err = check_aes(key);
-    if (is_some(err)) { return { error: err! }; };
+    try check_aes(key);
     { value: { words: expand_key(key) } }
 };
 
@@ -887,8 +881,7 @@ def gcm_j0(nonce: [byte], last: long) -> [byte] {
 // AES-GCM (key 16, 24 or 32 bytes, nonce 12): the ciphertext, then its
 // tag.
 def gcm_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> Result<[byte], Error> {
-    let err = check_gcm(key, nonce);
-    if (is_some(err)) { return { error: err! }; };
+    try check_gcm(key, nonce);
     let rk = expand_key(key);
     let ct = gctr(rk, gcm_j0(nonce, 2), plain);
     ct += gcm_tag(rk, gcm_j0(nonce, 1), aad, ct);
@@ -897,8 +890,7 @@ def gcm_seal(key: [byte], nonce: [byte], aad: [byte], plain: [byte]) -> Result<[
 
 /** Authenticate before decrypting. Truncation and tampering both return AUTH_FAILED. */
 def gcm_open(key: [byte], nonce: [byte], aad: [byte], sealed: [byte]) -> Result<[byte], Error> {
-    let err = check_gcm(key, nonce);
-    if (is_some(err)) { return { error: err! }; };
+    try check_gcm(key, nonce);
     if (len(sealed) < 16) { return { error: auth_failed() }; };
     let rk = expand_key(key);
     let ct = sealed[0:len(sealed) - 16];

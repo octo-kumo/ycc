@@ -467,7 +467,7 @@ def line(w: Writer, depth: long) -> void {
     };
 };
 
-def quoted(w: Writer, s: str) -> Error? {
+def quoted(w: Writer, s: str) -> Result<void, Error> {
     if (w.checked) {
         let i = 0;
         while (i < len(s)) {
@@ -475,7 +475,7 @@ def quoted(w: Writer, s: str) -> Error? {
             if (c < 128) { i++; }
             else {
                 let width = utf8_width(s, i, c);
-                if (width == 0) { return some(make_error("invalid UTF-8", i, i + 1)); };
+                if (width == 0) { fail make_error("invalid UTF-8", i, i + 1); };
                 i += width;
             };
         };
@@ -483,36 +483,34 @@ def quoted(w: Writer, s: str) -> Error? {
     w.parts += "\"";
     w.parts += escaped(s, !w.checked);
     w.parts += "\"";
-    none
 };
 
 // One traversal for both compact and pretty output. Never emit a raw
 // invalid number or an unquoted depth marker into a JSON document.
-def write_value(w: Writer, v: Val, depth: long) -> Error? {
+def write_value(w: Writer, v: Val, depth: long) -> Result<void, Error> {
     if let Str t = v { return quoted(w, t.s); };
     if let Num n = v {
         if (valid_number(n.num)) { w.parts += n.num; }
-        else if (w.checked) { return some(make_error("invalid JSON number", 0, len(n.num))); }
+        else if (w.checked) { fail make_error("invalid JSON number", 0, len(n.num)); }
         else { w.parts += "null"; };
-        return none;
+        return;
     };
     if let Bool b = v {
         if (b.b) { w.parts += "true"; } else { w.parts += "false"; };
-        return none;
+        return;
     };
-    if (is_null(v)) { w.parts += "null"; return none; };
+    if (is_null(v)) { w.parts += "null"; return; };
     if (depth >= MAX_DEPTH) {
-        if (w.checked) { return some(make_error("nesting limit exceeded", 0, 0)); };
+        if (w.checked) { fail make_error("nesting limit exceeded", 0, 0); };
         w.parts += "null";
-        return none;
+        return;
     };
     if let Arr a = v {
         w.parts += "[";
         for i in 0..len(a.items) {
             if (i > 0) { w.parts += ","; };
             line(w, depth + 1);
-            let err = self(w, a.items[i], depth + 1);
-            if (err != none) { return err; };
+            try self(w, a.items[i], depth + 1);
         };
         if (len(a.items) > 0) { line(w, depth); };
         w.parts += "]";
@@ -524,16 +522,13 @@ def write_value(w: Writer, v: Val, depth: long) -> Error? {
         for i in 0..len(ks) {
             if (i > 0) { w.parts += ","; };
             line(w, depth + 1);
-            let key_err = quoted(w, ks[i]);
-            if (key_err != none) { return key_err; };
+            try quoted(w, ks[i]);
             if (w.width >= 0) { w.parts += ": "; } else { w.parts += ":"; };
-            let err = self(w, o.members[ks[i]]!, depth + 1);
-            if (err != none) { return err; };
+            try self(w, o.members[ks[i]]!, depth + 1);
         };
         if (len(ks) > 0) { line(w, depth); };
         w.parts += "}";
     };
-    none
 };
 
 /** Compact JSON, preserving object insertion order and number text. Invalid
@@ -555,7 +550,7 @@ def pretty(v: Val, indent: long, sorted: bool) -> str {
 invalid number or string; structural errors have no source bytes. */
 def checked_stringify(v: Val) -> Result<str, Error> {
     let w: Writer = { parts: [], width: -1, sorted: false, checked: true };
-    if let some(err) = write_value(w, v, 0) { return { error: err }; };
+    try write_value(w, v, 0);
     { value: "".join(w.parts) }
 };
 

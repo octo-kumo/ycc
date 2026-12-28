@@ -1,6 +1,6 @@
 // std.par -- N-core CPU parallelism: persistent worker pool, lock-free
-// chunk claiming, structured scopes. Generic pipelines (ParArr<T>) and
-// zero-copy N-D views (View2<T>, View3<T>, View4<T>) live in par.generic.y.
+// chunk claiming, structured scopes. Generic pipelines (ParArr<T>) live in
+// par.generic.y. Array views do not require importing par.
 
 export {
     threads, pool, default_pool,

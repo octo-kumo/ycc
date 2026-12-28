@@ -1,6 +1,7 @@
 module bytes: true
 it is an elf: true
 entering ring 3
+fork: 0 -> 1
 parent
 child
 reaped 1 status 3

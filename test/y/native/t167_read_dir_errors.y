@@ -21,11 +21,11 @@ println("write ", (if let { value: _ } = (fs.write_text(path, "one\ntwo\n")) { t
 println("read ", (if let { value: _v } = (fs.read_text(path)) { some(_v) } else { none })!);
 println("lines ", (if let { value: _v } = (fs.read_lines(path)) { some(_v) } else { none })!.length);
 let invalid = path + "\x00suffix";
-println("nul ", fs.remove_file(invalid) != none, " ", fs.exists(path), " ", fs.exists(invalid));
+println("nul ", !(fs.remove_file(invalid) is Ok<void>), " ", fs.exists(path), " ", fs.exists(invalid));
 let empty = base + "_empty.txt";
 println("empty ", (if let { value: _ } = (fs.write_text(empty, "")) { true } else { false }), " ", (if let { value: _v } = (fs.read_text(empty)) { some(_v) } else { none })! == "");
-println("make_dir ", (fs.make_dir(base + "_dir") == none));
+println("make_dir ", (fs.make_dir(base + "_dir") is Ok<void>));
 println("read the new dir none ", (if let { value: _v } = (fs.read_text(base + "_dir")) { some(_v) } else { none }) == none);
-println("rmdir ", (fs.remove_dir(base + "_dir") == none));
-println("remove ", (fs.remove_file(path) == none));
-println("remove ", (fs.remove_file(empty) == none));
+println("rmdir ", (fs.remove_dir(base + "_dir") is Ok<void>));
+println("remove ", (fs.remove_file(path) is Ok<void>));
+println("remove ", (fs.remove_file(empty) is Ok<void>));

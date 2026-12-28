@@ -10,7 +10,18 @@
 // Device handles are small integers into the arrays below (at most 4 devices, 8 queues).
 import kernel;
 import pci from "./pci.y";
-import mmio from "./mmio.y";
+import mapping from "./mmio.y";
+
+// Virtio PCI common configuration. The 64-bit addresses are low/high
+// register pairs: the transport requires two ordered 32-bit writes.
+type CommonCfg = packed {
+    device_select: u32, device_features: u32, driver_select: u32, driver_features: u32,
+    msix: u16, queues: u16, status: u8, generation: u8,
+    queue_select: u16, queue_size: u16, queue_msix: u16, queue_enable: u16, notify_off: u16,
+    desc_lo: u32, desc_hi: u32, driver_lo: u32, driver_hi: u32, device_lo: u32, device_hi: u32
+};
+type Notify = packed { queue: u16 };
+type Descriptor = packed { addr: long, size: u32, flags: u16, next: u16 };
 
 const VQ_SIZE = 64;
 
@@ -37,41 +48,6 @@ let vq_seen: [long; 8] = [0; 8];
 let vq_qi: [long; 8] = [0; 8];
 let vq_n = 0;
 
-def rd8(va: long) -> long {
-    let p: *i8 = ptr_from(va);
-    *p & 255
-};
-
-def wr8(va: long, v: long) -> void {
-    let p: *i8 = ptr_from(va);
-    *p = v as i8;
-};
-
-def rd16(va: long) -> long {
-    let p: *u16 = ptr_from(va);
-    *p
-};
-
-def wr16(va: long, v: long) -> void {
-    let p: *u16 = ptr_from(va);
-    *p = v as u16;
-};
-
-def rd32(va: long) -> long {
-    let p: *u32 = ptr_from(va);
-    *p
-};
-
-def wr32(va: long, v: long) -> void {
-    let p: *u32 = ptr_from(va);
-    *p = v as u32;
-};
-
-def wr64(va: long, v: long) -> void {
-    wr32(va, v & 4294967295);
-    wr32(va + 4, (v >> 32) & 4294967295);
-};
-
 /** Find the `nth` device with virtio id `id` (16 gpu, 18 input) and map its registers: a handle, or -1. */
 def virtio_probe(id: long, nth: long) -> long {
     if (vd_n >= 4) { return 0 - 1; };
@@ -94,9 +70,9 @@ def virtio_probe(id: long, nth: long) -> long {
             let size = pci.pci_cfg_read32(bdf, p + 12);
             let base = pci.pci_bar_mem(bdf, bar);
             if (base != 0) {
-                let va = mmio.mmio_map(base + off, size);
+                let va = mapping.mmio_map(base + off, size);
                 if (va != 0) {
-                    if (ty == 1) { common = va; }
+                    if (ty == 1 && size >= sizeof(CommonCfg) && (va & 3) == 0) { common = va; }
                     else if (ty == 2) { notify = va; mult = pci.pci_cfg_read32(bdf, p + 16); }
                     else if (ty == 4) { devcfg = va; };
                 };
@@ -119,29 +95,29 @@ def virtio_devcfg(h: long) -> long { vd_devcfg[h] };
 
 /** Reset the device and take it through ACK, DRIVER and FEATURES_OK (VERSION_1 only); false on refusal. */
 def virtio_start(h: long) -> bool {
-    let c = vd_common[h];
-    wr8(c + 20, 0);
+    let c = mmio(CommonCfg, vd_common[h]);
+    c.status = 0;
     let n = 0;
-    while (rd8(c + 20) != 0 && n < 100000) { n = n + 1; };
-    wr8(c + 20, VS_ACK);
-    wr8(c + 20, VS_ACK | VS_DRIVER);
-    wr32(c + 0, 1);
-    if ((rd32(c + 4) & 1) == 0) { wr8(c + 20, VS_FAILED); return false; };
-    wr32(c + 8, 0);
-    wr32(c + 12, 0);
-    wr32(c + 8, 1);
-    wr32(c + 12, 1);
-    wr8(c + 20, VS_ACK | VS_DRIVER | VS_FEATURES_OK);
-    if ((rd8(c + 20) & VS_FEATURES_OK) == 0) { wr8(c + 20, VS_FAILED); return false; };
+    while (c.status != 0 && n < 100000) { n = n + 1; };
+    c.status = VS_ACK as u8;
+    c.status = (VS_ACK | VS_DRIVER) as u8;
+    c.device_select = 1;
+    if ((c.device_features & 1) == 0) { c.status = VS_FAILED as u8; return false; };
+    c.driver_select = 0;
+    c.driver_features = 0;
+    c.driver_select = 1;
+    c.driver_features = 1;
+    c.status = (VS_ACK | VS_DRIVER | VS_FEATURES_OK) as u8;
+    if ((c.status & VS_FEATURES_OK) == 0) { c.status = VS_FAILED as u8; return false; };
     true
 };
 
 /** Make queue `qi` of device `h` (64 entries, one page): the queue handle, or -1. */
 def virtio_queue(h: long, qi: long) -> long {
     if (vq_n >= 8) { return 0 - 1; };
-    let c = vd_common[h];
-    wr16(c + 22, qi);
-    let max = rd16(c + 24);
+    let c = mmio(CommonCfg, vd_common[h]);
+    c.queue_select = qi as u16;
+    let max = c.queue_size as long;
     if (max == 0) { return 0 - 1; };
     let size = VQ_SIZE;
     if (max < size) { size = max; };
@@ -157,47 +133,51 @@ def virtio_queue(h: long, qi: long) -> long {
     vq_avail[q] = va + 1024;
     vq_used[q] = va + 2048;
     vq_seen[q] = 0;
-    wr16(c + 24, size);
-    wr64(c + 32, phys);
-    wr64(c + 40, phys + 1024);
-    wr64(c + 48, phys + 2048);
-    wr16(c + 28, 1);
-    vq_note[q] = vd_notify[h] + rd16(c + 30) * vd_mult[h];
+    c.queue_size = size as u16;
+    c.desc_lo = phys as u32;
+    c.desc_hi = (phys >>> 32) as u32;
+    c.driver_lo = (phys + 1024) as u32;
+    c.driver_hi = ((phys + 1024) >>> 32) as u32;
+    c.device_lo = (phys + 2048) as u32;
+    c.device_hi = ((phys + 2048) >>> 32) as u32;
+    c.queue_enable = 1;
+    vq_note[q] = vd_notify[h] + c.notify_off * vd_mult[h];
     vq_qi[q] = qi;
     q
 };
 
 /** Tell the device the driver is ready (after every queue is set up). */
 def virtio_ready(h: long) -> void {
-    let c = vd_common[h];
-    wr8(c + 20, VS_ACK | VS_DRIVER | VS_FEATURES_OK | VS_DRIVER_OK);
+    let c = mmio(CommonCfg, vd_common[h]);
+    c.status = (VS_ACK | VS_DRIVER | VS_FEATURES_OK | VS_DRIVER_OK) as u8;
 };
 
 /** Descriptor `d` of queue `q`: a buffer at physical `addr`, `len` bytes, `flags` (1 next, 2 device-writes), `next`. */
 def virtio_desc(q: long, d: long, addr: long, len: long, flags: long, next: long) -> void {
-    let p = vq_desc[q] + d * 16;
-    wr64(p, addr);
-    wr32(p + 8, len);
-    wr16(p + 12, flags);
-    wr16(p + 14, next);
+    let entry: *Descriptor = ptr_from(vq_desc[q] + d * sizeof(Descriptor));
+    entry.addr = addr;
+    entry.size = len as u32;
+    entry.flags = flags as u16;
+    entry.next = next as u16;
 };
 
 /** Offer the chain starting at descriptor `head` to the device and notify it. */
 def virtio_submit(q: long, head: long) -> void {
     let a = vq_avail[q];
-    let idx = rd16(a + 2);
-    wr16(a + 4 + (idx % VQ_SIZE) * 2, head);
-    wr16(a + 2, idx + 1);
-    wr16(vq_note[q], vq_qi[q]);
+    let idx = kernel.peek_va16(a + 2);
+    kernel.poke_va16(a + 4 + (idx % VQ_SIZE) * 2, head);
+    kernel.poke_va16(a + 2, idx + 1);
+    let notify = mmio(Notify, vq_note[q]);
+    notify.queue = vq_qi[q] as u16;
 };
 
 /** Chains the device has finished since the last call: the head descriptor and the length written, one at a time (-1 when none). */
 def virtio_used_head(q: long) -> long {
     let u = vq_used[q];
-    let idx = rd16(u + 2);
+    let idx = kernel.peek_va16(u + 2);
     if (idx == (vq_seen[q] & 65535)) { return 0 - 1; };
     let e = u + 4 + (vq_seen[q] % VQ_SIZE) * 8;
-    let head = rd32(e);
+    let head = kernel.peek_va32(e);
     vq_seen[q] = vq_seen[q] + 1;
     head
 };
@@ -205,5 +185,5 @@ def virtio_used_head(q: long) -> long {
 /** The byte count the device wrote for the chain `virtio_used_head` just returned. */
 def virtio_used_len(q: long) -> long {
     let u = vq_used[q];
-    rd32(u + 4 + ((vq_seen[q] - 1) % VQ_SIZE) * 8 + 4)
+    kernel.peek_va32(u + 4 + ((vq_seen[q] - 1) % VQ_SIZE) * 8 + 4)
 };

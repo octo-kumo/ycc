@@ -1,5 +1,5 @@
-// expect-error: 'try' needs an enclosing function with a declared Result<T, E> or Error? return type
-// expect-error: 'try' needs a Result<T, E> or Error? operand, got long
+// expect-error: 'try' needs an enclosing function returning Result<T, E>
+// expect-error: 'try' needs a Result<T, E> operand; handle options with if let or match, got long
 // expect-error: 'try' cannot propagate str as long
 def fetch() -> Result<long, str> { { error: "bad" } }
 try fetch();

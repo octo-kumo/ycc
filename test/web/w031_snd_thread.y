@@ -30,7 +30,7 @@ let t = spawn {
     let tone = audio.tone(22050, 330.0, 50);
     let i = 0;
     while (i < 8) {
-        if (audio.write(st, tone.pcm) != none) { done = -1; i = 8; }
+        if (!(audio.write(st, tone.pcm) is Ok<void>)) { done = -1; i = 8; }
         else { chunks = chunks + 1; bytes = bytes + tone.pcm.length; i = i + 1; };
     };
     audio.drain(st);
@@ -63,5 +63,5 @@ if (b == none) {
     println("wav complete ", le32(d, 40) == bytes && d.length == 44 + bytes);
     println("wav rate ", le32(d, 24), " channels ", le16(d, 22));
     println("wav nonsilent ", nz > 0);
-    println("wav remove ", (fs.remove_file(path) == none));
+    println("wav remove ", (fs.remove_file(path) is Ok<void>));
 };

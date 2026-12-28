@@ -31,7 +31,7 @@ let canvas = img.create(320, 200);
 canvas.fill(color.rgb(255, 255, 255));
 canvas.fill_rect(10, 10, 80, 40, color.rgba(255, 80, 0, 128));
 canvas.line(0, 0, 319, 199, width: 3, color: color.rgb(0, 0, 0));
-println(canvas.save("drawing.png") == none);
+println(canvas.save("drawing.png") is Ok<void>);
 \end{lstlisting}
 
 \paragraph{Compositing.}

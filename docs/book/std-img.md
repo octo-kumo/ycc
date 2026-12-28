@@ -166,7 +166,7 @@ Run in a scratch directory. This writes `swatch.png`.
 import std.img;
 let image = img.create(48, 32)
 image.fill(img.rgb(32, 64, 128))
-if let some(e) = image.save("swatch.png") {
+if let { error: e } = image.save("swatch.png") {
     eprintln(e.message)
 } else {
     println("saved")
@@ -177,7 +177,7 @@ if let some(e) = image.save("swatch.png") {
 saved
 ```
 
-`save` reports an optional error. `img.load(path)` may instead return an image or an error. Inspect the optional nested I/O error to distinguish file access from format problems. For drawing shapes import [std.draw](std-draw.md) directly.
+`save` returns `Result<void, img.Error>`. `img.load(path)` may instead return an image or an error. Inspect the optional nested I/O error to distinguish file access from format problems. For drawing shapes import [std.draw](std-draw.md) directly.
 
 ## Reopen the saved image
 

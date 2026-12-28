@@ -17,6 +17,26 @@ println(offsetof(Header, size))
 
 The record occupies five bytes. The size field begins at byte one, immediately after the tag. There is no padding for alignment. `be` describes big-endian storage, not a new arithmetic operation. Read and write the field as a number.
 
+## Bind a register block
+
+A native x64 program can bind a mapped address without copying, reading or initializing the block. This example uses aligned **ordinary RAM** as a stand-in, not a real device.
+
+```y,native
+type Port = packed { ready: u16, _: u16, data: u32 }
+let storage: [long; 1] = [0; 1]
+let port: MMIO[Port] = mmio(Port, ptr_addr(storage.ptr))
+port.data = 42
+println(port.data, " ", offsetof(Port, data))
+```
+
+```output
+42 4
+```
+
+`mmio(Port, base)` accepts a fixed address or an already mapped virtual base. It does not map pages or keep storage alive. Every field must be a naturally aligned 8-, 16-, 32- or 64-bit integer. Offsets and constant bases are checked statically. Invalid dynamic bases (null, misaligned or wrapping) trap. The compiler cannot verify the mapping itself.
+
+Each scalar read or write makes one volatile access of its declared width, in order. Endian conversion happens in registers. There is no implicit whole-block copy, bit-field access or read-modify-write. Volatile is neither atomic nor a device fence. Use ordinary packed pointers for RAM, and explicit synchronization where the device requires it. `--no-raw`, Web and AArch64 reject MMIO. Editor hover computes size, byte offset, width, byte order, any bit range and a known fixed base without touching the address.
+
 ## Split a byte into fields
 
 ```y,runnable

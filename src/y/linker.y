@@ -1313,15 +1313,20 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     let plab = prog.labels;
     let pbodies = prog.bodies;
     let prefs = prog.refs;
-    pbodies.foreach((e, pb2) => {
-        all += [e];
-        allblob += "";
+    for pb2 in 0..len(plab) {
+        if len(pbodies) > 0 {
+            all += [pbodies[pb2]];
+            allblob += "";
+        } else {
+            all += [[]];
+            allblob += prog.blob[pb2];
+        }
         alltxt += [prog.btext[pb2]];
         all_user += true;
         labels += plab[pb2];
         refs += [prefs[pb2]];
         fno += -1;
-    });
+    };
     // Body-level tree shaking comes first: its output is also the root
     // set for shaking the arch prelude, and the kept prelude's references
     // shake the rodata constants.

@@ -321,10 +321,12 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
     def seen(t: str) -> bool { from_bytes(out).contains(t) };
     if (good) {
         let n = 0;
-        while (!seen("user:/home/user$ ") && n < 600) { pump(100); n += 1; };
+        while (!seen("user:/home/user$ ") && n < 600 * yt.SCALE) { pump(100); n += 1; };
         good = seen("user:/home/user$ ");
-        // the desktop starts after the shell's first prompt: give it time to draw
-        pump(4000);
+        // The desktop starts after the prompt and clears pending input.
+        // Honor the same slow-host allowance as the serial sessions, or
+        // the first key (often F1 to switch to the VT) can be lost.
+        pump(4000 * yt.SCALE);
     };
     let i = 1;
     while (good && i < steps.length) {
@@ -332,7 +334,7 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
         let sp = st.index_of(" ");
         let verb = if (sp < 0) { st } else { st[0:sp] };
         let arg = if (sp < 0) { "" } else { st[sp + 1:] };
-        if (verb == "wait") { pump(yt.num(arg, 1) * 1000); }
+        if (verb == "wait") { pump(yt.num(arg, 1) * 1000 * yt.SCALE); }
         else if (verb == "key") { hmp("sendkey " + arg); }
         else if (verb == "type") {
             let k = 0;
@@ -342,7 +344,7 @@ def display_session(img: str, fsimg: str, steps: [str], dir: str, ok: [bool]) ->
         else if (verb == "click") { hmp("mouse_button 1"); pump(80); hmp("mouse_button 0"); }
         else if (verb == "await") {
             let n = 0;
-            while (!seen(arg) && n < 200) { pump(100); n += 1; };
+            while (!seen(arg) && n < 200 * yt.SCALE) { pump(100); n += 1; };
             if (!seen(arg)) { good = false; };
         }
         else if (verb == "shot") {

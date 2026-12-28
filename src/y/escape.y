@@ -77,7 +77,7 @@ def es_new(mode: long) -> ESt {
 // A type whose values are plain words: nothing to free, nothing to keep.
 def plain(t: Type) -> bool {
     let k = types.unfold(t).k;
-    k == K.tlong || k == K.tbool || k == K.tbyte || k == K.tf32 || k == K.tfloat || k == K.tvoid || k == K.tint
+    k == K.tlong || k == K.tshape || k == K.tbool || k == K.tbyte || k == K.tf32 || k == K.tfloat || k == K.tvoid || k == K.tint
 };
 
 // ── the scope's bindings ─────────────────────────────────────────────────
@@ -434,7 +434,7 @@ def ev_node(es: ESt, node: Node) -> long {
     } else if (k == K.rec || k == K.map) {
         let r = node as RecLit;
         let b = ev_all(ev_list(es, r.vals));
-        evp(es_alloc(es), b)
+        if node.eid in ex_cu.inline_results { evp(0, b) } else { evp(es_alloc(es), b) }
     } else if (k == K.bin) {
         let b = node as Bin;
         let op = b.op;
@@ -463,9 +463,11 @@ def ev_node(es: ESt, node: Node) -> long {
         }
     } else if (k == K.trycatch) {
         let tc = node as TryCatch;
-        es.try_ev += 0;
+        // An expression catch handles the outer Result only. Any nested
+        // propagating try still targets the surrounding block or function.
+        if tc.block { es.try_ev += 0; }
         let b = ev(es, tc.body);
-        let caught = es.try_ev.pop() ?? 0;
+        let caught = tc.block ? (es.try_ev.pop() ?? 0) : evp(evc(b), evc(b));
         if (len(tc.name) > 0) { es_bind(es, tc.name, caught); };
         let h = ev(es, tc.handler);
         b | h
@@ -823,7 +825,19 @@ def ev_call(es: ESt, call: Call) -> long {
         let dot = callee as Dot;
         let ok = types.unfold(facts.checked_type(ex_cu, dot.obj)).k;
         let o = ev(es, dot.obj);
+        if dot.key == "view" && ok in [K.tarr, K.tarrfix, K.tview] {
+            if args[0].k == K.array { ev_list(es, (args[0] as ArrLit).elems); }
+            else if args[0].k == K.arrrep { ev(es, (args[0] as ArrRep).v); }
+            else { ev(es, args[0]); }
+            // The inline Result and all subviews retain the original array.
+            return evp(evs(o), evs(o) | evc(o))
+        }
         let avs = ev_list(es, args);
+        if ok == K.tview {
+            if plain(facts.checked_type(ex_cu, call)) { return ev0() }
+            let refs = evc(o) | ev_all(avs);
+            return evp(refs, refs)
+        }
         let key = dot.key;
         if (ok == K.tstr) {
             if (key == "contains" || key == "count" || key == "index_of" || key == "last_index_of") { es_alloc(es); };
@@ -956,7 +970,7 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
         ev0()
     } else if (plain(facts.checked_type(ex_cu, call))) {
         ev0()
-    } else if (n == "ptr_from" || n == "jmp_at") {
+    } else if (n == "ptr_from" || n == "jmp_at" || n == "mmio") {
         evp(E_GLOB | E_FRESH, E_GLOB | E_FRESH)
     } else if (types.bind_kind(n) == "" && !(n == "trim" || n == "join" || n == "split" || n == "keys"
         || n == "values" || n == "bytes" || n == "from_bytes" || n == "range" || n == "typeof" || n == "#fmt" || n == "mutex"

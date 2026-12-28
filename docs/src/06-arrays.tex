@@ -174,6 +174,27 @@ is an error (\ic{expected [long; 5], got [long]}), while the matching
 \ic{[long; 2]} is fine. Build one with \ic{[v; n]}, which is a fixed array
 of \ty{n} copies of \ic{v} (Section~\ref{sec:expr-grammar}).
 
+\subsection{Array views}
+\ic{xs.view([h, w])} gives a \ic{Result<View[T; 2], ShapeError>} for a
+flat array of \ic{T}. No import is needed. A shape literal or a fixed
+\ic{[long; N]} gives a rank from 1 to 1024. The extents are evaluated
+once in order. They must be nonnegative, except for one inferred \ic{-1}
+when the other extents have nonzero product dividing the element count.
+The complete product must equal the count. The error's \ic{code} is 1 for
+invalid dimensions, 2 for ambiguous inference, 3 for arithmetic overflow
+and 4 for a count mismatch.
+
+In C order the last axis varies fastest. Each index checks its own axis;
+\ic{v[1][2][4]} for shape \ic{[2, 3, 5]} selects element 29. A partial index
+is an aliasing subview, not a row that can be replaced. Length and iteration
+use the outer axis. Reshaping a subview retains its start and count.
+Resizing the backing array through another alias does not change the shape;
+an access past its current end traps. Readonly access stays readonly.
+For two dimensions, \ic{v.at(y, x, pad)} pads an out-of-range sample,
+whereas \ic{v.clamped(y, x)} selects the nearest edge and traps if an
+extent is zero. The inline metadata borrows the backing array. Keep the
+whole Result or the extracted payload, not a borrowed case record.
+
 \subsection{Slices}
 \label{sec:slices}
 

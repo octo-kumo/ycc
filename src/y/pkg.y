@@ -824,10 +824,10 @@ def pk_q(s: str) -> str {
 };
 
 def pk_fetch(d: PkDep, base: str, pin: PkPin) -> PkGit {
-    if ((fs.make_dirs(base) != none)) { pk_die("cannot create '" + base + "'"); };
+    if ((fs.make_dirs(base) is Err<io.Error>)) { pk_die("cannot create '" + base + "'"); };
     // Keep staging on the destination filesystem so publishing is a rename.
     let tmp = base + "/" + d.name + ".tmp." + pk_temp_suffix();
-    if ((fs.make_dir(tmp, 448) != none)) { pk_die("cannot create '" + tmp + "'"); };
+    if ((fs.make_dir(tmp, 448) is Err<io.Error>)) { pk_die("cannot create '" + tmp + "'"); };
     let want = if (pin.commit == "") { d.rev } else { pin.commit };
     let cmd = "git -c core.autocrlf=false clone --quiet -- " + pk_q(d.git) + " " + pk_q(tmp) + " && cd " + pk_q(tmp);
     if (want != "") {
@@ -846,7 +846,7 @@ def pk_fetch(d: PkDep, base: str, pin: PkPin) -> PkGit {
         pk_die("fetching '" + d.name + "' from " + d.git + " failed");
     };
     let dest = base + "/" + d.name + "-" + commit;
-    if ((fs.rename(tmp, dest) != none)) {
+    if ((fs.rename(tmp, dest) is Err<io.Error>)) {
         process.run(process.shell("rm -rf -- " + pk_q(tmp)));
         pk_verify_tree(d.name, dest, tree, true);
     };
@@ -863,8 +863,8 @@ def pk_publish(path: str, data: str) -> bool {
     let file = match fs.create_new(temp) { { value: v } => some(v), { error: _ } => none };
     if (file == none) { return false; };
     let written = (match (fs.write_all(file!, bytes(data))) { { value: _ } => true, { error: _ } => false });
-    let closed = fs.close(file!) == none;
-    if (written && closed && (fs.rename(temp, path) == none)) { return true; };
+    let closed = fs.close(file!) is Ok<void>;
+    if (written && closed && (fs.rename(temp, path) is Ok<void>)) { return true; };
     fs.remove_file(temp);
     false
 };
@@ -892,7 +892,7 @@ def pk_tree_file(state: [byte], path: str) -> bool {
     while (true) {
         let n = fs.read_into(fd, buf, used, len(buf) - used);
         if (n <= 0) {
-            let ok = fs.close(fd) == none && n == 0;
+            let ok = fs.close(fd) is Ok<void> && n == 0;
             if (ok && used > 0) { region { pk_tree_frame(state, "B", buf[:used]); } };
             return ok;
         };
@@ -1043,7 +1043,7 @@ def pk_vendor(dir: str, locked: bool, offline: bool) -> void {
             if (p.dir != vd) {
                 let tmp = vd + ".tmp." + pk_temp_suffix();
                 let pin = p.pin;
-                if ((fs.make_dirs(pk_join(dir, "vendor")) != none) || (fs.make_dir(tmp, 448) != none)) {
+                if ((fs.make_dirs(pk_join(dir, "vendor")) is Err<io.Error>) || (fs.make_dir(tmp, 448) is Err<io.Error>)) {
                     pk_die("vendoring '" + p.name + "' failed");
                 };
                 let copy = "cp -pPR " + pk_q(p.dir + "/.") + " " + pk_q(tmp) + " && rm -rf -- " + pk_q(tmp + "/.git");
@@ -1052,7 +1052,7 @@ def pk_vendor(dir: str, locked: bool, offline: bool) -> void {
                     process.run(process.shell("rm -rf -- " + pk_q(tmp)));
                     pk_die("vendoring '" + p.name + "' failed");
                 };
-                if ((fs.rename(tmp, vd) != none)) {
+                if ((fs.rename(tmp, vd) is Err<io.Error>)) {
                     process.run(process.shell("rm -rf -- " + pk_q(tmp)));
                     pk_verify_tree(p.name, vd, pin.tree, false);
                 };
@@ -1102,15 +1102,34 @@ def pk_hash_text(h: PkHash) -> str {
 // This compiler, as a hash of its own binary: an object another ycc
 // wrote is no hit.
 def pk_self_id() -> str {
-    let exe = hostos.exe_path();
-    if (exe == "") { exe = "/proc/self/exe"; };
-    let t = (match (fs.read_text(exe)) { { value: v } => some(v), { error: _ } => none });
-    if (t == none) { pk_die("cannot read the compiler's own binary (" + exe + ")"); }
+    // Read the running image, not a replacement installed at the same path.
+    // Stream it in aligned blocks instead of allocating a second std pack.
+    let exe = hostos.is_windows() ? hostos.exe_path() : "/proc/self/exe";
+    let file = match fs.open(exe) { { value: v } => some(v), { error: _ } => none };
+    let err = "cannot read the compiler's own binary (" + exe + ")";
+    if file == none { pk_die(err) }
+    let f = file!;
+    let buf = io.buffer(65536);
     let h = pk_hash_new();
-    pk_hash_str(h, unwrap(t));
+    let n = 0;
+    while true {
+        let got = f.read_into(buf, n, len(buf) - n);
+        if got < 0 { pk_die(err) }
+        n += got;
+        if n == len(buf) || got == 0 {
+            // pk_hash_str's little-endian words. The buffer never resizes;
+            // only complete words are loaded through this pointer.
+            let words: *u32 = ptr_from(ptr_addr(&buf[0]));
+            for i in 0..n / 4 { pk_mix(h, *(words + i) as long) }
+            for i in (n / 4) * 4..n { pk_mix(h, buf[i]) }
+            if got == 0 { pk_mix(h, n); break }
+            n = 0;
+        }
+    }
+    f.close();
     pk_hash_text(h)
 };
 
-export { pk_manifest, pk_roots, pk_load, pk_vendor, pk_publish, pk_join, pk_dir_of, pk_clean, pk_mkdir, pk_has, pk_hash_new,
+export { pk_manifest, pk_roots, pk_load, pk_vendor, pk_publish, pk_join, pk_dir_of, pk_clean, pk_mkdir, pk_has, pk_hash_new, pk_mix,
     pk_hash_str, pk_hash_text, pk_self_id, pk_web_keys, pk_web_size, pk_web_items, pk_web_problem,
-    pk_web_get, pk_web_set, pk_web_merge, PkNode };
+    pk_web_get, pk_web_set, pk_web_merge, PkNode, PkHash };

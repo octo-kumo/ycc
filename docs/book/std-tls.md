@@ -27,7 +27,7 @@ def inspect(host: str) -> void {
         { error: e } => eprintln(e.operation, ": ", e.code),
         { value: conn } => {
             println("negotiated: ", conn.alpn)
-            if let some(e) = conn.close() { eprintln(e.code) }
+            if let { error: e } = conn.close() { eprintln(e.code) }
         }
     }
 }

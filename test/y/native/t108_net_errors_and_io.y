@@ -51,7 +51,7 @@ let payload = bytes("x".pad_left(5000, "x"));
 let reply = (if let { value: _v } = (io.write_all(net.writer(server), payload)) { some(_v) } else { none })!;
 let whole = (if let { value: _v } = (io.read_exact(src, reply)) { some(_v) } else { none })!;
 println(len(whole), " ", whole == payload);
-println(net.close(server) == none);
+println(net.close(server) is Ok<void>);
 // Zero at EOF, a distinct truncation for exact reads, and no recycled fd
 // through a borrowed adapter after a local close.
 let ended = src.read(buf, 1, 1);
@@ -59,7 +59,7 @@ let truncated = (if let { error: _e } = (io.read_exact(src, 1)) { some(_e) } els
 println(ended, " ", truncated.code == io.TRUNCATED);
 net.close(client);
 let other = (if let { value: _v } = (net.listen(0)) { some(_v) } else { none })!;
-println(src.read(buf, 0, 8), " ", dst.write(buf, 1, 1), " ", net.close(client) == none);
+println(src.read(buf, 0, 8), " ", dst.write(buf, 1, 1), " ", net.close(client) is Ok<void>);
 println((if let { value: _ } = (net.local_port(other)) { true } else { false }));
 net.close(other);
 net.close(listener);

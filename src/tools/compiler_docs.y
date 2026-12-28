@@ -78,6 +78,7 @@ def ast_note(name: str) -> str {
     else if (name == "Slice") { "Slice expression `arr[lo:hi]`; an omitted endpoint is `Bare`." }
     else if (name == "SliceAssign") { "Slice assignment `arr[lo:hi] = v`." }
     else if (name == "Store") { "Store through a pointer: `*p = v` (after desugaring)." }
+    else if (name == "TryCatch") { "A Result handler for a single expression or a block." }
     else if (name == "TypeDef") { "Alias or record-union declaration. The renamer resolves aliases and usually removes these nodes." }
     else if (name == "While") { "`while (cond) body`." }
     else { "AST node shape." }
@@ -86,6 +87,7 @@ def ast_note(name: str) -> str {
 def field_note(name: str) -> str {
     if (name == "v") { "Value text; how to read it depends on `k`." }
     else if (name == "e") { "The operand expression." }
+    else if (name == "binding") { "True for a single inferred error binding rather than typed catch arms." }
     else if (name == "op") { "Operator spelling as written in the source." }
     else if (name == "l") { "Left operand." }
     else if (name == "r") { "Right operand." }
@@ -159,14 +161,14 @@ def ast_md() -> str {
 def type_note(name: str) -> str {
     if (name == "TPrim") { "A primitive type. Primitive kinds have no fields and are distinguished by `k` (`K.tlong`, `K.tbyte`, `K.tfloat`, `K.tbool`, `K.tstr`, `K.tvoid`, `K.tbigint`, `K.tnone`, `K.tunk`)." }
     else if (name == "TOf") { "A one-child container. `k` says whether it is an array (`K.tarr`), an option (`K.topt`) or another unary type." }
-    else if (name == "TFix") { "A fixed array `[T; n]`." }
+    else if (name == "TFix") { "A fixed array `[T; n]` or a static-rank `View[T; n]`." }
     else if (name == "TMap") { "A map `{key => value}`." }
     else if (name == "TRec") { "A structural record. Fields are exact and ordered by the schema; tuple fields are named `$0`, `$1`, ..." }
     else if (name == "TFunc") { "A function type: argument types and return type." }
     else if (name == "TName") { "A named alias before rename.y expands it." }
     else if (name == "TList") { "A list of types. `k` says whether it is a union (`K.tunion`) or a parameter list (`K.tparams`)." }
     else if (name == "TPat") { "A type pattern used by match arms." }
-    else if (name == "TPtr") { "A pointer to another type." }
+    else if (name == "TPtr") { "An ordinary pointer or an `MMIO` binding to a packed layout." }
     else if (name == "TInt") { "A sized integer (`i8`, `u32`, ...), used behind a pointer or inside a packed record." }
     else if (name == "TPack") { "A packed record or bits record; `bk` is the bit width for a bits record." }
     else if (name == "TRef") { "A recursive alias reference. `to` may point back into the type graph, so walkers decide whether to descend." }
@@ -192,7 +194,8 @@ def type_field_note(name: str) -> str {
     else if (name == "sg") { "True for a signed sized integer." }
     else if (name == "be") { "True for a big-endian sized integer." }
     else if (name == "bk") { "Bit width for a bits record; 0 for a packed record." }
-    else if (name == "n") { "Fixed array length." }
+    else if (name == "n") { "Fixed array length or view rank." }
+    else if (name == "failures") { "Error types escaping through fail or propagating try during Result inference." }
     else if (name == "rets") { "Return statements the checker has seen while inferring." }
     else if (name == "free") { "True when the element/payload is still unknown." }
     else if (name == "self") { "True while a self-call is being inferred." }
@@ -358,7 +361,7 @@ def write(path: str, text: str) -> bool {
 def main(args: [str]) -> long {
     let out = "docs/compiler/generated";
     if (len(args) > 1) { out = args[1]; };
-    if ((fs.make_dirs(out) != none) && !fs.is_dir(out)) {
+    if (!(fs.make_dirs(out) is Ok<void>) && !fs.is_dir(out)) {
         eprint("compiler_docs: cannot make '" + out + "'\n");
         exit(1);
     };

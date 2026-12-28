@@ -57,7 +57,7 @@ def source_read(path: str) -> str? {
         some(res_overlay_text)
     } else if (len(editor_sources) > 0 && source_path(path) in editor_sources) {
         editor_sources[source_path(path)]
-    } else { (match (fs.read_text(path)) { { value: v } => some(v), { error: _ } => none }) }
+    } else { resolution_read(path) }
 };
 // ── native import resolution ───────────────────────────────────────────
 

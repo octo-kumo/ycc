@@ -50,7 +50,7 @@ println(im.pixel(32, 24) == ink)
 ```
 
 - All visual modules share `color.Color = long` packed as **`0xAARRGGBB`** (`color.rgb(r,g,b)` sets `AA=0xFF`, `color.rgba(r,g,b,a)`, `color.blend(src,dst)` source-over, `color.lerp(a,b,t_pct)`).
-- `img.load(path)`, `img.decode(bytes)` → `Result<Image, img.Error>` (PNG/BMP/GIF/JPEG/PNM). Top-left origin, RGBA bytes in `im.px`, packed `Color` in `0xAARRGGBB`. `im.fill(c)`, `im.set_pixel(x,y,c)` return `void`; `im.pixel(x,y)`, `im.copy()`, `im.restore(copy)`, `im.crop(x,y,w,h)`, `im.resize(w,h,smooth: false)`. `im.save(path)` → `img.Error?` (`none` = ok). `im.encode_png()` → `[byte]`. Pass `img.fill` as an `(img.Image, long) -> void` callback.
+- `img.load(path)`, `img.decode(bytes)` → `Result<Image, img.Error>` (PNG/BMP/GIF/JPEG/PNM). Top-left origin, RGBA bytes in `im.px`, packed `Color` in `0xAARRGGBB`. `im.fill(c)`, `im.set_pixel(x,y,c)` return `void`; `im.pixel(x,y)`, `im.copy()`, `im.restore(copy)`, `im.crop(x,y,w,h)`, `im.resize(w,h,smooth: false)`. `im.save(path)` → `Result<void, img.Error>`. `im.encode_png()` → `[byte]`. Pass `img.fill` as an `(img.Image, long) -> void` callback.
 - Directly import `std.draw` to enable image methods. Use `draw.line(im, ...)` or `im.line(x0,y0,x1,y1,ink,width: 2)`, `rect(x,y,w,h,ink)`, `fill_rect`, `circle(cx,cy,r,ink)`, `gradient_v(x,y,w,h,top,bottom)`, `blit(src,x,y)`.
 - `std.gui` has been retired; display `img.Image` bitmaps in a window with `ui.bitmap(im, w, h, version)`.
 
@@ -60,4 +60,4 @@ println(im.pixel(32, 24) == ink)
 
 ## Audio
 
-`audio.load(path)`, `audio.decode(b)` → `Result<Sound, audio.Error>` with rate, channels, interleaved signed 16-bit LE pcm. `audio.create(rate,ch,frames)`, `audio.from_pcm(...)`, `audio.tone(44100,440.0,250)` (Hz and ms). `s.frames()`, `s.sample(frame,channel)`, `s.set_sample(frame,ch,v)` (`void`), `s.resample(rate)`, `s.gain(0.5)`. `audio.save("tone.wav",s)` returns `audio.Error?`. Playback lives in `std.audio`: `audio.open_output(rate,ch,name)` → `Result<Stream, audio.Error>`, `stream.write(pcm)` / `stream.drain()` → `audio.Error?`, `stream.close()`, `audio.available()`.
+`audio.load(path)`, `audio.decode(b)` → `Result<Sound, audio.Error>` with rate, channels, interleaved signed 16-bit LE pcm. `audio.create(rate,ch,frames)`, `audio.from_pcm(...)`, `audio.tone(44100,440.0,250)` (Hz and ms). `s.frames()`, `s.sample(frame,channel)`, `s.set_sample(frame,ch,v)` (`void`), `s.resample(rate)`, `s.gain(0.5)`. `audio.save("tone.wav",s)` returns `Result<void, audio.Error>`. Playback lives in `std.audio`: `audio.open_output(rate,ch,name)` → `Result<Stream, audio.Error>`, `stream.write(pcm)` / `stream.drain()` → `Result<void, audio.Error>`, `stream.close()`, `audio.available()`.

@@ -493,12 +493,12 @@ def handshake(c: Conn, o: Opts, alpn: str) -> bool {
             let insecure = o.insecure != none && o.insecure!;
             if (!insecure) {
                 let now = time_us() / 1000000;
-                let why: x509.Error? = if (o.anchors != none) {
+                let why = if (o.anchors != none) {
                     x509.verify_chain_with(certs, c.host, now, x509.anchors_pem(o.anchors !))
                 } else {
                     x509.verify_chain(certs, c.host, now)
                 };
-                if let some(e) = why { return fail(c, e.message); };
+                if let {error: e} = why { return fail(c, e.message); };
             };
         } else if (m.typ == 15) {
             if (len(certs) == 0 || len(m.body) < 4) { return fail(c, "a CertificateVerify without a certificate"); };
@@ -637,9 +637,9 @@ def post_handshake(c: Conn) -> bool {
 };
 
 /** Send close_notify once, then release the socket even if the alert failed. */
-def (c: Conn) close() -> io.Error? {
-    if (c.socket.handle < 0) { return none; };
+def (c: Conn) close() -> Result<void, io.Error> {
+    if (c.socket.handle < 0) { return; };
     let alert: [byte] = [1, 0];
-    if (!write_sealed(c, 21, alert)) { return c.problem; };
+    if (!write_sealed(c, 21, alert)) { fail c.problem!; };
     c.socket.close()
 };

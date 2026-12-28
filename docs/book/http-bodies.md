@@ -62,26 +62,25 @@ This test peer understands **only these five clients**, one request per connecti
 import std.http;
 import std.io;
 import std.net;
-def reply(peer: net.Socket) -> io.Error? {
+def reply(peer: net.Socket) -> Result<void, io.Error> {
     let src = peer.reader()
     let req = try http.read_head(src, 4096)
     let method = req.head.split(" ")[0]
     let has_label = method in ["POST", "PUT", "PATCH"]
     let size = if has_label { 2 } else { 0 }
     let prefix = req.remainder
-    if prefix.length > size { return some(io.error("label", io.LIMIT)) }
+    if prefix.length > size { fail io.error("label", io.LIMIT) }
     let rest = try src.read_exact(size - prefix.length)
     let body = method + ":" + from_bytes(prefix + rest)
-    try peer.writer().write_all(bytes(http.response(200, body)))
-    none
+    try peer.writer().write_all(bytes(http.response(200, body)));
 }
 let left = 5
 let failed = net.serve(8081, peer => {
-    if let some(e) = reply(peer) { eprintln(e.operation, ": ", e.code) }
+    if let { error: e } = reply(peer) { eprintln(e.operation, ": ", e.code) }
     left -= 1
     left > 0
 }, timeout: 5)
-if let some(e) = failed { eprintln(e.operation, ": ", e.code) }
+if let { error: e } = failed { eprintln(e.operation, ": ", e.code) }
 ```
 
 Read `reply` first. The size check goes **before** the subtraction. After that check the only new operation is turning the complete label into a reply. The outer callback counts connections. It returns false after the fifth. A client that fails after connecting still uses up one turn.
@@ -148,7 +147,7 @@ import std.http;
 match http.delete("http://127.0.0.1:8081/label") {
     { value: res } => {
         println(res.status)
-        if let some(e) = res.discard() { eprintln(e.code) }
+        if let { error: e } = res.discard() { eprintln(e.code) }
     },
     { error: e } => eprintln(e.operation, ": ", e.code)
 }

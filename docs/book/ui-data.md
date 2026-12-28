@@ -173,7 +173,7 @@ let strip = img.create(3, 1)
 strip.set_pixel(0, 0, img.rgb(200, 50, 50))
 strip.set_pixel(1, 0, img.rgb(255, 238, 200))
 strip.set_pixel(2, 0, img.rgb(30, 90, 160))
-if let some(e) = strip.save("strip.png") {
+if let { error: e } = strip.save("strip.png") {
     eprintln(e.message)
     exit(1)
 }

@@ -1,0 +1,10 @@
+Regs: packed, 8 B | status: u16be @ byte 0, 2 B, big-endian | flags: u32 @ byte 4, 4 B, little-endian
+packed, 8 B | status: u16be @ byte 0, 2 B, big-endian
+Bits: bits (little-endian, LSB first), 1 B | go: bit 0 | mode: 3 bits, range 1..3
+bits (little-endian, LSB first), 1 B | mode: 3 bits, range 1..3
+regs: volatile MMIO, 8 B, initial base 0x2000 | status: u16be @ byte 0, 2 B, big-endian | flags: u32 @ byte 4, 4 B, little-endian
+volatile MMIO, 8 B, initial base 0x2000 | flags: u32 @ byte 4, 4 B, little-endian
+bits (little-endian, LSB first), 1 B | mode: 3 bits, range 1..3
+volatile MMIO, 8 B | status: u16be @ byte 0, 2 B, big-endian
+packed, 8 B | status: u16be @ byte 0, 2 B, big-endian
+flags status

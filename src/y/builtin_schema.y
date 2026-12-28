@@ -30,7 +30,7 @@ const BUILTIN_LOWERINGS = [
     "print println eprint eprintln|gen_print(st, node, name)",
     "syscall|gen_syscall(st, node)",
     "len|gen_len(st, node)",
-    "sizeof offsetof|gen_sizeof(st, node, name)",
+    "sizeof offsetof mmio|gen_sizeof(st, node, name)",
     "range|gen_range(st, node)",
     "push|gen_push(st, node)",
     "region$ region$auto heap$|gen_region(st, node, name)",
@@ -78,7 +78,6 @@ const BUILTIN_LOWERINGS = [
     "gpu_map_kernel|gen_gpu_kernel(st, node, \"map\")",
     "gpu_filter_kernel|gen_gpu_kernel(st, node, \"filter\")",
     "gpu_reduce_kernel|gen_gpu_kernel(st, node, \"reduce\")",
-    "gpu_global_id gpu_global_id_y gpu_global_id_z gpu_local_id gpu_local_id_y gpu_group_id gpu_group_id_y gpu_group_size gpu_barrier gpu_shared_f32 gpu_shared_i32 gpu_shared_u32|gen_gpu_host_trap(st)",
 ];
 // Result types independent of arguments; fixed signatures above supply the rest.
 const BUILTIN_RESULTS = [
@@ -90,6 +89,7 @@ const BUILTIN_RESULTS = [
     "set$keys set$zidx set$dead|infer_set_part(st, node, name)",
     "print println eprint eprintln|normtype({ k: K.tvoid })",
     "syscall|normtype({ k: K.tlong })",
+    "mmio|normtype({ k: K.tmmio, to: (node.args[0] as Narrow).typ })",
     "len sizeof offsetof|normtype({ k: K.tlong })",
     "is_some|normtype({ k: K.tbool })",
     "region$ region$auto heap$|normtype({ k: K.tvoid })",
@@ -104,10 +104,6 @@ const BUILTIN_RESULTS = [
     "atomic_add atomic_cas atomic_min atomic_max|arr_elem_of(infer(st, node.args[0]))",
     "sqrtf|normtype({ k: K.tf32 })",
     "gpu_kernel gpu_map_kernel gpu_filter_kernel gpu_reduce_kernel|normtype({ k: K.tstr })",
-    "gpu_global_id gpu_global_id_y gpu_global_id_z gpu_local_id gpu_local_id_y gpu_group_id gpu_group_id_y gpu_group_size|normtype({ k: K.tlong })",
-    "gpu_barrier|normtype({ k: K.tvoid })",
-    "gpu_shared_f32|normtype({ k: K.tarr, of: normtype({ k: K.tf32 }) })",
-    "gpu_shared_i32 gpu_shared_u32|normtype({ k: K.tarr, of: normtype({ k: K.tint, w: 4, sg: name == \"gpu_shared_i32\", be: false }) })",
     "ptr_addr|normtype({ k: K.tlong })",
     "ptr_from|normtype({ k: K.tptr, to: normtype({ k: K.tunk }) })",
     "os_call|type_node({ k: K.tlong })",

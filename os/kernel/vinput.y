@@ -8,6 +8,8 @@ import kernel;
 import virtio from "./virtio.y";
 import input from "./input.y";
 
+type InputEvent = packed { kind: u16, code: u16, value: i32 };
+
 let vi_q: [long; 4] = [0; 4];
 let vi_buf: [long; 4] = [0; 4];
 let vi_n = 0;
@@ -47,10 +49,8 @@ def vinput_poll() -> void {
         let q = vi_q[k];
         let d = virtio.virtio_used_head(q);
         while (d >= 0) {
-            let e = vi_buf[k] + d * 8;
-            let value = virtio.rd32(e + 4);
-            if (value >= 2147483648) { value = value - 4294967296; };
-            input.input_event(virtio.rd16(e), virtio.rd16(e + 2), value);
+            let e: *InputEvent = ptr_from(vi_buf[k] + d * sizeof(InputEvent));
+            input.input_event(e.kind, e.code, e.value);
             virtio.virtio_submit(q, d);
             d = virtio.virtio_used_head(q);
         };

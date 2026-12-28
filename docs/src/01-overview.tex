@@ -59,7 +59,20 @@ matching commit and tree digest in \ic{y.lock} for each Git dependency.
 \ic{--offline} requires verified sources in a local checkout cache or
 \ic{vendor/} and disables fetching. Both options leave the lockfile untouched.
 \ic{ycc build --build-plan} prints the compiler identity, target, define names,
-resolved source and interface inputs, and object-cache decisions.
+resolved source and interface inputs, and cache decisions.
+With bundled std, normal Linux and Windows builds reuse executable images
+and can relink unchanged entry code after a dependency body edit.
+A \ic{resolve hit} reuses resolved imports after checking source and embed
+contents and previously missing candidates, including target overlays.
+Units with meta blocks still run their generators on every build because
+they can observe inputs outside the import graph. Cached builds replay
+warnings. Use \ic{--no-cache} to bypass cache reads and writes, or
+\ic{ycc clean [DIR]} to clear project caches without removing executables.
+Standalone compilation and \ic{ycc run} share a per-user image cache under
+\ic{\$XDG\_CACHE\_HOME/ycc/images} (default \ic{\$HOME/.cache/ycc/images}).
+Inspect it with \ic{ycc cache stats} or clear it with \ic{ycc cache prune}.
+Source std, obfuscation, timing, packing and non-executable outputs bypass
+image reuse.
 
 \ic{--optimize=speed} (the default) and \ic{--optimize=size} select mutually
 exclusive goals; there are no numeric optimization levels. Optimizations that

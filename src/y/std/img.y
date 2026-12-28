@@ -1558,23 +1558,22 @@ def load(path: str) -> Result<Image, Error> {
 
 /** Writes `im` to `path` as PNG, BMP or PPM by the extension (".png", ".bmp",
 ".ppm"); returns an error for another extension or a failed write. */
-def save(path: str, im: Image) -> Error? {
+def save(path: str, im: Image) -> Result<void, Error> {
     let p = path.lower();
     let encoded: [byte]? = if (p.ends_with(".png")) { some(im.encode_png()) }
     else if (p.ends_with(".bmp")) { some(im.encode_bmp()) }
     else if (p.ends_with(".ppm")) { some(im.encode_ppm()) }
     else { none };
-    if (encoded == none) { return some({ message: "unsupported image format for " + path }); };
-    match fs.write(path, encoded!) {
-        { value: _ } => none,
-        { error: e } => some({ message: "failed to write image: " + e.operation, io: some(e) }),
+    if (encoded == none) { fail { message: "unsupported image format for " + path }; };
+    if let {error: e} = fs.write(path, encoded!) {
+        fail { message: "failed to write image: " + e.operation, io: some(e) };
     }
 };
 
 // ── operations ──────────────────────────────────────────────────────────
 
 /** Write a PNG, BMP or PPM according to the extension. */
-def (im: Image) save(path: str) -> Error? { save(path, im) };
+def (im: Image) save(path: str) -> Result<void, Error> { save(path, im) };
 
 /** The `w` by `h` window of `im` whose top left is (`x`, `y`); parts outside
 `im` are transparent. */

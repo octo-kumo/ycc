@@ -12,7 +12,7 @@ Begin with an empty file. Ask the system to fail if the name is already taken.
 import std.fs;
 match fs.create_new("note.txt") {
     { value: file } => {
-        if let some(e) = file.close() {
+        if let { error: e } = file.close() {
             eprintln(e.operation, ": ", e.code)
         } else {
             println("created")
@@ -284,7 +284,7 @@ match fs.create_new("part.bin") {
         } else {
             println(count)
         }
-        if let some(e) = file.close() { eprintln(e.code) }
+        if let { error: e } = file.close() { eprintln(e.code) }
     },
     { error: e } => eprintln(e.code)
 }

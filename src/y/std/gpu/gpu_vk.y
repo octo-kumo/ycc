@@ -502,7 +502,7 @@ def upload_bytes(b: VkBuf, src: [byte]) -> void {
 }
 
 def read_bytes(d: VkDev, b: VkBuf) -> Result<[byte], ty.Error> {
-    if let some(e) = drain(d) { return { error: e }; };
+    try drain(d);
     let out: [byte] = [];
     for i in 0..b.byte_len {
         let q: *byte = ptr_from(b.mapped + i);
@@ -519,7 +519,7 @@ def cmd_copy(cmd: long, src: VkBuf, dst: VkBuf, nbytes: long) -> void {
 }
 
 def free_buf(d: VkDev, b: VkBuf) -> void {
-    if b.handle == 0 || drain(d) != none { return; };
+    if b.handle == 0 || drain(d) is Err<ty.Error> { return; };
     let _ = dl.call2(f_UnmapMem, d.dev, b.mem);
     let _ = dl.call3(f_DestroyBuf, d.dev, b.handle, 0);
     let _ = dl.call3(f_FreeMem, d.dev, b.mem, 0);
@@ -649,12 +649,12 @@ def begin_batch(d: VkDev) -> Result<long, ty.Error> {
     { value: cmd }
 }
 
-def cmd_dispatch(d: VkDev, cmd: long, p: VkPipe, gx: long, gy: long, gz: long, bufs: [long], sets: [long], pc_data: [byte]) -> ty.Error? {
+def cmd_dispatch(d: VkDev, cmd: long, p: VkPipe, gx: long, gy: long, gz: long, bufs: [long], sets: [long], pc_data: [byte]) -> Result<void, ty.Error> {
     if gx > d.max_x || gy > d.max_y || gz > d.max_z {
-        return some(ty.err(-8, "Vulkan dispatch exceeds workgroup count limit"));
+        fail ty.err(-8, "Vulkan dispatch exceeds workgroup count limit");
     };
     if len(bufs) != p.n_bufs || len(pc_data) != p.pc_bytes {
-        return some(ty.err(-9, "Vulkan pipeline argument layout mismatch"));
+        fail ty.err(-9, "Vulkan pipeline argument layout mismatch");
     };
     // Allocate descriptor set.
     let s = scratch();
@@ -666,7 +666,7 @@ def cmd_dispatch(d: VkDev, cmd: long, p: VkPipe, gx: long, gy: long, gz: long, b
     w64(s, 32, s + 48);
     let r = dl.call3(f_AllocDescSets, d.dev, s, s + 64) & 0xffffffff;
     // Resetting the shared pool invalidates other recording and pending batches.
-    if r != 0 { return some(ty.err(r, "vkAllocateDescriptorSets failed")); };
+    if r != 0 { fail ty.err(r, "vkAllocateDescriptorSets failed"); };
     let dset = r64(s, 64);
     sets += dset;
 
@@ -706,7 +706,6 @@ def cmd_dispatch(d: VkDev, cmd: long, p: VkPipe, gx: long, gy: long, gz: long, b
         let _ = dl.call(f_CmdPushConst, &A[0], 6);
     };
     let _ = dl.call4(f_CmdDispatch, cmd, gx, gy, gz);
-    none
 }
 
 def cmd_barrier(cmd: long) -> void {
@@ -765,14 +764,13 @@ def retire(d: VkDev, f: VkFence) -> void {
     };
 }
 
-def fence_wait(d: VkDev, f: VkFence) -> ty.Error? {
-    if f.handle == 0 { return none; };
+def fence_wait(d: VkDev, f: VkFence) -> Result<void, ty.Error> {
+    if f.handle == 0 { return; };
     let fp: [long; 1] = [f.handle];
     A[0] = d.dev; A[1] = 1; A[2] = ptr_addr(&fp[0]); A[3] = 1; A[4] = -1;
     let r = dl.call(f_WaitFences, &A[0], 5) & 0xffffffff;
-    if r != 0 { return some(ty.err(r, "vkWaitForFences failed")); };
+    if r != 0 { fail ty.err(r, "vkWaitForFences failed"); };
     retire(d, f);
-    none
 }
 
 def fence_poll(d: VkDev, f: VkFence) -> bool {
@@ -782,9 +780,8 @@ def fence_poll(d: VkDev, f: VkFence) -> bool {
     true
 }
 
-def drain(d: VkDev) -> ty.Error? {
+def drain(d: VkDev) -> Result<void, ty.Error> {
     while len(d.pending) > 0 {
-        if let some(e) = fence_wait(d, d.pending[len(d.pending) - 1]) { return some(e); };
+        try fence_wait(d, d.pending[len(d.pending) - 1]);
     };
-    none
 }

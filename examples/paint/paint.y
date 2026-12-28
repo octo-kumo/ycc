@@ -437,7 +437,7 @@ def verify_png(path: str, verbose: bool) -> long {
 // ------------------------------------------------------------- edit actions ----
 
 def save_with_message(canvas: img.Image) -> void {
-    if (canvas.save(OUT_PATH) == none) {
+    if (canvas.save(OUT_PATH) is Ok<void>) {
         MSG = "saved PNG: " + OUT_PATH;
         ui.set_title("Y Paint - " + OUT_PATH);
     } else {
@@ -689,7 +689,7 @@ def run_demo(path: str) -> long {
     OUT_PATH = path;
     let canvas = img.create(CV_W, CV_H);
     paint_scene(canvas);
-    let ok = canvas.save(path) == none;
+    let ok = canvas.save(path) is Ok<void>;
     if (ok) {
         println("paint: demo scene " + CV_W as str + "x" + CV_H as str + " saved to " + path);
     } else {
@@ -711,7 +711,7 @@ def run_check(out_path: str) -> long {
     if ui.frame() { draw_ui(canvas); }
     if ui.frame() { draw_ui(canvas); }
     println("paint check: window backend " + ui.backend());
-    let ok = canvas.save(out_path) == none;
+    let ok = canvas.save(out_path) is Ok<void>;
     ck("demo PNG saved from a std.ui window", ok);
     if (ok) { CHECK_FAILS += verify_png(out_path, true); };
 

@@ -1,4 +1,6 @@
-// expect-error: gpu_global_id takes no arguments
-// expect-error: gpu_barrier takes no arguments
-let _ = gpu_global_id(1);
-gpu_barrier(2);
+// expect-error: global_x takes no arguments
+// expect-error: barrier takes no arguments
+def k(work: WorkItem) compute -> void {
+    let _ = work.global_x(1)
+    work.barrier(2)
+}

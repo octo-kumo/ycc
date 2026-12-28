@@ -82,7 +82,7 @@ while (k < files.length) {
     };
     k = k + 1;
 };
-println(img.save("_img_x.png", img.create(1, 1)) == none, " ", img.save("_img_x.bmp", img.create(1, 1)) == none, " ", img.save("_img_x.ppm", img.create(2, 1)) == none, " ", img.save("_img_x.jpg", img.create(1, 1)) == none);
+println(img.save("_img_x.png", img.create(1, 1)) is Ok<void>, " ", img.save("_img_x.bmp", img.create(1, 1)) is Ok<void>, " ", img.save("_img_x.ppm", img.create(2, 1)) is Ok<void>, " ", img.save("_img_x.jpg", img.create(1, 1)) is Ok<void>);
 let lw = [(if let { value: _v } = (img.load("_img_x.png")) { some(_v) } else { none })!.w, (if let { value: _v } = (img.load("_img_x.bmp")) { some(_v) } else { none })!.w, (if let { value: _v } = (img.load("_img_x.ppm")) { some(_v) } else { none })!.w];
 fs.remove_file("_img_x.png");
 fs.remove_file("_img_x.bmp");

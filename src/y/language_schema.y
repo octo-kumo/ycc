@@ -1,6 +1,6 @@
 // Shared compiler/editor vocabulary. Contextual words remain identifier tokens.
 const RESERVED_WORDS = ["let", "const", "def", "ndef", "if", "else", "while", "for", "foreach", "in", "return", "true", "false", "break", "continue", "defer", "try"];
-const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "deterministic", "noalloc", "pure", "compute", "total", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert", "new", "catch"];
+const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "deterministic", "noalloc", "pure", "compute", "total", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert", "new", "catch", "fail"];
 const PROMISE_WORDS = ["deterministic", "noalloc", "pure", "compute", "total"];
 
 type StringMethodSpec = { names: str, fn: str, params: [str], required: long, result: str, default: str, last: bool };
@@ -28,7 +28,7 @@ const STRING_METHODS: [StringMethodSpec] = [
     { names: "ord", fn: "ord", params: [], required: 0, result: "long", default: "", last: false },
     { names: "byte_at", fn: "byte_at", params: ["long"], required: 1, result: "long", default: "", last: false },
 ];
-const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", "len", "sizeof", "offsetof", "push", "some", "is_some", "unwrap",
+const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", "len", "sizeof", "offsetof", "mmio", "push", "some", "is_some", "unwrap",
     "opt$test", "opt$val", "region$", "region$auto", "heap$", "str$hold", "str$keep", "str$dup", "str$app", "str$appb", "str$free", "values",
     "map$keys", "map$vals", "map$boxes", "map$zidx", "map$dead", "map$live", "map$setlive", "map$find", "map$note", "map$del", "map$reindex",
     "set$keys", "set$zidx", "set$dead", "set$live", "set$setlive", "set$find", "set$note", "set$del", "set$reindex",
@@ -40,10 +40,6 @@ const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", 
     "mutex", "sem", "lock", "try_lock", "post", "wait", "wait_for", "exit", "argv", "range", "typeof", "bytes",
     "from_bytes", "ptr_addr", "ptr_from", "os_call", "jmp_at", "self", "none", "#fmt", "#put", "#type_of",
     "atomic_add", "atomic_cas", "atomic_min", "atomic_max", "sqrtf",
-    "gpu_kernel", "gpu_map_kernel", "gpu_filter_kernel", "gpu_reduce_kernel",
-    "gpu_global_id", "gpu_global_id_y", "gpu_global_id_z",
-    "gpu_local_id", "gpu_local_id_y", "gpu_group_id", "gpu_group_id_y",
-    "gpu_group_size", "gpu_barrier",
-    "gpu_shared_f32", "gpu_shared_i32", "gpu_shared_u32"];
+    "gpu_kernel", "gpu_map_kernel", "gpu_filter_kernel", "gpu_reduce_kernel"];
 
 export { INTRINSICS, RESERVED_WORDS, CONTEXTUAL_WORDS, PROMISE_WORDS, STRING_METHODS, StringMethodSpec };

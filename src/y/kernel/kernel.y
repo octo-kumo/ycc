@@ -154,68 +154,27 @@ def getc() -> long {
 // (the direct map's base, see kmem.y)
 const DIRECT_BASE = -131391639519232;
 
-// ALIGNMENT RULE: the low bits of an address come out with `& 7`, never with
-// `% 8`.  A direct-map address (0xFFFF8880...) is NEGATIVE as a signed long
-// and Y's `%` truncates toward zero, so `addr % 8` is -4 where the offset is
-// +4 -- which is a *negative shift count*, the runtime's own trap, and it is
-// how the TSS's RSP0 field announced this one.
-//
-// The aligned 8-byte word at PHYSICAL `addr`, which is the one operation
-// pointer arithmetic gives us: `*(p + k)` addresses p + 8k, so `addr` has to
-// be 8-byte aligned.  Everything else is built on top of it, and the mask is
-// spelled out rather than written as 2^52-1 because a 64-bit literal is what
-// the encoder can emit (an ALU immediate is 32 bits).
-def peek_word(addr: long) -> long {
-    kmem.peek_word(addr)
-};
+// Physical RAM through the direct map. The word aliases are kept for
+// kernel programs using the original interface.
+def peek_word(addr: long) -> long { kmem.peek64(addr) }
+def poke_word(addr: long, v: long) -> void { kmem.poke64(addr, v); }
+def peek8(addr: long) -> long { kmem.peek8(addr) }
+def peek32(addr: long) -> long { kmem.peek32(addr) }
+def peek64(addr: long) -> long { kmem.peek64(addr) }
+def poke8(addr: long, v: long) -> void { kmem.poke8(addr, v); }
+def poke32(addr: long, v: long) -> void { kmem.poke32(addr, v); }
+def poke64(addr: long, v: long) -> void { kmem.poke64(addr, v); }
 
-def poke_word(addr: long, v: long) -> void {
-    kmem.poke_word(addr, v);
-};
-
-// The 32-bit field at `addr`, zero-extended.  The Multiboot memory map's
-// u64 fields sit at offset 4 of a 24-byte entry -- 4-aligned, not 8 -- so
-// this is the primitive, and the 64-bit read below is two of them.
-def peek32(addr: long) -> long {
-    kmem.peek32(addr)
-};
-
-def poke32(addr: long, v: long) -> void {
-    kmem.poke32(addr, v);
-};
-
-// ── the same reads and writes at a VIRTUAL address ──────────────────────
-// peek*/poke* above take physical addresses because that is what page tables,
-// hardware structures and another process's pages are addressed by.  These
-// take an address in the CURRENT address space: the kernel's own image (which
-// is identity-mapped in the first 2 MB) and, while running on a task's CR3,
-// that task's memory.  A syscall that copies to or from a user buffer uses
-// these, after checking the range is the user's.
-def peek_va64(addr: long) -> long {
-    kmem.peek_va64(addr)
-};
-
-def poke_va64(addr: long, v: long) -> void {
-    kmem.poke_va64(addr, v);
-};
-
-// The 64-bit word at physical `addr`, any 4-byte alignment.
-def peek64(addr: long) -> long {
-    kmem.peek64(addr)
-};
-
-def poke64(addr: long, v: long) -> void {
-    kmem.poke64(addr, v);
-};
-
-// A byte, any alignment.
-def peek8(addr: long) -> long {
-    kmem.peek8(addr)
-};
-
-def poke8(addr: long, v: long) -> void {
-    kmem.poke8(addr, v);
-};
+// Virtual addresses in the current space. Check a user range before
+// copying to or from it. These are normal memory accesses, not MMIO.
+def peek_va8(addr: long) -> long { kmem.peek_va8(addr) }
+def peek_va16(addr: long) -> long { kmem.peek_va16(addr) }
+def peek_va32(addr: long) -> long { kmem.peek_va32(addr) }
+def peek_va64(addr: long) -> long { kmem.peek_va64(addr) }
+def poke_va8(addr: long, v: long) -> void { kmem.poke_va8(addr, v); }
+def poke_va16(addr: long, v: long) -> void { kmem.poke_va16(addr, v); }
+def poke_va32(addr: long, v: long) -> void { kmem.poke_va32(addr, v); }
+def poke_va64(addr: long, v: long) -> void { kmem.poke_va64(addr, v); }
 
 // ── physical memory ─────────────────────────────────────────────────────
 ndef y_mb_info_get() -> long = "y_mb_info_get";
@@ -948,23 +907,6 @@ def user_ok(addr: long, len: long) -> bool {
     addr > 0 && len >= 0 && addr < USER_LIMIT && addr + len <= USER_LIMIT
 };
 
-def peek_va8(addr: long) -> long {
-    kmem.peek_va8(addr)
-};
-
-// The 32- and 8-bit writers of the virtual family.  peek_va64/poke_va64 move
-// in whole 8-byte words -- `*(p + k)` addresses p + 8k -- so a field that is
-// not 8-byte aligned needs one of these: the TSS's RSP0 is at offset 4, and
-// writing it with poke_va64 put it at offset 0, left RSP0 zero, and made the
-// first ring-3 fault a #SS (#DF, then a triple fault).
-def poke_va32(addr: long, v: long) -> void {
-    kmem.poke_va32(addr, v);
-};
-
-def poke_va8(addr: long, v: long) -> void {
-    kmem.poke_va8(addr, v);
-};
-
 // write(fd, buf, len): there are no file descriptors yet, so 1 and 2 are the
 // serial console -- what the kernel suite's transcripts read.  The buffer is
 // a user address, so every byte goes through the validation above.
@@ -1687,54 +1629,112 @@ def sys_getdents64(fdno: long, buf: long, len: long) -> long {
     w
 };
 
-// Load the ELF in `ino` into the address space `dir`, PHYSICALLY, and return its
-// entry (or 0).  Every destination is reached with page_alloc + vm_map and written
-// through vm_translate, so no virtual address in the new space is ever needed.
+// ET_EXEC images emitted by Y. These are ordinary RAM layouts; the signed
+// address/size fields reject high-bit values before arithmetic. In particular
+// e_phnum and e_phentsize are *16* bits, even in images with debug sections.
+type ElfHeader = packed {
+    magic: u32, width: u8, order: u8, ident_version: u8, _: [byte; 9],
+    kind: u16, machine: u16, version: u32, entry: long, phoff: long,
+    shoff: long, flags: u32, ehsize: u16, phsize: u16, phnum: u16, shsize: u16, shnum: u16, shstr: u16
+};
+type ElfProgram = packed {
+    kind: u32, flags: u32, offset: long, vaddr: long, paddr: long,
+    filesz: long, memsz: long, align: long
+};
+enum ImageError { Header, Format, Table, Segment, Entry, Memory }
+
+// Called only after checking the complete table fits.
+def image_program(phys: long, h: *ElfHeader, index: long) -> *ElfProgram {
+    let p: *ElfProgram = ptr_from(DIRECT_BASE + phys + h.phoff + index * sizeof(ElfProgram));
+    p
+};
+
+// Validate the whole file before installing the first page. Accept static
+// x64 LOADs in ascending, disjoint pages below the start of the user break.
+def image_header(phys: long, size: long) -> Result<*ElfHeader, ImageError> {
+    if phys <= 0 || size < sizeof(ElfHeader) || phys > phys_limit - size { fail ImageError.Header }
+    let h: *ElfHeader = ptr_from(DIRECT_BASE + phys);
+    if h.magic != 0x464C457F || h.width != 2 || h.order != 1 || h.ident_version != 1 ||
+        h.kind != 2 || h.machine != 62 || h.version != 1 || h.ehsize != sizeof(ElfHeader) { fail ImageError.Format }
+    if h.phsize != sizeof(ElfProgram) || h.phoff < sizeof(ElfHeader) || h.phoff > size ||
+        h.phnum == 0 || h.phnum > (size - h.phoff) / sizeof(ElfProgram) { fail ImageError.Table }
+    let next = 0x400000;
+    let executable = false;
+    for i in 0..h.phnum {
+        let p = image_program(phys, h, i);
+        if p.kind == 2 || p.kind == 3 { fail ImageError.Format }
+        if p.kind != 1 { continue }
+        if p.offset < 0 || p.offset > size || p.filesz < 0 || p.filesz > size - p.offset ||
+            p.memsz < p.filesz || p.vaddr < next || p.vaddr >= 0x4000000 || p.memsz > 0x4000000 - p.vaddr { fail ImageError.Segment }
+        if p.align < 0 || (p.align > 1 && ((p.align & (p.align - 1)) != 0 ||
+            (p.vaddr - p.offset) % p.align != 0)) { fail ImageError.Segment }
+        next = (p.vaddr + p.memsz + 4095) & -4096;
+        if (p.flags & 1) != 0 && h.entry >= p.vaddr && h.entry < p.vaddr + p.filesz { executable = true }
+    }
+    if !executable { fail ImageError.Entry }
+    h
+};
+
+// The initrd loader and exec both use the same physical copy, without
+// switching CR3. Each fresh page is zeroed, including the BSS tail.
+def image_map(dir: long, phys: long, size: long) -> Result<long, ImageError> {
+    let h = try image_header(phys, size);
+    for i in 0..h.phnum {
+        let p = image_program(phys, h, i);
+        if p.kind != 1 || p.memsz == 0 { continue }
+        let va = p.vaddr & -4096;
+        while va < p.vaddr + p.memsz {
+            let page = page_alloc();
+            if page == 0 { fail ImageError.Memory }
+            if !vm_map(dir, va, page, PTE_U | PTE_W) { page_free(page); fail ImageError.Memory }
+            let start = max(va, p.vaddr);
+            let stop = min(va + 4096, p.vaddr + p.filesz);
+            if start < stop {
+                kmem.kcopy(DIRECT_BASE + page + (start - va), DIRECT_BASE + phys + p.offset + (start - p.vaddr), stop - start);
+            }
+            va += 4096;
+        }
+    }
+    h.entry
+};
+
 def kexec_load(dir: long, ino: long) -> long {
     let size = yfs.yfs_size(ino);
-    if (size <= 0) { return 0; };
-    let nb = (size + 4095) / 4096;
-    // the file, read once into a contiguous run that goes back when it is loaded
-    let buf = pages_alloc(nb * 4096);
-    if (buf == 0) { return 0; };
-    if (yfs.yfs_read(ino, 0, DIRECT_BASE + buf, size) != size) { return 0; };
-    if (peek32(buf) != 1179403647) { return 0; };
-    let phoff = peek64(buf + 32);
-    let phentsize = peek32(buf + 54);
-    let phnum = peek32(buf + 56);
-    let p = 0;
-    while (p < phnum) {
-        let ph = buf + phoff + p * phentsize;
-        if (peek32(ph) == 1) {
-            let off = peek64(ph + 8);
-            let vaddr = peek64(ph + 16);
-            let filesz = peek64(ph + 32);
-            let memsz = peek64(ph + 40);
-            let va = vaddr & (0 - 4096);
-            let end = vaddr + memsz;
-            while (va < end) {
-                let phys = page_alloc();
-                if (phys == 0) { return 0; };
-                if (!vm_map(dir, va, phys, PTE_U | PTE_W)) { return 0; };
-                va = va + 4096;
-            };
-            // page by page: the destination is contiguous only within a page
-            let c = 0;
-            while (c < filesz) {
-                let d = vm_translate(dir, (vaddr + c) & (0 - 4096));
-                let po = (vaddr + c) & 4095;
-                let n = 4096 - po;
-                if (n > filesz - c) { n = filesz - c; };
-                kmem.kcopy(DIRECT_BASE + d + po, DIRECT_BASE + buf + off + c, n);
-                c = c + n;
-            };
-        };
-        p = p + 1;
-    };
-    let entry = peek64(buf + 24);
-    let fi = 0;
-    while (fi < nb) { page_free(buf + fi * 4096); fi = fi + 1; };
-    entry
+    if size < sizeof(ElfHeader) || size > phys_limit { return 0 }
+    let pages = (size + 4095) / 4096;
+    let buf = pages_alloc(pages * 4096);
+    if buf == 0 { return 0 }
+    defer { for i in 0..pages { page_free(buf + i * 4096) } }
+    if yfs.yfs_read(ino, 0, DIRECT_BASE + buf, size) != size { return 0 }
+    try image_map(dir, buf, size) catch _ => 0
+};
+
+// [argc][argv...][NULL][envp...][NULL][strings...] in an installed stack
+// or, before switching address spaces, through its direct-map alias.
+def exec_stack(base: long, size: long, args: [str], env: [str], bias: long = 0) -> long {
+    let slots = 8 * (args.length + env.length + 3);
+    let bytes = slots + 16;
+    for arg in args { bytes += arg.length + 1 }
+    for arg in env { bytes += arg.length + 1 }
+    if bytes > size { return 0 }
+    let sp = (base + size - bytes) & -8;
+    let at = sp + slots;
+    let slot = sp + 8;
+    poke_va64(sp + bias, args.length);
+    for i in 0..(args.length + env.length + 2) {
+        if i == args.length || i == args.length + env.length + 1 {
+            poke_va64(slot + bias, 0);
+        } else {
+            let s = i < args.length ? args[i] : env[i - args.length - 1];
+            poke_va64(slot + bias, at);
+            for j in 0..s.length { poke_va8(at + bias + j, byte_at(s, j)) }
+            at += s.length;
+            poke_va8(at + bias, 0);
+            at++;
+        }
+        slot += 8;
+    }
+    sp
 };
 
 // execve(path): replace the CALLER with the program in that file.  A fresh address
@@ -1746,69 +1746,32 @@ def sys_execve(pathp: long, argvp: long) -> long {
     let path = user_path(pathp);
     let ino = yfs.yfs_lookup_path(path);
     if (ino < 0) { return 0 - 2; };
+    let args: [str] = [];
+    if argvp != 0 {
+        for i in 0..17 {
+            let up = peek_va64(argvp + i * 8);
+            if up == 0 { break }
+            args += user_path(up);
+        }
+    }
+    if !args.length { args += path }
+    let fr = y_cur_task_rsp_get();
+    if fr == 0 { return E_FAULT }
     let dir = vm_new_dir();
-    if (dir == 0) { return E_FAULT; };
+    if dir == 0 { return E_FAULT }
     let entry = kexec_load(dir, ino);
-    if (entry == 0) { return E_FAULT; };
+    if entry == 0 { vm_free_dir(dir); return E_FAULT }
     let spage = page_alloc();
-    if (spage == 0) { return E_FAULT; };
-    if (!vm_map(dir, EXEC_STACK, spage, PTE_U | PTE_W)) { return E_FAULT; };
-    // The strings go at the top of the stack, then the pointer array, then argc --
-    // the shape elf_setup_stack builds and the runtime reads: argv() walks from the
-    // argc slot up.  argvp == 0 means argv[0] is the path itself.
-    // A faithful port of elf_stack (os/kernel/elfload.y), which is the layout the
-    // runtime's argv() reads: the string BYTES come from byte_at -- indexing a Y str
-    // yields its length-prefixed value, not a character -- then sp is aligned to 8,
-    // then argv[argc] and envp are written as NULLs, then the pointers downward, then
-    // argc.  Writing it any other way leaves the letters behind.
-    let top = 4096 - 16;
-    let ptrs: [long] = [];
-    let argc = 0;
-    let i = 0;
-    while (i < 17) {
-        let arg = "";
-        if (i == 0 && (argvp == 0 || peek_va64(argvp) == 0)) {
-            if (i == 0) { arg = path; };
-        };
-        if (i > 0 || !(argvp == 0 || peek_va64(argvp) == 0)) {
-            if (argvp == 0 || peek_va64(argvp) == 0) { i = 17; } else {
-                let up = peek_va64(argvp + i * 8);
-                if (up == 0) { i = 17; } else { arg = user_path(up); };
-            };
-        };
-        if (i < 17) {
-            let nl = len(arg);
-            top = top - nl - 1;
-            let c = 0;
-            while (c < nl) { poke8(spage + top + c, byte_at(arg, c)); c = c + 1; };
-            poke8(spage + top + nl, 0);
-            ptrs += EXEC_STACK + top;
-            argc = argc + 1;
-        };
-        i = i + 1;
-    };
-    top = top - (top % 8);
-    top = top - 8;
-    poke64(spage + top, 0);
-    top = top - 8;
-    poke64(spage + top, 0);
-    let k = argc - 1;
-    while (k >= 0) {
-        top = top - 8;
-        poke64(spage + top, ptrs[k]);
-        k = k - 1;
-    };
-    top = top - 8;
-    poke64(spage + top, argc);
-    let sp = top;
+    if spage == 0 { vm_free_dir(dir); return E_FAULT }
+    if !vm_map(dir, EXEC_STACK, spage, PTE_U | PTE_W) { page_free(spage); vm_free_dir(dir); return E_FAULT }
+    let sp = exec_stack(EXEC_STACK, 4096, args, [], DIRECT_BASE + spage - EXEC_STACK);
+    if sp == 0 { vm_free_dir(dir); return E_FAULT }
     let old = tasks[cur_task].cr3;
     vm_switch(dir);
     tasks[cur_task].cr3 = dir;
     if (old != dir && !dir_in_use(old, cur_task)) { vm_free_dir(old); };
-    let fr = y_cur_task_rsp_get();
-    if (fr == 0) { return E_FAULT; };
     poke_va64(fr + 120, entry);
-    poke_va64(fr + 144, EXEC_STACK + sp);
+    poke_va64(fr + 144, sp);
     poke_va64(fr + 48, 0);
     if (tasks[cur_task].fx != 0) {
         fpu_reset(tasks[cur_task].fx);

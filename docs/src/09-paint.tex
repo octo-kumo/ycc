@@ -16,8 +16,8 @@ def stroke(im: img.Image, x0: long, y0: long, x1: long, y1: long) -> void {
 
 For a drag preview, save the pixels under the shape with
 \ic{snapshot.restore(im, x, y, w, h)}. Restore them before drawing the
-next preview. Save the picture with \ic{im.save(path)} (returns \ic{img.Error?},
-\ic{none} on success).
+next preview. Save the picture with \ic{im.save(path)} (returns \ic{Result<void, img.Error>},
+\ic{Ok<void>} on success).
 
 Build with \ic{./ycc build --no-raw examples/paint}. Run
 \ic{examples/paint/build/paint --check} for a headless input replay and

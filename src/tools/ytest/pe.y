@@ -317,7 +317,7 @@ def vm_run(vm: Vm, d: str, script: str, args: str) -> yt.Res {
 };
 
 // Copy the tree `from` into `to` (files only; names as they are).
-def copy_tree(from: str, to: str) -> io.Error? {
+def copy_tree(from: str, to: str) -> Result<void, io.Error> {
     try fs.make_dirs(to);
     let names = try fs.list_dir(from);
     foreach (n in names) {
@@ -325,7 +325,6 @@ def copy_tree(from: str, to: str) -> io.Error? {
         if (fs.is_dir(p, false)) { try self(p, to + "/" + n); }
         else { try fs.copy(p, to + "/" + n); };
     };
-    none
 };
 
 // What a fixture's file asks for beside it: its `// flags:` and `// scratch`.

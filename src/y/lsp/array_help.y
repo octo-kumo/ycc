@@ -50,7 +50,17 @@ def element_of(t: Type) -> Type? {
 /** The members of an array type, with its own element type in each signature. */
 def array_members(t: Type) -> [ArrayHelp] {
     let out: [ArrayHelp] = [];
+    if t.k == K.tview {
+        let v = t as TFix;
+        let elem = tstr(v.of);
+        out += view_help(elem);
+        if v.n == 2 {
+            out += { name: "at", signature: "at(row: long, col: long, pad: " + elem + ") -> " + elem, doc: "Return the pad value outside the view, including empty axes.", resizes: false };
+            out += { name: "clamped", signature: "clamped(row: long, col: long) -> " + elem, doc: "Clamp each index to a nonempty axis.", resizes: false };
+        }
+    }
     if let some(elem) = element_of(t) {
+        out += view_help(tstr(elem));
         for entry in ARRAY_HELP {
             if entry.resizes && t.k == K.tarrfix { continue }
             if entry.name == "flat" && element_of(elem) == none { continue }
@@ -60,6 +70,40 @@ def array_members(t: Type) -> [ArrayHelp] {
     out
 }
 
-def array_member(t: Type, name: str) -> ArrayHelp? { array_members(t).find(m => m.name == name) }
+def view_help(elem: str) -> ArrayHelp {
+    { name: "view", signature: "view(shape: [long; N]) -> Result<View[" + elem + "; N], ShapeError>",
+      doc: "Alias these elements in C order. Rank is static; one extent may be -1.", resizes: false }
+}
 
-export { ArrayHelp, array_members, array_member };
+// Methods checked directly rather than resolved to a user declaration.
+def intrinsic_members(t: Type) -> [ArrayHelp] {
+    if t.k == K.twork {
+        let out: [ArrayHelp] = [];
+        for key in ["global", "local", "group", "size"] {
+            for axis in ["x", "y", "z"] {
+                let name = key + "_" + axis;
+                let what = key == "size" ? "workgroup size" : key + " coordinate";
+                out += { name, signature: name + "() -> long", doc: "The " + what + " on the " + axis + " axis.", resizes: false };
+            }
+        }
+        for elem in ["f32", "i32", "u32"] {
+            let name = "shared_" + elem;
+            out += { name, signature: name + "(count: long) -> [" + elem + "]", doc: "Group-local storage with a constant element count.", resizes: false };
+        }
+        out += { name: "barrier", signature: "barrier() -> void", doc: "Synchronize every lane of this group, including edge lanes.", resizes: false };
+        return out
+    }
+    if t.k == K.tunion {
+        let parts = types.try_parts(t);
+        if parts.err.k != K.tnone {
+            let arg = parts.ok.k == K.tvoid ? "" : tstr(parts.ok);
+            let signature = "fold((" + arg + ") -> U, (" + tstr(parts.err_payload) + ") -> U) -> U";
+            return [{ name: "fold", signature, doc: "Call exactly one of the success and error handlers.", resizes: false }]
+        }
+    }
+    array_members(t)
+}
+
+def intrinsic_member(t: Type, name: str) -> ArrayHelp? { intrinsic_members(t).find(m => m.name == name) }
+
+export { ArrayHelp, array_members, intrinsic_members, intrinsic_member };

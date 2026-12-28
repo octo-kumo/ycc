@@ -50,6 +50,7 @@ reason.
 | 02-lexical | Meta blocks | A block with an operand position keeps its call in place (`f(#{ … }#, 2)`, a block's own value); one without has its bytes dropped and its call hoisted to the statement above | `native/t200_meta_mid_token.y` |
 | 02-lexical | Quotes | Inserts in code, names, literals, f-strings and comments-as-text; nesting through an insert; multi-line, empty and half-written code; as statements, results and arguments; every refused shape | `native/t741_quotes.y`, `native/e741_quotes.y` |
 | 02-lexical | Quotes | Generators as ordinary functions over `type(T)`, called from meta blocks | `native/t743_meta_quote.y` |
+| 09-builtins | Parallel work and compute kernels | Ordered scans, work item coordinates, phase barriers and dispatch | `native/t1092_par_prefix.y`, `native/t1101_gpu_workgroup.y`, `native/e1099_work_barrier.y` |
 | 09-builtins | Type descriptions (type and the reflect module) | `type(T)` for every kind of type: names as the asking file writes them, generic instances, fields, defaults, enum cases, one level of declared types; in generic functions; unknown types and values | `native/t742_type_of.y`, `native/e742_type_of.y` |
 | 02-lexical | Meta blocks | A thread or process primitive in a block is refused; as a variable, a field or a def it is not | `native/e176_meta_thread.y`, `native/t197_meta_field_name_ok.y` |
 | 02-lexical | Meta blocks | `import` inside a block is hoisted to the generator; it must come first in the block and end with `;` | `native/e177_meta_import_late.y`, `native/e178_meta_import_no_semi.y` |
@@ -174,6 +175,7 @@ reason.
 | 05-expressions | Assignment | Assignment is a statement form: it cannot nest, and a block ending in one yields the stored value | `native/t131_assign_block_value.y`, `native/e129_assign_nested.y` |
 | 05-expressions | Increment, decrement and compound assignment | Prefix/postfix values and exactly-once target evaluation | `native/t39_incdec_opassign.y`, `native/t40_array_ops.y` |
 | 05-expressions | Increment, decrement and compound assignment | Bitwise compound forms: index evaluated once, the block yields the stored value | `native/t140_bitwise.y` |
+| 06-arrays | Array views | Static rank, aliasing, reshape, bounds and descriptor lifetime | `native/t1093_view.y`, `native/t1097_view_shrink.y`, `native/t1114_view_cases.y`, `native/e1110_view_arguments.y` |
 | 06-arrays | Arrays | Growable homogeneous arrays are reference values | `native/t15_dynarr.y`, `native/t37_bytes.y`, `native/t40_array_ops.y`, `native/e21_hetero_append.y` |
 | 06-arrays | Structure: length and capacity | Observable length, growth across reallocations and bounds traps | `native/t13_arroob.y`, `native/t37_bytes.y`, `native/t60_arr_props.y` |
 | 06-arrays | Operators | New-array +, one-element cons, in-place append/push/prepend (amortized O(1) at both ends) and self-append | `native/t40_array_ops.y`, `native/t43_spread_cons.y`, `native/t61_arr_plus_nested.y`, `native/t64_arr_of_arr_share.y`, `native/t138_prepend_amortized.y` |
@@ -321,6 +323,10 @@ so the list cannot rot.
 
 | Source | Code | Why |
 |---|---|---|
+| `src/y/types.y` | `fail(st, bad, node.line, node.col)` | Forwards MMIO layout errors checked by `native/e1101_mmio.y`. |
+| `src/y/types.y` | `fail(st, bad, line, col)` | Register access forwards the same layout validation as the binding in `native/e1101_mmio.y`. |
+| `src/y/types.y` | `fail(st, msg, f.line, f.col)` | Forwards callback signature errors checked by `native/e1113_work_size.y`. |
+| `src/y/types.y` | `fail(st, (generated as Err).msg` | Forwards phase-lowering errors checked by `native/e1099_work_barrier.y`. |
 | `src/y/asm.y` | `asm_state_err(sec, offs, items, labels, lno, "unexpected comment` | The assembler reading text ycc itself wrote and finding a comment line in the middle of an instruction stream. An internal consistency check: a test can only produce one by making the emitter emit something the assembler cannot read. |
 | `src/y/asm.y` | `asm_state_err(sec, offs, items, labels, lno, "bad label` | Likewise, a label line the assembler cannot split. These two are all the messages `asm_state_err` has. |
 | `src/y/enc64.y` | `enc_err(at,` | Every message `enc_err` prints: the encoder rejecting an IR item whose shape it does not implement. All are internal checks on what the emitter wrote, so no test reaches one by giving ycc a program. The fragment is deliberately the whole function -- 38 distinct messages, all the same kind. |

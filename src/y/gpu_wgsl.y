@@ -19,7 +19,7 @@ type WgslSt = {
     err: str,
     checked: CheckedUnit,
     result_lhs: str,
-    local_x: long,
+    local_x: long, local_y: long, local_z: long,
     bufs: [str],
     // Presence means atomic; true additionally requires strong compare-exchange.
     atomic_bufs: {str => bool},
@@ -221,15 +221,19 @@ def wgsl_expr(st: WgslSt, node: Node) -> str {
             if let some(cap) = st.shared_caps[bn] { cap }
             else if (is_buf(st, bn)) { "_params._len_" + bn }
             else { "i32(arrayLength(&" + bn + "))" }
-        } else if (nm == "gpu_global_id") { "i32(gid.x)" }
-        else if (nm == "gpu_global_id_y") { "i32(gid.y)" }
-        else if (nm == "gpu_global_id_z") { "i32(gid.z)" }
-        else if (nm == "gpu_local_id") { "i32(lid.x)" }
-        else if (nm == "gpu_local_id_y") { "i32(lid.y)" }
-        else if (nm == "gpu_group_id") { "i32(wid.x)" }
-        else if (nm == "gpu_group_id_y") { "i32(wid.y)" }
-        else if (nm == "gpu_group_size") { st.local_x as str }
-        else if (nm == "gpu_barrier") { "workgroupBarrier()" }
+        } else if (nm == "global_x") { "i32(gid.x)" }
+        else if (nm == "global_y") { "i32(gid.y)" }
+        else if (nm == "global_z") { "i32(gid.z)" }
+        else if (nm == "local_x") { "i32(lid.x)" }
+        else if (nm == "local_y") { "i32(lid.y)" }
+        else if (nm == "local_z") { "i32(lid.z)" }
+        else if (nm == "group_x") { "i32(wid.x)" }
+        else if (nm == "group_y") { "i32(wid.y)" }
+        else if (nm == "group_z") { "i32(wid.z)" }
+        else if (nm == "size_x") { st.local_x as str }
+        else if (nm == "size_y") { st.local_y as str }
+        else if (nm == "size_z") { st.local_z as str }
+        else if (nm == "barrier") { "workgroupBarrier()" }
         else if (nm == "sqrtf" || nm == "sqrt") { "sqrt(" + wgsl_expr(st, c.args[0]) + ")" }
         else if (nm == "atomic_add" && len(c.args) == 3) {
             "atomicAdd(&" + wgsl_expr(st, c.args[0]) + "[" + wgsl_expr(st, c.args[1]) + "], " + wgsl_expr(st, c.args[2]) + ")"
@@ -319,8 +323,8 @@ def wgsl_stmt(st: WgslSt, node: Node) -> str {
         if (d.v.k == K.call) {
             let cc = d.v as Call;
             let cn = norm_call_name(cc.callee);
-            if ((cn == "gpu_shared_f32" || cn == "gpu_shared_i32" || cn == "gpu_shared_u32") && len(cc.args) == 1 && cc.args[0].k == K.num) {
-                let et = if (cn == "gpu_shared_f32") { "f32" } else if (cn == "gpu_shared_u32") { "u32" } else { "i32" };
+            if ((cn == "shared_f32" || cn == "shared_i32" || cn == "shared_u32") && len(cc.args) == 1 && cc.args[0].k == K.num) {
+                let et = if (cn == "shared_f32") { "f32" } else if (cn == "shared_u32") { "u32" } else { "i32" };
                 let cap = (cc.args[0] as Leaf).v;
                 let sname = clean_id(d.name);
                 st.shared_caps[sname] = cap;
@@ -414,7 +418,7 @@ def wgsl_stmt(st: WgslSt, node: Node) -> str {
 
 def new_wgsl_st(checked: CheckedUnit, result_lhs: str, indent: long, elem_vk: long = 0) -> WgslSt {
     let err = elem_vk == 5 || elem_vk == 6 ? "WGSL does not support 64-bit buffer elements" : "";
-    { err, checked, result_lhs, local_x: 64, bufs: [], atomic_bufs: {}, shared_caps: {}, shared_decls: [], indent }
+    { err, checked, result_lhs, local_x: 64, local_y: 1, local_z: 1, bufs: [], atomic_bufs: {}, shared_caps: {}, shared_decls: [], indent }
 };
 
 def wgsl_compile_kernel(fn_node: Func, lx: long, ly: long, lz: long, checked: CheckedUnit) -> WgslOut {
@@ -422,7 +426,7 @@ def wgsl_compile_kernel(fn_node: Func, lx: long, ly: long, lz: long, checked: Ch
     let gly = if (ly > 0) { ly } else { 1 };
     let glz = if (lz > 0) { lz } else { 1 };
     let st = new_wgsl_st(checked, "", 1);
-    st.local_x = glx;
+    st.local_x = glx; st.local_y = gly; st.local_z = glz;
     collect_atomic_bufs(fn_node.body, st.atomic_bufs);
     let decls = "";
     let params_fields = "";

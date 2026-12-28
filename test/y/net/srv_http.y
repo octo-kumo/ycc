@@ -6,7 +6,7 @@ let limit = if (len(args) > 2) { (args[2] to long)! } else { 2 };
 
 def handler(req: str) -> str { http.response(200, "http-ok") };
 
-if let some(err) = http.serve(port, handler, limit) {
+if let { error: err } = http.serve(port, handler, limit) {
     println(err.operation, ": ", err.code);
     exit(1);
 };

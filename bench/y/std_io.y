@@ -30,7 +30,7 @@ def run() -> Result<long, io.Error> {
         written += try file.write_all(chunk);
         i = i + 1;
     };
-    if (file.close() != none) { exit(1); };
+    if (!(file.close() is Ok<void>)) { exit(1); };
 
     let input = try fs.open(path);
     let buffer: [long; 8192] = [0; 8192];

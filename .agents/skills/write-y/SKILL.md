@@ -8,17 +8,18 @@ disable-model-invocation: true
 
 Read only the reference you need. Packed `ycc` includes std. Each Y block runs independently.
 
-- [Types and functions](references/types.md) — records, extensions, overloads, generic constraints, methods, match, enums, conversions, Result, defer
-- [Sequences and text](references/sequences.md) — arrays, maps, sets, strings, formatting, utf8, regex
+- [Types and functions](references/types.md) — records, extensions, overloads, generic constraints, methods, match, enums, conversions, Result inference, fail, catch, fold, defer
+- [Sequences and text](references/sequences.md) — arrays, fixed-shape views, maps, sets, strings, formatting, utf8, regex
 - [Data and algorithms](references/data.md) — json, sort, collections, algo, math, random, bigint, struct, zlib
 - [CLI and I/O](references/io.md) — args, env, path, fs, io, process, test
 - [Networking](references/network.md) — url, http, net, tls, crypto
 - [Graphics and sound](references/media.md) — ui (apps with buttons and text fields), img, draw, tui, audio
-- [Projects and systems](references/systems.md) — modules, builds, targets, web, regions, promises, threads, `std.par`, `std.gpu`, pointers, meta
+- [Projects and systems](references/systems.md) — modules, builds, targets, web, regions, promises, threads, `std.par`, array views, `std.gpu` WorkItem, pointers, MMIO, meta
 
 ## Start small
 
 Top-level statements run in order, no main required. Try `ycc run words.y -- one two one` → `one 2` then `two 1`.
+Use `--build-plan` to inspect cache hits and `--no-cache` for a fresh build (see [Projects and systems](references/systems.md)).
 
 ```y
 let counts: {str => long} = {};
@@ -34,6 +35,7 @@ for w, n in counts { println(w, " ", n) }
 - Define receiver-first operations once with `def (im: Image) fill(color: long) { ... }`. Call `im.fill(color)` or `fill(im, color)`. Pass `fill` as a callback that takes the image first.
 - Repeat `def` with distinct parameter types for overloads. Use `type User = { id: long } extends Named, Tracked;` to combine record fields. Use `T: Named` when a generic needs those fields and should accept extra ones. A callback such as `numbers.map(identity)` can infer generic arguments from the element type.
 - Arrays, records and maps alias. `xs += x` mutates, `xs + x` copies. `{name: "Y"}` is a record, `{"name": "Y"}` a map. Map reads `m[k]` yield options.
+- For normal absence use `T?`. For failure use `Result<T, E>`, including `Result<void, E>`. `try f()` propagates a Result, `fail e` exits with an error, `try f() catch e => fallback` handles it. Use `xs.view([h, w])` for a checked, aliasing N-D view.
 - `print(a, b)` concatenates values on stdout. `eprint(a, b)` uses stderr. `println` and `eprintln` append one LF, even with zero arguments. `readline()` → `str?`, `argv()[0]` is the program. Put each `import std.fs;` on its own line, then call `fs.read_text(...)`. Use `//`, `/* ... */`, `/** hover docs */`. Avoid reserved `y_` names. A program may name its own function after a builtin (`clamp`, `len`): modules it imports keep the builtin unless they import that function.
 
 ## Handbook (optional)

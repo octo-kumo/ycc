@@ -321,6 +321,16 @@ a zeroed block of \ic{sizeof(Hdr)} bytes and stores the fields it names.
 address. \ic{sizeof(T)} and \ic{offsetof(T, field)} are the layout as constants.
 A packed value is compared and copied as an address, and cannot be printed.
 
+\noindent\textbf{Registers.} On native x64, \ic{mmio(Port, base)} binds
+a packed layout at a fixed or runtime mapped address as \ic{MMIO[Port]}.
+The binding neither maps nor accesses memory. Use naturally aligned integer
+fields of 8, 16, 32 or 64 bits, not bit fields. The compiler checks offsets
+and constant bases. Invalid dynamic bases trap before dereferencing.
+An explicit field read or write makes one ordered volatile access of its
+declared width. This is neither an atomic nor a device fence. No implicit
+read-modify-write or whole-block copy is available. Use ordinary
+\ic{*Port} for RAM. Web, AArch64 and \ic{--no-raw} reject MMIO.
+
 \noindent\textbf{Pointers and integers.} A pointer is its address at run
 time, but neither \ic{as} nor \ic{to} converts between an address and
 an integer. \ic{ptr\_addr(p)} is the \ic{long} value of a

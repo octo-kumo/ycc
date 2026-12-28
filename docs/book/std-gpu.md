@@ -63,7 +63,7 @@ match round_trip() {
 2
 ```
 
-The CPU device supports host buffer operations, not shader dispatch. `device.is_cpu()` distinguishes it. For unsigned elements, match `upload_u32` or `alloc_u32` with `read_u32`. Match the upload and read element types. A size passed to `alloc_f32` counts elements, not bytes. Free the buffer before closing its device. With the two defers above that order follows automatically.
+The CPU device supports buffers and dispatch. `gpu.cpu(1)` is useful for deterministic workgroup tests without a hardware adapter. `device.is_cpu()` distinguishes it. For unsigned elements, match `upload_u32` or `alloc_u32` with `read_u32`. Match the upload and read element types. A size passed to `alloc_f32` counts elements, not bytes. Free the buffer before closing its device. With the two defers above that order follows automatically.
 
 ## Copy between buffers
 
@@ -123,8 +123,8 @@ The destination size is **two elements**, not eight bytes. The buffer remembers 
 
 ```y,native
 import std.gpu;
-def double(xs: [f32]) compute -> void {
-    let i = gpu_global_id()
+def double(w: WorkItem, xs: [f32]) compute -> void {
+    let i = w.global_x()
     if i < len(xs) { xs[i] *= 2.0f; }
 }
 match gpu.kernel(gpu_kernel(double)) {
@@ -137,9 +137,9 @@ match gpu.kernel(gpu_kernel(double)) {
 kernel ready
 ```
 
-The compiler builtin `gpu_kernel` describes a named compute function. `gpu.kernel` reads the description. The body here runs only on dispatch. Do not call `gpu_global_id` directly on the CPU. Guard the index because a final group can contain more invocations than useful elements.
+`gpu_kernel` pairs the shader descriptor with a compiler-generated CPU group function. `gpu.kernel` checks that description. Only the shader string (`program.raw`) is serializable. There is no process address in it. A kernel decoded from that string alone can run on a compatible shader backend, but CPU dispatch reports error -30.
 
-For two- or three-dimensional work use the corresponding global coordinates. Explicit local sizes in `gpu_kernel(fn, lx, ly, lz)` must be positive constants. Shared arrays belong to a workgroup. A workgroup barrier coordinates its invocations, not separate dispatches.
+The first argument of a compute entry is `WorkItem`. Do not pass it at dispatch, return it, or capture it. The methods replace the former free-standing ID, shared storage and barrier intrinsics. Scalar callbacks for map, filter and reduce still take only their element arguments. Explicit local sizes in `gpu_kernel(fn, lx, ly, lz)` must be positive constants; the default is `64, 1, 1`.
 
 ## Work together within one group
 
@@ -147,11 +147,11 @@ Here is a kernel for **one group of four invocations** and a buffer of **four** 
 
 ```y,native
 import std.gpu;
-def swap_pairs(xs: [i32]) compute -> void {
-    let i = gpu_local_id()
-    let tile = gpu_shared_i32(4)
+def swap_pairs(w: WorkItem, xs: [i32]) compute -> void {
+    let i = w.local_x()
+    let tile = w.shared_i32(4)
     tile[i] = xs[i]
-    gpu_barrier()
+    w.barrier()
     xs[i] = tile[i ^ 1]
 }
 match gpu.kernel(gpu_kernel(swap_pairs, 4, 1, 1)) {
@@ -166,20 +166,22 @@ match gpu.kernel(gpu_kernel(swap_pairs, 4, 1, 1)) {
 
 The local IDs are 0, 1, 2 and 3. Flipping the low bit pairs 0 with 1 and 2 with 3. Every invocation must reach the barrier: the neighboring write must finish before the read. A return from only some lanes before the barrier is not a valid bounds check.
 
-For multiple groups, `gpu_local_id()` starts over within each group. Use `gpu_group_id()` to distinguish groups or `gpu_global_id()` for a global index. Use `gpu_global_id_y()` for a row and `gpu_global_id_z()` for a plane. Use `gpu_local_id_y()` or `gpu_group_id_y()` for the corresponding local or group index in y. `gpu_group_size()` is the local **x** size, not the product of all three dimensions. `gpu_shared_f32` and `gpu_shared_u32` provide shared storage with other element types.
+Use `w.local_x()` for the lane coordinate within its group, `w.group_x()` for the group coordinate and `w.size_x()` for the local size. `w.global_x()` equals `w.group_x() * w.size_x() + w.local_x()`. The same methods exist for y and z. The x axis varies fastest: use `grid[y][x]` or `volume[z][y][x]` on the host.
+
+Declare `w.shared_f32(N)`, `w.shared_i32(N)` or `w.shared_u32(N)` as a top-level local with a constant size. `w.barrier()` ends one group phase. On the CPU one worker executes a whole group, looping over lanes in each phase and keeping live lane values separate. No worker waits for another lane. Only unconditional barriers and uniform range loops are supported. In a synchronized kernel, avoid early returns, break and continue. Have **all** lanes reach the barriers, using neutral values for out-of-bounds loads and guarding only the final stores.
 
 ## Submit and wait
 
-This complete example needs a supported device. It is compiled in the book checks, not assumed to have run on every machine.
+This example runs with a one-worker CPU pool. Replace `gpu.cpu(1)` with `try gpu.default()` to use a supported hardware device.
 
-```y,check
+```y,native
 import std.gpu;
-def double(xs: [f32]) compute -> void {
-    let i = gpu_global_id()
+def double(w: WorkItem, xs: [f32]) compute -> void {
+    let i = w.global_x()
     if i < len(xs) { xs[i] *= 2.0f; }
 }
 def run() -> Result<[f32], gpu.Error> {
-    let dev = try gpu.default()
+    let dev = gpu.cpu(1)
     defer dev.close()
     let data = try dev.upload_f32([1.0f, 2.0f])
     defer data.free()
@@ -196,7 +198,7 @@ match run() {
 }
 ```
 
-The arguments follow the kernel's parameter order. Wrap a buffer with `buf_arg` and scalar values with the matching `f32_arg`, `i32_arg` or `u32_arg`. A dispatch records work; submission returns a fence. Wait for completion before reading or freeing the buffer. A successful run doubles the values to 2 and 4.
+After the implicit WorkItem, arguments follow the kernel's parameter order. Wrap a buffer with `buf_arg` and scalar values with the matching `f32_arg`, `i32_arg` or `u32_arg`. A dispatch records work; submission returns a fence. Dispatch and wait return `Result<void, gpu.Error>`. Wait for completion before reading or freeing the buffer. A successful run doubles the values to 2 and 4.
 
 `dispatch_2d` takes width and height. `dispatch_3d` adds depth. Supply the logical extent, not a workgroup count: the batch rounds each axis up to whole groups. `fence.poll()` can check readiness without waiting; it does not replace checking `wait()` for a completion error.
 
@@ -206,8 +208,8 @@ Separate dependent dispatches within a batch with `batch.barrier()`. For an elem
 
 ```y,check
 import std.gpu;
-def add_step(xs: [f32], step: f32) compute -> void {
-    let i = gpu_global_id()
+def add_step(w: WorkItem, xs: [f32], step: f32) compute -> void {
+    let i = w.global_x()
     if i < len(xs) { xs[i] += step }
 }
 def shift() -> Result<[f32], gpu.Error> {
@@ -235,8 +237,8 @@ The first argument varies by index. The second is the same half unit for every i
 
 ```y,check
 import std.gpu;
-def double(xs: [f32]) compute -> void {
-    let i = gpu_global_id()
+def double(w: WorkItem, xs: [f32]) compute -> void {
+    let i = w.global_x()
     if i < len(xs) { xs[i] *= 2.0f }
 }
 def twice() -> Result<[f32], gpu.Error> {
@@ -260,7 +262,7 @@ match twice() {
 }
 ```
 
-The intermediate values are 2 and 8. The second pass reads those same slots, so its inputs depend on writes by the first pass. The final answers should be 4 and 16. The batch barrier separates **dispatches**. A `gpu_barrier()` inside `double` would instead synchronize a single workgroup within one dispatch. The fence serves a third purpose: the host waits for the submitted work.
+The intermediate values are 2 and 8. The second pass reads those same slots, so its inputs depend on writes by the first pass. The final answers should be 4 and 16. The batch barrier separates **dispatches**. A `w.barrier()` inside `double` would instead synchronize a single workgroup within one dispatch. The fence serves a third purpose: the host waits for the submitted work.
 
 ## Assign one invocation to each cell
 
@@ -268,9 +270,9 @@ Map the six elements of a buffer to two rows of three. Predict the value at colu
 
 ```y,check
 import std.gpu;
-def mark(out: [i32], width: i32) compute -> void {
-    let x = gpu_global_id()
-    let y = gpu_global_id_y()
+def mark(w: WorkItem, out: [i32], width: i32) compute -> void {
+    let x = w.global_x()
+    let y = w.global_y()
     if x < width && y < 2 {
         out[y * width + x] = (10 * y + x) as i32
     }
@@ -300,10 +302,10 @@ The flat result should be `[0, 1, 2, 10, 11, 12]`. This is the same layout as th
 
 ```y,check
 import std.gpu;
-def label(out: [u32], first: u32) compute -> void {
-    let x = gpu_global_id()
-    let y = gpu_global_id_y()
-    let z = gpu_global_id_z()
+def label(w: WorkItem, out: [u32], first: u32) compute -> void {
+    let x = w.global_x()
+    let y = w.global_y()
+    let z = w.global_z()
     if x < 2 && y < 2 && z < 2 {
         let i = (z * 2 + y) * 2 + x
         out[i] = (first + z) as u32

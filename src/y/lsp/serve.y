@@ -16,6 +16,8 @@ import scope from "./scope.y";
 import nav from "./nav.y";
 import strm from "./strm.y";
 import arrays from "./array_help.y";
+import types from "../types.y";
+import layouts from "./layout_help.y";
 import enums from "./enum_help.y";
 import builtinhelp from "./builtin_help.y";
 import xref from "./xref.y";
@@ -1182,6 +1184,19 @@ def after_dot(text: str, off: long) -> bool {
 // `null` when the cursor is not on a name this file declares. Stage A does not
 // resolve through imports or into std, so hovering a name from another file
 // honestly shows nothing rather than showing this file's same-named local.
+// Look up only the initializer indexed at this declaration. A mapped
+// address computed at run time has no editor-side value.
+def layout_base(st: State, d: Doc, name: Hit) -> long? {
+    let idx = doc_scope(d);
+    let found = nav.resolve_decl(nav.by_name(idx), idx, name.name, name.line, name.ch);
+    if found == none { return none }
+    let x = xref_of(st, d);
+    if x == none { return none }
+    let sl = xref.indexed_line(x!.mine, found!.line + 1);
+    if sl <= 0 { return none }
+    types.mmio_base_at(sl, pos.from_lsp(d.text, found!.line, found!.ch))
+}
+
 def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
     let u = word_under(st, p);
     let h: Hit? = u.hit;
@@ -1219,7 +1234,13 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
         if after_dot(u.text, w.off) && gd != none {
             let spans = doc_spans(gd!);
             let receiver = type_of_object(st, gd!, w.line, object_col(u.text, spans, w.off), w.off);
-            if let some(m) = arrays.array_member(receiver, w.name) {
+            if types.pack_of(receiver).k == K.tpack {
+                let hit = object_hit(u.text, spans, w.off);
+                let addr = receiver.k == K.tmmio && hit != none ? layout_base(st, gd!, hit!) : none;
+                let layout = layouts.layout_description(receiver, w.name, addr);
+                if layout != "" { return hover_msg(id, w, "```y\n" + layout + "\n```") }
+            }
+            if let some(m) = arrays.intrinsic_member(receiver, w.name) {
                 return hover_msg(id, w, "```y\n" + m.signature + "\n```\n\n" + m.doc)
             }
             let known = receiver.k != K.tnone && receiver.k != K.tunk;
@@ -1257,6 +1278,24 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 w.ch,
                 member_object_name(u.text, doc_spans(doc), w.off));
         };
+        if gd != none && !after_dot(u.text, w.off) {
+            let doc = gd!;
+            let t = type_at(st, doc, w.line, w.ch);
+            let key = "";
+            if found != none && found!.dcl.kind == scope.D_TYPE { t = layouts.layout_named(w.name) }
+            else if found == none && t.k == K.tunk {
+                t = layouts.field_owner(u.text, doc_spans(doc), w.off);
+                key = w.name
+            }
+            if types.pack_of(t).k == K.tpack {
+                let addr = t.k == K.tmmio ? layout_base(st, doc, w) : none;
+                let layout = layouts.layout_description(t, key, addr);
+                if layout != "" {
+                    let details = found == none || found!.dcl.doc == "" ? "" : "\n\n" + found!.dcl.doc;
+                    return hover_msg(id, w, "```y\n" + (key == "" ? w.name + ": " : "") + layout + "\n```" + details)
+                }
+            }
+        }
         let ty = "";
         if (is_some(gd)) { ty = inferred_at(st, gd !, w.line, w.ch); };
         if found == none && !after_dot(u.text, w.off) && (w.name != "type" || (w.off + 4 < len(u.text) && u.text[w.off + 4] == '(')) {
@@ -1399,6 +1438,13 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                     };
                 };
             };
+            let layout = types.pack_of(obj);
+            if layout.k == K.tpack && types.pack_bad(layout) == "" {
+                for f in (layout as TPack).fields {
+                    if f.name != "_" && f.name.starts_with(prefix) { items += field_item(f.name, layouts.field_detail(layout, f)) }
+                }
+                members_done = true
+            }
             if (otype == K.trec) {
                 let flds = record_fields(obj);
                 if (len(flds) > 0) {
@@ -1413,9 +1459,9 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
             };
             // An array offers its length and the methods the checker knows,
             // with its own element type in their signatures.
-            if (otype == K.tarr || otype == K.tarrfix) {
-                if ("length".starts_with(prefix)) { items += field_item("length", "long"); };
-                foreach (m in arrays.array_members(obj)) {
+            if otype in [K.tarr, K.tarrfix, K.tview, K.twork] || (otype == K.tunion && types.try_parts(obj).err.k != K.tnone) {
+                if otype in [K.tarr, K.tarrfix, K.tview] && "length".starts_with(prefix) { items += field_item("length", "long"); };
+                foreach (m in arrays.intrinsic_members(obj)) {
                     if (m.name.starts_with(prefix)) { items += method_item(m.name, m.signature, m.doc); };
                 };
                 members_done = true;

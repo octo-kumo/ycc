@@ -3,8 +3,8 @@
 // server's chain for a host name.
 //
 //     import x509;
-//     let why = x509.verify_chain(chain, "example.com", time_us() / 1000000);
-//     // none when the chain is good; else some(Error)
+//     let checked = x509.verify_chain(chain, "example.com", time_us() / 1000000);
+//     // Ok<void> when the chain is good; else Err<Error> with the reason
 //
 // A chain is the DER of the server's certificates, its own first. It is
 // good when some path leads from that certificate to a trust anchor
@@ -658,22 +658,22 @@ def path_from(s: Search, path: [Cert]) -> str {
     if (s.why != "") { s.why } else { "certificate signed by an unknown authority" }
 };
 
-// none when chain (DER, the server's certificate first) is good for host at
-// time now (Unix seconds) with these trust anchors; else some(Error).
-def verify_chain_with(chain: [[byte]], host: str, now: long, anchors: [Cert]) -> Error? {
-    if (len(chain) == 0) { return some({ message: "no certificate" }); };
+// Succeeds when chain (DER, the server's certificate first) is good for host at
+// time now (Unix seconds) with these trust anchors; else fails with the reason.
+def verify_chain_with(chain: [[byte]], host: str, now: long, anchors: [Cert]) -> Result<void, Error> {
+    if (len(chain) == 0) { fail { message: "no certificate" }; };
     let leafo: Cert? = match parse_cert(chain[0]) { { value: v } => some(v), { error: _ } => none };
-    if (leafo == none) { return some({ message: "malformed certificate" }); };
+    if (leafo == none) { fail { message: "malformed certificate" }; };
     let leaf = leafo!;
-    if (!in_period(leaf, now)) { return some({ message: "certificate has expired or is not yet valid" }); };
-    if (!leaf.names_host(host)) { return some({ message: "certificate is not valid for " + host }); };
-    if (leaf.ext.refused != "") { return some({ message: "certificate has a critical or malformed extension that is not supported" }); };
+    if (!in_period(leaf, now)) { fail { message: "certificate has expired or is not yet valid" }; };
+    if (!leaf.names_host(host)) { fail { message: "certificate is not valid for " + host }; };
+    if (leaf.ext.refused != "") { fail { message: "certificate has a critical or malformed extension that is not supported" }; };
     // digitalSignature, keyEncipherment or keyAgreement
     if (!leaf.ext.server || (leaf.ext.usage >= 0 && (leaf.ext.usage & 0xa8) == 0)) {
-        return some({ message: "certificate is not for a TLS server" });
+        fail { message: "certificate is not for a TLS server" };
     };
     foreach (a in anchors) {
-        if (crypto.bytes_eq(a.der, leaf.der)) { return none; };
+        if (crypto.bytes_eq(a.der, leaf.der)) { return; };
     };
     let pool: [Cert] = [];
     let i = 1;
@@ -682,10 +682,10 @@ def verify_chain_with(chain: [[byte]], host: str, now: long, anchors: [Cert]) ->
         i = i + 1;
     };
     let why = path_from({ pool: pool, anchors: anchors, now: now, checks: 0, why: "" }, [leaf]);
-    if (why == "") { none } else { some({ message: why }) }
+    if (why != "") { fail { message: why }; }
 };
 
 // verify_chain_with the system's trust anchors.
-def verify_chain(chain: [[byte]], host: str, now: long) -> Error? {
+def verify_chain(chain: [[byte]], host: str, now: long) -> Result<void, Error> {
     verify_chain_with(chain, host, now, system_roots())
 };

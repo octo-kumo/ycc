@@ -604,13 +604,12 @@ def load(path: str) -> Result<Sound, Error> {
 
 /** Writes `s` to `path` as a WAV file (the only format it writes); returns an error for
 another extension or a failed write. */
-def save(path: str, s: Sound) -> Error? {
+def save(path: str, s: Sound) -> Result<void, Error> {
     if (!path.lower().ends_with(".wav")) {
-        return some({ message: "unsupported audio format for " + path });
+        fail { message: "unsupported audio format for " + path };
     };
-    match fs.write(path, s.encode_wav()) {
-        { value: _ } => none,
-        { error: e } => some({ message: "failed to write audio: " + e.operation, io: some(e) }),
+    if let {error: e} = fs.write(path, s.encode_wav()) {
+        fail { message: "failed to write audio: " + e.operation, io: some(e) };
     }
 };
 
@@ -842,21 +841,21 @@ def open_output(rate: long, channels: long, name: str = "y") -> Result<Stream, E
 
 /** Sends `pcm` (16-bit little-endian samples, channels interleaved), waiting
 whenever the server's buffer is full. */
-def (s: Stream) write(pcm: [byte]) -> Error? {
+def (s: Stream) write(pcm: [byte]) -> Result<void, Error> {
     if (s.chan == -1) {
-        if (!s.ok) { return some({ message: "audio stream is closed" }); };
-        if (pcm.length == 0) { return none; };
+        if (!s.ok) { fail { message: "audio stream is closed" }; };
+        if (pcm.length == 0) { return; };
         let n = os_call("y_os_audio_write", s.device, &pcm[0], pcm.length);
-        if (n != pcm.length) { s.ok = false; return some({ message: "audio device write failed" }); };
-        return none;
+        if (n != pcm.length) { s.ok = false; fail { message: "audio device write failed" }; };
+        return;
     };
     let off = 0;
     let frame = 2 * s.channels;
     while (off < pcm.length) {
-        if (!s.ok) { return some({ message: "audio stream is closed" }); };
+        if (!s.ok) { fail { message: "audio stream is closed" }; };
         if (s.avail <= 0) {
             let r = read_packet(s.socket!);
-            if (r == none) { s.ok = false; return some({ message: "audio server disconnected" }); };
+            if (r == none) { s.ok = false; fail { message: "audio server disconnected" }; };
             if (r!.chan == 4294967295) { handle(s, r!.body); };
             continue;
         };
@@ -872,44 +871,43 @@ def (s: Stream) write(pcm: [byte]) -> Error? {
         s_u32(o, 0);
         s_u32(o, 0);
         o += pcm[off:off + n];
-        match s.socket!.writer().write_all(o) { { value: _ } => {}, { error: e } => { s.ok = false; return some({ message: "audio write failed", io: some(e) }); } };
+        match s.socket!.writer().write_all(o) { { value: _ } => {}, { error: e } => { s.ok = false; fail { message: "audio write failed", io: some(e) }; } };
         s.avail = s.avail - n;
         off = off + n;
     };
-    none
 };
 
 /** Waits until everything written has been played. */
-def (s: Stream) drain() -> Error? {
-    if (s.chan == -1) { return if (s.ok) { none } else { some({ message: "audio stream is closed" }) }; };
-    if (!s.ok) { return some({ message: "audio stream is closed" }); };
+def (s: Stream) drain() -> Result<void, Error> {
+    if (!s.ok) { fail { message: "audio stream is closed" }; };
+    if (s.chan == -1) { return; }
     let p: [byte] = [];
     t_u32(p, 12);
     t_u32(p, s.tag);
     t_u32(p, s.chan);
     let tag = s.tag;
     s.tag = s.tag + 1;
-    if (call(s, packet(p), tag) != none) { none } else { some({ message: "audio drain failed" }) }
+    if (call(s, packet(p), tag) == none) { fail { message: "audio drain failed" }; }
 };
 
 /** Ends the stream and the connection. */
-def (s: Stream) close() -> Error? {
+def (s: Stream) close() -> Result<void, Error> {
     s.ok = false;
     if (s.chan == -1) {
         let rc = os_call("y_os_audio_close", s.device);
-        return if (rc >= 0) { none } else { some({ message: "audio device close failed" }) };
+        if rc < 0 { fail { message: "audio device close failed" }; }
+        return;
     };
-    match net.close(s.socket!) {
-        some(e) => some({ message: "audio close failed", io: some(e) }),
-        none => none,
+    if let {error: e} = net.close(s.socket!) {
+        fail { message: "audio close failed", io: some(e) };
     }
 };
 
 /** Plays `snd` to the end. */
-def play(snd: Sound) -> Error? {
+def play(snd: Sound) -> Result<void, Error> {
     let st = try open_output(snd.rate, snd.channels, "y");
     let werr = st.write(snd.pcm);
-    let derr = if (werr == none) { st.drain() } else { werr };
+    let derr = if (werr is Ok<void>) { st.drain() } else { werr };
     st.close();
     derr
 };

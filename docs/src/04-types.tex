@@ -37,6 +37,10 @@ unit, including source modules imported into that unit.
 \ic{\{ value: T \}}) and \ic{Err<E>} (the record \ic{\{ error: E \}}).
 No import is needed. Use an option for ordinary absence and a result
 when the caller needs to know why an operation failed.
+The special success \ic{Ok<void>} has no payload. In a function returning
+\ic{Result<void, E>}, falling through or \ic{return;} produces this case.
+An explicit \ic{\{\} as Ok<void>} is possible; an ordinary empty record
+is not a success. A field with type \ic{void} is still illegal.
 
 \begin{lstlisting}
 def first<T>(xs: [T]) -> Result<T, str> {

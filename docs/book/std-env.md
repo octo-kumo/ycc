@@ -41,7 +41,7 @@ The current directory belongs to the running process. It need not contain the so
 
 ```y,native
 import std.env;
-if let some(err) = env.chdir(".") {
+if let { error: err } = env.chdir(".") {
     eprintln(err.operation, ": ", err.code)
 } else {
     println("directory selected")
@@ -56,7 +56,7 @@ The dot means “the current directory”, so this exercises the operation witho
 
 ## Prefer explicit paths
 
-`env.chdir` changes how subsequent relative paths are interpreted throughout the process. Check its optional error before assuming it succeeded. Library code should generally take a directory argument and use [std.path](std-path.md) instead.
+`env.chdir` changes how subsequent relative paths are interpreted throughout the process. Check its Result before assuming it succeeded. Library code should generally take a directory argument and use [std.path](std-path.md) instead.
 
 `env.entries()` gives the environment as strings. Treat it as private input; read just the names you need rather than printing everything in diagnostics. A compile-time generator uses [explicit build inputs](11-metaprogramming-and-compiler.md) instead.
 

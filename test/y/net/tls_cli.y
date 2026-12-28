@@ -27,7 +27,7 @@ if let { error: err } = result {
     };
     let closed = c.close();
     let problem = tls.failure(c);
-    if (problem == none) { problem = closed; };
+    if (problem == none) { if let { error: e } = closed { problem = some(e); }; };
     let why = if (problem != none) { problem!.operation } else { "" };
     println("suite ", c.suite, " alpn [", c.alpn, "] matched ", c.alpn_matched, " ", first.split("\r\n")[0], " ", total > 100, " err [", why, "]");
 };

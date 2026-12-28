@@ -139,7 +139,7 @@ import std.audio;
 println(audio.available())
 ```
 
-The answer depends on the host. For an existing sound, `play` reports an optional error. For a long stream, `open_output` returns a stream or an error. Write PCM matching its declared rate and channels, check `drain` when queued audio must finish and close the stream on every return path.
+The answer depends on the host. For an existing sound, `play` returns `Result<void, audio.Error>`. For a long stream, `open_output` returns a stream or an error. Write PCM matching its declared rate and channels, check `drain` when queued audio must finish and close the stream on every return path.
 
 ## Finish a stream
 
@@ -147,14 +147,14 @@ This local listing sends a short buffer of silence to an output device. The book
 
 ```y,check
 import std.audio;
-def send_silence() -> audio.Error? {
+def send_silence() -> Result<void, audio.Error> {
     let stream = try audio.open_output(8000, 1)
     defer stream.close()
     let silence = audio.create(8000, 1, 80)
     try stream.write(silence.pcm)
     stream.drain()
 }
-if let some(e) = send_silence() { eprintln(e.message) }
+if let { error: e } = send_silence() { eprintln(e.message) }
 ```
 
 `write` takes PCM bytes, not the WAV header. A write can finish before the device consumes the last sample. `drain` waits for that point. The example keeps the first error and discards any error from the deferred close. If a close error matters, make it an explicit part of the result policy. Most applications need only a sound or an output stream.

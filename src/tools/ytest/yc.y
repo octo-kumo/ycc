@@ -181,7 +181,7 @@ def attach_pack(compiler: str, out: str, builder: str = "") -> bool {
     let n = yt.size(stub) as str;
     while (len(n) < 8) { n = "0" + n; };
     yt.write(out + ".stublen", n + "YCCSTUB1");
-    yt.concat(out, [compiler, stub, out + ".stublen", pk]) && (fs.set_mode(out, 0o755) == none)
+    yt.concat(out, [compiler, stub, out + ".stublen", pk]) && (fs.set_mode(out, 0o755) is Ok<void>)
 };
 
 export { ROOT, CYCC, YREF, YCC, init, have_ycc, rel, abs_path, compile, run_bin, port_check, Par, parity,

@@ -12,7 +12,7 @@ export {
 
 type Response = {
     status: long, reason: str, headers: { str => str }, size: long?, url: str,
-    body: io.Reader, close: () -> io.Error?, state?: Body
+    body: io.Reader, close: () -> Result<void, io.Error>, state?: Body
 };
 
 type Opts = {
@@ -26,7 +26,7 @@ type Session = {
     post: (str, str) -> Result<Response, io.Error>, put: (str, str) -> Result<Response, io.Error>,
     patch: (str, str) -> Result<Response, io.Error>,
     request: (str, str, Opts) -> Result<Response, io.Error>,
-    header: (str, str) -> void, close: () -> io.Error?
+    header: (str, str) -> void, close: () -> Result<void, io.Error>
 };
 
 type SessionOpts = {
@@ -35,8 +35,8 @@ type SessionOpts = {
 };
 
 /** Close the response body without reading it. */
-def (res: Response) discard() -> io.Error? {
-    if (res.state != none) { finish(res.state!, io.CLOSED) } else { none }
+def (res: Response) discard() -> Result<void, io.Error> {
+    if (res.state != none) { return finish(res.state!, io.CLOSED); }
 };
 
 /** Consume the remaining body, closing it even on overflow or read failure. */
@@ -82,10 +82,9 @@ def link_write_all(l: Link, data: [byte]) -> Result<long, io.Error> {
     { value: off }
 };
 
-def link_close(l: Link) -> io.Error? {
-    if (l.tls_conn != none) { l.tls_conn!.close() }
-    else if (l.socket != none) { l.socket!.close() }
-    else { none }
+def link_close(l: Link) -> Result<void, io.Error> {
+    if (l.tls_conn != none) { return l.tls_conn!.close(); }
+    if (l.socket != none) { return l.socket!.close(); }
 };
 
 def opened(key: str, secs: long, tls_conn: tls.Conn?, socket: net.Socket?) -> Result<Link, io.Error> {
@@ -108,8 +107,8 @@ def connect(u: url.Url, key: str, o: Opts, secs: long) -> Result<Link, io.Error>
     opened(key, secs, none, some(socket))
 };
 
-def shutdown(l: Link) -> io.Error? {
-    if (l.closed) { return none; };
+def shutdown(l: Link) -> Result<void, io.Error> {
+    if (l.closed) { return; };
     l.closed = true;
     link_close(l)
 };
@@ -200,14 +199,13 @@ def fields(l: Link, headers: { str => str }?) -> long {
 // old response cannot release a connection lent to a newer response.
 type Body = { link: Link?, mode: str, keep: bool, left: long, after_chunk: bool, code: long };
 
-def finish(b: Body, code: long) -> io.Error? {
-    if (b.link == none) { return none; };
+def finish(b: Body, code: long) -> Result<void, io.Error> {
+    if (b.link == none) { return; };
     let l = b.link!;
     b.link = none;
     b.code = code;
     l.busy = false;
     if (code != 0 || !b.keep || l.start != l.end) { return shutdown(l); };
-    none
 };
 
 // Count hex digits before a chunk extension. Overflow is not an end marker.
@@ -345,7 +343,7 @@ def make_response(l: Link, method: str, target: str, keep: bool) -> Result<Respo
     l.busy = true;
     if (mode == "length" && left == 0) { finish(b, 0); };
     let get_bytes = def (buf: [byte], offset: long, count: long) -> long { body_read(b, buf, offset, count) };
-    let close = def () -> io.Error? { finish(b, io.CLOSED) };
+    let close = def () -> Result<void, io.Error> { finish(b, io.CLOSED) };
     let res: Response = {
         status: status, reason: reason, headers: headers, size: size, url: target,
         body: { read: get_bytes }, close: close, state: some(b)
@@ -561,14 +559,14 @@ def session(o?: SessionOpts) -> Session {
     let put = def (path: str, body: str) -> Result<Response, io.Error> { run("PUT", path, { body: body }) };
     let patch = def (path: str, body: str) -> Result<Response, io.Error> { run("PATCH", path, { body: body }) };
     let header = def (name: str, value: str) -> void { defaults[name.lower()] = value; };
-    let close = def () -> io.Error? {
+    let close = def () -> Result<void, io.Error> {
         closed = true;
         let failure: io.Error? = none;
         while (len(pool) > 0) {
             let err = shutdown(pool.pop()!);
-            if (failure == none) { failure = err; };
+            if failure == none { try err catch e => { failure = some(e); }; }
         };
-        failure
+        if let some(e) = failure { fail e; }
     };
     { get: get, head: head, delete: delete, post: post, put: put, patch: patch, request: run, header: header, close: close }
 };
@@ -637,23 +635,23 @@ def read_head(src: io.Reader, max_bytes: long = 65536) -> Result<RequestHead, io
 
 /** Borrow one socket. Pass the complete head to handler and send its full
  response. This head-only handler does not process a request body. */
-def handle(peer: net.Socket, handler: (str) -> str) -> io.Error? {
+def handle(peer: net.Socket, handler: (str) -> str) -> Result<void, io.Error> {
     let req = try read_head(peer.reader());
     let reply = bytes(handler(req.head));
     try peer.writer().write_all(reply);
-    none
 };
 
 /** Serve until max_requests (zero for unlimited) or an error. For custom
  per-peer error handling, call handle inside a net.serve callback instead. */
-def serve(port: long, handler: (str) -> str, max_requests: long = 0) -> io.Error? {
-    if (max_requests < 0) { return some(io.error("HTTP request limit", io.INVALID)); };
+def serve(port: long, handler: (str) -> str, max_requests: long = 0) -> Result<void, io.Error> {
+    if (max_requests < 0) { fail io.error("HTTP request limit", io.INVALID); };
     let count = 0;
     let failed: io.Error? = none;
     let listen_error = net.serve(port, def (peer: net.Socket) -> bool {
-        failed = handle(peer, handler);
+        try handle(peer, handler) catch e => { failed = some(e); };
         count += 1;
         failed == none && (max_requests == 0 || count < max_requests)
     });
-    if (failed != none) { failed } else { listen_error }
+    if let some(e) = failed { fail e; }
+    listen_error
 };

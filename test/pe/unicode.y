@@ -13,19 +13,19 @@ try {
     let name = "𝄞_ü.txt";
     let path = dir + "/" + name;
     let renamed = dir + "/ß.txt";
-    println(fs.make_dir(dir) == none);
+    println(fs.make_dir(dir) is Ok<void>);
     println(try fs.write_text(path, "tune\n") == 5);
     println(try fs.list_dir(dir));
     println(try fs.read_text(path, 1024));
     println(fs.exists(path), " ", fs.is_dir(dir), " ", try fs.size(path));
-    println(env.chdir(dir) == none);
+    println(env.chdir(dir) is Ok<void>);
     println((try env.cwd()).ends_with(dir));
     println(try fs.read_text(name, 1024));
-    println(env.chdir("..") == none);
-    println(fs.rename(path, renamed) == none);
+    println(env.chdir("..") is Ok<void>);
+    println(fs.rename(path, renamed) is Ok<void>);
     println(try fs.list_dir(dir));
-    println(fs.remove_file(renamed) == none);
-    println(fs.remove_dir(dir) == none);
+    println(fs.remove_file(renamed) is Ok<void>);
+    println(fs.remove_dir(dir) is Ok<void>);
     println(fs.exists(dir));
 } catch {
     io.Error err => { eprintln(err.operation, " ", err.code); exit(1); }

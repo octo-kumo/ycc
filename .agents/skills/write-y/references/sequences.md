@@ -17,6 +17,10 @@ println(squares.reduce(max, 0)) // 16
 - `map`, `filter`, `foreach`, `all`, `some`, `find` take `x => ...` or `(x,i) => ...`. `filter` returns a new growable `[T]` even for a fixed `[T; N]` input. `find` → T?, `index(x)` → -1 on miss. `flat()` removes one level. `x in a` tests membership. The compiler can combine consecutive `filter` and `map` calls and a final `reduce` into one loop for simple scalar expressions. Indices count inputs to each stage. Callbacks with observable effects keep their original order.
 - `a.sort(cmp)` mutates, `a.sorted(cmp)` copies. Negative puts first before second. For longs avoid overflow with `(x,y) => x < y ? -1 : x > y ? 1 : 0`. Both are stable. `a.fill(v)` overwrites every element and `a.fill(i => ...)` computes each from its index; use the second for elements that are arrays, maps or records, which `fill(v)` would share. Both return `a`. `push`, `pop` and `shift` are constant time, so an array works as a queue.
 
+- `xs.view([h, w])` → `Result<View[T; 2], ShapeError>` for `[T]`. No import. Rank (1–1024) comes from the shape literal or a fixed `[long; N]`. Use nonnegative sizes, with one optional `-1` inferred from the element count. Error codes: 1 invalid dimension, 2 ambiguous zero product with -1, 3 overflow, 4 count mismatch.
+- `grid[y][x]` aliases the flat array in row-major order. Iterate, use `.length`, reshape subviews, or sample rank-two views with `.at(y, x, pad)` and `.clamped(y, x)` (nonempty axes). Do not replace or append rows. A resize of the source preserves the shape, but accessing a missing element traps.
+- Store the entire Result or extract its value or error. A narrowed case keeps its tag and shape when the Result is reassigned, but still shares the backing array. Do not return the case record itself or capture it.
+
 ## Maps
 
 `let m: {str => long} = {};` or `let m = {"x": 1};`. Literal keys are quoted. For integer, bool or float keys start with a typed empty map. `k in m` tests presence, `m[k]` → V?, `m[k] = v` inserts or updates. `m.x` asserts string key x exists, `m.length` counts. `for k in m` visits insertion order. `keys(m)`, `values(m)` copy in that order.

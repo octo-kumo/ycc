@@ -63,6 +63,8 @@ def ir_reg(n: long, size: long) -> str {
         "%xmm" + n as str
     } else if (size == 32) {
         ir_reg32(n)
+    } else if (size == 16) {
+        ir_reg16(n)
     } else if (size == 8) {
         ir_reg8(n)
     } else {
@@ -80,6 +82,12 @@ def ir_reg32(n: long) -> str {
     let t: [str] = ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi",
         "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"];
     if (n >= 0 && n < 16) { "%" + t[n] } else { "%e?" }
+};
+
+def ir_reg16(n: long) -> str {
+    let t: [str] = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di",
+        "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"];
+    if (n >= 0 && n < 16) { "%" + t[n] } else { "%w?" }
 };
 
 def ir_reg8(n: long) -> str {

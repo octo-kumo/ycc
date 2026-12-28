@@ -14,11 +14,10 @@ def cwd() -> Result<str, io.Error> {
 };
 
 /** Change the process-wide working directory. */
-def chdir(dir: str) -> io.Error? {
-    if (dir.contains("\x00")) { return some(io.error("chdir", io.INVALID)); };
+def chdir(dir: str) -> Result<void, io.Error> {
+    if (dir.contains("\x00")) { fail io.error("chdir", io.INVALID); };
     let status = os_call("y_os_chdir", dir, len(dir));
-    if (status < 0) { return some(io.error("chdir", status)); };
-    none
+    if (status < 0) { fail io.error("chdir", status); };
 };
 
 // Windows supplies a UTF-8 environment block; Linux exposes the initial

@@ -187,25 +187,18 @@ def fetch_expected_sha256(tag: str, asset: str) -> Result<[byte], str> {
     }
 };
 
-def write_temp_binary(path: str, data: [byte]) -> io.Error? {
-    let raw = fs.create_new(path, 493);
-    match raw {
-        { error: e } => some(e),
+def write_temp_binary(path: str, data: [byte]) -> Result<void, io.Error> {
+    match fs.create_new(path, 493) {
+        { error: e } => { error: e },
         { value: f } => {
-            let write_err: io.Error? = match f.write_all(data) {
-                { value: _ } => none,
-                { error: e } => some(e)
-            };
-            let close_err = f.close();
-            if (write_err != none) {
+            let written = f.write_all(data);
+            let closed = f.close();
+            if let {error: e} = written {
                 fs.remove_file(path);
-                return write_err;
+                return { error: e };
             };
-            if (close_err != none) {
-                fs.remove_file(path);
-                return close_err;
-            };
-            none
+            if closed is Err<io.Error> { fs.remove_file(path); };
+            closed
         }
     }
 };
@@ -213,8 +206,8 @@ def write_temp_binary(path: str, data: [byte]) -> io.Error? {
 def swap_binary(tmp: str, exe_path: str, is_win: bool) -> str {
     if (!is_win) {
         match fs.rename(tmp, exe_path) {
-            none => "",
-            some(e) => {
+            Ok<void> _ => "",
+            { error: e } => {
                 fs.remove_file(tmp);
                 "failed to replace executable: " + fmt_io_err(e)
             }
@@ -223,13 +216,13 @@ def swap_binary(tmp: str, exe_path: str, is_win: bool) -> str {
         let old = sibling_path(exe_path, ".old");
         fs.remove_file(old);
         match fs.rename(exe_path, old) {
-            some(e) => {
+            { error: e } => {
                 fs.remove_file(tmp);
                 "failed to move current executable aside: " + fmt_io_err(e)
             },
-            none => match fs.rename(tmp, exe_path) {
-                none => "",
-                some(e) => {
+            Ok<void> _ => match fs.rename(tmp, exe_path) {
+                Ok<void> _ => "",
+                { error: e } => {
                     fs.rename(old, exe_path);
                     fs.remove_file(tmp);
                     "failed to install new executable (rolled back): " + fmt_io_err(e)
@@ -372,9 +365,8 @@ def upgrade_main(args: [str]) -> long {
     };
 
     let tmp = sibling_path(exe_path, temp_suffix());
-    match write_temp_binary(tmp, data) {
-        some(e) => { return upgrade_fail("failed to write temporary binary '" + tmp + "': " + fmt_io_err(e)); },
-        none => {}
+    if let {error: e} = write_temp_binary(tmp, data) {
+        return upgrade_fail("failed to write temporary binary '" + tmp + "': " + fmt_io_err(e));
     };
 
     let smoke = process.command(tmp, ["-h"]).run();

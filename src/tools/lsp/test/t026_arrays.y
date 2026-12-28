@@ -56,3 +56,14 @@ println("fixed: ", offered(1, 6));
 println("-- signature help");
 load("let xs = [\"a\"];\nxs.insert(\n");
 println(between(ask("signatureHelp", 1, 10), "\"label\":\"", "\""));
+
+println("-- static-rank views, Result handlers and work items");
+load("let xs = [1, 2, 3, 4];\nlet v = try xs.view([2, 2]) catch e => { exit(e.code) };\nv.\n");
+println("view: ", offered(2, 2));
+println("shape: ", between(ask("hover", 1, 4), "\"value\":\"", "\""));
+load("def parse(n: long) { if n < 0 { fail \"negative\" } n + 1 }\nlet result = parse(1);\nresult.fold(x => x, e => len(e));\n");
+println("inferred: ", between(ask("hover", 0, 4), "\"value\":\"", "\""));
+println("fold: ", between(ask("hover", 2, 8), "```y\\n", "\\n```"));
+println("hint: ", ask("inlayHint", 0, 0).contains(" -> Result<long, str>"));
+load("def fill(w: WorkItem, xs: [i32]) compute -> void {\n    w.\n}\n");
+println("work: ", offered(1, 6));

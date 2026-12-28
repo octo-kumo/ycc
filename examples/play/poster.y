@@ -20,5 +20,5 @@ for layer in 0..3 {
     }
 }
 
-println("sunset.png: ", im.save("sunset.png") == none ? "saved" : "failed")
+println("sunset.png: ", im.save("sunset.png") is Ok<void> ? "saved" : "failed")
 fs.write_text("notes.txt", f"{im.w} x {im.h}, {len(im.encode_png())} bytes as PNG\n");

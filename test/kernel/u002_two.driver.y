@@ -8,7 +8,7 @@ import elf from "../../os/kernel/elfload.y";
 kernel.init();
 let phys = kernel.mb_mod_start(0);
 let size = kernel.mb_mod_end(0) - phys;
-println("it is an elf: " + elf.elf_ok(phys) as str);
+println("it is an elf: " + elf.elf_ok(phys, size) as str);
 
 kernel.sched_init(kernel.vm_current(), kernel.kernel_stack_top());
 

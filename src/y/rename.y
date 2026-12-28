@@ -115,8 +115,8 @@ def rn_flat_lookup(target: long, key: str) -> str {
     let reached = [t];
     let i = 0;
     while (i < len(reached)) {
-        foreach (b in import_info.bindings) {
-            if (b.owner != reached[i] || b.target < 0 || b.module != "") { continue; };
+        foreach (b in import_scopes[reached[i]]) {
+            if (b.target < 0 || b.module != "") { continue; };
             let next = rn_owner(b.target);
             if (!(next in reached)) {
                 let h = rn_file_binds[next as str + ":" + key];
@@ -211,8 +211,8 @@ def rn_sees(uniq: str) -> bool {
     if (file == reached[0]) { return true; };
     let i = 0;
     while (i < len(reached)) {
-        foreach (b in import_info.bindings) {
-            if (b.owner != reached[i] || b.target < 0) { continue; };
+        foreach (b in import_scopes[reached[i]]) {
+            if (b.target < 0) { continue; };
             let target = owners[b.target];
             if (target == file) { return rn_private(uniq, rn_line) == ""; };
             if (!(target in reached)) { reached += target; };
@@ -617,6 +617,13 @@ def rn_type_go(st: RnSt, t: Type, depth: long) -> Type {
     };
     if (t.k == K.tref || t.k == K.tinfer) { return t; };
     let mapped = type_map_children(t, (child: Type) => rn_type_go(st, child, depth));
+    if mapped.k == K.trec {
+        let fs = (mapped as TRec).fields;
+        if len(fs) == 1 && fs[0].name == "$resultValue" {
+            if fs[0].typ.k == K.tvoid { return types.void_ok() }
+            fs[0].name = "value";
+        }
+    }
     if rn_has_parents(mapped) { return rn_merge_parents(st, (mapped as TRec).fields, rn_line, [], []) }
     if (mapped.k == K.tunion) {
         let list = mapped as TList;
@@ -871,7 +878,7 @@ def rn_typedef_err(s: TypeDef, st: RnSt) -> Node {
 // ── unknown type names ───────────────────────────────────────────────────
 
 def rn_unknown_err(name: str, line: long, col: long) -> Node {
-    if (name.starts_with("equivalent union members") || name.starts_with("module does not export")) {
+    if (name.starts_with("equivalent union members") || name.starts_with("module does not export") || name.starts_with("void record field")) {
         return { eid: 0, k: K.err, msg: name, line: line, col: col };
     };
     { eid: 0, k: K.err, msg: "unknown type '" + name + "'", line: line, col: col }
@@ -881,6 +888,13 @@ def rn_unknown_err(name: str, line: long, col: long) -> Node {
 def rn_unknown_type(st: RnSt, t: Type) -> str {
     if (t.k == K.tname) { let name = t as TName; return rn_alias_known(st, name.name); };
     if (t.k == K.tref || t.k == K.tinfer) { return ""; };
+    if t.k == K.trec {
+        for f in (t as TRec).fields {
+            if f.name != "$resultValue" && (f.typ.k == K.tvoid || f.typ.k == K.tname && rn_type(st, f.typ).k == K.tvoid) {
+                return "void record field '" + f.name + "' has no representation"
+            }
+        }
+    }
     if (t.k == K.tunion) {
         let resolved = rn_type_go(st, t, 0);
         let parts = types.union_parts(resolved);
@@ -914,7 +928,9 @@ def rn_alias_known(st: RnSt, name: str) -> str {
     if (name.starts_with("#t")) { return ""; };
     let ix = rn_alias_index(st, name);
     if (ix < 0) { return name; };
-    if (ix < rn_seeds) { return ""; };
+    // Built-in specializations have no declaring module. Their source
+    // location is the first use, not a visibility boundary.
+    if ix < rn_seeds || name.starts_with("Ok$std") || name.starts_with("Err$std") || name.starts_with("Result$std") { return ""; }
     private_member(import_file(rn_aliases[ix - rn_seeds].line), st.tys[ix].name, rn_line)
 };
 
@@ -1235,9 +1251,9 @@ def rn_if(node: If, st: RnSt) -> RnRes {
 
 def rn_trycatch(node: TryCatch, st: RnSt) -> RnRes {
     let b = rn_node(node.body, st);
-    let bd = rn_bind(b.st, node.name, node.line, node.col);
+    let bd = rn_bind(rn_push(b.st), node.name, node.line, node.col);
     let h = rn_node(node.handler, bd.st);
-    { st: h.st, node: { eid: 0, k: K.trycatch, body: b.node, handler: h.node, name: bd.uniq, block: node.block, line: node.line, col: node.col } }
+    { st: rn_pop(h.st), node: { eid: 0, k: K.trycatch, body: b.node, handler: h.node, name: bd.uniq, block: node.block, binding: node.binding, line: node.line, col: node.col } }
 };
 
 def rn_blocknode(node: Block, st: RnSt) -> RnRes {

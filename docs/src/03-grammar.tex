@@ -357,6 +357,8 @@ println(hash2("abc", "abd") < 0);
   |~& \ic{[}~\ty{type}~\ic{;}~\ty{nat}~\ic{]}   && \text{(fixed array)}\\
   |~& \ic{readonly}~\ty{type} \\
   |~& \ty{type}~\ic{?}                           && \text{(option)}\\
+  |~& \ic{View[}~\ty{type}~\ic{;}~\ty{integer}~\ic{]} && \text{(array view)}\\
+  |~& \ic{MMIO[}~\ty{type}~\ic{]} && \text{(register binding)}\\
   |~& \ic{*}~\ty{type}                           && \text{(pointer)}\\
   |~& \ic{(}~[\ty{type}~\{,\ty{type}\}]~\ic{)}~[\ty{promises}]~\ic{->}~\ty{type}
                                                  && \text{(function)}\\
@@ -420,6 +422,7 @@ def area(s: Shape) -> float {
 \ty{statement} ::={}& \ty{declaration} \\
   |~& \ty{expr}~\ic{;} \\
   |~& \ty{assignment}~\ic{;} \\
+  |~& \ic{fail}~\ty{expr}~\ic{;} && \text{(contextual)}\\
   |~& \ic{return}~[\ty{expr}]~\ic{;} \\
   |~& \ic{defer}~(\ty{call}~\ic{;} \mid \ty{block}) \\
   |~& \ic{break}~[\ty{name}]~\ic{;} \\
@@ -490,7 +493,7 @@ is discarded. A top-level action runs at the end of that unit's execution.
 
 Only actions reached on the current path run, most recent first. The
 block value or return expression is evaluated before cleanup. A
-\ic{return}, a failed \ic{try}, \ic{break} or \ic{continue} runs the
+\ic{return}, \ic{fail}, a failed \ic{try}, \ic{break} or \ic{continue} runs the
 actions of every block it leaves; a loop body gets a fresh set on each
 turn. An action may have its own loops and functions, but cannot jump
 out of itself or propagate an error. A process exit or trap does not
@@ -601,8 +604,21 @@ assignable to \ic{E\_out} (for example, widening \ic{io.Error} or
 union of \ic{\{ value: T \}} and \ic{\{ error: E \}} also works. An expression
 or block may attach match-style error clauses with \ic{try ... catch \{ ... \}}
 to handle or map error variants inline while still running pending cleanups on
-early exit. Void-returning fallible operations use \ic{E?} (\ic{none} means
-success). Postfix operators bind more tightly, so write
+early exit. A short \ic{try read() catch e => fallback} binds the
+error payload directly. The fallback must give the success type or exit.
+Use \ic{r.fold(x => use(x), e => recover(e))} to map either case to a
+common output type, invoking only the matching callback. For void success
+use \ic{() => ...} and treat a successful \ic{try} as a statement.
+An option is not a valid operand; use \ic{if let}, \ic{match} or \ic{??}.
+
+\ic{fail e} is an early error return, not a throw. The expression starts on
+the same line. \ic{fail(x)} is still a call and \ic{fail - 1} is subtraction;
+\ic{fail -1} fails with a negative number. In an unannotated function an
+escaping \ic{try} or \ic{fail} infers a Result. Plain returns and the tail
+give the success type, including void completion. Unhandled error types
+form a union in order of first occurrence. Handled errors and nested
+function bodies do not contribute. Annotate recursive cycles, ambiguous
+nested Results and functions without a success path. Postfix operators bind more tightly, so write
 \ic{(try load()).name} to access a field of the success value.
 
 \begin{lstlisting}

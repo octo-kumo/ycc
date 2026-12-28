@@ -8,7 +8,7 @@ Run these programs once each, in order, in the **same empty scratch directory**.
 
 ```y,native
 import std.fs;
-if let some(e) = fs.make_dir("notes") {
+if let { error: e } = fs.make_dir("notes") {
     eprintln(e.operation, ": ", e.code)
 } else {
     println(fs.is_dir("notes"))
@@ -26,7 +26,7 @@ true
 ```y,native
 import std.fs;
 let folder = "notes/2026/april"
-if let some(e) = fs.make_dirs(folder) {
+if let { error: e } = fs.make_dirs(folder) {
     eprintln(e.operation, ": ", e.code)
 } else {
     println(fs.is_dir(folder))
@@ -105,7 +105,7 @@ match fs.open_update(name) {
             { value: n } => println("changed ", n),
             { error: e } => eprintln(e.operation, ": ", e.code)
         }
-        if let some(e) = closed { eprintln(e.operation, ": ", e.code) }
+        if let { error: e } = closed { eprintln(e.operation, ": ", e.code) }
     }
 }
 ```
@@ -164,7 +164,7 @@ The brackets show where each line ends. The line feeds are no longer part of the
 import std.fs;
 let old = "notes/2026/april/today"
 let saved = "notes/2026/april/saved"
-if let some(e) = fs.rename(old, saved) {
+if let { error: e } = fs.rename(old, saved) {
     eprintln(e.operation, ": ", e.code)
 } else {
     println(fs.exists(old))
@@ -186,7 +186,7 @@ Check your working directory first. If you want to keep the notebook, stop here.
 ```y,native
 import std.fs;
 let name = "notes/2026/april/saved"
-if let some(e) = fs.remove_file(name) {
+if let { error: e } = fs.remove_file(name) {
     eprintln(e.operation, ": ", e.code)
 } else {
     println(fs.exists(name))
@@ -204,7 +204,7 @@ Removing the file did not remove the `april` directory. To see what remains, lis
 ```y,native
 import std.fs;
 for name in ["notes/2026/april", "notes/2026", "notes"] {
-    if let some(e) = fs.remove_dir(name) {
+    if let { error: e } = fs.remove_dir(name) {
         eprintln(name, ": ", e.code)
         break
     }

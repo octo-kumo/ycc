@@ -16,4 +16,4 @@ println((if let { value: _ } = (fs.write("/dev/full", b"hello")) { true } else {
 let p = "ynative_t206.txt";
 println((if let { value: _ } = (fs.write_text(p, "hello\n")) { true } else { false }), " ", (if let { value: _v } = (fs.read_text(p)) { some(_v) } else { none })!);
 println((if let { value: _ } = (fs.write(p + ".bin", b"\x00\x01")) { true } else { false }), " ", (if let { value: _v } = (fs.read(p + ".bin")) { some(_v) } else { none })!);
-println((fs.remove_file(p) == none), " ", (fs.remove_file(p + ".bin") == none));
+println((fs.remove_file(p) is Ok<void>), " ", (fs.remove_file(p + ".bin") is Ok<void>));

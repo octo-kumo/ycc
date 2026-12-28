@@ -13,6 +13,15 @@ const LINES = [
     "match v { (a, b) if a < b => 1, A | B => 2 }",
     "let some(x) = o else { return };",
     "for i, x in xs { }",
+    "fail -1",
+    "fail - 1",
+    "fail(2)",
+    "fail -= 1",
+    "fail [3, 4]",
+    "fail[1]",
+    "fail !false",
+    "fail!",
+    "fail ~0",
 ];
 for line in LINES {
     let tidy = fmt.fmt(line) ?? "refused\n";

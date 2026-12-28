@@ -33,7 +33,7 @@ const AST_SHAPES = [
     "Slice arr:Node lo:Node hi:Node",
     "SliceAssign arr:Node lo:Node hi:Node v:Node",
     "Store p:Node v:Node",
-    "TryCatch body:Node handler:Node name:str block:bool",
+    "TryCatch body:Node handler:Node name:str block:bool binding:bool",
     "TypeDef name:str typ:Type",
     "While cond:Node body:Node",
 ];

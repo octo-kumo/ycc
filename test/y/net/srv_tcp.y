@@ -16,7 +16,7 @@ def handler(peer: net.Socket) -> bool {
     }
 };
 
-if let some(err) = net.serve(port, handler) {
+if let { error: err } = net.serve(port, handler) {
     println(err.operation, ": ", err.code);
     exit(1);
 };

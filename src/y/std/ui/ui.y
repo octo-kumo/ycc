@@ -2256,7 +2256,7 @@ def save_picture(path: str) -> bool {
     let h = sys.height();
     let im = img.create(w, h);
     let to = ptr_addr(&im.px[0]);
-    if sys.read_back(to) { return im.save(path) == none }
+    if sys.read_back(to) { return im.save(path) is Ok<void> }
     let from: *u32 = ptr_from(sys.pixels());
     let q: *u32 = ptr_from(to);
     for i in 0..w * h {
@@ -2265,5 +2265,5 @@ def save_picture(path: str) -> bool {
         q += 1;
         from += 1;
     }
-    im.save(path) == none
+    im.save(path) is Ok<void>
 }

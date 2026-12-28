@@ -15,9 +15,16 @@ unshift: unshift(long) -> long | r is long
 remove: remove(long) -> long | r is long
 fill: fill(long) -> [long] | r is [long]
 -- completion
-array: all deq enq fill filter find flat foreach index insert length map peek pop push reduce remove shift some sort sorted unshift
+array: all deq enq fill filter find flat foreach index insert length map peek pop push reduce remove shift some sort sorted unshift view
 flat of nested: ) -> [float]
 prefix: fill filter find
-fixed: all fill filter find foreach index length map peek reduce some sort sorted
+fixed: all fill filter find foreach index length map peek reduce some sort sorted view
 -- signature help
 insert(long, str) -> void
+-- static-rank views, Result handlers and work items
+view: at clamped length view
+shape: ```y\nView[long; 2]\n```\n\n```y\nv\n```
+inferred: ```y\n(long) -> Result<long, str>\n```\n\n```y\nparse(n: long)  [PT — pure, total (implies deterministic)]\n```
+fold: fold((long) -> U, (str) -> U) -> U
+hint: true
+work: barrier global_x global_y global_z group_x group_y group_z local_x local_y local_z shared_f32 shared_i32 shared_u32 size_x size_y size_z

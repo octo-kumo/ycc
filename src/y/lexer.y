@@ -56,11 +56,9 @@ def strip_seps(s: str) -> str {
     if (index_of(s, "_") < 0) { s } else { join(split(s, "_"), "") }
 };
 
-// Is the slice one identifier byte (a letter, a digit or `_`)? The empty
-// slice -- one past the end of the source -- is not, so `1b` at EOF is a byte
-// literal and `1bx` is not.
-def lex_word_slice(s: str) -> bool {
-    len(s) == 1 && (is_ident_continue(s[0]) || s[0] == '_')
+// A suffix at EOF is complete; `1bx` instead starts a separate identifier.
+def lex_suffix(src: str, i: long, suffix: byte) -> bool {
+    i < len(src) && src[i] == suffix && (i + 1 == len(src) || !is_ident_continue(src[i + 1]))
 };
 
 // The value of one digit byte in a radix literal (0-9a-fA-F).
@@ -736,9 +734,8 @@ def hexvalx(c: str) -> long {
     else { -1 }
 };
 
-def multicharop(src: str, i: long, c: str) -> str {
-    if (c == "<" || c == ">") {
-        let a = src[i];
+def multicharop(src: str, i: long, a: byte) -> str {
+    if (a == '<' || a == '>') {
         let b = peek(src, i + 1);
         let d = peek(src, i + 2);
         if (a == '>' && b == '>' && d == '>' && peek(src, i + 3) == '=') { ">>>=" }
@@ -861,14 +858,14 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                     if (radix == 16) { what = "hex"; }
                     else if (radix == 8) { what = "octal"; };
                     err = what + " literal '" + src[start:i] + "' has no digits";
-                } else if (src[i:i + 1] == "n" && !lex_word_slice(src[i + 1:i + 2])) {
+                } else if (lex_suffix(src, i, 'n')) {
                     // `0b10001n` / `0o17n` / `0x1Fn`: a BIGINT literal.
                     // `n` is not a digit of any radix, so the digits end
                     // where it starts; the token tail emits it as a bignum.
                     i++;
                     col++;
                     big = true;
-                } else if (src[i:i + 1] == "b" && !lex_word_slice(src[i + 1:i + 2])) {
+                } else if (lex_suffix(src, i, 'b')) {
                     i++;
                     col++;
                     let bv = lex_byte_value(src[start:i - 1], radix);
@@ -892,7 +889,7 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                     } else { break; };
                 };
                 // optional fractional part (but not '..' range).
-                if (src[i:i + 1] == "." && src[i + 1:i + 2] != ".") {
+                if (i < n && src[i] == '.' && (i + 1 == n || src[i + 1] != '.')) {
                     i++;
                     col++;
                     let fs = i;
@@ -907,11 +904,9 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                 // optional exponent: e / E, an optional sign, then digits. Only
                 // consumed when at least one digit follows, so `1e` stays a
                 // number followed by an identifier rather than a bad literal.
-                let ec = src[i:i + 1];
-                if (ec == "e" || ec == "E") {
+                if (i < n && (src[i] == 'e' || src[i] == 'E')) {
                     let esign = 0;
-                    let sc = src[i + 1:i + 2];
-                    if (sc == "+" || sc == "-") { esign = 1; };
+                    if (i + 1 < n && (src[i + 1] == '+' || src[i + 1] == '-')) { esign = 1; };
                     // one past the digits can be the end of the source (`1e`):
                     // a guarded read, so it is an identifier next, not a trap
                     if (i + 1 + esign < n && is_digit_byte(src[i + 1 + esign])) {
@@ -926,7 +921,7 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                         };
                     };
                 };
-                if (src[i:i + 1] == "n" && !lex_word_slice(src[i + 1:i + 2])) {
+                if (lex_suffix(src, i, 'n')) {
                     if (index_of(src[start:i], ".") >= 0 || index_of(src[start:i], "e") >= 0 || index_of(src[start:i], "E") >= 0) {
                         err = "bigint literal '" + src[start:i + 1] + "' is a float; a bigint is a whole number";
                         i++;
@@ -945,12 +940,12 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                 toks += mktok(K.bigint, strip_seps(src[start:i - 1]), line, startcol, start, i);
             } else if (bval >= 0) {
                 toks += mktok(K.char, chr(bval), line, startcol, start, i);
-            } else if (radix == 0 && src[i:i + 1] == "f" && !lex_word_slice(src[i + 1:i + 2])) {
+            } else if (radix == 0 && lex_suffix(src, i, 'f')) {
                 // `1.5f` / `2f`: a 32-bit IEEE-754 float literal (f32).
                 i++;
                 col++;
                 toks += mktok(K.num, strip_seps(src[start:i]), line, startcol, start, i);
-            } else if (src[i:i + 1] == "b" && !lex_word_slice(src[i + 1:i + 2])) {
+            } else if (lex_suffix(src, i, 'b')) {
                 // `129b`: a BYTE literal, and the same node `'a'` builds.
                 // A hex literal cannot take this suffix (`0x1Fb` is the hex
                 // number 507, because `b` is a hex digit) and a float cannot
@@ -1063,22 +1058,17 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
             };
 
         } else if (c == '/') {
-            if (src[i + 1:i + 2] == slash()) {
+            if (i + 1 < n && src[i + 1] == '/') {
                 // line comment
                 let cstart = i;
                 let ccol = col;
                 i += 2;
                 col += 2;
-                while (true) {
-                    if (i < n) {
-                        if (src[i:i + 1] != "\n") { i++; col++; }
-                        else { break; };
-                    } else { break; };
-                };
+                while (i < n && src[i] != '\n') { i++; col++; };
                 // the server keeps it: the formatter and the highlighter both
                 // need the comment positions, which the compiler throws away
                 if (lsp) { toks += mktok(K.comment, src[cstart:i], line, ccol, cstart, i); };
-            } else if (src[i + 1:i + 2] == "*") {
+            } else if (i + 1 < n && src[i + 1] == '*') {
                 let cstart = i;
                 let ccol = col;
                 let cline = line;    // the comment's FIRST line: the scan below
@@ -1092,13 +1082,13 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
                 let closed = false;
                 while (open) {
                     if (i + 1 < n) {
-                        if (src[i:i + 2] == "*/") {
+                        if (src[i] == '*' && src[i + 1] == '/') {
                             i += 2;
                             col += 2;
                             open = false;
                             closed = true;
                         } else {
-                            if ((src[i:i + 1]) == "\n") { line++; col = 1; }
+                            if (src[i] == '\n') { line++; col = 1; }
                             else { col++; };
                             i++;
                         };
@@ -1141,7 +1131,7 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
             col = quote.col;
         } else {
             // operator / punct / unknown-char dispatch.
-            let op = multicharop(src, i, src[i:i + 1]);
+            let op = multicharop(src, i, c);
             if (op != "") {
                 toks += mktok(K.op, op, line, col, i, i + len(op));
                 i += len(op);

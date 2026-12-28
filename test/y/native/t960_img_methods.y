@@ -28,5 +28,5 @@ let large = crop.resize(6, 4, smooth: false);
 println(large.w == 6 && large.h == 4 && large.pixel(1, 1) == 0x4e0c2238);
 let smooth = a.resize(1, 1);
 println(smooth.pixel(0, 0) == 0x275c722e);
-println(a.save("method.png") == none && img.save("function.png", a) == none && a.save("unknown.bad") != none);
+println(a.save("method.png") is Ok<void> && img.save("function.png", a) is Ok<void> && !(a.save("unknown.bad") is Ok<void>));
 println(must_load("method.png").px == snapshot.px && must_load("function.png").px == snapshot.px);

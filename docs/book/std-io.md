@@ -22,11 +22,10 @@ The second number is the starting offset; the third is a count. Starting at six 
 
 ```y,runnable
 import std.io;
-def check_count(n: long) -> io.Error? {
-    if n < 0 { return some(io.error("count", io.INVALID)) }
-    none
+def check_count(n: long) -> Result<void, io.Error> {
+    if n < 0 { fail io.error("count", io.INVALID) }
 }
-if let some(e) = check_count(-1) {
+if let { error: e } = check_count(-1) {
     println(e.operation)
     println(e.code == io.INVALID)
 }

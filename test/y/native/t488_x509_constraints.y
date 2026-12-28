@@ -78,7 +78,7 @@ def verify(what: str, chain: [long], root: long, host: str, openssl: bool) -> vo
     let anchor = (anchor_res as { value: x509.Cert }).value;
     let anchors: [x509.Cert] = [anchor];
     let err = x509.verify_chain_with(chain.map((i) => certs[i]), host, now, anchors);
-    let why = if (err == none) { "" } else { err!.message };
+    let why = err.fold(() => "", e => e.message);
     println(what, ": ", why == "" ? "accepted" : why, (why == "") == openssl ? "" : " (OpenSSL differs)");
 };
 verify("good two", [0, 1, 2], 3, "www.example.com", true);

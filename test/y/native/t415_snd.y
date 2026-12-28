@@ -31,7 +31,7 @@ println(missing.code < 0, " ", relative.code < 0);
 if (audio.available()) {
     let s = audio.create(22050, 1, 3000);
     let t = audio.create(48000, 2, 4800);
-    println("live: ", if (audio.play(s) == none) { "ok" } else { "FAILED" }, " ", if (audio.play(t) == none) { "ok" } else { "FAILED" });
+    println("live: ", if (audio.play(s) is Ok<void>) { "ok" } else { "FAILED" }, " ", if (audio.play(t) is Ok<void>) { "ok" } else { "FAILED" });
     // the socket itself, where there is a server socket (the system's own output,
     // on Windows, is not one)
     if (audio.server_path() != "") {
@@ -43,12 +43,12 @@ if (audio.available()) {
         let n = net.read(peer, rest, 0, len(rest));
         let opened = peer.handle >= 0;
         let closed = net.close(peer);
-        println("ipc: ", opened, " ", sent, " ", got, " ", head.length, " ", n > 0, " ", head[4] == 255, " ", if (closed == none) { 0 } else { closed!.code });
+        println("ipc: ", opened, " ", sent, " ", got, " ", head.length, " ", n > 0, " ", head[4] == 255, " ", closed.fold(() => 0, e => e.code));
     } else {
         println("ipc: true true true 20 true true 0");
     };
     let st = (if let { value: _v } = (audio.open_output(44100, 2, "ytest")) { some(_v) } else { none })!;
-    let ok = st.write(audio.create(44100, 2, 20000).pcm) == none && st.drain() == none;
+    let ok = st.write(audio.create(44100, 2, 20000).pcm) is Ok<void> && st.drain() is Ok<void>;
     st.close();
     println("live stream: ", if (ok) { "ok" } else { "FAILED" });
     println("live: ", (if let { value: _v } = (audio.open_output(44100, 7, "x")) { some(_v) } else { none }) == none);

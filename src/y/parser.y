@@ -703,8 +703,8 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
     while (go) {
         if (chain > 0 && nest + chain > MAX_NEST) { too_deep("an expression", tline(toks, pos), tcol(toks, pos)); };
         chain++;
-        if (is_punct(toks, pos, "(") && (is_id_named(node, "sizeof") || is_id_named(node, "offsetof"))) {
-            // sizeof(T) and offsetof(T, field): the first argument is a TYPE, kept as
+        if (is_punct(toks, pos, "(") && (is_id_named(node, "sizeof") || is_id_named(node, "offsetof") || is_id_named(node, "mmio"))) {
+            // Layout intrinsics: the first argument is a TYPE, kept as
             // a Narrow node (the resolved type travels with it); offsetof's field is
             // a string literal.
             let tp = parse_type_full(toks, pos + 1);
@@ -720,8 +720,16 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
                 if (is_id_named(node, "offsetof") && is_punct(toks, after, ",") && is_name_tok(toks, after + 1)) {
                     targs += { eid: 0, k: K.str, v: tv(toks, after + 1), line: tline(toks, after + 1), col: tcol(toks, after + 1) };
                     after = after + 2;
+                } else if is_id_named(node, "mmio") && is_punct(toks, after, ",") {
+                    let base = parse_expr(toks, after + 1);
+                    targs += base.node;
+                    after = base.pos;
                 };
-                node = mk_call(node, targs, tline(toks, pos), tcol(toks, pos));
+                if is_id_named(node, "mmio") && !is_punct(toks, after, ")") {
+                    node = expect_err(toks, after, "')' after the MMIO base")
+                } else {
+                    node = mk_call(node, targs, tline(toks, pos), tcol(toks, pos));
+                }
                 pos = skip_close(toks, after, ")");
             };
         } else if (is_punct(toks, pos, "(") && toks[pos].end >= 0 && is_id_named(node, "type")) {
@@ -1080,23 +1088,35 @@ def parse_unary_go(toks: [Tok], p: long) -> Parsed {
         if (nest > MAX_NEST) { too_deep("an expression", ln, cl); };
         if (is_punct(toks, p + 1, "{")) {
             let body = parse_block(toks, p + 1);
+            if tv(toks, body.pos) == "catch" && tt(toks, body.pos + 1) == K.id && is_op(toks, body.pos + 2, "=>") {
+                let handler = parse_expr(toks, body.pos + 3);
+                nest--;
+                return res({ eid: 0, k: K.trycatch, body: body.node, handler: handler.node,
+                    name: tv(toks, body.pos + 1), block: true, binding: true, line: ln, col: cl }, handler.pos)
+            }
             if (tt(toks, body.pos) == K.id && tv(toks, body.pos) == "catch" && is_punct(toks, body.pos + 1, "{")) {
                 let h = parse_match(toks, { eid: 0, k: K.void, line: ln, col: cl }, body.pos + 1, ln, cl);
                 let hstmts = (h.node as Block).stmts;
                 let hname = (hstmts[0] as Decl).name;
                 nest--;
-                return res({ eid: 0, k: K.trycatch, body: body.node, handler: hstmts[1], name: hname, block: true, line: ln, col: cl }, h.pos);
+                return res({ eid: 0, k: K.trycatch, body: body.node, handler: hstmts[1], name: hname, block: true, binding: false, line: ln, col: cl }, h.pos);
             };
             nest--;
             return res({ eid: 0, k: K.un, op: "try", e: body.node, line: ln, col: cl }, body.pos);
         };
         let inner = parse_unary(toks, p + 1);
+        if tv(toks, inner.pos) == "catch" && tt(toks, inner.pos + 1) == K.id && is_op(toks, inner.pos + 2, "=>") {
+            let handler = parse_expr(toks, inner.pos + 3);
+            nest--;
+            return res({ eid: 0, k: K.trycatch, body: inner.node, handler: handler.node,
+                name: tv(toks, inner.pos + 1), block: false, binding: true, line: ln, col: cl }, handler.pos)
+        }
         if (tt(toks, inner.pos) == K.id && tv(toks, inner.pos) == "catch" && is_punct(toks, inner.pos + 1, "{")) {
             let h = parse_match(toks, { eid: 0, k: K.void, line: ln, col: cl }, inner.pos + 1, ln, cl);
             let hstmts = (h.node as Block).stmts;
             let hname = (hstmts[0] as Decl).name;
             nest--;
-            return res({ eid: 0, k: K.trycatch, body: inner.node, handler: hstmts[1], name: hname, block: false, line: ln, col: cl }, h.pos);
+            return res({ eid: 0, k: K.trycatch, body: inner.node, handler: hstmts[1], name: hname, block: false, binding: false, line: ln, col: cl }, h.pos);
         };
         nest--;
         res({ eid: 0, k: K.un, op: "try", e: inner.node, line: ln, col: cl }, inner.pos)
@@ -1439,7 +1459,7 @@ def type_err(t: Type) -> Node {
         let node: Node = { eid: 0, k: K.err, msg: e.msg, line: e.line, col: e.col };
         node
     }
-    else if (k == K.tptr) {
+    else if (k == K.tptr || k == K.tmmio) {
         let ptr = t as TPtr;
         type_err(ptr.to)
     }
@@ -1447,7 +1467,7 @@ def type_err(t: Type) -> Node {
         let arr = t as TOf;
         type_err(arr.of)
     }
-    else if (k == K.tarrfix) {
+    else if (k == K.tarrfix || k == K.tview) {
         let arr = t as TFix;
         type_err(arr.of)
     }
@@ -1710,6 +1730,8 @@ def parse_bits_body(toks: [Tok], p: long, bk: long) -> PType {
     }
 };
 
+// Descriptor size is linear in the rank and bounded for frame layout.
+def max_view_rank() -> long { 1024 };
 def type_word_names() -> [str] {
     let out: [str] = [];
     out += "long";
@@ -1723,6 +1745,10 @@ def type_word_names() -> [str] {
     out += "void";
     out += "mutex";
     out += "sem";
+    out += "WorkItem";
+    out += "View";
+    out += "MMIO";
+    out += "ShapeError";
     out += "i8";
     out += "u8";
     foreach (w in ["16", "32", "64"]) {
@@ -1778,6 +1804,22 @@ def parse_type_name(toks: [Tok], p: long, storage: bool) -> PType {
             return tres({ k: K.tname, name: name + "." + tv(toks, p + 4) }, p + 5);
         };
         tres({ k: K.tname, name: name }, p + 3)
+    }
+    else if (nm == "WorkItem") { tres({ k: K.twork }, p + 1) }
+    else if (nm == "ShapeError") { tres({ k: K.tshape }, p + 1) }
+    else if nm == "MMIO" && is_punct(toks, p + 1, "[") {
+        let layout = parse_type_node(toks, p + 2);
+        tclose_res(toks, layout.pos, "]", { k: K.tmmio, to: layout.node })
+    }
+    else if (nm == "View" && is_punct(toks, p + 1, "[")) {
+        let elem = parse_type_node(toks, p + 2);
+        let sep = elem.pos;
+        let rank = (tv(toks, sep + 1) to long) ?? 0;
+        if !is_punct(toks, sep, ";") || tt(toks, sep + 1) != K.num || rank <= 0 {
+            return tres(terr_at(toks, sep, "a positive view rank after ';'"), sep)
+        }
+        if rank > max_view_rank() { return tres(terr_at(toks, sep + 1, "a view rank of at most " + max_view_rank() as str), sep + 3) }
+        tclose_res(toks, sep + 2, "]", { k: K.tview, of: elem.node, n: rank })
     }
     else if (nm == "long" || nm == "int") { tres({ k: K.tlong }, p + 1) }
     else if (nm == "byte") { tres({ k: K.tbyte }, p + 1) }
@@ -2389,6 +2431,23 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
 
 // Expression parsing has first claim on else, calls, indexing, casts and
 // operators. Only consider a line break once a statement is complete.
+// Only at statement start, and only before an expression on this line.
+// A tight call, index or postfix unwrap still belongs to a name `fail`.
+// Like the two spellings of `?`, spacing distinguishes `fail -1` from
+// subtraction (`fail - 1` or `fail-1`). The formatter preserves this.
+def fail_start(toks: [Tok], p: long) -> bool {
+    if tt(toks, p) != K.id || tv(toks, p) != "fail" { return false }
+    let e = toks[tclamp(toks, p + 1)];
+    if e.newline { return false }
+    if e.t == K.id { return !(e.v in ["as", "to", "is", "in"]) }
+    if e.t == K.kw { return e.v in ["try", "if", "true", "false", "def"] }
+    if e.t in [K.str, K.fstr, K.bstr, K.num, K.bigint, K.char, K.ferr] || is_punct(toks, p + 1, "{") { return true }
+    if tcol(toks, p + 1) <= tcol(toks, p) + 4 { return false }
+    if is_punct(toks, p + 1, "[") { return true }
+    e.t == K.op && e.v in ["-", "!", "~"] && tline(toks, p + 1) == tline(toks, p + 2) &&
+        tcol(toks, p + 2) == tcol(toks, p + 1) + 1 && stmt_starts(toks[tclamp(toks, p + 2)])
+}
+
 def stmt_starts(t: Tok) -> bool {
     if (t.t == K.kw) { return t.v != "else" && t.v != "in"; };
     if (t.t == K.punct) { return t.v == "{" || t.v == "[" || t.v == "("; };
@@ -2514,6 +2573,15 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
         };
         label = loop_resolve(label);
         res({ eid: 0, k: kind, v: label, line: tline(toks, p), col: tcol(toks, p) }, pos)
+    }
+    // Contextual, so existing calls to fail(...) and variables named fail
+    // keep their meaning. A failure is a return for flow and cleanup.
+    else if fail_start(toks, p) {
+        let e = parse_expr(toks, p + 1);
+        let ln = tline(toks, p);
+        let cl = tcol(toks, p);
+        let value: Node = { eid: 0, k: K.un, op: "fail", e: e.node, line: ln, col: cl };
+        res({ eid: 0, k: K.ret, e: value, line: ln, col: cl }, e.pos)
     }
     else if (is_kw(toks, p, "return")) {
         // A return value can start on the next line. Only a statement
@@ -3633,6 +3701,6 @@ def nameix_get(m: NameIx, k: str) -> long {
     if (hs[s] < 0) { -1 } else { let vals = m.vals; vals[s] }
 };
 
-export { output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, nameix_new, nameix_put, nameix_get,
+export { output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, max_view_rank, nameix_new, nameix_put, nameix_get,
     method_key, ctor_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err,
     P_NOALLOC, P_DETERMINISTIC, P_PURE, P_COMPUTE, P_TOTAL, promise_bit, promise_expand, promise_badges, promise_words, promise_desc };

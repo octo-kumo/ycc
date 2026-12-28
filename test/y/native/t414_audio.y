@@ -42,7 +42,7 @@ println(audio.frames(t), " ", audio.seconds(t), " ", audio.sample(t, 5, 0), " ",
 let wv = audio.encode_wav(t);
 let back = (if let { value: _v } = (audio.decode(wv)) { some(_v) } else { none })!;
 println(wv.length, " ", back.rate, " ", back.channels, " ", back.pcm == t.pcm, " ", audio.format(wv));
-println(audio.save("_snd_x.wav", t) == none, " ", audio.save("_snd_x.mp9", t) == none, " ", (if let { value: _v } = (audio.load("_snd_x.wav")) { some(_v) } else { none })!.pcm == t.pcm, " ", (if let { value: _v } = (audio.load("nope.wav")) { some(_v) } else { none }) == none);
+println(audio.save("_snd_x.wav", t) is Ok<void>, " ", audio.save("_snd_x.mp9", t) is Ok<void>, " ", (if let { value: _v } = (audio.load("_snd_x.wav")) { some(_v) } else { none })!.pcm == t.pcm, " ", (if let { value: _v } = (audio.load("nope.wav")) { some(_v) } else { none }) == none);
 fs.remove_file("_snd_x.wav");
 
 println("operations");

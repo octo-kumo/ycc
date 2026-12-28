@@ -1,5 +1,6 @@
 // Editor annotations share the same token positions and type table as hover.
 import json;
+import types from "../types.y";
 import serve from "./serve.y";
 import pos from "./pos.y";
 import scan from "./scan.y";
@@ -121,7 +122,15 @@ def annotation_items(st: State, d: Doc, selection: RequestRange, actions: bool) 
         if (decl.kind == scope.D_DEF || decl.kind == scope.D_METHOD) {
             let sl = xref.indexed_line(prepared!.mine, decl.line + 1);
             let eff = prepared!.promises[sl] ?? 0;
-            if (eff == 0) { continue; };
+            let inferred = "";
+            if sl > 0 && decl.order < len(spans) {
+                let ft = expr_type(sl, spans[decl.order].col);
+                if ft.k == K.tfunc {
+                    let ret = (ft as TFunc).ret;
+                    if ret.k == K.tunion && types.try_parts(ret).err.k != K.tnone { inferred = " -> " + tstr(ret); }
+                }
+            }
+            if eff == 0 && inferred == "" { continue }
             let open_i = -1;
             let j = decl.order + 1;
             while (j < len(spans) && j < decl.order + 60) {
@@ -149,19 +158,20 @@ def annotation_items(st: State, d: Doc, selection: RequestRange, actions: bool) 
             while (r < len(spans) && r < close_i + 12) {
                 let txt = d.text[spans[r].off:spans[r].end];
                 if (spans[r].kind == scan.K_punct && (txt == "{" || txt == ";")) { break; }
-                else if (spans[r].kind == scan.K_operator && txt == "->") { break; }
+                else if (spans[r].kind == scan.K_operator && txt == "->") { inferred = ""; break; }
                 else { have = have | parser.promise_bit(txt); };
                 r++;
             };
             let missing_bits = parser.promise_expand(eff) & ~parser.promise_expand(have);
-            if (missing_bits == 0) { continue; };
+            if missing_bits == 0 && inferred == "" { continue }
             let badge = parser.promise_badges(missing_bits);
             let words = parser.promise_words(missing_bits);
             let ctok = spans[close_i];
             let cline = ctok.line - 1;
             let cch = pos.doc_u16(src, ctok.line, ctok.end - src.starts[ctok.line - 1]);
             let ckey = scope.pos_key(cline, cch);
-            let hint = " " + badge;
+            let hint = (badge == "" ? "" : " " + badge) + inferred;
+            if actions && missing_bits == 0 { continue }
             if actions {
                 let start = scope.pos_key(decl.line, decl.ch);
                 if ckey < selection.first || start > selection.last { continue }

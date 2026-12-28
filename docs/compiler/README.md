@@ -497,6 +497,7 @@ They are run by the `ycc-units` suite, so they stay honest while you read them.
 | ELF sections/headers | [`elf.y`](../../src/y/elf.y) |
 | PE images | [`pe.y`](../../src/y/pe.y) |
 | kernel images | [`kelf.y`](../../src/y/kelf.y) |
+| freestanding MMIO and ELF loading | [QEMU checks and size comparison](freestanding.md) |
 | wasm module | [`wasm_link.y`](../../src/y/wasm_link.y), [`wasm_lower.y`](../../src/y/wasm_lower.y), [`wasm_enc.y`](../../src/y/wasm_enc.y) |
 | the JS host | [`src/web/yhost.js`](../../src/web/yhost.js) |
 

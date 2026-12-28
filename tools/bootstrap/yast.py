@@ -66,6 +66,12 @@ def exporter_source():
                     let t = v as TInt;
                     out += ",\\\"w\\\":" + (t.w as str) + ",\\\"sg\\\":" + (t.sg as str);
                 };
+                if (v.k == K.tptr) {
+                    let elem = checked.unfold((v as TPtr).to);
+                    if (elem.k in [K.tint, K.tbyte, K.tlong]) {
+                        out += ",\\\"of\\\":" + dump_Type(elem);
+                    };
+                };
                 if (v.k == K.tmap) {
                     out += ",\\\"key\\\":" + quoted(ktag(checked.unfold((v as TMap).key).k));
                 };

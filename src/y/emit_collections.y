@@ -65,7 +65,7 @@ def gen_arr_insert_method(st: EmitSt, node: Call) -> EmitSt {
     let args: [Node] = node.args;
     st = gen_push_value(st, dot.obj);
     st = gen_push_value(st, args[0]);
-    st = gen_as(st, args[1], elem);
+    st = view_pack(gen_as(st, args[1], elem), elem);
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
     st = emit_push_imm(st, esz);
     st = gen_runtime_call(st, "y_arr_insert", 32);
@@ -445,6 +445,7 @@ def gen_fill_heap(st: EmitSt, n: long, esz: long) -> EmitSt {
         st = emit_label(st, r);
         st = emit_insn(st, insn.F_DEC_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
         st = elem_store_rdx(st, esz, insn.R_R10, insn.R_RCX);
+        if esz > 8 { st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0); }
         st = emit_insn(st, insn.F_JNZ_L, r, 0, 0, 0, 0, 0, 0);
         st = emit_insn(st, insn.F_MOV_R_R, insn.R_R10, 64, insn.R_RDX, 64, 0, 0, 0);
         st
@@ -455,7 +456,8 @@ def gen_fill_heap(st: EmitSt, n: long, esz: long) -> EmitSt {
 // {len, cap, data...}, fill every slot with v, leave the address in %rax.
 // Usable anywhere (let, assign, call argument, return), not just `let`.
 def gen_arrrep(st: EmitSt, node: ArrRep) -> EmitSt {
-    gen_arrrep_esz(st, node, elem_bytes(infer(st, node.v)), type_node({ k: K.tnone }))
+    let t = infer(st, node.v);
+    gen_arrrep_esz(st, node, elem_bytes(t), t)
 };
 
 // Same, with the element width supplied by the declaration (`let b:
@@ -463,9 +465,9 @@ def gen_arrrep(st: EmitSt, node: ArrRep) -> EmitSt {
 // `ety` the element type the fill value converts to (store_elem_type).
 def gen_arrrep_esz(st: EmitSt, node: ArrRep, esz: long, ety: Type, local: bool = false) -> EmitSt {
     let n = node.n;
-    st = gen_as(st, node.v, ety);
+    st = view_pack(gen_as(st, node.v, ety), ety);
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
-    st = reserve_array(st, n, esz, insn.R_RDX, local);
+    st = reserve_array(st, n, esz, insn.R_RDX, local, node.eid in st.unit.checked.group_scratch);
     st = emit_insn(st, insn.F_MOV_I_0, n, insn.R_RAX, -1, 1, -1, -1, 0);
     st = emit_insn(st, insn.F_MOV_I_D, n, insn.R_RAX, -1, 1, 8, -1, 0);
     st = emit_insn(st, insn.F_MOV_R_D, insn.R_RDX, 64, insn.R_RAX, -1, 1, 16, -1);
@@ -571,6 +573,20 @@ def gen_arr_tostr_rax(st: EmitSt, elty: Type, path: [Type]) -> EmitSt {
 
 def elem_load(st: EmitSt, elem: Type, base: long, idx: long, dst: long) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_D_R, base, -1, 1, 16, -1, dst, 64);
+    if types.view_rank(elem) {
+        // A view element is stored inline. Take a snapshot so replacing
+        // this slot cannot redirect a previously read view.
+        st = emit_insn(st, insn.F_MOV_I_R, elem_bytes(elem), insn.R_R8, 64, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_IMUL_R_R, idx, 64, insn.R_R8, 64, 0, 0, 0);
+        st = emit_insn(st, insn.F_ADD_R_R, dst, 64, insn.R_R8, 64, 0, 0, 0);
+        st = inline_space(st, elem_bytes(elem));
+        for i in 0..(elem_bytes(elem) / 8) {
+            st = view_load(st, insn.R_R8, 8 * i, insn.R_RDI);
+            st = view_store(st, insn.R_RDI, insn.R_RAX, 8 * i);
+        }
+        if elem.k == K.tunion { st = view_unpack(st, elem) }
+        return emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, dst, 64, 0, 0, 0)
+    }
     let width = types.int_width(elem);
     let op = insn.F_MOV_M_R;
     if (width == 8) { op = insn.F_MOVZBQ_M_R; }
@@ -583,6 +599,19 @@ def elem_load(st: EmitSt, elem: Type, base: long, idx: long, dst: long) -> EmitS
 };
 
 def elem_store(st: EmitSt, esz: long, base: long, idx: long, offset: long, src: long) -> EmitSt {
+    if esz > 8 {
+        if idx != -1 {
+            st = emit_insn(st, insn.F_MOV_I_R, esz, insn.R_R8, 64, 0, 0, 0, 0);
+            st = emit_insn(st, insn.F_IMUL_R_R, idx, 64, insn.R_R8, 64, 0, 0, 0);
+            st = emit_insn(st, insn.F_ADD_R_R, base, 64, insn.R_R8, 64, 0, 0, 0);
+            base = insn.R_R8;
+        }
+        for i in 0..(esz / 8) {
+            st = view_load(st, src, i * 8, insn.R_RDI);
+            st = view_store(st, insn.R_RDI, base, offset + i * 8);
+        }
+        return st
+    }
     let op = insn.F_MOV_R_M;
     if (esz == 1) { op = insn.F_MOVB_R_M; }
     else if (esz == 2) { op = insn.F_MOVW_R_M; }
@@ -597,10 +626,12 @@ def elem_store_rdx(st: EmitSt, esz: long, base: long, idx: long) -> EmitSt {
 
 // Return the header in rax and data in dr. A frame array has no
 // allocator metadata before its data, so it must never receive a GC mark.
-def reserve_array(st: EmitSt, n: long, esz: long, dr: long, local: bool) -> EmitSt {
+def reserve_array(st: EmitSt, n: long, esz: long, dr: long, local: bool, scratch: bool = false) -> EmitSt {
     let size = arr_header_size() + arr_alloc_size(esz, n);
-    if local && n >= 0 && n <= frame_object_max() && frame_fits(st, size) {
-        st = reserve_object(st, size, true);
+    // Kernel scratch is compiler-owned, nonescaping and separately
+    // bounded by gpu_host. Do not enlarge ordinary frame promotion.
+    if scratch || (local && n >= 0 && n <= frame_object_max() && frame_fits(st, size)) {
+        st = scratch ? inline_space(st, size) : reserve_object(st, size, true);
         st = emit_insn(st, insn.F_MOV_I_D, 0, insn.R_RAX, -1, 1, 24, -1, 0);
         return emit_insn(st, insn.F_LEA_D_R, insn.R_RAX, -1, 1, arr_header_size(), -1, dr, 64)
     }
@@ -746,7 +777,7 @@ def gen_array_esz(st: EmitSt, node: ArrLit, esz: long, ety: Type, local: bool = 
         let im = if (ek == K.tlong || ek == K.tbyte || ek == K.tbool) { rec_leaf_imm(e) } else { -1 };
         imms += im;
         if (im < 0) {
-            st = gen_as(st, e, ety);
+            st = view_pack(gen_as(st, e, ety), ety);
             st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
         };
     };
@@ -806,6 +837,10 @@ def gen_push(st: EmitSt, node: Call) -> EmitSt {
     ptypes += type_node({ k: K.tnone });
     ptypes += store_elem_type(pat, pesz);
     st = gen_push_args_as(st, node, ptypes);
+    if pesz > 8 && ptypes[1].k == K.tunion {
+        st = view_pop(st, insn.R_RAX);
+        st = view_push(view_pack(st, ptypes[1]), insn.R_RAX);
+    }
     st = emit_push_imm(st, pesz);
     gen_runtime_call(st, "y_arr_push", (len(node.args) * 8 + 8))
 };
@@ -882,6 +917,10 @@ def gen_prepend(st: EmitSt, node: Call) -> EmitSt {
     ptypes += type_node({ k: K.tnone });
     ptypes += store_elem_type(pat, pesz);
     st = gen_push_args_as(st, node, ptypes);
+    if pesz > 8 && ptypes[1].k == K.tunion {
+        st = view_pop(st, insn.R_RAX);
+        st = view_push(view_pack(st, ptypes[1]), insn.R_RAX);
+    }
     st = emit_push_imm(st, pesz);
     gen_runtime_call(st, "y_arr_prepend", (len(node.args) * 8 + 8))
 };

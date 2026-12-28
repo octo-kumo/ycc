@@ -29,11 +29,11 @@ A one-child container. `k` says whether it is an array (`K.tarr`), an option (`K
 
 ### `TFix`
 
-A fixed array `[T; n]`.
+A fixed array `[T; n]` or a static-rank `View[T; n]`.
 
 | field | type | meaning |
 |---|---|---|
-| `n` | `long` | Fixed array length. |
+| `n` | `long` | Fixed array length or view rank. |
 | `of` | `Type` | The element, option payload, pointee or unary child type. |
 
 ### `TMap`
@@ -89,7 +89,7 @@ A type pattern used by match arms.
 
 ### `TPtr`
 
-A pointer to another type.
+An ordinary pointer or an `MMIO` binding to a packed layout.
 
 | field | type | meaning |
 |---|---|---|
@@ -131,6 +131,7 @@ The checker's in-progress return-type marker while a def is inferred.
 | field | type | meaning |
 |---|---|---|
 | `rets` | `[RetNote]` | Return statements the checker has seen while inferring. |
+| `failures` | `[Type]` | Error types escaping through fail or propagating try during Result inference. |
 
 ### `TFree`
 

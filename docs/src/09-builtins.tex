@@ -7,6 +7,28 @@ a runtime error (Section~\ref{sec:errors}).
 
 \input{09-numeric-prelude}
 
+\subsection{Parallel work and compute kernels}
+
+Use \ic{std.par} for CPU ranges and eager pipelines. Ordered inclusive
+\ic{scan} and exclusive \ic{scan\_exclusive} use a pure associative
+operation and apply the seed once. For a mutable accumulator,
+\ic{par.reduce\_with} takes a factory, a step and an ordered merge.
+The factory supplies a separate neutral value per block.
+
+\ic{gpu\_kernel(f, lx, ly, lz)} pairs a shader description with the CPU
+workgroup function; dimensions default to \ic{64, 1, 1}. The entry starts
+with \ic{w: WorkItem}, not supplied in the dispatch arguments. The methods
+\ic{w.global\_x()}, \ic{w.local\_x()}, \ic{w.group\_x()} and
+\ic{w.size\_x()} also have y and z versions; x is fastest. Dispatch logical
+extents are rounded up to complete workgroups. Put bounds tests around
+memory operations, not around \ic{w.barrier()}. Declare shared arrays
+with \ic{w.shared\_f32(N)}, \ic{w.shared\_i32(N)} or \ic{w.shared\_u32(N)}
+at the top level of the kernel. Barriers must be unconditional, including
+inside range loops with uniform bounds. The work item cannot escape.
+\ic{gpu.cpu(n)} schedules whole groups, iterating lanes in phases even
+with one worker. A batch barrier orders dispatches, not lanes. Serializing
+a shader does not preserve its CPU entry.
+
 \subsection{Sequences and text}
 
 \begin{description}[style=nextline,leftmargin=5.2em]
@@ -540,7 +562,7 @@ input.
 \item[\ic{img.encode\_png(im)}, \ic{img.encode\_bmp(im)}, \ic{img.encode\_ppm(im)}, \ic{img.save(path, im)}]
   PNG (RGB or RGBA, each row filtered by the smallest-sum heuristic), BMP
   (24-bit, or 32-bit with an alpha mask) and binary PPM; \ic{save} picks by
-  the extension and returns \ic{img.Error?} (\ic{none} on success).
+  the extension and returns \ic{Result<void, img.Error>} (\ic{Ok<void>} on success).
 \item[\ic{img.create(w, h)}, \ic{color.rgba(r, g, b, a)}, \ic{im.pixel(x, y)}, \ic{im.set\_pixel(x, y, c)}, \ic{im.fill(c)}]
   Make, read and write. Outside the image, \ic{pixel} is 0 and \ic{set\_pixel}
   does nothing. \ic{set\_pixel} and \ic{fill} return \ic{void}.
@@ -570,7 +592,7 @@ hostile input.
   samples; every frame header CRC-8 and frame CRC-16 is checked).
   \ic{format} is \ic{"wav"}, \ic{"flac"} or \ic{""}.
 \item[\ic{audio.encode\_wav(s)}, \ic{audio.save(path, s)}] A 16-bit PCM WAV
-  file; \ic{save} returns \ic{audio.Error?} (\ic{none} on success).
+  file; \ic{save} returns \ic{Result<void, audio.Error>} (\ic{Ok<void>} on success).
 \item[\ic{audio.create(rate, channels, n)}, \ic{audio.from\_pcm(...)}, \ic{audio.tone(rate, hz, ms)}]
   Silence, wrapped PCM, and a sine wave.
 \item[\ic{s.frames()}, \ic{s.seconds()}, \ic{s.sample(i, c)}, \ic{s.set\_sample(i, c, v)}]
@@ -581,10 +603,10 @@ hostile input.
   and one after the other.
 \item[\ic{audio.available()}, \ic{audio.server\_path()}, \ic{audio.play(s)}]
   Whether output is configured, its socket path (\ic{""} if not), and blocking
-  playback returning \ic{audio.Error?}.
+  playback returning \ic{Result<void, audio.Error>}.
 \item[\ic{audio.open\_output(rate, channels, name)}, \ic{stream.write(pcm)}, \ic{stream.drain()}, \ic{stream.close()}]
   The streaming form returning \ic{Result<audio.Stream, audio.Error>} and
-  \ic{audio.Error?} for fallible void operations.
+  \ic{Result<void, audio.Error>} for fallible void operations.
 \item[\ic{audio.auth\_packet(cookie)}, \ic{audio.name\_packet(tag, name)}, \ic{audio.create\_packet(tag, rate, channels, name)}]
   The protocol's own packets, exposed so they can be checked byte for byte.
 \end{description}
@@ -1388,7 +1410,7 @@ Every fallible I/O operation returns \ic{Result<T, io.Error>}:
 \ic{\{ value: T \}} on success, or \ic{\{ error: io.Error \}} where
 \ic{io.Error} holds \ic{operation: str} and a negative \ic{code: long}. A
 failure is not an empty file or a short success. For an operation with no
-value, such as \ic{f.close()}, the return is \ic{io.Error?}: \ic{none} means
+value, such as \ic{f.close()}, the return is \ic{Result<void, io.Error>}: \ic{Ok<void>} means
 success.
 
 \paragraph{Checking results.}
@@ -1407,7 +1429,7 @@ def length(path: str) -> Result<long, io.Error> {
     { value: len(text) }
 }
 def finish(file: fs.File) -> void {
-    if let some(e) = file.close() {
+    if let { error: e } = file.close() {
         eprint(e.operation + " failed " + (e.code as str) + "\n");
     };
 }
@@ -1478,7 +1500,7 @@ match fs.open("message.txt") {
         let sent = io.copy(fs.stdout(), file.reader());
         let closed = file.close();
         let ok = if let { value: _ } = sent { true } else { false };
-        if (!ok || closed != none) { eprint("copy failed\n"); };
+        if (!ok || !(closed is Ok<void>)) { eprint("copy failed\n"); };
     },
     { error: _ } => { eprint("cannot open message.txt\n"); }
 };
@@ -1542,7 +1564,7 @@ one slash between the components; an absolute second component replaces
 the first. These operations do not resolve \ic{.} or \ic{..}.
 
 \ic{env.cwd()} returns \ic{Result<str, io.Error>};
-\ic{env.chdir(dir)} returns \ic{io.Error?}. \ic{env.get(name)} gives
+\ic{env.chdir(dir)} returns \ic{Result<void, io.Error>}. \ic{env.get(name)} gives
 \ic{str?}: an empty string is distinct from an absent variable.
 \ic{env.entries()} returns a snapshot as \ic{[str]} of \ic{NAME=value}
 entries. The source is the startup environment from
@@ -1700,7 +1722,7 @@ def echo(peer: net.Socket) -> bool {
     };
     true
 };
-if let some(err) = net.serve(8080, echo) {
+if let { error: err } = net.serve(8080, echo) {
     println(err.operation, ": ", err.code);
 };
 \end{lstlisting}
@@ -1763,7 +1785,7 @@ from \ic{crypto.p256()} or \ic{crypto.p384()}. Other byte helpers are
 \ic{hex}, \ic{unhex}, \ic{bytes\_eq}, \ic{be\_bytes} and \ic{le\_bytes}.
 
 \ic{import x509;} reads certificates: \ic{x509.verify\_chain(chain,
-host, now)} returns \ic{x509.Error?} (\ic{none} when the DER certificates
+host, now)} returns \ic{Result<void, x509.Error>} (\ic{Ok<void>} when the DER certificates
 \ty{chain reach a system trust anchor and name \ty{host} at \ty{now} (Unix
 seconds)}). Beyond signatures, dates and the host
 name it enforces the extensions that limit a certificate: each issuer must be

@@ -87,7 +87,7 @@ Supply a public PEM bundle from your test environment. This count includes only 
 
 ## Understand a chain check
 
-`verify_chain` takes an array of DER byte arrays, leaf first, the expected hostname and a time in seconds. Convert the epoch clock with `time_us() / 1000000`. The return is an optional error: `none` means the checks passed. `verify_chain_with` takes an explicit set of trusted anchors.
+`verify_chain` takes an array of DER byte arrays, leaf first, the expected hostname and a time in seconds. Convert the epoch clock with `time_us() / 1000000`. The return is `Result<void, x509.Error>`: `Ok<void>` means the checks passed. `verify_chain_with` takes an explicit set of trusted anchors.
 
 The implementation checks a path to a trust anchor, names, validity intervals, signatures and supported constraints. It does not implement revocation or certificate policy processing. For a normal client, let [std.tls](std-tls.md) perform the handshake and certificate checks together.
 
@@ -97,7 +97,7 @@ The implementation checks a path to a trust anchor, names, validity intervals, s
 import std.x509;
 let chain: [[byte]] = []
 let roots: [x509.Cert] = []
-if let some(e) = x509.verify_chain_with(chain, "example.org", 0, roots) {
+if let { error: e } = x509.verify_chain_with(chain, "example.org", 0, roots) {
     println(e.message)
 }
 ```
@@ -128,7 +128,7 @@ let { value: trust } = fs.read_text("roots.pem", 1048576) else {
 let chain = x509.pem_certs(service)
 let roots = x509.anchors_pem(trust)
 let now = time_us() / 1000000
-if let some(e) = x509.verify_chain_with(chain, "localhost", now, roots) {
+if let { error: e } = x509.verify_chain_with(chain, "localhost", now, roots) {
     eprintln(e.message)
     exit(1)
 }

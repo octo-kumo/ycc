@@ -219,7 +219,7 @@ def connect_x() -> long {
     };
     let c = (result as { value: net.Socket }).value;
     if (disp_host == "") {
-        if let some(err) = net.set_timeout(c, 3) {
+        if let { error: err } = net.set_timeout(c, 3) {
             net.close(c);
             return fail("connect", err.operation + " failed, errno " + (0 - err.code) as str)
         };

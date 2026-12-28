@@ -25,7 +25,7 @@ let buf = io.buffer(4);
 println(reader.read(buf, 1, 3), " ", buf[0] == 0, " ", from_bytes(buf[1:]));
 println(reader.read(buf, 0, 4));
 let closed = fs.close(file);
-println(closed == none, " ", reader.read(buf, 0, 1) == io.CLOSED, " ", reader.read(buf, 1, 4) == io.INVALID);
+println(closed is Ok<void>, " ", reader.read(buf, 0, 1) == io.CLOSED, " ", reader.read(buf, 1, 4) == io.INVALID);
 
 // Stress the generic pump independently of OS short-transfer timing.
 let parts: [byte] = [];

@@ -24,11 +24,10 @@ const AT_CWD = -100;
 const CLOEXEC = 524288;
 
 // One internal convention for operations with no success payload.
-def failure(operation: str, code: long) -> io.Error? {
+def failure(operation: str, code: long) -> Result<void, io.Error> {
     if (code < 0) {
-        return some(io.error(operation, code));
+        fail io.error(operation, code);
     };
-    none
 };
 
 def open_flags(how: str) -> long {
@@ -76,9 +75,9 @@ def open_path(path: str) -> Result<File, io.Error> {
 def from_fd(fd: long) -> File { { fd: fd } };
 
 /** Close once, even when the OS reports an error. Subsequent calls succeed. */
-def (file: File) close() -> io.Error? {
+def (file: File) close() -> Result<void, io.Error> {
     let fd = file.fd;
-    if (fd < 0) { return none; };
+    if (fd < 0) { return; };
     file.fd = -1;
     failure("close", os_call("y_os_close", fd))
 };
@@ -170,7 +169,7 @@ def read(name: str, max_bytes: long = 9223372036854775807) -> Result<[byte], io.
     let result = file.read_all(max_bytes);
     let closed = file.close();
     let data = try result;
-    if let some(e) = closed { return { error: e }; };
+    try closed;
     { value: data }
 };
 
@@ -207,9 +206,9 @@ def store(name: str, how: str, mode: long, data: [byte]?, text: str) -> Result<l
     let result = if (data == none) { file.put_text(text) } else { file.write_all(data!) };
     let closed = file.close();
     let n = try result;
-    if let some(e) = closed { return { error: e }; };
+    try closed;
     if (mode >= 0 && (is_file(name) || !exists(name))) {
-        if let some(e) = set_mode(name, mode) { return { error: e }; };
+        try set_mode(name, mode);
     };
     { value: n }
 };
@@ -258,53 +257,51 @@ def size(name: str) -> Result<long, io.Error> {
     { value: st[6] }
 };
 
-def set_mode(name: str, bits: long) -> io.Error? {
+def set_mode(name: str, bits: long) -> Result<void, io.Error> {
     if (name.contains("\x00")) { return failure("set_mode", io.INVALID); };
     failure("set_mode", os_call("y_os_set_mode", name, len(name), bits))
 };
 
-def rename(from: str, to: str) -> io.Error? {
+def rename(from: str, to: str) -> Result<void, io.Error> {
     if (from.contains("\x00") || to.contains("\x00")) { return failure("rename", io.INVALID); };
     failure("rename", os_call("y_os_rename", from, len(from), to, len(to)))
 };
 
-def remove_file(name: str) -> io.Error? {
+def remove_file(name: str) -> Result<void, io.Error> {
     if (name.contains("\x00")) { return failure("remove_file", io.INVALID); };
     failure("remove_file", os_call("y_os_unlink", name, len(name), 0))
 };
 
-def remove_dir(name: str) -> io.Error? {
+def remove_dir(name: str) -> Result<void, io.Error> {
     if (name.contains("\x00")) { return failure("remove_dir", io.INVALID); };
     failure("remove_dir", os_call("y_os_unlink", name, len(name), 1))
 };
 
 /** Remove a file or a directory tree. Do not follow a symlink to a directory. */
-def remove_all(name: str) -> io.Error? {
+def remove_all(name: str) -> Result<void, io.Error> {
     if (!is_dir(name, false)) { return remove_file(name); };
     let names = try list_dir(name);
     foreach (child in names) {
-        let err = self(path.join(name, child));
-        if (err != none) { return err; };
+        try self(path.join(name, child));
     };
     remove_dir(name)
 };
 
-def make_dir(name: str, mode: long = 0o755) -> io.Error? {
+def make_dir(name: str, mode: long = 0o755) -> Result<void, io.Error> {
     if (name.contains("\x00")) { return failure("make_dir", io.INVALID); };
     failure("make_dir", os_call("y_os_mkdir", name, len(name), mode))
 };
 
 /** Create missing parent directories. Concurrent creation is not an error. */
-def make_dirs(name: str, mode: long = 0o755) -> io.Error? {
+def make_dirs(name: str, mode: long = 0o755) -> Result<void, io.Error> {
     if (name.contains("\x00")) { return failure("make_dir", io.INVALID); };
-    if (is_dir(name)) { return none; };
+    if (is_dir(name)) { return; };
     let cut = name.last_index_of("/");
     if (cut > 0) {
-        let err = self(name[:cut], mode);
-        if (err != none) { return err; };
+        try self(name[:cut], mode);
     };
     let err = make_dir(name, mode);
-    if (err != none && is_dir(name)) { return none; };
+    if (err is Err<io.Error> && is_dir(name)) { return; };
     err
 };
 

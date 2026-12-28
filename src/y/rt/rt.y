@@ -1502,3 +1502,54 @@ def y_check_float_bigint(f: float) -> YBig? {
     if (y_float_integral(f)) { some(y_bigint_from_float(f)) } else { none }
 };
 
+
+def y_mmio_stop() -> void {
+    y_eput_hstr("runtime error: null, misaligned or wrapping MMIO address\n");
+    exit(1);
+};
+
+// View metadata (words): outer length, array header, base element, count,
+// then pairs of (dimension, row-major stride). No cached data pointer:
+// an alias can resize the array between consecutive accesses.
+def y_view_shape(v: *long, rank: long) -> long {
+    let dims = v + 4;
+    let count = *(v + 3);
+    let missing = -1;
+    let product = 1;
+    for i in 0..rank {
+        let n = *(dims + 2 * i);
+        if n == -1 && missing < 0 { missing = i; }
+        else if n < 0 { return 1; }
+        else if n != 0 && product > 9223372036854775807 / n { return 3; }
+        else { product *= n; }
+    }
+    if missing >= 0 {
+        if !product { return 2; }
+        if count % product != 0 { return 4; };
+        *(dims + 2 * missing) = count / product;
+    } else if product != count { return 4; }
+    let stride = 1;
+    let i = rank;
+    while i > 0 {
+        i--;
+        let n = *(dims + 2 * i);
+        *(dims + 2 * i + 1) = stride;
+        if n != 0 && stride > 9223372036854775807 / n { return 3; }
+        stride *= n;
+    };
+    *v = *dims;
+    0
+}
+
+// Return an absolute backing index, or -1 for a padded sample. A clamped
+// sample of an empty axis must trap rather than access the next row.
+def y_view_sample(v: *long, y: long, x: long, pad: bool) -> long {
+    let h = *v;
+    let w = *(v + 6);
+    if y < 0 || y >= h || x < 0 || x >= w {
+        if pad || !w || !h { return -1; }
+        y = min(h - 1, max(0, y));
+        x = min(w - 1, max(0, x));
+    };
+    *(v + 2) + y * w + x
+}

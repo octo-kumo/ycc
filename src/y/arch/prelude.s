@@ -2879,9 +2879,11 @@ yapd_put:
     pop %rbp
     ret
 # Store the low %r9 bytes of %rdx at %rax, leaving all registers intact.
+# Wider inline descriptors are passed by address, in whole words.
 y_arr_put:
     cmp $8, %r9
     je yaput8
+    jg yaput_inline
     cmp $4, %r9
     je yaput4
     cmp $2, %r9
@@ -2896,6 +2898,19 @@ yaput4:
     ret
 yaput8:
     mov %rdx, (%rax)
+    ret
+yaput_inline:
+    push %rcx
+    push %r11
+    mov %r9, %rcx
+yaput_word:
+    sub $8, %rcx
+    mov (%rdx,%rcx,1), %r11
+    mov %r11, (%rax,%rcx,1)
+    test %rcx, %rcx
+    jnz yaput_word
+    pop %r11
+    pop %rcx
     ret
 # y_arr_push(arr, val, esz) -> arr. esz is the element width.
 # The header is {len, cap, data, front} and NEVER moves
@@ -2926,6 +2941,7 @@ y_arr_push:
     mov %rcx, (%rdx)
     ret
 yap_small:
+    jg yap_inline
     cmp $1, 8(%rsp)
     je yap_st1
     cmp $2, 8(%rsp)
@@ -2943,6 +2959,17 @@ yap_st1:
     add %rcx, %rdx
     mov 16(%rsp), %rcx
     movb %cl, (%rdx)
+    ret
+yap_inline:
+    push %r9
+    push %rax
+    mov 24(%rsp), %r9
+    imul %r9, %rcx
+    lea (%rdx,%rcx,1), %rax
+    mov 32(%rsp), %rdx
+    call y_arr_put
+    pop %rax
+    pop %r9
     ret
 yap_full:
     push %rbp

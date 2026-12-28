@@ -15,7 +15,7 @@ txt
 
 Find `def extension(p: str) -> str` under [std.path](std-path.md). The chapter supplies the module prefix. The name before the colon is the argument name, the type after it is what you pass, and the arrow says what comes back. This call prints `txt` without the dot.
 
-For `def (f: File) close() -> io.Error?` the parenthesized part **before** the name is the receiver. Write `f.close()`. Types in the same module are shown without their module prefix. In your own file write `fs.File`, not just `File`, unless you imported the type selectively. Import `std.io` too if you name `io.Error`.
+For `def (f: File) close() -> Result<void, io.Error>` the parenthesized part **before** the name is the receiver. Write `f.close()`. Types in the same module are shown without their module prefix. In your own file write `fs.File`, not just `File`, unless you imported the type selectively. Import `std.io` too if you name `io.Error`.
 
 `def new Queue()` declares a constructor; call `new collections.Queue()`. A signature with `<T>` stands for a family of types. `ndef` denotes a native implementation. The API sections show declarations, not whole runnable programs. Source comments explain individual entries where available. Prefer constructors and methods to changing internal fields of a handle.
 
@@ -25,7 +25,7 @@ The web and PDF editions build the declaration lists from the library source. So
 
 - `T?` usually means “there might be no such item”.
 - `Result<T, E>` gives a value or a reason for failure. Match it where you can decide what to do. Otherwise propagate it.
-- `E?` on an action with no success payload means **no error on success**. Do not reverse that test.
+- `Result<void, E>` represents an action without a success payload. Use `try` as a statement or test `is Ok<void>`.
 - Raw transfer callbacks use signed counts. Check for negative errors and partial progress before changing an offset.
 
 Some chapters show local-only commands, real devices or external resources. Those listings explain the prerequisites. Browser Run examples use self-contained input. A service on the machine running the compiler is not automatically available to a program in a page.

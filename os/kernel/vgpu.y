@@ -71,7 +71,7 @@ def vg_sync(n: long, resp_len: long) -> long {
     while (spin < 20000000) {
         let d = virtio.virtio_used_head(vg_q);
         while (d >= 0) {
-            if (d == 0) { return virtio.rd32(vg_area + VG_SYNC_RESP); };
+            if (d == 0) { return kernel.peek_va32(vg_area + VG_SYNC_RESP); };
             if (d >= 2) { vg_busy[(d - 2) / 2] = 0; };
             d = virtio.virtio_used_head(vg_q);
         };
@@ -81,16 +81,17 @@ def vg_sync(n: long, resp_len: long) -> long {
 };
 
 def vg_hdr(base: long, ty: long) -> void {
-    let i = 0;
-    while (i < 24) { virtio.wr8(base + i, 0); i = i + 1; };
-    virtio.wr32(base, ty);
+    kernel.poke_va64(base, 0);
+    kernel.poke_va64(base + 8, 0);
+    kernel.poke_va64(base + 16, 0);
+    kernel.poke_va32(base, ty);
 };
 
 def vg_rect(base: long, x: long, y: long, w: long, h: long) -> void {
-    virtio.wr32(base, x);
-    virtio.wr32(base + 4, y);
-    virtio.wr32(base + 8, w);
-    virtio.wr32(base + 12, h);
+    kernel.poke_va32(base, x);
+    kernel.poke_va32(base + 4, y);
+    kernel.poke_va32(base + 8, w);
+    kernel.poke_va32(base + 12, h);
 };
 
 /** The host's preferred size of scanout 0 into `out`[0], `out`[1]; false when it has none. */
@@ -99,37 +100,37 @@ def vgpu_display_size(out: [long]) -> bool {
     vg_hdr(c, VG_GET_DISPLAY_INFO);
     if (vg_sync(24, 408) != VG_OK_DISPLAY_INFO) { return false; };
     let r = vg_area + VG_SYNC_RESP + 24;
-    out[0] = virtio.rd32(r + 8);
-    out[1] = virtio.rd32(r + 12);
-    virtio.rd32(r + 16) != 0 && out[0] > 0 && out[1] > 0
+    out[0] = kernel.peek_va32(r + 8);
+    out[1] = kernel.peek_va32(r + 12);
+    kernel.peek_va32(r + 16) != 0 && out[0] > 0 && out[1] > 0
 };
 
 def vg_create(id: long, w: long, h: long) -> bool {
     let c = vg_area + VG_SYNC_CMD;
     vg_hdr(c, VG_RESOURCE_CREATE_2D);
-    virtio.wr32(c + 24, id);
-    virtio.wr32(c + 28, VG_FORMAT_BGRX);
-    virtio.wr32(c + 32, w);
-    virtio.wr32(c + 36, h);
+    kernel.poke_va32(c + 24, id);
+    kernel.poke_va32(c + 28, VG_FORMAT_BGRX);
+    kernel.poke_va32(c + 32, w);
+    kernel.poke_va32(c + 36, h);
     vg_sync(40, 24) == VG_OK_NODATA
 };
 
 def vg_unref(id: long) -> void {
     let c = vg_area + VG_SYNC_CMD;
     vg_hdr(c, VG_RESOURCE_UNREF);
-    virtio.wr32(c + 24, id);
-    virtio.wr32(c + 28, 0);
+    kernel.poke_va32(c + 24, id);
+    kernel.poke_va32(c + 28, 0);
     vg_sync(32, 24);
 };
 
 def vg_attach(id: long, phys: long, bytes: long) -> bool {
     let c = vg_area + VG_SYNC_CMD;
     vg_hdr(c, VG_RESOURCE_ATTACH_BACKING);
-    virtio.wr32(c + 24, id);
-    virtio.wr32(c + 28, 1);
-    virtio.wr64(c + 32, phys);
-    virtio.wr32(c + 40, bytes);
-    virtio.wr32(c + 44, 0);
+    kernel.poke_va32(c + 24, id);
+    kernel.poke_va32(c + 28, 1);
+    kernel.poke_va64(c + 32, phys);
+    kernel.poke_va32(c + 40, bytes);
+    kernel.poke_va32(c + 44, 0);
     vg_sync(48, 24) == VG_OK_NODATA
 };
 
@@ -155,8 +156,8 @@ def vgpu_scanout(which: long) -> bool {
     let c = vg_area + VG_SYNC_CMD;
     vg_hdr(c, VG_SET_SCANOUT);
     vg_rect(c + 24, 0, 0, vg_w, vg_h_px);
-    virtio.wr32(c + 40, 0);
-    virtio.wr32(c + 44, which);
+    kernel.poke_va32(c + 40, 0);
+    kernel.poke_va32(c + 44, which);
     vg_sync(48, 24) == VG_OK_NODATA
 };
 
@@ -182,14 +183,14 @@ def vgpu_flush(which: long, x: long, y: long, w: long, h: long) -> bool {
     let c1 = vg_area + VG_SLOTS + s1 * 128;
     vg_hdr(c1, VG_TRANSFER_TO_HOST_2D);
     vg_rect(c1 + 24, x, y, w, h);
-    virtio.wr64(c1 + 40, (y * vg_w + x) * 4);
-    virtio.wr32(c1 + 48, which);
-    virtio.wr32(c1 + 52, 0);
+    kernel.poke_va64(c1 + 40, (y * vg_w + x) * 4);
+    kernel.poke_va32(c1 + 48, which);
+    kernel.poke_va32(c1 + 52, 0);
     let c2 = vg_area + VG_SLOTS + s2 * 128;
     vg_hdr(c2, VG_RESOURCE_FLUSH);
     vg_rect(c2 + 24, x, y, w, h);
-    virtio.wr32(c2 + 40, which);
-    virtio.wr32(c2 + 44, 0);
+    kernel.poke_va32(c2 + 40, which);
+    kernel.poke_va32(c2 + 44, 0);
     let d1 = 2 + 2 * s1;
     virtio.virtio_desc(vg_q, d1, vg_phys + VG_SLOTS + s1 * 128, 56, 1, d1 + 1);
     virtio.virtio_desc(vg_q, d1 + 1, vg_phys + VG_SLOTS + s1 * 128 + 96, 24, 2, 0);
@@ -201,12 +202,15 @@ def vgpu_flush(which: long, x: long, y: long, w: long, h: long) -> bool {
     true
 };
 
+type DisplayEvents = packed { pending: u32, clear: u32 };
+
 /** True when the host changed the display (its window was resized): the event is cleared. */
 def vgpu_poll() -> bool {
     if (vg_h < 0) { return false; };
     let cfg = virtio.virtio_devcfg(vg_h);
     if (cfg == 0) { return false; };
-    if ((virtio.rd32(cfg) & 1) == 0) { return false; };
-    virtio.wr32(cfg + 4, 1);
+    let events = mmio(DisplayEvents, cfg);
+    if ((events.pending & 1) == 0) { return false; };
+    events.clear = 1;
     true
 };

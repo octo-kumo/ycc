@@ -11,7 +11,7 @@ export {
 type Command = { program: str, args: [str], via_shell: bool };
 type Status = { code: long, signal: long };
 type Child = { pid: long, stdin: io.Writer, stdout: io.Reader, stderr: io.Reader,
-    close_input: () -> io.Error?, close_output: () -> io.Error?, close_error: () -> io.Error?,
+    close_input: () -> Result<void, io.Error>, close_output: () -> Result<void, io.Error>, close_error: () -> Result<void, io.Error>,
     status: Status? };
 type Output = { status: Status, stdout: [byte], stderr: [byte] };
 type Error = { operation: str, code: long, status: Status? };
@@ -169,9 +169,9 @@ def (cmd: Command) start() -> Result<Child, io.Error> {
         return { error: io.error("spawn", pid) };
     };
     let child: Child = { pid: pid, stdin: input_writer(pin), stdout: pout.reader(), stderr: perr.reader(),
-        close_input: def () -> io.Error? { pin.close() },
-        close_output: def () -> io.Error? { pout.close() },
-        close_error: def () -> io.Error? { perr.close() }, status: none };
+        close_input: def () -> Result<void, io.Error> { pin.close() },
+        close_output: def () -> Result<void, io.Error> { pout.close() },
+        close_error: def () -> Result<void, io.Error> { perr.close() }, status: none };
     { value: child }
 };
 
@@ -188,25 +188,25 @@ def (child: Child) close() -> Result<Status, io.Error> {
         { value: done } => { child.status = some(done); },
         { error: err } => { return { error: err }; }
     };
-    if let some(e) = input { return { error: io.error("close stdin", e.code) }; };
-    if let some(e) = output { return { error: io.error("close stdout", e.code) }; };
-    if let some(e) = errors { return { error: io.error("close stderr", e.code) }; };
+    if let {error: e} = input { return { error: io.error("close stdin", e.code) }; };
+    if let {error: e} = output { return { error: io.error("close stdout", e.code) }; };
+    if let {error: e} = errors { return { error: io.error("close stderr", e.code) }; };
     result
 };
 
 // Close the failed reader immediately, before joining any other thread. In
 // particular a limit error must not leave a child blocked writing to a full pipe.
-def drain(stream: io.Reader, finish: () -> io.Error?, limit: long) -> Result<[byte], io.Error> {
+def drain(stream: io.Reader, finish: () -> Result<void, io.Error>, limit: long) -> Result<[byte], io.Error> {
     let result = stream.read_all(limit);
     let closed = finish();
-    if let some(e) = closed { return { error: io.error("close", e.code) }; };
+    if let {error: e} = closed { return { error: io.error("close", e.code) }; };
     result
 };
 
 def feed(child: Child, data: [byte]) -> Result<long, io.Error> {
     let result = child.stdin.write_all(data);
     let closed = child.close_input();
-    if let some(e) = closed { return { error: io.error("close", e.code) }; };
+    if let {error: e} = closed { return { error: io.error("close", e.code) }; };
     result
 };
 

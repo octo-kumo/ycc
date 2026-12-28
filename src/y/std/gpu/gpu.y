@@ -1,12 +1,12 @@
 // std/gpu/gpu.y -- Explicit, zero-magic GPU compute for Y.
 //
 // Same `compute` (C) Y functions compile lazily to Vulkan SPIR-V (Linux/Windows),
-// and WebGPU WGSL (--target=web). CPU devices support host buffer operations.
+// WebGPU WGSL (--target=web), and CPU workgroups scheduled by std.par.
 //
 // Example:
 //   import std.gpu;
-//   def saxpy(a: f32, x: [f32], y: [f32]) compute -> void {
-//       let i = gpu_global_id();
+//   def saxpy(work: WorkItem, a: f32, x: [f32], y: [f32]) compute -> void {
+//       let i = work.global_x();
 //       if (i < len(x)) { y[i] = a * x[i] + y[i]; };
 //   }
 //   let dev = try gpu.open(0);
@@ -15,8 +15,8 @@
 //   let by = try dev.upload_f32(ys);
 //   let batch = try dev.batch();
 //   let k = try gpu.kernel(gpu_kernel(saxpy));
-//   if let some(e) = batch.dispatch(len(xs), k, [gpu.f32_arg(2.0f), gpu.buf_arg(bx), gpu.buf_arg(by)]) { ... };
-//   if let some(e) = (try batch.submit()).wait() { ... };
+//   try batch.dispatch(len(xs), k, [gpu.f32_arg(2.0f), gpu.buf_arg(bx), gpu.buf_arg(by)]);
+//   try (try batch.submit()).wait();
 //   let out = try by.read_f32();
 import std.struct;
 import gpu_dl as dl;
@@ -26,7 +26,7 @@ import gpu_cpu as cpudev;
 import gpu_web as webgpu;
 
 export {
-    Error, DeviceInfo, Kernel, Arg, Device, Buf, Batch, Fence,
+    Error, DeviceInfo, Program, Kernel, Arg, Device, Buf, Batch, Fence,
     devices, open, default, cpu, kernel, available,
     f32_arg, i32_arg, u32_arg, buf_arg,
     close, is_cpu, upload_f32, upload_i32, upload_u32, alloc_f32, alloc_i32, alloc_u32,
@@ -38,6 +38,7 @@ export {
 
 type Error = ty.Error;
 type DeviceInfo = ty.DeviceInfo;
+type Program = ty.Program;
 type Kernel = ty.Kernel;
 
 const DEV_OTHER = ty.DEV_OTHER;
@@ -63,7 +64,7 @@ type Buf = {
     elem_bytes: long,
     elem_kind: long,
     vk_buf: vk.VkBuf?,
-    cpu_buf: cpudev.CpuBuf?,
+    cpu_buf: ty.HostArg?,
     web_id: long,
     freed: bool,
 };
@@ -81,6 +82,7 @@ type Batch = {
     submitted: bool,
     buffers: [Buf],
     sets: [long],
+    jobs: [cpudev.Job],
 };
 
 type Fence = {
@@ -116,8 +118,17 @@ def devices() -> [DeviceInfo] {
     }
 }
 
-/** Decode a compiler-emitted `gpu_kernel(fn)` descriptor into a `Kernel`. */
-def kernel(raw: str) -> Result<Kernel, Error> { ty.parse_kernel(raw) }
+/** A compiled program includes its CPU entry. A serialized string carries only shaders. */
+def kernel(program: Program | str) -> Result<Kernel, Error> {
+    match program {
+        str raw => ty.parse_kernel(raw),
+        Program p => {
+            let k = try ty.parse_kernel(p.raw)
+            k.group = some(p.group)
+            {value: k}
+        }
+    }
+}
 
 /** Open a specific GPU device by index (from `gpu.devices()`). */
 def open(idx: long) -> Result<Device, Error> {
@@ -161,7 +172,7 @@ def default() -> Result<Device, Error> {
     open(idx)
 }
 
-/** Open a CPU buffer device (0 = auto-detect cores). Shader dispatch requires Vulkan or WebGPU. */
+/** Open a portable compute device. Zero selects the available CPU count. */
 def cpu(threads: long = 0) -> Device {
     let c = cpudev.open(threads);
     {
@@ -231,19 +242,22 @@ def buf_arg(b: Buf) -> Arg { { kind: ty.PK_BUF_BASE + b.elem_kind, bits: 0, buf:
 
 // ── Buffer allocation & transfer ───────────────────────────────────────────
 
-def check_size(d: Device, n: long) -> Error? {
-    if d.closed { return some(ty.err(-21, "device already closed")); };
+def check_size(d: Device, n: long) -> Result<void, Error> {
+    if d.closed { fail ty.err(-21, "device already closed"); };
     // Buffer lengths are signed i32 in both shader ABIs.
-    if n < 0 || n > 0x7fffffff { return some(ty.err(-22, "invalid GPU buffer length")); };
-    none
+    if n < 0 || n > 0x7fffffff { fail ty.err(-22, "invalid GPU buffer length"); };
+}
+
+// A CPU-device buffer over host, which holds n 4-byte elements of elem_kind.
+def cpu_buf(d: Device, n: long, elem_kind: long, host: ty.HostArg) -> Buf {
+    { dev: d, n_elems: n, elem_bytes: 4, elem_kind: elem_kind, vk_buf: none, cpu_buf: some(host), web_id: 0, freed: false }
 }
 
 def alloc_raw(d: Device, n: long, elem_bytes: long, elem_kind: long) -> Result<Buf, Error> {
-    if let some(e) = check_size(d, n) { return { error: e }; };
+    try check_size(d, n);
     let nb = n * elem_bytes;
     if d.is_cpu_dev {
-        let cb = cpudev.alloc_bytes(nb);
-        { value: { dev: d, n_elems: n, elem_bytes: elem_bytes, elem_kind: elem_kind, vk_buf: none, cpu_buf: some(cb), web_id: 0, freed: false } }
+        { value: cpu_buf(d, n, elem_kind, cpudev.alloc(elem_kind, n)) }
     } else if d.is_web_dev {
         let wid = webgpu.alloc_buf(d.web_id, nb);
         if wid <= 0 { return { error: ty.err(-11, "WebGPU buffer allocation failed") }; };
@@ -256,10 +270,7 @@ def alloc_raw(d: Device, n: long, elem_bytes: long, elem_kind: long) -> Result<B
 }
 
 def upload_raw(d: Device, data: [byte], n: long, elem_bytes: long, elem_kind: long) -> Result<Buf, Error> {
-    if d.is_cpu_dev {
-        let cb = cpudev.upload_bytes(data);
-        { value: { dev: d, n_elems: n, elem_bytes: elem_bytes, elem_kind: elem_kind, vk_buf: none, cpu_buf: some(cb), web_id: 0, freed: false } }
-    } else if d.is_web_dev {
+    if d.is_web_dev {
         let wid = webgpu.alloc_buf(d.web_id, len(data));
         if wid <= 0 { return { error: ty.err(-11, "WebGPU buffer allocation failed") }; };
         if webgpu.upload_bytes(d.web_id, wid, data) < 0 {
@@ -280,39 +291,51 @@ def (d: Device) alloc_i32(n: long) -> Result<Buf, Error> { alloc_raw(d, n, 4, ty
 def (d: Device) alloc_u32(n: long) -> Result<Buf, Error> { alloc_raw(d, n, 4, ty.PK_U32) }
 
 def (d: Device) upload_f32(xs: [f32]) -> Result<Buf, Error> {
-    if let some(e) = check_size(d, len(xs)) { return { error: e }; };
+    try check_size(d, len(xs));
+    if d.is_cpu_dev {
+        let buf = cpudev.empty()
+        buf.floats = xs[:]
+        return { value: cpu_buf(d, len(xs), ty.PK_F32, buf) }
+    }
     let raw: [byte] = [];
     for i in 0..len(xs) { push_u32_le(raw, f32_bits(xs[i])); };
     upload_raw(d, raw, len(xs), 4, ty.PK_F32)
 }
 
 def (d: Device) upload_i32(xs: [i32]) -> Result<Buf, Error> {
-    if let some(e) = check_size(d, len(xs)) { return { error: e }; };
+    try check_size(d, len(xs));
+    if d.is_cpu_dev {
+        let buf = cpudev.empty()
+        buf.signed = xs[:]
+        return { value: cpu_buf(d, len(xs), ty.PK_I32, buf) }
+    }
     let raw: [byte] = [];
     for i in 0..len(xs) { push_u32_le(raw, xs[i] as long); };
     upload_raw(d, raw, len(xs), 4, ty.PK_I32)
 }
 
 def (d: Device) upload_u32(xs: [u32]) -> Result<Buf, Error> {
-    if let some(e) = check_size(d, len(xs)) { return { error: e }; };
+    try check_size(d, len(xs));
+    if d.is_cpu_dev {
+        let buf = cpudev.empty()
+        buf.unsigned = xs[:]
+        return { value: cpu_buf(d, len(xs), ty.PK_U32, buf) }
+    }
     let raw: [byte] = [];
     for i in 0..len(xs) { push_u32_le(raw, xs[i] as long); };
     upload_raw(d, raw, len(xs), 4, ty.PK_U32)
 }
 
-def check_buf(b: Buf, d: Device, kind: long) -> Error? {
-    if b.freed { return some(ty.err(-20, "buffer already freed")); };
-    if b.dev.closed { return some(ty.err(-21, "device already closed")); };
-    if b.dev != d { return some(ty.err(-23, "buffer belongs to a different device")); };
-    if b.elem_kind != kind { return some(ty.err(-24, "buffer element type mismatch")); };
-    none
+def check_buf(b: Buf, d: Device, kind: long) -> Result<void, Error> {
+    if b.freed { fail ty.err(-20, "buffer already freed"); };
+    if b.dev.closed { fail ty.err(-21, "device already closed"); };
+    if b.dev != d { fail ty.err(-23, "buffer belongs to a different device"); };
+    if b.elem_kind != kind { fail ty.err(-24, "buffer element type mismatch"); };
 }
 
 def read_raw(b: Buf, kind: long) -> Result<[byte], Error> {
-    if let some(e) = check_buf(b, b.dev, kind) { return { error: e }; };
-    if b.dev.is_cpu_dev {
-        { value: cpudev.read_bytes(b.cpu_buf!) }
-    } else if b.dev.is_web_dev {
+    try check_buf(b, b.dev, kind);
+    if b.dev.is_web_dev {
         webgpu.read_bytes(b.dev.web_id, b.web_id, b.n_elems * b.elem_bytes)
     } else {
         vk.read_bytes(b.dev.vk_dev!, b.vk_buf!)
@@ -320,6 +343,10 @@ def read_raw(b: Buf, kind: long) -> Result<[byte], Error> {
 }
 
 def (b: Buf) read_f32() -> Result<[f32], Error> {
+    if b.dev.is_cpu_dev {
+        try check_buf(b, b.dev, ty.PK_F32)
+        return {value: b.cpu_buf!.floats[:]}
+    }
     let raw = try read_raw(b, ty.PK_F32);
     let out: [f32] = [];
     for i in 0..b.n_elems { out += bits_to_f32(struct.get_u32le(raw, i * 4)); };
@@ -327,6 +354,10 @@ def (b: Buf) read_f32() -> Result<[f32], Error> {
 }
 
 def (b: Buf) read_i32() -> Result<[i32], Error> {
+    if b.dev.is_cpu_dev {
+        try check_buf(b, b.dev, ty.PK_I32)
+        return {value: b.cpu_buf!.signed[:]}
+    }
     let raw = try read_raw(b, ty.PK_I32);
     let out: [i32] = [];
     for i in 0..b.n_elems { out += struct.get_u32le(raw, i * 4) as i32; };
@@ -334,6 +365,10 @@ def (b: Buf) read_i32() -> Result<[i32], Error> {
 }
 
 def (b: Buf) read_u32() -> Result<[u32], Error> {
+    if b.dev.is_cpu_dev {
+        try check_buf(b, b.dev, ty.PK_U32)
+        return {value: b.cpu_buf!.unsigned[:]}
+    }
     let raw = try read_raw(b, ty.PK_U32);
     let out: [u32] = [];
     for i in 0..b.n_elems { out += struct.get_u32le(raw, i * 4) as u32; };
@@ -352,22 +387,21 @@ def (b: Buf) free() -> void {
     };
 }
 
-def (b: Buf) copy_to(dst: Buf) -> Error? {
-    if let some(e) = check_buf(b, b.dev, b.elem_kind) { return some(e); };
-    if let some(e) = check_buf(dst, b.dev, b.elem_kind) { return some(e); };
+def (b: Buf) copy_to(dst: Buf) -> Result<void, Error> {
+    try check_buf(b, b.dev, b.elem_kind);
+    try check_buf(dst, b.dev, b.elem_kind);
     let nbytes = min(b.n_elems * b.elem_bytes, dst.n_elems * dst.elem_bytes);
-    if nbytes == 0 || b == dst { return none; };
+    if nbytes == 0 || b == dst { return; };
     if b.dev.is_cpu_dev {
-        cpudev.copy_bytes(b.cpu_buf!, dst.cpu_buf!, nbytes);
-        none
+        cpudev.copy(b.cpu_buf!, dst.cpu_buf!, min(b.n_elems, dst.n_elems));
     } else if b.dev.is_web_dev {
         let rc = webgpu.copy_buf(b.dev.web_id, b.web_id, dst.web_id, nbytes);
-        if rc < 0 { some(ty.err(rc, "WebGPU buffer copy failed")) } else { none }
+        if rc < 0 { fail ty.err(rc, "WebGPU buffer copy failed"); }
     } else {
         let bt = try b.dev.batch();
         vk.cmd_copy(bt.cmd, b.vk_buf!, dst.vk_buf!, nbytes);
         let f = try bt.submit();
-        f.wait()
+        try f.wait();
     }
 }
 
@@ -382,16 +416,15 @@ def (d: Device) batch() -> Result<Batch, Error> {
     } else if !d.is_cpu_dev {
         cmd = try vk.begin_batch(d.vk_dev!);
     };
-    { value: { dev: d, cmd: cmd, submitted: false, buffers: [], sets: [] } }
+    { value: { dev: d, cmd: cmd, submitted: false, buffers: [], sets: [], jobs: [] } }
 }
 
-def check_batch(bt: Batch) -> Error? {
-    if bt.dev.closed { return some(ty.err(-21, "device already closed")); };
-    if bt.submitted { return some(ty.err(-25, "batch already submitted")); };
+def check_batch(bt: Batch) -> Result<void, Error> {
+    if bt.dev.closed { fail ty.err(-21, "device already closed"); };
+    if bt.submitted { fail ty.err(-25, "batch already submitted"); };
     for b in bt.buffers {
-        if b.freed { return some(ty.err(-20, "batch references a freed buffer")); };
+        if b.freed { fail ty.err(-20, "batch references a freed buffer"); };
     };
-    none
 }
 
 def discard(bt: Batch) -> void {
@@ -405,24 +438,24 @@ def discard(bt: Batch) -> void {
 }
 
 def (bt: Batch) barrier() -> void {
-    if !bt.dev.is_cpu_dev && !bt.dev.is_web_dev && !check_batch(bt) {
+    if !bt.dev.is_cpu_dev && !bt.dev.is_web_dev && check_batch(bt) is Ok<void> {
         vk.cmd_barrier(bt.cmd);
     };
 }
 
-def (bt: Batch) dispatch_3d(gx: long, gy: long, gz: long, k: Kernel, args: [Arg]) -> Error? {
-    if let some(e) = check_batch(bt) { return some(e); };
+def (bt: Batch) dispatch_3d(gx: long, gy: long, gz: long, k: Kernel, args: [Arg]) -> Result<void, Error> {
+    try check_batch(bt);
     let info = bt.dev.info;
     if gx < 0 || gy < 0 || gz < 0 {
-        return some(ty.err(-26, "negative GPU dispatch extent"));
+        fail ty.err(-26, "negative GPU dispatch extent");
     };
     if k.local_x <= 0 || k.local_y <= 0 || k.local_z <= 0 ||
        k.local_x > info.max_group_x || k.local_y > info.max_group_y || k.local_z > info.max_group_z ||
        k.local_x * k.local_y * k.local_z > info.max_group {
-        return some(ty.err(-27, "invalid GPU workgroup size"));
+        fail ty.err(-27, "invalid GPU workgroup size");
     };
     if len(args) != k.n_params || len(k.param_kinds) != len(args) {
-        return some(ty.err(-28, "GPU kernel argument count mismatch"));
+        fail ty.err(-28, "GPU kernel argument count mismatch");
     };
     let bufs: [long] = [];
     let pc: [byte] = [];
@@ -430,11 +463,11 @@ def (bt: Batch) dispatch_3d(gx: long, gy: long, gz: long, k: Kernel, args: [Arg]
     for i in 0..len(args) {
         let a = args[i];
         if a.kind != k.param_kinds[i] {
-            return some(ty.err(-29, "GPU kernel argument type mismatch"));
+            fail ty.err(-29, "GPU kernel argument type mismatch");
         };
         if a.kind >= ty.PK_BUF_BASE {
-            let some(b) = a.buf else { return some(ty.err(-29, "missing GPU buffer argument")); };
-            if let some(e) = check_buf(b, bt.dev, a.kind - ty.PK_BUF_BASE) { return some(e); };
+            let some(b) = a.buf else { fail ty.err(-29, "missing GPU buffer argument"); };
+            try check_buf(b, bt.dev, a.kind - ty.PK_BUF_BASE);
             if bt.dev.is_web_dev { bufs += b.web_id; }
             else if bt.dev.is_cpu_dev { bufs += 0; }
             else { bufs += b.vk_buf!.handle; };
@@ -447,52 +480,70 @@ def (bt: Batch) dispatch_3d(gx: long, gy: long, gz: long, k: Kernel, args: [Arg]
         };
     };
     if len(bufs) != k.n_bufs || len(pc) != k.pc_bytes {
-        return some(ty.err(-29, "invalid GPU argument layout"));
+        fail ty.err(-29, "invalid GPU argument layout");
     };
-    if gx == 0 || gy == 0 || gz == 0 { return none; };
-    if bt.dev.is_cpu_dev {
-        return some(ty.err(-30, "shader dispatch requires a GPU device; use par.for_range / par.arr on CPU"));
-    };
+    if bt.dev.is_cpu_dev && k.group == none {
+        fail ty.err(-30, "shader-only descriptor has no CPU workgroup entry")
+    }
+    if gx == 0 || gy == 0 || gz == 0 { return; };
     let ng_x = (gx - 1) / k.local_x + 1;
     let ng_y = (gy - 1) / k.local_y + 1;
     let ng_z = (gz - 1) / k.local_z + 1;
-    if bt.dev.is_web_dev {
+    if bt.dev.is_cpu_dev {
+        let group = k.group!
         if max(ng_x, max(ng_y, ng_z)) > 65535 {
-            return some(ty.err(-27, "WebGPU dispatch exceeds workgroup count limit"));
+            fail ty.err(-27, "CPU dispatch exceeds workgroup count limit")
+        }
+        let inputs: [ty.HostArg] = []
+        for a in args {
+            if a.kind >= ty.PK_BUF_BASE { inputs += a.buf!.cpu_buf!; continue }
+            let scalar = cpudev.empty()
+            if a.kind == ty.PK_F32 { scalar.floats += bits_to_f32(a.bits) }
+            else if a.kind == ty.PK_I32 { scalar.signed += a.bits as i32 }
+            else if a.kind == ty.PK_U32 { scalar.unsigned += a.bits as u32 }
+            else { fail ty.err(-29, "unsupported CPU scalar kind") }
+            inputs += scalar
+        }
+        bt.jobs += {nx: ng_x, ny: ng_y, nz: ng_z, group, inputs}
+    } else if bt.dev.is_web_dev {
+        if max(ng_x, max(ng_y, ng_z)) > 65535 {
+            fail ty.err(-27, "WebGPU dispatch exceeds workgroup count limit");
         };
         let pid = bt.dev.web_pipes[k.raw] ?? 0;
         if pid == 0 {
-            if len(k.wgsl) == 0 { return some(ty.err(-31, "kernel descriptor has no WGSL source")); };
+            if len(k.wgsl) == 0 { fail ty.err(-31, "kernel descriptor has no WGSL source"); };
             pid = webgpu.pipeline(bt.dev.web_id, k);
-            if pid <= 0 { return some(ty.err(-32, "WebGPU pipeline creation failed")); };
+            if pid <= 0 { fail ty.err(-32, "WebGPU pipeline creation failed"); };
             bt.dev.web_pipes[k.raw] = pid;
         };
         let rc = webgpu.cmd_dispatch(bt.dev.web_id, bt.cmd, pid, ng_x, ng_y, ng_z, bufs, pc);
-        if rc < 0 { return some(ty.err(rc, "WebGPU dispatch failed")); };
+        if rc < 0 { fail ty.err(rc, "WebGPU dispatch failed"); };
     } else {
         let v = bt.dev.vk_dev!;
         let p = try vk.pipeline(v, k);
-        if let some(e) = vk.cmd_dispatch(v, bt.cmd, p, ng_x, ng_y, ng_z, bufs, bt.sets, pc) { return some(e); };
+        try vk.cmd_dispatch(v, bt.cmd, p, ng_x, ng_y, ng_z, bufs, bt.sets, pc);
     };
     for a in args {
         if let some(b) = a.buf { bt.buffers += b; };
     };
-    none
 }
 
-def (bt: Batch) dispatch_2d(w: long, h: long, k: Kernel, args: [Arg]) -> Error? {
+def (bt: Batch) dispatch_2d(w: long, h: long, k: Kernel, args: [Arg]) -> Result<void, Error> {
     bt.dispatch_3d(w, h, 1, k, args)
 }
 
-def (bt: Batch) dispatch(n: long, k: Kernel, args: [Arg]) -> Error? {
+def (bt: Batch) dispatch(n: long, k: Kernel, args: [Arg]) -> Result<void, Error> {
     bt.dispatch_3d(n, 1, 1, k, args)
 }
 
 def (bt: Batch) submit() -> Result<Fence, Error> {
     defer discard(bt);
-    if let some(e) = check_batch(bt) { return { error: e }; };
+    try check_batch(bt);
     let f: Fence = { dev: bt.dev, web_id: 0, vk_fence: none };
-    if bt.dev.is_web_dev {
+    if bt.dev.is_cpu_dev {
+        cpudev.run(bt.dev.cpu_dev!, bt.jobs)
+        bt.jobs = []
+    } else if bt.dev.is_web_dev {
         let rc = webgpu.submit_batch(bt.dev.web_id, bt.cmd);
         if rc < 0 { return { error: ty.err(rc, "WebGPU submit failed") }; };
         f.web_id = bt.cmd;
@@ -505,14 +556,14 @@ def (bt: Batch) submit() -> Result<Fence, Error> {
     { value: f }
 }
 
-def (f: Fence) wait() -> Error? {
-    if f.dev.closed { return some(ty.err(-21, "device already closed")); };
-    if f.dev.is_cpu_dev { none }
+def (f: Fence) wait() -> Result<void, Error> {
+    if f.dev.closed { fail ty.err(-21, "device already closed"); };
+    if f.dev.is_cpu_dev { return; }
     else if f.dev.is_web_dev {
         let rc = webgpu.wait_fence(f.dev.web_id, f.web_id);
-        if rc < 0 { some(ty.err(rc, "WebGPU wait failed")) } else { none }
+        if rc < 0 { fail ty.err(rc, "WebGPU wait failed"); }
     } else {
-        vk.fence_wait(f.dev.vk_dev!, f.vk_fence!)
+        try vk.fence_wait(f.dev.vk_dev!, f.vk_fence!);
     }
 }
 
@@ -526,15 +577,15 @@ def (f: Fence) poll() -> bool {
 // ── Built-in GPU buffer pipelines (map / filter / reduce / sort) ───────────
 
 def run_pass(b: Buf, k: Kernel, n: long, kind: long) -> Result<Buf, Error> {
-    if let some(e) = check_buf(b, b.dev, ty.PK_F32) { return { error: e }; };
+    try check_buf(b, b.dev, ty.PK_F32);
     let out = try alloc_raw(b.dev, n, 4, kind);
     let keep = false;
     defer { if !keep { out.free(); }; };
     let bt = try b.dev.batch();
     defer discard(bt);
-    if let some(e) = bt.dispatch(n, k, [buf_arg(b), buf_arg(out)]) { return { error: e }; };
+    try bt.dispatch(n, k, [buf_arg(b), buf_arg(out)]);
     let f = try bt.submit();
-    if let some(e) = f.wait() { return { error: e }; };
+    try f.wait();
     keep = true;
     { value: out }
 }
@@ -556,7 +607,7 @@ def (b: Buf) filter_f32(k: Kernel) -> Result<Buf, Error> {
 }
 
 def (b: Buf) reduce_f32(init: f32, k: Kernel) -> Result<f32, Error> {
-    if let some(e) = check_buf(b, b.dev, ty.PK_F32) { return { error: e }; };
+    try check_buf(b, b.dev, ty.PK_F32);
     if b.n_elems == 0 { return { value: init }; };
     let cur = b;
     defer { if cur != b { cur.free(); }; };

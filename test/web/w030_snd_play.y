@@ -31,7 +31,7 @@ def peak_nonzero(d: [byte]) -> { peak: long, nonzero: long } {
 let path = argv()[1];
 let s = audio.tone(22050, 440.0, 400);
 println("devs ", audio.available());
-println("play ", audio.play(s) == none);
+println("play ", audio.play(s) is Ok<void>);
 println("rate ", s.rate, " channels ", s.channels);
 println("frames ", audio.frames(s), " ms ", audio.frames(s) * 1000 / s.rate);
 println("bytes ", s.pcm.length);
@@ -48,5 +48,5 @@ if (b == none) {
     println("wav data ", le32(d, 40), " file ", d.length - 44);
     println("wav ms ", le32(d, 40) * 1000 / (le32(d, 24) * le16(d, 22) * 2));
     println("wav nonsilent ", stats.nonzero > 0, " peak ", stats.peak);
-    println("wav remove ", (fs.remove_file(path) == none));
+    println("wav remove ", (fs.remove_file(path) is Ok<void>));
 };

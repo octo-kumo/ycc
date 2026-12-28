@@ -2,10 +2,12 @@
 #{
     let rules = [
         "tptr TPtr to:type",
+        "tmmio TPtr to:type",
         "tint TInt w:value sg:value be:value",
         "tpack TPack bk:value fields:ordered",
         "tarr TOf of:type",
         "tset TOf of:type",
+        "tview TFix n:value of:type",
         "tarrfix TFix n:value of:type",
         "tmap TMap key:type of:type",
         "topt TOf of:type",

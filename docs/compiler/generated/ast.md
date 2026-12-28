@@ -288,7 +288,7 @@ Store through a pointer: `*p = v` (after desugaring).
 
 ### `TryCatch`
 
-AST node shape.
+A Result handler for a single expression or a block.
 
 | field | type | meaning |
 |---|---|---|
@@ -296,6 +296,7 @@ AST node shape.
 | `handler` | `Node` | See the node description. |
 | `name` | `str` | Source name; rename.y makes it unique after parsing. |
 | `block` | `bool` | See the node description. |
+| `binding` | `bool` | True for a single inferred error binding rather than typed catch arms. |
 
 ### `TypeDef`
 

@@ -72,7 +72,7 @@ def signature_help(st: State, id: json.Val, p: { str => json.Val }) -> str {
     let own: ArrayHelp? = none;
     if member {
         let col = serve.object_col(doc.text, spans, name.off);
-        own = arrays.array_member(serve.type_of_object(st, doc, where.line, col, name.off), key)
+        own = arrays.intrinsic_member(serve.type_of_object(st, doc, where.line, col, name.off), key)
     }
     if own != none {
         label = own!.signature;

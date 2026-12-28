@@ -1025,9 +1025,103 @@ def std_cache() -> void {
     yt.check("default level clears extra warnings", normal.code == 0 && normal.out.contains("compiling demo") && !normal.out.contains(warning), normal.out)
 }
 
+def standalone_cache() -> void {
+    let cc = ycc_bin();
+    def invoke(args: [str]) -> yt.Res {
+        let c = yt.raw_cmd([cc] + args);
+        c.env = ["XDG_CACHE_HOME=" + D + "/cache"];
+        c.cwd = D;
+        yt.run(c)
+    };
+    mk(D + "/main.y", "import helper;\nprintln(helper.value(), argv()[1]);\n");
+    mk(D + "/helper.y", "def value() -> long { 7 };\n");
+    let cold = invoke(["run", "--build-plan", "main.y", "--", "a"]);
+    let warm = invoke(["run", "--build-plan", "main.y", "--", "b"]);
+    yt.check("run caches code, not arguments", cold.code == 0 && cold.out == "7a\n" &&
+        warm.code == 0 && warm.out == "7b\n" && warm.err.contains("resolve hit") && warm.err.contains("image hit"), cold.err + warm.err);
+    edit(D + "/helper.y", "7", "8");
+    let edit_run = invoke(["run", "--build-plan", "main.y", "--", "b"]);
+    yt.check("local import invalidates image", edit_run.code == 0 && edit_run.out == "8b\n" &&
+        edit_run.err.contains("image miss"), edit_run.err);
+    let build = invoke(["--build-plan", "main.y", "-o", "out"]);
+    yt.check("run and standalone compilation share images", build.code == 0 && build.err.contains("image hit"), build.err);
+    runs("restored standalone executable", "8c", D + "/out", ["c"]);
+    let run = ["run", "--build-plan", "main.y"];
+    mk(D + "/main.y", "import math;\nembed DATA from \"data\";\nprintln(math.gcd(6, 4), DATA);\n");
+    mk(D + "/data", "a");
+    let first = invoke(run);
+    mk(D + "/data", "b");
+    let embedded = invoke(run);
+    yt.check("embed content invalidates resolution", first.out == "2a\n" && embedded.out == "2b\n" &&
+        embedded.err.contains("resolve miss"), first.err + embedded.err);
+    mk(D + "/math.y", "def gcd(a: long, b: long) -> long { a + b };\n");
+    let shadow = invoke(run);
+    yt.check("new local module shadows cached std import", shadow.out == "10b\n" &&
+        shadow.err.contains("resolve miss"), shadow.err);
+    mk(D + "/math.linux.y", "def gcd(a: long, b: long) -> long { a - b };\n");
+    let overlay = invoke(run);
+    fs.remove_file(D + "/math.linux.y");
+    let removed = invoke(run);
+    yt.check("overlay appearance and removal invalidate resolution", overlay.out == "2b\n" &&
+        removed.out == "10b\n", overlay.err + removed.err);
+    mk(D + "/main.y", "import helper;\nprintln(helper.NUMBER);\n");
+    mk(D + "/helper.y", "const NUMBER = #{ ycc_define(\"N\") ?? \"1\" }#;\n");
+    let generated = invoke(run);
+    let updated = invoke(["run", "--build-plan", "-D", "N=2", "main.y"]);
+    yt.check("transitive meta always resolves", generated.out == "1\n" && updated.out == "2\n" &&
+        updated.err.contains("resolve dynamic (meta)"), generated.err + updated.err);
+    let stats = invoke(["cache", "stats"]);
+    let prune = invoke(["cache", "prune"]);
+    let after = invoke(["cache", "stats"]);
+    yt.check("one slot per source and target, then prune", stats.out.starts_with("1 image,") &&
+        prune.code == 0 && after.out == "0 images, 0 bytes\n", stats.out + prune.err + after.out);
+};
+
+def image_cache() -> void {
+    let app = D + "/app";
+    let cc = ycc_bin();
+    mk(D + "/lib/y.toml", "[package]\nname = \"dep\"\nlib = \"lib.y\"\n");
+    mk(D + "/lib/lib.y", "def value() -> long { 41 };\n");
+    mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\ndep = { path = \"../lib\" }\n");
+    mk(app + "/main.y", "import dep;\nprintln(dep.value());\n");
+    let plan = ["--build-plan"];
+    let cold = yb(cc, app, plan);
+    let bin = app + "/build/app";
+    let original = yt.bytes_of(bin);
+    fs.remove_file(bin);
+    let warm = yb(cc, app, plan);
+    yt.check("image hit restores missing output", cold.code == 0 && warm.code == 0 &&
+        warm.out.contains("plan dep resolve hit") && warm.out.contains("plan app resolve hit") &&
+        warm.out.contains("plan app image hit") && yt.bytes_of(bin) == original, cold.out + warm.out);
+    yt.write(app + "/build/obj/app.yi.yr", "bad snapshot");
+    let recovery = yb(cc, app, plan);
+    yt.check("invalid resolution falls back before image lookup", recovery.code == 0 &&
+        recovery.out.contains("plan app resolve miss") && recovery.out.contains("plan app image hit"), recovery.out);
+    edit(D + "/lib/lib.y", "41", "42");
+    let changed = yb(cc, app, plan);
+    yt.check("body change relinks cached entry IR", changed.code == 0 && changed.out.contains("plan app image miss") &&
+        changed.out.contains("plan app entry hit"), changed.out);
+    runs("relinked dependency", "42", bin, []);
+    let incremental = yt.bytes_of(bin);
+    let clean = yb(cc, app, ["--no-cache"]);
+    yt.check("incremental matches uncached", clean.code == 0 && clean.out.contains("compiling dep") &&
+        yt.bytes_of(bin) == incremental, clean.out);
+    yt.write(app + "/build/obj/app.yi", "ycc-image 1\n99999999999999999999:");
+    yt.write(app + "/build/obj/app.ye", "broken");
+    let repaired = yb(cc, app, plan);
+    yt.check("invalid image and entry rebuild", repaired.code == 0 && repaired.out.contains("plan app entry miss") &&
+        yt.bytes_of(bin) == incremental, repaired.out);
+    let cleared = in_dir(cc, app, ["clean"]);
+    let rebuilt = yb(cc, app, plan);
+    yt.check("clean removes both cache levels", cleared.code == 0 && rebuilt.code == 0 &&
+        rebuilt.out.contains("compiling dep") && rebuilt.out.contains("plan app resolve miss") &&
+        rebuilt.out.contains("plan app entry miss"), rebuilt.out);
+};
+
 def cases() -> [yt.Case] {
     let s = "pkg";
-    [yt.case_of(s, "std cache", in_work(std_cache)), yt.case_of(s, "diamond", in_work(diamond)), yt.case_of(s, "recursive", in_work(recursive)),
+    [yt.case_of(s, "standalone cache", in_work(standalone_cache)), yt.case_of(s, "image cache", in_work(image_cache)),
+     yt.case_of(s, "std cache", in_work(std_cache)), yt.case_of(s, "diamond", in_work(diamond)), yt.case_of(s, "recursive", in_work(recursive)),
      yt.case_of(s, "optional", in_work(optional_fields)), yt.case_of(s, "enums", in_work(enum_cases)), yt.case_of(s, "operators", in_work(operators)), yt.case_of(s, "inside", in_work(inside)),
      yt.case_of(s, "public names", in_work(public_names)),
      yt.case_of(s, "selected names", in_work(selected_names)),

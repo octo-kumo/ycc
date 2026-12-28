@@ -736,6 +736,34 @@ def pack_get_diags(cur: Cursor) -> [Diag] {
     warnings
 }
 
+// Bind the key, diagnostics and image together. Validate framing and checksum
+// before decoding any counts or handing bytes to the executable writer.
+def image_obj(image: [byte], key: str, warnings: [Diag]) -> str {
+    let out: [str] = ["ycc-image 1\n"];
+    out = pack_put(out, key);
+    out = pack_diags(out, warnings);
+    out = pack_put(out, from_bytes(image));
+    let body = join(out, "");
+    body + asm.hash_str(body) as str
+};
+
+type CachedImage = { image: [byte], warnings: [Diag] };
+
+def image_unobj(text: str, key: str) -> CachedImage {
+    let miss: CachedImage = { image: [], warnings: [] };
+    let prefix = "ycc-image 1\n" + len(key) as str + ":" + key;
+    if !text.starts_with(prefix) { return miss }
+    let cur = { s: text, p: len(prefix) };
+    if !obj_list(cur, len(text), 4) { return miss }
+    let size = obj_len(cur, len(text));
+    if size <= 0 { return miss }
+    let at = cur.p;
+    let end = at + size;
+    if text[end:] != asm.hash_str(text[:end]) as str { return miss }
+    cur.p = len(prefix);
+    { image: bytes(text[at:end]), warnings: pack_get_diags(cur) }
+};
+
 def unit_obj(u: Unit, key: str, warnings: [Diag]) -> str {
     let out: [str] = [];
     out += obj_version();

@@ -484,6 +484,12 @@ static Yv *cg_io_status(const char *op, int ok) {
     return yr(2,"operation",ys_cstr(op),"code",yv_long(-code));
 }
 
+// The checked-in seed calls cg_io_status and cg_close as optional errors.
+// Newly generated callers wrap that status in the payload-free Result ABI.
+static Yv *cg_void_result(Yv *error) {
+    return yv_is_none(error) ? yr(1,"$ok",yv_long(0)) : yr(1,"error",error);
+}
+
 static Yv *cg_io_result(const char *op, Yv *value) {
     if (yv_is_none(value)) return yr(1,"error",cg_io_status(op,0));
     return yr(1,"value",value);
@@ -591,6 +597,11 @@ static Yv *cg_address(Yv *array, Yv *index, size_t stride) {
     if(p->n!=(size_t)yv_len(array)){fputs("bootstrap: array grew after address was taken\n",stderr);exit(1);}
     cg_buffer_copy(p,0);
     return yv_long((ylong)(intptr_t)(p->data+yv_l(index)*stride));
+}
+static inline Yv *cg_load_integer(Yv *address, int width) {
+    uint64_t bits = 0;
+    memcpy(&bits, (const void *)(intptr_t)yv_l(address), abs(width) / 8);
+    return yv_long(cg_low_bits((ylong)bits, width));
 }
 static Yv *cg_copy_fwd(Yv *dst,Yv *src,Yv *count) {
     unsigned char *d=(unsigned char *)(intptr_t)yv_l(dst);
