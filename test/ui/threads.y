@@ -5,21 +5,25 @@ import std.ui;
 
 let made: [str] = [];
 let m = mutex();
-let stop = false;
+let ready = sem(0);
+let stop = sem(0);
 let t = spawn {
     let n = 0;
-    while !stop {
+    while !wait_for(stop, 0) {
         let xs: [str] = [];
         for i in 0..2000 { xs += "row " + i as str }
         lock m {
             made += xs[7] + n as str;
             if len(made) > 20 { made.shift() }
         }
-        n++
+        n++;
+        if n == 1 { post ready; }
     }
     n
 };
 ui.headless(600, 500);
+// Even a fast headless run must draw rows published by the worker.
+wait ready;
 for k in 0..300 {
     if ui.frame() {
         ui.title(f"Frame {k}")
@@ -27,5 +31,5 @@ for k in 0..300 {
         ui.redraw()
     }
 }
-stop = true;
+post stop;
 println(ui.frames_drawn() >= 299, " ", (join t) > 0);
