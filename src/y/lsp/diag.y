@@ -268,7 +268,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long, cache:
 
     let nr = document_resolve(src, dir, path, pack, cache.project!);
     cache.dependencies = nr.origin.files;
-    let su = std_units(nr.std, pack);
+    let su = std_units(nr.std, pack, none);
     // nr.src is the SPLICED text: this document with every import inlined ahead
     // of it. That is what has to be parsed -- parsing the buffer on its own
     // would make every imported name undefined and attribute the whole program
@@ -282,7 +282,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long, cache:
 
     // Use the same check-only pipeline as ycc check, including escape and
     // lifetime analysis. Also lint partially typed programs for editor feedback.
-    let checked = native.emit_program(ast, nr, false, wlevel, su, [], true, true);
+    let checked = native.emit_program(ast, nr, false, wlevel, su, [], true, true, none);
 
     // The checker's and the linter's lines are SPLICED lines; a Finding's are the
     // line in the file it names. See line_in_file.
@@ -401,7 +401,7 @@ def diagnose_cached(text: str, dir: str, path: str, pack: str, wlevel: long, cac
 // had no way to get them: `names`/`files` cover the buffer's own path imports and
 // nothing else, so `math.` fell through to the string methods.
 //
-// The units come from the SAME `std_units(nr.std, pack)` call the checker needs,
+// The units come from the SAME `std_units(nr.std, pack, none)` call the checker needs,
 // so this is the list that was loaded anyway rather than a second load.
 type Prepared = { origin: Origin, sites: [BindingSite], names: [str], lines: { str => long }, files: { str => str }, mine: [long], units: [Unit], self_path: str, methods: { str => long }, promises: { long => long } };
 
@@ -488,7 +488,7 @@ def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCach
             // attributed to the wrong file.
             let ast = native.parse_resolved(program_tokens(cache, nr.src), nr);
             // the units first, and the front half as diagnose runs it
-            let units = std_units(nr.std, pack);
+            let units = std_units(nr.std, pack, none);
             let xt = unit_externs(units, nr.std, [], nr.pkgs);
             unit_prep(xt);
             import_begin(nr.origin.scope, nr.origin.file, nr.origin.mods, nr.origin.files, nr.origin.line);

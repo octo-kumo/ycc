@@ -82,7 +82,7 @@ These commands test current sources; they do not establish C-seed parity. After 
 The next operation **writes the tracked seed and manifest**. It is for compiler maintainers, not a prerequisite for running a Y program. Review the working tree first.
 
 ```sh
-timeout -k 5s 120s make bootstrap-update </dev/null
+timeout -k 5s 1200s make bootstrap-update </dev/null
 ```
 
 The target generates C from the current Y compiler, builds that C with the collector, runs successive Y generations and compares the result to the independently built native compiler. Only after the comparisons succeed does it refresh the seed, update the source manifest and install the verified `cycc`. A timeout is not a successful checkpoint. On a slower machine use a longer bounded budget and recheck the final comparisons.
@@ -97,4 +97,6 @@ Classify the difference. Different bytes with identical output may be an intenti
 
 At an approved checkpoint, `make rebless-full` compiles a standard pack with C, checks seed self-compilation, compares C and native packs, and runs Linux and Windows-target port comparisons. Only a successful gate installs the packed reference, updates `refs/SHA256SUMS` and copies the compiler into place. The shorter `make rebless` is a development path, not the same audit. Neither is a substitute for running Windows runtime tests on Windows.
 
-Do not replace a reference to make a difference disappear. Keep the old baseline until the changes are understood. For an independent clean build of committed sources, `make clean-bootstrap-check` exports **HEAD**, not uncommitted edits. See `PORTING.md` for transitions that require an intermediate compiler.
+Do not replace a reference to make a difference disappear. Keep the old baseline until the changes are understood. For an independent clean build of committed sources, `make clean-bootstrap-check` exports **HEAD**, not uncommitted edits.
+
+Before pushing, use `make release-check` to test the pending tree, including new non-ignored sources. It compares the regenerated seed and manifest, exercises the CI suites and builds the release packages and website without publishing them. `make release-check RELEASE_FULL=1` also runs the full port comparison in the temporary checkout, leaving the local reference intact. See `PORTING.md` for prerequisites.

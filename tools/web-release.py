@@ -80,7 +80,8 @@ def main():
     ycc, out, version = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
     out.mkdir(parents=True, exist_ok=True)
     wasm, pack = out / "ycc.wasm", out / "std.pack.tmp"
-    subprocess.run([ycc, "--target=web", "--emit=wasm", "--gc=never", "-o", wasm, "src/y/ycc.y"], cwd=ROOT, check=True)
+    subprocess.run([ycc, "-D", f"YCC_VERSION={version}", "--target=web", "--emit=wasm",
+                    "--gc=never", "-o", wasm, "src/y/ycc.y"], cwd=ROOT, check=True)
     subprocess.run([ycc, "--std-pack", pack], cwd=ROOT, check=True)
     module = with_pack(wasm.read_bytes(), pack.read_bytes())
     pack.unlink()

@@ -2600,7 +2600,7 @@ def json_subscript(st: TcSt, index: Index) -> TcRes {
 def json_infer(tree: Block, ext: [Sym], value: Type, max_eid: long) -> JsonSites {
     let cu = facts.checked_new(max_eid);
     let result: JsonSites = { value, sites: cu.json_shape, shapes: [] };
-    check_tree(tree, ext, cu, result);
+    check_tree(tree, ext, cu, result, check_definition);
     result
 };
 
@@ -8276,14 +8276,24 @@ def check_program(ast: Block, ext: [Sym]) -> [Diag] {
     check_unit(numbered.ast, ext, numbered.max_eid).errors
 }
 
-def check_unit(ast: Block, ext: [Sym], max_eid: long) -> { errors: [Diag], checked: CheckedUnit } {
+// The JSON inference pass and editor always check the numbered tree afresh.
+type CheckStep = (TcSt, Decl) -> TcSt;
+type CheckedResult = { errors: [Diag], checked: CheckedUnit };
+
+def check_definition(st: TcSt, d: Decl) -> TcSt { typeof_expr(st, d).st }
+
+def check_unit(ast: Block, ext: [Sym], max_eid: long) -> CheckedResult {
+    check_with(ast, ext, max_eid, check_definition)
+}
+
+def check_with(ast: Block, ext: [Sym], max_eid: long, step: CheckStep) -> CheckedResult {
     let cu = facts.checked_new(max_eid);
     let json: JsonSites = { value: { k: K.tnone }, sites: [], shapes: [] };
-    let errors = check_tree(ast, ext, cu, json);
+    let errors = check_tree(ast, ext, cu, json, step);
     { errors, checked: cu }
 }
 
-def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites) -> [Diag] {
+def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: CheckStep) -> [Diag] {
     builtin_decls = [];
     numeric_imports = {};
     if tc_index { tci_reset() }
@@ -8406,7 +8416,10 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites) -> [Dia
         let trial = stmt.k == K.decl && (stmt as Decl).name.contains("$candidate");
         let saved = st.errors;
         if trial { st = st_errors(st, []) }
-        st = check_let_pattern(typeof_expr(st, stmt).st, ast.stmts, i);
+        if !trial && stmt.k == K.decl && (stmt as Decl).kind == "def" && !len(st.errors) {
+            st = step(st, stmt as Decl)
+        } else { st = typeof_expr(st, stmt).st }
+        st = check_let_pattern(st, ast.stmts, i);
         if (len(st.lower) > 0) {
             if (st.json.value.k == K.tnone) { ast.stmts[i] = lower_expr(st, stmt); };
             st.lower = {};
@@ -8489,7 +8502,7 @@ export { note_generic, generic_text, case_list, enum_name, enum_named, of_enum, 
     unfold, members, union_parts, void_ok, is_void_ok, try_parts, view_rank, result_type, pat_members, lit_target, lit_elems_take, field_opt, opt_wraps, t_mutex,
     t_sem, tcanon, tcanon_shared, tsig, str_sorted, rec_names, type_names, member_fields,
     member_field_type, is_prim_type, is_boxable_type, box_field_name, str_method, fmt_spec, fmt_kind,
-    expr_type, type_index_on, type_index_off, check_unit,
+    expr_type, type_index_on, type_index_off, check_unit, check_with, typeof_expr, lookup, st_bind, tc_constants, has_free,
     output_alloc, alloc_conversion, Sym, method_unit_set, note_identity, type_identity, method_at,
     method_choices, Diag, FmtSpec, JsonSites, StrMethod, TcSt, arr_elem_of, arr_plus_kind,
     converter_exports, disp, err_at, json_infer, sm_mk, t_unk, teq_fields, teq_list, teq_ordered,

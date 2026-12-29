@@ -9,6 +9,6 @@ let toks = lexer.tokenize("let x = 5;");
 println("tokens = " + len(toks) as str);
 let ast = parser.parse_program(toks);
 println("parsed kind = " + ast.k);
-let r = nemit.emit_program(ast, { src: "", imports: [], origin: { files: [""], nuser: 1, file: [], line: [], mods: [""], scope: import_empty() }, std: [], pkgs: [], ogen: [] }, false, 0, [], []);
+let r = nemit.emit_program(ast, { src: "", imports: [], origin: { files: [""], nuser: 1, file: [], line: [], mods: [""], scope: import_empty() }, std: [], pkgs: [], ogen: [] }, false, 0, [], [], false, false, none);
 println("asm ok = " + r.ok as str);
 println("asm length = " + len(r.asm) as str);

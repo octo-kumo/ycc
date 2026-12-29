@@ -273,6 +273,23 @@ from the package's inputs, including its warning level, dependency interfaces,
 transitive std interfaces and consumed generic templates. A cache hit replays
 warnings using the current origin map. Old or invalid objects rebuild.
 
+For hosted builds with bundled std, `build/obj/units.ym` records interfaces,
+initializers and argument/environment requirements. Package entries require
+the matching object key and checksum. The driver can check the executable
+image using these summaries and the object's diagnostics; only a link needs
+the deferred bodies and their references.
+
+An edited unit has a separate `.yf` snapshot. [`function_cache.y`](../../src/y/function_cache.y)
+identifies declarations by file and binding, not their numbering in a
+particular build. [`function_keys.y`](../../src/y/function_keys.y) fingerprints
+the syntax and facts read by each pass. [`function_facts.y`](../../src/y/function_facts.y)
+restores checks that need no tree rewrite onto fresh expression IDs, keys
+escape transfers on current callee summaries and reuses local lifetime
+edges. The graph solver, promise checks, region placement and lint still
+run on the current program. [`function_ir.y`](../../src/y/function_ir.y)
+relocates emitted groups, including closures, constants and debug locations.
+A caller that inlined another body depends on that body, not just its type.
+
 ### 8. Emission to machine IR
 
 **Input:** checked, named `Block`. **Output:** `EmitSt`, whose `bodies` are

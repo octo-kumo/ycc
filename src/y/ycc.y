@@ -715,7 +715,7 @@ def self_pack_read() -> str {
 // --std-pack FILE: every std unit, compiled from source, framed for
 // attaching (see self_pack).
 def write_std_pack(path: str) -> void {
-    let pack = nativelib.std_pack(nativelib.std_units(nativelib.std_unit_names(), ""));
+    let pack = nativelib.std_pack(nativelib.std_units(nativelib.std_unit_names(), "", none));
     let nd = len(pack) as str;
     while (len(nd) < 8) { nd = "0" + nd; };
     if (len(nd) > 8) {
@@ -847,8 +847,8 @@ def compile_stub(path: str) -> [byte] {
     nativelib.set_gc_mode(2);
     meta.meta_begin();
     let nr = nativelib.native_resolve_x(src, pkg.pk_dir_of(path), 0, path);
-    let su = nativelib.std_units(std_order(nr.std), self_pack());
-    let r = nativelib.emit_program(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, false, 0, su, []);
+    let su = nativelib.std_units(std_order(nr.std), self_pack(), none);
+    let r = nativelib.emit_program(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, false, 0, su, [], false, false, none);
     nativelib.set_gc_mode(saved_gc);
     nativelib.set_allow_raw(allow_raw_flag);
     if (!r.ok) {
@@ -1283,8 +1283,7 @@ def entry_fingerprint(cid: str, nr: Resolved, ds: Defs, debug: bool, wlevel: lon
         pkg.pk_hash_str(h, u.name);
         pkg.pk_hash_str(h, u.init);
         pkg.pk_hash_str(h, nativelib.unit_iface(u));
-        let argv_needed = u.refs.some(refs => "y_argv" in refs || "y_os_environ" in refs);
-        pkg.pk_hash_str(h, argv_needed as str);
+        pkg.pk_hash_str(h, nativelib.unit_argv(u) as str);
     }
     pkg.pk_hash_text(h)
 };
@@ -1458,7 +1457,9 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
             needs += dep.std
         }
     }
-    let su = nativelib.std_units(std_order(needs), pack);
+    let shelf: UnitShelf? = none;
+    if cache_eligible(pack) { shelf = some(nativelib.unit_shelf(odir + "/units.ym", cid)) }
+    let su = nativelib.std_units(std_order(needs), pack, shelf);
     for k in 0..target {
         let p = pkgs[k];
         if p.name in want {
@@ -1470,7 +1471,7 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
                 eprint("error: package '" + p.name + "' was not compiled first\n");
                 exit(1);
             };
-            let uo = nativelib.unit_unobj(unwrap(ot), key);
+            let uo = nativelib.unit_unobj(unwrap(ot), key, shelf);
             if (!uo.ok) {
                 eprint("error: package '" + p.name + "' has no current object\n");
                 exit(1);
@@ -1483,13 +1484,15 @@ def build_one(dir: str, one: str, debug: bool, nowarn: bool, wlevel: long, std_s
     let base = 5000000000 + target * 1000000000;
     let inputs = package_inputs(nr, pkgs, units, su, imports);
     let key = build_key(cid, p.name, base, nr, inputs.deps, ds, inputs.std, wlevel, pack);
-    let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, inputs.std, inputs.deps);
+    let build: FnBuild? = none;
+    if shelf != none { build = some({ slot: odir + "/" + p.name, cid, name: p.name, plan: false }) }
+    let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, inputs.std, inputs.deps, build);
     if (!r.ok) {
         print_native_errors(r.errors, nr.origin, false);
         exit(1);
     };
     let op = odir + "/" + p.name + ".yo";
-    if (!pkg.pk_publish(op, nativelib.unit_obj(r.unit, key, r.warnings))) {
+    if (!pkg.pk_publish(op, nativelib.unit_obj(r.unit, key, r.warnings, none))) {
         eprint("error: writing '" + op + "' failed\n");
         exit(1);
     };
@@ -1607,7 +1610,9 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         needs += nrs[k].std;
         k++;
     };
-    let su = nativelib.std_units(std_order(needs), pack);
+    let shelf: UnitShelf? = none;
+    if reuse { shelf = some(nativelib.unit_shelf(odir + "/units.ym", cid)) }
+    let su = nativelib.std_units(std_order(needs), pack, shelf);
     if (package_plan) {
         eprint("plan compiler " + cid + "\n");
         eprint("plan target " + wintgt.target_os() + "/" + wintgt.target_arch() + "\n");
@@ -1652,7 +1657,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             let ot: str? = none;
             if use_cache { ot = match fs.read_text(opath) { { value: v } => some(v), { error: _ } => none } }
             if (ot != none) {
-                let uo = nativelib.unit_unobj(unwrap(ot), key);
+                let uo = nativelib.unit_unobj(unwrap(ot), key, shelf);
                 if uo.ok {
                     units += uo.unit
                     hit = true
@@ -1670,7 +1675,9 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             };
             if !hit {
                 eprint("compiling " + p.name + "\n");
-                let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, inputs.std, inputs.deps);
+                let build: FnBuild? = none;
+                if reuse { build = some({ slot: odir + "/" + p.name, cid, name: p.name, plan: package_plan }) }
+                let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, inputs.std, inputs.deps, build);
                 if (!r.ok) {
                     print_native_errors(r.errors, nr.origin, false);
                     exit(1);
@@ -1678,7 +1685,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                 if (!nowarn) {
                     print_native_warnings(r.warnings, nr.origin, false);
                 };
-                if (use_cache && !pkg.pk_publish(opath, nativelib.unit_obj(r.unit, key, r.warnings))) {
+                if (use_cache && !pkg.pk_publish(opath, nativelib.unit_obj(r.unit, key, r.warnings, shelf))) {
                     eprint("error: writing '" + opath + "' failed\n");
                     exit(1);
                 };
@@ -1687,6 +1694,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             k++;
         };
     };
+    if let some(table) = shelf { nativelib.unit_save(table) }
     b = 0;
     while (b < len(bins)) {
         let bn = bins[b];
@@ -1731,6 +1739,10 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             image_key = fingerprint + ":" + join(linked_keys, ",");
             let image = cached_image(slot + ".yi", image_key, nr, nowarn, false, bn.name);
             if len(image) > 0 {
+                if package_plan {
+                    let deferred = bstd.all(u => u.pending != none) && linked.all(u => u.pending != none);
+                    eprintln("plan ", bn.name, " materialize ", deferred ? "skipped" : "already loaded")
+                }
                 write_executable(outp, image, true);
                 eprint("built " + outp + "\n");
                 b++;
@@ -1743,8 +1755,12 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                 saved = match fs.read_text(slot + ".ye") { { value: v } => v, { error: _ } => "" };
             }
         } else if package_plan { eprint("plan " + bn.name + " image disabled\n") }
+        nativelib.unit_materialize(bstd);
+        nativelib.unit_materialize(linked);
+        let build: FnBuild? = none;
+        if image_key != "" { build = some({ slot: slot + ".yi", cid, name: bn.name, plan: package_plan }) }
         let publish: [str] = [];
-        let r = nativelib.project_entry(nr, debug, wlevel, bstd, linked, entry_key, saved, publish);
+        let r = nativelib.project_entry(nr, debug, wlevel, bstd, linked, entry_key, saved, publish, build);
         if entry_key != "" && package_plan {
             eprint("plan " + bn.name + " entry " + (len(publish) == 0 && r.ok ? "hit" : "miss") + "\n");
         }
@@ -2653,11 +2669,13 @@ def main(cmdline: [str]) -> long {
             // or (--std=source, or a ycc with none) compiled from their sources
             // on disk.
             let nrstd = nr.std;
-            let su = nativelib.std_units(std_order(nrstd), pack);
+            let su = nativelib.std_units(std_order(nrstd), pack, none);
             ph = nativelib.phase_end(dt, "std", t0, h0);
             dt = ph.times; t0 = ph.t; h0 = ph.h;
             if (len(args.dump_stage) > 0) { nativelib.set_dump_stage(args.dump_stage); };
-            let r = nativelib.emit_program(ast, nr, args.debug, args.wlevel, su, [], check_only);
+            let build: FnBuild? = none;
+            if slot != "" { build = some({ slot, cid, name: file, plan: package_plan }) }
+            let r = nativelib.emit_program(ast, nr, args.debug, args.wlevel, su, [], check_only, false, build);
             // emit_program reports its own sub-phases (strip_ns, rename,
             // typecheck, lint, emit_fns, emit_start, asm_text); splice them in.
             r.times.foreach((se) => {

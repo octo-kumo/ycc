@@ -48,6 +48,7 @@ import resolve from "./resolve.y";
 import rescache from "./resolve_cache.y";
 import packcodec from "./pack_codec.y";
 import unitio from "./unit_io.y";
+import fncache from "./function_cache.y";
 import linker from "./linker.y";
 import spirv from "./gpu_spirv.y";
 import wgsl from "./gpu_wgsl.y";
@@ -106,6 +107,7 @@ let ty_forms: [str] = [];
 let ty_count = 0;
 let ty_sig_keys: [str] = [];
 let ty_sig_ids: [long] = [];
+let ty_sig_forms: [str] = [];
 let ty_sig_bkts: [[long]] = [];
 // Each active proof is scoped to one function and one loop body.
 type IndexBound = { index: str, array: str, limit: long };
@@ -308,7 +310,7 @@ def meta_compile_gen() -> [byte] {
     // the std units from the compiler's own pack, as the program's are: no std
     // or arch source is embedded, so "" here (from source) failed in any ycc
     // without src/y beside it
-    let su = std_units(nr.std, meta_pack);
+    let su = std_units(nr.std, meta_pack, none);
     // nr.src, not gt: the hoisted imports were spliced in by the resolve above,
     // and tokenizing gt would hand the parser a literal `import` line
     let ast = parse_resolved(lexer.tokenize(nr.src), nr);
@@ -320,7 +322,7 @@ def meta_compile_gen() -> [byte] {
     // The internal meta runner consumes a compact host image.
     let saved_harden = hard.mask;
     hard.select(0);
-    let r = emit_program(ast, nr, false, 0, su, []);
+    let r = emit_program(ast, nr, false, 0, su, [], false, false, none);
     gc_mode = saved_gc;
     if (!r.ok) {
         let seen: [str] = [];
@@ -1075,12 +1077,12 @@ def func_context() -> FuncCtx {
 
 type UnitCtx = {
     checked: CheckedUnit, dbg_lines: bool, dbg_file: [long], dbg_line: [long],
-    array_defs: [FnDef], env_ix: [AsmLabel], env_ix_id: long, env_id: long, ir_pool: [[long]]
+    array_defs: [FnDef], env_ix: [AsmLabel], env_ix_id: long, env_id: long, ir_pool: [[long]], trace: FnTrace?
 };
 
 def unit_context(cu: CheckedUnit, debug: bool, origin: Origin) -> UnitCtx {
     { checked: cu, dbg_lines: debug, dbg_file: origin.file, dbg_line: origin.line,
-        array_defs: [], env_ix: [], env_ix_id: 0, env_id: 0, ir_pool: [] }
+        array_defs: [], env_ix: [], env_ix_id: 0, env_id: 0, ir_pool: [], trace: none }
 }
 
 type EmitSt = { fn: FuncCtx, unit: UnitCtx, ir: [long], txt: [str], rodata: [[str]], uid: long, fuid: long, loc: long, env: [Slot], slots: long, temp: long, self_label: long, end_label: long, fns: FnTab, bodies: [[long]], btext: [[str]], blabels: [str] };
@@ -2202,6 +2204,7 @@ def gen_str_const(st: EmitSt, s: str) -> EmitSt {
     rod0 += len(s) as str;
     rod0 += esc_asm(s);
     st.rodata += [rod0];
+    if let some(trace) = st.unit.trace { trace.data += rod0 }
     st = { ...st };
     st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, id, insn.R_RAX, 64);
     if (obf.lazy_on() && len(s) > 0) {
@@ -5528,6 +5531,7 @@ def ty_sig_init() -> void {
     };
     ty_sig_keys = nokeys;
     ty_sig_ids = noids;
+    ty_sig_forms = [];
     ty_sig_bkts = bkts;
 };
 
@@ -5573,14 +5577,20 @@ def ty_desc(st: EmitSt, rt: Type) -> StLbl {
     let bkt: [long] = ty_sig_bkts[h];
     let known = -1;
     foreach (ix in bkt) {
-        if (known < 0 && ty_sig_keys[ix] == sig) { known = ty_sig_ids[ix]; };
+        if (known < 0 && ty_sig_keys[ix] == sig) { known = ix; };
     };
-    if (known >= 0) { return { st: st, label: known }; };
+    if known >= 0 {
+        let label = ty_sig_ids[known];
+        if let some(trace) = st.unit.trace { fn_descriptor(trace, lname(label), ty_sig_forms[known]) }
+        return { st, label }
+    }
     let form = (types.is_unit(rt) ? "unit " : "") + ty_form(rt);
     let lbl = "ytt_" + hex16(fnv64(form));
     let id = lbl_new(lbl);
+    if let some(trace) = st.unit.trace { fn_descriptor(trace, lbl, form) }
     ty_sig_keys += sig;
     ty_sig_ids += id;
+    ty_sig_forms += form;
     bkt += len(ty_sig_keys) - 1;
     let added = tyset_add(lbl, form);
     if (added < 0) { ty_collision(lbl, form); };
@@ -7389,7 +7399,10 @@ def gpu_find_func(st: EmitSt, node: Node) -> Func? {
     if (node.k == K.id) {
         let nm = (node as Leaf).v;
         foreach (d in st.unit.array_defs) {
-            if (d.name == nm) { return some(d.func); };
+            if d.name == nm {
+                if let some(trace) = st.unit.trace { trace.inline += nm }
+                return some(d.func)
+            }
         };
     };
     none
@@ -8926,7 +8939,7 @@ def std_unit_names() -> [str] {
 
 // The std units `names` (link order, see native_resolve_x): from `pack`
 // (std_pack) when it has them, else compiled from their sources on disk.
-def std_units(names: [str], pack: str) -> [Unit] {
+def std_units(names: [str], pack: str, shelf: UnitShelf?) -> [Unit] {
     let out: [Unit] = [];
     if (len(pack) > 0) {
         // S14: the target's variant (gui@web) comes first; a pack without it
@@ -8936,8 +8949,8 @@ def std_units(names: [str], pack: str) -> [Unit] {
             let nm: str = el;
             want += std_variant_name(nm, res_target);
         });
-        out = std_unpack(pack, want);
-        if (len(out) == 0) { out = std_unpack(pack, names); };
+        out = std_unpack(pack, want, shelf);
+        if (len(out) == 0) { out = std_unpack(pack, names, shelf); };
     }
     // the arch blocks come from the same pack when it was read (arch_set)
     if (len(out) > 0) { arch_pack = pack; } else { arch_pack = ""; };
@@ -9007,7 +9020,7 @@ def std_compile(name: str, prev: [Unit]) -> Unit {
         for u in prev { if u.name in sstd { deps += u } }
         xt = unit_externs(deps, sstd, [], pkgs);
     };
-    let r = compile_unit(ast, imports, origin, true, 0, name, std_unit_base(name), xt, ogen);
+    let r = compile_unit(ast, imports, origin, true, 0, name, std_unit_base(name), xt, ogen, false, false, none);
     if (!r.ok) {
         r.errors.foreach((e) => {
             let at = origin_position(origin, e.line);
@@ -9174,7 +9187,7 @@ def check_raw(cu: CheckedUnit, node: Node, errors: [Diag]) -> void {
 //
 // Input: syntax AST, the unit's imports, its origin map, and externs.
 // Output: UnitRes (errors/warnings/times, or a Unit).
-def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel: long, name: str, base: long, xt: Externs, ogen: [bool], check_only: bool = false, lint_errors: bool = false) -> UnitRes {
+def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel: long, name: str, base: long, xt: Externs, ogen: [bool], check_only: bool, lint_errors: bool, build: FnBuild?) -> UnitRes {
     tyset_reset();
     import_begin(origin.scope, origin.file, origin.mods, origin.files, origin.line);
     let ext = xt.ext;
@@ -9224,7 +9237,17 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let regional = name == "ui";
     let user_unit = len(name) == 0 || regional || (pkg_base(base) && std_unit_base(name) != base);
     let prove = regional || user_unit && !target_is_kernel() && !gc_stress && (gc_mode == 2 || gc_mode == 0);
-    let result = types.check_unit(ast3, ext, numbered.max_eid);
+    let reuse: FunctionCache? = none;
+    if build != none && arch_pack != "" {
+        let cache = function_cache(build!, [res_target, res_arch, res_subsystem as str, gc_mode as str,
+            gc_stress as str, gc_poison as str, hard.mask as str, allow_raw as str, debug as str,
+            wlevel as str, optim.goal()]);
+        fn_index(cache, ast3, origin);
+        reuse = some(cache)
+    }
+    let result = types.check_with(ast3, ext, numbered.max_eid, (st: TcSt, d: Decl) => {
+        if let some(c) = reuse { fn_check(c, st, d) } else { types.typeof_expr(st, d).st }
+    });
     let cu = result.checked;
     let errors = result.errors;
     if (!allow_raw && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
@@ -9252,7 +9275,9 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let warnings: [Diag] = [];
     let linted = false;
     if (len(errors) == 0) {
-        errors = escape_unit(cu, ast3, defs, ext, xt.fx, auto_regions && user_unit && !target_is_kernel());
+        // Only the initial analyses see the ordinary checked tree. Ownership
+        // and call-region rewrites below get fresh proofs, never a saved verdict.
+        errors = escape_unit(cu, ast3, defs, ext, xt.fx, auto_regions && user_unit && !target_is_kernel(), reuse);
         // Emission consults inferred promises even in explicit GC modes.
         // Never let it see another unit's summaries.
         if (len(errors) == 0) {
@@ -9267,8 +9292,13 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             let calls = prove && auto_regions;
             let checked = prove && !regional && gc_mode == 2;
             let trial = prove && gc_mode == 0 && own_try && len(name) == 0;
-            errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
-                checked && !calls, user_unit, len(name) == 0);
+            if let some(c) = reuse { fn_after_regions(c, cu) }
+            errors = lifetime.life_analyze_with(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
+                checked && !calls, user_unit, len(name) == 0, (st: LifeSt, stmt: Node) => {
+                    if reuse != none && stmt.k == K.decl && (stmt as Decl).kind == "def" {
+                        fn_life(reuse!, st, stmt as Decl)
+                    } else { lifetime.life_walk(st, stmt) }
+                });
             if calls && (len(name) > 0 || !lifetime.life_proven()) {
                 // The first pass suppressed reclamation errors. Revisit an
                 // unchanged tree only when those diagnostics are needed.
@@ -9279,6 +9309,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                 // Strings that outlive an iteration: give each an owner that
                 // frees it, then place the regions round what is left.
                 if (checked && len(name) == 0 && len(errors) > 0 && !lifetime.life_proven()) || (trial && len(errors) == 0 && !lifetime.life_proven()) {
+                    if let some(c) = reuse { c.typed = {} }
                     escape.esc_undo();
                     // Warn about what the user wrote, not what own.y makes of it.
                     // Nothing for lint_heap: a program that passes frees it all.
@@ -9291,7 +9322,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                         // back, and the collector takes the rest.
                         warnings = shown;
                         linted = false;
-                        errors = escape_unit(cu, ast3, defs, ext, xt.fx, true);
+                        errors = escape_unit(cu, ast3, defs, ext, xt.fx, true, none);
                         if len(errors) == 0 {
                             errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, false, user_unit, true);
                             if lifetime.life_place() {
@@ -9305,7 +9336,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                         lifetime.life_own(own.owned);
                         defs = collect_from_block(ast3.stmts, []);
                         // A copy the rewrite made can escape one of the program's own regions.
-                        let regions = escape_unit(cu, ast3, defs, ext, xt.fx, true);
+                        let regions = escape_unit(cu, ast3, defs, ext, xt.fx, true, none);
                         errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, true, user_unit, true);
                         if len(regions) > 0 { errors = regions }
                         else if len(errors) > 0 && lifetime.life_place() {
@@ -9405,6 +9436,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let ids = hids + xids + fntab_ids(gl);
         st = { ...st, fns: fntab_of(syms, ids) };
         st.unit.array_defs = hdefs;
+        if let some(c) = reuse { fn_after_regions(c, cu) }
         // emit each hoisted body. A ndef has none: its label names
         // assembly that is already in the output, so emitting anything under
         // that label would duplicate it.
@@ -9414,7 +9446,8 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             if (len(d.func.label) == 0) {
                 let rf = next_uid(st);
                 st = rf.st;
-                st = emit_one_fn(st, st.fns.ids[i], rf.uid, d.func, false, false, [], "");
+                if let some(c) = reuse { st = fn_emit(c, st, i, rf.uid, d) }
+                else { st = emit_one_fn(st, st.fns.ids[i], rf.uid, d.func, false, false, [], "") }
             };
             i++;
         };
@@ -9509,14 +9542,15 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let unit: Unit = { name: name, files: origin.files, exports: exports,
             init: init, bodies: ubodies, btext: ubtext, blob: [],
             labels: blabels, refs: brefs, rodata: st.rodata, globals: glabels,
-            dfl: udfl, tys: out_types, fx: ufx };
+            dfl: udfl, tys: out_types, fx: ufx, pending: none, iface: "" };
+        if let some(c) = reuse { fn_publish(c) }
         { ok: true, errors: errors, warnings: warnings, times: times, unit: unit, proven: prove && lifetime.life_proven() }
     }
 };
 
 // The escape pass over a checked unit (escape.y): `fx` holds the externs'
 // summaries in `ext`'s order (Externs.fx).
-def escape_unit(cu: CheckedUnit, ast3: Block, defs: [FnDef], ext: [Sym], fx: [str], auto: bool) -> [Diag] {
+def escape_unit(cu: CheckedUnit, ast3: Block, defs: [FnDef], ext: [Sym], fx: [str], auto: bool, reuse: FunctionCache?) -> [Diag] {
     let xnames: [str] = [];
     let xfx: [str] = [];
     let i = 0;
@@ -9535,7 +9569,11 @@ def escape_unit(cu: CheckedUnit, ast3: Block, defs: [FnDef], ext: [Sym], fx: [st
         dfuncs += defs[i].func;
         i++;
     };
-    escape.esc_unit(ast3.stmts, dnames, dfuncs, cu, xnames, xfx, auto)
+    escape.esc_unit(ast3.stmts, dnames, dfuncs, cu, xnames, xfx, auto,
+        (d: EDef, first: bool, loops: [Node], owners: [str]) => {
+            if let some(c) = reuse { fn_escape(c, cu, d, first, loops, owners) }
+            else { escape.fx_of_def(d, first) }
+        })
 };
 
 // The region summaries of a unit's exports, in their order ("" for one that
@@ -9806,8 +9844,8 @@ def unit_externs(std: [Unit], snames: [str], deps: [Unit], pkgs: [str]) -> Exter
 // it (`nr`), compiled against the std units and the packages it imports
 // (`deps` holds them, and maybe more). Always with its `.loc` markers
 // (link_units keeps them for -g only), so one object serves every build.
-def compile_package(ast: Block, nr: Resolved, name: str, base: long, wlevel: long, std: [Unit], deps: [Unit]) -> UnitRes {
-    let result = compile_unit(ast, nr.imports, nr.origin, true, wlevel, name, base, unit_externs(std, nr.std, deps, nr.pkgs), nr.ogen);
+def compile_package(ast: Block, nr: Resolved, name: str, base: long, wlevel: long, std: [Unit], deps: [Unit], build: FnBuild?) -> UnitRes {
+    let result = compile_unit(ast, nr.imports, nr.origin, true, wlevel, name, base, unit_externs(std, nr.std, deps, nr.pkgs), nr.ogen, false, false, build);
     if (result.ok) { unit_public(result.unit, nr.origin.scope.public[0]); };
     result
 };
@@ -9816,7 +9854,7 @@ def compile_package(ast: Block, nr: Resolved, name: str, base: long, wlevel: lon
 // and the packages `deps` (`ycc build`: every package it links, each
 // after those it imports) and linked with them. `nr` is the program's
 // resolution: the std units it binds itself, the packages it imports.
-def compile_entry(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool, lint_errors: bool) -> UnitRes {
+def compile_entry(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool, lint_errors: bool, build: FnBuild?) -> UnitRes {
     let xt = unit_externs(std, nr.std, deps, nr.pkgs);
     let inits: [str] = [];
     let units: [Unit] = [];
@@ -9835,26 +9873,15 @@ def compile_entry(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Uni
     };
     xt.inits = inits;
     // a package reading argv() needs `_start` to materialize it
-    let wargv = name_in(nr.std, "env");
-    i = 0;
-    while (i < len(deps)) {
-        let rf = deps[i].refs;
-        let b = 0;
-        while (!wargv && b < len(rf)) {
-            wargv = name_in(rf[b], "y_argv") || name_in(rf[b], "y_os_environ");
-            b++;
-        };
-        i++;
-    };
-    xt.argv = wargv;
+    xt.argv = name_in(nr.std, "env") || deps.some(unit_argv);
     // Under --gc=auto the strings get owners first (compile_unit), as under
     // never. That rewrites the tree, so a program it does not carry all the way
     // to a proof starts over without it, and is linked with the collector.
     own_try = gc_mode == 0 && dump_stage != "lifetime";
-    let r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only, lint_errors);
+    let r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only, lint_errors, build);
     if (own_try && !r.ok && own.rewrote && dump_stage != "owned") {
         own_try = false;
-        r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only, lint_errors);
+        r = compile_unit(ast, nr.imports, nr.origin, debug, wlevel, "", 0, xt, nr.ogen, check_only, lint_errors, build);
     };
     own_try = false;
     r
@@ -9862,9 +9889,9 @@ def compile_entry(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Uni
 
 type ProgramResult = { ok: bool, asm: [LinkPart], errors: [Diag], warnings: [Diag], times: [Timing], seal: long };
 
-def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool = false, lint_errors: bool = false) -> ProgramResult {
+def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], check_only: bool, lint_errors: bool, build: FnBuild?) -> ProgramResult {
     let seal_key = obf.begin(nr.src);
-    let r = compile_entry(ast, nr, debug, wlevel, std, deps, check_only, lint_errors);
+    let r = compile_entry(ast, nr, debug, wlevel, std, deps, check_only, lint_errors, build);
     if (check_only) {
         return { ok: r.ok, asm: [], errors: r.errors, warnings: r.warnings, times: r.times, seal: 0 };
     };
@@ -9873,10 +9900,10 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
 
 // Entry objects carry the ownership proof as well as the emitted IR. Neither
 // the proof nor the decision to link the collector can be inferred from IR.
-def project_entry(nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], key: str, saved: str, publish: [str]) -> ProgramResult {
+def project_entry(nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [Unit], key: str, saved: str, publish: [str], build: FnBuild?) -> ProgramResult {
     let seal_key = obf.begin(nr.src);
     if saved != "" {
-        let hit = unit_unobj(saved, key);
+        let hit = unit_unobj(saved, key, none);
         if hit.ok && hit.unit.name in ["entry", "proven"] {
             let proven = hit.unit.name == "proven";
             hit.unit.name = "";
@@ -9885,10 +9912,10 @@ def project_entry(nr: Resolved, debug: bool, wlevel: long, std: [Unit], deps: [U
         }
     }
     let ast = parse_resolved(lexer.tokenize(nr.src), nr);
-    let r = compile_entry(ast, nr, debug, wlevel, std, deps, false, false);
+    let r = compile_entry(ast, nr, debug, wlevel, std, deps, false, false, build);
     if r.ok && key != "" {
         r.unit.name = r.proven ? "proven" : "entry";
-        publish += unit_obj(r.unit, key, r.warnings);
+        publish += unit_obj(r.unit, key, r.warnings, none);
         r.unit.name = "";
     }
     finish_entry(r, debug, std, deps, seal_key)
@@ -9915,7 +9942,8 @@ def finish_entry(r: UnitRes, debug: bool, std: [Unit], deps: [Unit], seal_key: l
 export { set_allow_meta, set_allow_raw, emit_program, project_entry, image_obj, image_unobj, arch_pack, zero_bytes, compile_package, set_meta_pack,
     set_source_overlay, set_editor_sources, source_read, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names,
     std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic,
-    unit_obj, unit_unobj, unit_iface, std_generic_digest, native_resolve, native_resolve_x, native_resolve_pk, resolve_cached,
+    unit_obj, unit_unobj, unit_iface, unit_argv, unit_shelf, unit_save, unit_materialize, UnitShelf, FnBuild,
+    std_generic_digest, native_resolve, native_resolve_x, native_resolve_pk, resolve_cached,
     parse_resolved, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text,
     is_intrinsic_name, intrinsic_names, set_dump_stage, DflCode, EmitSt, blob_refs, emit_insn, gc_mode,
     gc_stress, set_gc_poison, poison_enabled, gen_addr, gen_array, gen_assign, gen_biglit, gen_bin, gen_block, gen_bstr, gen_call,
@@ -9944,4 +9972,5 @@ export { inline_space, ty_desc, rec_field_type, ArrTy, frame_object_max, join_li
     n_call1, n_call2, n_id, n_num, next_loc, next_uid, rec_leaf_imm, reserve_object,
     runtime_base, scalar_string_helper, self_dir, st_slots, st_temp, std_base_name,
     std_pack_variants, std_unit_bound, std_unit_src, store_elem_type, ty_collision, tyset_add,
+    loc_pos, FnDef, as_num, emit_one_fn,
     tyset_reset, uses_math, uses_own, uses_regions, uses_threads };

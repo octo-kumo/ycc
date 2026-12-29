@@ -43,14 +43,15 @@ def cache_scan(dir: str, project: bool, prune: bool) -> long {
             { error: _ } => { eprint("error: cannot list " + dir + "\n"); return 1; }
         };
         for name in names {
-            if !name.ends_with(".yi") && !name.ends_with(".yr") && !(project && (name.ends_with(".yo") || name.ends_with(".ye"))) { continue }
+            let sidecar = name.ends_with(".yr") || name.ends_with(".yf") || (project && name == "units.ym");
+            if !name.ends_with(".yi") && !sidecar && !(project && (name.ends_with(".yo") || name.ends_with(".ye"))) { continue }
             let file = dir + "/" + name;
             if prune {
                 if fs.remove_file(file) is Err<io.Error> { eprint("error: cannot remove " + file + "\n"); return 1 }
             } else {
                 total += match fs.size(file) { { value: v } => v, { error: _ } => 0 };
             }
-            if !name.ends_with(".yr") { count++ }
+            if !sidecar { count++ }
         }
     }
     if !prune { print(count as str + (count == 1 ? " image, " : " images, ") + total as str + " bytes\n") }

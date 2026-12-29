@@ -62,6 +62,11 @@ matching commit and tree digest in \ic{y.lock} for each Git dependency.
 resolved source and interface inputs, and cache decisions.
 With bundled std, normal Linux and Windows builds reuse executable images
 and can relink unchanged entry code after a dependency body edit.
+Within a rebuilt package or standalone program, unchanged functions can
+reuse type, escape and lifetime facts and emitted code. The \ic{functions}
+line reports hits over queries for each pass. A change to an inferred
+return type or an allocation effect can invalidate callers even when
+their own source did not change.
 A \ic{resolve hit} reuses resolved imports after checking source and embed
 contents and previously missing candidates, including target overlays.
 Units with meta blocks still run their generators on every build because

@@ -29,7 +29,7 @@ const L_MAY_TRAP   = 8192; // violates T (strict total): traps, OOB, div0, unwra
 const L_EFFECT_ALL = 15872; // L_RAW_ALLOC | L_NONDET | L_MUT_ARG | L_NONCOMPUTE | L_MAY_TRAP
 const L_BAD = 60;
 type LifeFn = { name: str, bits: long, body: bool, params: [str], eff: long, line: long, col: long };
-type LifeCall = { name: str, args: [Node] };
+type LifeCall = { name: str, call: Call };
 type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, heap: bool, process: bool, cb_eff: long, line: long, col: long, what: str, seen: long };
 // LifeUse.seen, for the callbacks an imported function calls: this call's arguments were
 // counted, or nobody saw what it was given.
@@ -192,7 +192,7 @@ def life_factory(st: LifeSt, name: str, body: Node) -> void {
     }
 }
 
-def life_fn(st: LifeSt, func: Func, name: str) -> long {
+def life_fn(st: LifeSt, func: Func, name: str, walk: bool = true) -> long {
     let fi = len(st.fns);
     let params: [str] = [];
     for pi in 0..len(func.params) {
@@ -218,6 +218,7 @@ def life_fn(st: LifeSt, func: Func, name: str) -> long {
     };
     st.fns += { name: name, bits: init_bits, body: len(func.label) == 0, params: params, eff: parser.promise_expand(func.eff), line: func.line, col: func.col };
     if (len(name) > 0) { parser.nameix_put(st.ix, name, fi); };
+    if !walk { return fi }
     let cur = st.cur;
     let outer_ret = st.ret;
     let outer_handler = st.handler;
@@ -617,7 +618,7 @@ def life_call(st: LifeSt, c: Call) -> void {
         return;
     };
     if (len(name) > 0) {
-        st.calls += { name: if (name == "self") { st.fns[st.cur].name } else { name }, args: c.args };
+        st.calls += { name: if (name == "self") { st.fns[st.cur].name } else { name }, call: c };
     };
     let direct_cb = false;
     if (callee.k == K.dot && len(c.args) > 0) {
@@ -831,8 +832,8 @@ def life_bind_callbacks(st: LifeSt, at: Node) -> void {
                 if (len(ps[pi]) > 0) {
                     let p = parser.nameix_get(st.ix, ps[pi]);
                     st.cur = p;
-                    let a = if (pi < len(c.args)) { c.args[pi] } else { at };
-                    let name = if (pi >= len(c.args)) { "" } else if (a.k == K.func) { life_lambda(a) }
+                    let a = if (pi < len(c.call.args)) { c.call.args[pi] } else { at };
+                    let name = if (pi >= len(c.call.args)) { "" } else if (a.k == K.func) { life_lambda(a) }
                         else if (a.k == K.id) { let l = a as Leaf; l.v } else { "" };
                     life_use(st, at, name, if (len(name) == 0) { L_UNKNOWN | L_EFFECT_ALL } else { 0 }, "this callback argument");
                     supplied[p - nf] = true;
@@ -975,6 +976,10 @@ def life_inputs(u: LifeUse, recursive: bool, mask: long) -> long {
 };
 
 def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool) -> [Diag] {
+    life_analyze_with(cu, origin, stmts, names, fx, import_inits, checked, overrides, closed, life_walk)
+}
+
+def life_analyze_with(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], fx: [str], import_inits: [str], checked: bool, overrides: bool, closed: bool, step: (LifeSt, Node) -> void) -> [Diag] {
     let st: LifeSt = { cu, fns: [{ name: "", bits: 0, body: false, params: [], eff: 0, line: 0, col: 0 }], literals: [], ix: parser.nameix_new(256), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, ret: {k: K.tnone}, handler: {k: K.tnone}, loops: 0, regions: 0, heap: false, process: false, closed: closed };
     life_unboxed = {};
     st.imports = len(names);
@@ -984,7 +989,7 @@ def life_analyze(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [str], f
         parser.nameix_put(st.ix, names[i], len(st.fns));
         st.fns += { name: names[i], bits: life_decode(fx[i]), body: false, params: [], eff: 0, line: 0, col: 0 };
     };
-    life_list(st, stmts);
+    for stmt in stmts { step(st, stmt) }
     for name in st.aliases {
         let target = st.aliases[name]!;
         if target == "" { continue }
@@ -1303,4 +1308,5 @@ def life_dump(origin: Origin) -> void {
     };
 };
 
-export { life_own, life_analyze, life_export, life_proven, life_place, life_dump, life_promises, life_fn_promises };
+export { life_own, life_analyze, life_export, life_proven, life_place, life_dump, life_promises, life_fn_promises,
+    life_analyze_with, LifeSt, life_walk, life_fn, L_CALLS, L_EACH };

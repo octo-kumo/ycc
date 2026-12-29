@@ -140,11 +140,14 @@ def exporter_source():
     code += ['let args = argv();', 'let text = (fs.read_text(args[1]) as { value: str }).value;',
              'meta.meta_begin();',
              'let nr = nativelib.native_resolve_x(text, args[2], 0, args[1]);',
+             'let units = nativelib.std_units(nr.std, "", none);',
+             # Compiling std resets the active import scopes. Install the
+             # source's scopes last so qualified names bypass local shadows.
              'let parsed = nativelib.parse_resolved(lexer.tokenize(nr.src), nr);',
-             'let units = nativelib.std_units(nr.std, "");',
              'let ext = nativelib.unit_externs(units, nr.std, [], nr.pkgs);',
              'nativelib.unit_prep(ext);',
              'let stripped = nativelib.strip_ns(parsed, nr.imports) as Block;',
+             'resolver.rn_set_unit("");',
              'let tree = resolver.rename_program_x(stripped, ext.dfl, nr.origin.file, nr.origin.mods, nr.imports, ext.pkgs);',
              'let numbered = facts.assign_eids(tree);',
              'tree = numbered.ast;',

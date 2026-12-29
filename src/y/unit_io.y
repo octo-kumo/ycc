@@ -2,6 +2,7 @@
 
 import codec from "./type_codec.y";
 import unitwire from "./unit_codec.y";
+import pkg from "./pkg.y";
 
 // tcode's and tdecode's recursive aliases (trefs) being spelled out and
 // read back, and the count behind the unit ids tdecode gives them.
@@ -662,9 +663,95 @@ def pack_get_strss(cur: Cursor) -> [[str]] {
     out
 };
 
+// A build's summary table contains no code. Its standard units are keyed
+// by the running packed compiler and variant; package rows also require the
+// exact validated object key and checksum. Keep the original bytes alive
+// until the first binary that needs them, not a path that could be replaced.
+type PendingBody = { text: str, start: long, end: long, packed: bool, argv: bool };
+type UnitMeta = { init: str, argv: bool, iface: str };
+type UnitShelf = { path: str, header: str, old: {str => UnitMeta}, used: {str => UnitMeta}, changed: bool };
+
+def unit_shelf(path: str, cid: str) -> UnitShelf {
+    let header = "ycc-units 1\n" + cid + "\n" + res_target + "\n" + res_arch + "\n";
+    let shelf: UnitShelf = { path, header, old: {}, used: {}, changed: false };
+    let text = match fs.read_text(path) { { value: v } => v, { error: _ } => "" };
+    if !text.starts_with(header) { return shelf }
+    let cur = { s: text, p: len(header) };
+    if !obj_list(cur, len(text), 4) || text[cur.p:] != asm.hash_str(text[:cur.p]) as str { return shelf }
+    cur.p = len(header);
+    for i in 0..pack_num(cur) {
+        let key = pack_get(cur);
+        let init = pack_get(cur);
+        let argv = pack_num(cur) == 1;
+        shelf.old[key] = { init, argv, iface: pack_get(cur) }
+    }
+    shelf
+}
+
+def unit_save(shelf: UnitShelf) -> void {
+    if !shelf.changed && len(shelf.used) == len(shelf.old) { return }
+    let out: [str] = [shelf.header];
+    pack_put(out, len(shelf.used) as str);
+    for key, row in shelf.used {
+        pack_put(out, key);
+        pack_put(out, row.init);
+        pack_put(out, row.argv ? "1" : "0");
+        pack_put(out, row.iface)
+    }
+    let text = join(out, "");
+    pkg.pk_publish(shelf.path, text + asm.hash_str(text) as str);
+}
+
+def unit_argv(u: Unit) -> bool {
+    if let some(body) = u.pending { return body.argv }
+    u.refs.some(refs => "y_argv" in refs || "y_os_environ" in refs)
+}
+
+def unit_remember(shelf: UnitShelf, key: str, u: Unit) -> void {
+    shelf.used[key] = { init: u.init, argv: unit_argv(u), iface: unit_iface(u) };
+    shelf.changed = true
+}
+
+def unit_summary(shelf: UnitShelf, key: str, name: str, text: str, start: long, end: long, packed: bool) -> Unit? {
+    if let some(row) = shelf.old[key] {
+        let cur = { s: row.iface, p: 0 };
+        if !check_iface(cur, len(row.iface)) { return none }
+        let u = unit_empty(name);
+        cur.p = 0;
+        read_iface(cur, u, !packed || std_unit_bound(name));
+        u.iface = row.iface;
+        u.init = row.init;
+        u.pending = some({ text, start, end, packed, argv: row.argv });
+        shelf.used[key] = row;
+        return some(u)
+    }
+    none
+}
+
+// Shared by all bins. Restore only link fields; decoding the exports again
+// would also assign new identities to recursive types.
+def unit_materialize(units: [Unit]) -> void {
+    for u in units {
+        if let some(body) = u.pending {
+            let cur = { s: body.text, p: body.start };
+            let end = body.end;
+            if body.packed {
+                cur.s = pack_plain(body.text[body.start:end]);
+                cur.p = 0;
+                end = len(cur.s)
+            }
+            if !read_link(cur, u, end) {
+                eprintln("error: invalid cached unit '", u.name, "'");
+                exit(1)
+            }
+            u.pending = none
+        }
+    }
+}
+
 // The units `names` from a pack, in that order; [] for a pack of another
 // version, or one missing any of them.
-def std_unpack(pack: str, names: [str]) -> [Unit] {
+def std_unpack(pack: str, names: [str], shelf: UnitShelf?) -> [Unit] {
     let out: [Unit] = [];
     let ver = pack_version();
     if (pack[:len(ver)] == ver) {
@@ -677,6 +764,15 @@ def std_unpack(pack: str, names: [str]) -> [Unit] {
             let ul = pack_len(cur);
             let at = cur.p;
             if (name_in(names, nm)) {
+                let bn = std_base_name(nm);
+                let key = "std:" + nm;
+                if let some(table) = shelf {
+                    if let some(u) = unit_summary(table, key, bn, pack, at, at + ul, true) {
+                        got += u;
+                        cur.p = at + ul;
+                        continue
+                    }
+                }
                 // Stored compressed? The method byte says so (a unit's plain
                 // fields start with a digit); a failed decode leaves "", and
                 // the pack is then not used -- the caller compiles from source
@@ -686,10 +782,9 @@ def std_unpack(pack: str, names: [str]) -> [Unit] {
                 if (len(raw) == 0) {
                     bad = true;
                 } else {
-                    // A NAME@T entry is the base unit compiled for T: it is
-                    // linked (and named) as NAME.
-                    let bn = std_base_name(nm);
-                    got += unit_read({ s: raw, p: 0 }, bn, std_unit_bound(bn));
+                    let u = unit_read({ s: raw, p: 0 }, bn, std_unit_bound(bn));
+                    if let some(table) = shelf { unit_remember(table, key, u) }
+                    got += u;
                 };
             };
             cur.p = at + ul;
@@ -764,7 +859,7 @@ def image_unobj(text: str, key: str) -> CachedImage {
     { image: bytes(text[at:end]), warnings: pack_get_diags(cur) }
 };
 
-def unit_obj(u: Unit, key: str, warnings: [Diag]) -> str {
+def unit_obj(u: Unit, key: str, warnings: [Diag], shelf: UnitShelf?) -> str {
     let out: [str] = [];
     out += obj_version();
     out = pack_put(out, key);
@@ -773,7 +868,9 @@ def unit_obj(u: Unit, key: str, warnings: [Diag]) -> str {
     out = pack_put(out, pack_unit_fields(u));
     out = pack_diags(out, warnings);
     let body = join(out, "");
-    out = pack_put(out, asm.hash_str(body[at_fields:len(body)]) as str);
+    let sum = asm.hash_str(body[at_fields:]) as str;
+    if let some(table) = shelf { unit_remember(table, key + ":" + sum, u) }
+    out = pack_put(out, sum);
     join(out, "")
 };
 
@@ -832,7 +929,7 @@ def obj_lists(cur: Cursor, end: long, named: bool) -> bool {
     true
 };
 
-def unit_unobj(text: str, key: str) -> { ok: bool, unit: Unit, warnings: [Diag] } {
+def unit_unobj(text: str, key: str, shelf: UnitShelf?) -> { ok: bool, unit: Unit, warnings: [Diag] } {
     let empty: [Diag] = [];
     let miss = { ok: false, unit: unit_empty(""), warnings: empty };
     let ver = obj_version();
@@ -856,20 +953,26 @@ def unit_unobj(text: str, key: str) -> { ok: bool, unit: Unit, warnings: [Diag] 
     let checksum_at = cur.p;
     let checksum_len = obj_len(cur, end);
     if (checksum_len <= 0 || cur.p + checksum_len != end) { return miss; };
-    if (text[cur.p:] != asm.hash_str(text[body_at:checksum_at]) as str) { return miss; };
+    let sum = text[cur.p:];
+    if sum != asm.hash_str(text[body_at:checksum_at]) as str { return miss }
+    if let some(table) = shelf {
+        if let some(unit) = unit_summary(table, key + ":" + sum, name, text, body, body_end, false) {
+            cur.p = body_end;
+            return { ok: true, unit, warnings: pack_get_diags(cur) }
+        }
+    }
     cur.p = body;
     if (!check_unit_fields(cur, body_end) || cur.p != body_end) { return miss; };
     cur.p = body;
     let unit = unit_read(cur, name, true);
     if cur.p != body_end { return miss }
+    if let some(table) = shelf { unit_remember(table, key + ":" + sum, unit) }
     let warnings = pack_get_diags(cur);
     { ok: cur.p == checksum_at, unit, warnings }
 };
 
-// What a unit importing `u` is compiled against: exports, parameter defaults
-// and the escape and lifetime effects checked across that boundary.
+// A published interface is immutable, and may be hashed by several importers.
 def unit_iface(u: Unit) -> str {
-    let out: [str] = [];
-    out = pack_iface(out, u);
-    join(out, "")
+    if u.iface == "" { u.iface = join(pack_iface([], u), "") }
+    u.iface
 };

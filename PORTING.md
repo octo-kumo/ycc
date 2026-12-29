@@ -12,39 +12,28 @@ by hand; regenerate it with `make bootstrap-update`.
 | `src/c/` | the seed's boxed value runtime (`yv.c`, `yv.h`, `ylong.h`) and host shim (`host.c`, `host.h`) |
 | `tools/bootstrap/` | the generator (`cgen.py`, `yast.py`), closures and syscall buffers (`runtime.h`), the collector glue (`gc.h`) and its fixtures |
 
-## Building across the Result migration
+## Before pushing
 
-The tracked seed predates `fail` and `Result<void, E>`. Until the next
-bootstrap checkpoint, build an intermediate compiler in a full checkout:
+After a compiler or generator change, run `make bootstrap-update` and include
+both generated files in the commit. If a language change requires an
+intermediate compiler, pass it as `BOOT=/absolute/path/to/compiler` for that
+update. The tracked seed must then work without that compiler or any download.
 
-```sh
-mkdir -p _check
-tools/bootstrap-result.sh refs/ycc.ref _check/transition
-make BOOT=./_check/transition dev SUITES="native ycc"
-```
+Run `make release-check` on Linux x86-64 with GCC, libgc, GNU make, Git,
+Python 3, Node 22 and npm. It exports the pending working tree (including
+new non-ignored files, excluding local binaries and caches) to a temporary
+directory. CI sets `RELEASE_REF` to export the exact commit instead. The gate
+compares the packed compilers, regenerates and compares the C seed, runs
+the fast suites, package and semantic checks, builds the Handbook and checks
+all release artifacts, including the installed contents of the VSIX.
+Use `RELEASE_FULL=1` to add the full Linux/PE port audit in this disposable
+directory. Neither mode changes `refs/`, stages files or publishes anything.
 
-The script combines the current compiler with the standard library and
-three I/O clients from `2374fda` in a temporary tree. The intermediate
-compiler reads the new library from disk. You can also start with
-`make cycc` and pass `./cycc` instead of `refs/ycc.ref`. Neither the seed nor
-the reference is replaced. Keep passing `BOOT=./_check/transition` when
-rebuilding. Generation parity checks the self-hosted compiler, not the C
-seed. Regenerate the seed separately at the next checkpoint.
-
-## Building across the print change
-
-A compiler from immediately before the output rename needs an intermediate
-parser to read the new calls and newline separators. In a full checkout,
-run the following with a packed compiler from that revision. The script
-builds in a temporary directory using the previous sources from Git.
-This older transition is not needed for the Result migration.
-
-```sh
-mkdir -p _check bootstrap
-tools/bootstrap-print.sh /path/to/previous/ycc _check/transition
-make bootstrap-update BOOT="$PWD/_check/transition"
-make ycc
-```
+The version is the next patch tag in the `VERSION` major/minor line, based
+on available tags. CI fetches all tags. `RELEASE_OUT=/absolute/new/directory`
+retains `tag`, `dist/` and `site/` for inspection. On a successful push to
+`master` GitHub publishes those tested assets without rebuilding. Only change
+`VERSION` to start a new major/minor line.
 
 ## Targets
 
@@ -66,8 +55,10 @@ make ycc
 - `make bootstrap-update` — generate C from current Y, compile it with the
   collector, verify three Y generations, compare them with the independent
   native build, then refresh `bootstrap/ycc.c` and `bootstrap/sources.json` and
-  install the verified executable as `cycc`. Give it a deadline:
-  `timeout -k 5s 120s make bootstrap-update </dev/null`.
+  install the verified executable as `cycc`. Allow time for the C build:
+  `timeout -k 5s 1200s make bootstrap-update </dev/null`.
+- `make bootstrap-check` — compare a regenerated seed and its source manifest
+  with the tracked pair without changing either.
 - `make rebless` / `make rebless-full` — install a new reference compiler; the
   first is the native development path (60 s budget), the second adds the
   C-seed self-compile and the exhaustive Linux/PE C/Y port gates (120 s budget).

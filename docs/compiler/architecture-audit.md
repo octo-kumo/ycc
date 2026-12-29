@@ -99,7 +99,7 @@ First reject fusion unless the following instruction fully overwrites RAX withou
 
 ## 5. The documented GCC bootstrap is absent from Git
 
-[README](../../README.md#quick-start) and [PORTING](../../PORTING.md) advertise a source bootstrap. `git ls-files bootstrap` returned zero files. [The ignore rule](../../.gitignore#L60) excludes both generated files. In a fresh directory populated with `git archive HEAD`, `make cycc` failed with `No rule to make target 'bootstrap/ycc.c'`. The local checkout has a 12 MiB seed, which hides the failure. [CI](../../tools/ci-bootstrap.sh#L4) downloads a prior compiler release to regenerate it.
+[README](../../README.md#quick-start) and [PORTING](../../PORTING.md) advertise a source bootstrap. At the time of the audit, `git ls-files bootstrap` returned zero files. The ignore rule excluded both generated files. In a fresh directory populated with `git archive HEAD`, `make cycc` failed with `No rule to make target 'bootstrap/ycc.c'`. The local checkout had a 12 MiB seed, which hid the failure. The release job downloaded a prior compiler release to regenerate it.
 
 To keep the advertised guarantee, track the generated seed and its manifest at bootstrap checkpoints, explicitly allow those two files, and build a Git archive offline in CI before downloading a release. Otherwise publish a versioned seed alongside the source archive and document the prior-compiler prerequisite for Git users. Test the exact artifact users receive.
 

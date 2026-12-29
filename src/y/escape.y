@@ -1178,7 +1178,10 @@ def ex_collect_callees(d: long, seen: [long]) -> [long] {
     edges
 }
 
-def summarise() -> void {
+// A cached transfer participates in the same SCC iteration. The hook also
+// records the loop candidates produced by a first visit.
+type EscapeStep = (EDef, bool, [Node], [str]) -> Fx;
+def summarise(step: EscapeStep) -> void {
     let n = len(ex_defs);
     let seen: [long] = [];
     let edges: [[long]] = [];
@@ -1199,7 +1202,7 @@ def summarise() -> void {
         if len(group) == 1 && !(root in edges[root]) {
             let item = ex_defs[root];
             if item.func.label == "" {
-                ex_fx[item.fx] = fx_of_def(item, true)
+                ex_fx[item.fx] = step(item, true, ex_loops, ex_lme)
                 ex_rounds++
             }
             continue
@@ -1225,7 +1228,7 @@ def summarise() -> void {
             head++
             queued[d] = false
             let item = ex_defs[d];
-            let f = fx_of_def(item, first[d]);
+            let f = step(item, first[d], ex_loops, ex_lme);
             first[d] = false
             ex_rounds++
             if !fx_same(f, ex_fx[item.fx]) {
@@ -1352,6 +1355,11 @@ let ex_undo: [AutoUndo] = [];
 def auto_put(body: Block, stmts: [Node]) -> void {
     ex_undo += { body: body, was: body.stmts };
     body.stmts = stmts
+}
+def esc_edits() -> {long => bool} {
+    let changed: {long => bool} = {};
+    for edit in ex_undo { changed[edit.body.eid] = true }
+    changed
 }
 def esc_undo() -> void {
     while len(ex_undo) > 0 {
@@ -1692,7 +1700,7 @@ def esc_find_caps(stmts: [Node]) -> {str => Index} {
     options
 };
 
-def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnames: [str], xfx: [str], auto: bool) -> [Diag] {
+def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnames: [str], xfx: [str], auto: bool, step: EscapeStep) -> [Diag] {
     ex_ix = parser.nameix_new(256);
     ex_fx = [];
     ex_defs = [];
@@ -1736,7 +1744,7 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
             cu.local_options[x.eid] = true
         }
     }
-    summarise();
+    summarise(step);
     i = 0;
     while (ex_has_region && i < len(stmts)) {
         check_regions(stmts[i], true);
@@ -1860,8 +1868,12 @@ def fx_decode(s: str) -> Fx {
     if (len(ps) < 9 || ps[6] != FX_VERSION) {
         { g: true, p: 0, r: evp(E_GLOB, E_GLOB), a: true, cp: 0, why: "is not known to the region check" }
     } else {
-        { g: ps[0] == "1", p: num_of(ps[1]), r: num_of(ps[2]), a: ps[3] == "1", cp: num_of(ps[4]), why: ps[5] }
+        fx_fields(ps)
     }
+};
+
+def fx_fields(ps: [str]) -> Fx {
+    { g: ps[0] == "1", p: num_of(ps[1]), r: num_of(ps[2]), a: ps[3] == "1", cp: num_of(ps[4]), why: ps[5] }
 };
 
 // A frame object lives only until its declaring block releases its slots.
@@ -1937,4 +1949,5 @@ def frame_locals(body: Node, captured: [str]) -> {str => bool} {
     candidates
 }
 
-export { direct_option, esc_captured, esc_rebound, esc_find_caps, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_callback, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode };
+export { direct_option, esc_captured, esc_rebound, esc_find_caps, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_callback, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode,
+    EscapeStep, EDef, Fx, fx_of_def, fx_fields, esc_edits };

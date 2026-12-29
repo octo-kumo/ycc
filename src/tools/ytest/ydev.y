@@ -9,7 +9,7 @@
 //   ytest corpus-diff BASE NEW [F...] what a compiler change changes, per program
 //   ytest bench BASE NEW [ROUNDS]   paired timings, sizes and the SCORE
 //   ytest bench-run YCC [ROUNDS]    one build's numbers, one metric a line
-//   ytest bench-project YCC [ROUNDS] cold/warm local package builds and peak RSS
+//   ytest bench-project YCC [ROUNDS] meta cold/warm and regular project edits
 //   ytest bench-ir BASE NEW         exact instruction counts of the compiles
 //   ytest profile BASE NEW          instructions per function, running each benchmark
 //   ytest fuzz [ITER] [SEED]        mutated programs against both compilers
@@ -362,6 +362,257 @@ def main_bench_run(av: [str]) -> long {
     0
 };
 
+// ── project builds and edits ────────────────────────────────────────────
+
+type BenchBuild = { code: long, out: str, us: long, peak: long, bin: [byte] };
+type EditPhase = { name: str, output: str, expected: [str], units: [str] };
+
+// Only count work inside rebuilt units. An object or image hit skips those
+// passes altogether and should not be presented as a function cache hit.
+def project_work(b: BenchBuild, phase: EditPhase) -> [str] {
+    for decision in phase.expected {
+        if !b.out.contains("plan " + decision) { return [] }
+    }
+    if phase.name == "unchanged" && b.out.contains("compiling ") { return [] }
+    let names = ["ir", "types", "escape", "lifetime"];
+    let work = ["", "", "", ""];
+    let visited: {str => bool} = {};
+    for line in yt.lines(b.out) {
+        if !line.starts_with("plan ") { continue }
+        let w = yt.words(line);
+        if len(w) < 3 || w[2] != "functions" { continue }
+        if len(w) != 11 || !(w[1] in phase.units) || w[1] in visited { return [] }
+        visited[w[1]] = true;
+        for i, name in names {
+            let pair = w[4 + 2 * i];
+            let parts = pair.split("/");
+            if w[3 + 2 * i] != name || len(parts) != 2 { return [] }
+            let hits = yt.num(parts[0], -1);
+            let total = yt.num(parts[1], -1);
+            if hits < 0 || hits > total || total <= 0 || (hits == 0) != (phase.name == "cold") { return [] }
+            if i == 0 && hits == total { return [] }
+            if work[i] != "" { work[i] += ";" }
+            work[i] += w[1] + "=" + pair
+        }
+    }
+    if len(visited) != len(phase.units) { return [] }
+    if len(visited) == 0 { return ["-", "-", "-", "-"] }
+    work
+}
+
+def warnings_of(out: str) -> str {
+    let r: [str] = [];
+    foreach (l in yt.lines(out)) {
+        if (l.index_of(": warning: ") >= 0) { r += l; };
+    };
+    join(r, "\n")
+};
+
+def timed_build(compiler: str, project: str, rss_path: str) -> BenchBuild {
+    let c = yt.raw_cmd(["/usr/bin/time", "-f", "%M", "-o", rss_path, compiler,
+        "build", "--offline", "--build-plan", project]);
+    c.merge = true;
+    let r = yt.run(c);
+    let peak = yt.num(yt.read(rss_path).trim(), 0);
+    { code: r.code, out: r.out, us: r.us, peak: peak, bin: yt.bytes_of(project + "/build/app") }
+};
+
+// Every cached build is checked against a fresh --no-cache build of the same
+// state, outside the timed samples.
+def verify_build(compiler: str, project: str, b: BenchBuild, expected_out: str, label: str) -> str {
+    let bin_path = project + "/build/app";
+    if (b.peak <= 0) { return label + ": /usr/bin/time reported no peak RSS"; };
+    if (len(b.bin) == 0) { return label + ": no executable at " + bin_path; };
+    let ri = yc.run_bin(bin_path, [], "", 10);
+    if (ri.code != 0) { return label + ": incremental program exited " + ri.code as str + ": " + yt.clip(ri.out, 300); };
+    if (ri.out != expected_out) {
+        return label + ": incremental program output " + yt.clip(ri.out, 300) + ", want " + yt.clip(expected_out, 300);
+    };
+    let c = yt.raw_cmd([compiler, "build", "--offline", "--no-cache", project]);
+    c.merge = true;
+    let clean = yt.run(c);
+    if (clean.code != 0) {
+        return label + ": --no-cache build failed (exit " + clean.code as str + "): " + yt.clip(clean.out, 500);
+    };
+    let cb = yt.bytes_of(bin_path);
+    if (b.bin != cb) {
+        return label + ": incremental output differs from --no-cache (" + len(b.bin) as str + " vs " + len(cb) as str + " bytes)";
+    };
+    let wi = warnings_of(b.out);
+    let wc = warnings_of(clean.out);
+    if (wi != wc) {
+        return label + ": warnings differ from --no-cache: incremental [" + yt.clip(wi, 300)
+            + "] vs --no-cache [" + yt.clip(wc, 300) + "]";
+    };
+    if (wi == "" && !label.starts_with("meta-app")) { return label + ": expected warning replay, got no warnings"; };
+    let rc = yc.run_bin(bin_path, [], "", 10);
+    if (rc.code != 0 || rc.out != ri.out) {
+        return label + ": --no-cache program output " + yt.clip(rc.out, 300) + ", want " + yt.clip(ri.out, 300);
+    };
+    ""
+};
+
+def write_bench_file(path: str, text: str) -> void {
+    let at = path.last_index_of("/");
+    if (at > 0) { fs.make_dirs(path[:at]); };
+    fs.write_text(path, text);
+};
+
+// Small project: dep (5 defs) + app bin (5 defs), with one private body edit,
+// one public default edit consumed by the caller, and one entry-function edit.
+def write_small_project(dir: str, state: long) -> void {
+    let tweak = if (state >= 1) { "n * 2 + 9" } else { "n * 2 + 1" };
+    let who = if (state >= 2) { "friend" } else { "world" };
+    let helper = if (state >= 3) { "5" } else { "2" };
+    write_bench_file(dir + "/y.toml",
+        "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\ndep = { path = \"dep\" }\n");
+    write_bench_file(dir + "/main.y",
+        "import dep;\n\n"
+        + "def root() -> long { let mark = 1; 1 };\n"
+        + "def helper_a() -> long { " + helper + " };\n"
+        + "def helper_b() -> long { 3 };\n"
+        + "def caller() -> str { dep.greet() };\n"
+        + "def footer() -> str { \"tail\" };\n\n"
+        + "println(dep.compute(root()));\n"
+        + "println(caller());\n"
+        + "println(footer());\n"
+        + "println(dep.stamp());\n"
+        + "println(helper_a() + helper_b());\n");
+    write_bench_file(dir + "/dep/y.toml", "[package]\nname = \"dep\"\nlib = \"lib.y\"\n");
+    write_bench_file(dir + "/dep/lib.y",
+        "export { compute, greet, stamp };\n\n"
+        + "def tweak(n: long) -> long { " + tweak + " };\n"
+        + "def adjust(n: long) -> long { n + 10 };\n"
+        + "def compute(n: long) -> long { tweak(n) + adjust(n) };\n"
+        + "def greet(who: str = \"" + who + "\") -> str { \"hello \" + who };\n"
+        + "def stamp() -> str { let keep = 1; \"dep\" };\n");
+};
+
+// 64 functions per generated local-import file: 4 leaf layers, then three
+// shallow acyclic reduction layers (one edited leaf in part3 reaches the root).
+def large_part(edited: bool) -> str {
+    let names: [str] = [];
+    for j in 0..8 { names += "g7_f" + (j as str); };
+    let lines: [str] = ["export { " + join(names, ", ") + " };"];
+    for g in 0..4 {
+        for j in 0..8 {
+            let val = if (edited && g == 0 && j == 0) { "2" } else { "1" };
+            lines += "def g" + (g as str) + "_f" + (j as str) + "() -> long { " + val + " };";
+        };
+    };
+    for j in 0..8 {
+        lines += "def g4_f" + (j as str) + "() -> long { g0_f" + (j as str) + "() + g1_f" + (j as str) + "() };";
+        lines += "def g5_f" + (j as str) + "() -> long { g2_f" + (j as str) + "() + g3_f" + (j as str) + "() };";
+        lines += "def g6_f" + (j as str) + "() -> long { g4_f" + (j as str) + "() + g5_f" + (j as str) + "() };";
+    };
+    for j in 0..8 {
+        let nxt = (j + 1) % 8;
+        lines += "def g7_f" + (j as str) + "() -> long { g6_f" + (j as str) + "() + g6_f" + (nxt as str) + "() };";
+    };
+    join(lines, "\n") + "\n"
+};
+
+// Large package: four local-imported files of 64 functions each, with every
+// leaf reachable through the acyclic group layers, plus a small app bin.
+def write_large_project(dir: str, state: long) -> void {
+    write_bench_file(dir + "/y.toml",
+        "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\nbig = { path = \"big\" }\n");
+    write_bench_file(dir + "/main.y",
+        "import big;\n\n"
+        + "def tag() -> str { let extra = 1; \"app\" };\n\n"
+        + "println(big.describe());\n"
+        + "println(big.summary() + 1);\n"
+        + "println(big.marker() + \":\" + tag());\n");
+    write_bench_file(dir + "/big/y.toml", "[package]\nname = \"big\"\nlib = \"lib.y\"\n");
+    for p in 1..5 {
+        write_bench_file(dir + "/big/part" + (p as str) + ".y", large_part(state >= 1 && p == 3));
+    };
+    let lib: [str] = [];
+    lib += "import part1;\nimport part2;\nimport part3;\nimport part4;\n\n";
+    lib += "export { summary, describe, marker };\n\n";
+    for p in 1..5 {
+        let nm = "part" + (p as str);
+        let terms: [str] = [];
+        for j in 0..8 { terms += nm + ".g7_f" + (j as str) + "()"; };
+        lib += "def total_" + nm + "() -> long { " + join(terms, " + ") + " };\n";
+    };
+    lib += "def summary() -> long { total_part1() + total_part2() + total_part3() + total_part4() };\n";
+    lib += "def describe() -> str { \"big=\" + (summary() as str) };\n";
+    lib += "def marker() -> str { let spare = 1; \"ok\" };\n";
+    write_bench_file(dir + "/big/lib.y", join(lib, ""));
+};
+
+def edit_phases(project: str) -> [EditPhase] {
+    if project == "meta-app" {
+        let output = "1\nyes\n1\n";
+        return [
+            { name: "cold", output, expected: ["liba cache built by worker", "libb cache built by worker"], units: [] },
+            { name: "unchanged", output, expected: ["liba cache hit", "libb cache hit"], units: [] }
+        ]
+    }
+    let big = project == "large-pkg";
+    let dep = big ? "big" : "dep";
+    let output = big ? "big=256\n257\nok:app\n" : "14\nhello world\ntail\ndep\n5\n";
+    let phases: [EditPhase] = [
+        { name: "cold", output, expected: [dep + " resolve miss", dep + " cache miss", "app resolve miss",
+            "app image miss", "app entry miss"], units: [dep, "app"] },
+        { name: "unchanged", output, expected: [dep + " resolve hit", dep + " cache hit", "app resolve hit",
+            "app image hit"], units: [] },
+        { name: big ? "function-edit" : "private-edit", output: big ? "big=258\n259\nok:app\n" : "22\nhello world\ntail\ndep\n5\n",
+            expected: [dep + " resolve miss", dep + " cache miss", "app resolve hit", "app image miss", "app entry hit"], units: [dep] }
+    ];
+    if !big {
+        phases += { name: "default-edit", output: "22\nhello friend\ntail\ndep\n5\n",
+            expected: ["dep cache miss", "app resolve hit", "app image miss", "app entry miss"], units: [dep, "app"] };
+        phases += { name: "entry-edit", output: "22\nhello friend\ntail\ndep\n8\n",
+            expected: ["dep cache hit", "app resolve miss", "app image miss", "app entry miss"], units: ["app"] }
+    }
+    phases
+}
+
+def bench_edits(compiler: str, project: str, rounds: long) -> long {
+    let phases = edit_phases(project);
+    let times: [[long]] = [];
+    let rss: [[long]] = [];
+    let sizes: [[long]] = [];
+    let reports: [str] = [];
+    for i in 0..len(phases) { times += [[]]; rss += [[]]; sizes += [[]] }
+    for round in 0..rounds {
+        let work = yt.tmp_dir("project-bench");
+        let dir = work + "/app";
+        for i, phase in phases {
+            if project == "meta-app" && i == 0 {
+                let copied = yt.exe2(["cp", "-r", yc.ROOT + "/test/meta/app", dir]);
+                if copied.code != 0 { eprint(copied.out); return 1 }
+                fs.remove_all(dir + "/build")
+            } else if i != 1 {
+                let state = i == 0 ? 0 : i - 1;
+                if project == "small-app" { write_small_project(dir, state) }
+                else { write_large_project(dir, state) }
+            }
+            let label = project + " " + phase.name + " round " + (round + 1) as str;
+            let b = timed_build(compiler, dir, work + "/rss");
+            let counts = project_work(b, phase);
+            if b.code != 0 || !len(counts) {
+                eprintln(label, ": unexpected build plan or exit code ", b.code, "\n", b.out);
+                return 1
+            }
+            let err = verify_build(compiler, dir, b, phase.output, label);
+            if err != "" { eprintln(err); return 1 }
+            times[i] += b.us;
+            rss[i] += b.peak;
+            sizes[i] += len(b.bin);
+            if round == 0 { reports += join(counts, "\t") }
+        }
+        fs.remove_all(work)
+    }
+    for i, phase in phases {
+        println(project, "\t", phase.name, "\t", median(times[i]), "\t", median(rss[i]), "\t",
+            median(sizes[i]), "\t", reports[i])
+    }
+    0
+}
+
 def main_bench_project(av: [str]) -> long {
     let rounds = if (av.length == 2) { yt.num(av[1], 0) } else { 5 };
     if (av.length < 1 || av.length > 2 || rounds < 1) {
@@ -369,51 +620,10 @@ def main_bench_project(av: [str]) -> long {
         return 2;
     };
     let compiler = yc.abs_path(av[0]);
-    let source = yc.ROOT + "/test/meta/app";
-    let elapsed: [[long]] = [[], []];
-    let rss: [[long]] = [[], []];
-    let sizes: [long] = [];
-    for round in 0..rounds {
-        let work = yt.tmp_dir("project-bench");
-        let project = work + "/app";
-        let copied = yt.exe2(["cp", "-r", source, project]);
-        if (copied.code != 0) { eprint(copied.out); return 1; };
-        fs.remove_all(project + "/build");
-        let prior: [byte] = [];
-        let stages = ["built by worker", "hit"];
-        for phase in 0..len(stages) {
-            let memory = work + "/rss";
-            let c = yt.raw_cmd(["/usr/bin/time", "-f", "%M", "-o", memory, compiler,
-                "build", "--offline", "--build-plan", project]);
-            c.merge = true;
-            let build = yt.run(c);
-            let marker = " cache " + stages[phase] + " ";
-            let peak = yt.num(yt.read(memory).trim(), 0);
-            let executable = yt.bytes_of(project + "/build/app");
-            if (build.code != 0 || !build.out.contains("plan liba" + marker) ||
-                !build.out.contains("plan libb" + marker) || peak <= 0 || len(executable) == 0 ||
-                (phase == 1 && executable != prior)) {
-                eprint("project benchmark failed in round " + (round + 1) as str + ": " + build.out);
-                return 1;
-            };
-            elapsed[phase] += build.us;
-            rss[phase] += peak;
-            prior = executable;
-        };
-        let run = yc.run_bin(project + "/build/app", [], "", 10);
-        if (run.code != 0 || run.out != "1\nyes\n1\n") {
-            eprint("project benchmark program failed: " + run.out);
-            return 1;
-        };
-        sizes += len(prior);
-        fs.remove_all(work);
-    };
-    println("project\tphase\twall_us\tpeak_rss_kib\tbinary_bytes");
-    let phases = ["cold", "warm"];
-    for phase in 0..len(phases) {
-        println("meta-app\t" + phases[phase] + "\t" + median(elapsed[phase]) as str + "\t" +
-            median(rss[phase]) as str + "\t" + median(sizes) as str);
-    };
+    println("project\tphase\twall_us\tpeak_rss_kib\tbinary_bytes\tir\ttypes\tescape\tlifetime");
+    for project in ["meta-app", "small-app", "large-pkg"] {
+        if bench_edits(compiler, project, rounds) != 0 { return 1 }
+    }
     0
 };
 

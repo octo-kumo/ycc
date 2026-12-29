@@ -5,34 +5,62 @@ on:
     branches: [master]
   pull_request:
 
+# Keep tag selection and publication in the same serialized master run.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
-      - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc make libgc1 libgc-dev python3
-      - name: Offline archive bootstrap
-        run: make clean-bootstrap-check
-      - name: Build from the tracked C seed
-        run: make cycc ycc ynew ytest </dev/null
-      - name: Fast suites
-        run: CYCC="$PWD/cycc" YCC="$PWD/ycc" YREF="$PWD/ynew" YPORT_SELF=0 make test-fast </dev/null
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      # The release job runs these too: a push must not pass here and fail there.
-      - name: Language server and editor client
-        run: make lsp-ext lsp-e2e </dev/null
-      - name: Compiler for web pages
-        run: make web-release </dev/null
-      - name: Package checks with the C seed and native compiler
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc make libgc-dev python3
+      - name: Verify bootstrap, test and package the release
+        id: check
+        env:
+          RELEASE_REF: ${{ github.sha }}
+          RELEASE_OUT: ${{ runner.temp }}/y-release
         run: |
-          CYCC="$PWD/cycc" YREF="$PWD/ynew" YCC="$PWD/ynew" timeout -k 5s 120s ./ytest -j4 pkg </dev/null
-      - name: Independent native and web semantics
-        run: timeout -k 5s 120s make semantic-oracle </dev/null
+          make release-check
+          echo "tag=$(cat "$RELEASE_OUT/tag")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: ycc-release
+          path: ${{ runner.temp }}/y-release/dist/
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name == 'push'
+        with:
+          path: ${{ runner.temp }}/y-release/site/
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: test
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.test.outputs.tag }}
+
+  pages:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

@@ -1033,7 +1033,7 @@ def standalone_cache() -> void {
         c.cwd = D;
         yt.run(c)
     };
-    mk(D + "/main.y", "import helper;\nprintln(helper.value(), argv()[1]);\n");
+    mk(D + "/main.y", "import helper;\ndef render(n: long) -> str { n as str }\nprintln(render(helper.value()), argv()[1]);\n");
     mk(D + "/helper.y", "def value() -> long { 7 };\n");
     let cold = invoke(["run", "--build-plan", "main.y", "--", "a"]);
     let warm = invoke(["run", "--build-plan", "main.y", "--", "b"]);
@@ -1041,8 +1041,9 @@ def standalone_cache() -> void {
         warm.code == 0 && warm.out == "7b\n" && warm.err.contains("resolve hit") && warm.err.contains("image hit"), cold.err + warm.err);
     edit(D + "/helper.y", "7", "8");
     let edit_run = invoke(["run", "--build-plan", "main.y", "--", "b"]);
-    yt.check("local import invalidates image", edit_run.code == 0 && edit_run.out == "8b\n" &&
-        edit_run.err.contains("image miss"), edit_run.err);
+    yt.check("local import invalidates image but reuses caller", edit_run.code == 0 && edit_run.out == "8b\n" &&
+        edit_run.err.contains("image miss") && edit_run.err.contains(" functions ir ") &&
+        !edit_run.err.contains(" functions ir 0/"), edit_run.err);
     let build = invoke(["--build-plan", "main.y", "-o", "out"]);
     yt.check("run and standalone compilation share images", build.code == 0 && build.err.contains("image hit"), build.err);
     runs("restored standalone executable", "8c", D + "/out", ["c"]);
@@ -1092,7 +1093,15 @@ def image_cache() -> void {
     let warm = yb(cc, app, plan);
     yt.check("image hit restores missing output", cold.code == 0 && warm.code == 0 &&
         warm.out.contains("plan dep resolve hit") && warm.out.contains("plan app resolve hit") &&
-        warm.out.contains("plan app image hit") && yt.bytes_of(bin) == original, cold.out + warm.out);
+        warm.out.contains("plan app image hit") && warm.out.contains("plan app materialize skipped") &&
+        yt.bytes_of(bin) == original, cold.out + warm.out);
+    let meta = app + "/build/obj/units.ym";
+    yt.write(meta, "ycc-units 1\nbad metadata");
+    let fallback = yb(cc, app, plan);
+    yt.check("damaged summaries recover from current objects", fallback.code == 0 &&
+        fallback.out.contains("plan dep cache hit") && fallback.out.contains("plan app image hit") &&
+        fallback.out.contains("plan app materialize already loaded") &&
+        yt.bytes_of(bin) == original && !yt.read(meta).contains("bad metadata"), fallback.out);
     yt.write(app + "/build/obj/app.yi.yr", "bad snapshot");
     let recovery = yb(cc, app, plan);
     yt.check("invalid resolution falls back before image lookup", recovery.code == 0 &&
@@ -1112,15 +1121,91 @@ def image_cache() -> void {
     yt.check("invalid image and entry rebuild", repaired.code == 0 && repaired.out.contains("plan app entry miss") &&
         yt.bytes_of(bin) == incremental, repaired.out);
     let cleared = in_dir(cc, app, ["clean"]);
+    yt.check("clean removes summaries and function work, not output",
+        !fs.is_file(meta) && !fs.is_file(app + "/build/obj/dep.yf") && fs.is_file(bin), cleared.out);
     let rebuilt = yb(cc, app, plan);
     yt.check("clean removes both cache levels", cleared.code == 0 && rebuilt.code == 0 &&
         rebuilt.out.contains("compiling dep") && rebuilt.out.contains("plan app resolve miss") &&
         rebuilt.out.contains("plan app entry miss"), rebuilt.out);
 };
 
+def function_cache() -> void {
+    let app = D + "/app";
+    let cc = ycc_bin();
+    let file = app + "/main.y";
+    let bin = app + "/build/app";
+    let cache = app + "/build/obj/app.yi.yf";
+    mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n");
+    mk(file, "const STEP = 5;\n"
+        + "def bump(x: long) -> long { x + 1 }\n"
+        + "def sum(xs: [long]) -> long { xs.map(bump).reduce((a,b) => a + b, 0) }\n"
+        + "def make(x: long) -> (long) -> long { (y: long) => x + y }\n"
+        + "def report(n: long) -> str { let box = { tag: \"ok\", value: n + STEP }; if n > 0 { box.tag + (box.value as str) } else { \"no\" } }\n"
+        + "def inferred() { 2 }\ndef same(n: long) -> long { n * inferred() }\n"
+        + "let add = make(3);\nprintln(report(sum([1,2,3])), \":\", add(same(2)));\n");
+    def compare(label: str, want: str, reuse: bool) -> void {
+        let build = yb(cc, app, ["--build-plan", "-g"]);
+        let image = yt.bytes_of(bin);
+        let hits = build.out.contains(" functions ir ") && !build.out.contains(" functions ir 0/");
+        let fresh = yb(cc, app, ["--no-cache", "-g"]);
+        yt.check(label, build.code == 0 && fresh.code == 0 && hits == reuse &&
+            image == yt.bytes_of(bin), build.out + fresh.out);
+        if build.code == 0 { runs(label + " output", want, bin, []) }
+    }
+    compare("cold functions", "ok14:7", false);
+    // Move every UID, local spelling, .loc, string label and closure body.
+    let prefix = "def extra(p: long) -> str { let r = { tag: \"pre\", value: p }; if p > 0 { r.tag } else { \"\" } }\n";
+    mk(file, prefix + yt.read(file));
+    compare("insert before closures and descriptors", "ok14:7", true);
+    edit(file, "x + 1", "x + 3");
+    compare("fused callback body", "ok20:7", true);
+    edit(file, "STEP = 5", "STEP = 6");
+    compare("folded global", "ok21:7", true);
+    edit(file, prefix, "");
+    compare("remove first descriptor user", "ok21:7", true);
+    def rejected(label: str, detail: str) -> void {
+        let before = yt.bytes_of(cache);
+        let inc = yb(cc, app, ["-g"]);
+        let fresh = yb(cc, app, ["-g", "--no-cache"]);
+        yt.check(label, inc.code != 0 && inc.code == fresh.code && inc.out.contains(detail) &&
+            inc.out == fresh.out && before == yt.bytes_of(cache), inc.out + fresh.out)
+    }
+    edit(file, "inferred() { 2 }", "inferred() { \"bad\" }");
+    rejected("inferred return invalidates caller", "error:");
+    edit(file, "inferred() { \"bad\" }", "inferred() { 4 }");
+    yt.write(cache, "ycc-functions 1\n99999999999999999999:");
+    compare("truncated function work", "ok21:11", false);
+    mk(file, "def text(s: str) -> str { s }\ndef pure(s: str) noalloc -> str { text(s) }\nprintln(pure(\"hi\"));\n");
+    compare("nonallocating chain", "hi", false);
+    edit(file, "str { s }", "str { s + \"!\" }");
+    rejected("effect-only change reaches promise", "noalloc");
+    mk(file, "let text = \"a\";\ndef add_more() -> void { text += \"x\"; }\ndef current() -> str { text }\nadd_more(); println(current());\n");
+    compare("string global with append", "ax", false);
+    mk(file, "let before = 0;\n" + yt.read(file));
+    compare("relocate string owner cell", "ax", true);
+    edit(file, "text += \"x\"", "text = \"z\"");
+    compare("remove last append to a global", "z", false);
+    mk(file, "type Pair = { b: long, c: long };\ndef value(p: Pair) -> long { p.b }\n"
+        + "def stable(x: long) -> long { x + 4 }\nprintln(value({ b: stable(5), c: 7 }));\n");
+    compare("record input", "9", false);
+    edit(file, "Pair = { b:", "Pair = { a: long, b:");
+    edit(file, "value({ b:", "value({ a: 3, b:");
+    compare("named type layout invalidates field reads", "9", true);
+    mk(file, "def left(n: long) -> long { if n == 0 { 1 } else { right(n - 1) } }\n"
+        + "def right(n: long) -> long { if n == 0 { 2 } else { left(n - 1) } }\nprintln(left(3));\n");
+    compare("mutually recursive component", "2", false);
+    edit(file, "{ 2 }", "{ 3 }");
+    compare("changed recursive peer", "3", true);
+    let saved = yt.read(cache);
+    yt.write(cache, saved[:len(saved) - 1] + "!");
+    edit(file, "left(3)", "left(4)");
+    compare("invalid function checksum", "1", false)
+}
+
 def cases() -> [yt.Case] {
     let s = "pkg";
     [yt.case_of(s, "standalone cache", in_work(standalone_cache)), yt.case_of(s, "image cache", in_work(image_cache)),
+     yt.case_of(s, "function cache", in_work(function_cache)),
      yt.case_of(s, "std cache", in_work(std_cache)), yt.case_of(s, "diamond", in_work(diamond)), yt.case_of(s, "recursive", in_work(recursive)),
      yt.case_of(s, "optional", in_work(optional_fields)), yt.case_of(s, "enums", in_work(enum_cases)), yt.case_of(s, "operators", in_work(operators)), yt.case_of(s, "inside", in_work(inside)),
      yt.case_of(s, "public names", in_work(public_names)),

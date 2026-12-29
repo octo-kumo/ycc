@@ -19,7 +19,7 @@ Read only the reference you need. Packed `ycc` includes std. Each Y block runs i
 ## Start small
 
 Top-level statements run in order, no main required. Try `ycc run words.y -- one two one` → `one 2` then `two 1`.
-Use `--build-plan` to inspect cache hits and `--no-cache` for a fresh build (see [Projects and systems](references/systems.md)).
+Use `--build-plan` to inspect cache hits and per-function reuse after edits. `--no-cache` builds from scratch without updating the cache (see [Projects and systems](references/systems.md)).
 
 ```y
 let counts: {str => long} = {};
@@ -43,6 +43,8 @@ for w, n in counts { println(w, " ", n) }
 In a compiler checkout, `docs/book/SUMMARY.md` orders the lessons and `docs/book/12-targets-and-stdlib.md` links every public module. `make book-check` verifies tagged examples. `make book-web` builds a searchable site and a single offline HTML book with a matching compiler. Its Examples view includes the linked project sources as well as standalone lessons. These are optional; a packed `ycc` is enough to use this skill and its references.
 
 ## Verify
+
+In a **compiler checkout**, refresh the tracked C seed with `make bootstrap-update` after compiler or generator changes. Run `make release-check` before pushing; it checks the pending tree and builds the release packages without publishing them. Neither step is needed for ordinary Y projects.
 
 For hosted Linux or Windows builds, `ycc --harden app.y -o app` opts into standard hardening. `--harden=strict` also rejects raw access and meta and traps signed overflow. See [systems](references/systems.md#native-hardening) for feature choices and project defaults.
 

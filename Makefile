@@ -60,16 +60,23 @@ cycc: bootstrap/ycc.c $(BOOT_RUNTIME) $(BOOT_HEADERS)
 	$(GCC) $(BOOT_FLAGS) bootstrap/ycc.c $(BOOT_RUNTIME) $(BOOT_LIBS) -o cycc
 	@echo "cycc built from generated C ($$(stat -c%s cycc) bytes)"
 
+## release-check verify the pending tree and build every release asset without publishing
+## bootstrap-check verify the source manifest and regenerated C without updating either
 ## clean-bootstrap-check build all generations from the committed archive offline
-.PHONY: clean-bootstrap-check
+.PHONY: release-check bootstrap-check bootstrap-parity clean-bootstrap-check
+release-check:
+	@tools/release-check.sh </dev/null
+
+bootstrap-parity: ycc ynew
+	cmp ycc ynew
+
 ARCHIVE_REF ?= HEAD
 clean-bootstrap-check:
 	@set -eu; d=$$(mktemp -d -t ycc-clean.XXXXXXXX); trap 'rm -rf "$$d"' EXIT; \
 	  git archive --format=tar "$(ARCHIVE_REF)" > "$$d/source.tar"; \
 	  tar -xf "$$d/source.tar" -C "$$d"; \
 	  test ! -e "$$d/refs"; \
-	  $(MAKE) -C "$$d" BOOT=./cycc cycc ycc ynew </dev/null; \
-	  cmp "$$d/ycc" "$$d/ynew"
+	  $(MAKE) -C "$$d" BOOT=./cycc bootstrap-parity </dev/null
 
 ## c-bootstrap generate a hosted C compiler from Y (experimental, not the default)
 ## c-bootstrap-test compare the C backend's supported constructs with native Y
@@ -85,6 +92,9 @@ c-bootstrap: _check/bootstrap.c
 
 c-bootstrap-gc: _check/bootstrap.c
 	$(GCC) -std=gnu99 -O1 -g -DYV_GC -include tools/bootstrap/gc.h -Itools/bootstrap -Isrc/c _check/bootstrap.c $(BOOT_RUNTIME) -l:libgc.so.1 -lm -o _check/cycc-generated-gc
+
+bootstrap-check: _check/bootstrap.c
+	python3 tools/bootstrap/update.py --check $<
 
 bootstrap-update: c-bootstrap-gc
 	_check/cycc-generated-gc --gc=never -o _check/seed-y1 src/y/ycc.y
@@ -243,9 +253,9 @@ _rebless-full: cycc ytest
 	  echo "rebless-full: compile std once with C, then verify self-compilation and C/Y pack equality" && \
 	  ./cycc --std-pack "$$d/c.pack" </dev/null && \
 	  cat cycc "$$d/c.pack" > "$$d/cycc" && chmod 755 "$$d/cycc" && \
-	  "$$d/cycc" $(YCC_VER_FLAG) --gc=never -o "$$d/seed" src/y/ycc.y </dev/null && \
+	  "$$d/cycc" $(YCC_VER_FLAG) --no-cache --gc=never -o "$$d/seed" src/y/ycc.y </dev/null && \
 	  cat "$$d/seed" "$$d/c.pack" > "$$d/seedp" && chmod 755 "$$d/seedp" && \
-	  "$$d/seedp" $(YCC_VER_FLAG) --gc=never -o "$$d/self" src/y/ycc.y </dev/null && \
+	  "$$d/seedp" $(YCC_VER_FLAG) --no-cache --gc=never -o "$$d/self" src/y/ycc.y </dev/null && \
 	  cmp "$$d/seed" "$$d/self" && \
 	  "$$d/seed" --target=linux --gc=never -o "$$d/xstub" src/y/packstub.y </dev/null && \
 	  "$$d/seed" --target=linux --arch=aarch64 --gc=never -o "$$d/astub" src/y/packstub.y </dev/null && \
@@ -272,7 +282,7 @@ corpus-diff: ytest $(BASE) $(NEW_DEP)
 
 ## bench       timings of BASE against NEW (ROUNDS pairs, default 5)
 ## bench-ir    exact instruction counts of the compiles
-## bench-project  cold/warm project build time, peak RSS and output size
+## bench-project  meta cold/warm and regular edits: time, peak RSS, size, work reused
 bench: ytest $(BASE) $(NEW_DEP)
 	./ytest bench $(BASE) $(NEW) $(or $(ROUNDS),5)
 bench-ir: ytest $(BASE) $(NEW_DEP)
@@ -284,7 +294,7 @@ bench-project: ytest $(NEW_DEP)
 ## web-release the browser release assets, built and checked (needs node):
 ##             WEB_OUT/ycc.wasm and WEB_OUT/ycc-web.js, named WEB_VERSION
 WEB_OUT     ?= _check/web-release
-WEB_VERSION ?= v$(shell cat VERSION).0-dev
+WEB_VERSION ?= $(YCC_VERSION)
 web-release: ycc
 	python3 tools/web-release.py ./ycc "$(WEB_OUT)" "$(WEB_VERSION)"
 	node --disable-wasm-trap-handler src/web/test/release.test.mjs "$(WEB_OUT)/ycc-web.js"
@@ -367,8 +377,7 @@ lsp-grammar lsp-grammar-check: cycc src/y/language_schema.y src/tools/lsp/vscode
 .PHONY: lsp-grammar lsp-grammar-check compiler-docs compiler-docs-check
 
 lsp-ext: lsp-grammar
-	cd src/tools/lsp/vscode-y-lang && \
-	  { [ -f package-lock.json ] && npm ci || npm install; } && npm run compile
+	cd src/tools/lsp/vscode-y-lang && npm ci && npm run compile
 VSIX_OUT ?=
 lsp-vsix: lsp-ext
 	cd src/tools/lsp/vscode-y-lang && \

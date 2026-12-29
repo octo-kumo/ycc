@@ -1,70 +1,31 @@
 name: release
 
-# Every push to master whose ci run succeeds becomes a release (this workflow
-# starts only when ci completes, and skips unless it passed). The tag
-# is vMAJOR.MINOR.PATCH: MAJOR.MINOR from the VERSION file, PATCH one past the
-# highest existing tag for that pair (0 for a new pair). Edit VERSION to start
-# a new minor or major line. Assets: ycc (Linux x86-64), ycc-aarch64, ycc.exe,
-# ycc.wasm, ycc-web.js (the compiler for web pages: the utilbox playground loads
-# the latest one) and the VS Code extension built from the same commit.
-
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
-    branches: [master]
-
-concurrency:
-  group: release
-  cancel-in-progress: false
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
-    timeout-minutes: 60
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 0
-      - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc make libgc1 libgc-dev python3
-      - name: Bootstrap
-        run: tools/ci-bootstrap.sh
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - name: Version
+          name: ycc-release
+          path: dist
+      - name: Verify the tested assets
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
+      - name: Tag and publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
-          base=$(tr -d '[:space:]' < VERSION)
-          last=$(git tag -l "v${base}.*" | sed "s/^v${base}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)
-          echo "TAG=v${base}.$(( ${last:--1} + 1 ))" >> "$GITHUB_ENV"
-      - name: Build release assets
-        run: |
-          # ci already ran the fast suites on this commit; make ycc
-          # re-verifies that the build reproduces itself.
-          make ycc BOOT="$BOOT" YCC_VERSION="$TAG" </dev/null
-          mkdir dist
-          cp ycc dist/ycc
-          make ycc-aarch64 BOOT="$BOOT" YCC_VERSION="$TAG" </dev/null
-          cp ycc-aarch64 dist/ycc-aarch64
-          # The Windows compiler carries the std pack as a trailer, like ycc.
-          ./ycc -D YCC_VERSION="$TAG" --target=win --gc=never -o dist/ycc.exe src/y/ycc.y </dev/null
-          ./ycc --std-pack dist/exe.pack </dev/null
-          cat dist/exe.pack >> dist/ycc.exe
-          rm dist/exe.pack
-          make web-release WEB_VERSION="$TAG" WEB_OUT=dist BOOT="$BOOT" </dev/null
-          chmod 755 dist/ycc dist/ycc-aarch64
-          make lsp-vsix ytest BOOT="$BOOT" VSIX_OUT=dist/y-lang.vsix </dev/null
-          YCC="$PWD/dist/ycc" ./ytest lsp-e2e </dev/null
-          python3 -m zipfile -e dist/y-lang.vsix "$RUNNER_TEMP/y-vsix"
-          node src/tools/lsp/test/activation-check.js "$RUNNER_TEMP/y-vsix/extension" dist/ycc
-          (cd dist && sha256sum ycc ycc-aarch64 ycc.exe ycc.wasm ycc-web.js *.vsix > SHA256SUMS)
-      - name: Tag and publish
-        run: gh release create "$TAG" dist/* --target "${{ github.event.workflow_run.head_sha }}" --title "$TAG" --generate-notes
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$TAG" --generate-notes

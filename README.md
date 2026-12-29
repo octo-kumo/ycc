@@ -235,7 +235,10 @@ behind checked APIs such as `fs.read_into`.
 every Git dependency. `--offline` uses verified local sources and disables
 fetching. Both options leave `y.lock` untouched. Run `ycc build` online to
 upgrade older commit-only locks. Add `--build-plan` to see the resolved source
-paths, library and package interfaces, and object cache decisions.
+paths, library and package interfaces, and cache decisions. On hosted builds
+with bundled std, edits can reuse checked facts and emitted code for individual
+functions. `--build-plan` shows the reuse counts; `--no-cache` bypasses both
+cache reads and writes.
 
 Use `import std.fs;` to load the standard `fs` module when a local `fs.y`
 shadows it. Use the module as `fs` in expressions and types.
@@ -318,6 +321,8 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 
 ```console
 $ make help             # every target
+$ make bootstrap-update # after compiler changes: regenerate and verify the C seed
+$ make release-check    # pre-push: clean build, CI checks, site and release assets
 $ make fixture MATCH=json  # matching native fixtures, using current sources
 $ make dev SUITES=net   # selected suites using the native compiler
 $ make test             # the 15 fast suites
@@ -326,7 +331,7 @@ $ make test-all         # all 31
 $ ./ytest list          # the suite names; ./ytest port native runs a subset
 $ make semantic-oracle  # independent native and web semantic checks
 $ make web-release      # the compiler for web pages, built and checked
-$ make bench-project    # cold and warm package build measurements
+$ make bench-project    # cold, unchanged, private, interface and entry edits
 ```
 
 The first test run blesses the `./ycc` you built as the reference compiler
@@ -337,9 +342,14 @@ real Windows machine ([PE gates and VM startup](docs/TARGETS.md#running-the-pe-g
 
 Set `YMEM_KB` to opt into a per-command address-space limit in `ytest`.
 
+`make release-check` checks the pending tree, not just HEAD. It requires
+Node 22 and npm in addition to the bootstrap tools. A passing `master` push
+publishes the tested binaries, browser compiler, extension and Handbook.
+See [PORTING.md](PORTING.md) for the seed, versions and local release checks.
+
 The project benchmark uses GNU `time` to measure wall time, peak RSS,
-and executable size for a local two-dependency build. Each round starts
-with an empty package object cache and repeats with both objects cached.
+executable size and reuse for cold builds, unchanged builds and edits.
+It compares each result with `--no-cache` outside the timed sample.
 
 ## Contributing
 

@@ -103,7 +103,10 @@ def fusion_expr(n: Node, params: [str]) -> bool {
 def fusion_callback(st: EmitSt, n: Node) -> Node {
     if n.k == K.id {
         let i = namemap_get(st.fns.ix, (n as Leaf).v);
-        if i >= 0 && i < len(st.unit.array_defs) { return st.unit.array_defs[i].func }
+        if i >= 0 && i < len(st.unit.array_defs) {
+            if let some(trace) = st.unit.trace { trace.inline += (n as Leaf).v }
+            return st.unit.array_defs[i].func
+        }
     }
     n
 }

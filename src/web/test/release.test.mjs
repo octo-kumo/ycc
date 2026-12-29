@@ -31,6 +31,13 @@ const init = until('init');
 port1.postMessage({ type: 'init', wasm: unpack(release.files['ycc.wasm']) });
 assert.equal((await init).type, 'ready');
 
+const versionId = ++ids;
+const versionReply = until(versionId);
+port1.postMessage({ type: 'run', id: versionId, args: ['--version'], files: {}, want: [] });
+const version = await versionReply;
+assert.equal(version.status, 0);
+assert.equal(Buffer.from(version.stdout).toString().trim(), `ycc ${release.version}`);
+
 let built = 0;
 for (const x of examples) {
   const id = ++ids, done = until(id);

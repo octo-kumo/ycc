@@ -69,8 +69,10 @@ def port_check(file: str, flags: [str], tag: str, gap: bool) {
     let name = rel(file) + (if (tag != "") { " (" + tag + ")" } else { "" });
     let br = yt.tmp("ref");
     let bc = yt.tmp("cop");
-    let r = compile(YREF, flags, file, br, 300);
-    let c = compile(CYCC, flags, file, bc, 300);
+    // Test both emitters, never an image or function cached by a prior pass.
+    let direct = ["--no-cache"] + flags;
+    let r = compile(YREF, direct, file, br, 300);
+    let c = compile(CYCC, direct, file, bc, 300);
     if (r.code == 1 && c.code == 1) {
         yt.check(name + " (rejected by both)", r.out == c.out,
             "rejected by both, with different diagnostics: reference '" + bar(r.out) + "', copy '" + bar(c.out) + "'");
