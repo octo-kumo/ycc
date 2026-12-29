@@ -1,14 +1,5 @@
-// t013_m4.y -- the three navigation requests, as JSON (LSP.md §6 R4/R5/R6, M4).
-//
-// t009_proto pins the framing and the lifecycle; this pins what the three M4
-// requests ANSWER. It goes through serve.do_* with a real request object, so
-// what is checked is the wire shape -- the field names, the null-vs-empty
-// choice, the range that is the word rather than the declaration -- and not the
-// lookup itself, which t012_scope checks directly.
-//
-// The capability flags are checked here too, and for the reason LSP.md keeps
-// repeating: a capability is a promise the client changes its behaviour on, so
-// a flag that is set but unanswerable is worse than a missing one.
+// Definition, hover and completion as JSON. Check advertised capabilities,
+// null vs empty results and word ranges. t012_scope covers lookup itself.
 
 import json;
 import serve from "../../../y/lsp/serve.y";
@@ -223,16 +214,7 @@ println("range end char " + at_char(field(h1, "range"), "end") as str);
 // types. Pinned here because the bug looks like a missing feature.
 println("return type present: " + (index_of(json.as_str(c1)!, ") -> long  [") > 0) as str);
 
-// A `let` with no annotation has no signature to show, so the hover shows the
-// name -- and, since the checker's type index (LSP.md 9.2 A2), the type the
-// checker INFERRED for the binding above it.
-//
-// The comment this replaces said the hover "says just the name rather than
-// inventing a type", and the not-inventing half is still the point and still the
-// test: `long` here is `types.expr_type` read out of the compiler's own table, not
-// anything this server worked out. It was absent because the server had no types at
-// all, which was a missing capability rather than a piece of honesty. The
-// declaration is still shown underneath, so a reader can tell the two apart.
+// For an unannotated binding, show the inferred type above the declaration.
 let h2 = ask(st, 10, "textDocument/hover", at(10, 13));
 println("base, no annotation: " + json.as_str(field(field(h2, "contents"), "value"))!);
 println("hover on nothing: " + is_null(ask(st, 11, "textDocument/hover", at(2, 0))) as str);

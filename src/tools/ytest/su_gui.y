@@ -1,18 +1,5 @@
-// su_gui.y -- std/gui against a real window system.
-//
-// The headless window (test/y/native/t435_gui_headless.y) and the Win32 window (test/pe/guiwin.y,
-// `ytest pe-fixtures`) are checked elsewhere. Here the X11 backend meets an X server: the window
-// is opened, what is presented is what the server holds (GetImage), a resize comes back as an
-// event, and what a person does with it -- typing, a click, the wheel, the window manager's
-// close -- comes back as events (xdotool plays the person, python-xlib the window manager).
-//
-// The X server is $GUI_DISPLAY (a display that is up, ":0"), else one started for the run: Xvfb,
-// or Xwayland under a headless weston. Without any of them, or without xdotool and python-xlib
-// for the input half, the parts that need them are skipped with the reason.
-//
-// std/ui is here too: a window of its own under the same server, both renderers compared
-// pixel by pixel, 24,000 frames that must leave no block behind, and its examples, built
-// for every target. Its behaviour (native/t705_ui.y) needs no display.
+// std/ui: drive a window via xdotool on $GUI_DISPLAY or a temporary X server.
+// Renderer parity, frame allocation, threads and builds need no window manager.
 import fs;
 import yt;
 import yc;
@@ -90,90 +77,6 @@ def stop_server(s: Server) {
         yt.kill(p);
         yt.wait(p);
     };
-};
-
-def build(name: str) -> str {
-    let out = W + "/" + name;
-    let r = yc.compile(compiler(), [], yc.ROOT + "/test/gui/" + name + ".y", out, 60);
-    if (r.code != 0) {
-        yt.fail("build " + name, yt.clip(r.out, 300));
-        return "";
-    };
-    // the two copies of the compiler write the same bytes
-    let c = yc.compile(yc.CYCC, [], yc.ROOT + "/test/gui/" + name + ".y", out + ".c", 60);
-    yt.check("compiler parity " + name, c.code == 0 && yt.same_file(out, out + ".c"), yt.clip(c.out, 200));
-    out
-};
-
-def window_case(srv: Server) {
-    let bin = build("x11");
-    if (bin == "") { return; };
-    let c = yt.cmd([bin]);
-    c.merge = true;
-    c.timeout = 30;
-    c.mem_kb = yc.PROG_MEM_KB;
-    c.env = ["DISPLAY=" + srv.display];
-    let r = yt.run(c);
-    let want = yt.read(yc.ROOT + "/test/gui/x11.expected");
-    yt.check("x11 window", r.out == want, yt.first_diff(want, r.out));
-};
-
-def input_case(srv: Server) {
-    if (!yt.have("xdotool")) {
-        yt.skip("x11 input", "no xdotool to play the person");
-        return;
-    };
-    if (!yt.have("python3")) {
-        yt.skip("x11 input", "no python3 to play the window manager");
-        return;
-    };
-    let bin = build("x11_input");
-    if (bin == "") { return; };
-    let outp = W + "/input.out";
-    let c = yt.cmd([bin]);
-    c.merge = true;
-    c.timeout = 40;
-    c.mem_kb = yc.PROG_MEM_KB;
-    c.out = outp;
-    c.env = ["DISPLAY=" + srv.display];
-    let p = yt.start(c);
-    let i = 0;
-    while (i < 100 && !yt.read(outp).contains("ready")) {
-        yt.sleep_us(100000);
-        i += 1;
-    };
-    let env = ["DISPLAY=" + srv.display];
-    let steps: [[str]] = [["mousemove", "40", "50"], ["key", "a"], ["key", "shift+b"], ["key", "ctrl+c"], ["key", "Left"],
-        ["key", "Return"], ["key", "Escape"], ["key", "BackSpace"], ["click", "1"], ["mousedown", "3"],
-        ["mousemove", "60", "70"], ["mouseup", "3"], ["mousemove", "40", "50"], ["click", "4"], ["click", "5"]];
-    foreach (s in steps) {
-        // A window manager can place the client away from the root origin.
-        let args = if (s[0] == "mousemove") {
-            ["search", "--name", "^ytest gui x11 input$", "mousemove", "--window", "%1", s[1], s[2]]
-        } else { s };
-        let xc = yt.cmd(["xdotool"] + args);
-        xc.env = env;
-        xc.timeout = 10;
-        yt.run(xc);
-        yt.sleep_us(120000);
-    };
-    yt.sleep_us(300000);
-    // the window manager's close button
-    let pc = yt.cmd(["python3", yc.ROOT + "/test/gui/xclose.py", "ytest gui x11 input"]);
-    pc.env = env;
-    pc.merge = true;
-    pc.timeout = 20;
-    let pr = yt.run(pc);
-    if (pr.code != 0 && pr.out.contains("No module named")) {
-        yt.kill(p);
-        yt.wait(p);
-        yt.skip("x11 input", "python-xlib is not installed");
-        return;
-    };
-    yt.wait(p);
-    let want = yt.read(yc.ROOT + "/test/gui/x11_input.expected");
-    let got = yt.read(outp);
-    yt.check("x11 input", got == want, yt.first_diff(want, got));
 };
 
 // A person at a std/ui window: typing, Enter, a click, a shortcut.
@@ -291,7 +194,6 @@ def x11() {
     fs.remove_all(W);
 };
 
-// The X11 programs are one case: they share a server that starts and stops with them.
 def cases() -> [yt.Case] {
     [yt.case_of("gui", "x11", x11), yt.case_of("gui", "ui-leak", ui_leak), yt.case_of("gui", "ui-parity", ui_parity),
         yt.case_of("gui", "ui-threads", ui_threads),

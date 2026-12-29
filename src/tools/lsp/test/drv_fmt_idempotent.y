@@ -1,9 +1,9 @@
 // fmt.y -- idempotence over every file given in argv.
 //
-// format(format(x)) must equal format(x) byte for byte (LSP.md R3.5). The file
-// list comes from the lsp suite (src/tools/ytest/su_lsp.y), because std has no recursive directory walk.
+// format(format(x)) must equal format(x) byte for byte. The file
+// list comes from the lsp suite (src/tools/ytest/su_lsp.y).
 //
-// A buffer that does not lex is refused rather than formatted (R3.4), and a
+// A buffer that does not lex is refused rather than formatted, and a
 // refusal is not a failure: a file with a deliberately unterminated literal is
 // one ycc itself cannot read.
 

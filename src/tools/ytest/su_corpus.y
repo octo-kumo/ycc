@@ -6,7 +6,7 @@
 // audit: the adversarial edge cases in test/y/audit; parity, except the few
 //   both copies must reject (REJECT, each with its reason).
 // ycc-units: each test/y/ycc/test_*.y, compiled by the reference and run under
-//   a 1.5 GB cap, must exit 0; the skiplist says why the others cannot.
+//   a 1.5 GB cap, must exit 0.
 // native-examples: the examples built by ./ycc print what the reference's build
 //   prints.
 import fs;
@@ -60,21 +60,7 @@ def audit() -> [yt.Case] {
     cs
 };
 
-// fixture -> why it cannot pass on the reference compiler
-def unit_skip(name: str) -> str {
-    if (name == "test_vm.y") {
-        "legacy snapshot: drives the old tree-walking vm.y fixture, whose null and scope_*/map_* builtins no longer exist"
-    } else if (name == "test_partial.y") {
-        "debug fixture: imports partial.y, a truncated WIP snapshot that ends inside parse_postfix"
-    } else { "" }
-};
-
 def unit(name: str, f: str) {
-    let why = unit_skip(name);
-    if (why != "") {
-        yt.skip(name, why);
-        return;
-    };
     // the heaviest (test_all_imports.y, every std module) needs ~0.6 GB; a
     // quadratic copy once took it to tens of GB, which the cap turns into a
     // failure rather than a machine pushed into swap
@@ -92,7 +78,7 @@ def unit(name: str, f: str) {
     if (o.code == 0) {
         yt.pass(name);
     } else if (o.timed_out) {
-        yt.fail(name, "hung (" + (20 * yt.SCALE) as str + "s timeout) -- re-examine, do not skiplist");
+        yt.fail(name, "hung (" + (20 * yt.SCALE) as str + "s timeout)");
     } else if (o.out.contains("out of memory")) {
         yt.fail(name, "out of memory under the cap -- a memory regression, do not raise the cap blindly");
     } else {

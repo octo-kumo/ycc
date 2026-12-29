@@ -1,4 +1,4 @@
-// src/web/test/browser.test.mjs — the browser host checks W5 asks for.
+// End-to-end checks for the emitted browser host.
 //
 // Run: node src/web/test/browser.test.mjs
 //
@@ -18,8 +18,27 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
 const FIXTURES = path.join(HERE, 'fixtures');
-const CHROME = process.env.WEB_BROWSER ||
-  path.join(process.env.HOME || '', '.cache/ms-playwright/chromium-1248/chrome-linux64/chrome');
+function chromium() {
+  if (process.env.WEB_BROWSER) return process.env.WEB_BROWSER;
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    for (const name of ['chromium', 'chromium-browser', 'google-chrome']) {
+      const file = path.join(dir, name);
+      if (fs.existsSync(file)) return file;
+    }
+  }
+  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), '.cache/ms-playwright');
+  if (!fs.existsSync(cache)) return '';
+  for (const entry of fs.readdirSync(cache).sort().reverse()) {
+    if (!entry.startsWith('chromium')) continue;
+    for (const rel of ['chrome-headless-shell-linux64/chrome-headless-shell', 'chrome-linux64/chrome', 'chrome-linux/chrome']) {
+      const file = path.join(cache, entry, rel);
+      if (fs.existsSync(file)) return file;
+    }
+  }
+  return '';
+}
+
+const CHROME = chromium();
 
 const results = [];
 function check(name, condition, detail) {
@@ -72,32 +91,10 @@ function buildModule(fixture, out) {
   });
 }
 
-function makeSite(site, modules, optional = {}) {
+function makeSite(site, modules) {
   fs.mkdirSync(site, { recursive: true });
   buildBaseSite(site);
   for (const [name, fixture] of Object.entries(modules)) buildModule(fixture, path.join(site, name));
-  // A fixture whose half of the compiler may not be in this std pack yet is
-  // {}: name -> {fixture, probe}.  The probe is a literal only that half's
-  // unit contains ("gui.open" for W6's gui.web.y, "web.platform" for W8's
-  // std/web), so the checks still run on a compiler that lacks it.
-  const why = [];
-  for (const [name, spec] of Object.entries(optional)) {
-    const fixture = typeof spec === 'string' ? spec : spec.fixture;
-    const probe = typeof spec === 'string' ? 'gui.open' : (spec.probe || '');
-    const out = path.join(site, name);
-    try {
-      buildModule(fixture, out);
-      const bytes = fs.readFileSync(out);
-      if (probe !== '' && !bytes.includes(Buffer.from(probe))) {
-        fs.rmSync(out, { force: true });
-        why.push(fixture + ': the compiler has no ' + probe + ' in its std pack yet');
-      }
-    } catch (e) {
-      const err = (e && e.stderr ? String(e.stderr) : '') || (e && e.message ? e.message : String(e));
-      why.push(fixture + ': ' + err.trim().split('\n').slice(0, 2).join(' '));
-    }
-  }
-  return why.join('; ');
 }
 
 function serve(site) {
@@ -162,86 +159,6 @@ class Cdp {
 
   async state() {
     return this.eval('JSON.parse(JSON.stringify({title:document.title,state:document.documentElement.dataset.yweb||"",status:document.getElementById("status-line")?.textContent||"",err:document.getElementById("feature-error")?.textContent||"",pre:document.getElementById("ytest")?.textContent||"",panel:document.getElementById("console-out")?.textContent||"",banner:document.getElementById("banner")?.textContent||""}))');
-  }
-
-  // The canvas's own bytes: the w110 checksum is computed exactly like gui's
-  // checksum_of (FNV-1a over 0xRRGGBB, ignoring alpha), plus corner pixels and
-  // the CSS scale.
-  async canvasInfo() {
-    return this.eval('(function(){' +
-      'var c=document.getElementById("ycanvas");' +
-      'var ctx=c.getContext("2d");' +
-      'var d=ctx.getImageData(0,0,c.width,c.height).data;' +
-      'var h=2166136261; var alpha=255;' +
-      'for (var i=0;i<d.length;i+=4){' +
-      '  var v=(d[i]<<16)|(d[i+1]<<8)|d[i+2];' +
-      '  h=Math.imul((h^v)>>>0,16777619)>>>0;' +
-      '  if(d[i+3]<alpha) alpha=d[i+3];' +
-      '}' +
-      'var px=function(x,y){var o=(y*c.width+x)*4;return [d[o],d[o+1],d[o+2],d[o+3]];};' +
-      'var r=c.getBoundingClientRect();' +
-      'var s=document.getElementById("stage");' +
-      'return {w:c.width,h:c.height,cssW:r.width,cssH:r.height,' +
-      '  stageW:s?s.clientWidth:0,stageH:s?s.clientHeight:0,' +
-      '  rendering:getComputedStyle(c).imageRendering,checksum:h,alpha:alpha,' +
-      '  p00:px(0,0),pr:px(c.width-1,0),pb:px(0,c.height-1),pbr:px(c.width-1,c.height-1)};' +
-      '})()');
-  }
-
-  // The w111 script: the same keys, clicks, wheel and close that ytest gui
-  // plays against Xvfb, dispatched as real DOM events on the canvas.  The
-  // prevent-list probes come after pagehide, so their events queue behind
-  // EV_CLOSE and cannot disturb the echoed sequence.
-  async dispatchInput() {
-    return this.eval('(function(){' +
-      'var c=document.getElementById("ycanvas");' +
-      'c.style.border="0";' +
-      'var r=c.getBoundingClientRect();' +
-      'function key(code,k,opt){' +
-      '  opt=opt||{};' +
-      '  var o={code:code,key:k,shiftKey:!!opt.shiftKey,ctrlKey:!!opt.ctrlKey,' +
-      '    altKey:!!opt.altKey,metaKey:!!opt.metaKey,bubbles:true,cancelable:true};' +
-      '  var ok=c.dispatchEvent(new KeyboardEvent("keydown",o));' +
-      '  c.dispatchEvent(new KeyboardEvent("keyup",o));' +
-      '  return ok;' +
-      '}' +
-      'function at(x,y){var rr=c.getBoundingClientRect();' +
-      '  return {clientX:Math.ceil(rr.left)+x,clientY:Math.ceil(rr.top)+y};}' +
-      'function ptr(type,button,buttons,x=40,y=50){' +
-      '  var p=at(x,y);' +
-      '  return c.dispatchEvent(new PointerEvent(type,{pointerId:1,pointerType:"mouse",' +
-      '    isPrimary:true,button:button,buttons:buttons,clientX:p.clientX,clientY:p.clientY,' +
-      '    bubbles:true,cancelable:true}));' +
-      '}' +
-      'function wheel(dy){' +
-      '  var p=at(40,50);' +
-      '  return c.dispatchEvent(new WheelEvent("wheel",{deltaY:dy,deltaMode:0,' +
-      '    clientX:p.clientX,clientY:p.clientY,bubbles:true,cancelable:true}));' +
-      '}' +
-      'var res={};' +
-      'res.plainA=key("KeyA","a");' +
-      'key("ShiftLeft","Shift",{shiftKey:true});' +
-      'key("KeyB","B",{shiftKey:true});' +
-      'key("ControlLeft","Control",{ctrlKey:true});' +
-      'res.ctrlC=key("KeyC","c",{ctrlKey:true});' +
-      'res.arrow=key("ArrowLeft","ArrowLeft");' +
-      'key("Enter","Enter");' +
-      'key("Escape","Escape");' +
-      'res.backspace=key("Backspace","Backspace");' +
-      'ptr("pointerdown",0,1); ptr("pointerup",0,0);' +
-      'ptr("pointerdown",2,2); ptr("pointermove",-1,2,60,70); ptr("pointerup",2,0,60,70);' +
-      'wheel(-100); wheel(100);' +
-      'c.dispatchEvent(new KeyboardEvent("keydown",{code:"F2",key:"F2"}));' +
-      'c.dispatchEvent(new KeyboardEvent("keydown",{code:"F2",key:"F2",repeat:true}));' +
-      'c.dispatchEvent(new KeyboardEvent("keyup",{code:"F2",key:"F2"}));' +
-      'var cm=new MouseEvent("contextmenu",{bubbles:true,cancelable:true});' +
-      'res.contextMenu=c.dispatchEvent(cm);' +
-      'window.dispatchEvent(new Event("pagehide"));' +
-      'res.space=key("Space"," ");' +
-      'res.tab=key("Tab","Tab");' +
-      'res.f1=key("F1","F1");' +
-      'return res;' +
-      '})()');
   }
 
   // A navigation tears down the execution context; evaluating during that
@@ -435,10 +352,11 @@ async function runFirefox(site, base, writeScenario) {
 }
 
 async function main() {
-  if (!fs.existsSync(CHROME)) {
-    console.log('skip: no browser at ' + CHROME + ' (set WEB_BROWSER)');
+  if (!CHROME) {
+    console.log('skip: no browser found (set WEB_BROWSER to a Chromium executable)');
     return 0;
   }
+  if (!fs.existsSync(CHROME)) throw new Error('WEB_BROWSER does not exist: ' + CHROME);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yweb-browser-'));
   const site = path.join(tmp, 'site');
   const profile = path.join(tmp, 'profile');
@@ -447,13 +365,10 @@ async function main() {
     'persist.wasm': 'w101_persist.y',
     'hidden.wasm': 'w103_pause_hidden.y',
     'app.wasm': 'w104_app.y',
-  }, {});
-  // W8's std/web is its own half of the compiler, skipped on its own too.
-  const webWhy = makeSite(site, {}, {
-    'web.wasm': { fixture: 'w113_fetch.y', probe: 'web.platform' },
+    'web.wasm': 'w113_fetch.y',
+    'audio.wasm': 'w112_audio.y',
   });
   fs.writeFileSync(path.join(site, 'w113_data.txt'), 'web fetch in a page' + String.fromCharCode(10));
-  buildModule('w112_audio.y', path.join(site, 'audio.wasm'));
   fs.writeFileSync(path.join(site, 'files.bin'), makeFilesBin([
     { path: 'hello.txt', data: 'hello app' + String.fromCharCode(10) },
   ]));
@@ -578,9 +493,7 @@ async function main() {
     check('the feature check names the tail-call requirement',
       feature && feature.includes('lacks WebAssembly tail calls'), JSON.stringify(feature));
 
-    // 8. w110_canvas, w111_input and w112_resize tested the retired std.gui module.
-
-    // 11. w112_audio: the AudioContext, the worklet's consumed-frame
+    // 8. w112_audio: the AudioContext, the worklet's consumed-frame
     // reports, non-silent samples, the gesture hook and muting
     // (W7/S12).  The launcher passes --autoplay-policy=no-user-gesture-required,
     // so the context may start running before any input; the synthetic
@@ -604,27 +517,21 @@ async function main() {
     const muted = await cdp.eval('__ywebAudio().muted');
     check('w112_audio: the page can mute the gain', muted === true, JSON.stringify(muted));
 
-    // 12. w113_fetch: std/web in the page (W8/S10).  The query string, eval,
-    // a sibling file's fetch, a 404 and window.open (the launcher disables
-    // popup blocking, so the program's own tab really opens).
-    if (webWhy) {
-      console.log('skip web: ' + webWhy);
-    } else {
-      writeScenario('web.wasm', 'web test');
-      await cdp.navigate(base + '?ytest=1&tag=tag-value');
-      s = await cdp.waitDone(30000);
-      done = decodeOut(s);
-      const wout = done ? done.out : '';
-      check('w113_fetch: fetch of a sibling file crosses the page',
-        done && done.status === 0 && /^platform browser$/m.test(wout)
-          && /^fetch web fetch in a page$/m.test(wout) && /^fetchlen 20$/m.test(wout)
-          && /^missing none$/m.test(wout),
-        JSON.stringify({ done: done && done.status, out: wout.slice(0, 300) }));
-      check('w113_fetch: param, eval and open_url',
-        done && done.status === 0 && /^param tag-value$/m.test(wout) && /^eval 42$/m.test(wout)
-          && /^open true$/m.test(wout) && /^done$/m.test(wout),
-        JSON.stringify(done && done.out));
-    }
+    // 9. Query strings, eval, local fetch, a 404 and window.open.
+    writeScenario('web.wasm', 'web test');
+    await cdp.navigate(base + '?ytest=1&tag=tag-value');
+    s = await cdp.waitDone(30000);
+    done = decodeOut(s);
+    const wout = done ? done.out : '';
+    check('w113_fetch: fetch of a sibling file crosses the page',
+      done && done.status === 0 && /^platform browser$/m.test(wout)
+        && /^fetch web fetch in a page$/m.test(wout) && /^fetchlen 20$/m.test(wout)
+        && /^missing none$/m.test(wout),
+      JSON.stringify({ done: done && done.status, out: wout.slice(0, 300) }));
+    check('w113_fetch: param, eval and open_url',
+      done && done.status === 0 && /^param tag-value$/m.test(wout) && /^eval 42$/m.test(wout)
+        && /^open true$/m.test(wout) && /^done$/m.test(wout),
+      JSON.stringify(done && done.out));
 
     try {
       await runFirefox(site, base, writeScenario);

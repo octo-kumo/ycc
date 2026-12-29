@@ -292,8 +292,9 @@ def compiler_size() {
 
 def cases() -> [yt.Case] {
     TS = yc.ROOT + "/test/treeshake";
-    [yt.case_of("treeshake", "cycc", () => one(yc.CYCC)), yt.case_of("treeshake", "ref", () => one(yc.YREF)),
-        yt.case_of("treeshake", "compiler", () => compiler_size())]
+    let cs = yc.CHECKERS.map(cc => yt.case_of("treeshake", yc.rel(cc), () => one(cc)));
+    cs += yt.case_of("treeshake", "compiler", compiler_size);
+    cs
 };
 
 export { cases };

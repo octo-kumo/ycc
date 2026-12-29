@@ -11,7 +11,7 @@
 
 ## Modules and builds
 
-For compiler maintainers, `make release-check` requires Linux x86-64, GCC, libgc, Git, GNU make, Python 3, Node 22 and npm. It checks the pending tree in isolation. `make bootstrap-check` compares the generated C and source manifest; `make bootstrap-update` refreshes them. `RELEASE_FULL=1` adds the Linux/PE port audit without replacing the working checkout's comparison compiler.
+For compiler maintainers, `make release-check` requires Linux x86-64, GCC, libgc, Git, GNU make, tar, unzip, Node 22 and npm. It checks the pending tree in isolation. `make bootstrap-check` compares the generated C and source manifest; `make bootstrap-update` refreshes them. `RELEASE_FULL=1` adds the Linux/PE port audit without replacing the working checkout's comparison compiler.
 
 - Each import/export occupies its own line. Prefer `import util;` for sibling util.y with qualified `util.f`, `util.T`. Lookup checks package, sibling, project source roots, std. `import std.math as m;` bypasses local files. `import { gcd as common, isqrt } from std.math;` binds only selections.
 - `import { Point } from "./geo.y";` selects by relative path. `import geo from "./geo.y";` shares the file namespace and can collide. Modules initialize once before use. `export { Point, origin };` limits visibility, lists combine, default all. `embed HELP from "help.txt";` embeds a file as a str constant.

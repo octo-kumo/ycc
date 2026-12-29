@@ -1,8 +1,8 @@
 // std/algo.y against an independent reference: every function runs on inputs
-// from a fixed generator, and the expected output was computed by a separate
-// implementation in Python (math, bisect, itertools, heapq and plain dynamic
-// programming), not by this code. The generator is a 31-bit LCG so both sides
-// draw the same numbers.
+// from a fixed generator, and the expected output was computed by
+// test/data/algo/ref.y (independent number theory, search, enumeration, heap
+// sorting and plain dynamic programming), not by this code. The generator is a
+// 31-bit LCG so both sides draw the same numbers.
 import algo;
 import math;
 import collections;

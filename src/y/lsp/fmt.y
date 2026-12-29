@@ -130,11 +130,11 @@ def space_before_full(src: str, prev: Span, was_unary: bool, cur: Span, in_brack
         }
         return true;
     }
-    // Spacing can change the value of a block: `json{...}` and `json[...]`
-    // are literals, while `json [i]` indexes a variable and `json {` can
-    // end a condition immediately before its block.
-    if ((cc == "[" || cc == "{") && prev.kind == scan.K_ident && txt(src, prev) == "json") {
-        return !tight;
+    // `set{`, `json{` and `json[` are literal openers only when adjacent.
+    // A spaced identifier can end a condition before its block instead.
+    if ((cc == "[" || cc == "{") && prev.kind == scan.K_ident) {
+        let name = txt(src, prev);
+        if (name == "json" || (cc == "{" && name == "set")) { return !tight; }
     }
     if (cc == "(" || cc == "[") {
         // A space unless the previous token could end a value: `len(x)` and

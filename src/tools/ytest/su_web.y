@@ -244,45 +244,8 @@ def failure_case() {
     fs.remove_all(dir);
 };
 
-// The pack's entries as parallel name/data lists (pack_put's "len:text"
-// stream after the version line). Used by pack-same below.
-type PackView = { names: [str], data: [str] };
-
-def pack_view(path: str) -> PackView {
-    let t = yt.read(path);
-    let p = index_of(t, "\n") + 1;
-    // the count is itself a pack_put field: "len:digits"
-    let a = p;
-    while (p < len(t) && t[p] != 58) { p++; };
-    let cl = (t[a:p] to long);
-    p++;
-    let n = (t[p:p + (if (cl == none) { 0 } else { cl! })] to long);
-    p += (if (cl == none) { 0 } else { cl! });
-    let names: [str] = [];
-    let data: [str] = [];
-    let i = 0;
-    while (i < (if (n == none) { 0 } else { n! })) {
-        a = p;
-        while (p < len(t) && t[p] != 58) { p++; };
-        let nl = (t[a:p] to long);
-        p++;
-        let name = t[p:p + (if (nl == none) { 0 } else { nl! })];
-        p += (if (nl == none) { 0 } else { nl! });
-        a = p;
-        while (p < len(t) && t[p] != 58) { p++; };
-        let dl = (t[a:p] to long);
-        p++;
-        let d = t[p:p + (if (dl == none) { 0 } else { dl! })];
-        p += (if (dl == none) { 0 } else { dl! });
-        names += name;
-        data += d;
-        i++;
-    };
-    { names: names, data: data }
-};
-
-// W3's pack gate: the web target adds arch.web and the two host stubs in the
-// Linux prelude, and nothing else in the pack may move.
+// Both builds consume the same sources. Compare the complete pack including
+// framing, order, compressed units, runtime blocks and browser assets.
 def pack_same_case() {
     init();
     let d = yt.tmp_dir("packsame");
@@ -299,38 +262,10 @@ def pack_same_case() {
     let ok = ra.code == 0 && rb.code == 0;
     let why = "new=" + ra.code as str + " old=" + rb.code as str + " " + yt.clip(ra.out + rb.out, 200);
     if (ok) {
-        let np = pack_view(d + "/new.pack");
-        let op = pack_view(d + "/old.pack");
-        let changed: [str] = [];
-        let oi = 0;
-        while (oi < len(op.names)) {
-            let nm = op.names[oi];
-            let at = -1;
-            let k = 0;
-            while (k < len(np.names) && at < 0) {
-                if (np.names[k] == nm) { at = k; };
-                k++;
-            };
-            if (at < 0 || np.data[at] != op.data[oi]) { changed += nm; };
-            oi++;
-        };
-        let extra = "";
-        let unknown = "";
-        foreach (nm in np.names) {
-            if (!(nm in op.names)) {
-                extra += " " + nm;
-                unknown += " " + nm;
-            };
-        };
-        // Both packs are built from the current prelude, so the two host
-        // stubs are in both; what this pins is that a newer pack adds only
-        // the known entries and moves no other one -- gui itself, in
-        // particular, stays byte for byte (it is in changed[] if it moved).
-        ok = changed.length == 0 && unknown == "";
-        why = "changed=" + join(changed, ",") + " extra=" + extra + " unknown=" + unknown
-            + " (want none changed and no addition beyond arch.web, gui@web, web)";
+        ok = yt.size(d + "/new.pack") > 0 && yt.same_file(d + "/new.pack", d + "/old.pack");
+        why = "C seed and native compiler produced different std packs";
     };
-    yt.check("pack-same: no old entry changed; the pack adds arch.web, gui@web and web", ok, why);
+    yt.check("pack-same: C seed and native std packs agree byte for byte", ok, why);
     fs.remove_all(d);
 };
 

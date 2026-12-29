@@ -17,7 +17,6 @@ else
         done | tar -cf - --null --no-recursion -T - | tar -xf - -C "$src"
 fi
 [[ ! -e $src/refs ]] || { echo 'release-check: refs/ must not be in the source archive' >&2; exit 1; }
-python3 "$src/tools/bootstrap/update.py" --check
 
 # All artifacts, including the compiler embedded in the browser script, must
 # use the same patch version. Only the publishing job creates the tag.
@@ -46,9 +45,10 @@ jobs=${YJOBS:-2}
     mkdir dist
     # One make invocation: ycc is phony, and the book and browser package
     # must use the same verified compiler. Check grammar before lsp-ext writes it.
-    make -j1 BOOT=./cycc YTEST_BOOT=./ynew YCC_VERSION="$tag" JOBS="$jobs" \
+    make -j1 BOOT=./cycc YCC_VERSION="$tag" JOBS="$jobs" \
         WEB_OUT=dist VSIX_OUT=dist/y-lang.vsix bootstrap-parity bootstrap-check \
-        lsp-grammar-check ytest test-fast semantic-oracle ycc-aarch64 book-check book-web lsp-vsix
+        c-bootstrap-test lsp-grammar-check ytest test-fast cli-streams semantic-oracle \
+        ycc-aarch64 compiler-docs-check book-check book-web lsp-vsix
     ./ytest -j "$jobs" pkg
     [[ $(./ycc --version) == "ycc $tag" ]] || { echo 'release-check: wrong native compiler version' >&2; exit 1; }
     cp ycc ycc-aarch64 dist/
@@ -56,12 +56,11 @@ jobs=${YJOBS:-2}
     ./ycc --std-pack "$work/windows.pack"
     cat "$work/windows.pack" >> dist/ycc.exe
     YCC="$src/dist/ycc" ./ytest lsp-e2e
-    python3 -m zipfile -e dist/y-lang.vsix "$work/vsix"
+    unzip -q dist/y-lang.vsix -d "$work/vsix"
     node src/tools/lsp/test/activation-check.js "$work/vsix/extension" dist/ycc
     (cd dist && sha256sum ycc ycc-aarch64 ycc.exe ycc.wasm ycc-web.js y-lang.vsix > SHA256SUMS)
     touch docs/build/site/.nojekyll
     if [[ ${RELEASE_FULL:-0} == 1 ]]; then
-        mkdir refs
         make rebless-full YCC_VERSION="$tag" JOBS="$jobs" REBLESS_FULL_TIMEOUT="${REBLESS_FULL_TIMEOUT:-2400}"
         cmp refs/ycc.ref dist/ycc
     fi

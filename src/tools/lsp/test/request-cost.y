@@ -1,28 +1,5 @@
-// request-cost.y -- what one M4 request costs, measured per phase, on the
-// largest files in the tree.
-//
-//   ./ycc src/tools/lsp/test/request-cost.y -o /tmp/rc && /tmp/rc
-//
-// It exists because "the server must not block" (R1.1, R6.4) is a claim about
-// TIME, and the number behind it was 5.5 SECONDS -- which is not a slow feature,
-// it is a frozen editor. Every request re-derives the whole index from scratch,
-// because the protocol gives no notice that only a few lines changed, so the cost
-// is paid per keystroke. The phase split is the point: `scan` is the tolerant
-// tokeniser and `index` is scope.index_src, and only the second one was ever a
-// problem.
-//
-// Measured on this machine, whole-file, both phases plus visible():
-//
-//   file       size    scan      index      classify           heap
-//   tags.y       8 KB    0 ms     0 ms /   0.4 MB
-//   lint.y      42 KB    1 ms     2 ms /   3.2 MB
-//   types.y    191 KB    5 ms     7 ms /  12.7 MB
-//   native.y   497 KB   13 ms    20 ms /  31.8 MB     <- the largest file here
-//
-// Before the `to_lsp` fix (LSP.md 11.2, item 2) the `index` column read 0, 65,
-// 973 and 5,499 ms, and the heap column 0.5, 43, 584 and 2,541 MB. So the fix is
-// worth 275x on the largest file -- not because 20 ms is fast, but because 5.5 s
-// is the difference between a feature and a hang.
+// Measure cold scan, scope indexing and lookup over compiler sources.
+// ./ycc run src/tools/lsp/test/request-cost.y
 import io;
 import scan from "../../../y/lsp/scan.y";
 import scope from "../../../y/lsp/scope.y";

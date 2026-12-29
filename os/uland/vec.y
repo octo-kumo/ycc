@@ -1,4 +1,4 @@
-// vec -- a small vector-image renderer: the `YVG2` files os/tools/genwall.py writes.
+// vec -- a small vector-image renderer: the `YVG2` files os/tools/genwall.y writes.
 //
 // An image is a stack of layers painted in order, each a flat colour filled through a set of
 // closed outlines made of cubic Beziers (a hole is an outline wound the other way: the fill rule

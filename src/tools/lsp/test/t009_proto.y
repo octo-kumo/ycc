@@ -1,4 +1,4 @@
-// t009_proto.y -- the JSON-RPC layer, driven as strings (LSP.md §4, M1).
+// t009_proto.y -- the JSON-RPC layer, driven as strings.
 //
 // handle_one is a plain string function, so the whole protocol can be exercised
 // with no process, no pipe and no fork. What is NOT tested here is whether the
@@ -114,18 +114,8 @@ println("openClose = " + bfield(field(tcaps, "textDocumentSync"), "openClose") a
 // not a log line, it is a file with no diagnostics on it.
 println("documentFormattingProvider = " + bfield(tcaps, "documentFormattingProvider") as str);
 
-// The advertised set, checked as an EXACT list rather than a deny-list. A
-// deny-list says nothing about a capability nobody thought to forbid -- which is
-// how `diagnosticProvider` shipped: it was not on the list of things the server
-// did not implement, so the test passed while the editor pulled, got -32601 and
-// showed no diagnostics at all (LSP.md 7.0).
-// Count plus membership, because Y has no array sort and building a sorted copy
-// by hand here would be noise: six members, and each of the six expected.
-// The count is the assertion that matters -- it is what catches a capability
-// being advertised without a handler, which is the mistake LSP.md keeps calling
-// out (a client changes what it offers the user because of a flag). M4 added
-// definitionProvider, hoverProvider and completionProvider; each is answered in
-// serve.do_* and pinned by t013_m4.
+// Check both membership and count. An unhandled capability can change client
+// behavior: advertising pull diagnostics makes clients ignore our pushes.
 let want: [str] = ["documentFormattingProvider", "documentSymbolProvider",
                    "textDocumentSync", "definitionProvider", "hoverProvider", "completionProvider",
                    "signatureHelpProvider", "referencesProvider", "documentHighlightProvider",

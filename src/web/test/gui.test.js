@@ -3,9 +3,8 @@
 //
 // Run: node --disable-wasm-trap-handler --test src/web/test/gui.test.js
 //
-// The tests call HOST_SYM/HOST_CALL exactly as std/gui.web.y does, from a
-// hand-built ABI-1 module, so the argument order and the event layout are the
-// same ones the overlay sees.
+// A hand-built ABI-1 module exercises HOST_SYM/HOST_CALL, including
+// argument order and event layout, independently of a client library.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

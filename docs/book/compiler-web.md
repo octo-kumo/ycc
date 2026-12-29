@@ -69,4 +69,4 @@ A checked-out handbook can be newer than a cached release. Test a matching local
 
 ## Verify a lowering change
 
-A useful differential test keeps the source and inputs fixed and compares native and web observations. Avoid platform-dependent values such as paths, clocks and host names. Test both outcomes of a comparison, values near integer boundaries and a call that must return into the middle of a function. After changing `wasm_lower.y`, run `tools/web-fuzz.py`: it compares registers and memory as well as visible output.
+A useful differential test keeps the source and inputs fixed and compares native and web observations. Avoid platform-dependent values such as paths, clocks and host names. Test both outcomes of a comparison, values near integer boundaries and a call that must return into the middle of a function. After changing `wasm_lower.y`, run `make web-fuzz`: it compares registers and memory as well as visible output.

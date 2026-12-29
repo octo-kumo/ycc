@@ -1,4 +1,4 @@
-// lsp_e2e.y -- `ytest lsp-e2e`: the language server as a PROCESS (LSP.md §4.2).
+// lsp_e2e.y -- `ytest lsp-e2e`: the language server as a process.
 //
 // Exercise framing, process isolation and the document cache through the same
 // entry point that the extension starts. Optional Node tests cover the client.

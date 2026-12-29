@@ -1,5 +1,4 @@
-// t016_types.y -- the checker's TYPES in the server (LSP.md §6 R4.1, R6.1; §9.2
-// A1, A2, A5).
+// t016_types.y -- the checker's types in the server.
 //
 // t013_m4 pins the hover's SHAPE and t015_xref pins cross-file navigation. This
 // pins WHAT the hover says now: the type the checker computed, read out of the

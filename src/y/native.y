@@ -1938,7 +1938,7 @@ def is_intrinsic_name(n: str) -> bool {
 };
 
 // The same list, for a caller that needs to enumerate it rather than test one
-// name (the language server's completion list -- see LSP.md R5.3). Returns the
+// name (the language server's completion list). Returns the
 // live array, so a caller must not modify it.
 def intrinsic_names() -> [str] {
     INTRINSICS
@@ -8825,7 +8825,7 @@ def std_variant_name(name: str, target: str) -> str {
     out
 };
 
-// The unit a variant entry stands for: "gui@web" -> "gui".
+// Strip the @target suffix from a pack entry to get its unit name.
 def std_base_name(name: str) -> str {
     let at = index_of(name, "@");
     if (at < 0) { name } else { name[:at] }
@@ -8838,7 +8838,7 @@ def std_lib_src(name: str) -> str {
         let t = (match (fs.read_text(path)) { { value: v } => some(v), { error: _ } => none });
         if (!(t == none)) {
             let text = std_text(unwrap(t));
-            // A std unit's target overlay (gui -> gui.web.y) is merged here:
+            // Merge the std unit's target overlay here:
             // a std unit compiled from disk has no splicer in the way.
             let ovp = tov.tov_path(path, res_target);
             if (ovp != "") {
@@ -8942,8 +8942,8 @@ def std_unit_names() -> [str] {
 def std_units(names: [str], pack: str, shelf: UnitShelf?) -> [Unit] {
     let out: [Unit] = [];
     if (len(pack) > 0) {
-        // S14: the target's variant (gui@web) comes first; a pack without it
-        // still has the base unit, which is what an older compiler carries.
+        // Prefer the target's variant; fall back to the base unit when the
+        // pack has no matching variant.
         let want: [str] = [];
         names.foreach((el) => {
             let nm: str = el;

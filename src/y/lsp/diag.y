@@ -233,7 +233,7 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long, cache:
     // The buffer is scanned and its imports resolved BEFORE the compiler sees
     // it. Repair comes first: tokenize calls exit(1) on an unterminated string
     // or block comment, which in a server is fatal on the first `"` a user
-    // types (LSP.md R1.10). The repair is a copy; the editor's buffer is
+    // types. The repair is a copy; the editor's buffer is
     // untouched.
     let rp = scan.repair(text);
     let src = rp.text;
@@ -368,7 +368,7 @@ def diagnose_cached(text: str, dir: str, path: str, pack: str, wlevel: long, cac
     [{ msg: msg, line: 1, col: 1, kind: SEV_ERROR, file: path, code: "Y108" }]
 };
 
-// ── cross-file navigation (LSP.md 11.4) ──────────────────────────────────
+// ── cross-file navigation ───────────────────────────────────────────────
 //
 // The top-level declarations of the SPLICED program, resolved to a file and a
 // line in THAT file.

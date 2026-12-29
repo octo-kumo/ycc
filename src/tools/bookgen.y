@@ -16,8 +16,8 @@
 //   - optional --engine FILE                    (Include a matching ycc-web.js)
 //   - optional --previews DIR                   (Embed window and drawing previews)
 //
-// Compile with:
-//   ./ycc --gc=auto -o _check/bookgen src/tools/bookgen.y
+// Run from the checkout root:
+//   ./ycc run src/tools/bookgen.y -- --extract-examples DIR
 
 import book_api;
 import std.fs;

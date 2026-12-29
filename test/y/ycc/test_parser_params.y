@@ -3,15 +3,6 @@ import parser from "../../../src/y/parser.y";
 import ren from "../../../src/y/rename.y";
 import tags from "../../../src/y/tags.y";
 
-let src = "def f(a: long) { a };";
-println("tokenizing...");
-let toks = lexer.tokenize(src);
-println("tokens = " + len(toks) as str);
-println("parsing...");
-let ast = parser.parse_program(toks);
-println("parsed, kind = " + ast.k);
-println("stmts = " + len(ast.stmts) as str);
-
 // Parsing leaves omitted parameters for inference after name resolution.
 def first_func(src: str) -> Func {
     let a = ren.rename_program(parser.parse_program(lexer.tokenize(src)));

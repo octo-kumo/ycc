@@ -324,7 +324,9 @@ def own_fuzz() -> void {
 }
 
 def cases() -> [yt.Case] {
-    [yt.case_of("lifetime", "poison", () => poison(yc.YCC)), yt.case_excl("lifetime", "fuzz --own", own_fuzz), yt.case_of("lifetime", "native", () => one(yc.YREF)), yt.case_of("lifetime", "cycc", () => one(yc.CYCC))]
+    let cs = [yt.case_of("lifetime", "poison", () => poison(yc.YCC)), yt.case_excl("lifetime", "fuzz --own", own_fuzz)];
+    for cc in yc.CHECKERS { cs += yt.case_of("lifetime", yc.rel(cc), () => one(cc)); }
+    cs
 };
 
 export { cases };

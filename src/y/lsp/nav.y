@@ -1,23 +1,5 @@
-// nav.y -- M4: the word under the cursor, and the declaration it names.
-//
-// Stage A, and deliberately so: everything here comes from spans and from
-// declarations the index actually found. Nothing is inferred, nothing is
-// guessed from a type, and a name that is not declared answers "not found"
-// rather than the nearest thing that looks like it. The alternative -- resolve_decl
-// through the compiler's own symbol tables -- is Stage B (LSP.md §9, C2) and
-// costs a compiler change; see LSP.md R5 for why the honest answer is worth
-// having first.
-//
-// What this CAN answer, all from index.y's declarations:
-//   - go to definition, for any name the file declares (locals, parameters,
-//     top-level and nested defs and lets, type aliases, imports)
-//   - hover, as the declaration's signature plus the comment above it
-//   - completion, as the names visible at the cursor plus the builtins
-//
-// What it cannot, and says so rather than guessing:
-//   - a name from ANOTHER file (an imported module's members), a std unit's
-//     members, or a string method after a `.`. Those need the program's real
-//     scope, which is Stage B.
+// The word under the cursor and its declaration in this file. Use the lexical
+// index for local navigation; serve.y adds compiler types and cross-file results.
 
 import scan from "./scan.y";
 import pos from "./pos.y";
@@ -223,7 +205,7 @@ def decl_at(byname: { str => [IdxDecl] }, name: str, line: long, ch: long, len2:
 }
 
 // The declaration of `name` ANYWHERE in the file, with no position to be in
-// scope of. For the target of a cross-file jump (LSP.md 11.4): the file is not
+// scope of. For the target of a cross-file jump: the file is not
 // open, so there is no cursor in it, and the renamer already decided WHICH
 // declaration of that name the reference means -- the answer arrived as a line
 // number, and this turns it into a name position.

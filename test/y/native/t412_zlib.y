@@ -1,9 +1,5 @@
-// std/zlib.y: the decoder against streams Python's zlib produced (every
-// strategy it has, raw deflate and gzip too), the checksums against known
-// values, the encoder's output round-tripping and never beating `stored`'s
-// size the wrong way, and corrupt streams answering none. The expected output
-// comes from t412_zlib.ref.py, which builds the same inputs independently and
-// checks with Python's own zlib that each corrupt stream is refused there too.
+// Decode streams from the system zlib, check corrupt inputs and known checksums,
+// and round-trip the encoder. test/data/zlib/ref.y computes the decoder results.
 import fs;
 import io;
 import zlib;

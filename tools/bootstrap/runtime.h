@@ -329,10 +329,6 @@ static Yv *cg_set(CgEnv *env,const char *name,Yv *v) {
     }
     fprintf(stderr,"bootstrap: assignment to undefined binding %s\n",name);exit(1);
 }
-typedef struct { CgEnv *env; const char *name; ylong *index; } CgRange;
-static void cg_range_sync(CgRange *range) {
-    *range->index = yv_l(cg_get(range->env, range->name));
-}
 typedef struct { Yv **value; ylong *index; } CgLocalRange;
 static void cg_local_range_sync(CgLocalRange *range) {
     *range->index = yv_l(*range->value);

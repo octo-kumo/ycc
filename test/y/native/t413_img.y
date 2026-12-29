@@ -1,6 +1,7 @@
 // std/img.y: every decoder against what ImageMagick decodes the same file to
-// (test/data/img/fixtures.bin, built by make.py), the encoders by decoding
-// their output again here and by ImageMagick, and hostile input answering none.
+// (test/data/img/fixtures.bin, built by test/data/img/make.y), the encoders by
+// decoding their output again here and by ImageMagick, and hostile input
+// answering none.
 import fs;
 import io;
 import img;

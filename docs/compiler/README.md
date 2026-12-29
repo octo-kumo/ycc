@@ -520,6 +520,8 @@ They are run by the `ycc-units` suite, so they stay honest while you read them.
 
 Before changing compiler behavior, read [`AGENTS.md`](../../AGENTS.md): it has
 the build/test loop, bootstrap rules and verification targets.
+See [regression probes](architecture-audit.md) for focused checks and
+[PORTING.md](../../PORTING.md) for the C seed generator and release gate.
 
 ## A note on generated code
 

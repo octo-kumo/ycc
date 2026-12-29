@@ -144,6 +144,9 @@ def body() {
             && !has_bytes(yt.bytes_of(D + "/bare"), "IGAMFBOY"),
         "the full file still holds the fixed magic");
     let tb = yt.bytes_of(D + "/bare");
+    yt.check("--ob: no ELF section headers",
+        len(tb) >= 64 && yt.le(tb, 40, 8) == 0 && yt.le(tb, 60, 2) == 0,
+        "a stripped image must have zero e_shoff and e_shnum");
     if (len(tb) > 16) {
         tb[len(tb) - 9] = (tb[len(tb) - 9] ^ 1) as byte;
         fs.write(D + "/bare.bad", tb, 493);

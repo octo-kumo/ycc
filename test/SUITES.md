@@ -1,20 +1,28 @@
 # Test suites
 
-What each `./ytest` suite pins. `make test` runs the 15 fast suites, `make
-test-slow` the 16 slow suites, `make test-all` all 31; the workflow and the
-suites run by hand are in `AGENTS.md` ("Tests").
+Run from the checkout root. `make fixture MATCH=json` filters native fixtures.
+`make dev SUITES="native ycc"` uses the current native compiler in every role;
+it does not compare the C seed. `make test`, `make test-slow` and `make test-all`
+run the fast group, slow group or both. `make test-fast` compares the seed
+with current native builds without creating or requiring `refs/`. Independent
+fixtures run once per distinct compiler path; explicit parity checks still run
+both sides. `./ytest list` lists current suites.
+`web-browser` runs separately. See [PORTING.md](../PORTING.md) for clean builds
+and the release gate.
 
-Run `python3 docs/compiler/audit-probes.py` after `make ynew` to check
-specialization lifetimes, cache invalidation, stack depth, optimizer safety,
-target sizes and tracked bootstrap files. Repeat `--probe` to select individual
-checks. The corpus comparison applies each fixture's `// memory-kb:` limit to
-both executables, just as the native suite does.
+## Focused checks
 
-Run `make harden-test` on Linux x86-64 with Python 3 and binutils. It checks
-the native hardening presets, project cache isolation, ELF and PE permissions,
-sealed and packed launchers, live mappings, overflow traps and threaded GC.
-GDB adds fault injection for canaries and closure checks. QEMU adds AArch64
-execution. Run `make pe-test pe-cycc` separately on the Windows guest.
+| Command | Coverage and extra dependencies |
+|---|---|
+| `make cli-streams` | Check stdout, stderr, JSON diagnostics and status separately. |
+| `make semantic-oracle` | Compare generated programs with a bigint model on native and web targets (Node 22). |
+| `make audit-probes` | [Compiler regression probes](../docs/compiler/architecture-audit.md); `PROBES="cache stack"` selects a subset. |
+| `make web-fuzz` | Compare native and WebAssembly register and memory results (Node 22). Pass `SEEDS="11 12"` to replay. |
+| `make c-bootstrap-test` | Compare generated C with native Y on the bootstrap subset; `make c-bootstrap-smoke` also uses the generated compiler. |
+| `make harden-test` | Native build modes, project isolation, mappings, overflow and threaded GC on Linux x86-64. Requires binutils; GDB and QEMU add checks. |
+| `make pe-test pe-cycc` | Run on the Windows guest, not Wine. See [target notes](../docs/TARGETS.md). |
+
+## Suite index
 
 | suite | what it pins |
 |---|---|
@@ -29,18 +37,36 @@ execution. Run `make pe-test pe-cycc` separately on the Windows guest.
 | debug, link, pkg | `-g` output; the std pack, `ycc build` and `vendor` over real projects, std interface and generic cache invalidation, warning replay |
 | pack | `ycc --pack`: a packed program runs like the plain one (stdout, exit, argv, environment); every method decodes; `cycc` and `ycc` pack ordinary programs byte-identically; each packs a compiler that compiles the same bytes from an empty directory (the seed can retain a compressed std pack); the refused flag combinations; the packed-size ratchet (`test/pack/sizes.txt`) |
 | stdin-eof, net | stdin/EOF; loopback HTTP/TCP, DNS and TLS |
-| gui | `std/ui` in the same X server (`test/ui/window.y`: typing, Enter, a click, a shortcut), its GPU and software pictures compared pixel by pixel (`test/ui/parity.y`, skipped without a GPU), 24,000 frames without a block left over (`test/ui/leak.y`), frames on the GPU while a thread allocates under `--gc=stress` (`test/ui/threads.y`) and `examples/ui` built for Linux x86-64 and AArch64, Windows and the web, without a collector except for the to-do list; behaviour is `native/t705_ui`. `std/gui` against an X server (`$GUI_DISPLAY`, else Xvfb, else weston + Xwayland started for the run): present is what the server holds; resize, typing, modifiers, right-button drag, wheel, repeat and WM_DELETE_WINDOW arrive as typed events (`test/gui/`, xdotool and python-xlib). The web hosts share the input trace. Headless: `native/t435`, `native/t970`; Win32: `test/pe/guiwin.y` (`pe-fixtures`) |
+| gui | `std.ui` window input, rendering parity, allocation and thread stress in `test/ui`, plus cross-target builds of `examples/ui`; set `GUI_DISPLAY` to reuse an X server |
+| aarch64 | Linux AArch64 fixtures, packed operation and compiler parity under `qemu-aarch64` |
 | lsp | the server's fixtures under both compilers, `ytest check-refs`, `ytest check-names`, formatter idempotence |
 | math | `test/math/ulp_table.txt` within 1 ulp, every answer in it correctly rounded (`ytest math-table`, against `mref.y`'s 320-bit references), the kernel tables the fit (`math-fit`), the assembly kernels what their generators write (`math-gen`), plus the threshold and repetition audits |
 | coverage | every diagnostic and manual section has a checked test (`test/COVERAGE.md`) |
 | obf | `--ob`: the one full level runs like the plain build; same seed is byte-identical, different seeds differ; the marker and fixed magic are absent from the file; a flipped image byte is refused; the key path is not plaintext; `--ob-map` is outside the binary; gdb cannot start a full build; threads and fork survive the lazy loader (t907/t908); the bytecode call bridge handles recursion and four stack arguments (t909); two calls in one expression drop their argument windows from the virtual stack (t911); setcc/movzbq stay in bytecode (t910); SSE arithmetic, float compares and integer division stay in bytecode (t912); a literal longer than two pages reads correctly through the lazy pages (t913); a sealed PE runs on the Windows machine (`test/pe/obfseal.y`, `pe-fixtures`); the bytecode is per-function xored; bytecode helpers match the plain build and `cycc`; the refusal matrix; `--ob-report` (`src/tools/ytest/su_obf.y`) |
-| web-smoke | the web target under Node: `--target=web` writes a site `src/web/yhost.js` validates, `--emit=wasm` writes a module, `test/web/w001_hello` runs, argv and the environment cross the host boundary (`w002_args_env`), `exit(7)` is status 7, every refused flag, `--emit=wat`, the site, `--web=stack`, the host selftest, `web-forms`/`web-census`/`web-abi`, the `test/web` fixtures and cycc/ycc byte parity (`src/tools/ytest/su_web.y`) |
-| web | the whole `test/y/native` corpus through `src/web/yhost.js --fuel=200000`, with `NAME.expected.web`/`NAME.skip.web` and the `test/web` fixtures (threads, sleep order, flags, NaN, division, tokens, big bodies, traps, checked, stdin, gui present/keys/resize/grid on the virtual display through `w020`–`w023`, and `snd` into the Node WAV sink through `w030`/`w031`); skips are fork, sockets, exec and obf, each with its reason; the compiler compiled for web recompiles `hello.y` to the native ELF byte for byte (`src/tools/ytest/su_web.y`) |
-| web-browser (by hand) | the page in headless Chromium/Firefox: `?ytest=1` `YDONE`, console/stdin/stderr, IndexedDB persistence, `pause_hidden`, `start=click`, `files.bin` under `/app`, the feature check; the canvas and input (`w110`–`w112`: checksum vs `read_back`, opaque pixels, channels, zoom/fit, the native X11 input trace including right-button drag and key repeat, preventDefault/context menu, fit `Resize`); the audio (`w112_audio`: AudioContext running, consumed frames, non-silent page audio, the gesture hook, mute); the page API (`w113_fetch`: a sibling file through the page's fetch, a 404, `param`, `eval`, `open_url`); the default site and `--web=single=true`, `ycc build --target=web`'s site, launcher, `files.bin` and single file; the Node host/gui unit tests (`src/tools/ytest/su_webb.y`, `src/web/test/browser.test.mjs`; `make web-browser`) |
+| web-smoke | Node host, emitted sites and modules, argv/environment, exit status, rejected flags, host self-test, web fixtures and compiler parity |
+| web | native corpus on the Node host (`.expected.web` and `.skip.web` overrides), web ABI, audio and compiler self-host checks |
+| web-browser (by hand) | `make web-browser`: site, manifest, launcher, bundled files and Node host tests. Browser scenarios exercise console, persistence, audio and page APIs in headless Chromium (`WEB_BROWSER`) and optionally Firefox (`FIREFOX`). |
 | gc | large objects in automatic regions must fit in 96 MiB under GC stress, two threads of 300k allocations must run in 64 MiB (`test/y/native/t385_gc_threads_alloc.y`), checked `--gc=never` rejects that workload, and two threads of 20k run under `--gc=stress` (a cycle at every allocation, `test/y/native/t389_gc_stress_threads.y`) |
 | kernel | `test/kernel/`: each fixture built with both engines (`--target=kernel`), images compared, booted under qemu, serial output and exit status checked (`src/tools/ytest/su_kernel.y`; needs `qemu-system-x86_64`) |
 | os | `test/os/`: Y-OS (`make os`) built by both compilers (identical images), then scripted shell sessions booted under qemu and compared with their transcripts (`src/tools/ytest/yos.y`, `ytest os-session`); a session with a sibling `NAME.wav` also asserts the recorded audio is not silent. The kernel modules are `os/kernel/*.y` (yunix: directories, pipes, threads, tty, AC97, AF_UNIX;) |
 | treeshake, std-suites | the unused-code cost ratchets, plus four checks a runtime addition must pass: a program that allocates nothing names no `y_alloc` and no collector block, `--gc=auto` omits the collector for a one-shot allocation while `always` keeps and `never` drops it (same output), `ytest deadcode` counts instructions the shake leaves unreachable (`test/treeshake/deadcode.txt`), and `test/treeshake/shapes.txt` records the size of the shapes a runtime change moves first; the `test/std/` self-test suites |
+
+## Reference data
+
+Generators are not part of a normal test run. Use `./ycc run FILE -- OUT`
+with a temporary path before replacing a tracked `fixtures.bin`. Omit the
+argument to write the default path. Codec versions can affect the encoded
+bytes; check the corresponding fixture before accepting changes.
+
+| File | Reference |
+|---|---|
+| `test/data/audio/make.y` | WAV and FLAC, using `flac` and independently computed PCM |
+| `test/data/img/make.y` | ImageMagick 7 (`magick` and `identify`) |
+| `test/data/zlib/make.y` | Linux x86-64 system `libz.so.1`, not `std.zlib` |
+
+`./ycc run test/data/algo/ref.y` prints the expected output for `t411_algo`.
+`./ycc run test/data/zlib/ref.y -- FILE` prints the decoder portion of
+`t412_zlib` for a fixture file, defaulting to the checked-in one.
 
 ## Ownership fuzzing
 

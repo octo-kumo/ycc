@@ -147,13 +147,8 @@ println("null means on: " + serve.read_check_on_change(m1("initializationOptions
 println("a string means on: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.str("no"))))) as str);
 println("false means off: " + serve.read_check_on_change(m1("initializationOptions", json.object(m1("checkOnChange", json.boolean(false))))) as str);
 
-// One notification, the way the server actually delivers one: the PARENT records
-// the state (`serve.note_open` / `serve.note_change`) and the CHILD answers
-// (`dispatch.doc_notification`). Those are two calls on purpose -- it is the
-// fork-per-request split, and the parent is the only side that survives (LSP.md
-// section 4.2). Calling only the second would leave no document at all and every
-// line below would read "no frames" for the wrong reason, which is exactly what a
-// first version of this fixture did.
+// Record the document change before dispatching its notification. Without
+// the snapshot there would be no document to diagnose.
 def deliver_open(st: State, text: str, version: long) -> str {
     let p = did_open(text, version);
     serve.note_open(st, p);

@@ -183,11 +183,10 @@ def op_prec(op: str) -> long {
     else { 0 }
 };
 
-// ── JSON literals ────────────────────────────────────────────────────────
+// ── Set and JSON literals ────────────────────────────────────────────────
 
-// The token after `json` is the sigil opener (`{` or `[`), with no space:
-// `json{` / `json[`. The lexer keeps `json` an identifier, so this test is
-// the whole disambiguation and existing programs cannot change meaning.
+// `set` and `json` stay ordinary identifiers unless an opener immediately
+// follows: `set{`, `json{` or `json[`.
 def set_sigil_at(toks: [Tok], p: long) -> bool {
     if (tt(toks, p) != K.id || tv(toks, p) != "set") { false }
     else if (!is_punct(toks, p + 1, "{")) { false }
@@ -2772,7 +2771,7 @@ def parse_decl(toks: [Tok], p: long) -> Parsed {
     // The NAME's position, which is not the keyword's. A diagnostic wants the
     // keyword -- that is where the reader looks -- but a go-to-definition or a
     // highlight wants the name, and `line`/`col` cannot be both. So the name's
-    // is carried alongside rather than instead (LSP.md R5.4, 9.2 A5).
+    // is carried alongside rather than instead.
     let nln = tline(toks, p + 1);
     let ncl = tcol(toks, p + 1);
     if starts_pattern(toks, p + 1) { return parse_let_pattern(toks, p) }

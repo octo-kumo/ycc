@@ -57,18 +57,13 @@ the stub's frame first so the std pack keeps the last 16 bytes — then verifies
 that `./ycc` self-compiles to the same bytes. `make pack-bench` reports what
 `--pack` costs.
 
-**No std source is embedded in the compiler.** Every `src/y/std/*.y` is a unit
-compiled into the std pack attached to `ycc`: core units and library modules
-alike (`kmem`, `yfs`, `fd` and `kernel` among them:
-`ycc --target=kernel` needs no checkout either). `STD_SRCS` in the Makefile makes
-an edit rebuild every packed binary. Edit them directly; there is no generator,
-and `str.y` holds no string literals. A source is read from disk (`src/y/std/`,
-or `std/` beside the binary: native.y `std_lib_path`) only to build the pack,
-under `--std=source`, and by a compiler with no pack attached (`cycc`, a
-bootstrap generation) — so a packed `ycc` does **not** see an edit to a std file
-until it is rebuilt; test one with `cycc`, `--std=source`, or `make ynew`. A
-project-local `name.y` (beside the importer or in a package root) shadows the
-std unit `name`.
+**The pack stores compiled units, not source files.** Public modules live in
+`src/y/std/`, runtime internals in `src/y/rt/`, and kernel modules in
+`src/y/kernel/`. `STD_SRCS` in the Makefile tracks these sources and assets.
+The compiler reads them when building the pack, when using `--std=source`,
+or when it has no pack (`cycc`). A packed `ycc` does not see edits until
+rebuilt; use `--std=source` or `make ynew` during development. A project-local
+`name.y` shadows the std unit `name`; `import std.name;` bypasses the shadow.
 
 A std unit can be several files. `std/ui/ui.y` is the unit `ui`; what it imports
 from its own directory (`import ui_font as font;`) is spliced into the same unit
@@ -87,7 +82,7 @@ compiler, so the same rebuild rule as for `std/` applies (`ARCH_SRCS`).
 Whole-line `#` comments are dropped before the in-tree assembler sees them;
 `make asm-check` checks the files with GNU `as`.
 
-**A built `ycc` is self-contained.** Pack 13 stores compiled units, target
+**A built `ycc` is self-contained.** The pack stores compiled units, target
 variants and tokenized generic templates. Each entry is compressed separately
 so a compile decodes only the units it needs. A copy in an empty
 directory compiles `import fs`/`net`/`args`-style programs with no source
@@ -218,9 +213,6 @@ out of the binary; a missing or wrong key fails before `_start`. `--ob-key-fd=N`
 reads that key from descriptor N, so a launcher can pass an anonymous pipe
 instead of a path.
 
-`tools/obf-audit/audit.py` is the external checker behind `make obf-audit`
-(`scan`, `tamper`, `gdb`).
-
 `--ob-seed=N` is reproducible; `--ob-report` prints a build id and counts;
 `--ob-map=PATH` writes a label/address map outside the binary. There are no
 strength knobs: body order is shuffled, every std body is rewritten, the
@@ -245,7 +237,7 @@ suite; t900-t913 in `test/y/native` are the daily smoke test. The mode is
 obfuscation, not a cryptographic boundary: keys are recoverable, the cipher and
 loader are per-build and page-keyed (there is no plaintext salt table), and the
 anti-debug checks are a patchable speed bump, not anti-VM or tamper proof; `make
-obf-audit` runs the external scan/tamper/gdb checks; the bytecode gets an
+obf-audit` runs the `obf` suite (`src/tools/ytest/su_obf.y`); the bytecode gets an
 additional per-function xor and the flatten layer has two dispatch hubs and a
 bogus state.
 

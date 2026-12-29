@@ -451,22 +451,13 @@ function main() {
         check('str method: a default argument shows in the signature',
             !!smHov2 && smHov2.contents.value.includes('pad_left(long, str = " ") -> str'),
             JSON.stringify(smHov2 && smHov2.contents));
-        // A record field after a dot is NOT a string method. It used to be
-        // asserted as `null`, because Stage A could not type the receiver. With the
-        // checker's type index (LSP.md 9.2 A2) the receiver IS typed, so the field
-        // answers with its own type -- and the assertion has to change with it,
-        // because what it was really testing is that the string-method branch does
-        // not swallow a field. It checks the exact answer and that it is not a
-        // signature.
+        // A record field must show its type, not a string-method signature.
         const recField = await request('textDocument/hover', smAt(4, 12));
         check('str method: a record field answers its own type, not a signature',
             !!recField && recField.contents.value.trim() === 'long',
             JSON.stringify(recField && recField.contents.value));
 
-        // A record's OWN fields after a dot, chosen by the checker's type of the
-        // object rather than by guessing (LSP.md 9.2, R6.1). Driven through the
-        // same protocol path as the string methods above, because the point is
-        // that one member branch serves both and picks the right list.
+        // Completion uses the receiver's type to select the member list.
         const recComp = await request('textDocument/completion', smAt(4, 13));
         const recLabels = recComp && recComp.items ? recComp.items.map((i) => i.label) : [];
         check('member: a record offers its own fields after a dot',

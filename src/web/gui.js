@@ -1,8 +1,8 @@
 // src/web/gui.js -- the nine gui host functions, and the
 // two displays behind them: the page's canvas and Node's virtual display.
 //
-// The Y side is src/y/std/gui.web.y.  It resolves these names through
-// y_os_host_sym and passes every argument as an i64:
+// Low-level canvas ABI. Resolve names through y_os_host_sym and pass i64
+// arguments to y_os_host_call. std.ui has its own display-list backend.
 //
 //   gui.open       w, h, title_ptr, title_len          -> id (0: no display)
 //   gui.size       id                                  -> w | (h << 32)
@@ -14,8 +14,7 @@
 //   gui.close      id                                  -> 0
 //   gui.read_back  id, dst_ptr, cap                    -> bytes copied
 //
-// The cap of gui.poll is a count of events (the overlay passes gui's EVQ,
-// 128), each five i64s: the private wire tag and up to four payload words.
+// The cap of gui.poll counts events, each five i64s: a tag and up to four payload words.
 //
 // This file has no node: import and touches no DOM at module scope, so both
 // hosts load it: page.js gives it a CanvasDisplay, yhost.js a VirtualDisplay.

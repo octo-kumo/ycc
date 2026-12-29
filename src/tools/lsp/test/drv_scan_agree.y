@@ -41,7 +41,7 @@ def kind_matches(t: long, k: long) -> bool {
 }
 
 // Lexer survives this text? It calls exit(1) on an unterminated string or block
-// comment, which in a server is fatal (LSP.md R1.10), so the caller must not ask
+// comment, which in a server is fatal, so the caller must not ask
 // it about text scan has already flagged. The forked-child trick is not
 // available here, so the check is skipped instead.
 def lexes(src: str) -> bool {

@@ -205,7 +205,7 @@ def keysym(code: long, shift: bool, caps: bool, group: long) -> long {
     sym
 }
 
-// The character for a key of KEYS (tools/mkkeys.py), 0 when it has none.
+// The character for a key of KEYS (src/tools/ui/mkkeys.y), 0 when it has none.
 def look(key: long) -> long {
     let lo = 0;
     let hi = len(KEYS) / 4;

@@ -206,8 +206,7 @@ def uri_hex(c: long) -> long {
 };
 
 // file:///abs/path -> /abs/path, and %XX -> that byte. The editor sends URIs;
-// the compiler wants a path. Percent-escaping is the only encoding in play
-// (LSP.md §7.1) and decoding it is a few lines.
+// the compiler wants a path. Decode percent escapes only.
 def uri_path(uri: str) -> str {
     let s = uri;
     if (s[:7] == "file://") { s = s[7:]; }
@@ -656,7 +655,7 @@ def do_shutdown(id: json.Val) -> str {
     result_msg(id, json.nul())
 }
 
-// textDocument/formatting: the whole document, formatted (LSP.md §11).
+// textDocument/formatting: the whole document, formatted.
 //
 // The edit replaces the whole document, because a formatter that rewrites line
 // breaks cannot describe its result as a small range. fmt.fmt returns none for a
@@ -711,7 +710,7 @@ def do_document_symbols(st: State, id: json.Val, p: { str => json.Val }) -> str 
 // The index is a function of the buffer, so a request against a document the
 // editor has not opened (or has closed) has no text to index and answers
 // empty. That is deliberate: reading the file from disk would answer about a
-// version of the file the user is not looking at (LSP.md R1.1).
+// version of the file the user is not looking at.
 
 // The request's position, as a 0-based (line, utf16 character) pair. A missing
 // or malformed position is (-1, -1), which resolves to no word -- the handlers
@@ -787,7 +786,7 @@ def do_definition(st: State, id: json.Val, p: { str => json.Val }) -> str {
             let d: Doc = got !;
             // Where it is DECLARED, which is the buffer's own index first and
             // then the spliced program's -- so an imported name answers, and the
-            // answer can name a file the client does not have open (LSP.md 11.4).
+            // answer can name a file the client does not have open.
             let at = request_position(p);
             let member = after_dot(u.text, w.off);
             let found = resolve_name(st, d, w.name, member, at.line, w.ch,
@@ -836,9 +835,7 @@ def type_at(st: State, d: Doc, line: long, ch: long) -> Type {
         let pr: Prepared = x !;
         // line + 1, and the "+ 1" is the whole bug this had for an hour: an LSP
         // position is 0-based and `mine` is indexed by the compiler's 1-based
-        // lines. Every request was asking about the line ABOVE the one under the
-        // cursor, which returns nothing rather than something wrong -- the
-        // failure mode LSP.md calls out for scope_start, and the same trap.
+        // lines. Missing the conversion silently queries the preceding line.
         let sl = xref.indexed_line(pr.mine, line + 1);
         if (sl > 0) {
             let bcol = pos.from_lsp(d.text, line, ch);
@@ -930,7 +927,7 @@ def file_uri(path: str) -> str { path_uri(path) }
 //   1. the spliced program's own top-level index (`xref`), which is where an
 //      imported module's declarations are -- a splice inlines it at top level,
 //      and the renamer gave each binding a name shared by its definition and its
-//      uses (LSP.md 11.4);
+//      uses;
 //   2. the target file's OWN span index, for the exact position of the name --
 //      the AST's is the keyword, not the name, and the positions have always come
 //      from `scope`.

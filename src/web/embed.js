@@ -1,6 +1,6 @@
 // src/web/embed.js — ycc and the programs it builds, inside another page.
 //
-// tools/web-release.py links this module and its imports into one classic
+// tools/web-release.y links this module and its imports into one classic
 // script and puts it in the release asset ycc-web.js, beside the compiler.
 // A page that loads the asset (the utilbox playground does) needs to know
 // nothing about the host: it talks to the two roles below in messages. That

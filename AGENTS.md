@@ -10,9 +10,11 @@ Maintain `src/y/` in Y. `bootstrap/ycc.c` and `bootstrap/sources.json` are gener
 
 ## Development
 
-- `make fixture MATCH=json` builds the native compiler and runs matching `test/y/native` fixtures. `make dev SUITES="native ycc"` runs selected suites using current sources; `make help` and `./ytest list` list alternatives. Neither checks parity with the C seed.
+- Run from the checkout root. `make fixture MATCH=json` runs matching native fixtures. `make dev SUITES="native ycc"` runs selected suites with the current native compiler in every role. Neither checks C-seed parity. See `make help`, `./ytest list` and `test/SUITES.md`.
+- Write standalone tools in Y. Use `./ycc run path/to/tool.y -- args` or `./ynew run` for the development compiler. Keep the Make recipe thin; reuse `src/tools/ytest/yt.y` for test subprocesses, timeouts and scratch space. Do not require a preinstalled Y compiler or Python to build, test or package a release.
 - `make ynew` checks generations 2 and 3 byte-for-byte. A packed compiler does not see edits to `src/y/std/`, `src/y/arch/` or `src/web/` until rebuilt. Use `--std=source` for local std changes. Compiler builds use `--gc=never`; the default, and the legacy fixture harness, is `--gc=auto`.
-- Positive fixtures: `tNNN_name.y` + `.expected`; negative: `eNNN_name.y` with `// expect-error: ...`. File-writing fixtures start with `// scratch` and use relative paths. Keep compiler and library units warning-free. After front-end/emitter changes run `./ytest fuzz ITER SEED` with matching compilers. After changing `wasm_lower.y` run `tools/web-fuzz.py`. After changing `own.y`, `arch/own.s`, `escape.y` or `lifetime.y` run `./ytest fuzz --own 2000 SEED`.
+- Positive fixtures: `tNNN_name.y` + `.expected`; negative: `eNNN_name.y` with `// expect-error: ...`. File-writing fixtures start with `// scratch` and use relative paths. Keep compiler and library units warning-free.
+- After front-end/emitter changes run `./ytest fuzz ITER SEED` with matching compilers. After changing `wasm_lower.y` run `make web-fuzz`. After changing `own.y`, `arch/own.s`, `escape.y` or `lifetime.y` run `./ytest fuzz --own 2000 SEED`.
 - Use `make corpus-diff FILES="..."` to review differences before blessing. For performance changes report `make check` and `make bench` results; SCORE 100 ± 2.5 is noise. `make rebless` installs a new reference (see `PORTING.md`). Do not commit build artifacts.
 - Runtime/Windows changes: read `docs/TARGETS.md`, use named `os_call` primitives in std, and run `make pe-test pe-cycc` on real Windows, not Wine. `make asm-check` checks assembly with GNU as.
 

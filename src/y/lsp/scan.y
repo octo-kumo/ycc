@@ -242,7 +242,7 @@ def off_at(src: str, line: long, col: long) -> long {
 
 // ── tolerance ───────────────────────────────────────────────────────────
 //
-// `repair` is what the server runs before the compiler does (LSP.md R1.10).
+// The server runs `repair` before handing the text to the compiler.
 // The lexer calls exit(1) on an unterminated string or block comment, which in
 // a server is fatal; instead we report the span as a diagnostic and return a
 // buffer with the literal closed, so the rest of the document still checks.

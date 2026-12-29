@@ -2,8 +2,7 @@
 // call attempts a fresh read. Proven with a FIFO: the first writer closes
 // (EOF), a second opens once the program has printed what it read up to that
 // EOF, and writes more. No step depends on timing: phase b polls on a
-// wall-clock budget the second writer is well within. Three builds of one
-// program: the reference, the C copy, and the built ./ycc ($YSELF).
+// wall-clock budget the second writer is well within.
 import fs;
 import yt;
 import yc;
@@ -76,9 +75,9 @@ def build(cc: str, name: str) {
 
 def cases() -> [yt.Case] {
     let s = "stdin-eof";
-    let cs = [yt.case_of(s, "reference", () => build(yc.YREF, "reference")),
-              yt.case_of(s, "C copy", () => build(yc.CYCC, "C copy"))];
+    let cs = yc.CHECKERS.map(cc => yt.case_of(s, yc.rel(cc), () => build(cc, yc.rel(cc))));
     let self_ = yc.abs_path(yt.env("YSELF", yc.YCC));
+    if self_ in yc.CHECKERS { return cs; }
     if (fs.is_file(self_)) {
         cs += yt.case_of(s, "built ycc", () => build(self_, "built ycc"));
     } else {

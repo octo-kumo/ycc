@@ -455,7 +455,7 @@ def braille_put(s: Surface, row: long, col: long, vs: [long], thresh: long, fg: 
 
 embed CELL_PROPS from "tui.unicode";
 
-// Five-byte ranges from tools/tui_unicode.py, indexed by scalar value.
+// Five-byte ranges from tools/tui_unicode.y, indexed by scalar value.
 def cell_props(cp: long) -> long {
     if (cp >= 32 && cp < 127) { return 0; };
     let lo = 0;

@@ -24,17 +24,13 @@ JOBS ?= $(shell nproc)
 # Bound the whole development bless, including recursive make prerequisites.
 REBLESS_TIMEOUT ?= 60
 REBLESS_FULL_TIMEOUT ?= 120
-# BASE and NEW are the two compilers `check`, `corpus-diff` and the benchmarks
-# compare. YREF is the blessed reference the suites call.
+# BASE and NEW are the two compilers `check`, `corpus-diff` and the benchmarks compare.
 # The comparison reference can predate language changes in src/y.
 BOOT ?= ./cycc
 BASE ?= refs/ycc.ref
 NEW  ?= ./ynew
-YREF ?= $(CURDIR)/refs/ycc.ref
 NEW_DEP = $(if $(filter ./ynew ynew,$(NEW)),ynew)
 
-# $(call PACK,BIN,OUT): OUT = BIN with its std pack attached.
-PACK = ./$(1) --std-pack $(2).pack && cat $(1) $(2).pack > $(2) && chmod 755 $(2) && rm -f $(2).pack
 # $(call PACKSTUB,BIN,OUT): OUT = BIN with the pack stub AND the std pack,
 # framed as base || STUB || LEN8 || "YCCSTUB1" || stdpack || LEN8 || "YCCPACK1".
 # STUB bundles x86-64 and AArch64 executables as YCCSTB2! || LEN8 || x86 || arm.
@@ -78,23 +74,26 @@ clean-bootstrap-check:
 	  test ! -e "$$d/refs"; \
 	  $(MAKE) -C "$$d" BOOT=./cycc bootstrap-parity </dev/null
 
-## c-bootstrap generate a hosted C compiler from Y (experimental, not the default)
+## c-bootstrap build the hosted compiler from freshly generated C without GC
 ## c-bootstrap-test compare the C backend's supported constructs with native Y
 ## c-bootstrap-smoke also build and run Hello World through the generated compiler
 ## c-bootstrap-gc build the generated compiler with the installed libgc.so.1 collector
 ## bootstrap-update refresh the checked-in C seed and its Y source manifest
-_check/bootstrap.c: ynew tools/bootstrap-c.py $(wildcard tools/bootstrap/*.py tools/bootstrap/*.h)
+# Run the backend with the current self-hosted compiler, not the comparison
+# reference. The seed itself still builds with GCC alone.
+CGEN_SRCS = $(filter-out tools/bootstrap/test.y tools/bootstrap/update.y,$(wildcard tools/bootstrap/*.y))
+_check/bootstrap.c: ynew $(CGEN_SRCS)
 	mkdir -p _check
-	python3 tools/bootstrap-c.py src/y/ycc.y -o $@ --compiler ./ynew
+	./ynew run tools/bootstrap/generate.y -- src/y/ycc.y -o $@ </dev/null
 
 c-bootstrap: _check/bootstrap.c
 	$(GCC) -std=gnu99 -O1 -g -Itools/bootstrap -Isrc/c _check/bootstrap.c $(BOOT_RUNTIME) -lm -o _check/cycc-generated
 
 c-bootstrap-gc: _check/bootstrap.c
-	$(GCC) -std=gnu99 -O1 -g -DYV_GC -include tools/bootstrap/gc.h -Itools/bootstrap -Isrc/c _check/bootstrap.c $(BOOT_RUNTIME) -l:libgc.so.1 -lm -o _check/cycc-generated-gc
+	$(GCC) $(BOOT_FLAGS) $< $(BOOT_RUNTIME) $(BOOT_LIBS) -o _check/cycc-generated-gc
 
 bootstrap-check: _check/bootstrap.c
-	python3 tools/bootstrap/update.py --check $<
+	./ynew run tools/bootstrap/update.y -- --check $<
 
 bootstrap-update: c-bootstrap-gc
 	_check/cycc-generated-gc --gc=never -o _check/seed-y1 src/y/ycc.y
@@ -108,14 +107,14 @@ bootstrap-update: c-bootstrap-gc
 	cmp _check/seed-y2 _check/seed-y3
 	./ynew --gc=never -o _check/seed-independent src/y/ycc.y
 	cmp _check/seed-y1 _check/seed-independent
-	python3 tools/bootstrap/update.py _check/bootstrap.c
+	./ynew run tools/bootstrap/update.y -- _check/bootstrap.c
 	cp _check/cycc-generated-gc cycc
 
 c-bootstrap-test: ynew
-	python3 tools/bootstrap/test.py
+	./ynew run tools/bootstrap/test.y </dev/null
 
 c-bootstrap-smoke: c-bootstrap
-	python3 tools/bootstrap/test.py --bootstrap _check/cycc-generated
+	./ynew run tools/bootstrap/test.y -- --bootstrap _check/cycc-generated </dev/null
 
 ## ycc         the generated C seed builds Y; attach the pack and verify a self-compile
 ycc: cycc $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
@@ -155,10 +154,9 @@ ycc-aarch64: ynew $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
 	  cp "$$d/packed" $@
 
 ## ytest       the test runner and the development tools, written in Y
-##             (src/tools/ytest; `./ytest help`); native Y builds it when available
+##             (src/tools/ytest; `./ytest help`); use YTEST_BOOT=./cycc for a seed-only build
 YTEST_SRCS = $(wildcard src/tools/ytest/*.y)
-# A source-only bootstrap still works without refs/: build with the C seed.
-YTEST_BOOT ?= $(if $(wildcard $(BOOT)),./ynew,./cycc)
+YTEST_BOOT ?= ./ynew
 ytest: $(YTEST_BOOT) $(YTEST_SRCS) $(STD_SRCS) $(ARCH_SRCS)
 	$(YTEST_BOOT) --gc=auto -o _ytest.next src/tools/ytest/ytest.y </dev/null
 	mv _ytest.next $@
@@ -211,20 +209,15 @@ run-os-gui: os
 ## fixture     run native fixtures by name substring, e.g. make fixture MATCH=json
 .PHONY: dev fixture
 dev: ynew ytest
-	CYCC=$(CURDIR)/ynew YREF=$(CURDIR)/ynew YCC=$(CURDIR)/ynew YPORT_SELF=0 ./ytest -j $(JOBS) $(or $(SUITES),native ycc) </dev/null
+	CYCC=$(CURDIR)/ynew YREF=$(CURDIR)/ynew YCC=$(CURDIR)/ynew YSELF=$(CURDIR)/ynew YPORT_SELF=0 ./ytest -j $(JOBS) $(or $(SUITES),native ycc) </dev/null
 
 fixture:
 	@test -n "$(MATCH)" || { echo "usage: make fixture MATCH=substring" >&2; exit 2; }
 	@YFIXTURE="$(MATCH)" $(MAKE) --no-print-directory dev SUITES=native
 
-## obf-audit   build a sealed sample and run the external scan/tamper/gdb checks
-obf-audit: ycc
-	@d=$$(mktemp -d -t y-obf-audit.XXXXXXXX) || exit $$?; trap 'rm -rf "$$d"' EXIT; \
-	  printf 'def main() -> long { println("OBF_AUDIT_MARKER"); 0 };\nlet r = main();\n' > "$$d/p.y"; \
-	  ./ycc --ob=full --ob-seed=7 --ob-map="$$d/map" "$$d/p.y" -o "$$d/p" && \
-	  python3 tools/obf-audit/audit.py scan "$$d/p" --marker OBF_AUDIT_MARKER --map "$$d/map" && \
-	  python3 tools/obf-audit/audit.py tamper "$$d/p" && \
-	  python3 tools/obf-audit/audit.py gdb "$$d/p"
+## obf-audit   run the sealed-image checks with the C seed and packed compiler
+obf-audit: ycc ytest
+	./ytest obf </dev/null
 
 ## check       C seed builds NEW byte for byte, fast suites pass, then NEW
 ##             is compared with BASE (programs, instruction counts, timings)
@@ -240,6 +233,7 @@ rebless:
 
 _rebless: ynew ytest
 	YREF=$(CURDIR)/ynew YCC=$(CURDIR)/ynew CYCC=$(CURDIR)/ynew YQUIET=1 YPORT_SELF=0 ./ytest -j $(JOBS) native ycc </dev/null
+	mkdir -p refs
 	cp ynew refs/ycc.ref
 	cd refs && sha256sum *.ref > SHA256SUMS
 	cp ynew ycc
@@ -266,6 +260,7 @@ _rebless-full: cycc ytest
 	  printf '%08dYCCSTUB1' "$$(stat -c%s "$$d/stub")" > "$$d/frame" && \
 	  cat "$$d/seed" "$$d/stub" "$$d/frame" "$$d/std.pack" > "$$d/packed" && chmod 755 "$$d/packed" && \
 	  CYCC="$$d/cycc" YREF="$$d/packed" YQUIET=1 YPORT_SELF=0 ./ytest -j $(JOBS) port pe-port </dev/null && \
+	  mkdir -p refs && \
 	  cp "$$d/packed" refs/ycc.ref && \
 	  (cd refs && sha256sum *.ref > SHA256SUMS) && \
 	  cp "$$d/packed" ycc && \
@@ -296,9 +291,13 @@ bench-project: ytest $(NEW_DEP)
 WEB_OUT     ?= _check/web-release
 WEB_VERSION ?= $(YCC_VERSION)
 web-release: ycc
-	python3 tools/web-release.py ./ycc "$(WEB_OUT)" "$(WEB_VERSION)"
+	./ycc run tools/web-release.y -- ./ycc "$(WEB_OUT)" "$(WEB_VERSION)" </dev/null
 	node --disable-wasm-trap-handler src/web/test/release.test.mjs "$(WEB_OUT)/ycc-web.js"
-.PHONY: web-release
+.PHONY: web-release web-fuzz
+
+## web-fuzz    compare native and wasm lowering (WEB_FUZZ_ARGS="-n 20 -j 2")
+web-fuzz: ynew
+	./ynew run tools/web-fuzz.y -- $(WEB_FUZZ_ARGS) ./ynew $(SEEDS) </dev/null
 
 ## web-browser the browser tests in headless Chromium and Firefox
 web-browser: ycc ytest
@@ -308,20 +307,28 @@ web-browser: ycc ytest
 ## test        the fast suites, with the built ./ycc
 ## test-slow   the slow ones (port sweeps, self-compile, kernel, Y-OS, lsp, gc stress, pack, pkg)
 ## test-all    both
-## test-fast   the fast suites with only ./cycc (the suites that need ./ycc skip)
+## test-fast   fast suites with ./cycc and the current ./ynew, without requiring refs/
 test: ycc ytest refs/ycc.ref
 	YPORT_SELF=0 ./ytest -j $(JOBS) $(SUITES)
 test-slow: ycc ytest refs/ycc.ref
 	YPORT_SELF=0 ./ytest -j $(JOBS) slow
 test-all: ycc ytest refs/ycc.ref
 	YPORT_SELF=0 ./ytest -j $(JOBS) all
-test-fast: cycc ytest
+test-fast: export YREF ?= $(CURDIR)/ynew
+test-fast: export YCC ?= $(CURDIR)/ynew
+test-fast: cycc ynew ytest
 	./ytest -j $(JOBS) $(SUITES)
 
-## semantic-oracle   compare seeded valid programs with an independent Python model
-.PHONY: semantic-oracle
+## semantic-oracle   compare generated programs with a separate reference model
+## cli-streams       check stdout, stderr and exit status independently
+## audit-probes      compiler regression probes (PROBES="lifetime cache" selects a subset)
+.PHONY: semantic-oracle cli-streams audit-probes
 semantic-oracle: ynew
-	python3 tools/semantic-oracle.py ./ynew
+	./ynew run tools/semantic-oracle.y -- ./ynew </dev/null
+cli-streams: ynew
+	./ynew run test/cli/streams.y -- ./ynew </dev/null
+audit-probes: ynew
+	./ynew run tools/audit-probes.y -- $(foreach p,$(PROBES),--probe $(p)) </dev/null
 
 ## test-compile  compile and run one example with both compilers
 test-compile: cycc ycc
@@ -346,7 +353,7 @@ valgrind: cycc
 .PHONY: harden-test
 ## harden-test inspect native hardening and exercise fault paths on Linux x86-64
 harden-test: ynew
-	python3 test/harden.py ./ynew
+	./ynew run test/harden.y -- ./ynew </dev/null
 
 ## asm-check   GNU as reads src/y/arch/*.s (fragments, so `$a-b` length
 ##             immediates are normalised first; undefined labels are not its job)
@@ -370,10 +377,8 @@ fmt-check: cycc ytest
 ## lsp-ext / lsp-vsix / lsp-e2e   the VS Code extension (needs node), its
 ##             package, and the server driven as a process
 ## lsp-grammar / lsp-grammar-check  refresh or verify the editor vocabulary
-lsp-grammar lsp-grammar-check: cycc src/y/language_schema.y src/tools/lsp/vscode-y-lang/grammar.y
-	@task_scratch=$$(mktemp -d -t y-grammar.XXXXXXXX) || exit $$?; trap 'rm -rf "$$task_scratch"' EXIT; \
-	  ./cycc --gc=auto -o "$$task_scratch/grammar" src/tools/lsp/vscode-y-lang/grammar.y </dev/null || exit $$?; \
-	  "$$task_scratch/grammar" src/tools/lsp/vscode-y-lang/syntaxes/y.tmLanguage.json $(if $(filter lsp-grammar-check,$@),--check,) </dev/null
+lsp-grammar lsp-grammar-check: ynew
+	./ynew run src/tools/lsp/vscode-y-lang/grammar.y -- src/tools/lsp/vscode-y-lang/syntaxes/y.tmLanguage.json $(if $(filter lsp-grammar-check,$@),--check,) </dev/null
 .PHONY: lsp-grammar lsp-grammar-check compiler-docs compiler-docs-check
 
 lsp-ext: lsp-grammar
@@ -387,18 +392,13 @@ lsp-e2e: ycc ytest
 
 ## compiler-docs         generate docs/compiler/generated from the compiler schemas
 ## compiler-docs-check   fail if those generated pages are stale
-COMPILER_DOC_SRCS = src/tools/compiler_docs.y src/y/ast_schema.y src/y/type_schema.y \
-                    src/y/ir_schema.y src/y/dispatch_schema.y
 COMPILER_DOC_OUT = docs/compiler/generated
-compiler-docs: ycc $(COMPILER_DOC_SRCS)
-	@mkdir -p _check $(COMPILER_DOC_OUT)
-	./ycc --gc=auto -o _check/compiler-docs src/tools/compiler_docs.y </dev/null
-	./_check/compiler-docs $(COMPILER_DOC_OUT) </dev/null
+compiler-docs: ynew
+	./ynew run src/tools/compiler_docs.y -- $(COMPILER_DOC_OUT) </dev/null
 
-compiler-docs-check: ycc $(COMPILER_DOC_SRCS)
+compiler-docs-check: ynew
 	@d=$$(mktemp -d -t y-compiler-docs.XXXXXXXX) || exit $$?; trap 'rm -rf "$$d"' EXIT; \
-	  ./ycc --gc=auto -o "$$d/tool" src/tools/compiler_docs.y </dev/null || exit $$?; \
-	  "$$d/tool" "$$d/generated" </dev/null || exit $$?; \
+	  ./ynew run src/tools/compiler_docs.y -- "$$d/generated" </dev/null || exit $$?; \
 	  diff -ru $(COMPILER_DOC_OUT) "$$d/generated" || { \
 	    echo "compiler-docs-check: generated pages are stale; run 'make compiler-docs'"; exit 1; }
 
@@ -408,21 +408,19 @@ compiler-docs-check: ycc $(COMPILER_DOC_SRCS)
 ## book-pdf    build docs/build/handbook.pdf from docs/book/*.md (needs tectonic)
 .PHONY: book book-web book-previews book-check book-pdf
 BOOK_PREVIEWS = _check/book-previews
-_check/bookgen: ycc src/tools/bookgen.y src/tools/book_api.y
-	@mkdir -p _check
-	./ycc --gc=auto -o _check/bookgen src/tools/bookgen.y </dev/null
+BOOKGEN = ./ycc run src/tools/bookgen.y --
 
-book: _check/bookgen
-	./_check/bookgen --out docs/build/site --tex docs/build/handbook.tex </dev/null
+book: ycc
+	$(BOOKGEN) --out docs/build/site --tex docs/build/handbook.tex </dev/null
 
-book-previews: _check/bookgen
+book-previews: ycc
 	./tools/check-book.sh --previews "$(BOOK_PREVIEWS)"
 
 book-web: book-previews web-release
-	./_check/bookgen --previews "$(BOOK_PREVIEWS)" --engine "$(WEB_OUT)/ycc-web.js" --standalone docs/build/handbook.html </dev/null
+	$(BOOKGEN) --previews "$(BOOK_PREVIEWS)" --engine "$(WEB_OUT)/ycc-web.js" --standalone docs/build/handbook.html </dev/null
 	node tools/check-book-site.mjs "$(BOOK_PREVIEWS)"
 
-book-check: _check/bookgen
+book-check: ycc
 	./tools/check-book.sh
 
 book-pdf: book-previews
@@ -430,7 +428,7 @@ book-pdf: book-previews
 	  || { echo "make book-pdf: tectonic is required"; exit 1; }
 	@mkdir -p docs/build
 	@set -e; d=$$(mktemp -d "$(CURDIR)/docs/build/handbook.XXXXXXXX"); trap 'rm -rf "$$d"' EXIT; \
-	  ./_check/bookgen --previews "$(BOOK_PREVIEWS)" --out "$$d/site" --tex "$$d/handbook.tex" </dev/null; \
+	  $(BOOKGEN) --previews "$(BOOK_PREVIEWS)" --out "$$d/site" --tex "$$d/handbook.tex" </dev/null; \
 	  (cat docs/src/_preamble.tex "$$d/handbook.tex" docs/src/_postamble.tex \
 	    | "$(TECTONIC)" --outdir "$$d" --keep-logs -); \
 	  if grep -E '^! |^(Overfull|Underfull) \\hbox|^Overfull \\vbox' "$$d/texput.log"; then exit 1; fi; \

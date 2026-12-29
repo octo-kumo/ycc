@@ -7,6 +7,9 @@ kept def (a: Vec) * (b: Vec) -> long { (a.x) * b.x }
 kept def -(a: Vec) -> Vec { a }
 kept match v { (a, b) if a < b => 1, A | B => 2 }
 kept let some(x) = o else { return };
+kept let keys = set{ 1, 2 };
+kept let keys: { str } = set{};
+kept if set { use() }
 kept for i, x in xs { }
 kept fail -1
 kept fail - 1

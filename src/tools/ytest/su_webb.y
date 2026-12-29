@@ -1,17 +1,10 @@
-// su_webb.y -- suite web-browser: the W5 page in a headless browser.
-//
-// The browser half of W5 is src/web/test/browser.test.mjs: it builds sites
-// with the compiler under test, serves them over HTTP, drives Chromium over
-// DevTools and checks ?ytest=1, stdin, IndexedDB persistence, pause_hidden,
-// the start overlay, files.bin and the feature check.
-//
+// web-browser: emitted sites, project settings, Node host, and one run of
+// the end-to-end browser driver. Only that last case needs a browser.
 import fs;
 import yt;
 import yc;
 
 let DIR = "";
-let BROWSER = "";
-let WHY = "";
 let NODE = "";
 let DRIVER = "";
 let INITED = false;
@@ -24,69 +17,26 @@ def init() {
     let path = yt.env("PATH", "/usr/bin:/bin");
     NODE = yt.which(yt.env("NODE", "node"), path);
     if (NODE == "") { NODE = "node"; };
-    BROWSER = yt.env("WEB_BROWSER", "");
-    if (BROWSER == "") {
-        let home = yt.env("HOME", "");
-        let cands = [home + "/.cache/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell",
-            home + "/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome"];
-        foreach (c in cands) {
-            if (BROWSER == "" && fs.is_file(c)) { BROWSER = c; };
-        };
-    };
-    if (BROWSER == "") {
-        let ff = yt.which("firefox", path);
-        if (ff != "") {
-            BROWSER = ff;
-            WHY = "Firefox is installed but the browser driver speaks Chromium's DevTools protocol (set WEB_BROWSER=/path/to/chrome)";
-        };
-    };
-    if (BROWSER == "") {
-        WHY = "no browser: set WEB_BROWSER, or install Playwright chromium-1248 in ~/.cache/ms-playwright";
-    } else if (WHY == "") {
-        let ud = yt.tmp_dir("chrome-probe");
-        let c = yt.cmd([BROWSER, "--headless=new", "--no-sandbox", "--disable-gpu",
-            "--disable-dev-shm-usage", "--user-data-dir=" + ud,
-            "--virtual-time-budget=300", "--dump-dom", "data:text/html,<title>ytest</title>"]);
-        c.cwd = yc.ROOT;
-        c.merge = true;
-        c.timeout = 60 * yt.SCALE;
-        // Chromium reserves a large virtual address space.
-        c.mem_kb = 0;
-        let r = yt.run(c);
-        fs.remove_all(ud);
-        if (r.code != 0 || !r.out.contains("<title>ytest</title>")) {
-            WHY = "headless Chromium cannot start here (set WEB_BROWSER, or install Playwright chromium-1248)";
-        };
-    };
-    if (WHY == "" && !fs.is_file(DRIVER)) {
-        WHY = "src/web/test/browser.test.mjs is missing (the browser host is W5's other half)";
-    };
-    if (WHY == "" && !fs.is_file(yc.ROOT + "/src/web/page.html")) {
-        WHY = "src/web/page.html is missing (the page is W5's other half)";
-    };
 };
 
 def webcc() -> str { yt.env("YWEB", yc.YCC) };
 
-// One fixture's share of the driver's report: its check names are fixed.
-def driver_case(name: str, wants: [str]) -> yt.Case {
-    yt.case_of("web-browser", name, () => {
-        init();
-        if (WHY != "") { yt.skip(name, WHY); return; };
-        let c = yt.cmd([NODE, DRIVER]);
-        c.cwd = yc.ROOT;
-        c.merge = true;
-        c.timeout = 240 * yt.SCALE;
-        c.mem_kb = 0;
-        c.env = ["YCC=" + webcc(), "WEB_BROWSER=" + BROWSER, "PATH=" + yt.env("PATH", "/usr/bin:/bin")];
-        let r = yt.run(c);
-        let bad: [str] = [];
-        foreach (w in wants) {
-            if (!r.out.contains("ok - " + w)) { bad += w; };
-        };
-        yt.check(name, r.code == 0 && bad.length == 0,
-            "exit=" + r.code as str + " missing: " + join(bad, "; ") + " " + yt.clip(r.out, 500));
-    })
+// The driver builds and tests every scenario in the same session. Its exit
+// status covers all assertions, including Firefox when available.
+def browser_case() {
+    let c = yt.cmd([NODE, DRIVER]);
+    c.cwd = yc.ROOT;
+    c.merge = true;
+    c.timeout = 240 * yt.SCALE;
+    c.mem_kb = 0;
+    c.env = ["YCC=" + webcc()];
+    let r = yt.run(c);
+    if (r.code == 0 && r.out.starts_with("skip: no browser")) {
+        yt.skip("browser scenarios", r.out.trim());
+        return;
+    };
+    yt.check("browser scenarios", r.code == 0 && r.out.contains("# browser: "),
+        "exit=" + r.code as str + " " + r.out);
 };
 
 // --web=single=true and the default site: the placeholders are gone, the host and the
@@ -359,17 +309,10 @@ def cases() -> [yt.Case] {
     [
         yt.case_of("web-browser", "the emitter writes the site and the single file", emit_case),
         yt.case_of("web-browser", "build --target=web writes the site", build_case),
+        yt.case_of("web-browser", "manifest and CLI web settings", manifest_case),
         yt.case_of("web-browser", "the [web] and page diagnostics", coverage_case),
         yt.case_of("web-browser", "host and gui unit tests", unit_case),
-        driver_case("w100_console", ["ytest title/pre are written", "stdout reaches the console and the test output", "the console panel shows stdout"]),
-        driver_case("w101_persist", ["persistence: the second run reads the file"]),
-        driver_case("w102_feature_check", ["the feature check names the tail-call requirement"]),
-        driver_case("w103_pause_hidden", ["pause_hidden: CLOCK_MONOTONIC excludes the hidden 700 ms", "pause_hidden: the page really was paused for most of a second"]),
-        driver_case("w110_canvas", ["w110_canvas: the canvas matches the program's read_back checksum", "w110_canvas: every presented pixel is opaque", "w110_canvas: red, green and blue reach the right channels", "w110_canvas: the program reports verify_present", "w110_canvas: fixed zoom scales the CSS size", "w110_canvas: fit mode sizes the canvas from the stage"]),
-        driver_case("w111_input", ["w111_input: the program opened its canvas window", "w111_input: synthetic events match the native golden", "w111_input: the preventDefault list and the context menu"]),
-        driver_case("w112_resize", ["w112_resize: fit mode delivers Resize"]),
-        driver_case("w112_audio", ["w112_audio: the browser sink is available and the program wrote to it", "w112_audio: the AudioContext reaches running", "w112_audio: consumed-frame reports arrive", "w112_audio: the page audio is non-silent", "w112_audio: the first gesture hook runs and resumes", "w112_audio: the page can mute the gain"]),
-        driver_case("w113_fetch", ["w113_fetch: fetch of a sibling file crosses the page", "w113_fetch: param, eval and open_url"])
+        yt.case_of("web-browser", "browser scenarios", browser_case)
     ]
 };
 

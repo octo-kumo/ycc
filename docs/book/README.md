@@ -15,7 +15,7 @@ make book-check
 make book-web
 ```
 
-Open `docs/build/handbook.html` directly. It includes the book, the reference and the browser compiler. You can edit and run the portable programs offline. To serve a site instead, run `python3 -m http.server --bind 127.0.0.1 --directory docs/build/site 8000` and open `http://127.0.0.1:8000/`.
+Open `docs/build/handbook.html` directly. It includes the book, the reference and the browser compiler. You can edit and run the portable programs offline. To test the deployed layout, serve `docs/build/site/` with a local HTTP server.
 
 - Search the lessons, code and API by a phrase, a compiler option or a name like `std.json`, `fs.read_text` or `std.fs.File.seek`. Copy a section's URL to return to it later. Browser Back and Forward work across chapters and sections.
 - **Examples** filters programs by their title, chapter, source or how to run them. Select **Run in browser** to restrict the list to portable programs. **Read chapter** opens the corresponding listing in context. Only portable programs offer **Open in Sandbox**.
@@ -28,7 +28,7 @@ Open `docs/build/handbook.html` directly. It includes the book, the reference an
 | Command | Output or check |
 |---|---|
 | `make book` | Lightweight `docs/build/site/` and `docs/build/handbook.tex` without generated illustrations. Run loads the latest release when needed, with an IndexedDB cache. |
-| `make book-web` | Site plus `docs/build/handbook.html` with illustrated drawing and window examples plus this checkout's matching compiler. Uses `make web-release` (Python 3 and Node 22). This is the build used for Pages. |
+| `make book-web` | Site plus `docs/build/handbook.html` with illustrated drawing and window examples plus this checkout's matching compiler. Uses `make web-release` (Node 22). This is the build used for Pages. |
 | `make book-check` | Check the contents and public library coverage. Compile the examples in their declared modes, run local, multi-file and portable programs and compare supplied outputs. Type-check the linked project sources. |
 | `make book-pdf` | `docs/build/handbook.pdf`, with lessons, diagrams, window screenshots and API listings. Requires Tectonic. Does not replace a previously built site. |
 | `make docs` | `docs/build/manual.pdf`, the formal reference. Requires Tectonic. |

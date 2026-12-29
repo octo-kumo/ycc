@@ -1,38 +1,9 @@
 // scope.y -- what is declared where, and what is visible from where.
 //
-// The name matters and is not decorative. An `import` binds the module's
-// BASENAME as a name in the shared namespace, and strip_ns then rewrites any
-// `name.field` in the whole program as a qualified module reference. So a
-// module called `index` silently rewrote the compiler's own `index.idx` and
-// `index.arr` -- 42 such reads in src/y -- into module-qualified names that
-// do not exist, and every one became "undefined variable".
-// `ytest check-names` now tests each module's basename for this (LSP.md section 5).
-//
-// The foundation for go-to-definition, hover and completion (M4, R4/R5/R6). All
-// three are the same question asked three ways: *at this position, what does this
-// name mean?* So the answer is built once, here.
-//
-// ── what this is honest about ──
-//
-// It is built from `scan.y`'s spans, not from the renamer, so it knows NAMES and
-// POSITIONS and nothing else. It does not know types, and R4.3 is right that a
-// type must come from the checker's own inference rather than from anything
-// re-derived here. So:
-//
-//   * a hover shows a DECLARED type -- an annotation, a parameter list, a return
-//     type written out, or `inferred_ret` for a def whose return type was left
-//     off. Where a `let` has no annotation there is nothing to show, and it says
-//     so rather than guessing;
-//   * a `detail` is the declaration AS WRITTEN, which is what a person reading
-//     the source would quote.
-//
-// R5.2 says cross-file resolution should come from the renamer's unique names
-// (LSP.md 9.2, C2). That is the right way and it is not implemented; this is the
-// substitute, and it is exact for Y's lexical scoping: walk outward from the
-// cursor through enclosing blocks, then the file's top level, then its imports.
-// The renamer would be faster and would settle shadowing exactly. What this does
-// settle exactly is every case where the innermost declaration wins, which is
-// every case that is not deliberate shadowing.
+// Build a lexical index from scan.y's spans, walking out from the cursor
+// through enclosing blocks to the top level and imports. Details here are
+// declarations as written. Inferred types and binding identities come from
+// the compiler, not from these spans.
 
 import scan from "./scan.y";
 import pos from "./pos.y";

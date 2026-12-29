@@ -71,9 +71,9 @@ def run_suite(suite: str, cc: str) -> bool {
 };
 
 def headless(suite: str) {
-    let a = run_suite(suite, yc.CYCC);
-    let b = run_suite(suite, yc.YREF);
-    if (a && b) { yt.pass(suite + ": builds clean and passes under both compilers"); };
+    let ok = true;
+    for cc in yc.CHECKERS { if !run_suite(suite, cc) { ok = false; } }
+    if ok { yt.pass(suite + ": builds clean and passes"); }
 };
 
 // --skip-crash drops the two SIGKILL-watchdog cases because they are FLAKY: a
@@ -82,7 +82,7 @@ def headless(suite: str) {
 // `ytest pty-test` by hand without the flag to exercise the watchdog.
 def term() {
     let ok = true;
-    foreach (cc in [yc.CYCC, yc.YREF]) {
+    foreach (cc in yc.CHECKERS) {
         let bin = build("term_test", cc);
         if (bin == "") {
             ok = false;
@@ -100,7 +100,7 @@ def term() {
             };
         };
     };
-    if (ok) { yt.pass("term_test: builds clean and passes on a real pty, both compilers"); };
+    if (ok) { yt.pass("term_test: builds clean and passes on a real pty"); };
 };
 
 // 500 mutated inputs per decoder that parses outside bytes (ytest fuzz --data

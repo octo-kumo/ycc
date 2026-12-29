@@ -14,7 +14,7 @@ fi
 tmp=$(mktemp -d -t y-book-check.XXXXXXXX)
 tmp=$(cd "$tmp" && pwd)
 trap 'rm -rf "$tmp"' EXIT
-./_check/bookgen --extract-examples "$tmp/ex" </dev/null
+./ycc run src/tools/bookgen.y -- --extract-examples "$tmp/ex" </dev/null
 sources=("$tmp/ex")
 if [[ -n $previews ]]; then
     sources=("$tmp/ex/ui" "$tmp/ex/image")

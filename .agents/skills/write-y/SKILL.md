@@ -44,7 +44,7 @@ In a compiler checkout, `docs/book/SUMMARY.md` orders the lessons and `docs/book
 
 ## Verify
 
-In a **compiler checkout**, refresh the tracked C seed with `make bootstrap-update` after compiler or generator changes. Run `make release-check` before pushing; it checks the pending tree and builds the release packages without publishing them. Neither step is needed for ordinary Y projects.
+In a **compiler checkout**, use `make ynew` for the development compiler and `./ynew run path/to/tool.y -- args` for local tools. Refresh the tracked C seed with `make bootstrap-update` after compiler or generator changes. Run `make release-check` before pushing; it checks the pending tree and packages releases without publishing them. These steps are not needed for ordinary Y projects.
 
 For hosted Linux or Windows builds, `ycc --harden app.y -o app` opts into standard hardening. `--harden=strict` also rejects raw access and meta and traps signed overflow. See [systems](references/systems.md#native-hardening) for feature choices and project defaults.
 

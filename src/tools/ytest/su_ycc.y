@@ -121,7 +121,7 @@ def via_path(cc: str) {
 
 // Driver failures: the same line from both copies, and exit 1.
 def cli_error(name: str, want: str, args: [str]) {
-    foreach (cc in [yc.YCC, yc.CYCC]) {
+    foreach (cc in yc.DRIVERS) {
         let c = yt.cmd([cc] + args);
         c.merge = true;
         c.timeout = 120 * yt.SCALE;
@@ -197,7 +197,7 @@ def cli_errors() -> [[str]] {
 // -o to a device: the bytes go out and there is no mode to set, so it succeeds.
 def output_to_device() {
     let t01 = yc.ROOT + "/test/y/native/t01_arith.y";
-    foreach (cc in [yc.YCC, yc.CYCC]) {
+    foreach (cc in yc.DRIVERS) {
         let c = yt.cmd([cc, "-o", "/dev/null", t01]);
         c.merge = true;
         c.timeout = 120 * yt.SCALE;
@@ -233,7 +233,7 @@ def oom() {
     src += "println(f0(1));\n";
     yt.write(d + "/big.y", join(src, ""));
     let seen = 0;
-    foreach (cc in [yc.YCC, yc.CYCC]) {
+    foreach (cc in yc.DRIVERS) {
         let c = yt.cmd([cc, "-o", d + "/big.bin", d + "/big.y"]);
         c.mem_kb = 409600;
         c.timeout = 120 * yt.SCALE;
@@ -245,7 +245,7 @@ def oom() {
                 + yt.clip(r.err, 200) + "'");
         };
     };
-    if (seen == 2) { yt.pass("OOM report identical from both copies"); };
+    if (seen == len(yc.DRIVERS)) { yt.pass("OOM reported on stderr with exit 1"); };
     fs.remove_all(d);
 };
 
@@ -292,7 +292,7 @@ def fifo_asm(cc: str, out: str) -> long {
 
 def fifo() {
     let ok = 0;
-    foreach (cc in [yc.YCC, yc.CYCC]) {
+    foreach (cc in yc.DRIVERS) {
         let ec = fifo_asm(cc, yt.scratch() + "/fifo_" + base(cc) + ".s");
         if (ec == 0) { ok += 1; } else { yt.fail("read a fifo (" + base(cc) + ")", "exit " + ec as str + " from --emit=asm on a fifo"); };
     };
@@ -1014,7 +1014,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "optimization modes", optimization_modes);
     cs += yt.case_of(s, "hosted configuration example", hosted_config);
     cs += yt.case_of(s, "Paint example", paint_example);
-    foreach (cc in [yc.YCC, yc.CYCC]) {
+    foreach (cc in yc.DRIVERS) {
         cs += yt.case_of(s, "warnings", () => warnings(cc));
         cs += yt.case_of(s, "check command", () => check_command(cc));
         cs += yt.case_of(s, "PATH", () => via_path(cc));
@@ -1023,7 +1023,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "import depth", import_depth);
     cs += yt.case_of(s, "output to a device", output_to_device);
     cs += yt.case_of(s, "oom", oom);
-    foreach (cc in [yc.YCC, yc.CYCC]) { cs += yt.case_of(s, "many", () => many_errors(cc)); };
+    foreach (cc in yc.DRIVERS) { cs += yt.case_of(s, "many", () => many_errors(cc)); };
     cs += yt.case_of(s, "fifo", fifo);
     let nat = yc.ROOT + "/test/y/native/";
     cs += yt.case_of(s, "--emit=source", () => meta_dump(nat + "t01_arith.y", "--emit=source dump"));
@@ -1044,7 +1044,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "meta reserved", meta_reserved);
     cs += yt.case_of(s, "meta build", meta_project);
     cs += yt.case_of(s, "overlays", overlays);
-    foreach (cc in [yc.YCC, yc.CYCC]) {
+    foreach (cc in yc.DRIVERS) {
         cs += yt.case_of(s, "run --", () => run_args(cc));
         cs += yt.case_of(s, "run environment", () => run_env(cc));
         cs += yt.case_of(s, "heap", () => heap_paths(cc));

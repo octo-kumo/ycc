@@ -13,8 +13,10 @@ let ROOT = "";
 let CYCC = "";
 let YREF = "";
 let YCC = "";
-// Flags on every compile a comparison drives ("--warnings=extra" for the port gate's
-// second pass).
+// `make dev` points all roles at ynew. Run independent checks once per
+// executable; parity checks below still build and compare both outputs.
+let DRIVERS: [str] = [];
+let CHECKERS: [str] = [];
 let PROG_MEM_KB = 0;
 
 def abs_path(p: str) -> str {
@@ -26,7 +28,9 @@ def init() {
     CYCC = abs_path(yt.env("CYCC", "cycc"));
     YREF = abs_path(yt.env("YREF", "refs/ycc.ref"));
     YCC = abs_path(yt.env("YCC", "ycc"));
-    yt.COMPILERS = [CYCC, YREF, YCC];
+    DRIVERS = set{ YCC, CYCC }.to_array();
+    CHECKERS = set{ CYCC, YREF }.to_array();
+    yt.COMPILERS = set{ CYCC, YREF, YCC }.to_array();
     PROG_MEM_KB = yt.num(yt.env("YPROG_MEM_KB", ""), yt.MEM_KB);
     // Sanitizers reserve terabytes of virtual memory.
     foreach (s in ["asan", "msan", "ubsan"]) {
@@ -138,7 +142,7 @@ def parity_case(name: str, file: str, n: long) {
         + yt.clip(p.cpy_out, n));
 };
 
-/** Compile with the reference and run it (`ytool.sh -q`): the compile's
+/** Compile with the reference and run it: the compile's
 warnings are dropped, a failed compile answers its diagnostics and exit 1. */
 def ref_run(file: str, stdin: str, secs: long) -> yt.Res {
     let b = yt.tmp("rr");
@@ -186,5 +190,5 @@ def attach_pack(compiler: str, out: str, builder: str = "") -> bool {
     yt.concat(out, [compiler, stub, out + ".stublen", pk]) && (fs.set_mode(out, 0o755) is Ok<void>)
 };
 
-export { ROOT, CYCC, YREF, YCC, init, have_ycc, rel, abs_path, compile, run_bin, port_check, Par, parity,
+export { ROOT, CYCC, YREF, YCC, DRIVERS, CHECKERS, init, have_ycc, rel, abs_path, compile, run_bin, port_check, Par, parity,
     parity_case, ref_run, bar, version_flags, attach_pack, PROG_MEM_KB };

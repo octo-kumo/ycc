@@ -22,7 +22,7 @@ The same compiler builds:
 ## Quick start
 
 Requirements: Linux x86-64, GCC and the Boehm collector (`libgc.so.1`, e.g. the
-`gc` / `libgc1` package). Python 3, qemu, Node and Tectonic are only needed by
+`gc` / `libgc1` package). QEMU, Node and Tectonic are only needed by
 some of the optional targets and test suites.
 
 ```console
@@ -309,33 +309,38 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | `src/c/`, `bootstrap/`, `tools/bootstrap/` | the generated C seed and its runtime (`PORTING.md`) |
 | `src/y/lsp/` | Integrated language server and formatter |
 | `src/tools/lsp/` | VS Code extension and editor tests |
-| `src/tools/ytest/` | `ytest`: the test framework, every suite and tool |
+| `src/tools/ytest/` | `ytest`: test framework, suites, fuzzers and benchmarks |
 | `src/tools/bookgen.y`, `src/tools/book_api.y` | Handbook, formal reference and standard library API generator |
 | `os/` | Y-OS: kernel modules, userland, filesystem builder |
 | `docs/` | `book/` (Handbook Markdown), `src/` (Reference LaTeX), `web/` (unified site shell), `TARGETS.md`, and `compiler/` |
 | `examples/` | example programs |
 | `test/`, `bench/` | test corpora and benchmarks |
-| `tools/` | obfuscation audit, bootstrap helpers, the semantic oracle, the web lowering fuzzer and the browser release assets |
+| `tools/` | Y bootstrap generator, compiler probes, semantic oracle, web fuzzer and release tools |
 
 ## Building and testing
 
 ```console
-$ make help             # every target
+$ make help             # development targets
+$ make ynew             # current native compiler, with a self-compile check
 $ make bootstrap-update # after compiler changes: regenerate and verify the C seed
 $ make release-check    # pre-push: clean build, CI checks, site and release assets
 $ make fixture MATCH=json  # matching native fixtures, using current sources
 $ make dev SUITES=net   # selected suites using the native compiler
-$ make test             # the 15 fast suites
-$ make test-slow        # the 16 slow suites
-$ make test-all         # all 31
+$ make test             # fast suites
+$ make test-slow        # slow suites
+$ make test-all         # both groups
 $ ./ytest list          # the suite names; ./ytest port native runs a subset
 $ make semantic-oracle  # independent native and web semantic checks
 $ make web-release      # the compiler for web pages, built and checked
 $ make bench-project    # cold, unchanged, private, interface and entry edits
 ```
 
-The first test run blesses the `./ycc` you built as the reference compiler
-(`refs/ycc.ref`), which later builds are compared against. Some suites need
+Run standalone Y tools from the root with `./ycc run path/to/tool.y -- args`.
+The development targets use `./ynew run` to test current sources. See
+[test/SUITES.md](test/SUITES.md) for focused checks and fixture regeneration.
+
+`make test` initializes `refs/ycc.ref` from `./ycc` only when the reference
+is missing. `make dev` does not need a reference. Some suites need
 extra tools (qemu for `kernel`/`os`/`aarch64`, Node for `web`, an X server or
 Xvfb for `gui`) and skip without them. Windows executables are tested on a
 real Windows machine ([PE gates and VM startup](docs/TARGETS.md#running-the-pe-gates-on-the-device-lab-vm)).
@@ -343,7 +348,7 @@ real Windows machine ([PE gates and VM startup](docs/TARGETS.md#running-the-pe-g
 Set `YMEM_KB` to opt into a per-command address-space limit in `ytest`.
 
 `make release-check` checks the pending tree, not just HEAD. It requires
-Node 22 and npm in addition to the bootstrap tools. A passing `master` push
+Git, tar, unzip, Node 22 and npm in addition to the build tools. A passing `master` push
 publishes the tested binaries, browser compiler, extension and Handbook.
 See [PORTING.md](PORTING.md) for the seed, versions and local release checks.
 

@@ -197,29 +197,12 @@ is no `fork` in Windows, so `fork` starts a copy of the executable and copies th
 heap into it at the same addresses (`wproc.s`), and the child inherits only
 inheritable handles; the shell is `cmd.exe /d /s /c`; file modes are the
 READONLY attribute; `tui` needs a console (virtual-terminal input and output are
-switched on) and has no watchdog child; `snd` plays through waveOut; a refused
+switched on) and has no watchdog child; `std.audio` plays through waveOut; a refused
 loopback connect takes about 2 s.
 
-**The GUI.** `std/gui.y` is a window on a desktop (one API, no `#ifdef`:
-`gui.open` answers a Win32 window on Windows, an X11 one under an X server,
-`open_headless` a buffer): `gui.pixels` are the client area (B G R A), `gui.cell`
-rasterises a text cell from a baked bitmap font (`gui.font`, from
-`src/tools/guifont/mkfont.py`, an `embed` of the unit that `std_embeds` expands
-when the unit is compiled, and a `STD_SRCS` entry so a re-baked font rebuilds
-the pack; box drawing, blocks and braille are drawn from rules), `gui.poll`
-returns key, char, mouse, resize, focus and close events. The Win32 half is Y
-over three names (`y_os_gui_sym`, `y_os_gui_call`, `y_os_gui_wndproc`: a symbol
-lookup, a call with a block of arguments, the address of the window procedure);
-the window procedure is asm (`wgui.s`) that only queues `(hwnd, message, wparam,
-lparam)` into a ring Y owns and tail-calls `DefWindowProcW`, because it runs on a
-foreign frame the collector scans (WM_CLOSE, WM_ERASEBKGND and a menu key are
-answered there). X11 is the wire protocol over `ipc` (no libX11). A GUI program
-sets `subsystem = "gui"` in the `[package]` table of `y.toml`: no console, so
-stderr goes to a file (`gui.redirect_stderr`). `ycc build --target=win` writes
-`build/win/NAME.exe`.
-
-**std/ui.** `src/y/std/ui/` is the module for apps (buttons, text, lists), beside `gui`,
-the layer for programs that paint pixels. `ui_sys.y` picks the window and the renderer:
+**Windows and rendering.** `std.ui` lives in `src/y/std/ui/`. Set
+`subsystem = "gui"` under `[package]` in `y.toml` for a Windows application
+without a console. `ui_sys.y` picks the window system and renderer:
 `ui_win32.y` with Direct3D 11 (`ui_d3d.y`), `ui_x11.y` with OpenGL ES (`ui_gles.y`), a page
 with WebGL 2 (`ui_web.y`, `ui_web.js`), or the software renderer in `ui_paint.y`. All GPUs
 run `shader.glsl` (`shader.hlsl` wraps it for Direct3D), and `test/ui/parity.y` holds them
@@ -234,16 +217,20 @@ keep their state behind it, and counts as a system call to the collector. `y_os_
 `mmap`. AArch64, Windows and the web answer -ENOSYS to these, so an AArch64 window is drawn
 in software.
 
-`src/tools/ui/` has `mkfonts.py` (the cut-down fonts and icons in `ui/assets`, with their
-licences), `mkkeys.py` (X11 key symbols) and `webshot.mjs` (a page in headless Chromium:
-click, type, take a picture).
+**Regenerating assets.** Builds use the checked-in files. Run these tools from
+the checkout root with `./ycc run FILE -- ARGS`. Keep the asset licences with
+the generated files. Prefer an explicit temporary output when comparing data.
 
-**A window's DC is not readable from an ssh logon** (session 0 has no visible
-desktop): `verify_present` blits into a memory bitmap and reads that back, which
-any session can do; to see or drive a real window run the program in the
-logged-in desktop (a scheduled task with `/it`) and use PowerShell for keys, the
-mouse and a screenshot. `StretchDIBits` of a top-down bitmap counts source rows
-from the bottom: `w32_blit` hands it the bits from row `y0` and a source y of 0.
+| File | Arguments and prerequisites |
+|---|---|
+| `src/tools/ui/mkfonts.y` | `INTER_DIR MONO.ttf LUCIDE.ttf CODEPOINTS.json [OUT_DIR]`; see the file header for required TrueType tables and Inter faces |
+| `src/tools/ui/mkkeys.y` | `/usr/include/X11/keysymdef.h OUT`; ICU 77 for Unicode 16 normalization |
+| `tools/tui_unicode.y` | `[OUT]` or `-` for stdout; ICU 77 for Unicode 16 properties |
+| `os/tools/genfont.y` | `SourceCodePro-Regular.otf [OUT]`; FreeType 6, stdout by default |
+| `os/tools/genwall.y` | `SOURCE.png > OUT.yvg` with the original artwork, or `--svg OUT.svg < os/assets/wallpaper.yvg` to inspect the checked-in image |
+
+The ICU and FreeType tools use the Linux x86-64 loader above. For browser
+screenshots and input replay, see `src/tools/ui/webshot.mjs`.
 
 ## Web (`--target=web`)
 
@@ -274,8 +261,9 @@ and stores only those it has changed. A compare and the branch or `setcc` that
 follows it are one wasm comparison; the full flag state is written only for a
 consumer in another case. `-g` keeps the function and global names and the
 `ysrc` section (function, offset, `file:line`).
-`tools/web-fuzz.py` runs random instruction sequences natively and as wasm and
-compares every register and memory word; run it after changing the lowering.
+`make web-fuzz` runs random instruction sequences natively and as wasm and
+compares every register and memory word. Run it after changing the lowering.
+To replay individual seeds: `make web-fuzz SEEDS="11 12" WEB_FUZZ_ARGS="-n 20 -j 2"`.
 
 The module exports `memory`, `resume(i64)`, `ctx_save(i32)`, `ctx_load(i32)`,
 `set_fuel(i32)`, `why() -> i32` and `set_why(i32)`. The `yweb` custom section
@@ -312,13 +300,10 @@ and the browser host plays them through an inline `AudioWorklet` (a
 what was written has been played, and the first
 pointer or key gesture resumes the context and drops backlog beyond 100 ms.
 
-The std pack carries `gui@web` beside the base units: `src/y/std/gui.y` merged
-with `src/y/std/gui.web.y` (S14's target overlay), compiled for web and linked
-as `gui` when the compile's target is web. Other targets link the base `gui`.
-The overlay resolves the nine `gui.*` host functions through `y_os_host_sym`/
-`y_os_host_call` (S11) and keeps the X11/Win32 arms for native builds.
+`std.ui` uses `ui_web.y` and its embedded `ui_web.js` for browser input and
+rendering. The host's low-level display functions are not a separate std unit.
 
-`std/web` (S10) is the page's own API, one pack unit appended after `gui`:
+`std.web` is the page's own API:
 `available`, `platform`, `sym`, `call`, `call_str`, `eval`, `log`, `param`,
 `open_url` and `fetch`. Off the web every one of them answers "not available"
 (false, "", 0, none) because `y_os_host_sym` answers 0, so a program that

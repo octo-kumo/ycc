@@ -209,7 +209,7 @@ def refs(verbose: bool, ok: [bool]) -> str {
         out += "\nSTALE (" + fails.length as str + "):";
         foreach (f in fails) { out += "  " + f; };
         out += "\nA stale reference is worse than none: it reads as authoritative and points at";
-        out += "unrelated code. Prefer the symbol form; see the note at the top of LSP.md.";
+        out += "unrelated code. Prefer a module.symbol reference.";
     } else {
         out += "\nall references resolve";
     };
@@ -301,7 +301,7 @@ def names(ok: [bool]) -> str {
         };
     };
     if (bad > 0) {
-        out += "\n" + bad as str + " collision(s). A path import flattens, so rename one of each (LSP.md section 5).";
+        out += "\n" + bad as str + " collision(s). A path import flattens, so rename one of each.";
     } else {
         out += "\nno collisions among LSP and compiler declarations";
     };
@@ -343,8 +343,10 @@ def fixture(src: str, cc: str) {
 // ── the formatter ───────────────────────────────────────────────────────
 
 def fmt_files() -> [str] {
-    let r: [str] = [];
-    foreach (d in ["src/y", "src/tools", "bench", "test/y"]) { r += yt.tree(yc.ROOT + "/" + d, ".y"); };
+    let r = [yc.ROOT + "/test/harden.y"];
+    for d in ["src/y", "src/tools", "tools", "os/tools", "bench", "test/y", "test/cli", "test/data"] {
+        r += yt.tree(yc.ROOT + "/" + d, ".y");
+    };
     r
 };
 
@@ -399,7 +401,7 @@ def fixed_point() {
     yt.pass("src/y fixed point -- " + same as str + "/" + n as str + " byte-identical, " + diffs as str + " lines differ");
 };
 
-// scan.y's spans are the compiler's own tokens (LSP.md §5.1), over every .y in
+// scan.y's spans are the compiler's own tokens, over every .y in
 // the tree: for text the lexer accepts, every token at the same offset with a
 // compatible kind; for text it cannot lex, a report and a repair that lexes.
 // `compared` must be the whole corpus bar the unlexable files.
@@ -456,7 +458,7 @@ def schema_evolution() {
     fs.write_text(probe, "import scan from \"../scan.y\";\nimport strm from \"../strm.y\";\n"
         + "println(scan.scan(\"schema_word\")[0].kind == scan.K_keyword);\n"
         + "println(strm.sig(\"schema_trim\"));\n");
-    foreach (cc in [yc.CYCC, yc.YREF]) {
+    foreach (cc in yc.CHECKERS) {
         let bin = dir + "/probe";
         let built = yc.compile(cc, [], probe, bin, 120);
         if (built.code != 0) { yt.fail("schema evolution [" + path.basename(cc) + "]", built.out); }
@@ -484,7 +486,7 @@ def cases() -> [yt.Case] {
     foreach (f in yt.files(LSP + "/test", "t", ".y")) {
         let base = path.stem(f);
         if (base.length > 4 && base[1] >= 48 && base[1] <= 57 && base[4] == 95) {
-            foreach (cc in [yc.CYCC, yc.YREF]) {
+            foreach (cc in yc.CHECKERS) {
                 cs += yt.case_of(s, base, () => fixture(f, cc));
             };
         };

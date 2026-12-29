@@ -10,7 +10,7 @@
 //      npm dependency, so there is no node_modules path to resolve.
 //   2. STARTING it, with the workspace root.
 //   3. REPORTING its death. The server isolates compiler workers
-//      because the compiler calls exit(1) on ordinary input (LSP.md §4.1); but
+//      because the compiler calls exit(1) on ordinary input; but
 //      the server process itself can still die, and a client that silently stops
 //      checking is worse than one that says so.
 //   4. SUPERVISING it -- one automatic restart, then the user is asked. An

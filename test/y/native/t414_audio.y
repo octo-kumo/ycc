@@ -1,8 +1,9 @@
 // std/audio.y: WAV in every sample format and FLAC from the reference encoder
 // (levels 0-8, block sizes, 8/16/24 bit, mono to six channels, wasted bits,
 // verbatim and constant subframes, every stereo mode), each compared sample for
-// sample with the 16-bit PCM make.py computed independently; the WAV encoder
-// round-tripped; operations; hostile input answering none without a trap.
+// sample with the 16-bit PCM test/data/audio/make.y computed independently; the
+// WAV encoder round-tripped; operations; hostile input answering none without a
+// trap.
 import fs;
 import io;
 import audio;

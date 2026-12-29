@@ -88,17 +88,6 @@ check('package.json: vscode-languageclient is a RUNTIME dependency',
 
 // Every setting the manifest offers must be READ by the client, and every setting
 // the client reads must be OFFERED.
-//
-// Both directions have happened. `y.lsp.checkOnChange` was in LSP.md's
-// requirements as R1.8 for as long as that document existed and was read by
-// nobody -- the server dropped `initialize`'s params, so there was nowhere for the
-// value to arrive even if the client had sent it (t019). A setting that appears in
-// the settings UI and does nothing is the quietest kind of broken, because the
-// user changes it, sees no difference, and concludes the feature is unreliable.
-//
-// The reverse is the `y.lsp.semantic` LSP.md promised: a switch that does not
-// exist at all. Documentation claiming a setting is not catchable from here, but
-// the manifest is.
 const settings = ((pkg.contributes && pkg.contributes.configuration) || {}).properties || {};
 const srcDir = path.join(__dirname, '..', 'vscode-y-lang', 'src');
 const clientSrc = fs

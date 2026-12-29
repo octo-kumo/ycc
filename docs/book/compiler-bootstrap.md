@@ -40,7 +40,7 @@ Passing the comparison establishes reproducibility for this input. It does not p
 
 ## See how the C is produced
 
-`tools/bootstrap-c.py` asks a working Y compiler for the checked representation of the compiler sources. `tools/bootstrap/yast.py` and `tools/bootstrap/cgen.py` support the translation. This route reuses Y resolution, parsing, renaming and checking. The generator is not a second independent parser for the whole language.
+`tools/bootstrap/generate.y` runs under the native compiler. Its `frontend.y` imports Y's resolver, parser, renamer and checker. `cgen.y` translates the checked tree directly, without a second parser or an intermediate file.
 
 A local not shared by a closure can become a C local. Shared captures need lexical environment storage. Small integers use tagged immediate values; larger ones and closure pointers use boxed data. The runtime in `src/c/yv.c` and `tools/bootstrap/runtime.h` supplies value operations that do not map to one C operation. Byte buffers use packed bytes. These choices let the seed implement the subset used by the compiler without promising full native Y behavior for every possible application.
 

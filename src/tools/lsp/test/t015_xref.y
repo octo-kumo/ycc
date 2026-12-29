@@ -1,4 +1,4 @@
-// t015_xref.y -- cross-file navigation, end to end (LSP.md §11.4).
+// t015_xref.y -- cross-file navigation, end to end.
 //
 // The single-file index answers for a name the buffer declares. This is the
 // other 84%: a name declared in an IMPORTED file, where the answer has to name a

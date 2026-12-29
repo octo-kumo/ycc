@@ -10,7 +10,7 @@ by hand; regenerate it with `make bootstrap-update`.
 | `bootstrap/ycc.c` | the generated compiler (the "C seed") |
 | `bootstrap/sources.json` | the Y modules the snapshot was generated from |
 | `src/c/` | the seed's boxed value runtime (`yv.c`, `yv.h`, `ylong.h`) and host shim (`host.c`, `host.h`) |
-| `tools/bootstrap/` | the generator (`cgen.py`, `yast.py`), closures and syscall buffers (`runtime.h`), the collector glue (`gc.h`) and its fixtures |
+| `tools/bootstrap/` | Y generator and regression fixtures, closures and syscall buffers (`runtime.h`), collector glue (`gc.h`) |
 
 ## Before pushing
 
@@ -20,11 +20,14 @@ intermediate compiler, pass it as `BOOT=/absolute/path/to/compiler` for that
 update. The tracked seed must then work without that compiler or any download.
 
 Run `make release-check` on Linux x86-64 with GCC, libgc, GNU make, Git,
-Python 3, Node 22 and npm. It exports the pending working tree (including
+tar, unzip, Node 22 and npm. The extension build needs the npm registry or
+a populated cache. Set `NODE` to the absolute Node 22 executable if necessary.
+The gate exports the pending working tree (including
 new non-ignored files, excluding local binaries and caches) to a temporary
 directory. CI sets `RELEASE_REF` to export the exact commit instead. The gate
-compares the packed compilers, regenerates and compares the C seed, runs
-the fast suites, package and semantic checks, builds the Handbook and checks
+compares the packed compilers, regenerates and compares the seed and manifest,
+runs the generator fixtures, fast suites, CLI, package and semantic checks,
+verifies the grammar and generated compiler docs, builds the Handbook and checks
 all release artifacts, including the installed contents of the VSIX.
 Use `RELEASE_FULL=1` to add the full Linux/PE port audit in this disposable
 directory. Neither mode changes `refs/`, stages files or publishes anything.
@@ -75,8 +78,21 @@ retains `tag`, `dist/` and `site/` for inspection. On a successful push to
 
 ## How the generator works
 
-`tools/bootstrap-c.py` exports a typed AST using the Y compiler's own resolver,
-parser, renamer and checker, and `tools/bootstrap/cgen.py` emits C from it.
+`make bootstrap-update` first builds `ynew` from the checked-in seed. The
+generator runs as a Y program; it does not require a published `ycc`. For a
+single translation, after `make ynew`:
+
+```sh
+./ynew run tools/bootstrap/generate.y -- src/y/ycc.y -o /tmp/ycc.c
+```
+
+`frontend.y` imports the compiler's resolver, parser, renamer and checker.
+It hands the checked tree directly to `cgen.y`, retaining each linked unit's
+own type information. `bindings.y` finds captures; `operations.y` and
+`intrinsics.y` lower operations and builtins. `modules.y` lists the linked
+standard library definitions. `update.y` hashes the inputs and compares or
+installs the generated files. Add focused translation cases under
+`tools/bootstrap/fixtures/` and run `make c-bootstrap-test`.
 Globals and uncaptured locals become C variables; only shared captures use
 reference-counted lexical environments. Small integers are tagged immediates;
 large integers and closure pointers stay boxed and traced. Typed integer

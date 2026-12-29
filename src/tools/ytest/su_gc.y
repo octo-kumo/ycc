@@ -105,7 +105,7 @@ def one(tag: str, cc: str) {
 };
 
 def cases() -> [yt.Case] {
-    [yt.case_excl("gc", "cycc", () => one("cycc", yc.CYCC)), yt.case_excl("gc", "ynew", () => one("ynew", yc.YREF))]
+    yc.CHECKERS.map(cc => yt.case_excl("gc", yc.rel(cc), () => one(yc.rel(cc), cc)))
 };
 
 export { cases };

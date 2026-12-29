@@ -1,45 +1,10 @@
 // xref.y -- cross-file navigation, from the splice the server already does.
 //
-// WHY THIS EXISTS. The measurement in LSP.md 11.4: 84% of what the single-file
-// index cannot resolve is a name declared in ANOTHER file, and for a long time
-// that was recorded as needing the compiler change of §9.2. It does not.
-// `diag.diagnose` already resolves the buffer's imports, splices them in, runs
-// `strip_ns` and runs `rename.rename_program_x` -- and rename gives every
-// binding a name of the form `orig$N` that is SHARED by its definition and all
-// its uses. So the pairing go-to-definition needs already exists, in an AST the
-// server builds and throws away.
-//
-// Measured on main.y importing mod.y, after the rename alone:
-//
-//   line 1 kind decl   decl name helper$1     <- mod.y
-//   line 4 kind decl   decl name TOP$3        <- mod.y
-//   line 6 kind decl   decl name v$4          <- main.y
-//   line 7 kind call   callee print @7 args v$4 @7 + TOP$3 @7
-//   origin map: lines 1-4 -> file 1 (mod.y),  lines 5-7 -> file 0 (main.y)
-//
-// TOP$3 is DECLARED on spliced line 4 and READ on spliced line 7. One name, two
-// files, and `origin.file` says which file each line came from. That is the
-// whole mechanism.
-//
-// WHY IT IS SMALL. Splicing inlines a module's source in place, so every
-// declaration an imported file contributes is a TOP-LEVEL statement of the
-// spliced program. Cross-file navigation is therefore about top-level
-// declarations, and those are a flat list -- `ast3.stmts`, looped. It does NOT
-// need a walker over the Node union, which is the thing that would have made
-// this large and would silently lose whichever member nobody remembered.
-//
-// The declaration's position in the AST is the KEYWORD (`let`, `def`), not the
-// name -- `parser.y` sets `Decl.line/col` from the keyword token. So this module
-// records the spliced LINE of each top-level declaration and nothing more; the
-// exact name position comes from `scope.index_src` over the TARGET FILE, read
-// on its own. Positions therefore come from the same place they always did, and
-// this file never has to know where in a line a name starts.
-//
-// WHAT IT REFUSES. Two modules exporting the same name is ambiguous, and this
-// answers nothing rather than picking one. A name used without a qualifier that
-// resolves to a top-level declaration is answered, because that is what the
-// splicer did to it; but nothing here infers which module the user meant when
-// the text does not say.
+// The renamer assigns each definition and its uses the same internal name.
+// Imported declarations are top-level statements of the spliced program.
+// Use the origin map to recover the declaring file and line, then scope.y
+// to locate the name: the AST position points to the keyword. Don't choose
+// between ambiguous exports.
 import tags from "../tags.y";
 import parser from "../parser.y";
 

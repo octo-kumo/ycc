@@ -50,7 +50,7 @@ An `input` block after a native example supplies standard input. An `output` blo
 
 Before publishing:
 
-1. Run `make book-check` and inspect any failed example by chapter and number. After a generator build, `./_check/bookgen --extract-examples DIR` writes sources and expected files to an empty directory, plus `projects.txt` listing the linked repository examples. The check also runs `ycc check` on each linked source. If the local `badapple/t80` data is absent, it checks a temporary copy with an empty embed file; it never runs that program.
+1. Run `make book-check` and inspect any failed example by chapter and number. `./ycc run src/tools/bookgen.y -- --extract-examples DIR` writes sources and expected files to an empty directory, plus `projects.txt` listing the linked repository examples. The check also runs `ycc check` on each linked source. If the local `badapple/t80` data is absent, it checks a temporary copy with an empty embed file; it never runs that program.
 2. Run `make book-pdf` and inspect long lines, code punctuation, cross-references and page breaks. Use `make docs` for the reference.
 3. Run `make book-web`. Exercise changed portable examples with **Run**, check a qualified API search and verify direct links at both wide and narrow widths. A WebAssembly compile alone is not a browser execution test.
 4. For project, service or hardware examples, check the documented steps in an appropriate environment. State any limitations rather than implying that a compile-only example ran.

@@ -1,6 +1,6 @@
 // font -- the 8x16 console font: glyph lookup by code point.
 //
-// os/assets/font8x16.bin holds the glyphs (os/tools/genfont.py made it): 382 glyphs of
+// os/assets/font8x16.bin holds the glyphs (os/tools/genfont.y made it): 382 glyphs of
 // 16 bytes, one byte a row with the high bit leftmost. Slots: 0..94 are U+0020..U+007E,
 // 95..190 U+00A0..U+00FF, 191..350 U+2500..U+259F, then FONT_EXTRA in order, and the last
 // is the 'no such glyph' box. ASCII, Latin-1 and the extras are from Source Code Pro (SIL
@@ -16,7 +16,7 @@ const FONT_NOTDEF = 381;
 const FONT_BRAILLE = 382;
 
 let font_bits: [byte; 10208] = [0; 10208];
-/** The code points of the extra glyphs, from slot 351 on (genfont.py's EXTRAS). */
+/** The code points of the extra glyphs, from slot 351 on (genfont.y's EXTRAS). */
 let font_extra: [long] = [8226, 8230, 8592, 8593, 8594, 8595, 8596, 8597, 10003, 10007, 9679, 9675, 9632, 9633, 9650, 9660, 9670, 9733, 9734, 8364, 8216, 8217, 8220, 8221, 8211, 8212, 8804, 8805, 8800, 8776];
 let font_ready = false;
 

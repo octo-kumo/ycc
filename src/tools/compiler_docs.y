@@ -7,7 +7,7 @@
 // constants and writes Markdown. It is NOT a second source of truth: every
 // table below comes from the constants the compiler itself uses.
 //
-// Usage: compiler_docs OUTDIR
+// Usage: ./ycc run src/tools/compiler_docs.y -- OUTDIR
 //   writes OUTDIR/ast.md, types.md, ir.md, dispatch.md.
 
 import fs;

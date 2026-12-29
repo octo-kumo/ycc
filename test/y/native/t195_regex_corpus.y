@@ -1,10 +1,5 @@
-// Generated once from Python's re; a checked-in fixture now, edited by hand
-// like any other.
-// 178 cases against the engine, with what Python's re says about the same BYTES
-// as the expected output (the native suite checks this file the way it checks
-// every other t*.y).  Where Python is not the reference — our own dialect, our
-// own diagnostics, and the places an NFA and a backtracker differ — the answer
-// is pinned in gen.py's PINNED table, with the reason.
+// Byte-regex cases originally checked against Python's re. The checked-in
+// expectations also cover Y-specific syntax, diagnostics and NFA behavior.
 import regex;
 def opt_re(pat: str) -> regex.Re? { if let { value: r } = regex.compile(pat) { some(r) } else { none } };
 def check_re(pat: str) -> str { if let { error: e } = regex.compile(pat) { e.message } else { "" } };

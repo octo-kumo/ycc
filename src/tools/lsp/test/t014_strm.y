@@ -162,7 +162,7 @@ println("range on split: line " + at_line(field(h1, "range"), "start") as str +
 println("-- hover NOT on a string method");
 // `rec.k` -- a record field after a dot. This used to be asserted as NOTHING,
 // on the grounds that "Stage A cannot type the receiver, so the honest answer is
-// nothing". With the checker's type index (LSP.md 9.2 A2) the receiver IS typed --
+// nothing". With the checker's type index the receiver IS typed --
 // `rec` is a record literal -- so the field now answers with its own type, and the
 // old assertion was testing a limitation rather than a rule.
 //

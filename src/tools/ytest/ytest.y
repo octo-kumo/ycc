@@ -81,10 +81,12 @@ let ALL = FAST + SLOW;
 // By-hand suites (like `make pe-test`): listed and runnable by name, never in `all`.
 let BY_HAND = ["web-browser"];
 
-// Suites that drive the built ./ycc; skipped without it.
-def needs_ycc(name: str) -> bool {
-    name == "native" || name == "aarch64" || name == "native-examples" || name == "ycc" || name == "fixpoint" || name == "debug" || name == "link" || name == "pkg" || name == "pack" || name == "kernel" || name == "os" || name == "math" || name == "obf" || name == "web-smoke" || name == "web" || name == "web-browser"
-};
+// Only comparison and reference-driven suites require a blessed compiler.
+const NEEDS_REF = set{ "port", "pe-port", "aarch64", "native-examples", "examples", "audit",
+    "ycc-units", "ycc", "gc", "lifetime", "stdin-eof", "treeshake", "std-suites", "net",
+    "lsp", "loops", "comprehensive" };
+const NEEDS_YCC = set{ "native", "lifetime", "aarch64", "native-examples", "ycc", "fixpoint",
+    "debug", "link", "pkg", "pack", "kernel", "os", "math", "obf", "web-smoke", "web", "web-browser" };
 
 def suite_cases(name: str) -> [yt.Case] {
     if (name == "port") { return su_port.port(); };
@@ -268,13 +270,13 @@ def run_suites(names: [str], jobs: long) -> long {
         eprint("error: " + yc.CYCC + " not found -- run 'make' first");
         return 1;
     };
-    if (!fs.is_file(yc.YREF)) {
-        eprint("error: " + yc.YREF + " not found -- the reference binary is the port's ground truth (see refs/)");
+    if (names.some(n => n in NEEDS_REF) && !fs.is_file(yc.YREF)) {
+        eprintln("error: ", yc.YREF, " not found -- use 'make dev SUITES=\"", join(names, " "), "\"' for current sources or 'make test' to initialize the reference");
         return 1;
     };
     let skipped: [str] = [];
     foreach (n in names) {
-        if (needs_ycc(n) && !yc.have_ycc()) {
+        if (n in NEEDS_YCC && !yc.have_ycc()) {
             skipped += n;
         } else {
             CS += suite_cases(n);
