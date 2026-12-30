@@ -1,0 +1,34 @@
+# The native ELF includes an appended standard library and pack stubs.
+%global debug_package %{nil}
+%global __brp_strip %{nil}
+%global __brp_strip_static_archive %{nil}
+%global __brp_strip_comment_note %{nil}
+
+Name:           ycc
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Self-hosting compiler for the Y programming language
+License:        MIT
+URL:            https://github.com/octo-kumo/ycc
+Source0:        %{name}-%{version}.tar.gz
+ExclusiveArch:  x86_64
+BuildRequires:  gcc, gc, make, diffutils
+
+%description
+The Y compiler, including the standard library and runtime pack.
+
+%prep
+%setup -q
+
+%build
+make -j1 YCC_VERSION=v%{version} bootstrap-parity </dev/null
+
+%install
+install -Dm755 ycc %{buildroot}%{_bindir}/ycc
+
+%check
+test "$(%{buildroot}%{_bindir}/ycc --version)" = "ycc v%{version}"
+
+%files
+%license LICENSE
+%{_bindir}/ycc

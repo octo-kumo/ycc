@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: 22
       - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc make libgc-dev unzip
+        run: sudo apt-get update && sudo apt-get install -y gcc make libgc-dev unzip rpm
       - name: Verify bootstrap, test and package the release
         id: check
         env:
@@ -37,6 +37,16 @@ jobs:
         run: |
           make release-check
           echo "tag=$(cat "$RELEASE_OUT/tag")" >> "$GITHUB_OUTPUT"
+      - name: Package the tested commit as a source RPM
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          version=${TAG#v}
+          out="$RUNNER_TEMP/y-release/dist"
+          git archive --prefix="ycc-$version/" -o "$RUNNER_TEMP/ycc-$version.tar.gz" "$GITHUB_SHA"
+          sed "s/@VERSION@/$version/" packaging/ycc.spec.in > "$RUNNER_TEMP/ycc.spec"
+          rpmbuild -bs --define "_sourcedir $RUNNER_TEMP" --define "_srcrpmdir $out" "$RUNNER_TEMP/ycc.spec"
+          (cd "$out" && sha256sum *.src.rpm >> SHA256SUMS)
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:
@@ -56,6 +66,32 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.test.outputs.tag }}
+
+  copr:
+    needs: release
+    runs-on: ubuntu-latest
+    container: fedora:44
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ycc-release
+          path: dist
+      - run: dnf -y install copr-cli
+      - name: Build the released SRPM in COPR
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+        run: |
+          if [ -z "$COPR_CONFIG" ]; then
+            echo "::notice::COPR_CONFIG not set; submit the release SRPM manually."
+            exit 0
+          fi
+          umask 077
+          mkdir -p "$HOME/.config"
+          printf '%s\n' "$COPR_CONFIG" > "$HOME/.config/copr"
+          unset COPR_CONFIG
+          copr-cli build yun-z/yun dist/*.src.rpm
 
   pages:
     needs: release
