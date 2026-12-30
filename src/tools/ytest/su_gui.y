@@ -92,7 +92,7 @@ def ui_case(srv: Server) {
         return;
     };
     let outp = W + "/ui.out";
-    let env = ["DISPLAY=" + srv.display, "UI_BACKEND=soft", "UI_SCALE=1"];
+    let env = ["DISPLAY=" + srv.display, "UI_PLATFORM=x11", "UI_BACKEND=soft", "UI_SCALE=1"];
     let c = yt.cmd([bin]);
     c.merge = true;
     c.timeout = 40;
@@ -120,6 +120,28 @@ def ui_case(srv: Server) {
     let want = yt.read(yc.ROOT + "/test/ui/window.expected");
     let got = yt.read(outp);
     yt.check("ui window", got == want, yt.first_diff(want, got));
+};
+
+// Use an explicitly selected test compositor, never the desktop by accident.
+def wayland() {
+    let socket = yt.env("GUI_WAYLAND_DISPLAY", "");
+    if (socket == "") { yt.skip("ui Wayland", "set GUI_WAYLAND_DISPLAY to a test compositor socket"); return; };
+    let d = yt.tmp_dir("ui-wayland");
+    let bin = d + "/window";
+    let r = yc.compile(compiler(), [], yc.ROOT + "/test/ui/wayland.y", bin, 60);
+    if (r.code != 0) { yt.fail("build Wayland window", yt.clip(r.out, 400)); }
+    else {
+        foreach (mode in ["soft", "gpu"]) {
+            let c = yt.cmd([bin]);
+            c.timeout = 15;
+            c.merge = true;
+            c.env = ["WAYLAND_DISPLAY=" + socket, "DISPLAY=", "UI_PLATFORM=" + (mode == "soft" ? "wayland" : "auto"), "UI_BACKEND=" + mode];
+            let run = yt.run(c);
+            let ok = run.out.contains("Wayland, software") || (mode == "gpu" && run.out.contains("Wayland, OpenGL ES"));
+            yt.check("ui Wayland " + mode, run.code == 0 && ok, yt.clip(run.out, 400));
+        };
+    };
+    fs.remove_all(d);
 };
 
 // Thousands of frames of typing, menus, lists and toasts, without a collector.
@@ -165,15 +187,15 @@ def ui_parity() {
     fs.remove_all(d);
 };
 
-// Every example builds for every target, warning-free. Only the to-do list, which keeps
-// records with strings in them, is allowed to need the collector.
+// Every example builds for every target, warning-free. The to-do list and the
+// stateful example retain strings and callbacks beyond the frame.
 def ui_examples() {
     let d = yt.tmp_dir("ui-examples");
     foreach (f in yt.files(yc.ROOT + "/examples/ui", "", ".y")) {
         let name = f[f.last_index_of("/") + 1:len(f) - 2];
-        foreach (t in ["--target=linux", "--arch=aarch64", "--target=win", "--target=web"]) {
-            let flags = if (name == "todo") { [t] } else { [t, "--gc=never"] };
-            // a web build writes a directory
+        foreach (t in ["--target=linux", "--arch=aarch64", "--target=win", "--target=web", "--target=macos"]) {
+            let flags = if (name == "todo" || name == "workspace") { [t] } else { [t, "--gc=never"] };
+            // Web and macOS builds write directories.
             let r = yc.compile(compiler(), flags, f, d + "/" + name + t, 60);
             yt.check("ui example " + name + " " + t, r.code == 0 && r.out == "", yt.clip(r.out, 300));
         };
@@ -195,7 +217,8 @@ def x11() {
 };
 
 def cases() -> [yt.Case] {
-    [yt.case_of("gui", "x11", x11), yt.case_of("gui", "ui-leak", ui_leak), yt.case_of("gui", "ui-parity", ui_parity),
+    [yt.case_of("gui", "x11", x11), yt.case_of("gui", "wayland", wayland),
+        yt.case_of("gui", "ui-leak", ui_leak), yt.case_of("gui", "ui-parity", ui_parity),
         yt.case_of("gui", "ui-threads", ui_threads),
         yt.case_of("gui", "ui-examples", ui_examples)]
 };

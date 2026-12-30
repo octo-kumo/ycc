@@ -3136,6 +3136,8 @@ def gen_syntax(st: GenState, node: Node) -> void {
     else { node_each_child(node, (child: Node) => gen_syntax(st, child)); };
 };
 
+def gen_result_name(nm: str) -> bool { nm == "Result" || nm == "Ok" || nm == "Err" }
+
 def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
     // The ordinary path scans once, with no copy of the token stream.
     let user = false;
@@ -3144,7 +3146,7 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
         if (ts[i].t != K.op || ts[i].v != "<" || ts[i - 1].t != K.id) { continue; };
         let nm = ts[i - 1].v;
         if (i >= 2 && (ts[i - 2].v == "type" || ts[i - 2].v == "def" || ts[i - 2].v == "new" || ts[i - 2].v == ":")) { user = true; };
-        if (nm == "Result" || nm == "Ok" || nm == "Err") { result = true; };
+        if gen_result_name(nm) { result = true }
     };
     if (!user && !result && len(env.libs) == 0) { return { toks: ts, inserts: [] }; };
     let st: GenState = { env: env, decls: [], jobs: [], aliases: [], instances: nameix_new(16), arguments: nameix_new(16), locals: [], errors: [], budget: 1000000 };
@@ -3155,6 +3157,17 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
             if ts[i].t != K.kw || ts[i].v != "def" || !is_punct(ts, i + 2, "(") { continue }
             let at = gen_lookup(st, gen_scope(env, ts[i]), ts[i + 1].v);
             if at >= 0 { st.decls[at].multiple = true }
+        }
+    }
+    // A library template can introduce Result even when the caller only
+    // matches the inferred value (e.g. ffi.callback<F>(fn)).
+    for lib in env.libs {
+        if result { break }
+        for i in 1..len(lib.tokens) {
+            if lib.tokens[i].v == "<" && gen_result_name(lib.tokens[i-1].v) {
+                result = true;
+                break
+            }
         }
     }
     if (result) {

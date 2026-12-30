@@ -1,6 +1,6 @@
 // Shared compiler/editor vocabulary. Contextual words remain identifier tokens.
 const RESERVED_WORDS = ["let", "const", "def", "ndef", "if", "else", "while", "for", "foreach", "in", "return", "true", "false", "break", "continue", "defer", "try"];
-const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "deterministic", "noalloc", "pure", "compute", "total", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert", "new", "catch", "fail"];
+const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "deterministic", "noalloc", "pure", "compute", "total", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "cabi", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert", "new", "catch", "fail"];
 const PROMISE_WORDS = ["deterministic", "noalloc", "pure", "compute", "total"];
 
 type StringMethodSpec = { names: str, fn: str, params: [str], required: long, result: str, default: str, last: bool };
@@ -38,7 +38,7 @@ const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", 
     "last_index_of", "join", "split", "clock_us",
     "time_us", "sleep", "heap_used", "keys", "spawn", "fork", "wait_pid",
     "mutex", "sem", "lock", "try_lock", "post", "wait", "wait_for", "exit", "argv", "range", "typeof", "bytes",
-    "from_bytes", "ptr_addr", "ptr_from", "os_call", "jmp_at", "self", "none", "#fmt", "#put", "#type_of",
+    "from_bytes", "ptr_addr", "ptr_from", "os_call", "ffi$bind", "ffi$callback", "jmp_at", "self", "none", "#fmt", "#put", "#type_of",
     "atomic_add", "atomic_cas", "atomic_min", "atomic_max", "sqrtf",
     "gpu_kernel", "gpu_map_kernel", "gpu_filter_kernel", "gpu_reduce_kernel"];
 

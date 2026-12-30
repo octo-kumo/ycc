@@ -1,20 +1,21 @@
-// std/ui/ui_web.y -- a ui window in a browser page: ui_web.js does what only JavaScript
-// can (the canvas, WebGL 2, DOM events) and this hands it frames and takes its events.
-// The display list and the shader are the ones every other GPU backend uses.
+// Host transport shared by the browser (ui_web.js) and the native AppKit host.
+// Only startup differs; the event, accessibility, quad and pixel ABIs are shared.
 import ui_mem as mem;
 import ui_event as ev;
 import ui_paint as paint;
 import ui_font as font;
 import ui_dl as dl;
 
-export { open, has_gpu, pump, wait, frame, present, set_title, set_cursor, set_dark, copy, paste, close, type_at, open_url };
+export { open, has_gpu, pump, wait, frame, present, set_title, set_cursor, set_dark, copy, paste, close, type_at, open_url,
+    semantics, reduced_motion, high_contrast };
 
-let HERE = dl.web();
+let HERE = dl.web() || dl.macos();
 
 embed SCRIPT from "ui_web.js";
 embed SHADER from "shader.glsl";
+embed METAL from "shader.metal";
 
-let A: [long; 12] = [0; 12];
+let A: [long; 16] = [0; 16];
 let EV: [long; 320] = [0; 320];         // 64 events of five numbers
 let f_wait = 0;
 let f_poll = 0;
@@ -22,6 +23,9 @@ let f_frame = 0;
 let f_pixels = 0;
 let f_cursor = 0;
 let f_type = 0;
+let f_sem = 0;
+let f_reduced = 0;
+let f_contrast = 0;
 let gpu = false;
 let shape = -1;
 let typed = 0;
@@ -38,21 +42,32 @@ def call(h: long, n: long) -> long { if !HERE || h <= 0 { return 0 } os_call("y_
 
 def with_text(name: str, s: str) -> long { A[0] = bytes_of(s); A[1] = len(s); call(sym(name), 2) }
 
-/** Take over the page; false outside of a browser. */
-def open(title: str, w: long, h: long) -> bool {
+/** The browser installs its host on demand. AppKit is linked into the binary. */
+def open(title: str, w: long, h: long, prefer: bool) -> bool {
     if !HERE { return false }
-    let run = sym("web.eval");
-    if run == 0 { return false }
-    A[0] = bytes_of(SCRIPT);
-    A[1] = len(SCRIPT);
-    A[2] = ptr_addr(&EV[0]);
-    A[3] = 256;
-    if call(run, 4) != 2 || EV[0] & 0xffff != 0x6b6f { return false }     // "ok"
+    gpu = false;
+    if !dl.macos() {
+        let run = sym("web.eval");
+        if run == 0 { return false }
+        A[0] = bytes_of(SCRIPT);
+        A[1] = len(SCRIPT);
+        A[2] = ptr_addr(&EV[0]);
+        A[3] = 256;
+        if call(run, 4) != 2 || EV[0] & 0xffff != 0x6b6f { return false }
+    }
     A[0] = bytes_of(title);
     A[1] = len(title);
     A[2] = bytes_of(SHADER);
     A[3] = len(SHADER);
-    let how = call(sym("ui.open"), 4);
+    A[4] = prefer ? 1 : 0;
+    let how = 0;
+    if dl.macos() {
+        A[5] = w;
+        A[6] = h;
+        A[7] = bytes_of(METAL);
+        A[8] = len(METAL);
+        how = call(sym("appkit.open"), 9);
+    } else { how = call(sym("ui.open"), 5); }
     if how == 0 { return false }
     gpu = how == 1;
     f_wait = sym("ui.wait");
@@ -61,6 +76,11 @@ def open(title: str, w: long, h: long) -> bool {
     f_pixels = sym("ui.pixels");
     f_cursor = sym("ui.cursor");
     f_type = sym("ui.type");
+    f_sem = sym("ui.semantics");
+    f_reduced = sym("ui.reduced");
+    f_contrast = sym("ui.contrast");
+    shape = -1;
+    typed = 0;
     true
 }
 def has_gpu() -> bool { gpu }
@@ -74,6 +94,7 @@ def pump() -> void {
         for i in 0..n {
             let k = EV[i * 5];
             if k == ev.PASTE { take_paste(); }
+            // kind 11 (assistive focus/activate) passes through like any other event
             ev.push(k, EV[i * 5 + 1], EV[i * 5 + 2], EV[i * 5 + 3], EV[i * 5 + 4]);
         }
         more = n == 64;
@@ -90,7 +111,7 @@ def take_paste() -> void {
 /** Park the program until input or `ms` have passed; -1 is the next frame. */
 def wait(ms: long) -> void { A[0] = ms; call(f_wait, 1); }
 
-def frame(bg: long, w: long, h: long) -> void {
+def frame(bg: long, w: long, h: long) -> bool {
     A[0] = paint.list_addr();
     A[1] = paint.count();
     A[2] = w;
@@ -102,9 +123,12 @@ def frame(bg: long, w: long, h: long) -> void {
     A[8] = paint.image_addr();
     A[9] = paint.image_y0();
     A[10] = paint.image_y1();
-    call(f_frame, 11);
+    A[11] = font.used_y1();
+    A[12] = paint.image_used_y1();
+    if call(f_frame, 13) < 0 { return false }
     font.atlas_clean();
     paint.image_clean();
+    true
 }
 
 def present(pixels: long, w: long, h: long, x0: long, y0: long, x1: long, y1: long) -> void {
@@ -135,4 +159,14 @@ def type_at(x: long, y: long, w: long, h: long) -> void {
 def copy(p: long, n: long) -> void { A[0] = p; A[1] = n; call(sym("ui.copy"), 2); }
 def paste() -> void { call(sym("ui.paste"), 0); }
 def open_url(url: str) -> void { with_text("ui.link", url); }
-def close() -> void { call(sym("ui.close"), 0); }
+def close() -> void { call(sym("ui.close"), 0); shape = -1; typed = 0; }
+
+def semantics(nodes: long, count: long, rects: long) -> void {
+    A[0] = nodes;
+    A[1] = count;
+    A[2] = rects;
+    call(f_sem, 3);
+}
+
+def reduced_motion() -> bool { call(f_reduced, 0) != 0 }
+def high_contrast() -> bool { call(f_contrast, 0) != 0 }

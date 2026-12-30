@@ -216,7 +216,7 @@ def make_pipeline(loud: bool) -> bool {
     if failed(com(device, 20, 2, d, out())) { return false }
     blend = OUT[0];
     constants = make_buffer(16, 4);
-    constants != 0 && make_texture(0, font.ATLAS, 61) && make_texture(1, paint.IMAGES, 28)
+    constants != 0 && make_texture(0, font.ATLAS, 61)
 }
 
 /** Set up the GPU for a window. `force` accepts Windows' software one too. */
@@ -292,18 +292,19 @@ the GPU went away. */
 def frame(bg: long) -> bool {
     if !HERE || target_view == 0 { return false }
     let n = paint.count();
-    if n > quads_room {
+    if n > quads_room || quads == 0 {
         release(quads);
         quads_room = max(n * 2, 4096);
         quads = make_buffer(quads_room * paint.QUAD, 1);
         if quads == 0 { quads_room = 0; return false }
     }
-    if fresh || font.atlas_dirty() {
-        upload(0, fresh ? 0 : font.dirty_y0(), fresh ? font.ATLAS : font.dirty_y1(), font.ATLAS, font.atlas_addr());
+    if (fresh && font.used_y1() > 0) || font.atlas_dirty() {
+        upload(0, fresh ? 0 : font.dirty_y0(), fresh ? font.used_y1() : font.dirty_y1(), font.ATLAS, font.atlas_addr());
         font.atlas_clean();
     }
-    if fresh || paint.image_dirty() {
-        upload(1, fresh ? 0 : paint.image_y0(), fresh ? paint.IMAGES : paint.image_y1(), paint.IMAGES * 4, paint.image_addr());
+    if (fresh && paint.image_used_y1() > 0) || paint.image_dirty() {
+        if TEX[1] == 0 && !make_texture(1, paint.IMAGES, 28) { return false }
+        upload(1, fresh ? 0 : paint.image_y0(), fresh ? paint.image_used_y1() : paint.image_y1(), paint.IMAGES * 4, paint.image_addr());
         paint.image_clean();
     }
     fresh = false;

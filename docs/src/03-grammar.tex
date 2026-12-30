@@ -81,7 +81,7 @@ is a fatal error, and line numbers after the declaration are unchanged.
 
 A file \ic{NAME.y} may carry a file for one target beside it:
 \ic{NAME.TARGET.y}, where \ic{TARGET} is \ic{linux}, \ic{win},
-\ic{kernel} or \ic{web}. The suffix names a target, not a processor:
+\ic{kernel}, \ic{web} or \ic{macos}. The suffix names a target, not a processor:
 both Linux architectures select \ic{NAME.linux.y}. When the compiler
 builds for that target it merges the two files, so one module can have a
 default body and a web body without an \ic{if}:
@@ -229,6 +229,7 @@ Git runs through \ic{/bin/sh} with the compiler's environment.
   |~& (\ic{let} \mid \ic{const})~\ty{pattern}~[\ic{:}~\ty{type}]~\ic{=}~\ty{expr}~[\ic{else}~\ty{block}]~\ic{;} && \text{(Section~\ref{sec:destructuring})}\\
   |~& \ic{def}~\ty{name}~[\ty{typeParams}]~\ic{(}~\ty{params}~\ic{)}~[\ty{promises}]~[\ic{->}~\ty{type}]~\ty{block} \\
   |~& \ic{def}~\ty{receiver}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~[\ty{promises}]~[\ic{->}~\ty{type}]~\ty{block} \\
+  |~& \ic{cabi}~\ty{string}~\ic{def}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~\ic{->}~\ty{type}~\ty{block} \\
   |~& \ic{ndef}~\ty{name}~\ic{(}~\ty{params}~\ic{)}~\ic{->}~\ty{type}~[\ic{=}~\ic{label}]~\ic{;} \\
   |~& \ic{convert}~\ty{type}~\ic{to}~\ty{type}~\ic{=}~\ty{name}~\ic{;} && \text{(top level)}\\
   |~& \ic{distinct type}~\ty{name}~\ic{=}~\ty{type}~\ic{;} \\

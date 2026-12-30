@@ -14,7 +14,7 @@ Read only the reference you need. Packed `ycc` includes std. Each Y block runs i
 - [CLI and I/O](references/io.md) — args, env, path, fs, io, process, test
 - [Networking](references/network.md) — url, http, net, tls, crypto
 - [Graphics and sound](references/media.md) — ui (apps with buttons and text fields), img, draw, tui, audio
-- [Projects and systems](references/systems.md) — modules, builds, targets, web, regions, promises, threads, `std.par`, array views, `std.gpu` WorkItem, pointers, MMIO, meta
+- [Projects and systems](references/systems.md) — modules, builds, targets, web, regions, promises, threads, `std.par`, array views, `std.gpu` WorkItem, `cabi` shared libraries, `std.ffi`, pointers, MMIO, meta
 
 ## Start small
 

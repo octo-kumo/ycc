@@ -526,6 +526,8 @@ program may bind a name like any of them and keep it:
   \ic{to as byte} can therefore use the same name;
 \item \ic{convert} starts a checked conversion declaration
   (Section~\ref{sec:conversions}); a function can still be called \ic{convert};
+\item \ic{cabi} followed by a string introduces a top-level function with
+  a C entry point (Section~\ref{sec:cabi});
 \item type names such as \ic{long}, \ic{byte}, \ic{u32}, \ic{float},
   \ic{str} and \ic{bigint} name types only in type positions --- in an
   expression they are ordinary variables;

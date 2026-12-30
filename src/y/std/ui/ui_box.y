@@ -15,7 +15,7 @@ export { Box, Slot, box, old, slot, count, old_count, begin, placed, make, down,
     link_last, text_put, text_put_at, text_at, text_room, find, pass, sweep, layers, layer_at, mix_id, crowded,
     FIT, FIXED, PERCENT, GROW, COLUMN, ROW, GRID, STACK, START, CENTER, END, STRETCH, BETWEEN,
     CLICK, FOCUS, SCROLL_X, SCROLL_Y, CLIP, FLOAT, LAYER, WRAP, DISABLED, TYPING, NO_HIT, MODAL,
-    ELLIPSIS, NO_WRAP, SPIN, HOVER, ITALIC, UNDERLINE, STRIKE, SIZED, ROOT, FILL_OVER, cell };
+    ELLIPSIS, NO_WRAP, SPIN, HOVER, ITALIC, UNDERLINE, STRIKE, SIZED, HOT_EDGE, LINK, ACTIVE, ROW_STOP, ROOT, FILL_OVER, cell };
 
 type Box = packed {
     id: i64,
@@ -34,7 +34,10 @@ type Box = packed {
     cw: i32, ch: i32,                           // content size
     bg: u32, bg2: u32, bgh: u32, fg: u32, bc: u32,
     r0: u16, r1: u16, r2: u16, r3: u16, bw: u16, lh: u16,
-    size: i32, text: i32, len: i32,
+    size: i32, text: i32, len: i32, advance: i32, // one-line width, -1 for a paragraph
+    role: u8, state: u8, percent: u8,
+    ordinal: i32,                               // heading level, grid row count or row number
+    name_at: i32, name_len: i32,                // accessible name, in T like text
     image: i64, iw: i32, ih: i32,
     cmd: i32, cmds: i32, anchor: i32, z: i32,
     vx0: i32, vy0: i32, vx1: i32, vy1: i32      // what of it was visible, whole px
@@ -89,6 +92,10 @@ const ITALIC = 65536;
 const UNDERLINE = 131072;
 const STRIKE = 262144;
 const SIZED = 524288;       // described from its size: describe again when that changes
+const HOT_EDGE = 1048576;
+const LINK = 2097152;
+const ACTIVE = 4194304;
+const ROW_STOP = 8388608;   // the one rendered row reached by Tab in a data grid
 
 /** The kind of a layer that covers the window: it fades in without moving. */
 const FILL_OVER = 24;
@@ -120,10 +127,11 @@ let T: [byte] = [];                     // the text of this frame
 T = mem.zeros(65536);
 let tn = 0;
 
-let OPEN: [long; 128] = [0; 128];       // open containers
-let KINDS: [long; 4096] = [0; 4096];    // per open container, how many of each kind
+const KINDS_PER_SCOPE = 40;
+let OPEN: [long] = [];
+let KINDS: [long] = [];                 // per open container, how many of each kind
 let d = -1;
-let LAYERS: [long; 64] = [0; 64];
+let LAYERS: [long] = [];
 let nl = 0;
 
 def box(i: long) -> Box { let p: *Box = ptr_from(cur + i * BOX); p }
@@ -273,27 +281,24 @@ def add(kind: long, key: long, parent: long) -> long {
     b.maxw = 0x7fffffff as i32;
     b.maxh = 0x7fffffff as i32;
     let at = parent < 0 ? 1 : box(parent).id;
-    let which = key;
-    if key == -1 && d >= 0 {
-        let c = d * 32 + (kind & 31);
-        which = KINDS[c];
-        KINDS[c] = which + 1;
-    }
     b.z = parent < 0 ? 0 as i32 : box(parent).z;
-    b.id = mix_id(mix_id(at, kind + 1), key == -1 ? which : key ^ 0x5bd1e995);
+    b.id = identity(at, kind, key);
     b.slot = find(b.id) as i32;
     i
 }
 
+// Explicit keys and positional siblings have separate namespaces, also for cells.
+def identity(parent: long, kind: long, key: long) -> long {
+    if key != -1 { return mix_id(mix_id(parent, -kind - 1), key) }
+    let c = d * KINDS_PER_SCOPE + kind;
+    let ordinal = KINDS[c];
+    KINDS[c] = ordinal + 1;
+    mix_id(mix_id(parent, kind + 1), ordinal)
+}
+
 /** A slot without a box, for state a program keeps in the tree. */
 def cell(kind: long, key: long) -> long {
-    let which = key;
-    if key == -1 {
-        let c = max(d, 0) * 32 + (kind & 31);
-        which = KINDS[c];
-        KINDS[c] = which + 1;
-    }
-    find(mix_id(mix_id(box(top()).id, kind + 1), which))
+    find(identity(box(top()).id, kind, key))
 }
 
 def link(parent: long, i: long) -> void {
@@ -307,10 +312,17 @@ def link_last() -> long { d < 0 ? -1 : box(top()).last as long }
 
 /** Open box i: what is made next goes inside it. */
 def down(i: long) -> void {
-    if d >= 127 { over = true; return; }
     d++;
-    OPEN[d] = i;
-    for k in d * 32..d * 32 + 32 { KINDS[k] = 0 }
+    if d == len(OPEN) {
+        // A component may live in a per-frame region; the stack outlives it.
+        heap {
+            OPEN += i;
+            for k in 0..KINDS_PER_SCOPE { KINDS += 0; }
+        }
+    } else {
+        OPEN[d] = i;
+        for k in d * KINDS_PER_SCOPE..(d + 1) * KINDS_PER_SCOPE { KINDS[k] = 0 }
+    }
 }
 
 def up() -> void { if d > 0 { d--; } }
@@ -323,7 +335,8 @@ def layer(kind: long, key: long, anchor: long) -> long {
     b.flags = (b.flags | LAYER) as u32;
     b.anchor = anchor as i32;
     b.parent = -1 as i32;
-    if nl < 64 { LAYERS[nl] = i; nl++; }
+    if nl == len(LAYERS) { heap { LAYERS += i; } } else { LAYERS[nl] = i; }
+    nl++;
     b.z = nl as i32;
     i
 }

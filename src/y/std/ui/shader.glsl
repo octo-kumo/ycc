@@ -2,13 +2,13 @@
 // Both stages are in this file; VERTEX or FRAGMENT is defined in front of it.
 // Keep the formulas the same as ui_paint.y's shade_* functions.
 // Direct3D compiles this file too, with HLSL defined and shader.hlsl around it.
-#ifndef HLSL
+#if !defined(HLSL) && !defined(METAL)
 precision highp float;
 precision highp int;
 #endif
 
 #ifdef VERTEX
-#ifndef HLSL
+#if !defined(HLSL) && !defined(METAL)
 layout(location = 0) in vec4 a_rect;     // 26.6
 layout(location = 1) in vec4 a_clip;
 layout(location = 2) in vec4 a_uv;
@@ -30,7 +30,14 @@ flat out int v_kind;
 flat out ivec2 v_p;
 #endif
 
+#ifdef METAL
+vertex Varying ui_vertex(uint gl_VertexID [[vertex_id]], uint instance [[instance_id]],
+    device const RawQuad *quads [[buffer(0)]], constant int2 &u_size [[buffer(1)]]) {
+    RawQuad raw = quads[instance];
+    Varying vary;
+#else
 void main() {
+#endif
     vec4 r = a_rect / 64.0;
     vec2 lo = r.xy, hi = r.xy + r.zw;
     int kind = int(a_kind.y);
@@ -51,11 +58,14 @@ void main() {
     v_bw = a_kind.x / 64.0;
     v_kind = kind;
     v_p = a_p;
+#ifdef METAL
+    return vary;
+#endif
 }
 #endif
 
 #ifdef FRAGMENT
-#ifndef HLSL
+#if !defined(HLSL) && !defined(METAL)
 flat in vec4 v_rect;
 flat in vec4 v_uv;
 flat in vec4 v_c0;
@@ -80,9 +90,17 @@ float round_box(vec2 p, vec2 h, float r) {
 
 vec4 over(vec4 c, float a) { return vec4(c.rgb * c.a, c.a) * a; }
 
+#ifdef METAL
+fragment float4 ui_fragment(Varying vary [[stage_in]],
+    texture2d<float, access::read> u_glyphs [[texture(0)]],
+    texture2d<float, access::read> u_images [[texture(1)]]) {
+    float4 color;
+    vec2 at = vary.position.xy;
+#else
 void main() {
     // the pixel centre, y down
     vec2 at = vec2(gl_FragCoord.x, float(u_size.y) - gl_FragCoord.y);
+#endif
     vec2 h = v_rect.zw * 0.5;
     vec2 p = at - v_rect.xy - h;
     if (v_kind == 2) {
@@ -137,5 +155,8 @@ void main() {
         float steep = sqrt(1.0 + slope * slope / (v_rect.z * v_rect.z));
         color = over(mix(v_c0, v_c1, clamp((at.y - v_rect.y) / v_rect.w, 0.0, 1.0)), cover((edge - at.y) / steep));
     }
+#ifdef METAL
+    return color;
+#endif
 }
 #endif

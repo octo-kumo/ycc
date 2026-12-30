@@ -5,8 +5,8 @@
 > This version was made with heavy use of AI Agents!!
 
 A self-hosting compiler for **Y**, a small, statically checked systems
-language. `ycc` compiles a Y program straight to a *static* executable with its
-own assembler and its own ELF/PE writers: no cc, no as, no ld and no VM at
+language. By default `ycc` compiles a Y program straight to a static executable
+with its own assembler and ELF/PE writers: no cc, no as, no ld and no VM at
 run time. The compiler is written in Y; a generated C seed (`bootstrap/ycc.c`)
 lets you build it from nothing but GCC.
 
@@ -14,6 +14,10 @@ The same compiler builds:
 
 - **Linux** x86-64 (the default) and AArch64 ELF executables,
 - **Windows** PE32+ executables (`--target=win`),
+- **Shared libraries** for Linux and Windows (`--shared`), with explicit
+  C exports and a [native loader for Y programs](docs/book/std-ffi.md),
+- **macOS** UI projects for Apple Silicon (`--target=macos`), linked on a Mac
+  with the [Apple Command Line Tools](docs/TARGETS.md#apple-silicon-ui-projects---targetmacos),
 - **WebAssembly** modules for Node or a web page (`--target=web`), with a
   JavaScript host that behaves like a small Linux kernel,
 - freestanding **kernel images** (`--target=kernel`), and with them **Y-OS**, a small
@@ -176,10 +180,12 @@ ycc vendor [DIR]
 
 | option | what it does |
 |---|---|
-| `-o PATH` / `--output=PATH` | the output file |
-| `--target=linux\|win\|kernel\|web` | the OS to build for (default `linux`) |
-| `--arch=x64\|aarch64` | the instruction set (default: the host's; Linux only) |
-| `--emit=asm\|source\|wasm\|wat` | assembly, expanded source, the wasm module, or a wasm listing (default: the executable; a site on web) |
+| `-o PATH` / `--output=PATH` | the output file or directory |
+| `--target=linux\|win\|macos\|kernel\|web` | the OS to build for (default `linux`) |
+| `--arch=x64\|aarch64` | the instruction set (Linux defaults to the host; Windows and kernel use x64, macOS uses AArch64) |
+| `--shared` | write a Linux `.so` or Windows `.dll` exporting the entry file's `cabi` functions |
+| `--header=PATH` | also write a C header for `--shared` |
+| `--emit=asm\|source\|wasm\|wat` | assembly, expanded source, the wasm module, or a wasm listing (default: an executable, a web site or a macOS project) |
 | `--dump=tokens\|ast\|renamed\|types\|owned\|lifetime\|ir\|ir-opt` | print a compiler stage to stdout (writes no executable) |
 | `-O speed\|size` / `--optimize=` | the one optimization goal (speed by default) |
 | `-g` / `--debug` | symbols, DWARF line tables and section headers for gdb, perf and valgrind |
@@ -246,8 +252,11 @@ shadows it. Use the module as `fs` in expressions and types.
 ## Examples
 
 `examples/` holds larger programs written in Y; build one with
-`./ycc examples/NAME/NAME.y -o NAME`. `examples/ui/` shows the `ui` module, for
-apps with buttons, text fields and lists on Linux, Windows and the web:
+`./ycc examples/NAME/NAME.y -o NAME`. The [UI gallery](examples/ui/gallery.y)
+shows controls on Wayland, X11, Win32, AppKit and the web. Run it with
+`./ycc run examples/ui/gallery.y`. For a form that keeps its state across
+pages, see the [workspace](examples/ui/workspace.y). A small window needs
+only a frame loop:
 
 ```y
 import std.ui;
@@ -259,7 +268,7 @@ while ui.frame() {
 }
 ```
 
-![A dashboard made with ui](docs/ui.png)
+[![The Pulse dashboard in the dark theme](docs/ui.png)](examples/ui/pulse.y)
 
 [Paint](examples/paint/README.md) uses the image, drawing and window APIs
 without raw memory access. Its headless check exercises all six tools:
@@ -306,7 +315,7 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | `src/y/` | the compiler (`ycc.y` is the driver) and its runtime assembly (`arch/`) |
 | `src/y/std/` | the standard library (`fs`, `net`, `http`, `tls`, `json`, `regex`, `ui`, `tui`, `math`, …) |
 | `src/web/` | the JavaScript host for `--target=web` |
-| `src/c/`, `bootstrap/`, `tools/bootstrap/` | the generated C seed and its runtime (`PORTING.md`) |
+| `src/c/`, `bootstrap/`, `tools/bootstrap/` | the generated C seed and its runtime (`PORTING.md`); `src/c/ui_macos.*` hosts native Mac windows |
 | `src/y/lsp/` | Integrated language server and formatter |
 | `src/tools/lsp/` | VS Code extension and editor tests |
 | `src/tools/ytest/` | `ytest`: test framework, suites, fuzzers and benchmarks |

@@ -13,6 +13,8 @@ The same pipeline supports other targets. \ic{--target=win} writes a
 PE32+ executable (Section~\ref{sec:toolchain}), \ic{--target=kernel}
 writes a freestanding image (Section~\ref{sec:os}), and
 \ic{--target=web} produces WebAssembly (Section~\ref{sec:web}).
+\ic{--target=macos} writes an Apple Silicon project directory; link it on
+a Mac with the Apple Command Line Tools using \ic{make -C DIR -f ui\_macos.mk}.
 
 \subsection*{Implementations}
 
@@ -92,13 +94,17 @@ units and cached packages. Neither mode changes language semantics.
 module, or a wasm listing (the executable, or the site on web, is the default). \ic{--output=PATH} (or \ic{-o PATH})
 chooses an executable or assembly path; assembly and the wasm listing default
 to stdout, and expanded source goes to stdout.
+\ic{--shared} writes a native library instead of an executable. On Linux
+the default filename is \ic{libNAME.so}; on Windows it is \ic{NAME.dll}.
+Add \ic{--header=PATH} for the C declarations of its \ic{cabi} functions
+(Section~\ref{sec:cabi}).
 \ic{--dump=tokens|ast|renamed|types|owned|lifetime|ir|ir-opt} prints one compiler stage to
 stdout and writes no executable; it is the learning and debugging view, separate
 from \ic{--emit}. The lifetime stage shows source positions, call effects,
 and the regions around them; the owned stage is the program with the copies
-and frees of its strings written out. \ic{--target=linux|win|kernel|web}
-names the OS and \ic{--arch=x64|aarch64} the instruction set (Linux only; the
-default arch is the host's). \ic{--debug} (or \ic{-g}) includes symbols and
+and frees of its strings written out. \ic{--target=linux|win|kernel|web|macos}
+names the OS and \ic{--arch=x64|aarch64} the instruction set (selectable
+on Linux; macOS uses AArch64). \ic{--debug} (or \ic{-g}) includes symbols and
 source lines.
 \ic{--ob[=MODE]} is an opt-in code-protection mode; it never changes what a
 program does, and there is one level: the bare flag and \ic{--ob=full}
@@ -143,8 +149,9 @@ only.
 
 The default is \ic{--gc=auto}. The lifetime solver places temporary
 allocations in regions and frees strings when their owner lets go of them.
-An executable contains a collector only if some repeated allocation is left
-that the solver cannot prove reclaimed, or if the program has threads.
+The compiler includes a collector for repeated allocations the solver cannot
+prove reclaimed, threads, and native calls or callbacks. An allocating
+\ic{cabi} function also needs one: the host can call it repeatedly.
 \ic{--gc=never} rejects such a program instead, so its executables never contain
 a collector. \ic{--gc=always} forces one; \ic{--gc=stress} runs a cycle at every
 allocation. \ic{--gc=poison} is \ic{--gc=never} for debugging: a freed string is

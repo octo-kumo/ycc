@@ -18,7 +18,12 @@ Compile it for a second target before interpreting the values. Keep ordinary cal
 | `--target=linux --arch=x64` | `linux` | `x64` |
 | `--target=linux --arch=aarch64` | `linux` | `aarch64` |
 | `--target=win` | `windows` | `x64` |
+| `--target=macos` | `macos` | `aarch64` |
 | `--target=web` | `web` | `wasm32` |
+
+For a native library rather than a program, add `--shared` to either Linux
+target or to Windows. See [std.ffi](std-ffi.md) for C exports, generated
+headers and calling functions loaded at run time.
 
 ## Produce a Linux binary
 
@@ -37,6 +42,17 @@ ycc --target=win where.y -o where.exe
 ```
 
 This writes a 64-bit x86 Windows PE executable. Copy it to Windows and run `.\where.exe` from PowerShell. A Linux build can check the file format but not console behavior, GUI events, sockets or process creation on Windows. Test those on the real target.
+
+## Produce an Apple Silicon application
+
+```sh
+ycc --target=macos where.y -o Where
+# On a Mac with the Apple Command Line Tools:
+make -C Where -f ui_macos.mk
+Where/app
+```
+
+Copy the entire `Where` directory to the Mac before the `make` step. It contains the program's AArch64 assembly and a native host for macOS 12 or later. Use this target for single-threaded [window applications](std-ui.md) and basic file or console work. It does not support threads, launching processes, sockets or audio. A target-specific implementation goes in `display.macos.y`.
 
 ## Produce a web page
 

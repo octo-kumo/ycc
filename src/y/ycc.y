@@ -1,4 +1,5 @@
 import hard from "./harden.y";
+import foreign from "./foreign.y";
 // ycc — command-line driver for the native Y compiler.
 
 import hostos from "./host_linux.y";
@@ -147,10 +148,14 @@ def usage() -> void {
     print("  -g, --debug              include symbols, DWARF and section headers\n");
     print("  -p, --pack[=METHOD]      self-decompressing Linux ELF: dynamic (default),\n");
     print("                           store, fixed or lz\n");
-    print("      --target=OS          linux (default), win, kernel or web\n");
-    print("      --arch=ARCH          x64 or aarch64 (default: the host's; linux only)\n");
+    print("      --target=OS          linux (default), win, kernel, web or macos\n");
+    print("      --arch=ARCH          x64 or aarch64 (macos requires aarch64)\n");
+    print("                           macos writes an Apple Silicon project; link on a Mac\n");
+    print("                           with make -C DIR -f ui_macos.mk\n");
     print("      --ob[=MODE]          off, or full (bare = full): sealed image, VM,\n");
     print("                           anti-debug; Linux ELF and Windows PE\n");
+    print("      --shared             write a native shared library (cabi exports)\n");
+    print("      --header=PATH        also write a C header for --shared\n");
     print("      --emit=KIND          asm, source, wasm or wat (default: the executable;\n");
     print("                           the site on web)\n");
     print("      --dump=STAGE         print a compiler stage: tokens, ast, renamed,\n");
@@ -214,7 +219,7 @@ type CliArgs = { out: str, files: [str], asm_only: bool, timing: bool, debug: bo
 def cli_value_option(a: str) -> bool {
     a in ["--output", "--optimize", "--emit", "--dump", "--warnings", "--target",
         "--arch", "--gc", "--std", "--one", "--define", "--undef", "--std-pack",
-        "--ob-seed", "--ob-key", "--ob-key-fd", "--web"]
+        "--ob-seed", "--ob-key", "--ob-key-fd", "--web", "--header"]
 };
 
 // A -D name: [A-Za-z_][A-Za-z0-9_]*. The name is only a key in YCC.defines,
@@ -260,6 +265,8 @@ let use_cache = true;
 let allow_meta_flag = true;
 let allow_raw_flag = true;
 let cli_harden = "";
+let cli_shared = false;
+let cli_header = "";
 
 def pick_hardening(manifest: str) -> void {
     let spec = len(cli_harden) > 0 ? cli_harden : manifest;
@@ -312,7 +319,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         let a = argv[i];
         if (cli_value_option(a)) {
             if (i + 1 >= n || argv[i + 1].starts_with("-")) {
-                if (a == "--target") { eprint("ycc: --target needs an OS (linux, win, kernel, web)\n"); }
+                if (a == "--target") { eprint("ycc: --target needs an OS (" + target_names() + ")\n"); }
                 else if (a == "--arch") { eprint("ycc: --arch needs an arch (x64, aarch64)\n"); }
                 else if (a == "--one") { eprint("ycc: --one needs a package name\n"); }
                 else if (a == "--std-pack") { eprint("ycc: --std-pack needs a path\n"); }
@@ -325,6 +332,11 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         if (a.starts_with("--output=")) {
             out = a[9:];
             if (out == "") { eprint("ycc: --output needs a path\n"); exit(1); };
+        } else if (a == "--shared") {
+            cli_shared = true;
+        } else if (a.starts_with("--header=")) {
+            cli_header = a[9:];
+            if cli_header == "" { eprintln("ycc: --header needs a path"); exit(1) }
         } else if (a.starts_with("--optimize=")) {
             selected_goal = pick_optimize(a[11:], selected_goal);
         } else if (a == "--ob") {
@@ -565,11 +577,18 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
     // kernel are x64, web is wasm32. An explicit --arch must fit the target.
     if (!arch_set) {
         if (res_target == "web") { res_arch = "wasm32"; }
+        else if (target_is_macos()) { res_arch = "aarch64"; }
         else if (res_target == "win" || res_target == "kernel") { res_arch = "x64"; }
         else { res_arch = hostos.arch(); };
     };
     if (res_target == "web") {
         if (arch_set) { eprint("ycc: --target=web is wasm32 (--arch does not apply)\n"); exit(1); };
+    } else if (target_is_macos()) {
+        if (res_arch != "aarch64") { eprint("ycc: --target=macos is aarch64 only\n"); exit(1); }
+        if (run) { eprint("ycc: --target=macos writes a project; link and run it on a Mac\n"); exit(1); }
+        if (debug || pack || obf.mode() != "off") {
+            eprint("ycc: -g, --pack and --ob are not available for --target=macos\n"); exit(1);
+        }
     } else if (res_target == "win" || res_target == "kernel") {
         if (res_arch != "x64") {
             eprint("ycc: --target=" + res_target + " is x64 only\n");
@@ -619,6 +638,17 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
         };
     };
     pick_hardening("");
+    if cli_header != "" && !cli_shared { eprintln("ycc: --header requires --shared"); exit(1) }
+    if cli_shared {
+        if !(res_target in ["linux", "win"]) { eprintln("ycc: --shared requires --target=linux or --target=win"); exit(1) }
+        if project || run || emit != "" || pack || fix || std_pack != "" || obf.mode() != "off" {
+            eprintln("ycc: --shared builds a native library from one entry file; incompatible with build, run, --emit, --pack, --ob or --std-pack");
+            exit(1)
+        }
+        if hard.enabled(hard.MDWE | hard.NODUMP) {
+            eprintln("ycc: --shared cannot change the host's process hardening policy"); exit(1)
+        }
+    }
     { out: out, files: files, asm_only: asm_only, timing: timing, debug: debug, nowarn: nowarn, wlevel: wlevel, std_src: std_src, std_pack: std_pack, run: run, dump: dump, dump_stage: dump_stage, prog: prog, fix: fix, pack: pack, pack_method: pack_method, one: one, defines: defines, emit: emit }
 };
 
@@ -632,7 +662,7 @@ def parse_target(name: str) -> void {
         if (name == "kernel") { nativelib.set_gc_mode(2); };
     }
     else {
-        eprint("ycc: unknown target '" + name + "' (linux, win, kernel, web)\n");
+        eprint("ycc: unknown target '" + name + "' (" + target_names() + ")\n");
         exit(1);
     };
 };
@@ -916,7 +946,8 @@ def pack_frame(method: str, raw: str) -> str {
 def write_packed(payload: str, method: str, out_path: str) -> bool {
     // An existing ELF chooses its own stub, even when the driver defaults to
     // the other architecture. Never wrap a foreign payload with a host stub.
-    if (len(payload) < 20 || payload[4] != 2 || payload[5] != 1 || payload[19] != 0
+    if (len(payload) < 32 || payload[4] != 2 || payload[5] != 1 || payload[19] != 0
+        || payload[24:32] == "\x00\x00\x00\x00\x00\x00\x00\x00"
         || (payload[18] != 62 && payload[18] != 183)) {
         eprint("error: --pack needs a Linux x86-64 or AArch64 ELF64 executable\n");
         return false;
@@ -1267,7 +1298,7 @@ def build_key(cid: str, name: str, base: long, nr: Resolved, units: [Unit], ds: 
 // Only the bundled std ties all runtime and library bytes to the compiler
 // identity. Source builds, obfuscation and kernel IRQ state are not reusable.
 def cache_eligible(pack: str) -> bool {
-    use_cache && pack != "" && obf.mode() == "off" && !target_is_kernel() && !target_is_web()
+    use_cache && !cli_shared && pack != "" && obf.mode() == "off" && !target_is_kernel() && !target_is_web() && !target_is_macos()
 };
 
 def entry_fingerprint(cid: str, nr: Resolved, ds: Defs, debug: bool, wlevel: long, pack: str, deps: [Unit], std: [str]) -> str {
@@ -1418,7 +1449,7 @@ def pkg_index(pkgs: [PkNode], name: str) -> long {
 // the Linux x64 ones.
 def build_dir(dir: str) -> str {
     let b = pkg.pk_join(dir, "build");
-    if (target_is_windows() || target_is_kernel() || target_is_web()) { b + "/" + res_target }
+    if (res_target != "linux") { b + "/" + res_target }
     else if (target_is_aarch64()) { b + "/linux-aarch64" }
     else { b }
 };
@@ -1772,6 +1803,12 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             print_native_warnings(r.warnings, nr.origin, false);
         };
         print_obf_report();
+        if target_is_macos() {
+            write_macos_project(outp, r.asm);
+            eprint("built " + outp + "\n");
+            b++;
+            continue;
+        }
         let ab = assemble_for_target(r.asm, debug, r.seal);
         if (!ab.ok) {
             eprint("error: assemble: " + ab.error + "\n");
@@ -1844,8 +1881,27 @@ def print_obf_report() -> void {
 
 
 // ── the writer seam (S1) ─────────────────────────────────────────────────
-// Every ycc_assemble call site in this driver goes through here; only the
-// meta generator keeps calling asm.ycc_assemble, because it is always host.
+// The Apple SDK and linker stay on the Mac. Emit a self-contained directory
+// so cross-compilation does not require Xcode, a second ycc or a checkout.
+def write_macos_project(dir: str, parts: [nasm.LinkPart]) -> void {
+    let listing = nasm.a64_listing(parts, false);
+    if !listing.ok { eprintln("error: assemble: " + listing.error); exit(1); }
+    if (fs.make_dirs(dir) is Err<io.Error>) && !fs.is_dir(dir) {
+        eprintln("error: creating '" + dir + "' failed"); exit(1);
+    }
+    if fs.write_text(dir + "/program.s", listing.text) is Err<io.Error> {
+        eprintln("error: writing '" + dir + "/program.s' failed"); exit(1);
+    }
+    for name in nativelib.macos_asset_names() {
+        let path = "c/" + name;
+        let text = nativelib.pack_entry(nativelib.arch_pack, path);
+        if text == "" { text = match fs.read_text("src/" + path) { { value: v } => v, { error: _ } => "" }; }
+        if text == "" || fs.write_text(dir + "/" + name, text) is Err<io.Error> {
+            eprintln("error: cannot install macOS host '" + name + "' in " + dir); exit(1);
+        }
+    }
+}
+
 def assemble_for_target(parts: [nasm.LinkPart], debug: bool, seal_key: long) -> AsmOutI {
     if (target_is_web()) {
         // The writer's tables live for the compile (module-level state), so
@@ -2485,6 +2541,21 @@ def write_web_launcher(path: str, name: str) -> bool {
     (match (fs.write_text(path, js, 493)) { { value: _ } => true, { error: _ } => false })
 };
 
+// Compare the input, image and header as paths on the compiler's host,
+// not the output target. Resolve relative names before removing . and ..
+// and repeated separators.
+def library_path(path: str) -> str {
+    let cwd = match env.cwd() { { value } => value, _ => "." };
+    if !hostos.is_windows() { return pkg.pk_join(cwd, path) }
+    let p = path.replace("\\", "/").lower();
+    cwd = cwd.replace("\\", "/").lower();
+    if len(p) >= 3 && p[1:3] == ":/" { return pkg.pk_clean(p) }
+    if p.starts_with("/") && !p.starts_with("//") && len(cwd) >= 2 && cwd[1] == ':' {
+        return pkg.pk_clean(cwd[:2] + p)
+    }
+    pkg.pk_join(cwd, p)
+}
+
 def main(cmdline: [str]) -> long {
     if len(cmdline) > 1 && cmdline[1] == "cache" { return cache.manage(cmdline[2:]) }
     if len(cmdline) > 1 && cmdline[1] == "clean" { return cache.clean_project(cmdline[2:]) }
@@ -2509,7 +2580,7 @@ def main(cmdline: [str]) -> long {
     let check_only = len(cmdline) > 1 && cmdline[1] == "check";
     let args = parse_cli_args(if (check_only) { [cmdline[0]] + cmdline[2:] } else { cmdline });
     if (diagnostic_json && !check_only) { eprint("ycc: --diagnostics=json requires ycc check\n"); exit(1); };
-    if (check_only && (args.out != "" || args.run || args.emit != "" || args.dump_stage != ""
+    if (check_only && (args.out != "" || cli_header != "" || args.run || args.emit != "" || args.dump_stage != ""
         || args.pack || args.std_pack != "" || args.fix || args.timing || args.debug || obf.mode() != "off")) {
         eprint("ycc: check accepts source checking options only (see ycc --help)\n");
         exit(1);
@@ -2574,6 +2645,19 @@ def main(cmdline: [str]) -> long {
         1
     } else {
         let file = files[0];
+        if cli_shared && !check_only {
+            if out == "" {
+                let base = file[last_index_of(file, "/")+1:];
+                base = base[last_index_of(base, "\\")+1:];
+                if base.ends_with(".y") { base = base[:len(base)-2] }
+                out = target_is_windows() ? base + ".dll" : "lib" + base + ".so"
+            }
+            let input = library_path(file);
+            let image = library_path(out);
+            if input == image || (cli_header != "" && library_path(cli_header) in [input, image]) {
+                eprintln("ycc: input, library and header must be different files"); exit(1)
+            }
+        }
         if (args.pack) {
             // A file that starts with the ELF magic is the payload itself, not
             // Y source: that is how `ycc --pack ./ycc` wraps an already-built
@@ -2675,6 +2759,7 @@ def main(cmdline: [str]) -> long {
             if (len(args.dump_stage) > 0) { nativelib.set_dump_stage(args.dump_stage); };
             let build: FnBuild? = none;
             if slot != "" { build = some({ slot, cid, name: file, plan: package_plan }) }
+            foreign.configure(cli_shared, out);
             let r = nativelib.emit_program(ast, nr, args.debug, args.wlevel, su, [], check_only, false, build);
             // emit_program reports its own sub-phases (strip_ns, rename,
             // typecheck, lint, emit_fns, emit_start, asm_text); splice them in.
@@ -2712,6 +2797,9 @@ def main(cmdline: [str]) -> long {
                 print_native_errors(r.errors, nrorigin, true);
                 exit(1);
                 1
+            } else if (target_is_macos() && !args.asm_only) {
+                write_macos_project(out == "" ? "a.macos" : out, r.asm);
+                0
             } else if (args.asm_only) {
                 let rasm = "";
                 if (target_is_aarch64()) {
@@ -2812,6 +2900,10 @@ def main(cmdline: [str]) -> long {
                         };
                     } else if (args.pack) {
                         ok = write_packed(from_bytes(abbytes), args.pack_method, out_path);
+                    } else if cli_shared {
+                        // Do not truncate pages a host may still have mapped.
+                        // Publish a complete image via a same-directory rename.
+                        ok = pkg.pk_publish(out_path, from_bytes(abbytes));
                     } else {
                         ok = (match (fs.write(out_path, abbytes, 493)) { { value: _ } => true, { error: _ } => false });
                     };
@@ -2825,6 +2917,9 @@ def main(cmdline: [str]) -> long {
                         print_counter("tokens", len(toks));
                         print_counter("asm_items", abitems);
                         print_counter("out_bytes", len(abbytes));
+                    }
+                    if ok && cli_header != "" && !pkg.pk_publish(cli_header, foreign.header()) {
+                        eprintln("error: writing '", cli_header, "' failed"); exit(1)
                     }
                     if (!ok) {
                         eprint("error: writing '" + out_path + "' failed\n");

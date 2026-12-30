@@ -219,6 +219,8 @@ reason.
 | 08-functions | Options | some/none, is_some, unwrap and readline EOF | `native/t16_option.y`, `native/t18_unwrapnone.y`, `native/t35_readline.y`, `native/t47_none_void.y` |
 | 08-functions | Void | Inferred/annotated void functions, bare returns only in an inferred void, and void calls as statements | `native/t47_none_void.y`, `native/t48_ternary_void.y`, `native/t133_inferred_returns.y`, `native/e24_void_if_value.y`, `native/e31_semicolon_void.y`, `native/e131_inferred_return_mismatch.y` |
 | 08-functions | Pointers | Address locals/elements, dereference and reject whole-array addresses | `native/t06_ptr.y`, `native/t62_byte_ptr.y`, `native/t82_str_pointer_conversion.y`, `native/e34_addr_of_array.y` |
+| 08-functions | Native library boundaries | Only explicit root `cabi` symbols in ELF and PE, C headers, native signatures, natural C struct layout, borrowed buffers, handles and typed loader errors | `ytest/su_ffi.y` |
+| 08-functions | Native library boundaries | Foreign threads, lazy initialization, callback roots, closure and library lifetimes, reentrancy, unload and replacement | `ytest/su_ffi.y` |
 | 09-builtins | Builtins | Predeclared builtins called with checked outputs | `native/t67_str_methods.y`, `comprehensive: typeof: long`, `comprehensive: len: array` |
 | 09-numeric-prelude | Numeric helpers | Arithmetic promotion, exact mixed calls, signed zeros, NaNs, limits, name precedence, evaluation order and region escapes | `native/t950_numeric_prelude.y`, `native/t951_numeric_limits.y`, `native/t952_numeric_names.y`, `native/e950_numeric_prelude.y`, `native/e951_numeric_region.y`, `native/e952_numeric_names.y`, `lsp/test/t013_m4.y` |
 | 09-builtins | Generic collections | Comparators over records, empty heaps and order-preserving array transforms | `native/t571_generic_collections.y` |
@@ -323,6 +325,11 @@ so the list cannot rot.
 
 | Source | Code | Why |
 |---|---|---|
+| `src/y/parser.y` | `msg: why, line: decl.line` | Forwards either missing annotations or forbidden defaults. Both complete messages are checked in `ytest/su_ffi.y`. |
+| `src/y/parser.y` | `')' after the FFI arguments` | Only the compiler injects `ffi$bind` and `ffi$callback`, with their closing parenthesis from `std/ffi.generic.y`. User calls go through ordinary generic parsing. |
+| `src/y/types.y` | `"invalid arguments to " + what` | The same two compiler-only intrinsics have a fixed arity and a type operand inserted by the parser. Public callback arity is checked by `ytest/su_ffi.y`. |
+| `src/y/types.y` | `ffi.bind requires a symbol and its library state` | The trusted template always passes the address and packed state from an `ffi.Symbol`. Only a change to the std representation can break this contract. |
+| `src/y/types.y` | `ffi.callback requires a matching function` | The trusted template passes its own parameter of type `F` to the intrinsic for `F`. Wrong public argument types are checked at the call site by `ytest/su_ffi.y`. |
 | `src/y/types.y` | `fail(st, bad, node.line, node.col)` | Forwards MMIO layout errors checked by `native/e1101_mmio.y`. |
 | `src/y/types.y` | `fail(st, bad, line, col)` | Register access forwards the same layout validation as the binding in `native/e1101_mmio.y`. |
 | `src/y/types.y` | `fail(st, msg, f.line, f.col)` | Forwards callback signature errors checked by `native/e1113_work_size.y`. |

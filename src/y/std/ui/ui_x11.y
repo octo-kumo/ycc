@@ -16,9 +16,7 @@ const TXMAX = 262144;
 const RXMAX = 1572864;
 embed KEYS from "assets/keys.bin";
 let TX: [byte] = [];
-TX = mem.zeros(TXMAX);
 let RX: [byte] = [];
-RX = mem.zeros(RXMAX);
 let tn = 0;                             // bytes in TX
 let rn = 0;                             // bytes in RX, those from `rp` on unread
 let rp = 0;
@@ -49,7 +47,6 @@ let at_utf8 = 0;
 let at_targets = 0;
 let at_prop = 0;
 let CLIP: [byte] = [];                  // what we own on the clipboard
-CLIP = mem.zeros(1048576);
 let clip_n = 0;
 
 def alive() -> bool { !down }
@@ -355,7 +352,8 @@ def wait(ms: long) -> void { if packet() == 0 && !down { wait_fd(1, ms); } }
 
 /** Put `n` bytes of UTF-8 at `p` on the clipboard. */
 def copy(p: long, n: long) -> void {
-    clip_n = min(n, len(CLIP));
+    clip_n = min(n, ev.PASTE_MAX);
+    mem.room(CLIP, max(1, clip_n));
     let to = mem.addr(CLIP);
     for i in 0..clip_n { mem.store8(to + i, mem.load8(p + i)) }
     req(22, 0, 4);
@@ -546,6 +544,8 @@ def find_scale() -> long {
 def open(title: str, w: long, h: long) -> bool {
     let num = display_number();
     if num < 0 || !dial(num) { return false }
+    mem.room(TX, TXMAX);
+    mem.room(RX, RXMAX);
     req(108, 0, 11);
     t16(0);
     t16(18);

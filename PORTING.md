@@ -94,8 +94,9 @@ standard library definitions. `update.y` hashes the inputs and compares or
 installs the generated files. Add focused translation cases under
 `tools/bootstrap/fixtures/` and run `make c-bootstrap-test`.
 Globals and uncaptured locals become C variables; only shared captures use
-reference-counted lexical environments. Small integers are tagged immediates;
-large integers and closure pointers stay boxed and traced. Typed integer
+reference-counted lexical environments. The GC build tags small integers and
+keeps closure pointers in traced boxes. Without GC, a 64-bit host uses the
+full signed 63-bit immediate range to avoid retaining temporary boxes. Typed integer
 operations bypass dynamic dispatch, other operators use numeric opcodes, record
 literals share constant key arrays, and field accesses cache an index that is
 validated against the record. `[byte]` buffers are packed, raw string and byte

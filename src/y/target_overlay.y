@@ -32,7 +32,7 @@ type TovOut = { ok: bool, err: str, lines: [TovLine] };
 // target.y, so the module has no part in the target graph (meta.y must not
 // see target_shapes.y, and this module is linked into the resolver).
 def tov_targets() -> [str] {
-    ["linux", "win", "kernel", "web"]
+    ["linux", "win", "kernel", "web", "macos"]
 };
 
 // "DIR/NAME.y" + "web" -> "DIR/NAME.web.y"; "" when path is not a plain base

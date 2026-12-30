@@ -15,7 +15,7 @@ import ui_dl as dl;
 export { host_draw, host_pixels, HOST_FACE, REGULAR, MEDIUM, SEMIBOLD, MONO, ICONS, ATLAS, FONT_MAX,
     init, face_glyph, advance, kern, ascent, descent, slot,
     slot_x, slot_y, slot_w, slot_h, slot_dx, slot_dy, slot_ds,
-    atlas_addr, atlas_dirty, atlas_clean, atlas_reset, atlas_generation, dirty_y0, dirty_y1,
+    atlas_addr, atlas_dirty, atlas_clean, atlas_reset, atlas_generation, dirty_y0, dirty_y1, used_y1,
     icon_code, mask_begin, mask_line, mask_end, set_system_glyph };
 
 embed INTER_REGULAR from "assets/Inter-Regular.ttf";
@@ -265,20 +265,32 @@ def advance(f: long, g: long, size: long) -> long {
     (be16(hmtx[f] + i * 4) * size + upem[f] / 2) / upem[f]
 }
 
+// Cache font units, including missing pairs. Different sizes share the lookup.
+let pairs: [long; 2048] = [0; 2048];
+
 /** The kerning between two glyphs of one face at `size`, 26.6. */
 def kern(f: long, a: long, b: long, size: long) -> long {
     let n = nkern[f];
     if n == 0 { return 0 }
     let key = (a << 16) | b;
+    let tag = ((f + 1) << 32) | key;
+    let i = (tag * 0x9e3779b97f4a7c1) >>> 53;
+    let hit = pairs[i];
+    if hit >>> 16 == tag { return (hit as i16) as long * size / upem[f] }
     let t = kerns[f];
     let lo = 0;
     let hi = n - 1;
     while lo <= hi {
         let mid = (lo + hi) / 2;
         let k = be32(t + mid * 6);
-        if k == key { return bes16(t + mid * 6 + 4) * size / upem[f] }
+        if k == key {
+            let v = bes16(t + mid * 6 + 4);
+            pairs[i] = (tag << 16) | (v & 0xffff);
+            return v * size / upem[f]
+        }
         if k < key { lo = mid + 1 } else { hi = mid - 1 }
     }
+    pairs[i] = tag << 16;
     0
 }
 
@@ -305,10 +317,10 @@ let dy0 = ATLAS;
 let dy1 = 0;
 let generation = 0;
 let full = false;
+def used_y1() -> long { shelf_y + shelf_h }
 
 const MASK_MAX = 420;                   // the largest mask side
 let ACC: [byte] = [];
-ACC = mem.zeros(MASK_MAX * (MASK_MAX + 2) * 8);
 let mw = 0;
 let mh = 0;
 
@@ -316,8 +328,9 @@ let mh = 0;
 def mask_begin(w: long, h: long) -> void {
     mw = clamp(w, 1, MASK_MAX);
     mh = clamp(h, 1, MASK_MAX);
-    let q: *long = ptr_from(ptr_addr(&ACC[0]));
     let n = (mw + 2) * mh;
+    mem.room(ACC, n * 8);
+    let q: *long = ptr_from(mem.addr(ACC));
     while n > 0 { *q = 0; q += 1; n--; }
 }
 
@@ -676,14 +689,14 @@ def slot(f: long, g: long, size: long, sub: long, italic: bool) -> long {
 // we have no outline for, into HOST, and their coverage goes in the atlas like any other.
 const HOST_ROOM = 131072;
 let HOST: [byte] = [];
-if dl.web() { HOST = mem.zeros(HOST_ROOM); }
+if dl.web() || dl.macos() { HOST = mem.zeros(HOST_ROOM); }
 let HA: [long; 5] = [0; 5];
 let host_fn = 0;
 
 // Ask the browser for a character's coverage or, in colour, its R G B A pixels, in HOST:
 // w | h << 12 | (dx + 2048) << 24 | (dy + 2048) << 36, or 0.
 def host_draw(cp: long, size: long, colour: bool) -> long {
-    if !dl.web() { return 0 }
+    if !dl.web() && !dl.macos() { return 0 }
     if host_fn == 0 {
         let name = "ui.glyph";
         let p: *long = ptr_from(ptr_addr(&name));

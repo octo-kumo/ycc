@@ -1,4 +1,5 @@
 import hard from "./harden.y";
+import foreign from "./foreign.y";
 // asm.y — assemble the shared machine IR to x86-64 or AArch64.
 
 import hostos from "./host_linux.y";
@@ -517,9 +518,19 @@ let asm_a64_listing = "";
 // Implementation note: `parts` may be packed IR or raw assembly text; both are
 // reduced to items before layout so the same label fixup serves both.
 def asm_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> AsmOutI {
+    // Foreign images are always position-independent with separate RX/R/RW
+    // segments. Do not change the options for a subsequent link in this run.
+    let saved = hard.mask;
+    if foreign.active { hard.select(saved | hard.PIE | hard.NX) }
+    let result = assemble_image(parts, debug, seal_key);
+    hard.select(saved);
+    result
+}
+
+def assemble_image(parts: [LinkPart], debug: bool, seal_key: long) -> AsmOutI {
     asm_a64_sealed = seal_key != 0;
-    armenc.set_signals(asm_a64_sealed);
-    if (target_is_aarch64()) {
+    armenc.set_platform(target_is_macos(), asm_a64_sealed || foreign.active);
+    if (target_is_aarch64() && !target_is_macos()) {
         let prefix = part_text(".text\ny_a64_syscall:\n    a64_runtime\ny_a64_mapped_syscall:\n    a64_mapped\ny_a64_raw_syscall:\n    a64_raw\n");
         parts = [prefix] + parts;
     };
@@ -564,6 +575,9 @@ def asm_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> AsmOutI 
     let labels = st.labels;
     if (asm_a64_want_listing && target_is_aarch64() && st.err == "") {
         asm_a64_listing = asm_render_a64(items, labels);
+        // Darwin's external host entry is resolved by the Apple linker, not
+        // the ELF writer. The listing already contains all local instructions.
+        if (target_is_macos()) { return { ok: true, bytes: [], error: "", items: len(items), times: [] }; }
     };
     let err = st.err;
     let tr0 = clock_us();
@@ -602,6 +616,9 @@ def a64_listing(parts: [LinkPart], debug: bool) -> { ok: bool, text: str, error:
 };
 
 def a64_section(sec: long) -> str {
+    if (target_is_macos()) {
+        return sec == 0 ? ".text\n" : sec == 1 ? ".section __DATA_CONST,__const\n" : ".section __DATA,__ybss,zerofill\n";
+    }
     if (sec == 0) { ".text\n" } else if (sec == 1) { ".section .rodata\n" } else { ".bss\n" }
 };
 
@@ -610,12 +627,16 @@ def asm_render_a64(items: [AsmItem], labels: [AsmLabel]) -> str {
     let names: [str] = [];
     for i in 0..len(items) + 1 { names += ""; };
     foreach (lb in labels) { names[lb.at_item] += a64_section(lb.sec) + lb.name + ":\n"; };
-    let out: [str] = [".arch armv8-a\n.globl _start\n.bss\ny_bss_lo:\n"];
+    let macos = target_is_macos();
+    let header = macos ? ".text\n.p2align 2\n.globl _start\n" + a64_section(2) + ".p2align 3\n" : ".arch armv8-a\n.globl _start\n.bss\n";
+    let out: [str] = [header + "y_bss_lo:\n"];
+    let prev = -1;
     for i in 0..len(items) {
         out += names[i];
         let it = items[i];
         if (it.sec < 0) { continue; };
-        out += a64_section(it.sec);
+        if (!macos || prev != it.sec || names[i] != "") { out += a64_section(it.sec); }
+        prev = it.sec;
         if (it.kind == "file") {
             // File/line metadata is carried by the executable's DWARF writer.
             continue;
@@ -632,7 +653,14 @@ def asm_render_a64(items: [AsmItem], labels: [AsmLabel]) -> str {
                         at += 4;
                     } else if (fx.kind == "a64adrp") {
                         let r = "x" + (it.bytes[at] & 31) as str;
-                        out += "adrp " + r + ", " + fx.lbl + "\nadd " + r + ", " + r + ", :lo12:" + fx.lbl + "\n";
+                        if (macos) {
+                            let plus = index_of(fx.lbl, "+");
+                            let label = plus < 0 ? fx.lbl : fx.lbl[:plus];
+                            let add = plus < 0 ? "" : fx.lbl[plus:];
+                            out += "adrp " + r + ", " + label + "@PAGE" + add + "\nadd " + r + ", " + r + ", " + label + "@PAGEOFF" + add + "\n";
+                        } else {
+                            out += "adrp " + r + ", " + fx.lbl + "\nadd " + r + ", " + r + ", :lo12:" + fx.lbl + "\n";
+                        }
                         at += 8;
                     } else if (fx.kind == "diff32" || fx.kind == "diff64") {
                         out += (fx.kind == "diff32" ? ".long " : ".quad ") + fx.lbl + "-" + fx.lbl2 + "\n";
@@ -659,7 +687,7 @@ def asm_render_a64(items: [AsmItem], labels: [AsmLabel]) -> str {
                 if (it.kind == "insn") {
                     let w = 0;
                     for k in 0..4 { w |= it.bytes[at + k] << (8 * k); };
-                    out += ".inst " + w as str + "\n";
+                    out += (macos ? ".long " : ".inst ") + w as str + "\n";
                     at += 4;
                 } else {
                     out += ".byte " + it.bytes[at] as str + "\n";
@@ -669,7 +697,7 @@ def asm_render_a64(items: [AsmItem], labels: [AsmLabel]) -> str {
         };
     };
     out += names[len(items)];
-    out += ".bss\ny_bss_hi:\n.section .note.GNU-stack,\"\",%progbits\n";
+    out += macos ? a64_section(2) + "y_bss_hi:\n" : ".bss\ny_bss_hi:\n.section .note.GNU-stack,\"\",%progbits\n";
     join(out, "")
 };
 
@@ -1620,7 +1648,9 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
     if (target_is_aarch64()) { asm_a64_base = asm_image_base(bss_len, seal_key != 0); };
     let labs: [AsmLabel] = [];
     if (bss_len > 0) {
-        labs += { name: "y_bss_lo", sec: 2, off: hard.enabled(hard.RELRO | hard.HEAP) ? hard.page() : 0, at_item: 0 };
+        let lo = hard.enabled(hard.RELRO | hard.HEAP) ? hard.page() : 0;
+        if foreign.active && !target_is_windows() { lo += elf.elf_loader_size() }
+        labs += { name: "y_bss_lo", sec: 2, off: lo, at_item: 0 };
     };
     labs += labels;
     if (bss_len > 0) {
@@ -1640,6 +1670,16 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
     let lh1 = heap_used();
     let lmap = lm.map;
     let start_name = "_start";
+    if foreign.shared {
+        start_name = "y_ffi_fini";
+        for sym in foreign.entries {
+            let addr = labmap_get(lmap, sym.entry);
+            if addr.sec != 0 {
+                return { ok: false, bytes: [], error: "missing C entry '" + sym.name + "'", times: [] }
+            }
+            sym.offset = addr.off
+        }
+    } else if foreign.active { start_name = "y_ffi_start" }
     if (seal_key != 0) { start_name = "y_obf_start"; };
     let start = labmap_get(lmap, start_name);
     let clear = labmap_get(lmap, "y_obf_clear_end");

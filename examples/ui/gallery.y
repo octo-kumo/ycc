@@ -1,8 +1,8 @@
 // Every element there is, a page for each kind.
 import std.ui;
 
-let PAGES = ["Buttons", "Inputs", "Text", "Layout", "Overlays", "Charts", "Lists", "Canvas"];
-let ICONS = ["mouse-pointer", "sliders-horizontal", "type", "layout-grid", "layers", "chart-line", "list", "pen"];
+let PAGES = ["Buttons", "Inputs", "Text", "Layout", "Overlays", "Charts", "Lists", "Data", "Feedback", "Canvas"];
+let ICONS = ["mouse-pointer", "sliders-horizontal", "type", "layout-grid", "layers", "chart-line", "list", "table", "message-square", "pen"];
 let page = 0;
 let night = false;
 
@@ -32,15 +32,19 @@ def buttons() {
             ui.icon_button("share-2").tip("Share")
         }).wrap()
     })
-    panel("Anything can be clicked", () => {
-        ui.row(() => {
-            for name in ["Ruby", "Jade", "Amber"] {
-                let c = name == "Ruby" ? 0xffe11d48 : name == "Jade" ? 0xff059669 : 0xffd97706;
-                let box = ui.column(() => { ui.icon("sparkles", 20); ui.text(name).medium() }).pad(22, 16).round(12).color(0xffffffff).center();
-                box.gradient(ui.lerp(c, 0xffffffff, 25), c).shadow(box.hovered() ? 3 : 1)
-                if box.clicked() { ui.toast(f"{name} it is") }
+    panel("Clickable cards", () => {
+        ui.tiles(160, () => {
+            for i in 1..4 {
+                let box = ui.row(() => {
+                    ui.icon(ICONS[i], 18).color(ui.theme.accent)
+                    ui.text(PAGES[i]).medium()
+                    ui.spacer()
+                    ui.icon("arrow-up-right", 16).muted()
+                }).pad(16).bg(ui.theme.bg).hover().accessible(PAGES[i]);
+                box.border(box.hovered() ? ui.theme.accent : ui.theme.border)
+                if box.clicked() { page = i }
             }
-        }).gap(12)
+        })
     })
 }
 
@@ -70,18 +74,20 @@ def inputs() {
                 size = ui.radio("Small", size, 0)
                 size = ui.radio("Medium", size, 1)
                 size = ui.radio("Large", size, 2)
-            }).gap(16)
+            }).gap(16).wrap().accessible("Size")
             lang = ui.select(lang, ["English", "Deutsch", "Yorùbá", "Español"])
+            ui.last().accessible("Language")
             when = ui.tabs(when, ["Day", "Week", "Month"])
+            ui.last().accessible("Time range")
         })
         panel("Numbers", () => {
-            ui.row(() => { ui.icon("volume-2").muted(); volume = ui.slider(volume, 0, 100); ui.text(f"{volume}").muted().w(34) })
-            ui.row(() => { ui.icon("sun").muted(); mix = ui.slider(mix, 0.0, 1.0); ui.text(f"{mix:.2f}").muted().w(34) })
+            ui.row(() => { ui.icon("volume-2").muted(); volume = ui.slider(volume, 0, 100); ui.last().accessible("Volume"); ui.text(f"{volume}").muted().w(34) })
+            ui.row(() => { ui.icon("sun").muted(); mix = ui.slider(mix, 0.0, 1.0); ui.last().accessible("Brightness"); ui.text(f"{mix:.2f}").muted().w(34) })
             ui.row(() => { ui.text("Guests"); ui.spacer(); guests = ui.number(guests, 1, 9) })
         })
         panel("Progress", () => {
-            ui.progress(mix)
-            ui.progress(0.8, ui.theme.good)
+            ui.progress(mix).accessible("Brightness")
+            ui.progress(0.8, ui.theme.good).accessible("Download")
             ui.row(() => { ui.spinner(); ui.text("Working on it").muted() })
         })
     })
@@ -102,7 +108,7 @@ def words() {
             ui.text("Struck").strike()
             ui.text("Mono").mono()
             ui.link("Link")
-        }).gap(16)
+        }).gap(16).wrap()
         ui.text("One line only: whatever does not fit is cut short with an ellipsis, however long the sentence may turn out to be in the end.").truncate()
     })
     panel("Bits", () => {
@@ -115,13 +121,13 @@ def words() {
             ui.kbd("K")
             for who in ["Ada Lovelace", "Kurt Gödel", "Emmy Noether"] { ui.avatar(who, 28) }
         }).wrap()
-        ui.row(() => { for i in ["heart", "rocket", "cloud", "coffee", "leaf", "moon", "zap", "bug", "gift", "compass"] { ui.icon(i, 20).muted() } }).gap(14)
+        ui.row(() => { for i in ["heart", "rocket", "cloud", "coffee", "leaf", "moon", "zap", "bug", "gift", "compass"] { ui.icon(i, 20).muted() } }).gap(14).wrap()
     })
 }
 
 // ---- layout ----
 let side = 180;
-def block(s: str, tint: long) -> ui.El { ui.text(s).size(12).medium().nowrap().center().pad(12, 10).round(8).bg(ui.opacity(tint, 22)) }
+def block(s: str, tint: long) -> ui.El { ui.text(s).size(12).medium().nowrap().center().pad(12, 10).bg(ui.opacity(tint, 22)) }
 def layout() {
     panel("Rows share space by weight", () => {
         ui.row(() => { block("fixed", 0xff6366f1).w(90); block("grow", 0xff0ea5e9).grow(); block("grow(2)", 0xff10b981).grow(2) })
@@ -133,6 +139,7 @@ def layout() {
         ui.row(() => {
             block("sidebar", 0xff8b5cf6).w(side).align(ui.STRETCH)
             side = ui.split(side, least: 90, most: 420)
+            ui.last().accessible("Sidebar width")
             block("content", 0xff14b8a6).grow().align(ui.STRETCH)
         }).h(90).gap(6)
     })
@@ -140,7 +147,7 @@ def layout() {
         ui.stack(() => {
             ui.column(() => {}).h(80).wide().round(10).gradient(0xff6366f1, 0xffec4899, across: true)
             ui.text("Centred").bold().color(0xffffffff)
-            ui.badge("Pinned", 0xffffffff).at(-10, 10)
+            ui.badge("Pinned").bg(ui.theme.bg).color(ui.theme.text).at(-10, 10)
         }).center()
     })
 }
@@ -165,8 +172,8 @@ def overlays() {
                 wifi = ui.toggle("Wi-Fi", wifi)
             })
             ui.button("Hover me").tip("A tip explains what a thing is for")
-        })
-        ui.text("Right-click here").muted().center().pad(0, 22).round(10).border().context_menu(() => {
+        }).wrap()
+        ui.text("Right-click here").muted().center().pad(0, 22).border().context_menu(() => {
             if ui.item("Back", icon: "arrow-left").clicked() { picked = "Back" }
             if ui.item("Reload", icon: "refresh-cw").clicked() { picked = "Reload" }
         })
@@ -177,7 +184,7 @@ def overlays() {
             if ui.button("Delete project", icon: "trash-2").danger().clicked() { asking = true }
             if ui.button("Good news").clicked() { ui.toast("Your changes were saved") }
             if ui.button("Bad news").clicked() { ui.toast("The disk is full", good: false) }
-        })
+        }).wrap()
     })
     asking = ui.dialog("Delete this project?", asking, () => {
         ui.text("Its files and history will be gone for good.").muted()
@@ -211,11 +218,73 @@ def lists() {
                 ui.avatar(i % 3 == 0 ? "Ada Byron" : i % 3 == 1 ? "Alan Turing" : "Grace Hopper", 24)
                 ui.text(f"Record number {i + 1}").grow()
                 if i % 7 == 0 { ui.badge("Pinned") }
-            }).pad(10, 0).grow().tall().round(8).hover().gap(12);
+            }).pad(10, 0).grow().tall().hover().gap(12).accessible(f"Record number {i + 1}");
             if i == chosen { line.bg(ui.opacity(ui.theme.accent, 14)) }
             if line.clicked() { chosen = i }
         })
     }).pad(6).grow()
+}
+
+// ---- navigation and data ----
+let filter = "";
+let city = "";
+let only_ready = false;
+let part = 0;
+let selected = -1;
+let cities = ["Amsterdam", "Berlin", "Lagos", "Lisbon", "New York", "Seoul", "Tokyo"];
+let columns = ["Job", "Location", "Status"];
+def data() {
+    if ui.breadcrumbs(["Gallery", "Data"]) == 0 { page = 0 }
+    ui.tiles(220, () => {
+        filter = ui.search(filter, "Filter locations")
+        city = ui.autocomplete(city, cities, "Choose a location")
+    })
+    only_ready = ui.chip("Ready", only_ready)
+    let matches = 0;
+    let indices = [0; 7];
+    let query = filter.lower();
+    let location = city.lower();
+    for i in 0..len(cities) {
+        if query == "" && location == "" { indices[matches] = i; matches++; continue }
+        let place = cities[i].lower();
+        if location != "" && !place.contains(location) { continue }
+        if query != "" && !place.contains(query) { continue }
+        indices[matches] = i
+        matches++
+    }
+    if matches == 0 {
+        ui.empty_state("No locations", "Clear the search or choose another location.")
+    } else {
+        selected = ui.table(columns, 100, (r, c) => {
+            let job = (part * 100 + r) * (only_ready ? 2 : 1);
+            if c == 0 { return f"Build {job + 1}" }
+            if c == 1 { return cities[indices[job % matches]] }
+            job % 2 == 0 ? "Ready" : "Queued"
+        }, selected)
+        ui.last().h(300).accessible("Builds")
+        let next = ui.pagination(part, only_ready ? 5 : 10);
+        if part != next { part = next; selected = -1 }
+        if selected >= 0 { ui.caption(f"Selected row {selected + 1} on page {part + 1}") }
+    }
+}
+
+// ---- feedback and sections ----
+let details = false;
+let section = 0;
+def feedback() {
+    ui.alert("Changes saved to this device.", ui.SUCCESS)
+    ui.alert("The last sync was interrupted. Your local copy is safe.", ui.WARNING)
+    section = ui.accordion(section, ["Keyboard", "Motion", "Contrast"], i => {
+        ui.text(i == 0 ? "Tab moves focus. Use arrow keys inside tabs and menus." :
+            i == 1 ? "Reduced motion stops transitions, blinking and animated placeholders." :
+            "High contrast strengthens text and control outlines.")
+    })
+    details = ui.disclosure("Preview a loading state", details, () => {
+        ui.skeleton(24).part_w(60)
+        ui.skeleton()
+        ui.skeleton().part_w(84)
+    })
+    ui.empty_state("No pending changes", "New changes will appear here.")
 }
 
 // ---- canvas ----
@@ -224,7 +293,7 @@ def drawing() {
     panel("Your own pictures, animated", () => {
         ui.canvas(320, c => {
             let w = c.width();
-            turn += ui.dt() * 0.12
+            if !ui.reduced_motion() { turn += ui.dt() * 0.12 }
             for i in 0..7 {
                 let r = 28.0 + i as float * 18.0;
                 let k = ui.lerp(0xff6366f1, 0xffec4899, i * 16);
@@ -255,10 +324,10 @@ while ui.frame() {
         }
         ui.scroll(() => {
             ui.row(() => {
-                if narrow { ui.icon_button("menu").menu(() => { pages() }) }
+                if narrow { ui.icon_button("menu").accessible("Navigation").menu(() => { pages() }) }
                 ui.title(PAGES[page])
                 ui.spacer()
-                if narrow { night = ui.toggle("", night) }
+                if narrow { night = ui.toggle("", night); ui.last().accessible("Dark") }
             })
             if page == 0 { buttons() }
             else if page == 1 { inputs() }
@@ -267,6 +336,8 @@ while ui.frame() {
             else if page == 4 { overlays() }
             else if page == 5 { charts() }
             else if page == 6 { lists() }
+            else if page == 7 { data() }
+            else if page == 8 { feedback() }
             else { drawing() }
         }, key: page).pad(narrow ? 16 : 28, 24).gap(14)
     }).grow().gap(0).items(ui.STRETCH)

@@ -1,7 +1,7 @@
 // target.y — which target the compiler emits for, as one global.
 //
 // The target is the operating system a program runs on (linux, win, kernel,
-// web); the arch is the instruction set it runs (x64, aarch64, wasm32). They
+// web, macos); the arch is the instruction set it runs (x64, aarch64, wasm32). They
 // are separate command-line options and separate globals: a Linux AArch64
 // program is the linux target with the aarch64 arch, not a target of its own.
 
@@ -71,6 +71,7 @@ def target_is_aarch64() -> bool { res_arch == "aarch64" };
 // by the JavaScript host.  Every target test for it goes
 // through this predicate, like the Windows and kernel ones above.
 def target_is_web() -> bool { res_target == "web" };
+def target_is_macos() -> bool { res_target == "macos" };
 
 def target_is_kernel() -> bool {
     res_target == "kernel"

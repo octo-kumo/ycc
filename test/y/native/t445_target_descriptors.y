@@ -1,7 +1,7 @@
 import config from "../../../src/y/target.y";
 
 println(config.target_arch_name(), " ", config.target_word());
-foreach (name in ["linux", "win", "kernel", "web"]) {
+foreach (name in ["linux", "win", "kernel", "web", "macos"]) {
     let info = config.target_info(name);
     println(info.name, " ", info.format, " ", info.threads);
     println(info.runtime);

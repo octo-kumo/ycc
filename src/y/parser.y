@@ -702,8 +702,9 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
     while (go) {
         if (chain > 0 && nest + chain > MAX_NEST) { too_deep("an expression", tline(toks, pos), tcol(toks, pos)); };
         chain++;
-        if (is_punct(toks, pos, "(") && (is_id_named(node, "sizeof") || is_id_named(node, "offsetof") || is_id_named(node, "mmio"))) {
-            // Layout intrinsics: the first argument is a TYPE, kept as
+        let abi_call = is_id_named(node, "ffi$bind") || is_id_named(node, "ffi$callback");
+        if (is_punct(toks, pos, "(") && (abi_call || is_id_named(node, "sizeof") || is_id_named(node, "offsetof") || is_id_named(node, "mmio"))) {
+            // Layout and ABI intrinsics: the first argument is a TYPE, kept as
             // a Narrow node (the resolved type travels with it); offsetof's field is
             // a string literal.
             let tp = parse_type_full(toks, pos + 1);
@@ -719,12 +720,17 @@ def parse_postfix_tail(toks: [Tok], node: Node, pos: long) -> Parsed {
                 if (is_id_named(node, "offsetof") && is_punct(toks, after, ",") && is_name_tok(toks, after + 1)) {
                     targs += { eid: 0, k: K.str, v: tv(toks, after + 1), line: tline(toks, after + 1), col: tcol(toks, after + 1) };
                     after = after + 2;
-                } else if is_id_named(node, "mmio") && is_punct(toks, after, ",") {
-                    let base = parse_expr(toks, after + 1);
-                    targs += base.node;
-                    after = base.pos;
+                } else if is_id_named(node, "mmio") || abi_call {
+                    while is_punct(toks, after, ",") {
+                        let base = parse_expr(toks, after + 1);
+                        targs += base.node;
+                        after = base.pos;
+                        if !abi_call { break }
+                    }
                 };
-                if is_id_named(node, "mmio") && !is_punct(toks, after, ")") {
+                if abi_call && !is_punct(toks, after, ")") {
+                    node = expect_err(toks, after, "')' after the FFI arguments")
+                } else if is_id_named(node, "mmio") && !is_punct(toks, after, ")") {
                     node = expect_err(toks, after, "')' after the MMIO base")
                 } else {
                     node = mk_call(node, targs, tline(toks, pos), tcol(toks, pos));
@@ -2016,6 +2022,32 @@ def parse_irq_def(toks: [Tok], p: long) -> Parsed {
     }
 };
 
+// 'cabi' is contextual. Keep the external spelling on the def, not on
+// its Y identifier (which can be renamed and overloaded as usual). The
+// compiler consumes this marker before native/assembly labels are assigned.
+def parse_cabi(toks: [Tok], p: long) -> Parsed {
+    let name = tv(toks, p + 1);
+    let pos = p + 2;
+    if !is_kw(toks, pos, "def") || tt(toks, pos + 1) != K.id {
+        return res(expect_err(toks, pos, "'def name' after the C symbol"), pos)
+    }
+    let r = parse_func(toks, pos, false);
+    if r.node.k != K.decl { return r }
+    let decl = r.node as Decl;
+    let fn = decl.v as Func;
+    let why = "";
+    if fn.ret.k == K.tnone || fn.ptypes.some(t => t.k == K.tnone) {
+        why = "cabi requires explicit parameter and return types"
+    } else if fn.defs.some(n => n.k != K.void) {
+        why = "cabi parameters cannot be optional or have defaults"
+    }
+    if why != "" {
+        return res({ eid: 0, k: K.err, msg: why, line: decl.line, col: decl.col }, r.pos)
+    }
+    fn.label = "cabi:" + name;
+    r
+}
+
 // The def parsed; record it, or say why not.  A declaration already carrying
 // the name, or a line already carrying a handler, is an error here rather
 // than a duplicate stub label from the assembler.
@@ -2520,6 +2552,9 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
     else if (is_punct(toks, p, ";")) {
         // An empty statement; the caller steps over the `;`.
         res({ eid: 0, k: K.void, line: tline(toks, p), col: tcol(toks, p) }, p)
+    }
+    else if tt(toks, p) == K.id && tv(toks, p) == "cabi" && tt(toks, p + 1) == K.str {
+        res({ eid: 0, k: K.err, msg: "cabi def must be at the top level", line: tline(toks, p), col: tcol(toks, p) }, p + 2)
     }
     else if (target_is_kernel() && tt(toks, p) == K.id && tv(toks, p) == "irq" && tt(toks, p + 1) == K.num) { parse_irq_def(toks, p) }
     else if (is_kw(toks, p, "let")) { parse_decl(toks, p) }
@@ -3558,7 +3593,9 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
             continue;
         };
         let before = pos;
-        let s = parse_stmt(toks, pos);
+        let s = if tt(toks, pos) == K.id && tv(toks, pos) == "cabi" && tt(toks, pos + 1) == K.str {
+            parse_cabi(toks, pos)
+        } else { parse_stmt(toks, pos) };
         take_before(stmts);
         stmts += s.node;
         pos = stmt_end(toks, before, s.pos, s.node, stmts);

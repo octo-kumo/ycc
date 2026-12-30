@@ -361,3 +361,47 @@ array's elements and a fixed array's live in a heap cell, never in a
 frame. To hand data to a function or keep it, return the value, an
 array or a record --- those never dangle --- and take a pointer to
 \ic{\&a[i]} where the callee needs an address.
+
+\subsection{Native library boundaries}
+\label{sec:cabi}
+
+An ordinary \ic{def} uses the Y calling convention. A top-level
+\ic{cabi "calc\_add" def add(a: i64, b: i64) -> i64 \{ a + b \}} in the
+entry file additionally publishes the C name \ic{calc\_add} when built with
+\ic{--shared}. This is independent of the module's \ic{export} list.
+The name must be a unique C identifier. Parameters and result must have
+explicit types; no defaults, optional arguments, receivers or variadics.
+The compiler writes the native image and optionally a header without an
+external toolchain.
+
+Use fixed-width signed and unsigned integers, \ic{long} (64 bits on all
+targets), \ic{byte}, \ic{bool}, \ic{f32} (C float), \ic{float} (C double),
+raw pointers or a \ic{void} result. A \ic{packed} record passed by value
+is copied field by field to or from an ordinary C struct with the target's
+natural alignment, \emph{not} a byte-packed C struct. Fields can include
+nested packed records and fixed arrays. A pointer crosses unchanged:
+the caller must keep the referenced storage alive and agree on its layout,
+length and owner. Keep Y strings and collections inside their own runtime,
+for example behind integer handles from \ic{ffi.Handles<T>}.
+
+In the reverse direction, \ic{import std.ffi;} provides \ic{ffi.open(path)}
+and the methods \ic{lib.symbol(name)} and \ic{lib.close()}. Each returns a
+\ic{Result} with error type \ic{ffi.Error}. Given a named function type
+\ic{F}, \ic{ffi.bind<F>(symbol)} returns a Y function calling that address.
+The loader cannot check the declared signature. A wrong type is unsafe.
+Closing fails during a call and invalidates every binding on success.
+Calling an invalidated binding traps.
+
+\ic{ffi.callback<F>(fn)} roots a Y closure and returns a result containing
+a callback ticket (32 live slots per signature). Pass \ic{ticket.address()}
+to native code, unregister and wait for all users, then call
+\ic{ticket.close()}. A retained address must not be used after close.
+Each image has its own runtime. Top-level initialization runs once on
+first entry; do not re-enter exports during initialization. Calls from
+native threads serialize while in Y but can interleave across calls to C.
+Stop workers before unloading. Neither side may unwind through a bridge.
+
+Supported targets are Linux x64 and AArch64 and Windows x64. Linux programs
+using the loader require glibc 2.34 or later. Native interop cannot be
+combined with \ic{--no-raw}, \ic{--ob}, Y \ic{spawn} or \ic{fork}.
+Native calls, callbacks and allocating exports require a collector.

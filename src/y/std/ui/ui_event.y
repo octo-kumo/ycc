@@ -1,7 +1,7 @@
 // std/ui/ui_event.y -- the input queue every window system fills and ui drains.
 //
 // An event is a kind and four numbers. Coordinates are device pixels.
-export { NONE, KEY, TEXT, MOVE, BUTTON, WHEEL, RESIZE, FOCUS, CLOSE, EXPOSE, PASTE,
+export { NONE, KEY, TEXT, MOVE, BUTTON, WHEEL, RESIZE, FOCUS, CLOSE, EXPOSE, PASTE, ACCESS,
     LEFT, RIGHT, MIDDLE, SHIFT, CTRL, ALT, SUPER,
     push, next, waiting, kind, a, b, c, d, paste_begin, paste_byte, paste_addr, paste_len, paste_took, PASTE_MAX };
 
@@ -16,6 +16,7 @@ const FOCUS = 7;        // gained
 const CLOSE = 8;
 const EXPOSE = 9;
 const PASTE = 10;       // the text is at paste_addr(), paste_len() bytes
+const ACCESS = 11;      // element id low/high words, 0 focus or 1 activate
 
 const LEFT = 1;
 const RIGHT = 2;
@@ -80,10 +81,12 @@ import ui_mem as mem;
 
 const PASTE_MAX = 1048576;
 let BUF: [byte] = [];
-BUF = mem.zeros(PASTE_MAX);
 let used = 0;
 
-def paste_begin() -> void { used = 0; }
+def paste_begin() -> void {
+    used = 0;
+    mem.room(BUF, PASTE_MAX);
+}
 def paste_byte(v: long) -> void { if used < PASTE_MAX { BUF[used] = v as byte; used++; } }
 /** `n` bytes were written at paste_addr() directly. */
 def paste_took(n: long) -> void { used = max(min(n, PASTE_MAX), 0); }

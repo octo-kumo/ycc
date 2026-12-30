@@ -38,6 +38,7 @@ Some chapters show local-only commands, real devices or external resources. Thos
 - [std.fs](std-fs.md) — Open files and directories, then [keep a local notebook](fs-workspace.md).
 - [std.io](std-io.md) — Move bytes through streams.
 - [std.process](std-process.md) — Run a child process.
+- [std.ffi](std-ffi.md) — Call and publish native functions.
 - [std.test](std-test.md) — Test a program.
 
 ## Text and data formats

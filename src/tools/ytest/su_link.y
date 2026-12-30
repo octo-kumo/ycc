@@ -82,7 +82,8 @@ def framing() {
         if (l.contains("=")) { nfields += 1; };
     };
     yt.check("the pack decodes and parses field by field (" + nfields as str + " field totals)",
-        ok[0] && st.contains("version ycc-std-pack 16") && st.contains(" units, 10 arch sets")
+        ok[0] && st.contains("version ycc-std-pack 16") && st.contains(" units, 12 arch sets")
+        && st.contains("arch.ffi ") && st.contains("generic.ffi ")
         && st.contains("\nui ") && st.contains("\nweb ") && st.contains("\ndraw ") && st.contains("\nprocess ") && st.contains("\njson "), yt.clip(st, 160));
 };
 

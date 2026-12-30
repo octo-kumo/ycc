@@ -173,7 +173,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "driver", () => {
         driver("--target=kernel with -g", "-g is not supported with --target=kernel", ["--target=kernel", "-g", t1, "-o", o]);
         driver("--target=kernel run", "--target=kernel cannot run its image (boot it with 'qemu-system-x86_64 -kernel')", ["--target=kernel", "run", t1]);
-        driver("unknown target", "unknown target 'os2' (linux, win, kernel, web)", ["--target=os2", t1, "-o", o]);
+        driver("unknown target", "unknown target 'os2' (linux, win, kernel, web, macos)", ["--target=os2", t1, "-o", o]);
     });
     foreach (f in yt.files(K, "e", ".y")) {
         let base = path.stem(f);

@@ -8,7 +8,7 @@ import ui_dl as dl;
 import ui_paint as paint;
 import ui_font as font;
 
-export { open, driver, frame, resize, close, read_pixels, forget };
+export { open, open_current, driver, frame, render, resize, close, read_pixels, forget };
 
 embed SHADER from "shader.glsl";
 
@@ -59,7 +59,6 @@ let surface = 0;
 let context = 0;
 let swap = 0;
 let u_size = 0;
-let glyphs = 0;
 let images = 0;
 let width = 0;
 let height = 0;
@@ -267,8 +266,8 @@ def build() -> bool {
     gl(VertexAttribIPointer, 8, 2, 0x1404, paint.QUAD, 56);
     gl(VertexAttribDivisor, 8, 1);
     gl(PixelStorei, 0xcf5, 1);
-    glyphs = texture(0, 0x8229, font.ATLAS);
-    images = texture(1, 0x8058, paint.IMAGES);
+    texture(0, 0x8229, font.ATLAS);
+    images = 0;
     gl(Enable, 0xbe2);
     gl(BlendFunc, 1, 0x303);
     gl(GetError) == 0
@@ -278,20 +277,21 @@ def build() -> bool {
 `win` is 0. `force` accepts a software driver too. */
 def open(win: long, visual: long, w: long, h: long, force: bool) -> bool {
     if !dl.ready() { return false }
+    if !make_context(win, visual, w, h) || !open_current(w, h, force) { shut(); return false }
+    let interval = dl.sym(EGL, "eglSwapInterval");
+    if interval != 0 { dl.call2(interval, dpy, 1); }
+    true
+}
+
+/** Use an already-current ES 3 context. Its window system owns swap and teardown. */
+def open_current(w: long, h: long, force: bool) -> bool {
     loud = force;
-    let ok = make_context(win, visual, w, h) && load_gl();
-    if ok && !force {
-        let name = dl.call1(F[GetString], 0x1f01);
-        if dl.contains_at(name, "llvmpipe") || dl.contains_at(name, "softpipe") || dl.contains_at(name, "SwiftShader") { ok = false }
-    }
-    ok = ok && build();
-    if ok {
-        let interval = dl.sym(EGL, "eglSwapInterval");
-        if interval != 0 { dl.call2(interval, dpy, 1); }
-    }
-    if !ok { shut(); }
-    if ok { resize(w, h); forget(); }
-    ok
+    if !load_gl() { return false }
+    if !force && (driver("llvmpipe") || driver("softpipe") || driver("SwiftShader")) { return false }
+    if !build() { return false }
+    resize(w, h);
+    forget();
+    true
 }
 
 /** True when the driver's name contains `s`. */
@@ -315,7 +315,7 @@ def close() -> void { shut(); }
 def resize(w: long, h: long) -> void { width = w; height = h; }
 
 let fresh = true;
-/** Upload both atlases whole next time. */
+/** Restore populated atlas rows next time, even after a context change. */
 def forget() -> void { fresh = true; }
 
 // 0..255 as the bits of a float32 in 0..1
@@ -329,6 +329,11 @@ def unit32(v: long) -> long {
 
 /** Draw the list over `bg` (0xRRGGBB) and show it, waiting for the display. */
 def frame(bg: long) -> void {
+    render(bg);
+    dl.call2(swap, dpy, surface);
+}
+
+def render(bg: long) -> void {
     gl(Viewport, 0, 0, width, height);
     int_at(32, 0, unit32((bg >> 16) & 255));
     int_at(32, 1, unit32((bg >> 8) & 255));
@@ -336,22 +341,22 @@ def frame(bg: long) -> void {
     int_at(32, 3, unit32(255));
     gl(ClearBufferfv, 0x1800, 0, ints(32));
     gl(Uniform2i, u_size, width, height);
-    if fresh || font.atlas_dirty() {
+    if (fresh && font.used_y1() > 0) || font.atlas_dirty() {
         let y0 = fresh ? 0 : font.dirty_y0();
-        let y1 = fresh ? font.ATLAS : font.dirty_y1();
+        let y1 = fresh ? font.used_y1() : font.dirty_y1();
         upload(0, y0, y1, font.ATLAS, 0x1903, font.atlas_addr() + y0 * font.ATLAS);
         font.atlas_clean();
     }
-    if fresh || paint.image_dirty() {
+    if (fresh && paint.image_used_y1() > 0) || paint.image_dirty() {
+        if images == 0 { images = texture(1, 0x8058, paint.IMAGES); }
         let y0 = fresh ? 0 : paint.image_y0();
-        let y1 = fresh ? paint.IMAGES : paint.image_y1();
+        let y1 = fresh ? paint.image_used_y1() : paint.image_y1();
         upload(1, y0, y1, paint.IMAGES, 0x1908, paint.image_addr() + y0 * paint.IMAGES * 4);
         paint.image_clean();
     }
     fresh = false;
     gl(BufferData, 0x8892, paint.count() * paint.QUAD, paint.list_addr(), 0x88e0);
     gl(DrawArraysInstanced, 5, 0, 4, paint.count());
-    dl.call2(swap, dpy, surface);
 }
 
 def upload(unit: long, y0: long, y1: long, side: long, format: long, p: long) -> void {

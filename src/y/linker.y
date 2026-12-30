@@ -1,4 +1,55 @@
 // Reachability, architecture blocks, relocation, and final program assembly.
+import foreign from "./foreign.y";
+import bridge from "./call_bridge.y";
+import elf from "./elf.y";
+
+// The ordinary runtime (including packed copies) pays nothing for FFI.
+// Only an outbound link extends the conservative root walk. Calls from C
+// run on the host stack, so stopped Y callers are not necessarily above
+// the active frame, nor even on the same thread.
+def foreign_runtime(ir: [long], track: bool) -> [long] {
+    let out: [long] = [];
+    let at = 0;
+    while at < len(ir) {
+        for j in at..at+insn.IR_W { out += ir[j] }
+        if ir[at] == insn.IR_LABEL {
+            let label = lname(ir[at+1]);
+            if label == "ygr_bss" && foreign.outbound() {
+                out = insn.ir_push(out, insn.F_CALL_L, lbl_new("y_ffi_roots"), 0, 0, 0, 0, 0, 0)
+            } else if track && (label == "y_alloc_map" || label == "y_gc_unmap") {
+                // Wrap *below* guard pages. All callers, including the
+                // metadata arena, then go through the same ownership list.
+                out[len(out)-insn.IR_W+1] = lbl_new(label + "_raw")
+            }
+        }
+        at += insn.IR_W
+    }
+    out
+}
+
+// Link after pruning: a cached body is identical whether or not some
+// other linked unit eventually opts into the native loader.
+def foreign_main(ir: [long]) -> [long] {
+    let out: [long] = [];
+    let first = true;
+    let at = 0;
+    while at < len(ir) {
+        let f = ir[at];
+        if first && f == insn.F_PUSH_R { first = false }
+        if first && !target_is_windows() && f == insn.F_MOV_R_R && ir[at+1] == insn.R_RSP && ir[at+3] == insn.R_RAX {
+            out = insn.ir_push(out, insn.F_MOV_P_R, -1, -1, 1, 0, lbl_new("y_ffi_initial"), insn.R_RAX, 64)
+        } else if f == insn.F_SYSCALL && at+insn.IR_W == len(ir) {
+            out = insn.ir_push(out, insn.F_CALL_L, lbl_new("y_ffi_exit"), 0, 0, 0, 0, 0, 0)
+        } else {
+            for j in at..at+insn.IR_W { out += ir[j] }
+            if f == insn.F_CALL_L && (lname(ir[at+1]) == "y_argv_win" || lname(ir[at+1]) == "y_argv_init") {
+                out = insn.ir_push(out, insn.F_MOV_R_P, insn.R_RAX, 64, -1, -1, 1, 0, lbl_new("y_ffi_argv"))
+            }
+        }
+        at += insn.IR_W
+    }
+    out
+}
 
 // ── tree shaking ────────────────────────────────────────────────────────
 
@@ -583,7 +634,9 @@ def check_os_call_names(blks: [PBlk], which: str) -> [PBlk] {
         if (bk.name != "") { labels += bk.name; };
     });
     types.os_call_names().foreach((e) => {
-        let found = false;
+        // The native loader primitives are generated only for links
+        // which reference them, not stored in a target's core pack.
+        let found = e.starts_with("y_os_ffi_");
         for k in 0..len(labels) {
             if (labels[k] == e) { found = true; };
         };
@@ -780,7 +833,11 @@ def shake_prelude(pb: PBlocks, roots: [str]) -> PShake {
 
 def prelude_with(core: [PBlk], threads: bool, mathasm: bool, regions: bool, own: bool, no_gc: bool = false) -> PBlocks {
     let out: [PBlk] = core;
-    if (threads) { out = out + arch_set(target_info(res_target).threads); };
+    if (threads) {
+        let runtime = target_info(res_target).threads;
+        if (runtime == "none") { eprintln("ycc: threads are not available for --target=" + res_target); exit(1); }
+        out = out + arch_set(runtime);
+    };
     if (mathasm) { out = out + arch_set("math"); };
     if (regions) {
         let rs = arch_set("regions");
@@ -828,7 +885,7 @@ def arch_set(which: str) -> [PBlk] {
             // the names are checked where a prelude is built from text, once: the
             // pack writer checks the ones the pack carries, so a compile that reads
             // the pack does not pay for it (it was names x labels on every compile)
-            if (which == "linux" || which == "win" || which == "kernel" || which == "web") { blks = check_os_call_names(blks, which); };
+            if (target_known(which)) { blks = check_os_call_names(blks, which); };
         };
         arch_cache_names += which;
         arch_cache_sets += [blks];
@@ -883,19 +940,15 @@ def arch_core() -> [PBlk] {
         core = arch_set("win");
         // the NT syscall self-test (arch/wselftest.s), which _start calls
         core = core + arch_set("wselftest");
-    } else if (target_is_web()) {
-        core = arch_set("web");
-    } else if (target_is_kernel()) {
-        core = arch_set("kernel");
     } else {
-        core = arch_set("linux");
+        core = arch_set(res_target);
     };
     if (target_is_aarch64()) {
         // The x86-64 door to shared libraries (prelude.s): std/ui draws in software here.
         core = arch_blocks_sub(core, [["y_host_machine", "y_host_machine:", "    mov $183, %rax", "    ret"],
             ["y_os_lib_call", "y_os_lib_call:", "    mov $-38, %rax", "    ret"],
             ["y_os_lib_start", "y_os_lib_start:", "    mov $-38, %rax", "    ret"]]);
-        core = a64_raw_gc_blocks(core);
+        if (!target_is_macos()) { core = a64_raw_gc_blocks(core); }
     };
     core
 };
@@ -1343,19 +1396,67 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         extra += "y_kernel_user_fault";
     };
     // Kernel images enter through a trampoline. Unknown roots are ignored.
-    extra += "_start";
+    if foreign.shared {
+        for entry in foreign.entries { extra += entry.body }
+        extra += "y_ffi_init"
+    } else { extra += "_start" }
     extra += "y_kernel_main";
     let bmap = namemap_build(labels);
     let shaken = prune_bodies(bmap, refs, extra);
     let keep = shaken.keep;
     let body_refs = shaken.refs;
+    let host_libs = foreign.select_image(body_refs, res_target == "linux" && !target_is_aarch64());
+    let bridge_refs: [str] = [];
+    if foreign.active {
+        if !(res_target in ["linux", "win"]) || obf.on() || seal_key != 0 {
+            eprintln("ycc: native FFI requires Linux or Windows and is incompatible with --ob"); exit(1)
+        }
+        if foreign.shared {
+            for i in 0..len(keep) {
+                if keep[i] && all_user[i] && "y_os_exit" in refs[i] {
+                    eprintln("ycc: exit() in a shared library would terminate the host; return a status instead"); exit(1)
+                }
+            }
+        }
+        if "y_spawn" in body_refs || "y_fork" in body_refs {
+            eprintln("ycc: native FFI cannot use Y spawn/fork; native threads may call exported functions or callbacks"); exit(1)
+        }
+        if gcmode == 2 && !stress_enabled() && (foreign.outbound() || len(foreign.callbacks) > 0) {
+            eprintln("ycc: native calls and callbacks require a collector (use --gc=auto)"); exit(1)
+        }
+        bridge_refs += ["y_gc_lock", "y_gc_stack_top"];
+        if foreign.shared { bridge_refs += "y_gc_unmap" }
+        if foreign.outbound() { bridge_refs += ["y_ffi_park", "y_ffi_resume", "y_ffi_roots", "y_alloc"] }
+        if len(foreign.callbacks) > 0 || len(foreign.bindings) > 0 {
+            bridge_refs += ["y_os_write", "y_os_exit", "y_alloc"]
+        }
+        for entry in foreign.entries {
+            if entry.signature.contains("R") { bridge_refs += "y_alloc" }
+        }
+        body_refs += bridge_refs
+    }
     // The target's prelude (on Windows with the NT syscall self-test, which
     // the _start prologue calls: it goes through the prelude so the shaker sees
     // what it references).
     let core_lines = arch_core();
+    if host_libs {
+        core_lines = arch_blocks_sub(core_lines, [
+            ["y_os_lib_host", "y_os_lib_host:", "    jmp y_ffi_lib_host"],
+            ["y_os_lib_call", "y_os_lib_call:", "    jmp y_ffi_lib_call"],
+            ["y_os_lib_start", "y_os_lib_start:", "    mov $-38, %rax", "    ret"]])
+    }
+    if foreign.active && !foreign.shared {
+        // An explicit exit(status) must follow the same path as falling off
+        // the end of main. Let libc flush streams and the loader run its
+        // destructors rather than terminating directly with a syscall.
+        let status = target_is_windows() ? "%rdx" : "%rdi";
+        core_lines = arch_blocks_sub(core_lines, [["y_os_exit", "y_os_exit:",
+            "    mov 8(%rsp), " + status, "    jmp y_ffi_exit"]])
+    }
+    if foreign.outbound() { core_lines = core_lines + arch_set("ffi") }
     let thr = uses_threads(body_refs);
     let mth = uses_math(body_refs);
-    let rgn = uses_regions(body_refs);
+    let rgn = foreign.outbound() || uses_regions(body_refs);
     let own = uses_own(body_refs);
     let pb = prelude_with(core_lines, thr, mth, rgn, own);
     let ps = shake_prelude(pb, body_refs);
@@ -1422,6 +1523,7 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         shaken = prune_bodies(bmap, refs, extra);
         keep = shaken.keep;
         body_refs = shaken.refs;
+        body_refs += bridge_refs;
         pb = prelude_with(core_lines, thr, mth, rgn, own);
         ps = shake_prelude(pb, body_refs);
     };
@@ -1433,6 +1535,7 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         shaken = prune_bodies(bmap, refs, extra);
         keep = shaken.keep;
         body_refs = shaken.refs;
+        body_refs += bridge_refs;
         if ((!thr && uses_threads(body_refs)) || (!mth && uses_math(body_refs)) || (!rgn && uses_regions(body_refs)) || (!own && uses_own(body_refs))) {
             if (uses_threads(body_refs)) { thr = true; };
             if (uses_math(body_refs)) { mth = true; };
@@ -1446,7 +1549,9 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     // --gc: when the collector cannot be needed, its three entry points become
     // stubs, so the registry, metadata arena, marker, sweeper and free lists go
     // unreachable and shake out. The allocator and heap_used() are untouched.
-    if (!(gc_decide(gcmode, labels, refs, keep, all, allblob, ps, thr, proven))) {
+    // A foreign call can re-enter Y independently of any Y loop.
+    // --gc=never is allowed only for nonallocating exports (checked above).
+    if ((!foreign.active || gcmode == 2) && !gc_decide(gcmode, labels, refs, keep, all, allblob, ps, thr, proven)) {
         core_lines = arch_blocks_sub(core_lines, own && !poison_enabled() ? arch.arch_own_subs() : arch.arch_nogc_subs());
         pb = prelude_with(core_lines, thr, mth, rgn, own, true);
         ps = shake_prelude(pb, body_refs);
@@ -1524,9 +1629,12 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     hard.set_shadow_stack(!thr && seal_key == 0 && !obf.on());
     let apis = "";
     if (target_is_windows() && hard.enabled(hard.RELRO | hard.HEAP)) { apis = protect.win_apis(ps.ir, ps.txt); }
-    let pre = protect.runtime(ps.ir, ps.txt, ps.bnames);
+    let pre = protect.runtime(ps.ir, ps.txt, ps.bnames, foreign.active);
+    let track = foreign.shared && "y_alloc_map" in ps.bnames;
+    if foreign.outbound() || track { pre = foreign_runtime(pre, track) }
     parts += [part_ir(pre, ps.txt, 0, false)];
     if (hard.mask != 0) { parts += [part_text(protect.helpers(apis, "y_alloc_map" in ps.bnames))]; }
+    if foreign.active { parts += [part_text(bridge.bridge_code(track))] }
     if (target_is_kernel()) {
         // Whether some unit defines the trap handler decides whether the
         // generated stubs call it or fall back to a halt.
@@ -1557,6 +1665,7 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
             };
             let off = 0;
             if (kf >= 0) { off = kf; };
+            if foreign.active && labels[ab] == "_start" { kb = foreign_main(kb) }
             let opt = optim.optimize_with(kb, optim.policy_for(optim.opt_arch(), optim.goal()));
             if (hard.enabled(hard.CFI)) {
                 protect.cfi_collect(opt, targets);
@@ -1616,11 +1725,16 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     };
     // The rodata, then the .bss cells: text.
     parts += [part_text(arch.arch_rodata() + (shake_refs(arch.arch_consts(), const_refs)))];
+    if foreign.active { parts += [part_text(bridge.bridge_rodata())] }
     if (hard.enabled(hard.CFI)) {
         let table = ["y_cfi_targets:\n"];
         // The runtime precedes the Y bodies. Walk final layout order so
         // the relative target offsets are sorted even after shuffling.
         if ("y_join_code" in targets) { table += signatures["y_join_code"] ?? ""; }
+        for signature in foreign.bindings {
+            let argc = len(split(signature, "_")) - 1;
+            table += ".long y_ffi_call_" + signature + "-y_cfi_check\n.zero 4\n.quad " + (8*argc) as str + "\n"
+        }
         for i in body_start..body_end {
             let b = parts[i].ir;
             if (len(b) == 0 || b[0] != insn.IR_LABEL) { continue; }
@@ -1650,9 +1764,10 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     if (hard.enabled(hard.RELRO | hard.HEAP) && target_is_windows()) {
         heap_text = heap_text.replace("yw_apis:\n.zero 1024\n", "");
     }
-    if (protect.needs_init() || len(gls) > 0 || len(heap_text) > 0 || target_is_windows() || target_is_kernel() || lazy || keyfile) {
+    if (foreign.active || protect.needs_init() || len(gls) > 0 || len(heap_text) > 0 || target_is_windows() || target_is_kernel() || lazy || keyfile) {
         let gpieces: [str] = [];
         gpieces += arch.arch_bss();
+        if foreign.active && !target_is_windows() { gpieces += elf.elf_loader_cells() }
         let lock = hard.enabled(hard.RELRO | hard.HEAP);
         if (lock) { gpieces += "y_roinit_lo:\n"; }
         // The kernel's own cells -- the IDT, the stack, the heap arena --
@@ -1672,6 +1787,7 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         if (lazy) { gpieces += seal.bss_text(); }
         else if (keyfile) { gpieces += seal.key_bss_text(); }
         gpieces += heap_text;
+        if foreign.active { gpieces += bridge.bridge_data() }
         gls.foreach((e) => {
             gpieces += arch.arch_global_cell(e);
         });

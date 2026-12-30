@@ -1,4 +1,5 @@
 import hard from "./harden.y";
+import foreign from "./foreign.y";
 // arch_x64.y — Linux x86_64 code emitters for the native backend (ycc).
 
 // The ELF32 Multiboot writer's layout constants (base, header size, where
@@ -15,7 +16,7 @@ def arch_asm_lines(text: str) -> [str] {
 };
 
 def arch_id() -> str {
-    if (target_is_aarch64()) { "aarch64-linux" }
+    if (target_is_aarch64()) { "aarch64-" + target_os() }
     else if (target_is_web()) { "wasm32-web" }
     else { "x64-" + target_os() }
 };
@@ -57,9 +58,9 @@ def arch_set_files(which: str) -> [str] {
 // `texts` holds the files arch_set_files names, in that order.
 def arch_set_lines(which: str, texts: [str]) -> [str] {
     if (which == "win") { arch_windows_lines(texts[0], texts[1] + "\n" + texts[2] + "\n" + texts[3] + "\n" + texts[4] + "\n" + texts[5]) }
-    else if (which == "web") { arch_replaced_lines(texts[0], texts[1], "src/y/arch/web.s") }
+    else if (which == "web" || which == "macos") { arch_replaced_lines(texts[0], texts[1], "src/y/arch/" + which + ".s") }
     else if (which == "kernel") { arch_kernel_lines(texts[0], texts[1]) }
-    else if (which == "linux" || which == "wselftest" || which == "threads" || which == "wthreads" || which == "math" || which == "regions" || which == "own") {
+    else if (which == "linux" || which == "wselftest" || which == "threads" || which == "wthreads" || which == "math" || which == "regions" || which == "own" || which == "ffi") {
         arch_asm_lines(texts[0])
     } else {
         eprint("ycc: internal error: no arch block set '" + which + "'\n");
@@ -100,7 +101,9 @@ type WImport = { dll: str, funcs: [str] };
 
 def w_imports() -> [WImport] {
     let kernel = ["GetCurrentProcessId", "LoadLibraryA", "GetProcAddress", "IsDebuggerPresent"];
-    if (hard.enabled(hard.RELRO | hard.HEAP | hard.NX)) { kernel += "VirtualProtect"; };
+    if (foreign.active || hard.enabled(hard.RELRO | hard.HEAP | hard.NX)) { kernel += "VirtualProtect"; };
+    if foreign.active && !foreign.shared { kernel += "ExitProcess" }
+    if foreign.loader { kernel += ["MultiByteToWideChar", "LoadLibraryExW", "FreeLibrary", "GetLastError"] };
     [
         { dll: "KERNEL32.dll", funcs: kernel },
         { dll: "advapi32.dll", funcs: ["SystemFunction036"] }

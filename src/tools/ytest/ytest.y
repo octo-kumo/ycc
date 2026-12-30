@@ -35,6 +35,7 @@ import su_ycc;
 import su_fixpoint;
 import su_debug;
 import su_link;
+import su_ffi;
 import su_gc;
 import su_lifetime;
 import su_eof;
@@ -75,7 +76,7 @@ import pty;
 // The slow ones -- the compiler-against-reference sweeps, the self-compile, the kernel and
 // Y-OS under qemu, the language server's scanner, the collector's thread stress, the pack and
 // package builds -- run with `ytest slow` (or `make test-slow`); `ytest all` runs both.
-let FAST = ["native", "lifetime", "native-examples", "examples", "audit", "ycc-units", "loops", "ycc", "debug", "stdin-eof", "net", "gui", "coverage", "math", "web-smoke"];
+let FAST = ["native", "lifetime", "native-examples", "examples", "audit", "ycc-units", "loops", "ycc", "debug", "ffi", "stdin-eof", "net", "gui", "coverage", "math", "web-smoke"];
 let SLOW = ["port", "pe-port", "comprehensive", "fixpoint", "link", "gc", "treeshake", "std-suites", "pkg", "pack", "kernel", "os", "lsp", "obf", "aarch64", "web"];
 let ALL = FAST + SLOW;
 // By-hand suites (like `make pe-test`): listed and runnable by name, never in `all`.
@@ -86,7 +87,7 @@ const NEEDS_REF = set{ "port", "pe-port", "aarch64", "native-examples", "example
     "ycc-units", "ycc", "gc", "lifetime", "stdin-eof", "treeshake", "std-suites", "net",
     "lsp", "loops", "comprehensive" };
 const NEEDS_YCC = set{ "native", "lifetime", "aarch64", "native-examples", "ycc", "fixpoint",
-    "debug", "link", "pkg", "pack", "kernel", "os", "math", "obf", "web-smoke", "web", "web-browser" };
+    "debug", "ffi", "link", "pkg", "pack", "kernel", "os", "math", "obf", "web-smoke", "web", "web-browser" };
 
 def suite_cases(name: str) -> [yt.Case] {
     if (name == "port") { return su_port.port(); };
@@ -101,6 +102,7 @@ def suite_cases(name: str) -> [yt.Case] {
     if (name == "fixpoint") { return su_fixpoint.cases(); };
     if (name == "debug") { return su_debug.cases(); };
     if (name == "link") { return su_link.cases(); };
+    if (name == "ffi") { return su_ffi.cases(); };
     if (name == "gc") { return su_gc.cases(); };
     if (name == "lifetime") { return su_lifetime.cases(); };
     if (name == "stdin-eof") { return su_eof.cases(); };

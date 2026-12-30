@@ -54,6 +54,7 @@
 - [std.io — Move bytes through streams](std-io.md)
 - [std.fs — Keep a Local Notebook](fs-workspace.md)
 - [std.process — Run a child process](std-process.md)
+- [std.ffi — Call and publish native functions](std-ffi.md)
 - [std.test — Test a program](std-test.md)
 
 ## Text and data formats

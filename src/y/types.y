@@ -15,6 +15,7 @@ import facts from "./checked.y";
 import dispatch from "./check_dispatch.y";
 import ktgt from "./target.y";
 import parser from "./parser.y";
+import cabi from "./cabi.y";
 import argbind from "./arguments.y";
 import tyrules from "./type_rules.y";
 import builtins from "./builtin_shapes.y";
@@ -4072,6 +4073,36 @@ def mmio_fixed(base: Node) -> long? {
     integer_constant(base)
 };
 
+def typeof_ffi(st: TcSt, node: Call, bind: bool) -> TcRes {
+    let args = node.args;
+    let what = bind ? "ffi.bind" : "ffi.callback";
+    if len(args) != (bind ? 3 : 2) || args[0].k != K.narrow {
+        return tc_res(t_unk(), fail(st, "invalid arguments to " + what, node.line, node.col))
+    }
+    let typ = (args[0] as Narrow).typ;
+    if typ.k != K.tfunc {
+        return tc_res(t_unk(), fail(st, what + " requires a function type", node.line, node.col))
+    }
+    let fn = typ as TFunc;
+    if fn.eff != 0 || cabi.c_signature(fn.args, fn.ret) == "" {
+        return tc_res(t_unk(), fail(st, "invalid C signature for " + what + ": use fixed-width numbers, bool, raw pointers, packed records or a void result, without effect promises", node.line, node.col))
+    }
+    let arg = typeof_expr(st, args[1]);
+    st = arg.st;
+    if bind {
+        let state = typeof_expr(st, args[2]);
+        st = state.st;
+        if arg.typ.k != K.tlong || cabi.c_shape(state.typ) != "RllE" {
+            st = fail(st, "ffi.bind requires a symbol and its library state", node.line, node.col)
+        }
+        return tc_res(typ, st)
+    }
+    if !teq(arg.typ, typ) {
+        st = fail(st, "ffi.callback requires a matching function", node.line, node.col)
+    }
+    tc_res(type_node({ k: K.tlong }), st)
+}
+
 def typeof_mmio(st: TcSt, node: Call) -> TcRes {
     if node.args.length != 2 || node.args[0].k != K.narrow {
         return tc_res(t_unk(), fail(st, "mmio requires a packed type and a mapped address: mmio(Regs, base)", node.line, node.col))
@@ -4764,8 +4795,8 @@ def os_call_names() -> [str] {
         "y_os_ioctl", "y_os_tty_read", "y_os_setsid",
         "y_os_audio_devs", "y_os_audio_open", "y_os_audio_write", "y_os_audio_close", "y_os_environ",
         "y_os_system_certs",
-        "y_os_gui_sym", "y_os_gui_call", "y_os_gui_wndproc", "y_os_lib_call", "y_os_lib_start", "y_os_map", "y_os_host_sym", "y_os_host_call",
-        "y_os_cpu_count"]
+        "y_os_gui_sym", "y_os_gui_call", "y_os_gui_wndproc", "y_os_lib_call", "y_os_lib_start", "y_os_lib_host", "y_os_map", "y_os_host_sym", "y_os_host_call",
+        "y_os_cpu_count", "y_os_ffi_open", "y_os_ffi_symbol", "y_os_ffi_close"]
 };
 
 // When structurally equal receivers share a method name, prefer the
@@ -6282,6 +6313,8 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                     tc_res(t_unk(), st)
                 }
             }
+        } else if name == "ffi$bind" || name == "ffi$callback" {
+            typeof_ffi(st, node, name == "ffi$bind")
         } else if name == "mmio" {
             typeof_mmio(st, node)
         } else if (name == "sizeof" || name == "offsetof") {
@@ -6591,7 +6624,12 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                 // one is what the union layout rules forbid.
                 let nm = cargs[0] as Leaf;
                 st = (typeof_expr(st, cargs[0])).st;
-                if (!os_call_name(nm.v)) {
+                if nm.v == "y_os_lib_host" || (nm.v.starts_with("y_os_ffi_") && os_call_name(nm.v)) {
+                    let argc = nm.v == "y_os_ffi_close" || nm.v == "y_os_lib_host" ? 2 : 3;
+                    if len(cargs) != argc + 1 {
+                        st = fail(st, "os_call: '" + nm.v + "' requires " + argc as str + " arguments", node.line, node.col)
+                    }
+                } else if (!os_call_name(nm.v)) {
                     st = fail(st, "os_call: '" + nm.v + "' is not a call name (see os_call_names)",
                         node.line, node.col);
                 };
@@ -8084,6 +8122,8 @@ def typeof_def(st: TcSt, name: str, func: Func, line: long, col: long, nline: lo
             };
             if (!func.label.starts_with("y_")) {
                 st = fail(st, "ndef label '" + disp(func.label) + "' must start with 'y_' (generated code calls it by that prefix)", line, col);
+            } else if func.label.starts_with("y_ffi_") || func.label.starts_with("y_os_ffi_") {
+                st = fail(st, "ndef cannot name a compiler-generated FFI adapter", line, col)
             };
             if (st.fdepth > 0) {
                 st = fail(st, "ndef '" + disp(name) + "' must be at the top level (an assembly label has no place inside a function)", line, col);

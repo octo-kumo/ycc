@@ -411,7 +411,7 @@ def pack_get_defaults(cur: Cursor) -> [DflCode] {
 
 // A polymorphic std definition is compiled in the consuming unit. Store
 // its lexical tokens, not source text or a fixed list of instantiations.
-def std_generic_names() -> [str] { ["sort", "collections", "sync", "par"] };
+def std_generic_names() -> [str] { ["sort", "collections", "sync", "par", "ffi"] };
 
 def std_generic_pack(name: str) -> str {
     let ts = lexer.tokenize(std_unit_src(name + ".generic"));
@@ -463,7 +463,9 @@ def std_pack(units: [Unit]) -> str {
     let sets = arch_set_names();
     let us = std_pack_variants(units);
     let templates = std_generic_names();
-    let assets = web_asset_names();
+    let assets: [str] = [];
+    for name in web_asset_names() { assets += "web/" + name; }
+    for name in macos_asset_names() { assets += "c/" + name; }
     out = pack_put(out, (len(us) + len(templates) + len(sets) + len(assets)) as str);
     us.foreach((u) => {
         out = pack_put(out, u.name);
@@ -486,9 +488,9 @@ def std_pack(units: [Unit]) -> str {
         };
     });
     foreach (name in assets) {
-        let text = (match (fs.read_text("src/web/" + name)) { { value: v } => some(v), { error: _ } => none });
-        if (text == none) { eprint("error: cannot read src/web/" + name + " for the std pack\n"); exit(1); };
-        out = pack_put(out, "web/" + name);
+        let text = (match (fs.read_text("src/" + name)) { { value: v } => some(v), { error: _ } => none });
+        if (text == none) { eprint("error: cannot read src/" + name + " for the std pack\n"); exit(1); };
+        out = pack_put(out, name);
         out = pack_put(out, pack_store(unwrap(text)));
     };
     join(out, "")
@@ -496,7 +498,11 @@ def std_pack(units: [Unit]) -> str {
 
 // The preludes the pack writes as differences from the Linux one. The writer
 // (std_pack) and the reader (arch_unpack) must agree on this list.
-def arch_delta_names() -> [str] { ["arch.win", "arch.web", "arch.kernel"] };
+def arch_delta_names() -> [str] { ["arch.win", "arch.web", "arch.kernel", "arch.macos"] };
+
+def macos_asset_names() -> [str] {
+    ["ui_macos.m", "ui_macos_arm64.s", "ui_macos.mk"]
+};
 
 // The web host's files (src/web): the page a site is written from and the
 // modules that run it. The pack carries each as "web/NAME", so an installed
@@ -508,7 +514,7 @@ def web_asset_names() -> [str] {
 
 // Every arch block set the pack carries (arch_set).
 def arch_set_names() -> [str] {
-    ["linux", "win", "web", "kernel", "wselftest", "threads", "wthreads", "math", "regions", "own"]
+    ["linux", "win", "web", "kernel", "macos", "wselftest", "threads", "wthreads", "math", "regions", "own", "ffi"]
 };
 
 // A block set's fields: the count, then per block a tag and the block. Tag

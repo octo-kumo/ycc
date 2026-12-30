@@ -713,19 +713,24 @@ def enc_sse_arith(buf: [byte], at: long, mn: str, dst: Operand, src: Operand) ->
 
 // F2 0F 10 /r loads into an xmm (or moves xmm to xmm); F2 0F 11 /r stores.
 // There is no REX.W: the value is eight bytes wide either way.
-def enc_movsd(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
+// The same ModRM forms with F3 0F 6F/7F move all 128 bits (MOVDQU).
+// Win64 requires the whole of xmm6..xmm15 to survive a C entry.
+def enc_movsd(buf: [byte], at: long, dst: Operand, src: Operand, wide: bool = false) -> Encoded {
+    let prefix = wide ? 243 : 242;
+    let load = wide ? 111 : 16;
+    let store = wide ? 127 : 17;
     if (dst.k == K.reg && op_size(dst) == 128) {
         if (src.k == K.reg && op_size(src) == 128) {
-            enc_plain(put3(buf, (put_rex(buf, (put(buf, at, 242)), rex(false, dst.n, -1, src.n))), 15, 16, modrm(3, dst.n, src.n)))
+            enc_plain(put3(buf, (put_rex(buf, (put(buf, at, prefix)), rex(false, dst.n, -1, src.n))), 15, load, modrm(3, dst.n, src.n)))
         } else if (src.k == K.mem) {
             let t = mem_tail(src, dst.n);
-            enc_mem_result(buf, mem_tail_put(buf, put(buf, (put2(buf, (put_rex(buf, put(buf, at, 242), rex_rm(false, dst.n, src))), 15, 16)), t.modrm), t), t)
+            enc_mem_result(buf, mem_tail_put(buf, put(buf, (put2(buf, (put_rex(buf, put(buf, at, prefix), rex_rm(false, dst.n, src))), 15, load)), t.modrm), t), t)
         } else {
             enc_err(at, "movsd src")
         }
     } else if (dst.k == K.mem && src.k == K.reg && op_size(src) == 128) {
         let t = mem_tail(dst, src.n);
-        enc_mem_result(buf, mem_tail_put(buf, put(buf, (put2(buf, (put_rex(buf, put(buf, at, 242), rex_rm(false, src.n, dst))), 15, 17)), t.modrm), t), t)
+        enc_mem_result(buf, mem_tail_put(buf, put(buf, (put2(buf, (put_rex(buf, put(buf, at, prefix), rex_rm(false, src.n, dst))), 15, store)), t.modrm), t), t)
     } else {
         enc_err(at, "movsd form")
     }

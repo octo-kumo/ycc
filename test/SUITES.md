@@ -20,7 +20,7 @@ and the release gate.
 | `make web-fuzz` | Compare native and WebAssembly register and memory results (Node 22). Pass `SEEDS="11 12"` to replay. |
 | `make c-bootstrap-test` | Compare generated C with native Y on the bootstrap subset; `make c-bootstrap-smoke` also uses the generated compiler. |
 | `make harden-test` | Native build modes, project isolation, mappings, overflow and threaded GC on Linux x86-64. Requires binutils; GDB and QEMU add checks. |
-| `make pe-test pe-cycc` | Run on the Windows guest, not Wine. See [target notes](../docs/TARGETS.md). |
+| `make pe-test pe-cycc` | Run on the Windows guest, not Wine. `YTIMEOUT_SCALE` scales the per-program compiler limits on both sides of `pe-cycc`. See [target notes](../docs/TARGETS.md). |
 
 ## Suite index
 
@@ -28,6 +28,7 @@ and the release gate.
 |---|---|
 | port | every `test/y/**.y` compiles to identical bytes under `cycc` and the reference, with the same warnings |
 | pe-port | the same for `--target=win`, with and without `-g` |
+| ffi | build native libraries and clients with no tools on PATH; verify ELF, PE and AArch64 images, C header and ABI against independent C fixtures, threaded callbacks, close/reload, C seed parity and diagnostics. Set `Y_AARCH64_SYSROOT` for a glibc sysroot and `qemu-aarch64` round trip. The Windows fixtures run the same Y client against a DLL and the system C runtime. |
 | native | `test/y/native/t*` (stdout, exit, warning markers) and `e*` (rejection messages) |
 | lifetime | what `--gc=never` accepts and rejects and that the default links a collector exactly where it rejects, callbacks and overloads across packages, allocation in generic specializations in both call orders, temporary loops/functions, recursive scratch, allocating conditions, callbacks, escaping values, explicit opt-in and large regions under a 64 MiB cap; strings freed by their owner, the same fixtures under `--gc=poison`, and 80 programs of `ytest fuzz --own` |
 | native-examples | every `test/y/examples/*.y` the built compiler accepts prints what the reference prints |
@@ -37,7 +38,7 @@ and the release gate.
 | debug, link, pkg | `-g` output; the std pack, `ycc build` and `vendor` over real projects, std interface and generic cache invalidation, warning replay |
 | pack | `ycc --pack`: a packed program runs like the plain one (stdout, exit, argv, environment); every method decodes; `cycc` and `ycc` pack ordinary programs byte-identically; each packs a compiler that compiles the same bytes from an empty directory (the seed can retain a compressed std pack); the refused flag combinations; the packed-size ratchet (`test/pack/sizes.txt`) |
 | stdin-eof, net | stdin/EOF; loopback HTTP/TCP, DNS and TLS |
-| gui | `std.ui` window input, rendering parity, allocation and thread stress in `test/ui`, plus cross-target builds of `examples/ui`; set `GUI_DISPLAY` to reuse an X server |
+| gui | `std.ui` window input, rendering parity, allocation and thread stress in `test/ui`, plus cross-target builds of `examples/ui`; `GUI_DISPLAY` reuses an X server and `GUI_WAYLAND_DISPLAY` enables native SDL2 software and GPU window tests on a test compositor socket |
 | aarch64 | Linux AArch64 fixtures, packed operation and compiler parity under `qemu-aarch64` |
 | lsp | the server's fixtures under both compilers, `ytest check-refs`, `ytest check-names`, formatter idempotence |
 | math | `test/math/ulp_table.txt` within 1 ulp, every answer in it correctly rounded (`ytest math-table`, against `mref.y`'s 320-bit references), the kernel tables the fit (`math-fit`), the assembly kernels what their generators write (`math-gen`), plus the threshold and repetition audits |

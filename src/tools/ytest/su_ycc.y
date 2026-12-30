@@ -161,13 +161,18 @@ def cli_errors() -> [[str]] {
      ["--arch without an arch", "ycc: --arch needs an arch (x64, aarch64)", "-o", tg, t01, "--arch"],
      // --target: both spellings; anything after --target is its name, so only
      // the flag LAST reaches "needs a name"
-     ["--target without a name", "ycc: --target needs an OS (linux, win, kernel, web)", "-o", tg, t01, "--target"],
-     ["--target with an unknown name", "ycc: unknown target 'plan9' (linux, win, kernel, web)", "--target=plan9", "-o", tg, t01],
-     ["--target=windows is unknown", "ycc: unknown target 'windows' (linux, win, kernel, web)", "--target=windows", "-o", tg, t01],
-     ["--target=aarch64 is unknown", "ycc: unknown target 'aarch64' (linux, win, kernel, web)", "--target=aarch64", "-o", tg, t01],
+     ["--target without a name", "ycc: --target needs an OS (linux, win, kernel, web, macos)", "-o", tg, t01, "--target"],
+     ["--target with an unknown name", "ycc: unknown target 'plan9' (linux, win, kernel, web, macos)", "--target=plan9", "-o", tg, t01],
+     ["--target=windows is unknown", "ycc: unknown target 'windows' (linux, win, kernel, web, macos)", "--target=windows", "-o", tg, t01],
+     ["--target=aarch64 is unknown", "ycc: unknown target 'aarch64' (linux, win, kernel, web, macos)", "--target=aarch64", "-o", tg, t01],
      ["--arch with an unknown name", "ycc: unknown arch 'x86' (x64, aarch64)", "--arch=x86", "-o", tg, t01],
      ["--arch conflicts", "ycc: conflicting --arch values (x64, aarch64)", "--arch=x64", "--arch=aarch64", "-o", tg, t01],
      ["--arch does not fit win", "ycc: --target=win is x64 only", "--target=win", "--arch=aarch64", "-o", tg, t01],
+     ["--arch does not fit macos", "ycc: --target=macos is aarch64 only", "--target=macos", "--arch=x64", "-o", tg, t01],
+     ["macos run needs Apple linker", "ycc: --target=macos writes a project; link and run it on a Mac", "run", "--target=macos", t01],
+     ["debug on macos", "ycc: -g, --pack and --ob are not available for --target=macos", "--target=macos", "-g", "-o", tg, t01],
+     ["pack on macos", "ycc: -g, --pack and --ob are not available for --target=macos", "--target=macos", "--pack", "-o", tg, t01],
+     ["obfuscate on macos", "ycc: -g, --pack and --ob are not available for --target=macos", "--target=macos", "--ob", "-o", tg, t01],
      ["--arch does not fit web", "ycc: --target=web is wasm32 (--arch does not apply)", "--target=web", "--arch=x64", "-o", tg, t01],
      // the web target's own flags and refusals (S1); su_web runs the programs
      ["emit wat on linux", "ycc: --emit=wat is only for --target=web", "--emit=wat", "-o", tg, t01],
@@ -394,6 +399,7 @@ def meta_targets() -> void {
         { flags: ["--target=linux"], t: "linux", os: "linux", arch: "x64" },
         { flags: ["--target=win"], t: "win", os: "windows", arch: "x64" },
         { flags: ["--target=linux", "--arch=aarch64"], t: "linux", os: "linux", arch: "aarch64" },
+        { flags: ["--target=macos"], t: "macos", os: "macos", arch: "aarch64" },
         { flags: ["--target=kernel"], t: "kernel", os: "none", arch: "x64" },
         { flags: ["--target=web"], t: "web", os: "web", arch: "wasm32" }];
     foreach (r in rows) {

@@ -250,8 +250,11 @@ def win_apis(body: [long], txt: [str]) -> str {
     out
 };
 
-def runtime(body: [long], txt: [str], names: [str]) -> [long] {
-    if (mask == 0) { return body; }
+def runtime(body: [long], txt: [str], names: [str], force_pie: bool) -> [long] {
+    // DLLs and their clients cannot reserve the fixed virtual range used
+    // for Y fork: other images in the process can already occupy it.
+    let windows_pie = target_is_windows() && (force_pie || enabled(PIE));
+    if (mask == 0 && !windows_pie) { return body; }
     let out: [long] = [];
     let at = 0;
     let block = "";
@@ -291,7 +294,7 @@ def runtime(body: [long], txt: [str], names: [str]) -> [long] {
         if (target_is_windows() && block == "ywfc_zap" && line == "mov %rax, yw_wsa(%rip)" && needs_init()) {
             out = append_lines(out, txt, "call y_harden_init\nxor %eax, %eax");
         }
-        if (target_is_windows() && enabled(PIE) && block == "yam_locked") {
+        if (windows_pie && block == "yam_locked") {
             if (line == "mov yw_hint(%rip), %rax") { out = append_lines(out, txt, "xor %eax, %eax"); }
             continue;
         }

@@ -33,9 +33,14 @@ struct Yv {
     } u;
 };
 
-/* Small integers are immediate values, never heap addresses. Large integers
- * (including pointers held by the hosted closure ABI) remain scanned boxes. */
+/* A tracing build must keep closure addresses in scanned boxes. Without
+ * GC, every box lives until exit: use all 63 payload bits on 64-bit hosts
+ * so hashing names and labels doesn't allocate at every arithmetic step. */
+#if !defined(YV_GC) && UINTPTR_MAX == UINT64_MAX
+#define YV_IMMEDIATE_LIMIT ((ylong)1 << 62)
+#else
 #define YV_IMMEDIATE_LIMIT ((ylong)2097152)
+#endif
 static inline int yv_fits_immediate(ylong n) {
     return (uint64_t)n + (uint64_t)YV_IMMEDIATE_LIMIT < (uint64_t)YV_IMMEDIATE_LIMIT * 2;
 }

@@ -13,7 +13,8 @@ YCC_SRCS = $(wildcard src/y/*.y src/y/lsp/*.y) src/y/std/fs.y src/y/std/net.y sr
 # compiled into the pack attached to ycc, so an edit to any of them rebuilds
 # every packed binary. cycc and a bootstrap generation read them from disk.
 STD_SRCS  = $(wildcard src/y/std/*.y src/y/rt/*.y src/y/kernel/*.y) src/y/std/tui.unicode \
-            $(wildcard src/y/std/ui/*.* src/y/std/ui/assets/* src/y/std/gpu/*.*)
+            $(wildcard src/y/std/ui/*.* src/y/std/ui/assets/* src/y/std/gpu/*.*) \
+            src/c/ui_macos.m src/c/ui_macos_arm64.s src/c/ui_macos.mk
 ARCH_SRCS = $(wildcard src/y/arch/*.s)
 # The JavaScript host: the pack carries each file (web_asset_names), so an edit
 # under src/web rebuilds every packed binary.

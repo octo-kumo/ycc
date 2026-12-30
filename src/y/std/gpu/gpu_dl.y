@@ -179,6 +179,8 @@ def build_stack(ldbase: long) -> long {
 }
 
 def boot() -> bool {
+    libc_fs = os_call("y_os_lib_host", &f_dlopen, &f_dlsym);
+    if libc_fs > 0 { return true }
     let path = "/lib64/ld-linux-x86-64.so.2";
     let fd = open_ro(path);
     if fd < 0 {

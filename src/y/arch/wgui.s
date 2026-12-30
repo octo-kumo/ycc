@@ -5,10 +5,11 @@
 # stack and the collector scanning that stack, so it never runs Y: yw_gui_wndproc copies
 # (hwnd, message, wparam, lparam) of the messages the program cares about into a ring that
 # gui.y owns (yw_gui_ring) and hands the rest to DefWindowProcW (yw_gui_defproc). The ring
-# is 64 bytes of header (the write count, a quadword at 0) and 256 entries of 32 bytes. A
-# message that must not reach the default procedure is answered here: WM_CLOSE (the
-# program decides), WM_ERASEBKGND (the program paints every pixel) and a menu key
-# (SC_KEYMENU: Alt or F10 would freeze the loop in the system menu).
+# is 64 bytes of header (the write count, a quadword at 0) and 256 entries of 48 bytes: four
+# message quadwords and two extra quadwords (the suggested rect of WM_DPICHANGED, copied
+# here while lparam is still valid). A message that must not reach the default procedure is
+# answered here: WM_CLOSE (the program decides), WM_ERASEBKGND (the program paints every
+# pixel) and a menu key (SC_KEYMENU: Alt or F10 would freeze the loop in the system menu).
 #
 # Every DLL call from Y is y_os_gui_call: Win64 convention, 32 bytes of shadow space, the
 # stack 16-byte aligned, the arguments in a block of quadwords (at least four of them, so
@@ -153,6 +154,12 @@ yguiw_not_sys:
     jb yguiw_low
     cmp $526, %rdx
     jbe yguiw_rec
+    cmp $533, %rdx
+    je yguiw_rec
+    cmp $675, %rdx
+    je yguiw_rec
+    cmp $736, %rdx
+    je yguiw_rec
     jmp yguiw_def
 yguiw_low:
     cmp $2, %rdx
@@ -176,7 +183,8 @@ yguiw_rec:
     mov (%rax), %r10
     mov %r10, %r11
     and $255, %r11
-    shl $5, %r11
+    lea (%r11,%r11,2), %r11
+    shl $4, %r11
     add %rax, %r11
     add $64, %r11
     mov %rcx, (%r11)
@@ -185,6 +193,18 @@ yguiw_rec:
     mov %r9, 24(%r11)
     add $1, %r10
     mov %r10, (%rax)
+    cmp $736, %rdx
+    jne yguiw_after
+    xor %eax, %eax
+    mov %rax, 32(%r11)
+    mov %rax, 40(%r11)
+    test %r9, %r9
+    jz yguiw_after
+    mov (%r9), %rax
+    mov %rax, 32(%r11)
+    mov 8(%r9), %rax
+    mov %rax, 40(%r11)
+yguiw_after:
     cmp $16, %rdx
     je yguiw_zero
     cmp $20, %rdx

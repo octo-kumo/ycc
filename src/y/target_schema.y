@@ -8,5 +8,6 @@ const TARGET_PLATFORMS = [
     "win|pe|prelude,wsys,wproc,wnet,wcon,wgui|wthreads|10,2,8,9|96|40",
     "kernel|kelf|prelude,kernel|threads|7,6,2,10,8,9|0|0",
     "web|wasm|prelude,web|threads|7,6,2,10,8,9|0|0",
+    "macos|macho|prelude,macos|none|7,6,2,10,8,9|0|0",
 ];
 export { TARGET_ARCH, TARGET_PLATFORMS };

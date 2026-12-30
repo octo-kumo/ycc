@@ -53,8 +53,12 @@ def widths_up(b: Box) -> void {
     let least = 0;
     if b.len > 0 {
         let p = text_at(b.text as long);
-        natural = whole(text.lines(p, b.len as long, b.face as long, b.size as long));
-        least = b.flags & NO_WRAP != 0 ? natural : b.flags & ELLIPSIS != 0 ? 0 : min(natural, whole(text.least(p, b.len as long, b.face as long, b.size as long)));
+        let advance = text.measure(p, b.len as long, b.face as long, b.size as long);
+        b.advance = (text.single_line() ? advance : -1) as i32;
+        natural = whole(advance);
+        if b.flags & (TYPING | ELLIPSIS) == 0 {
+            least = b.flags & NO_WRAP != 0 ? natural : min(natural, whole(text.widest_word()));
+        }
     }
     let k = 0;
     let c = b.first as long;
@@ -243,11 +247,11 @@ def heights_up(b: Box) -> void {
     let least = 0;
     if b.len > 0 {
         let lh = b.lh as long;
-        if b.flags & (NO_WRAP | ELLIPSIS) != 0 { natural = lh; }
+        let room = b.w as long - b.pl as long - b.pr as long;
+        if b.flags & (NO_WRAP | ELLIPSIS) != 0 || (b.advance >= 0 && b.advance <= room + 32) { natural = lh; }
         else {
             let at = text_at(b.text as long);
             let end = at + b.len as long;
-            let room = b.w as long - b.pl as long - b.pr as long;
             let more = true;
             while more {
                 let from = at;

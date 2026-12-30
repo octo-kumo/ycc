@@ -4038,6 +4038,12 @@ y_os_gui_wndproc:
 # program that is only a description. x86-64 only: AArch64 (linker.y arch_core),
 # Windows (wgui.s) and the web (web.s) answer -ENOSYS.
 #
+# y_os_lib_host(&open, &symbol) -> an existing loader context or 0.
+# A static image needs the standalone graphics bootstrap. The dynamic
+# Linux x64 link replaces this probe and y_os_lib_call together.
+y_os_lib_host:
+    xor %eax, %eax
+    ret
 # y_os_lib_call(fn, args, n, fs) -> fn(args[0], .., args[n-1]) in the System V
 # convention, with `fs`, the C library's %fs base, in place of ours: the C library and
 # Y's threads each keep their own state behind it, so no Y code may run in between.

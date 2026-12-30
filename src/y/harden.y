@@ -53,7 +53,7 @@ def parse(spec: str) -> long {
 };
 
 def validate(ob: bool) -> void {
-    if (mask != 0 && (target_is_web() || target_is_kernel())) {
+    if (mask != 0 && (target_is_web() || target_is_kernel() || target_is_macos())) {
         eprint("ycc: --harden requires a hosted Linux or Windows target\n"); exit(1);
     }
     if (target_is_windows() && enabled(MDWE | NODUMP)) {

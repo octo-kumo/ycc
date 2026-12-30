@@ -42,7 +42,7 @@ Passing the comparison establishes reproducibility for this input. It does not p
 
 `tools/bootstrap/generate.y` runs under the native compiler. Its `frontend.y` imports Y's resolver, parser, renamer and checker. `cgen.y` translates the checked tree directly, without a second parser or an intermediate file.
 
-A local not shared by a closure can become a C local. Shared captures need lexical environment storage. Small integers use tagged immediate values; larger ones and closure pointers use boxed data. The runtime in `src/c/yv.c` and `tools/bootstrap/runtime.h` supplies value operations that do not map to one C operation. Byte buffers use packed bytes. These choices let the seed implement the subset used by the compiler without promising full native Y behavior for every possible application.
+A local not shared by a closure can become a C local. Shared captures need lexical environment storage. Integers that fit in a tagged word need no heap allocation. The GC build uses a smaller immediate range so the collector can trace boxed closure pointers. The runtime in `src/c/yv.c` and `tools/bootstrap/runtime.h` supplies value operations that do not map to one C operation. Byte buffers use packed bytes. These choices let the seed implement the subset used by the compiler without promising full native Y behavior for every possible application.
 
 A change to that translation should be checked with `make c-bootstrap-test`. `make c-bootstrap-smoke` also checks that the generated compiler can build a small program. These tests answer a different question from “can the current compiler rebuild itself?”
 

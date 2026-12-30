@@ -5,7 +5,7 @@ import ui_mem as mem;
 import ui_font as font;
 import ui_paint as paint;
 
-export { step, point, back, width, lines, least, wrap, line_end, line_width, byte_at, draw, fit, line_height, baseline, word_left, word_right };
+export { step, point, back, width, measure, widest_word, single_line, wrap, line_end, line_width, byte_at, draw, fit, line_height, baseline, word_left, word_right };
 
 let cp = 0;
 /** The code point `step` read. */
@@ -69,32 +69,71 @@ def width(p: long, n: long, f: long, size: long) -> long {
     pen
 }
 
-/** The widest line, breaking only at newlines. */
-def lines(p: long, n: long, f: long, size: long) -> long {
-    let best = 0;
-    let from = p;
-    let end = p + n;
-    let at = p;
-    while at <= end {
-        if at == end || mem.load8(at) == 10 { best = max(best, width(from, at - from, f, size)); from = at + 1; }
-        at++;
-    }
-    best
-}
+// The same labels recur in most descriptions. Store the bytes, not a pointer
+// into the frame arena: it is reused even when the next frame changes the text.
+const SHORT = 96;
+let RUNS: [byte] = [];
+RUNS = mem.zeros(512 * (SHORT + 24));
+let word = 0;
+let single = false;
+def widest_word() -> long { word }
+def single_line() -> bool { single }
 
-/** The widest word: a paragraph cannot be narrower without breaking one. */
-def least(p: long, n: long, f: long, size: long) -> long {
-    let best = 0;
-    let from = p;
-    let end = p + n;
-    let at = p;
-    while at <= end {
-        let c = at == end ? 32 : mem.load8(at);
-        if c == 32 || c == 10 || c >= 0xe3 {
-            if at > from { best = max(best, width(from, at - from, f, size)); }
-            from = c >= 0xe3 ? at : at + 1;
+/** Widest line and widest word in one pass. Cache only small runs; compare
+the entire key, including the bytes, on a hit. */
+def measure(p: long, n: long, f: long, size: long) -> long {
+    let entry = 0;
+    let tag = (size << 16) | (f << 8) | n;
+    if n <= SHORT {
+        let hash = tag;
+        for i in 0..n { hash = (hash ^ mem.load8(p + i)) * 0x100000001b3; }
+        entry = mem.addr(RUNS) + ((hash ^ (hash >>> 32)) & 511) * (SHORT + 24);
+        if mem.peek(entry) == tag {
+            let i = 0;
+            while i < n && mem.load8(entry + 24 + i) == mem.load8(p + i) { i++; }
+            if i == n {
+                let saved = mem.peek(entry + 16);
+                single = saved >= 0;
+                word = saved >= 0 ? saved : ~saved;
+                return mem.peek(entry + 8)
+            }
         }
-        at++;
+    }
+    pen = 0;
+    last = -1;
+    word = 0;
+    single = true;
+    let best = 0;
+    let start = 0;
+    let fresh = true;
+    let at = p;
+    let end = p + n;
+    while at < end {
+        at = step(at, end);
+        let space = cp == 32 || cp == 9;
+        if space || cp == 10 || cp >= 0x3000 {
+            if !fresh { word = max(word, pen - start); }
+            fresh = true;
+        }
+        if cp == 10 {
+            single = false;
+            best = max(best, pen);
+            pen = 0;
+            last = -1;
+        } else {
+            let g = advance(f, size);
+            if fresh && !space { start = pen; fresh = false; }
+            leave(g, size);
+            if space && at == end { single = false; }
+        }
+    }
+    if !fresh { word = max(word, pen - start); }
+    best = max(best, pen);
+    if entry != 0 {
+        mem.poke(entry, tag);
+        mem.poke(entry + 8, best);
+        mem.poke(entry + 16, single ? word : ~word);
+        for i in 0..n { mem.store8(entry + 24 + i, mem.load8(p + i)); }
     }
     best
 }

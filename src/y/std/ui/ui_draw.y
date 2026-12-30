@@ -4,10 +4,13 @@ import ui_mem as mem;
 import ui_font as font;
 import ui_paint as paint;
 import ui_text as text;
-import { Box, Slot, box, slot, count, pass, layers, layer_at, text_at, LAYER, SCROLL_X, SCROLL_Y, CLIP, WRAP, DISABLED, TYPING, ELLIPSIS, NO_WRAP, SPIN, HOVER, ITALIC, UNDERLINE, STRIKE, NO_HIT, FOCUS, CENTER, END, FILL_OVER } from "./ui_box.y";
+import { Box, Slot, box, slot, count, pass, layers, layer_at, text_at, LAYER, SCROLL_X, SCROLL_Y, CLIP, WRAP, DISABLED, TYPING, ELLIPSIS, NO_WRAP, SPIN, HOVER, ITALIC, UNDERLINE, STRIKE, NO_HIT, FOCUS, CENTER, END, FILL_OVER, HOT_EDGE, LINK, ACTIVE } from "./ui_box.y";
 
 export { ink, mix, fade, inherit, tree, lift, moving, scrolling, look, colours, command, command_last, commands, commands_begin, commands_full, commands_grow, TEXT_CMD,
-    caret_index, shown_index, BARE, HINT, SECRET };
+    caret_index, shown_index, reduce_motion, BARE, HINT, SECRET };
+
+let still = false;
+def reduce_motion(on: bool) -> void { still = on; }
 
 /** What a field shows, in Box.iw: its text, its hint, or a dot per character. */
 const BARE = 0;
@@ -110,7 +113,7 @@ def inherit(size: long) -> void {
 // Move v towards 1024 or 0: most of the way in `ms`.
 def ease(v: long, on: bool, ms: long) -> long {
     let to = on ? 1024 : 0;
-    if v == to { return v }
+    if still || v == to { return to }
     let k = min(dt * 3 / ms, 1024);     // dt us over ms, in 1/1024, for three time constants
     let next = v + (to - v) * k / 1024 + (to > v ? 12 : -12);
     if on ? next >= 1012 : next <= 12 { return to }
@@ -119,7 +122,7 @@ def ease(v: long, on: bool, ms: long) -> long {
 }
 
 def glide(v: long, to: long) -> long {
-    if v == to { return v }
+    if still || v == to { return to }
     let next = v + (to - v) * min(dt * 3 / 110, 1024) / 1024;
     if abs(to - next) < 48 { return to }
     animating = true;
@@ -311,6 +314,7 @@ def draw(i: long, cx0: long, cy0: long, cx1: long, cy1: long, above: long, dy: l
         if s.act > 0 { bg = mix(bg, is_dark ? 0xffffffff : 0xff000000, s.act as long * 7 / 100); }
     }
     let edge = b.bc as long;
+    if b.flags & (HOT_EDGE | DISABLED) == HOT_EDGE { edge = mix(edge, c_accent, s.hot as long); }
     let bw = b.bw as long;
     if b.flags & TYPING != 0 || s.foc > 0 {
         s.foc = ease(s.foc as long, focus == b.id && (ring_on || b.flags & TYPING != 0), 60) as i32;
@@ -318,10 +322,10 @@ def draw(i: long, cx0: long, cy0: long, cx1: long, cy1: long, above: long, dy: l
     } else if focus == b.id && ring_on { s.foc = ease(0, true, 60) as i32; }
     if b.shadow > 0 && op > 0 {
         let solid = op == 255 && bg >>> 24 == 255 && b.bg2 == 0;
-        let k = (is_dark ? 3 : 1) * op / 255;
-        if b.shadow == 1 { shadow(b, y, 1, 3, 13 * k, solid, cx0, cy0, cx1, cy1); }
-        else if b.shadow == 2 { shadow(b, y, 1, 3, 13 * k, solid, cx0, cy0, cx1, cy1); shadow(b, y, 5, 16, 15 * k, solid, cx0, cy0, cx1, cy1); }
-        else { shadow(b, y, 2, 6, 15 * k, solid, cx0, cy0, cx1, cy1); shadow(b, y, 14, 40, 38 * k, solid, cx0, cy0, cx1, cy1); }
+        let k = (is_dark ? 3 : 1) * op;
+        if b.shadow == 1 { shadow(b, y, 2, 8, 16 * k / 255, solid, cx0, cy0, cx1, cy1); }
+        else if b.shadow == 2 { shadow(b, y, 1, 3, 13 * k / 255, solid, cx0, cy0, cx1, cy1); shadow(b, y, 5, 16, 15 * k / 255, solid, cx0, cy0, cx1, cy1); }
+        else { shadow(b, y, 2, 6, 15 * k / 255, solid, cx0, cy0, cx1, cy1); shadow(b, y, 14, 40, 38 * k / 255, solid, cx0, cy0, cx1, cy1); }
     }
     if seen && (bg >>> 24 != 0 || (bw > 0 && edge >>> 24 != 0) || b.bg2 != 0) {
         let q = paint.push(paint.RECT);
@@ -345,6 +349,10 @@ def draw(i: long, cx0: long, cy0: long, cx1: long, cy1: long, above: long, dy: l
         q.r2 = min(b.r2 as long, most) as u16;
         q.r3 = min(b.r3 as long, most) as u16;
         clip(q, x0, y0, x1, y1);
+    }
+    if b.flags & ACTIVE != 0 && seen {
+        let t = max(2 * zoom >> 6 << 6, 64);
+        rect(x, y + h - t, w, t, fade(c_accent, op), 0, cx0, cy0, cx1, cy1);
     }
     if b.image > 0 && seen {
         let k = b.image as long - 1;
@@ -370,8 +378,8 @@ def draw(i: long, cx0: long, cy0: long, cx1: long, cy1: long, above: long, dy: l
     else if b.len > 0 { words(b, y, op, kx0, ky0, kx1, ky1); }
     if b.cmds > 0 { picture(b, y, op, kx0, ky0, kx1, ky1); }
     if b.flags & SPIN != 0 {
-        animating = true;
-        let turn = now / 13 & 0xffff;
+        if !still { animating = true; }
+        let turn = still ? 0 : now / 13 & 0xffff;
         arc(x, y, w, max(w / 9, 96), 0, 0xfffe, fade((b.fg as long & 0xffffff) | 0x30000000, op), x0, y0, x1, y1);
         arc(x, y, w, max(w / 9, 96), turn, 0x4800, fade(b.fg as long, op), x0, y0, x1, y1);
     }
@@ -383,11 +391,11 @@ def draw(i: long, cx0: long, cy0: long, cx1: long, cy1: long, above: long, dy: l
     if b.flags & (SCROLL_X | SCROLL_Y) != 0 { bars(b, s, y, op, x0, y0, x1, y1); }
     if s.foc > 0 && b.flags & FOCUS != 0 {
         // a ring just outside the box
-        let c0 = (c_accent & 0xffffff) | ((s.foc as long * (b.flags & TYPING != 0 ? 60 : 200) / 1024) << 24);
-        let out = b.flags & TYPING != 0 ? 3 * zoom >> 6 << 6 : 0;
-        let gap = b.flags & TYPING != 0 ? 0 : max(2 * zoom >> 6 << 6, 64);
-        let t = b.flags & TYPING != 0 ? out : max(2 * zoom >> 6 << 6, 64);
-        ring(x - gap - t, y - gap - t, w + (gap + t) * 2, h + (gap + t) * 2, fade(c0, op), t, b.r0 as long + gap + t, cx0, cy0, cx1, cy1);
+        let c0 = (c_accent & 0xffffff) | ((s.foc as long * 255 / 1024) << 24);
+        let t = max(2 * zoom >> 6 << 6, 64);
+        let gap = t;
+        let r = b.r0 == 0 ? 0 : b.r0 as long + gap + t;
+        ring(x - gap - t, y - gap - t, w + (gap + t) * 2, h + (gap + t) * 2, fade(c0, op), t, r, cx0, cy0, cx1, cy1);
     }
 }
 
@@ -415,15 +423,16 @@ def words(b: Box, y: long, op: long, x0: long, y0: long, x1: long, y1: long) -> 
     let base = text.baseline(f, size, lh);
     let top = y + b.pt as long;
     let italic = b.flags & ITALIC != 0;
-    if b.flags & (NO_WRAP | ELLIPSIS) != 0 {
-        // one line, in the middle of a box that is taller
+    let fixed = b.flags & (NO_WRAP | ELLIPSIS) != 0;
+    let fits = b.advance >= 0 && b.advance <= room + 32;
+    if fixed || fits {
         let spare = b.h as long - b.pt as long - b.pb as long - lh;
-        if spare > 0 { top += spare / 2 >> 6 << 6; }
+        if fixed && spare > 0 { top += spare / 2 >> 6 << 6; }
         let n = b.len as long;
-        let k = b.flags & ELLIPSIS != 0 ? text.fit(at, n, f, size, room + 32) : n;
+        let k = !fits && b.flags & ELLIPSIS != 0 ? text.fit(at, n, f, size, room + 32) : n;
         let x = left;
         if b.talign != 0 && k == n {
-            let slack = room - text.width(at, n, f, size);
+            let slack = room - (b.advance >= 0 ? b.advance as long : text.width(at, n, f, size));
             x += b.talign == CENTER ? slack / 2 : slack;
         }
         let stop = text.draw(at, k, f, size, x, top + base, c, italic, k < n, x0, y0, x1, y1);
@@ -448,7 +457,8 @@ def words(b: Box, y: long, op: long, x0: long, y0: long, x1: long, y1: long) -> 
 
 def marks(b: Box, from: long, to: long, base: long, c: long, x0: long, y0: long, x1: long, y1: long) -> void {
     let thick = max(b.size as long / 14 >> 6 << 6, 64);
-    if b.flags & UNDERLINE != 0 { rect(from, base + max(b.size as long / 9 >> 6 << 6, 64), to - from, thick, c, 0, x0, y0, x1, y1); }
+    if b.flags & LINK != 0 { rect(from, base + 3 * zoom, to - from, max(zoom, thick), (c & 0xff000000) | (c_accent & 0xffffff), 0, x0, y0, x1, y1); }
+    else if b.flags & UNDERLINE != 0 { rect(from, base + max(b.size as long / 9 >> 6 << 6, 64), to - from, thick, c, 0, x0, y0, x1, y1); }
     if b.flags & STRIKE != 0 { rect(from, base - (b.size as long * 5 / 16 >> 6 << 6), to - from, thick, c, 0, x0, y0, x1, y1); }
 }
 
@@ -494,11 +504,11 @@ def typing(b: Box, s: Slot, y: long, op: long, x0: long, y0: long, x1: long, y1:
     let kx1 = min(x1, ((left + room) >> 6) + 1);
     // the caret blinks from the moment it last moved
     let since = now - s.t as long;
-    let lit = here && since % 1060000 < 580000;
+    let lit = here && (still || since % 1060000 < 580000);
     let cw = max(3 * zoom / 2 >> 6 << 6, 64);
     if b.flags & WRAP == 0 {
         let cx = text.width(at, caret, f, size);
-        let whole = text.width(at, n, f, size);
+        let whole = b.advance >= 0 ? b.advance as long : text.width(at, n, f, size);
         // keep the caret inside
         let sx = s.sx as long;
         if here {

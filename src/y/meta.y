@@ -221,7 +221,10 @@ def elf_img_ph(b: [byte], n: long) -> Img {
     } else {
         // Hardened images split the header, executable code and literals.
         // Validate entry against an executable PT_LOAD, never GNU_STACK.
-        let base = rd64(b, phoff + 16);
+        // PT_PHDR and PT_INTERP can precede the first loadable segment
+        // of a dynamically linked executable. Neither defines its base.
+        let base = 0;
+        let first_load = true;
         let filesz = 0;
         let memsz = 0;
         let writable = 0;
@@ -233,6 +236,7 @@ def elf_img_ph(b: [byte], n: long) -> Img {
             let flags = rd32(b, ph + 4);
             let off = rd64(b, ph + 8);
             let addr = rd64(b, ph + 16);
+            if first_load { base = addr; first_load = false }
             let file = rd64(b, ph + 32);
             let mem = rd64(b, ph + 40);
             if (off < 0 || file < 0 || file > n - off || mem < file || addr < base) {
@@ -1774,7 +1778,7 @@ def mg_str_array(xs: [str]) -> str {
 def mg_target_os(target: str) -> str {
     if (target == "kernel") { "none" }
     else if (target == "win") { "windows" }
-    else if (target == "web") { "web" }
+    else if (target == "web" || target == "macos") { target }
     else { "linux" }
 };
 

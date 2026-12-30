@@ -757,6 +757,9 @@ def life_call(st: LifeSt, c: Call) -> void {
             life_use(st, c, "", L_UNKNOWN | L_RAW_ALLOC | L_NONDET | L_NONCOMPUTE | L_MAY_TRAP, "the call to '" + name + "'");
         } else if name == "mmio" {
             life_use(st, c, "", L_NONCOMPUTE | L_MAY_TRAP, "checking an MMIO address")
+        } else if name == "ffi$bind" || name == "ffi$callback" {
+            if name == "ffi$bind" { life_alloc(st, c, "a bound native function") }
+            life_use(st, c, "", L_NONDET | L_NONCOMPUTE | L_MAY_TRAP, "the foreign function interface")
         } else if (name == "ptr_addr" || name == "ptr_from") {
             // Representation changes only. Escape analysis still treats the
             // pointee of an arbitrary address as potentially region-local.

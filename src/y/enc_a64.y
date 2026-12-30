@@ -1,7 +1,8 @@
 import hard from "./harden.y";
 // AArch64 lowering of the shared machine IR. The Y stack convention and value
 // layouts stay identical to packed units; x28 is its byte-addressed stack.
-// x16..x27 and x30 belong to lowering. Linux sees a separate aligned SP.
+// x16..x27 and x30 belong to lowering. Darwin reserves x18: use x4
+// (the IR's stack register is mapped to x28) for address calculations there.
 import tags from "./tags.y";
 import xenc from "./enc64.y";
 
@@ -10,7 +11,13 @@ type A64Code = { bytes: [byte], fix: [Fixup], err: str };
 // Lazy sealed code can fault between any two instructions. Keep Linux's SP
 // below the live Y stack so its signal frame cannot overwrite Y frames.
 let a64_signals = false;
-def set_signals(on: bool) -> void { a64_signals = on; };
+let addr_reg = 18;
+let darwin = false;
+def set_platform(macos: bool, signals: bool) -> void {
+    darwin = macos;
+    addr_reg = macos ? 4 : 18;
+    a64_signals = signals;
+};
 def a64_sync_sp(c: A64Code) -> A64Code {
     if (!a64_signals) { return c; }
     a64_stack_sp(c)
@@ -52,7 +59,7 @@ def a64_imm(c: A64Code, d: long, v: long) -> A64Code {
     c
 };
 def a64_addr(c: A64Code, d: long, name: str) -> A64Code {
-    if (hard.enabled(hard.PIE)) {
+    if (darwin || hard.enabled(hard.PIE)) {
         c.fix += { off: len(c.bytes), kind: "a64adrp", lbl: name, lbl2: "" };
         c = a64_word(c, 0x90000000 | d);
         return a64_word(c, 0x91000000 | (d << 5) | d);
@@ -68,22 +75,22 @@ def a64_branch(c: A64Code, name: str, link: bool) -> A64Code {
 };
 def a64_memaddr(c: A64Code, o: Operand) -> A64Code {
     if (o.rip) {
-        c = a64_addr(c, 18, o.lbl);
+        c = a64_addr(c, addr_reg, o.lbl);
     } else if (o.k == K.fs) {
-        c = a64_word(c, 0xd53bd052); // mrs x18, tpidr_el0
+        c = a64_word(c, 0xd53bd040 | addr_reg); // mrs addr, tpidr_el0
         if (o.disp != 0) {
             c = a64_imm(c, 17, o.disp);
-            c = a64_word(c, 0x8b110252);
+            c = a64_word(c, 0x8b110000 | (addr_reg << 5) | addr_reg);
         };
     } else {
-        c = a64_mov(c, 18, a64_reg(o.base));
+        c = a64_mov(c, addr_reg, a64_reg(o.base));
         if (o.idx >= 0) {
             let shift = if (o.scale == 8) { 3 } else if (o.scale == 4) { 2 } else if (o.scale == 2) { 1 } else { 0 };
-            c = a64_word(c, 0x8b000000 | (a64_reg(o.idx) << 16) | (shift << 10) | (18 << 5) | 18);
+            c = a64_word(c, 0x8b000000 | (a64_reg(o.idx) << 16) | (shift << 10) | (addr_reg << 5) | addr_reg);
         };
         if (o.disp != 0) {
             c = a64_imm(c, 17, o.disp);
-            c = a64_word(c, 0x8b110252);
+            c = a64_word(c, 0x8b110000 | (addr_reg << 5) | addr_reg);
         };
     };
     c
@@ -100,7 +107,7 @@ def a64_load(c: A64Code, o: Operand, d: long, size: long) -> A64Code {
     } else {
         c = a64_memaddr(c, o);
         let op = if (size == 8) { 0x39400000 } else if (size == 16) { 0x79400000 } else if (size == 32) { 0xb9400000 } else { 0xf9400000 };
-        c = a64_word(c, op | (18 << 5) | d);
+        c = a64_word(c, op | (addr_reg << 5) | d);
     };
     c
 };
@@ -116,7 +123,7 @@ def a64_store(c: A64Code, o: Operand, s: long, size: long) -> A64Code {
     } else {
         c = a64_memaddr(c, o);
         let op = if (size == 8) { 0x39000000 } else if (size == 16) { 0x79000000 } else if (size == 32) { 0xb9000000 } else { 0xf9000000 };
-        c = a64_word(c, op | (18 << 5) | s);
+        c = a64_word(c, op | (addr_reg << 5) | s);
     };
     c
 };
@@ -172,6 +179,81 @@ def a64_size(mn: str, ops: [Operand]) -> long {
     foreach (o in ops) { if (o.k == K.reg && o.size < 128) { return o.size; }; };
     64
 };
+// The only AAPCS64-specific edges of the C bridge. Between these
+// instructions we use normal shared IR and the x28 Y stack. Host entry
+// saves x19..x30 and the ABI-preserved low halves d8..d15. No TPIDR_EL0
+// switch: libc owns the host thread, including when entering a callback.
+def a64_c_word(c: A64Code, base: long, slot: long, reg: long, fp: bool, load: bool) -> A64Code {
+    let op = fp ? 0xfd000000 : 0xf9000000;
+    a64_word(c, op | (load ? 0x00400000 : 0) | (slot << 10) | (base << 5) | reg)
+}
+
+def a64_c_preserved(c: A64Code, load: bool) -> A64Code {
+    for i in 0..12 { a64_c_word(c, 31, i, 19+i, false, load) }
+    for i in 0..8 { a64_c_word(c, 31, 12+i, 8+i, true, load) }
+    c
+}
+
+def a64_c_bank(c: A64Code, result: bool, load: bool) -> A64Code {
+    // sub x17, x29, #400 (call_bridge.y c_bank)
+    a64_word(c, 0xd1000000 | (400 << 10) | (29 << 5) | 17);
+    for i in 0..(result ? 2 : 8) { a64_c_word(c, 17, i, i, false, load) }
+    for i in 0..(result ? 4 : 8) { a64_c_word(c, 17, i+8, i, true, load) }
+    if !result {
+        a64_c_word(c, 17, 16, 8, false, load);
+        a64_c_word(c, 17, 17, load ? 16 : 11, false, load)
+    }
+    c
+}
+
+def a64_c_boundary(c: A64Code, mn: str) -> A64Code {
+    if mn == "a64_c_enter" {
+        if hard.enabled(hard.CET) { a64_word(c, 0xd503233f) } // paciasp
+        a64_word(c, 0xd10283ff); // sub sp, sp, #160
+        a64_c_preserved(c, false);
+        a64_word(c, 0x910003fd); // mov x29, sp
+        a64_word(c, 0xd10803bc); // sub x28, x29, #512
+        a64_stack_sp(c);
+        return a64_c_bank(c, false, false)
+    }
+    if mn == "a64_c_leave" {
+        a64_c_bank(c, true, true);
+        a64_word(c, 0x910003bf); // mov sp, x29
+        a64_c_preserved(c, true);
+        a64_word(c, 0x910283ff); // add sp, sp, #160
+        if hard.enabled(hard.CET) { a64_word(c, 0xd50323bf) } // autiasp
+        return a64_word(c, 0xd65f03c0)
+    }
+    if mn == "a64_c_invoke" {
+        a64_c_bank(c, false, true);
+        a64_word(c, 0x9100039f); // mov sp, x28 (16 aligned, stacked arguments)
+        a64_word(c, 0xd63f0200); // blr x16
+        a64_stack_sp(c);
+        return a64_c_bank(c, true, false)
+    }
+    if mn == "a64_c_start" {
+        a64_mov(c, 5, 0);        // rtld_fini
+        a64_word(c, 0x910003e6); // mov x6, sp (stack_end)
+        a64_addr(c, 16, "y_ffi_initial");
+        a64_c_word(c, 16, 0, 6, false, false);
+        a64_addr(c, 0, "y_ffi_main");
+        a64_c_word(c, 31, 0, 1, false, true); // argc
+        a64_word(c, 0x910023e2); // add x2, sp, #8 (argv)
+        a64_mov(c, 3, 31);
+        a64_mov(c, 4, 31);
+        a64_addr(c, 16, "y_ffi_got___libc_start_main")
+    } else if mn == "a64_c_exit" {
+        a64_mov(c, 0, 7);
+        a64_addr(c, 16, "y_ffi_got_exit")
+    } else {
+        c.err = "unknown native boundary " + mn;
+        return c
+    }
+    a64_c_word(c, 16, 0, 16, false, true);
+    a64_word(c, 0xd63f0200);
+    a64_word(c, 0xd4200000) // not reached
+}
+
 def a64_encode(mn: str, ops: [Operand]) -> A64Code {
     let c = a64_new();
     let n = len(ops);
@@ -215,8 +297,10 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
         return a64_word(c, 0xd5033fdf); // isb
     };
     if (mn == "a64_entry") {
+        if (darwin) { return a64_mov(c, 28, 0); } // host passes a separate Y stack
         return a64_word(c, 0x910003fc); // mov x28, sp
     };
+    if mn.starts_with("a64_c_") { return a64_c_boundary(c, mn) }
     if (mn == "a64_runtime") { return a64_runtime(); };
     if (mn == "a64_raw") { return a64_syscall_body(true); };
     if (mn == "a64_mapped") { return a64_syscall_body(false); };
@@ -249,7 +333,10 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
         return a64_store(c, ops[0], 16, 64);
     };
     if (mn == "call") {
-        if (ops[0].name == "y_a64_raw_syscall") { return a64_branch(c, "y_a64_raw_syscall", true); };
+        if (ops[0].name == "y_a64_raw_syscall") {
+            if (darwin) { c.err = "raw Linux syscalls are unavailable on macOS"; return c; }
+            return a64_branch(c, "y_a64_raw_syscall", true);
+        };
         if (ops[0].k == K.ind) { c = a64_mov(c, 20, a64_reg(ops[0].n)); };
         if (hard.enabled(hard.CET)) {
             c = a64_stack_sp(c);
@@ -279,7 +366,7 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
     };
     if (mn == "lea") {
         c = a64_memaddr(c, ops[0]);
-        return a64_store(c, ops[1], 18, 64);
+        return a64_store(c, ops[1], addr_reg, 64);
     };
     if (mn in ["mov", "movq", "movb", "movw", "movl", "movzbq", "movzwq", "movsbq", "movswq", "movslq"]) {
         if (mn == "movq" && (ops[0].size == 128 || ops[1].size == 128)) {
@@ -334,9 +421,9 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
         c = a64_memaddr(c, ops[1]);
         let r = a64_reg(ops[0].n);
         c = a64_word(c, 0xd5033bbf); // dmb ish
-        c = a64_word(c, (if (w64) { 0xc85ffe50 } else { 0x885ffe50 })); // ldaxr x16/w16, [x18]
+        c = a64_word(c, (w64 ? 0xc85ffc10 : 0x885ffc10) | (addr_reg << 5)); // ldaxr x16/w16, [addr]
         c = a64_word(c, (w64 ? 0xab000219 : 0x2b000219) | (r << 16)); // adds x25/w25, x16/w16, r
-        c = a64_word(c, w64 ? 0xc811fe59 : 0x8811fe59); // stlxr w17, x25/w25, [x18]
+        c = a64_word(c, (w64 ? 0xc811fc19 : 0x8811fc19) | (addr_reg << 5)); // stlxr w17, x25/w25, [addr]
         c = a64_word(c, 0x35ffffb1); // cbnz w17, .-12
         c = a64_word(c, 0xd5033bbf);
         c = a64_carry(c, 2);
@@ -347,10 +434,10 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
         c = a64_memaddr(c, ops[1]);
         let r = a64_reg(ops[0].n);
         c = a64_word(c, 0xd5033bbf); // dmb ish
-        c = a64_word(c, (if (w64) { 0xc85ffe50 } else { 0x885ffe50 })); // ldaxr x16/w16, [x18]
+        c = a64_word(c, (w64 ? 0xc85ffc10 : 0x885ffc10) | (addr_reg << 5)); // ldaxr x16/w16, [addr]
         c = a64_word(c, w64 ? 0xeb100019 : 0x6b100019); // subs x25/w25, x0/w0, x16/w16
         c = a64_word(c, 0x54000061); // b.ne .+12
-        c = a64_word(c, (if (w64) { 0xc811fe40 } else { 0x8811fe40 }) | r); // stlxr w17, r, [x18]
+        c = a64_word(c, (w64 ? 0xc811fc00 : 0x8811fc00) | (addr_reg << 5) | r); // stlxr w17, r, [addr]
         c = a64_word(c, 0x35ffff91); // cbnz w17, .-16
         c = a64_word(c, 0xd5033bbf);
         c = a64_carry(c, 3);
@@ -360,8 +447,8 @@ def a64_encode(mn: str, ops: [Operand]) -> A64Code {
         c = a64_memaddr(c, ops[1]);
         let r = a64_reg(ops[0].n);
         c = a64_word(c, 0xd5033bbf); // dmb ish
-        c = a64_word(c, 0xc85ffe50); // ldaxr x16, [x18]
-        c = a64_word(c, 0xc811fc00 | (18 << 5) | r); // stlxr w17, r, [x18]
+        c = a64_word(c, 0xc85ffc10 | (addr_reg << 5)); // ldaxr x16, [addr]
+        c = a64_word(c, 0xc811fc00 | (addr_reg << 5) | r); // stlxr w17, r, [addr]
         c = a64_word(c, 0x35ffffd1); // cbnz w17, .-8
         c = a64_word(c, 0xd5033bbf);
         return a64_mov(c, r, 16);
@@ -516,13 +603,13 @@ def a64_float(c: A64Code, mn: str, ops: [Operand]) -> A64Code {
     };
     if (s.k == K.mem) {
         c = a64_memaddr(c, s);
-        c = a64_word(c, 0xfd400000 | (18 << 5) | 31);
+        c = a64_word(c, 0xfd400000 | (addr_reg << 5) | 31);
         sr = 31;
     };
     if (mn == "movsd") {
         if (d.k == K.mem) {
             c = a64_memaddr(c, d);
-            return a64_word(c, 0xfd000000 | (18 << 5) | sr);
+            return a64_word(c, 0xfd000000 | (addr_reg << 5) | sr);
         };
         return a64_word(c, 0x1e604000 | (sr << 5) | d.n);
     };
@@ -698,4 +785,4 @@ def a64_syscall_body(raw: bool) -> A64Code {
     c = a64_word(c, 0xd51b4213); // msr nzcv, x19
     a64_word(c, 0xd65f03c0)
 };
-export { set_signals, A64Code, a64_encode, a64_new, a64_word, a64_imm };
+export { set_platform, A64Code, a64_encode, a64_new, a64_word, a64_imm };

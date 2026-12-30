@@ -31,6 +31,7 @@ demo = "main.y"
 - With bundled std, editing a package or local import can reuse work inside a rebuilt unit. `functions` reports hits/queries for emitted IR, types, escape and lifetime analysis. Counts can differ: some definitions need fresh checking and recursive groups can require multiple visits. On an image hit, `materialize skipped` means the compiler didn't unpack the link bodies. `already loaded` means it needed the objects earlier, for example to rebuild a missing summary.
 - `--optimize=speed` is the default. `--optimize=size` selects size-oriented rewrites for the output architecture at link time. Use `--dump=ir-opt` to inspect the result.
 - Linux default, `--arch=aarch64` for Linux ARM, `--target=win` for PE, `--target=web --web=single=true -o demo.html` for a page. If web assets are missing from the pack, provide matching `src/y/arch/` and `src/web/` beside ycc.
+- `ycc --target=macos -o Demo demo.y` writes an Apple Silicon project, not a Linux executable. On macOS 12 or newer with Apple Command Line Tools: `make -C Demo -f ui_macos.mk` then `Demo/app`. This host is for single-threaded UI programs (AppKit, Metal or Core Graphics); it does not provide Linux raw syscalls, processes or networking. `target.os` and the overlay suffix are `macos`.
 - `target.os` and `target.arch` identify the build (e.g. "windows", "x64"). A sibling `mod.web.y` or `mod.win.y` can replace `mod.y` functions with matching headers. Use the target spelling: `win` even though `target.os` is `"windows"`, and `linux` on either Linux architecture. `import std.web;` exposes `web.available()`, `param(name)` → str?, `log(s)`, `fetch(url)` → [byte]?. Freestanding `--target=kernel` uses std.kernel, no hosted I/O.
 
 ## Lifetimes
@@ -100,6 +101,37 @@ println(join t)
 - Pass a leading `w: WorkItem` to the compute entry only, not to dispatch. Use `w.global_x()`, `local_x()`, `group_x()`, `size_x()` (and y/z axes) on this receiver. x is fastest, so index as `grid[y][x]`. Guard **memory**, not barriers, in the rounded-up last group. Use `let tile = w.shared_f32(64)` (also i32/u32) at top level and `w.barrier()` between phases. Barriers must be unconditional or inside a uniform range loop. Never return or capture w.
 - `gpu.devices()`, `gpu.open(idx)`, `dev.upload_f32`/`i32`/`u32`, `dev.alloc_*`, `dev.batch()`, `bt.dispatch` / `dispatch_2d` / `dispatch_3d` (logical extents), `bt.barrier()` **between dispatches**, `bt.submit()`, `fence.wait()` / `poll()`, `buf.read_*()`, `buf.free()` and `dev.close()`. `copy_to`, dispatches and `wait` return `Result<void, gpu.Error>`. Pipelines take scalar compute functions **without** WorkItem: `buf.map_f32(try gpu.kernel(gpu_map_kernel(f)))`, `filter_f32`, `sort_f32()`, `reduce_f32`.
 - Without imports, `let a = try xs.view([rows, -1])` gives `View[long; 2]` for long elements and errors with `ShapeError`. Shapes are literals or fixed `[long; N]`. `a[0]` aliases row 0; `a[0][1]` reads or writes a single element. Use `a.at(y, x, pad)` or `a.clamped(y, x)` for boundaries. Reshape a subview with its own count. No resizing through a view or unchecked access after alias shrink.
+
+## Shared libraries and native calls
+
+Build a single entry file with `ycc --shared --header=calc.h calc.y -o libcalc.so` (Linux x64, or add `--arch=aarch64`) or `ycc --shared --target=win calc.y -o calc.dll` (Windows x64). No host C toolchain is required. Only explicitly named top-level functions are C exports. Ordinary `export` is for Y imports.
+
+```y
+cabi "calc_add" def add(a: i64, b: i64) -> i64 { a + b }
+```
+
+Load only trusted code. Match the exact C declaration, never a variadic one: the OS checks the name, **not** the signature. This Linux example requires glibc 2.34+. Use absolute paths for private libraries.
+
+```y
+import std.ffi;
+type Abs = (i32) -> i32;
+
+def run() -> Result<i32, ffi.Error> {
+    let lib = try ffi.open("libc.so.6")
+    defer lib.close()
+    let abs = ffi.bind<Abs>(try lib.symbol("abs"))
+    abs(-42)
+}
+
+match run() {
+    { value: n } => println(n),
+    { error: e } => eprintln(e.operation, ": ", e.message)
+}
+```
+
+- Use fixed integers (`long` is int64), `bool`, `f32` (C float), `float` (C double), borrowed raw pointers, `void` results or `packed` records by value (marshalled to naturally aligned C structs). Pointers get no conversion. Prefer caller-owned buffers plus lengths. Keep managed values in a private `new ffi.Handles<T>()` table with `add`, `get`, `remove`.
+- Register a closure with `let cb = try ffi.callback<F>(fn)`; pass `cb.address()`, unregister and join callers before `try cb.close()`. There are 32 slots per signature. Stop native workers and discard all bindings before `lib.close()`. A closed binding traps.
+- Globals initialize on first entry. Native threads serialize per image but may reenter during a foreign call. Do not reenter exports during initialization. Don't mix with Y spawn/fork, `--no-raw` or `--ob`. Use default GC for allocating exports, callbacks and loading.
 
 ## Layout and generation
 

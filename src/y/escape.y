@@ -946,6 +946,14 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
             es_root(es, args[0], avs[1]);
         };
         ev0()
+    } else if n == "ffi$bind" {
+        // The bound closure carries the shared liveness cell, not just
+        // an integer address. Both must survive as long as the closure.
+        evp(es_alloc(es), ev_all(avs))
+    } else if n == "ffi$callback" {
+        // A native caller may keep this callback beyond the current call.
+        es_store(es, E_GLOB, avs[1], call);
+        ev0()
     } else if (n == "argv") {
         evp(E_GLOB, E_GLOB)
     } else if (n == "unwrap") {

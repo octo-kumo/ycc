@@ -10,6 +10,9 @@
 // See docs/compiler/README.md for the complete pass map.
 
 import hostos from "./host_linux.y";
+import foreign from "./foreign.y";
+import cabi from "./cabi.y";
+import cexports from "./cexports.y";
 import litt from "./literal_type.y";
 import tags from "./tags.y";
 import facts from "./checked.y";
@@ -4459,6 +4462,12 @@ def gen_named_special(st: EmitSt, node: Call, name: str) -> EmitSt {
         let args: [Node] = node.args;
         st = gen_push_args(st, args);
         gen_runtime_call(st, "y_bytes_to_str", 8)
+    } else if name == "ffi$bind" || name == "ffi$callback" {
+        let fn = (node.args[0] as Narrow).typ as TFunc;
+        let sig = cabi.c_signature(fn.args, fn.ret);
+        let maker = name == "ffi$bind" ? "y_ffi_bind_" : "y_ffi_register_";
+        st = gen_push_args(st, node.args[1:]);
+        gen_runtime_call(st, maker + sig, 8 * (len(node.args)-1))
     } else if (name == "ptr_from") {
         // ... and so is an integer: the inverse of ptr_addr, the operand
         // evaluated and left in %rax as the pointer.
@@ -8748,7 +8757,9 @@ def std_lib_index(name: str) -> long {
 };
 
 def std_lib_deps(name: str) -> [str] {
-    if (name == "fs") {
+    if name == "ffi" {
+        ["struct"]
+    } else if (name == "fs") {
         ["sort", "io", "path"]
     } else if (name == "tui") {
         ["utf8", "color"]
@@ -8804,7 +8815,7 @@ def std_lib_names() -> [str] {
     ["color", "struct", "math", "sort", "collections", "sync", "algo", "zlib", "io", "path", "fs", "env", "process",
      "json", "img", "net", "audio", "crypto", "bigint", "x509", "tls", "url",
      "http", "regex", "random", "utf8", "args", "test", "tui", "kmem", "yfs",
-     "fd", "kernel", "memstat", "web", "draw", "ui", "reflect", "par", "gpu"]
+     "fd", "kernel", "memstat", "web", "draw", "ui", "reflect", "par", "gpu", "ffi"]
 };
 
 // Std units that have a NAME.TARGET.y variant (S14), as [unit, target]
@@ -9204,6 +9215,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     rename.rn_set_unit(name);
     let numbered = facts.assign_eids(rename.rename_program_x(ast2, xt.dfl, origin.file, origin.mods, imports, xt.pkgs));
     let ast3 = numbered.ast;
+    let c_names = cexports.collect_exports(ast3.stmts, origin.file);
     if (dump_stage == "renamed" && len(name) == 0) {
         dumper.dump_renamed(ast3);
         exit(0);
@@ -9250,6 +9262,17 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     });
     let cu = result.checked;
     let errors = result.errors;
+    if (!allow_raw || !(res_target in ["linux", "win"])) && name != "ffi" {
+        for b in origin.scope.bindings {
+            if b.target < 0 && b.module == "ffi" {
+                let why = allow_raw ? "std.ffi requires Linux or Windows" : "std.ffi is forbidden by --no-raw";
+                errors += err_at(why, b.line, b.col, "Y105")
+            }
+        }
+    }
+    if name == "" && (len(c_names) > 0 || foreign.shared) {
+        cexports.check_exports(ast3.stmts, c_names, allow_raw, errors)
+    }
     if (!allow_raw && (len(name) == 0 || (pkg_base(base) && std_unit_base(name) != base))) {
         check_raw(cu, ast3, errors);
     };
@@ -9291,7 +9314,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             // complete program already has a proof, no more work is needed.
             let calls = prove && auto_regions;
             let checked = prove && !regional && gc_mode == 2;
-            let trial = prove && gc_mode == 0 && own_try && len(name) == 0;
+            let trial = prove && gc_mode == 0 && own_try && len(name) == 0 && !foreign.shared;
             if let some(c) = reuse { fn_after_regions(c, cu) }
             errors = lifetime.life_analyze_with(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx,
                 checked && !calls, user_unit, len(name) == 0, (st: LifeSt, stmt: Node) => {
@@ -9342,6 +9365,16 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                         else if len(errors) > 0 && lifetime.life_place() {
                             errors = lifetime.life_analyze(cu, origin, ast3.stmts, xnames, xfx, xt.init_fx, true, user_unit, true)
                         }
+                    }
+                }
+            }
+            if foreign.shared && name == "" && gc_mode == 2 && !gc_stress && !len(errors) {
+                // The host can call this body arbitrarily many times.
+                // A record argument also allocates in its adapter.
+                for d in defs {
+                    if d.name in c_names && ((lifetime.life_promises(d.name) & parser.P_NOALLOC) == 0 ||
+                        d.func.ptypes.some(t => t.k == K.tpack)) {
+                        errors += err_at("an allocating cabi def requires a collector (use --gc=auto)", d.func.line, d.func.col, "Y105")
                     }
                 }
             }
@@ -9407,6 +9440,10 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let i = 0;
         while (i < len(defs)) {
             let d = defs[i];
+            if foreign.shared && name == "" && d.name in c_names && (d.name in capdefs || d.name in assigned) {
+                errors += err_at("a cabi def cannot be reassigned or capture a local", d.func.line, d.func.col, "Y105");
+                return { ok: false, errors, warnings, times, unit: unit_empty(name), proven: false }
+            }
             if (!(d.name in capdefs) && !(d.name in assigned)) {
                 hdefs += d;
                 let rl = next_uid(st);
@@ -9415,6 +9452,9 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                 // calls into. Everything else gets a generated label.
                 let label = "";
                 label = len(d.func.label) > 0 ? d.func.label : fn_label_of(rl.uid, d.name);
+                if foreign.shared && name == "" && d.name in c_names {
+                    cexports.publish(c_names[d.name]!, label, d.func)
+                }
                 // An `irq N def`'s label is what the generated interrupt stub
                 // calls (arch_x64.y's kernel_irq_text), so it is recorded the
                 // moment it exists.  `disp` strips rename's `$N`.
@@ -9490,7 +9530,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let rm = next_uid(st);
         st = rm.st;
         let init = "";
-        if (len(name) == 0) {
+        if (len(name) == 0 && !foreign.shared) {
             // Only pay for argv materialization when the program uses it
             // (or a package it links does).
             let want_argv = uses_argv(ast3.stmts) || xt.argv;
@@ -9505,8 +9545,8 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             let main_body: Block = { eid: 0, k: K.block, stmts: main_stmts, line: 0, col: 0 };
             let start_fn: EmitMain = { params: [], ptypes: [], ret: type_node({ k: K.tvoid }), body: main_body, line: 0, col: 0 };
             st = emit_one_fn(st, lbl_new(mlab), rm.uid, start_fn, true, want_argv, [], "");
-        } else if (len(main_stmts) > 0) {
-            init = arch.arch_fn_label(rm.uid, "init");
+        } else if (len(main_stmts) > 0 || name == "") {
+            init = name == "" ? "y_ffi_init" : arch.arch_fn_label(rm.uid, "init");
             let init_body: Block = { eid: 0, k: K.block, stmts: main_stmts, line: 0, col: 0 };
             let init_fn: EmitMain = { params: [], ptypes: [], ret: type_node({ k: K.tvoid }), body: init_body, line: 0, col: 0 };
             st = emit_one_fn(st, lbl_new(init), rm.uid, init_fn, false, false, [], "");
@@ -9729,7 +9769,7 @@ def std_pack_variants(units: [Unit]) -> [Unit] {
     all
 };
 
-def std_generic_tokens(name: str) -> [Tok] {
+def generic_input(name: str) -> [Tok] {
     if meta_pack == "" { return lexer.tokenize(std_unit_src(name + ".generic")) }
     let c = { s: std_generic_data(name, meta_pack), p: 0 };
     let count = pack_num(c);
@@ -9739,6 +9779,19 @@ def std_generic_tokens(name: str) -> [Tok] {
         let newline = pack_num(c) != 0;
         let v = pack_get(c);
         ts += { t: kind, v, line: 1, col: 1, off: 0, end: 0, newline }
+    }
+    ts
+}
+
+def std_generic_tokens(name: str) -> [Tok] {
+    let ts = generic_input(name);
+    // As with opt$test, these are compiler-only intrinsics. Introduce
+    // them only in the bundled templates, before substituting user tokens.
+    if name == "ffi" {
+        for tok in ts {
+            if tok.t == K.id && tok.v == "ffi_bind" { tok.v = "ffi$bind" }
+            if tok.t == K.id && tok.v == "ffi_callback" { tok.v = "ffi$callback" }
+        }
     }
     ts
 }

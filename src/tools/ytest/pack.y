@@ -252,8 +252,8 @@ def stats(path: str, ok: [bool]) -> str {
             };
             if (BAD != "" || P != body.length) { return "bad pack: invalid token stream in " + name; };
             rows += name + " " + count as str + " tokens";
-        } else if (name.starts_with("web/")) {
-            // a file of the web host, as it is
+        } else if (name.starts_with("web/") || name.starts_with("c/")) {
+            // A host source asset, stored verbatim rather than as a Y unit.
             rows += name.pad_right(15) + " " + (body.length as str).pad_left(8);
         } else if (name.starts_with("arch.")) {
             let a = arch_set(body);

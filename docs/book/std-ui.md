@@ -116,6 +116,27 @@ while ui.frame() {
 
 The returned `Cell` belongs to this place in the interface. It begins at zero. `flip` toggles it and `on` tests it; use `get` and `set` for an integer. When the place is no longer described the library may forget that state. Store a document you need to keep in application data instead.
 
+## Keep state across pages
+
+```y,ui alt="A draft field and a Preview button."
+import std.ui;
+let app = new ui.App()
+ui.window("Draft", 380, 180)
+app.page("write", () => {
+    app.input("body", "Draft")
+    if ui.button("Preview").primary().clicked() { app.navigate("read") }
+})
+app.page("read", () => {
+    ui.text(app.value("body"))
+    if ui.button("Back").clicked() { app.back() }
+})
+app.run()
+```
+
+The first registered page opens first. The app keeps text and numbers by name, even when a field disappears. `app.input`, `toggle`, `checkbox`, `select`, `tabs`, `slider` and `disclosure` update that state and also return the value. Use a distinct name for each field. `get` and `value` read a number or text, initializing it once. `set` and `set_text` update them. `reset(name)` forgets one field; `clear()` forgets all values without deleting pages or history.
+
+Use `app.view()` in your own `while ui.frame()` loop to keep a toolbar or sidebar outside the current page. `navigate(name)` returns false for an unknown page; `back()` returns false with no history. Neither discards the current page in those cases. See [the workspace](../../examples/ui/workspace.y) for a two-page form.
+
 ## Describe only visible rows
 
 ```y,ui alt="The first five entries in a long list."
@@ -129,6 +150,21 @@ while ui.frame() {
 ```
 
 The first number is the total count, the second a row height in logical pixels. The callback receives the zero-based index. Scrolling changes which indices are requested. Do not count callback invocations as visits to all your data. For a short heterogeneous set of children, `scroll` around a column can be simpler. To reveal an element that is already in the layout, call its `scroll_here()` in response to a selection change. Calling it on every frame would fight a user scrolling elsewhere.
+
+## Select a row in a table
+
+```y,ui alt="A Jobs table with a fixed header and the first rows of a long list."
+import std.ui;
+ui.window("Jobs", 440, 260)
+let row = -1
+while ui.frame() {
+    row = ui.table(["Job", "Status"], 10000, (r, c) => {
+        c == 0 ? f"Job {r + 1}" : (r % 2 == 0 ? "Ready" : "Queued")
+    }, row)
+}
+```
+
+Rows and columns start at zero. `-1` means no selection. Only visible rows and a small margin need cells. Tab enters the table at the selected row if it is in view, or at the first visible row. Use Up, Down, Home or End to select a row. Tab again to leave the table. The header stays put as the rows scroll. In a scrolling page, use `ui.last().h(300)` to give the table its own viewport. For paged data, `page = ui.pagination(page, pages)` keeps a zero-based index and displays one-based numbers. With no pages it returns `-1`.
 
 ## Ask for confirmation
 
@@ -244,4 +280,10 @@ The input must have focus before the text arrives. This checks the edit path wit
 
 ## Read a larger window
 
-Begin with [the counter](../../examples/ui/hello.y). Compare its one persistent value with the tasks in [the to-do window](../../examples/ui/todo.y). Next use [the gallery](../../examples/ui/gallery.y) to look up just one control. The [example project guide](example-projects.md) suggests a reading order for the board, dashboard and paint program.
+Begin with [the counter](../../examples/ui/hello.y). Compare its one persistent value with the tasks in [the to-do window](../../examples/ui/todo.y). The [gallery](../../examples/ui/gallery.y) includes a filterable table, collapsible sections and loading states. The [example project guide](example-projects.md) suggests a reading order for the board, dashboard and paint program.
+
+## Choose a window and renderer
+
+On Linux, `UI_PLATFORM=auto` tries Wayland in a Wayland session and falls back to X11. `UI_PLATFORM=wayland` requires the SDL2 Wayland driver (including SDL2-compat) on x86-64 glibc, not XWayland. Use `UI_PLATFORM=x11` to request X11 explicitly. On Windows `--target=win` makes a native Win32 application. For Apple Silicon, `ycc --target=macos -o Notes notes.y` creates a project. Run `make -C Notes -f ui_macos.mk` on a Mac with the Command Line Tools, then `Notes/app`. For a browser page use `--target=web`.
+
+`ui.backend()` tells you what actually opened. `UI_BACKEND=soft` selects software; `gpu` allows a software GPU driver too. `UI_BACKEND=headless` opens no window. In a browser use `?ui=soft`. Animations normally follow the display on GPU and target 60 Hz in software. `ui.frame_rate(120)` requests a different cap; `ui.frame_rate(0)` restores the default. A cap does not force an idle window to draw.

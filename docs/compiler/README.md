@@ -373,8 +373,18 @@ a file.
 * [`kelf.kelf_build`](../../src/y/kelf.y) for a kernel image.
 
 `-g` adds symbols, DWARF (via [`dwarf.y`](../../src/y/dwarf.y)) and section
-headers. Without `-g`, the ELF still has program headers but deliberately no
-section table; `readelf -l` works, `readelf -S` reports none.
+headers. Static ELF programs without `-g` have program headers but no section
+table. Dynamic images keep the loader tables independently of debug info.
+
+For shared libraries, [cexports.y](../../src/y/cexports.y) checks each
+`cabi` definition and generates its C prototype. [foreign.y](../../src/y/foreign.y)
+also collects reachable binding and callback signatures at final link.
+[call_layout.y](../../src/y/call_layout.y) plans register and stack locations;
+[call_bridge.y](../../src/y/call_bridge.y) emits adapters for both directions,
+including the target's hidden result pointer and natural struct padding.
+[arch/ffi.s](../../src/y/arch/ffi.s) keeps suspended Y stacks visible to the
+collector during foreign calls. The image writers publish adapter addresses,
+not internal Y function labels.
 
 Read: [`elf.y`](../../src/y/elf.y) first. PE and kernel images are variations on
 the same handoff.

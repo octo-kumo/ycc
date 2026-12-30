@@ -17,6 +17,35 @@ while ui.frame() {
 
 The index starts at zero. The same variable selects a tab and the heading below it. Keep this index valid if the list of choices changes. Replace `tabs` with `select` to use a compact list of the same choices.
 
+## Give every control a name
+
+Tab and Shift+Tab move between controls. Arrow keys move within tabs; Home and End select the first and last tab. Tab moves out of a suggestion list without choosing a value. Enter and Space activate a focused button. On a `ui.split` divider, Left and Right resize the panel; Home and End take it to its minimum and maximum widths. A dialog keeps keyboard focus inside it and restores focus to its opener when dismissed. A disabled control is skipped.
+
+Visible labels and input hints supply names. Use `ui.icon_button("plus").accessible("Add task")` for an icon alone, `ui.last().accessible("Volume")` just after a slider, and `.accessible("…")` on a picture for alternative text. A tooltip also names an otherwise unlabeled icon button. The browser and AppKit expose a semantic view to assistive technology. Password field contents are excluded. This is not a native screen reader bridge on Linux or Windows.
+
+`ui.high_contrast()` strengthens outlines and text. `ui.reduce_motion()` stops built-in animation, including blinking and smooth scrolling. For a custom animation, check `ui.reduced_motion()` before reading `ui.time()` or `ui.dt()`: both request another frame. The browser, Windows and macOS can supply system preferences at startup. On Linux set `UI_HIGH_CONTRAST=1` or `UI_REDUCE_MOTION=1`.
+
+## Filter and disclose
+
+```y,ui alt="A city search with a Favorites filter and a collapsed Details section."
+import std.ui;
+ui.window("Places", 360, 260)
+let city = ""
+let favorites = false
+let details = false
+while ui.frame() {
+    city = ui.autocomplete(city, ["Lagos", "Lima", "London"], "City")
+    favorites = ui.chip("Favorites", favorites)
+    details = ui.disclosure("Details", details, () => {
+        ui.text(city == "" ? "No city selected" : city)
+    })
+}
+```
+
+An autocomplete field accepts free text. Use Up and Down to highlight a suggestion, Enter to accept it and Escape to keep your typing. For a plain filter use `query = ui.search(query, "Filter")`; the clear button or Escape clears it. Left closes a disclosure and Right opens it. `ui.accordion(index, labels, body)` opens one section at a time and passes its index to `body`; `-1` closes all. `ui.breadcrumbs(parts)` returns the clicked ancestor index or `-1`.
+
+Use `ui.alert(message, ui.WARNING)` for a persistent notice. Other tones are `INFO`, `SUCCESS` and `ERROR`. While waiting for content, `ui.skeleton()` reserves a line of space. Once loading finishes, `ui.empty_state("No results", "Try a shorter search.")` explains an empty collection.
+
 ## Share a choice between radio buttons
 
 ```y,ui alt="Daily is selected, Weekly is unselected and the text reads Every day."

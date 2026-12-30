@@ -6,7 +6,8 @@
 //     }
 //
 // On Windows this is the runtime's own LoadLibrary/GetProcAddress door
-// (y_os_gui_sym, y_os_gui_call). A Linux program made by ycc is a static ELF
+// (y_os_gui_sym, y_os_gui_call). A native FFI image reuses its loader.
+// Otherwise a Linux program made by ycc is a static ELF
 // with no libc, and GPU drivers are shared libraries, so `ready` brings the
 // dynamic world in: it maps the system's own ld.so, describes to it a tiny
 // program (built here, in memory) that needs libc and imports dlopen and dlsym,
@@ -21,7 +22,7 @@
 // compiled once for every target, so it finds out from the runtime it was linked with.
 import std.env;
 
-export { ready, sym, call, call0, call1, call2, call3, call4, cstr, contains_at, map_file, windows, web };
+export { ready, sym, call, call0, call1, call2, call3, call4, cstr, contains_at, map_file, windows, web, macos };
 
 let state = 0;                          // 0 not tried, 1 ready, -1 not available
 let f_dlopen = 0;
@@ -32,7 +33,7 @@ let s_at = 0;
 let LIB_KEY: [long; 16] = [0; 16];      // opened libraries: name hash, handle
 let LIB_VAL: [long; 16] = [0; 16];
 let libs = 0;
-let libc_fs = 0;                        // glibc's thread pointer; 0 while there is no glibc
+let libc_fs = 0;                        // standalone glibc TLS or the host loader cookie; 0 before boot
 
 // ------------------------------------------------------------------- memory ----
 
@@ -258,6 +259,8 @@ def build_stack(ldbase: long) -> long {
 }
 
 def boot() -> bool {
+    libc_fs = os_call("y_os_lib_host", &f_dlopen, &f_dlsym);
+    if libc_fs > 0 { return true }
     let path = "/lib64/ld-linux-x86-64.so.2";
     let fd = open_ro(path);
     if fd < 0 {
@@ -291,6 +294,16 @@ def boot() -> bool {
 
 let on_windows = 0;                     // 0 not asked, 1 yes, -1 no
 let on_web = 0;
+let on_mac = 0;
+/** True when the linked AppKit host owns the main thread. */
+def macos() -> bool {
+    if on_mac == 0 {
+        let name = "appkit.open";
+        let p: *byte = ptr_from(cstr(name));
+        on_mac = os_call("y_os_host_sym", p, len(name)) > 0 ? 1 : -1;
+    }
+    on_mac > 0
+}
 /** True in a Windows program. */
 def windows() -> bool {
     if on_windows == 0 { on_windows = win_sym("kernel32.dll", "GetModuleHandleA") != 0 ? 1 : -1; }
@@ -308,6 +321,7 @@ def web() -> bool {
 /** True when shared libraries can be called; the first call sets that up. */
 def ready() -> bool {
     if windows() { return true }
+    if web() || macos() { return false }
     if state == 0 { state = boot() ? 1 : -1; }
     state > 0
 }

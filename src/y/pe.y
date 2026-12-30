@@ -1,4 +1,5 @@
 import hard from "./harden.y";
+import foreign from "./foreign.y";
 // pe.y — minimal Windows PE32+ writer for `ycc --target=win`.
 
 // A section, as this writer thinks of one before it is 40 bytes.
@@ -231,6 +232,35 @@ def pe_iat_image(spec: [WImport], rva: long) -> [byte] {
     out
 };
 
+// IMAGE_EXPORT_DIRECTORY. The name pointer table is searched by binary
+// search, so it must be bytewise sorted, not in source or layout order.
+def pe_exports(rva: long) -> [byte] {
+    let ordered: [CExport] = [];
+    for entry in foreign.entries {
+        let pos = len(ordered);
+        ordered += entry;
+        while pos > 0 && ordered[pos-1].name > entry.name {
+            ordered[pos] = ordered[pos-1];
+            pos--
+        }
+        ordered[pos] = entry
+    }
+    let n = len(ordered);
+    let eat = rva + 40;
+    let strings = eat + 10*n;
+    let out: [byte] = [];
+    for field in [0, 0, 0, strings, 1, n, n, eat, eat + 4*n, eat + 8*n] { push_le32(out, field) }
+    for sym in ordered { push_le32(out, PE_TEXT_RVA + sym.offset) }
+    let names: [byte] = [];
+    push_cstr(names, foreign.soname);
+    for sym in ordered {
+        push_le32(out, strings + len(names));
+        push_cstr(names, sym.name)
+    }
+    for i in 0..n { push_le16(out, i) }
+    out + names
+}
+
 def pe_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, pdata: [byte], xdata: [byte], dsecs: [PeSecHdr], ddata: [[byte]], symtab: [byte], imp: [WImport], sealed: bool = false) -> [byte] {
     let codesz = len(code);
     let ro_len = len(rodata);
@@ -241,6 +271,10 @@ def pe_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, pdata
     let dsecs2: [PeSecHdr] = [];
     let ddata2: [[byte]] = [];
     dsecs.foreach((e, di) => { dsecs2 += e; ddata2 += ddata[di]; });
+    if foreign.shared {
+        dsecs2 += pe_sec(".edata", len(pe_exports(0)), 0, 0, PE_CH_R);
+        ddata2 += [[]]
+    }
     let imp_sz = 0;
     if (len(imp) > 0) {
         imp_sz = len(pe_import_bytes(imp, 0, 0));
@@ -253,6 +287,7 @@ def pe_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, pdata
         ddata2 += [pe_le32(PE_TEXT_RVA) + pe_le32(8)];
     }
     let secs = pe_sections(textlen, ro_len + 8, bss_len, pdata, xdata, dsecs2, sealed);
+    if foreign.shared { ddata2[len(dsecs)] = pe_exports(pe_find(secs, ".edata").rva) }
     let pdata2 = pe_fix_pdata(pdata, pe_find(secs, ".xdata").rva);
     if (imp_sz > 0) {
         let idr = pe_find(secs, ".idata").rva;
@@ -422,7 +457,9 @@ def pe_coff(out: [byte], nsec: long, symtab: [byte], symptr: long) -> [byte] {
         out = push_le32(out, 0);
     };
     out = push_le16(out, 240);          // SizeOfOptionalHeader (PE32+)
-    push_le16(out, hard.enabled(hard.PIE) ? PE_CHARS - 1 : PE_CHARS)
+    let flags = hard.enabled(hard.PIE) ? PE_CHARS - 1 : PE_CHARS;
+    if foreign.shared { flags = (flags & ~0x100) | 0x2000 }
+    push_le16(out, flags)
 };
 
 // The PE32+ optional header: the fixed fields, then 16 data directories of
@@ -474,7 +511,9 @@ def pe_optional(out: [byte], secs: [PeSecHdr], size_headers: long, size_image: l
     out = push_le32(out, 16);           // NumberOfRvaAndSizes
     let pd = pe_find(secs, ".pdata");
     let zero8: [byte] = [0, 0, 0, 0, 0, 0, 0, 0];
-    out = push_bytes(out, zero8);       // 0: Export
+    let ed = pe_find(secs, ".edata");
+    push_le32(out, ed.rva);             // 0: Export
+    push_le32(out, ed.vsz);
     let id = pe_find(secs, ".idata");
     if (id.name == ".idata") {
         out = push_le32(out, id.rva);   // 1: Import -- the .idata section.

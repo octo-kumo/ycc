@@ -409,6 +409,14 @@ def fixtures(av: [str]) -> long {
             continue;
         };
         let pr = probe(src);
+        if dir == pdir && base == "ffi" {
+            // The VM stages the entire out/ directory beside the EXEs.
+            let dll = pe_compile(ycc, ["--shared", "--gc=stress"], yc.ROOT + "/test/ffi/library.y", d + "/out/ffi_library.dll");
+            if dll.code != 0 {
+                rows += base.pad_right(34) + " DLL-COMPILE-FAIL " + yt.first_line(dll.out);
+                continue
+            }
+        }
         let r = pe_compile(ycc, pr.flags, src, d + "/out/" + base + ".exe");
         if (r.code != 0) {
             rows += base.pad_right(34) + " PE-COMPILE-FAIL " + yt.first_line(r.out);
@@ -527,7 +535,9 @@ def cycc_win(av: [str]) -> long {
         }
     };
     say("compiling " + files.length as str + " programs with cycc.exe on the Windows machine");
-    let run = vm_run(vm, d, "cycc.ps1", "-Timeout 180");
+    // Some fixtures import the entire native backend. Apply the normal
+    // suite timeout scale to both compiler runs on a busy device lab.
+    let run = vm_run(vm, d, "cycc.ps1", "-Timeout " + (180 * yt.SCALE) as str);
     if (!fs.is_file(d + "/res/DONE")) {
         println("the run on the Windows machine did not finish:\n" + yt.clip(run.out, 1500));
         return 1;
@@ -539,7 +549,7 @@ def cycc_win(av: [str]) -> long {
     foreach (f in files) {
         let lc = yt.raw_cmd([lin, "--gc=auto", f[len(yc.ROOT) + 1:], "-o", t + "/lin"]);
         lc.cwd = yc.ROOT;
-        lc.timeout = 120;
+        lc.timeout = 120 * yt.SCALE;
         let l = yt.run(lc);
         let wcode = yt.num(yt.read(d + "/res/" + n as str + ".exit").trim(), -999);
         let werr = yt.read(d + "/res/" + n as str + ".err").replace("\r\n", "\n");

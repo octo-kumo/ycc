@@ -75,8 +75,8 @@ regions, as a program does (`regional` in native.y `compile_unit`).
 **The runtime assembly is not embedded either.** `src/y/arch/*.s` is cut into
 blocks of IR once (native.y `arch_blocks`: one per column-0 label, a line an IR
 form reproduces exactly as an item, any other line as raw text) and the std pack
-carries the blocks (`arch.linux`, `arch.win`, `arch.wselftest`, `arch.threads`,
-`arch.wthreads`, `arch.math`); a compile decodes only the blocks it keeps. The
+carries the blocks (for example `arch.linux`, `arch.win`, `arch.threads`,
+`arch.wthreads`, `arch.math` and `arch.ffi`); a compile decodes only the blocks it keeps. The
 files are read from disk (`arch_src`) only to build the pack or by a pack-less
 compiler, so the same rebuild rule as for `std/` applies (`ARCH_SRCS`).
 Whole-line `#` comments are dropped before the in-tree assembler sees them;
@@ -87,6 +87,30 @@ variants and tokenized generic templates. Each entry is compressed separately
 so a compile decodes only the units it needs. A copy in an empty
 directory compiles `import fs`/`net`/`args`-style programs with no source
 anywhere. A lone `ycc --std=source` has nothing to compile from and says so.
+
+## Native library images
+
+`--shared` makes the entry file's `cabi` bodies and an ordinary Y initializer
+link roots instead of `_start`. A Y module's `export` list is unrelated.
+The dynamic table contains C adapters, not Y body addresses. For executables,
+the final link looks for reachable loader primitives, typed bindings and
+callback registrations **after** pruning the program. A signature travels in
+the referenced label, so a cached body does not depend on the final ABI.
+Unused imports and plain handle tables do not opt in to dynamic linking.
+
+ELF images use eager GOT relocations and a read-only-after-relocation table.
+Only executables need an interpreter and libc startup. PE uses the existing
+import writer and a sorted export directory for DLLs. Shared images initialize
+on first use; the unload path only releases private mappings. It never runs
+user code under the loader lock.
+
+The host can repeat an export or invoke a callback from another thread.
+One execution at a time owns each Y heap. An outbound call parks its stack
+and region arena, releases that ownership and reacquires it on return.
+The collector visits parked stacks and callback slots as well as active
+roots. Allocating exports (including by-value record arguments), native
+bindings and callbacks require a collector. See the
+[FFI guide](../book/std-ffi.md) for the caller's lifetime obligations.
 
 ## `--gc`, regions and the heap report
 

@@ -73,6 +73,7 @@ const X64_ENCODINGS = [
     "syscall|0|enc_ok(put2(buf, at, 15, 5), [])",
     "ret|0|enc_dispatch_ret(buf, at, mn, ops, lng)",
     "movsd|2|enc_movsd(buf, at, ops[1], ops[0])",
+    "movdqu|2|enc_movsd(buf, at, ops[1], ops[0], true)",
     "jp jpe|1|enc_jcc(buf, at, 138, ops[0], lng)",
     "jnp jpo|1|enc_jcc(buf, at, 139, ops[0], lng)",
     "ja jnbe|1|enc_jcc(buf, at, 135, ops[0], lng)",

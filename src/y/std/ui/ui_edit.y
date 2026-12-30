@@ -11,9 +11,7 @@ export { shape, load, value, changed, key, type_point, paste, aim, aim_lines, se
 
 const MAX = 1048576;
 let BUF: [byte] = [];
-BUF = mem.zeros(MAX + 64);
 let base = 0;
-base = mem.addr(BUF);
 let n = 0;
 let dirty = false;
 
@@ -22,6 +20,8 @@ def load(s: str) -> bool {
     dirty = false;
     n = 0;
     if len(s) > MAX { return false }
+    mem.room(BUF, len(s) + 64);
+    base = mem.addr(BUF);
     for i in 0..len(s) { BUF[i] = s[i] }
     n = len(s);
     true
@@ -43,7 +43,6 @@ def hi(s: Slot) -> long { max(s.caret as long, s.mark as long) }
 
 const ROOM = 524288;
 let U: [byte] = [];
-U = mem.zeros(ROOM);
 let U_at: [long; 128] = [0; 128];
 let U_len: [long; 128] = [0; 128];
 let U_caret: [long; 128] = [0; 128];
@@ -72,6 +71,7 @@ def snapshot(i: long, s: Slot) -> bool {
         made = here;
         return snapshot(i - from, s)
     }
+    mem.room(U, max(64, at + n));
     let to = mem.addr(U) + at;
     for k in 0..n { mem.store8(to + k, BUF[k] as long); }
     U_at[i] = at;
@@ -127,8 +127,12 @@ def erase(s: Slot, from: long, to: long) -> void {
 }
 
 def insert(s: Slot, p: long, k: long, multi: bool) -> void {
-    erase(s, lo(s), hi(s));
-    if n + k > MAX { return; }
+    let from = lo(s);
+    let to = hi(s);
+    if n - (to - from) + k > MAX { return; }
+    erase(s, from, to);
+    mem.room(BUF, n + k);
+    base = mem.addr(BUF);
     let at = s.caret as long;
     let i = n - 1;
     while i >= at { BUF[i + k] = BUF[i]; i--; }

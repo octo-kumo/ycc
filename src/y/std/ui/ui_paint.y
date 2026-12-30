@@ -15,7 +15,7 @@ import ui_mem as mem;
 export { Quad, QUAD, RECT, SHADOW, GLYPH, IMAGE, LINE, ARC, AREA,
     begin, push, count, list_addr, overflow, grow, full,
     soft_size, soft_frame, soft_pixels, soft_forget, damage_count, damage_x0, damage_y0, damage_x1, damage_y1,
-    image_addr, image_dirty, image_clean, image_y0, image_y1, image_find, image_put, image_reset,
+    image_addr, image_dirty, image_clean, image_y0, image_y1, image_used_y1, image_find, image_put, image_reset,
     image_x, image_y, image_w, image_h, IMAGES };
 
 /** One primitive. See the constants below for what each kind reads. */
@@ -83,7 +83,6 @@ def push(kind: long) -> Quad {
 /** The image atlas is IMAGES x IMAGES texels, premultiplied R G B A. */
 const IMAGES = 2048;
 let IMG: [byte] = [];
-IMG = mem.zeros(IMAGES * IMAGES * 4);
 let IK: [long; 512] = [0; 512];
 let IW: [long; 512] = [0; 512];
 let images = 0;
@@ -94,7 +93,8 @@ let iy0 = IMAGES;
 let iy1 = 0;
 let ifull = false;
 
-def image_addr() -> long { ptr_addr(&IMG[0]) }
+def image_addr() -> long { len(IMG) == 0 ? 0 : mem.addr(IMG) }
+def image_used_y1() -> long { iy + ih }
 def image_dirty() -> bool { iy0 < iy1 }
 def image_y0() -> long { iy0 }
 def image_y1() -> long { iy1 }
@@ -121,6 +121,9 @@ def image_reset() -> bool {
     ix = 0;
     iy = 0;
     ih = 0;
+    image_clean();
+    // A different picture can now occupy the very same quad and texels.
+    soft_forget();
     for i in 0..512 { IK[i] = 0 }
     true
 }
@@ -131,11 +134,32 @@ def image_put(key: long, src: long, sw: long, sh: long, w: long, h: long) -> lon
     if w < 1 || h < 1 || sw < 1 || sh < 1 || w > IMAGES || h > IMAGES { return -1 }
     if ix + w > IMAGES { iy += ih; ix = 0; ih = 0; }
     if iy + h > IMAGES || images > 380 { ifull = true; return -1 }
-    let out = ptr_addr(&IMG[0]);
+    if (iy + h) * IMAGES * 4 > len(IMG) {
+        let rows = 16;
+        while rows < iy + h { rows *= 2; }
+        mem.room(IMG, rows * IMAGES * 4);
+    }
+    let out = mem.addr(IMG);
     let sx = (sw << 16) / w;
     let sy = (sh << 16) / h;
     for y in 0..h {
         let q: *byte = ptr_from(out + ((iy + y) * IMAGES + ix) * 4);
+        if sw == w && sh == h {
+            let p: *u32 = ptr_from(src + y * w * 4);
+            let dest: *u32 = ptr_from(ptr_addr(q));
+            for x in 0..w {
+                let c = *p as long;
+                let a = c >>> 24;
+                if a != 255 {
+                    c = (a << 24) | ((((c >> 16) & 255) * a / 255) << 16)
+                        | ((((c >> 8) & 255) * a / 255) << 8) | ((c & 255) * a / 255);
+                };
+                *dest = c as u32;
+                dest += 1;
+                p += 1;
+            }
+            continue
+        }
         let y0 = y * sy;
         let y1 = max(y0 + sy, y0 + 65536);
         if sy < 65536 { y0 = max(0, y0 + sy / 2 - 32768); y1 = y0 + 65536; }
@@ -279,7 +303,7 @@ def cover(d: float) -> long {
 def round_box(x: float, y: float, hw: float, hh: float, r: float) -> float {
     let qx = fabs(x) - hw + r;
     let qy = fabs(y) - hh + r;
-    if qx <= 0.0 { return qy - r }
+    if qx <= 0.0 { return fmax(qx, qy) - r }
     if qy <= 0.0 { return qx - r }
     math.sqrt(qx * qx + qy * qy) - r
 }
@@ -303,6 +327,20 @@ def shade_rect(q: Quad) -> void {
     let bc = q.bc as long;
     let bca = alpha(bc);
     let bcc = rgb(bc);
+    if flat && whole && (q.r0 | q.r1 | q.r2 | q.r3) == 0 {
+        let colour = rgb(c0);
+        let a = alpha(c0);
+        let left = min(x0 + b, x1);
+        let right = max(left, x1 - b);
+        for y in max(y0, gy0)..min(y1, gy1) {
+            if y < y0 + b || y >= y1 - b { span(x0, x1, y, bcc, bca); }
+            else {
+                if b > 0 { span(x0, left, y, bcc, bca); span(right, x1, y, bcc, bca); }
+                if a != 0 { span(left, right, y, colour, a); }
+            }
+        }
+        return;
+    }
     let fb = (bw as float) / 64.0;
     for y in max(y0, gy0)..min(y1, gy1) {
         let py = (y as float) + 0.5 - my;

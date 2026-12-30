@@ -90,6 +90,8 @@ const BUILTIN_RESULTS = [
     "print println eprint eprintln|normtype({ k: K.tvoid })",
     "syscall|normtype({ k: K.tlong })",
     "mmio|normtype({ k: K.tmmio, to: (node.args[0] as Narrow).typ })",
+    "ffi$bind|(node.args[0] as Narrow).typ",
+    "ffi$callback|type_node({ k: K.tlong })",
     "len sizeof offsetof|normtype({ k: K.tlong })",
     "is_some|normtype({ k: K.tbool })",
     "region$ region$auto heap$|normtype({ k: K.tvoid })",

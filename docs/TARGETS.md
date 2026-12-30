@@ -1,8 +1,24 @@
 # Target descriptions and encoder generation
 
 The compiler supports Linux x86-64 (`--target=linux`, the default), Linux
-AArch64 (`--target=linux --arch=aarch64`), Windows x86-64 (`--target=win`) and the
-freestanding x86-64 kernel target (`--target=kernel`).
+AArch64 (`--target=linux --arch=aarch64`), Windows x86-64 (`--target=win`), the
+freestanding x86-64 kernel target (`--target=kernel`), web (`--target=web`)
+and Apple Silicon UI projects (`--target=macos`).
+
+## Native shared libraries
+
+`--shared` writes an ELF shared object on Linux x64 and AArch64, or a DLL on
+Windows x64. `--header=PATH` writes C declarations for the explicit `cabi`
+entry points. No external toolchain or target SDK is needed. See
+[std.ffi](book/std-ffi.md) for declarations, loading, callbacks and lifetime.
+
+The compiler selects SysV AMD64, AAPCS64 or Windows x64 for these boundaries
+only. Normal calls keep the Y ABI. Linux clients that use the dynamic loader
+need the target interpreter (`/lib64/ld-linux-x86-64.so.2` or
+`/lib/ld-linux-aarch64.so.1`) and glibc 2.34+ at **run time**. A pure Y
+shared object does not import libc. Windows uses the kernel32 loader API.
+On Linux x64 the UI and GPU backends reuse the active loader and native
+thread state in these images; a static build retains its own bootstrap.
 
 ## Hosted hardening
 
@@ -127,13 +143,37 @@ machine configured by `.pe-vm.conf`, through `make pe-test`.
 | Files and paths | Host filesystem | Host filesystem | Virtual filesystem, with host-specific mounts | Kernel services and Y-OS filesystem |
 | Processes and threads | Native processes and threads | Native threads and process creation, with a fork runtime | Host-scheduled threads | Kernel scheduler and user-process services in Y-OS |
 | Network | Host sockets | Winsock | Page requests through `web` | Y-OS local IPC |
-| Terminal and GUI | Terminal and X11 or headless GUI | Console and Win32 or headless GUI | Browser console and canvas | Serial console and Y-OS display services |
+| Terminal and GUI | Terminal, Wayland (x86-64 glibc), X11 or headless | Console and Win32 or headless GUI | Browser console and canvas | Serial console and Y-OS display services |
 | Audio | Host audio backend | waveOut | Browser AudioContext or Node WAV sink | Y-OS AC97 |
 
 Linux and Windows expose target I/O status codes through the checked file
 reader. Web uses the host's virtual descriptor status. Kernel applications
 use the kernel services documented in the manual. Tests for each target are
 listed in the contributor guide. [Test suites](../AGENTS.md#tests)
+
+## Apple Silicon UI projects (`--target=macos`)
+
+Generate the project on Linux or Windows. Transfer the output directory to a
+Mac running macOS 12 or newer with the Apple Command Line Tools installed:
+
+```sh
+./ycc --target=macos -o Gallery examples/ui/gallery.y
+# On the Mac:
+make -C Gallery -f ui_macos.mk
+Gallery/app
+```
+
+This is native AArch64 assembly and an AppKit host, not a web view. The final
+Mach-O link uses Apple's SDK. `-o` names a directory (default `a.macos`);
+`--emit=asm` produces just the assembly. `target.os` is `macos`, `target.arch`
+is `aarch64`, and the overlay suffix is `.macos.y`. The host provides a
+single window, keyboard and pointer events, IME, clipboard, accessibility
+elements, displays at backing resolution, Core Text fallback glyphs, Metal
+and a Core Graphics software path. Standard streams, arguments, environment,
+clocks, memory and basic file operations are available. This is not a general
+Unix port: no raw Linux syscalls, thread creation, child processes, network
+or audio host. `run`, `-g`, packing, hardening and obfuscation are unavailable
+for this target. See [the window guide](book/std-ui.md) for renderer selection.
 
 ## Windows (`--target=win`)
 
@@ -175,10 +215,11 @@ argument convention; a user program's own `syscall` is the host OS's numbering,
 NT on a PE). The Windows half of every name is in `src/y/arch/wsys.s` (NT direct
 syscalls), `wproc.s` (fork, spawn, wait, pipe), `wnet.s` (Winsock), `wcon.s`
 (console, waveOut), `wgui.s` (a call into user32/gdi32 and the window procedure,
-below) and `wthreads.s` (the thread runtime). DLL functions beyond the two the
-PE imports (`LoadLibraryA`, `GetProcAddress`) are looked up on first use
+below) and `wthreads.s` (the thread runtime). Native interop also generates
+`y_os_ffi_*` in `src/y/call_bridge.y` and adds its loader imports to the PE.
+Other DLL functions are looked up on first use
 (`y_w_api`, cells of `yw_apis`), so a program that opens no socket never loads
-ws2_32. A PE runs the NT syscall self-test at startup (`arch/wselftest.s`), so a
+ws2_32. A PE executable runs the NT syscall self-test at startup (`arch/wselftest.s`), so a
 drifted `w_sysno` fails loudly instead of calling the wrong Nt function; the
 numbers that move between Windows builds are not pinned
 (`NtQueryFullAttributesFile` is read out of the running ntdll, `y_w_sn_attrs`;
@@ -203,10 +244,21 @@ loopback connect takes about 2 s.
 **Windows and rendering.** `std.ui` lives in `src/y/std/ui/`. Set
 `subsystem = "gui"` under `[package]` in `y.toml` for a Windows application
 without a console. `ui_sys.y` picks the window system and renderer:
-`ui_win32.y` with Direct3D 11 (`ui_d3d.y`), `ui_x11.y` with OpenGL ES (`ui_gles.y`), a page
-with WebGL 2 (`ui_web.y`, `ui_web.js`), or the software renderer in `ui_paint.y`. All GPUs
-run `shader.glsl` (`shader.hlsl` wraps it for Direct3D), and `test/ui/parity.y` holds them
-to the software picture.
+Win32 with Direct3D 11, Wayland or X11 with OpenGL ES 3, AppKit with Metal,
+a page with WebGL 2, or the software renderer in `ui_paint.y`. The shader
+math is shared (`shader.glsl` with HLSL and Metal wrappers); `test/ui/parity.y`
+compares OpenGL ES to software.
+
+On Linux, auto-selection tries a native Wayland connection when
+`WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is set, then X11. The Wayland path
+uses the Wayland video driver in `libSDL2-2.0.so.0` (SDL2 or SDL2-compat).
+It does not require XWayland. `UI_PLATFORM=wayland` or `x11` requires that
+window system. Other ports accept `win32`, `macos` or `web` respectively.
+`UI_PLATFORM=headless` selects an offscreen surface. `UI_BACKEND=soft`
+disables GPU drawing independently, `gpu` accepts software GL drivers, and
+`headless` retains its original meaning. High-contrast outlines and reduced
+motion can be requested on Linux with `UI_HIGH_CONTRAST=1` and
+`UI_REDUCE_MOTION=1`.
 
 A static Linux ELF has no dynamic loader, and GPU drivers are shared libraries. `ui_dl.y`
 maps the system's `ld.so`, describes to it a program in memory that imports `dlopen` and

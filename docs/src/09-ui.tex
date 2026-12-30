@@ -26,8 +26,11 @@ while ui.frame() {
 
 \noindent \ic{ui.frame()} returns \ic{false} once the window is closed. It sleeps
 until there is input, an animation or a timer (\ic{ui.every(ms)}) that is due.
-The same source makes an X11 window, a Windows one and, with \ic{--target=web},
-a page. \ic{ui.window(title, width, height)} may be left out.
+The same source makes a Wayland or X11 window on Linux, a native Win32
+window, an AppKit window on Apple Silicon or a page with \ic{--target=web}.
+\ic{ui.window(title, width, height)} may be left out. For macOS use
+\ic{--target=macos -o Demo}, then \ic{make -C Demo -f ui\_macos.mk} on a Mac
+with the Apple Command Line Tools. Start \ic{Demo/app}.
 
 \begin{description}[style=nextline,leftmargin=5.2em]
 \item[Elements] Every call that shows something returns a \ic{ui.El}, whose
@@ -39,12 +42,18 @@ a page. \ic{ui.window(title, width, height)} may be left out.
   \ic{name = ui.input(name)}, \ic{on = ui.toggle("Wi-Fi", on)}. There are
   \ic{button}, \ic{icon\_button}, \ic{item}, \ic{checkbox}, \ic{toggle},
   \ic{radio}, \ic{slider} (of \ic{long} or \ic{float}), \ic{number},
-  \ic{input}, \ic{textarea}, \ic{select} and \ic{tabs}.
+  \ic{input}, \ic{textarea}, \ic{select}, \ic{tabs}, \ic{chip}, \ic{search}
+  and \ic{autocomplete}. \ic{disclosure} takes a label, a Boolean and a body;
+  \ic{accordion} takes an index, labels and a body for the open index.
+  \ic{breadcrumbs} returns a clicked ancestor or $-1$. \ic{pagination}
+  takes and returns a zero-based page number.
 \item[Layout] Containers take a body: \ic{ui.row(() => \{ ... \}).gap(8)}, and
   likewise \ic{column}, \ic{stack}, \ic{card}, \ic{scroll}, \ic{sidebar},
   \ic{grid(columns, body)}, \ic{tiles(least\_width, body)} and
   \ic{list(count, row\_height, i => ...)}, which describes only the rows in
-  view. \ic{split} is a divider to drag. \ic{spacer()} takes the room that is
+  view. \ic{table(headers, count, cell, selected)} does the same with a fixed
+  header. Its cell function takes row and column indices and returns text.
+  \ic{split} is a divider to drag. \ic{spacer()} takes the room that is
   left. An element's size is \ic{.w}, \ic{.h}, their \ic{min\_} and \ic{max\_}
   forms, \ic{.part\_w} (percent), \ic{.wide}, \ic{.tall} or \ic{.grow}.
 \item[Content] \ic{text}, \ic{title}, \ic{heading}, \ic{label}, \ic{caption},
@@ -58,6 +67,8 @@ a page. \ic{ui.window(title, width, height)} may be left out.
   \ic{ui.close()}; setting \ic{open} there is overwritten by that result.
   \ic{.menu(body)}, \ic{.context\_menu(body)} and \ic{.tip(text)} belong to an
   element, and \ic{ui.toast(text)} shows a message for a while.
+  \ic{ui.alert(text, ui.WARNING)} stays on the page. Use \ic{ui.skeleton()}
+  while loading and \ic{ui.empty\_state(title, detail)} for no results.
 \item[Questions] \ic{.clicked()}, \ic{.double\_clicked()},
   \ic{.right\_clicked()}, \ic{.hovered()}, \ic{.pressed()}, \ic{.focused()} and
   \ic{.submitted()} (Enter in a text field). \ic{ui.key("ctrl+k")} is a
@@ -68,6 +79,18 @@ a page. \ic{ui.window(title, width, height)} may be left out.
   gives a component a \ic{ui.Cell} of its own (\ic{get}, \ic{set}, \ic{on},
   \ic{flip}), and \ic{ui.smooth(value)} follows a value gently. Give containers
   in a loop a \ic{key:}, so that this follows the item rather than its position.
+\item[Pages] \ic{let app = new ui.App()} retains names and values across
+  pages. Register views with \ic{app.page(name, body)}, then \ic{app.run()}
+  or call \ic{app.view()} in a shared frame loop. Use \ic{app.navigate(name)}
+  and \ic{app.back()}. A named control such as \ic{app.input("draft", "Name")}
+  remembers edits. Read text with \ic{app.value("draft")} and numbers with
+  \ic{app.get(name)}. Use \ic{set\_text}, \ic{set}, \ic{reset(name)} or
+  \ic{clear()} to change the stored values.
+\item[Accessibility] Give icon buttons, pictures and unlabeled controls a name
+  with \ic{.accessible("Add task")}. Tab moves focus, arrows navigate tabs
+  and menus, and dialogs restore focus on close. \ic{ui.high\_contrast()}
+  strengthens outlines and \ic{ui.reduce\_motion()} stops built-in animation.
+  Consult \ic{ui.reduced\_motion()} for custom animation.
 \item[Theme] \ic{ui.dark(on)}, \ic{ui.accent(0xff6366f1)}, or assign to a field of
   \ic{ui.theme}. Colours are \ic{0xAARRGGBB} (\ic{std.color}).
 \item[Tests] \ic{ui.headless(w, h)} is a window that is only memory, on a clock
@@ -78,20 +101,21 @@ a page. \ic{ui.window(title, width, height)} may be left out.
   \ic{ui.screenshot(path)} writes a PNG.
 \end{description}
 
-\noindent OpenGL ES 3, Direct3D 11 or WebGL 2 draws the window. Without a real
+\noindent OpenGL ES 3, Direct3D 11, Metal or WebGL 2 draws the window. Without a real
 GPU a software renderer draws the same picture and repaints only what changed.
 \ic{ui.backend()} says which it is; \ic{UI\_BACKEND=soft}, \ic{gpu} or
 \ic{headless} chooses, \ic{UI\_SCALE=1.5} sets the size, and
 \ic{UI\_SHOT=file.png} saves a picture and exits. In a page, \ic{?ui=soft}
-avoids WebGL.
+avoids WebGL. \ic{ui.frame\_rate(fps)} limits animation; zero restores the
+default. On Linux \ic{UI\_PLATFORM=wayland} or \ic{x11} overrides auto-selection.
 
-No collector is needed by the module itself. A program that also proves
-its own allocations (Section~\ref{sec:regions}) builds with \ic{--gc=never}. A list
-of records with strings in them, as above, is one the proof does not cover, so
-that program has a collector.
+The immediate controls work with \ic{--gc=never} if the program's own
+allocations can be proved (Section~\ref{sec:regions}). Retained pages and
+records containing strings can need a collector.
 
-The limits: on Linux the GPU needs x86-64 and glibc, and the window an X server
-(XWayland is one). There are no input methods, right-to-left text or joined
-scripts, and nothing is exposed to screen readers. The fonts in the module cover
-Latin, Greek and Cyrillic; other characters come from a few common system fonts,
-or from the browser. A program contains the fonts and is about 0.5\,MB.
+On Linux the GPU and native Wayland path need x86-64 and glibc, and Wayland
+also needs SDL2 with its Wayland driver. X11 works without SDL2.
+The browser and AppKit expose controls to screen readers; Linux and Windows
+do not yet have a native accessibility tree. The built-in fonts cover Latin,
+Greek and Cyrillic with system fallback. Right-to-left and joined scripts
+are not shaped.

@@ -1513,7 +1513,7 @@ def rn_func(node: Func, st: RnSt) -> RnRes {
     if (un != "") { body += rn_unknown_err(un, node.line, node.col); };
     for d in defs { if d.k == K.err { body += d } }
     body += b.stmts;
-    { st: st, node: { eid: 0, k: K.func, params: params, ptypes: rn_types(st, node.ptypes), ret: rn_type(st, node.ret), body: { eid: 0, k: K.block, stmts: body, line: node.line, col: node.col }, line: node.line, col: node.col, defs: [], label: "", ppos: node.ppos, arrow: node.arrow, eff: node.eff } }
+    { st: st, node: { eid: 0, k: K.func, params: params, ptypes: rn_types(st, node.ptypes), ret: rn_type(st, node.ret), body: { eid: 0, k: K.block, stmts: body, line: node.line, col: node.col }, line: node.line, col: node.col, defs: [], label: node.label, ppos: node.ppos, arrow: node.arrow, eff: node.eff } }
 };
 
 def rename_program(ast: Block) -> Block {

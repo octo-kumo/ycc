@@ -33,10 +33,10 @@ def (m: Metric) view() {
 }
 
 let metrics: [Metric] = [
-    { name: "Revenue", icon: "wallet", unit: "$", now: 48210.0, trend: [41000.0, 42500.0, 41800.0, 44000.0, 45200.0, 44700.0, 46100.0, 47900.0, 47200.0, 48210.0], color: 0x6366f1 },
-    { name: "Visitors", icon: "users", unit: "k", now: 12.8, trend: [13.9, 13.2, 13.5, 12.9, 13.1, 12.4, 12.7, 12.3, 12.6, 12.8], color: 0x0ea5e9 },
-    { name: "Conversion", icon: "target", unit: "%", now: 3.6, trend: [2.9, 3.0, 2.8, 3.1, 3.3, 3.2, 3.4, 3.5, 3.4, 3.6], color: 0x10b981 },
-    { name: "Response", icon: "timer", unit: "ms", now: 142.0, trend: [188.0, 180.0, 184.0, 171.0, 166.0, 169.0, 158.0, 150.0, 147.0, 142.0], color: 0xf59e0b },
+    { name: "Revenue", icon: "wallet", unit: "$", now: 48210.0, trend: [41000.0, 42500.0, 41800.0, 44000.0, 45200.0, 44700.0, 46100.0, 47900.0, 47200.0, 48210.0], color: 0xff6366f1 },
+    { name: "Visitors", icon: "users", unit: "k", now: 12.8, trend: [13.9, 13.2, 13.5, 12.9, 13.1, 12.4, 12.7, 12.3, 12.6, 12.8], color: 0xff0ea5e9 },
+    { name: "Conversion", icon: "target", unit: "%", now: 3.6, trend: [2.9, 3.0, 2.8, 3.1, 3.3, 3.2, 3.4, 3.5, 3.4, 3.6], color: 0xff10b981 },
+    { name: "Response", icon: "timer", unit: "ms", now: 142.0, trend: [188.0, 180.0, 184.0, 171.0, 166.0, 169.0, 158.0, 150.0, 147.0, 142.0], color: 0xfff59e0b },
 ];
 
 type Order = { who: str, what: str, total: long, state: long };
@@ -82,7 +82,7 @@ def noise() -> float {
 def nav() {
     ui.sidebar(() => {
         ui.row(() => {
-            ui.icon("activity", 18).color(0xffffff).pad(6).round(9).gradient(0x818cf8, 0x6366f1)
+            ui.icon("activity", 18).color(0xffffffff).pad(6).round(9).gradient(0xff818cf8, 0xff6366f1)
             ui.text("Pulse").size(16).bold()
         }).pad_each(4, 2, 0, 12).gap(10)
         for i in 0..len(PAGES) {
@@ -144,7 +144,7 @@ def go(name: str, icon: str, to: long) {
 }
 
 ui.window("Pulse", 1180, 780, pad: 0);
-ui.accent(0x6366f1);
+ui.accent(0xff6366f1);
 while ui.frame() {
     ui.dark(night)
     ui.row(() => {
