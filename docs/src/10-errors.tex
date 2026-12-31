@@ -11,10 +11,43 @@ diagnostic on standard error. The codes identify diagnostic classes.
 \ic{Y200} a lint warning. The language server uses these codes for the
 diagnostics it shares with the compiler.
 
+\paragraph{Assertions.}
+Write \ic{assert n > 0} or \ic{assert n > 0, "positive count required"}.
+The condition starts on the same line and works as in \ic{if}. Only a false
+condition evaluates the optional message. Failure prints the assertion site,
+expression and message to standard error and exits with status 1, without
+unwinding deferred calls. Assertions remain active in optimized builds.
+Leave a space before a grouped condition: \ic{assert (a || b) \&\& c}.
+A tight \ic{assert(x)} remains an ordinary function call.
+
+\paragraph{Test scopes.}
+Write \ic{test \{ assert true \}} or \ic{test example \{ assert true \}}
+at module level or directly in another test. Ordinary builds omit these
+scopes, including their imports. Run \ic{ycc test} instead. Files under
+\ic{test/} have an implicit outer scope, except for the reserved
+\ic{support/} and \ic{fixtures/} subtrees. Inline tests see private
+declarations but do not run application entry statements.
+
+The runner executes a parent once, entering children in declaration order
+with shared mutable state. Failed assertions unwind helpers and deferred
+cleanup up to the current scope. The parent resumes at the next statement;
+unreached children of the failed scope are blocked. Use \ic{--list} to
+discover without setup, \ic{--filter TEXT} to select a subtree together
+with its ancestors, \ic{--json} for machine-readable results, and
+\ic{--coverage} for project coverage.
+
 \subsection{Compile time}
 
 Static checking is fatal: a rejected program compiles to nothing.
-Diagnostics go to standard error. The first line has the form
+Diagnostics go to standard error. On a terminal the default compact frame
+shows a clickable \ic{path:line:column}, source and caret message.
+\ic{-c} (\ic{--diagnostics=context}) adds surrounding lines and
+\ic{-r} (\ic{--diagnostics=rich}) adds help. Use \ic{--color=never}
+to disable coloring or \ic{NO\_COLOR} to suppress colors and hyperlinks.
+Personal \ic{[diagnostics]} options are \ic{format}, \ic{color},
+\ic{highlight}, \ic{group}, \ic{links} and \ic{editor}. Use
+\ic{editor = "vscode"} for VS Code links.
+When redirected, or with \ic{--diagnostics=short}, the first line has the form
 
 \begin{center}
 \ic{line:col: error: message}
@@ -305,6 +338,8 @@ TextMate grammar.
 Install \ic{y-lang.vsix} from the matching release and put \ic{ycc} on the
 extension host's search path, or configure \ic{y.lsp.serverPath}.
 
+With no path \ic{ycc fmt} formats the project rooted in the current directory,
+skipping build, vendor and declared dependency directories.
 \ic{ycc fmt FILE} formats a file in place. A directory argument formats its
 Y files recursively. Use \ic{ycc fmt --check DIR} to list changed paths and
 return a nonzero status when the tree needs formatting. \ic{ycc fmt -} reads

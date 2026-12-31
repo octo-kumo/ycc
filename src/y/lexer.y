@@ -439,7 +439,8 @@ def fstr_walk(src: str, q: long) -> { end: long, err: str, at: long, fields: [lo
 };
 
 // The position (line, col) moves to over src[a:b].
-def fstr_adv(src: str, a: long, b: long, line: long, col: long) -> { line: long, col: long } {
+type TokenPosition = { line: long, col: long };
+def fstr_adv(src: str, a: long, b: long, line: long, col: long) -> TokenPosition {
     let ln = line;
     let cl = col;
     for i in a..b {
@@ -1177,6 +1178,6 @@ def tokenize_go(src: str, lsp: bool) -> [Tok] {
     toks
 };
 
-export { lex_reserved, lex_contextual, lex_promise, tokenize, tokenize_lsp, fstr_walk, quote_walk, lit_end, Cursor, Tok,
+export { lex_reserved, lex_contextual, lex_promise, tokenize, tokenize_lsp, fstr_walk, quote_walk, lit_end, Cursor, Tok, TokenPosition,
     is_blank_byte, is_ident_continue, lex_int_value, int_lit_class, radix_of,
     EscapeNote, escapes_from };

@@ -27,9 +27,20 @@ import env;
 import io;
 import editor from "./lsp/server.y";
 import formatter from "./format.y";
+import cfg from "./config.y";
+import config_ui from "./config_ui.y";
+import stats from "./build_stats.y";
+import scopes from "./test_scopes.y";
+import runner from "./test_runner.y";
+import cov from "./test_coverage.y";
+import tui;
 
 // ── argument parsing ─────────────────────────────────────────────────────
 
+let test_events_path = "";
+let test_selection = "";
+let implicit_test_file = false;
+let test_inventory_path = "";
 let obf_report_flag = false;
 let obf_key_file_path = "";
 let obf_key_fd_flag = -1;
@@ -133,12 +144,15 @@ def pick_warnings(mode: str) -> WarnSel {
 
 def usage() -> void {
     print("Usage: ycc [OPTIONS] FILE\n");
-    print("       ycc run [OPTIONS] FILE [-- ARG...]\n");
+    print("       ycc init [-i] [DIR]   create a hello world project\n");
+    print("       ycc config [-u|-p] [list|get KEY|set KEY VALUE|reset KEY]\n");
+    print("       ycc run [OPTIONS] [FILE] [-- ARG...]\n");
+    print("       ycc test [--list] [--filter TEXT] [--coverage] [--json] [FILE|DIR...]\n");
     print("       ycc build [OPTIONS] [DIR]\n");
     print("       ycc vendor [DIR]\n");
     print("       ycc clean [DIR]     clear project build caches\n");
     print("       ycc cache stats|prune   inspect or clear standalone images\n");
-    print("       ycc fmt [--check] FILE|DIR...   (use - for stdin)\n");
+    print("       ycc fmt [--check] [FILE|DIR...]   (use - for stdin)\n");
     print("       ycc lsp [--stdio] [--root DIR] [-W] [--std=source]\n");
     print("       ycc upgrade [--check] [--tag=TAG] [--force]\n");
     print("\n");
@@ -161,7 +175,12 @@ def usage() -> void {
     print("      --dump=STAGE         print a compiler stage: tokens, ast, renamed,\n");
     print("                           types, owned, lifetime, ir or ir-opt\n");
     print("  -W, --warnings=LEVEL     none, default, extra, heap, all or fix\n");
-    print("      ycc check FILE       check types, lifetimes and warnings without an executable\n");
+    print("      ycc check [FILE|DIR] check a project or file without an executable\n");
+    print("  -c, -r                   --diagnostics=context or rich (TTY default: compact)\n");
+    print("      --color=MODE         auto, always or never\n");
+    print("  -s, --stats=MODE         build sizes: summary, breakdown (-s), full or none\n");
+    print("  -q, --quiet              suppress success output\n");
+    print("  -v, --verbose            show build progress\n");
     print("      --diagnostics=json   emit source diagnostics as JSON lines on stderr\n");
     print("      --no-meta            reject compile-time generators\n");
     print("      --harden[=SPEC]      standard, strict, none or comma-separated features (prefix - to remove)\n");
@@ -219,7 +238,7 @@ type CliArgs = { out: str, files: [str], asm_only: bool, timing: bool, debug: bo
 def cli_value_option(a: str) -> bool {
     a in ["--output", "--optimize", "--emit", "--dump", "--warnings", "--target",
         "--arch", "--gc", "--std", "--one", "--define", "--undef", "--std-pack",
-        "--ob-seed", "--ob-key", "--ob-key-fd", "--web", "--header"]
+        "--ob-seed", "--ob-key", "--ob-key-fd", "--web", "--header", "--color", "--stats", "--diagnostics"]
 };
 
 // A -D name: [A-Za-z_][A-Za-z0-9_]*. The name is only a key in YCC.defines,
@@ -267,6 +286,43 @@ let allow_raw_flag = true;
 let cli_harden = "";
 let cli_shared = false;
 let cli_header = "";
+let cli_quiet = false;
+let cli_verbose = false;
+let cli_stats = "";
+let cli_diagnostics = "";
+let cli_color = "";
+let cli_terminal = false;
+let project_check = false;
+
+def presentation_flag(a: str) -> bool {
+    if a == "--quiet" { cli_quiet = true }
+    else if a == "--verbose" { cli_verbose = true }
+    else if a.starts_with("--color=") {
+        cli_color = a[8:];
+        if !(cli_color in ["auto", "always", "never"]) { eprintln("ycc: --color wants auto, always or never"); exit(1) }
+    } else if a.starts_with("--diagnostics=") {
+        cli_diagnostics = a[14:];
+        if !(cli_diagnostics in ["compact", "context", "rich", "auto", "short"]) {
+            eprintln("ycc: --diagnostics wants compact, context, rich, auto, short or json"); exit(1)
+        }
+    } else if a.starts_with("--stats=") {
+        cli_stats = a[8:];
+        if !(cli_stats in ["none", "summary", "breakdown", "full"]) {
+            eprintln("ycc: --stats wants summary, breakdown, full or none"); exit(1)
+        }
+    } else if len(a) > 1 && a[0] == '-' && a[1] != '-' {
+        for i in 1..len(a) {
+            let ch = a[i];
+            if ch == 'c' { cli_diagnostics = "context" }
+            else if ch == 'r' { cli_diagnostics = "rich" }
+            else if ch == 's' { cli_stats = "breakdown" }
+            else if ch == 'q' { cli_quiet = true }
+            else if ch == 'v' { cli_verbose = true }
+            else { return false }
+        }
+    } else { return false }
+    true
+}
 
 def pick_hardening(manifest: str) -> void {
     let spec = len(cli_harden) > 0 ? cli_harden : manifest;
@@ -313,6 +369,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
     let defines: [Define] = [];
     let target_set = false;
     let arch_set = false;
+    let warning_set = false;
     let i = 1;  // skip argv[0]
     let n = len(argv);
     while (i < n) {
@@ -329,6 +386,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             i++;
             a += "=" + argv[i];
         };
+        if a.starts_with("-W") || a.starts_with("--warnings=") { warning_set = true }
         if (a.starts_with("--output=")) {
             out = a[9:];
             if (out == "") { eprint("ycc: --output needs a path\n"); exit(1); };
@@ -465,10 +523,19 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
                 allow_raw_flag = false;
                 nativelib.set_allow_raw(false);
             };
-        } else if (project && a == "--locked") {
+        } else if ((project || project_check || run) && a == "--locked") {
             package_locked = true;
-        } else if (project && a == "--offline") {
+        } else if ((project || project_check || run) && a == "--offline") {
             package_offline = true;
+        } else if a.starts_with("--test-worker=") {
+            test_events_path = a[14:];
+            use_cache = false
+        } else if a.starts_with("--test-filter=") {
+            test_selection = a[14:]
+        } else if a == "--test-implicit" {
+            implicit_test_file = true
+        } else if a.starts_with("--test-coverage=") {
+            test_inventory_path = a[16:]
         } else if (a == "--no-cache") {
             use_cache = false;
         } else if (a == "--build-plan") {
@@ -562,14 +629,38 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             if (!project) { eprint("ycc: --one is only for ycc build\n"); exit(1); };
             one = a[6:];
             if (len(one) == 0) { eprint("ycc: --one needs a package name\n"); exit(1); };
-        } else if (a[0:1] == "-") {
-            eprint("ycc: unknown flag '" + a + "' (see ycc -h)\n");
-            exit(1);
+        } else if a.starts_with("-") {
+            if !presentation_flag(a) { eprintln("ycc: unknown flag '", a, "' (see ycc -h)"); exit(1) }
         } else {
             files += a;
         };
         i++;
     };
+    if !diagnostic_json {
+        if cli_terminal || cli_diagnostics != "" || cli_color != "" {
+            let prefs = cfg.preferences();
+            diagnostic_configure(prefs);
+            if cli_terminal && !cli_stats { cli_stats = prefs["output.stats"] ?? "summary" }
+        }
+        if cli_diagnostics != "" { diagnostic_set_mode(cli_diagnostics) }
+        if cli_color != "" { diagnostic_set_color(cli_color) }
+    }
+    let dir = len(files) == 0 ? "." : files[0];
+    if (project || ((project_check || run) && len(files) <= 1 && fs.is_dir(dir))) &&
+        fs.is_file(pkg.pk_join(dir, "y.toml")) {
+        let defaults = pkg.pk_manifest(dir).build;
+        let target = defaults["target"] ?? "host";
+        if !target_set && target != "host" { parse_target(target) }
+        let arch = defaults["arch"] ?? "auto";
+        if !target_set && !arch_set && arch != "auto" { parse_arch(arch); arch_set = true }
+        if selected_goal == "" { pick_optimize(defaults["optimize"] ?? "speed", "") }
+        if !project_check && (defaults["debug"] ?? "") == "true" { debug = true }
+        if !warning_set {
+            let ws = pick_warnings(defaults["warnings"] ?? "default");
+            nowarn = ws.nowarn;
+            wlevel = ws.wlevel
+        }
+    }
     asm_only = emit == "asm";
     dump = emit == "source";
     if (fix) { nowarn = false; if (wlevel < 2) { wlevel = 2; }; };
@@ -1018,6 +1109,8 @@ def print_counter(name: str, v: long) -> void {
 
 def print_native_errors(all: [Diag], origin: Origin, bare: bool) -> void {
     let seen = parser.nameix_new(64);
+    let render = diagnostic_enabled();
+    if render { diagnostic_begin() }
     all.foreach((e) => {
         let at = nativelib.origin_at(origin, e.line, bare) + ":" + e.col as str;
         if (parser.nameix_get(seen, at) < 0) {
@@ -1025,9 +1118,13 @@ def print_native_errors(all: [Diag], origin: Origin, bare: bool) -> void {
             if (diagnostic_json) {
                 let pos = origin_position(origin, e.line);
                 diagnostic_json_line(e.code, "error", e.msg, pos.file, pos.line, e.col);
+            } else if render {
+                let pos = origin_position(origin, e.line);
+                diagnostic_add(e.code, "error", e.msg, pos.file, pos.line, e.col, nativelib.origin_at(origin, e.line, bare))
             } else { eprint(at + ": error: " + e.msg + "\n"); }
         }
     });
+    if render { diagnostic_flush() }
 };
 
 def warning_text(warnings: [Diag], origin: Origin, bare: bool) -> str {
@@ -1048,7 +1145,14 @@ def print_native_warnings(warnings: [Diag], origin: Origin, bare: bool) -> void 
         };
         return;
     };
-    eprint(warning_text(warnings, origin, bare));
+    if !len(warnings) { return }
+    if !diagnostic_enabled() { eprint(warning_text(warnings, origin, bare)); return }
+    diagnostic_begin();
+    for w in warnings {
+        let pos = origin_position(origin, w.line);
+        diagnostic_add(w.code, "warning", w.msg, pos.file, pos.line, w.col, nativelib.origin_at(origin, w.line, bare))
+    }
+    diagnostic_flush()
 };
 
 // ── ycc build / ycc vendor (see pkg.y) ───────────────────────────────────
@@ -1156,8 +1260,8 @@ def build_args(cl: [str]) -> { dir: str, debug: bool, nowarn: bool, wlevel: long
 def build_resolve(path: str, pkgs: [str], roots: [str], slot: str, cid: str, name: str) -> Resolved {
     let src = (match (fs.read_text(path)) { { value: v } => some(v), { error: _ } => none });
     if (src == none) {
-        eprint("error: cannot read file '" + path + "'\n");
-        exit(1);
+        let msg = "cannot read file '" + path + "'";
+        diagnostic_fatal("Y106", msg, "error: " + msg, path)
     }
     // A meta pass per unit: a block in package A cannot see package B, so each
     // unit gets its own generator.
@@ -1319,12 +1423,12 @@ def entry_fingerprint(cid: str, nr: Resolved, ds: Defs, debug: bool, wlevel: lon
     pkg.pk_hash_text(h)
 };
 
-def cached_image(path: str, key: str, nr: Resolved, nowarn: bool, bare: bool, name: str) -> [byte] {
+def cached_image(path: str, key: str, nr: Resolved, nowarn: bool, bare: bool, name: str) -> { image: [byte], stats: str } {
     let text = match fs.read_text(path) { { value: v } => v, { error: _ } => "" };
     let hit = nativelib.image_unobj(text, key);
     if package_plan { eprint("plan " + name + " image " + (len(hit.image) > 0 ? "hit " : "miss ") + key + "\n") }
     if !nowarn && len(hit.warnings) > 0 { print_native_warnings(hit.warnings, nr.origin, bare) }
-    hit.image
+    { image: hit.image, stats: hit.stats }
 };
 
 def write_executable(path: str, image: [byte], cached: bool = false) -> void {
@@ -1414,8 +1518,10 @@ def build_child_flags(debug: bool, nowarn: bool, wlevel: long, defines: [Define]
     if (package_offline) { out += " --offline"; };
     if (!allow_raw_flag) { out += " --no-raw"; }
     else if (!allow_meta_flag) { out += " --no-meta"; };
-    if (res_target != "linux") { out += " --target=" + res_target; };
-    if (res_target == "linux" && res_arch != hostos.arch()) { out += " --arch=" + res_arch; };
+    out += " --target=" + res_target;
+    if res_target == "linux" { out += " --arch=" + res_arch }
+    if cli_diagnostics != "" { out += " --diagnostics=" + cli_diagnostics }
+    if cli_color != "" { out += " --color=" + cli_color }
     // A child re-reads the manifest; the command line's --web (a stack
     // included) must travel with it.
     if (target_is_web()) {
@@ -1425,7 +1531,7 @@ def build_child_flags(debug: bool, nowarn: bool, wlevel: long, defines: [Define]
     };
     if (debug) { out += " -g"; };
     if (nowarn) { out += " --warnings=none"; }
-    else if (wlevel > 0) { out = out + " --warnings=" + (if (wlevel == 1) { "extra" } else if (wlevel == 3) { "heap" } else { "all" }); };
+    else { out += " --warnings=" + (wlevel == 0 ? "default" : wlevel == 1 ? "extra" : wlevel == 3 ? "heap" : "all") }
     // The child re-reads the manifest's [defines]; forwarding the command
     // line in its own order makes its precedence the same as this run's.
     defines.foreach((d) => {
@@ -1551,7 +1657,7 @@ def build_dispatch_level(dir: str, pkgs: [PkNode], odir: str, lo: long, hi: long
                 let cmd = "";
                 for c in 0..take {
                     let nm = wave[w + c];
-                    eprint("compiling " + nm + "\n");
+                    if show_progress() { eprint("compiling " + nm + "\n") }
                     // quote the two paths, not the whole command: the flags and
                     // the directory are already quoted
                     cmd = cmd + build_q(exe) + " build --one " + build_q(nm) + flags + dirarg + " & ";
@@ -1564,8 +1670,35 @@ def build_dispatch_level(dir: str, pkgs: [PkNode], odir: str, lo: long, hi: long
     };
     n
 };
-def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bool, defines: [Define]) -> void {
-    let g = pkg.pk_load(dir, package_locked, package_offline);
+def report_build(name: str, out: str, dir: str, started: long, total: long, encoded: str, fresh: bool,
+        sources: [Resolved], entry: long, reach: [bool], hits: [bool]) -> void {
+    if cli_quiet { return }
+    // Redirected builds keep the stable progress log unless explicitly asked.
+    if cli_stats == "" { eprintln("built ", out); return }
+    let files: [str] = [];
+    let compiled = fresh ? 0 : 1;
+    let cached = fresh ? 1 : 0;
+    if cli_stats == "breakdown" || cli_stats == "full" {
+        files += sources[entry].origin.files;
+        for i in 0..len(reach) {
+            if !reach[i] { continue }
+            files += sources[i].origin.files;
+            if hits[i] { cached++ } else { compiled++ }
+        }
+    }
+    let counts = stats.bs_source_counts(files);
+    let s = stats.bs_decode(encoded, total);
+    eprint(stats.bs_render(name, out, s, cli_stats, fresh, (clock_us() - started) / 1000,
+        counts.files, counts.lines, compiled, cached, dir, dr_color_on(), dr_links_on(), DR_EDITOR))
+}
+
+def show_progress() -> bool {
+    !cli_quiet && !project_check && (cli_verbose || (!cli_terminal && cli_stats == ""))
+}
+
+def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bool, defines: [Define], run: bool, prog: [str]) -> void {
+    let started = clock_us();
+    let g = pkg.pk_load(dir, package_locked, package_offline, project_check);
     manifest_gc(g.gc);
     pick_hardening(g.harden);
     heap { web_cfg = pkg.pk_web_merge(g.web, web_kv_list); };
@@ -1603,15 +1736,25 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     if (res_subsystem == 0 && g.subsystem == "gui") { res_subsystem = 2; }
     let bins = g.bins;
     let pkgs = g.pkgs;
+    if run {
+        if res_target != hostos.os_name() || res_arch != hostos.arch() {
+            eprintln("ycc: project run requires a host executable"); exit(1)
+        }
+        if len(bins) != 1 { bins = bins.filter(b => b.name == g.name) }
+        if len(bins) != 1 { eprintln("ycc: run needs a single binary or one named ", g.name); exit(1) }
+    }
     if (len(bins) == 0 && len(g.lib) == 0) {
-        eprint("error: " + pkg.pk_join(dir, "y.toml") + " has no [bin] and no lib: nothing to build\n");
-        exit(1);
+        let file = pkg.pk_join(dir, "y.toml");
+        let msg = "has no [bin] and no lib: nothing to build";
+        diagnostic_fatal("Y106", msg, "error: " + file + " " + msg, file, 1, 1)
     }
     let bdir = build_dir(dir);
     let odir = bdir + "/obj";
-    pkg.pk_mkdir(pkg.pk_join(dir, "build"));
-    pkg.pk_mkdir(bdir);
-    if use_cache { pkg.pk_mkdir(odir) }
+    if !project_check {
+        pkg.pk_mkdir(pkg.pk_join(dir, "build"));
+        pkg.pk_mkdir(bdir);
+        if use_cache { pkg.pk_mkdir(odir) }
+    }
     let pack = std_src ? "" : self_pack();
     let cid = use_cache || package_plan ? pkg.pk_self_id() : "";
     let reuse = cache_eligible(pack);
@@ -1652,6 +1795,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
     };
     let units: [Unit] = [];
     let object_keys: [str] = [];
+    let hits: [bool] = [];
     k = 0;
     while (k < len(pkgs)) {
         // A level: the longest run of packages from k that depend only on what
@@ -1672,7 +1816,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         };
         let existing: [bool] = [];
         let wave_start = k;
-        if (package_plan) {
+        if package_plan || (use_cache && (cli_stats == "breakdown" || cli_stats == "full")) {
             for i in k..hi { existing += fs.exists(odir + "/" + pkgs[i].name + ".yo"); };
         };
         build_dispatch_level(dir, pkgs, odir, k, hi, debug, nowarn, wlevel, std_src, defines);
@@ -1704,11 +1848,15 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                     else if (ot == none) { "miss (no object)" } else { "miss (incompatible or invalid object)" };
                 eprint("plan " + p.name + " cache " + decision + " " + key + "\n");
             };
+            hits += hit && (!len(existing) || existing[k - wave_start]);
             if !hit {
-                eprint("compiling " + p.name + "\n");
+                if show_progress() { eprint("compiling " + p.name + "\n") }
                 let build: FnBuild? = none;
                 if reuse { build = some({ slot: odir + "/" + p.name, cid, name: p.name, plan: package_plan }) }
-                let r = nativelib.compile_package(nativelib.parse_resolved(lexer.tokenize(nr.src), nr), nr, p.name, base, wlevel, inputs.std, inputs.deps, build);
+                let ast = nativelib.parse_resolved(lexer.tokenize(nr.src), nr);
+                let r = if project_check {
+                    nativelib.check_package(ast, nr, p.name, base, wlevel, inputs.std, inputs.deps)
+                } else { nativelib.compile_package(ast, nr, p.name, base, wlevel, inputs.std, inputs.deps, build) };
                 if (!r.ok) {
                     print_native_errors(r.errors, nr.origin, false);
                     exit(1);
@@ -1758,6 +1906,14 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             if (pkg.pk_has(lstd, su1.name)) { bstd += su1; }
             k++;
         };
+        if project_check {
+            let ast = nativelib.parse_resolved(lexer.tokenize(nr.src), nr);
+            let checked = nativelib.emit_program(ast, nr, false, wlevel, bstd, linked, true, false, none);
+            if !checked.ok { print_native_errors(checked.errors, nr.origin, false); exit(1) }
+            if !nowarn { print_native_warnings(checked.warnings, nr.origin, false) }
+            b++;
+            continue
+        }
         let outp = bdir + "/" + bn.name;
         if target_is_windows() { outp += ".exe" }
         let slot = odir + "/" + bn.name;
@@ -1768,14 +1924,16 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             let fingerprint = entry_fingerprint(cid, nr, ds, debug, wlevel, pack, linked, lstd);
             // A private body change can reuse the entry IR but must relink.
             image_key = fingerprint + ":" + join(linked_keys, ",");
-            let image = cached_image(slot + ".yi", image_key, nr, nowarn, false, bn.name);
+            let cached = cached_image(slot + ".yi", image_key, nr, nowarn, false, bn.name);
+            let image = cached.image;
             if len(image) > 0 {
                 if package_plan {
                     let deferred = bstd.all(u => u.pending != none) && linked.all(u => u.pending != none);
                     eprintln("plan ", bn.name, " materialize ", deferred ? "skipped" : "already loaded")
                 }
                 write_executable(outp, image, true);
-                eprint("built " + outp + "\n");
+                if run { run_native(outp, image, prog) }
+                report_build(bn.name, outp, dir, started, len(image), cached.stats, true, nrs, len(pkgs) + b, reach, hits);
                 b++;
                 continue;
             }
@@ -1791,7 +1949,10 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         let build: FnBuild? = none;
         if image_key != "" { build = some({ slot: slot + ".yi", cid, name: bn.name, plan: package_plan }) }
         let publish: [str] = [];
-        let r = nativelib.project_entry(nr, debug, wlevel, bstd, linked, entry_key, saved, publish, build);
+        // Preserve zero-byte source markers through relaxation for ELF size
+        // attribution. The assembler still writes debug sections only for -g.
+        let locations = debug || (res_target == "linux" && obf.mode() == "off");
+        let r = nativelib.project_entry(nr, locations, wlevel, bstd, linked, entry_key, saved, publish, build);
         if entry_key != "" && package_plan {
             eprint("plan " + bn.name + " entry " + (len(publish) == 0 && r.ok ? "hit" : "miss") + "\n");
         }
@@ -1805,19 +1966,21 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
         print_obf_report();
         if target_is_macos() {
             write_macos_project(outp, r.asm);
-            eprint("built " + outp + "\n");
+            if !cli_quiet { eprintln("built ", outp) }
             b++;
             continue;
         }
+        nasm.asm_collect_stats(locations);
         let ab = assemble_for_target(r.asm, debug, r.seal);
         if (!ab.ok) {
             eprint("error: assemble: " + ab.error + "\n");
             exit(1);
         }
         write_obf_map();
+        let encoded = target_is_web() ? "" : nasm.asm_size_stats();
         if image_key != "" {
             if len(publish) > 0 { pkg.pk_publish(slot + ".ye", publish[0]); }
-            pkg.pk_publish(slot + ".yi", nativelib.image_obj(ab.bytes, image_key, r.warnings));
+            pkg.pk_publish(slot + ".yi", nativelib.image_obj(ab.bytes, image_key, r.warnings, encoded));
         }
         if (target_is_web()) {
             // D10: build/web/NAME/ is the site, build/web/bin/NAME the Node
@@ -1832,13 +1995,16 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
                 let hp = bdir + "/" + bn.name + ".html";
                 if (!write_web_html(hp, bn.name, g.name, ab.bytes, web_cfg, dir)) { exit(1); };
             };
-            eprint("built " + site + "\n");
         } else {
             write_executable(outp, ab.bytes);
-            eprint("built " + outp + "\n");
+            if run { run_native(outp, ab.bytes, prog) }
         };
+        report_build(bn.name, outp, dir, started, len(ab.bytes), encoded, false, nrs, len(pkgs) + b, reach, hits);
         b++;
     };
+    if project_check && !cli_quiet && !diagnostic_json {
+        eprintln("  Checked ", g.name, " · ", len(nrs), len(nrs) == 1 ? " unit" : " units", " · ", (clock_us() - started) / 1000, "ms")
+    }
 };
 
 def dump_source(src: str, origin: Origin, stds: [str]) -> void {
@@ -2556,7 +2722,44 @@ def library_path(path: str) -> str {
     pkg.pk_join(cwd, p)
 }
 
+def setup_command(action: str, args: [str]) -> long {
+    let dir = cfg.cwd();
+    let mode = "both";
+    if action == "init" {
+        let interactive = false;
+        let target = "";
+        for arg in args {
+            if arg == "-i" || arg == "--interactive" { interactive = true }
+            else if arg == "-h" || arg == "--help" { println("Usage: ycc init [-i] [DIR]"); return 0 }
+            else if target != "" || arg.starts_with("-") || !arg { eprintln("Usage: ycc init [-i] [DIR]"); return 1 }
+            else { target = arg }
+        }
+        if target != "" { dir = pkg.pk_join(dir, target) }
+        cfg.init(dir);
+        if !interactive { return 0 }
+        mode = "project"
+    } else {
+        if len(args) && (args[0] == "-u" || args[0] == "--user" || args[0] == "--global") {
+            mode = "user"; args = args[1:]
+        } else if len(args) && (args[0] == "-p" || args[0] == "--project") {
+            mode = "project"; args = args[1:]
+        }
+        if len(args) {
+            let here = mode != "user" && fs.is_file("y.toml");
+            return cfg.command(args, mode, here ? dir : "")
+        }
+    }
+    let parent = mode == "user" || fs.is_file(pkg.pk_join(dir, "y.toml")) ? "" : cfg.parent_project(dir);
+    config_ui.config_main(mode, dir, parent)
+}
+
 def main(cmdline: [str]) -> long {
+    if len(cmdline) > 1 && cmdline[1] == "test" {
+        let compiler = hostos.exe_path();
+        runner.test_run(cmdline[2:], compiler == "" ? cmdline[0] : compiler);
+        return 0
+    }
+    if len(cmdline) > 1 && cmdline[1] in ["init", "config"] { return setup_command(cmdline[1], cmdline[2:]) }
     if len(cmdline) > 1 && cmdline[1] == "cache" { return cache.manage(cmdline[2:]) }
     if len(cmdline) > 1 && cmdline[1] == "clean" { return cache.clean_project(cmdline[2:]) }
     if (len(cmdline) > 1 && cmdline[1] == "fmt") { return formatter.format_main(cmdline[2:]); };
@@ -2564,12 +2767,13 @@ def main(cmdline: [str]) -> long {
     if (len(cmdline) > 1 && cmdline[1] == "lsp") {
         return editor.serve_main(cmdline[2:], self_pack());
     };
+    cli_terminal = tui.is_tty(2);
     if (len(cmdline) > 1 && (cmdline[1] == "build" || cmdline[1] == "vendor")) {
         let ba = build_args(cmdline);
         // a meta block's generator links the std units too (meta_compile_gen)
         if (!ba.std_src) { nativelib.set_meta_pack(self_pack()); };
         if (cmdline[1] == "build" && len(ba.one) == 0) {
-            build_project(ba.dir, ba.debug, ba.nowarn, ba.wlevel, ba.std_src, ba.defines);
+            build_project(ba.dir, ba.debug, ba.nowarn, ba.wlevel, ba.std_src, ba.defines, false, []);
         } else if (cmdline[1] == "build") {
             build_one(ba.dir, ba.one, ba.debug, ba.nowarn, ba.wlevel, ba.std_src, ba.defines);
         } else {
@@ -2578,6 +2782,7 @@ def main(cmdline: [str]) -> long {
         exit(0);
     }
     let check_only = len(cmdline) > 1 && cmdline[1] == "check";
+    project_check = check_only;
     let args = parse_cli_args(if (check_only) { [cmdline[0]] + cmdline[2:] } else { cmdline });
     if (diagnostic_json && !check_only) { eprint("ycc: --diagnostics=json requires ycc check\n"); exit(1); };
     if (check_only && (args.out != "" || cli_header != "" || args.run || args.emit != "" || args.dump_stage != ""
@@ -2585,6 +2790,16 @@ def main(cmdline: [str]) -> long {
         eprint("ycc: check accepts source checking options only (see ycc --help)\n");
         exit(1);
     };
+    if (check_only || args.run) && (!len(args.files) || (len(args.files) == 1 && fs.is_dir(args.files[0]))) {
+        let dir = len(args.files) ? args.files[0] : ".";
+        if args.run && (args.out != "" || args.emit != "" || args.pack || args.fix || args.timing || args.std_pack != "") {
+            eprintln("ycc: run needs executable output"); return 1
+        }
+        if check_only { use_cache = false }
+        if !args.std_src { nativelib.set_meta_pack(self_pack()) }
+        build_project(dir, args.debug, args.nowarn, args.wlevel, args.std_src, args.defines, args.run, args.prog);
+        return 0
+    }
     // A single-file web compile's page config is its --web list; a build
     // merges the manifest in build_project/build_one instead.
     if (target_is_web()) { heap { web_cfg = web_kv_list; }; web_apply_stack(web_cfg); };
@@ -2679,6 +2894,10 @@ def main(cmdline: [str]) -> long {
             // src is str? (read_file returns none on missing file); the
             // none case exited above, so unwrap here (loud on none).
             let src2 = src;
+            if test_events_path != "" {
+                scopes.configure_worker(file.starts_with("./") ? file[2:] : file, test_events_path, test_selection, implicit_test_file);
+                if test_inventory_path != "" { cov.coverage_configure_worker(test_inventory_path) }
+            }
             // The build a generator sees (YCC): the command line, the target
             // and the defines, fixed before anything resolves.
             let ds = defs_resolve([], args.defines);
@@ -2724,7 +2943,7 @@ def main(cmdline: [str]) -> long {
             let key = "";
             if slot != "" {
                 key = entry_fingerprint(cid, nr, ds, args.debug, args.wlevel, pack, [], nr.std);
-                let image = cached_image(slot, key, nr, args.nowarn, true, file);
+                let image = cached_image(slot, key, nr, args.nowarn, true, file).image;
                 if len(image) > 0 {
                     if args.run { run_native(file, image, args.prog) }
                     write_executable(out == "" ? "a.out" : out, image, true);
@@ -2741,7 +2960,9 @@ def main(cmdline: [str]) -> long {
                 dumper.dump_tokens(toks);
                 exit(0);
             };
+            parser.test_mode(test_events_path != "");
             let ast = nativelib.parse_resolved(toks, nr);
+            parser.test_mode(false);
             ph = nativelib.phase_end(dt, "parse", t0, h0);
             dt = ph.times; t0 = ph.t; h0 = ph.h;
             if (args.dump_stage == "ast") {
@@ -2760,6 +2981,7 @@ def main(cmdline: [str]) -> long {
             let build: FnBuild? = none;
             if slot != "" { build = some({ slot, cid, name: file, plan: package_plan }) }
             foreign.configure(cli_shared, out);
+            if test_events_path != "" { nativelib.enable_tests() }
             let r = nativelib.emit_program(ast, nr, args.debug, args.wlevel, su, [], check_only, false, build);
             // emit_program reports its own sub-phases (strip_ns, rename,
             // typecheck, lint, emit_fns, emit_start, asm_text); splice them in.

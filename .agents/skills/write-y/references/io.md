@@ -50,6 +50,16 @@ exit(main(argv()))
 
 ## Tests
 
+`assert` uses `if` truthiness. Start the condition on the same line. The optional message is evaluated only on failure, which prints the site and expression to stderr and exits 1 without running deferred cleanup. `assert(x)` is a normal function call; use a space before a grouped expression.
+
+```y
+let xs = [2, 3]
+assert xs.length == 2
+assert xs[0] < xs[1], "expected ascending order"
+```
+
+To keep checking after failures, use `std.test`:
+
 ```y
 import std.test;
 test.ck_eq("sum", [2,3].reduce((a,x) => a+x, 0), 5);
@@ -57,4 +67,12 @@ test.ck("reject overflow", ("256" to byte) == none, "");
 exit(test.report())
 ```
 
-`ck_eq` compares longs, `ck_near(name,got,want,tol)` also takes longs. Use `ck_str`, `ck_bytes` or `ck(name,ok,detail)`. Report returns 0 on success, 1 on failure.
+`ck_eq` compares longs, `ck_near(name,got,want,tol)` also takes longs. Use `ck_str`, `ck_bytes` or `ck(name,ok,detail)`. Report returns 0 on success, 1 on failure. Legacy `ck*` calls keep checking after a failure.
+
+## Capabilities for test scopes
+
+Inside a `ycc test` scope, `test.fail(message)` aborts the current scope and `test.skip(reason)` marks it skipped; both run pending `defer` cleanup first. Outside a scope, `fail` reports and exits 1, and `skip` reports and exits 0.
+
+- Temporary resources: `temp_dir(prefix="ytest-")` and `temp_file(prefix="ytest-", content="")` return `Result<..., io.Error>` with unique paths under `$TMPDIR` or `/tmp`; `temp_remove(path)` deletes a file or tree. `with_temp_dir((dir) => { ... })` and `with_temp_file((path) => { ... }, content: "x")` clean up on return or failure and report setup errors through `fail`.
+- Callable mocks (from `std.test`): `test.mock((x: T) => R)` returns `.f`, `.handler`, `.calls`, `.by_scope`; replace `.handler` to change behavior, call `.f(x)` to record and dispatch. `.calls` is the shared history; `.by_scope` maps `current_scope()` ids to calls made in that scope. Read them with `calls_in(scope)` and `calls_here()` (`reset()` clears both shared and per-scope history). `test.mock2` records `(a, b)` tuples, `test.mock0` counts calls. A mock declared in a parent scope keeps child calls in the child slice while sharing the full history. `current_scope()` returns the innermost worker scope id or `""` outside one. Type arguments usually infer for one argument; pass them explicitly or type the handler variable for `mock2` when needed.
+- `worker_init(path)`, `worker_scope(id, () => { ... })`, `worker_check()`, `worker_failure(message)`, `worker_done()`, and `worker_hit(site)` are the event protocol used by `ycc test`; `worker_diff(got, want)` formats a bounded `got …, expected …` difference for assertion lowering.

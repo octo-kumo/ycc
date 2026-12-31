@@ -20,5 +20,10 @@ kept fail[1]
 kept fail !false
 kept fail!
 kept fail ~0
+kept assert !false
+kept assert -1 < 0
+kept assert [1].length == 1
+kept assert (a || b) && c
+kept assert(1)
 if a < b { (c) }
 let d = a * b + c << 2;

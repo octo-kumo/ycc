@@ -30,6 +30,10 @@ integer wraparound and trap conditions.
 
 \ic{ycc [OPTIONS] FILE}, \ic{ycc run [OPTIONS] FILE [-- ARG...]}, and
 \ic{ycc build [OPTIONS] [DIR]} share their code-generation options.
+Terminal builds show a compact size summary; \ic{-s} requests a breakdown,
+\ic{--stats=full} expands the file list, \ic{-v} shows progress and \ic{-q}
+suppresses success output. Set \ic{output.stats} with \ic{ycc config}
+to choose \ic{summary}, \ic{breakdown}, \ic{full} or \ic{none}.
 \ic{ycc check FILE} runs name resolution, type checking, lifetime checks
 and lint without emitting an executable. \ic{ycc check --diagnostics=json FILE}
 emits one JSON object per source diagnostic on stderr, with a code, severity,

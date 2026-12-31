@@ -2310,7 +2310,8 @@ def logic_value(st: TcSt, bin: Bin, lt: Type, out: Type) -> Node {
     let left = typed_block(st, [value], out);
     let right = typed_block(st, [arm_as(st, bin.r, out)], out);
     let or = bin.op == "||";
-    let pick: Node = { eid: facts.fresh_eid(st.cu), k: K.kw_if, cond: test, then: or ? left : right, els: or ? right : left, has_else: true, line: at.line, col: at.col };
+    // Keep the operator site for coverage of the two lowered value paths.
+    let pick: Node = { eid: facts.fresh_eid(st.cu), k: K.kw_if, cond: test, then: or ? left : right, els: or ? right : left, has_else: true, line: bin.line, col: bin.col };
     typed_block(st, [bind, typed(st, pick, unfold(out))], unfold(out))
 }
 

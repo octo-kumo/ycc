@@ -78,7 +78,8 @@ def space_before_full(src: str, prev: Span, was_unary: bool, cur: Span, in_brack
     let cc = txt(src, cur);
     let ck = cur.kind;
     // An error literal or unary expression, not fail[i] or fail!.
-    if !tight && (cc == "[" || cc == "!") && txt(src, prev) == "fail" { return true }
+    if !tight && (cc == "[" || cc == "!") && txt(src, prev) in ["fail", "assert"] { return true }
+    if !tight && cc == "(" && txt(src, prev) == "assert" { return true }
 
     if (ck == scan.K_comment) {
         return true;               // a comment always stands off
@@ -328,8 +329,10 @@ def fmt(src: str) -> str? {
             // cannot end a value. Testing the sign alone made every `+` unary
             // and turned `i + 1` into `i +1`.
             was_unary = is_unary_op(t) && !ends_expr(src, prev, was_unary);
-            if t in ["-", "!", "~"] && s.off > prev.end && txt(src, prev) == "fail"
-                && i + 1 < len(sps) && sps[i + 1].off == s.end { was_unary = true }
+            if s.off > prev.end && i + 1 < len(sps) && sps[i + 1].off == s.end {
+                let word = txt(src, prev);
+                if (word == "fail" && t in ["-", "!", "~"]) || (word == "assert" && is_tight_op(t)) { was_unary = true }
+            }
             // a spaced `?` is the ternary, not the postfix of `str?`
             if (t == "?" && spaced) { terns += depth + cont; };
         } else {

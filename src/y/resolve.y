@@ -156,7 +156,7 @@ def resolve_unit(src: str, base_dir: str, depth: long, root: str) -> Resolved {
     let selectors = seen[len(pn) + 2] != 0;
     foreach (lib in res_std_lib) {
         if (lib in want) { continue; };
-        if (selectors) { want += lib; continue; };
+        if (selectors || (lib == "test" && test_scopes.worker_events != "")) { want += lib; continue; };
         foreach (b in res_imports.bindings) {
             if (b.target < 0 && b.module == lib && b.member != "") { want += lib; break; };
         };

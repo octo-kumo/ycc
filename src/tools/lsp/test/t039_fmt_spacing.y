@@ -25,6 +25,11 @@ const LINES = [
     "fail !false",
     "fail!",
     "fail ~0",
+    "assert !false",
+    "assert -1 < 0",
+    "assert [1].length == 1",
+    "assert (a || b) && c",
+    "assert(1)",
 ];
 for line in LINES {
     let tidy = fmt.fmt(line) ?? "refused\n";

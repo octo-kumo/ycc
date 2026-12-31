@@ -128,6 +128,14 @@ itself, as in \ic{ycc --target=linux NAME.linux.y}, builds the merged program.
 
 \subsection{Packages}
 
+\ic{ycc init [DIR]} creates a Hello World project with \ic{src/main.y},
+\ic{y.toml} and a build ignore rule if there is no \ic{.gitignore}. Existing
+project files are not overwritten. The default directory is the current one.
+Use \ic{-i} to open the settings editor afterwards. In the project root,
+\ic{ycc check} checks the manifest, dependencies, library and binaries without
+writing build objects or updating the lockfile. \ic{ycc run -- ARG...} builds
+and runs the sole binary, or the one named after the package.
+
 A \emph{project} is a directory with a manifest, \ic{y.toml}, and
 \ic{ycc build [DIR]} builds it (\ic{DIR} defaults to the current one):
 
@@ -160,6 +168,20 @@ the build ignores; any other key or table is an error. A bin may not be
 named \ic{obj} or \ic{git} (\ic{build/obj} keeps the package objects,
 \ic{build/git} the clones). Paths are relative to the manifest's
 directory.
+
+The optional \ic{[build]} table sets defaults for \ic{target}, \ic{arch},
+\ic{optimize}, \ic{debug} (\ic{"true"} or \ic{"false"}) and \ic{warnings}
+(excluding \ic{fix}). CLI options take precedence. Keep \ic{gc} and
+\ic{harden} under \ic{[package]}.
+
+\ic{ycc config} opens an inline editor. Use \ic{-p} for project settings or
+\ic{-u} for personal preferences. Non-interactive commands are \ic{list},
+\ic{get KEY}, \ic{set KEY VALUE} and \ic{reset KEY}. For example,
+\ic{ycc config set build.optimize size} edits the manifest, while
+\ic{ycc config set diagnostics.format context} edits only the user's
+\ic{ycc/config.toml} under \ic{XDG\_CONFIG\_HOME} (default
+\ic{\textasciitilde/.config}). Settings have exactly one home. The personal
+tables \ic{[diagnostics]} and \ic{[output]} are rejected in project manifests.
 
 \ic{[defines]} holds string-valued build inputs; a meta block reads them as
 \ic{YCC.defines} and the command line's \ic{-D} and \ic{-U} override them
@@ -423,6 +445,8 @@ def area(s: Shape) -> float {
 \ty{statement} ::={}& \ty{declaration} \\
   |~& \ty{expr}~\ic{;} \\
   |~& \ty{assignment}~\ic{;} \\
+  |~& \ic{assert}~\ty{expr}~[\ic{,}~\ty{expr}]~\ic{;} && \text{(contextual)}\\
+  |~& \ic{test}~[\ty{identifier}]~\ty{block} && \text{(module or test scope only)}\\
   |~& \ic{fail}~\ty{expr}~\ic{;} && \text{(contextual)}\\
   |~& \ic{return}~[\ty{expr}]~\ic{;} \\
   |~& \ic{defer}~(\ty{call}~\ic{;} \mid \ty{block}) \\

@@ -459,6 +459,87 @@ def inside() {
     agree("warnings", app, []);
 };
 
+// ── 4a. ycc check: manifest, packages and bins, no build artifacts ──────
+def project_check() {
+    let cc = ycc_bin();
+    let r = D + "/chk";
+    let lib = r + "/lib";
+    let app = r + "/app";
+    let libsrc = "export { Vec, vec, total, label, count };\n"
+        + "type Vec = { x: long, y: long };\n"
+        + "def vec(x: long, y: long) -> Vec { { x, y } };\n"
+        + "def (a: Vec) + (b: Vec) -> Vec { { x: a.x + b.x, y: a.y + b.y } };\n"
+        + "def total(v: Vec, bias = 1) -> long { v.x + v.y + bias };\n"
+        + "def label() -> str { \"v\" };\nlet count = 2;\n";
+    let mainsrc = "import lib;\nlet v = lib.vec(1, 2) + lib.vec(3, 4);\n"
+        + "let n = lib.total(v, bias: 5) + lib.count;\nprintln(n, \" \", lib.label());\n";
+    mk(lib + "/y.toml", "[package]\nname = \"lib\"\nlib = \"lib.y\"\n");
+    mk(lib + "/lib.y", libsrc);
+    mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\nlib = { path = \"../lib\" }\n");
+    mk(app + "/main.y", mainsrc);
+    let ok = in_dir(cc, app, ["check"]);
+    yt.check("check a project without building", ok.code == 0 && !fs.exists(app + "/build") &&
+        !ok.out.contains("error"), yt.clip(ok.out, 500));
+    let explicit = in_dir(cc, r, ["check", "app"]);
+    yt.check("check accepts a project directory", explicit.code == 0 && !fs.exists(app + "/build"),
+        yt.clip(explicit.out, 500));
+    // a stale object is neither trusted nor rewritten
+    mk(app + "/build/obj/app.yo", "garbage\n");
+    let stale = in_dir(cc, app, ["check"]);
+    yt.check("check ignores and leaves build objects alone", stale.code == 0 &&
+        yt.read(app + "/build/obj/app.yo") == "garbage\n" && !fs.exists(app + "/build/obj/lib.yo"),
+        yt.clip(stale.out, 500));
+    fs.remove_all(app + "/build");
+
+    mk(lib + "/lib.y", libsrc + "def broken() -> long { \"s\" + 1 };\n");
+    let le = in_dir(cc, app, ["check"]);
+    yt.check("check reports a package error", le.code == 1 && le.out.contains("lib.y:") &&
+        le.out.contains("'broken' body: expected long, got str") && !fs.exists(app + "/build"), yt.clip(le.out, 500));
+    mk(lib + "/lib.y", libsrc);
+
+    mk(app + "/main.y", mainsrc + "let bad: long = lib.label();\n");
+    let be = in_dir(cc, app, ["check"]);
+    yt.check("check reports a bin error against a package", be.code == 1 && be.out.contains("main.y:") &&
+        be.out.contains("expected long, got str") && !fs.exists(app + "/build"), yt.clip(be.out, 500));
+    mk(app + "/main.y", mainsrc);
+
+    mk(lib + "/lib.y", libsrc + "def warned() -> long { let w = 1; 2 };\n");
+    mk(app + "/main.y", mainsrc + "def main_w() -> long { let z = 3; 0 };\n");
+    let warn = in_dir(cc, app, ["check"]);
+    yt.check("check reports package and bin warnings", warn.code == 0 &&
+        warn.out.contains("lib.y:") && warn.out.contains("unused variable 'w'") &&
+        warn.out.contains("main.y:") && warn.out.contains("unused variable 'z'"), yt.clip(warn.out, 800));
+    let quietw = in_dir(cc, app, ["check", "--warnings=none"]);
+    yt.check("check warnings=none", quietw.code == 0 && !quietw.out.contains("unused variable"), yt.clip(quietw.out, 300));
+    mk(lib + "/lib.y", libsrc);
+    mk(app + "/main.y", mainsrc);
+
+    mk(lib + "/lib.y", "export { work };\ndef start() -> long { let t = spawn { 1 }; join t }\ndef work() -> long { start() }\n");
+    mk(app + "/main.y", "import lib;\ndef main() -> long { lib.work() }\nexit(main());\n");
+    let life = in_dir(cc, app, ["check", "--gc=never"]);
+    yt.check("check exports lifetime summaries across packages", life.code == 1 &&
+        life.out.contains("main → lib.work → start → spawn") && life.out.contains("lib.y:2:"), yt.clip(life.out, 800));
+    mk(lib + "/lib.y", libsrc);
+    mk(app + "/main.y", mainsrc);
+
+    let y = D + "/chky";
+    foreach (n in ["aa", "bb"]) {
+        mk(y + "/" + n + "/y.toml", "[package]\nname = \"" + n + "\"\nlib = \"" + n + ".y\"\n");
+        mk(y + "/" + n + "/" + n + ".y", "export { who };\ndef who() -> long { 1 };\ndef y_who() -> long { 2 };\n");
+    };
+    mk(y + "/app/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\naa = { path = \"../aa\" }\nbb = { path = \"../bb\" }\n");
+    mk(y + "/app/main.y", "import aa;\nimport bb;\nprintln(aa.who() + bb.who());\n");
+    let dup = in_dir(cc, y + "/app", ["check"]);
+    yt.check("check catches duplicate y_ names", dup.code == 1 && dup.out.contains("duplicate y_ name 'y_who'") &&
+        dup.out.contains("'aa'") && dup.out.contains("'bb'"), yt.clip(dup.out, 500));
+
+    let bad = yt.tmp_dir("chkm");
+    yt.write(bad + "/y.toml", "[nope]\n");
+    let bm = in_dir(cc, bad, ["check"]);
+    yt.check("check validates y.toml", bm.code == 1 && bm.out.contains("error: y.toml:1: unknown table [nope]"),
+        yt.clip(bm.out, 300));
+};
+
 // ── 4b. a wide level: its packages compile in parallel ──────────────────
 // One wide level exercises the wave cap (BUILD_JOBS), the child mode a wave
 // spawns (`ycc build --one`), and the object a dispatched package's warnings
@@ -544,6 +625,13 @@ let MANIFESTS = [
     ["an inline table without a comma", "error: y.toml:2: expected ',' or '}' in an inline table",
      "[dependencies]\nx = { path = \"a\" git = \"b\" }"],
     ["an unknown table", "error: y.toml:1: unknown table [nope]", "[nope]"],
+    ["personal settings", "error: y.toml:1: [output] is personal; use ycc config -u instead", "[output]"],
+    ["an unknown build key", "error: y.toml:2: unknown key 'color' in [build]", "[build]\ncolor = \"auto\""],
+    ["invalid build optimization", "error: y.toml:2: optimize must be one of: speed, size", "[build]\noptimize = \"fast\""],
+    ["incompatible build architecture", "error: y.toml: incompatible build target web and architecture x64",
+     "[package]\nname = \"a\"\n[build]\ntarget = \"web\"\narch = \"x64\""],
+    ["unsupported debug symbols", "error: y.toml: debug is unavailable for macos",
+     "[package]\nname = \"a\"\n[build]\ntarget = \"macos\"\ndebug = \"true\""],
     ["a key outside any table", "error: y.toml:1: 'name' is outside any table", "name = \"x\""],
     ["a name that is no string", "error: y.toml:2: 'name' must be a string", "[package]\nname = [\"a\"]"],
     ["no name", "error: y.toml: [package] has no name", "[package]\nlib = \"l.y\""],
@@ -1202,12 +1290,71 @@ def function_cache() -> void {
     compare("invalid function checksum", "1", false)
 }
 
+def project_workflow() -> void {
+    let app = D + "/hello";
+    let cc = ycc_bin();
+    let prefs = D + "/prefs";
+    def invoke(args: [str]) -> yt.Res {
+        let c = yt.raw_cmd([cc] + args);
+        c.env = ["XDG_CONFIG_HOME=" + prefs];
+        c.cwd = app;
+        c.timeout = 30;
+        yt.run(c)
+    }
+    let init = in_dir(cc, D, ["init", "hello"]);
+    let manifest = app + "/y.toml";
+    let main = app + "/src/main.y";
+    let original = yt.read(manifest);
+    yt.check("init creates a runnable project", init.code == 0 && original.contains("name = \"hello\"") &&
+        fs.exists(app + "/.gitignore") && invoke(["run"]).out == "Hello, world!\n", init.out);
+    let raw = "let x=argv()[1];println(x);\n";
+    mk(main, raw);
+    yt.check("init refuses existing files", invoke(["init"]).code != 0 && yt.read(main) == raw, "");
+    mk(app + "/vendor/x.y", raw);
+    mk(app + "/build/x.y", raw);
+    yt.check("fmt operates on project sources only", invoke(["fmt", "--check"]).code != 0 &&
+        invoke(["fmt"]).code == 0 && yt.read(main) != raw && yt.read(app + "/vendor/x.y") == raw &&
+        yt.read(app + "/build/x.y") == raw && invoke(["fmt", "--check"]).code == 0, "");
+    yt.check("run forwards program arguments", invoke(["run", "--", "-r"]).out == "-r\n", "");
+    let personal = invoke(["config", "set", "diagnostics.format", "rich"]);
+    yt.check("personal settings never touch the manifest", personal.code == 0 && yt.read(manifest) == original &&
+        invoke(["config", "get", "diagnostics.format"]).out == "rich\n" &&
+        invoke(["config", "-p", "set", "diagnostics.format", "compact"]).code != 0, personal.err);
+    let user = prefs + "/ycc/config.toml";
+    let before = yt.read(user);
+    let custom = original + "\n[build]\noptimize = 'speed'  # keep this\n";
+    mk(manifest, custom);
+    let set = invoke(["config", "set", "build.optimize", "size"]);
+    let saved = yt.read(manifest);
+    yt.check("project overrides preserve comments and other settings", set.code == 0 &&
+        saved == custom.replace("'speed'", "\"size\"") && yt.read(user) == before, saved);
+    yt.check("invalid overrides leave files intact", invoke(["config", "set", "build.optimize", "fast"]).code != 0 &&
+        yt.read(manifest) == saved, "");
+    yt.check("reset restores defaults", invoke(["config", "reset", "build.optimize"]).code == 0 &&
+        invoke(["config", "get", "build.optimize"]).out == "speed\n" && !yt.read(manifest).contains("optimize ="), "");
+    let quiet = invoke(["build", "-q"]);
+    let stats = invoke(["build", "-s"]);
+    yt.check("quiet and breakdown on a cached build", quiet.code == 0 && quiet.err == "" &&
+        stats.code == 0 && stats.err.contains("Fresh hello") && stats.err.contains("src/main.y") &&
+        stats.err.contains("runtime + overhead"), stats.err);
+    mk(manifest, original.replace("src/main.y", "missing.y"));
+    let missing = invoke(["check", "-c"]);
+    yt.check("missing target points to its manifest entry", missing.code == 1 &&
+        missing.err.contains("y.toml:5:1") && missing.err.contains("cannot read file 'missing.y'"), missing.err);
+    mk(manifest, original + "\n[diagnostics]\nformat = \"rich\"\n");
+    let bad = invoke(["check", "--diagnostics=json"]);
+    yt.check("misplaced settings have located manifest diagnostics", bad.code == 1 &&
+        bad.err.contains("ycc config -u") && bad.err.contains("\"file\":\"y.toml\""), bad.err)
+}
+
 def cases() -> [yt.Case] {
     let s = "pkg";
     [yt.case_of(s, "standalone cache", in_work(standalone_cache)), yt.case_of(s, "image cache", in_work(image_cache)),
      yt.case_of(s, "function cache", in_work(function_cache)),
+     yt.case_of(s, "project workflow", in_work(project_workflow)),
      yt.case_of(s, "std cache", in_work(std_cache)), yt.case_of(s, "diamond", in_work(diamond)), yt.case_of(s, "recursive", in_work(recursive)),
-     yt.case_of(s, "optional", in_work(optional_fields)), yt.case_of(s, "enums", in_work(enum_cases)), yt.case_of(s, "operators", in_work(operators)), yt.case_of(s, "inside", in_work(inside)),
+     yt.case_of(s, "optional", in_work(optional_fields)), yt.case_of(s, "enums", in_work(enum_cases)), yt.case_of(s, "operators", in_work(operators)), yt.case_of(s, "check", in_work(project_check)),
+     yt.case_of(s, "inside", in_work(inside)),
      yt.case_of(s, "public names", in_work(public_names)),
      yt.case_of(s, "selected names", in_work(selected_names)),
      yt.case_of(s, "wide", in_work(wide)), yt.case_of(s, "manifest", in_work(manifests)),

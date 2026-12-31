@@ -177,7 +177,7 @@ def cg_call(g: Cg, n: Call) -> str {
     let args = n.args.map(a => cg_expr(g, a))
     let callee = n.callee
     let name = callee.k == K.id ? (callee as Leaf).v : ""
-    let modules = ["fs", "io", "env", "process"]
+    let modules = ["fs", "io", "env", "process", "tui"]
     let cut = name.index_of(".#method#")
     if cut >= 0 && name[:cut] in modules { name = name[:cut + 1] + name[cut + 9:].split("#")[0] }
     if callee is Dot {

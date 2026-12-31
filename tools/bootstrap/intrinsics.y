@@ -33,6 +33,9 @@ const CG_DIRECT = {
     "io.text_option": "cg_field($0,\"value\")", "io.bytes_option": "cg_field($0,\"value\")",
     "io.count_option": "cg_field($0,\"value\")", "io.strings_option": "cg_field($0,\"value\")",
     "env.get": "fs_getenv($0)", "env.entries": "cg_environ()", "env.cwd": "cg_cwd()",
+    // The bootstrap can render diagnostics but leaves interactive raw input
+    // to the native compiler. Non-interactive config commands work in both.
+    "tui.is_tty": "yv_bool(isatty((int)yv_l($0)))", "tui.raw_mode": "yv_bool(0)",
     "fs.read_text": "cg_io_result(\"read\",read_file($0))", "fs.write_text": "cg_written(write_file($0,$1),$1)",
     "fs.make_dir": "cg_void_result(cg_io_status(\"make_dir\",yv_truth(fs_make_dir($0,yv_l($1)))))",
     "fs.make_dirs": "cg_void_result(cg_io_status(\"make_dir\",yv_truth(fs_make_dirs($0))))",

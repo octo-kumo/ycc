@@ -13,6 +13,8 @@ If you only remember one thing:
 > ELF/PE/kernel/wasm writers. The phases are explicit in the source; the
 > generated code only hides *boilerplate*, not the architecture.
 
+See [Testing in Y](testing.md) for scope discovery, worker execution and coverage.
+
 ## The whole pipeline
 
 The main native path is:

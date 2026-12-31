@@ -18,6 +18,8 @@ Read only the reference you need. Packed `ycc` includes std. Each Y block runs i
 
 ## Start small
 
+For a project: `ycc init hello`, enter `hello`, then `ycc check`, `ycc fmt`, `ycc run` or `ycc build -s` (size breakdown). `ycc config` edits build settings in `y.toml` and presentation preferences separately in the user's config directory. See [Projects and systems](references/systems.md).
+
 Top-level statements run in order, no main required. Try `ycc run words.y -- one two one` → `one 2` then `two 1`.
 Use `--build-plan` to inspect cache hits and per-function reuse after edits. `--no-cache` builds from scratch without updating the cache (see [Projects and systems](references/systems.md)).
 
@@ -43,6 +45,8 @@ for w, n in counts { println(w, " ", n) }
 In a compiler checkout, `docs/book/SUMMARY.md` orders the lessons and `docs/book/12-targets-and-stdlib.md` links every public module. `make book-check` verifies tagged examples. `make book-web` builds a searchable site and a single offline HTML book with a matching compiler. Its Examples view includes the linked project sources as well as standalone lessons. These are optional; a packed `ycc` is enough to use this skill and its references.
 
 ## Verify
+
+Use `assert condition` or `assert condition, "message"` for a fail-fast runtime check. No import or parentheses required. Put `test { ... }` or `test name { ... }` beside code, or write assertions directly in `test/example.y`. Use `ycc test --list`, `ycc test --filter name` or `ycc test --coverage`. Nested tests share their parent's setup; a failed child runs its defers and leaves later siblings runnable. See [Tests](references/io.md#tests) for test helpers.
 
 In a **compiler checkout**, use `make ynew` for the development compiler and `./ynew run path/to/tool.y -- args` for local tools. Refresh the tracked C seed with `make bootstrap-update` after compiler or generator changes. Run `make release-check` before pushing; it checks the pending tree and packages releases without publishing them. These steps are not needed for ordinary Y projects.
 

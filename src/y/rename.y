@@ -365,6 +365,10 @@ def rn_private(name: str, line: long) -> str {
 }
 
 def rn_id(st: RnSt, name: str, line: long, col: long, member_line: long = 0, member_col: long = 0) -> RnRes {
+    // Assertion failures must not call a user declaration shadowing a builtin.
+    if name == "#assert.exit" || name == "#assert.eprintln" {
+        return { st, node: { eid: 0, k: K.id, v: name[8:], line, col } }
+    }
     let u = rn_reference(st, name, line);
     if name.contains("$pick") {
         let cut = index_of(name, "$pick");

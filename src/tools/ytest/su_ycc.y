@@ -832,6 +832,130 @@ def optimization_modes() -> void {
     fs.remove_all(d);
 };
 
+def assertions(cc: str) -> void {
+    let dir = yt.tmp_dir("assert");
+    defer fs.remove_all(dir)
+    let src = dir + "/main.y";
+    let cmd = [cc, "run", "main.y"];
+    yt.write(src, "def assert(n: long) -> void { println(n) }\n" +
+        "def message() { println(\"unexpected\"); \"oops\" }\n" +
+        "let i = 0\nassert i++ == 0, message()\nassert i == 1 || ++i == 2\n" +
+        "assert !false\nassert (i == 1)\nassert [1].length == 1\nassert(i)\n");
+    let good = in_dir(dir, cmd, 30);
+    yt.check("assert evaluates once, short circuits and preserves tight calls (" + base(cc) + ")",
+        good.code == 0 && good.out == "1\n", good.out);
+    yt.write(src, "def exit(n: long) -> void { println(n) }\n" +
+        "def eprintln(n: long) -> void { println(n) }\n" +
+        "let n = 3\nassert n == 4, \"incorrect total\"\nprintln(\"continued\")\n");
+    let bad = in_dir(dir, cmd, 30);
+    yt.check("assert reports source and message and stops (" + base(cc) + ")",
+        bad.code == 1 && bad.out.contains("main.y:4:1: assertion failed\n  assert n == 4\n  incorrect total\n")
+        && !bad.out.contains("continued"), bad.out);
+    yt.write(src, "assert false\n");
+    let plain = in_dir(dir, cmd, 30);
+    yt.check("assert without message (" + base(cc) + ")",
+        plain.code == 1 && plain.out.contains("assertion failed\n  assert false\n"), plain.out);
+    yt.write(src, "assert true, missing\n");
+    let invalid = in_dir(dir, [cc, "check", "main.y"], 30);
+    yt.check("assert message checked even on success (" + base(cc) + ")",
+        invalid.code != 0 && invalid.out.contains("undefined variable 'missing'"), invalid.out)
+}
+
+def test_scopes_cli(cc: str) -> void {
+    let d = yt.tmp_dir("scopes");
+    defer fs.remove_all(d)
+    let tag = " (" + base(cc) + ")";
+    let app = d + "/app.y";
+    yt.write(app, "def private_add(n: long) { n + 1 }\nprintln(\"APPLICATION\")\n" +
+        "test arithmetic {\n    assert private_add(41) == 42\n}\n" +
+        "test excluded {\n    import missing;\n    #{ println(\"GENERATOR\"); \"\" }#\n}\n");
+    let plain = in_dir(d, [cc, "run", "app.y"], 30);
+    yt.check("ordinary builds omit tests before imports and meta" + tag,
+        plain.code == 0 && plain.out == "APPLICATION\n", plain.out);
+    let inline = in_dir(d, [cc, "test", "--filter", "arithmetic", "app.y"], 60);
+    yt.check("inline tests see private declarations but never run main" + tag,
+        inline.code == 0 && !inline.out.contains("APPLICATION") && !inline.out.contains("GENERATOR"), inline.out);
+    yt.write(app, "test repeated {}\ntest repeated {}\n");
+    let duplicate = in_dir(d, [cc, "test", "--list", "app.y"], 30);
+    yt.check("duplicate siblings rejected" + tag, duplicate.code != 0 && duplicate.out.contains("duplicate test"), duplicate.out);
+    yt.write(app, "def f() { test dynamic {} }\n");
+    let invalid = in_dir(d, [cc, "check", "app.y"], 30);
+    yt.check("no dynamic test declarations" + tag, invalid.code != 0 && invalid.out.contains("test scope"), invalid.out);
+    fs.make_dirs(d + "/test/fixtures");
+    fs.make_dirs(d + "/test/support");
+    yt.write(d + "/test/fixtures/broken.y", "assert false\n");
+    yt.write(d + "/test/support/helpers.y", "assert false\n");
+    let file = d + "/test/state.y";
+    yt.write(file, "#{ \"test generated {}\" }#\n");
+    let generated = in_dir(d, [cc, "test", "test/state.y"], 60);
+    yt.check("meta cannot register undiscovered cases" + tag,
+        generated.code != 0 && generated.out.contains("expected a statically declared test scope, got 'test'"), generated.out);
+    yt.write(file, "import std.test;\nlet n = 0\nprintln(\"SETUP\")\n" +
+        "defer { println(\"TEARDOWN\") }\n" +
+        "def helper() -> void {\n    defer { println(\"outer cleanup\") }\n" +
+        "    defer { assert false, \"cleanup failed\"; println(\"UNREACHABLE\") }\n" +
+        "    assert n++ == 2, \"helper failed\"\n    println(\"UNREACHABLE\")\n}\n" +
+        "test group {\n    test broken { helper(); println(\"UNREACHABLE\") }\n" +
+        "    test { assert n == 1; n++ }\n    assert n == 2\n}\n" +
+        "test unavailable { test.skip(\"not here\") }\n" +
+        "test parent { assert false; test blocked_case { println(\"UNREACHABLE\") } }\n");
+    let listed = in_dir(d, [cc, "test", "--list", "test"], 30);
+    yt.check("list never executes setup or helper trees" + tag, listed.code == 0 &&
+        listed.out.contains("broken") && !listed.out.contains("SETUP") && !listed.out.contains("fixtures/") &&
+        !listed.out.contains("support/"), listed.out);
+    let run = in_dir(d, [cc, "test", "test"], 60);
+    yt.check("failure crosses helpers, unwinds once, preserves siblings and cleanup errors" + tag,
+        run.code != 0 && run.out.count("SETUP") == 1 && run.out.count("TEARDOWN") == 1 &&
+        run.out.count("outer cleanup") == 1 && run.out.contains("helper failed") &&
+        run.out.contains("cleanup failed") && run.out.contains("got 0") && !run.out.contains("UNREACHABLE") &&
+        run.out.contains("1 passed") && run.out.contains("1 skipped") && run.out.contains("1 blocked"), run.out);
+    yt.write(d + "/test/support/helpers.y",
+        "export { check }\ndef check() -> void { defer { println(\"cleanup\") }; assert false, \"from helper\" }\n");
+    yt.write(file, "import std.test;\nimport h from \"./support/helpers.y\";\n" +
+        "let m = test.mock((n: long) => n + 1)\n" +
+        "test a { assert m.f(1) == 2; assert m.calls_here() == [1]; h.check(); println(\"UNREACHABLE\") }\n" +
+        "test b { assert m.calls == [1]; assert m.calls_here().length == 0 }\n");
+    let mocked = in_dir(d, [cc, "test", "test"], 60);
+    yt.check("implicit mock methods and imported assertion unwind" + tag,
+        mocked.code != 0 && mocked.out.contains("from helper") && mocked.out.contains("cleanup")
+        && mocked.out.contains("1 passed") && !mocked.out.contains("UNREACHABLE"), mocked.out);
+    yt.write(file, "let n = 0\ntest ignored { n++ }\ntest selected { assert n == 0 }\nassert n == 0\n");
+    let selected = in_dir(d, [cc, "test", "--filter=selected", "--json", "test"], 60);
+    yt.check("filter retains parent but not siblings; JSON counts direct checks" + tag,
+        selected.code == 0 && selected.out.contains("\"passed\":1") && selected.out.contains("\"assertions\":2")
+        && !selected.out.contains("ignored"), selected.out);
+    let empty = in_dir(d, [cc, "test", "--filter=absent", "test"], 30);
+    yt.check("empty selection fails" + tag, empty.code != 0, empty.out);
+    yt.write(file, "exit(0)\n");
+    yt.write(d + "/test/z.y", "assert true\n");
+    let crashed = in_dir(d, [cc, "test", "test"], 60);
+    yt.check("exit without completion fails one file, next file runs" + tag,
+        crashed.code != 0 && crashed.out.contains("1 passed"), crashed.out);
+    fs.make_dirs(d + "/src");
+    fs.remove_file(app);
+    yt.write(d + "/src/lib.y", "def pick(n: long) { if n { 7 } else { 3 } }\n" +
+        "def unused() { 0 }\n");
+    yt.write(d + "/src/untested.y", "def missed() { 42 }\n");
+    yt.write(file, "import lib from \"../src/lib.y\";\nassert lib.pick(1) == 7\n");
+    yt.write(d + "/test/z.y", "import lib from \"../src/lib.y\";\nassert lib.pick(0) == 3\n");
+    let report = in_dir(d, [cc, "test", "--coverage", "--json"], 90);
+    yt.check("coverage merges worker hits and inventories untested modules" + tag,
+        report.code == 0 && report.out.contains("\"coverage\":") && report.out.contains("src/untested.y")
+        && report.out.contains("src/lib.y") && report.out.contains("\"passed\":2")
+        && report.out.contains("\"functions_total\":3") && report.out.contains("\"functions_covered\":1")
+        && report.out.contains("\"branches_covered\":2"), report.out);
+    yt.write(d + "/src/lib.y", "def maybe(n: long) -> Result<long, str> {\n" +
+        "    if n == 0 { fail \"zero\" }\n    n\n}\n" +
+        "def via(n: long) -> Result<long, str> { try maybe(n) }\n" +
+        "def pick(n: long) -> long {\n    let a = try via(n) catch { _ => 0 }\n" +
+        "    let b: long? = n == 0 ? none : some(a)\n    let v = b ?? 3\n" +
+        "    if n != 0 && v > 0 { return 7 }\n    v\n}\n");
+    let edges = in_dir(d, [cc, "test", "--coverage", "--json"], 90);
+    yt.check("coverage observes both Result, fallback and short-circuit paths" + tag,
+        edges.code == 0 && edges.out.contains("\"branches_total\":14")
+        && edges.out.contains("\"branches_covered\":14"), edges.out)
+}
+
 def check_command(cc: str) -> void {
     let dir = yt.tmp_dir("check");
     yt.write(dir + "/main.y", "import fs;\nimport io;\nlet data = (if let { value: _v } = (fs.read_text(\"x\")) { some(_v) } else { none });\nprintln(data == none);\n");
@@ -1010,6 +1134,83 @@ def version_and_upgrade_cli() -> void {
     fs.remove_all(dir);
 };
 
+// ── diagnostic presentation ──────────────────────────────────────────────
+// Redirected diagnostics stay the legacy one-line shape; a terminal gets the
+// compact frame (header, source, caret+message), context adds lines, rich adds
+// help, and preferences control colour, highlighting, grouping and links.
+
+def diag_run(cc: str, d: str, args: [str], env: [str], via_tty: bool) -> yt.Res {
+    let cmd: [str] = [cc] + args;
+    if (via_tty) {
+        let script = yt.which("script", "/usr/bin:/bin:/usr/local/bin");
+        if (script == "") { return { code: -1, out: "(script not available)", err: "", timed_out: false, ms: 0, us: 0 }; };
+        let words: [str] = [];
+        foreach (a in cmd) { words += yt.q(a); };
+        cmd = [script, "-qefc", join(words, " "), "/dev/null"];
+    };
+    let c = yt.cmd(cmd);
+    c.cwd = d;
+    c.merge = true;
+    c.timeout = 30 * yt.SCALE;
+    if (len(env) > 0) { c.env = env; };
+    let r = yt.run(c);
+    { code: r.code, out: r.out.replace("\r\n", "\n"), err: r.err, timed_out: r.timed_out, ms: r.ms, us: r.us }
+};
+
+def diag_presentation(cc: str) -> void {
+    let tag = base(cc);
+    let d = yt.tmp_dir("diag");
+    let cfg = d + "/cfg";
+    fs.make_dirs(cfg + "/ycc");
+    yt.write(d + "/t.y", "def calc() -> long {\n    let total: long = 1;\n    println(missing + other);\n    total\n};\nprintln(calc());\n");
+    yt.write(d + "/kw.y", "def f() -> long {\n    let value: long = \"wrong\";\n    value\n};\n");
+    let plain = ["XDG_CONFIG_HOME=" + cfg, "NO_COLOR=1"];
+    let clean = ["XDG_CONFIG_HOME=" + cfg, "NO_COLOR="];
+    let legacy = diag_run(cc, d, ["check", "t.y"], plain, false);
+    let legacy_want = "3:13: error: undefined variable 'missing'\n3:23: error: undefined variable 'other'\n";
+    yt.check("redirected diagnostics stay one-line (" + tag + ")",
+        legacy.code == 1 && legacy.out == legacy_want, yt.clip(legacy.out, 300));
+    let compact = diag_run(cc, d, ["check", "--diagnostics=compact", "--color=always", "kw.y"], clean, false);
+    yt.check("compact frame is header, highlighted source, caret and message (" + tag + ")",
+        compact.code == 1 && compact.out.contains("\x1b[1;31merror[Y101]")
+        && compact.out.contains("\x1b[35mlet") && compact.out.contains("^^^\x1b[0m let 'value': expected long, got str")
+        && yt.lines(compact.out).length == 3 && !compact.out.contains("= help:"), yt.clip(compact.out, 400));
+    let context = diag_run(cc, d, ["check", "--diagnostics=context", "t.y"], plain, false);
+    yt.check("context frame adds surrounding lines and groups nearby (" + tag + ")",
+        context.code == 1 && context.out.contains("error[Y101] t.y:3:13")
+        && context.out.contains("error[Y101] t.y:3:23")
+        && context.out.contains("let total: long = 1;") && context.out.contains("4 │ ")
+        && context.out.contains("^^^^^^^ undefined variable 'missing'")
+        && context.out.contains("^^^^^ undefined variable 'other'")
+        && context.out.split("println(missing + other);").length == 2
+        && !context.out.contains("\x1b"), yt.clip(context.out, 500));
+    let rich = diag_run(cc, d, ["check", "--diagnostics=rich", "--color=always", "t.y"], clean, false);
+    yt.check("rich frame adds deduplicated help, no code note (" + tag + ")",
+        rich.code == 1 && rich.out.contains("\x1b[1;31merror[Y101]")
+        && rich.out.contains("\x1b[35mlet") && rich.out.contains("= help:")
+        && rich.out.split("= help:").length == 2 && !rich.out.contains("= note:"), yt.clip(rich.out, 500));
+    yt.write(cfg + "/ycc/config.toml", "[diagnostics]\nformat = \"rich\"\ncolor = \"always\"\nlinks = \"always\"\neditor = \"vscode\"\nhighlight = \"false\"\n");
+    let vscode = diag_run(cc, d, ["check", "kw.y"], clean, true);
+    yt.check("TTY preferences: vscode links, rich help, no highlight (" + tag + ")",
+        vscode.code == 1 && vscode.out.contains("\x1b]8;;vscode://file")
+        && vscode.out.contains("kw.y:2:5") && vscode.out.contains("\x1b[1;31m")
+        && !vscode.out.contains("\x1b[35mlet") && vscode.out.contains("= help:"), yt.clip(vscode.out, 500));
+    yt.write(cfg + "/ycc/config.toml", "");
+    let tty = diag_run(cc, d, ["check", "kw.y"], clean, true);
+    yt.check("TTY default is compact with color, highlight and file link (" + tag + ")",
+        tty.code == 1 && tty.out.contains("error[Y101]") && tty.out.contains("kw.y:2:5")
+        && tty.out.contains("\x1b]8;;file://") && tty.out.contains("\x1b[35mlet")
+        && tty.out.contains("let 'value': expected long, got str")
+        && yt.lines(tty.out).length == 3, yt.clip(tty.out, 500));
+    let nocolor = diag_run(cc, d, ["check", "kw.y"], plain, true);
+    yt.check("NO_COLOR keeps the frame and drops colour and links (" + tag + ")",
+        nocolor.code == 1 && !nocolor.out.contains("\x1b")
+        && nocolor.out.contains("error[Y101] kw.y:2:5")
+        && nocolor.out.contains("let 'value': expected long, got str")
+        && yt.lines(nocolor.out).length == 3, yt.clip(nocolor.out, 400));
+    fs.remove_all(d);
+};
+
 def cases() -> [yt.Case] {
     let s = "ycc";
     let cs: [yt.Case] = [];
@@ -1023,6 +1224,8 @@ def cases() -> [yt.Case] {
     foreach (cc in yc.DRIVERS) {
         cs += yt.case_of(s, "warnings", () => warnings(cc));
         cs += yt.case_of(s, "check command", () => check_command(cc));
+        cs += yt.case_of(s, "assert statements", () => assertions(cc));
+        cs += yt.case_of(s, "test scopes", () => test_scopes_cli(cc));
         cs += yt.case_of(s, "PATH", () => via_path(cc));
     };
     foreach (e in cli_errors()) { cs += yt.case_of(s, e[0], () => cli_error(e[0], e[1], e[2:])); };
@@ -1047,6 +1250,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "meta execution deadline", meta_execution_limit);
     cs += yt.case_of(s, "explicit std import", explicit_std_import);
     cs += yt.case_of(s, "JSON diagnostics", json_diagnostics);
+    foreach (cc in yc.DRIVERS) { cs += yt.case_of(s, "diagnostic presentation", () => diag_presentation(cc)); };
     cs += yt.case_of(s, "meta reserved", meta_reserved);
     cs += yt.case_of(s, "meta build", meta_project);
     cs += yt.case_of(s, "overlays", overlays);

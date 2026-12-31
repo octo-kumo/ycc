@@ -2,6 +2,12 @@
 import fmt from "./lsp/fmt.y";
 import fs;
 import io;
+import pkg from "./pkg.y";
+
+let fmt_seen = 0;
+let fmt_changed = 0;
+let fmt_project = false;
+let fmt_excluded: [str] = [];
 
 def format_one(file: str, check: bool) -> bool {
     let input: str? = none;
@@ -20,7 +26,7 @@ def format_one(file: str, check: bool) -> bool {
     }
     if file == "-" { return (match (fs.write_all(fs.from_fd(1), bytes(result!))) { { value: _ } => true, { error: _ } => false }) }
     if result! == input! { return true }
-    if (match (fs.write_text(file, result!)) { { value: _ } => true, { error: _ } => false }) { return true }
+    if (match (fs.write_text(file, result!)) { { value: _ } => true, { error: _ } => false }) { fmt_changed++; return true }
     eprint("ycc fmt: cannot write " + file + "\n");
     false
 }
@@ -33,6 +39,7 @@ def format_path(file: str, check: bool) -> bool {
         for name in entries! {
             if name.starts_with(".") || name in ["node_modules", "_check"] { continue }
             let child = file + "/" + name;
+            if fmt_project && (name == "build" || name == "vendor" || pkg.pk_clean(child) in fmt_excluded) { continue }
             let bits = (match (fs.mode(child, false)) { { value: v } => some(v), { error: _ } => none });
             if bits == none { clean = false; continue }
             let mode = bits!;
@@ -44,25 +51,36 @@ def format_path(file: str, check: bool) -> bool {
         return clean
     }
     let ok = false;
+    fmt_seen++;
     region { ok = format_one(file, check); }
     ok
 }
 
 def format_main(args: [str]) -> long {
     let check = false;
+    let quiet = false;
     let files: [str] = [];
     for arg in args {
         if arg == "--check" { check = true }
+        else if arg == "-q" || arg == "--quiet" { quiet = true }
         else if arg == "--help" || arg == "-h" {
-            println("Usage: ycc fmt [--check] FILE|DIR...\nFormat in place, or use - for stdin and stdout. --check lists changed paths without writing.");
+            println("Usage: ycc fmt [--check] [-q] [FILE|DIR...]\nFormat the project in place, or use - for stdin and stdout. --check lists changed paths without writing.");
             return 0
         } else if arg.starts_with("-") && arg != "-" {
             eprint("ycc fmt: unknown option " + arg + "\n"); return 1
         } else { files += arg }
     }
-    if len(files) == 0 { files += "-" }
+    if !len(files) {
+        let m = pkg.pk_manifest(".");
+        for dep in m.deps {
+            if dep.path != "" { fmt_excluded += pkg.pk_clean(dep.path) }
+        }
+        fmt_project = true;
+        files += "."
+    }
     let code = 0;
     for file in files { if !format_path(file, check) { code = 1 } }
+    if fmt_project && !check && !quiet && !code { eprintln("  Formatted ", fmt_changed, " of ", fmt_seen, " files") }
     code
 }
 

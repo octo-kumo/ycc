@@ -13,6 +13,7 @@ import dwarf from "./dwarf.y";
 import insn from "./ir.y";
 import lbl from "./labels.y";
 import seal from "./seal.y";
+import bs from "./build_stats.y";
 
 // A per-phase row of `ycc --time`, and what asm_assemble returns.
 type Timing = { name: str, us: long, heap: long };
@@ -38,6 +39,10 @@ type Seg = { lines: [str], ir: [long], txt: [str], fno: long, loc: bool };
 // is per part now.
 type IrSt = { sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err: str, lno: long };
 type AsmBytes = { bytes: [byte], err: str };
+// Final-image attribution for the last successful native assembly.
+let asm_stats_text = "";
+let collect_stats = false;
+def asm_collect_stats(enabled: bool) -> void { collect_stats = enabled }
 
 def is_digit_ch(c: byte) -> bool {
     c >= '0' && c <= '9'
@@ -528,6 +533,7 @@ def asm_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> AsmOutI 
 }
 
 def assemble_image(parts: [LinkPart], debug: bool, seal_key: long) -> AsmOutI {
+    asm_stats_text = "";
     asm_a64_sealed = seal_key != 0;
     armenc.set_platform(target_is_macos(), asm_a64_sealed || foreign.active);
     if (target_is_aarch64() && !target_is_macos()) {
@@ -1619,6 +1625,91 @@ def seal_pad(items: [AsmItem], labels: [AsmLabel], name: str, page: long) -> Sea
     { items: ni, labels: nl }
 };
 
+// Attribute final bytes to the `.file` table the -g/loc pass carries. Code
+// bytes follow `.loc` markers; rodata bytes belong to the source file whose
+// code references their label (a label referenced by several files, or by
+// runtime code, stays runtime). All remaining file bytes are overhead.
+def attr_stats(items: [AsmItem], labels: [AsmLabel], total: long) -> str {
+    let paths: [str] = [];
+    for it in items {
+        if (it.kind == "file") {
+            // file_dirs emits dense one-based IDs. Never grow an array to an
+            // arbitrary .file number in user-supplied assembly.
+            if it.off != len(paths) + 1 { return "" }
+            paths += it.fix[0].lbl;
+        };
+    };
+    let n = len(paths);
+    if n == 0 { return "" };
+    let roset: {str => bool} = {};
+    for lb in labels {
+        if (lb.sec == 1) { roset[lb.name] = true; };
+    };
+    let codes: [long] = [];
+    let datas: [long] = [];
+    for i in 0..n {
+        codes += 0;
+        datas += 0;
+    };
+    let refs: {str => long} = {};
+    let cur = 0;
+    let code_total = 0;
+    for it in items {
+        if (it.kind == "loc") {
+            let f = it.fix[0].off;
+            let ln = it.fix[1].off;
+            if (ln > 0 && f >= 1 && f <= n) { cur = f } else { cur = 0 };
+        } else if (it.sec == 0 && it.len > 0) {
+            code_total += it.len;
+            if (cur >= 1 && cur <= n) { codes[cur - 1] += it.len; };
+            for fx in it.fix {
+                for j in 0..2 {
+                    let nm = j == 0 ? fx.lbl : fx.lbl2;
+                    if !nm { continue }
+                    let plus = index_of(nm, "+");
+                    if plus > 0 { nm = nm[:plus] }
+                    if nm in roset {
+                        let prev = refs[nm] ?? cur;
+                        refs[nm] = prev == cur ? cur : 0
+                    }
+                }
+            };
+        } else if ((it.sec == 1 || it.sec == 2) && it.len > 0) {
+            cur = 0;
+        };
+    };
+    let rl: [AsmLabel] = [];
+    for lb in labels {
+        if (lb.sec == 1) { rl += lb; };
+    };
+    let ri = 0;
+    let data_total = 0;
+    for it in items {
+        if (it.sec == 1 && it.len > 0) {
+            data_total += it.len;
+            while ri + 1 < len(rl) && rl[ri + 1].off <= it.off { ri += 1; };
+            let owner = 0;
+            if ri < len(rl) && it.off >= rl[ri].off {
+                if (ri + 1 >= len(rl) || it.off < rl[ri + 1].off) {
+                    if let some(f) = refs[rl[ri].name] { owner = f; };
+                };
+            };
+            if owner >= 1 && owner <= n { datas[owner - 1] += it.len; };
+        };
+    };
+    let entries: [bs.BsFile] = [];
+    for i in 0..n {
+        if codes[i] + datas[i] > 0 {
+            entries += { path: paths[i], code: codes[i], data: datas[i] };
+        };
+    };
+    bs.bs_encode(bs.bs_make(total, code_total, data_total, true, entries))
+};
+
+def attr_supported() -> bool {
+    !target_is_windows() && !target_is_kernel() && !target_is_macos()
+};
+
 def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) -> AsmOut {
     asm_obf_map = "";
     if (seal_key != 0) {
@@ -1813,6 +1904,11 @@ def asm_link(items: [AsmItem], labels: [AsmLabel], debug: bool, seal_key: long) 
                 dsecs = debug_lines(items, code_len, asm_image_base(bss_len));
             };
             let eb = asm_image(code, ro, start.off, bss_len, syms, dsecs, items, labels, seal_key != 0);
+            if (collect_stats && seal_key == 0 && attr_supported()) {
+                asm_stats_text = attr_stats(items, labels, len(eb));
+            } else {
+                asm_stats_text = "";
+            };
             if (asm_map_on) {
                 let abase = asm_image_base(bss_len, seal_key != 0);
                 let mm = "";
@@ -2368,8 +2464,10 @@ def ycc_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> { ok: bo
 };
 
 def asm_map_text() -> str { asm_obf_map };
+def asm_size_stats() -> str { asm_stats_text };
 
 export { a64_listing, asm_assemble, ycc_assemble, part_ir, part_text, LinkPart, ir_parse_line,
+    asm_size_stats, asm_collect_stats,
     labmap_new, labmap_put, labmap_get, hash_str, asm_map_text, asm_map_enable, normalize_lock, split_ops, parse_operand,
     asm_directive, asm_strdata, asm_quad, asm_section, ir_operands, ir_decode, is_num_text, AsmLabel, AsmNum,
     AsmOutI, Timing, AsmBytes };

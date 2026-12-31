@@ -38,6 +38,8 @@ import types from "./types.y";
 import rename from "./rename.y";
 import lexer from "./lexer.y";
 import parser from "./parser.y";
+import test_scopes from "./test_scopes.y";
+import cov from "./test_coverage.y";
 import tov from "./target_overlay.y";
 import lint from "./lint.y";
 import escape from "./escape.y";
@@ -64,6 +66,13 @@ let gc_mode: long = 0;
 let gc_stress: bool = false;
 // --gc=auto may still do without the collector: see emit_program.
 let own_try = false;
+
+// Worker test compilation: every Y call checks the pending failure flag and
+// unwinds through active defers/regions. std.test is always compiled with the
+// hooks (so the precompiled pack carries worker_raise/worker_scope support).
+let tests_enabled: bool = false;
+
+def enable_tests() -> void { tests_enabled = true; };
 
 // 0 = auto (decide from the program), 1 = always, 2 = never: the --gc switch,
 // set by the driver before compiling. Without a proof auto keeps the collector
@@ -325,7 +334,10 @@ def meta_compile_gen() -> [byte] {
     // The internal meta runner consumes a compact host image.
     let saved_harden = hard.mask;
     hard.select(0);
+    let saved_tests = tests_enabled;
+    tests_enabled = false;
     let r = emit_program(ast, nr, false, 0, su, [], false, false, none);
+    tests_enabled = saved_tests;
     gc_mode = saved_gc;
     if (!r.ok) {
         let seen: [str] = [];
@@ -549,6 +561,7 @@ def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str]
         return;
     } else {
         if (depth == 0 && !res_in_std) { res_unused = []; };
+        if !res_in_std { src = test_scopes.select_tests(src, fpath, fid == 0, meta.mg_on) }
         let sc = meta_meta_scan(src, base_dir, fid);
         if (!sc.ok) {
             // Fatal, like every other diagnostic the resolve raises: a pass
@@ -592,7 +605,7 @@ def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str]
             // import's scope comes from origin.mods, so the overlay's file id
             // must carry the same module name (the root's is "").
             smods += if (fid > 0 && fid - 1 < len(smods)) { smods[fid - 1] } else { "" };
-            let osc = meta_meta_scan(unwrap(ovtext), base_dir, ovfid);
+            let osc = meta_meta_scan(test_scopes.select_tests(unwrap(ovtext), ovp, false, false), base_dir, ovfid);
             if (!osc.ok) {
                 let where = osc.eline as str + ":" + osc.ecol as str;
                 diagnostic_fatal("Y107", osc.err, ovp + ":" + where + ": error: " + osc.err, ovp, osc.eline, osc.ecol);
@@ -772,7 +785,7 @@ def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str]
                 };
                 if (depth == 0 && !res_in_std && !flat && !selected) {
                     let local = spec.items[0].local;
-                    if (!import_used(lines, i, local)) {
+                    if (!(local == "YTestRuntime" && test_scopes.worker_events != "") && !import_used(lines, i, local)) {
                         res_unused += err_at("unused import '" + local + "'", len(out_lines), 1, "Y200");
                     };
                 };
@@ -1068,29 +1081,170 @@ type FuncCtx = {
     defer_label_delta: long, deferred: [Node], rg_kinds: [long], rg_offs: [long], rg_loops: [long],
     index_bounds: [IndexBound], frame_candidates: {str => bool}, frame_bytes: long,
     box_set: {str => bool}, app_set: {str => bool},
-    catch_lbls: [long], catch_offs: [long], catch_marks: [long], catch_errs: [Type]
+    catch_lbls: [long], catch_offs: [long], catch_marks: [long], catch_errs: [Type],
+    test_cleanup: long, test_mark: long, test_role: long
 };
 
 def func_context() -> FuncCtx {
     { frame_max: 0, inline_bytes: 0, brk_label: -1, cont_label: -1, loop_names: [], loop_brks: [], loop_conts: [],
         defer_label_delta: 0, deferred: [], rg_kinds: [], rg_offs: [], rg_loops: [],
         index_bounds: [], frame_candidates: {}, frame_bytes: 0, box_set: {}, app_set: {},
-        catch_lbls: [], catch_offs: [], catch_marks: [], catch_errs: [] }
+        catch_lbls: [], catch_offs: [], catch_marks: [], catch_errs: [],
+        test_cleanup: 0, test_mark: 0, test_role: 0 }
 }
 
 type UnitCtx = {
     checked: CheckedUnit, dbg_lines: bool, dbg_file: [long], dbg_line: [long],
-    array_defs: [FnDef], env_ix: [AsmLabel], env_ix_id: long, env_id: long, ir_pool: [[long]], trace: FnTrace?
+    array_defs: [FnDef], env_ix: [AsmLabel], env_ix_id: long, env_id: long, ir_pool: [[long]], trace: FnTrace?,
+    test_hooks: bool, std_test: bool
 };
 
 def unit_context(cu: CheckedUnit, debug: bool, origin: Origin) -> UnitCtx {
     { checked: cu, dbg_lines: debug, dbg_file: origin.file, dbg_line: origin.line,
-        array_defs: [], env_ix: [], env_ix_id: 0, env_id: 0, ir_pool: [], trace: none }
+        array_defs: [], env_ix: [], env_ix_id: 0, env_id: 0, ir_pool: [], trace: none,
+        test_hooks: false, std_test: false }
 }
 
 type EmitSt = { fn: FuncCtx, unit: UnitCtx, ir: [long], txt: [str], rodata: [[str]], uid: long, fuid: long, loc: long, env: [Slot], slots: long, temp: long, self_label: long, end_label: long, fns: FnTab, bodies: [[long]], btext: [[str]], blabels: [str] };
 // The state after making a label (next_loc, ty_desc), and the label's id.
 type StLbl = { st: EmitSt, label: long };
+
+// ── test failure unwind ────────────────────────────────────────────────
+// The hidden y_test_pending cell lives in std.test's .bss (added to its
+// Unit.globals). The reserved frame slot at -8(%rbp) accumulates a failure
+// while deferred cleanup runs with pending temporarily cleared.
+const TEST_ROLE_NONE = 0;
+const TEST_ROLE_SCOPE = 1;
+const TEST_CLEANUP_OFF = -8;
+
+def test_pending_lbl() -> long { lbl_new("y_test_pending") };
+
+def test_set_pending(st: EmitSt, v: long) -> EmitSt {
+    st = emit_insn(st, insn.F_MOV_I_R, v, insn.R_RCX, 64, 0, 0, 0, 0);
+    test_store_pending(st, insn.R_RCX)
+};
+
+def test_load_pending(st: EmitSt, reg: long) -> EmitSt {
+    emit_insn(st, insn.F_MOV_P_R, -1, -1, 1, 0, test_pending_lbl(), reg, 64)
+};
+
+def test_cmp_pending(st: EmitSt) -> EmitSt {
+    st = test_load_pending(st, insn.R_RCX);
+    emit_insn(st, insn.F_CMP_I_R, 0, insn.R_RCX, 64, 0, 0, 0, 0)
+};
+
+def test_load_slot(st: EmitSt, reg: long) -> EmitSt {
+    emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, TEST_CLEANUP_OFF, -1, reg, 64)
+};
+
+def test_store_slot(st: EmitSt, v: long) -> EmitSt {
+    emit_insn(st, insn.F_MOV_I_D, v, insn.R_RBP, -1, 1, TEST_CLEANUP_OFF, -1, 0)
+};
+
+def test_store_pending(st: EmitSt, reg: long) -> EmitSt {
+    emit_insn(st, insn.F_MOV_R_P, reg, 64, -1, -1, 1, 0, test_pending_lbl())
+};
+
+// A cleanup call returned: move any failure into the frame slot and clear the
+// pending flag so the rest of the cleanup still runs.
+def test_drain_pending(st: EmitSt) -> EmitSt {
+    let skip = next_loc(st);
+    st = test_load_pending(st, insn.R_RCX);
+    st = emit_insn(st, insn.F_CMP_I_R, 0, insn.R_RCX, 64, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_JE_L, skip, 0, 0, 0, 0, 0, 0);
+    st = test_store_slot(st, 1);
+    st = test_set_pending(st, 0);
+    emit_label(st, skip)
+};
+
+// After a call in hooked code: unwind this function if a failure is pending.
+def test_after_call(st: EmitSt) -> EmitSt {
+    if (!st.unit.test_hooks) { return st; };
+    if (st.fn.test_cleanup > 0) {
+        // Abort this action, not the remaining cleanup chain. Only unwind
+        // defers registered *inside* the action before reaching its landing pad.
+        let resume = next_loc(st);
+        st = test_cmp_pending(st);
+        st = emit_insn(st, insn.F_JE_L, resume, 0, 0, 0, 0, 0, 0);
+        st = gen_unwind(st, st.fn.test_mark);
+        st = emit_insn(st, insn.F_JMP_L, st.fn.test_cleanup, 0, 0, 0, 0, 0, 0);
+        return emit_label(st, resume);
+    };
+    if (st.end_label < 0) { return st; };
+    if (len(st.fn.rg_kinds) == 0) {
+        st = test_cmp_pending(st);
+        return emit_insn(st, insn.F_JNE_L, st.end_label, 0, 0, 0, 0, 0, 0);
+    };
+    let skip = next_loc(st);
+    st = test_cmp_pending(st);
+    st = emit_insn(st, insn.F_JE_L, skip, 0, 0, 0, 0, 0, 0);
+    st = gen_unwind(st, 0);
+    st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
+    emit_label(st, skip)
+};
+
+// Resolved symbol name without a module prefix or rename's `$N` suffix.
+def test_sym_base(s: str) -> str {
+    let t = s;
+    let d = index_of(t, "$");
+    if (d >= 0) { t = t[:d]; };
+    let dot = last_index_of(t, ".");
+    if (dot >= 0) { t = t[dot + 1:]; };
+    t
+};
+
+// The name part of `yfn_<uid>_<name>`, without the `$N` suffix.
+def test_label_base(label: long) -> str {
+    let n = lname(label);
+    if (n.starts_with("yfn_")) {
+        let p = 4;
+        while (p < len(n) && n[p] >= '0' && n[p] <= '9') { p++; };
+        if (p < len(n) && n[p] == '_') { n = n[p + 1:]; };
+    };
+    test_sym_base(n)
+};
+
+def test_is_worker_raise(st: EmitSt, name: str, label: long) -> bool {
+    if (!st.unit.test_hooks) { return false; };
+    let n = test_sym_base(name);
+    let from_test = st.unit.std_test || name.starts_with("test.");
+    if (!from_test) { return false; };
+    if (n == "worker_raise") { return true; };
+    label >= 0 && test_label_base(label) == "worker_raise"
+};
+
+def test_rt_symbol(s: str) -> bool {
+    if (!s.starts_with("test.")) { return false; };
+    let m = s[5:];
+    m == "worker_scope" || m == "worker_failure" || m == "worker_init" || m == "worker_done" ||
+    m == "worker_check" || m == "worker_hit" || m == "worker_diff" || m == "worker_raise" ||
+    m == "fail" || m == "skip" || m == "with_temp_dir" || m == "with_temp_file"
+};
+
+// A normal compilation that calls the worker runtime still needs the unwind
+// hooks; unrelated std.test consumers (ck/report) stay untouched.
+def test_ext_binds_runtime(ext: [Sym]) -> bool {
+    let i = 0;
+    let found = false;
+    while (i < len(ext) && !found) {
+        if (ext[i].name == "test.worker_scope") { found = true; };
+        i++;
+    };
+    found
+};
+
+def test_ast_uses_runtime(ast: Block) -> bool {
+    let found = false;
+    node_walk(ast, (n: Node) => {
+        let go = !found;
+        if (go && n.k == K.id) {
+            let id = n as Leaf;
+            if (test_rt_symbol(id.v)) { found = true; };
+        };
+        !found
+    });
+    found
+};
 
 def st_new(unit: UnitCtx) -> EmitSt {
     { fn: func_context(), unit, ir: [], txt: [], rodata: [], uid: 1, fuid: 0, loc: 1, env: [],
@@ -2170,6 +2324,7 @@ def gen_special_node(st: EmitSt, node: Node) -> EmitSt {
             };
         };
         st = gen_rg_leave_to(st, tdepth);
+        st = test_break_check(st, tdepth);
         emit_insn(st, insn.F_JMP_L, target, 0, 0, 0, 0, 0, 0)
     } else if (k == K.ret) {
         let ret = node as Wrap;
@@ -2534,10 +2689,29 @@ def gen_rg_leave(st: EmitSt, kind: long, off: long) -> EmitSt {
 
 // Emit an exit path without changing the lexical stack: the next branch
 // still sees the same active scopes. Preserve the block or return value.
+def rg_has_defer(st: EmitSt, mark: long) -> bool {
+    let i = len(st.fn.rg_kinds);
+    let found = false;
+    while (i > mark && !found) {
+        i--;
+        if (st.fn.rg_kinds[i] == 3) { found = true; };
+    };
+    found
+};
+
 def gen_unwind(st: EmitSt, mark: long) -> EmitSt {
     let i = len(st.fn.rg_kinds);
     if (i == mark) { return st; };
+    let manage = st.unit.test_hooks && rg_has_defer(st, mark);
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    if (manage) {
+        // Keep any outer cleanup accumulator across a nested unwind.
+        st = test_load_slot(st, insn.R_RCX);
+        st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
+        st = test_load_pending(st, insn.R_RCX);
+        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RBP, -1, 1, TEST_CLEANUP_OFF, -1);
+        st = test_set_pending(st, 0);
+    };
     while (i > mark) {
         i--;
         if (st.fn.rg_kinds[i] == 3) {
@@ -2547,13 +2721,39 @@ def gen_unwind(st: EmitSt, mark: long) -> EmitSt {
             st.fn.defer_label_delta += len(st.fn.loop_brks) - st.fn.rg_loops[i];
             let temp = st.temp;
             let action = st.fn.deferred[st.fn.rg_offs[i]];
+            let saved_cleanup = st.fn.test_cleanup;
+            let saved_mark = st.fn.test_mark;
+            let depth = st.slots;
+            let sp = -8 * (depth + 1);
+            if (manage) {
+                st.fn.test_cleanup = next_loc(st);
+                st.fn.test_mark = len(st.fn.rg_kinds);
+                // A failing call can leave partially evaluated operands on
+                // the stack. Restore the unwind's saved values before popping.
+                st = st_slots(st, depth + 1);
+                st = emit_insn(st, insn.F_MOV_R_D, insn.R_RSP, 64, insn.R_RBP, -1, 1, sp, -1);
+            };
             st = gen_loc_stmt(st, action);
             st = gen_stmt(st, action);
+            if (manage) {
+                st = emit_label(st, st.fn.test_cleanup);
+                st = emit_insn(st, insn.F_MOV_D_R, insn.R_RBP, -1, 1, sp, -1, insn.R_RSP, 64);
+                st = st_slots(st, depth);
+            };
+            st.fn.test_cleanup = saved_cleanup;
+            st.fn.test_mark = saved_mark;
             st = st_temp(st, temp);
             st.fn.defer_label_delta = saved;
+            if (manage) { st = test_drain_pending(st); };
         } else {
             st = gen_rg_leave(st, st.fn.rg_kinds[i], st.fn.rg_offs[i]);
         };
+    };
+    if (manage) {
+        st = test_load_slot(st, insn.R_RCX);
+        st = test_store_pending(st, insn.R_RCX);
+        st = emit_insn(st, insn.F_POP_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
+        st = emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RBP, -1, 1, TEST_CLEANUP_OFF, -1);
     };
     emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0)
 };
@@ -2566,16 +2766,48 @@ def gen_rg_leave_to(st: EmitSt, depth: long) -> EmitSt {
     gen_unwind(st, mark)
 };
 
+// Unwind only the prefix 0..keep-1 (outer entries after a loop cleanup has
+// already run). Used when a deferred action in a break/continue fails.
+def gen_unwind_prefix(st: EmitSt, keep: long) -> EmitSt {
+    let sk = st.fn.rg_kinds;
+    let so = st.fn.rg_offs;
+    let sl = st.fn.rg_loops;
+    st.fn.rg_kinds = sk[0:keep];
+    st.fn.rg_offs = so[0:keep];
+    st.fn.rg_loops = sl[0:keep];
+    st = gen_unwind(st, 0);
+    st.fn.rg_kinds = sk;
+    st.fn.rg_offs = so;
+    st.fn.rg_loops = sl;
+    st
+};
+
+def test_break_check(st: EmitSt, depth: long) -> EmitSt {
+    if (!st.unit.test_hooks || st.fn.test_cleanup > 0 || st.end_label < 0) { return st; };
+    let keep = len(st.fn.rg_kinds);
+    while (keep > 0 && st.fn.rg_loops[keep - 1] > depth) { keep--; };
+    let skip = next_loc(st);
+    st = test_cmp_pending(st);
+    st = emit_insn(st, insn.F_JE_L, skip, 0, 0, 0, 0, 0, 0);
+    if (keep > 0) { st = gen_unwind_prefix(st, keep); };
+    st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
+    emit_label(st, skip)
+};
+
 // Region entries pop at their own braces; only defers registered directly
 // in this block remain here. A direct jump has already emitted its cleanup.
 def gen_scope_end(st: EmitSt, mark: long, last: Node) -> EmitSt {
+    let ran = false;
     if (last.k != K.ret && last.k != K.kw_break && last.k != K.kw_continue) {
+        let had = len(st.fn.rg_kinds) > mark;
         st = gen_unwind(st, mark);
+        ran = had;
     };
     st.fn.deferred = st.fn.deferred[0:st.fn.rg_offs[mark]];
     st.fn.rg_kinds = st.fn.rg_kinds[0:mark];
     st.fn.rg_offs = st.fn.rg_offs[0:mark];
     st.fn.rg_loops = st.fn.rg_loops[0:mark];
+    if (ran && st.unit.test_hooks) { st = test_after_call(st); };
     st
 };
 
@@ -2814,7 +3046,13 @@ def gen_indirect(st: EmitSt, node: Call, callee: Node) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_0_R, insn.R_RAX, -1, 1, -1, -1, insn.R_RAX, 64);
     st = emit_insn(st, insn.F_CALL_IND, insn.R_RAX, 64, 0, 0, 0, 0, 0);
     // the callee popped the arguments (pops_args); the closure and optional return address are left
-    emit_insn(st, insn.F_ADD_I_R, bytes ? 16 : 8, insn.R_RSP, 64, 0, 0, 0, 0)
+    st = emit_insn(st, insn.F_ADD_I_R, bytes ? 16 : 8, insn.R_RSP, 64, 0, 0, 0, 0);
+    if (st.unit.test_hooks && st.fn.test_role == TEST_ROLE_SCOPE) {
+        // worker_scope's body() return is the failure boundary.
+        test_set_pending(st, 0)
+    } else {
+        test_after_call(st)
+    }
 };
 
 // Wrap the value in %rax inside the destination's Err case.
@@ -2849,21 +3087,38 @@ def gen_result_test(st: EmitSt, err: Type, jump: long, target: long) -> EmitSt {
     emit_insn(st, jump, target, 0, 0, 0, 0, 0, 0)
 }
 
+// Propagation has no source-level else arm. Record the outcome on the
+// actual edge, saving the Result (including inline views) across the probe.
+def gen_result_hit(st: EmitSt, line: long, col: long, kind: str) -> EmitSt {
+    if !tests_enabled || !cov.cov_worker || st.unit.std_test { return st }
+    let site = cov.coverage_site(line, col, kind);
+    if site == "" { return st }
+    let hit = env_find(st, "test.worker_hit");
+    if hit.kind != SK.func { return st }
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = gen_str_const(st, site);
+    st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
+    st = emit_insn(st, insn.F_CALL_L, hit.label, 0, 0, 0, 0, 0, 0);
+    if !pops_args(hit.label) { st = emit_insn(st, insn.F_ADD_I_R, 8, insn.R_RSP, 64, 0, 0, 0, 0) }
+    emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0)
+}
+
 // The Err descriptor check uses the callee's error variant; when widening into an
 // outer union or jumping to a `try { ... } catch { ... }` block, extract and
 // widen the payload before unwinding.
-def gen_try(st: EmitSt, src_t: Type) -> EmitSt {
+def gen_try(st: EmitSt, src_t: Type, at: Un) -> EmitSt {
     let src = types.try_parts(src_t);
     let ok = next_loc(st);
     let in_catch = len(st.fn.catch_lbls) > 0;
     let dst = types.try_parts(cur_fn_ret(st));
     st = gen_result_test(st, src.err, insn.F_JNE_L, ok);
+    st = gen_result_hit(st, at.line, at.col, "try_err");
     // A non-view Result normally returns its existing error record.
     // It cannot return a pointer into this frame's inline reshape.
     if !in_catch && types.teq(src.err, dst.err) && (!types.view_rank(src_t) || types.view_rank(cur_fn_ret(st))) {
         st = gen_rg_leave_to(st, -1);
         st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
-        st = emit_label(st, ok);
+        st = gen_result_hit(emit_label(st, ok), at.line, at.col, "try_ok");
         return src.ok.k == K.tvoid ? st : gen_slot_move(st, 0, false);
     }
     st = gen_slot_move(st, 0, false);
@@ -2884,7 +3139,7 @@ def gen_try(st: EmitSt, src_t: Type) -> EmitSt {
         st = gen_wrap_err_rax(st, cur_fn_ret(st));
         st = emit_insn(st, insn.F_JMP_L, st.end_label, 0, 0, 0, 0, 0, 0);
     };
-    st = emit_label(st, ok);
+    st = gen_result_hit(emit_label(st, ok), at.line, at.col, "try_ok");
     if (src.ok.k == K.tvoid) { emit_insn(st, insn.F_XOR_R_R, insn.R_RAX, 32, insn.R_RAX, 32, 0, 0, 0) }
     else { gen_slot_move(st, 0, false) }
 };
@@ -2896,9 +3151,10 @@ def gen_trycatch(st: EmitSt, tc: TryCatch) -> EmitSt {
         let ldone = next_loc(st);
         st = gen(st, tc.body);
         st = gen_result_test(st, src.err, insn.F_JE_L, lerr);
+        st = gen_result_hit(st, tc.line, tc.col, "try_ok");
         if src.ok.k != K.tvoid { st = gen_slot_move(st, 0, false); }
         st = emit_insn(st, insn.F_JMP_L, ldone, 0, 0, 0, 0, 0, 0);
-        st = emit_label(st, lerr);
+        st = gen_result_hit(emit_label(st, lerr), tc.line, tc.col, "try_err");
         st = gen_slot_move(st, 0, false);
         let depth = st.slots;
         let eoff = (depth + 1) * -8;
@@ -2925,8 +3181,9 @@ def gen_trycatch(st: EmitSt, tc: TryCatch) -> EmitSt {
     st.fn.catch_offs.remove(len(st.fn.catch_offs) - 1);
     st.fn.catch_marks.remove(len(st.fn.catch_marks) - 1);
     st.fn.catch_errs.remove(len(st.fn.catch_errs) - 1);
+    st = gen_result_hit(st, tc.line, tc.col, "try_ok");
     st = emit_insn(st, insn.F_JMP_L, ldone, 0, 0, 0, 0, 0, 0);
-    st = emit_label(st, lcatch);
+    st = gen_result_hit(emit_label(st, lcatch), tc.line, tc.col, "try_err");
     st = env_define(st, tc.name, SK.local, eoff, -1, "", catch_err);
     st = gen_stmt(st, tc.handler);
     st = st_slots(st, depth);
@@ -3010,7 +3267,7 @@ def gen_un(st: EmitSt, node: Un) -> EmitSt {
         st.fn.rg_loops += len(st.fn.loop_brks);
         return st;
     };
-    if (node.op == "try") { let et = infer(st, node.e); return gen_try(gen(st, node.e), et); };
+    if (node.op == "try") { let et = infer(st, node.e); return gen_try(gen(st, node.e), et, node); };
     let ut = infer(st, node.e);
     st = gen(st, node.e);
     if (node.op == "-") {
@@ -3268,6 +3525,19 @@ def gen_branch(st: EmitSt, cond: Node, label: long, on_true: bool) -> EmitSt {
     if (cond.k == K.bin) {
         let b = cond as Bin;
         if (b.op == "&&" || b.op == "||") {
+            // Keep the original expression intact for flow narrowing. Only
+            // split the machine edges, never re-evaluate the left operand.
+            if tests_enabled && cov.cov_worker {
+                let is_or = b.op == "||";
+                let prefix = is_or ? "or_" : "and_";
+                let rhs = next_loc(st);
+                let done = next_loc(st);
+                st = gen_branch(st, b.l, rhs, !is_or);
+                st = gen_result_hit(st, b.line, b.col, prefix + "short");
+                st = emit_insn(st, insn.F_JMP_L, is_or == on_true ? label : done, 0, 0, 0, 0, 0, 0);
+                st = gen_result_hit(emit_label(st, rhs), b.line, b.col, prefix + "rhs");
+                return emit_label(gen_branch(st, b.r, label, on_true), done);
+            };
             if ((b.op == "||") == on_true) {
                 // either operand decides it: `a || b` true, `a && b` false
                 st = gen_branch(st, b.l, label, on_true);
@@ -3297,8 +3567,12 @@ def gen_logic(st: EmitSt, node: Bin, is_or: bool) -> EmitSt {
     let rF = next_loc(st);
     let rE = next_loc(st);
     let jl = if (is_or) { rT } else { rF };
-    st = gen_branch(st, node.l, jl, is_or);
-    st = gen_branch(st, node.r, jl, is_or);
+    if tests_enabled && cov.cov_worker {
+        st = gen_branch(st, node, jl, is_or);
+    } else {
+        st = gen_branch(st, node.l, jl, is_or);
+        st = gen_branch(st, node.r, jl, is_or);
+    };
     if (!(is_or)) {
         st = emit_insn(st, insn.F_MOV_I_R, 1, insn.R_RAX, 64, 0, 0, 0, 0);
         st = emit_insn(st, insn.F_JMP_L, rE, 0, 0, 0, 0, 0, 0);
@@ -4758,10 +5032,15 @@ def gen_direct(st: EmitSt, node: Call, name: str) -> EmitSt {
         if (soff >= 0) {
             nbytes = nbytes + 8;
         }
-        if (nbytes == 0) {
-            st
+        if (nbytes != 0) {
+            st = emit_insn(st, insn.F_ADD_I_R, nbytes, insn.R_RSP, 64, 0, 0, 0, 0);
+        };
+        if (test_is_worker_raise(st, name, label)) {
+            // Set the flag, but let the caller of worker_failure/skip observe
+            // it: skip() outside a scope still prints and exits.
+            test_set_pending(st, 1)
         } else {
-            emit_insn(st, insn.F_ADD_I_R, nbytes, insn.R_RSP, 64, 0, 0, 0, 0)
+            test_after_call(st)
         }
     }
 };
@@ -4846,6 +5125,14 @@ def gen_if(st: EmitSt, node: If) -> EmitSt {
     gen_if_go(st, node, false)
 };
 
+// Value-producing logical operators become If nodes in types.logic_value.
+// Both ordinary and tail-position emission must visit the selected edge.
+def gen_logic_value_hit(st: EmitSt, node: If, yes: bool) -> EmitSt {
+    if !tests_enabled || !cov.cov_worker { return st }
+    st = gen_result_hit(st, node.line, node.col, yes ? "or_short" : "or_rhs");
+    gen_result_hit(st, node.line, node.col, yes ? "and_rhs" : "and_short")
+}
+
 def gen_if_go(st: EmitSt, node: If, dropped: bool) -> EmitSt {
     let r1 = next_loc(st);
     let r2 = next_loc(st);
@@ -4863,10 +5150,12 @@ def gen_if_go(st: EmitSt, node: If, dropped: bool) -> EmitSt {
         st = gen(st, node.cond);
         st = emit_jz(st, r1);
     };
+    st = gen_logic_value_hit(st, node, true);
     st = dropped ? gen_stmt(st, node.then) : gen(st, node.then);
     if (node.has_else) {
         st = emit_insn(st, insn.F_JMP_L, r2, 0, 0, 0, 0, 0, 0);
         st = emit_label(st, r1);
+        st = gen_logic_value_hit(st, node, false);
         st = gen_loc_elif(st, node.els);
         st = dropped ? gen_stmt(st, node.els) : gen(st, node.els);
         emit_label(st, r2)
@@ -5286,10 +5575,12 @@ def gen_tail(st: EmitSt, node: Node) -> EmitSt {
         } else {
             st = emit_jz(st, lelse);
         };
+        st = gen_logic_value_hit(st, branch, true);
         st = gen_tail(st, branch.then);
         if (branch.has_else) {
             st = emit_insn(st, insn.F_JMP_L, lend, 0, 0, 0, 0, 0, 0);
             st = emit_label(st, lelse);
+            st = gen_logic_value_hit(st, branch, false);
             st = gen_loc_elif(st, branch.els);
             st = gen_tail(st, branch.els);
             emit_label(st, lend)
@@ -8317,10 +8608,15 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
     let pool = st.unit.ir_pool;
     let scratch: [long] = [];
     if len(pool) > 0 { scratch = pool[len(pool) - 1]; pool.remove(len(pool) - 1); }
-    let f: EmitSt = { fn: func_context(), unit: st.unit, ir: scratch, txt: [], rodata: st.rodata, uid: st.uid,
+    let f0: EmitSt = { fn: func_context(), unit: st.unit, ir: scratch, txt: [], rodata: st.rodata, uid: st.uid,
         fuid: fuid, loc: 1, env: [], slots: 0, temp: 0,
         self_label: label, end_label: lbl_new(arch.arch_loc_label(fuid, 0)),
         fns: st.fns, bodies: st.bodies, btext: st.btext, blabels: st.blabels };
+    let mut_f: EmitSt = if st.unit.test_hooks { { ...f0, slots: 1 } } else { f0 };
+    if (st.unit.std_test && test_label_base(label) == "worker_scope") {
+        mut_f.fn.test_role = TEST_ROLE_SCOPE;
+    };
+    let f: EmitSt = mut_f;
     // This function's type, for the conversions at its returns and its
     // self calls (cur_fn_type).
     let ftype: Type = type_node({ k: K.tfunc, args: func.ptypes, ret: fn_ret(st, func), eff: 0 });
@@ -8378,6 +8674,7 @@ def emit_one_fn(st: EmitSt, label: long, fuid: long, func: EmitFunc, is_main: bo
             f = bind_own(f, opn, opt);
         }
     };
+    if (st.unit.test_hooks) { f = test_store_slot(f, 0); };
     f = gen_tail(f, func.body);
     if (f.slots + f.temp > f.fn.frame_max) { f.fn.frame_max = f.slots + f.temp; };
     let returned = cur_fn_ret(f);
@@ -8757,7 +9054,9 @@ def std_lib_index(name: str) -> long {
 };
 
 def std_lib_deps(name: str) -> [str] {
-    if name == "ffi" {
+    if name == "test" {
+        ["fs", "io", "env", "json"]
+    } else if name == "ffi" {
         ["struct"]
     } else if (name == "fs") {
         ["sort", "io", "path"]
@@ -9215,6 +9514,8 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     rename.rn_set_unit(name);
     let numbered = facts.assign_eids(rename.rename_program_x(ast2, xt.dfl, origin.file, origin.mods, imports, xt.pkgs));
     let ast3 = numbered.ast;
+    let is_std_test = name == "test" && base == std_unit_base("test");
+    let test_hooks = is_std_test || tests_enabled || (test_ext_binds_runtime(ext) && test_ast_uses_runtime(ast3));
     let c_names = cexports.collect_exports(ast3.stmts, origin.file);
     if (dump_stage == "renamed" && len(name) == 0) {
         dumper.dump_renamed(ast3);
@@ -9250,7 +9551,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     let user_unit = len(name) == 0 || regional || (pkg_base(base) && std_unit_base(name) != base);
     let prove = regional || user_unit && !target_is_kernel() && !gc_stress && (gc_mode == 2 || gc_mode == 0);
     let reuse: FunctionCache? = none;
-    if build != none && arch_pack != "" {
+    if build != none && arch_pack != "" && !test_hooks {
         let cache = function_cache(build!, [res_target, res_arch, res_subsystem as str, gc_mode as str,
             gc_stress as str, gc_poison as str, hard.mask as str, allow_raw as str, debug as str,
             wlevel as str, optim.goal()]);
@@ -9400,10 +9701,13 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     if (len(errors) > 0) {
         { ok: false, errors: errors, warnings: warnings, times: times, unit: unit_empty(name), proven: false }
     } else {
-        if (check_only) {
+        // A standalone program or bin has no interface to publish; its check
+        // returns here. A package check continues through the signature setup
+        // below so importers see the same exports an emitted unit would carry.
+        if (check_only && !pkg_base(base)) {
             return { ok: true, errors: errors, warnings: warnings, times: times, unit: unit_empty(name), proven: false };
         };
-        fold_consts(ast3.stmts);
+        if (!check_only) { fold_consts(ast3.stmts); };
         let assigned = collect_assigns(ast3);
         let gdecls = global_decls(ast3.stmts, assigned);
         let gnames: [str] = [];
@@ -9432,7 +9736,8 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         let hdefs: [FnDef] = [];
         // assign labels + env entries (also pre-binds for calls); the
         // unit's uids count from its base
-        let st = st_new(unit_context(cu, debug, origin));
+        let uc0 = unit_context(cu, debug, origin);
+        let st = st_new({ ...uc0, test_hooks: test_hooks, std_test: is_std_test });
         st = { ...st, uid: base + 1 };
         st = next_uid(st).st;
         let hsyms: [Sym] = [];
@@ -9472,6 +9777,9 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         // Checked signatures are complete before emission. Keep hoisted
         // definitions first because the emission loop indexes them directly.
         let gl = app_cells(global_entries(st, gdecls, base), ast3.stmts);
+        let glabels: [str] = [];
+        gl.foreach((ge) => { glabels += ge.label; });
+        if (is_std_test) { glabels += "y_test_pending"; };
         let syms = hsyms + xfns + gl;
         let ids = hids + xids + fntab_ids(gl);
         st = { ...st, fns: fntab_of(syms, ids) };
@@ -9480,19 +9788,21 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
         // emit each hoisted body. A ndef has none: its label names
         // assembly that is already in the output, so emitting anything under
         // that label would duplicate it.
-        i = 0;
-        while (i < len(hdefs)) {
-            let d = hdefs[i];
-            if (len(d.func.label) == 0) {
-                let rf = next_uid(st);
-                st = rf.st;
-                if let some(c) = reuse { st = fn_emit(c, st, i, rf.uid, d) }
-                else { st = emit_one_fn(st, st.fns.ids[i], rf.uid, d.func, false, false, [], "") }
+        if (!check_only) {
+            i = 0;
+            while (i < len(hdefs)) {
+                let d = hdefs[i];
+                if (len(d.func.label) == 0) {
+                    let rf = next_uid(st);
+                    st = rf.st;
+                    if let some(c) = reuse { st = fn_emit(c, st, i, rf.uid, d) }
+                    else { st = emit_one_fn(st, st.fns.ids[i], rf.uid, d.func, false, false, [], "") }
+                };
+                i++;
             };
-            i++;
+            pr = phase_end(times, "emit_fns", pt, ph);
+            times = pr.times; pt = pr.t; ph = pr.h;
         };
-        pr = phase_end(times, "emit_fns", pt, ph);
-        times = pr.times; pt = pr.t; ph = pr.h;
         let exports = unit_exports(ast3.stmts, hdefs, st.fns.syms);
         if (len(name) > 0) { types.converter_exports(exports, st.fns.syms); };
         let udfl: [DflCode] = [];
@@ -9547,20 +9857,36 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             st = emit_one_fn(st, lbl_new(mlab), rm.uid, start_fn, true, want_argv, [], "");
         } else if (len(main_stmts) > 0 || name == "") {
             init = name == "" ? "y_ffi_init" : arch.arch_fn_label(rm.uid, "init");
-            let init_body: Block = { eid: 0, k: K.block, stmts: main_stmts, line: 0, col: 0 };
-            let init_fn: EmitMain = { params: [], ptypes: [], ret: type_node({ k: K.tvoid }), body: init_body, line: 0, col: 0 };
-            st = emit_one_fn(st, lbl_new(init), rm.uid, init_fn, false, false, [], "");
+            if (!check_only) {
+                let init_body: Block = { eid: 0, k: K.block, stmts: main_stmts, line: 0, col: 0 };
+                let init_fn: EmitMain = { params: [], ptypes: [], ret: type_node({ k: K.tvoid }), body: init_body, line: 0, col: 0 };
+                st = emit_one_fn(st, lbl_new(init), rm.uid, init_fn, false, false, [], "");
+            }
         }
         pr = phase_end(times, "emit_start", pt, ph);
         times = pr.times; pt = pr.t; ph = pr.h;
+        if (check_only) {
+            // Interface only: no body has been emitted, and the package's
+            // importers see the exact exports/defaults/effects a build would.
+            let flabels: [str] = [];
+            hsyms.foreach((s) => { flabels += s.label; });
+            let ufx = unit_effect_summaries(ast3.stmts, st.fns.syms, exports, name, base);
+            let nob: [[long]] = [];
+            let nobt: [[str]] = [];
+            let noblob: [str] = [];
+            let noref: [[str]] = [];
+            let norod: [[str]] = [];
+            return { ok: true, errors: errors, warnings: warnings, times: times,
+                unit: { name: name, files: origin.files, exports: exports, init: init,
+                    bodies: nob, btext: nobt, blob: noblob, labels: flabels, refs: noref,
+                    rodata: norod, globals: glabels, dfl: udfl, tys: out_types, fx: ufx,
+                    pending: none, iface: "" },
+                proven: false };
+        };
         if ((dump_stage == "ir" || dump_stage == "ir-opt") && len(name) == 0) {
             dumper.dump_ir(st.bodies, st.btext, st.blabels, dump_stage == "ir-opt");
             exit(0);
         };
-        let glabels: [str] = [];
-        gl.foreach((ge) => {
-            glabels += ge.label;
-        });
         let ubodies = st.bodies;
         let ubtext: [[str]] = st.btext;
         let blabels: [str] = st.blabels;
@@ -9570,15 +9896,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
             brefs += [ir_refs(ub)];
         });
         // what an importer's region check reads; nothing imports the program
-        let ufx: [str] = [];
-        if (len(name) > 0) {
-            ufx = unit_fx(ast3.stmts, st.fns.syms, exports);
-            if (len(exports) == 0 && pkg_base(base) && std_unit_base(name) != base) {
-                // An initializer can affect the program even if the unit
-                // publishes no names to carry its lifetime summary.
-                ufx += escape.fx_encode(escape.fx_decode("")) + lifetime.life_export("");
-            };
-        };
+        let ufx = unit_effect_summaries(ast3.stmts, st.fns.syms, exports, name, base);
         let unit: Unit = { name: name, files: origin.files, exports: exports,
             init: init, bodies: ubodies, btext: ubtext, blob: [],
             labels: blabels, refs: brefs, rodata: st.rodata, globals: glabels,
@@ -9614,6 +9932,21 @@ def escape_unit(cu: CheckedUnit, ast3: Block, defs: [FnDef], ext: [Sym], fx: [st
             if let some(c) = reuse { fn_escape(c, cu, d, first, loops, owners) }
             else { escape.fx_of_def(d, first) }
         })
+};
+
+// A unit's effect summaries in its exports' order, including the conservative
+// initializer entry a package with no exports carries.
+def unit_effect_summaries(stmts: [Node], fns: [Sym], exports: [Sym], name: str, base: long) -> [str] {
+    let ufx: [str] = [];
+    if (len(name) > 0) {
+        ufx = unit_fx(stmts, fns, exports);
+        if (len(exports) == 0 && pkg_base(base) && std_unit_base(name) != base) {
+            // An initializer can affect the program even if the unit
+            // publishes no names to carry its lifetime summary.
+            ufx += escape.fx_encode(escape.fx_decode("")) + lifetime.life_export("");
+        };
+    };
+    ufx
 };
 
 // The region summaries of a unit's exports, in their order ("" for one that
@@ -9820,7 +10153,7 @@ def parse_resolved(toks: [Tok], nr: Resolved) -> Block {
         if (needed) { libs += { name: name, tokens: std_generic_tokens(name) }; };
     };
     let env: GenericEnv = { files: nr.origin.file, mods: nr.origin.mods, flat: nr.imports, libs: libs };
-    parser.parse_program(toks, env)
+    parser.parse_program(toks, env, nr.src)
 };
 
 // ── entry points ───────────────────────────────────────────────────────
@@ -9902,6 +10235,13 @@ def compile_package(ast: Block, nr: Resolved, name: str, base: long, wlevel: lon
     if (result.ok) { unit_public(result.unit, nr.origin.scope.public[0]); };
     result
 };
+// A package checked without emitting a body or writing an object. The Unit
+// carries its public interface for the packages and bins that follow it.
+def check_package(ast: Block, nr: Resolved, name: str, base: long, wlevel: long, std: [Unit], deps: [Unit]) -> UnitRes {
+    let result = compile_unit(ast, nr.imports, nr.origin, true, wlevel, name, base, unit_externs(std, nr.std, deps, nr.pkgs), nr.ogen, true, false, none);
+    if (result.ok) { unit_public(result.unit, nr.origin.scope.public[0]); };
+    result
+};
 
 // The program's unit, compiled against the std units `std` (std_units)
 // and the packages `deps` (`ycc build`: every package it links, each
@@ -9946,6 +10286,7 @@ def emit_program(ast: Block, nr: Resolved, debug: bool, wlevel: long, std: [Unit
     let seal_key = obf.begin(nr.src);
     let r = compile_entry(ast, nr, debug, wlevel, std, deps, check_only, lint_errors, build);
     if (check_only) {
+        if (r.ok) { dup_y_label(deps, r.unit); };
         return { ok: r.ok, asm: [], errors: r.errors, warnings: r.warnings, times: r.times, seal: 0 };
     };
     finish_entry(r, debug, std, deps, seal_key)
@@ -9992,13 +10333,14 @@ def finish_entry(r: UnitRes, debug: bool, std: [Unit], deps: [Unit], seal_key: l
 
 // Public entry points for tools and the driver.
 
-export { set_allow_meta, set_allow_raw, emit_program, project_entry, image_obj, image_unobj, arch_pack, zero_bytes, compile_package, set_meta_pack,
+export { set_allow_meta, set_allow_raw, emit_program, project_entry, image_obj, image_unobj, arch_pack, zero_bytes, compile_package, check_package, set_meta_pack,
     set_source_overlay, set_editor_sources, source_read, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names,
     std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic,
     unit_obj, unit_unobj, unit_iface, unit_argv, unit_shelf, unit_save, unit_materialize, UnitShelf, FnBuild,
     std_generic_digest, native_resolve, native_resolve_x, native_resolve_pk, resolve_cached,
     parse_resolved, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text,
     is_intrinsic_name, intrinsic_names, set_dump_stage, DflCode, EmitSt, blob_refs, emit_insn, gc_mode,
+    enable_tests,
     gc_stress, set_gc_poison, poison_enabled, gen_addr, gen_array, gen_assign, gen_biglit, gen_bin, gen_block, gen_bstr, gen_call,
     gen_conversion, gen_decl_marked, gen_dotassign, gen_for, gen_foreach, gen_forrange, gen_heap_used,
     gen_if, gen_incdec, gen_index_of, gen_join, gen_len, gen_lit, gen_lock, gen_map_field,

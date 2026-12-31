@@ -8,7 +8,7 @@
 import fs;
 import std.color;
 import tui from "../../../src/y/std/tui.y";
-import test from "../../../src/y/std/test.y";
+import std.test;
 
 const BG0 = -1;   // "terminal default background"
 

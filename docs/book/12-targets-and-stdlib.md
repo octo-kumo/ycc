@@ -39,7 +39,7 @@ Some chapters show local-only commands, real devices or external resources. Thos
 - [std.io](std-io.md) — Move bytes through streams.
 - [std.process](std-process.md) — Run a child process.
 - [std.ffi](std-ffi.md) — Call and publish native functions.
-- [std.test](std-test.md) — Test a program.
+- [std.test](std-test.md) — Test a program, its scopes and its mocks.
 
 ## Text and data formats
 

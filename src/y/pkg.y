@@ -11,11 +11,13 @@ import fs;
 import io;
 import crypto;
 import process;
+import source_diag from "./source_diag.y";
 
 type PkEnt = { tab: str, n: long, key: str, line: long, k: long, s: str, keys: [str], items: [str] };
 type PkDep = { name: str, path: str, git: str, rev: str };
 type PkBin = { name: str, path: str };
 type PkMan = { file: str, name: str, lib: str, roots: [str], bins: [PkBin], deps: [PkDep], subsystem: str, gc: str, harden: str,
+    build: {str => str},
     defines: [str], web: [str],
     obf: str, obf_seed: str, obf_map: str };
 type PkPin = { commit: str, tree: str };
@@ -32,8 +34,20 @@ type PkGit = { dir: str, pin: PkPin };
 type PkHash = { a: long, b: long };
 
 def pk_die(msg: str) -> void {
-    eprint("error: " + msg + "\n");
-    exit(1);
+    // The TOML readers pass a file:line: prefix through their shared helpers.
+    let end = index_of(msg, ".toml:");
+    if end >= 0 {
+        let file = msg[:end + 5];
+        let rest = msg[end + 6:];
+        let sep = index_of(rest, ": ");
+        if sep > 0 {
+            if let some(line) = rest[:sep] to long {
+                source_diag.diagnostic_fatal("Y106", rest[sep + 2:], "error: " + msg, file, line, 1)
+            }
+        }
+        source_diag.diagnostic_fatal("Y106", trim(rest), "error: " + msg, file, 1, 1)
+    }
+    source_diag.diagnostic_fatal("Y106", msg, "error: " + msg)
 };
 
 def pk_has(xs: [str], s: str) -> bool {
@@ -549,27 +563,53 @@ def pk_want_str(e: PkEnt, at: str) -> str {
 };
 
 // The manifest in directory `dir`.
-def pk_manifest(dir: str) -> PkMan {
+def pk_manifest(dir: str, checking: bool = false) -> PkMan {
     let file = pk_join(dir, "y.toml");
     let txt = (match (fs.read_text(file)) { { value: v } => some(v), { error: _ } => none });
     if (txt == none) { pk_die("cannot read '" + file + "'"); }
-    let ents = pk_toml(unwrap(txt), file);
+    pk_manifest_text(unwrap(txt), file, if checking { dir } else { "" })
+};
+
+def pk_build_choices(key: str) -> [str] {
+    if key == "target" { return ["host", "linux", "win", "web", "kernel", "macos"] }
+    if key == "arch" { return ["auto", "x64", "aarch64"] }
+    if key == "optimize" { return ["speed", "size"] }
+    if key == "warnings" { return ["default", "none", "extra", "heap", "all"] }
+    if key == "debug" { return ["false", "true"] };
+    []
+}
+
+def pk_manifest_text(text: str, file: str, check_dir: str = "") -> PkMan {
+    let ents = pk_toml(text, file);
     let bins: [PkBin] = [];
     let deps: [PkDep] = [];
-    let m = { file: file, name: "", lib: "", roots: pk_nostrs(), bins: bins, deps: deps, subsystem: "", gc: "", harden: "",
-        defines: pk_nostrs(), web: pk_nostrs(),
+    let m: PkMan = { file: file, name: "", lib: "", roots: pk_nostrs(), bins: bins, deps: deps, subsystem: "", gc: "", harden: "",
+        defines: pk_nostrs(), web: pk_nostrs(), build: {},
         obf: "", obf_seed: "", obf_map: "" };
     ents.foreach((e) => {
         let at = file + ":" + e.line as str + ": ";
+        if check_dir != "" && e.k != K.h && (e.tab == "bin" || (e.tab == "package" && e.key == "lib")) {
+            let src = pk_join(check_dir, pk_want_str(e, at));
+            if !fs.exists(src) { pk_die(at + "cannot read file '" + src + "'") }
+        }
         let tab = e.tab;
         if (e.n >= 0) {
             pk_die(at + "[[" + tab + "]] has no place in a manifest");
         } else if (e.k == K.h) {
-            if (tab != "package" && tab != "bin" && tab != "dependencies" && tab != "defines" && tab != "web") {
+            if tab in ["diagnostics", "output", "editor"] {
+                pk_die(at + "[" + tab + "] is personal; use ycc config -u instead")
+            }
+            if !(tab in ["package", "bin", "dependencies", "defines", "web", "build"]) {
                 pk_die(at + "unknown table [" + tab + "]");
             }
         } else if (tab == "package") {
             pk_man_package(m, e, at);
+        } else if tab == "build" {
+            let choices = pk_build_choices(e.key);
+            if !len(choices) { pk_die(at + "unknown key '" + e.key + "' in [build]") }
+            let v = pk_want_str(e, at);
+            if !(v in choices) { pk_die(at + e.key + " must be one of: " + join(choices, ", ")) }
+            m.build[e.key] = v;
         } else if (tab == "bin") {
             let bn = e.key;
             if (bn == "obj" || bn == "git") {
@@ -591,6 +631,15 @@ def pk_manifest(dir: str) -> PkMan {
         };
     });
     if (len(m.name) == 0) { pk_die(file + ": [package] has no name"); }
+    let target = m.build["target"] ?? "linux";
+    let arch = m.build["arch"] ?? "auto";
+    if arch != "auto" && (target == "web" || (target == "macos" && arch != "aarch64") ||
+        (target in ["kernel", "win"] && arch != "x64")) {
+        pk_die(file + ": incompatible build target " + target + " and architecture " + arch)
+    }
+    if target == "macos" && (m.build["debug"] ?? "") == "true" {
+        pk_die(file + ": debug is unavailable for macos")
+    }
     m
 };
 
@@ -691,8 +740,8 @@ def pk_roots(dir: str, roots: [str]) -> [str] {
 
 // The project in directory `dir`: its manifest, and every package it
 // depends on (fetched when they are git ones; y.lock updated).
-def pk_load(dir: str, locked: bool, offline: bool) -> PkGraph {
-    let m = pk_manifest(dir);
+def pk_load(dir: str, locked: bool, offline: bool, checking: bool = false) -> PkGraph {
+    let m = pk_manifest(dir, checking);
     let decls: [PkDecl] = [];
     let nodes: [PkNode] = [];
     let st = { root: m.name, rdir: dir, decls: decls, didx: parser.nameix_new(len(decls) * 4 + 16), done: parser.nameix_new(64), stack: [m.name], nodes: nodes, lock: pk_lock_read(dir), locked: locked, offline: offline };
@@ -715,7 +764,7 @@ def pk_load(dir: str, locked: bool, offline: bool) -> PkGraph {
         lib = pk_join(dir, m.lib);
         st.nodes += { name: m.name, dir: dir, lib: lib, roots: roots, deps: pk_dep_names(ds), git: "", rev: "", pin: pk_empty_pin() };
     }
-    if (!locked && !offline) { pk_lock_write(dir, st.nodes); };
+    if (!locked && !offline && !checking) { pk_lock_write(dir, st.nodes); };
     let bins: [PkBin] = [];
     let mb = m.bins;
     i = 0;
@@ -1131,5 +1180,6 @@ def pk_self_id() -> str {
 };
 
 export { pk_manifest, pk_roots, pk_load, pk_vendor, pk_publish, pk_join, pk_dir_of, pk_clean, pk_mkdir, pk_has, pk_hash_new, pk_mix,
+    pk_manifest_text, pk_build_choices, pk_toml, pk_tq, pk_uncomment, pk_is_ident, pk_is_key, pk_is_kw, pk_want_str, PkEnt,
     pk_hash_str, pk_hash_text, pk_self_id, pk_web_keys, pk_web_size, pk_web_items, pk_web_problem,
     pk_web_get, pk_web_set, pk_web_merge, PkNode, PkHash };

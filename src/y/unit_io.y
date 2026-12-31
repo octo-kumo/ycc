@@ -411,7 +411,7 @@ def pack_get_defaults(cur: Cursor) -> [DflCode] {
 
 // A polymorphic std definition is compiled in the consuming unit. Store
 // its lexical tokens, not source text or a fixed list of instantiations.
-def std_generic_names() -> [str] { ["sort", "collections", "sync", "par", "ffi"] };
+def std_generic_names() -> [str] { ["sort", "collections", "sync", "par", "ffi", "test"] };
 
 def std_generic_pack(name: str) -> str {
     let ts = lexer.tokenize(std_unit_src(name + ".generic"));
@@ -837,32 +837,41 @@ def pack_get_diags(cur: Cursor) -> [Diag] {
     warnings
 }
 
-// Bind the key, diagnostics and image together. Validate framing and checksum
-// before decoding any counts or handing bytes to the executable writer.
-def image_obj(image: [byte], key: str, warnings: [Diag]) -> str {
-    let out: [str] = ["ycc-image 1\n"];
+// Bind the key, size attribution, diagnostics and image together. Validate
+// framing and checksum before decoding any counts or handing bytes to the
+// executable writer.
+def image_obj(image: [byte], key: str, warnings: [Diag], stats: str = "") -> str {
+    let out: [str] = ["ycc-image 2\n"];
     out = pack_put(out, key);
+    out = pack_put(out, stats);
     out = pack_diags(out, warnings);
     out = pack_put(out, from_bytes(image));
     let body = join(out, "");
     body + asm.hash_str(body) as str
 };
 
-type CachedImage = { image: [byte], warnings: [Diag] };
+type CachedImage = { image: [byte], warnings: [Diag], stats: str };
 
 def image_unobj(text: str, key: str) -> CachedImage {
-    let miss: CachedImage = { image: [], warnings: [] };
-    let prefix = "ycc-image 1\n" + len(key) as str + ":" + key;
+    let miss: CachedImage = { image: [], warnings: [], stats: "" };
+    let prefix = "ycc-image 2\n" + len(key) as str + ":" + key;
     if !text.starts_with(prefix) { return miss }
+    let end_all = len(text);
     let cur = { s: text, p: len(prefix) };
-    if !obj_list(cur, len(text), 4) { return miss }
-    let size = obj_len(cur, len(text));
+    let stats_len = obj_len(cur, end_all);
+    if stats_len < 0 { return miss }
+    let stats = text[cur.p:cur.p + stats_len];
+    cur.p += stats_len;
+    let warn_at = cur.p;
+    if !obj_list(cur, end_all, 4) { return miss }
+    let size = obj_len(cur, end_all);
     if size <= 0 { return miss }
     let at = cur.p;
     let end = at + size;
     if text[end:] != asm.hash_str(text[:end]) as str { return miss }
-    cur.p = len(prefix);
-    { image: bytes(text[at:end]), warnings: pack_get_diags(cur) }
+    cur.p = warn_at;
+    let warnings = pack_get_diags(cur);
+    { image: bytes(text[at:end]), warnings, stats }
 };
 
 def unit_obj(u: Unit, key: str, warnings: [Diag], shelf: UnitShelf?) -> str {

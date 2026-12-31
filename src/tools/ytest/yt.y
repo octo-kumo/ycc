@@ -140,7 +140,7 @@ def raw_cmd(argv: [str]) -> Cmd {
 
 def cmd(argv: [str]) -> Cmd {
     let args = argv;
-    if (len(argv) > 0 && argv[0] in COMPILERS && !(len(argv) > 1 && argv[1] in ["clean", "cache"])) {
+    if (len(argv) > 0 && argv[0] in COMPILERS && !(len(argv) > 1 && argv[1] in ["clean", "cache", "init", "config", "fmt", "test"])) {
         let pos = if (len(argv) > 1 && (argv[1] in ["build", "check", "run", "vendor"])) { 2 } else { 1 };
         args = argv[:pos] + ["--gc=auto"] + argv[pos:];
     };

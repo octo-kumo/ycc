@@ -13,6 +13,8 @@ import ktgt from "./target.y";
 import lexer from "./lexer.y";
 import litt from "./literal_type.y";
 import decl_scan from "./decl_scan.y";
+import tests from "./test_scopes.y";
+import cov from "./test_coverage.y";
 
 // ── loop labels ─────────────────────────────────────────
 let ploop_names: [str] = [];
@@ -948,7 +950,7 @@ def mk_call(callee: Node, args: [Node], ln: long, cl: long) -> Node {
     if (len(args) == 0 && (is_id_named(callee, "println") || is_id_named(callee, "eprintln"))) {
         args = [{ eid: 0, k: K.str, v: "", line: ln, col: cl }];
     };
-    if (len(args) > 1 && callee.k == K.id && output_name((callee as Leaf).v)) {
+    if len(args) > 1 && callee.k == K.id && (output_name((callee as Leaf).v) || is_id_named(callee, "#assert.eprintln")) {
         let cat: Node = str_cast(args[0], ln, cl);
         for i in 1..len(args) {
             cat = { eid: 0, k: K.bin, op: "+", l: cat, r: str_cast(args[i], ln, cl), line: ln, col: cl };
@@ -2466,17 +2468,19 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
 // A tight call, index or postfix unwrap still belongs to a name `fail`.
 // Like the two spellings of `?`, spacing distinguishes `fail -1` from
 // subtraction (`fail - 1` or `fail-1`). The formatter preserves this.
-def fail_start(toks: [Tok], p: long) -> bool {
-    if tt(toks, p) != K.id || tv(toks, p) != "fail" { return false }
+def contextual_value(toks: [Tok], p: long, word: str) -> bool {
+    if tt(toks, p) != K.id || tv(toks, p) != word { return false }
     let e = toks[tclamp(toks, p + 1)];
     if e.newline { return false }
     if e.t == K.id { return !(e.v in ["as", "to", "is", "in"]) }
     if e.t == K.kw { return e.v in ["try", "if", "true", "false", "def"] }
     if e.t in [K.str, K.fstr, K.bstr, K.num, K.bigint, K.char, K.ferr] || is_punct(toks, p + 1, "{") { return true }
-    if tcol(toks, p + 1) <= tcol(toks, p) + 4 { return false }
+    if tcol(toks, p + 1) <= tcol(toks, p) + len(word) { return false }
+    if word == "assert" && is_punct(toks, p + 1, "(") { return true }
     if is_punct(toks, p + 1, "[") { return true }
-    e.t == K.op && e.v in ["-", "!", "~"] && tline(toks, p + 1) == tline(toks, p + 2) &&
-        tcol(toks, p + 2) == tcol(toks, p + 1) + 1 && stmt_starts(toks[tclamp(toks, p + 2)])
+    let prefix = e.v in ["-", "!", "~"] || (word == "assert" && e.v in ["++", "--", "&", "*"]);
+    e.t == K.op && prefix && tline(toks, p + 1) == tline(toks, p + 2) &&
+        tcol(toks, p + 2) == tcol(toks, p + 1) + len(e.v) && stmt_starts(toks[tclamp(toks, p + 2)])
 }
 
 def stmt_starts(t: Tok) -> bool {
@@ -2547,8 +2551,128 @@ def parse_defer(toks: [Tok], p: long, clause: bool) -> Parsed {
     res({ eid: 0, k: K.un, op: "defer", e: checked, line: ln, col: cl }, body.pos)
 };
 
+// Keep the original spelling (including quotes and whitespace) for diagnostics.
+// Token-only callers such as editor probes can omit the source.
+let parse_source = "";
+
+// Only the worker's user unit is parsed in this mode. Generators, std units
+// and normal compilation keep the standalone, process-terminating assertion.
+let parsing_tests = false;
+let scope_cursor = 0;
+def test_mode(on: bool) -> void {
+    parsing_tests = on;
+    scope_cursor = 0
+}
+
+def worker_call(key: str, args: [Node], ln: long, cl: long) -> Node {
+    let callee: Node = { eid: 0, k: K.dot, obj: node_id("YTestRuntime", ln, cl), key, line: ln, col: cl, nline: ln, ncol: cl };
+    mk_call(callee, args, ln, cl)
+}
+
+def scope_call(id: str, body: Block, ln: long, cl: long) -> Node {
+    let name: Node = { eid: 0, k: K.str, v: id, line: ln, col: cl };
+    let action = block_func(body, ln, cl) as Func;
+    action.ret = { k: K.tvoid };
+    worker_call("worker_scope", [name, action], ln, cl)
+}
+
+def parse_scope(toks: [Tok], p: long) -> Parsed {
+    if scope_cursor >= len(tests.worker_ids) {
+        return res(expect_err(toks, p, "a statically declared test scope"), p + 1)
+    }
+    let id = tests.worker_ids[scope_cursor];
+    scope_cursor++;
+    let body = parse_block(toks, p + (is_punct(toks, p + 1, "{") ? 1 : 2));
+    res(scope_call(id, body.node as Block, toks[p].line, toks[p].col), body.pos)
+}
+
+// A literal's value is already known. Give the checker the original literal
+// (important for narrow numbers and nominal types) and the reporter text,
+// not another executable copy of the literal.
+def assertion_literal(n: Node) -> str? {
+    if n.k == K.num || n.k == K.str || n.k == K.bool || n.k == K.bignum { return some((n as Leaf).v) }
+    if is_id_named(n, "none") { return some("none") }
+    if n.k == K.array || n.k == K.rec {
+        let items = n.k == K.array ? (n as ArrLit).elems : (n as RecLit).vals;
+        let parts: [str] = [];
+        for i in 0..len(items) {
+            let text = assertion_literal(items[i]);
+            if text == none { return none }
+            let key = n.k == K.rec ? (n as RecLit).keys[i] + ": " : "";
+            parts += key + text!
+        }
+        let content = join(parts, ", ");
+        return some(n.k == K.array ? "[" + content + "]" : "{" + content + "}")
+    }
+    none
+}
+
+def assertion_operand(stmts: [Node], values: [Node], n: Node, name: str) -> Node {
+    if let some(text) = assertion_literal(n) {
+        values += { eid: 0, k: K.str, v: text, line: n.line, col: n.col };
+        return n
+    }
+    stmts += let_node(name, n, n.line, n.col);
+    values += str_cast(node_id(name, n.line, n.col), n.line, n.col);
+    node_id(name, n.line, n.col)
+}
+
+// Keep the comparison itself in Y (including user operators). Only eager
+// comparisons get temporaries: extracting &&, || or ?? operands would force
+// evaluation of the right side. Leave context-dependent literals in place.
+def worker_assert(cond: Node, args: [Node], ln: long, cl: long) -> Node {
+    let stmts = [worker_call("worker_check", [], ln, cl)];
+    if cond.k == K.bin {
+        let b = cond as Bin;
+        if b.op in ["==", "!=", "<", ">", "<=", ">="] {
+            let values: [Node] = [];
+            b.l = assertion_operand(stmts, values, b.l, "$actual");
+            b.r = assertion_operand(stmts, values, b.r, "$expected");
+            args += worker_call("worker_diff", values, ln, cl)
+        }
+    }
+    let message = (mk_call(node_id("#assert.eprintln", ln, cl), args, ln, cl) as Call).args[0];
+    let ok: Block = { eid: 0, k: K.block, stmts: [], line: ln, col: cl };
+    let bad = block1(worker_call("worker_failure", [message], ln, cl), ln, cl);
+    stmts += { eid: 0, k: K.kw_if, cond, then: ok, els: bad, has_else: true, line: ln, col: cl };
+    { eid: 0, k: K.block, stmts, line: ln, col: cl }
+}
+
+def parse_assert(toks: [Tok], p: long) -> Parsed {
+    let site = toks[p];
+    let ln = site.line;
+    let cl = site.col;
+    let cond = parse_expr(toks, p + 1);
+    if cond.node.k == K.err { return cond }
+    let pos = cond.pos;
+    let end = toks[tclamp(toks, pos - 1)].end;
+    let text = import_location(ln) + ":" + cl as str + ": assertion failed";
+    if site.off >= 0 && end > site.off && end <= len(parse_source) {
+        text += "\n  " + parse_source[site.off:end]
+    }
+    let args: [Node] = [{ eid: 0, k: K.str, v: text, line: ln, col: cl }];
+    if is_punct(toks, pos, ",") {
+        let msg = parse_expr(toks, pos + 1);
+        if msg.node.k == K.err { return msg }
+        args += { eid: 0, k: K.str, v: "\n  ", line: ln, col: cl };
+        args += msg.node;
+        pos = msg.pos
+    }
+    if parsing_tests { return res(worker_assert(cond.node, args, ln, cl), pos) }
+    // Use ordinary conditional semantics, including short circuiting. Neither
+    // the condition nor any of its operands is replayed for the diagnostic.
+    let report = mk_call(node_id("#assert.eprintln", ln, cl), args, ln, cl);
+    let code: Node = { eid: 0, k: K.num, v: "1", line: ln, col: cl };
+    let stop = mk_call(node_id("#assert.exit", ln, cl), [code], ln, cl);
+    let ok: Block = { eid: 0, k: K.block, stmts: [], line: ln, col: cl };
+    let bad: Block = { eid: 0, k: K.block, stmts: [report, stop], line: ln, col: cl };
+    res({ eid: 0, k: K.kw_if, cond: cond.node, then: ok, els: bad, has_else: true, line: ln, col: cl }, pos)
+}
+
 def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
-    if (is_kw(toks, p, "defer")) { parse_defer(toks, p, clause) }
+    if parsing_tests && tt(toks, p) == K.id && tv(toks, p) == "test" &&
+        (is_punct(toks, p + 1, "{") || (tt(toks, p + 1) == K.id && is_punct(toks, p + 2, "{"))) { parse_scope(toks, p) }
+    else if (is_kw(toks, p, "defer")) { parse_defer(toks, p, clause) }
     else if (is_punct(toks, p, ";")) {
         // An empty statement; the caller steps over the `;`.
         res({ eid: 0, k: K.void, line: tline(toks, p), col: tcol(toks, p) }, p)
@@ -2608,9 +2732,10 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
         label = loop_resolve(label);
         res({ eid: 0, k: kind, v: label, line: tline(toks, p), col: tcol(toks, p) }, pos)
     }
+    else if contextual_value(toks, p, "assert") { parse_assert(toks, p) }
     // Contextual, so existing calls to fail(...) and variables named fail
     // keep their meaning. A failure is a return for flow and cleanup.
-    else if fail_start(toks, p) {
+    else if contextual_value(toks, p, "fail") {
         let e = parse_expr(toks, p + 1);
         let ln = tline(toks, p);
         let cl = tcol(toks, p);
@@ -3573,7 +3698,61 @@ def parse_enum(toks: [Tok], p: long, stmts: [Node]) -> long {
     pos
 };
 
-def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
+// Separate executable file setup from module declarations. Inline tests
+// are clients of the module, never a second way to run its entry script.
+def worker_program(nodes: [Node]) -> [Node] {
+    let globals: [Node] = [];
+    let body: Block = { eid: 0, k: K.block, stmts: [], line: 1, col: 1 };
+    let line = 1;
+    for n in nodes {
+        if import_file(n.line) != 0 || n.k == K.typedef || n.k == K.err {
+            globals += n;
+            continue
+        }
+        line = n.line;
+        if tests.worker_implicit {
+            // Generic expansion inserts receiver definitions at the call
+            // site (including std.test mocks). They require module scope,
+            // unlike ordinary helpers that can close over file setup.
+            if n.k == K.decl {
+                let d = n as Decl;
+                if d.kind == "native" || method_key(d.name) != "" || ctor_key(d.name) != "" {
+                    globals += n;
+                    continue
+                }
+            }
+            body.stmts += n
+        } else if n.k == K.decl {
+            let d = n as Decl;
+            // A dynamic initializer might invoke main. Don't guess: dependent
+            // tests must move it into explicit setup or a factory.
+            if d.kind == "def" || d.kind == "native" || !dynamic_init(d.v) { globals += n }
+        } else if n.k == K.call {
+            let callee = (n as Call).callee;
+            if callee.k == K.dot && (callee as Dot).key == "worker_scope" && is_id_named((callee as Dot).obj, "YTestRuntime") {
+                body.stmts += n
+            }
+        }
+    }
+    let path: Node = { eid: 0, k: K.str, v: tests.worker_events, line, col: 1 };
+    globals += worker_call("worker_init", [path], line, 1);
+    globals += scope_call(tests.worker_file, body, line, 1);
+    globals += worker_call("worker_done", [], line, 1);
+    globals
+}
+
+def dynamic_init(n: Node) -> bool {
+    let dynamic = false;
+    node_walk(n, e => {
+        if e.k == K.call || e.k == K.assign || e.k == K.incdec { dynamic = true };
+        !dynamic && e.k != K.func
+    });
+    dynamic
+}
+
+def parse_program(toks: [Tok], context?: GenericEnv, source: str = "") -> Block {
+    let previous_source = parse_source;
+    parse_source = source;
     let env: GenericEnv = { files: [], mods: [], flat: [], libs: [] };
     if (context != none) { env = context!; };
     let expanded = generics.specialize(toks, env);
@@ -3630,7 +3809,9 @@ def parse_program(toks: [Tok], context?: GenericEnv) -> Block {
     });
     let all: [Node] = [];
     all += clash;
-    all += stmts;
+    if parsing_tests { all += worker_program(cov.instrument_ast(stmts)) }
+    else { all += stmts }
+    parse_source = previous_source;
     { eid: 0, k: K.block, stmts: all, line: 1, col: 1 }
 };
 
@@ -3737,6 +3918,6 @@ def nameix_get(m: NameIx, k: str) -> long {
     if (hs[s] < 0) { -1 } else { let vals = m.vals; vals[s] }
 };
 
-export { output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, max_view_rank, nameix_new, nameix_put, nameix_get,
+export { test_mode, output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, max_view_rank, nameix_new, nameix_put, nameix_get,
     method_key, ctor_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err,
     P_NOALLOC, P_DETERMINISTIC, P_PURE, P_COMPUTE, P_TOTAL, promise_bit, promise_expand, promise_badges, promise_words, promise_desc };

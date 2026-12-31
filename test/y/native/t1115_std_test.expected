@@ -1,0 +1,54 @@
+ok   temp_file creates a file
+ok   temp_file stores content
+ok   temp_remove deletes a file
+ok   temp_dir creates a directory
+ok   temp_remove deletes a tree
+ok   with_temp_file provides content
+ok   with_temp_file removes the file
+ok   with_temp_dir gives a writable directory
+ok   with_temp_dir removes the tree
+ok   mock invokes its handler
+ok   mock records every argument
+ok   mock handler can be replaced
+ok   mock reset clears history but keeps handler
+ok   mock2 records argument pairs
+ok   mock0 counts calls
+ok   mock0 reset
+ok   current_scope is empty outside a scope
+ok   current_scope names the innermost worker scope
+ok   mock declared in parent keeps shared child history
+ok   parent scope history excludes child calls
+ok   child scope history stays separate
+ok   mock exposes per-scope history map
+ok   current_scope restores after a scope
+ok   mock reset clears shared and per-scope history
+ok   mock0 counts shared and per-scope calls
+ok   mock0 reset clears per-scope history
+ok   mock2 records history per scope
+ok   temp file exists before scope failure
+ok   with_temp_file removes the file when the scope fails
+ok   worker_diff shows equal values for !=
+ok   worker_diff shows both values
+ok   worker_diff shows the differing line
+ok   worker_diff bounds long values and reports the byte
+ok   fail unwinds scope after cleanup
+ok   skip unwinds scope after cleanup
+--events--
+S	root
+S	child
+C	a.y:1:1
+E	child	pass	1	<ms>
+C	b.y:2:2
+E	root	pass	2	<ms>
+S	failed
+F	failed	"bad \"quote\"\nline"
+E	failed	fail	1	<ms>
+S	skipped
+K	skipped	"not \"here\""
+E	skipped	skip	1	<ms>
+S	cleanup_fail
+F	cleanup_fail	"original\ncleanup"
+E	cleanup_fail	fail	0	<ms>
+D
+--end--
+35 passed, 0 failed
