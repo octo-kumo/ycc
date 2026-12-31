@@ -75,7 +75,7 @@ def in_scope(idx: FileIdx, d: IdxDecl, line: long, ch: long) -> bool {
         opened = here >= d.scope_start && (endp < 0 || here <= endp);
     };
     if (!opened) { false }
-    else if (d.kind == scope.D_LET || d.kind == scope.D_CONST || d.kind == scope.D_PARAM) {
+    else if (d.kind == scope.D_LET || d.kind == scope.D_CONST || d.kind == scope.D_PARAM || d.kind == scope.D_TPARAM) {
         here >= there
     } else { true }
 };
@@ -219,7 +219,7 @@ def find_decl_named(idx: FileIdx, name: str) -> IdxDecl? {
     let i = 0;
     while (i < len(idx.decls)) {
         let d = idx.decls[i];
-        if (d.name == name && d.kind != D_PARAM) {
+        if (d.name == name && d.kind != scope.D_PARAM && d.kind != scope.D_TPARAM) {
             if (best == none) {
                 best = some(d);
             } else {

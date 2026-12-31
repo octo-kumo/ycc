@@ -3136,7 +3136,7 @@ def gen_syntax(st: GenState, node: Node) -> void {
     else { node_each_child(node, (child: Node) => gen_syntax(st, child)); };
 };
 
-def gen_result_name(nm: str) -> bool { nm == "Result" || nm == "Ok" || nm == "Err" }
+def gen_result_name(nm: str) -> bool { nm in parser.result_type_names() }
 
 def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
     // The ordinary path scans once, with no copy of the token stream.

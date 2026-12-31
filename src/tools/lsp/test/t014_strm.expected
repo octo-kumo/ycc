@@ -8,7 +8,7 @@ rec.k: long
 rec.k is a type, not a method: true
 a local of the same name, no dot: ```y|long|```||```y|split|```
 -- completion after a dot
-after `csv.`: 25 items
+after `csv.`: 26 items
 has split: true
 has pad_left: true
 has alias lstrip: true

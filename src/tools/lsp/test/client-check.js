@@ -536,8 +536,11 @@ function main() {
         check('rename: reject a reserved word', invalidName);
         check('prepareRename: builtin is not editable', await request('textDocument/prepareRename', at(2, 1)) === null);
         const tokens = await request('textDocument/semanticTokens/full', mainDoc);
-        check('semantic tokens: function declaration uses the legend',
-            tokens.data.length % 5 === 0 && tokens.data.slice(0, 5).join() ===
+        check('semantic tokens: keyword and function declaration use the legend',
+            tokens.data.length % 5 === 0 &&
+            tokens.data.slice(0, 5).join() ===
+                '0,0,3,' + semantic.legend.tokenTypes.indexOf('keyword') + ',0' &&
+            tokens.data.slice(5, 10).join() ===
                 '0,4,3,' + semantic.legend.tokenTypes.indexOf('function') + ',1', JSON.stringify(tokens.data));
         const hints = await request('textDocument/inlayHint', { ...mainDoc, range: range(1, 0, 10) });
         check('inlay hints: only the inferred binding in range',
@@ -732,6 +735,52 @@ function main() {
             JSON.stringify(diagnosticsFor(mainUri)));
         fs.unlinkSync(manifest);
         changedFile(manifest, 3);
+
+        // 4b. server-driven features that must work without upgrading the extension
+        const testSrc =
+            'import test;\n' +
+            'import fs;\n' +
+            'type Inner = { score: long };\n' +
+            'type Outer = { inner: Inner };\n' +
+            'def id<T>(x: T) -> T { x }\n' +
+            'test smoke {\n' +
+            '    let o: Outer = { inner: { score: 0o755 } };\n' +
+            '    assert o.inner.score == 493;\n' +
+            '    let m: { str => long } = {};\n' +
+            '    let _ = m.get("a");\n' +
+            '    let _ = o.inner.;\n' +
+            '    let _ = test.;\n' +
+            '    let _ = fs.;\n' +
+            '}\n';
+        change(28, testSrc);
+        const testSyms = await request('textDocument/documentSymbol', mainDoc);
+        check('test block: appears in document symbols',
+            testSyms.some(s => s.name === 'smoke' && s.detail === 'test'), JSON.stringify(testSyms));
+        const testToks = await request('textDocument/semanticTokens/full', mainDoc);
+        const tt = semantic.legend.tokenTypes;
+        const decoded = [];
+        let tl = 0, tc = 0;
+        for (let i = 0; i + 4 < testToks.data.length; i += 5) {
+            const dl = testToks.data[i], dc = testToks.data[i + 1];
+            tl += dl;
+            tc = dl === 0 ? tc + dc : dc;
+            decoded.push({ line: tl, ch: tc, len: testToks.data[i + 2], type: tt[testToks.data[i + 3]], mod: testToks.data[i + 4] });
+        }
+        check('semantic tokens: server colors test, assert, typeParameter and octal number without extension update',
+            decoded.some(t => t.line === 5 && t.ch === 0 && t.type === 'keyword') &&
+            decoded.some(t => t.line === 7 && t.ch === 4 && t.type === 'keyword') &&
+            decoded.some(t => t.line === 4 && t.ch === 7 && t.type === 'typeParameter') &&
+            decoded.some(t => t.line === 6 && t.ch === 37 && t.type === 'number'),
+            JSON.stringify(decoded.filter(t => [4, 5, 6, 7].includes(t.line))));
+        const chainComp = await request('textDocument/completion', at(10, 20));
+        check('completion: chained o.inner. works inside test block',
+            chainComp.items.some(i => i.label === 'score'), JSON.stringify(chainComp.items.map(i => i.label)));
+        const testModComp = await request('textDocument/completion', at(11, 17));
+        check('completion: test. includes packed generic exports',
+            testModComp.items.some(i => i.label === 'mock'), JSON.stringify(testModComp.items.map(i => i.label)));
+        const fsModComp = await request('textDocument/completion', at(12, 15));
+        check('completion: fs. includes exported types from unit metadata',
+            fsModComp.items.some(i => i.label === 'File' && i.kind === 7), JSON.stringify(fsModComp.items.map(i => i.label)));
 
         // 5. didSave, then didClose
         send('textDocument/didSave', { textDocument: { uri: mainUri } });

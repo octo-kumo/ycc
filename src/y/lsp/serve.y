@@ -20,6 +20,7 @@ import types from "../types.y";
 import layouts from "./layout_help.y";
 import enums from "./enum_help.y";
 import builtinhelp from "./builtin_help.y";
+import langschema from "../language_schema.y";
 import xref from "./xref.y";
 import argbind from "../arguments.y";
 
@@ -601,7 +602,7 @@ def do_initialize(st: State, id: json.Val) -> str {
     caps["hoverProvider"] = json.boolean(true);
     caps["workspaceSymbolProvider"] = json.boolean(true);
     caps["semanticTokensProvider"] = json{"legend": {
-        "tokenTypes": ["variable", "function", "parameter", "type", "property", "method", "namespace"],
+        "tokenTypes": ["variable", "function", "parameter", "type", "property", "method", "namespace", "keyword", "enumMember", "typeParameter", "number"],
         "tokenModifiers": ["declaration", "readonly", "defaultLibrary"]}, "full": true, "range": true};
     caps["inlayHintProvider"] = json.boolean(true);
     caps["codeActionProvider"] = json{"codeActionKinds": ["quickfix", "refactor.rewrite"]};
@@ -1210,8 +1211,25 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
     if (h == none) {
         let gd0 = doc_get(st, str_field(field_of(p, "textDocument"), "uri"));
         if is_some(gd0) {
+            let d0 = gd0!;
             let at0 = request_position(p);
-            let ty0 = inferred_at(st, gd0 !, at0.line, at0.character);
+            let col0 = pos.from_lsp(d0.text, at0.line, at0.character);
+            let off0 = scan.off_at(d0.text, pos.src_line(at0.line), col0);
+            if off0 >= 0 {
+                for sp0 in doc_spans(d0) {
+                    if sp0.kind == scan.K_contextual && off0 >= sp0.off && off0 <= sp0.end {
+                        let kw0 = d0.text[sp0.off:sp0.end];
+                        let info0 = builtinhelp.builtin_help(kw0);
+                        if info0.signature != "" {
+                            let p0 = pos.to_lsp(d0.text, sp0.line, sp0.col);
+                            let hw: Hit = { name: kw0, off: sp0.off, end: sp0.end, line: p0.line, ch: p0.character };
+                            return hover_msg(id, hw, "```y\n" + info0.signature + "\n```" + (info0.doc == "" ? "" : "\n\n" + info0.doc))
+                        }
+                        break
+                    }
+                }
+            }
+            let ty0 = inferred_at(st, d0, at0.line, at0.character);
             if (ty0 != "") {
                 let c0 = json.obj();
                 c0["kind"] = json.str("markdown");
@@ -1238,7 +1256,8 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 if layout != "" { return hover_msg(id, w, "```y\n" + layout + "\n```") }
             }
             if let some(m) = arrays.intrinsic_member(receiver, w.name) {
-                return hover_msg(id, w, "```y\n" + m.signature + "\n```\n\n" + m.doc)
+                let head = m.property ? m.name + ": " + m.signature : m.signature;
+                return hover_msg(id, w, "```y\n" + head + "\n```\n\n" + m.doc)
             }
             let known = receiver.k != K.tnone && receiver.k != K.tunk;
             let owner = known ? none_type() : enum_object(st, gd!, w.off);
@@ -1295,6 +1314,10 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
         }
         let ty = "";
         if (is_some(gd)) { ty = inferred_at(st, gd !, w.line, w.ch); };
+        if found == none && after_dot(u.text, w.off) && gd != none {
+            let sig = module_member_sig(st, gd!, w.off, w.name);
+            if sig != "" { return hover_msg(id, w, "```y\n" + sig + "\n```") }
+        }
         if found == none && !after_dot(u.text, w.off) && (w.name != "type" || (w.off + 4 < len(u.text) && u.text[w.off + 4] == '(')) {
             let info = builtinhelp.builtin_help(w.name);
             if info.signature != "" {
@@ -1405,21 +1428,34 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
         // string methods AND every name in scope -- 77 items where there are 26,
         // and `print` after a dot, which is the thing this comment above exists to
         // prevent.
+        let imp_ctx = serve_import_context(d.text, sps, word_start);
         let after_member = after_dot(d.text, word_start);
         let members_done = false;
-        if (after_member) {
-            // The object's byte offset -- `word_start` IS the member position, and
-            // `object_col` already knows to step back over the dot from it -- and the
-            // object's character, which is what the type table is keyed by. Both, in
-            // one place, because the two consumers want different ones.
+        if (imp_ctx.active) {
+            if (imp_ctx.selected_mod != "") {
+                let parameters: { str => [str] } = {};
+                let dummy: IdxDecl = { name: imp_ctx.selected_mod, kind: scope.D_IMPORT, file: d.path, line: 0, ch: 0, end_line: 0, end_ch: 0, detail: imp_ctx.from_path, doc: "", depth: 0, scope_start: -1, scope_end: -1, order: 0 };
+                let mods = module_exports(st, d, imp_ctx.selected_mod, dummy, parameters);
+                let seen_imp: { str => bool } = {};
+                for one in mods {
+                    let nm = module_label(one.name, imp_ctx.selected_mod);
+                    if nm != "" && !(nm in seen_imp) && nm.starts_with(prefix) {
+                        seen_imp[nm] = true;
+                        let det = one.typ.k != K.tunk ? tstr(one.typ) : "";
+                        items += module_item(nm, det, parameters)
+                    }
+                }
+                serve_append_mod_extras(st, d, imp_ctx.selected_mod, prefix, seen_imp, items)
+            } else {
+                for mname in user_std_lib_names() {
+                    if mname.starts_with(prefix) { items += serve_mod_name_item(mname) }
+                }
+            }
+        } else if (after_member) {
             let ooff = word_start;
             let ocol = object_col(d.text, sps, ooff);
-            // The object's own type, via type_at rather than inferred_at: the
-            // latter falls back to the dot before the column when it finds nothing,
-            // which is right for a FIELD's hover and wrong here -- this position is
-            // already the object's own start, so a fallback would reach past it.
             let obj = type_of_object(st, d, at.line, ocol, ooff);
-            let otype = obj.k;
+            let otype = types.unfold(obj).k;
             // The name of an enum, or a value of one.
             let owner = otype == K.tnone || otype == K.tunk ? enum_object(st, d, ooff) : none_type();
             for m in (owner.k != K.tnone ? enums.enum_statics(owner) : enums.enum_values(obj)) {
@@ -1443,7 +1479,7 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 members_done = true
             }
             if (otype == K.trec) {
-                let flds = record_fields(obj);
+                let flds = record_fields(types.unfold(obj));
                 if (len(flds) > 0) {
                     foreach (f in flds) {
                         let nm = field_name(f);
@@ -1454,56 +1490,39 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                     members_done = true;
                 };
             };
-            // An array offers its length and the methods the checker knows,
-            // with its own element type in their signatures.
-            if otype in [K.tarr, K.tarrfix, K.tview, K.twork] || (otype == K.tunion && types.try_parts(obj).err.k != K.tnone) {
+            if (otype == K.tunion && !types.of_enum(types.unfold(obj)) && types.try_parts(types.unfold(obj)).err.k == K.tnone) {
+                let common = serve_union_fields(types.unfold(obj));
+                if len(common) > 0 {
+                    for f in common {
+                        if f.name.starts_with(prefix) { items += field_item(f.name, tstr(f.typ)) }
+                    }
+                    members_done = true
+                }
+            }
+            if otype in [K.tarr, K.tarrfix, K.tview, K.twork, K.tmap, K.tset, K.tshape] || (otype == K.tunion && types.try_parts(types.unfold(obj)).err.k != K.tnone) {
                 if otype in [K.tarr, K.tarrfix, K.tview] && "length".starts_with(prefix) { items += field_item("length", "long"); };
                 foreach (m in arrays.intrinsic_members(obj)) {
-                    if (m.name.starts_with(prefix)) { items += method_item(m.name, m.signature, m.doc); };
+                    if (m.name.starts_with(prefix)) {
+                        if m.property { items += field_item(m.name, m.signature); }
+                        else { items += method_item(m.name, m.signature, m.doc); }
+                    };
                 };
                 members_done = true;
             };
-            // The string-method list is offered for a `str` and for NOTHING ELSE
-            // except the case the checker could not type at all.
-            //
-            // Offering it for a `long` or an array would be a list of things that
-            // cannot go there, and a completion list is read as "these are the
-            // things you can put here" -- so a wrong entry is worse than an empty
-            // one. A record that came back with no fields at all falls through to
-            // here too, which is also wrong; `members_done` below is what stops it,
-            // and the two conditions are deliberately different questions: "is this
-            // receiver a string?" decides the list, and "did the member branch
-            // answer?" decides whether the name branch runs at all.
-            //
-            // With NO type at all (`otype` is tnone from none_type(), which is also
-            // what an object_col that refused gives) the string methods are the
-            // Stage A answer, and t014_strm pins that list at 26. That is honest
-            // because the server does not know the receiver -- it is not claiming
-            // the receiver IS a string, only that this is what it can offer.
-            // A MODULE offers its own members, which is the case the string-method
-            // fallback used to swallow: `math.` offered `byte_at, bytes, center`.
-            // Two sources, in order, because the compiler knows both and a partial
-            // list is worse than none:
-            //
-            //   1. the linked unit's `exports` -- every name it binds, with its
-            //      label and type. Complete for a std unit and for a path import.
-            //   2. the buffer's own spliced top level, filtered to the names whose
-            //      origin file is the module's -- which is what a module that is
-            //      not a linked unit (a sibling file) can offer.
             if (!members_done) {
                 let parameters: { str => [str] } = {};
                 let mods = module_members(st, d, ooff, parameters);
                 let obj_name = member_object_name(d.text, sps, ooff);
+                let idx_m = doc_scope(d);
+                let real_mod = if obj_name in idx_m.imports { idx_m.imports[obj_name]!.name } else { "" };
+                let seen_mod: { str => bool } = {};
                 if (len(mods) > 0) {
                     let mi = 0;
                     while (mi < len(mods)) {
-                        // NOT named `sym`: this module imports `./sym.y` AS `sym`,
-                        // and a field read on a name the checker resolves to the
-                        // module rather than to the local gives "undefined variable
-                        // 'name'" rather than anything mentioning the collision.
                         let one: Sym = mods[mi];
                         let nm = module_label(one.name, obj_name);
-                        if (nm != "" && (prefix == "" || (len(nm) >= len(prefix) && nm[:len(prefix)] == prefix))) {
+                        if (nm != "" && !(nm in seen_mod) && (prefix == "" || (len(nm) >= len(prefix) && nm[:len(prefix)] == prefix))) {
+                            seen_mod[nm] = true;
                             let det = "";
                             if (one.typ.k != K.tunk) { det = tstr(one.typ); };
                             items += module_item(nm, det, parameters);
@@ -1512,9 +1531,15 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                     };
                     members_done = true;
                 };
+                if real_mod != "" {
+                    let before_n = len(items);
+                    serve_append_mod_extras(st, d, real_mod, prefix, seen_mod, items);
+                    if len(items) > before_n { members_done = true }
+                }
             };
             if (!members_done && (otype == K.tstr || otype == K.tnone)) {
                 foreach (m in strm.matching(prefix)) { items += method_item(m, strm.sig(m)); };
+                if otype == K.tstr && "length".starts_with(prefix) { items += field_item("length", "long"); };
             };
         } else {
             // In a pattern, the cases of the value's enum come without its name.
@@ -1526,30 +1551,28 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
             }
             let idx = doc_scope(d);
             let here = nav.with_prefix(nav.visible(idx, at.line, at.character), prefix);
-            foreach (dcl in here) { items += completion_item(dcl); };
-            // The builtins come from the compiler's own list (native.intrinsic_names),
-            // not from a copy here, so a builtin added to the compiler appears here
-            // without anything being updated on this side.
-            // readline and type(T) are linked on demand: no symbol yet at "rea".
+            let seen: { str => bool } = {};
+            foreach (dcl in here) { seen[dcl.name] = true; items += completion_item(dcl); };
             let bnames = intrinsic_names() + "readline" + "type";
             foreach (b in bnames) {
-                // Three of the list's entries are the compiler's own halves rather
-                // than names a person writes: `opt$test`/`opt$val` back the option
-                // operators and `#fmt` backs the f-string builtin. A `$` cannot
-                // appear in an identifier and `#` starts a comment, so offering them
-                // would put three un-typable entries in a completion list, sorted
-                // among the real ones. They stay in native.intrinsic_names -- the
-                // compiler needs them to test a name -- and are dropped here, where
-                // the question is what a user can type.
                 let typable = index_of(b, "$") < 0 && b[:1] != "#";
-                if (typable && (prefix == "" || (len(b) >= len(prefix) && b[:len(prefix)] == prefix))) {
-                    let shadowed = false;
-                    foreach (dcl in here) {
-                        if (dcl.name == b) { shadowed = true; break; };
-                    };
-                    if (!shadowed) { items += builtin_item(b); };
+                if (typable && !(b in seen) && (prefix == "" || (len(b) >= len(prefix) && b[:len(prefix)] == prefix))) {
+                    seen[b] = true;
+                    items += builtin_item(b);
                 };
             };
+            for ty in parser.type_word_names() + parser.result_type_names() {
+                if !(ty in seen) && ty.starts_with(prefix) {
+                    seen[ty] = true;
+                    items += serve_type_item(ty)
+                }
+            }
+            for kw in langschema.RESERVED_WORDS + langschema.CONTEXTUAL_WORDS {
+                if !(kw in seen) && kw.starts_with(prefix) {
+                    seen[kw] = true;
+                    items += serve_keyword_item(kw)
+                }
+            }
         };
         // TextEdit requires both the insertion text and its UTF-16 range.
         let replace = json.obj();
@@ -1581,14 +1604,70 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
 // `off` is the object's byte offset (from `object_col`) and `ocol` its character,
 // because the two functions need different ones and a caller that has to convert
 // between them is a caller that will eventually forget.
-def type_of_object(st: State, d: Doc, line: long, ocol: long, off: long) -> Type {
+def serve_union_fields(u: Type) -> [Field] {
+    let out: [Field] = [];
+    let ms = types.union_parts(u);
+    if len(ms) == 0 { return out }
+    let first = types.unfold(ms[0]);
+    if first.k != K.trec { return out }
+    for f in (first as TRec).fields {
+        let ok = true;
+        for j in 1..len(ms) {
+            let m = types.unfold(ms[j]);
+            if m.k != K.trec || !(m as TRec).fields.some(g => g.name == f.name && types.teq(f.typ, g.typ)) {
+                ok = false;
+                break
+            }
+        }
+        if ok { out += f }
+    }
+    out
+}
+
+def serve_field_type(parent: Type, key: str) -> Type {
+    let u = types.unfold(parent);
+    if u.k == K.tnone || u.k == K.tunk { return none_type() }
+    if u.k == K.trec {
+        for f in (u as TRec).fields { if f.name == key { return f.typ } }
+    }
+    let pk = types.pack_of(u);
+    if pk.k == K.tpack {
+        for f in (pk as TPack).fields { if f.name == key { return f.typ } }
+    }
+    if u.k == K.tunion {
+        for f in serve_union_fields(u) { if f.name == key { return f.typ } }
+    }
+    if key == "length" && u.k in [K.tarr, K.tarrfix, K.tview, K.tstr, K.tmap, K.tset] {
+        return type_node({ k: K.tlong })
+    }
+    if key == "code" && u.k == K.tshape { return type_node({ k: K.tlong }) }
+    if key == "ptr" && u.k == K.tarr { return type_node({ k: K.tptr, to: (u as TOf).of }) }
+    if key == "ptr" && u.k == K.tarrfix { return type_node({ k: K.tptr, to: (u as TFix).of }) }
+    none_type()
+}
+
+def serve_type_of_object_go(st: State, d: Doc, line: long, ocol: long, off: long, depth: long) -> Type {
     let out: Type = none_type();
     if (ocol >= 0) {
         out = type_at(st, d, line, ocol);
-        if (out.k == K.tunk) { out = type_at_decl(st, d, off); };
+        if (out.k == K.tunk && depth < 8) {
+            let sps = doc_spans(d);
+            let hit = object_hit(d.text, sps, off);
+            if hit != none && before_dot_col(d.text, hit!.line, hit!.ch) >= 0 {
+                let pcol = object_col(d.text, sps, hit!.off);
+                let parent = self(st, d, hit!.line, pcol, hit!.off, depth + 1);
+                out = serve_field_type(parent, hit!.name);
+            } else {
+                out = type_at_decl(st, d, off);
+            }
+        };
         if (out.k == K.tunk) { out = none_type(); };
     };
     out
+}
+
+def type_of_object(st: State, d: Doc, line: long, ocol: long, off: long) -> Type {
+    serve_type_of_object_go(st, d, line, ocol, off, 0)
 }
 
 // The enum named before the dot at `off`: `Color.`, `C.` for `type C = Color`,
@@ -1691,6 +1770,9 @@ def module_exports(st: State, d: Doc, modname: str, dc: IdxDecl, parameters: { s
     if is_some(x) {
         let pr: Prepared = x !;
         let us = pr.units;
+        if !us.some(u => u.name == modname) && name_in_list(std_unit_names(), modname) {
+            us = std_units([modname], st.pack, none)
+        }
         let ui = 0;
         while (ui < len(us) && len(out) == 0) {
             let u = us[ui];
@@ -1701,7 +1783,7 @@ def module_exports(st: State, d: Doc, modname: str, dc: IdxDecl, parameters: { s
                 };
                 let es = u.exports;
                 for e in es {
-                    if e.name.contains("$over") { continue }    // offered once, by its plain name
+                    if e.name.contains("$over") || e.name.contains("$shadow") || e.name.contains("#convert#") || e.name.ends_with("#new") { continue }
                     let key = method_key(e.name);
                     if key == "" || !es.some(other => other.name == key) { out += e }
                 }
@@ -1902,10 +1984,225 @@ def object_col(text: str, sps: [Span], off: long) -> long {
     let h = object_hit(text, sps, off);
     if (is_some(h)) {
         let hit: Hit = h !;
-        let ob = before_dot_col(text, hit.line, hit.ch);
-        if (ob < 0) { out = hit.ch; };
+        out = hit.ch;
     };
     out
+}
+
+type ServeGenExport = { name: str, kind: long, detail: str };
+type ServeImportCtx = { active: bool, selected_mod: str, from_path: str };
+
+def serve_format_toks(toks: [Tok], lo: long, hi: long) -> str {
+    let out = "";
+    for k in lo..hi {
+        let v = toks[k].v;
+        let prev = k > lo ? toks[k - 1].v : "";
+        let no_space = k == lo || v in [",", ")", "]", ">", ":", "?", ".", "("] || prev in ["(", "[", "<", "."];
+        if !no_space { out += " " }
+        out += v
+    }
+    out
+}
+
+def serve_generic_exports(modname: str) -> [ServeGenExport] {
+    let out: [ServeGenExport] = [];
+    if !(modname in std_generic_names()) { return out }
+    let toks = std_generic_tokens(modname);
+    let depth = 0;
+    let i = 0;
+    while i < len(toks) {
+        let tk = toks[i];
+        if tk.t == K.punct {
+            if tk.v == "{" { depth++ }
+            else if tk.v == "}" && depth > 0 { depth-- }
+            i++;
+            continue
+        }
+        if depth != 0 { i++; continue }
+        if tk.t == K.id && tk.v == "type" && i + 1 < len(toks) && toks[i + 1].t == K.id {
+            let nm = toks[i + 1].v;
+            let j = i + 2;
+            let targs = "";
+            if j < len(toks) && toks[j].t == K.op && toks[j].v == "<" {
+                let start = j;
+                let ad = 1;
+                j++;
+                while j < len(toks) && ad > 0 {
+                    if toks[j].t == K.op && toks[j].v == "<" { ad++ }
+                    else if toks[j].t == K.op {
+                        for c in 0..len(toks[j].v) { if toks[j].v[c] == '>' { ad-- } }
+                    }
+                    j++
+                }
+                targs = serve_format_toks(toks, start, j)
+            }
+            out += { name: nm, kind: 7, detail: "type " + nm + targs };
+            i = j;
+            continue
+        }
+        if tk.t == K.kw && tk.v == "def" && i + 1 < len(toks) && toks[i + 1].t == K.id && toks[i + 1].v != "new" {
+            let nm = toks[i + 1].v;
+            let j = i + 2;
+            let sig_end = j;
+            let pd = 0;
+            while sig_end < len(toks) {
+                let st = toks[sig_end];
+                if st.t == K.punct && st.v == "(" { pd++ }
+                else if st.t == K.punct && st.v == ")" && pd > 0 { pd-- }
+                else if pd == 0 && st.t == K.punct && (st.v == "{" || st.v == ";") { break }
+                sig_end++
+            }
+            out += { name: nm, kind: 3, detail: serve_format_toks(toks, j, sig_end) };
+            i = sig_end;
+            continue
+        }
+        i++
+    }
+    out
+}
+
+def serve_append_mod_extras(st: State, d: Doc, modname: str, prefix: str, seen: { str => bool }, items: [json.Val]) -> void {
+    let us: [Unit] = [];
+    if let some(pr) = xref_of(st, d) { us = pr.units }
+    if !us.some(u => u.name == modname) && name_in_list(std_unit_names(), modname) {
+        us = std_units([modname], st.pack, none)
+    }
+    let want = modname + ".";
+    for u in us {
+        if u.name != modname { continue }
+        for entry in u.tys {
+            if !entry.starts_with(want) { continue }
+            let nl = index_of(entry, "\n");
+            let nm = nl > len(want) ? entry[len(want):nl] : "";
+            if nm == "" || nm.contains("$") || nm.contains("#") || (nm in seen) || !nm.starts_with(prefix) { continue }
+            seen[nm] = true;
+            items += serve_mod_type_item(nm, "type " + modname + "." + nm)
+        }
+    }
+    for g in serve_generic_exports(modname) {
+        if (g.name in seen) || !g.name.starts_with(prefix) { continue }
+        seen[g.name] = true;
+        if g.kind == 7 { items += serve_mod_type_item(g.name, g.detail) }
+        else { items += module_item(g.name, g.detail, {}) }
+    }
+}
+
+def module_member_sig(st: State, d: Doc, off: long, member_name: str) -> str {
+    let sps = doc_spans(d);
+    let obj_name = member_object_name(d.text, sps, off);
+    let idx = doc_scope(d);
+    if !(obj_name in idx.imports) { return "" }
+    let modname = idx.imports[obj_name]!.name;
+    for g in serve_generic_exports(modname) {
+        if g.name == member_name {
+            return g.kind == 7 ? g.detail : member_name + g.detail
+        }
+    }
+    let params: { str => [str] } = {};
+    let dummy: IdxDecl = { name: obj_name, kind: scope.D_IMPORT, file: d.path, line: 0, ch: 0, end_line: 0, end_ch: 0, detail: idx.imports[obj_name]!.path, doc: "", depth: 0, scope_start: -1, scope_end: -1, order: 0 };
+    for s in module_exports(st, d, modname, dummy, params) {
+        if module_label(s.name, modname) == member_name && s.typ.k != K.tunk {
+            return member_name + tstr(s.typ)
+        }
+    }
+    ""
+}
+
+def serve_import_context(text: str, sps: [Span], off: long) -> ServeImportCtx {
+    let empty: ServeImportCtx = { active: false, selected_mod: "", from_path: "" };
+    if off < 0 { return empty }
+    let line = 1;
+    for k in 0..off { if k < len(text) && byte_at(text, k) == 10 { line++ } }
+    let imp_i = -1;
+    for i in 0..len(sps) {
+        if sps[i].line > line { break }
+        if sps[i].line == line && sps[i].off < off && sps[i].kind == scan.K_contextual && text[sps[i].off:sps[i].end] == "import" {
+            imp_i = i;
+            break
+        }
+    }
+    if imp_i < 0 { return empty }
+    let in_brace = false;
+    let saw_from = false;
+    let j = imp_i + 1;
+    while j < len(sps) && sps[j].line == line && sps[j].off < off {
+        let w = text[sps[j].off:sps[j].end];
+        if w == "{" { in_brace = true }
+        else if w == "}" { in_brace = false }
+        else if w == "from" { saw_from = true }
+        j++
+    }
+    if in_brace {
+        let k = j;
+        while k < len(sps) && sps[k].line == line {
+            if text[sps[k].off:sps[k].end] == "from" && k + 1 < len(sps) {
+                let target = sps[k + 1];
+                let raw = text[target.off:target.end];
+                if target.kind == scan.K_string && len(raw) >= 2 {
+                    return { active: true, selected_mod: basename_of(raw[1:len(raw) - 1]).replace(".y", ""), from_path: raw[1:len(raw) - 1] }
+                }
+                if target.kind == scan.K_ident {
+                    if raw == "std" && k + 3 < len(sps) && text[sps[k + 2].off:sps[k + 2].end] == "." {
+                        return { active: true, selected_mod: text[sps[k + 3].off:sps[k + 3].end], from_path: "" }
+                    }
+                    return { active: true, selected_mod: raw, from_path: "" }
+                }
+            }
+            k++
+        }
+        return empty
+    }
+    if saw_from { return empty }
+    { active: true, selected_mod: "", from_path: "" }
+}
+
+def serve_mod_name_item(name: str) -> json.Val {
+    let o = json.obj();
+    o["label"] = json.str(name);
+    o["sortText"] = json.str(sort_text(name));
+    o["kind"] = json.num(9);
+    o["detail"] = json.str("std." + name);
+    let te = json.obj();
+    te["newText"] = json.str(name);
+    o["textEdit"] = json.object(te);
+    json.object(o)
+}
+
+def serve_mod_type_item(name: str, detail: str) -> json.Val {
+    let o = json.obj();
+    o["label"] = json.str(name);
+    o["sortText"] = json.str(sort_text(name));
+    o["kind"] = json.num(7);
+    if detail != "" { o["detail"] = json.str(detail) }
+    let te = json.obj();
+    te["newText"] = json.str(name);
+    o["textEdit"] = json.object(te);
+    json.object(o)
+}
+
+def serve_type_item(name: str) -> json.Val {
+    let o = json.obj();
+    o["label"] = json.str(name);
+    o["sortText"] = json.str(sort_text(name));
+    o["kind"] = json.num(7);
+    o["detail"] = json.str("built-in type");
+    let te = json.obj();
+    te["newText"] = json.str(name);
+    o["textEdit"] = json.object(te);
+    json.object(o)
+}
+
+def serve_keyword_item(name: str) -> json.Val {
+    let o = json.obj();
+    o["label"] = json.str(name);
+    o["sortText"] = json.str(sort_text(name));
+    o["kind"] = json.num(14);
+    let doc = builtinhelp.keyword_doc(name);
+    if doc != "" { o["documentation"] = json.str(doc) }
+    let te = json.obj();
+    te["newText"] = json.str(name);
+    o["textEdit"] = json.object(te);
+    json.object(o)
 }
 
 def is_blank_at(c: long) -> bool { c == 32 || c == 9 }
@@ -2166,7 +2463,7 @@ def change_at(ch: json.Val, i: long) -> json.Val {
     out
 }
 
-export { Workspace, WorkspaceSymbol, WorkspaceFile, invalidate_source, changed_text, doc_spans, doc_scope, request_position, lsp_pos, resolve_name, after_dot, member_object_name, type_of_object, xref_of, Doc, State, server_state, NO_VERSION, E_PARSE, E_INVALID_REQUEST, E_METHOD_NOT_FOUND,
+export { Workspace, WorkspaceSymbol, WorkspaceFile, invalidate_source, changed_text, doc_spans, doc_scope, request_position, lsp_pos, resolve_name, after_dot, member_object_name, type_of_object, module_member_sig, xref_of, Doc, State, server_state, NO_VERSION, E_PARSE, E_INVALID_REQUEST, E_METHOD_NOT_FOUND,
     E_INVALID_PARAMS, E_INTERNAL, E_NOT_INITIALIZED, E_REQUEST_CANCELLED, result_msg, error_msg,
     notify_msg, doc_get, doc_has, doc_put, doc_drop, uri_path, doc_dir, diag_json, publish_params,
     publish_for, path_uri, refresh, sort_text, note_open, note_change, note_close, on_did_open,

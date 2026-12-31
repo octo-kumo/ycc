@@ -5937,11 +5937,10 @@ def receiver_reserved(t: Type, key: str) -> bool {
     if (t.k == K.tunion) { return members(t).all((m) => trec_field_type(m, key).k != K.tnone); };
     if (t.k == K.tstr) { return key == "length" || str_method(key).fn != ""; };
     if (t.k == K.tarr || t.k == K.tarrfix) {
-        return key in ["length", "ptr", "pop", "shift", "deq", "peek", "push", "enq", "unshift", "insert", "remove",
-            "flat", "index", "foreach", "map", "filter", "all", "some", "find", "reduce", "sort", "sorted"];
+        return key == "length" || key == "ptr" || ARRAY_METHOD_SPECS.some(m => m.name == key);
     };
-    if (t.k == K.tmap) { return key == "length" || key == "ptr" || map_key_is_str(t); };
-    if (t.k == K.tset) { return key in ["length", "add", "remove", "has", "clear", "len", "is_empty", "to_array", "union", "intersect", "diff", "subset"]; };
+    if (t.k == K.tmap) { return key == "length" || key == "ptr" || map_key_is_str(t) || MAP_METHOD_SPECS.some(m => m.name == key); };
+    if (t.k == K.tset) { return key == "length" || SET_METHOD_SPECS.some(m => m.name == key); };
     let pk = pack_of(t);
     pk.k == K.tpack && pack_ftype(pk, key).k != K.tnone
 };
@@ -6160,11 +6159,11 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
                 ameth = true;
                 arecv = crt.typ;
                 cf = { typ: t_unk(), st: crt.st };
-            } else if (crt.typ.k == K.tmap && dot.key in ["get", "put", "remove", "has", "clear", "len", "is_empty"]) {
+            } else if (crt.typ.k == K.tmap && MAP_METHOD_SPECS.some(m => m.name == dot.key)) {
                 mmeth = true;
                 mrecv = crt.typ;
                 cf = { typ: t_unk(), st: crt.st };
-            } else if (crt.typ.k == K.tset && dot.key in ["add", "remove", "has", "clear", "len", "is_empty", "to_array", "union", "intersect", "diff", "subset"]) {
+            } else if (crt.typ.k == K.tset && SET_METHOD_SPECS.some(m => m.name == dot.key)) {
                 smeth2 = true;
                 srecv = crt.typ;
                 cf = { typ: t_unk(), st: crt.st };
@@ -8540,7 +8539,7 @@ export { note_generic, generic_text, case_list, enum_name, enum_named, of_enum, 
     pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype, mmio_align, mmio_base_at,
     pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, filter_result,
     os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member,
-    unfold, members, union_parts, void_ok, is_void_ok, try_parts, view_rank, result_type, pat_members, lit_target, lit_elems_take, field_opt, opt_wraps, t_mutex,
+    unfold, members, union_parts, void_ok, is_void_ok, is_readonly, try_parts, view_rank, result_type, pat_members, lit_target, lit_elems_take, field_opt, opt_wraps, t_mutex,
     t_sem, tcanon, tcanon_shared, tsig, str_sorted, rec_names, type_names, member_fields,
     member_field_type, is_prim_type, is_boxable_type, box_field_name, str_method, fmt_spec, fmt_kind,
     expr_type, type_index_on, type_index_off, check_unit, check_with, typeof_expr, lookup, st_bind, tc_constants, has_free,

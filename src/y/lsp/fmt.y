@@ -133,7 +133,7 @@ def space_before_full(src: str, prev: Span, was_unary: bool, cur: Span, in_brack
     }
     // `set{`, `json{` and `json[` are literal openers only when adjacent.
     // A spaced identifier can end a condition before its block instead.
-    if ((cc == "[" || cc == "{") && prev.kind == scan.K_ident) {
+    if ((cc == "[" || cc == "{") && (prev.kind == scan.K_ident || prev.kind == scan.K_contextual)) {
         let name = txt(src, prev);
         if (name == "json" || (cc == "{" && name == "set")) { return !tight; }
     }

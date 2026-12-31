@@ -92,4 +92,35 @@ def scan_conversion_eq(ts: [Tok], start: long) -> long {
     -1
 };
 
-export { scan_decl_end, scan_conversion_eq };
+// Shared predicate for statement-starting tokens (parser + LSP scanner).
+def scan_stmt_starts(t: Tok) -> bool {
+    if (t.t == K.kw) { return t.v != "else" && t.v != "in"; };
+    if (t.t == K.punct) { return t.v == "{" || t.v == "[" || t.v == "("; };
+    if (t.t == K.op) { return t.v in ["-", "!", "~", "&", "*", "++", "--"]; };
+    t.t == K.id || t.t == K.num || t.t == K.bigint || t.t == K.str || t.t == K.fstr || t.t == K.bstr || t.t == K.char || t.t == K.ferr
+};
+
+// Shared predicate for contextual statement keywords that take a value (`assert`, `fail`).
+// Tolerates comment tokens so both compiler and LSP token streams agree.
+def scan_contextual_value(toks: [Tok], p: long, word: str) -> bool {
+    if p < 0 || p >= len(toks) || toks[p].t != K.id || toks[p].v != word { return false }
+    let next = p + 1;
+    while next < len(toks) && (toks[next].t == K.comment || toks[next].t == K.doc) { next++ }
+    if next >= len(toks) { return false }
+    let e = toks[next];
+    if e.t == K.eof || e.line != toks[p].line { return false }
+    if e.t == K.id { return !(e.v in ["as", "to", "is", "in"]) }
+    if e.t == K.kw { return e.v in ["try", "if", "true", "false", "def"] }
+    if e.t in [K.str, K.fstr, K.bstr, K.num, K.bigint, K.char, K.ferr] || (e.t == K.punct && e.v == "{") { return true }
+    if e.col <= toks[p].col + len(word) { return false }
+    if word == "assert" && e.t == K.punct && e.v == "(" { return true }
+    if e.t == K.punct && e.v == "[" { return true }
+    let after = next + 1;
+    while after < len(toks) && (toks[after].t == K.comment || toks[after].t == K.doc) { after++ }
+    if after >= len(toks) { return false }
+    let prefix = e.v in ["-", "!", "~"] || (word == "assert" && e.v in ["++", "--", "&", "*"]);
+    e.t == K.op && prefix && e.line == toks[after].line &&
+        toks[after].col == e.col + len(e.v) && scan_stmt_starts(toks[after])
+};
+
+export { scan_decl_end, scan_conversion_eq, scan_stmt_starts, scan_contextual_value };

@@ -9125,6 +9125,11 @@ def std_lib_names() -> [str] {
      "fd", "kernel", "memstat", "web", "draw", "ui", "reflect", "par", "gpu", "ffi"]
 };
 
+// User-facing std modules (excluding Y-OS kernel and runtime internals).
+def user_std_lib_names() -> [str] {
+    std_lib_names().filter(m => !(m in ["kmem", "yfs", "fd", "kernel", "memstat"]))
+};
+
 // Std units that have a NAME.TARGET.y variant (S14), as [unit, target]
 // pairs. The pack, and std_units' NAME@TARGET lookup, are driven by this
 // list; a unit with no variant keeps its pack entry byte for byte.
@@ -10345,7 +10350,7 @@ export { set_allow_meta, set_allow_raw, emit_program, project_entry, image_obj, 
     set_source_overlay, set_editor_sources, source_read, source_path, unit_externs, unit_prep, std_lib_path, std_units, std_unit_names,
     std_lib_deps, std_pack, pack_store, pack_plain_frame, lz_encode, deflate_pack, deflate_dynamic,
     unit_obj, unit_unobj, unit_iface, unit_argv, unit_shelf, unit_save, unit_materialize, UnitShelf, FnBuild,
-    std_generic_digest, native_resolve, native_resolve_x, native_resolve_pk, resolve_cached,
+    std_generic_digest, std_generic_tokens, user_std_lib_names, native_resolve, native_resolve_x, native_resolve_pk, resolve_cached,
     parse_resolved, origin_at, unused_imports, strip_ns, strip_list, strip_decl, phase_end, link_text,
     is_intrinsic_name, intrinsic_names, set_dump_stage, DflCode, EmitSt, blob_refs, emit_insn, gc_mode,
     enable_tests,

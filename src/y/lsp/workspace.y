@@ -68,6 +68,13 @@ def workspace_scan(file: str, text: str, tokens: [Span]) -> WorkspaceFile {
         }
         let kind = workspace_kind(word);
         if kind == 0 { continue }
+        if word == "def" && i + 2 < len(tokens) && tokens[i + 1].kind == scan.K_contextual &&
+            text[tokens[i + 1].off:tokens[i + 1].end] == "new" && tokens[i + 2].kind == scan.K_ident {
+            let name = tokens[i + 2];
+            let ch = pos.doc_u16(src, name.line, name.col - 1);
+            entry.symbols += { name: "new " + text[name.off:name.end], kind: 9, line: name.line - 1, ch: ch };
+            continue
+        }
         let j = scope.method_name_span(tokens, text, i);
         if j >= 0 { kind = 6 } else { j = i + 1 }
         if j >= len(tokens) || tokens[j].kind != scan.K_ident && !(kind == 6 && scope.operator_span(tokens, text, j)) { continue }

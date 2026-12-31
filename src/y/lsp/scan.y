@@ -79,7 +79,7 @@ def conversion_word(src: str, spans: [Span], toks: [Tok], i: long) -> bool {
     if (k == K_punct || k == K_keyword || k == K_operator || k == K_contextual) {
         let word = src[prev.off:prev.end];
         if (k == K_contextual) {
-            if (word == "type" || word == "match" || word == "as" || word == "to") { return false; };
+            if (word == "type" || word == "match" || word == "as" || word == "to" || word == "is") { return false; };
         } else if (!(word in [")", "]", "}", "true", "false", "!", "++", "--"])) { return false; };
     };
     let next = i + 1;
@@ -125,6 +125,130 @@ def field_spans(text: str, spans: [Span]) -> [Span] {
     out
 }
 
+def scan_prev_code(toks: [Tok], i: long) -> long {
+    let p = i - 1;
+    while p >= 0 && (toks[p].t == K.comment || toks[p].t == K.doc) { p-- }
+    p
+}
+
+def scan_next_code(toks: [Tok], i: long) -> long {
+    let n = i + 1;
+    while n < len(toks) && (toks[n].t == K.comment || toks[n].t == K.doc) { n++ }
+    n
+}
+
+def scan_at_stmt_start(toks: [Tok], i: long, p: long) -> bool {
+    if p < 0 { return true }
+    let prev = toks[p];
+    if prev.line < toks[i].line { return true }
+    prev.t == K.punct && (prev.v == ";" || prev.v == "{" || prev.v == "}")
+}
+
+def scan_line_has_import(toks: [Tok], i: long) -> bool {
+    let line = toks[i].line;
+    let p = i - 1;
+    while p >= 0 && toks[p].line == line {
+        if toks[p].t == K.id && toks[p].v == "import" { return true }
+        p--
+    }
+    false
+}
+
+def scan_contextual_ok(src: str, spans: [Span], toks: [Tok], i: long) -> bool {
+    let tk = toks[i];
+    let w = tk.v;
+    let p = scan_prev_code(toks, i);
+    let n = scan_next_code(toks, i);
+    if p >= 0 && toks[p].t == K.op && (toks[p].v == "." || toks[p].v == "?.") { return false }
+    if p >= 0 && ((toks[p].t == K.kw && (toks[p].v == "let" || toks[p].v == "const" || toks[p].v == "ndef")) ||
+        (toks[p].t == K.id && toks[p].v == "enum")) { return false }
+    if p >= 0 && toks[p].t == K.kw && toks[p].v == "def" && w != "new" { return false }
+    if p >= 0 && toks[p].t == K.punct && (toks[p].v == "{" || toks[p].v == "(" || toks[p].v == ",") &&
+        n < len(toks) && toks[n].t == K.punct && toks[n].v == ":" { return false }
+    if is_promise(w) {
+        let j = i + 1;
+        while j < len(toks) && (toks[j].t == K.comment || toks[j].t == K.doc || (toks[j].t == K.id && is_promise(toks[j].v))) { j++ }
+        let header = p >= 0 && (toks[p].v == ")" || is_promise(toks[p].v));
+        return j < len(toks) && (toks[j].v == "->" || (header && toks[j].v == "{"))
+    }
+    if w == "convert" { return decl_scan.scan_conversion_eq(toks, i) >= 0 }
+    if w == "as" || w == "to" || w == "is" { return conversion_word(src, spans, toks, i) }
+    if w == "test" {
+        if !scan_at_stmt_start(toks, i, p) || n >= len(toks) { return false }
+        if toks[n].t == K.punct && toks[n].v == "{" { return true }
+        if toks[n].t == K.id {
+            let n2 = scan_next_code(toks, n);
+            return n2 < len(toks) && toks[n2].t == K.punct && toks[n2].v == "{"
+        }
+        return false
+    }
+    if w == "assert" || w == "fail" {
+        let start_ok = scan_at_stmt_start(toks, i, p) ||
+            (p >= 0 && ((toks[p].t == K.op && toks[p].v == "=>") || (toks[p].t == K.kw && toks[p].v == "else")));
+        return start_ok && decl_scan.scan_contextual_value(toks, i, w)
+    }
+    if w == "extends" {
+        return p >= 0 && toks[p].t == K.punct && toks[p].v == "}" && n < len(toks) && toks[n].t == K.id
+    }
+    if w == "set" {
+        return n < len(toks) && toks[n].t == K.punct && toks[n].v == "{" &&
+            toks[n].line == tk.line && toks[n].col == tk.col + 3
+    }
+    if w == "json" {
+        return n < len(toks) && toks[n].t == K.punct && (toks[n].v == "{" || toks[n].v == "[") &&
+            toks[n].line == tk.line && toks[n].col == tk.col + 4
+    }
+    if w == "region" || w == "heap" || w == "packed" {
+        return n < len(toks) && toks[n].t == K.punct && toks[n].v == "{"
+    }
+    if w == "bits" {
+        if n >= len(toks) || toks[n].t != K.id || !(toks[n].v in ["u8", "u16", "u32", "u64"]) { return false }
+        let n2 = scan_next_code(toks, n);
+        return n2 < len(toks) && toks[n2].t == K.punct && toks[n2].v == "{"
+    }
+    if w == "from" { return scan_line_has_import(toks, i) }
+    if w == "distinct" { return n < len(toks) && toks[n].t == K.id && toks[n].v == "type" }
+    if w == "enum" {
+        if n >= len(toks) || toks[n].t != K.id { return false }
+        let n2 = scan_next_code(toks, n);
+        return n2 < len(toks) && toks[n2].t == K.punct && (toks[n2].v == "{" || toks[n2].v == "(")
+    }
+    if w == "cabi" { return n < len(toks) && toks[n].t == K.str }
+    if w == "embed" { return n < len(toks) && (toks[n].t == K.str || (toks[n].t == K.punct && toks[n].v == "(")) }
+    if w == "new" {
+        if p >= 0 && toks[p].t == K.kw && toks[p].v == "def" && n < len(toks) && toks[n].t == K.id { return true }
+        if n >= len(toks) || toks[n].t != K.id { return false }
+        let n2 = scan_next_code(toks, n);
+        return n2 < len(toks) && ((toks[n2].t == K.punct && toks[n2].v == "(") ||
+            (toks[n2].t == K.op && (toks[n2].v == "<" || toks[n2].v == ".")))
+    }
+    if w == "catch" {
+        if n >= len(toks) { return false }
+        if toks[n].t == K.punct && toks[n].v == "{" { return true }
+        if toks[n].t == K.id {
+            let n2 = scan_next_code(toks, n);
+            return n2 < len(toks) && toks[n2].t == K.op && toks[n2].v == "=>"
+        }
+        return false
+    }
+    if w == "type" {
+        let start_ok = scan_at_stmt_start(toks, i, p) || (p >= 0 && toks[p].t == K.id && toks[p].v == "distinct");
+        return start_ok && n < len(toks) && toks[n].t == K.id
+    }
+    if w == "import" || w == "export" { return scan_at_stmt_start(toks, i, p) }
+    if w == "readonly" {
+        return n < len(toks) && (toks[n].t == K.id ||
+            (toks[n].t == K.punct && (toks[n].v == "[" || toks[n].v == "{")) ||
+            (toks[n].t == K.op && toks[n].v == "*"))
+    }
+    if w == "match" || w == "lock" {
+        return n < len(toks) &&
+            !(toks[n].t == K.punct && (toks[n].v == ";" || toks[n].v == "," || toks[n].v == ")" || toks[n].v == "]" || toks[n].v == "}")) &&
+            !(toks[n].t == K.op && (toks[n].v == "=" || toks[n].v == "."))
+    }
+    true
+}
+
 def scan_full(src: str) -> { spans: [Span], bad: [Span] } {
     let toks = lexer.tokenize_lsp(src);
     let spans: [Span] = [];
@@ -133,22 +257,9 @@ def scan_full(src: str) -> { spans: [Span], bad: [Span] } {
     while (i < len(toks)) {
         let tk = toks[i];
         let k = kind_of(src, tk);
-        // A promise is contextual only in a signature. In particular,
-        // "total" is often a binding, parameter, field or method name.
-        if k == K_contextual && is_promise(tk.v) {
-            let j = i + 1;
-            while j < len(toks) && (toks[j].t == K.comment || toks[j].t == K.doc || (toks[j].t == K.id && is_promise(toks[j].v))) { j++ }
-            let p = i - 1;
-            while p >= 0 && (toks[p].t == K.comment || toks[p].t == K.doc) { p-- }
-            let header = p >= 0 && (toks[p].v == ")" || is_promise(toks[p].v));
-            if j >= len(toks) || !(toks[j].v == "->" || (header && toks[j].v == "{")) { k = K_ident }
+        if k == K_contextual && !scan_contextual_ok(src, spans, toks, i) {
+            k = K_ident
         }
-        if (k == K_contextual && tk.v == "convert" && decl_scan.scan_conversion_eq(toks, i) < 0) {
-            k = K_ident;
-        };
-        if (k == K_contextual && (tk.v == "as" || tk.v == "to") && !conversion_word(src, spans, toks, i)) {
-            k = K_ident;
-        };
         if (k != K_none) {
             let one = sp(tk.off, tk.end, k, tk.line, tk.col);
             spans += one;
@@ -271,6 +382,6 @@ def repair(src: str) -> { text: str, bad: [Span] } {
     { text: text, bad: bad }
 }
 
-export { Span, K_none, K_comment, K_string, K_bstring, K_char, K_fstring, K_number, K_ident, K_keyword,
+export { Span, K_none, K_comment, K_doc, K_string, K_bstring, K_char, K_fstring, K_number, K_ident, K_keyword,
     K_contextual, K_operator, K_punct, K_error, scan, rescan, common_prefix, scan_full, field_spans, repair, kind_name, line_starts, off_at,
     is_keyword, is_contextual, is_promise, scan_import, sp };

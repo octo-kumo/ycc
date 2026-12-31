@@ -20,6 +20,7 @@ import pkg from "../pkg.y";
 import hard from "../harden.y";
 import settings from "../build_settings.y";
 import tov from "../target_overlay.y";
+import tscopes from "../test_scopes.y";
 import json;
 import path;
 import scan from "./scan.y";
@@ -266,7 +267,16 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long, cache:
         return out + gone
     }
 
+    // Validate inline test scopes before resolution so malformed scopes become
+    // editor diagnostics instead of exiting the diagnostic child.
+    let _ = tscopes.test_scan(src, path, false, "");
+    if tscopes.scan_error != "" {
+        out += { msg: tscopes.scan_error_msg, line: tscopes.scan_error_line, col: tscopes.scan_error_col, kind: SEV_ERROR, file: path, code: "Y100" };
+    }
+
+    tscopes.set_editor_check(tscopes.scan_error == "");
     let nr = document_resolve(src, dir, path, pack, cache.project!);
+    tscopes.set_editor_check(false);
     cache.dependencies = nr.origin.files;
     let su = std_units(nr.std, pack, none);
     // nr.src is the SPLICED text: this document with every import inlined ahead
@@ -278,7 +288,9 @@ def diagnose_raw(text: str, dir: str, path: str, pack: str, wlevel: long, cache:
     // are in the user's buffer, at positions they can see.
     let rp2 = scan.repair(nr.src);
     let toks = program_tokens(cache, rp2.text);
+    parser.test_check_mode(tscopes.scan_error == "");
     let ast = native.parse_resolved(toks, nr);
+    parser.test_check_mode(false);
 
     // Use the same check-only pipeline as ycc check, including escape and
     // lifetime analysis. Also lint partially typed programs for editor feedback.
@@ -477,8 +489,15 @@ def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCach
         if (!missing_import_here(text, dir)) {
             // Reverse searches inspect unopened programs in a child.
             // Do not execute their generators or implicitly load a context.
+            let check_tests = !background;
+            if check_tests {
+                let _ = tscopes.test_scan(rp.text, path, false, "");
+                if tscopes.scan_error != "" { check_tests = false }
+            }
+            tscopes.set_editor_check(check_tests);
             let nr = if background { native_resolve_x(rp.text, dir, 0, path) }
                 else { document_resolve(rp.text, dir, path, pack, project) };
+            tscopes.set_editor_check(false);
             // nr.src, the SPLICED text -- NOT rp.text. Parsing the buffer on its
             // own leaves every imported name undefined and yields a tree of one
             // file's declarations, while the origin map below indexes the spliced
@@ -486,7 +505,9 @@ def prepare_cached(text: str, dir: str, path: str, pack: str, cache: ProgramCach
             // whichever module's lines happen to sit at that number. That is what
             // the first version of this did, and it produced exactly one name,
             // attributed to the wrong file.
+            parser.test_check_mode(check_tests);
             let ast = native.parse_resolved(program_tokens(cache, nr.src), nr);
+            parser.test_check_mode(false);
             // the units first, and the front half as diagnose runs it
             let units = std_units(nr.std, pack, none);
             let xt = unit_externs(units, nr.std, [], nr.pkgs);

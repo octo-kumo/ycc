@@ -60,8 +60,28 @@ def signature_help(st: State, id: json.Val, p: { str => json.Val }) -> str {
         else if depth == 0 && t == ";" { break }
     }
     if open <= 0 { return empty }
-    let name = spans[open - 1];
-    if name.kind != scan.K_ident { return empty }
+    let name_i = open - 1;
+    if spans[name_i].kind == scan.K_operator && doc.text[spans[name_i].end - 1] == '>' {
+        let ad = 0;
+        let k = name_i;
+        while k >= 0 {
+            if spans[k].kind == scan.K_operator {
+                let a = spans[k].off;
+                let b = spans[k].end;
+                if b - a == 1 && doc.text[a] == '<' {
+                    ad--;
+                    if ad == 0 { name_i = k - 1; break }
+                } else {
+                    let p = a;
+                    while p < b && doc.text[p] == '>' { ad++; p++ }
+                }
+            }
+            k--
+        }
+    }
+    if name_i < 0 { return empty }
+    let name = spans[name_i];
+    if name.kind != scan.K_ident && name.kind != scan.K_contextual { return empty }
     let key = doc.text[name.off:name.end];
     let where = pos.to_lsp(doc.text, name.line, name.col);
     let member = serve.after_dot(doc.text, name.off);
@@ -74,7 +94,7 @@ def signature_help(st: State, id: json.Val, p: { str => json.Val }) -> str {
         let col = serve.object_col(doc.text, spans, name.off);
         own = arrays.intrinsic_member(serve.type_of_object(st, doc, where.line, col, name.off), key)
     }
-    if own != none {
+    if own != none && !own!.property {
         label = own!.signature;
         docs = own!.doc
     } else if found != none && found!.dcl.detail.starts_with("(") {
@@ -84,6 +104,10 @@ def signature_help(st: State, id: json.Val, p: { str => json.Val }) -> str {
         let col = serve.object_col(doc.text, spans, name.off);
         if serve.type_of_object(st, doc, where.line, col, name.off).k != K.tstr { return empty }
         label = strm.sig(key)
+    } else if member && found == none {
+        let msig = serve.module_member_sig(st, doc, name.off, key);
+        if msig == "" || !msig.contains("(") { return empty }
+        label = msig
     } else if !member && found == none {
         let info = builtinhelp.builtin_help(key);
         if info.signature == "" { return empty }

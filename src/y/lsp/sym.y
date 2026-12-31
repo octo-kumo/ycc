@@ -262,6 +262,26 @@ def symbols(d: SrcDoc) -> [SymEntry] {
         } else {
             let w = sym_word(s, src);
             if (w == "def") {
+                if (i + 2 < len(sps) && sps[i + 1].kind == scan.K_contextual && src[sps[i + 1].off:sps[i + 1].end] == "new" && sps[i + 2].kind == scan.K_ident) {
+                    let nm = src[sps[i + 2].off:sps[i + 2].end];
+                    let bo = body_open(sps, src, i);
+                    let detail = signature(sps, src, i + 2, bo);
+                    let a = pos.doc_to_lsp(d, sps[i + 2].line, sps[i + 2].col);
+                    let sym: SymEntry = {
+                        name: "new " + nm, detail: detail, kind: 9,
+                        line: a.line, ch: a.character,
+                        end_line: a.line, end_ch: a.character + len(nm),
+                        sel_line: a.line, sel_ch: a.character,
+                        children: []
+                    };
+                    add_child(out, open, sym);
+                    if (bo >= 0) {
+                        open += sym;
+                        body_depth += depth;
+                    }
+                    i = i + 3;
+                    continue
+                }
                 let nm = "";
                 let mi = scope.method_name_span(sps, src, i);
                 let name_i = if (mi >= 0) { mi } else { i + 1 };
@@ -286,6 +306,45 @@ def symbols(d: SrcDoc) -> [SymEntry] {
                     }
                     i = i + 2;
                 } else { i = i + 1; }
+            } else if (w == "ndef" && i + 1 < len(sps) && sps[i + 1].kind == scan.K_ident) {
+                let nm = src[sps[i + 1].off:sps[i + 1].end];
+                let a = pos.doc_to_lsp(d, sps[i + 1].line, sps[i + 1].col);
+                let end_i = i + 2;
+                while (end_i < len(sps) && !is_punct_ch(sps[end_i], src, ";") && sps[end_i].line - sps[i + 1].line <= 4) { end_i = end_i + 1; }
+                let detail = signature(sps, src, i + 1, end_i);
+                add_child(out, open, { name: nm, detail: detail, kind: K_FUNCTION,
+                    line: a.line, ch: a.character, end_line: a.line, end_ch: a.character + len(nm),
+                    sel_line: a.line, sel_ch: a.character, children: [] });
+                i = i + 2;
+            } else if (s.kind == scan.K_contextual && w == "test") {
+                if (i + 2 < len(sps) && sps[i + 1].kind == scan.K_ident && is_punct_ch(sps[i + 2], src, "{")) {
+                    let nm = src[sps[i + 1].off:sps[i + 1].end];
+                    let a = pos.doc_to_lsp(d, sps[i + 1].line, sps[i + 1].col);
+                    let sym: SymEntry = {
+                        name: nm, detail: "test", kind: K_FUNCTION,
+                        line: a.line, ch: a.character,
+                        end_line: a.line, end_ch: a.character + len(nm),
+                        sel_line: a.line, sel_ch: a.character,
+                        children: []
+                    };
+                    add_child(out, open, sym);
+                    open += sym;
+                    body_depth += depth;
+                    i = i + 2;
+                } else if (i + 1 < len(sps) && is_punct_ch(sps[i + 1], src, "{")) {
+                    let a = pos.doc_to_lsp(d, s.line, s.col);
+                    let sym: SymEntry = {
+                        name: "test", detail: "test", kind: K_FUNCTION,
+                        line: a.line, ch: a.character,
+                        end_line: a.line, end_ch: a.character + 4,
+                        sel_line: a.line, sel_ch: a.character,
+                        children: []
+                    };
+                    add_child(out, open, sym);
+                    open += sym;
+                    body_depth += depth;
+                    i = i + 1;
+                } else { i = i + 1; }
             } else if (w == "import") {
                 let imp = scan.scan_import(src, sps, i);
                 if (imp.spec.error == "") {
@@ -301,12 +360,12 @@ def symbols(d: SrcDoc) -> [SymEntry] {
                 let bound = scope.pattern_names(sps, src, i + 1);
                 for n in bound { add_child(out, open, name_entry(d, sps[n], w == "const" ? K_CONSTANT : K_VARIABLE)) }
                 i = bound[len(bound) - 1] + 1;
-            } else if w == "enum" && i + 1 < len(sps) && sps[i + 1].kind == scan.K_ident {
+            } else if s.kind == scan.K_contextual && w == "enum" && i + 1 < len(sps) && sps[i + 1].kind == scan.K_ident {
                 let one = name_entry(d, sps[i + 1], K_ENUM);
                 for n in scope.case_names(sps, src, i + 1) { one.children += name_entry(d, sps[n], K_CASE) }
                 add_child(out, open, one);
                 i = i + 2;
-            } else if (w == "const" || w == "type" || w == "export"
+            } else if (w == "const" || (s.kind == scan.K_contextual && (w == "type" || w == "export"))
                 || (w == "let" && guard == 0)) {
                 let name_i = i + 1;
                 let nm = "";

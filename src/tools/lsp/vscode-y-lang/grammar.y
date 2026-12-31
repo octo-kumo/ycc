@@ -22,12 +22,12 @@ def grammar_main(av: [str]) -> long {
     if (!is_some(source)) { eprint("grammar: cannot read " + av[1]); return 1; };
     let text = source!;
     // Scopes express editor presentation; vocabulary belongs to the compiler.
-    let special = "let const type import export embed from region heap true false none self def ndef".split(" ");
+    let special = "let const type import export embed from region heap set json true false none self def ndef".split(" ");
     let flow = (language.RESERVED_WORDS + language.CONTEXTUAL_WORDS).filter(w => !(w in special));
     let public = language.INTRINSICS.filter(w => !w.contains("$") && !w.contains("#") && w != "self" && w != "none");
     text = grammar_pattern(text, "keyword.control.flow.y", flow);
     text = grammar_pattern(text, "support.function.builtin.y", public + "readline");
-    text = grammar_pattern(text, "support.type.y", languageparser.type_word_names());
+    text = grammar_pattern(text, "support.type.y", languageparser.type_word_names() + languageparser.result_type_names());
     if (len(av) > 2 && av[2] == "--check") {
         if (text != source!) { eprint("grammar vocabulary is stale: run make lsp-grammar"); return 1; };
         return 0;

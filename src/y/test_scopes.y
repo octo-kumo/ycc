@@ -8,8 +8,14 @@ type TestRange = { start: long, end: long, parent: long }
 type TestPlan = { scopes: [Scope], ranges: [TestRange] }
 
 let scan_error = "";
+let scan_error_msg = "";
+let scan_error_line = 0;
+let scan_error_col = 0;
 def invalid_test(file: str, t: Tok, message: str, discovery: bool) -> TestPlan {
     scan_error = file + ":" + t.line as str + ":" + t.col as str + ": error: " + message;
+    scan_error_msg = message;
+    scan_error_line = t.line;
+    scan_error_col = t.col;
     if !discovery { source_diag.diagnostic_fatal("Y100", message, scan_error, file, t.line, t.col) }
     { scopes: [], ranges: [] }
 }
@@ -90,6 +96,9 @@ def test_plan(src: str, file: str, implicit: bool, filter: str, discovery: bool)
 
 def test_scan(src: str, file: str, implicit: bool, filter: str) -> [Scope] {
     scan_error = "";
+    scan_error_msg = "";
+    scan_error_line = 0;
+    scan_error_col = 0;
     if !implicit && !src.contains("test") { return [] }
     test_plan(src, file, implicit, filter, true).scopes
 }
@@ -100,6 +109,11 @@ let worker_file = "";
 let worker_filter = "";
 let worker_implicit = false;
 let worker_ids: [str] = [];
+// When true (LSP analysis of the active buffer), keep test scopes in the
+// entry file so type checking, diagnostics, hover and completion cover them.
+let editor_check_tests = false;
+
+def set_editor_check(on: bool) -> void { editor_check_tests = on }
 
 def configure_worker(file: str, events: str, filter: str, implicit: bool) -> void {
     worker_file = file;
@@ -109,6 +123,7 @@ def configure_worker(file: str, events: str, filter: str, implicit: bool) -> voi
 }
 
 def select_tests(src: str, file: str, entry: bool, program: bool) -> str {
+    if entry && editor_check_tests { return src }
     let worker = program && worker_events != "";
     let active = entry && worker;
     if active { file = worker_file; worker_ids = [] }
@@ -133,4 +148,5 @@ def select_tests(src: str, file: str, entry: bool, program: bool) -> str {
     src
 }
 
-export { Scope, test_scan, scan_error, select_tests, configure_worker, worker_events, worker_file, worker_implicit, worker_ids }
+export { Scope, test_scan, scan_error, scan_error_msg, scan_error_line, scan_error_col, select_tests,
+    configure_worker, set_editor_check, editor_check_tests, worker_events, worker_file, worker_implicit, worker_ids }

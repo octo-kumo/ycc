@@ -1,0 +1,36 @@
+-- drift guards
+missing builtin docs: 0
+missing builtin sigs: 0
+missing keyword docs: 0
+map schema synced: true
+set schema synced: true
+array schema synced: true
+shape error code: true
+-- test blocks
+valid test diagnostics: 0
+invalid test error caught: true
+hover inside test: true
+test outline hierarchical: true
+semantic test/suite/num/assert: true true true true
+-- contextual disambiguation
+contextual false positives: 0
+-- imports and std exports
+import offers std modules: true
+import std. offers std modules: true
+fs exports types cleanly: true
+collections generic exports: true
+test generic exports: true
+-- members and scope
+chained u.profile.: true
+map completions: true
+set completions: true
+union common fields: true
+ndef indexed: true
+tparam indexed: true
+generic fn param indexed: true
+ctor param indexed: true
+for-loop var indexed: true
+arrow param indexed: true
+outline has ndef and ctor: true
+all keywords and builtin types offered: true
+done

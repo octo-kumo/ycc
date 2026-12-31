@@ -1,44 +1,29 @@
-// Array members for completion, hover and signature help. `T` stands for the
-// element type. The checker (types.y, the array methods) decides what is legal;
-// t014_strm asks it about every entry here.
+// Intrinsic type members for completion, hover and signature help, derived
+// directly from language_schema.y so the checker and editor never drift.
 import types from "../types.y";
+import langschema from "../language_schema.y";
 
-type ArrayHelp = { name: str, signature: str, doc: str, resizes: bool };
+type ArrayHelp = { name: str, signature: str, doc: str, resizes: bool, property: bool };
 
-const ARRAY_HELP: [ArrayHelp] = [
-    { name: "map", signature: "map((T, long) -> U) -> [U]", doc: "A new array of what the function returns for each element.", resizes: false },
-    { name: "filter", signature: "filter((T, long) -> bool) -> [T]", doc: "A new array of the elements the function accepts.", resizes: false },
-    { name: "reduce", signature: "reduce((U, T) -> U, U) -> U", doc: "Combine the elements into one value, from the second argument on.", resizes: false },
-    { name: "foreach", signature: "foreach((T, long) -> void) -> void", doc: "Call the function with each element and its index.", resizes: false },
-    { name: "find", signature: "find((T, long) -> bool) -> T?", doc: "The first element the function accepts, or none.", resizes: false },
-    { name: "index", signature: "index(T) -> long", doc: "The position of a value, or -1.", resizes: false },
-    { name: "all", signature: "all((T, long) -> bool) -> bool", doc: "Whether the function accepts every element.", resizes: false },
-    { name: "some", signature: "some((T, long) -> bool) -> bool", doc: "Whether the function accepts at least one element.", resizes: false },
-    { name: "sort", signature: "sort((T, T) -> long) -> [T]", doc: "Sort in place. The function returns a negative number, 0 or a positive one.", resizes: false },
-    { name: "sorted", signature: "sorted((T, T) -> long) -> [T]", doc: "A sorted copy. The function returns a negative number, 0 or a positive one.", resizes: false },
-    { name: "push", signature: "push(T) -> long", doc: "Add a value at the end. Returns the new length.", resizes: true },
-    { name: "enq", signature: "enq(T) -> long", doc: "Alias for push: add a value at the end. Returns the new length.", resizes: true },
-    { name: "pop", signature: "pop() -> T?", doc: "Remove and return the last element, or none when empty.", resizes: true },
-    { name: "shift", signature: "shift() -> T?", doc: "Remove and return the first element, or none when empty.", resizes: true },
-    { name: "deq", signature: "deq() -> T?", doc: "Alias for shift: remove and return the first element, or none when empty.", resizes: true },
-    { name: "peek", signature: "peek() -> T?", doc: "Return the last element without removing it, or none when empty.", resizes: false },
-    { name: "unshift", signature: "unshift(T) -> long", doc: "Add a value at the start. Returns the new length.", resizes: true },
-    { name: "insert", signature: "insert(long, T) -> void", doc: "Put a value at an index and move the rest up.", resizes: true },
-    { name: "remove", signature: "remove(long) -> T", doc: "Remove and return the element at an index. With a count, remove and return that many.", resizes: true },
-    { name: "fill", signature: "fill(T) -> [T]", doc: "Put a value in every element, or what a function gives for each index. Returns the array.", resizes: false },
-    { name: "flat", signature: "flat() -> T", doc: "Join an array of arrays into one.", resizes: false },
-];
+def ah_is_letter(c: byte) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
 
-// `T` as a whole word: "[T]" but not "Tree".
-def with_element(signature: str, elem: str) -> str {
+// Replace a single uppercase type variable (e.g. `T`, `K`, `V`) as a whole word.
+def ah_subst_var(signature: str, vch: byte, rep: str) -> str {
     let out = "";
     for i in 0..len(signature) {
         let c = signature[i];
+        let prev = if i > 0 { signature[i - 1] } else { ' ' };
         let next = if i + 1 < len(signature) { signature[i + 1] } else { ' ' };
-        let alone = !(next >= 'a' && next <= 'z') && !(next >= 'A' && next <= 'Z');
-        out += if c == 'T' && alone { elem } else { chr(c) }
+        let alone = !ah_is_letter(prev) && !ah_is_letter(next);
+        out += if c == vch && alone { rep } else { chr(c) }
     }
     out
+}
+
+def with_element(signature: str, elem: str) -> str { ah_subst_var(signature, 'T', elem) }
+
+def ah_with_kv(signature: str, ks: str, vs: str) -> str {
+    ah_subst_var(ah_subst_var(signature, 'K', ks), 'V', vs)
 }
 
 def element_of(t: Type) -> Type? {
@@ -47,7 +32,7 @@ def element_of(t: Type) -> Type? {
     none
 }
 
-/** The members of an array type, with its own element type in each signature. */
+/** The members of an array or view type, with its own element type in each signature. */
 def array_members(t: Type) -> [ArrayHelp] {
     let out: [ArrayHelp] = [];
     if t.k == K.tview {
@@ -55,16 +40,20 @@ def array_members(t: Type) -> [ArrayHelp] {
         let elem = tstr(v.of);
         out += view_help(elem);
         if v.n == 2 {
-            out += { name: "at", signature: "at(row: long, col: long, pad: " + elem + ") -> " + elem, doc: "Return the pad value outside the view, including empty axes.", resizes: false };
-            out += { name: "clamped", signature: "clamped(row: long, col: long) -> " + elem, doc: "Clamp each index to a nonempty axis.", resizes: false };
+            out += { name: "at", signature: "at(row: long, col: long, pad: " + elem + ") -> " + elem, doc: "Return the pad value outside the view, including empty axes.", resizes: false, property: false };
+            out += { name: "clamped", signature: "clamped(row: long, col: long) -> " + elem, doc: "Clamp each index to a nonempty axis.", resizes: false, property: false };
         }
     }
     if let some(elem) = element_of(t) {
-        out += view_help(tstr(elem));
-        for entry in ARRAY_HELP {
-            if entry.resizes && t.k == K.tarrfix { continue }
-            if entry.name == "flat" && element_of(elem) == none { continue }
-            out += { ...entry, signature: with_element(entry.signature, tstr(elem)) }
+        let es = tstr(elem);
+        if !types.is_readonly(t) && types.view_rank(elem) == 0 {
+            out += { name: "ptr", signature: "*" + es, doc: "Raw pointer to the first element.", resizes: false, property: true };
+        }
+        out += view_help(es);
+        for spec in langschema.ARRAY_METHOD_SPECS {
+            if spec.resizes && t.k == K.tarrfix { continue }
+            if spec.name == "flat" && element_of(elem) == none { continue }
+            out += { name: spec.name, signature: with_element(spec.signature, es), doc: spec.doc, resizes: spec.resizes, property: spec.property }
         }
     }
     out
@@ -72,36 +61,62 @@ def array_members(t: Type) -> [ArrayHelp] {
 
 def view_help(elem: str) -> ArrayHelp {
     { name: "view", signature: "view(shape: [long; N]) -> Result<View[" + elem + "; N], ShapeError>",
-      doc: "Alias these elements in C order. Rank is static; one extent may be -1.", resizes: false }
+      doc: "Alias these elements in C order. Rank is static; one extent may be -1.", resizes: false, property: false }
 }
 
-// Methods checked directly rather than resolved to a user declaration.
+// Methods and properties checked directly rather than resolved to a user declaration.
 def intrinsic_members(t: Type) -> [ArrayHelp] {
-    if t.k == K.twork {
+    let u = types.unfold(t);
+    if u.k == K.twork {
         let out: [ArrayHelp] = [];
         for key in ["global", "local", "group", "size"] {
             for axis in ["x", "y", "z"] {
                 let name = key + "_" + axis;
                 let what = key == "size" ? "workgroup size" : key + " coordinate";
-                out += { name, signature: name + "() -> long", doc: "The " + what + " on the " + axis + " axis.", resizes: false };
+                out += { name, signature: name + "() -> long", doc: "The " + what + " on the " + axis + " axis.", resizes: false, property: false };
             }
         }
         for elem in ["f32", "i32", "u32"] {
             let name = "shared_" + elem;
-            out += { name, signature: name + "(count: long) -> [" + elem + "]", doc: "Group-local storage with a constant element count.", resizes: false };
+            out += { name, signature: name + "(count: long) -> [" + elem + "]", doc: "Group-local storage with a constant element count.", resizes: false, property: false };
         }
-        out += { name: "barrier", signature: "barrier() -> void", doc: "Synchronize every lane of this group, including edge lanes.", resizes: false };
+        out += { name: "barrier", signature: "barrier() -> void", doc: "Synchronize every lane of this group, including edge lanes.", resizes: false, property: false };
         return out
     }
-    if t.k == K.tunion {
-        let parts = types.try_parts(t);
+    if u.k == K.tshape {
+        return [{ name: "code", signature: "long", doc: "Shape error code (0 = ok, 1 = negative extent, 2 = multiple inferred dims, 3 = overflow, 4 = element count mismatch).", resizes: false, property: true }]
+    }
+    if u.k == K.tmap {
+        let mp = u as TMap;
+        let ks = tstr(mp.key);
+        let vs = tstr(mp.of);
+        let out: [ArrayHelp] = [{ name: "length", signature: "long", doc: "Number of entries in the map.", resizes: false, property: true }];
+        for spec in langschema.MAP_METHOD_SPECS {
+            out += { name: spec.name, signature: ah_with_kv(spec.signature, ks, vs), doc: spec.doc, resizes: spec.resizes, property: spec.property }
+        }
+        return out
+    }
+    if u.k == K.tset {
+        let s = u as TOf;
+        let es = tstr(s.of);
+        let out: [ArrayHelp] = [{ name: "length", signature: "long", doc: "Number of elements in the set.", resizes: false, property: true }];
+        for spec in langschema.SET_METHOD_SPECS {
+            out += { name: spec.name, signature: with_element(spec.signature, es), doc: spec.doc, resizes: spec.resizes, property: spec.property }
+        }
+        return out
+    }
+    if u.k == K.tstr {
+        return [{ name: "length", signature: "long", doc: "Byte length of the string.", resizes: false, property: true }]
+    }
+    if u.k == K.tunion {
+        let parts = types.try_parts(u);
         if parts.err.k != K.tnone {
             let arg = parts.ok.k == K.tvoid ? "" : tstr(parts.ok);
             let signature = "fold((" + arg + ") -> U, (" + tstr(parts.err_payload) + ") -> U) -> U";
-            return [{ name: "fold", signature, doc: "Call exactly one of the success and error handlers.", resizes: false }]
+            return [{ name: "fold", signature, doc: "Call exactly one of the success and error handlers.", resizes: false, property: false }]
         }
     }
-    array_members(t)
+    array_members(u)
 }
 
 def intrinsic_member(t: Type, name: str) -> ArrayHelp? { intrinsic_members(t).find(m => m.name == name) }

@@ -1,7 +1,129 @@
 // Shared compiler/editor vocabulary. Contextual words remain identifier tokens.
 const RESERVED_WORDS = ["let", "const", "def", "ndef", "if", "else", "while", "for", "foreach", "in", "return", "true", "false", "break", "continue", "defer", "try"];
-const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "deterministic", "noalloc", "pure", "compute", "total", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "cabi", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert", "new", "catch", "fail"];
+const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "deterministic", "noalloc", "pure", "compute", "total", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "cabi", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert", "new", "catch", "fail", "test", "assert", "extends", "set", "json"];
 const PROMISE_WORDS = ["deterministic", "noalloc", "pure", "compute", "total"];
+
+const BUILTIN_TYPES: [str] = [
+    "long", "int", "byte", "bool", "str", "float", "f32", "bigint", "void",
+    "mutex", "sem", "WorkItem", "View", "MMIO", "ShapeError",
+    "i8", "u8",
+    "i16", "i16le", "i16be", "u16", "u16le", "u16be",
+    "i32", "i32le", "i32be", "u32", "u32le", "u32be",
+    "i64", "i64le", "i64be", "u64", "u64le", "u64be"
+];
+const BUILTIN_GENERIC_TYPES: [str] = ["Result", "Ok", "Err"];
+
+type MemberSpec = { name: str, signature: str, doc: str, property: bool, resizes: bool };
+
+const ARRAY_METHOD_SPECS: [MemberSpec] = [
+    { name: "map", signature: "map((T, long) -> U) -> [U]", doc: "A new array of what the function returns for each element.", property: false, resizes: false },
+    { name: "filter", signature: "filter((T, long) -> bool) -> [T]", doc: "A new array of the elements the function accepts.", property: false, resizes: false },
+    { name: "reduce", signature: "reduce((U, T) -> U, U) -> U", doc: "Combine the elements into one value, from the second argument on.", property: false, resizes: false },
+    { name: "foreach", signature: "foreach((T, long) -> void) -> void", doc: "Call the function with each element and its index.", property: false, resizes: false },
+    { name: "find", signature: "find((T, long) -> bool) -> T?", doc: "The first element the function accepts, or none.", property: false, resizes: false },
+    { name: "index", signature: "index(T) -> long", doc: "The position of a value, or -1.", property: false, resizes: false },
+    { name: "all", signature: "all((T, long) -> bool) -> bool", doc: "Whether the function accepts every element.", property: false, resizes: false },
+    { name: "some", signature: "some((T, long) -> bool) -> bool", doc: "Whether the function accepts at least one element.", property: false, resizes: false },
+    { name: "sort", signature: "sort((T, T) -> long) -> [T]", doc: "Sort in place. The function returns a negative number, 0 or a positive one.", property: false, resizes: false },
+    { name: "sorted", signature: "sorted((T, T) -> long) -> [T]", doc: "A sorted copy. The function returns a negative number, 0 or a positive one.", property: false, resizes: false },
+    { name: "push", signature: "push(T) -> long", doc: "Add a value at the end. Returns the new length.", property: false, resizes: true },
+    { name: "enq", signature: "enq(T) -> long", doc: "Alias for push: add a value at the end. Returns the new length.", property: false, resizes: true },
+    { name: "pop", signature: "pop() -> T?", doc: "Remove and return the last element, or none when empty.", property: false, resizes: true },
+    { name: "shift", signature: "shift() -> T?", doc: "Remove and return the first element, or none when empty.", property: false, resizes: true },
+    { name: "deq", signature: "deq() -> T?", doc: "Alias for shift: remove and return the first element, or none when empty.", property: false, resizes: true },
+    { name: "peek", signature: "peek() -> T?", doc: "Return the last element without removing it, or none when empty.", property: false, resizes: false },
+    { name: "unshift", signature: "unshift(T) -> long", doc: "Add a value at the start. Returns the new length.", property: false, resizes: true },
+    { name: "insert", signature: "insert(long, T) -> void", doc: "Put a value at an index and move the rest up.", property: false, resizes: true },
+    { name: "remove", signature: "remove(long) -> T", doc: "Remove and return the element at an index. With a count, remove and return that many.", property: false, resizes: true },
+    { name: "fill", signature: "fill(T) -> [T]", doc: "Put a value in every element, or what a function gives for each index. Returns the array.", property: false, resizes: false },
+    { name: "flat", signature: "flat() -> T", doc: "Join an array of arrays into one.", property: false, resizes: false },
+];
+
+const MAP_METHOD_SPECS: [MemberSpec] = [
+    { name: "get", signature: "get(key: K) -> V?", doc: "Look up a key, returning its value or none.", property: false, resizes: false },
+    { name: "put", signature: "put(key: K, value: V) -> void", doc: "Insert or overwrite a key-value pair.", property: false, resizes: false },
+    { name: "remove", signature: "remove(key: K) -> V?", doc: "Remove a key and return its previous value, or none.", property: false, resizes: false },
+    { name: "has", signature: "has(key: K) -> bool", doc: "Test whether the map contains a key.", property: false, resizes: false },
+    { name: "clear", signature: "clear() -> void", doc: "Remove all entries from the map.", property: false, resizes: false },
+    { name: "len", signature: "len() -> long", doc: "Return the number of entries in the map.", property: false, resizes: false },
+    { name: "is_empty", signature: "is_empty() -> bool", doc: "Return whether the map has no entries.", property: false, resizes: false },
+];
+
+const SET_METHOD_SPECS: [MemberSpec] = [
+    { name: "add", signature: "add(elem: T) -> bool", doc: "Add an element. Returns true if it was not already present.", property: false, resizes: false },
+    { name: "remove", signature: "remove(elem: T) -> bool", doc: "Remove an element. Returns true if it was present.", property: false, resizes: false },
+    { name: "has", signature: "has(elem: T) -> bool", doc: "Test whether the set contains an element.", property: false, resizes: false },
+    { name: "clear", signature: "clear() -> void", doc: "Remove all elements from the set.", property: false, resizes: false },
+    { name: "len", signature: "len() -> long", doc: "Return the number of elements in the set.", property: false, resizes: false },
+    { name: "is_empty", signature: "is_empty() -> bool", doc: "Return whether the set has no elements.", property: false, resizes: false },
+    { name: "to_array", signature: "to_array() -> [T]", doc: "Copy the set's elements into an array.", property: false, resizes: false },
+    { name: "union", signature: "union(other: set{T}) -> set{T}", doc: "Return a new set with elements from either set.", property: false, resizes: false },
+    { name: "intersect", signature: "intersect(other: set{T}) -> set{T}", doc: "Return a new set with elements in both sets.", property: false, resizes: false },
+    { name: "diff", signature: "diff(other: set{T}) -> set{T}", doc: "Return a new set with elements in this set and not in other.", property: false, resizes: false },
+    { name: "subset", signature: "subset(other: set{T}) -> bool", doc: "Return whether every element of this set is in other.", property: false, resizes: false },
+];
+
+const KEYWORD_DOCS: {str => str} = {
+    "let": "Declare a mutable local or module variable.",
+    "const": "Declare an immutable binding.",
+    "def": "Define a function, method, operator or constructor.",
+    "ndef": "Declare an external native assembly routine.",
+    "if": "Conditional branch or expression.",
+    "else": "Alternative branch of an if or let-else statement.",
+    "while": "Loop while a condition holds.",
+    "for": "Iterate over a range or collection (for i in 0..n, for x in xs).",
+    "foreach": "Iterate over a collection with parentheses.",
+    "in": "Membership test (x in xs) or loop iterator separator.",
+    "return": "Return a value or exit the current function.",
+    "true": "Boolean literal true.",
+    "false": "Boolean literal false.",
+    "break": "Exit the innermost or named enclosing loop.",
+    "continue": "Skip to the next iteration of the innermost or named loop.",
+    "defer": "Run a call or block when the enclosing function returns.",
+    "try": "Propagate a Result error or unwrap with catch.",
+    "catch": "Handle an error from try (try f() catch e => fallback).",
+    "fail": "Return an error value from a Result-returning function.",
+    "match": "Pattern match on a union, enum, option or value.",
+    "type": "Define a type alias, record, union, packed layout or reflect type(T).",
+    "distinct": "Define a nominal type distinct from its underlying representation.",
+    "enum": "Define a tagged union enum type.",
+    "extends": "Inherit fields from one or more parent record types.",
+    "readonly": "Mark a view, array or record type as read-only.",
+    "deterministic": "Promise that a function produces the same result for the same inputs.",
+    "noalloc": "Promise that a function performs no heap allocation.",
+    "pure": "Promise deterministic behavior without observable side effects.",
+    "compute": "Promise GPU/compute-safe execution (implies noalloc and deterministic).",
+    "total": "Promise that a function always terminates without trapping.",
+    "spawn": "Run a block or function concurrently on a thread.",
+    "fork": "Fork the current process.",
+    "lock": "Acquire a mutex for the duration of a block.",
+    "try_lock": "Try to acquire a mutex without blocking.",
+    "join": "Wait for a spawned task, or join strings.",
+    "post": "Increment a semaphore count.",
+    "wait": "Wait on a semaphore until its count is positive.",
+    "mutex": "Mutual exclusion lock type and constructor.",
+    "sem": "Counting semaphore type and constructor.",
+    "self": "Refer to the enclosing function recursively.",
+    "none": "Empty option literal.",
+    "import": "Import a standard library module or local file.",
+    "export": "Declare the public symbols exported by this module.",
+    "cabi": "Export a function with C ABI linkage.",
+    "embed": "Embed a file's bytes or text at compile time.",
+    "from": "Specify the source path or module in an import statement.",
+    "region": "Scope temporary allocations to a region block.",
+    "heap": "Allocate on the heap from inside a region block.",
+    "packed": "Define a packed binary record layout.",
+    "bits": "Define a bitfield layout over u8, u16, u32 or u64.",
+    "as": "Cast or format a value to a target type.",
+    "to": "Fallible conversion yielding an option (x to T -> T?).",
+    "is": "Test whether a union or enum value matches a type or case.",
+    "convert": "Register a custom fallible conversion (convert S to T = fn).",
+    "new": "Invoke or define a type constructor (new T(...)).",
+    "test": "Declare a test scope (test { ... } or test name { ... }).",
+    "assert": "Fail fast when a condition is false (assert cond, \"message\").",
+    "set": "Set literal opener (set{a, b, c}).",
+    "json": "JSON literal opener (json{\"k\": v} or json[1, 2]).",
+};
 
 type StringMethodSpec = { names: str, fn: str, params: [str], required: long, result: str, default: str, last: bool };
 const STRING_METHODS: [StringMethodSpec] = [
@@ -42,4 +164,5 @@ const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", 
     "atomic_add", "atomic_cas", "atomic_min", "atomic_max", "sqrtf",
     "gpu_kernel", "gpu_map_kernel", "gpu_filter_kernel", "gpu_reduce_kernel"];
 
-export { INTRINSICS, RESERVED_WORDS, CONTEXTUAL_WORDS, PROMISE_WORDS, STRING_METHODS, StringMethodSpec };
+export { INTRINSICS, RESERVED_WORDS, CONTEXTUAL_WORDS, PROMISE_WORDS, BUILTIN_TYPES, BUILTIN_GENERIC_TYPES,
+    MemberSpec, ARRAY_METHOD_SPECS, MAP_METHOD_SPECS, SET_METHOD_SPECS, KEYWORD_DOCS, STRING_METHODS, StringMethodSpec };

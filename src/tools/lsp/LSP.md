@@ -42,10 +42,18 @@ commands and settings. GitHub releases include the VSIX and its checksum.
   file, line and byte column identify it across programs. Ambiguous or
   unverifiable renames can be refused. The client receives a workspace edit
   and decides whether to apply it.
-- `features.y` supplies full and range semantic tokens, inferred type and
-  literal argument hints, unused binding and import fixes, and a refactoring
-  to insert an inferred type. VS Code keeps TextMate syntax as a fallback.
-  `assist.y` handles signature help on incomplete calls.
+- `features.y` supplies full and range semantic tokens (including server-driven
+  highlighting for keywords, contextual keywords, built-in types, enum members,
+  type parameters and numeric literals), inferred type and literal argument
+  hints, unused binding and import fixes, and a refactoring to insert an
+  inferred type. Because coloring and vocabulary come from `ycc lsp` itself,
+  upgrading `ycc` updates editor highlighting and suggestions without requiring
+  a VS Code extension upgrade; VS Code keeps TextMate syntax as a fallback.
+  `assist.y` handles signature help on incomplete and generic calls.
+- `diag.y` keeps `test {}` and named `test name {}` scopes active for checking,
+  types, hover, completion, outline and semantic tokens without running tests.
+  Module completions read linked unit exports, exported unit types and packed
+  generic std templates so upgrading `ycc` brings new std APIs immediately.
 
 ## Verification
 

@@ -19,6 +19,7 @@ const D_IMPORT = 6;
 const D_SELF = 7;
 const D_SELECTED = 8;
 const D_METHOD = 9;
+const D_TPARAM = 10;
 
 type IdxDecl = {
     name: str,
@@ -318,6 +319,186 @@ def index_src(src: str, path: str) -> FileIdx {
     index_spans(src, path, scan.scan(src))
 }
 
+def scope_prev_code(sps: [Span], i: long) -> long {
+    let p = i - 1;
+    while p >= 0 && (sps[p].kind == scan.K_comment || sps[p].kind == scan.K_doc) { p-- }
+    p
+}
+
+def scope_next_code(sps: [Span], i: long) -> long {
+    let n = i + 1;
+    while n < len(sps) && (sps[n].kind == scan.K_comment || sps[n].kind == scan.K_doc) { n++ }
+    n
+}
+
+def scope_skip_angles_back(sps: [Span], src: str, j: long) -> long {
+    if j < 0 || sps[j].kind != scan.K_operator { return -1 }
+    let end = sps[j].end;
+    if src[end - 1] != '>' { return -1 }
+    let depth = 0;
+    let k = j;
+    while k >= 0 {
+        if sps[k].kind == scan.K_operator {
+            let a = sps[k].off;
+            let b = sps[k].end;
+            if b - a == 1 && src[a] == '<' {
+                depth--;
+                if depth == 0 { return k - 1 }
+            } else {
+                let p = a;
+                while p < b && src[p] == '>' { depth++; p++ }
+            }
+        } else if is_char(sps[k], src, CH_SEMI) || is_char(sps[k], src, CH_LC) || is_char(sps[k], src, CH_RC) {
+            return -1
+        }
+        k--
+    };
+    -1
+}
+
+def scope_expr_end(sps: [Span], src: str, start: long, d: SrcDoc) -> long {
+    let depth = 0;
+    let i = start;
+    let last = start;
+    while i < len(sps) {
+        let s = sps[i];
+        if s.kind == scan.K_punct {
+            let c = byte_at(src, s.off);
+            if c == CH_LP || c == CH_LB || c == CH_LC { depth++ }
+            else if c == CH_RP || c == CH_RB || c == CH_RC {
+                if depth == 0 { break }
+                depth--
+            } else if depth == 0 && (c == CH_COMMA || c == CH_SEMI) { break }
+        }
+        last = i;
+        i++
+    }
+    if last >= len(sps) { return -1 }
+    let e = sps[last];
+    let ep = pos.doc_to_lsp(d, e.line, e.col);
+    pos_key(ep.line, ep.character + (e.end - e.off))
+}
+
+def scope_decl_end_key(sps: [Span], src: str, start: long, d: SrcDoc) -> long {
+    let cont_ops = ["?", "|", "->"];
+    let decl_starts = ["type", "enum", "distinct", "import", "export", "test"];
+    let depth = 0;
+    let i = start;
+    let last = start;
+    while i < len(sps) {
+        let s = sps[i];
+        if s.kind == scan.K_punct {
+            let c = byte_at(src, s.off);
+            if c == CH_LP || c == CH_LB || c == CH_LC { depth++ }
+            else if c == CH_RP || c == CH_RB || c == CH_RC {
+                if depth == 0 { break }
+                depth--;
+                if depth == 0 && c == CH_RC {
+                    last = i;
+                    let nxt = scope_next_code(sps, i);
+                    if nxt < len(sps) && scan_word(src, sps[nxt]) != "extends" &&
+                        !(sps[nxt].kind == scan.K_operator && src[sps[nxt].off:sps[nxt].end] in cont_ops) {
+                        break
+                    }
+                }
+            } else if depth == 0 && c == CH_SEMI { last = i; break }
+        } else if depth == 0 && i > start && s.line > sps[last].line &&
+            (s.kind == scan.K_keyword || (s.kind == scan.K_contextual && scan_word(src, s) in decl_starts)) {
+            break
+        }
+        last = i;
+        i++
+    }
+    if last >= len(sps) { return -1 }
+    let e = sps[last];
+    let ep = pos.doc_to_lsp(d, e.line, e.col);
+    pos_key(ep.line, ep.character + (e.end - e.off))
+}
+
+def scope_add_tparams(sps: [Span], src: str, lt_i: long, path: str, depth: long, d: SrcDoc,
+    decls: [IdxDecl], pending_tparams: [IdxDecl], fixed_end: long) -> long {
+    if lt_i >= len(sps) || sps[lt_i].kind != scan.K_operator || src[sps[lt_i].off:sps[lt_i].end] != "<" { return -1 }
+    let lp = pos.doc_to_lsp(d, sps[lt_i].line, sps[lt_i].col);
+    let pk = pos_key(lp.line, lp.character);
+    let ad = 1;
+    let j = lt_i + 1;
+    while j < len(sps) && ad > 0 {
+        let sj = sps[j];
+        if sj.kind == scan.K_operator {
+            let a = sj.off;
+            let b = sj.end;
+            if b - a == 1 && src[a] == '<' { ad++ }
+            else {
+                let p = a;
+                while p < b && src[p] == '>' { ad--; p++ }
+            }
+        } else if ad == 1 && sj.kind == scan.K_ident {
+            let prev = scope_prev_code(sps, j);
+            if prev >= 0 && (prev == lt_i || is_char(sps[prev], src, CH_COMMA)) {
+                let tp = pos.doc_to_lsp(d, sj.line, sj.col);
+                let nm = src[sj.off:sj.end];
+                let one: IdxDecl = {
+                    name: nm, kind: D_TPARAM, file: path,
+                    line: tp.line, ch: tp.character,
+                    end_line: tp.line, end_ch: tp.character + len(nm),
+                    detail: "type parameter", doc: "",
+                    depth: depth + 1, scope_start: pk, scope_end: fixed_end, order: j
+                };
+                decls += one;
+                if fixed_end < 0 { pending_tparams += one }
+            }
+        } else if is_char(sj, src, CH_SEMI) || is_char(sj, src, CH_LC) { return -1 }
+        j++
+    }
+    if ad == 0 { j } else { -1 }
+}
+
+def scope_index_receiver_tparams(sps: [Span], src: str, def_i: long, mi: long, path: str, depth: long, d: SrcDoc,
+    decls: [IdxDecl], pending_tparams: [IdxDecl]) -> void {
+    let lp = pos.doc_to_lsp(d, sps[def_i].line, sps[def_i].col);
+    let pk = pos_key(lp.line, lp.character);
+    let ad = 0;
+    for j in def_i + 4..mi {
+        let sj = sps[j];
+        if sj.kind == scan.K_operator {
+            let a = sj.off;
+            let b = sj.end;
+            if b - a == 1 && src[a] == '<' { ad++ }
+            else {
+                let p = a;
+                while p < b && src[p] == '>' { ad--; p++ }
+            }
+        } else if ad == 1 && sj.kind == scan.K_ident {
+            let nm = src[sj.off:sj.end];
+            if len(nm) == 1 && nm[0] >= 'A' && nm[0] <= 'Z' && !decls.some(x => x.kind == D_TYPE && x.name == nm) {
+                let tp = pos.doc_to_lsp(d, sj.line, sj.col);
+                let one: IdxDecl = {
+                    name: nm, kind: D_TPARAM, file: path,
+                    line: tp.line, ch: tp.character,
+                    end_line: tp.line, end_ch: tp.character + len(nm),
+                    detail: "type parameter", doc: "",
+                    depth: depth + 1, scope_start: pk, scope_end: -1, order: j
+                };
+                decls += one;
+                pending_tparams += one
+            }
+        }
+    }
+}
+
+def scope_body_brace(sps: [Span], src: str, i: long, paren_depth: long) -> bool {
+    if paren_depth > 0 { return false }
+    let prev = scope_prev_code(sps, i);
+    if prev < 0 { return true }
+    let ps = sps[prev];
+    let pw = src[ps.off:ps.end];
+    if ps.kind == scan.K_operator && pw in ["->", "|", "*", "="] { return false }
+    if ps.kind == scan.K_punct && pw in [":", ",", "["] { return false }
+    if ps.kind == scan.K_contextual && pw in ["packed", "set", "json"] { return false }
+    if prev >= 1 && sps[prev - 1].kind == scan.K_contextual && src[sps[prev - 1].off:sps[prev - 1].end] == "bits" { return false }
+    true
+}
+
 def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
     let d = pos.doc_of(src);
     let decls: [IdxDecl] = [];
@@ -327,46 +508,59 @@ def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
     // and, as each one closes, where it closed: see FileIdx.closed
     let closed: [long] = [];
     let depth = 0;
+    let paren_depth = 0;
 
     // the pending `def`, so its `}` can close it
     let open_def: [IdxDecl] = [];
 
-    // The parameters of the `def` being read, which have no scope yet.
-    //
-    // A parameter's scope is its function's BODY, and the body's `{` comes after
-    // the parameter list closes -- so when the parameter is recorded the brace
-    // stack is empty and there is nothing to record, and `scope_start` stays -1,
-    // which would make the parameter visible for the rest of the file.
-    //
-    // Resolving it in a second pass, one backward walk per parameter to find the
-    // list's `(` and then the brace after it, is ~5.4M calls over src/y and ran
-    // the heap out on types.y. So it is done here instead: collect the parameters
-    // as they are read, and the `{` that opens the body IS their scope. One
-    // assignment each, no walk.
+    // The parameters of the `def`, loop, `if let`, `catch` or arrow being read,
+    // which have no body `{` yet.
     let pending_params: [IdxDecl] = [];
+    let pending_tparams: [IdxDecl] = [];
+    let tparam_body: { long => long } = {};
+    let arrow_prev_punct = ["(", ",", "[", ":"];
+    let arrow_prev_op = ["=", "?"];
+    let cond_kws = ["if", "while"];
 
     let i = 0;
     while (i < len(sps)) {
         let s = sps[i];
 
-        if (s.kind == scan.K_punct && src[s.off:s.end] == "{") {
+        if (s.kind == scan.K_punct && src[s.off:s.end] == "(") {
+            paren_depth = paren_depth + 1;
+            i = i + 1;
+        } else if (s.kind == scan.K_punct && src[s.off:s.end] == ")") {
+            if (paren_depth > 0) { paren_depth = paren_depth - 1; };
+            i = i + 1;
+        } else if (s.kind == scan.K_punct && src[s.off:s.end] == ";") {
+            if (paren_depth == 0) {
+                pending_params = [];
+                if (len(pending_tparams) > 0) {
+                    let sp_end = pos.doc_to_lsp(d, s.line, s.col);
+                    let ek = pos_key(sp_end.line, sp_end.character + 1);
+                    for tp in pending_tparams { tp.scope_end = ek }
+                    pending_tparams = [];
+                };
+            };
+            i = i + 1;
+        } else if (s.kind == scan.K_punct && src[s.off:s.end] == "{") {
             depth = depth + 1;
-            // pos.to_lsp, NOT pos_key(s.line, s.col): a span's line and column are
-            // the compiler's 1-based ones, and packing them raw put every
-            // `scope_start` one line BELOW the declaration it belongs to -- so
-            // `let` inside a block looked as though it were declared after the
-            // block's first line, and a use on the `{` line was judged to be
-            // before the scope it is in.
             let op = pos.doc_to_lsp(d, s.line, s.col);
             let pk = pos_key(op.line, op.character);
             opens += pk;
-            if (len(pending_params) > 0) {
-                let q = 0;
-                while (q < len(pending_params)) {
-                    pending_params[q].scope_start = pk;
-                    q = q + 1;
+            if (scope_body_brace(sps, src, i, paren_depth)) {
+                if (len(pending_params) > 0) {
+                    let q = 0;
+                    while (q < len(pending_params)) {
+                        pending_params[q].scope_start = pk;
+                        q = q + 1;
+                    };
+                    pending_params = [];
                 };
-                pending_params = [];
+                if (len(pending_tparams) > 0) {
+                    for tp in pending_tparams { tparam_body[tp.scope_start] = pk }
+                    pending_tparams = [];
+                };
             };
             i = i + 1;
         } else if (s.kind == scan.K_punct && src[s.off:s.end] == "}") {
@@ -386,10 +580,90 @@ def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
                 fin.end_ch = e.character;
             }
             i = i + 1;
+        } else if (s.kind == scan.K_operator && src[s.off:s.end] == "=>") {
+            let prev = scope_prev_code(sps, i);
+            let nxt = scope_next_code(sps, i);
+            let body_brace = nxt < len(sps) && is_char(sps[nxt], src, CH_LC);
+            let end_k = body_brace ? -1 : scope_expr_end(sps, src, nxt, d);
+            let p_before = prev > 0 ? scope_prev_code(sps, prev) : -1;
+            let is_catch = p_before >= 0 && sps[p_before].kind == scan.K_contextual && src[sps[p_before].off:sps[p_before].end] == "catch";
+            if !is_catch && prev >= 0 {
+                let arrow_ids: [long] = [];
+                if sps[prev].kind == scan.K_ident {
+                    let nm = src[sps[prev].off:sps[prev].end];
+                    let ok_prev = p_before < 0 || (sps[p_before].kind == scan.K_punct && src[sps[p_before].off:sps[p_before].end] in arrow_prev_punct) ||
+                        (sps[p_before].kind == scan.K_operator && src[sps[p_before].off:sps[p_before].end] in arrow_prev_op) ||
+                        (sps[p_before].kind == scan.K_keyword && src[sps[p_before].off:sps[p_before].end] == "return");
+                    if ok_prev && nm != "_" && len(nm) > 0 && !(nm[0] >= 'A' && nm[0] <= 'Z') { arrow_ids += prev }
+                } else if is_char(sps[prev], src, CH_RP) {
+                    let pd = 1;
+                    let k = prev - 1;
+                    while k >= 0 && pd > 0 {
+                        if is_char(sps[k], src, CH_RP) { pd++ }
+                        else if is_char(sps[k], src, CH_LP) { pd-- }
+                        k--
+                    }
+                    let lp_i = k + 1;
+                    let before_lp = scope_prev_code(sps, lp_i);
+                    let not_call = before_lp < 0 || !(sps[before_lp].kind == scan.K_ident || (sps[before_lp].kind == scan.K_keyword && src[sps[before_lp].off:sps[before_lp].end] == "def"));
+                    if pd == 0 && not_call {
+                        let inner = lp_i + 1;
+                        let valid = true;
+                        let sub_d = 0;
+                        let expect_name = true;
+                        while inner < prev && valid {
+                            let si = sps[inner];
+                            if si.kind == scan.K_comment || si.kind == scan.K_doc { inner++; continue }
+                            if sub_d == 0 && expect_name {
+                                if si.kind == scan.K_ident {
+                                    let nxt_c = scope_next_code(sps, inner);
+                                    if nxt_c == prev || is_char(sps[nxt_c], src, CH_COMMA) || is_char(sps[nxt_c], src, ':') {
+                                        if src[si.off:si.end] != "_" { arrow_ids += inner }
+                                        expect_name = false
+                                    } else { valid = false }
+                                } else { valid = false }
+                            } else if is_char(si, src, CH_LP) || is_char(si, src, CH_LB) || is_char(si, src, CH_LC) {
+                                sub_d++
+                            } else if is_char(si, src, CH_RP) || is_char(si, src, CH_RB) || is_char(si, src, CH_RC) {
+                                sub_d--
+                            } else if sub_d == 0 && is_char(si, src, CH_COMMA) {
+                                expect_name = true
+                            }
+                            inner++
+                        }
+                        if !valid { arrow_ids = [] }
+                    }
+                }
+                for ai in arrow_ids {
+                    let sa = sps[ai];
+                    let nm = src[sa.off:sa.end];
+                    let ap = pos.doc_to_lsp(d, sa.line, sa.col);
+                    let one: IdxDecl = {
+                        name: nm, kind: D_PARAM, file: path,
+                        line: ap.line, ch: ap.character,
+                        end_line: ap.line, end_ch: ap.character + len(nm),
+                        detail: param_detail(sps, src, ai), doc: "",
+                        depth: depth + 1, scope_start: body_brace ? -1 : pos_key(ap.line, ap.character),
+                        scope_end: end_k, order: ai
+                    };
+                    decls += one;
+                    if body_brace { pending_params += one }
+                }
+            }
+            i = i + 1;
         } else {
             let w = scan_word(src, s);
             if (w == "def") {
                 pending_params = [];
+                pending_tparams = [];
+                if (i + 2 < len(sps) && sps[i + 1].kind == scan.K_contextual && src[sps[i + 1].off:sps[i + 1].end] == "new" && sps[i + 2].kind == scan.K_ident) {
+                    let lt = scope_next_code(sps, i + 2);
+                    if lt < len(sps) && sps[lt].kind == scan.K_operator && src[sps[lt].off:sps[lt].end] == "<" {
+                        let _ = scope_add_tparams(sps, src, lt, path, depth, d, decls, pending_tparams, -1);
+                    }
+                    i = i + 3;
+                    continue
+                }
                 let mi = method_name_span(sps, src, i);
                 let dd = if (mi >= 0) { decl_after(sps, src, mi - 1, path, D_METHOD, depth, opens, d) }
                     else { decl_after(sps, src, i, path, D_DEF, depth, opens, d) };
@@ -401,34 +675,153 @@ def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
                         let separator = one.detail.starts_with("()") ? "" : ", ";
                         one.detail = "(" + receiver + separator + one.detail[1:]
                     }
+                    if mi >= 0 { scope_index_receiver_tparams(sps, src, i, mi, path, depth, d, decls, pending_tparams) }
+                    let name_idx = mi >= 0 ? mi : i + 1;
+                    let lt = scope_next_code(sps, name_idx);
+                    if lt < len(sps) && sps[lt].kind == scan.K_operator && src[sps[lt].off:sps[lt].end] == "<" {
+                        let _ = scope_add_tparams(sps, src, lt, path, depth, d, decls, pending_tparams, -1);
+                    }
                     decls += one;
                     open_def += one;
+                    i = i + 2;
+                } else { i = i + 1; }
+            } else if (w == "ndef") {
+                pending_params = [];
+                pending_tparams = [];
+                let dd = decl_after(sps, src, i, path, D_DEF, depth, opens, d);
+                if (is_some(dd)) {
+                    let one = dd !;
+                    one.doc = doc_above(src, s.line - 1, d);
+                    let lt = scope_next_code(sps, i + 1);
+                    if lt < len(sps) && sps[lt].kind == scan.K_operator && src[sps[lt].off:sps[lt].end] == "<" {
+                        let _ = scope_add_tparams(sps, src, lt, path, depth, d, decls, pending_tparams, -1);
+                    }
+                    decls += one;
                     i = i + 2;
                 } else { i = i + 1; }
             } else if (w == "let" || w == "const") {
                 let k = D_LET;
                 if (w == "const") { k = D_CONST; }
+                let prev = scope_prev_code(sps, i);
+                let cond_let = w == "let" && prev >= 0 && sps[prev].kind == scan.K_keyword &&
+                    src[sps[prev].off:sps[prev].end] in cond_kws;
                 let bound = pattern_names(sps, src, i + 1);
                 if len(bound) > 0 {
                     for n in bound {
-                        if let some(one) = decl_after(sps, src, n - 1, path, k, depth, opens, d) { one.detail = ""; decls += one }
+                        if let some(one) = decl_after(sps, src, n - 1, path, k, cond_let ? depth + 1 : depth, opens, d) {
+                            one.detail = "";
+                            if cond_let { one.scope_start = -1; pending_params += one }
+                            decls += one
+                        }
                     }
                     i = bound[len(bound) - 1] + 1;
                     continue
                 }
-                let dd = decl_after(sps, src, i, path, k, depth, opens, d);
+                let dd = decl_after(sps, src, i, path, k, cond_let ? depth + 1 : depth, opens, d);
                 if is_some(dd) {
                     let one = dd !;
                     one.doc = doc_above(src, s.line - 1, d);
+                    if cond_let { one.scope_start = -1; pending_params += one }
                     decls += one;
                     i = i + 2;
                 } else { i = i + 1; }
-            } else if (w == "type" || w == "enum") {
+            } else if (w == "for" && i + 1 < len(sps) && sps[i + 1].kind == scan.K_ident) {
+                let v1 = sps[i + 1];
+                let nm1 = src[v1.off:v1.end];
+                if nm1 != "_" {
+                    let p1 = pos.doc_to_lsp(d, v1.line, v1.col);
+                    let one: IdxDecl = {
+                        name: nm1, kind: D_LET, file: path,
+                        line: p1.line, ch: p1.character,
+                        end_line: p1.line, end_ch: p1.character + len(nm1),
+                        detail: "", doc: "", depth: depth + 1, scope_start: -1, scope_end: -1, order: i + 1
+                    };
+                    decls += one;
+                    pending_params += one
+                }
+                if i + 3 < len(sps) && is_char(sps[i + 2], src, CH_COMMA) && sps[i + 3].kind == scan.K_ident {
+                    let v2 = sps[i + 3];
+                    let nm2 = src[v2.off:v2.end];
+                    if nm2 != "_" {
+                        let p2 = pos.doc_to_lsp(d, v2.line, v2.col);
+                        let two: IdxDecl = {
+                            name: nm2, kind: D_LET, file: path,
+                            line: p2.line, ch: p2.character,
+                            end_line: p2.line, end_ch: p2.character + len(nm2),
+                            detail: "", doc: "", depth: depth + 1, scope_start: -1, scope_end: -1, order: i + 3
+                        };
+                        decls += two;
+                        pending_params += two
+                    }
+                    i = i + 4;
+                } else { i = i + 2; }
+            } else if (w == "foreach" && i + 2 < len(sps) && is_char(sps[i + 1], src, CH_LP) && sps[i + 2].kind == scan.K_ident) {
+                let v1 = sps[i + 2];
+                let nm1 = src[v1.off:v1.end];
+                let has_second = i + 4 < len(sps) && is_char(sps[i + 3], src, CH_COMMA) && sps[i + 4].kind == scan.K_ident;
+                let in_i = has_second ? i + 5 : i + 3;
+                if in_i < len(sps) && sps[in_i].kind == scan.K_keyword && src[sps[in_i].off:sps[in_i].end] == "in" {
+                    if nm1 != "_" {
+                        let p1 = pos.doc_to_lsp(d, v1.line, v1.col);
+                        let one: IdxDecl = {
+                            name: nm1, kind: D_LET, file: path,
+                            line: p1.line, ch: p1.character,
+                            end_line: p1.line, end_ch: p1.character + len(nm1),
+                            detail: "", doc: "", depth: depth + 1, scope_start: -1, scope_end: -1, order: i + 2
+                        };
+                        decls += one;
+                        pending_params += one
+                    }
+                    if has_second {
+                        let v2 = sps[i + 4];
+                        let nm2 = src[v2.off:v2.end];
+                        if nm2 != "_" {
+                            let p2 = pos.doc_to_lsp(d, v2.line, v2.col);
+                            let two: IdxDecl = {
+                                name: nm2, kind: D_LET, file: path,
+                                line: p2.line, ch: p2.character,
+                                end_line: p2.line, end_ch: p2.character + len(nm2),
+                                detail: "", doc: "", depth: depth + 1, scope_start: -1, scope_end: -1, order: i + 4
+                            };
+                            decls += two;
+                            pending_params += two
+                        }
+                    }
+                    paren_depth = paren_depth + 1;
+                    i = in_i + 1;
+                } else { i = i + 1; }
+            } else if (s.kind == scan.K_contextual && w == "catch" && i + 1 < len(sps) && sps[i + 1].kind == scan.K_ident) {
+                let ev = sps[i + 1];
+                let nm = src[ev.off:ev.end];
+                let arrow_i = scope_next_code(sps, i + 1);
+                if nm != "_" && arrow_i < len(sps) && sps[arrow_i].kind == scan.K_operator && src[sps[arrow_i].off:sps[arrow_i].end] == "=>" {
+                    let body_i = scope_next_code(sps, arrow_i);
+                    let body_brace = body_i < len(sps) && is_char(sps[body_i], src, CH_LC);
+                    let ep = pos.doc_to_lsp(d, ev.line, ev.col);
+                    let end_k = body_brace ? -1 : scope_expr_end(sps, src, body_i, d);
+                    let one: IdxDecl = {
+                        name: nm, kind: D_LET, file: path,
+                        line: ep.line, ch: ep.character,
+                        end_line: ep.line, end_ch: ep.character + len(nm),
+                        detail: "", doc: "", depth: depth + 1,
+                        scope_start: body_brace ? -1 : pos_key(ep.line, ep.character),
+                        scope_end: end_k, order: i + 1
+                    };
+                    decls += one;
+                    if body_brace { pending_params += one }
+                    i = i + 2;
+                } else { i = i + 1; }
+            } else if (s.kind == scan.K_contextual && (w == "type" || w == "enum")) {
                 let dd = decl_after(sps, src, i, path, D_TYPE, depth, opens, d);
                 if is_some(dd) {
                     let one = dd !;
                     one.doc = doc_above(src, s.line - 1, d);
                     decls += one;
+                    let lt = scope_next_code(sps, i + 1);
+                    if lt < len(sps) && sps[lt].kind == scan.K_operator && src[sps[lt].off:sps[lt].end] == "<" {
+                        let end_k = scope_decl_end_key(sps, src, lt, d);
+                        let _ = scope_add_tparams(sps, src, lt, path, depth, d, decls, pending_tparams, end_k);
+                    }
                     i = i + 2;
                 } else { i = i + 1; }
             } else if (w == "import") {
@@ -444,22 +837,9 @@ def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
                     };
                 };
                 i = imp.next;
-            } else if (w == "def" || w == "fn") {
+            } else if (w == "fn") {
                 i = i + 1;
             } else {
-                // A parameter: an identifier inside a `def`'s parameter list,
-                // found by looking BACKWARD to the `(` of the def's own header --
-                // in_params checks for `def` and the name before it, which is
-                // what separates `def f(a: long)` from `a` in the body.
-                //
-                // NO `depth > 0`, and dropping it was worth 40% of every file. A
-                // parameter list opens BEFORE the body's `{`, so the brace depth
-                // at a parameter is the depth of the def's own surroundings --
-                // zero at the top level -- and the test threw away exactly the
-                // parameters it was after. Measured over src/y, the most frequent
-                // name the whole index could not resolve was `st`, 5,451 times,
-                // then `node`, `k`, `line`, `col`: every parameter use in the
-                // compiler.
                 if (s.kind == scan.K_ident && maybe_param(sps, src, i) && in_params(sps, src, i)) {
                     let p = pos.doc_to_lsp(d, s.line, s.col);
                     let one: IdxDecl = {
@@ -476,18 +856,13 @@ def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
             }
         }
     }
-    // Fill in each declaration's scope end, now that every `}` has been seen.
-    //
-    // One linear pass, done once per index, so that `nav.in_scope` -- which asks
-    // this of every candidate of every lookup -- is two comparisons and an integer
-    // test. It used to ask `scope_end` per candidate, and the highlighter's pass
-    // over every identifier in `src/y/native.y` cost 2.0 s for that alone.
     let ends = scope_end_map(closed);
     let di = 0;
     while (di < len(decls)) {
         let dcl = decls[di];
-        if (dcl.scope_start >= 0) {
-            let got = ends[dcl.scope_start];
+        if (dcl.scope_start >= 0 && dcl.scope_end < 0) {
+            let key = tparam_body[dcl.scope_start] ?? dcl.scope_start;
+            let got = ends[key];
             let e = -1;
             if is_some(got) { e = got !; };
             dcl.scope_end = e;
@@ -707,32 +1082,41 @@ def colon_tail(sps: [Span], src: str, name_i: long, stopper: str, max_lines: lon
 // the def's name. Comments may sit between them (scan_full keeps comments as
 // spans), so they are stepped over.
 def def_params_at(sps: [Span], src: str, k: long) -> bool {
-    let out = false;
-    let j = k - 1;
-    while (j >= 0 && sps[j].kind == scan.K_comment) { j = j - 1; };
-    // `def (` opens a function literal's parameter list or a receiver.
-    //
-    // Without this the parameters of every closure in a file were unindexed, and
-    // that is not a rare shape: it is how a lambda is written in Y, and the first
-    // thing to break is the semantic token painting `a` in `(a: long)` as an
-    // ordinary variable while the same `a` in a `def f(a: long)` is a parameter.
-    if (j >= 0 && sps[j].kind == scan.K_keyword) {
-        let w0 = src[sps[j].off:sps[j].end];
-        if (w0 == "def") { out = true; };
+    let j = scope_prev_code(sps, k);
+    if (j >= 0 && sps[j].kind == scan.K_keyword && src[sps[j].off:sps[j].end] == "def") {
+        return true;
+    };
+    // Generic function or method: `def foo<T>(...)` / `def new Box<T>(...)`
+    if (j >= 0 && sps[j].kind == scan.K_operator && src[sps[j].end - 1] == '>') {
+        j = scope_skip_angles_back(sps, src, j);
+        while (j >= 0 && (sps[j].kind == scan.K_comment || sps[j].kind == scan.K_doc)) { j = j - 1; };
     };
     // the def's name
     if (j >= 0 && (sps[j].kind == scan.K_ident || operator_span(sps, src, j))) {
-        j = j - 1;
-        while (j >= 0 && sps[j].kind == scan.K_comment) { j = j - 1; };
+        j = scope_prev_code(sps, j);
         if (j >= 0 && is_char(sps[j], src, CH_RP)) {
-            return method_name_span(sps, src, j - 5) == k - 1 || method_name_span(sps, src, j - 7) == k - 1;
+            let pd = 1;
+            let p = j - 1;
+            while (p >= 0 && pd > 0) {
+                if (is_char(sps[p], src, CH_RP)) { pd = pd + 1; }
+                else if (is_char(sps[p], src, CH_LP)) { pd = pd - 1; }
+                p = p - 1;
+            };
+            if (pd == 0) {
+                let before = scope_prev_code(sps, p + 1);
+                return before >= 0 && sps[before].kind == scan.K_keyword && src[sps[before].off:sps[before].end] == "def";
+            };
+            return false;
+        };
+        if (j >= 0 && sps[j].kind == scan.K_contextual && src[sps[j].off:sps[j].end] == "new") {
+            j = scope_prev_code(sps, j);
         };
         if (j >= 0 && sps[j].kind == scan.K_keyword) {
             let w = src[sps[j].off:sps[j].end];
-            if (w == "def" || w == "fn") { out = true; };
+            if (w == "def" || w == "ndef" || w == "fn") { return true; };
         };
     };
-    out
+    false
 }
 
 def in_params(sps: [Span], src: str, i: long) -> bool {
@@ -752,7 +1136,7 @@ def in_params(sps: [Span], src: str, i: long) -> bool {
         } else if (is_char(s, src, CH_SEMI)) {
             k = -1;
         } else if (is_char(s, src, CH_LB) || is_char(s, src, CH_LC)) {
-            if (level == 0) { k = -1; }
+            if (level == 0) { k = -1; } else { level = level - 1; }
         };
         k = k - 1;
         steps = steps + 1;
@@ -761,7 +1145,7 @@ def in_params(sps: [Span], src: str, i: long) -> bool {
 }
 
 export {
-    D_DEF, D_LET, D_CONST, D_PARAM, D_TYPE, D_IMPORT, D_SELF, D_SELECTED, D_METHOD, method_name_span, operator_span, pattern_names, case_names,
+    D_DEF, D_LET, D_CONST, D_PARAM, D_TYPE, D_IMPORT, D_SELF, D_SELECTED, D_METHOD, D_TPARAM, method_name_span, operator_span, pattern_names, case_names,
     IdxDecl, FileIdx, index_src, index_spans, doc_above, trim_both, is_nameish,
     header_text, annotation_text, param_detail, colon_tail, scope_end, scope_end_map,
     in_params, scan_word, pos_key

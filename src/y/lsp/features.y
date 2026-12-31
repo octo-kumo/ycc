@@ -7,6 +7,7 @@ import scan from "./scan.y";
 import lexer from "../lexer.y";
 import scope from "./scope.y";
 import nav from "./nav.y";
+import enums from "./enum_help.y";
 import argbind from "../arguments.y";
 
 type RequestRange = { first: long, last: long };
@@ -35,7 +36,31 @@ def semantic_class(kind: long) -> long {
     else if kind == scope.D_TYPE { 3 }
     else if kind == scope.D_METHOD { 5 }
     else if kind == scope.D_IMPORT { 6 }
+    else if kind == scope.D_TPARAM { 9 }
     else { 0 }
+}
+
+def feat_prev_code(spans: [Span], i: long) -> long {
+    let p = i - 1;
+    while p >= 0 && (spans[p].kind == scan.K_comment || spans[p].kind == scan.K_doc) { p-- }
+    p
+}
+
+def feat_next_code(spans: [Span], i: long) -> long {
+    let n = i + 1;
+    while n < len(spans) && (spans[n].kind == scan.K_comment || spans[n].kind == scan.K_doc) { n++ }
+    n
+}
+
+def feat_unit_has_type(pr: Prepared, modname: str, name: str) -> bool {
+    let want = modname + "." + name + "\n";
+    for u in pr.units {
+        if u.name != modname { continue }
+        for entry in u.tys {
+            if entry.starts_with(want) { return true }
+        }
+    }
+    false
 }
 
 def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
@@ -50,39 +75,102 @@ def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
     let src = pos.doc_of(d.text);
     let pr = serve.xref_of(st, d);
     let primitives = parser.type_word_names();
+    let result_types = parser.result_type_names();
     let selection = request_range(p);
     let last_line = 0;
     let last_ch = 0;
-    let spans = scan.field_spans(d.text, serve.doc_spans(d));
+    let base_spans = serve.doc_spans(d);
+    let enum_decls: { long => bool } = {};
+    for decl in idx.decls {
+        if decl.kind != scope.D_TYPE || decl.order <= 0 || decl.order >= len(base_spans) { continue }
+        let prev_kw = feat_prev_code(base_spans, decl.order);
+        if prev_kw >= 0 && d.text[base_spans[prev_kw].off:base_spans[prev_kw].end] == "enum" {
+            for ci in scope.case_names(base_spans, d.text, decl.order) {
+                let cs = base_spans[ci];
+                let cch = pos.doc_u16(src, cs.line, cs.col - 1);
+                enum_decls[scope.pos_key(cs.line - 1, cch)] = true
+            }
+        }
+    }
+    let spans = scan.field_spans(d.text, base_spans);
+    let dot_ops = [".", "?."];
+    let sync_types = ["mutex", "sem"];
+    let sync_calls = ["spawn", "fork", "try_lock", "join", "post", "wait"];
+    let tok_kinds = [scan.K_ident, scan.K_keyword, scan.K_contextual, scan.K_number];
     for i in 0..len(spans) {
         let s = spans[i];
-        if s.kind != scan.K_ident { continue }
+        if !(s.kind in tok_kinds) { continue }
         let line = s.line - 1;
         let ch = pos.doc_u16(src, s.line, s.col - 1);
         let key = scope.pos_key(line, ch);
         if key < selection.first || key >= selection.last { continue }
+        if len(data) > 0 && (line < last_line || (line == last_line && ch < last_ch)) { continue }
         let name = d.text[s.off:s.end];
-        let sl = if pr == none { 0 } else { xref.indexed_line(pr!.mine, s.line) };
-        let member = i > 0 && d.text[spans[i - 1].off] == '.';
-        let decl = at[key];
-        let flags = if decl == none { 0 } else { 1 };
-        if !member && decl == none { decl = nav.resolve_decl(names, idx, name, line, ch) }
+        let prev_i = feat_prev_code(spans, i);
+        let next_i = feat_next_code(spans, i);
+        let member = prev_i >= 0 && d.text[spans[prev_i].off:spans[prev_i].end] in dot_ops;
         let kind = 0;
-        if sl > 0 && argbind.arg_is_label(sl, s.col) { kind = 2 }
-        else if decl != none {
-            kind = semantic_class(decl!.kind);
-            if decl!.kind == scope.D_CONST { flags += 2 }
-            if decl!.kind == scope.D_SELECTED && sl > 0 && expr_type(sl, s.col).k == K.tfunc { kind = 1 }
-        } else if member {
-            kind = 4;
-            if sl > 0 && method_at(sl, s.col) != "" { kind = 5 }
-            else if i + 1 < len(spans) && d.text[spans[i + 1].off] == '(' {
-                kind = if i > 1 && d.text[spans[i - 2].off:spans[i - 2].end] in idx.imports { 1 } else { 5 }
+        let flags = 0;
+        if s.kind == scan.K_number {
+            kind = 10
+        } else if s.kind == scan.K_keyword {
+            kind = member ? 5 : 7
+        } else if s.kind == scan.K_contextual {
+            let next_lp = next_i < len(spans) && spans[next_i].kind == scan.K_punct && d.text[spans[next_i].off] == '(';
+            if name in sync_types {
+                kind = next_lp ? 1 : 3;
+                flags = 4
+            } else if name in sync_calls && next_lp {
+                kind = 1;
+                flags = 4
+            } else if name == "self" {
+                let sdecl = at[key];
+                if sdecl == none { sdecl = nav.resolve_decl(names, idx, name, line, ch) }
+                if sdecl != none {
+                    kind = semantic_class(sdecl!.kind);
+                    if at[key] != none { flags = 1 }
+                } else { kind = 7 }
+            } else {
+                kind = 7
             }
-        } else if name in primitives { kind = 3; flags = 4 }
-        else if is_intrinsic_name(name) || name == "readline" { kind = 1; flags = 4 }
-        else if sl > 0 && expr_type(sl, s.col).k == K.tfunc { kind = 1 }
-        else if sl == 0 || expr_type(sl, s.col).k == K.tunk { continue }
+        } else {
+            let sl = if pr == none { 0 } else { xref.indexed_line(pr!.mine, s.line) };
+            let decl = at[key];
+            flags = if decl == none { 0 } else { 1 };
+            if !member && decl == none { decl = nav.resolve_decl(names, idx, name, line, ch) }
+            if sl > 0 && argbind.arg_is_label(sl, s.col) { kind = 2 }
+            else if prev_i >= 0 && spans[prev_i].kind == scan.K_contextual && d.text[spans[prev_i].off:spans[prev_i].end] == "test" {
+                kind = 1;
+                flags = 1
+            } else if key in enum_decls {
+                kind = 8;
+                flags = 1
+            } else if decl != none {
+                kind = semantic_class(decl!.kind);
+                if decl!.kind == scope.D_CONST { flags += 2 }
+                if decl!.kind == scope.D_SELECTED && sl > 0 && expr_type(sl, s.col).k == K.tfunc { kind = 1 }
+            } else if member {
+                kind = 4;
+                let obj_i = prev_i > 0 ? feat_prev_code(spans, prev_i) : -1;
+                let obj_name = obj_i >= 0 ? d.text[spans[obj_i].off:spans[obj_i].end] : "";
+                if pr != none && obj_name != "" && enums.enum_cases(enums.enum_type(obj_name)).some(c => c.name == name) {
+                    kind = 8
+                } else if sl > 0 && method_at(sl, s.col) != "" {
+                    kind = 5
+                } else if obj_name in idx.imports {
+                    let mod_real = idx.imports[obj_name]!.name;
+                    if pr != none && feat_unit_has_type(pr!, mod_real, name) { kind = 3 }
+                    else if (next_i < len(spans) && d.text[spans[next_i].off] == '(') || (sl > 0 && expr_type(sl, s.col).k == K.tfunc) { kind = 1 }
+                } else if next_i < len(spans) && d.text[spans[next_i].off] == '(' {
+                    kind = 5
+                }
+            } else if name in primitives { kind = 3; flags = 4 }
+            else if name in result_types { kind = name == "Result" ? 3 : 8; flags = 4 }
+            else if is_intrinsic_name(name) || name == "readline" || name == "type" { kind = 1; flags = 4 }
+            else if sl > 0 && expr_type(sl, s.col).k == K.tfunc { kind = 1 }
+            else if sl > 0 && types.of_enum(types.unfold(expr_type(sl, s.col))) { kind = 8 }
+            else if sl == 0 || expr_type(sl, s.col).k == K.tunk { continue }
+        }
         data += json.num(line - last_line);
         data += json.num(if line == last_line { ch - last_ch } else { ch });
         data += json.num(s.end - s.off);

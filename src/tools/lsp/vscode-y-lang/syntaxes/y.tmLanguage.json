@@ -171,11 +171,15 @@
       "patterns": [
         {
           "name": "constant.numeric.integer.hex.y",
-          "match": "\\b0[xX][0-9a-fA-F][0-9a-fA-F_]*\\b"
+          "match": "\\b0[xX][0-9a-fA-F][0-9a-fA-F_]*[bn]?\\b"
         },
         {
           "name": "constant.numeric.integer.binary.y",
-          "match": "\\b0[bB][01][01_]*\\b"
+          "match": "\\b0[bB][01][01_]*[bn]?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.octal.y",
+          "match": "\\b0[oO][0-7][0-7_]*[bn]?\\b"
         },
         {
           "name": "constant.numeric.float.y",
@@ -187,20 +191,42 @@
         },
         {
           "name": "constant.numeric.integer.y",
-          "match": "\\b\\d[\\d_]*\\b"
+          "match": "\\b\\d[\\d_]*[bn]?\\b"
         }
       ]
     },
     "def-name": {
       "patterns": [
         {
-          "match": "\\b(def)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(def)\\s+(new)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.y"
+            },
+            "2": {
+              "name": "keyword.other.new.y"
+            },
+            "3": {
+              "name": "entity.name.type.y"
+            }
+          }
+        },
+        {
+          "match": "\\b(n?def)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
               "name": "storage.type.function.y"
             },
             "2": {
               "name": "entity.name.function.y"
+            }
+          }
+        },
+        {
+          "match": "\\b(def)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.y"
             }
           }
         }
@@ -210,11 +236,11 @@
       "patterns": [
         {
           "name": "keyword.control.flow.y",
-          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|defer|try|match|distinct|enum|readonly|deterministic|noalloc|pure|compute|total|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|cabi|packed|bits|as|to|is|convert|new|catch|fail)\\b"
+          "match": "\\b(if|else|while|for|foreach|in|return|break|continue|defer|try|match|distinct|enum|readonly|deterministic|noalloc|pure|compute|total|spawn|fork|lock|try_lock|join|post|wait|mutex|sem|cabi|packed|bits|as|to|is|convert|new|catch|fail|test|assert|extends)\\b"
         },
         {
           "name": "keyword.control.region.y",
-          "match": "\\b(region|heap)(?=\\s*\\{)"
+          "match": "\\b(?:(region|heap)(?=\\s*\\{)|set(?=\\{)|json(?=[\\{\\[]))"
         },
         {
           "name": "keyword.control.import.y",
@@ -246,7 +272,7 @@
       "patterns": [
         {
           "name": "support.type.y",
-          "match": "\\b(long|int|byte|bool|str|float|f32|bigint|void|mutex|sem|WorkItem|View|MMIO|ShapeError|i8|u8|i16|i16le|i16be|u16|u16le|u16be|i32|i32le|i32be|u32|u32le|u32be|i64|i64le|i64be|u64|u64le|u64be)\\b"
+          "match": "\\b(long|int|byte|bool|str|float|f32|bigint|void|mutex|sem|WorkItem|View|MMIO|ShapeError|i8|u8|i16|i16le|i16be|u16|u16le|u16be|i32|i32le|i32be|u32|u32le|u32be|i64|i64le|i64be|u64|u64le|u64be|Result|Ok|Err)\\b"
         }
       ]
     },
@@ -270,7 +296,7 @@
       "patterns": [
         {
           "name": "keyword.operator.y",
-          "match": ">>>=|<<=|>>=|>>>|&&|\\|\\||==|!=|<=|>=|::|\\.\\.|->|=>|\\?\\.|\\+\\+|--|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<|>>|[+\\-*/%<>!=&|^~?]"
+          "match": ">>>=|<<=|>>=|>>>|\\.\\.\\.|&&|\\|\\||==|!=|<=|>=|::|\\.\\.|->|=>|\\?\\?|\\?\\.|\\+\\+|--|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<|>>|[+\\-*/%<>!=&|^~?]"
         }
       ]
     },

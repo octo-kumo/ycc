@@ -13,6 +13,7 @@ import ktgt from "./target.y";
 import lexer from "./lexer.y";
 import litt from "./literal_type.y";
 import decl_scan from "./decl_scan.y";
+import langschema from "./language_schema.y";
 import tests from "./test_scopes.y";
 import cov from "./test_coverage.y";
 
@@ -1739,34 +1740,8 @@ def parse_bits_body(toks: [Tok], p: long, bk: long) -> PType {
 
 // Descriptor size is linear in the rank and bounded for frame layout.
 def max_view_rank() -> long { 1024 };
-def type_word_names() -> [str] {
-    let out: [str] = [];
-    out += "long";
-    out += "int";
-    out += "byte";
-    out += "bool";
-    out += "str";
-    out += "float";
-    out += "f32";
-    out += "bigint";
-    out += "void";
-    out += "mutex";
-    out += "sem";
-    out += "WorkItem";
-    out += "View";
-    out += "MMIO";
-    out += "ShapeError";
-    out += "i8";
-    out += "u8";
-    foreach (w in ["16", "32", "64"]) {
-        foreach (sg in ["i", "u"]) {
-            out += sg + w;
-            out += sg + w + "le";
-            out += sg + w + "be";
-        };
-    };
-    out
-}
+def type_word_names() -> [str] { langschema.BUILTIN_TYPES }
+def result_type_names() -> [str] { langschema.BUILTIN_GENERIC_TYPES }
 
 // "not a type word": one shared node, so the common answer allocates nothing.
 let PTYPE_NONE: Type = { k: K.tnone };
@@ -2469,25 +2444,11 @@ def parse_block_go(toks: [Tok], p: long) -> Parsed {
 // Like the two spellings of `?`, spacing distinguishes `fail -1` from
 // subtraction (`fail - 1` or `fail-1`). The formatter preserves this.
 def contextual_value(toks: [Tok], p: long, word: str) -> bool {
-    if tt(toks, p) != K.id || tv(toks, p) != word { return false }
-    let e = toks[tclamp(toks, p + 1)];
-    if e.newline { return false }
-    if e.t == K.id { return !(e.v in ["as", "to", "is", "in"]) }
-    if e.t == K.kw { return e.v in ["try", "if", "true", "false", "def"] }
-    if e.t in [K.str, K.fstr, K.bstr, K.num, K.bigint, K.char, K.ferr] || is_punct(toks, p + 1, "{") { return true }
-    if tcol(toks, p + 1) <= tcol(toks, p) + len(word) { return false }
-    if word == "assert" && is_punct(toks, p + 1, "(") { return true }
-    if is_punct(toks, p + 1, "[") { return true }
-    let prefix = e.v in ["-", "!", "~"] || (word == "assert" && e.v in ["++", "--", "&", "*"]);
-    e.t == K.op && prefix && tline(toks, p + 1) == tline(toks, p + 2) &&
-        tcol(toks, p + 2) == tcol(toks, p + 1) + len(e.v) && stmt_starts(toks[tclamp(toks, p + 2)])
+    decl_scan.scan_contextual_value(toks, p, word)
 }
 
 def stmt_starts(t: Tok) -> bool {
-    if (t.t == K.kw) { return t.v != "else" && t.v != "in"; };
-    if (t.t == K.punct) { return t.v == "{" || t.v == "[" || t.v == "("; };
-    if (t.t == K.op) { return t.v in ["-", "!", "~", "&", "*", "++", "--"]; };
-    t.t == K.id || t.t == K.num || t.t == K.bigint || t.t == K.str || t.t == K.bstr || t.t == K.char || t.t == K.ferr
+    decl_scan.scan_stmt_starts(t)
 }
 
 def stmt_end(toks: [Tok], start: long, pos: long, sn: Node, stmts: [Node]) -> long {
@@ -2558,10 +2519,14 @@ let parse_source = "";
 // Only the worker's user unit is parsed in this mode. Generators, std units
 // and normal compilation keep the standalone, process-terminating assertion.
 let parsing_tests = false;
+let checking_tests = false;
 let scope_cursor = 0;
 def test_mode(on: bool) -> void {
     parsing_tests = on;
     scope_cursor = 0
+}
+def test_check_mode(on: bool) -> void {
+    checking_tests = on
 }
 
 def worker_call(key: str, args: [Node], ln: long, cl: long) -> Node {
@@ -2584,6 +2549,16 @@ def parse_scope(toks: [Tok], p: long) -> Parsed {
     scope_cursor++;
     let body = parse_block(toks, p + (is_punct(toks, p + 1, "{") ? 1 : 2));
     res(scope_call(id, body.node as Block, toks[p].line, toks[p].col), body.pos)
+}
+
+// Editor check mode: check test scopes in isolation without requiring the test worker runtime.
+def parse_check_scope(toks: [Tok], p: long) -> Parsed {
+    let ln = toks[p].line;
+    let cl = toks[p].col;
+    let body = parse_block(toks, p + (is_punct(toks, p + 1, "{") ? 1 : 2));
+    let action = block_func(body.node as Block, ln, cl) as Func;
+    action.ret = { k: K.tvoid };
+    res(mk_call(action, [], ln, cl), body.pos)
 }
 
 // A literal's value is already known. Give the checker the original literal
@@ -2670,8 +2645,10 @@ def parse_assert(toks: [Tok], p: long) -> Parsed {
 }
 
 def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
-    if parsing_tests && tt(toks, p) == K.id && tv(toks, p) == "test" &&
-        (is_punct(toks, p + 1, "{") || (tt(toks, p + 1) == K.id && is_punct(toks, p + 2, "{"))) { parse_scope(toks, p) }
+    if (parsing_tests || checking_tests) && tt(toks, p) == K.id && tv(toks, p) == "test" &&
+        (is_punct(toks, p + 1, "{") || (tt(toks, p + 1) == K.id && is_punct(toks, p + 2, "{"))) {
+        if parsing_tests { parse_scope(toks, p) } else { parse_check_scope(toks, p) }
+    }
     else if (is_kw(toks, p, "defer")) { parse_defer(toks, p, clause) }
     else if (is_punct(toks, p, ";")) {
         // An empty statement; the caller steps over the `;`.
@@ -3918,6 +3895,6 @@ def nameix_get(m: NameIx, k: str) -> long {
     if (hs[s] < 0) { -1 } else { let vals = m.vals; vals[s] }
 };
 
-export { test_mode, output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, max_view_rank, nameix_new, nameix_put, nameix_get,
+export { test_mode, test_check_mode, output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, result_type_names, max_view_rank, nameix_new, nameix_put, nameix_get,
     method_key, ctor_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err,
     P_NOALLOC, P_DETERMINISTIC, P_PURE, P_COMPUTE, P_TOTAL, promise_bit, promise_expand, promise_badges, promise_words, promise_desc };
