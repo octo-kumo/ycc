@@ -6,7 +6,7 @@ import fs;
 export { ConfigOption, option, options, save, init, command, parent_project, preferences, cwd };
 
 type ConfigOption = { key: str, section: str, label: str, choices: [str], value: str,
-    default_value: str, help: str, personal: bool };
+    default_value: str, help: str, personal: bool, multi: bool };
 
 def problem(message: str) -> void { eprintln("ycc: ", message); exit(1) }
 
@@ -63,10 +63,27 @@ def init(dir: str) -> void {
     eprintln("  Created ", name, " · y.toml, src/main.y")
 }
 
-def setting(key: str, section: str, label: str, choices: [str], help: str) -> ConfigOption {
+def setting(key: str, section: str, label: str, choices: [str], help: str, multi: bool = false) -> ConfigOption {
     let v = len(choices) ? choices[0] : "";
     { key, section, label, choices, value: v, default_value: v, help,
-      personal: section in ["Diagnostics", "Output", "Editor"] }
+      personal: section in ["Diagnostics", "Output", "Editor"], multi }
+}
+
+// A multi-value choice list is stored as a comma-separated string in
+// ConfigOption.value, so scalar options keep the same representation.
+def multi_value(o: ConfigOption, raw: str) -> str {
+    let text = raw.trim();
+    if text == "" || text.ends_with(",") { problem(o.key + " must not be empty") }
+    let out: [str] = [];
+    for part in split(text, ",") {
+        let v = part.trim();
+        if v == "" { problem(o.key + " must not be empty") }
+        if !(v in o.choices) { problem(o.key + " wants " + join(o.choices, ", ")) }
+        if v in out { problem(o.key + " repeats '" + v + "'") }
+        out += v
+    };
+    if len(out) == 0 { problem(o.key + " must not be empty") }
+    join(out, ",")
 }
 
 def schema() -> [ConfigOption] {
@@ -76,8 +93,8 @@ def schema() -> [ConfigOption] {
         setting("package.name", "General", "Name", [], "An identifier used to import this package."),
         setting("package.lib", "Targets", "Library", [], "Path to the library entry file."),
         setting("package.src", "General", "Source roots", [], "Array of search paths, e.g. [\"src\"]."),
-        setting("build.target", "Build", "Target", pkg.pk_build_choices("target"), "Operating system or platform to compile for."),
-        setting("build.arch", "Build", "Architecture", pkg.pk_build_choices("arch"), "Auto chooses the architecture for the target."),
+        setting("build.target", "Build", "Target", pkg.pk_build_choices("target"), "Operating systems to build for; comma-separated for several, Space in the editor.", true),
+        setting("build.arch", "Build", "Architecture", pkg.pk_build_choices("arch"), "Architectures to build for; comma-separated for several, auto follows each target.", true),
         setting("build.optimize", "Build", "Optimize", pkg.pk_build_choices("optimize"), "Prefer execution speed or smaller executables."),
         setting("build.debug", "Build", "Debug symbols", pkg.pk_build_choices("debug"), "Include debugger symbols and line tables."),
         setting("build.warnings", "Build", "Warnings", pkg.pk_build_choices("warnings"), "Which warnings to report for this project."),
@@ -121,6 +138,10 @@ def read_config(path: str) -> str {
 }
 
 def validate_option(o: ConfigOption) -> void {
+    if o.multi {
+        o.value = multi_value(o, o.value);
+        return
+    };
     if len(o.choices) && !(o.value in o.choices) && o.key != "package.harden" {
         problem(o.key + " wants " + join(o.choices, ", "))
     }
@@ -154,19 +175,27 @@ def options(dir: str) -> [ConfigOption] {
     if !dir { return out }
     let path = pkg.pk_join(dir, "y.toml");
     let text = read_config(path);
-    pkg.pk_manifest_text(text, path);
+    let defaults = pkg.pk_manifest_text(text, path).build;
     let lines = split(text, "\n");
     for e in pkg.pk_toml(text, path) {
         if !e.key { continue }
         let key = e.tab + "." + e.key;
         let line = pkg.pk_uncomment(lines[e.line - 1]);
         let raw = trim(line[index_of(line, "=") + 1:]);
-        let v = raw.starts_with("[") || raw.starts_with("{") ? raw : e.s;
+        let v = if e.tab == "build" { defaults[e.key]! } else if raw.starts_with("[") || raw.starts_with("{") { raw } else { e.s };
         let found = false;
         for o in out { if o.key == key { o.value = v; found = true; break } }
         if !found { let o = option(key); o.value = v; out += o }
     }
     out
+}
+
+def multi_toml(value: str) -> str {
+    let parts = split(value, ",");
+    if len(parts) <= 1 { return pkg.pk_tq(value) }
+    let out: [str] = [];
+    for p in parts { out += pkg.pk_tq(p) }
+    "[" + join(out, ", ") + "]"
 }
 
 // Patch one value in place, retaining comments and the order of unrelated keys.
@@ -178,7 +207,7 @@ def patch(text: str, path: str, o: ConfigOption) -> str {
     if value.contains("\n") || value.contains("\r") { problem("expected a single-line value") }
     let literal = parts[0] == "dependencies" || o.key in ["package.src", "web.env", "web.defines"] ||
         (o.key in ["web.files", "web.args", "package.authors"] && value.starts_with("["));
-    let rhs = literal ? value : pkg.pk_tq(value);
+    let rhs = if o.multi { multi_toml(value) } else if literal { value } else { pkg.pk_tq(value) };
     let remove = value == o.default_value;
     let after = -1;
     for e in pkg.pk_toml(text, path) {

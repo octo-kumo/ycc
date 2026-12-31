@@ -417,6 +417,18 @@ def meta_targets() -> void {
     };
 };
 
+def meta_changed_import() -> void {
+    let d = yt.tmp_dir("meta-change");
+    defer fs.remove_all(d)
+    yt.write(d + "/dep.y", "// # in a comment\nconst answer = 41;\n");
+    yt.write(d + "/main.y", "import dep from \"./dep.y\";\n" +
+        "#{ import fs; fs.write_text(\"dep.y\", \"const answer = 42;\\n\"); \"\" }#\n" +
+        "let result = dep.answer;\n");
+    let r = in_dir(d, [yc.YCC, "--emit=source", "main.y"], 60);
+    yt.check("meta rechecks changed module text at the same file id",
+        r.code == 0 && r.out.contains("const answer = 42;"), yt.clip(r.out, 300));
+};
+
 def meta_inputs() -> void {
     let d = yt.tmp_dir("minput");
     let f = yc.ROOT + "/test/meta/inputs.y";
@@ -875,6 +887,11 @@ def test_scopes_cli(cc: str) -> void {
     let inline = in_dir(d, [cc, "test", "--filter", "arithmetic", "app.y"], 60);
     yt.check("inline tests see private declarations but never run main" + tag,
         inline.code == 0 && !inline.out.contains("APPLICATION") && !inline.out.contains("GENERATOR"), inline.out);
+    for header in ["test", "test/* label */named ", "test\nnamed_2\t"] {
+        yt.write(app, "let latest = 1\n" + header + "{\n    import missing;\n}\nprintln(latest)\n");
+        let compact = in_dir(d, [cc, "run", "app.y"], 30);
+        yt.check("test scope header " + header.trim().replace("\n", " ") + tag, compact.code == 0 && compact.out == "1\n", compact.out);
+    }
     yt.write(app, "test repeated {}\ntest repeated {}\n");
     let duplicate = in_dir(d, [cc, "test", "--list", "app.y"], 30);
     yt.check("duplicate siblings rejected" + tag, duplicate.code != 0 && duplicate.out.contains("duplicate test"), duplicate.out);
@@ -1178,7 +1195,9 @@ def test_progress_cli() -> void {
     let cc = yc.YCC;
     let d = yt.tmp_dir("progress");
     defer { fs.remove_all(d); }
-    let env = ["XDG_CONFIG_HOME=" + d + "/cfg"];
+    let config = "XDG_CONFIG_HOME=" + d + "/cfg";
+    let env = [config, "NO_COLOR=1"];
+    let color = [config, "NO_COLOR="];
     yt.write(d + "/cases.y", "test suite {\n test first { assert true }\n test bad { assert false }\n test slow { sleep(250) }\n test last { assert true }\n}\n");
     let set_mode = diag_run(cc, d, ["config", "set", "output.test_progress", "rolling"], env, false);
     let run = ["test", "cases.y"];
@@ -1195,9 +1214,30 @@ def test_progress_cli() -> void {
         yt.check("no progress with " + join(args, " "), plain.code == (args[0] == "--list" ? 0 : 1)
             && !plain.out.contains("\x1b") && !plain.out.contains("RUN   "), yt.clip(plain.out, 400));
     }
-    let redirected = diag_run(cc, d, run + ["--progress=rolling"], env, false);
+    let summary = run + ["--progress=summary"];
+    let rich = diag_run(cc, d, summary, color, true);
+    yt.check("colored failures and compact two-line terminal summary", rich.code == 1
+        && rich.out.contains("\x1b[1;31mFAIL\x1b[0m  cases.y › suite › bad\n      cases.y:")
+        && rich.out.contains("\x1b[1;32m3 passed\x1b[0m · \x1b[1;31m1 failed\x1b[0m\n      \x1b[2m1 file · ")
+        && !rich.out.contains("RUN   "), yt.clip(rich.out, 500));
+    let success = summary + ["--filter=first"];
+    let forced = diag_run(cc, d, success + ["--color=always"], color, false);
+    yt.check("force color on a successful test", forced.code == 0 && forced.out.contains("\x1b[1;32mPASS\x1b[0m")
+        && forced.out.contains("1 assertion · "), forced.out);
+    let disabled = diag_run(cc, d, success + ["--color=always"], env, true);
+    yt.check("NO_COLOR wins over forced test color", disabled.code == 0 && !disabled.out.contains("\x1b"), disabled.out);
+    let never = diag_run(cc, d, success + ["--color=never"], color, true);
+    yt.check("color off preserves test layout", never.code == 0 && never.out.starts_with("PASS  1 passed\n      1 file")
+        && !never.out.contains("\x1b"), never.out);
+    for flag in ["--json", "--list"] {
+        let raw = diag_run(cc, d, success + ["--color=always", flag], color, true);
+        yt.check("machine output ignores forced color " + flag, raw.code == 0 && !raw.out.contains("\x1b"), raw.out);
+    }
+    let redirected = diag_run(cc, d, run + ["--progress=rolling"], color, false);
     yt.check("no terminal controls in redirected test results", redirected.code == 1
         && !redirected.out.contains("\x1b") && !redirected.out.contains("PASS  "), yt.clip(redirected.out, 400));
+    let invalid_color = diag_run(cc, d, ["test", "--color=bad"], env, false);
+    yt.check("invalid test color", invalid_color.code != 0 && invalid_color.out.contains("--color wants auto, always or never"), invalid_color.out);
     let invalid = diag_run(cc, d, ["test", "--progress=bad"], env, false);
     yt.check("invalid test progress", invalid.code != 0 && invalid.out.contains("--progress wants summary, rolling, simple"), invalid.out);
 }
@@ -1291,6 +1331,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "dump CLI", dump_cli_errors);
     cs += yt.case_of(s, "meta targets", meta_targets);
     cs += yt.case_of(s, "meta inputs", meta_inputs);
+    cs += yt.case_of(s, "meta changed import", meta_changed_import);
     cs += yt.case_of(s, "meta CLI", meta_cli_errors);
     cs += yt.case_of(s, "meta execution deadline", meta_execution_limit);
     cs += yt.case_of(s, "explicit std import", explicit_std_import);

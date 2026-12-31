@@ -69,7 +69,9 @@ def clean_project(args: [str]) -> long {
     if !fs.is_file(pkg.pk_join(dir, "y.toml")) { eprint("error: no y.toml in " + dir + "\n"); return 1 }
     let build = pkg.pk_join(dir, "build");
     if !fs.is_dir(build, false) { return 0 }
-    for sub in ["", "/linux-aarch64", "/win", "/kernel", "/web"] {
+    // Only visit known compiler output directories, never arbitrary subtrees.
+    for sub in ["", "/linux-aarch64", "/win", "/kernel", "/web", "/macos",
+        "/linux-x64", "/win-x64", "/kernel-x64", "/web-wasm32", "/macos-aarch64"] {
         if fs.is_dir(build + sub, false) && cache_scan(build + sub + "/obj", true, true) != 0 { return 1 }
     }
     0

@@ -13,7 +13,7 @@ let CU_ESC = "\x1b["; let CU_IND = "  "; let CU_RST = "\x1b[0m";
 let CU_BOLD = "\x1b[1m"; let CU_DIM = "\x1b[2m"; let CU_REV = "\x1b[1;7m";
 let CU_RED = "\x1b[31m"; let CU_GREEN = "\x1b[32m"; let CU_YELLOW = "\x1b[33m";
 let CU_CYAN = "\x1b[36m"; let CU_ENTER = 13; let CU_LF = 10; let CU_BS = 127;
-let CU_CTRL_C = 3; let CU_CTRL_S = 19;
+let CU_CTRL_C = 3; let CU_CTRL_S = 19; let CU_SPACE = 32;
 
 type CuEntry = { kind: str, action: str, opt: ConfigOption, initial: str,
     section: str, personal: bool, label: str, ord: long };
@@ -100,14 +100,16 @@ def cu_pretty(o: ConfigOption, v: str) -> str {
     v
 }
 def cu_widget(o: ConfigOption, v: str) -> str {
-    if len(o.choices) > 0 { "‹ " + cu_clean(cu_pretty(o, v)) + " ›" } else if v == "" { "(empty)" } else { cu_clean(v) }
+    if o.multi { "‹ " + cu_clean(v.replace(",", ", ")) + " ›" }
+    else if len(o.choices) > 0 { "‹ " + cu_clean(cu_pretty(o, v)) + " ›" }
+    else if v == "" { "(empty)" } else { cu_clean(v) }
 }
 def cu_opt_entry(o: ConfigOption, ord: long) -> CuEntry {
     { kind: "option", action: "", opt: o, initial: o.value, section: o.section, personal: o.personal, label: o.label, ord: ord }
 }
 def cu_act_entry(a: str, ord: long) -> CuEntry {
     let sec = cu_action_sec(a); let label = cu_action_label(a);
-    let o: ConfigOption = { key: "", section: sec, label: label, choices: [], value: "", default_value: "", help: cu_action_help(a), personal: false };
+    let o: ConfigOption = { key: "", section: sec, label: label, choices: [], value: "", default_value: "", help: cu_action_help(a), personal: false, multi: false };
     { kind: "action", action: a, opt: o, initial: "", section: sec, personal: false, label: label, ord: ord }
 }
 def cu_cmp(a: CuEntry, b: CuEntry) -> long {
@@ -169,7 +171,7 @@ def cu_summary(u: CuUi, sec: str) -> str {
     };
     if sec == "Build" {
         let p: [str] = [];
-        for k in ["build.target", "build.arch", "build.optimize"] { let v = cu_val(u, k); if v != "" { p += v; }; };
+        for k in ["build.target", "build.arch", "build.optimize"] { let v = cu_val(u, k); if v != "" { p += v.replace(",", ", "); }; };
         let g = cu_val(u, "package.gc"); if g != "" { p += "gc " + g; };
         return if len(p) == 0 { "defaults" } else { join(p, " · ") };
     };
@@ -337,9 +339,15 @@ def cu_modal_lines(u: CuUi, title: str, w: long, cap: long) -> [str] {
         start = u.modal_pos - room / 2; if start < 0 { start = 0; }; if start > n - room { start = n - room; };
     };
     let stop = start + room; if stop > n { stop = n; };
+    let multi = u.screen == "choose" && u.edit_entry >= 0 && u.edit_entry < len(u.entries) && u.entries[u.edit_entry].opt.multi;
+    let selected: [str] = [];
+    if multi { selected = split(u.entries[u.edit_entry].opt.value, ","); };
     for i in start..stop {
-        let t = cu_clean(u.modal[i]);
+        let chosen = multi && (u.modal[i] in selected);
+        let mark = if !multi { "" } else if chosen { "[x] " } else { "[ ] " };
+        let t = mark + cu_clean(u.modal[i]);
         if i == u.modal_pos { lines += CU_IND + cu_paint(u.color, CU_REV, cu_pad("› " + t, w - 2)); }
+        else if chosen { lines += CU_IND + "  " + cu_paint(u.color, CU_GREEN, t); }
         else { lines += CU_IND + "  " + t; };
     };
     lines
@@ -357,18 +365,20 @@ def cu_input_line(u: CuUi, w: long) -> str {
 }
 def cu_foot(u: CuUi, w: long) -> str {
     let base = cu_base(u);
+    let multi = u.screen == "choose" && u.edit_entry >= 0 && u.edit_entry < len(u.entries) && u.entries[u.edit_entry].opt.multi;
     let full = if u.screen == "parent" { "↑↓ select · enter confirm · esc cancel" }
         else if u.screen == "save" { "↑↓ select · enter confirm · esc back" }
-        else if u.screen == "choose" { "↑↓ choose · enter apply · esc cancel" }
+        else if u.screen == "choose" { if multi { "↑↓ move · space toggle · enter apply · esc cancel" } else { "↑↓ choose · enter apply · esc cancel" } }
         else if u.screen == "edit" { "enter apply · esc cancel" }
         else if u.screen == "add" { "enter continue · esc cancel" }
         else if base == "search" { "type to filter · ↑↓ move · enter edit · esc back" }
         else if base == "section" { "↑↓ move · ←→ change · enter edit · r reset · / search · s save · esc back" }
         else { "↑↓ move · enter open · / search · s save · esc exit" };
     let short = if u.screen == "edit" { "enter apply · esc cancel" }
+        else if u.screen == "choose" { if multi { "↑↓ · space · enter · esc" } else { "↑↓ · enter · esc" } }
+        else if u.screen == "parent" || u.screen == "save" { "↑↓ · enter · esc" }
         else if base == "section" { "↑↓ · ←→ · enter · r · / · s · esc" }
         else if base == "search" { "type · ↑↓ · enter · esc" }
-        else if u.screen == "parent" || u.screen == "save" || u.screen == "choose" { "↑↓ · enter · esc" }
         else { "↑↓ · enter · / · s · esc" };
     CU_IND + cu_paint(u.color, CU_DIM, tui.clip_right(if tui.cell_width(full) + 2 <= w { full } else { short }, w))
 }
@@ -427,7 +437,7 @@ def cu_preview(u: CuUi) -> [str] {
         let progress = cu_val(u, "output.test_progress");
         if progress == "simple" { lines += CU_IND + "⠹ 2/5" }
         if progress == "rolling" {
-            lines += CU_IND + "RUN   test/math.y › add";
+            lines += CU_IND + cu_paint(u.color, CU_CYAN + CU_BOLD, "RUN") + "   test/math.y › add";
             lines += CU_IND + "2/5 · 2 passed · 0 failed"
         }
         let stats = cu_val(u, "output.stats");
@@ -461,7 +471,10 @@ def cu_render(u: CuUi) -> void {
     let bottom: [str] = [];
     if u.screen == "choose" {
         let cap = avail - 3; if cap < 1 { cap = 1; };
-        let menu = cu_modal_lines(u, cu_clean(u.entries[u.edit_entry].label), w, cap);
+        let eo = u.entries[u.edit_entry].opt;
+        let title = cu_clean(eo.label);
+        if eo.multi { title += " · " + len(split(eo.value, ",")) as str + " selected"; };
+        let menu = cu_modal_lines(u, title, w, cap);
         let extra = avail - len(menu) - 3; if extra > 1 { extra = 1; };
         if extra > 0 { bottom += cu_help_line(u, u.entries[u.edit_entry], w); };
         bottom += menu;
@@ -536,8 +549,13 @@ def cu_overlay(u: CuUi, screen: str, entry: long) -> void {
 def cu_edit_row(u: CuUi, r: CuRow) -> void {
     let e = u.entries[r.entry]; u.edit_old = e.opt.value;
     if len(e.opt.choices) > 0 {
-        cu_overlay(u, "choose", r.entry); u.modal = e.opt.choices;
-        for i in 0..len(e.opt.choices) { if e.opt.choices[i] == e.opt.value { u.modal_pos = i; break; }; };
+        cu_overlay(u, "choose", r.entry); u.modal = e.opt.choices; u.modal_pos = 0;
+        if e.opt.multi {
+            let parts = split(e.opt.value, ",");
+            for i in 0..len(e.opt.choices) { if e.opt.choices[i] in parts { u.modal_pos = i; break; }; };
+        } else {
+            for i in 0..len(e.opt.choices) { if e.opt.choices[i] == e.opt.value { u.modal_pos = i; break; }; };
+        };
     } else {
         cu_overlay(u, "edit", r.entry); u.input = e.opt.value; u.ipos = len(u.input);
     };
@@ -555,8 +573,11 @@ def cu_close_search(u: CuUi) -> void {
 }
 def cu_cycle(u: CuUi, r: CuRow, d: long) -> void {
     if r.entry < 0 || r.entry >= len(u.entries) { return; };
-    let e = u.entries[r.entry]; let n = len(e.opt.choices);
-    if e.kind != "option" || n == 0 { return; };
+    let e = u.entries[r.entry];
+    if e.kind != "option" { return; };
+    if e.opt.multi { cu_note(u, "Press Enter, then Space to select several", false); return; };
+    let n = len(e.opt.choices);
+    if n == 0 { return; };
     let at = -1; for i in 0..n { if e.opt.choices[i] == e.opt.value { at = i; break; }; };
     let nxt = if at < 0 { if d > 0 { 0 } else { n - 1 } } else { (at + d + n) % n };
     e.opt.value = e.opt.choices[nxt]; u.status = ""
@@ -611,6 +632,23 @@ def cu_add_step(u: CuUi) -> void {
 
 def cu_menu_key(u: CuUi, k: long) -> void {
     let n = len(u.modal); if n == 0 { return; };
+    let multi = u.screen == "choose" && u.entries[u.edit_entry].opt.multi;
+    if multi {
+        u.status = "";
+        if k == CU_SPACE {
+            let opt = u.entries[u.edit_entry].opt;
+            let parts = split(opt.value, ",");
+            let item = u.modal[u.modal_pos];
+            let at = parts.index(item);
+            if at < 0 { parts += item }
+            else if len(parts) == 1 {
+                cu_note(u, "Select at least one " + opt.label.lower(), true);
+                return;
+            } else { parts.remove(at); }
+            opt.value = join(parts, ",");
+            return;
+        }
+    }
     if k == tui.KEY_UP || k == tui.KEY_LEFT { u.modal_pos = (u.modal_pos + n - 1) % n; }
     else if k == tui.KEY_DOWN || k == tui.KEY_RIGHT { u.modal_pos = (u.modal_pos + 1) % n; }
     else if k == tui.KEY_HOME { u.modal_pos = 0; }
@@ -634,12 +672,13 @@ def cu_menu_key(u: CuUi, k: long) -> void {
             } else if u.modal_pos == 1 { u.final_msg = ""; u.running = false; u.exit_code = 0; }
             else { cu_restore(u); u.status = ""; };
         } else {
-            let e = u.entries[u.edit_entry]; e.opt.value = u.modal[u.modal_pos];
+            let e = u.entries[u.edit_entry];
+            if !multi { e.opt.value = u.modal[u.modal_pos]; }
             let name = e.section + " › " + e.label; cu_restore(u); cu_note(u, "Updated " + name, false);
         };
         return;
     } else { return; };
-    if u.screen == "choose" { u.entries[u.edit_entry].opt.value = u.modal[u.modal_pos]; };
+    if u.screen == "choose" && !multi { u.entries[u.edit_entry].opt.value = u.modal[u.modal_pos]; };
 }
 def cu_search_key(u: CuUi, k: long) -> void {
     if k == tui.KEY_UP { cu_move(u, -1, len(cu_search_rows(u))); return; };

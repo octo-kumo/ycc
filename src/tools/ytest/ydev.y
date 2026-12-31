@@ -5,9 +5,10 @@
 //                                   the fast suites pass with NEW as the reference,
 //                                   then NEW against BASE -- programs that compile
 //                                   or behave differently, instructions executed
-//                                   compiling and running, and the timed SCORE
+//                                   compiling and running, and paired timings
 //   ytest corpus-diff BASE NEW [F...] what a compiler change changes, per program
-//   ytest bench BASE NEW [ROUNDS]   paired timings, sizes and the SCORE
+//   ytest compare BASE NEW MODE ROUNDS [FILES...]  reproducible measurement bundle
+//   ytest bench BASE NEW [ROUNDS]   paired timings and sizes
 //   ytest bench-run YCC [ROUNDS]    one build's numbers, one metric a line
 //   ytest bench-project YCC [ROUNDS] meta cold/warm and regular project edits
 //   ytest bench-ir BASE NEW         exact instruction counts of the compiles
@@ -22,8 +23,11 @@
 import fs;
 import path;
 import math;
-import algo;
-import sort;
+import benchstats;
+import measure;
+import compare_corpus;
+import codeinspect;
+import resources;
 import yt;
 import yc;
 import fzdata;
@@ -42,20 +46,6 @@ def cpus() -> long {
 def secs_since(t0: long) -> str {
     let s = (clock_us() - t0) / 1000000;
     (s / 60) as str + "m" + (if (s % 60 < 10) { "0" } else { "" }) + (s % 60) as str + "s"
-};
-
-def median(xs: [long]) -> long {
-    if (xs.length == 0) { return 0; };
-    let mid = xs.length / 2;
-    let upper = algo.kth_smallest(xs, mid)!;
-    if (xs.length % 2 == 1) { upper } else { (algo.kth_smallest(xs, mid - 1)! + upper) / 2 }
-};
-
-def fmt1(v: float) -> str {
-    let t = (math.round(v * 10.0) to long)!;
-    let neg = t < 0;
-    if (neg) { t = 0 - t; };
-    (if (neg) { "-" } else { "" }) + (t / 10) as str + "." + (t % 10) as str
 };
 
 def fmt2(v: float) -> str {
@@ -80,6 +70,12 @@ def stage(base: str, new: str) -> [str] {
     fs.copy(yc.abs_path(new), d + "/ycc_n");
     fs.set_mode(d + "/ycc_b", 0o755);
     fs.set_mode(d + "/ycc_n", 0o755);
+    // A pack-less copy (including the C seed in check) needs its libraries.
+    for sub in ["std", "rt", "kernel", "arch"] {
+        let from = yt.cz(yc.ROOT + "/src/y/" + sub);
+        let to = yt.cz(d + "/" + sub);
+        syscall(88, &from[0], &to[0])
+    }
     yt.COMPILERS += [d + "/ycc_b", d + "/ycc_n"];
     [d + "/ycc_b", d + "/ycc_n"]
 };
@@ -90,210 +86,97 @@ def bench_progs(self_too: bool) -> [str] {
     r
 };
 
-def name_of(src: str) -> str { if (src.ends_with("/src/y/ycc.y")) { "self" } else { path.stem(src) } };
+def name_of(src: str) -> str { measure.name_of(src) }
 
 // ── corpus-diff ─────────────────────────────────────────────────────────
 //
-// Every program compiled by BASE and by NEW; each whose exit, messages or
-// binary differ is listed, and each binary that differs is run under both
-// builds to tell a change of code from a change of behavior.
-
-def diff_one(base: str, new: str, f: str) -> str {
-    let name = yc.rel(f);
-    let d = yt.tmp_dir("cd");
-    let to = if (name == "src/y/ycc.y") { 300 } else { 60 };
-    let eb = yc.compile(base, [], f, d + "/base", to);
-    let en = yc.compile(new, [], f, d + "/new", to);
-    let out = "";
-    if (eb.code != en.code || eb.out != en.out) {
-        out = "B DIFF compile   " + name + " (exit " + eb.code as str + " -> " + en.code as str + ")\n    -"
-            + yt.clip(eb.out, 300) + "\n    +" + yt.clip(en.out, 300);
-    } else if (eb.code == 0 && !yt.same_file(d + "/base", d + "/new")) {
-        if (name == "src/y/ycc.y") {
-            out = "C DIFF code      " + name + " (the compiler's own code)";
-        } else {
-            let stdin = f[0:f.length - 2] + ".stdin";
-            let inp = if (fs.is_file(stdin)) { stdin } else { "" };
-            // Match the native fixture's memory contract on both sides.
-            // An out-of-memory probe otherwise races the wall-clock limit.
-            let memory = yc.PROG_MEM_KB;
-            for line in yt.lines(yt.read(f)) {
-                if line.starts_with("// memory-kb: ") { memory = yt.num(line[14:], memory) }
-            }
-            // run where a file the program writes cannot land in the repository
-            def go(bin: str) -> str {
-                let c = yt.cmd([bin]);
-                c.cwd = d;
-                c.stdin = inp;
-                c.merge = true;
-                c.timeout = 10;
-                c.mem_kb = memory;
-                let r = yt.run(c);
-                r.out + "exit " + r.code as str
-            };
-            let ob = go(d + "/base");
-            let on = go(d + "/new");
-            out = if (ob == on) { "C DIFF code      " + name + " (same behavior)" }
-                else { "X DIFF behavior  " + name + "\n    " + yt.first_diff(ob, on) };
-        };
-    };
-    fs.remove_all(d);
-    out
-};
-
-/** The report and the counts: [programs, code, behavior]. */
-def corpus_diff(base: str, new: str, files: [str], n: [long]) -> str {
-    let fl = files;
-    if (fl.length == 0) {
-        // test/y/ycc/overlay holds S14's fixture pairs: a base and its
-        // NAME.TARGET.y. They exercise the feature itself, so a reference that
-        // predates it is expected to differ; counting them here would hide a
-        // real regression among the existing programs. The ycc suite owns them.
-        let all = yt.tree(yc.ROOT + "/test/y", ".y") + yt.tree(yc.ROOT + "/src/y/test", ".y");
-        // W11 refreshed the reference and the C seed: every fixture, including
-        // W1's -D/YCC and W8's std/web, compiles under both again.
-        let feature_only: [str] = [];
-        let keep: [str] = [];
-        foreach (f in all) {
-            if (!f.contains("/test/y/ycc/overlay/") && !(f in feature_only)) { keep += f; };
-        };
-        fl = keep + [yc.ROOT + "/src/y/ycc.y"];
-    };
-    let res = yt.par_map(fl.length, jobs(), (i: long) => diff_one(yc.abs_path(base), yc.abs_path(new), yc.abs_path(fl[i])));
-    let out: [str] = [];
-    let code = 0;
-    let behavior = 0;
-    foreach (r in res) {
-        if (r != "") {
-            if (r[0] == 67 || r[0] == 88) { code += 1; };
-            if (r[0] == 66 || r[0] == 88) { behavior += 1; };
-            out += r[2:];
-        };
-    };
-    n[0] = fl.length;
-    n[1] = code;
-    n[2] = behavior;
-    out += fl.length as str + " programs: " + code as str + " compile to different code, " + behavior as str
-        + " compile or behave differently";
-    join(out, "\n")
-};
-
 def main_corpus_diff(av: [str]) -> long {
     if (av.length < 2) {
         eprint("usage: ytest corpus-diff BASE NEW [FILE...]");
         return 2;
     };
-    let n = [0, 0, 0];
-    println(corpus_diff(av[0], av[1], av[2:], n));
-    if (n[2] == 0) { 0 } else { 1 }
-};
+    let report = compare_corpus.compare(yc.abs_path(av[0]), yc.abs_path(av[1]), av[2:], jobs());
+    println(report.text);
+    report.failed ? 1 : 0
+}
 
-// ── bench: paired timings ──────────────────────────────────────────────
-//
-// Every time row is sampled in PAIRS -- base and new back to back, the order
-// flipping every pair -- because load on a shared machine comes in bursts, and
-// measured in separate passes two runs of the SAME binary once differed by 37%
-// per row. ROUNDS pairs at least, and more (10 at most) while base's runs add
-// up to under 0.2 s; an even number, so each side goes first equally often.
-// The SCORE is 100 x the geometric mean of base/new over compile time, run
-// time and binary size: 100 = no change, >100 = the new build is better.
+def selected(files: [str], self_too: bool) -> [str] {
+    let filter = yt.env("BENCH_MATCH", "");
+    let inputs = len(files) > 0 ? files : bench_progs(self_too);
+    let result: [str] = [];
+    for f in inputs {
+        let src = yc.abs_path(f);
+        if !len(filter) || name_of(src).contains(filter) { result += src }
+    }
+    result
+}
 
-def timed(argv: [str], cwd: str) -> long {
-    let c = yt.cmd(argv);
-    c.cwd = cwd;
-    c.timeout = 0;
-    let r = yt.run(c);
-    if (r.code != 0) { -1 } else { r.us }
-};
-
-// [base, new] medians of one row
-def pair_row(rounds: long, b: [str], n: [str], cwd: str) -> [long] {
-    let sb: [long] = [];
-    let sn: [long] = [];
-    let total = 0;
-    let k = 0;
-    while (k < rounds || (total < 200000 && k < 10) || k % 2 == 1) {
-        let tb = 0;
-        let tn = 0;
-        if (k % 2 == 0) {
-            tb = timed(b, cwd);
-            tn = timed(n, cwd);
-        } else {
-            tn = timed(n, cwd);
-            tb = timed(b, cwd);
-        };
-        if (tb < 0 || tn < 0) { return [-1, -1]; };
-        sb += tb;
-        sn += tn;
-        total += tb;
-        k += 1;
-    };
-    [median(sb), median(sn)]
-};
-
-/** The joined rows "bench:metric base new" and the score. */
-def bench(base: str, new: str, rounds: long, self_too: bool) -> str {
+def comparison(base: str, new: str, mode: str, rounds: long, files: [str]) -> long {
+    if rounds < 1 || rounds > 200 || !(mode in ["quick", "full", "calibrate", "bench", "check"]) {
+        eprintln("expected quick, full or calibrate; ROUNDS must be 1..200");
+        return 2
+    }
+    let progs = selected(files, yt.env("BENCH_SELF", "1") != "0");
     let st = stage(base, new);
-    let t = path.dirname(st[0]);
-    let rows: [str] = [];
-    let ratios: [float] = [];
-    let notes: [str] = [];
-    def add(key: str, b: long, n: long, scored: bool) {
-        rows += key + "\t" + b as str + "\t" + n as str;
-        if (scored) { ratios += if (n > 0) { (b to float)! / (n to float)! } else { 1.0 }; };
-    };
-    foreach (src in bench_progs(self_too)) {
-        let nm = name_of(src);
-        let c = pair_row(rounds, [st[0], "--gc=auto", "-o", t + "/b." + nm, src], [st[1], "--gc=auto", "-o", t + "/n." + nm, src], yc.ROOT);
-        if (c[0] < 0) {
-            if (yc.compile(st[1], [], src, t + "/probe", 300).code == 0) {
-                notes += "bench: " + nm + ": no rows, the base cannot build it (the new build can)";
-            } else {
-                return "bench: the new build fails on " + src;
-            };
-        } else {
-            add(nm + ":compile_us", c[0], c[1], true);
-            add(nm + ":binary_bytes", yt.size(t + "/b." + nm), yt.size(t + "/n." + nm), true);
-            let sb = yt.exe([st[0], "--gc=auto", "--emit=asm", src]).out;
-            let sn = yt.exe([st[1], "--gc=auto", "--emit=asm", src]).out;
-            add(nm + ":asm_bytes", sb.length, sn.length, false);
-            if (nm == "self") {
-                add("self:asm_lines", yt.lines(sb).length, yt.lines(sn).length, false);
-                add("self:heap_kb", heap_kb(st[0], src, t + "/hb"), heap_kb(st[1], src, t + "/hn"), false);
-            } else {
-                let r = pair_row(rounds, [t + "/b." + nm], [t + "/n." + nm], t);
-                if (r[0] < 0) { return "bench: " + nm + " exited nonzero"; };
-                add(nm + ":run_us", r[0], r[1], true);
-            };
-        };
-    };
-    fs.remove_all(t);
-    let out: [str] = [];
-    foreach (r in sort.sort_str(rows)) {
-        let w = r.split("\t");
-        let km = w[0].split(":");
-        let b = yt.num(w[1], 0);
-        let n = yt.num(w[2], 0);
-        let better = if (b > 0) { 100.0 * ((b - n) to float)! / (b to float)! } else { 0.0 };
-        out += km[0].pad_right(10) + " " + km[1].pad_right(12) + " " + (b as str).pad_left(14) + " " + (n as str).pad_left(14)
-            + "   " + (if (better >= 0.0) { "+" } else { "" }) + fmt1(better) + "%";
-    };
-    let s = 0.0;
-    foreach (r in ratios) { s = s + math.log(r); };
-    let score = if (ratios.length > 0) { 100.0 * math.exp(s / (ratios.length to float)!) } else { 100.0 };
-    out += "";
-    out += "SCORE: " + fmt2(score) + "   (100 = base, >100 = the new build is better overall)";
-    join(notes + out, "\n")
-};
+    let r = measure.begin(base, new, mode, rounds);
+    let full = mode == "full";
+    let focused = len(files) > 0 || len(yt.env("BENCH_MATCH", "")) > 0;
+    println("compare ", base, " -> ", new, " (", mode, "; ", len(progs), " workloads)");
+    if full && len(progs) > 0 {
+        let corpus = compare_corpus.compare(st[0], st[1], focused ? progs : [], jobs());
+        yt.write(r.dir + "/corpus.log", corpus.text);
+        println(corpus.text);
+        if corpus.failed { measure.problem(r, "corpus differences: see corpus.log") }
+    }
+    let valid: [str] = [];
+    for src in progs {
+        // Keep samples for diagnosis but never publish a winning row for
+        // a program that subsequently failed output validation.
+        let before = len(r.rows);
+        if measure.workload(r, st, src, rounds, full) { valid += src }
+        else { r.rows = r.rows[:before] }
+    }
+    for src in valid {
+        let dir = yt.tmp_dir("inspect");
+        let gc = measure.gc_mode(src);
+        codeinspect.inspect(r, st, src, dir, gc);
+        if full { resources.measure(r, st, src, dir, gc) }
+        fs.remove_all(dir)
+    }
+    if full && len(valid) > 0 {
+        let ir = bench_ir(st[0], st[1], valid, some(r));
+        println(ir.text);
+        yt.write(r.dir + "/compile_ir.log", ir.text);
+        if ir.failed { measure.problem(r, "missing compile instruction counts") }
+        let runtime: [str] = [];
+        for f in valid { if name_of(f) != "self" { runtime += f } }
+        if len(runtime) > 0 {
+            let p = profile(st[0], st[1], runtime, some(r));
+            yt.write(r.dir + "/profile.log", p.text);
+            if p.failed { measure.problem(r, "missing runtime profiles") }
+        }
+        if !focused { compare_projects(r, st, rounds) }
+    }
+    fs.remove_all(path.dirname(st[0]));
+    measure.finish(r)
+}
+
+def main_compare(av: [str]) -> long {
+    if len(av) < 4 { eprintln("usage: ytest compare BASE NEW MODE ROUNDS [FILE...]"); return 2 }
+    if av[2] == "history" { return measure.history(yt.env("BENCH_MATCH", "")) }
+    comparison(av[2] == "calibrate" ? av[1] : av[0], av[1], av[2], yt.num(av[3], 0), av[4:])
+}
 
 // the arena high water of a whole compile, from --time's TOTAL line
 def heap_kb(cc: str, src: str, out: str) -> long {
-    let r = yt.exe2([cc, "--time", "--gc=auto", "-o", out, src]);
+    let c = yt.raw_cmd([cc, "--time", measure.gc_mode(src), "-o", out, src]);
+    c.merge = true;
+    let r = yt.run(c);
     foreach (l in yt.lines(r.out)) {
         let w = yt.words(l);
-        if (w.length >= 4 && w[0] == "TOTAL") { return yt.num(w[3], 0); };
+        if (r.code == 0 && w.length >= 4 && w[0] == "TOTAL") { return yt.num(w[3], -1); };
     };
-    0
+    -1
 };
 
 def main_bench(av: [str]) -> long {
@@ -301,17 +184,7 @@ def main_bench(av: [str]) -> long {
         eprint("usage: ytest bench BASE NEW [ROUNDS]");
         return 2;
     };
-    let rounds = if (av.length > 2) { yt.num(av[2], 5) } else { 5 };
-    println("base:  " + yc.abs_path(av[0]));
-    println("new:   " + yc.abs_path(av[1]));
-    println("runs:  every time from " + rounds as str + " or more pairs of runs, base and new back to back (median per side); all metrics lower-is-better\n");
-    let r = bench(av[0], av[1], rounds, yt.env("BENCH_SELF", "1") != "0");
-    println(r);
-    if (yt.env("BENCH_PROFILE", "1") != "0") {
-        println("");
-        println(profile(av[0], av[1]));
-    };
-    if (r.contains("SCORE:")) { 0 } else { 1 }
+    comparison(av[0], av[1], "bench", len(av) > 2 ? yt.num(av[2], 0) : 5, [])
 };
 
 // One build's numbers: "bench<TAB>metric<TAB>value", medians of ROUNDS runs.
@@ -321,38 +194,53 @@ def main_bench_run(av: [str]) -> long {
         return 2;
     };
     let ycc = yc.abs_path(av[0]);
-    let rounds = if (av.length > 1) { yt.num(av[1], 5) } else { 5 };
+    let rounds = len(av) > 1 ? yt.num(av[1], 0) : 5;
+    if rounds < 1 || rounds > 200 { return 2 }
     let t = yt.tmp_dir("brun");
-    def samples(argv: [str], cwd: str) -> long {
+    def samples(argv: [str], src: str, runtime: bool) -> long {
+        let expected = "";
+        let stderr = "";
         let xs: [long] = [];
         let total = 0;
         while (xs.length < rounds || (total < 200000 && xs.length < 10)) {
-            let v = timed(argv, cwd);
-            if (v < 0) { return -1; };
+            let cwd = runtime ? yt.tmp_dir("run") : yc.ROOT;
+            let run = measure.sample(argv, cwd, "/dev/null/0");
+            if runtime { fs.remove_all(cwd) }
+            let v = run.us;
+            let out = benchstats.output(src, run.out);
+            if run.code != 0 || v <= 0 { return -1 }
+            if !len(xs) { expected = out; stderr = run.err }
+            else if expected != out || stderr != run.err { return -1 }
             xs += v;
             total += v;
         };
-        median(xs)
+        benchstats.median(xs)
     };
-    foreach (src in bench_progs(yt.env("BENCH_SELF", "1") != "0")) {
+    let inputs = selected([], yt.env("BENCH_SELF", "1") != "0");
+    if !len(inputs) { return 1 }
+    for src in inputs {
         let nm = name_of(src);
         let bin = t + "/" + nm;
-        let c = samples([ycc, "--gc=auto", "-o", bin, src], yc.ROOT);
-        if (c < 0) {
+        let c = samples([ycc] + measure.flags(ycc) + [measure.gc_mode(src), "-o", bin, src], src, false);
+        if c < 0 || yt.size(bin) <= 0 {
             eprint("bench: ycc failed on " + src);
             return 1;
         };
         println(nm + "\tcompile_us\t" + c as str);
         println(nm + "\tbinary_bytes\t" + yt.size(bin) as str);
-        let asm = yt.exe([ycc, "--gc=auto", "--emit=asm", src]).out;
+        let emitted = yt.run(yt.raw_cmd([ycc, measure.gc_mode(src), "--emit=asm", src]));
+        if emitted.code != 0 || !len(emitted.out) { return 1 }
+        let asm = emitted.out;
         println(nm + "\tasm_bytes\t" + asm.length as str);
         if (nm == "self") {
             println("self\tasm_lines\t" + yt.lines(asm).length as str);
-            println("self\theap_kb\t" + heap_kb(ycc, src, bin) as str);
+            let heap = heap_kb(ycc, src, bin);
+            if heap < 0 { return 1 }
+            println("self\theap_kb\t" + heap as str);
         } else {
-            let r = samples([bin], t);
+            let r = samples([bin], src, true);
             if (r < 0) {
-                eprint("bench: " + bin + " exited nonzero");
+                eprint("bench: " + bin + " failed or changed output");
                 return 1;
             };
             println(nm + "\trun_us\t" + r as str);
@@ -408,13 +296,16 @@ def warnings_of(out: str) -> str {
     join(r, "\n")
 };
 
-def timed_build(compiler: str, project: str, rss_path: str) -> BenchBuild {
-    let c = yt.raw_cmd(["/usr/bin/time", "-f", "%M", "-o", rss_path, compiler,
-        "build", "--offline", "--build-plan", project]);
+def timed_build(compiler: str, project: str) -> BenchBuild {
+    let rss = yt.tmp("rss");
+    let c = yt.raw_cmd(["/usr/bin/time", "-f", "%M", "-o", rss, compiler, "build", "--offline", "--build-plan", project]);
     c.merge = true;
+    c.timeout = 0;
+    c.alarm = 300;
     let r = yt.run(c);
-    let peak = yt.num(yt.read(rss_path).trim(), 0);
-    { code: r.code, out: r.out, us: r.us, peak: peak, bin: yt.bytes_of(project + "/build/app") }
+    let peak = yt.num(yt.read(rss).trim(), -1);
+    fs.remove_file(rss);
+    { code: r.code, out: r.out, us: r.us, peak, bin: yt.bytes_of(project + "/build/app") }
 };
 
 // Every cached build is checked against a fresh --no-cache build of the same
@@ -570,7 +461,9 @@ def edit_phases(project: str) -> [EditPhase] {
     phases
 }
 
-def bench_edits(compiler: str, project: str, rounds: long) -> long {
+type EditResult = { phase: str, us: long, rss: long, size: long, work: str }
+
+def bench_edits(compiler: str, project: str, rounds: long, results: [EditResult]) -> long {
     let phases = edit_phases(project);
     let times: [[long]] = [];
     let rss: [[long]] = [];
@@ -591,7 +484,7 @@ def bench_edits(compiler: str, project: str, rounds: long) -> long {
                 else { write_large_project(dir, state) }
             }
             let label = project + " " + phase.name + " round " + (round + 1) as str;
-            let b = timed_build(compiler, dir, work + "/rss");
+            let b = timed_build(compiler, dir);
             let counts = project_work(b, phase);
             if b.code != 0 || !len(counts) {
                 eprintln(label, ": unexpected build plan or exit code ", b.code, "\n", b.out);
@@ -607,10 +500,53 @@ def bench_edits(compiler: str, project: str, rounds: long) -> long {
         fs.remove_all(work)
     }
     for i, phase in phases {
-        println(project, "\t", phase.name, "\t", median(times[i]), "\t", median(rss[i]), "\t",
-            median(sizes[i]), "\t", reports[i])
+        results += { phase: phase.name, us: benchstats.median(times[i]), rss: benchstats.median(rss[i]),
+            size: benchstats.median(sizes[i]), work: reports[i] }
     }
     0
+}
+
+// Each side gets a fresh project tree for each sequence; never carry a
+// previous compiler's build products across the cold/unchanged/edit boundary.
+def compare_projects(r: measure.Report, st: [str], rounds: long) -> void {
+    let work = ["project\tphase\tside\tir\ttypes\tescape\tlifetime"];
+    for project in ["meta-app", "small-app", "large-pkg"] {
+        let samples: [[[EditResult]]] = [[], []];
+        let first = 0;
+        for k in 0..math.max(6, rounds + rounds % 2) {
+            first = k % 2 == 0 ? r.rng.below(2) : 1 - first;
+            for side in [first, 1 - first] {
+                let rows: [EditResult] = [];
+                if bench_edits(st[side], project, 1, rows) != 0 {
+                    measure.problem(r, project + ": invalid build or unsupported project plan");
+                    return;
+                }
+                samples[side] += [rows];
+                if k == 0 {
+                    for row in rows { work += f"{project}\t{row.phase}\t{side}\t{row.work}" }
+                }
+            }
+            for i, a in samples[0][k] {
+                let b = samples[1][k][i];
+                r.raw += f"{project}\t{a.phase}_us\tsample\t{first}\t{a.us}\t{b.us}"
+            }
+        }
+        for i, phase in edit_phases(project) {
+            let rows: [[long]] = [[], [], [], [], [], []];
+            for side in 0..2 {
+                for sample in samples[side] {
+                    let v = sample[i];
+                    rows[side] += v.us;
+                    rows[side + 2] += v.rss;
+                    rows[side + 4] += v.size
+                }
+            }
+            measure.paired(r, project, phase.name + "_us", rows[0], rows[1]);
+            measure.detail(r, project, phase.name + "_rss_kib", benchstats.median(rows[2]), benchstats.median(rows[3]));
+            measure.detail(r, project, phase.name + "_bytes", benchstats.median(rows[4]), benchstats.median(rows[5]))
+        }
+    }
+    yt.write(r.dir + "/project-work.tsv", join(work, "\n") + "\n")
 }
 
 def main_bench_project(av: [str]) -> long {
@@ -622,7 +558,9 @@ def main_bench_project(av: [str]) -> long {
     let compiler = yc.abs_path(av[0]);
     println("project\tphase\twall_us\tpeak_rss_kib\tbinary_bytes\tir\ttypes\tescape\tlifetime");
     for project in ["meta-app", "small-app", "large-pkg"] {
-        if bench_edits(compiler, project, rounds) != 0 { return 1 }
+        let rows: [EditResult] = [];
+        if bench_edits(compiler, project, rounds, rows) != 0 { return 1 }
+        for row in rows { println(f"{project}\t{row.phase}\t{row.us}\t{row.rss}\t{row.size}\t{row.work}") }
     }
     0
 };
@@ -635,7 +573,9 @@ def ir_count(cc: str, src: str) -> long {
     let dir = yt.scratch() + "/ir" + (10000000 + yt.getpid() % 10000000) as str;
     fs.make_dirs(dir);
     let out = dir + "/bin";
-    let c = yt.cmd(["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", cc, "--gc=auto", "-o", out, src]);
+    let c = yt.raw_cmd(["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", cc]
+        + measure.flags(cc) + [measure.gc_mode(src), "-o", out, src]);
+    c.env = ["XDG_CACHE_HOME=/dev/null/0"];
     c.cwd = yc.ROOT;
     // the collector scans the stack conservatively, so where the stack lands
     // moves what it keeps: without randomization the count repeats exactly
@@ -657,24 +597,23 @@ def ir_count(cc: str, src: str) -> long {
 };
 
 /** The instructions each build executes compiling every benchmark and ycc.y. */
-def bench_ir(base: str, new: str) -> str {
-    if (!yt.have("valgrind")) { return "bench: valgrind not found"; };
+def bench_ir(base: str, new: str, progs: [str], report: measure.Report?) -> compare_corpus.Report {
+    if !yt.have("valgrind") { return { text: "bench: valgrind not found", failed: true } }
     let st = stage(base, new);
-    let progs = [yc.ROOT + "/src/y/ycc.y"] + bench_progs(false);
+    let failed = !len(progs);
     let res = yt.par_map(progs.length * 2, jobs(), (i: long) => ir_count(st[i % 2], progs[i / 2]) as str);
     fs.remove_all(path.dirname(st[0]));
     let out = ["program".pad_right(14) + " " + "Ir_base".pad_left(15) + " " + "Ir_new".pad_left(15) + " " + "delta".pad_left(8)];
-    let order: [long] = [];
-    for i in 1..progs.length { order += i; };
-    order += 0;
-    foreach (i in order) {
+    for i in 0..len(progs) {
         let a = yt.num(res[2 * i], -1);
         let b = yt.num(res[2 * i + 1], -1);
         let p = path.basename(progs[i]);
+        if a <= 0 || b <= 0 { failed = true }
+        else if let some(r) = report { measure.detail(r, name_of(progs[i]), "compile_Ir", a, b) }
         out += p.pad_right(14) + " " + (if (a < 0) { "-" } else { a as str }).pad_left(15) + " "
             + (if (b < 0) { "-" } else { b as str }).pad_left(15) + " " + (if (a > 0 && b >= 0) { pct(a, b) } else { "?" }).pad_left(8);
     };
-    join(out, "\n")
+    { text: join(out, "\n"), failed }
 };
 
 def main_bench_ir(av: [str]) -> long {
@@ -682,9 +621,9 @@ def main_bench_ir(av: [str]) -> long {
         eprint("usage: ytest bench-ir BASE NEW");
         return 2;
     };
-    let r = bench_ir(av[0], av[1]);
-    println(r);
-    if (r.starts_with("bench:")) { 2 } else { 0 }
+    let r = bench_ir(av[0], av[1], selected([], true), none);
+    println(r.text);
+    r.failed ? 1 : 0
 };
 
 // "function<TAB>Ir" of a callgrind profile, recursion levels folded, plus TOTAL.
@@ -721,14 +660,20 @@ def ir_table(cg: str) -> {str => long} {
 
 def prof_one(cc: str, src: str) -> str {
     let d = yt.tmp_dir("prof");
-    let r = yc.compile(cc, ["-g"], src, d + "/bin", 300);
+    let build = yt.raw_cmd([cc] + measure.flags(cc) + ["--gc=auto", "-g", "-o", d + "/bin", src]);
+    build.env = ["XDG_CACHE_HOME=/dev/null/0"];
+    build.timeout = 300;
+    let r = yt.run(build);
     let out = "";
     if (r.code == 0) {
         let c = yt.cmd(["valgrind", "--tool=callgrind", "--show-below-main=yes", "--callgrind-out-file=cg.out", "./bin"]);
+        let stdin = src[:len(src) - 2] + ".stdin";
+        if fs.is_file(stdin) { c.stdin = stdin }
         c.cwd = d;
         c.fixed = true;
         c.timeout = 900;
-        yt.run(c);
+        let run = yt.run(c);
+        if run.code != 0 { fs.remove_all(d); return "" }
         let t = ir_table(d + "/cg.out");
         let rows: [str] = [];
         foreach (k in keys(t)) { rows += k + "\t" + t[k]! as str; };
@@ -739,11 +684,11 @@ def prof_one(cc: str, src: str) -> str {
 };
 
 /** Instructions per function, running each benchmark built by each side. */
-def profile(base: str, new: str) -> str {
+def profile(base: str, new: str, progs: [str], report: measure.Report?) -> compare_corpus.Report {
     if (!yt.have("valgrind") || !yt.have("callgrind_annotate")) {
-        return "per-function profile: skipped (needs valgrind and callgrind_annotate)";
+        return { text: "per-function profile needs valgrind and callgrind_annotate", failed: true }
     };
-    let progs = bench_progs(false);
+    let failed = !len(progs);
     let res = yt.par_map(progs.length * 2, jobs(), (i: long) => prof_one(yc.abs_path(if (i % 2 == 0) { base } else { new }), progs[i / 2]));
     let out = ["per-function profile (instructions executed, self; callgrind on -g builds):"];
     for p in 0..progs.length {
@@ -757,6 +702,8 @@ def profile(base: str, new: str) -> str {
             let w = l.split("\t");
             if (w.length == 2) { n[w[0]] = yt.num(w[1], 0); };
         };
+        if (b["TOTAL"] ?? 0) <= 0 || (n["TOTAL"] ?? 0) <= 0 { failed = true }
+        else if let some(r) = report { measure.detail(r, name_of(progs[p]), "run_Ir", b["TOTAL"]!, n["TOTAL"]!) }
         let bt = if ("TOTAL" in b) { b["TOTAL"]! as str } else { "-" };
         let nt = if ("TOTAL" in n) { n["TOTAL"]! as str } else { "-" };
         let d = if ("TOTAL" in b && "TOTAL" in n && b["TOTAL"]! > 0) { "  " + pct(b["TOTAL"]!, n["TOTAL"]!) } else { "" };
@@ -780,7 +727,7 @@ def profile(base: str, new: str) -> str {
                 + (if (k in b && k in n && b[k]! > 0) { pct(b[k]!, n[k]!) } else { "n/a" }).pad_left(10);
         };
     };
-    join(out, "\n")
+    { text: join(out, "\n"), failed }
 };
 
 def main_profile(av: [str]) -> long {
@@ -788,8 +735,9 @@ def main_profile(av: [str]) -> long {
         eprint("usage: ytest profile BASE NEW");
         return 2;
     };
-    println(profile(av[0], av[1]));
-    0
+    let r = profile(av[0], av[1], selected([], false), none);
+    println(r.text);
+    r.failed ? 1 : 0
 };
 
 // ── check ───────────────────────────────────────────────────────────────
@@ -809,18 +757,11 @@ def main_check(av: [str]) -> long {
     let new_name = av[1];
     let rounds = if (av.length > 2) { yt.num(av[2], 3) } else { 3 };
     let log = yc.ROOT + "/_check";
-    fs.remove_all(log);
     fs.make_dirs(log);
     let st = stage(base_name, new_name);
     let t = path.dirname(st[0]);
     fs.copy(yc.CYCC, t + "/cycc");
     fs.set_mode(t + "/cycc", 0o755);
-    // A pack-less copy finds the runtime and libraries beside itself.
-    foreach (d in ["std", "rt", "kernel", "arch"]) {
-        let from = yt.cz(yc.ROOT + "/src/y/" + d);
-        let to = yt.cz(t + "/" + d);
-        syscall(88, &from[0], &to[0]);
-    };
     let start = clock_us();
     let j = jobs();
     // the counted jobs take a fifth of the CPUs each, the suites the rest
@@ -872,58 +813,36 @@ def main_check(av: [str]) -> long {
         yt.kill(prof);
         return 1;
     };
+    // Corpus workers use wait4(-1). Collect both background statuses first,
+    // or the worker pool can reap them and make a successful check fail.
+    let counts = yt.wait(ir);
+    let profiles = yt.wait(prof);
     println("\n== 2/3 compare with " + base_name);
     t0 = clock_us();
-    let n = [0, 0, 0];
-    let cd = corpus_diff(st[0], st[1], [], n);
+    let corpus = compare_corpus.compare(st[0], st[1], [], jobs());
+    let cd = corpus.text;
     yt.write(log + "/corpus.log", cd);
     let cls = yt.lines(cd);
     println("  " + cls[cls.length - 1] + " (" + secs_since(t0) + ", _check/corpus.log)");
     let shown = 0;
     foreach (l in cls) {
-        if (l.starts_with("DIFF") && shown < 30) {
+        if (l.starts_with("DIFF failed") && shown < 30) {
             println("    " + l);
             shown += 1;
         };
     };
-    yt.wait(ir);
-    yt.wait(prof);
     println("\n  instructions executed compiling (ytest bench-ir; + = more):");
     println(indent(yt.read(log + "/compile_ir.log")));
     println("\n  instructions executed running (ytest profile; per function: _check/profile.log):");
     foreach (l in yt.lines(yt.read(log + "/profile.log"))) {
         if (l.starts_with("--- ")) { println("    " + l[4:]); };
     };
-    println("\n== 3/3 time (ytest bench: " + rounds as str + " or more pairs of runs per row)");
-    t0 = clock_us();
-    let b = bench(st[0], st[1], rounds, true);
-    yt.write(log + "/timing.log", b);
-    if (!b.contains("SCORE:")) {
-        println("  FAILED  a benchmark does not build or run (_check/timing.log):");
-        println(indent(b));
-        return 1;
-    };
-    // Sizes are exact. A time is wall clock on a shared machine: the score
-    // holds to about +-2.5, a row of 40 ms or more to under 10%, a shorter one
-    // swings by 20% between two runs of one build, so only a long row that
-    // moved 10% is shown (its instruction count is step 2's).
-    let moved = 0;
-    foreach (l in yt.lines(b)) {
-        if (l.starts_with("SCORE")) { println("  " + l); };
-        let w = yt.words(l);
-        if (w.length == 5 && w[4].ends_with("%")) {
-            let bv = yt.num(w[2], 0);
-            let nv = yt.num(w[3], 0);
-            let timed_ = w[1].ends_with("_us");
-            let d = if (bv > 0) { 100 * (nv - bv) / bv } else { 0 };
-            if (if (timed_) { bv >= 40000 && (d >= 10 || d <= -10) } else { bv != nv }) {
-                if (moved == 0) { println("  rows that moved (sizes: any change, times of 40 ms or more: 10% or more):"); };
-                moved += 1;
-                println("    " + l);
-            };
-        };
-    };
-    if (moved == 0) { println("  no size changed, no time of 40 ms or more moved by 10% or more"); };
+    if corpus.failed || counts.code != 0 || profiles.code != 0 {
+        eprintln("check failed: corpus differences or missing instruction counts; see _check/*.log");
+        return 1
+    }
+    println("\n== 3/3 paired timing");
+    if comparison(base_name, new_name, "check", rounds, []) != 0 { return 1 }
     fs.remove_all(t);
     println("\ncheck passed in " + secs_since(start) + ". `make rebless` makes " + new_name + " the reference.");
     0
@@ -1196,28 +1115,6 @@ def main_meta_identity(av: [str]) -> long {
     if (diffs.length == 0) { 0 } else { 1 }
 };
 
-// Peak RSS (VmHWM, KB) of a command, read from /proc while it runs (the
-// children's rusage would need a wait4 with rusage; the high-water mark is
-// what /proc keeps).
-def peak_kb(argv: [str]) -> long {
-    let c = yt.cmd(argv);
-    c.cwd = yc.ROOT;
-    c.timeout = 0;
-    let p = yt.start(c);
-    let peak = 0;
-    while (yt.alive(p)) {
-        foreach (l in yt.lines(yt.read("/proc/" + p.pid as str + "/status"))) {
-            if (l.starts_with("VmHWM:")) {
-                let v = yt.num(yt.words(l)[1], 0);
-                if (v > peak) { peak = v; };
-            };
-        };
-        yt.sleep_us(1000);
-    };
-    yt.wait(p);
-    peak
-};
-
 def main_mem(av: [str]) -> long {
     if (av.length < 2) {
         eprint("usage: ytest mem YCC FILE...");
@@ -1227,12 +1124,17 @@ def main_mem(av: [str]) -> long {
     let b = yt.tmp("mem");
     foreach (f in av[1:]) {
         println("== " + f);
-        println("compile " + peak_kb([ycc, f, "-o", b]) as str + " KB");
-        println("run     " + peak_kb([ycc, "run", f]) as str + " KB");
-        println("native  " + peak_kb([b]) as str + " KB");
+        let src = yc.abs_path(f);
+        let flags = measure.flags(ycc) + [measure.gc_mode(src)];
+        let compile = resources.peak([ycc] + flags + [src, "-o", b], yc.ROOT);
+        if compile <= 0 { eprintln("compile RSS unavailable"); return 1 }
+        let run = resources.peak([ycc, "run"] + flags + [src], yt.tmp_dir("run"));
+        let native = resources.peak([b], yt.tmp_dir("native"));
+        if run <= 0 || native <= 0 { eprintln("run RSS unavailable"); return 1 }
+        println(f"compile {compile} KiB\nrun     {run} KiB\nnative  {native} KiB")
     };
     0
 };
 
-export { main_check, main_corpus_diff, main_bench, main_bench_run, main_bench_project, main_bench_ir, main_profile, main_fuzz, main_fmt,
+export { main_check, main_compare, main_corpus_diff, main_bench, main_bench_run, main_bench_project, main_bench_ir, main_profile, main_fuzz, main_fmt,
     main_fmt_check, main_run_parity, main_meta_identity, main_mem };

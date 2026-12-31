@@ -628,6 +628,13 @@ let MANIFESTS = [
     ["personal settings", "error: y.toml:1: [output] is personal; use ycc config -u instead", "[output]"],
     ["an unknown build key", "error: y.toml:2: unknown key 'color' in [build]", "[build]\ncolor = \"auto\""],
     ["invalid build optimization", "error: y.toml:2: optimize must be one of: speed, size", "[build]\noptimize = \"fast\""],
+    ["empty target set", "error: y.toml:2: target must not be empty", "[build]\ntarget = []"],
+    ["duplicate architecture", "error: y.toml:2: duplicate arch 'x64'", "[build]\narch = ['x64', 'x64']"],
+    ["invalid target in set", "error: y.toml:2: target must be one of: host, linux, win, web, kernel, macos",
+     "[build]\ntarget = ['linux', 'winn']"],
+    ["no compatible platform", "error: y.toml: incompatible build target web,win and architecture aarch64",
+     "[package]\nname = 'a'\n[build]\ntarget = ['web', 'win']\narch = ['aarch64']"],
+    ["non-platform array", "error: y.toml:2: 'optimize' must be a string", "[build]\noptimize = ['size']"],
     ["incompatible build architecture", "error: y.toml: incompatible build target web and architecture x64",
      "[package]\nname = \"a\"\n[build]\ntarget = \"web\"\narch = \"x64\""],
     ["unsupported debug symbols", "error: y.toml: debug is unavailable for macos",
@@ -697,6 +704,54 @@ def windows_build() {
     let l = yb(ycc_bin(), p, []);
     yt.check("a Linux build is not a Windows one", l.code == 0 && fs.is_file(p + "/build/w") && !fs.is_file(p + "/build/win/w.exe"), yt.clip(l.out, 300));
 };
+
+def platform_sets() -> void {
+    let p = D + "/platforms";
+    let cc = ycc_bin();
+    let manifest = p + "/y.toml";
+    let base = "[package]\nname = 'demo'\n[bin]\ndemo = 'main.y'\n[build]\n";
+    mk(manifest, base + "target = ['linux', 'win'] # platforms\narch = ['x64', 'aarch64']\n");
+    mk(p + "/main.y", "println(target.os, \"/\", target.arch)\n");
+    let checked = in_dir(cc, p, ["check"]);
+    yt.check("check platform set without build artifacts", checked.code == 0 && !fs.exists(p + "/build"), checked.out);
+    fails("package worker needs an exact platform", "error: --one needs a single target and architecture in [build]",
+        p, ["--one", "demo"]);
+    let seed = in_dir(yc.CYCC, p, ["check"]);
+    yt.check("C seed dispatches the same platform set", seed.code == 0 && !fs.exists(p + "/build"), seed.out);
+    let built = yb(cc, p, []);
+    let dir = p + "/build/";
+    let native = dir + "linux-x64/demo";
+    let arm = dir + "linux-aarch64/demo";
+    let win = dir + "win-x64/demo.exe";
+    yt.check("build every compatible pair in separate directories", built.code == 0 &&
+        fs.is_file(native) && fs.is_file(arm) && fs.is_file(win) && !fs.exists(dir + "win-aarch64")
+        && built.out.contains("skipping incompatible build target win and architecture aarch64"), built.out);
+    if built.code != 0 { return; }
+    let a = yt.bytes_of(arm);
+    yt.check("separate ELF and PE architectures", len(a) > 20 && yt.le(a, 18, 2) == 183 &&
+        subsystem_of(win) == 3, built.out);
+    runs("host output from platform set", "linux/x64", native, []);
+    let run = in_dir(cc, p, ["run"]);
+    yt.check("run uses the host platform from the set", run.code == 0 &&
+        run.out.contains("linux/x64") && !fs.exists(dir + "demo"), run.out);
+    let again = yb(cc, p, ["--build-plan"]);
+    yt.check("independent warm platform images", again.code == 0 && again.out.count("image hit") >= 2, again.out);
+    let clean = in_dir(cc, p, ["clean"]);
+    yt.check("clean removes platform caches but leaves binaries", clean.code == 0 && fs.is_file(native) &&
+        fs.is_file(arm) && fs.is_file(win) && !len(yt.files(dir, "", ".yi")), clean.out);
+    fs.remove_all(dir);
+    let one = yb(cc, p, ["--target=linux", "--arch=x64"]);
+    yt.check("two CLI overrides restore single platform layout", one.code == 0 &&
+        fs.is_file(dir + "demo") && !fs.exists(arm) && !fs.exists(win), one.out);
+    fs.remove_all(dir);
+    let targets = yb(cc, p, ["--arch=x64", "--no-cache"]);
+    yt.check("architecture override keeps targets and bypasses caches", targets.code == 0 &&
+        fs.is_file(native) && fs.is_file(win) && !fs.exists(arm) && !len(yt.files(dir, "", ".yi")), targets.out);
+    fs.remove_all(dir);
+    mk(manifest, base + "target = ['win']\narch = 'x64'\n");
+    let single = yb(cc, p, []);
+    yt.check("singleton arrays keep existing paths", single.code == 0 && fs.is_file(dir + "win/demo.exe"), single.out);
+}
 
 // ── 6. errors: the dependency graph ──────────────────────────────────────
 def graph() {
@@ -1332,6 +1387,22 @@ def project_workflow() -> void {
         yt.read(manifest) == saved, "");
     yt.check("reset restores defaults", invoke(["config", "reset", "build.optimize"]).code == 0 &&
         invoke(["config", "get", "build.optimize"]).out == "speed\n" && !yt.read(manifest).contains("optimize ="), "");
+    let unchanged = yt.read(manifest);
+    let targets = invoke(["config", "set", "build.target", "linux,win"]);
+    let arches = invoke(["config", "set", "build.arch", "x64,aarch64"]);
+    let multi = yt.read(manifest);
+    yt.check("platform settings round-trip as TOML arrays", targets.code == 0 && arches.code == 0 &&
+        multi.contains("target = [") && multi.contains("arch = [") &&
+        invoke(["config", "get", "build.target"]).out == "linux,win\n" &&
+        invoke(["config", "get", "build.arch"]).out == "x64,aarch64\n", targets.err + arches.err + multi);
+    yt.check("invalid platform sets leave settings intact",
+        invoke(["config", "set", "build.arch", "x64,x64"]).code != 0 &&
+        invoke(["config", "set", "build.target", "win,unknown"]).code != 0 &&
+        yt.read(manifest) == multi, yt.read(manifest));
+    yt.check("reset both platform sets", invoke(["config", "reset", "build.target"]).code == 0 &&
+        invoke(["config", "reset", "build.arch"]).code == 0 && !yt.read(manifest).contains("target =") &&
+        !yt.read(manifest).contains("arch ="), yt.read(manifest));
+    mk(manifest, unchanged);
     let quiet = invoke(["build", "-q"]);
     let stats = invoke(["build", "-s"]);
     yt.check("quiet and breakdown on a cached build", quiet.code == 0 && quiet.err == "" &&
@@ -1352,6 +1423,7 @@ def cases() -> [yt.Case] {
     [yt.case_of(s, "standalone cache", in_work(standalone_cache)), yt.case_of(s, "image cache", in_work(image_cache)),
      yt.case_of(s, "function cache", in_work(function_cache)),
      yt.case_of(s, "project workflow", in_work(project_workflow)),
+     yt.case_of(s, "platform sets", in_work(platform_sets)),
      yt.case_of(s, "std cache", in_work(std_cache)), yt.case_of(s, "diamond", in_work(diamond)), yt.case_of(s, "recursive", in_work(recursive)),
      yt.case_of(s, "optional", in_work(optional_fields)), yt.case_of(s, "enums", in_work(enum_cases)), yt.case_of(s, "operators", in_work(operators)), yt.case_of(s, "check", in_work(project_check)),
      yt.case_of(s, "inside", in_work(inside)),

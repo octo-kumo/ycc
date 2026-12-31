@@ -14,10 +14,27 @@ def invalid_test(file: str, t: Tok, message: str, discovery: bool) -> TestPlan {
     { scopes: [], ranges: [] }
 }
 
+// Reject obvious non-declarations before building a second token stream.
+// Comments can separate any two tokens, so defer to the lexer at a slash.
+def may_have_tests(src: str) -> bool {
+    let first = index_of(src, "test");
+    if first < 0 { return false }
+    for i in first..len(src) - 4 {
+        if src[i] != 't' || src[i+1] != 'e' || src[i+2] != 's' || src[i+3] != 't' { continue }
+        let j = i + 4;
+        if lexer.is_ident_continue(src[j]) { continue }
+        while j < len(src) && lexer.is_blank_byte(src[j]) { j++ }
+        while j < len(src) && lexer.is_ident_continue(src[j]) { j++ }
+        while j < len(src) && lexer.is_blank_byte(src[j]) { j++ }
+        if j < len(src) && (src[j] == '{' || src[j] == '/') { return true }
+    }
+    false
+}
+
 def test_plan(src: str, file: str, implicit: bool, filter: str, discovery: bool) -> TestPlan {
     let root: Scope = { id: file, parent: "", line: 1, col: 1, group: false, selected: filter == "" || file.contains(filter) };
     let plan: TestPlan = { scopes: [root], ranges: [{ start: 0, end: len(src), parent: -1 }] };
-    if !src.contains("test") {
+    if !may_have_tests(src) {
         if !implicit { plan.scopes = [] }
         return plan
     }

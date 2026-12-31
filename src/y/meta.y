@@ -135,16 +135,15 @@ def scan_none(src: str, fid: long) -> Scan {
         g: lines, gf: f, gol: l }
 };
 
-// ── byte classes (the lexer's own predicates, spelled here because they are
-// not exported, and they must agree with lexer.y's wordbyte/is_blank_byte) ──────
+// ── byte classes ───────────────────────────────────────────────────────
 
 def m_word(c: long) -> bool {
     c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
     (c >= '0' && c <= '9')
 };
 
-def m_blank(c: long) -> bool {
-    [' ', '\t', '\n', '\r'].index(c as byte) >= 0
+def m_blank(c: byte) -> bool {
+    lexer.is_blank_byte(c)
 };
 
 // The word at src[i], i known to be a word byte.
@@ -466,9 +465,6 @@ let sg_dir = "";
 let sg_p: [str] = [];
 let sg_pf: [long] = [];
 let sg_pol: [long] = [];
-// Which P lines a block's piece is: filled by mg_splice, read back as
-// sc.gen. All false until the pieces arrive (the collecting pass).
-let sg_gen: [bool] = [];
 let sg_g: [str] = [];
 let sg_gf: [long] = [];
 let sg_gol: [long] = [];
@@ -568,7 +564,6 @@ def sg_reset(src: str, fid: long, dir: str) -> void {
     sg_p = [];
     sg_pf = [];
     sg_pol = [];
-    sg_gen = [];
     sg_g = [];
     sg_gf = [];
     sg_gol = [];
@@ -1370,13 +1365,12 @@ def meta_scan_end() -> Scan {
             mg_g += sg_g;
             mg_gol += sg_gol;
         };
-        mg_splice(mg_first, mg_next);
         sg_g = [];
         sg_gf = [];
         sg_gol = [];
-        { ok: true, err: "", eline: 0, ecol: 0, p: sg_p, pf: sg_pf, pol: sg_pol,
-            gen: sg_gen,
-            g: mine, gf: minef, gol: mineol }
+        let scan: Scan = { ok: true, err: "", eline: 0, ecol: 0, p: sg_p, pf: sg_pf, pol: sg_pol,
+            gen: [], g: mine, gf: minef, gol: mineol };
+        mg_splice(scan, sg_fid, mg_first, mg_next)
     } else {
         scan_bad(sg_err, sg_eline, sg_ecol)
     }
@@ -1530,7 +1524,7 @@ def sg_close_brace(j: long, n: long) -> long {
         }
     } else {
         if (len(sg_bkind) > 0) {
-            sg_bkind = sg_bkind[0:len(sg_bkind) - 1];
+            sg_bkind.remove(len(sg_bkind) - 1);
         };
         sg_bound = true;
         sg_put1("}");
@@ -2129,7 +2123,7 @@ def mg_lines(text: str) -> [str] {
 };
 
 def mg_emit(segs: [str], sego: [long], segp: [bool], fid: long, nl: [str],
-    nf: [long], nll: [long], ngen: [bool]) -> long {
+    nf: [long], nll: [long], ngen: [bool]) -> void {
     let cur = "";
     let curo = 0;
     let cgen = true;
@@ -2160,45 +2154,49 @@ def mg_emit(segs: [str], sego: [long], segp: [bool], fid: long, nl: [str],
     nf += fid;
     nll += curo;
     ngen += cgen;
-    0
 };
 
 // Splice blocks [lo, hi) -- this file's -- into the scanned P. A no-op when the
 // pieces are not known yet (the collecting pass).
-def mg_splice(lo: long, hi: long) -> void {
-    if (!mg_ready) { 0 }
+def mg_splice(scan: Scan, fid: long, lo: long, hi: long) -> Scan {
+    if (!mg_ready) { scan }
     else {
-        let lines = sg_p;
-        let ols = sg_pol;
+        let lines = scan.p;
+        let ols = scan.pol;
         let nl: [str] = [];
         let nf: [long] = [];
         let nll: [long] = [];
         let ngen: [bool] = [];
-        lines.foreach((e, i) => {
-            mg_splice_line(e, ols[i], i, lo, hi, nl, nf, nll, ngen);
-        });
-        sg_p = nl;
-        sg_pf = nf;
-        sg_pol = nll;
-        sg_gen = ngen;
+        // Top-level blocks are in line order. Nested slots have line -1.
+        // Only build fragments for lines that actually contain a splice.
+        let k = lo;
+        for i in 0..len(lines) {
+            while k < hi && mg_bp[k] < i { k++ }
+            let start = k;
+            while k < hi && mg_bp[k] == i { k++ }
+            if start < k {
+                mg_splice_line(lines[i], ols[i], fid, start, k, nl, nf, nll, ngen);
+            } else {
+                // Match mg_emit: empty fragments contribute no provenance.
+                let empty = lines[i] == "";
+                nl += lines[i];
+                nf += fid;
+                nll += empty ? 0 : ols[i];
+                ngen += empty;
+            }
+        }
+        { ...scan, p: nl, pf: nf, pol: nll, gen: ngen }
     }
 };
 
-// One line of P, with the pieces of the blocks that stand on it. `at` is the
-// line's index in sg_p and the block table is in the order the scanner found
-// the blocks, so the blocks for this line are the run that starts at the first
-// entry at or after `at` -- the run is skipped to, not merely tested for.
-def mg_splice_line(line: str, ol: long, at: long, lo: long, hi: long,
-    nl: [str], nf: [long], nll: [long], ngen: [bool]) -> long {
+// One line of P and the contiguous run of blocks that stand on it.
+def mg_splice_line(line: str, ol: long, fid: long, lo: long, hi: long,
+    nl: [str], nf: [long], nll: [long], ngen: [bool]) -> void {
     let segs: [str] = [];
     let sego: [long] = [];
     let segp: [bool] = [];
     let prev = 0;
-    let k = lo;
-    while (k < hi && mg_bp[k] < at) { k = k + 1; };
-    let any = false;
-    while (k < hi && mg_bp[k] == at) {
-        any = true;
+    for k in lo..hi {
         let o = mg_bpo[k];
         if (o >= prev && o <= len(line)) {
             segs += line[prev:o];
@@ -2209,22 +2207,34 @@ def mg_splice_line(line: str, ol: long, at: long, lo: long, hi: long,
             segp += true;
             prev = o;
         };
-        k = k + 1;
     };
-    if (!any) {
-        segs += line;
-        sego += ol;
-        segp += false;
-    } else {
-        segs += line[prev:];
-        sego += ol;
-        segp += false;
-    };
-    mg_emit(segs, sego, segp, sg_fid, nl, nf, nll, ngen)
+    segs += line[prev:];
+    sego += ol;
+    segp += false;
+    mg_emit(segs, sego, segp, fid, nl, nf, nll, ngen);
 };
 
+// One resolution only. A generator can change imports between rounds, so
+// compare the selected source at the same file id, not just the path. Only
+// block-free files have no generator state to replay. Callers must not append
+// worker imports to shared lines. Only P and its origins are reused here.
+type PlainScans = {long => { src: str, scan: Scan }};
+def resolve_scan(src: str, fid: long, dir: str, plain: PlainScans) -> Scan {
+    if let some(prev) = plain[fid] {
+        if prev.src == src {
+            // Files without a hash took scan_none, bypassing splicing.
+            if !src.contains("#") { return prev.scan }
+            return mg_splice(prev.scan, fid, 0, 0)
+        }
+    }
+    let before = mg_n;
+    let scan = meta_scan(src, fid, dir);
+    if mg_collect && scan.ok && mg_n == before { plain[fid] = { src, scan } }
+    scan
+}
+
 export { run_image, pipe_fds, RunRes, Img, elf_img, meta_begin, mg_pass, mg_pending, mg_reduce_on,
-    mg_nest, mg_set, mg_setup, mg_on, mg_check, mg_report, mg_probe, mg_take_pieces, meta_scan, Scan,
+    mg_nest, mg_set, mg_setup, mg_on, mg_check, mg_report, mg_probe, mg_take_pieces, meta_scan, Scan, resolve_scan, PlainScans,
     scan_none, meta_gtext, mg_generator_files, mg_ghead, mg_glines, mg_gol, mg_gbase, mg_pkgs, mg_roots,
     mg_build, mg_build_unset, mg_build_text, mg_quote, mg_target_os, mg_target_arch, mg_root, MG_NEST,
     MG_ROUND, leading_long, mg_n };

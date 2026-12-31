@@ -169,6 +169,7 @@ AST/type/IR/dispatch references live in
 ycc [OPTIONS] FILE
 ycc run [OPTIONS] FILE [-- ARG...]
 ycc check [OPTIONS] FILE
+ycc test [--filter TEXT] [--progress MODE] [--color=MODE] [--json] [FILE|DIR...]
 ycc fmt [--check] FILE|DIR...
 ycc lsp [--stdio] [--root DIR] [-W] [--std=source]
 ycc upgrade [--check] [--tag=TAG] [--force]
@@ -217,6 +218,22 @@ http = { git = "https://example.com/http.git", rev = "v1" }
 source, the compiler, or an interface it depends on changes. Git dependencies
 are pinned in `y.lock`; `ycc vendor` copies them into `vendor/`.
 `ycc build --target=web` writes a deployable site.
+
+To build for several platforms, toggle choices with Space in `ycc config`,
+or use `ycc config set build.target linux,win` and
+`ycc config set build.arch x64,aarch64`. The equivalent `y.toml` settings are:
+
+```toml
+[build]
+target = ["linux", "win"]
+arch = ["x64", "aarch64"]
+```
+
+`ycc build` writes `build/linux-x64/`, `build/linux-aarch64/` and
+`build/win-x64/`, skipping the unsupported Windows ARM pair. Single-platform
+builds keep their usual paths. Omit `arch` for each target's default.
+`--target` and `--arch` each override just that setting. `ycc check` checks
+all selected pairs; `ycc run` uses the host pair and fails if it's absent.
 
 Run `ycc fmt src` to format Y files recursively in place, `ycc fmt --check src`
 to list differences without writing, or `ycc fmt -` to format stdin to stdout.
@@ -345,6 +362,8 @@ $ make test-all         # both groups
 $ ./ytest list          # the suite names; ./ytest port native runs a subset
 $ make semantic-oracle  # independent native and web semantic checks
 $ make web-release      # the compiler for web pages, built and checked
+$ make compare MATCH=hello # paired cold compile, runtime and code changes
+$ make compare MODE=calibrate MATCH=hello # compare the current compiler to itself
 $ make bench-project    # cold, unchanged, private, interface and entry edits
 ```
 

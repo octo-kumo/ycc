@@ -278,13 +278,21 @@ port-check: cycc ytest ynew
 corpus-diff: ytest $(BASE) $(NEW_DEP)
 	./ytest corpus-diff $(BASE) $(NEW) $(FILES)
 
-## bench       timings of BASE against NEW (ROUNDS pairs, default 5)
+## compare     paired comparison; MODE=quick|full|calibrate|history, MATCH= or FILES=
+## compare-test  statistics and isolated end-to-end comparison checks
+.PHONY: compare compare-test
+compare: ytest $(if $(filter calibrate history,$(MODE)),,$(BASE)) $(NEW_DEP)
+	BENCH_MATCH="$(MATCH)" ./ytest compare $(BASE) $(NEW) $(or $(MODE),quick) $(or $(ROUNDS),6) $(FILES)
+compare-test: ytest ynew
+	./ynew test test/tools
+
+## bench       paired timings, sizes and code inspection (ROUNDS minimum pairs)
 ## bench-ir    exact instruction counts of the compiles
 ## bench-project  meta cold/warm and regular edits: time, peak RSS, size, work reused
 bench: ytest $(BASE) $(NEW_DEP)
-	./ytest bench $(BASE) $(NEW) $(or $(ROUNDS),5)
+	BENCH_MATCH="$(MATCH)" ./ytest bench $(BASE) $(NEW) $(or $(ROUNDS),6)
 bench-ir: ytest $(BASE) $(NEW_DEP)
-	./ytest bench-ir $(BASE) $(NEW)
+	BENCH_MATCH="$(MATCH)" ./ytest bench-ir $(BASE) $(NEW)
 .PHONY: bench-project
 bench-project: ytest $(NEW_DEP)
 	./ytest bench-project $(NEW) $(or $(ROUNDS),5)

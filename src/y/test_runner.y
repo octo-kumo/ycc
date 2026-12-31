@@ -65,6 +65,7 @@ def tr_usage() -> void {
     print("  --coverage        report executable project coverage\n");
     print("  --json            print one machine-readable JSON report\n");
     print("  --progress MODE   terminal display: summary (default), rolling or simple (output.test_progress)\n");
+    print("  --color=MODE      auto, always or never (respects NO_COLOR)\n");
     print("  --timeout N       per-worker timeout in seconds (default " + TR_DEFAULT_TIMEOUT as str + ")\n")
 };
 
@@ -482,56 +483,67 @@ def tr_ok(files: [TRFile], errors: [TRError], c: TRCounts) -> bool {
 };
 
 def tr_terminal(files: [TRFile], errors: [TRError], c: TRCounts, duration_ms: long,
-        cov_text: str) -> void {
+        cov_text: str, p: Progress, ok: bool) -> void {
+    let indent = p.pretty ? "      " : "  ";
+    let error = progress.paint(p.error_color, "ERROR", "ERROR") + " ";
     for e in errors {
-        eprintln("ERROR " + e.file);
-        tr_print_indented(e.message, "  ");
+        eprintln(error + e.file);
+        tr_print_indented(e.message, indent);
     };
     for f in files {
         let had_failure = false;
         if f.error != "" {
-            eprintln("ERROR " + f.file);
-            tr_print_indented(f.error, "  ");
-            if trim(f.err) != "" { tr_print_indented(tr_clip(f.err, TR_OUTPUT_LIMIT), "  "); };
-            if trim(f.out) != "" { tr_print_indented(tr_clip(f.out, TR_OUTPUT_LIMIT), "  "); };
+            eprintln(error + f.file);
+            tr_print_indented(f.error, indent);
+            if trim(f.err) != "" { tr_print_indented(tr_clip(f.err, TR_OUTPUT_LIMIT), indent); };
+            if trim(f.out) != "" { tr_print_indented(tr_clip(f.out, TR_OUTPUT_LIMIT), indent); };
         };
         for sc in f.scopes {
             if sc.status == "fail" {
                 had_failure = true;
-                println("FAIL  " + sc.id);
-                if len(sc.failures) == 0 { println("  test failed"); }
+                println(progress.paint(p.color, "FAIL", "FAIL"), "  ", sc.id);
+                if len(sc.failures) == 0 { println(indent, "test failed"); }
                 else {
-                    for msg in sc.failures { tr_print_indented(tr_clip(msg, TR_OUTPUT_LIMIT), "  "); };
+                    for msg in sc.failures { tr_print_indented(tr_clip(msg, TR_OUTPUT_LIMIT), indent); };
                 };
-            } else if sc.status == "skip" && !sc.group {
-                println("SKIP  " + sc.id);
-                if sc.reason != "" { tr_print_indented(tr_clip(sc.reason, TR_OUTPUT_LIMIT), "  "); };
-            } else if sc.status == "blocked" && !sc.group {
-                had_failure = true;
-                println("BLOCK " + sc.id);
-                if sc.reason != "" { tr_print_indented(tr_clip(sc.reason, TR_OUTPUT_LIMIT), "  "); };
+            } else if !sc.group && (sc.status == "skip" || sc.status == "blocked") {
+                let blocked = sc.status == "blocked";
+                if blocked { had_failure = true; }
+                let label = blocked ? "BLOCK" : "SKIP";
+                println(progress.paint(p.color, label, label), blocked ? " " : "  ", sc.id);
+                if sc.reason != "" { tr_print_indented(tr_clip(sc.reason, TR_OUTPUT_LIMIT), indent); };
             };
         };
         if f.error == "" && had_failure {
             if trim(f.out) != "" {
-                println("  output:");
-                tr_print_indented(tr_clip(f.out, TR_OUTPUT_LIMIT), "    ");
+                println(indent, progress.paint(p.color, "dim", "output:"));
+                tr_print_indented(tr_clip(f.out, TR_OUTPUT_LIMIT), indent + "  ");
             };
             if trim(f.err) != "" {
-                println("  stderr:");
-                tr_print_indented(tr_clip(f.err, TR_OUTPUT_LIMIT), "    ");
+                println(indent, progress.paint(p.color, "dim", "stderr:"));
+                tr_print_indented(tr_clip(f.err, TR_OUTPUT_LIMIT), indent + "  ");
             };
         };
     };
     let parts: [str] = [];
-    parts += tr_count(c.active, "file", "files");
-    parts += c.passed as str + " passed";
-    parts += c.failed as str + " failed";
-    parts += c.skipped as str + " skipped";
-    if c.blocked > 0 { parts += c.blocked as str + " blocked"; };
-    parts += tr_count(c.assertions, "assertion", "assertions");
-    parts += duration_ms as str + " ms";
-    println(join(parts, " · "));
+    let active = tr_count(c.active, "file", "files");
+    let checks = tr_count(c.assertions, "assertion", "assertions");
+    let elapsed = duration_ms as str + " ms";
+    if !p.pretty { parts += active }
+    parts += progress.paint(p.color && c.passed > 0, "PASS", c.passed as str + " passed");
+    if c.failed || !p.pretty { parts += progress.paint(p.color, "FAIL", c.failed as str + " failed") }
+    if c.skipped || !p.pretty { parts += progress.paint(p.color, "SKIP", c.skipped as str + " skipped") }
+    if c.blocked { parts += progress.paint(p.color, "BLOCK", c.blocked as str + " blocked") }
+    if p.pretty {
+        if !ok || c.skipped { println() }
+        let label = ok ? "PASS" : "FAIL";
+        println(progress.paint(p.color, label, label), "  ", join(parts, " · "));
+        println(indent, progress.paint(p.color, "dim", join([active, checks, elapsed], " · ")));
+    } else {
+        parts += checks;
+        parts += elapsed;
+        println(join(parts, " · "));
+    }
     if cov_text != "" {
         if !cov_text.ends_with("\n") { println(cov_text); } else { print(cov_text); };
     };
@@ -622,6 +634,7 @@ def test_run(args: [str], compiler: str) -> void {
     let json_flag = false;
     let list_flag = false;
     let mode = "";
+    let colors = "";
     let timeout = TR_DEFAULT_TIMEOUT;
     let want_help = false;
     let arg_error = "";
@@ -640,6 +653,9 @@ def test_run(args: [str], compiler: str) -> void {
             list_flag = true;
         } else if a == "--coverage" {
             cov_flag = true;
+        } else if a.starts_with("--color=") {
+            colors = a[8:];
+            if !(colors in ["auto", "always", "never"]) { arg_error = "--color wants auto, always or never"; }
         } else if a == "--progress" || a.starts_with("--progress=") {
             if a != "--progress" { mode = a[11:]; }
             else if i < len(args) { mode = args[i]; i++; }
@@ -771,7 +787,7 @@ def test_run(args: [str], compiler: str) -> void {
         exit(1);
     };
 
-    let p = progress.new_progress(mode, json_flag);
+    let p = progress.new_progress(mode, json_flag, colors);
     let scratch = tr_make_scratch();
     if scratch == "" {
         eprintln("ycc test: cannot create a temporary directory");
@@ -838,7 +854,7 @@ def test_run(args: [str], compiler: str) -> void {
     if json_flag {
         tr_json(files, errors, c, duration_ms, ok, cov_json);
     } else {
-        tr_terminal(files, errors, c, duration_ms, cov_text);
+        tr_terminal(files, errors, c, duration_ms, cov_text, p, ok);
     };
     if !ok { exit(1); };
 };

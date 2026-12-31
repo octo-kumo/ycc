@@ -113,6 +113,7 @@ type Cmd = {
     stdin: str,     // a file to read; "" is /dev/null
     input: str,     // ... or this text, when stdin is ""
     timeout: long,  // seconds; 0 is none
+    alarm: long,    // child SIGALRM in seconds for blocking benchmark waits
     mem_kb: long,   // RLIMIT_AS soft limit; 0 leaves the inherited one
     env: [str],     // "K=V" overrides
     merge: bool,    // stderr into stdout (2>&1)
@@ -135,7 +136,7 @@ let COMPILERS: [str] = [];
 
 def raw_cmd(argv: [str]) -> Cmd {
     { argv: argv, cwd: "", stdin: "", input: "", timeout: 60 * SCALE, mem_kb: MEM_KB,
-      env: [], merge: false, out: "", nofile: 0, tty: false, fixed: false }
+      env: [], merge: false, out: "", nofile: 0, tty: false, fixed: false, alarm: 0 }
 };
 
 def cmd(argv: [str]) -> Cmd {
@@ -174,7 +175,7 @@ def ch_die(msg: str) -> void {
 
 /** A started command: its pid, files, and once reaped its exit code. */
 type Proc = { pid: long, t0: long, t1: long, deadline: long, outp: str, errp: str, inp: str, keep_out: bool,
-              done: bool, code: long, timed_out: bool };
+              done: bool, code: long, timed_out: bool, cpu_us: long };
 
 /** Start `c` and return at once; `wait` or `kill` it later. */
 def start(c: Cmd) -> Proc {
@@ -227,6 +228,7 @@ def start(c: Cmd) -> Proc {
         // background job of the terminal and stop on its first read
         if (!c.tty) { syscall(109, 0, 0); };
         if (c.fixed) { syscall(135, 262144); };
+        if c.alarm > 0 { syscall(37, c.alarm) }
         if (c.mem_kb > 0) { syscall(160, 9, &rl[0]); };
         if (c.nofile > 0) { syscall(160, 7, &nf[0]); };
         if (!c.tty) {
@@ -240,18 +242,23 @@ def start(c: Cmd) -> Proc {
     };
     let deadline = if (c.timeout > 0) { t0 + c.timeout * 1000000 } else { 0 };
     { pid: pid, t0: tf, t1: tf, deadline: deadline, outp: outp, errp: errp, inp: if (inp != c.stdin && inp != "/dev/null") { inp } else { "" },
-      keep_out: c.out != "", done: pid < 0, code: if (pid < 0) { -1 } else { 0 }, timed_out: false }
+      keep_out: c.out != "", done: pid < 0, code: if (pid < 0) { -1 } else { 0 }, timed_out: false, cpu_us: 0 }
 };
 
 // Reap p if it has ended (`block`: wait for it); true once it has.
 def reap(p: Proc, block: bool) -> bool {
     if (p.done) { return true; };
     let st: [long; 1] = [0; 1];
-    let r = syscall(61, p.pid, &st[0], if (block) { 0 } else { 1 }, 0);
+    // Linux wait4: collect user+system CPU from the same
+    // child as the wall time. No sampler, polling overhead or extra binary.
+    let usage: [long; 18] = [0; 18];
+    let r = -4;
+    while r == -4 { r = syscall(61, p.pid, &st[0], block ? 0 : 1, &usage[0]) }
     if (r == 0) { return false; };
     let s = st[0] & 65535;
     p.code = if (r < 0) { -1 } else if ((s & 127) == 0) { (s >> 8) & 255 } else { 128 + (s & 127) };
     p.t1 = clock_us();
+    p.cpu_us = (usage[0] + usage[2]) * 1000000 + usage[1] + usage[3];
     p.done = true;
     true
 };

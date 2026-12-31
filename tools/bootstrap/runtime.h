@@ -539,18 +539,61 @@ static Yv *cg_environ(void) {
     return all;
 }
 
-/* The bootstrap compiler uses only the inherited-stdio shell command. */
-static Yv *cg_run_shell(Yv *command) {
+#ifdef _WIN32
+/* _spawnv joins words with spaces. Quote each for the child's CRT parser. */
+static char *cg_spawn_word(const char *s) {
+    char *word = malloc(2 * strlen(s) + 3), *p = word;
+    if (!word) return NULL;
+    *p++ = '"';
+    while (*s) {
+        const char *start = s;
+        while (*s == '\\') ++s;
+        size_t n = (size_t)(s - start);
+        if (!*s || *s == '"') n *= 2;
+        while (n--) *p++ = '\\';
+        if (*s == '"') *p++ = '\\';
+        if (*s) *p++ = *s++;
+    }
+    *p++ = '"';
+    *p = 0;
+    return word;
+}
+#endif
+
+/* Inherited stdio. Only process.shell is a script; never interpret compiler
+ * arguments (paths, defines, etc.) as shell source. */
+static Yv *cg_run_process(Yv *command) {
     ylong code = -1, sig = 0;
     const char *op = "spawn";
+    int shell = yv_tag(command) == Y_STR;
+    Yv *program = shell ? command : cg_field(command,"program");
+    Yv *args = shell ? NULL : cg_field(command,"args");
+    size_t count = shell ? 0 : args->u.a.len + 1;
+    char **words = NULL;
+    if (!shell) {
+        words = calloc(count + 1, sizeof(*words));
+        if (!words) goto failed;
+        for (size_t i = 0; i < count; ++i) {
+            Yv *word = i ? ya_get(args, (ylong)i - 1) : program;
+            if (memchr(word->u.s.p, 0, word->u.s.n)) { errno = EINVAL; goto failed; }
 #ifdef _WIN32
-    code = (ylong)_spawnlp(_P_WAIT,"cmd.exe","cmd.exe","/d","/s","/c",command->u.s.p,NULL);
+            words[i] = cg_spawn_word(word->u.s.p);
+            if (!words[i]) goto failed;
+#else
+            words[i] = word->u.s.p;
+#endif
+        }
+    }
+#ifdef _WIN32
+    code = shell ? (ylong)_spawnlp(_P_WAIT,"cmd.exe","cmd.exe","/d","/s","/c",program->u.s.p,NULL)
+                 : (ylong)_spawnvp(_P_WAIT,program->u.s.p,(const char *const *)words);
     if (code < 0) goto failed;
 #else
     pid_t pid = fork();
     if (pid < 0) goto failed;
     if (pid == 0) {
-        execl("/bin/sh", "/bin/sh", "-c", command->u.s.p, (char *)NULL);
+        if (shell) execl("/bin/sh", "/bin/sh", "-c", program->u.s.p, (char *)NULL);
+        else execvp(program->u.s.p, words);
         _exit(127);
     }
     int status;
@@ -561,9 +604,16 @@ static Yv *cg_run_shell(Yv *command) {
     if (WIFEXITED(status)) code = WEXITSTATUS(status);
     if (WIFSIGNALED(status)) sig = WTERMSIG(status);
 #endif
-    return yr(1,"value",yr(2,"code",yv_long(code),"signal",yv_long(sig)));
+    Yv *result = yr(1,"value",yr(2,"code",yv_long(code),"signal",yv_long(sig)));
+    goto done;
 failed:
-    return yr(1,"error",yr(2,"operation",ys_cstr(op),"code",yv_long(-errno)));
+    result = yr(1,"error",yr(2,"operation",ys_cstr(op),"code",yv_long(-errno)));
+done:
+#ifdef _WIN32
+    if (words) for (size_t i = 0; i < count; ++i) free(words[i]);
+#endif
+    free(words);
+    return result;
 }
 typedef struct CgBuffer { Yv *array; unsigned char *data; size_t n, stride; struct CgBuffer *next; } CgBuffer;
 static CgBuffer *cg_buffers;

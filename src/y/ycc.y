@@ -147,7 +147,7 @@ def usage() -> void {
     print("       ycc init [-i] [DIR]   create a hello world project\n");
     print("       ycc config [-u|-p] [list|get KEY|set KEY VALUE|reset KEY]\n");
     print("       ycc run [OPTIONS] [FILE] [-- ARG...]\n");
-    print("       ycc test [--list] [--filter TEXT] [--coverage] [--json] [--progress MODE] [FILE|DIR...]\n");
+    print("       ycc test [--list] [--filter TEXT] [--coverage] [--json] [--progress MODE] [--color=MODE] [FILE|DIR...]\n");
     print("       ycc build [OPTIONS] [DIR]\n");
     print("       ycc vendor [DIR]\n");
     print("       ycc clean [DIR]     clear project build caches\n");
@@ -233,6 +233,7 @@ def parse_seed(v: str) -> long {
 };
 
 type CliArgs = { out: str, files: [str], asm_only: bool, timing: bool, debug: bool, nowarn: bool, wlevel: long, std_src: bool, std_pack: str, run: bool, dump: bool, dump_stage: str, prog: [str], fix: bool, pack: bool, pack_method: str, one: str, defines: [Define], emit: str };
+type BuildPair = { target: str, arch: str };
 
 // One parser for compile, run and build. Value options accept =VALUE or VALUE.
 def cli_value_option(a: str) -> bool {
@@ -293,6 +294,12 @@ let cli_diagnostics = "";
 let cli_color = "";
 let cli_terminal = false;
 let project_check = false;
+// A build with several target/arch pairs runs each pair in its own compiler
+// process and places its outputs under build/<target>-<arch>/. `matrix_build`
+// reaches those children (and their package workers) as --matrix; the parent
+// keeps the chosen pairs in `matrix_pairs`.
+let matrix_build = false;
+let matrix_pairs: [BuildPair] = [];
 
 def presentation_flag(a: str) -> bool {
     if a == "--quiet" { cli_quiet = true }
@@ -346,6 +353,37 @@ def manifest_gc(mode: str) -> void {
     };
 };
 
+// A build axis is normalized by pkg.y as comma-separated choices. The driver
+// expands the target x arch product, resolving "host" and "auto" per target.
+def build_pair_arch(target: str, arch: str) -> str {
+    if (arch != "auto") { return arch; };
+    if (target == "web") { return "wasm32"; };
+    if (target == "macos") { return "aarch64"; };
+    if (target == "win" || target == "kernel") { return "x64"; };
+    hostos.arch()
+};
+
+def build_pair_list(target_spec: str, arch_spec: str) -> [BuildPair] {
+    let out: [BuildPair] = [];
+    let arches = split(arch_spec, ",");
+    for t in split(target_spec, ",") {
+        let rt = t == "host" ? hostos.name() : t;
+        for a in arches {
+            if pkg.pk_build_compatible(rt, a) {
+                let ra = build_pair_arch(rt, a);
+                let seen = false;
+                for e in out {
+                    if (e.target == rt && e.arch == ra) { seen = true; };
+                };
+                if (!seen) { out += { target: rt, arch: ra }; };
+            } else if !cli_quiet && !diagnostic_json {
+                eprint("ycc: skipping incompatible build target " + t + " and architecture " + a + "\n");
+            };
+        };
+    };
+    out
+};
+
 def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
     let selected_goal = "";
     let one = "";
@@ -371,6 +409,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
     let arch_set = false;
     let warning_set = false;
     let i = 1;  // skip argv[0]
+
     let n = len(argv);
     while (i < n) {
         let a = argv[i];
@@ -556,6 +595,8 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             };
             parse_arch(ar);
             arch_set = true;
+        } else if ((project || project_check) && a == "--matrix") {
+            matrix_build = true;
         } else if (a == "--web-forms") {
             web_forms_flag = true;
         } else if (a[0:6] == "--web=") {
@@ -649,10 +690,32 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
     if (project || ((project_check || run) && len(files) <= 1 && fs.is_dir(dir))) &&
         fs.is_file(pkg.pk_join(dir, "y.toml")) {
         let defaults = pkg.pk_manifest(dir).build;
-        let target = defaults["target"] ?? "host";
-        if !target_set && target != "host" { parse_target(target) }
-        let arch = defaults["arch"] ?? "auto";
-        if !target_set && !arch_set && arch != "auto" { parse_arch(arch); arch_set = true }
+        let target = target_set ? res_target : (defaults["target"] ?? "host");
+        // Matrix children and package workers already have a resolved pair.
+        // Web has no --arch flag; never expand its manifest axes again.
+        let arch = if arch_set { res_arch }
+            else if (matrix_build || one != "") && target_set { "auto" }
+            else { defaults["arch"] ?? "auto" };
+        if target.contains(",") || arch.contains(",") {
+            let pairs = build_pair_list(target, arch);
+            if !len(pairs) { eprintln("error: no compatible target and architecture combinations"); exit(1) }
+            let p = pairs[0];
+            if len(pairs) > 1 && run {
+                for candidate in pairs {
+                    if candidate.target == hostos.os_name() && candidate.arch == hostos.arch() { p = candidate; break }
+                }
+                if p.target != hostos.os_name() || p.arch != hostos.arch() {
+                    eprintln("ycc: project run requires a host executable"); exit(1)
+                }
+                matrix_build = true;
+            } else if len(pairs) > 1 { matrix_pairs = pairs }
+            parse_target(p.target);
+            res_arch = p.arch;
+            arch_set = p.target != "web";
+        } else {
+            if !target_set && target != "host" { parse_target(target) }
+            if !arch_set && arch != "auto" { parse_arch(arch); arch_set = true }
+        }
         if selected_goal == "" { pick_optimize(defaults["optimize"] ?? "speed", "") }
         if !project_check && (defaults["debug"] ?? "") == "true" { debug = true }
         if !warning_set {
@@ -664,14 +727,7 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
     asm_only = emit == "asm";
     dump = emit == "source";
     if (fix) { nowarn = false; if (wlevel < 2) { wlevel = 2; }; };
-    // The default arch follows the target: linux is the host's arch, win and
-    // kernel are x64, web is wasm32. An explicit --arch must fit the target.
-    if (!arch_set) {
-        if (res_target == "web") { res_arch = "wasm32"; }
-        else if (target_is_macos()) { res_arch = "aarch64"; }
-        else if (res_target == "win" || res_target == "kernel") { res_arch = "x64"; }
-        else { res_arch = hostos.arch(); };
-    };
+    if !arch_set { res_arch = build_pair_arch(res_target, "auto") }
     if (res_target == "web") {
         if (arch_set) { eprint("ycc: --target=web is wasm32 (--arch does not apply)\n"); exit(1); };
     } else if (target_is_macos()) {
@@ -1505,6 +1561,30 @@ def self_exe() -> str {
     hostos.exe_path()
 };
 
+// Isolate compiler state per platform. Existing CLI overrides agree with
+// every expanded pair, so forward all arguments (including option values).
+def matrix_run_pairs(cmdline: [str]) -> void {
+    let exe = self_exe();
+    if (len(exe) == 0) {
+        eprint("ycc: cannot locate the compiler executable for a build matrix\n");
+        exit(1);
+    };
+    for p in matrix_pairs {
+        let flags = [cmdline[1], "--matrix", "--target=" + p.target];
+        if p.target != "web" { flags += "--arch=" + p.arch }
+        match process.command(exe, flags + cmdline[2:]).run() {
+            { value: st } => {
+                if (st.signal > 0) { exit(128 + st.signal); };
+                if (st.code != 0) { exit(if st.code < 0 { 1 } else { st.code }); };
+            },
+            { error: _ } => {
+                eprint("ycc: cannot start a child compiler for " + p.target + "/" + p.arch + "\n");
+                exit(1);
+            }
+        };
+    };
+};
+
 // The flags a child needs to compile its package exactly as this run would.
 def build_child_flags(debug: bool, nowarn: bool, wlevel: long, defines: [Define]) -> str {
     let out = " --optimize=" + optim.goal();
@@ -1518,6 +1598,7 @@ def build_child_flags(debug: bool, nowarn: bool, wlevel: long, defines: [Define]
     if (package_offline) { out += " --offline"; };
     if (!allow_raw_flag) { out += " --no-raw"; }
     else if (!allow_meta_flag) { out += " --no-meta"; };
+    if (matrix_build) { out += " --matrix"; };
     out += " --target=" + res_target;
     if res_target == "linux" { out += " --arch=" + res_arch }
     if cli_diagnostics != "" { out += " --diagnostics=" + cli_diagnostics }
@@ -1552,10 +1633,12 @@ def pkg_index(pkgs: [PkNode], name: str) -> long {
 
 // Where a project's build output goes: DIR/build for Linux x64, and a
 // target/arch directory for every other build, whose package objects are not
-// the Linux x64 ones.
+// the Linux x64 ones.  A multi-pair build keeps every pair under
+// DIR/build/<target>-<arch>/, including the Linux x64 pair.
 def build_dir(dir: str) -> str {
     let b = pkg.pk_join(dir, "build");
-    if (res_target != "linux") { b + "/" + res_target }
+    if (matrix_build) { b + "/" + res_target + "-" + res_arch }
+    else if (res_target != "linux") { b + "/" + res_target }
     else if (target_is_aarch64()) { b + "/linux-aarch64" }
     else { b }
 };
@@ -2773,8 +2856,16 @@ def main(cmdline: [str]) -> long {
         // a meta block's generator links the std units too (meta_compile_gen)
         if (!ba.std_src) { nativelib.set_meta_pack(self_pack()); };
         if (cmdline[1] == "build" && len(ba.one) == 0) {
+            if (len(matrix_pairs) > 1) {
+                matrix_run_pairs(cmdline);
+                exit(0);
+            };
             build_project(ba.dir, ba.debug, ba.nowarn, ba.wlevel, ba.std_src, ba.defines, false, []);
         } else if (cmdline[1] == "build") {
+            if (len(matrix_pairs) > 1) {
+                eprint("error: --one needs a single target and architecture in [build]\n");
+                exit(1);
+            };
             build_one(ba.dir, ba.one, ba.debug, ba.nowarn, ba.wlevel, ba.std_src, ba.defines);
         } else {
             pkg.pk_vendor(ba.dir, package_locked, package_offline);
@@ -2797,6 +2888,10 @@ def main(cmdline: [str]) -> long {
         }
         if check_only { use_cache = false }
         if !args.std_src { nativelib.set_meta_pack(self_pack()) }
+        if (len(matrix_pairs) > 1) {
+            matrix_run_pairs(cmdline);
+            return 0
+        };
         build_project(dir, args.debug, args.nowarn, args.wlevel, args.std_src, args.defines, args.run, args.prog);
         return 0
     }

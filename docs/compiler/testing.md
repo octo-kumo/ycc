@@ -11,7 +11,7 @@ Choose a terminal display with `ycc test --progress=rolling`, or save it with
 `ycc config set output.test_progress rolling` (also in **Output → Test progress**).
 The command-line option overrides the saved preference.
 
-- `summary` (default) prints only the existing final report.
+- `summary` (default) prints only the final report.
 - `rolling` leaves completed cases in scrollback, keeps recent failures above
   the running scope, and previews up to three upcoming cases with live counts.
 - `simple` updates a single spinner and completed/total case count.
@@ -19,6 +19,13 @@ The command-line option overrides the saved preference.
 All modes finish with the same report. Redirected output, `--list` and `--json`
 never include live progress. Counts exclude grouping scopes. Updates happen
 between files and, on Linux with `pidfd_open`, within each worker.
+
+Terminal reports align failure details beneath the case name and show the
+outcome counts above the file, assertion and time totals. Status labels stay
+readable without color. Use `--color=auto`, `--color=never` or `--color=always`
+to override `diagnostics.color` for a run. A nonempty `NO_COLOR` disables
+color even with `always`. Redirects keep the plain one-line summary unless
+explicitly forced; JSON and case listings never receive terminal styling.
 
 ## One scope model
 

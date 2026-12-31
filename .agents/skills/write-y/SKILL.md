@@ -22,6 +22,8 @@ For a project: `ycc init hello`, enter `hello`, then `ycc check`, `ycc fmt`, `yc
 
 Top-level statements run in order, no main required. Try `ycc run words.y -- one two one` → `one 2` then `two 1`.
 Use `--build-plan` to inspect cache hits and per-function reuse after edits. `--no-cache` builds from scratch without updating the cache (see [Projects and systems](references/systems.md)).
+Set several [build targets and architectures](references/systems.md) with `ycc config` or arrays in `y.toml`. [Test reports](references/io.md) use terminal colors; use `ycc test --json` for automation.
+In a compiler checkout, `make compare MATCH=hello` measures a cold compile and generated program separately. See [Projects and systems](references/systems.md) for comparison modes.
 
 ```y
 let counts: {str => long} = {};

@@ -461,11 +461,14 @@ def gen_at(g: [bool], i: long) -> bool {
     if (i < len(g)) { g[i] } else { false }
 }
 
-def meta_meta_scan(src: str, base_dir: str, fid: long) -> Scan {
+def meta_meta_scan(src: str, base_dir: str, fid: long, plain: PlainScans) -> Scan {
     if (!meta.mg_on) {
         meta.scan_none(src, fid)
-    } else {
+    } else if test_scopes.worker_events != "" {
+        // resolve_into appends a runtime import to the worker's own lines.
         meta.meta_scan(src, fid, base_dir)
+    } else {
+        meta.resolve_scan(src, fid, base_dir, plain)
     }
 };
 

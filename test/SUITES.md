@@ -10,6 +10,62 @@ both sides. `./ytest list` lists current suites.
 `web-browser` runs separately. See [PORTING.md](../PORTING.md) for clean builds
 and the release gate.
 
+## Comparing compilers on Linux x86-64
+
+`make compare` (also `make bench`) compares `BASE=refs/ycc.ref` with
+`NEW=./ynew`. `MATCH=arrays` selects benchmark names by substring;
+`FILES="bench/y/hello.y"` selects explicit runnable sources. Only use trusted
+inputs: these commands compile and execute them. `BENCH_SELF=0` omits the
+compiler workload. `make compare-test` checks the statistics and CLI.
+
+* **Quick** (default): cold standalone builds, runtime, CPU, binary size and
+  code inspection. Cold means no compiler image cache, not a cold OS page
+  cache. Older references without `--no-cache` get an unusable cache root.
+  Self-compilation uses `--gc=never`, other workloads `--gc=auto`.
+* **Calibrate**: `make compare MODE=calibrate MATCH=hello` compares NEW with
+  itself. Apparent wins or regressions here measure noise, not improvements.
+* **Full**: `make compare MODE=full BASE=./ynew MATCH=hello` also compares
+  the selected corpus, checks a warm image hit against the cold executable,
+  measures peak RSS with GNU time and counts instructions with Valgrind
+  (Cachegrind and Callgrind). Without a filter it runs the whole corpus and
+  isolated cold/unchanged/edit sequences, validating project build plans and
+  outputs. Pre-cache compilers cannot provide warm or project measurements;
+  use quick mode or choose a compatible `BASE`. Missing required measurements
+  return nonzero, as do unexpected behavior changes. Performance differences
+  alone are not correctness failures.
+* **History**: `make compare MODE=history MATCH=hello` lists complete runs
+  with compiler and source hashes. Compare like inputs and environments.
+  Source hashes cover the entry file, not imported files.
+
+Each wall-time row has two discarded pilot pairs, then an even sample count
+(minimum `ROUNDS`, 6 by default and at least 6; maximum requested 200).
+Pilot cost and jitter set the extra sampling budget. Each two-pair block
+randomly starts AB or BA and reverses order for the next pair. `BENCH_SEED`
+sets the random seed. Project comparisons pair whole edit sequences, without
+pilots. Times include process startup; use longer workloads for small effects.
+The two columns show medians. The delta is the median of paired `(new-base)/base`
+changes. Positive means more. The nonparametric 95% interval uses a two-sided
+sign test, assuming independent pairs. It is per row, not corrected for multiple
+comparisons. Repeat interesting findings on an idle machine. CPU, memory, pass
+and size observations do not receive statistical verdicts.
+
+`_check/compare/<run>/` stores the manifest, inputs, raw pairs (first side
+0 = base), metrics and completion status. `fn:` rows compare function bytes
+in `-g` ELFs; relocation changes can also cause differences. `asm_` rows count
+static assembly patterns, not executed operations or eliminated checks.
+`pass:` rows are single diagnostic `--time` observations. Full runs additionally
+probe `memstat` in separate copies of `bench/y` programs; last-GC live bytes
+are zero before the first collection. The original binaries are timed without
+instrumentation. Timing compares stdout and stderr and checks adjacent `.expected`
+and `.stdin` when present. Only numeric stopwatch fields in `fmath` and `tmath`
+are normalized; their computed results still have to agree.
+
+`make corpus-diff` reports diagnostic, code and behavioral differences. Matching
+output is evidence for one input only. Network peers require the net suite;
+changed self images get a smoke compile, not a substitute for the bootstrap.
+`make check` also requires the fast suites, bootstrap parity and instruction
+profiles, and fails on unexpected corpus changes or incomplete comparisons.
+
 ## Focused checks
 
 `make dev SUITES=ycc-units` runs `src/y/test/*.y` in parallel with

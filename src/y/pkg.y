@@ -579,6 +579,34 @@ def pk_build_choices(key: str) -> [str] {
     []
 }
 
+// "auto" follows the target, including wasm32 for web. Resolve "host"
+// against the running compiler in the driver, not while reading a manifest.
+def pk_build_compatible(target: str, arch: str) -> bool {
+    if arch == "auto" { return true }
+    if target == "web" { return false }
+    if target == "macos" { return arch == "aarch64" }
+    if target == "win" || target == "kernel" { return arch == "x64" }
+    true
+}
+
+// Keep the existing string-valued defaults map. Platform choices are closed
+// vocabularies without commas; the order in the manifest is the build order.
+def pk_build_value(e: PkEnt, at: str) -> str {
+    let choices = pk_build_choices(e.key);
+    if !len(choices) { pk_die(at + "unknown key '" + e.key + "' in [build]") }
+    let values = if e.k == K.a && (e.key == "target" || e.key == "arch") {
+        e.items
+    } else { [pk_want_str(e, at)] };
+    if !len(values) { pk_die(at + e.key + " must not be empty") }
+    let seen: [str] = [];
+    for v in values {
+        if !(v in choices) { pk_die(at + e.key + " must be one of: " + join(choices, ", ")) }
+        if v in seen { pk_die(at + "duplicate " + e.key + " '" + v + "'") }
+        seen += v;
+    }
+    join(seen, ",")
+}
+
 def pk_manifest_text(text: str, file: str, check_dir: str = "") -> PkMan {
     let ents = pk_toml(text, file);
     let bins: [PkBin] = [];
@@ -605,11 +633,7 @@ def pk_manifest_text(text: str, file: str, check_dir: str = "") -> PkMan {
         } else if (tab == "package") {
             pk_man_package(m, e, at);
         } else if tab == "build" {
-            let choices = pk_build_choices(e.key);
-            if !len(choices) { pk_die(at + "unknown key '" + e.key + "' in [build]") }
-            let v = pk_want_str(e, at);
-            if !(v in choices) { pk_die(at + e.key + " must be one of: " + join(choices, ", ")) }
-            m.build[e.key] = v;
+            m.build[e.key] = pk_build_value(e, at);
         } else if (tab == "bin") {
             let bn = e.key;
             if (bn == "obj" || bn == "git") {
@@ -633,13 +657,18 @@ def pk_manifest_text(text: str, file: str, check_dir: str = "") -> PkMan {
     if (len(m.name) == 0) { pk_die(file + ": [package] has no name"); }
     let target = m.build["target"] ?? "linux";
     let arch = m.build["arch"] ?? "auto";
-    if arch != "auto" && (target == "web" || (target == "macos" && arch != "aarch64") ||
-        (target in ["kernel", "win"] && arch != "x64")) {
-        pk_die(file + ": incompatible build target " + target + " and architecture " + arch)
+    let compatible = false;
+    let arches = split(arch, ",");
+    for t in split(target, ",") {
+        for a in arches {
+            if !pk_build_compatible(t, a) { continue }
+            compatible = true;
+            if t == "macos" && (m.build["debug"] ?? "") == "true" {
+                pk_die(file + ": debug is unavailable for macos")
+            }
+        }
     }
-    if target == "macos" && (m.build["debug"] ?? "") == "true" {
-        pk_die(file + ": debug is unavailable for macos")
-    }
+    if !compatible { pk_die(file + ": incompatible build target " + target + " and architecture " + arch) }
     m
 };
 
@@ -1180,6 +1209,6 @@ def pk_self_id() -> str {
 };
 
 export { pk_manifest, pk_roots, pk_load, pk_vendor, pk_publish, pk_join, pk_dir_of, pk_clean, pk_mkdir, pk_has, pk_hash_new, pk_mix,
-    pk_manifest_text, pk_build_choices, pk_toml, pk_tq, pk_uncomment, pk_is_ident, pk_is_key, pk_is_kw, pk_want_str, PkEnt,
+    pk_manifest_text, pk_build_choices, pk_build_compatible, pk_toml, pk_tq, pk_uncomment, pk_is_ident, pk_is_key, pk_is_kw, pk_want_str, PkEnt,
     pk_hash_str, pk_hash_text, pk_self_id, pk_web_keys, pk_web_size, pk_web_items, pk_web_problem,
     pk_web_get, pk_web_set, pk_web_merge, PkNode, PkHash };

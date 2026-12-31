@@ -131,23 +131,23 @@ def set_allow_meta(on: bool) -> void { allow_meta = on; };
 
 def meta_prepare(src: str, base_dir: str, depth: long, root: str, self_path: str) -> SrcLines {
     if (!meta.mg_on) {
-        return native_resolve_seen(src, base_dir, depth, [], [], 0, self_path, self_path);
+        return native_resolve_seen(src, base_dir, depth, self_path, {});
     };
-    // step 1: find the blocks. The result is thrown away; only the scanner's
-    // accumulators survive.
-    let first = native_resolve_seen(src, base_dir, depth, [], [], 0, self_path, self_path);
+    // Step 1: collect blocks and retain scans of ordinary modules for later rounds.
+    let plain: PlainScans = {};
+    let first = native_resolve_seen(src, base_dir, depth, self_path, plain);
     if (meta.mg_n == 0) {
         // no blocks: the collecting pass's own result is the real one, and it
         // is byte for byte what the pass-off path returns
         first
     } else {
         if (!allow_meta) { meta.mg_report("meta blocks are disabled by --no-meta"); };
-        meta_resolve(src, base_dir, depth, root, first, self_path)
+        meta_resolve(src, base_dir, depth, root, first, self_path, plain)
     }
 };
 
 def meta_resolve(src: str, base_dir: str, depth: long,
-    root: str, first: SrcLines, self_path: str) -> SrcLines {
+    root: str, first: SrcLines, self_path: str, plain: PlainScans) -> SrcLines {
     if (meta.mg_nest > 0) {
         // A round in which a block cannot produce its text leaves a stand-in
         // where its call goes, so a statement naming something that block was
@@ -156,7 +156,7 @@ def meta_resolve(src: str, base_dir: str, depth: long,
         meta.mg_reduce_on();
     };
     meta.mg_pass();
-    native_resolve_seen(src, base_dir, depth, [], [], 0, self_path, self_path);
+    native_resolve_seen(src, base_dir, depth, self_path, plain);
     let rounds = 0;
     let done = false;
     while (!done) {
@@ -170,13 +170,13 @@ def meta_resolve(src: str, base_dir: str, depth: long,
             // another round: the block table starts over, so the next resolve
             // hands out the same slots (mg_pass) and finds the pieces
             meta.mg_pass();
-            native_resolve_seen(src, base_dir, depth, [], [], 0, self_path, self_path)
+            native_resolve_seen(src, base_dir, depth, self_path, plain)
         };
     };
     // step 3: the ordinary resolve, with every piece known. Its G is built and
     // not run -- nothing is pending, so there is nothing left to compute.
     meta.mg_pass();
-    native_resolve_seen(src, base_dir, depth, [], [], 0, self_path, self_path)
+    native_resolve_seen(src, base_dir, depth, self_path, plain)
 };
 
 // Compile and run G, with every global it disturbs saved and put back.
@@ -543,15 +543,15 @@ def directive_text(lines: [str], start: long) -> str {
     text
 };
 
-def native_resolve_seen(src: str, base_dir: str, depth: long, seen: [str], smods: [str], fid: long, self_path: str, fpath: str) -> SrcLines {
-    let out: SrcLines = { lines: [], seen, smods, ofile: [], oline: [], ogen: [] };
-    resolve_into(src, base_dir, depth, seen, smods, fid, self_path, fpath, out);
+def native_resolve_seen(src: str, base_dir: str, depth: long, self_path: str, plain: PlainScans) -> SrcLines {
+    let out: SrcLines = { lines: [], seen: [], smods: [], ofile: [], oline: [], ogen: [] };
+    resolve_into(src, base_dir, depth, out.seen, out.smods, 0, self_path, self_path, out, plain);
     out
 }
 
 // All imports append to one output in splice order. The current length is
 // already the absolute offset, even when a file imports a large subtree.
-def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str], fid: long, self_path: str, fpath: str, out: SrcLines) -> void {
+def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str], fid: long, self_path: str, fpath: str, out: SrcLines, plain: PlainScans) -> void {
     if (fid == 0) { res_imports = import_empty(); };
     if (depth > 32) {
         // Fatal, like a missing module: carrying on compiled the program
@@ -562,7 +562,7 @@ def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str]
     } else {
         if (depth == 0 && !res_in_std) { res_unused = []; };
         if !res_in_std { src = test_scopes.select_tests(src, fpath, fid == 0, meta.mg_on) }
-        let sc = meta_meta_scan(src, base_dir, fid);
+        let sc = meta_meta_scan(src, base_dir, fid, plain);
         if (!sc.ok) {
             // Fatal, like every other diagnostic the resolve raises: a pass
             // error with no message is a program compiled from nothing and
@@ -605,7 +605,7 @@ def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str]
             // import's scope comes from origin.mods, so the overlay's file id
             // must carry the same module name (the root's is "").
             smods += if (fid > 0 && fid - 1 < len(smods)) { smods[fid - 1] } else { "" };
-            let osc = meta_meta_scan(test_scopes.select_tests(unwrap(ovtext), ovp, false, false), base_dir, ovfid);
+            let osc = meta_meta_scan(test_scopes.select_tests(unwrap(ovtext), ovp, false, false), base_dir, ovfid, plain);
             if (!osc.ok) {
                 let where = osc.eline as str + ":" + osc.ecol as str;
                 diagnostic_fatal("Y107", osc.err, ovp + ":" + where + ": error: " + osc.err, ovp, osc.eline, osc.ecol);
@@ -766,7 +766,7 @@ def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str]
                         };
                         // mod_src is str? (read_file returns none on missing
                         // file); the none case exited above, so unwrap here.
-                        resolve_into(unwrap(mod_src), mod_dir, depth + 1, seen, smods, target, self_path, full, out);
+                        resolve_into(unwrap(mod_src), mod_dir, depth + 1, seen, smods, target, self_path, full, out, plain);
                     } else if (target > 0) {
                         target = res_imports.owners[target];
                         if (flat) { smods[target - 1] = ""; }

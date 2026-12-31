@@ -1,26 +1,46 @@
-// Live presentation only. The runner still validates the complete event log
+// Terminal presentation. The runner still validates the complete event log
 // and supplies final statuses for scopes that never emitted an end event.
 import tui;
+import env;
 import fs;
 import io;
 import cfg from "./config.y";
 
-export { Progress, new_progress, register, complete, draw, observe, finish_progress }
+export { Progress, new_progress, register, complete, draw, observe, finish_progress, paint }
 
 type Progress = {
-    mode: str, cases: [str], groups: {str => bool}, seen: {str => bool},
+    mode: str, pretty: bool, color: bool, error_color: bool,
+    cases: [str], groups: {str => bool}, seen: {str => bool},
     current: str, next_case: long, passed: long, failed: long, skipped: long, blocked: long,
     history: [str], failures: [str], pinned: long, drawn: long, tick: long,
     offset: long, pending: str, buffer: [byte]
 }
 
-def new_progress(mode: str, json_flag: bool) -> Progress {
-    if json_flag || !tui.is_tty(1) { mode = "summary" }
-    if !mode { mode = cfg.preferences()["output.test_progress"] ?? "summary" }
+def new_progress(mode: str, json_flag: bool, colors: str) -> Progress {
+    let terminal = !json_flag && tui.is_tty(1)
+    if !terminal { mode = "summary" }
+    else {
+        let prefs = cfg.preferences()
+        if !mode { mode = prefs["output.test_progress"] ?? "summary" }
+        if !colors { colors = prefs["diagnostics.color"] ?? "auto" }
+    }
+    let color = !json_flag && !(env.get("NO_COLOR") ?? "") &&
+        (colors == "always" || (terminal && colors != "never"))
     if mode != "summary" && tui.size().rows < 2 { mode = "summary" }
-    { mode, cases: [], groups: {}, seen: {}, current: "", next_case: 0,
+    { mode, pretty: terminal || color, color, error_color: color && (colors == "always" || tui.is_tty(2)),
+      cases: [], groups: {}, seen: {}, current: "", next_case: 0,
       passed: 0, failed: 0, skipped: 0, blocked: 0, history: [], failures: [],
       pinned: 0, drawn: 0, tick: 0, offset: 0, pending: "", buffer: io.buffer(mode == "summary" ? 0 : 8192) }
+}
+
+def paint(on: bool, label: str, text: str) -> str {
+    if !on { return text }
+    let code = if label == "PASS" { "1;32" }
+        else if label == "FAIL" || label == "ERROR" { "1;31" }
+        else if label == "SKIP" || label == "BLOCK" { "1;33" }
+        else if label == "RUN" { "1;36" }
+        else { "2" }
+    "\x1b[" + code + "m" + text + "\x1b[0m"
 }
 
 def register(p: Progress, id: str, group: bool) -> void {
@@ -67,13 +87,14 @@ def observe(p: Progress, path: str) -> void {
 }
 
 // Keep the status and the test name when the path would fill the row.
-def case_line(line: str, width: long) -> str {
+def case_line(line: str, width: long, color: bool) -> str {
     let b = bytes(line)
     for i in 0..len(b) { if b[i] < 32 || b[i] == 127 { b[i] = '?' } }
     let s = from_bytes(b)
     if width <= 7 { return tui.clip_right(s, width); }
-    if tui.cell_width(s) <= width { return s; }
-    s[:6] + "…" + tui.clip_left(s[6:], width - 7)
+    if tui.cell_width(s) > width { s = s[:6] + "…" + tui.clip_left(s[6:], width - 7) }
+    // Clip before adding ANSI sequences so they never take up cells.
+    paint(color, trim(s[:6]), s[:6]) + s[6:]
 }
 
 // Only the tail is transient. Move older failures into ordinary scrollback
@@ -92,7 +113,7 @@ def render(p: Progress, final_frame: bool) -> void {
             p.history += p.failures[p.pinned]; p.pinned++
         }
         if len(p.history) {
-            out += join(p.history.map(line => case_line(line, width)), "\n") + "\n"
+            out += join(p.history.map(line => case_line(line, width, p.color)), "\n") + "\n"
             p.history = []
         }
         if !final_frame {
@@ -105,13 +126,13 @@ def render(p: Progress, final_frame: bool) -> void {
                 let id = p.cases[i]
                 if id != p.current && !(id in p.seen) { lines += "NEXT  " + id }
             }
-            lines = lines.map(line => case_line(line, width))
+            lines = lines.map(line => case_line(line, width, p.color))
             lines += tui.clip_right(count + " · " + p.passed as str + " passed · " + p.failed as str + " failed · "
                 + p.skipped as str + " skipped · " + p.blocked as str + " blocked", width)
         }
     } else if !final_frame {
         let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-        lines += tui.clip_right(frames[p.tick % len(frames)] + " " + count, width)
+        lines += paint(p.color, "RUN", tui.clip_right(frames[p.tick % len(frames)] + " " + count, width))
         p.tick++
     }
     p.drawn = len(lines)
