@@ -1,0 +1,6 @@
+[package]
+name = "ycc"
+gc = "never"
+
+[bin]
+ycc = "src/y/ycc.y"

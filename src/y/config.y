@@ -90,7 +90,8 @@ def schema() -> [ConfigOption] {
         setting("diagnostics.group", "Diagnostics", "Group nearby", toggle, "Share source excerpts for nearby findings."),
         setting("diagnostics.links", "Editor", "File links", auto, "Clickable source locations in supporting terminals."),
         setting("diagnostics.editor", "Editor", "Editor", ["auto", "vscode"], "Use native terminal links or open in VS Code."),
-        setting("output.stats", "Output", "Build statistics", ["summary", "breakdown", "none", "full"], "Size contributions in the final image.")
+        setting("output.stats", "Output", "Build statistics", ["summary", "breakdown", "none", "full"], "Size contributions in the final image."),
+        setting("output.test_progress", "Output", "Test progress", ["summary", "rolling", "simple"], "Final report only, scrolling test history, or a one-line spinner.")
     ];
     for key in ["version", "description", "license", "authors", "obfuscate", "obfuscate_seed", "obfuscate_map"] {
         out += setting("package." + key, "Advanced", key, [], "Optional package " + key + ".")

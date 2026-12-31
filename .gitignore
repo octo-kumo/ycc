@@ -3,6 +3,7 @@ src/c/*.o
 *.o
 a.out
 vgcore.*
+/build/
 /cycc
 cycc.exe
 /ycc

@@ -492,18 +492,19 @@ stage to inspect first. They are small enough to read beside a dump.
 Several existing fixtures are shorter than a tutorial and already assert the
 representation they show:
 
-* [`test/y/ycc/test_parser.y`](../../test/y/ycc/test_parser.y) — tokenize a tiny
+* [`src/y/test/test_parser.y`](../../src/y/test/test_parser.y) — tokenize a tiny
   program, parse it, and walk `Decl`, `Func`, `Call`, `Leaf` and `Bin` nodes.
-* [`test/y/ycc/test_lexer.y`](../../test/y/ycc/test_lexer.y) — the token stream
+* [`src/y/test/test_lexer.y`](../../src/y/test/test_lexer.y) — the token stream
   for declarations, calls and operators.
-* [`test/y/ycc/test_ir_wire.y`](../../test/y/ycc/test_ir_wire.y) — the packed
+* [`src/y/test/test_ir_wire.y`](../../src/y/test/test_ir_wire.y) — the packed
   eight-word IR and its renderer.
-* [`test/y/ycc/test_parser_params.y`](../../test/y/ycc/test_parser_params.y) —
+* [`src/y/test/test_parser_params.y`](../../src/y/test/test_parser_params.y) —
   where parse-time parameter inference stops and `=>` arrows differ.
-* [`test/y/ycc/test_optimize.y`](../../test/y/ycc/test_optimize.y) — a small IR
+* [`src/y/test/test_optimize.y`](../../src/y/test/test_optimize.y) — a small IR
   body before and after the final-link optimizer.
 
-They are run by the `ycc-units` suite, so they stay honest while you read them.
+Run `./ynew test` from the root, or `./ynew test --filter register_liveness`
+to isolate a case. The `ycc-units` suite runs the same files in parallel.
 
 ## Where to make a change
 

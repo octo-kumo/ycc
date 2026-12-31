@@ -645,6 +645,14 @@ def resolve_into(src: str, base_dir: str, depth: long, seen: [str], smods: [str]
                 mgen += el.gen;
             });
         };
+        // Worker assertions need the runtime in each module, but not in
+        // the shared meta generator: its flattened aliases would collide.
+        if !res_in_std && meta.mg_on && test_scopes.worker_events != "" {
+            lines += "import std.test as YTestRuntime;"
+            mfid += fid
+            mline += len(lines)
+            mgen += false
+        }
         let out_lines = out.lines;
         let ofile = out.ofile;
         let oline = out.oline;

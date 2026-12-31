@@ -12,6 +12,12 @@ and the release gate.
 
 ## Focused checks
 
+`make dev SUITES=ycc-units` runs `src/y/test/*.y` in parallel with
+the current compiler's `test` command. `UNIT_MEM_KB` sets the per-executable
+cap in the suite (default 1.5 GiB). Use `./ynew test` for the assertion
+summary, or `./ynew test --filter escaped_span` for one scope. Helpers
+belong in `src/y/test/support/`, outside automatic discovery.
+
 | Command | Coverage and extra dependencies |
 |---|---|
 | `make cli-streams` | Check stdout, stderr, JSON diagnostics and status separately. |
@@ -26,14 +32,14 @@ and the release gate.
 
 | suite | what it pins |
 |---|---|
-| port | every `test/y/**.y` compiles to identical bytes under `cycc` and the reference, with the same warnings |
+| port | every Y file under `test/y/` and `src/y/test/` compiles to identical bytes under `cycc` and the reference, with the same warnings |
 | pe-port | the same for `--target=win`, with and without `-g` |
 | ffi | build native libraries and clients with no tools on PATH; verify ELF, PE and AArch64 images, C header and ABI against independent C fixtures, threaded callbacks, close/reload, C seed parity and diagnostics. Set `Y_AARCH64_SYSROOT` for a glibc sysroot and `qemu-aarch64` round trip. The Windows fixtures run the same Y client against a DLL and the system C runtime. |
 | native | `test/y/native/t*` (stdout, exit, warning markers) and `e*` (rejection messages) |
 | lifetime | what `--gc=never` accepts and rejects and that the default links a collector exactly where it rejects, callbacks and overloads across packages, allocation in generic specializations in both call orders, temporary loops/functions, recursive scratch, allocating conditions, callbacks, escaping values, explicit opt-in and large regions under a 64 MiB cap; strings freed by their owner, the same fixtures under `--gc=poison`, and 80 programs of `ytest fuzz --own` |
 | native-examples | every `test/y/examples/*.y` the built compiler accepts prints what the reference prints |
 | examples, audit, loops, comprehensive | the regression corpora and the inline edge cases |
-| ycc-units, ycc | `test/y/ycc/*`; IR equivalence and register liveness, target policies, 8,000-function chains in both orders on an 8 MiB stack, one-liners, warnings, driver failures; hosted examples including Paint's `--no-raw` build, headless input replay and rejection of a one-byte change to the decoded demo |
+| ycc-units, ycc | `src/y/test/` compiler units; IR equivalence and register liveness, target policies, 8,000-function chains in both orders on an 8 MiB stack, one-liners, warnings, driver failures; hosted examples including Paint's `--no-raw` build, headless input replay and rejection of a one-byte change to the decoded demo |
 | fixpoint | three self-compiles byte-identical; `src/y` and `src/y/std` warning-free |
 | debug, link, pkg | `-g` output; the std pack, `ycc build` and `vendor` over real projects, std interface and generic cache invalidation, warning replay |
 | pack | `ycc --pack`: a packed program runs like the plain one (stdout, exit, argv, environment); every method decodes; `cycc` and `ycc` pack ordinary programs byte-identically; each packs a compiler that compiles the same bytes from an empty directory (the seed can retain a compressed std pack); the refused flag combinations; the packed-size ratchet (`test/pack/sizes.txt`) |

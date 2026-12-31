@@ -17,23 +17,9 @@
 // disp32 field sits BETWEEN the ModRM and the immediate. It used to be
 // appended last, which put it after the immediate -- an instruction that
 // encodes cleanly, links cleanly, and addresses the wrong four bytes.
-import enc64 from "../../../src/y/enc64.y";
-import tags from "../../../src/y/tags.y";
-
-def hex2(v: long) -> str {
-    let digits = "0123456789abcdef";
-    digits[v / 16 : v / 16 + 1] + digits[v % 16 : v % 16 + 1]
-};
-
-def hex_of(b: [byte]) -> str {
-    let out: [str] = [];
-    let i = 0;
-    while (i < len(b)) {
-        out += hex2(b[i]);
-        i = i + 1;
-    };
-    join(out, " ")
-};
+import enc64 from "../enc64.y";
+import tags from "../tags.y";
+import std.struct;
 
 // A memory operand: every field of the record, since a record type is its own
 // set of fields (enc64.y's Operand).
@@ -61,17 +47,13 @@ def enc(mn: str, ops: [Operand]) -> str {
     let buf = enc64.scratch();
     // no branch here, so the long-form flag (E1) is never read
     let e = enc64.enc_insn(buf, 0, mn, ops, false);
-    if (e.err != "") { "ERR " + e.err } else { hex_of(buf[0:e.at]) }
+    if (e.err != "") { "ERR " + e.err } else { struct.hex(buf[:e.at]) }
 };
 
-def check(what: str, got: str, want: str) {
-    if (got != want) {
-        println("MISMATCH: " + what);
-        println("  got:  " + got);
-        println("  want: " + want);
-        exit(1);
-    };
-};
+def check(what: str, got: str, want: str) -> void {
+    let expected = want.starts_with("ERR ") ? want : want.replace(" ", "")
+    assert got == expected, what
+}
 
 // base rbp with a disp8, the frame-slot shape the emitter's fast paths use.
 let rbp8 = mem(5, -1, 1, -8);
@@ -118,15 +100,13 @@ check("dec %r13", enc("dec", [reg(13)]), "49 ff cd");   // REX.B, rm = 101
 // wrong four bytes while still assembling and linking cleanly.
 let ripbuf = enc64.scratch();
 let rip = enc64.enc_insn(ripbuf, 0, "add", [imm(1), rip_mem("yref")], false);
-check("add $1, yref(%rip)", hex_of(ripbuf[0:rip.at]), "48 83 05 00 00 00 00 01");
-if (len(rip.fix) != 1) {
-    println("MISMATCH: add $1, yref(%rip) wants one fixup, got " + len(rip.fix) as str);
-    exit(1);
-};
-let f = rip.fix[0];
-check("the rip fixup's offset", f.off as str, "3");
-check("the rip fixup's kind", f.kind, "rip32");
-check("the rip fixup's label", f.lbl, "yref");
+assert rip.err == ""
+assert ripbuf[:rip.at] == struct.unhex("48 83 05 00 00 00 00 01")
+assert len(rip.fix) == 1
+let f = rip.fix[0]
+assert f.off == 3
+assert f.kind == "rip32"
+assert f.lbl == "yref"
 
 // What did NOT become expressible. The one-operand division group has no
 // memory form (F7 with ModRM mod=11 only), and an immediate with no opcode
@@ -141,5 +121,3 @@ check("imul $1, -8(%rbp) (a register-only two-operand form)",
 // /ext id takes a sign-extended imm32 and nothing else.
 check("add 4294967366, -8(%rbp)", enc("add", [imm(4294967366), rbp8]),
       "ERR an immediate does not fit in 32 bits");
-
-println("enc64: the memory-destination ALU and unary forms encode as GNU as does");

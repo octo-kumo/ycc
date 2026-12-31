@@ -126,7 +126,7 @@ On x86-64 the size of a jump can depend on how far it travels. Its size also cha
 
 In `asm.y` the assembler records items, labels and fixups. A fixup is a location whose final numerical value depends on layout. `asm_relax` starts eligible branches short. A round measures all displacements against one layout, grows the necessary branches and updates affected label offsets. The next round checks the resulting layout. A bounded fallback grows remaining short branches rather than leaving invalid offsets. Final placement also has to keep debug locations aligned.
 
-Read `test/y/ycc/test_asm_relax.y` for boundary cases. To diagnose a jump bug, compare its target before and after placement rather than assuming the parser emitted the wrong branch.
+Read `src/y/test/test_asm_relax.y` for boundary cases. To diagnose a jump bug, compare its target before and after placement rather than assuming the parser emitted the wrong branch.
 
 ## Inspect actual bytes
 

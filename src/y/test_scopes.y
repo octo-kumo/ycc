@@ -113,7 +113,6 @@ def select_tests(src: str, file: str, entry: bool, program: bool) -> str {
         }
     }
     if at != 0 { parts += src[at:]; src = join(parts, "") }
-    if worker { src += "\nimport std.test as YTestRuntime;\n" }
     src
 }
 

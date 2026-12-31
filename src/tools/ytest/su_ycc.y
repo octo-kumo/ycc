@@ -919,6 +919,23 @@ def test_scopes_cli(cc: str) -> void {
     yt.check("implicit mock methods and imported assertion unwind" + tag,
         mocked.code != 0 && mocked.out.contains("from helper") && mocked.out.contains("cleanup")
         && mocked.out.contains("1 passed") && !mocked.out.contains("UNREACHABLE"), mocked.out);
+    // Both modules contribute to a single meta generator. The two worker
+    // runtime imports must remain local, including the helper's assertion.
+    yt.write(d + "/test/support/helpers.y",
+        "#{ \"def check_generated() -> void { assert 2 == 2 }\" }#\nexport { check_generated }\n");
+    yt.write(d + "/test/support/value.y", "#{ \"let generated = 42\" }#\nexport { generated }\n");
+    yt.write(file, "import h from \"./support/helpers.y\";\nimport v from \"./support/value.y\";\n" +
+        "test generated_values { h.check_generated(); assert v.generated == 42 }\n");
+    let meta_run = in_dir(d, [cc, "test", "test/state.y"], 60);
+    yt.check("worker runtime stays out of shared meta generator" + tag,
+        meta_run.code == 0 && meta_run.out.contains("2 assertions"), meta_run.out);
+    let limited = yt.cmd([cc, "test", "test/state.y"]);
+    limited.cwd = d;
+    limited.merge = true;
+    limited.env = ["YTEST_WORKER_MEM_KB=1"];
+    let capped = yt.run(limited);
+    yt.check("memory cap applies to worker, not compiler" + tag,
+        capped.code != 0 && capped.out.contains("without completing") && !capped.out.contains("compile failed"), capped.out);
     yt.write(file, "let n = 0\ntest ignored { n++ }\ntest selected { assert n == 0 }\nassert n == 0\n");
     let selected = in_dir(d, [cc, "test", "--filter=selected", "--json", "test"], 60);
     yt.check("filter retains parent but not siblings; JSON counts direct checks" + tag,
@@ -1157,6 +1174,34 @@ def diag_run(cc: str, d: str, args: [str], env: [str], via_tty: bool) -> yt.Res 
     { code: r.code, out: r.out.replace("\r\n", "\n"), err: r.err, timed_out: r.timed_out, ms: r.ms, us: r.us }
 };
 
+def test_progress_cli() -> void {
+    let cc = yc.YCC;
+    let d = yt.tmp_dir("progress");
+    defer { fs.remove_all(d); }
+    let env = ["XDG_CONFIG_HOME=" + d + "/cfg"];
+    yt.write(d + "/cases.y", "test suite {\n test first { assert true }\n test bad { assert false }\n test slow { sleep(250) }\n test last { assert true }\n}\n");
+    let set_mode = diag_run(cc, d, ["config", "set", "output.test_progress", "rolling"], env, false);
+    let run = ["test", "cases.y"];
+    let rolling = diag_run(cc, d, run, env, true);
+    yt.check("rolling preference keeps history, failures, running and upcoming cases",
+        set_mode.code == 0 && rolling.code == 1 && rolling.out.split("PASS  cases.y › suite › first").length == 2
+        && rolling.out.contains("FAIL  cases.y › suite › bad\nRUN   cases.y › suite › slow\nNEXT  cases.y › suite › last")
+        && rolling.out.contains("3 passed · 1 failed"), yt.clip(rolling.out, 1200));
+    let simple = diag_run(cc, d, run + ["--progress=simple"], env, true);
+    yt.check("simple override counts leaves during a worker", simple.code == 1 && simple.out.contains("⠋ 0/4")
+        && simple.out.contains(" 2/4") && !simple.out.contains("NEXT  "), yt.clip(simple.out, 500));
+    for args in [["--progress", "summary"], ["--json"], ["--list"]] {
+        let plain = diag_run(cc, d, run + args, env, true);
+        yt.check("no progress with " + join(args, " "), plain.code == (args[0] == "--list" ? 0 : 1)
+            && !plain.out.contains("\x1b") && !plain.out.contains("RUN   "), yt.clip(plain.out, 400));
+    }
+    let redirected = diag_run(cc, d, run + ["--progress=rolling"], env, false);
+    yt.check("no terminal controls in redirected test results", redirected.code == 1
+        && !redirected.out.contains("\x1b") && !redirected.out.contains("PASS  "), yt.clip(redirected.out, 400));
+    let invalid = diag_run(cc, d, ["test", "--progress=bad"], env, false);
+    yt.check("invalid test progress", invalid.code != 0 && invalid.out.contains("--progress wants summary, rolling, simple"), invalid.out);
+}
+
 def diag_presentation(cc: str) -> void {
     let tag = base(cc);
     let d = yt.tmp_dir("diag");
@@ -1250,6 +1295,7 @@ def cases() -> [yt.Case] {
     cs += yt.case_of(s, "meta execution deadline", meta_execution_limit);
     cs += yt.case_of(s, "explicit std import", explicit_std_import);
     cs += yt.case_of(s, "JSON diagnostics", json_diagnostics);
+    cs += yt.case_of(s, "test progress", test_progress_cli);
     foreach (cc in yc.DRIVERS) { cs += yt.case_of(s, "diagnostic presentation", () => diag_presentation(cc)); };
     cs += yt.case_of(s, "meta reserved", meta_reserved);
     cs += yt.case_of(s, "meta build", meta_project);

@@ -331,6 +331,10 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 ```console
 $ make help             # development targets
 $ make ynew             # current native compiler, with a self-compile check
+$ ./ynew check          # check the root y.toml project
+$ ./ynew build          # build the unpacked compiler at build/ycc
+$ ./ynew test           # run compiler units; --filter selects individual cases
+$ make dev SUITES=ycc-units  # same units in parallel with memory limits
 $ make bootstrap-update # after compiler changes: regenerate and verify the C seed
 $ make release-check    # pre-push: clean build, CI checks, site and release assets
 $ make fixture MATCH=json  # matching native fixtures, using current sources

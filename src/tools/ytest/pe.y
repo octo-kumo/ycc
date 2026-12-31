@@ -483,7 +483,8 @@ def cycc_win(av: [str]) -> long {
     if (av.length > 0) {
         foreach (f in av) { files += yc.abs_path(f); };
     } else {
-        foreach (dn in ["examples", "audit", "native", "ycc", "net"]) { files += yt.files(yc.ROOT + "/test/y/" + dn, "", ".y"); };
+        foreach (dn in ["examples", "audit", "native", "net"]) { files += yt.files(yc.ROOT + "/test/y/" + dn, "", ".y"); };
+        files += yt.tree(yc.ROOT + "/src/y/test", ".y");
     };
     // The Windows C host shim has no fork; exclude compile-time execution.
     let nometa: [str] = [];

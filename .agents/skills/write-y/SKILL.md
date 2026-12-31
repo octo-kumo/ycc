@@ -46,7 +46,7 @@ In a compiler checkout, `docs/book/SUMMARY.md` orders the lessons and `docs/book
 
 ## Verify
 
-Use `assert condition` or `assert condition, "message"` for a fail-fast runtime check. No import or parentheses required. Put `test { ... }` or `test name { ... }` beside code, or write assertions directly in `test/example.y`. Use `ycc test --list`, `ycc test --filter name` or `ycc test --coverage`. Nested tests share their parent's setup; a failed child runs its defers and leaves later siblings runnable. See [Tests](references/io.md#tests) for test helpers.
+Use `assert condition` or `assert condition, "message"` for a fail-fast runtime check. No import or parentheses required. Put `test { ... }` or `test name { ... }` beside code, or write assertions directly in `test/example.y`. Use `ycc test --list`, `ycc test --filter name` or `ycc test --coverage`. Add `--progress=rolling` for scrolling history or `--progress=simple` for a spinner. Nested tests share their parent's setup; a failed child runs its defers and leaves later siblings runnable. See [Tests](references/io.md#tests) for progress preferences, test helpers and Linux worker memory limits.
 
 In a **compiler checkout**, use `make ynew` for the development compiler and `./ynew run path/to/tool.y -- args` for local tools. Refresh the tracked C seed with `make bootstrap-update` after compiler or generator changes. Run `make release-check` before pushing; it checks the pending tree and packages releases without publishing them. These steps are not needed for ordinary Y projects.
 

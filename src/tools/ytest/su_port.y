@@ -17,7 +17,7 @@ import yt;
 import yc;
 
 def corpus(self_too: bool) -> [str] {
-    let fs_ = yt.tree(yc.ROOT + "/test/y", ".y");
+    let fs_ = yt.tree(yc.ROOT + "/test/y", ".y") + yt.tree(yc.ROOT + "/src/y/test", ".y");
     if (self_too && yt.env("YPORT_SELF", "1") != "0") { fs_ += yc.ROOT + "/src/y/ycc.y"; };
     fs_
 };

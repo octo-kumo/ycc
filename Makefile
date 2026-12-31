@@ -118,12 +118,14 @@ c-bootstrap-smoke: c-bootstrap
 	./ynew run tools/bootstrap/test.y -- --bootstrap _check/cycc-generated </dev/null
 
 ## ycc         the generated C seed builds Y; attach the pack and verify a self-compile
-ycc: cycc $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
-	./cycc $(YCC_VER_FLAG) --gc=never -o _ycc0 src/y/ycc.y
-	$(call PACKSTUB,_ycc0,ycc)
-	./ycc $(YCC_VER_FLAG) --gc=never -o _ycc src/y/ycc.y
-	cmp _ycc0 _ycc
-	rm -f _ycc _ycc0
+# Build the root project, then verify it against an independent standalone
+# compile. Neither side may reuse an image from a previous build.
+ycc: cycc y.toml $(YCC_SRCS) $(STD_SRCS) $(ARCH_SRCS) $(WEB_SRCS)
+	./cycc build --no-cache $(YCC_VER_FLAG)
+	$(call PACKSTUB,build/ycc,ycc)
+	./ycc $(YCC_VER_FLAG) --no-cache --gc=never -o _ycc src/y/ycc.y
+	cmp build/ycc _ycc
+	rm -f _ycc
 	@echo "verified: generated C seed output == Y self-compile (byte-identical)"
 
 # A fresh checkout has no blessed reference: seed it from the verified ./ycc.
@@ -271,7 +273,7 @@ _rebless-full: cycc ytest
 port-check: cycc ytest ynew
 	YREF=$(CURDIR)/ynew YQUIET=1 ./ytest -j $(JOBS) port
 
-## corpus-diff programs in test/y and src/y/ycc.y (or FILES="a.y b.y") that
+## corpus-diff fixtures, compiler units and src/y/ycc.y (or FILES="a.y b.y") that
 ##             BASE and NEW compile differently
 corpus-diff: ytest $(BASE) $(NEW_DEP)
 	./ytest corpus-diff $(BASE) $(NEW) $(FILES)
@@ -461,7 +463,7 @@ $(DOC_PDF): $(wildcard docs/src/*.tex) docs/Tectonic.toml
 clean:
 	rm -f src/c/*.o ycc-aarch64 cycc cycc.exe cycc-asan ycc ynew ytest a.out
 	rm -f _ycc _ycc0 _ycc0.pack _ycc0.stub _ycc0.stub.len ycc.pack ycc.stub ycc.stub.len _ynew1 _ynew2 _ynew3 _ynewp _ynewp.pack _ynewp.stub _ynewp.stub.len _rb1 _rb2 _rbp _rbp.pack _rbp.stub _rbp.stub.len
-	rm -rf _check docs/build os/build
+	rm -rf _check build docs/build os/build
 
 .PHONY: all help clean ycc pack-bench aarch64-test pe-test pe-cycc os run-os run-os-gui \
         obf-audit check rebless rebless-full _rebless _rebless-full port-check corpus-diff bench bench-ir \

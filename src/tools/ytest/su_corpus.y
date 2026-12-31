@@ -5,8 +5,8 @@
 //   same behaviour (yc.parity).
 // audit: the adversarial edge cases in test/y/audit; parity, except the few
 //   both copies must reject (REJECT, each with its reason).
-// ycc-units: each test/y/ycc/test_*.y, compiled by the reference and run under
-//   a 1.5 GB cap, must exit 0.
+// ycc-units: schedule one standard test worker per file with the current
+//   compiler. The comparison reference may predate the test language.
 // native-examples: the examples built by ./ycc print what the reference's build
 //   prints.
 import fs;
@@ -61,35 +61,21 @@ def audit() -> [yt.Case] {
 };
 
 def unit(name: str, f: str) {
-    // the heaviest (test_all_imports.y, every std module) needs ~0.6 GB; a
-    // quadratic copy once took it to tens of GB, which the cap turns into a
-    // failure rather than a machine pushed into swap
-    let b = yt.tmp("bin");
-    let r = yc.compile(yc.YREF, [], f, b, 60);
-    let o = r;
-    if (r.code == 0) {
-        let c = yt.cmd([b]);
-        c.merge = true;
-        c.timeout = 20 * yt.SCALE;
-        c.mem_kb = yt.num(yt.env("UNIT_MEM_KB", "1572864"), 1572864);
-        o = yt.run(c);
-    };
-    fs.remove_file(b);
-    if (o.code == 0) {
-        yt.pass(name);
-    } else if (o.timed_out) {
-        yt.fail(name, "hung (" + (20 * yt.SCALE) as str + "s timeout)");
-    } else if (o.out.contains("out of memory")) {
-        yt.fail(name, "out of memory under the cap -- a memory regression, do not raise the cap blindly");
-    } else {
-        let t = o.out;
-        yt.fail(name, "exit=" + o.code as str + ": " + yt.clip(if (t.length > 200) { t[t.length - 200:] } else { t }, 200));
-    };
+    // Bound the worker: a quadratic copy in the emitter once
+    // took test_all_imports.y to tens of GB.
+    let c = yt.cmd([yc.YCC, "test", "--timeout", (60 * yt.SCALE) as str, yc.rel(f)]);
+    c.merge = true;
+    c.timeout = 80 * yt.SCALE;
+    let kb = yt.num(yt.env("UNIT_MEM_KB", "1572864"), 1572864);
+    c.env = ["YTEST_WORKER_MEM_KB=" + kb as str];
+    let r = yt.run(c);
+    yt.check(name, r.code == 0 && !r.timed_out,
+        if r.timed_out { "test worker timed out" } else { yt.clip(r.out, 4096) });
 };
 
 def ycc_units() -> [yt.Case] {
     let cs: [yt.Case] = [];
-    foreach (f in yt.files(yc.ROOT + "/test/y/ycc", "test_", ".y")) {
+    foreach (f in yt.files(yc.ROOT + "/src/y/test", "", ".y")) {
         let name = path.basename(f);
         cs += yt.case_of("ycc-units", name, () => unit(name, f));
     };

@@ -11,6 +11,8 @@ import io;
 import hostos from "./host_linux.y";
 import scopes from "./test_scopes.y";
 import cov from "./test_coverage.y";
+import progress from "./test_progress.y";
+import cfg from "./config.y";
 
 export { test_run };
 
@@ -62,6 +64,7 @@ def tr_usage() -> void {
     print("  --list            list selected cases without compiling or running\n");
     print("  --coverage        report executable project coverage\n");
     print("  --json            print one machine-readable JSON report\n");
+    print("  --progress MODE   terminal display: summary (default), rolling or simple (output.test_progress)\n");
     print("  --timeout N       per-worker timeout in seconds (default " + TR_DEFAULT_TIMEOUT as str + ")\n")
 };
 
@@ -190,11 +193,36 @@ def tr_cleanup(scratch: str, temps: [str]) -> void {
 
 // Run a shell command with an optional GNU timeout wrapper. A timeout exits
 // with 124; callers distinguish it from an ordinary nonzero program status.
-def tr_shell_status(script: str, timeout: long) -> long {
+def tr_shell_status(script: str, timeout: long, p: Progress, events: str) -> long {
     let cmd = script;
     if timeout > 0 && !hostos.is_windows() {
         cmd = "timeout -k 1 " + timeout as str + "s " + script;
     };
+    // Poll a separate waiter so fast workers finish without waiting for a tick.
+    if p.mode != "summary" && !hostos.is_windows() {
+        let pid = syscall(hostos.nr(57), 17, 0, 0, 0, 0);
+        if pid == 0 { exit(tr_run_shell(cmd)); }
+        if pid < 0 { return tr_run_shell(cmd); }
+        let pidfd = syscall(434, pid, 0); // pidfd_open on x64 and arm64
+        if pidfd >= 0 {
+            let event: [long; 1] = [pidfd | (1 << 32)];
+            while true {
+                let delay: [long; 2] = [0, 80000000];
+                let ready = syscall(hostos.nr(271), &event[0], 1, &delay[0], 0, 0);
+                if ready == -4 { continue; }
+                if ready != 0 { break; }
+                let before = p.offset;
+                if events != "" { progress.observe(p, events); }
+                if p.mode == "simple" || p.offset != before { progress.draw(p); }
+            }
+            syscall(hostos.nr(3), pidfd);
+        }
+        return wait_pid(pid);
+    }
+    tr_run_shell(cmd)
+}
+
+def tr_run_shell(cmd: str) -> long {
     match process.run(process.shell(cmd)) {
         { value: st } => st.code,
         { error: _ } => -1
@@ -315,7 +343,7 @@ def tr_finalize(f: TRFile) -> void {
 };
 
 def tr_run_file(plan: TRPlan, index: long, scratch: str, compiler: str,
-        filter: str, timeout: long, cov_inv: str, temps: [str]) -> TRFile {
+        filter: str, timeout: long, cov_inv: str, temps: [str], p: Progress) -> TRFile {
     let stem = scratch + "/t" + index as str;
     let ext = if hostos.is_windows() { ".exe" } else { ".bin" };
     let event_path = stem + ".events";
@@ -348,7 +376,7 @@ def tr_run_file(plan: TRPlan, index: long, scratch: str, compiler: str,
     if cov_inv != "" { cmd += " " + tr_q("--test-coverage=" + cov_inv); };
     cmd += " --no-cache " + tr_q(file_arg) + " -o " + tr_q(bin_path);
     let ccmd = cmd + " > " + tr_q(cout) + " 2> " + tr_q(cerr);
-    let cstatus = tr_shell_status(ccmd, timeout);
+    let cstatus = tr_shell_status(ccmd, timeout, p, "");
     if cstatus != 0 {
         f.out = tr_read(cout);
         f.err = tr_read(cerr);
@@ -364,8 +392,15 @@ def tr_run_file(plan: TRPlan, index: long, scratch: str, compiler: str,
 
     tr_remove(event_path);
     let stdin_redir = if hostos.is_windows() { " < NUL" } else { " < /dev/null" };
-    let rcmd = tr_q(bin_path) + " > " + tr_q(rout) + " 2> " + tr_q(rerr) + stdin_redir;
-    let rstatus = tr_shell_status(rcmd, timeout);
+    // A compiler can need much more address space than its output. Apply
+    // the optional Linux limit only to the test, inside the timeout.
+    let run = tr_q(bin_path);
+    if hostos.name() == "linux" {
+        let kb = tr_to_long(env.get("YTEST_WORKER_MEM_KB") ?? "");
+        if kb > 0 { run = "sh -c " + tr_q("ulimit -v " + kb as str + " && exec " + run) }
+    }
+    let rcmd = run + " > " + tr_q(rout) + " 2> " + tr_q(rerr) + stdin_redir;
+    let rstatus = tr_shell_status(rcmd, timeout, p, event_path);
     f.out = tr_read(rout);
     f.err = tr_read(rerr);
     let parsed = tr_parse_events(tr_read(event_path), f.scopes);
@@ -586,6 +621,7 @@ def test_run(args: [str], compiler: str) -> void {
     let cov_flag = false;
     let json_flag = false;
     let list_flag = false;
+    let mode = "";
     let timeout = TR_DEFAULT_TIMEOUT;
     let want_help = false;
     let arg_error = "";
@@ -604,6 +640,12 @@ def test_run(args: [str], compiler: str) -> void {
             list_flag = true;
         } else if a == "--coverage" {
             cov_flag = true;
+        } else if a == "--progress" || a.starts_with("--progress=") {
+            if a != "--progress" { mode = a[11:]; }
+            else if i < len(args) { mode = args[i]; i++; }
+            else { arg_error = "--progress needs a value"; break; }
+            let choices = cfg.option("output.test_progress").choices;
+            if !(mode in choices) { arg_error = "--progress wants " + join(choices, ", "); }
         } else if a.starts_with("--filter=") {
             filter = a[9:];
         } else if a == "--filter" {
@@ -729,6 +771,7 @@ def test_run(args: [str], compiler: str) -> void {
         exit(1);
     };
 
+    let p = progress.new_progress(mode, json_flag);
     let scratch = tr_make_scratch();
     if scratch == "" {
         eprintln("ycc test: cannot create a temporary directory");
@@ -756,12 +799,26 @@ def test_run(args: [str], compiler: str) -> void {
     };
 
     let files: [TRFile] = [];
+    if p.mode != "summary" {
+        for plan in plans {
+            for sc in plan.scopes { progress.register(p, sc.id, sc.group); }
+        }
+    }
     let index = 0;
     for plan in plans {
-        let f = tr_run_file(plan, index, scratch, compiler, filter, timeout, cov_inv, temps);
+        if p.mode != "summary" {
+            p.offset = 0; p.pending = "";
+            p.current = plan.scopes[0].id;
+            progress.draw(p);
+        }
+        let f = tr_run_file(plan, index, scratch, compiler, filter, timeout, cov_inv, temps, p);
+        if p.mode != "summary" {
+            for sc in f.scopes { progress.complete(p, sc.id, sc.status); }
+        }
         files += f;
         index += 1;
     };
+    if p.mode != "summary" { progress.finish_progress(p); }
     let duration_ms = (clock_us() - t0) / 1000;
     let c = tr_covered_total(files);
     let ok = tr_ok(files, errors, c);

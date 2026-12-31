@@ -50,6 +50,8 @@ exit(main(argv()))
 
 ## Tests
 
+`ycc test --progress=rolling` keeps completed cases in scrollback and shows failures, the current scope, up to three upcoming cases and counts. `--progress=simple` shows a spinner and completed/total count. `--progress=summary` keeps the default final report only. Set a personal default with `ycc config set output.test_progress rolling`; the flag overrides it. Redirected output, `--json` and `--list` omit live progress.
+
 `assert` uses `if` truthiness. Start the condition on the same line. The optional message is evaluated only on failure, which prints the site and expression to stderr and exits 1 without running deferred cleanup. `assert(x)` is a normal function call; use a space before a grouped expression.
 
 ```y
@@ -70,6 +72,8 @@ exit(test.report())
 `ck_eq` compares longs, `ck_near(name,got,want,tol)` also takes longs. Use `ck_str`, `ck_bytes` or `ck(name,ok,detail)`. Report returns 0 on success, 1 on failure. Legacy `ck*` calls keep checking after a failure.
 
 ## Capabilities for test scopes
+
+On Linux, set `YTEST_WORKER_MEM_KB` to a positive integer to limit each test executable's virtual address space in KiB. The limit does not apply to compilation.
 
 Inside a `ycc test` scope, `test.fail(message)` aborts the current scope and `test.skip(reason)` marks it skipped; both run pending `defer` cleanup first. Outside a scope, `fail` reports and exits 1, and `skip` reports and exits 0.
 

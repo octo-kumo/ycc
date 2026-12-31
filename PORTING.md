@@ -49,8 +49,11 @@ retains `tag`, `dist/` and `site/` for inspection. On a successful push to
   temporaries per frame that deeply nested input can overflow the host stack
   before Y's own nesting guard runs. The seed raises its soft stack limit to
   16 MiB if needed, up to the host hard limit.
-- `make ycc` — the seed compiles current Y, attaches the pack stub and the std
-  pack, and checks that the result reproduces itself byte for byte.
+- `make ycc` — the seed builds the root `y.toml` project without caches.
+  Make attaches the pack stub and std pack to `build/ycc` to produce `./ycc`,
+  then compares a standalone self-compile with `build/ycc` byte for byte.
+  For a local unpacked build, run `./ynew build`. `./ynew check` checks
+  the project, and `./ynew test` runs the compiler units in `src/y/test/`.
 - `make ynew` — a compiler supporting the current syntax (`BOOT`, default `./cycc`) builds
   `src/y`, then the result builds itself twice; generations 2 and 3 must match.
   Self-hosted generations use checked `--gc=never`: a process arena owns

@@ -147,7 +147,7 @@ def usage() -> void {
     print("       ycc init [-i] [DIR]   create a hello world project\n");
     print("       ycc config [-u|-p] [list|get KEY|set KEY VALUE|reset KEY]\n");
     print("       ycc run [OPTIONS] [FILE] [-- ARG...]\n");
-    print("       ycc test [--list] [--filter TEXT] [--coverage] [--json] [FILE|DIR...]\n");
+    print("       ycc test [--list] [--filter TEXT] [--coverage] [--json] [--progress MODE] [FILE|DIR...]\n");
     print("       ycc build [OPTIONS] [DIR]\n");
     print("       ycc vendor [DIR]\n");
     print("       ycc clean [DIR]     clear project build caches\n");

@@ -424,6 +424,12 @@ def cu_preview(u: CuUi) -> [str] {
         lines += CU_IND + "  │         " + cu_paint(u.color, CU_RED, "^^^") + " unknown name 'nme'";
         if mode == "rich" { lines += CU_IND + "  = help: check the spelling"; }
     } else if u.section == "Output" {
+        let progress = cu_val(u, "output.test_progress");
+        if progress == "simple" { lines += CU_IND + "⠹ 2/5" }
+        if progress == "rolling" {
+            lines += CU_IND + "RUN   test/math.y › add";
+            lines += CU_IND + "2/5 · 2 passed · 0 failed"
+        }
         let stats = cu_val(u, "output.stats");
         if stats != "none" {
             lines += CU_IND + cu_paint(u.color, CU_GREEN, "Built") + " hello → build/hello · 365 B · 1ms";

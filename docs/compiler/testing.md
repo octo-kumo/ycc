@@ -3,7 +3,22 @@
 Run `ycc test` for project tests or pass files and directories explicitly.
 Use `--list` for discovery only, `--filter TEXT` for a substring of the full
 case path, `--json` for structured reports and `--coverage` for instrumentation.
-The compiler's own parity and regression suites still use `ytest`.
+In this checkout `./ynew test` discovers the compiler units in `src/y/test/`.
+`make dev SUITES=ycc-units` schedules those files in parallel. Use `ytest`
+for cross-compiler parity, CLI diagnostics and intentionally invalid programs.
+
+Choose a terminal display with `ycc test --progress=rolling`, or save it with
+`ycc config set output.test_progress rolling` (also in **Output → Test progress**).
+The command-line option overrides the saved preference.
+
+- `summary` (default) prints only the existing final report.
+- `rolling` leaves completed cases in scrollback, keeps recent failures above
+  the running scope, and previews up to three upcoming cases with live counts.
+- `simple` updates a single spinner and completed/total case count.
+
+All modes finish with the same report. Redirected output, `--list` and `--json`
+never include live progress. Counts exclude grouping scopes. Updates happen
+between files and, on Linux with `pidfd_open`, within each worker.
 
 ## One scope model
 
@@ -67,7 +82,8 @@ for the legacy `test/` and language-server fixture corpora.
   event and timeouts are worker failures; cleanup cannot be guaranteed. Continue
   with other files. Workers run serially in sorted file order. On Linux the
   runner uses GNU `timeout` for both compilation and execution; `--timeout N`
-  sets the limit in seconds. Windows currently runs without this limit.
+  sets the limit in seconds. `YTEST_WORKER_MEM_KB` optionally limits virtual
+  memory in KiB for the Linux executable only. Windows runs without these limits.
 
 ## Assertions and reports
 

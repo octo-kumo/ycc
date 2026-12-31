@@ -35,6 +35,14 @@ unreached children of the failed scope are blocked. Use \ic{--list} to
 discover without setup, \ic{--filter TEXT} to select a subtree together
 with its ancestors, \ic{--json} for machine-readable results, and
 \ic{--coverage} for project coverage.
+In a terminal, use \ic{--progress=rolling} for scrolling history, failures,
+the running scope and up to three upcoming cases. Use \ic{--progress=simple}
+for a one-line spinner and case count, or \ic{--progress=summary} for the
+default final report alone. Save a preference with
+\ic{ycc config set output.test_progress rolling}. The command-line option
+overrides it. Listings, JSON and redirected output omit live progress.
+On Linux, set \ic{YTEST_WORKER_MEM_KB} to a positive integer to cap each
+test executable's virtual address space in KiB without limiting compilation.
 
 \subsection{Compile time}
 

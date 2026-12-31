@@ -149,7 +149,7 @@ def corpus_diff(base: str, new: str, files: [str], n: [long]) -> str {
         // NAME.TARGET.y. They exercise the feature itself, so a reference that
         // predates it is expected to differ; counting them here would hide a
         // real regression among the existing programs. The ycc suite owns them.
-        let all = yt.tree(yc.ROOT + "/test/y", ".y");
+        let all = yt.tree(yc.ROOT + "/test/y", ".y") + yt.tree(yc.ROOT + "/src/y/test", ".y");
         // W11 refreshed the reference and the C seed: every fixture, including
         // W1's -D/YCC and W8's std/web, compiles under both again.
         let feature_only: [str] = [];
