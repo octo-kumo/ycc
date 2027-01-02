@@ -1,0 +1,4 @@
+ui bss in page: 256 data, 3840 zero
+ui bss past it: 256 data, 7936 zero
+gpu bss in page: 256 data, 3840 zero
+gpu bss past it: 256 data, 7936 zero

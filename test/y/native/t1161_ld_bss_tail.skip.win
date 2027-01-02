@@ -1,0 +1,1 @@
+The ELF loader under test maps ld.so, which only Linux has.

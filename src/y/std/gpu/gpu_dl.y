@@ -3,7 +3,7 @@
 // Zero Y-heap allocations on library calls.
 import std.env;
 
-export { ready, sym, call, call1, call2, call3, call4, cstr, windows, web };
+export { ready, sym, call, call1, call2, call3, call4, cstr, map_elf, windows, web };
 
 let state = 0;
 let f_dlopen = 0;
@@ -80,7 +80,9 @@ def map_elf(fd: long, hdr: long) -> long {
                 let z = base + va + fsz;
                 let page = (z + 4095) & -4096;
                 let end = base + va + msz;
-                while z < page && z < end { w8(z, 0); z++; };
+                // Zero the whole page, as the kernel does, even past `end`: ld.so
+                // allocates from there before it has malloc and expects zeros.
+                while z < page { w8(z, 0); z++; };
                 if end > page && bad(map(page, (end - page + 4095) & -4096, prot, 0x32, -1, 0)) { return 0; };
             };
         };
