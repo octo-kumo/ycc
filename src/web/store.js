@@ -8,6 +8,9 @@
 //
 // When IndexedDB is missing (some private modes) available is false and the
 // page shows that saves will not persist; the in-memory tree still works.
+//
+// A failed transaction keeps its paths queued for the next flush and leaves the
+// reason in `error` until a write succeeds. `onstate` hears both changes.
 
 export class Store {
   constructor(opts = {}) {
@@ -20,6 +23,14 @@ export class Store {
     this.timer = null;
     this.chain = Promise.resolve();
     this.error = null;
+    this.onstate = null;
+  }
+
+  note(error) {
+    const message = error ? String(error.message || error) : null;
+    if (message === this.error) return;
+    this.error = message;
+    if (this.onstate) this.onstate(message);
   }
 
   attach(memfs) {
@@ -82,8 +93,10 @@ export class Store {
       }
       return out;
     } catch (e) {
+      // Running on an empty home would overwrite files that are only unreadable.
       this.error = e && e.message ? e.message : String(e);
-      return out;
+      this.available = false;
+      return new Map();
     }
   }
 
@@ -97,7 +110,7 @@ export class Store {
     if (!this.available || !this.db || this.timer !== null) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.flush().catch((e) => { this.error = e && e.message ? e.message : String(e); });
+      this.flush().catch(() => {});
     }, 60);
   }
 
@@ -110,19 +123,34 @@ export class Store {
       if (paths.length === 0) return;
       const records = [];
       for (const path of paths) records.push([path, this.memfs.record(path)]);
-      await new Promise((resolve, reject) => {
-        const tx = this.db.transaction('files', 'readwrite');
-        const store = tx.objectStore('files');
-        for (const [path, rec] of records) {
-          if (rec === null) store.delete(path);
-          else store.put(rec, path);
-        }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
-        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
-      });
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = this.db.transaction('files', 'readwrite');
+          const store = tx.objectStore('files');
+          for (const [path, rec] of records) {
+            if (rec === null) store.delete(path);
+            else store.put(rec, path);
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
+          tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+        });
+      } catch (e) {
+        for (const path of paths) this.queue.add(path);
+        this.note(e);
+        throw e;
+      }
+      this.note(null);
     };
     this.chain = this.chain.then(run, run);
     return this.chain;
+  }
+
+  // Resolve once every change so far is in the database; false when this page
+  // has no database or the write failed.
+  async settled() {
+    if (!this.available || !this.db) return false;
+    try { await this.flush(); } catch (e) { return false; }
+    return true;
   }
 }

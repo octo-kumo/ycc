@@ -54,6 +54,8 @@ Use `stage.redraw()` to wake the loop after an external change. If the change af
 
 For opt-in timing, pass `profile: p` to `open`, `headless` or `preview` with a [representative workload](std-gfx.md#compare-devices-with-a-workload). A native window requires a presentation surface for each candidate. The callback draws offscreen before the stage is created. `attach` uses your existing device without selecting another.
 
+The same program runs in a page with `--target=web`, on [WebGL 2](std-gfx.md#choose-a-device). Drawing there is asynchronous, so automatic resolution also watches how long the GPU takes to finish a frame.
+
 Both backends use the same [UI compositor](std-ui.md). Stages attached to one device share it. The compositor batches UI quads and samples live camera and panel textures on the device; it doesn't capture the scene or upload a full UI image each frame. Use `ui.texture` for other GPU images, not raw GLES names. Targets and input textures must belong to the stage's device.
 
 ## Pick under the pointer

@@ -196,7 +196,7 @@ class Cdp {
 
 async function launchChrome(port, profile) {
   const child = spawn(CHROME, [
-    '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+    '--headless=new', '--no-sandbox', '--disable-gpu', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage',
     '--no-first-run', '--no-default-browser-check',
     '--remote-debugging-port=' + port, '--user-data-dir=' + profile,
     '--autoplay-policy=no-user-gesture-required', '--disable-popup-blocking', 'about:blank',
@@ -372,6 +372,7 @@ async function main() {
     'app.wasm': 'w104_app.y',
     'web.wasm': 'w113_fetch.y',
     'audio.wasm': 'w112_audio.y',
+    'window.wasm': 'w118_window.y',
   });
   fs.writeFileSync(path.join(site, 'w113_data.txt'), 'web fetch in a page' + String.fromCharCode(10));
   fs.writeFileSync(path.join(site, 'files.bin'), makeFilesBin([
@@ -538,6 +539,59 @@ async function main() {
       done && done.status === 0 && /^param tag-value$/m.test(wout) && /^eval 42$/m.test(wout)
         && /^open true$/m.test(wout) && /^done$/m.test(wout),
       JSON.stringify(done && done.out));
+
+    // std.window, std.gfx and std.viewport: WebGL 2 frames, DOM input, durable
+    // files, a hidden tab and a lost context.
+    // The tab open_url opened is in front, and a page behind another gets no
+    // animation frames.
+    await cdp.call('Page.bringToFront', {}, cdp.session);
+    writeScenario('window.wasm', 'window test', { console: 'auto' });
+    await cdp.navigate(base);
+    const seen = async (text, ms = 30000) => {
+      let all = '';
+      for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) {
+        all = await cdp.eval('String(globalThis.seen ?? "")').catch(() => '');
+        if (all.includes(text) || /exit|trap|error/.test((await cdp.stateQuiet())?.state)) break;
+      }
+      return all;
+    };
+    const press = async (key, vk) => {
+      for (const type of ['keyDown', 'keyUp']) {
+        await cdp.call('Input.dispatchKeyEvent', { type, key, code: 'Key' + key.toUpperCase(), windowsVirtualKeyCode: vk }, cdp.session);
+      }
+    };
+    let log = await seen(' red ');
+    check('window: the first frame draws the scene', /^true gles \d+x\d+ red true$/m.test(log), JSON.stringify([log, await cdp.stateQuiet()]));
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp.call('Input.dispatchMouseEvent', { type, x: 60, y: 40, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 }, cdp.session);
+      await sleep(150);
+    }
+    check('window: a click reaches the UI', (await seen('clicked')).includes('clicked'), '');
+    await press('s', 83);
+    log = await seen('stored');
+    check('window: keys arrive and web.persist waits for the database', log.includes('key 83') && log.includes('stored true'), JSON.stringify(log));
+    await cdp.eval(`void (globalThis.put = IDBObjectStore.prototype.put, IDBObjectStore.prototype.put = function () { this.transaction.abort(); })`);
+    await press('s', 83);
+    log = await seen('stored false');
+    check('window: a refused write is reported', log.includes('stored false') && /Not saved/.test((await cdp.state()).banner), JSON.stringify(log));
+    await cdp.eval('void (IDBObjectStore.prototype.put = globalThis.put, globalThis.seen = "")');
+    await press('s', 83);
+    check('window: a refused write is kept and retried', (await seen('stored true')).includes('stored true')
+      && await cdp.eval('document.getElementById("banner").hidden'), '');
+    const shown = async (state) => {
+      await cdp.eval(`void (Object.defineProperty(document, 'visibilityState', { value: '${state}', configurable: true }), document.dispatchEvent(new Event('visibilitychange')))`);
+    };
+    await shown('hidden');
+    await sleep(100);
+    const still = await cdp.eval('__ygfx.presents');
+    await sleep(400);
+    check('window: a hidden page draws nothing', await cdp.eval('__ygfx.presents') === still, '');
+    await shown('visible');
+    await seen('suspend 0');
+    check('window: drawing resumes', await cdp.eval(`new Promise((ok) => setTimeout(() => ok(__ygfx.presents > ${still}), 1500))`), '');
+    await cdp.eval('void __ygfx.lose()');
+    for (let i = 0; i < 200 && (s = await cdp.stateQuiet())?.state === 'running'; i++) await sleep(50);
+    check('window: a lost context ends the program with its reason', /context lost.*Run again/s.test(s.banner), JSON.stringify(s));
 
     try {
       await runFirefox(site, base, writeScenario);

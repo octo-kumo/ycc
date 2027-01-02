@@ -44,6 +44,24 @@ The result is optional bytes. An empty file is different from a missing result. 
 
 Use `web.open_url(url)` in response to a user's action, not on every frame. It returns a Boolean. If the browser refuses to open a tab or the operation is missing, the result is false. Keep the destination visible so the reader can choose what to do next. A true result is not a report of the destination page's HTTP status.
 
+## Keep files
+
+Files under `$HOME` live in the browser's storage and outlast the tab; anything written elsewhere is gone when it closes. A write returns before the browser has stored it. Wait with `web.persist()` before telling the user that their work is saved:
+
+```y,check
+import std.web;
+import std.env;
+import std.fs;
+def save(text: str) -> bool {
+    let some(home) = env.get("HOME") else { return false }
+    fs.write_text(home + "/notes.txt", text) is Ok<long> && web.persist()
+}
+```
+
+False means the work lasts only as long as the page: the browser blocks storage, or the disk is full. A failed write is tried again with the next one. Off the web `persist` is always false, so ask only when `target.os == "web"`.
+
+`web.download(name, data)` hands bytes to the browser as a file for the user to keep.
+
 ## Look up a string-valued operation
 
 ```y,runnable

@@ -43,6 +43,17 @@ async function browserFetchBytes(url) {
   }
 }
 
+function browserDownload(name, bytes) {
+  const url = URL.createObjectURL(new Blob([bytes]));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  // The browser reads the blob after this task.
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return true;
+}
+
 /** installWeb's options for a browser page; `more` overrides some of them. */
 export function webPlatform(more = {}) {
   return {
@@ -52,6 +63,7 @@ export function webPlatform(more = {}) {
     log: (text) => console.log(text),
     openUrl: browserOpenUrl,
     fetchBytes: browserFetchBytes,
+    download: browserDownload,
     ...more,
   };
 }

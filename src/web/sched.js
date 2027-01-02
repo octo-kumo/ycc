@@ -147,6 +147,10 @@ export class Scheduler {
         }
       }
       if (ready) {
+        // The wait is over before its result is computed: a resume() that
+        // wakes others (closing an audio stream) comes back here, and must
+        // not find this wait ready a second time.
+        t.wait = null;
         let r = 0n;
         try {
           r = typeof w.resume === 'function' ? w.resume() : 0n;
@@ -157,6 +161,7 @@ export class Scheduler {
         continue;
       }
       if (w.until !== undefined && Number.isFinite(w.until) && now >= w.until) {
+        t.wait = null;
         const r = typeof w.onTimeout === 'function' ? w.onTimeout() : 0n;
         if (this.wakeThread(t, r)) woke++;
         continue;

@@ -253,9 +253,12 @@ async function boot() {
       store.attach(memfs);
       memfs.store = store;
     }
-    if (persistHome && !store.available && banner) {
-      banner.hidden = false;
-      banner.textContent = 'Saves will not persist: IndexedDB is unavailable.';
+    store.onstate = (error) => {
+      if (error) notice('Not saved in this browser: ' + error);
+      else if (banner && banner.className === 'notice') banner.hidden = true;
+    };
+    if (persistHome && !store.available) {
+      notice('Saves will not persist: ' + (store.error || 'IndexedDB is unavailable.'));
     }
     const env = [
       'HOME=/home/web', 'USER=web', 'LOGNAME=web', 'PATH=/bin',
@@ -290,9 +293,20 @@ async function boot() {
     host.audio = installAudio(host, { browser: true });
     if (sawGesture) host.audio.gesture();
     globalThis.__ywebAudio = () => (host && host.audio ? host.audio.stats() : null);
-    // W8/S10: the nine web.* names over the page's own location, eval,
-    // window.open and fetch.
-    host.web = installWeb(host, webPlatform());
+    // W8/S10: the web.* names over the page's own location, eval, window.open,
+    // fetch, downloads and storage. A page that asks for durable files also
+    // asks the browser not to evict them.
+    let asked = false;
+    host.web = installWeb(host, webPlatform({
+      persist: async () => {
+        if (!persistHome || !store || !(await store.settled())) return false;
+        if (!asked && navigator.storage && navigator.storage.persist) {
+          asked = true;
+          navigator.storage.persist().catch(() => {});
+        }
+        return true;
+      },
+    }));
     if (persistHome) host.vfs.store = store;
     if (canvasDisplay) {
       host.gui = installGui(host, canvasDisplay);
@@ -365,6 +379,18 @@ async function boot() {
   }
   globalThis.__ywebGuiOpened = guiOpened;
 
+  // A message beside a running program. The reader can put it away.
+  function notice(text) {
+    if (!banner) return;
+    banner.hidden = false;
+    banner.className = 'notice';
+    banner.textContent = text + ' ';
+    const close = document.createElement('button');
+    close.textContent = 'Dismiss';
+    close.addEventListener('click', () => { banner.hidden = true; });
+    banner.appendChild(close);
+  }
+
   function showBanner(text, kind) {
     if (!banner) return;
     banner.hidden = false;
@@ -375,7 +401,8 @@ async function boot() {
       again = document.createElement('button');
       again.id = 'run-again';
       again.textContent = 'Run again';
-      again.addEventListener('click', () => { restart(); });
+      // A canvas whose WebGL context was lost cannot be drawn to again.
+      again.addEventListener('click', () => { if (guiSeen) location.reload(); else restart(); });
       banner.appendChild(document.createTextNode(' '));
       banner.appendChild(again);
     }
@@ -392,6 +419,10 @@ async function boot() {
     if (trapped || message) {
       const detail = message || (host && host.trapSignal ? 'signal ' + host.trapSignal : 'status ' + status);
       showBanner('Trap: ' + detail, 'trap');
+    } else if (status !== 0 && guiSeen && !consoleVisible && !ytest) {
+      // The console is hidden behind the window; its last words say why.
+      const said = errTextBytes.map((b) => new TextDecoder().decode(b)).join('').trim().split('\n').pop();
+      showBanner(said || 'Program exited (status ' + status + ')', 'trap stopped');
     } else if (consoleVisible || ytest) {
       showBanner('Program exited (status ' + status + ')', 'exit');
     }

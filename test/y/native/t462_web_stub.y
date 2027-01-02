@@ -19,3 +19,5 @@ let f = web.fetch("file:///etc/hostname");
 print("fetch " + (if (f == none) { "none" } else { "some" }) + "\n");
 web.log("never printed");
 print("log done\n");
+print("persist " + (if (web.persist()) { "true" } else { "false" }) + "\n");
+print("download " + (if (web.download("a.txt", [65])) { "true" } else { "false" }) + "\n");

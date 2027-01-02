@@ -2912,6 +2912,35 @@ yaput_word:
     pop %r11
     pop %rcx
     ret
+# y_arr_push_pf(arr, val, 8) -> arr: y_arr_push for elements that can't hold a
+# reference. A grown block is a new one, which y_arr_push leaves unflagged; the
+# collector would read its numbers, and in wasm's 4 GiB many of them are
+# addresses. A frame header's elements follow it, with no block header between.
+y_arr_push_pf:
+    mov 24(%rsp), %rax
+    mov (%rax), %rcx
+    cmp 8(%rax), %rcx
+    jae yappf_full
+    lea 1(%rcx), %rdx
+    mov %rdx, (%rax)
+    mov 16(%rax), %rdx
+    lea (%rdx,%rcx,8), %rdx
+    mov 16(%rsp), %rcx
+    mov %rcx, (%rdx)
+    ret
+yappf_full:
+    push 24(%rsp)
+    push 24(%rsp)
+    push 24(%rsp)
+    call y_arr_push
+    add $24, %rsp
+    mov 16(%rax), %rdx
+    lea 32(%rax), %rcx
+    cmp %rcx, %rdx
+    je yappf_done
+    or $4, -8(%rdx)
+yappf_done:
+    ret
 # y_arr_push(arr, val, esz) -> arr. esz is the element width.
 # The header is {len, cap, data, front} and NEVER moves
 # (elements live in a separate block), so growth is invisible to

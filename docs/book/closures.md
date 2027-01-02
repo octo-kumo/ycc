@@ -30,6 +30,21 @@ println(apply(4, x => x + 1))
 
 The type of `f` says it accepts one integer and returns one integer. That supplies the type of `x`. Pass a function itself, not the result of calling it. Calls through a function value take the full parameter list by position, even when the original definition offered defaults.
 
+A callback type of `-> void` wants no result. Whatever the function ends with is dropped, as if its last statement ended in `;`.
+
+```y,runnable
+def twice(f: () -> void) -> void { f(); f() }
+let total = 0
+twice(() => { total += 5; total })
+println(total)
+```
+
+```output
+10
+```
+
+An array is shared, so a `[() -> long]` cannot stand in for a `[() -> void]`. A function added through the second name would return nothing to callers of the first. Pass a copy, `tasks[:]`, or append with `+=`; the copied functions drop their results.
+
 ## Capture a binding
 
 ```y,runnable

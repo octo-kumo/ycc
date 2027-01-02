@@ -170,6 +170,7 @@ Keep `copies` across frames. `update` replaces its records, not the mesh or pipe
 - `gfx.open()` uses `backend: "auto"`. `GFX_BACKEND=gles` or `GFX_BACKEND=vulkan` pins the backend for auto callers. Otherwise it tries accelerated EGL/GLES 3, then Vulkan before accepting software GLES. This is a preference, not a timed benchmark. Inspect `device.backend`, `driver`, `version` and `software`.
 - On Linux x86-64, `gfx.open(backend: "gles")` requires EGL and GLES 3. `gfx.open(backend: "vulkan")` requires a Vulkan 1.1 driver, loader and `libshaderc_shared.so.1`. The Y backend compiles GLSL to SPIR-V at pipeline creation. Select a specific Vulkan loader index with `adapter: 0`; explicit choices never fall back.
 - On Windows x86-64, `auto` and `gles` use WGL with OpenGL 4.3 or `GL_ARB_ES3_compatibility`. The same GLSL ES stages work there.
+- In a page (`--target=web`), `auto` and `gles` use WebGL 2. `device.version` says so; `backend` stays `"gles"` because the stages and features are the same. Vulkan, adapter selection, native GLES names and workload calibration are unavailable. Float targets need `EXT_color_buffer_float`: check `device.float_color`.
 - Use `require: "hardware"` to reject software drivers. For presentation pass a live [X11 window](std-window.md) to `gfx.open(w, require: "present")` and call `device.present(target, w)`. A headless window is not a display. An unavailable requirement is an error.
 
 Use the opening thread and one device for all objects in a draw. Targets are single-sample with at least 24 bits of depth. Color defaults to RGBA8. Check `device.max_size` before allocating large targets. A resize to a different size clears the texture and may replace its native name. Closing a handle invalidates all aliases; close the device last.
@@ -179,6 +180,8 @@ Use the opening thread and one device for all objects in a draw. Targets are sin
 X11 presentation requests VSync by default. Use `let actual = try device.set_vsync(w, false)` to request unsynchronized swaps, or pass `true` to restore VSync. The setter creates the window's surface if needed, without presenting a frame. **Check the returned boolean**: `true` means synchronized, even when you asked for off. Unsupported modes fall back; closed or incompatible windows, headless devices and driver errors return an error.
 
 `device.vsync(w)` reports the configured state, or `none` without an active surface. Settings apply to that window only and survive resizing and fullscreen transitions. With [std.viewport](std-viewport.md), use `stage.device` and `stage.window`. This does not change animation wakeups, simulation timing or offscreen calibration.
+
+A browser always synchronizes presentation. It can also take the graphics device back, for example after a driver reset. Calls then fail with code `"lost"` and the device is closed. A page can't draw to that canvas again, so save and ask the user to reload.
 
 - GLES requests EGL swap interval 1 or 0 on the window surface, limited by the selected EGL configuration.
 - Vulkan uses FIFO for on and requests IMMEDIATE for off. Without IMMEDIATE it keeps FIFO; MAILBOX still displays at vertical blank. A mode change can wait for the queue and rebuild the swapchain.

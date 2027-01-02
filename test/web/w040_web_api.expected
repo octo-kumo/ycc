@@ -14,3 +14,5 @@ file web fixture data
 relative web fixture data
 missing none
 open false
+persist true
+download false

@@ -174,7 +174,7 @@ println(audio.available())
 
 The answer depends on the host. For an existing sound, `play` returns `Result<void, audio.Error>`. For a long stream, `open_output` returns a stream or an error. Write PCM matching its declared rate and channels, check `drain` when queued audio must finish and close the stream on every return path.
 
-## Pump interactive audio on Linux and Windows
+## Pump interactive audio
 
 ```y,check
 import std.audio;
@@ -193,8 +193,9 @@ Pump once per update, even when silent, not once per camera. `pump` returns the 
 
 - Linux mixes what the server requests, retaining partial writes for the next call without waiting for socket I/O.
 - Windows fills up to four free 20 ms blocks per call without waiting for playback. Queued blocks are reused only after the driver returns them.
+- A page keeps about 120 ms queued. Browsers stay silent until the first click or key, and the mixer waits with them.
 
-The 80 ms buffer target is not a latency guarantee: infrequent updates can cause gaps. Keep the mixer and output on one thread. Always close on failure or teardown to release device resources; closing discards queued sound rather than waiting for it to finish.
+The buffer target is not a latency guarantee: infrequent updates can cause gaps. Keep the mixer and output on one thread. Always close on failure or teardown to release device resources; closing discards queued sound rather than waiting for it to finish.
 
 ## Finish a stream
 

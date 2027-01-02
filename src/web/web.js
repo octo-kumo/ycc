@@ -13,6 +13,9 @@
 //   web.fetch_len handle                       -> the body's length
 //   web.fetch_read handle, buf, cap            -> bytes copied, or -(needed)
 //   web.fetch_free handle                      -> 0
+//   web.persist                                -> 1 once everything written under
+//                                                 $HOME is stored, or 0
+//   web.download  name_ptr, name_len, ptr, len -> 1 when the browser took the file
 //
 // A string answer uses the (buf, cap) shape S10 defines: the bytes are copied
 // into wasm memory at buf and their length returned, or -(needed) when the
@@ -29,7 +32,7 @@ import { encode as utf8Encode } from './vfs.js';
 
 export const WEB_NAMES = [
   'platform', 'param', 'eval', 'log', 'open_url',
-  'fetch', 'fetch_len', 'fetch_read', 'fetch_free',
+  'fetch', 'fetch_len', 'fetch_read', 'fetch_free', 'persist', 'download',
 ];
 
 const EPERM = -1;
@@ -61,6 +64,8 @@ export class Web {
     this.logOf = typeof opts.log === 'function' ? opts.log : ((s) => console.log(s));
     this.openUrlOf = typeof opts.openUrl === 'function' ? opts.openUrl : (() => false);
     this.fetchBytesOf = typeof opts.fetchBytes === 'function' ? opts.fetchBytes : (async () => null);
+    this.persistOf = typeof opts.persist === 'function' ? opts.persist : (async () => false);
+    this.downloadOf = typeof opts.download === 'function' ? opts.download : (() => false);
     this.fetches = new Map();
     this.nextFetch = 1;
     for (const name of WEB_NAMES) {
@@ -79,6 +84,8 @@ export class Web {
       case 'fetch_len': return this.fetchLen(args);
       case 'fetch_read': return this.fetchRead(args);
       case 'fetch_free': return this.fetchFree(args);
+      case 'persist': return Promise.resolve(this.persistOf()).then((ok) => (ok === true ? 1n : 0n), () => 0n);
+      case 'download': return this.download(args, mem);
       default: return BigInt(EINVAL);
     }
   }
@@ -191,13 +198,25 @@ export class Web {
     return BigInt(body.length);
   }
 
+  download(args, mem) {
+    const name = this.text(mem, args, 0);
+    const len = toInt(args[3]);
+    const view = len === 0 ? new Uint8Array(0) : this.host.memoryBytes(toInt(args[2]), len);
+    if (name === null || view === null) return BigInt(EFAULT);
+    try {
+      return this.downloadOf(name, view.slice()) === true ? 1n : 0n;
+    } catch (e) {
+      return 0n;
+    }
+  }
+
   fetchFree(args) {
     this.fetches.delete(toInt(args[0]));
     return 0n;
   }
 }
 
-/** Install the nine web.* names on a host and return the Web object. */
+/** Install the web.* names on a host and return the Web object. */
 export function installWeb(host, opts = {}) {
   return new Web(host, opts);
 }

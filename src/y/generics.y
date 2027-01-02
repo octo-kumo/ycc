@@ -825,7 +825,7 @@ def gen_bind_param(st: GenState, ts: [Tok], pt: Type, at: Type, params: [str], b
         if (at.k != K.tnone) {
             let upt = gen_unfold_type(st, ts, pt);
             let uat = gen_unfold_type(st, ts, at);
-            return types.tcompat(uat, upt) || (uat.k == K.tlong && gen_is_int_lit(arg_node) && types.is_num_kind(upt));
+            return types.accepts(uat, upt) || (uat.k == K.tlong && gen_is_int_lit(arg_node) && types.is_num_kind(upt));
         };
         return true;
     };
@@ -907,7 +907,7 @@ def gen_bind_param(st: GenState, ts: [Tok], pt: Type, at: Type, params: [str], b
                 if (hit < 0) {
                     for ai in 0..len(aus) {
                         if (used_a[ai]) { continue; };
-                        if (types.tcompat(gen_unfold_type(st, ts, aus[ai]), upm)) { hit = ai; break; };
+                        if (types.accepts(gen_unfold_type(st, ts, aus[ai]), upm)) { hit = ai; break; };
                     };
                 };
                 if (hit < 0) { return false; };
@@ -964,7 +964,7 @@ def gen_bind_param(st: GenState, ts: [Tok], pt: Type, at: Type, params: [str], b
         return false;
     };
     let upt = gen_unfold_type(st, ts, pt);
-    types.tcompat(uat, upt) || (uat.k == K.tlong && gen_is_int_lit(arg_node) && types.is_num_kind(upt))
+    types.accepts(uat, upt) || (uat.k == K.tlong && gen_is_int_lit(arg_node) && types.is_num_kind(upt))
 };
 
 type GenSubst = { ok: bool, typ: Type };
@@ -1350,7 +1350,7 @@ def gen_def_ret(st: GenState, ts: [Tok], before: long, c: Call, name: str, depth
             let at = gen_unfold_type(st, ts, arg_ts[ai]);
             if (at.k != K.tnone && pt.k != K.tnone) {
                 if (!types.teq(at, pt)) { ok_exact = false; };
-                if (!types.tcompat(at, pt) && !(at.k == K.tlong && gen_is_int_lit(c.args[ai]) && types.is_num_kind(pt))) { ok_compat = false; };
+                if (!types.accepts(at, pt) && !(at.k == K.tlong && gen_is_int_lit(c.args[ai]) && types.is_num_kind(pt))) { ok_compat = false; };
             };
         };
         if (ok_compat) { matched += ci; };

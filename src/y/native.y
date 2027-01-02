@@ -1404,7 +1404,7 @@ def pushable(ir: [long], p: long) -> bool {
 // stack and do not read %rax before writing it (each begins `push %rbp`, or
 // loads %rax from the stack). Others are not assumed: some take arguments in
 // registers. A helper on this list must keep that entry.
-let STACK_ARGS: [str] = ["y_str_cat", "y_str_eq", "y_arr_push", "y_str_slice", "y_long_tostr",
+let STACK_ARGS: [str] = ["y_str_cat", "y_str_eq", "y_arr_push", "y_arr_push_pf", "y_str_slice", "y_long_tostr",
     "y_arr_extend", "y_put_hstr", "y_arr_slice", "y_str_index", "y_str_join", "y_arr_cat",
     "y_str_app", "y_str_trim"];
 
@@ -9371,13 +9371,21 @@ def decl_name(d: Decl) -> str {
     d.name
 };
 
+// A unit's symbols are numbered in declaration order, which a target's
+// overlay keeps. Rename's `$N` counts every local before it, which an overlay
+// doesn't, so a name that dependents link by must not carry it.
+def unit_label_name(name: str) -> str {
+    let at = last_index_of(name, "$");
+    if (at <= 0) { name } else { name[:at] }
+};
+
 def global_entries(st: EmitSt, gdecls: [Node], gbase: long) -> [Sym] {
     let out: [Sym] = [];
     gdecls.foreach((e, i) => {
         let d = e as Decl;
         let gn = decl_name(d);
         let t = st.unit.checked.fn_types[gn] ?? d.typ;
-        let lbl = arch.arch_global_label(gbase + i, gn);
+        let lbl = arch.arch_global_label(gbase + i, gbase == 0 ? gn : unit_label_name(gn));
         if types.inline_value(t) { lbl = "yg_buf" + view_bytes(t) as str + "_" + lbl }
         // Only the main program (base zero). Standard units travel in
         // a target-independent pack. Keep the byte count in the
@@ -9615,9 +9623,11 @@ def user_std_lib_names() -> [str] {
 
 // Units with a target overlay or compile-time target.os branches. The
 // resolver folds those literals before the pack is written, so the Win32
-// event and WGL code must not be resolved for the compiler's host.
+// event and WGL code must not be resolved for the compiler's host. The
+// browser's window and WebGL driver are overlays of the same units.
 def std_variant_names() -> [[str]] {
-    [["window", "win"], ["gfx", "win"], ["viewport", "win"], ["audio", "win"], ["assets", "win"]]
+    [["window", "win"], ["gfx", "win"], ["viewport", "win"], ["audio", "win"], ["assets", "win"],
+     ["window", "web"], ["gfx", "web"], ["viewport", "web"], ["audio", "web"]]
 };
 
 // The entry std_units asks for: NAME@TARGET when `name` has a variant for
@@ -10147,7 +10157,10 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
     times = pr.times; pt = pr.t; ph = pr.h;
     // Internal builtin signatures are trusted bindings, like pack externs.
     // They are added only after validating every user-supplied declaration.
-    if len(types.builtin_definitions()) > 0 { ast3.stmts = types.builtin_definitions() + ast3.stmts }
+    // A unit's own come first: dependents link its functions by number, and a
+    // target variant that stops using `clamp` must not move them.
+    let helpers = types.builtin_definitions();
+    if len(helpers) { ast3.stmts = len(name) ? ast3.stmts + helpers : helpers + ast3.stmts }
     // collect every named def (top-level, nested, let-bound)
     let defs = collect_from_block(ast3.stmts, []);
     // A def that replaces another file's goes first: the checker's errors
@@ -10339,7 +10352,7 @@ def compile_unit(ast: Block, imports: [str], origin: Origin, debug: bool, wlevel
                 // A ndef's label is the one it named -- the assembly it
                 // calls into. Everything else gets a generated label.
                 let label = "";
-                label = len(d.func.label) > 0 ? d.func.label : fn_label_of(rl.uid, d.name);
+                label = len(d.func.label) > 0 ? d.func.label : fn_label_of(rl.uid, len(name) ? unit_label_name(d.name) : d.name);
                 if foreign.shared && name == "" && d.name in c_names {
                     cexports.publish(c_names[d.name]!, label, d.func)
                 }

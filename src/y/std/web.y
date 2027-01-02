@@ -18,8 +18,8 @@
 //                                            calling green thread
 //
 // The args are n i64 values. The built-ins are web.platform, web.param,
-// web.log, web.eval, web.open_url, web.fetch, web.fetch_len, web.fetch_read
-// and web.fetch_free. A function answering a string takes (buf, cap) as its
+// web.log, web.eval, web.open_url, web.fetch, web.fetch_len, web.fetch_read,
+// web.fetch_free, web.persist and web.download. A function answering a string takes (buf, cap) as its
 // last two arguments and returns the length, or -(needed) when the string did
 // not fit: call_str retries once with that size (S10). The length 0 is an
 // empty string; a small negative is an error, and call_str answers none for
@@ -30,7 +30,8 @@
 import struct;
 
 export {
-    available, platform, sym, call, call_str, eval, log, param, open_url, fetch
+    available, platform, sym, call, call_str, eval, log, param, open_url, fetch,
+    persist, download
 };
 
 // The largest buffer call_str allocates for a retry. A host asking for more is
@@ -186,4 +187,27 @@ def fetch(url: str) -> [byte]? {
         os_call("y_os_host_call", fh, &f[0], 1);
     };
     out
+};
+
+/** Waits until every file written under $HOME is in the browser's storage.
+A write returns before that, so call this before telling anyone their work is
+saved. False off the web, when the browser refuses storage (private windows,
+blocked site data) and when the write failed, for example on a full disk; a
+failed write is tried again with the next one. */
+def persist() -> bool {
+    let h = sym("web.persist");
+    if (h == 0) { return false; };
+    os_call("y_os_host_call", h, 0, 0) == 1
+};
+
+/** Hands 'data' to the browser as a downloaded file called 'name'; false off
+the web. The browser may ask the user, and it does not say what they chose. */
+def download(name: str, data: [byte]) -> bool {
+    let h = sym("web.download");
+    if (h == 0) { return false; };
+    let b = struct.cstr(name);
+    let at = 0;
+    if (data.length > 0) { at = ptr_addr(&data[0]); };
+    let a: [long] = [ptr_addr(&b[0]), b.length - 1, at, data.length];
+    os_call("y_os_host_call", h, &a[0], 4) == 1
 };

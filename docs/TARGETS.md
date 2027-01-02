@@ -368,12 +368,22 @@ and the browser host plays them through an inline `AudioWorklet` (a
 what was written has been played, and the first
 pointer or key gesture resumes the context and drops backlog beyond 100 ms.
 
+`std.window`, `std.gfx`, `std.viewport` and `std.audio` have `web` overlays.
+`window_web.js` owns one canvas that fills the page, its DOM input and waits
+paced by `requestAnimationFrame`. `webgl.js` is the WebGL 2 driver: one host
+call per draw or upload, cached state, and no error queries unless the page has
+`?gfx=check`. Both are loaded through `web.eval` when a program opens a window
+or device. They register `window.*` and `gfx.*`; `__ygfx` counts calls, draws
+and bytes, and its `lose()` forces a lost context for tests.
+A program links precompiled std units by function number, so a std overlay only
+replaces functions and adds declarations after them. It imports no module.
+
 `std.ui` uses `ui_web.y` and its embedded `ui_web.js` for browser input and
 rendering. The host's low-level display functions are not a separate std unit.
 
 `std.web` is the page's own API:
 `available`, `platform`, `sym`, `call`, `call_str`, `eval`, `log`, `param`,
-`open_url` and `fetch`. Off the web every one of them answers "not available"
+`open_url`, `fetch`, `persist` and `download`. Off the web every one of them answers "not available"
 (false, "", 0, none) because `y_os_host_sym` answers 0, so a program that
 imports it compiles for Linux, Windows and the kernel unchanged. A host
 function that answers a string takes `(buf, cap)` as its last two arguments
@@ -390,6 +400,11 @@ a `file:` URL or a path relative to the working directory read from disk,
 otherwise Bun's fetch, and `open_url` false); the page is "browser" (`param`
 from `location.search`, eval as an expression then a function body, `fetch`
 with a non-2xx status or a network error as none, `open_url` a `window.open`).
+`persist` waits until every change under `/home/web` is in IndexedDB and is
+false when the page has no database or the transaction failed; the paths stay
+queued, and the page shows a dismissible notice until a write succeeds. A
+database that cannot be read is never written. `download` saves bytes through a
+Blob URL. Under Bun files are real, so `persist` is true and `download` false.
 A page may register its own `app.*` functions and reach them through
 `sym`/`call`/`call_str`.
 
@@ -408,7 +423,8 @@ program.
 
 The site writer inlines `page.css` and the page's linked host modules into
 `index.html`, so `ycc --target=web -o DIR prog.y` writes `index.html`,
-`NAME.wasm` and (when `[web] files` is set) `files.bin`. `--web=single=true`
+`NAME.wasm` and (when `[web] files` is set) `files.bin`. A window program that
+exits with an error leaves its last line of stderr and a reload button. `--web=single=true`
 inlines the module and the bundle as data URLs and writes one file; `--emit=wasm`
 writes `NAME.wasm` alone. The
 `[web] zoom` default is `"1"` (100%); `"auto"` is still the largest integer

@@ -60,12 +60,14 @@ through a \ic{(buf, cap)} pair: the function returns the length, or
 \ic{gui.*}, \ic{audio.*} and \ic{web.*}; a page may register its own under
 \ic{app.*}.  \ic{std/web} wraps the page's own API: \ic{available},
 \ic{platform}, \ic{sym}, \ic{call}, \ic{call\_str}, \ic{eval}, \ic{log},
-\ic{param}, \ic{open\_url} and \ic{fetch}; off the web every one answers
+\ic{param}, \ic{open\_url}, \ic{fetch}, \ic{persist} (wait until files under
+\ic{\$HOME} are stored) and \ic{download}; off the web every one answers
 \ic{false}, \ic{""}, \ic{0} or \ic{none}, so the same source still builds and
 runs on Linux and Windows.
 
 \paragraph{The screen and sound.} \ic{std/ui} keeps one API across Linux,
-Windows and the web (WebGL 2 or software canvas). \ic{std/gui} has been retired.
+Windows and the web (WebGL 2 or software canvas).  \ic{std/window},
+\ic{std/gfx} and \ic{std/viewport} run on one page-filling WebGL 2 canvas. \ic{std/gui} has been retired.
 Sound is the four \ic{y\_os\_audio\_*} calls (exposed through \ic{std/audio}):
 the browser plays through an inline
 \ic{AudioWorklet} (a \ic{ScriptProcessorNode} fallback when a CSP refuses the

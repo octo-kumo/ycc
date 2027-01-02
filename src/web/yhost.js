@@ -146,6 +146,7 @@ export class Host extends CoreHost {
       },
       openUrl: () => false,
       fetchBytes: bunFetchBytes,
+      persist: async () => true, // files are the real ones
     });
   }
 

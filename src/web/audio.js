@@ -732,6 +732,20 @@ export class Audio {
     this.nextHandle = 1;
     this.muted = !!opts.muted;
     if (this.muted && typeof sink.setMuted === 'function') sink.setMuted(true);
+    // std/audio.web.y keeps its own lead instead of blocking in write.
+    if (host && typeof host.register === 'function' && !host.hostSym('audio.queued')) {
+      host.register('audio.queued', ([handle]) => this.queued(Number(handle)));
+    }
+  }
+
+  // Microseconds left to play. A context waiting for a gesture is full.
+  queued(handle) {
+    const stream = this.handles.get(handle);
+    if (!stream) return EBADF;
+    if (stream.failed) return EIO;
+    const { sink } = this;
+    if (typeof sink.queuedMs !== 'function') return 0;
+    return sink.running() ? Math.round(sink.queuedMs(stream) * 1000) : 1e9;
   }
 
   devs() {

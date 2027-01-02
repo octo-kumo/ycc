@@ -8,3 +8,5 @@ param none
 open false
 fetch none
 log done
+persist false
+download false

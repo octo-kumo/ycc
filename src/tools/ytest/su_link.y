@@ -84,6 +84,7 @@ def framing() {
     yt.check("the pack decodes and parses field by field (" + nfields as str + " field totals)",
         ok[0] && st.contains("version ycc-std-pack 19") && st.contains(" units, 12 arch sets")
         && st.contains("\nwindow@win ") && st.contains("\ngfx@win ") && st.contains("\naudio@win ")
+        && st.contains("\nwindow@web ") && st.contains("\ngfx@web ") && st.contains("\nviewport@web ") && st.contains("\naudio@web ")
         && st.contains("arch.ffi ") && st.contains("generic.ffi ")
         && st.contains("\nui ") && st.contains("\nweb ") && st.contains("\ndraw ") && st.contains("\nprocess ") && st.contains("\njson "), yt.clip(st, 160));
 };
@@ -106,6 +107,23 @@ def assertion_site(module: str, call: str, file: str, condition: str) {
     let r = cc([ycc_bin(), "run", "--no-cache", f]);
     yt.check("assertion originates in " + file, r.code == 1 && r.out.starts_with(file + ":")
         && r.out.contains(": assertion failed\n  assert " + condition), yt.clip(r.out, 240));
+};
+
+// An overlay replaces functions of one unit while the units above it link to
+// that unit by number. Programs that reach every variant must resolve them all.
+def variants() {
+    let f = D + "/variants.y";
+    yt.write(f, "import std.viewport;\nimport std.scene;\nimport std.audio;\nimport std.game;\nimport std.input;\nimport std.anim;\nimport std.ui;\nimport std.gfx;\n"
+        + "def go() -> Result<void, viewport.Error> {\n    let stage = try viewport.open(\"v\", 320, 200)\n"
+        + "    let world = new scene.World()\n    let eye = world.add(new scene.Camera())\n"
+        + "    stage.layout(() => { stage.viewport(eye); let _ = ui.button(\"b\").clicked() })\n"
+        + "    let _ = audio.open_stereo()\n    try viewport.run()\n}\nlet _ = go()\n");
+    for t in ["linux", "win", "web"] {
+        for flags in [[], ["-Osize"]] {
+            let r = cc([ycc_bin(), "--target=" + t] + flags + ["-o", D + "/variants." + t, f]);
+            yt.check("every unit variant links for " + t + " " + join(flags, " "), r.code == 0, yt.clip(r.out, 300));
+        };
+    };
 };
 
 // 4. a pack ycc cannot read, or none: the std units compile from source
@@ -304,6 +322,7 @@ def body() {
     let a = cc([ycc_bin(), "-o", D + "/all", D + "/all.y"]);
     let o = yc.run_bin(D + "/all", [], "", 10);
     yt.check("a program linking process and its dependencies runs", a.code == 0 && o.out == "hi\nA,B,C\n3\neof\n", yt.clip(a.out + o.out, 200));
+    variants();
     fallback();
     // 5. a program's own y_ helper replaces the runtime's -- for every caller
     runs_as("a program's y_print_long replaces the runtime's",

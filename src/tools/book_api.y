@@ -20,12 +20,13 @@ def read(file: str) -> str {
 }
 
 // The public boundary is a flat .y file or a directory's namesake file.
-// Companion templates belong to the same import; nested helpers do not.
+// Companion files (sort.generic.y, audio.web.y) belong to the same import;
+// nested helpers do not.
 def modules() -> [str] {
     let out: [str] = []
     if let { value: names } = fs.list_dir("src/y/std") {
         for name in names {
-            if name.ends_with(".y") && !name.contains(".generic.") {
+            if name.ends_with(".y") && !name[:name.length - 2].contains(".") {
                 out += name[:name.length - 2]
             } else if fs.is_file("src/y/std/" + name + "/" + name + ".y") {
                 out += name

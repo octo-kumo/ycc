@@ -42,3 +42,5 @@ print("relative " + (if (r == none) { "none" } else { from_bytes(r!) }));
 let m = web.fetch("test/web/w040_missing.txt");
 print("missing " + (if (m == none) { "none" } else { "some" }) + "\n");
 print("open " + onoff(web.open_url("https://example.com/")) + "\n");
+print("persist " + onoff(web.persist()) + "\n");
+print("download " + onoff(web.download("a.txt", [65])) + "\n");

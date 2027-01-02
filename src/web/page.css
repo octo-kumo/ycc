@@ -173,6 +173,19 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 #banner.trap { border-color: #7a3434; background: #2a1414; color: #ffd2d2; }
 
+/* A window program that stopped leaves an empty page: say why in the middle. */
+#banner.stopped {
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: min(520px, 88vw);
+  padding: 22px 26px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+#banner.stopped button { display: block; margin: 14px 0 0; padding: 6px 14px; }
+
 #banner button { margin-left: 6px; padding: 2px 8px; }
 
 /* A window program that asked for the console gets it over the canvas. */

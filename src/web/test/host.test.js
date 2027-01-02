@@ -15,6 +15,7 @@ import path from 'node:path';
 import { buildScript, THREAD_FLAGS, LAYOUT } from './wasmgen.js';
 import { Host, runBytes } from '../yhost.js';
 import { E, O, AT, POLL } from '../abi.js';
+import { Scheduler } from '../sched.js';
 
 const I64 = (b, off = 0) => b.readBigInt64LE(off);
 const I32 = (b, off = 0) => b.readInt32LE(off);
@@ -164,6 +165,19 @@ test('preemption: a spinning thread and the parent both make progress', () => {
     assert.ok(text.includes(m), 'missing ' + m + ' in ' + JSON.stringify(text));
   }
   assert.ok(host.sched.slices > 4, 'preemption produced several slices: ' + host.sched.slices);
+});
+
+test('a wait finishes once even when finishing it wakes others', () => {
+  const sched = new Scheduler({ now: () => 10 });
+  const thread = (wait) => ({ state: 'blocked', wait, host: null });
+  let ready = 0;
+  let timed = 0;
+  const a = thread({ ready: () => true, resume: () => { ready++; sched.serviceWaits(); return 7n; } });
+  const b = thread({ until: 5, onTimeout: () => { timed++; sched.serviceWaits(); return 9n; } });
+  sched.threads.push(a, b);
+  sched.serviceWaits();
+  assert.deepEqual([ready, timed], [1, 1]);
+  assert.deepEqual([a.state, a.wakeResult, b.state, b.wakeResult], ['runnable', 7n, 'runnable', 9n]);
 });
 
 test('sched_yield and futex requeue/wake_bitset', () => {

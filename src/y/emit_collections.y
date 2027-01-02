@@ -857,7 +857,8 @@ def gen_push(st: EmitSt, node: Call) -> EmitSt {
         st = view_push(view_pack(st, ptypes[1]), insn.R_RAX);
     }
     st = emit_push_imm(st, pesz);
-    gen_runtime_call(st, "y_arr_push", (len(node.args) * 8 + 8))
+    let name = pesz == 8 && elem_pf(arr_elem_of(pat)) ? "y_arr_push_pf" : "y_arr_push"
+    gen_runtime_call(st, name, (len(node.args) * 8 + 8))
 };
 
 // A same-element bulk append consumes the slice synchronously. Keep the

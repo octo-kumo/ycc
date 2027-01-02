@@ -62,7 +62,8 @@ def attach(win: window.Window, device: gfx.Device) -> Result<Stage, Error> {
     if !win.is_headless() {
         // GLX/EGL and Xlib surfaces share a display and visual. WGL owns
         // a DC per HWND and checks the pixel format at first presentation.
-        let compatible = target.os == "windows" ? win.native_handle() != 0
+        // A page has one window, so its handle alone identifies the canvas.
+        let compatible = target.os == "windows" || target.os == "web" ? win.native_handle() != 0
             : device.native == win.x_display() && device.visual == win.visual_id()
         if !device.native || !compatible { fail err("device", "window is not compatible with this device") }
     }

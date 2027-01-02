@@ -5,13 +5,12 @@ import scan from "../../../y/lsp/scan.y";
 import xref from "../../../y/lsp/xref.y";
 import fmt from "../../../y/lsp/fmt.y";
 
-import process;
+import test;
+// No process.capture here: it starts a thread, and the compiler's regions,
+// like the language server itself, need a program that has none.
 let scratch = "";
-match process.capture(process.command("mktemp", ["-d", "-t", "y-lsp-meta.XXXXXXXX"]), []) {
-    { value: ok } => {
-        if (ok.status.code != 0) { exit(1); };
-        scratch = from_bytes(ok.stdout).trim();
-    },
+match test.temp_dir("y-lsp-meta-") {
+    { value: dir } => { scratch = dir; },
     { error: _ } => { exit(1); }
 };
 let meta_src = "#{\n    import schema from \"./schema.y\";\n    \"const ANSWER = \" + schema.VALUE as str + \"; print(ANSWER);\"\n}#\n";

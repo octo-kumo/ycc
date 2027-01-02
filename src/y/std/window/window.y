@@ -280,6 +280,7 @@ def name_window(w: Window) -> void {
     dl.call3(x("XStoreName"), display, w.handle, p);
     let args: [long; 8] = [display, w.handle, wm_name, utf_string, 8, 0, p, len(w.title)];
     dl.call(x("XChangeProperty"), &args[0], 8);
+    flush();
 }
 
 /** Open a native window. Pass logical dimensions; scale 0 uses desktop DPI.
@@ -339,12 +340,16 @@ def destroy(w: Window, native_gone: bool) -> void {
     if target.os == "windows" {
         win_destroy(w, native_gone);
     } else {
-        if w.ic != 0 { dl.call1(x("XDestroyIC"), w.ic); w.ic = 0; }
-        if !native_gone { dl.call2(x("XDestroyWindow"), display, w.handle); flush(); }
-        references--;
-        disconnect_unused();
+        x_destroy(w, native_gone);
     }
     w.handle = 0;
+}
+
+def x_destroy(w: Window, native_gone: bool) -> void {
+    if w.ic != 0 { dl.call1(x("XDestroyIC"), w.ic); w.ic = 0; }
+    if !native_gone { dl.call2(x("XDestroyWindow"), display, w.handle); flush(); }
+    references--;
+    disconnect_unused();
 }
 
 /** Destroy only this window. Repeated closes are harmless. */
@@ -358,7 +363,7 @@ def (w: Window) set_title(title: str) -> Result<void, Error> {
         w.title = title;
     } else {
         w.title = title;
-        if !w.simulated { name_window(w); flush(); }
+        if !w.simulated { name_window(w); }
     }
 }
 
@@ -380,10 +385,12 @@ def (w: Window) resize(width: long, height: long) -> Result<void, Error> {
     if w.simulated { return; }
     if target.os == "windows" {
         if !win_resize(w, a, b) { fail { message: "cannot resize Win32 window" } }
-    } else {
-        dl.call4(x("XResizeWindow"), display, w.handle, a, b);
-        flush();
-    }
+    } else { x_resize(w, a, b); }
+}
+
+def x_resize(w: Window, width: long, height: long) -> void {
+    dl.call4(x("XResizeWindow"), display, w.handle, width, height);
+    flush();
 }
 
 /** Change logical density, leaving the drawable unchanged. */
@@ -400,14 +407,19 @@ def (w: Window) set_cursor(cursor: long) -> Result<void, Error> {
     if target.os == "windows" {
         if !w.simulated { win_cursor(w, cursor); }
     } else if !w.simulated {
-        let glyph = cursor == HAND ? 60 : cursor == IBEAM ? 152 : cursor == CROSSHAIR ? 34 : 68;
-        let id = dl.call2(x("XCreateFontCursor"), display, glyph);
-        if id == 0 { fail { message: "cannot create X11 cursor" } }
-        dl.call3(x("XDefineCursor"), display, w.handle, id);
-        dl.call2(x("XFreeCursor"), display, id);
-        flush();
+        if !x_cursor(w, cursor) { fail { message: "cannot create X11 cursor" } }
     }
     w.cursor = cursor;
+}
+
+def x_cursor(w: Window, cursor: long) -> bool {
+    let glyph = cursor == HAND ? 60 : cursor == IBEAM ? 152 : cursor == CROSSHAIR ? 34 : 68;
+    let id = dl.call2(x("XCreateFontCursor"), display, glyph);
+    if id == 0 { return false }
+    dl.call3(x("XDefineCursor"), display, w.handle, id);
+    dl.call2(x("XFreeCursor"), display, id);
+    flush();
+    true
 }
 
 def (w: Window) set_visible(visible: bool) -> void {
@@ -417,10 +429,12 @@ def (w: Window) set_visible(visible: bool) -> void {
         if visible == w.suspended { emit(w, SUSPEND, visible ? 0 : 1) }
     } else if target.os == "windows" {
         win_visible(w, visible);
-    } else {
-        dl.call2(x(visible ? "XMapWindow" : "XUnmapWindow"), display, w.handle);
-        flush();
-    }
+    } else { x_visible(w, visible); }
+}
+
+def x_visible(w: Window, visible: bool) -> void {
+    dl.call2(x(visible ? "XMapWindow" : "XUnmapWindow"), display, w.handle);
+    flush();
 }
 
 // XWindowAttributes on LP64: the first two words are pairs of ints, and
@@ -704,16 +718,19 @@ def wait(timeout_ms = -1) -> bool {
             sleep(delay);
         } else if target.os == "windows" {
             if !win_wait(delay) { return false }
-        } else {
-            // A synchronous property read may have queued more Xlib events.
-            if dl.call1(x("XPending"), display) != 0 { continue }
-            let fd = dl.call1(x("XConnectionNumber"), display);
-            let pfd: [long; 1] = [fd | (1 << 32)];
-            let n = os_call("y_os_poll", &pfd[0], 1, delay);
-            if n < 0 && n != -4 { return false }
-        }
+        } else if !x_wait(delay) { return false }
     }
     false
+}
+
+// Sleep until input or the delay. False means the connection failed.
+def x_wait(delay: long) -> bool {
+    // A synchronous property read may have queued more Xlib events.
+    if dl.call1(x("XPending"), display) != 0 { return true }
+    let fd = dl.call1(x("XConnectionNumber"), display);
+    let pfd: [long; 1] = [fd | (1 << 32)];
+    let n = os_call("y_os_poll", &pfd[0], 1, delay);
+    n >= 0 || n == -4
 }
 
 /** Begin one manual turn, blocking until input, invalidation or a deadline.

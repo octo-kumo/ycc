@@ -53,3 +53,12 @@ On X11, check `w.fullscreen` after processing events or watch `FULLSCREEN` (`e.a
 - Call `w.invalidate()` after changing the model or `w.invalidate_after(16)` to request a later redraw in milliseconds. Requests coalesce; an idle window need not draw continuously.
 
 `window.open("Preview", 640, 480)` currently needs Linux x86-64, the shared library loader, libX11 and a working X display. It uses desktop DPI by default and returns an error rather than substituting a simulated window. Release [presentation resources](std-gfx.md) before closing their window.
+
+## Open the same window in a page
+
+Compile with `--target=web` and `window.open` gives the program one canvas that fills the page. The page chooses its size, so follow `RESIZE` instead of the size you asked for; `resize` does nothing and a second window is an error. Pointer positions are still drawable pixels, and the scale follows the display and the browser's zoom.
+
+- Waits end at the next display refresh after a presented frame, so a redraw loop runs once per refresh.
+- A hidden tab stops the program and its clock, and sends `SUSPEND`. It resumes where it left off, without a jump in time. Losing focus releases every held key and button.
+- On a Mac, Command is `CTRL`. The browser keeps a few shortcuts for itself, such as Ctrl+W, Ctrl+T and Ctrl+R; the program never sees them.
+- `set_fullscreen(true)` only works while handling a click or a key. Watch `FULLSCREEN` for the outcome, because the user can leave at any time.

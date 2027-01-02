@@ -290,7 +290,11 @@ def compose(stage: Stage, elapsed: long) -> Result<bool, Error> {
     let turn: Turn = { views: [], feedback: [], delayed: [], rendered: false }
     let start = clock_us()
     let changed = try paint(stage, turn, stage.root, 0)
-    stage.quality.sample(max(0, clock_us() - start), stage.period, turn.rendered)
+    // An asynchronous driver returns before the GPU has drawn. Adapt to the
+    // slower of the two, and to no more frames than the display can show.
+    let d = stage.device
+    let period = stage.period ? max(stage.period, d.refresh_us) : 0
+    stage.quality.sample(max(max(0, clock_us() - start), d.gpu_us), period, turn.rendered)
     for edge in turn.feedback { edge.view.accept_feedback(edge.input) }
     for p in turn.delayed { p.revision = p.view!.texture.revision }
     changed

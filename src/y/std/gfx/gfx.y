@@ -31,7 +31,10 @@ type Device = {
     readbacks: long, draws: long, uploads: long, allocations: long, copies: long, presents: long,
     live_targets: long, serial: long, software: bool, float_color: bool, vulkan: long,
     closed: bool, display: long, config: long, context: long, pbuffer: long,
-    owner: window.Window?, native: long, visual: long, min_interval: long, max_interval: long, surfaces: [Surface]
+    owner: window.Window?, native: long, visual: long, min_interval: long, max_interval: long, surfaces: [Surface],
+    // Set by drivers that queue frames asynchronously and pace them to the display:
+    // the last measured GPU completion time, and the shortest useful frame period.
+    gpu_us: long, refresh_us: long
 };
 
 /** A single-sample target with at least 24 bits of depth, or its borrowed
@@ -330,7 +333,7 @@ def device(backend: str, owner: window.Window?) -> Device {
         readbacks: 0, draws: 0, uploads: 0, allocations: 0, copies: 0, presents: 0,
         live_targets: 0, serial: 0, software: false, float_color: false, vulkan: 0,
         closed: false, display: 0, config: 0, context: 0, pbuffer: 0, owner, native: 0, visual: 0,
-        min_interval: 0, max_interval: 0, surfaces: []
+        min_interval: 0, max_interval: 0, surfaces: [], gpu_us: 0, refresh_us: 0
     };
     if let some(w) = owner {
         if target.os == "windows" { d.native = w.native_handle(); }
@@ -531,6 +534,10 @@ Use at benchmark boundaries, not between dependent draws on the same device. */
 def (d: Device) finish() -> Result<void, Error> {
     try d.make_current();
     if target.os == "linux" && d.vulkan { try vk.finish(drivers[d.vulkan]!); return; }
+    try finish_gl(d);
+}
+
+def finish_gl(d: Device) -> Result<void, Error> {
     gl(G.Finish);
     try check(d, "finish workload");
 }
@@ -649,9 +656,7 @@ def open(w?: window.Window, backend = "auto", require = "", adapter = -1, profil
     if let some(win) = w {
         if !win.alive() { fail err("closed", "window closed") }
         if win.is_headless() { w = none; }
-        else if target.os == "windows" {
-            if !win.native_handle() { fail err("unsupported", "expected a Win32 window") }
-        } else if !win.x_display() || !win.visual_id() { fail err("unsupported", "expected an X11 window") }
+        else { try native_window(win); }
     }
     if require == "present" && !w { fail err("unsupported", "presentation requires a native window") }
     if let some(p) = profile {
@@ -664,6 +669,12 @@ def open(w?: window.Window, backend = "auto", require = "", adapter = -1, profil
         _ => target.os == "windows" ? open_gles(w, require) : automatic(w, require)
     };
     eligible(d, require)
+}
+
+def native_window(w: window.Window) -> Result<void, Error> {
+    if target.os == "windows" {
+        if !w.native_handle() { fail err("unsupported", "expected a Win32 window") }
+    } else if !w.x_display() || !w.visual_id() { fail err("unsupported", "expected an X11 window") }
 }
 
 /** Number of presentation surfaces currently held by this device. */
@@ -1171,16 +1182,18 @@ def (m: Mesh) close() -> void {
     if m.closed { return; }
     m.closed = true;
     if target.os == "linux" && m.device.vulkan { vk.release_mesh(drivers[m.device.vulkan]!, m.vao); }
-    else if m.device.make_current() is Ok<void> {
-        let cache = batch_caches[m.device.context]!;
-        if let some(streams) = cache.meshes.remove(m.vao) {
-            for vbo in streams { drop(G.DeleteVertexArrays, cache.streams.remove(vbo)!.vao); }
-        }
-        drop(G.DeleteVertexArrays, m.vao);
-        drop(G.DeleteBuffers, m.vbo);
-        drop(G.DeleteBuffers, m.ebo);
-    }
+    else if m.device.make_current() is Ok<void> { release_mesh_gl(m); }
     m.vao = 0; m.vbo = 0; m.ebo = 0;
+}
+
+def release_mesh_gl(m: Mesh) -> void {
+    let cache = batch_caches[m.device.context]!;
+    if let some(streams) = cache.meshes.remove(m.vao) {
+        for vbo in streams { drop(G.DeleteVertexArrays, cache.streams.remove(vbo)!.vao); }
+    }
+    drop(G.DeleteVertexArrays, m.vao);
+    drop(G.DeleteBuffers, m.vbo);
+    drop(G.DeleteBuffers, m.ebo);
 }
 
 /** Upload interleaved f32 vertices and triangle indices. Layout gives the
@@ -1198,9 +1211,13 @@ def (d: Device) mesh(vertices: [f32], indices: [long], layout: [long]) -> Result
         let vao = try vk.mesh(drivers[d.vulkan]!, vertices, elements);
         return { device: d, layout: layout[:], count: len(indices), vao, vbo: 0, ebo: 0, closed: false }
     }
+    try mesh_gl(d, vertices, elements, layout, step)
+}
+
+def mesh_gl(d: Device, vertices: [f32], elements: [u32], layout: [long], step: long) -> Result<Mesh, Error> {
     try d.make_current();
     let m: Mesh = {
-        device: d, layout: layout[:], count: len(indices), vao: gen(G.GenVertexArrays),
+        device: d, layout: layout[:], count: len(elements), vao: gen(G.GenVertexArrays),
         vbo: gen(G.GenBuffers), ebo: gen(G.GenBuffers), closed: false
     };
     gl(G.BindVertexArray, m.vao);
@@ -1218,11 +1235,18 @@ def (buf: Instances) close() -> void {
     if buf.closed { return; }
     buf.closed = true;
     if target.os == "linux" && buf.device.vulkan { vk.release_instances(drivers[buf.device.vulkan]!, buf.vbo); }
-    else if buf.device.make_current() is Ok<void> {
-        detach_stream(batch_caches[buf.device.context]!, buf.vbo);
-        drop(G.DeleteBuffers, buf.vbo);
-    }
+    else if buf.device.make_current() is Ok<void> { release_stream_gl(buf); }
     buf.vbo = 0; buf.count = 0; buf.capacity = 0;
+}
+
+def release_stream_gl(buf: Instances) -> void {
+    detach_stream(batch_caches[buf.device.context]!, buf.vbo);
+    drop(G.DeleteBuffers, buf.vbo);
+}
+
+def stream_gl(buf: Instances) -> Result<void, Error> {
+    buf.vbo = gen(G.GenBuffers);
+    try check(buf.device, "create instance buffer");
 }
 
 /** Create an empty per-instance stream. Its attributes follow the mesh's
@@ -1234,10 +1258,7 @@ def (d: Device) instances(layout: [long]) -> Result<Instances, Error> {
     try d.make_current();
     let buf: Instances = { device: d, layout: layout[:], step, count: 0, capacity: 0, vbo: 0, closed: false };
     if target.os == "linux" && d.vulkan { buf.vbo = vk.instances(drivers[d.vulkan]!); }
-    else {
-        buf.vbo = gen(G.GenBuffers);
-        if let { error: e } = check(d, "create instance buffer") { buf.close(); fail e }
-    }
+    else if let { error: e } = stream_gl(buf) { buf.close(); fail e }
     buf
 }
 
@@ -1315,11 +1336,13 @@ def (p: Pipeline) close() -> void {
     if p.closed { return; }
     p.closed = true;
     if target.os == "linux" && p.device.vulkan { vk.release_pipeline(drivers[p.device.vulkan]!, p.program); }
-    else if p.device.make_current() is Ok<void> {
-        if integer(0x8b8d) == p.program { gl(G.UseProgram, 0); }
-        gl(G.DeleteProgram, p.program);
-    }
+    else if p.device.make_current() is Ok<void> { release_program_gl(p); }
     p.program = 0;
+}
+
+def release_program_gl(p: Pipeline) -> void {
+    if integer(0x8b8d) == p.program { gl(G.UseProgram, 0); }
+    gl(G.DeleteProgram, p.program);
 }
 
 type Binding = { name: str, location: long, kind: long, count: long };
@@ -1416,6 +1439,16 @@ def link_pipeline(d: Device, vertex: str, fragment: str, layout: [long], depth: 
             data_location: 0, active_vectors: linked.vectors, vectors: linked.vectors, samplers: linked.samplers, closed: false
         }
     }
+    let p: Pipeline = {
+        device: d, layout: layout[:], program: 0, depth, blend, write_depth, bias_bits, depth_equal, cull_back,
+        data_location: 0, active_vectors: 0, vectors: 0, samplers: 0, closed: false
+    };
+    try link_gl(p, vertex, fragment, declared);
+    p
+}
+
+def link_gl(p: Pipeline, vertex: str, fragment: str, declared: bool) -> Result<void, Error> {
+    let d = p.device;
     try d.make_current();
     let vs = try compile(d, 0x8b31, "vertex", vertex);
     defer release_shader(d, vs);
@@ -1432,12 +1465,8 @@ def link_pipeline(d: Device, vertex: str, fragment: str, layout: [long], depth: 
         try check(d, "link program");
         fail err("link", "link: " + log)
     }
-    let p: Pipeline = {
-        device: d, layout: layout[:], program, depth, blend, write_depth, bias_bits, depth_equal, cull_back,
-        data_location: 0, active_vectors: 0, vectors: 0, samplers: 0, closed: false
-    };
+    p.program = program;
     if let { error: e } = validate(p, declared) { p.close(); fail e }
-    p
 }
 
 /** Link a Y stage pair. Keep the declared layout even when the driver

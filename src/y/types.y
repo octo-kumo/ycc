@@ -1278,7 +1278,7 @@ def is_hash_key(t: Type) -> bool {
 type Binding = { name: str, typ: Type, kind: str, fdepth: long, line: long, col: long };
 type Lookup = { typ: Type, kind: str, fdepth: long, line: long };
 type RasterSite = { statement: long, eid: long, line: long, col: long, mode: str, vertex: str, fragment: str, compact: bool };
-type TcSt = { cu: CheckedUnit, kernels: [KernelSite], rasters: [RasterSite], statement: long, lower: {long => Node}, json: JsonSites, bindings: [Binding], errors: [Diag], ret: Type, self: Type, fdepth: long, loops: long, loop_fd: long };
+type TcSt = { cu: CheckedUnit, kernels: [KernelSite], rasters: [RasterSite], statement: long, lower: {long => Node}, drops: {long => Block}, json: JsonSites, bindings: [Binding], errors: [Diag], ret: Type, self: Type, fdepth: long, loops: long, loop_fd: long };
 type TcRes = { typ: Type, st: TcSt };
 
 def tc_res(typ: Type, st: TcSt) -> TcRes {
@@ -1404,7 +1404,8 @@ def check_visible(st: TcSt, got: Lookup, name: str, line: long, col: long) -> Tc
 
 def expect_type(st: TcSt, got: Type, want: Type, what: str, line: long, col: long) -> TcSt {
     if (tcompat(got, want)) { st } else {
-        fail(st, what + ": expected " + tstr(want) + ", got " + tstr(got), line, col)
+        let hint = drops_elems(got, want) ? "; an array is shared, so copy it with '[:]' to drop the results" : "";
+        fail(st, what + ": expected " + tstr(want) + ", got " + tstr(got) + hint, line, col)
     }
 };
 
@@ -2043,6 +2044,9 @@ def expect_elements(st: TcSt, got: Type, want: Type, value: Node, what: str, lin
         };
         return st;
     };
+    let from: Type = { k: K.tarr, of: got };
+    let to: Type = { k: K.tarr, of: want };
+    if !tcompat(got, want) && drops_elems(from, to) { return drop_elems(st, value, from, to).st }
     expect_type(st, got, want, what, line, col)
 };
 
@@ -2417,6 +2421,20 @@ def view_mismatch_go(a: Type, b: Type, invariant: bool) -> bool {
     false
 };
 
+// A function that returns an inline value writes it where its caller says. A
+// caller that expects nothing says nothing, so the two can't meet as they are.
+def drops_inline(got: Type, want: Type) -> bool {
+    let g = unfold(got);
+    let w = unfold(want);
+    if g.k != K.tfunc || w.k != K.tfunc { return false }
+    let f = g as TFunc;
+    let ret = (w as TFunc).ret;
+    ret.k == K.tvoid && inline_value(unfold(f.ret)) && tcompat({ ...f, ret }, w)
+}
+
+// Whether `got` can go where `want` is declared, perhaps through drop_inline.
+def accepts(got: Type, want: Type) -> bool { tcompat(got, want) || drops_inline(got, want) }
+
 def tcompat(got: Type, want: Type) -> bool {
     got = unfold(got);
     want = unfold(want);
@@ -2436,7 +2454,7 @@ def tcompat(got: Type, want: Type) -> bool {
         let w = want as TFunc;
         let ge = parser.promise_expand(g.eff);
         let we = parser.promise_expand(w.eff);
-        ((ge & we) == we) && teq_list(g.args, w.args, 0) && (teq(g.ret, w.ret) || w.ret.k == K.tvoid)
+        ((ge & we) == we) && teq_list(g.args, w.args, 0) && (teq(g.ret, w.ret) || (w.ret.k == K.tvoid && !inline_value(unfold(g.ret))))
     }
     else if (want.k == K.tunion) {
         // A wider union has no caller storage for the inline descriptor.
@@ -3173,6 +3191,8 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         if (assign.op == "+" && assign.v.k == K.array && type_is_array(vw) && is_num_kind(arr_elem_of(vw))) {
             vw = type_node({ k: K.tnone });
         };
+        // `fs += [() => x]`: each element is a callback that returns nothing
+        if assign.op == "+" && assign.v.k == K.array && void_func(vw) { vw = tt }
         let v = typeof_want(st, assign.v, vw);
         let pc = place_check(v.st, assign.tgt, t.typ, assign.op + "=", assign.line, assign.col);
         st = const_check(pc.st, assign.tgt, pc.typ, assign.op + "=", assign.line, assign.col);
@@ -5011,7 +5031,7 @@ def overload_rank(call: Call, actual: [Type], ft: TFunc, sig: Dfl) -> long {
         if got.k == K.tnone {
             if want.k != K.tfunc { return -1 }
         } else if !teq(got, want) {
-            if !converts(got, want, call.args[i]) {
+            if !converts(got, want, call.args[i]) && !drops_inline(got, want) {
                 return -1
             }
             cost += 65536
@@ -5096,7 +5116,7 @@ def overload_select(st: TcSt, call: Call, original: Node, names: [str], actual: 
         let want = func.args[i];
         let source = 0;
         while source < len(call.args) && call.args[source].eid != arg.eid { source++ }
-        if source < len(actual) && actual[source].k != K.tnone {
+        if source < len(actual) && actual[source].k != K.tnone && !drops_inline(actual[source], want) {
             heap_context(st, arg, actual[source], want)
         } else {
             let r = typeof_want(st, arg, want);
@@ -5978,8 +5998,14 @@ def lower_site(st: TcSt, original: Node, replacement: Node) -> void {
 }
 
 def lower_expr(st: TcSt, n: Node) -> Node {
-    if let some(r) = st.lower[n.eid] { n = r }
-    node_map_children(n, child => lower_expr(st, child))
+    let eid = n.eid;
+    if let some(r) = st.lower[eid] { n = r }
+    n = node_map_children(n, child => lower_expr(st, child));
+    if len(st.drops) == 0 || st.lower[eid] == none { return n }
+    let some(drop) = st.drops[eid] else { return n }
+    drop.stmts[1] = lower_expr(st, drop.stmts[1]);
+    (drop.stmts[0] as Decl).v = n;
+    drop
 }
 
 type ReceiverMethod = { identity: str, key: str, name: str, module: str, line: long, own: bool, args: [Type], alternatives: [str] };
@@ -7916,7 +7942,7 @@ def typeof_arm(st: TcSt, node: Node, want: Type) -> TcRes {
     if want.k == K.tnone { return typeof_expr(st, node) }
     let r = typeof_want_go(st, node, want);
     facts.checked_set_type(st.cu, node, unfold(r.typ));
-    r
+    node.k == K.block || node.k == K.kw_if ? r : drop_result(node, r, want)
 }
 
 // The expression that gives an arm its value.
@@ -8057,8 +8083,102 @@ def typeof_want(st: TcSt, node: Node, want: Type) -> TcRes {
     }
     facts.checked_set_type(st.cu, node, unfold(r.typ));
     heap_context(st, node, r.typ, want);
-    r
+    drop_result(node, r, want)
 };
+
+def drop_result(node: Node, r: TcRes, want: Type) -> TcRes {
+    let st = r.st;
+    if node.k == K.slice && drops_elems(r.typ, want) { return drop_elems(st, node, r.typ, want) }
+    if let some(t) = drop_tail(st, node, r.typ, want) { return tc_res(t, st) }
+    if node.eid != 0 && drops_inline(r.typ, want) { return drop_inline(st, node, r.typ, want) }
+    if len(st.drops) > 0 { let _ = st.drops.remove(node.eid) }
+    r
+}
+
+def mentions(n: Node, name: str) -> bool {
+    if n.k == K.id { return (n as Leaf).v == name }
+    let found = false;
+    node_each_child(n, (child: Node) => { found = found || mentions(child, name) });
+    found
+}
+
+def void_func(t: Type) -> bool {
+    let f = unfold(t);
+    f.k == K.tfunc && (f as TFunc).ret.k == K.tvoid
+}
+
+// A function literal going where `-> void` is wanted returns nothing, as if
+// its last statement ended in `;`. One that calls itself may use the result.
+def drop_tail(st: TcSt, node: Node, got: Type, want: Type) -> Type? {
+    if node.k != K.func || got.k != K.tfunc { return none }
+    let fn = node as Func;
+    let ft = got as TFunc;
+    let w = unfold(want);
+    if fn.ret.k != K.tnone || !void_func(w) { return none }
+    if ft.ret.k in [K.tvoid, K.tunk, K.tnone] || mentions(fn.body, "self") { return none }
+    let t: Type = { ...ft, ret: type_node({ k: K.tvoid }) };
+    if !tcompat(t, w) { return none }
+    facts.checked_set_ret(st.cu, fn, (t as TFunc).ret);
+    facts.checked_set_type(st.cu, fn, t);
+    some(t)
+}
+
+// { let f = node; (a, b) => { f(a, b); } }: any other function whose result has
+// nowhere to go. `node` keeps its type and lowering; lower_expr puts it in.
+def drop_inline(st: TcSt, node: Node, got: Type, want: Type) -> TcRes {
+    let ft = unfold(want) as TFunc;
+    let line = node.line;
+    let col = node.col;
+    let name = "$drop" + facts.fresh_eid(st.cu) as str;
+    let bind = let_of(st, name, node, got);
+    let params = ft.args.map((t, i) => name + "a" + i as str);
+    let args: [Node] = params.map(p => { eid: facts.fresh_eid(st.cu), k: K.id, v: p, line, col } as Node);
+    let callee: Node = { eid: facts.fresh_eid(st.cu), k: K.id, v: name, line, col };
+    let call: Node = { eid: facts.fresh_eid(st.cu), k: K.call, callee, args, names: [], order: [], line, col };
+    let done: Node = { eid: facts.fresh_eid(st.cu), k: K.void, line, col };
+    let body: Node = { eid: facts.fresh_eid(st.cu), k: K.block, stmts: [call, done], line, col };
+    let fn: Func = { eid: facts.fresh_eid(st.cu), k: K.func, params, ptypes: ft.args[:], ret: { k: K.tnone }, body,
+        defs: [], label: "", ppos: [], line, col, arrow: true, eff: ft.eff };
+    st = typeof_expr(st, fn).st;
+    st.drops[node.eid] = typed_block(st, [bind, fn], want) as Block;
+    lower_site(st, node, st.lower[node.eid] ?? node);
+    tc_res(want, st)
+}
+
+// An array of functions whose results have nowhere to go in a `[() -> void]`.
+def drops_elems(got: Type, want: Type) -> bool {
+    if got.k == K.tnone || !type_is_array(got) || unfold(want).k != K.tarr { return false }
+    let g = arr_elem_of(got);
+    let w = arr_elem_of(unfold(want));
+    void_func(w) && !teq(g, w) && accepts(g, w)
+}
+
+// { let fs = node; fs.map(f => (a, b) => { f(a, b); }) }: only for a `node` that
+// is copied here anyway. A shared array can't change its element type.
+def drop_elems(st: TcSt, node: Node, got: Type, want: Type) -> TcRes {
+    let line = node.line;
+    let col = node.col;
+    let ft = arr_elem_of(unfold(want)) as TFunc;
+    let name = "$drop" + facts.fresh_eid(st.cu) as str;
+    let item = name + "f";
+    let node_id = (v: str) => { eid: facts.fresh_eid(st.cu), k: K.id, v, line, col } as Node;
+    let arrow = (params: [str], ptypes: [Type], stmts: [Node], eff: long) => {
+        let body: Node = { eid: facts.fresh_eid(st.cu), k: K.block, stmts, line, col };
+        let fn: Func = { eid: facts.fresh_eid(st.cu), k: K.func, params, ptypes, ret: { k: K.tnone }, body, defs: [], label: "", ppos: [], line, col, arrow: true, eff };
+        fn as Node
+    };
+    let bind = let_of(st, name, node, got);
+    let params = ft.args.map((t, i) => name + "a" + i as str);
+    let call: Node = { eid: facts.fresh_eid(st.cu), k: K.call, callee: node_id(item), args: params.map(node_id), names: [], order: [], line, col };
+    let done: Node = { eid: facts.fresh_eid(st.cu), k: K.void, line, col };
+    let each = arrow([item], [arr_elem_of(got)], [arrow(params, ft.args[:], [call, done], ft.eff)], 0);
+    let map: Node = { eid: facts.fresh_eid(st.cu), k: K.dot, obj: node_id(name), key: "map", line, col, nline: line, ncol: col };
+    let all: Node = { eid: facts.fresh_eid(st.cu), k: K.call, callee: map, args: [each], names: [], order: [], line, col };
+    st = typeof_expr(st, all).st;
+    st.drops[node.eid] = typed_block(st, [bind, all], want) as Block;
+    lower_site(st, node, st.lower[node.eid] ?? node);
+    tc_res(want, st)
+}
 
 def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
     let nk: long = node.k;
@@ -8098,6 +8218,21 @@ def typeof_want_go(st: TcSt, node: Node, want: Type) -> TcRes {
                 };
             };
         };
+    }
+    if nk == K.call && is_some_call(node) && unfold(want).k == K.topt && len((node as Call).args) == 1 {
+        let of = (unfold(want) as TOf).of;
+        if void_func(of) {
+            let r = typeof_want(st, (node as Call).args[0], of);
+            return tc_res(type_node({ k: K.topt, of: r.typ }), r.st)
+        }
+    }
+    if nk == K.map && unfold(want).k == K.tmap && void_func((unfold(want) as TMap).of) && !("..." in (node as RecLit).keys) {
+        let of = (unfold(want) as TMap).of;
+        for v in (node as RecLit).vals {
+            let r = typeof_want(st, v, of);
+            st = expect_value(r.st, r.typ, of, v, "map value", v.line, v.col)
+        }
+        return tc_res(map_type_of(of), st)
     }
     if (nk == K.func && unfold(want).k == K.tfunc) {
         // Use the bound parameter's callback signature even when this
@@ -8202,7 +8337,7 @@ def lit_elems_take(node: ArrLit, want: Type) -> bool {
     let hit = false;
     if (et.k != K.tnone) {
         let u = unfold(et);
-        if (is_num_kind(u)) { return true; };
+        if is_num_kind(u) || void_func(u) { return true; };
         let arr = u.k == K.tarr || u.k == K.tarrfix;
         let elems: [Node] = node.elems;
         foreach (e in elems) {
@@ -8228,7 +8363,7 @@ def lit_elem_want_go(want: Type, depth: long) -> Type {
     if (et.k != K.tnone) {
         let u = unfold(et);
         let uk: long = u.k;
-        if (uk == K.trec || uk == K.tunion || is_value_record(u) || is_num_kind(u)) { }
+        if (uk == K.trec || uk == K.tunion || is_value_record(u) || is_num_kind(u) || void_func(u)) { }
         else if ((uk == K.tarr || uk == K.tarrfix) && depth < 8 && lit_elem_want_go(u, depth + 1).k != K.tnone) { }
         else { et = type_node({ k: K.tnone }); };
     };
@@ -8396,6 +8531,15 @@ def typeof_decl(st: TcSt, node: Decl) -> TcRes {
                 if (tf.eff != 0) { fn.eff = fn.eff | tf.eff; };
             };
             let fr = typeof_def(st, node.name, fn, node.line, node.col, node.nline, node.ncol, false, st.fdepth == 0);
+            if node.typ.k != K.tnone {
+                if !mentions(fn.body, node.name) && !mentions(fn.body, "self") {
+                    if let some(t) = drop_tail(fr.st, fn, fr.typ, node.typ) { fr = tc_res(t, fr.st) }
+                } else if drops_inline(fr.typ, node.typ) {
+                    // Its calls to itself return nothing either.
+                    fn.ret = type_node({ k: K.tvoid });
+                    fr = typeof_def(fr.st, node.name, fn, node.line, node.col, node.nline, node.ncol, false, fr.st.fdepth == 0);
+                }
+            }
             st = fr.st;
             if (node.typ.k != K.tnone) {
                 st = expect_type(st, fr.typ, node.typ, "let '" + disp(node.name) + "'", node.line, node.col);
@@ -8905,7 +9049,7 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: C
         }
     });
     // pass 2: check everything in order (depth 0 = top level)
-    let st: TcSt = { cu, json, kernels: [], rasters: [], statement: 0, lower: {}, bindings: [], errors: [], ret: type_node({ k: K.tnone }), self: type_node({ k: K.tnone }), fdepth: 0, loops: 0, loop_fd: -1 };
+    let st: TcSt = { cu, json, kernels: [], rasters: [], statement: 0, lower: {}, drops: {}, bindings: [], errors: [], ret: type_node({ k: K.tnone }), self: type_node({ k: K.tnone }), fdepth: 0, loops: 0, loop_fd: -1 };
     // top-level defs are visible at top level
     let print_type: Type = type_node({ k: K.tfunc, args: [type_node({ k: K.tlong })], ret: type_node({ k: K.tvoid }), eff: 0 });
     // The intrinsics and the externs below have no position: the first two are the
@@ -9075,7 +9219,7 @@ def def_sig(name: str, func: Func) -> Field {
     { name: name, opt: false, typ: type_node({ k: K.tfunc, args: args, ret: ret, eff: func.eff }) }
 };
 
-export { note_generic, generic_text, case_list, enum_name, enum_named, of_enum, case_name, case_needs, bare_case, enum_case, case_default, is_unit, is_unit_lit, is_case_lit, builtin_definitions, cond_source, is_num_kind, nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, ptr_math_kind, bind_type, bind_kind,
+export { note_generic, generic_text, case_list, enum_name, enum_named, of_enum, case_name, case_needs, bare_case, enum_case, case_default, is_unit, is_unit_lit, is_case_lit, builtin_definitions, cond_source, is_num_kind, nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, accepts, ptr_math_kind, bind_type, bind_kind,
     is_value_record, inline_value,
     pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype, mmio_align, mmio_base_at,
     pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, filter_result,

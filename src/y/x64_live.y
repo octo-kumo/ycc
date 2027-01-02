@@ -14,7 +14,7 @@ const ALL = 15
 // or flags on entry; only rax is guaranteed overwritten on return.
 const NUMERIC_PAIR = ["y_num_min", "y_num_max", "y_num_fmin", "y_num_fmax", "y_cast_float_int"]
 const BINARY = ["y_str_eq", "y_str_cat", "y_str_join", "y_map_note_long", "y_map_reindex_long"]
-const TERNARY = ["y_arr_push", "y_arr_extend", "y_map_find_long", "y_map_find_str", "y_map_del_long",
+const TERNARY = ["y_arr_push", "y_arr_push_pf", "y_arr_extend", "y_map_find_long", "y_map_find_str", "y_map_del_long",
     "y_str_slice", "y_str_app"]
 
 // Only caller-pop helpers with this exact argument footprint. In
