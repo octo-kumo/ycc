@@ -171,5 +171,6 @@ const IR_FORMS = [
     "LOCK_XADDL_R_0 lock_xaddl REG MEM0|rw,rw|fs|0",
     "LOCK_CMPXCHG_R_0 lock_cmpxchg REG MEM0|r,rw|fs|1",
     "LOCK_CMPXCHGL_R_0 lock_cmpxchgl REG MEM0|r,rw|fs|1",
+    "LEAVE leave||fn|32",
 ];
 export { IR_FORMS, IR_OPERANDS };

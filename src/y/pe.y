@@ -352,6 +352,9 @@ def pe_build(code: [byte], rodata: [byte], entry_off: long, bss_len: long, pdata
 // the bytes, so builds stay reproducible); the checksum is the PE one: the
 // 16-bit words of the file summed with carries folded back, plus the length.
 def pe_seal(out: [byte]) -> [byte] {
+    // --pack calls this again after appending the payload to its PE stub.
+    pe_put32(out, 136, 0);
+    pe_put32(out, 216, 0);
     let n = len(out);
     let h = 2166136261;
     for k in 0..n { h = ((h ^ out[k]) * 16777619) & 4294967295; };
@@ -553,4 +556,4 @@ def pe_shdr(out: [byte], s: PeSecHdr) -> [byte] {
 };
 
 export { pe_build, pe_bss_from_ro, pe_text_base, pe_align, pe_sec, pe_place, pe_find, pe_headers_size,
-    PeSecHdr, pe_imports };
+    PeSecHdr, pe_imports, pe_seal };

@@ -17,6 +17,8 @@ Find `def extension(p: str) -> str` under [std.path](std-path.md). The chapter s
 
 For `def (f: File) close() -> Result<void, io.Error>` the parenthesized part **before** the name is the receiver. Write `f.close()`. Types in the same module are shown without their module prefix. In your own file write `fs.File`, not just `File`, unless you imported the type selectively. Import `std.io` too if you name `io.Error`.
 
+After a receiver, `get position()` and `set position(p: s.Vec3)` describe a property. Read `node.position` or assign `node.position = p`. A method named `get()` or `set(v)` with no intervening property name is still called with parentheses.
+
 `def new Queue()` declares a constructor; call `new collections.Queue()`. A signature with `<T>` stands for a family of types. `ndef` denotes a native implementation. The API sections show declarations, not whole runnable programs. Source comments explain individual entries where available. Prefer constructors and methods to changing internal fields of a handle.
 
 The web and PDF editions build the declaration lists from the library source. Some signatures retain a source alias (such as `ty` inside `std.gpu`) or fields whose types belong to the implementation. Use the public names in the chapter examples, not an import of an internal file. In the web edition, search for `std.fs` to open the guide or `std.fs.File.seek` to jump directly to one method. The Examples tab filters complete programs by title, chapter or source text.
@@ -73,8 +75,19 @@ Some chapters show local-only commands, real devices or external resources. Thos
 - [std.img](std-img.md) — Store and encode pixels.
 - [std.draw](std-draw.md) — Draw on an image and [paint a lighthouse](draw-picture.md).
 - [std.tui](std-tui.md) — Paint a terminal, [inspect output](tui-output.md) and [move a marker](tui-keys.md).
-- [std.ui](std-ui.md) — Build a window, [arrange elements](ui-layout.md), [handle input](ui-events.md) and [present data](ui-data.md).
-- [std.audio](std-audio.md) — Work with sound samples.
+- [std.ui](std-ui.md) — Build a window or an offscreen surface, [arrange elements](ui-layout.md), [handle input](ui-events.md) and [present data](ui-data.md).
+- [std.window](std-window.md) — Drive an event loop and handle raw input.
+- [std.input](std-input.md) — Bind keys and buttons to named actions and sample directions.
+- [std.gfx](std-gfx.md) — Draw indexed triangles into GPU textures.
+- [std.spatial](std-spatial.md) — Transform points and directions.
+- [std.scene](std-scene.md) — Place and pick objects, batch repeated shapes and render lit camera views.
+- [std.shader](std-shader.md) — Write checked surface and sky functions in Y.
+- [std.assets](std-assets.md) — Load and reuse static glTF and GLB models.
+- [std.viewport](std-viewport.md) — Preview a scene, put a camera inside a UI or display a UI on a mesh.
+- [std.game](std-game.md) — Advance a simulation in fixed steps independently of drawing.
+- [std.anim](std-anim.md) — Sample timelines or step tweens and springs.
+- [std.physics](std-physics.md) — Search a planar grid and resolve crowd contacts.
+- [std.audio](std-audio.md) — Work with sound samples and mix spatial voices.
 - [std.web](std-web.md) — Talk to the page.
 
 ## Types and parallel work

@@ -58,3 +58,12 @@ def deep(n: long) -> Step { n == 0 ? Step.Stop : deep(n - 1) } println(deep(1000
 def first<T>(xs: [T], d: T) -> T { xs.length > 0 ? xs[0] : d }
 println(first([Color.Green], Color.Red), first<Color>([], Color.Red), [Color.Green, Color.Red].map(c => c == Color.Red));
 def is_red(c) { c == Color.Red } println(is_red(Color.Red), is_red(Color.Blue));
+
+// More than one tag-width of consecutive fieldless cases. Every identity
+// stays distinct and none can pass a payload descriptor check.
+enum Token { A, B, C, D, E, F, G, H, I, J, K, L, Data { value = 1 } }
+let tokens = Token.cases;
+for i, token in tokens {
+    assert (token is Token.Data) == (i == 12);
+    for j, other in tokens { assert (token == other) == (i == j) }
+}

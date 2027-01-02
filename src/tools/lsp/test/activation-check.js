@@ -3,7 +3,7 @@
 // client-check.js proves the SERVER is a well-behaved LSP peer. This proves the
 // CLIENT is a working VS Code extension, which is a different and equally real
 // failure mode: a missing `main`, a runtime dependency left in
-// devDependencies (so the packaged .vsix cannot require it), an activation path
+// devDependencies (not declared as a runtime dependency), an activation path
 // that throws, a server path that resolves to nothing.
 //
 // VS Code is not available here, so `activate()` is run against a stub of the
@@ -14,10 +14,10 @@
 // requirement of vscode-languageclient's feature registration, found by this
 // file rather than by a user opening an editor.
 //
-//   node src/tools/lsp/test/activation-check.js [path-to-extension-dir]
+//   bun src/tools/lsp/test/activation-check.js [path-to-extension-dir]
 //
 // The extension dir defaults to src/tools/lsp/vscode-y-lang, and must have been
-// compiled (`npm install && npm run compile`).
+// compiled (`bun install && bun run compile`).
 
 'use strict';
 
@@ -42,8 +42,8 @@ function check(name, ok, detail) {
 
 // ── the manifest, before anything is loaded ─────────────────────────────
 // Cheap, and it catches the packaging mistake that is otherwise invisible until
-// a user installs the .vsix: a runtime dependency filed under devDependencies is
-// bundled by nothing and cannot be require()d from the packaged extension.
+// a user installs the .vsix: the packaged extension bundles its runtime imports,
+// but vscode-languageclient must still be declared under dependencies.
 const pkgPath = path.join(extDir, 'package.json');
 if (!fs.existsSync(pkgPath)) {
     console.error(`activation-check: no package.json at ${extDir}`);
@@ -84,7 +84,7 @@ check(
 );
 check('package.json: vscode-languageclient is a RUNTIME dependency',
     !!(pkg.dependencies && pkg.dependencies['vscode-languageclient']),
-    'it is in devDependencies, so the packaged .vsix cannot require it');
+    'it is in devDependencies, not dependencies');
 
 // Every setting the manifest offers must be READ by the client, and every setting
 // the client reads must be OFFERED.
@@ -134,7 +134,7 @@ check('package.json: it is not ALSO in devDependencies',
 
 const outDir = path.join(extDir, pkg.main || 'out/extension.js');
 if (!fs.existsSync(outDir)) {
-    console.error(`activation-check: ${outDir} does not exist -- run 'npm install && npm run compile' in ${extDir}`);
+    console.error(`activation-check: ${outDir} does not exist -- run 'bun install && bun run compile' in ${extDir}`);
     process.exit(2);
 }
 

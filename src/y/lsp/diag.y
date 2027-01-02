@@ -437,6 +437,22 @@ def editor_sites(tokens: [Tok]) -> [BindingSite] {
     }
     for i in 0..len(sites) {
         let s = sites[i];
+        // Free aliases are renamed to an overload group. Use the same
+        // selected binding as a receiver call, including for callbacks.
+        if s.binding.ends_with("$methods") {
+            let selected = method_at(s.line, s.col);
+            if selected != "" { sites[i] = { ...s, binding: selected } }
+        }
+        // Reference search and rename act on one property. Go-to-definition
+        // still uses method_at, which distinguishes a read from a write.
+        if parser.accessor_kind(s.binding) == "set" {
+            let ft = types.bind_type(s.binding);
+            if ft.k == K.tfunc && len((ft as TFunc).args) > 0 {
+                if let some(p) = types.property_of((ft as TFunc).args[0], method_key(s.binding), s.line) {
+                    if p.getter != "" { sites[i] = { ...s, binding: p.getter } }
+                }
+            }
+        }
         if !s.declaration { continue }
         if let some(name) = loops[s.line * 65536 + s.col] {
             sites[i] = { ...s, line: name.line, col: name.col }

@@ -13,7 +13,14 @@ def input_digest(text: str?) -> str {
 };
 
 def resolution_read(path: str) -> str? {
-    let text = match fs.read_text(path) { { value: v } => some(v), { error: _ } => none };
+    // The reader's growing byte buffer dies as soon as we copy the text.
+    let text: str? = none;
+    region {
+        match fs.read(path) {
+            { value: data } => { heap { text = some(from_bytes(data)); } },
+            { error: _ } => {}
+        }
+    }
     if recording_inputs {
         // Keep the exact spelling: a failed lookup can become a shadowing
         // module or overlay. Never publish a mixed snapshot of a changing file.

@@ -15,7 +15,7 @@ highlighting, inlay hints and code actions.
 
 The server currently uses Linux process isolation. Use a Linux extension host,
 including a remote Linux workspace or WSL. Install the compiler on that host.
-The VSIX contains the language client and grammar. The compiler supplies the server,
+The VSIX contains the bundled language client and grammar. The compiler supplies the server,
 formatter and standard library.
 
 If you previously set the path to `yserve`, change it to the compiler executable.
@@ -78,5 +78,7 @@ braces, including multi-line strings.
 ## Build from source
 
 From the repository root run `make ycc lsp-vsix lsp-e2e`. The VSIX is created
-in `src/tools/lsp/vscode-y-lang/`. The extension needs Node.js and npm to build.
-Use `make lsp-grammar` to regenerate the syntax grammar from the compiler schema.
+in `src/tools/lsp/vscode-y-lang/`. The extension needs Bun to build: `make lsp-ext`
+installs the locked dependencies and bundles the extension, and `make lsp-vsix`
+packages that bundle with `--no-dependencies`. Use `make lsp-grammar`
+to regenerate the syntax grammar from the compiler schema.

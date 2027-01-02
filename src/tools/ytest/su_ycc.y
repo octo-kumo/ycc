@@ -180,7 +180,7 @@ def cli_errors() -> [[str]] {
      ["web stack not a size", "ycc: --web: 'stack' wants a byte size from 64K to 256M (a K or M suffix is allowed), got 'big'", "--target=web", "--web=stack=big", "-o", tg, t01],
      ["web stack out of range", "ycc: --web: 'stack' wants a byte size from 64K to 256M (a K or M suffix is allowed), got '1K'", "--target=web", "--web=stack=1K", "-o", tg, t01],
      ["web key without =", "ycc: --web wants KEY=VALUE, got 'nope'", "--target=web", "--web=nope", "-o", tg, t01],
-     ["pack on web", "ycc: --pack is Linux ELF only (--target=web writes a wasm module)", "--target=web", "--pack", "-o", tg, t01],
+     ["pack on web", "ycc: --pack requires Linux ELF or Windows PE (--target=web writes a wasm module)", "--target=web", "--pack", "-o", tg, t01],
      ["obfuscate on web", "ycc: --ob is not available for --target=web", "--target=web", "--ob", "-o", tg, t01],
      ["target conflicts", "ycc: conflicting --target values (web, kernel)", "--target=web", "--target=kernel", "-o", tg, t01],
      ["page directory failure", "ycc: cannot make the page directory '/nonexistent/yweb'", "--target=web", "-o", "/nonexistent/yweb", yc.ROOT + "/test/web/w001_hello.y"],
@@ -787,6 +787,15 @@ def optimization_ir() -> void {
         !fused.contains("call y_alloc") && !fused.contains("y_arr_push") && !fused.contains("call *") && !fused.contains("y_oob"), fused);
     let array = listing("def copy(xs: [long]) { xs.filter(x => x > 0).map((x,i) => x+i) }");
     yt.check("only the final output is appended to", array.count("call y_arr_push") == 1, array);
+    yt.write(d + "/append.y", "def row(xs: [f32], a: f32, b: f32, c: f32, d: f32) -> void { xs += [a, b, c, d] }")
+    for goal in ["speed", "size"] {
+        let p = in_dir(d, [yc.YCC, "--optimize=" + goal, "--dump=ir-opt", "append.y"], 30)
+        let fast = p.out.split("    jmp ")[0]
+        let direct = fast.contains("    ja ") && fast.count("    movl ") == 4 &&
+            !fast.contains("call ") && fast.count("    push ") == 1
+        yt.check("scalar append keeps growth fallback and selects register path (" + goal + ")",
+            p.code == 0 && p.out.count("call y_arr_extend") == 1 && direct == (goal == "speed"), p.out)
+    }
     // Inspect optimized IR, not merely the value left by the last store.
     yt.write(d + "/port.y", "type Port = packed { a: u8, _: byte, b: u16, c: u32, d: long }\n" +
         "def turn(base: long) noalloc -> long { let r = mmio(Port, base); " +
@@ -795,10 +804,12 @@ def optimization_ir() -> void {
     for goal in ["speed", "size"] {
         let p = in_dir(d, [yc.YCC, "--optimize=" + goal, "--dump=ir-opt", "port.y"], 30)
         let ir = p.out
+        // Packed accesses address fields directly, including their byte
+        // displacements. Neither identical stores nor reads may disappear.
         yt.check("MMIO access widths and repetitions (" + goal + ")", p.code == 0 && !ir.contains("call y_alloc")
-            && ir.count("mov %rax, (%rcx)") == 2 && ir.count("mov (%rax), %rax") == 2
-            && ir.contains("movb %al, (%rcx)") && ir.contains("movw %ax, 0(%rcx)") && ir.contains("movl %eax, 0(%rcx)")
-            && ir.contains("movzbq (%rax), %rax") && ir.contains("movzwq 0(%rax), %rax") && ir.contains("movl 0(%rax), %eax"), ir)
+            && ir.count("mov %rax, 8(%rcx)") == 2 && ir.count("mov 8(%rax), %rax") == 2
+            && ir.count("movb %al, (%rcx)") == 1 && ir.count("movw %ax, 2(%rcx)") == 1 && ir.count("movl %eax, 4(%rcx)") == 1
+            && ir.count("movzbq (%rax), %rax") == 1 && ir.count("movzwq 2(%rax), %rax") == 1 && ir.count("movl 4(%rax), %eax") == 1, ir)
     }
     for flag in ["--no-raw", "--target=web", "--arch=aarch64"] {
         let p = in_dir(d, [yc.YCC, "check", flag, "port.y"], 30)
@@ -837,6 +848,21 @@ def optimization_modes() -> void {
     let plain = yc.compile(yc.YCC, [], source, d + "/default", 120);
     yt.check("default optimization is speed", plain.code == 0 && yt.same_file(d + "/default", d + "/speed"), yt.clip(plain.out, 300));
     yt.check("size goal reduces executable bytes", yt.bytes_of(d + "/size").length < yt.bytes_of(d + "/speed").length, "size did not decrease");
+    let branches = d + "/branches.y"
+    yt.write(branches, "def unreachable() -> str { \"discarded-unreachable-text\" }\n" +
+        "def label() -> str {\n" +
+        "  if false { return unreachable() }\n" +
+        "  if target.os == \"windows\" { return \"retained-in-pe-only\" }\n" +
+        "  \"retained-in-elf-only\"\n}\nprintln(label())\n")
+    for platform in ["linux", "win"] {
+        let output = d + "/" + platform + ".bin"
+        let built = yc.compile(yc.YCC, ["--target=" + platform, "-Osize"], branches, output, 120)
+        let image = from_bytes(yt.bytes_of(output))
+        yt.check(platform + " eliminates dead target and callee literals",
+            built.code == 0 && !image.contains("discarded-unreachable-text") &&
+            image.contains("retained-in-pe-only") == (platform == "win") &&
+            image.contains("retained-in-elf-only") == (platform == "linux"), yt.clip(built.out, 300))
+    }
     let legacy = yc.compile(yc.YCC, ["--emit=asm", "-g", "--warnings=none"], source, d + "/legacy.s", 120);
     let named = in_dir(d, [yc.YCC, "--emit", "asm", "--debug", "--warnings", "none", "--output", d + "/named.s", source], 120);
     yt.check("named options preserve legacy assembly/debug/warnings", legacy.code == 0 && named.code == 0 && yt.same_file(d + "/legacy.s", d + "/named.s"),
@@ -863,6 +889,15 @@ def assertions(cc: str) -> void {
     yt.check("assert reports source and message and stops (" + base(cc) + ")",
         bad.code == 1 && bad.out.contains("main.y:4:1: assertion failed\n  assert n == 4\n  incorrect total\n")
         && !bad.out.contains("continued"), bad.out);
+    let short = in_dir(dir, [cc, "run", "--strip-assert-source", "main.y"], 30);
+    let full = in_dir(dir, cmd, 30);
+    yt.check("strip assertion sites, not checks, messages or later cached builds (" + base(cc) + ")",
+        short.code == 1 && short.out == "assertion failed\n  incorrect total\n"
+        && full.code == 1 && full.out == bad.out, short.out + full.out);
+    yt.write(src, "eprintln(\"main.y:2:1: assertion failed\\n  assert false\")\nassert false\n");
+    let same = in_dir(dir, [cc, "run", "-Osize", "--strip-assert-source", "main.y"], 30);
+    yt.check("stripping preserves user text identical to an assertion site (" + base(cc) + ")",
+        same.code == 1 && same.out == "main.y:2:1: assertion failed\n  assert false\nassertion failed\n", same.out);
     yt.write(src, "assert false\n");
     let plain = in_dir(dir, cmd, 30);
     yt.check("assert without message (" + base(cc) + ")",
@@ -887,7 +922,7 @@ def test_scopes_cli(cc: str) -> void {
     let inline = in_dir(d, [cc, "test", "--filter", "arithmetic", "app.y"], 60);
     yt.check("inline tests see private declarations but never run main" + tag,
         inline.code == 0 && !inline.out.contains("APPLICATION") && !inline.out.contains("GENERATOR"), inline.out);
-    for header in ["test", "test/* label */named ", "test\nnamed_2\t"] {
+    for header in ["test", "test/* label */named ", "test\nnamed_2\t", "; /* prefix */ test ", "; test "] {
         yt.write(app, "let latest = 1\n" + header + "{\n    import missing;\n}\nprintln(latest)\n");
         let compact = in_dir(d, [cc, "run", "app.y"], 30);
         yt.check("test scope header " + header.trim().replace("\n", " ") + tag, compact.code == 0 && compact.out == "1\n", compact.out);
@@ -953,6 +988,20 @@ def test_scopes_cli(cc: str) -> void {
     let capped = yt.run(limited);
     yt.check("memory cap applies to worker, not compiler" + tag,
         capped.code != 0 && capped.out.contains("without completing") && !capped.out.contains("compile failed"), capped.out);
+    yt.write(file, "type Point = value { x: long, y: long }\n" +
+        "let a: Point = { x: 2, y: 5 }\nlet b = a\nb.x++\n" +
+        "test same { let copy = a; assert copy == a }\ntest changed { assert b == a }\n");
+    let compared = in_dir(d, [cc, "test", "test/state.y"], 60);
+    yt.check("worker compares and reports copied value fields" + tag,
+        compared.code != 0 && compared.out.contains("1 passed") && compared.out.contains("1 failed")
+        && compared.out.contains("got {x: 3, y: 5}") && compared.out.contains("{x: 2, y: 5}"), compared.out);
+    yt.write(file, "let a: float = -1\nlet b: f32 = -0.5\n" +
+        "test same { assert a == -1; assert b == -0.5 }\n" +
+        "test changed { assert a == -2 }\n");
+    let signed = in_dir(d, [cc, "test", "test/state.y"], 60);
+    yt.check("worker preserves signed numeric literal context" + tag,
+        signed.code != 0 && signed.out.contains("1 passed") && signed.out.contains("1 failed")
+        && signed.out.contains("expected -2"), signed.out);
     yt.write(file, "let n = 0\ntest ignored { n++ }\ntest selected { assert n == 0 }\nassert n == 0\n");
     let selected = in_dir(d, [cc, "test", "--filter=selected", "--json", "test"], 60);
     yt.check("filter retains parent but not siblings; JSON counts direct checks" + tag,

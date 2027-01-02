@@ -20,8 +20,8 @@ intermediate compiler, pass it as `BOOT=/absolute/path/to/compiler` for that
 update. The tracked seed must then work without that compiler or any download.
 
 Run `make release-check` on Linux x86-64 with GCC, libgc, GNU make, Git,
-tar, unzip, Node 22 and npm. The extension build needs the npm registry or
-a populated cache. Set `NODE` to the absolute Node 22 executable if necessary.
+tar, unzip and Bun on `PATH` (CI uses Bun 1.5.0). The extension build needs
+registry access or a populated Bun cache.
 The gate exports the pending working tree (including
 new non-ignored files, excluding local binaries and caches) to a temporary
 directory. CI sets `RELEASE_REF` to export the exact commit instead. The gate

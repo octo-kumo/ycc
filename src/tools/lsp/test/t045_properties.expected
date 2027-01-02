@@ -1,0 +1,28 @@
+properties: true true true
+fields: true true true
+not free: true
+methods: true true
+keyword help: true true true
+read: true true
+write: true true
+value: true true true
+getter: true true
+definition: true true true true
+overloads: true true true
+pair highlights: 6
+tokens: value:7 x:4 get:7 position:4 set:7 position:4 get:7 count:4 x:4 get:5 get:5 set:5 value:2 x:4 value:2 position:4 x:4 position:4 x:4 position:4 get:5 get:5 set:5 position:4 count:4 get:5
+outline: 3 3
+format: true
+context: type value get set set
+ordinary value: true
+free overload: true true true
+overload highlights: 5
+trailing dot: true true
+import: true true true
+setter: true true true
+shadow: true true
+callback: true true
+scene: true true true
+scene hover: true true
+scene navigation: true true true
+scene overload: true true

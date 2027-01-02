@@ -15,6 +15,7 @@
 // frame() sleeps while nothing happens. After input it describes the window twice,
 // so that everything on screen agrees with what the input changed.
 import std.img;
+import std.gfx;
 import std.env;
 import std.color as clr;
 import std.math;
@@ -22,6 +23,8 @@ import ui_access as access;
 import ui_mem as mem;
 import ui_event as ev;
 import ui_sys as sys;
+import ui_gles as gles;
+import ui_raster as raster;
 import ui_font as font;
 import ui_paint as paint;
 import ui_text as type_set;
@@ -32,6 +35,8 @@ import ui_box as tree;
 
 export {
     window, frame, quit, redraw, close_asked, El, Cell, Canvas, Theme, theme, dark, accent,
+    Surface, surface, dirty, wake_in, update, resize, snapshot, captured, typing_text, send_focus, send_vk, send_scroll,
+    Bounds, bounds, accepts, Compositor, compositor, texture, render_into, gles_texture, render_gles, release_gles,
     high_contrast, reduce_motion, reduced_motion, frame_rate, accessible,
     row, column, stack, grid, tiles, card, scroll, sidebar, list, split, spacer, space, separator,
     text, title, heading, label, caption, code, link, icon, image, bitmap, badge, avatar, kbd,
@@ -40,17 +45,17 @@ export {
     disclosure, accordion, breadcrumbs, pagination, chip, search, autocomplete, table,
     alert, skeleton, empty_state, INFO, SUCCESS, WARNING, ERROR,
     App, page, navigate, back, route, view, run, value, set_text, reset, clear,
-    close, state, smooth, dragging, last, key, focus_nothing, copy, set_title, open_url, width, height, time, every, dt,
+    close, state, smooth, dragging, last, key, focus_nothing, copy, dropped_files, set_title, open_url, width, height, time, every, dt,
     pointer_x, pointer_y, dragged_x, dragged_y, opacity, lerp, rgb, backend,
     START, CENTER, END, STRETCH, ARROW, HAND, IBEAM, SIZE_X, SIZE_Y, MOVE, FORBIDDEN,
     headless, idle, send_click, send_move, send_press, send_release, send_text, send_key, send_wheel, find, screenshot, frames_drawn,
     // methods of an element, a cell and a canvas
     gap, pad, pad_each, w, h, min_w, max_w, min_h, max_h, part_w, part_h, wide, tall, grow, center,
     items, pack, between, align, wrap, at, bg, gradient, color, muted, faint, border, round, round_each,
-    circle, shadow, clip, hover, cursor, size, leading, medium, bold, mono, italic, underline, strike,
-    truncate, nowrap, disabled, clicked, double_clicked, right_clicked, hovered, pressed, focused,
+    circle, shadow, clip, hover, cursor, size, leading, medium, bold, mono, serif, rounded, italic, underline, strike,
+    truncate, nowrap, disabled, pass_through, clicked, double_clicked, right_clicked, hovered, pressed, focused,
     submitted, drag, dropped, focus, autofocus, follow, scroll_here, tip, primary, danger, ghost, small, large,
-    context_menu, get, set, on, flip, line, rect, ring, area
+    context_menu, get, set, on, flip, line, rect, ring, area, backdrop, blit
 };
 
 /** An element of this frame. Its methods style it and ask about it. */
@@ -108,79 +113,44 @@ const K_TIMER = 32;
 const K_PAGE = 33;
 const K_DISCLOSURE = 34;
 const K_TABLE = 35;
+const K_TEXTURE = tree.TEXTURE;
 
 // ------------------------------------------------------------------- state ----
 // (what the window, the input and the frame are up to; see the functions below)
 
-let opened = false;
-let describing = false;                 // the program is between two frame() calls
-let settle = false;                     // describe once more before drawing
-let again = false;                      // the program asked for another frame
-let ending = false;
-let asked_to_close = false;
-let keep_open = false;
-let idling = false;
-let page_pad = 20;
-let page_gap = 12;
-let zoom = 64;
-let clock = 0;                          // when this pass began, us
-let pass_dt = 0;
-let drawn_at = 0;
-let presented = 0;
-let frame_interval = 0;
-let frame_due = 0;
-let motion_override = false;
-let still = false;
-let contrast = false;
-let contrast_override = false;
-let was_moving = false;
-let wake_at = 0;                        // describe again at this time, if not 0
-let frames = 0;
-let title_hash = 0;
-let SHOT = env.get("UI_SHOT") ?? "";
-let restless = false;
-let mx = -64000;                        // the pointer, 26.6 device pixels
-let my = -64000;
-let mouse = 0;                          // buttons that are down
-let mods = 0;
-let press_id = 0;                       // the element the left button went down on
-let press_x = 0;
-let press_y = 0;
-let carried = -1;                       // the value being dragged, and by what
-let carrier = 0;
-let dropping = false;                   // it was let go before this pass
-let bar_id = 0;                         // the scroll bar being dragged
-let bar_from = 0;
-let bar_side = false;
-let focus_id = 0;
-let focus_ring = false;                 // focus came from the keyboard: show it
-let modal_floor = 0;
-let modal_count = 0;
-let last_modals = 0;
-let saved_openers = 0;
-let openers: [long] = [];
-let typing = false;                     // the focus is in a text field
-let click_id = 0;
-let clicks = 0;
-let click_time = 0;
-let click_last = 0;
-let right_down = false;
-let down_now = false;
-let up_id = 0;
-let submit_id = 0;
-let key_vk = 0;
-let key_mods = 0;
-let key_repeat = false;
-let text_cp = 0;
-let pasted = false;
-let escape = false;
-let press_cursor = 0;
-let asks_hover = false;
-let latest = 0;                         // the element made last
-let images_used = false;
-let seen_images = 0;
-let cv_w = 0;
-let cv_h = 0;
+// Resolve window settings only when opening one. Keep the flag, not a
+// temporary path string from frame(); env.get reads the startup environment.
+let capture_window = false;
+
+// Only one description runs at a time. Switching contexts redirects the roots;
+// no copying either the open stack or the previous frame to enter a nested UI.
+type Context = {
+    display: sys.Display, events: ev.Queue, boxes: tree.Tree, history: edit.History,
+    commands: draw.Batch, quads: paint.Quads, colours: Theme,
+    offscreen: bool, opened: bool, describing: bool, settle: bool, again: bool,
+    ending: bool, asked_to_close: bool, keep_open: bool, idling: bool,
+    page_pad: long, page_gap: long, zoom: long,
+    clock: long, pass_dt: long, drawn_at: long, presented: long,
+    frame_interval: long, frame_due: long, wake_at: long, frames: long,
+    motion_override: bool, still: bool, contrast_override: bool, contrast: bool,
+    was_moving: bool, restless: bool,
+    mx: long, my: long, mouse: long, mods: long,   // pointer, 26.6 device pixels
+    press_id: long, press_x: long, press_y: long, press_cursor: long,
+    carried: long, carrier: long, dropping: bool,
+    bar_id: long, bar_from: long, bar_side: bool,
+    focus_id: long, focus_ring: bool, typing: bool, blurred: bool,
+    modal_floor: long, modal_count: long, last_modals: long,
+    saved_openers: long, openers: [long], closing: bool,
+    click_id: long, clicks: long, click_time: long, click_last: long,
+    right_down: bool, down_now: bool, up_id: long, submit_id: long,
+    key_vk: long, key_mods: long, key_repeat: bool,
+    text_cp: long, pasted: bool, escape: bool, asks_hover: bool,
+    latest: long, images_used: bool,
+    messages: [byte; 1024], message_len: [long; 4], message_end: [long; 4],
+    message_face: u8, message_icon: [long; 4], message_good: [bool; 4],
+    glyph_epoch: long, image_epoch: long, texture_context: long, inputs: [gfx.Texture], busy: bool,
+    frame_w: long, frame_h: long
+};
 
 // ------------------------------------------------------------------- theme ----
 
@@ -197,14 +167,60 @@ type Theme = {
     radius: long, size: long
 };
 
-/** The current colours. */
-let theme: Theme = { dark: false,
-    bg: 0xffffffff, surface: 0xfffafafa, raised: 0xffffffff, sunken: 0xfff2f2f2,
-    border: 0xffdddddd, edge: 0xffdddddd,
-    text: 0xff333333, muted: 0xff666666, faint: 0xff707070,
-    accent: 0xff409eff, on_accent: 0xff000000,
-    good: 0xff187443, warn: 0xff925100, bad: 0xffbf3030,
-    hover: 0x12409eff, radius: 0, size: 16 };
+def default_theme() -> Theme {
+    { dark: false,
+        bg: 0xffffffff, surface: 0xfffafafa, raised: 0xffffffff, sunken: 0xfff2f2f2,
+        border: 0xffdddddd, edge: 0xffdddddd,
+        text: 0xff333333, muted: 0xff666666, faint: 0xff707070,
+        accent: 0xff409eff, on_accent: 0xff000000,
+        good: 0xff187443, warn: 0xff925100, bad: 0xffbf3030,
+        hover: 0x12409eff, radius: 0, size: 16 }
+}
+
+def context(w: long, h: long, pad: long, gap: long) -> Context {
+    let offscreen = w > 0;
+    { display: offscreen ? sys.create(w, h) : sys.current(),
+        events: offscreen ? ev.create() : ev.current(),
+        boxes: offscreen ? tree.create(128) : tree.current(),
+        history: offscreen ? edit.create() : edit.current(),
+        commands: offscreen ? draw.create(128) : draw.current(),
+        quads: offscreen ? paint.create(512) : paint.current(),
+        colours: default_theme(), offscreen, opened: false, describing: false,
+        settle: false, again: false, ending: false, asked_to_close: false, keep_open: false, idling: false,
+        page_pad: pad, page_gap: gap, zoom: 64,
+        clock: 0, pass_dt: 0, drawn_at: 0, presented: 0, frame_interval: 0, frame_due: 0, wake_at: 0, frames: 0,
+        motion_override: false, still: false, contrast_override: false, contrast: false,
+        was_moving: false, restless: false,
+        mx: -64000, my: -64000, mouse: 0, mods: 0,
+        press_id: 0, press_x: 0, press_y: 0, press_cursor: 0,
+        carried: -1, carrier: 0, dropping: false, bar_id: 0, bar_from: 0, bar_side: false,
+        focus_id: 0, focus_ring: false, typing: false, blurred: false,
+        modal_floor: 0, modal_count: 0, last_modals: 0, saved_openers: 0, openers: [], closing: false,
+        click_id: 0, clicks: 0, click_time: 0, click_last: 0,
+        right_down: false, down_now: false, up_id: 0, submit_id: 0,
+        key_vk: 0, key_mods: 0, key_repeat: false, text_cp: 0, pasted: false, escape: false, asks_hover: false,
+        latest: 0, images_used: false,
+        messages: [0 as byte; 1024], message_len: [0; 4], message_end: [0; 4],
+        message_face: 0 as u8, message_icon: [0; 4], message_good: [false; 4],
+        glyph_epoch: 0, image_epoch: 0, texture_context: -1, inputs: [], busy: false, frame_w: 0, frame_h: 0 }
+}
+
+let ctx = context(0, 0, 20, 12);
+/** The current colours, local to the window or surface being described. */
+let theme = ctx.colours;
+
+def activate(c: Context) -> void {
+    ctx = c;
+    theme = c.colours;
+    sys.activate(c.display);
+    ev.activate(c.events);
+    tree.activate(c.boxes);
+    edit.activate(c.history);
+    paint.activate(c.quads);
+    draw.activate(c.commands);
+    draw.reduce_motion(c.still);
+    draw.colours(theme.text, theme.accent, theme.faint, theme.dark);
+}
 
 def palette() -> void {
     let on = theme.dark;
@@ -221,17 +237,17 @@ def palette() -> void {
     theme.warn = on ? 0xffffbe67 : 0xff925100;
     theme.bad = on ? 0xffff8585 : 0xffbf3030;
     theme.hover = opacity(theme.accent, on ? 15 : 7);
-    if contrast {
+    if ctx.contrast {
         theme.text = on ? 0xffffffff : 0xff000000;
         theme.muted = theme.text;
         theme.faint = theme.text;
         theme.edge = theme.text;
         theme.border = theme.text;
     }
-    again = true;
+    ctx.again = true;
 }
 
-def strong_ink() -> long { contrast ? theme.text : theme.dark ? 0xffe6e6e6 : 0xff222222 }
+def strong_ink() -> long { ctx.contrast ? theme.text : theme.dark ? 0xffe6e6e6 : 0xff222222 }
 
 /** Use the dark colours, or the light ones. */
 def dark(on: bool) -> void {
@@ -243,23 +259,23 @@ def dark(on: bool) -> void {
 
 /** Use high-contrast text and outlines in either colour scheme. */
 def high_contrast(on = true) -> void {
-    contrast_override = true;
-    if contrast == on { return; }
-    contrast = on;
+    ctx.contrast_override = true;
+    if ctx.contrast == on { return; }
+    ctx.contrast = on;
     palette();
 }
 
 /** Disable motion, including scroll easing, blinking and indeterminate spins. */
 def reduce_motion(on = true) -> void {
-    motion_override = true;
-    if still == on { return; }
-    still = on;
+    ctx.motion_override = true;
+    if ctx.still == on { return; }
+    ctx.still = on;
     draw.reduce_motion(on);
-    again = true;
+    ctx.again = true;
 }
 
 /** The effective preference, also for an application's own animations. */
-def reduced_motion() -> bool { still }
+def reduced_motion() -> bool { ctx.still }
 
 def linear(v: long) -> float {
     let x = v as float / 255.0;
@@ -278,7 +294,7 @@ def accent(c: long) -> void {
     theme.accent = c;
     theme.on_accent = foreground(c);
     theme.hover = opacity(c, theme.dark ? 15 : 7);
-    again = true;
+    ctx.again = true;
 }
 
 /** `c` (`0xAARRGGBB`) at `percent` of its opacity. */
@@ -293,131 +309,463 @@ def lerp(a: clr.Color, b: clr.Color, percent: long) -> clr.Color {
 
 def rgb(r: long, g: long, b: long) -> clr.Color { clr.rgb(r, g, b) }
 
+// ---------------------------------------------------------------- surfaces ----
+
+/** A retained immediate-mode UI. Aliases share a context; each call to `surface`
+makes a new one. Use on the UI thread. A description may update a different
+surface, but re-entering the same one is ignored. */
+type Surface = { context: Context?, body: () -> void };
+
+/** Build a UI without opening a window or starting an event loop. Dimensions
+are logical pixels (1..8192 by 1..4096), independent of the raster resolution.
+As in `frame`, input and layout can cause multiple descriptions per update. */
+def surface(body: () -> void, width: long, height: long, pad = 20, gap = 12) -> Surface {
+    font.init();
+    let c = context(max(1, min(width, 8192)), max(1, min(height, 4096)), pad, gap);
+    { context: some(c), body }
+}
+
+/** Release the description and its retained state. Does not delete borrowed textures. */
+def (s: Surface) close() -> void {
+    if let some(c) = s.context {
+        c.ending = true;
+        s.context = none;
+        s.body = () => {};
+    }
+}
+
+def (s: Surface) width() -> long { if let some(c) = s.context { return c.display.w } 0 }
+def (s: Surface) height() -> long { if let some(c) = s.context { return c.display.h } 0 }
+def (s: Surface) frames_drawn() -> long { if let some(c) = s.context { return c.frames } 0 }
+
+/** Change the logical layout without discarding focus, scroll or widget state.
+To change only the texture resolution, resize the target of `render_into`. */
+def (s: Surface) resize(w: long, h: long) -> void {
+    if let some(c) = s.context {
+        let ww = max(1, min(w, 8192));
+        let hh = max(1, min(h, 4096));
+        if ww == c.display.w && hh == c.display.h { return; }
+        c.display.w = ww;
+        c.display.h = hh;
+        c.again = true;
+    }
+}
+
+/** Invalidate after an application value read by the description changes. */
+def (s: Surface) redraw() -> void { if let some(c) = s.context { c.again = true; } }
+
+// CPU atlases are shared. Their slots are immutable until the next generation.
+def stale(c: Context) -> bool {
+    c.glyph_epoch != font.atlas_generation() || (c.images_used && c.image_epoch != paint.image_generation())
+}
+
+def due(c: Context) -> bool {
+    c.frames == 0 || c.again || c.commands.animating || c.commands.gliding || c.events.head != c.events.tail
+    || (c.wake_at > 0 && c.display.clock >= c.wake_at) || stale(c)
+}
+
+/** Work pending at this surface's current time. `update` advances time even when idle. */
+def (s: Surface) dirty() -> bool {
+    if let some(c) = s.context { return !c.busy && !c.ending && due(c) }
+    false
+}
+
+/** Microseconds until the next update, 0 for pending work, -1 when idle.
+An event loop can sleep until this deadline or external input. */
+def (s: Surface) wake_in() -> long {
+    if let some(c) = s.context {
+        if c.busy || c.ending { return -1 }
+        if due(c) { return 0 }
+        if c.wake_at > 0 { return max(0, c.wake_at - c.display.clock) }
+    }
+    return -1
+}
+
+/** Advance the local clock by microseconds, dispatch input and record paint
+commands if needed. True for a completed new frame. Never waits or swaps. */
+def (s: Surface) update(elapsed_us = 0) -> bool {
+    if !s.context { return false }
+    let c = s.context!;
+    if c.busy || c.ending { return false }
+    c.display.clock += max(elapsed_us, 0);
+    if !due(c) { return false }
+    let previous = ctx;
+    activate(c);
+    defer activate(previous);
+    c.busy = true;
+    let done = describe_surface(s);
+    c.busy = false;
+    if c.ending { s.close(); return false }
+    if !done { c.again = true; return false }
+    if c.typing && !c.still {
+        let phase = max(c.clock - caret_time(), 0) % 1060000;
+        wake(c.clock + (phase < 580000 ? 580000 : 1060000) - phase);
+    }
+    c.frame_w = c.display.w;
+    c.frame_h = c.display.h;
+    c.frames++;
+    true
+}
+
+// Lay out once before dispatching the first queued pointer event. Each edge
+// reaches one description only; settle passes run with the edge cleared.
+// Bound input generated by the callback itself to one queue per turn.
+def describe_surface(s: Surface) -> bool {
+    let initial = ctx.frames == 0;
+    for turn in 0..513 {
+        start();
+        if initial { initial = false; mark_hover(); } else { take_surface_input(); }
+        for pass in 0..16 {
+            s.body();
+            ctx.describing = false;
+            if ctx.ending { return false }
+            if !finish_pass() { tree.placed(); break }
+            if pass == 15 { return false }
+            start();
+            mark_hover();
+        }
+        if ev.waiting() == ev.NONE { break }
+    }
+    true
+}
+
+/** Render the last completed description at logical size, top row first. This
+software path omits external GPU textures; never reads back a GPU framebuffer.
+An empty image means there is no frame or the shared atlases need an update. */
+def (s: Surface) snapshot() -> img.Image {
+    if !s.context { return img.create(0, 0) }
+    let c = s.context!;
+    if c.busy || c.frames == 0 || stale(c) { return img.create(0, 0) }
+    let im = img.create(c.frame_w, c.frame_h);
+    let previous = paint.current();
+    paint.activate(c.quads);
+    paint.raster(ptr_addr(&im.px[0]), im.w, im.h, c.colours.bg & 0xffffff, font.atlas_addr(), font.ATLAS);
+    paint.activate(previous);
+    let p: *u32 = ptr_from(ptr_addr(&im.px[0]));
+    for i in 0..im.w * im.h {
+        *p = draw.ink(*p as long | 0xff000000) as u32;
+        p += 1;
+    }
+    im
+}
+
+/** Reusable GPU buffers and atlas replicas for surfaces on one device. */
+type Compositor = raster.Compositor;
+
+/** Prepare once and share across UI surfaces on this graphics device. */
+def compositor(d: gfx.Device) -> Result<Compositor, gfx.Error> { try raster.create(d) }
+
+/** Release the compositor, not the device, targets or input textures. */
+def (r: Compositor) close() -> void { raster.release(r); }
+
+/** Replay a completed description at the target's raster size. Does not
+run layout, dispatch input, present, or copy pixels back to the CPU. */
+def (s: Surface) render_into(r: Compositor, target: gfx.Texture) -> Result<void, gfx.Error> {
+    if !s.context { fail { code: "closed", message: "UI surface closed" } }
+    let c = s.context!;
+    if c.busy || !c.frames || stale(c) { fail { code: "ui", message: "update the surface before replay" } }
+    if c.texture_context != -1 { fail { code: "backend", message: "use ui.texture instead of a raw GLES name" } }
+    let previous = paint.current();
+    paint.activate(c.quads);
+    defer paint.activate(previous);
+    try raster.render(r, target, c.inputs, c.colours.bg, c.frame_w, c.frame_h);
+}
+
+/** Replay the completed UI into the current Linux EGL/GLES3 draw framebuffer
+at w x h raster pixels. Call `update` before binding the target. This clears
+color, changes GL state and does not swap or read back. Rebind your own state
+afterwards. False without a frame, valid context, target or live texture. */
+def (s: Surface) render_gles(w: long, h: long) -> bool {
+    if !s.context || w < 1 || h < 1 || w > 0x7fffffff || h > 0x7fffffff { return false }
+    let c = s.context!;
+    if c.busy || c.frames == 0 || stale(c) || len(c.inputs) { return false }
+    let previous = paint.current();
+    paint.activate(c.quads);
+    defer paint.activate(previous);
+    gles.render_to(c.colours.bg, c.frame_w, c.frame_h, w, h, c.texture_context)
+}
+
+/** Release shared UI resources while the device's EGL context is still current. */
+def release_gles() -> void { gles.release(); }
+
+/** A control or scroll bar owns the pointer. Keep forwarding moves and release
+even outside the surface or until focus is lost. */
+def (s: Surface) captured() -> bool {
+    if let some(c) = s.context { return c.press_id != 0 || c.bar_id != 0 }
+    false
+}
+def (s: Surface) focused() -> bool { if let some(c) = s.context { return c.focus_id != 0 } false }
+def (s: Surface) typing_text() -> bool { if let some(c) = s.context { return c.typing } false }
+/** Cursor requested for the current pointer position, e.g. `ui.HAND`. */
+def (s: Surface) cursor() -> long { if let some(c) = s.context { return c.display.cursor } ARROW }
+
+/** Queue events in logical, top-left coordinates. They are processed by `update`. */
+def (s: Surface) send_move(x: long, y: long) -> void {
+    if let some(c) = s.context { ev.enqueue(c.events, ev.MOVE, x, y); }
+}
+def (s: Surface) send_press(x: long, y: long, right = false) -> void {
+    if let some(c) = s.context { ev.enqueue(c.events, ev.BUTTON, x, y, right ? ev.RIGHT : ev.LEFT, 1); }
+}
+def (s: Surface) send_release(x: long, y: long, right = false) -> void {
+    if let some(c) = s.context { ev.enqueue(c.events, ev.BUTTON, x, y, right ? ev.RIGHT : ev.LEFT, 0); }
+}
+def (s: Surface) send_focus(on: bool) -> void {
+    if let some(c) = s.context { ev.enqueue(c.events, ev.FOCUS, on ? 1 : 0); }
+}
+def (s: Surface) send_scroll(x: long, y: long, dx: long, dy: long) -> void {
+    if let some(c) = s.context { ev.enqueue(c.events, ev.WHEEL, x, y, dx * 64, dy * 64); }
+}
+def (s: Surface) send_wheel(dy: long) -> void {
+    if let some(c) = s.context { ev.wheel(c.events, c.mx >> 6, c.my >> 6, dy); }
+}
+def (s: Surface) send_text(text: str) -> void {
+    if let some(c) = s.context { queue_text(c.events, text); }
+}
+def (s: Surface) send_key(combo: str) -> void {
+    if let some(c) = s.context { queue_key(c.events, combo); }
+}
+/** A virtual key edge. Modifier bits: Shift 1, Ctrl 2, Alt 4, Super 8.
+Send committed text separately with `send_text`. */
+def (s: Surface) send_vk(vk: long, down: bool, mods = 0, repeat = false) -> void {
+    if let some(c) = s.context { ev.enqueue(c.events, ev.KEY, vk, down ? 1 : 0, mods, repeat ? 1 : 0); }
+}
+def (s: Surface) find(label: str) -> long {
+    if !s.context { return -1 }
+    let c = s.context!;
+    if c.busy { return -1 }
+    let previous = tree.current();
+    tree.activate(c.boxes);
+    defer tree.activate(previous);
+    find(label)
+}
+def (s: Surface) send_click(label: str) -> bool {
+    let at = s.find(label);
+    if at < 0 { return false }
+    s.send_move(at >> 32, at & 0xffffffff);
+    s.send_press(at >> 32, at & 0xffffffff);
+    s.send_release(at >> 32, at & 0xffffffff);
+    true
+}
+
+/** The full logical rectangle and its visible clip (exclusive right and bottom). */
+type Bounds = { x: long, y: long, w: long, h: long, x0: long, y0: long, x1: long, y1: long };
+
+/** A focusable surface element sampling a borrowed std.gfx texture during
+render_into. The handle follows resize. Omit the texture to reserve a slot;
+give it a unique key for bounds and hit-testing. */
+def texture(source?: gfx.Texture, w = 0, h = 0, key = -1, flip_y = true) -> El {
+    let slot = 0;
+    if let some(t) = source {
+        assert ctx.offscreen, "ui.texture requires a surface rendered with render_into";
+        ctx.inputs += t;
+        slot = len(ctx.inputs);
+        if !w { w = t.w; }
+        if !h { h = t.h; }
+    }
+    texture_element(slot, max(1, w), max(1, h), key, flip_y)
+}
+
+/** A focusable layout element sampling a borrowed GLES 2D texture (straight
+alpha, display RGB). Use `flip_y` for framebuffer textures, false for top-row-first
+uploads. Keep its EGL context current during description and replay; the name
+must remain live and not attached for drawing. Give it a unique key to query
+`bounds` or `accepts`. Zero reserves the same layout without drawing. */
+def gles_texture(texture: long, w: long, h: long, key = -1, flip_y = true) -> El {
+    let name = 0;
+    if texture > 0 && texture <= 0xffffffff {
+        let native = gles.current_context();
+        if ctx.offscreen || (native != 0 && native == gles.window_context()) { name = texture; }
+        if ctx.texture_context < 0 { ctx.texture_context = native; }
+        else if ctx.texture_context != native { ctx.texture_context = 0; }
+    }
+    texture_element(name, w, h, key, flip_y)
+}
+
+def texture_element(slot: long, w: long, h: long, key: long, flip_y: bool) -> El {
+    let i = tree.make(K_TEXTURE, key);
+    ctx.latest = i;
+    let b = tree.box(i);
+    b.texture_key = key;
+    b.image = -slot;
+    b.iw = (flip_y ? 1 : 0) as i32;
+    b.role = access.IMAGE as u8;
+    flag(b, tree.CLICK | tree.FOCUS);
+    El(i).w(w).h(h)
+}
+
+def (s: Surface) bounds(key: long) -> Bounds? {
+    if !s.context { return none }
+    let c = s.context!;
+    if c.busy { return none }
+    let previous = tree.current();
+    tree.activate(c.boxes);
+    defer tree.activate(previous);
+    for i in 0..tree.count() {
+        let b = tree.box(i);
+        if b.kind == K_TEXTURE && b.texture_key == key {
+            let r: Bounds = { x: b.x as long >> 6, y: b.ih as long >> 6, w: b.w as long >> 6, h: b.h as long >> 6,
+                x0: b.vx0 as long, y0: b.vy0 as long, x1: b.vx1 as long, y1: b.vy1 as long };
+            return some(r)
+        }
+    }
+    none
+}
+
+/** True only when the keyed element is enabled and on top at this point. */
+def (s: Surface) accepts(key: long, x: long, y: long) -> bool {
+    if !s.context { return false }
+    let c = s.context!;
+    if c.busy { return false }
+    let previous = tree.current();
+    tree.activate(c.boxes);
+    defer tree.activate(previous);
+    let i = hit_at(x, y, false);
+    if i < 0 { return false }
+    let b = tree.box(i);
+    b.kind == K_TEXTURE && b.texture_key == key && b.z >= c.modal_floor && b.flags & tree.DISABLED == 0
+}
+
 // ------------------------------------------------------------------ window ----
 
 /** Open the window, w x h logical pixels. Optional: frame() opens a plain one. `pad`
 is the space around the page, `gap` between its elements. */
 def window(name: str, w: long, h: long, pad = 20, gap = 12) -> void {
-    page_pad = pad;
-    page_gap = gap;
-    if opened { set_title(name); return; }
-    opened = SHOT != "" ? sys.open_headless(w, h, 64) : sys.open(name, w, h);
-    if !opened { eprintln("ui: cannot open a window: no display found"); ending = true; return; }
+    if ctx.offscreen { return; }
+    ctx.page_pad = pad;
+    ctx.page_gap = gap;
+    if ctx.opened { set_title(name); return; }
+    capture_window = (env.get("UI_SHOT") ?? "") != "";
+    ctx.opened = capture_window ? sys.open_headless(w, h, 64) : sys.open(name, w, h);
+    if !ctx.opened { eprintln("ui: cannot open a window: no display found"); ctx.ending = true; return; }
     if theme.dark { sys.set_dark(true); }
-    if !motion_override && sys.reduced_motion() { reduce_motion(); }
-    if !contrast_override && sys.high_contrast() { high_contrast(); }
+    if !ctx.motion_override && sys.reduced_motion() { reduce_motion(); }
+    if !ctx.contrast_override && sys.high_contrast() { high_contrast(); }
 }
 
-/** A window that is only memory, for tests: `zoom` 64 is 100%. */
-def headless(w: long, h: long, scale = 64) -> void { opened = sys.open_headless(w, h, scale); }
+/** A window that is only memory, for tests: `scale` 64 is 100%. */
+def headless(w: long, h: long, scale = 64) -> void {
+    if ctx.offscreen { return; }
+    capture_window = (env.get("UI_SHOT") ?? "") != "";
+    ctx.opened = sys.open_headless(w, h, scale);
+}
 /** True when the last frame() had nothing to do (only in a headless window). */
-def idle() -> bool { idling }
+def idle() -> bool { ctx.idling }
 
 def set_title(name: str) -> void { sys.set_title(name); }
 def open_url(url: str) -> void { sys.open_url(url); }
 /** End: the next frame() closes the window and returns false. */
-def quit() -> void { ending = true; }
+def quit() -> void { ctx.ending = true; }
 /** Draw another frame right after this one, for animation. */
-def redraw() -> void { again = true; }
+def redraw() -> void { ctx.again = true; }
 /** True in the frame after the user tried to close the window; asking keeps the
 window open, until quit(). */
-def close_asked() -> bool { keep_open = true; asked_to_close }
+def close_asked() -> bool { ctx.keep_open = true; ctx.asked_to_close }
 /** What draws the window, for people to read. */
 def backend() -> str { sys.backend() }
-def frames_drawn() -> long { frames }
+def frames_drawn() -> long { ctx.frames }
 
 /** The window's size in logical pixels. */
-def width() -> long { sys.width() * 64 / zoom }
-def height() -> long { sys.height() * 64 / zoom }
+def width() -> long { sys.width() * 64 / ctx.zoom }
+def height() -> long { sys.height() * 64 / ctx.zoom }
 
 /** Seconds since the program started. Reading it keeps the window animating. */
-def time() -> float { again = true; clock as float / 1000000.0 }
+def time() -> float { ctx.again = true; ctx.clock as float / 1000000.0 }
 /** Seconds since the last frame, at most a tenth. */
-def dt() -> float { again = true; pass_dt as float / 1000000.0 }
+def dt() -> float { ctx.again = true; ctx.pass_dt as float / 1000000.0 }
 
 /** True once every `ms` milliseconds; the window wakes up for it. */
 def every(ms: long) -> bool {
     let s = tree.slot(tree.cell(K_TIMER, -1));
-    if s.t == 0 { s.t = clock + ms * 1000; }
-    let due = clock >= s.t;
-    if due { s.t = max(s.t + ms * 1000, clock + ms * 500); }
+    if s.t == 0 { s.t = ctx.clock + ms * 1000; }
+    let due = ctx.clock >= s.t;
+    if due { s.t = max(s.t + ms * 1000, ctx.clock + ms * 500); }
     wake(s.t);
     due
 }
 
-def wake(t: long) -> void { if wake_at == 0 || t < wake_at { wake_at = t; } }
+def wake(t: long) -> void { if ctx.wake_at == 0 || t < ctx.wake_at { ctx.wake_at = t; } }
 
 // Logical pixels to whole device pixels, in 26.6.
-def px(v: long) -> long { (v * zoom + 32) >> 6 << 6 }
+def px(v: long) -> long { (v * ctx.zoom + 32) >> 6 << 6 }
 // The same for a border: never less than a pixel.
-def hair(v: long) -> long { v <= 0 ? 0 : max(v * zoom >> 6 << 6, 64) }
+def hair(v: long) -> long { v <= 0 ? 0 : max(v * ctx.zoom >> 6 << 6, 64) }
 
 /** The heart of a program: `while ui.frame() { .. describe the window .. }`. Shows
 what was described, waits until there is a reason to describe it again, and takes the
 input. False when the window was closed. */
 def frame() -> bool {
-    if !opened && !ending { window("", 960, 640); }
-    if describing {
-        describing = false;
-        if finish_pass() { start(); mark_hover(); return true }
+    if ctx.offscreen { return false }
+    if !ctx.opened && !ctx.ending { window("", 960, 640); }
+    if ctx.describing {
+        ctx.describing = false;
+        if finish_pass() { start(); mark_hover(); sys.set_cursor(ctx.display.cursor); return true }
+        access.sync(ctx.focus_id, ctx.modal_floor);
+        tree.placed();
+        // With input already waiting, defer presenting until the description settles.
+        if ev.waiting() == ev.NONE || sys.now() - ctx.presented > 60000 { give(); }
     }
     let rest = false;
     while true {
-        if ending {
+        if ctx.ending {
             sys.close();
-            opened = false;
+            ctx.opened = false;
             return false
         }
         sys.pump();
         // UI_SHOT=file.png: a picture of the program one second in, and done
-        if SHOT != "" && sys.now() > 1000000 { screenshot(SHOT); ending = true; }
-        else if !sys.alive() { ending = true; }
+        if capture_window && sys.now() > 1000000 {
+            screenshot(env.get("UI_SHOT") ?? "");
+            ctx.ending = true;
+        }
+        else if !sys.alive() { ctx.ending = true; }
         else if ev.waiting() != ev.NONE { break }
-        else if again || draw.scrolling() { pace(); break }
+        else if ctx.again || draw.scrolling() { pace(); break }
         else if draw.moving() { pace(); show(); if sys.is_headless() { break } }
         else {
             let now = sys.now();
-            if wake_at > 0 && now >= wake_at { break }
+            if ctx.wake_at > 0 && now >= ctx.wake_at { break }
             if sys.is_headless() {
                 sys.advance_clock(16000);
                 rest = true;
                 break
             } else {
-                let t = wake_at > 0 ? (wake_at - now) / 1000 + 1 : 10000;
-                if typing && !still {
+                let t = ctx.wake_at > 0 ? (ctx.wake_at - now) / 1000 + 1 : 10000;
+                if ctx.typing && !ctx.still {
                     // the caret's next change
                     let phase = max(now - caret_time(), 0) % 1060000;
                     t = min(t, (phase < 580000 ? 580000 - phase : 1060000 - phase) / 1000 + 1);
                 }
                 sys.wait(max(t, 1));
-                if typing && !still && ev.waiting() == ev.NONE { show(); }
+                if ctx.typing && !ctx.still && ev.waiting() == ev.NONE { show(); }
             }
         }
     }
     start();
-    idling = rest;
-    take_input();
+    ctx.idling = rest;
+    take_window_input();
+    sys.set_cursor(ctx.display.cursor);
     true
 }
 
 /** Limit animation to `fps` frames per second. Zero follows the display,
 or targets 60 Hz with a software renderer. Input always wakes the window. */
-def frame_rate(fps: long) -> void { frame_interval = fps > 0 ? 1000000 / min(fps, 1000) : 0; }
+def frame_rate(fps: long) -> void { ctx.frame_interval = fps > 0 ? 1000000 / min(fps, 1000) : 0; }
 
 def pace() -> void {
     if sys.is_headless() { sys.advance_clock(16000); return; }
-    if frame_interval == 0 && sys.on_web() { sys.wait(-1); return; }
-    let interval = frame_interval > 0 ? frame_interval : sys.vsync() ? 0 : 16667;
+    if ctx.frame_interval == 0 && sys.on_web() { sys.wait(-1); return; }
+    let interval = ctx.frame_interval > 0 ? ctx.frame_interval : sys.vsync() ? 0 : 16667;
     if interval == 0 { return; }
     // Carry fractional milliseconds across frames. Restart after input wakes
     // us early or a whole frame was missed; never spin or replay missed ticks.
-    if frame_due == 0 || drawn_at < frame_due || drawn_at - frame_due >= interval { frame_due = drawn_at; }
-    frame_due += interval;
-    let left = frame_due - sys.now();
+    if ctx.frame_due == 0 || ctx.drawn_at < ctx.frame_due || ctx.drawn_at - ctx.frame_due >= interval { ctx.frame_due = ctx.drawn_at; }
+    ctx.frame_due += interval;
+    let left = ctx.frame_due - sys.now();
     if left > 0 { sys.wait((left + 999) / 1000); }
 }
 
-// The program has described its window. True when it has to do so again first.
+// Record a window or surface description. True requests another pass.
+// Only frame() publishes accessibility data and presents to a window.
 def finish_pass() -> bool {
     while tree.depth() > 0 { tree.up(); }
     toasts();
@@ -425,18 +773,15 @@ def finish_pass() -> bool {
         if draw.commands_full() { draw.commands_grow(); }
         return true
     }
-    if settle { settle = false; return true }
+    if ctx.settle { ctx.settle = false; return true }
     draw.colours(theme.text, theme.accent, theme.faint, theme.dark);
-    draw.inherit(theme.size * zoom);
-    flow.run(sys.width() * 64, sys.height() * 64, px(8));
-    if flow.stale() && !restless { restless = true; return true }
-    restless = false;
+    draw.inherit(theme.size * ctx.zoom);
+    flow.run(sys.width() * 64, sys.height() * 64, px(8), ctx.still);
+    if flow.stale() && !ctx.restless { ctx.restless = true; return true }
+    ctx.restless = false;
     resolve_focus();
-    // with more input already here, only work out where everything is
+    if ctx.offscreen { resolve_capture(); }
     paint_boxes();
-    access.sync(focus_id, modal_floor);
-    tree.placed();
-    if ev.waiting() == ev.NONE || sys.now() - presented > 60000 { give(); }
     false
 }
 
@@ -449,28 +794,29 @@ def show() -> void {
 
 def paint_boxes() -> void {
     let now = sys.now();
-    let step = was_moving ? max(min(now - drawn_at, 40000), 0) : 16000;
-    drawn_at = now;
+    let step = ctx.was_moving ? max(min(now - ctx.drawn_at, 40000), 0) : 16000;
+    ctx.drawn_at = now;
     let tries = 0;
     while tries < 8 {
         tries++;
         paint.begin();
-        draw.look(zoom, sys.width() * 64, sys.height() * 64, now, step, press_id, focus_id, focus_ring, bar_id);
-        draw.lift(dropping ? 0 : carrier, mx - press_x, my - press_y);
+        draw.look(ctx.zoom, sys.width() * 64, sys.height() * 64, now, step, ctx.press_id, ctx.focus_id, ctx.focus_ring, ctx.bar_id);
+        draw.lift(ctx.dropping ? 0 : ctx.carrier, ctx.mx - ctx.press_x, ctx.my - ctx.press_y);
         draw.tree();
         step = 0;
         if paint.overflow() { paint.grow(); }
-        else if font.atlas_reset() || paint.image_reset() { again = again || images_used; }
+        else if font.atlas_reset() || paint.image_reset() { ctx.again = ctx.again || ctx.images_used; }
         else { tries = 8; }
     }
-    was_moving = draw.moving();
+    ctx.was_moving = draw.moving();
+    ctx.glyph_epoch = font.atlas_generation();
 }
 
 def give() -> void {
     let c = theme.bg & 0xffffff;
     sys.present(c);
-    presented = sys.now();
-    frames++;
+    ctx.presented = sys.now();
+    ctx.frames++;
 }
 
 // Begin a description: the window's own box, a column that scrolls when it is full.
@@ -478,24 +824,27 @@ def start() -> void {
     tree.sweep();
     tree.begin();
     draw.commands_begin();
-    describing = true;
-    again = false;
-    idling = false;
-    wake_at = 0;
-    latest = 0;
-    modal_count = 0;
-    images_used = false;
-    asked_to_close = false;
+    ctx.describing = true;
+    ctx.again = false;
+    ctx.idling = false;
+    ctx.wake_at = 0;
+    ctx.latest = 0;
+    ctx.modal_count = 0;
+    ctx.images_used = false;
+    ctx.image_epoch = paint.image_generation();
+    ctx.texture_context = -1;
+    while len(ctx.inputs) { ctx.inputs.pop(); }
+    ctx.asked_to_close = false;
     clear_input();
     let now = sys.now();
-    pass_dt = max(min(now - clock, 100000), 0);
-    clock = now;
+    ctx.pass_dt = max(min(now - ctx.clock, 100000), 0);
+    ctx.clock = now;
     let root = tree.make(0, 0);
     let b = tree.box(root);
     b.dir = tree.COLUMN as u8;
     b.cross = STRETCH as u8;
-    b.gap = px(page_gap) as i32;
-    pad_box(b, page_pad, page_pad, page_pad, page_pad);
+    b.gap = px(ctx.page_gap) as i32;
+    pad_box(b, ctx.page_pad, ctx.page_pad, ctx.page_pad, ctx.page_pad);
     b.flags = tree.SCROLL_Y as u32;
     tree.down(root);
 }
@@ -503,37 +852,55 @@ def start() -> void {
 // ------------------------------------------------------------------- input ----
 
 def clear_input() -> void {
-    click_id = 0;
-    right_down = false;
-    down_now = false;
-    up_id = 0;
-    submit_id = 0;
-    key_vk = 0;
-    text_cp = 0;
-    pasted = false;
-    escape = false;
-    if dropping { put_back(); }
+    ctx.click_id = 0;
+    ctx.right_down = false;
+    ctx.down_now = false;
+    ctx.up_id = 0;
+    ctx.submit_id = 0;
+    ctx.key_vk = 0;
+    ctx.text_cp = 0;
+    ctx.pasted = false;
+    ctx.escape = false;
+    if ctx.dropping { put_back(); }
 }
 
-def put_back() -> void { carried = -1; carrier = 0; dropping = false; }
+def put_back() -> void { ctx.carried = -1; ctx.carrier = 0; ctx.dropping = false; }
 
 /** The pointer in logical pixels, and how far it moved since the button went down. */
-def pointer_x() -> long { mx / max(zoom, 1) }
-def pointer_y() -> long { my / max(zoom, 1) }
-def dragged_x() -> long { press_id == 0 ? 0 : (mx - press_x) / zoom }
-def dragged_y() -> long { press_id == 0 ? 0 : (my - press_y) / zoom }
+def pointer_x() -> long { ctx.mx / max(ctx.zoom, 1) }
+def pointer_y() -> long { ctx.my / max(ctx.zoom, 1) }
+def dragged_x() -> long { ctx.press_id == 0 ? 0 : (ctx.mx - ctx.press_x) / ctx.zoom }
+def dragged_y() -> long { ctx.press_id == 0 ? 0 : (ctx.my - ctx.press_y) / ctx.zoom }
 
 // The box of the last frame under the pointer, or -1.
-def hit() -> long {
-    let x = mx >> 6;
-    let y = my >> 6;
+def hit() -> long { hit_at(ctx.mx >> 6, ctx.my >> 6, true) }
+
+def hit_at(x: long, y: long, old: bool) -> long {
     let best = -1;
     let level = -1;
-    for i in 0..tree.old_count() {
-        let b = tree.old(i);
-        if b.z >= level && b.flags & tree.NO_HIT == 0 && x >= b.vx0 && x < b.vx1 && y >= b.vy0 && y < b.vy1 { best = i; level = b.z as long; }
+    let count = old ? tree.old_count() : tree.count();
+    for i in 0..count {
+        let b = old ? tree.old(i) : tree.box(i);
+        if b.z < level || b.flags & tree.NO_HIT != 0 || x < b.vx0 || x >= b.vx1 || y < b.vy0 || y >= b.vy1 { continue }
+        if b.kind == K_TEXTURE && !texture_hit(b, x, y) { continue }
+        best = i;
+        level = b.z as long;
     }
     best
+}
+
+// Match the rounded corners of the sampled rectangle, not its clipped subset.
+def texture_hit(b: tree.Box, x: long, y: long) -> bool {
+    let w = b.w as long;
+    let h = b.h as long;
+    let px = x * 64 + 32 - b.x as long;
+    let py = y * 64 + 32 - b.ih as long;
+    let left = px < w / 2;
+    let r = py < h / 2 ? (left ? b.r0 : b.r1) : (left ? b.r3 : b.r2);
+    let radius = min(r as long, min(w, h) / 2);
+    let dx = max(0, radius - min(px, w - px));
+    let dy = max(0, radius - min(py, h - py));
+    dx * dx + dy * dy <= radius * radius
 }
 
 // Everything the pointer is in, out to the window; a popup is inside its anchor.
@@ -543,15 +910,15 @@ def mark_hover() -> void {
     while i >= 0 {
         let b = tree.old(i);
         let s = tree.slot(tree.find(b.id));
-        if s.hover < tree.pass() - 1 { s.since = clock; }
+        if s.hover < tree.pass() - 1 { s.since = ctx.clock; }
         s.hover = tree.pass();
         if shape < 0 && b.cursor > 0 { shape = b.cursor as long; }
         i = b.parent >= 0 ? b.parent as long : b.anchor as long;
     }
-    if bar_id != 0 { shape = 0; }
-    else if carrier != 0 { shape = MOVE; }
-    else if press_id != 0 && press_cursor > 0 { shape = press_cursor; }
-    sys.set_cursor(shape < 0 ? 0 : shape);
+    if ctx.bar_id != 0 { shape = 0; }
+    else if ctx.carrier != 0 { shape = MOVE; }
+    else if ctx.press_id != 0 && ctx.press_cursor > 0 { shape = ctx.press_cursor; }
+    ctx.display.cursor = shape < 0 ? 0 : shape;
 }
 
 def hovering(id: long) -> bool { tree.slot(tree.find(id)).hover == tree.pass() }
@@ -567,34 +934,72 @@ def nearest(i: long, flags: long) -> long {
     -1
 }
 
-def take_input() -> void {
+// A surface queues only widget input. Window-system events, in particular a
+// resize of the presentation buffers, belong to the native loop alone.
+def take_surface_input() -> void {
+    let moved = false;
+    while ev.next() {
+        let k = ev.kind();
+        if input_edge(k) { finish_input(true, moved); return; }
+        if k == ev.MOVE || k == ev.WHEEL { moved = true; }
+    }
+    finish_input(false, moved);
+}
+
+def take_window_input() -> void {
     let any = false;
     let moved = false;
-    let stop = false;
-    while !stop && ev.next() {
+    while ev.next() {
         let k = ev.kind();
-        if k == ev.MOVE { mx = ev.a() * 64 + 32; my = ev.b() * 64 + 32; moved = true; drag_bar(); }
-        else if k == ev.WHEEL { mx = ev.a() * 64 + 32; my = ev.b() * 64 + 32; wheel(ev.c(), ev.d()); moved = true; }
-        else if k == ev.RESIZE { zoom = max(ev.c(), 16); sys.resized(ev.a(), ev.b(), zoom); }
+        if k == ev.RESIZE { ctx.zoom = max(ev.c(), 16); sys.resized(ev.a(), ev.b(), ctx.zoom); }
         else if k == ev.ACCESS {
             access_event((ev.a() & 0xffffffff) | (ev.b() << 32), ev.c() == 1);
-            stop = true;
             any = true;
+            break
         }
-        else if k == ev.FOCUS { if ev.a() == 0 { press_id = 0; mouse = 0; bar_id = 0; mods = 0; put_back(); } }
-        else if k == ev.CLOSE { asked_to_close = true; if !keep_open { ending = true; } stop = true; any = true; }
+        else if k == ev.CLOSE { ctx.asked_to_close = true; if !ctx.keep_open { ctx.ending = true; } any = true; break }
         else if k == ev.EXPOSE { paint.soft_forget(); }
-        else if k == ev.BUTTON { button_event(ev.c(), ev.d() != 0); stop = true; any = true; }
-        else if k == ev.KEY {
-            mods = ev.c();
-            if ev.b() != 0 { key_event(ev.a(), ev.c(), ev.d() != 0); stop = true; any = true; }
-        }
-        else if k == ev.TEXT { if ev.a() >= 32 && ev.a() != 127 { text_cp = ev.a(); stop = true; any = true; } }
-        else if k == ev.PASTE { pasted = true; stop = true; any = true; }
+        else if k == ev.DROP { any = true; }
+        else if input_edge(k) { any = true; break }
+        else if k == ev.MOVE || k == ev.WHEEL { moved = true; }
     }
+    finish_input(any, moved);
+}
+
+// One button or key edge, text commit or paste ends this pass's input.
+def input_edge(k: long) -> bool {
+    if k == ev.MOVE { ctx.mx = ev.a() * 64 + 32; ctx.my = ev.b() * 64 + 32; drag_bar(); }
+    else if k == ev.WHEEL { ctx.mx = ev.a() * 64 + 32; ctx.my = ev.b() * 64 + 32; wheel(ev.c(), ev.d()); }
+    else if k == ev.FOCUS && ev.a() != 0 { ctx.blurred = false; }
+    else if k == ev.FOCUS && ev.a() == 0 {
+        ctx.press_id = 0;
+        ctx.mouse = 0;
+        ctx.bar_id = 0;
+        ctx.mods = 0;
+        put_back();
+        if ctx.offscreen {
+            ctx.blurred = true;
+            focus_nothing();
+            ctx.mx = -64000;
+            ctx.my = -64000;
+            ctx.click_last = 0;
+        }
+    }
+    else if k == ev.BUTTON { button_event(ev.c(), ev.d() != 0); return true }
+    else if ctx.blurred { return false }
+    else if k == ev.KEY {
+        ctx.mods = ev.c();
+        if ev.b() != 0 { key_event(ev.a(), ev.c(), ev.d() != 0); return true }
+    }
+    else if k == ev.TEXT { if ev.a() >= 32 && ev.a() != 127 { ctx.text_cp = ev.a(); return true } }
+    else if k == ev.PASTE { ctx.pasted = true; return true }
+    false
+}
+
+def finish_input(any: bool, moved: bool) -> void {
     mark_hover();
-    settle = any || (moved && (press_id != 0 || asks_hover));
-    asks_hover = false;
+    ctx.settle = any || (moved && (ctx.press_id != 0 || ctx.asks_hover));
+    ctx.asks_hover = false;
 }
 
 // Accessibility requests are resolved against what was actually on screen,
@@ -602,115 +1007,132 @@ def take_input() -> void {
 def access_event(id: long, activate: bool) -> void {
     for i in 0..tree.old_count() {
         let b = tree.old(i);
-        if b.id == id && b.z >= modal_floor && b.flags & (tree.FOCUS | tree.DISABLED) == tree.FOCUS {
+        if b.id == id && b.z >= ctx.modal_floor && b.flags & (tree.FOCUS | tree.DISABLED) == tree.FOCUS {
             set_focus(id, b.flags & tree.TYPING != 0, true);
             reveal(i);
-            if activate && !typing { click_id = id; clicks = 1; }
+            if activate && !ctx.typing { ctx.click_id = id; ctx.clicks = 1; }
             return;
         }
     }
 }
 
 def button_event(which: long, down: bool) -> void {
-    mx = ev.a() * 64 + 32;
-    my = ev.b() * 64 + 32;
+    ctx.mx = ev.a() * 64 + 32;
+    ctx.my = ev.b() * 64 + 32;
     let at = hit();
     if which == ev.LEFT && down {
-        mouse = mouse | ev.LEFT;
-        down_now = true;
+        ctx.blurred = false;
+        ctx.mouse = ctx.mouse | ev.LEFT;
+        ctx.down_now = true;
         if start_bar(at) { return; }
         let i = nearest(at, tree.CLICK | tree.TYPING);
-        press_id = i < 0 ? 0 : tree.old(i).id;
-        press_cursor = i < 0 ? 0 : tree.old(i).cursor as long;
-        press_x = mx;
-        press_y = my;
+        ctx.press_id = i < 0 ? 0 : tree.old(i).id;
+        ctx.press_cursor = i < 0 ? 0 : tree.old(i).cursor as long;
+        ctx.press_x = ctx.mx;
+        ctx.press_y = ctx.my;
         let now = sys.now();
-        clicks = press_id != 0 && press_id == click_last && now - click_time < 400000 ? clicks + 1 : 1;
-        click_last = press_id;
-        click_time = now;
+        ctx.clicks = ctx.press_id != 0 && ctx.press_id == ctx.click_last && now - ctx.click_time < 400000 ? ctx.clicks + 1 : 1;
+        ctx.click_last = ctx.press_id;
+        ctx.click_time = now;
         let f = nearest(at, tree.FOCUS);
         set_focus(f < 0 ? 0 : tree.old(f).id, f >= 0 && tree.old(f).flags & tree.TYPING != 0, false);
     } else if which == ev.LEFT {
-        mouse = mouse & ~ev.LEFT;
-        bar_id = 0;
+        ctx.mouse = ctx.mouse & ~ev.LEFT;
+        ctx.bar_id = 0;
         let i = nearest(at, tree.CLICK | tree.TYPING);
-        if carrier != 0 { dropping = true; }
-        else if i >= 0 && press_id != 0 && tree.old(i).id == press_id { click_id = press_id; }
-        up_id = press_id;
-        press_id = 0;
-    } else if which == ev.RIGHT && down { right_down = true; down_now = true; }
+        if ctx.carrier != 0 { ctx.dropping = true; }
+        else if i >= 0 && ctx.press_id != 0 && tree.old(i).id == ctx.press_id { ctx.click_id = ctx.press_id; }
+        ctx.up_id = ctx.press_id;
+        ctx.press_id = 0;
+    } else if which == ev.RIGHT && down { ctx.right_down = true; ctx.down_now = true; }
 }
 
 def set_focus(id: long, types: bool, by_key: bool) -> void {
-    focus_id = id;
-    typing = types;
-    focus_ring = by_key;
+    if ctx.blurred && id != 0 { return; }
+    ctx.focus_id = id;
+    ctx.typing = types;
+    ctx.focus_ring = by_key;
     if !types { sys.type_at(0, 0, 0, 0); }
 }
 /** Take the keyboard focus from whatever has it. */
 def focus_nothing() -> void { set_focus(0, false, false); }
 
-def caret_time() -> long { focus_id == 0 ? 0 : tree.slot(tree.find(focus_id)).t }
+def caret_time() -> long { ctx.focus_id == 0 ? 0 : tree.slot(tree.find(ctx.focus_id)).t }
 
 def key_event(vk: long, m: long, repeat: bool) -> void {
     if vk == 0x09 && m & (ev.CTRL | ev.ALT) == 0 { step_focus(m & ev.SHIFT != 0 ? -1 : 1); return; }
-    key_vk = vk;
-    key_mods = m;
-    key_repeat = repeat;
-    if focus_id != 0 && vk >= 0x21 && vk <= 0x28 { focus_ring = true; }
-    if vk == 0x1b { if carrier != 0 { put_back(); press_id = 0; } else { escape = true; } }
-    if focus_id != 0 && !typing && (vk == 0x0d || vk == 0x20) && !repeat && m == 0 { click_id = focus_id; clicks = 1; focus_ring = true; key_vk = 0; }
-    if typing && vk == 0x0d { submit_id = focus_id; }
-    if !typing && focus_id == 0 && modal_floor == 0 { scroll_key(vk); }
+    ctx.key_vk = vk;
+    ctx.key_mods = m;
+    ctx.key_repeat = repeat;
+    if ctx.focus_id != 0 && vk >= 0x21 && vk <= 0x28 { ctx.focus_ring = true; }
+    if vk == 0x1b { if ctx.carrier != 0 { put_back(); ctx.press_id = 0; } else { ctx.escape = true; } }
+    if ctx.focus_id != 0 && !ctx.typing && (vk == 0x0d || vk == 0x20) && !repeat && m == 0 { ctx.click_id = ctx.focus_id; ctx.clicks = 1; ctx.focus_ring = true; ctx.key_vk = 0; }
+    if ctx.typing && vk == 0x0d { ctx.submit_id = ctx.focus_id; }
+    if !ctx.typing && ctx.focus_id == 0 && ctx.modal_floor == 0 { scroll_key(vk); }
 }
 
 def focusable(b: tree.Box) -> bool {
-    b.z >= modal_floor && b.flags & (tree.FOCUS | tree.DISABLED) == tree.FOCUS && access.tab_stop(b)
+    b.z >= ctx.modal_floor && b.flags & (tree.FOCUS | tree.DISABLED) == tree.FOCUS && access.tab_stop(b)
+}
+
+// A pointer may leave the rectangle, but a removed or disabled control and
+// one behind a newly opened modal must no longer own the forwarding path.
+def resolve_capture() -> void {
+    let id = ctx.bar_id != 0 ? ctx.bar_id : ctx.press_id;
+    if id == 0 { return; }
+    for i in 0..tree.count() {
+        let b = tree.box(i);
+        if b.id == id && b.z >= ctx.modal_floor && b.flags & tree.DISABLED == 0 { return; }
+    }
+    ctx.press_id = 0;
+    ctx.bar_id = 0;
+    ctx.mouse = 0;
+    put_back();
 }
 
 // Reconcile after inheritance: a whole disabled subtree is unavailable.
 // Nested dialogs restore their own opener, not the first button on the page.
 def resolve_focus() -> void {
-    modal_floor = 0;
+    ctx.modal_floor = 0;
     for i in 0..tree.layers() {
         let layer = tree.box(tree.layer_at(i));
-        if layer.flags & tree.MODAL != 0 { modal_floor = layer.z as long; }
+        if layer.flags & tree.MODAL != 0 { ctx.modal_floor = layer.z as long; }
     }
-    let target = modal_count < last_modals ? openers[modal_count] : focus_id;
-    last_modals = modal_count;
-    saved_openers = modal_count;
-    if target == 0 && modal_floor == 0 && focus_id == 0 { return; }
+    let target = ctx.modal_count < ctx.last_modals ? ctx.openers[ctx.modal_count] : ctx.focus_id;
+    ctx.last_modals = ctx.modal_count;
+    ctx.saved_openers = ctx.modal_count;
+    if ctx.blurred || (target == 0 && ctx.modal_floor == 0 && ctx.focus_id == 0) { return; }
     let first = -1;
     for i in 0..tree.count() {
         let b = tree.box(i);
         // A pointer press focuses a tab before release selects it. Only Tab
         // traversal skips the other members of a roving group.
-        if b.z < modal_floor || b.flags & (tree.FOCUS | tree.DISABLED) != tree.FOCUS { continue }
+        if b.z < ctx.modal_floor || b.flags & (tree.FOCUS | tree.DISABLED) != tree.FOCUS { continue }
         if b.id == target {
-            if target != focus_id { set_focus(target, b.flags & tree.TYPING != 0, true); again = true; }
+            if target != ctx.focus_id { set_focus(target, b.flags & tree.TYPING != 0, true); ctx.again = true; }
             return;
         }
         if first < 0 && focusable(b) { first = i; }
     }
-    if modal_floor > 0 && first >= 0 {
+    if ctx.modal_floor > 0 && first >= 0 {
         let b = tree.box(first);
         set_focus(b.id, b.flags & tree.TYPING != 0, true);
-        again = true;
-    } else if focus_id != 0 { focus_nothing(); }
+        ctx.again = true;
+    } else if ctx.focus_id != 0 { focus_nothing(); }
 }
 
 // Tab: the next element that takes the focus, in the top-most dialog.
 def step_focus(by: long) -> void {
     let n = tree.old_count();
     let from = -1;
-    for i in 0..n { if tree.old(i).id == focus_id { from = i; break } }
+    for i in 0..n { if tree.old(i).id == ctx.focus_id { from = i; break } }
     if from < 0 { from = by > 0 ? -1 : n; }
     for k in 1..n + 1 {
         let i = (from + by * k + n * 2) % n;
         let b = tree.old(i);
         if focusable(b) {
             set_focus(b.id, b.flags & tree.TYPING != 0, true);
-            if typing { let s = tree.slot(tree.find(b.id)); s.mark = 0 as i32; s.caret = 0x7fffffff as i32; s.t = clock; }
+            if ctx.typing { let s = tree.slot(tree.find(b.id)); s.mark = 0 as i32; s.caret = 0x7fffffff as i32; s.t = ctx.clock; }
             reveal(i);
             return;
         }
@@ -738,19 +1160,19 @@ def reveal(i: long) -> void {
 // The wheel scrolls the innermost thing under the pointer that can still move.
 def wheel(dx: long, dy: long) -> void {
     let i = hit();
-    let x = dx * zoom / 64;
-    let y = dy * zoom / 64;
-    if mods & ev.SHIFT != 0 && x == 0 { x = y; y = 0; }
+    let x = dx * ctx.zoom / 64;
+    let y = dy * ctx.zoom / 64;
+    if ctx.mods & ev.SHIFT != 0 && x == 0 { x = y; y = 0; }
     while i >= 0 {
         let b = tree.old(i);
         let s = tree.slot(tree.find(b.id));
         if y != 0 && b.flags & tree.SCROLL_Y != 0 {
             let to = flow.limit_scroll(s.ty as long + y, b.ch as long, b.h as long);
-            if to != s.ty { s.ty = to as i32; again = true; return; }
+            if to != s.ty { s.ty = to as i32; ctx.again = true; return; }
         }
         if x != 0 && b.flags & tree.SCROLL_X != 0 {
             let to = flow.limit_scroll(s.tx as long + x, b.cw as long, b.w as long);
-            if to != s.tx { s.tx = to as i32; again = true; return; }
+            if to != s.tx { s.tx = to as i32; ctx.again = true; return; }
         }
         if b.flags & tree.MODAL != 0 { return; }
         i = b.parent as long;
@@ -763,7 +1185,7 @@ def scroll_key(vk: long) -> void {
     let s = tree.slot(tree.find(b.id));
     let page = b.h as long * 9 / 10;
     let by = vk == 0x21 ? -page : vk == 0x22 ? page : vk == 0x26 ? -px(48) : vk == 0x28 ? px(48) : vk == 0x24 ? -0x3fffffff : vk == 0x23 ? 0x3fffffff : 0;
-    if by != 0 { s.ty = flow.limit_scroll(s.ty as long + by, b.ch as long, b.h as long) as i32; again = true; }
+    if by != 0 { s.ty = flow.limit_scroll(s.ty as long + by, b.ch as long, b.h as long) as i32; ctx.again = true; }
 }
 
 // Pressing on a scroll bar takes hold of it, and jumps when that was off the thumb.
@@ -772,42 +1194,42 @@ def start_bar(at: long) -> bool {
     while i >= 0 {
         let b = tree.old(i);
         let near = px(12);
-        if b.flags & tree.SCROLL_Y != 0 && b.ch > b.h + 64 && mx > b.x as long + b.w as long - near { bar_side = false; bar_id = b.id; }
-        else if b.flags & tree.SCROLL_X != 0 && b.cw > b.w + 64 && my > b.y as long + b.h as long - near { bar_side = true; bar_id = b.id; }
-        if bar_id != 0 { bar_from = -1; drag_bar(); return true }
+        if b.flags & tree.SCROLL_Y != 0 && b.ch > b.h + 64 && ctx.mx > b.x as long + b.w as long - near { ctx.bar_side = false; ctx.bar_id = b.id; }
+        else if b.flags & tree.SCROLL_X != 0 && b.cw > b.w + 64 && ctx.my > b.y as long + b.h as long - near { ctx.bar_side = true; ctx.bar_id = b.id; }
+        if ctx.bar_id != 0 { ctx.bar_from = -1; drag_bar(); return true }
         i = b.parent as long;
     }
     false
 }
 
 def drag_bar() -> void {
-    if bar_id == 0 { return; }
+    if ctx.bar_id == 0 { return; }
     for i in 0..tree.old_count() {
         let b = tree.old(i);
-        if b.id == bar_id {
+        if b.id == ctx.bar_id {
             let s = tree.slot(tree.find(b.id));
-            let view = bar_side ? b.w as long : b.h as long;
-            let all = bar_side ? b.cw as long : b.ch as long;
+            let view = ctx.bar_side ? b.w as long : b.h as long;
+            let all = ctx.bar_side ? b.cw as long : b.ch as long;
             let gap = px(3);
             let track = view - gap * 2;
-            let size = max(track * view / max(all, 1), 28 * zoom);
-            let p = (bar_side ? mx - b.x as long : my - b.y as long) - gap;
-            let now = (track - size) * (bar_side ? s.sx as long : s.sy as long) / max(all - view, 1);
-            if bar_from < 0 { bar_from = p >= now && p < now + size ? p - now : size / 2; }
-            let to = flow.limit_scroll((p - bar_from) * (all - view) / max(track - size, 1), all, view);
-            if bar_side { s.tx = to as i32; s.sx = s.tx; } else { s.ty = to as i32; s.sy = s.ty; }
-            again = true;
+            let size = max(track * view / max(all, 1), 28 * ctx.zoom);
+            let p = (ctx.bar_side ? ctx.mx - b.x as long : ctx.my - b.y as long) - gap;
+            let now = (track - size) * (ctx.bar_side ? s.sx as long : s.sy as long) / max(all - view, 1);
+            if ctx.bar_from < 0 { ctx.bar_from = p >= now && p < now + size ? p - now : size / 2; }
+            let to = flow.limit_scroll((p - ctx.bar_from) * (all - view) / max(track - size, 1), all, view);
+            if ctx.bar_side { s.tx = to as i32; s.sx = s.tx; } else { s.ty = to as i32; s.sy = s.ty; }
+            ctx.again = true;
             return;
         }
     }
-    bar_id = 0;
+    ctx.bar_id = 0;
 }
 
 /** True when this key was just pressed: "ctrl+s", "escape", "f5", "shift+delete", "?".
 On a Mac, ctrl is the command key. Keys a text field needs do not count while the
 focus is in one. */
 def key(combo: str) -> bool {
-    if (key_vk == 0 && text_cp == 0) || tree.box(tree.top()).z < modal_floor { return false }
+    if (ctx.key_vk == 0 && ctx.text_cp == 0) || tree.box(tree.top()).z < ctx.modal_floor { return false }
     let m = 0;
     let from = 0;
     for i in 0..len(combo) {
@@ -819,13 +1241,13 @@ def key(combo: str) -> bool {
     }
     let vk = key_code(combo, from);
     if vk == 0 { return false }
-    if typing {
+    if ctx.typing {
         // these are the field's
         if m & (ev.CTRL | ev.ALT | ev.SUPER) == 0 && vk != 0x1b && !(vk >= 0x70 && vk <= 0x7b) { return false }
         if m == ev.CTRL && (vk == 'A' || vk == 'C' || vk == 'X' || vk == 'V' || vk == 'Z' || vk == 'Y') { return false }
     }
-    if vk < 0 { return text_cp == -vk }
-    key_vk == vk && key_mods & 15 == m
+    if vk < 0 { return ctx.text_cp == -vk }
+    ctx.key_vk == vk && ctx.key_mods & 15 == m
 }
 
 // The virtual-key code of combo[from:], or minus a character that has to be typed.
@@ -858,10 +1280,13 @@ def key_code(s: str, from: long) -> long {
 /** Put text on the clipboard. */
 def copy(s: str) -> void { if len(s) > 0 { let t = s; let p: *long = ptr_from(ptr_addr(&t)); sys.copy(*p + 8, len(t)); } }
 
+/** Local paths from files dropped onto the window since the last call; consumes them. */
+def dropped_files() -> [str] { sys.dropped_files() }
+
 // ---------------------------------------------------------------- elements ----
 
 /** The element made last: after `name = ui.input(name)`, the input. */
-def last() -> El { El(latest) }
+def last() -> El { El(ctx.latest) }
 
 def the(e: El) -> tree.Box { tree.box(e as long) }
 def flag(b: tree.Box, f: long) -> void { b.flags = (b.flags | f) as u32; }
@@ -871,7 +1296,7 @@ def slot_of(b: tree.Box) -> tree.Slot { tree.slot(b.slot as long) }
 def settle_control(b: tree.Box) -> void { b.own = (b.parent >= 0 && tree.box(b.parent as long).dir == tree.ROW ? CENTER : START) as u8; }
 def snug(e: El) -> El { settle_control(the(e)); e }
 // the accent as a colour for text
-def accent_ink() -> long { contrast ? theme.text : theme.dark ? lerp(theme.accent, 0xffffffff, 24) : lerp(theme.accent, 0xff000000, 38) }
+def accent_ink() -> long { ctx.contrast ? theme.text : theme.dark ? lerp(theme.accent, 0xffffffff, 24) : lerp(theme.accent, 0xff000000, 38) }
 
 def pad_box(b: tree.Box, l: long, t: long, r: long, d: long) -> void {
     b.pl = px(l) as i32;
@@ -982,12 +1407,16 @@ def (e: El) hover(c = -1) -> El {
 def (e: El) cursor(c: long) -> El { let b = the(e); b.cursor = c as u8; e }
 
 /** Font size in logical pixels. */
-def (e: El) size(v: long) -> El { let b = the(e); b.size = (v * zoom) as i32; e }
+def (e: El) size(v: long) -> El { let b = the(e); b.size = (v * ctx.zoom) as i32; e }
 /** The distance between lines. */
 def (e: El) leading(v: long) -> El { let b = the(e); b.lh = px(v) as u16; e }
-def (e: El) medium() -> El { let b = the(e); b.face = font.MEDIUM as u8; e }
-def (e: El) bold() -> El { let b = the(e); b.face = font.SEMIBOLD as u8; e }
-def (e: El) mono() -> El { let b = the(e); b.face = font.MONO as u8; e }
+def (e: El) medium() -> El { let b = the(e); b.face = font.medium() as u8; e }
+def (e: El) bold() -> El { let b = the(e); b.face = font.semibold() as u8; e }
+def (e: El) mono() -> El { let b = the(e); b.face = font.mono() as u8; e }
+/** Noto Serif SemiCondensed Bold for display text. As with mono, the last face wins. */
+def (e: El) serif() -> El { let b = the(e); b.face = font.serif() as u8; e }
+/** Nunito ExtraBold, a rounded display face. */
+def (e: El) rounded() -> El { let b = the(e); b.face = font.rounded() as u8; e }
 def (e: El) italic() -> El { flag(the(e), tree.ITALIC); e }
 def (e: El) underline() -> El { flag(the(e), tree.UNDERLINE); e }
 def (e: El) strike(on = true) -> El { if on { flag(the(e), tree.STRIKE); } e }
@@ -997,9 +1426,13 @@ def (e: El) nowrap() -> El { flag(the(e), tree.NO_WRAP); e }
 
 /** Not available now: dimmed, and deaf to input. */
 def (e: El) disabled(yes = true) -> El {
-    if yes { let b = the(e); flag(b, tree.DISABLED); if click_id == b.id { click_id = 0; } }
+    if yes { let b = the(e); flag(b, tree.DISABLED); if ctx.click_id == b.id { ctx.click_id = 0; } }
     e
 }
+
+/** Paint this element and its children without intercepting pointer input.
+For decorative overlays; does not disable keyboard focus or affect popups. */
+def (e: El) pass_through() -> El { flag(the(e), tree.NO_HIT); e }
 
 // ----------------------------------------------------------------- asking ----
 
@@ -1010,35 +1443,35 @@ def (e: El) clicked() -> bool {
     flag(b, tree.CLICK | tree.FOCUS);
     if b.role == 0 || b.role == access.TEXT || b.role == access.GROUP { b.role = access.BUTTON as u8; }
     if b.cursor == 0 { b.cursor = HAND as u8; }
-    b.flags & tree.DISABLED == 0 && click_id == b.id
+    b.flags & tree.DISABLED == 0 && ctx.click_id == b.id
 }
-def (e: El) double_clicked() -> bool { e.clicked() && clicks % 2 == 0 }
+def (e: El) double_clicked() -> bool { e.clicked() && ctx.clicks % 2 == 0 }
 /** The right button went down on it. */
-def (e: El) right_clicked() -> bool { right_down && e.hovered() }
+def (e: El) right_clicked() -> bool { ctx.right_down && e.hovered() }
 /** The pointer is on it or in it. */
-def (e: El) hovered() -> bool { asks_hover = true; let s = slot_of(the(e)); s.hover == tree.pass() }
+def (e: El) hovered() -> bool { ctx.asks_hover = true; let s = slot_of(the(e)); s.hover == tree.pass() }
 /** The button is being held down on it; with dragged_x() and dragged_y(), a drag. */
-def (e: El) pressed() -> bool { let b = the(e); flag(b, tree.CLICK); press_id == b.id }
+def (e: El) pressed() -> bool { let b = the(e); flag(b, tree.CLICK); ctx.press_id == b.id }
 /** Let the user drag it somewhere; `value` says what it is to whatever it is dropped on. */
 def (e: El) drag(value: long) -> El {
     let b = the(e);
     flag(b, tree.CLICK);
     if b.cursor == 0 { b.cursor = HAND as u8; }
-    if press_id == b.id && carrier == 0 && max(abs(mx - press_x), abs(my - press_y)) > 4 * zoom { carrier = b.id; carried = value; again = true; }
+    if ctx.press_id == b.id && ctx.carrier == 0 && max(abs(ctx.mx - ctx.press_x), abs(ctx.my - ctx.press_y)) > 4 * ctx.zoom { ctx.carrier = b.id; ctx.carried = value; ctx.again = true; }
     e
 }
 /** The value of what was let go over it just now, or -1. The innermost taker gets it. */
 def (e: El) dropped() -> long {
     let over = e.hovered();
-    if !dropping || !over { return -1 }
-    let v = carried;
+    if !ctx.dropping || !over { return -1 }
+    let v = ctx.carried;
     put_back();
-    again = true;
+    ctx.again = true;
     v
 }
-def (e: El) focused() -> bool { focus_id == the(e).id }
+def (e: El) focused() -> bool { ctx.focus_id == the(e).id }
 /** Enter was pressed in this text field. */
-def (e: El) submitted() -> bool { submit_id != 0 && submit_id == the(e).id }
+def (e: El) submitted() -> bool { ctx.submit_id != 0 && ctx.submit_id == the(e).id }
 /** Give it the keyboard focus. */
 def (e: El) focus() -> El {
     let b = the(e);
@@ -1046,25 +1479,25 @@ def (e: El) focus() -> El {
     e
 }
 /** Give it the focus when it first appears. */
-def (e: El) autofocus() -> El { let s = slot_of(the(e)); if s.count == 0 { s.count = 1 as i32; e.focus(); again = true; } e }
+def (e: El) autofocus() -> El { let s = slot_of(the(e)); if s.count == 0 { s.count = 1 as i32; e.focus(); ctx.again = true; } e }
 /** Its size in the last frame, logical pixels. */
-def (e: El) width() -> long { slot_of(the(e)).w as long / zoom }
-def (e: El) height() -> long { slot_of(the(e)).h as long / zoom }
+def (e: El) width() -> long { slot_of(the(e)).w as long / ctx.zoom }
+def (e: El) height() -> long { slot_of(the(e)).h as long / ctx.zoom }
 /** 0.0 to 1.0, moving towards 1 while `on` and back while not. */
 def (e: El) follow(on: bool, ms = 160) -> float {
     let s = slot_of(the(e));
     let to = on ? 1024 : 0;
-    if still || ms <= 0 || s.count == 0 { s.count = 1 as i32; s.v = to; }
+    if ctx.still || ms <= 0 || s.count == 0 { s.count = 1 as i32; s.v = to; }
     if s.v != to {
-        let step = (clock - s.t) > 200000 ? 16000 : clock - s.t;
+        let step = (ctx.clock - s.t) > 200000 ? 16000 : ctx.clock - s.t;
         s.v += (to - s.v) * min(step * 4 / ms, 1024) / 1024;
-        if abs(to - s.v) < 14 { s.v = to; } else { again = true; }
+        if abs(to - s.v) < 14 { s.v = to; } else { ctx.again = true; }
     }
-    s.t = clock;
+    s.t = ctx.clock;
     s.v as float / 1024.0
 }
 /** Bring it into view in whatever scrolls around it. */
-def (e: El) scroll_here() -> El { let id = the(e).id; for i in 0..tree.old_count() { if tree.old(i).id == id { reveal(i); again = true; } } e }
+def (e: El) scroll_here() -> El { let id = the(e).id; for i in 0..tree.old_count() { if tree.old(i).id == id { reveal(i); ctx.again = true; } } e }
 
 /** Name a control or group for assistive technology. On an image or canvas
 this supplies alternative text. A field's hint is the default, never its value. */
@@ -1082,10 +1515,10 @@ def (e: El) tip(s: str) -> El {
     let b = the(e);
     let k = slot_of(b);
     if b.role == access.BUTTON && b.name_len == 0 { access.name(b, s); }
-    let by_key = b.id == focus_id && focus_ring;
-    if (!by_key && k.hover != tree.pass()) || press_id != 0 || s == "" { return e }
-    if !by_key && clock - k.since < 500000 { wake(k.since + 500000); return e }
-    let keep = latest;
+    let by_key = b.id == ctx.focus_id && ctx.focus_ring;
+    if (!by_key && k.hover != tree.pass()) || ctx.press_id != 0 || s == "" { return e }
+    if !by_key && ctx.clock - k.since < 500000 { wake(k.since + 500000); return e }
+    let keep = ctx.latest;
     let l = tree.layer(K_TIP, b.id & 0xffffffff, e as long);
     let t = tree.box(l);
     t.place = flow.ABOVE as u8;
@@ -1096,10 +1529,10 @@ def (e: El) tip(s: str) -> El {
     round_box(t, theme.radius);
     t.bg = draw.ink(theme.dark ? 0xfff2f2f5 : 0xff232328) as u32;
     t.fg = draw.ink(theme.dark ? 0xff18181b : 0xfff7f7f9) as u32;
-    t.size = (12 * zoom) as i32;
+    t.size = (12 * ctx.zoom) as i32;
     t.shadow = 2 as u8;
     tree.text_put(l, s);
-    latest = keep;
+    ctx.latest = keep;
     e
 }
 
@@ -1115,7 +1548,7 @@ def open_box(kind: long, dir: long, cross: long, key: long) -> long {
     i
 }
 
-def shut(i: long) -> El { tree.up(); latest = i; El(i) }
+def shut(i: long) -> El { tree.up(); ctx.latest = i; El(i) }
 
 /** Children side by side, centred on a line. */
 def row(body: () -> void, key = -1) -> El { let i = open_box(K_ROW, tree.ROW, CENTER, key); body(); shut(i) }
@@ -1228,18 +1661,18 @@ def gap_box(high: long) -> void {
 }
 
 /** Take up the room that is left, pushing what follows to the far side. */
-def spacer() -> El { let i = tree.make(K_SPACE, -1); latest = i; El(i).grow() }
+def spacer() -> El { let i = tree.make(K_SPACE, -1); ctx.latest = i; El(i).grow() }
 /** An empty `v` pixels along the container. */
 def space(v: long) -> El {
     let i = tree.make(K_SPACE, -1);
-    latest = i;
+    ctx.latest = i;
     let b = tree.box(i);
     if b.parent >= 0 && tree.box(b.parent as long).dir == tree.ROW { El(i).w(v) } else { El(i).h(v) }
 }
 /** A thin line across the container. */
 def separator() -> El {
     let i = tree.make(K_LINE, -1);
-    latest = i;
+    ctx.latest = i;
     let b = tree.box(i);
     b.bg = draw.ink(theme.border) as u32;
     b.own = STRETCH as u8;
@@ -1252,7 +1685,7 @@ def separator() -> El {
 and End. Returns the width of the part before it, or after it when `after`. */
 def split(size: long, least = 120, most = 600, after = false) -> long {
     let i = tree.make(K_LINE, -1);
-    latest = i;
+    ctx.latest = i;
     let b = tree.box(i);
     b.mw = tree.FIXED as u8;
     b.sw = hair(1) as i32;
@@ -1270,20 +1703,20 @@ def split(size: long, least = 120, most = 600, after = false) -> long {
     q.cursor = SIZE_X as u8;
     q.bgh = draw.ink(opacity(theme.accent, 60)) as u32;
     tree.up();
-    latest = g;
+    ctx.latest = g;
     let s = slot_of(q);
     let now = size;
-    if press_id == q.id {
+    if ctx.press_id == q.id {
         if s.open == 0 { s.open = 1 as i32; s.v = size; }
         let by = dragged_x();
         now = max(min(s.v + (after ? -by : by), most), least);
     } else {
         s.open = 0 as i32;
-        if focus_id == q.id {
+        if ctx.focus_id == q.id {
             let step = after ? -8 : 8;
-            if key_vk == 0x25 || key_vk == 0x27 { now = max(least, min(most, size + (key_vk == 0x25 ? -step : step))); }
-            if key_vk == 0x24 { now = least; }
-            if key_vk == 0x23 { now = most; }
+            if ctx.key_vk == 0x25 || ctx.key_vk == 0x27 { now = max(least, min(most, size + (ctx.key_vk == 0x25 ? -step : step))); }
+            if ctx.key_vk == 0x24 { now = least; }
+            if ctx.key_vk == 0x23 { now = most; }
         }
     }
     q.percent = min(100, max(0, (now - least) * 100 / max(most - least, 1))) as u8;
@@ -1298,7 +1731,7 @@ def text(s: str, key = -1) -> El {
     let b = tree.box(i);
     b.role = access.TEXT as u8;
     tree.text_put(i, s);
-    latest = i;
+    ctx.latest = i;
     El(i)
 }
 /** The name of a page. */
@@ -1336,22 +1769,24 @@ def link(s: str) -> El {
 }
 
 /** One of the Lucide icons, by name: "settings", "check", "arrow-right". */
-def icon(name: str, size = 16) -> El {
+def icon(name: str, size = 16) -> El { icon_glyph(font.icon_code(name), size) }
+
+def icon_glyph(code: long, size: long) -> El {
     let i = tree.make(K_ICON, -1);
     let b = tree.box(i);
-    latest = i;
-    icon_box(b, i, name, size);
+    ctx.latest = i;
+    icon_box(b, i, code, size);
     El(i)
 }
 
 let UTF: [byte; 4] = [0; 4];
-def icon_box(b: tree.Box, i: long, name: str, size: long) -> void {
+def icon_box(b: tree.Box, i: long, code: long, size: long) -> void {
     b.face = font.ICONS as u8;
-    b.size = (size * zoom) as i32;
+    b.size = (size * ctx.zoom) as i32;
     b.lh = px(size) as u16;
     flag(b, tree.NO_WRAP);
     b.own = CENTER as u8;
-    tree.text_put(i, icon_text(font.icon_code(name)));
+    tree.text_put(i, icon_text(code));
 }
 // An icon is a character from U+E000 on: three bytes of UTF-8.
 def icon_text(c: long) -> str {
@@ -1365,7 +1800,7 @@ def icon_text(c: long) -> str {
 /** A small label: a status, a count. */
 def badge(s: str, c = -1) -> El {
     let k = c < 0 ? theme.accent : c;
-    let ink = contrast ? theme.text : theme.dark ? lerp(k, 0xffffffff, 35) : lerp(k, 0xff000000, 44);
+    let ink = ctx.contrast ? theme.text : theme.dark ? lerp(k, 0xffffffff, 35) : lerp(k, 0xff000000, 44);
     snug(text(s)).size(12).mono().nowrap().pad(7, 2).round(theme.radius).color(ink).bg(opacity(k, 10)).border(opacity(k, 42))
 }
 
@@ -1387,6 +1822,7 @@ def type_set_len(s: str, i: long) -> long { let c = s[i] as long; min(c < 0xc0 ?
 
 // ------------------------------------------------------------------ images ----
 
+let seen_images = 0;
 let SEEN: [long; 512] = [0; 512];       // key, w << 32 | h (0: could not be read)
 
 def image_known(key: long) -> long {
@@ -1399,7 +1835,7 @@ def image(path: str, w = 0, h = 0) -> El {
     let key = 17;
     for c in path { key = tree.mix_id(key, c as long) }
     let i = tree.make(K_IMAGE, -1);
-    latest = i;
+    ctx.latest = i;
     let k = image_known(key);
     if k < 0 || !image_ready(i, key, k, w, h) {
         // read it, and put it in the atlas at the size it is needed
@@ -1416,7 +1852,7 @@ def bitmap(im: img.Image, w: long, h: long, version = 0) -> El {
     let at: [byte] = im.px;
     let key = tree.mix_id(ptr_addr(&at[0]), version + 1);
     let i = tree.make(K_IMAGE, -1);
-    latest = i;
+    ctx.latest = i;
     let k = image_known(key);
     if k < 0 || !image_ready(i, key, k, w, h) {
         k = image_keep(key, k, im.w, im.h);
@@ -1436,7 +1872,7 @@ def image_keep(key: long, k: long, w: long, h: long) -> long {
 
 // Size the box; true when the atlas already has the picture at that size.
 def image_ready(i: long, key: long, k: long, w: long, h: long) -> bool {
-    images_used = true;
+    ctx.images_used = true;
     let iw = SEEN[k * 2 + 1] >> 32;
     let ih = SEEN[k * 2 + 1] & 0xffffffff;
     let ww = w > 0 ? w : h > 0 && ih > 0 ? iw * h / ih : iw;
@@ -1455,7 +1891,7 @@ def image_store(i: long, key: long, k: long, w: long, h: long, pixels: long) -> 
     if image_ready(i, key, k, w, h) { return; }
     let b = tree.box(i);
     let at = paint.image_put(tree.mix_id(key, (b.sw as long << 32) | b.sh as long), pixels, SEEN[k * 2 + 1] >> 32, SEEN[k * 2 + 1] & 0xffffffff, b.sw as long >> 6, b.sh as long >> 6);
-    if at >= 0 { b.image = at + 1; } else { again = true; }
+    if at >= 0 { b.image = at + 1; } else { ctx.again = true; }
 }
 
 // ----------------------------------------------------------------- buttons ----
@@ -1469,8 +1905,8 @@ def button_box(kind: long, key: long) -> long {
     b.own = START as u8;
     b.cursor = HAND as u8;
     b.gap = px(7) as i32;
-    b.face = font.MONO as u8;
-    b.size = (13 * zoom) as i32;
+    b.face = font.mono() as u8;
+    b.size = (13 * ctx.zoom) as i32;
     b.fg = draw.ink(strong_ink()) as u32;
     round_box(b, theme.radius);
     i
@@ -1491,7 +1927,7 @@ def button(s: str, icon = "", key = -1) -> El {
     if s != "" { words_in(s); }
     shut(i)
 }
-def icon_in(name: str, size: long) -> void { let k = tree.make(K_ICON, -1); icon_box(tree.box(k), k, name, size); }
+def icon_in(name: str, size: long) -> void { let k = tree.make(K_ICON, -1); icon_box(tree.box(k), k, font.icon_code(name), size); }
 def words_in(s: str) -> long {
     let k = tree.make(K_TEXT, -1);
     tree.text_put(k, s);
@@ -1566,7 +2002,7 @@ def item(s: str, icon = "", active = false, hint = "", key = -1) -> El {
     if hint != "" {
         let h = words_in(hint);
         let q = tree.box(h);
-        q.size = (12 * zoom) as i32;
+        q.size = (12 * ctx.zoom) as i32;
         q.fg = draw.ink(theme.faint) as u32;
     }
     shut(i)
@@ -1591,7 +2027,7 @@ def marked(kind: long, s: str, key: long, w: long, h: long) -> long {
     q.cmd = draw.commands() as i32;
     if s != "" { words_in(s); }
     tree.up();
-    latest = i;
+    ctx.latest = i;
     m
 }
 
@@ -1600,35 +2036,35 @@ def paint_to(m: long) -> void { let q = tree.box(m); q.cmds = (draw.commands() -
 // a rounded rectangle in a mark, tenths of a logical pixel
 def dab(x: long, y: long, w: long, h: long, r: long, c: long, edge = -1) -> void {
     let q = draw.command(paint.RECT);
-    q.x = (x * zoom / 10) as i32;
-    q.y = (y * zoom / 10) as i32;
-    q.w = (w * zoom / 10) as i32;
-    q.h = (h * zoom / 10) as i32;
+    q.x = (x * ctx.zoom / 10) as i32;
+    q.y = (y * ctx.zoom / 10) as i32;
+    q.w = (w * ctx.zoom / 10) as i32;
+    q.h = (h * ctx.zoom / 10) as i32;
     q.c0 = draw.ink(c) as u32;
     q.c1 = q.c0;
-    let k = (r * zoom / 10) as u16;
+    let k = (r * ctx.zoom / 10) as u16;
     q.r0 = k;
     q.r1 = k;
     q.r2 = k;
     q.r3 = k;
-    if edge >= 0 { q.bc = draw.ink(edge) as u32; q.bw = max(zoom * 5 / 4, 64) as u16; }
+    if edge >= 0 { q.bc = draw.ink(edge) as u32; q.bw = max(ctx.zoom * 5 / 4, 64) as u16; }
 }
 
 def stroke(x0: long, y0: long, x1: long, y1: long, w: long, c: long) -> void {
     let q = draw.command(paint.LINE);
-    q.x = (x0 * zoom / 10) as i32;
-    q.y = (y0 * zoom / 10) as i32;
-    q.w = ((x1 - x0) * zoom / 10) as i32;
-    q.h = ((y1 - y0) * zoom / 10) as i32;
-    q.p0 = (w * zoom / 10) as i32;
+    q.x = (x0 * ctx.zoom / 10) as i32;
+    q.y = (y0 * ctx.zoom / 10) as i32;
+    q.w = ((x1 - x0) * ctx.zoom / 10) as i32;
+    q.h = ((y1 - y0) * ctx.zoom / 10) as i32;
+    q.p0 = (w * ctx.zoom / 10) as i32;
     q.c0 = draw.ink(c) as u32;
 }
 
 /** A box to tick: takes and returns whether it is. */
 def checkbox(s: str, on: bool, key = -1) -> bool {
     let m = marked(K_CHECK, s, key, 18, 18);
-    let e = El(latest);
-    let now = the(e).id == click_id ? !on : on;
+    let e = El(ctx.latest);
+    let now = the(e).id == ctx.click_id ? !on : on;
     access.checked(the(e), now);
     let t = (e.follow(now, 110) * 100.0) as long;
     dab(0, 0, 180, 180, min(theme.radius * 10, 50), lerp(theme.bg, theme.accent, t), lerp(theme.muted, theme.accent, t));
@@ -1644,8 +2080,8 @@ def checkbox(s: str, on: bool, key = -1) -> bool {
 /** A switch: takes and returns whether it is on. */
 def toggle(s: str, on: bool, key = -1) -> bool {
     let m = marked(K_TOGGLE, s, key, 36, 20);
-    let e = El(latest);
-    let now = the(e).id == click_id ? !on : on;
+    let e = El(ctx.latest);
+    let now = the(e).id == ctx.click_id ? !on : on;
     access.checked(the(e), now);
     let t = (e.follow(now, 170) * 100.0) as long;
     dab(0, 0, 360, 200, 100, lerp(theme.muted, theme.accent, t));
@@ -1658,8 +2094,8 @@ def toggle(s: str, on: bool, key = -1) -> bool {
 /** One of several choices: takes the choice, returns `mine` when it is picked. */
 def radio(s: str, choice: long, mine: long, key = -1) -> long {
     let m = marked(K_RADIO, s, key, 18, 18);
-    let e = El(latest);
-    let now = the(e).id == click_id ? mine : choice;
+    let e = El(ctx.latest);
+    let now = the(e).id == ctx.click_id ? mine : choice;
     access.checked(the(e), now == mine);
     let t = (e.follow(now == mine, 110) * 100.0) as long;
     dab(0, 0, 180, 180, 90, lerp(theme.bg, theme.accent, t), lerp(theme.muted, theme.accent, t));
@@ -1679,7 +2115,7 @@ def slider(v: float, lo: float, hi: float, key = -1) -> float { slide(v, lo, hi,
 def slide(v: float, lo: float, hi: float, whole: bool, key: long) -> float {
     let span = hi - lo;
     let i = tree.make(K_SLIDER, key);
-    latest = i;
+    ctx.latest = i;
     let b = tree.box(i);
     flag(b, tree.CLICK | tree.FOCUS | tree.SIZED);
     b.mw = tree.GROW as u8;
@@ -1692,30 +2128,30 @@ def slide(v: float, lo: float, hi: float, whole: bool, key: long) -> float {
     b.role = access.SLIDER as u8;
     round_box(b, theme.radius);
     let s = slot_of(b);
-    let knob = 16 * zoom;
+    let knob = 16 * ctx.zoom;
     let room = max(s.w as long - knob, 1);
     let now = v;
-    if press_id == b.id || up_id == b.id { now = lo + (mx - s.x as long - knob / 2) as float / room as float * span; }
-    if focus_id == b.id && key_vk != 0 {
+    if ctx.press_id == b.id || ctx.up_id == b.id { now = lo + (ctx.mx - s.x as long - knob / 2) as float / room as float * span; }
+    if ctx.focus_id == b.id && ctx.key_vk != 0 {
         let step = whole ? 1.0 : span / 100.0;
-        if key_vk == 0x21 { now += span / 10.0; }
-        if key_vk == 0x22 { now -= span / 10.0; }
-        if key_vk == 0x25 || key_vk == 0x28 { now -= step; }
-        if key_vk == 0x27 || key_vk == 0x26 { now += step; }
-        if key_vk == 0x24 { now = lo; }
-        if key_vk == 0x23 { now = hi; }
+        if ctx.key_vk == 0x21 { now += span / 10.0; }
+        if ctx.key_vk == 0x22 { now -= span / 10.0; }
+        if ctx.key_vk == 0x25 || ctx.key_vk == 0x28 { now -= step; }
+        if ctx.key_vk == 0x27 || ctx.key_vk == 0x26 { now += step; }
+        if ctx.key_vk == 0x24 { now = lo; }
+        if ctx.key_vk == 0x23 { now = hi; }
     }
     now = now < lo ? lo : now > hi ? hi : now;
     let fraction = span > 0.0 ? (now - lo) / span : 0.0;
     b.percent = (fraction * 100.0 + 0.5) as long as u8;
-    let at = (fraction * room as float) as long * 10 / zoom;
-    let w = s.w as long * 10 / zoom;
+    let at = (fraction * room as float) as long * 10 / ctx.zoom;
+    let w = s.w as long * 10 / ctx.zoom;
     b.cmd = draw.commands() as i32;
     dab(0, 90, w, 40, 20, lerp(theme.border, theme.text, 6));
     dab(0, 90, at + 80, 40, 20, theme.accent);
     dab(at, 40, 160, 160, 80, 0x27000000);
     dab(at, 30, 160, 160, 80, 0xffffffff, theme.dark ? 0xffffffff : theme.muted);
-    if press_id == b.id { dab(at + 50, 80, 60, 60, 30, theme.accent); }
+    if ctx.press_id == b.id { dab(at + 50, 80, 60, 60, 30, theme.accent); }
     paint_to(i);
     now
 }
@@ -1735,7 +2171,7 @@ def number(v: long, lo: long, hi: long, step = 1, key = -1) -> long {
 /** How far something has come, 0.0 to 1.0. */
 def progress(part: float, c = -1) -> El {
     let i = tree.make(K_PROGRESS, -1);
-    latest = i;
+    ctx.latest = i;
     let b = tree.box(i);
     flag(b, tree.SIZED);
     b.mw = tree.GROW as u8;
@@ -1744,7 +2180,7 @@ def progress(part: float, c = -1) -> El {
     b.mh = tree.FIXED as u8;
     b.sh = px(6) as i32;
     let s = slot_of(b);
-    let w = s.w as long * 10 / zoom;
+    let w = s.w as long * 10 / ctx.zoom;
     let p = part < 0.0 ? 0.0 : part > 1.0 ? 1.0 : part;
     b.cmd = draw.commands() as i32;
     b.role = access.PROGRESS as u8;
@@ -1759,7 +2195,7 @@ def progress(part: float, c = -1) -> El {
 /** Something is going on, for as long as this is there. */
 def spinner(size = 18) -> El {
     let i = tree.make(K_SPIN, -1);
-    latest = i;
+    ctx.latest = i;
     let b = tree.box(i);
     flag(b, tree.SPIN);
     access.describe(b, access.STATUS, "Loading");
@@ -1790,12 +2226,12 @@ def tabs(at: long, names: [str], key = -1) -> long {
         else { q.fg = draw.ink(theme.muted) as u32; }
         words_in(name);
         tree.up();
-        if q.id == click_id { now = k; }
-        if q.id == focus_id {
-            if key_vk == 0x25 { next = (k + n - 1) % n; }
-            if key_vk == 0x27 { next = (k + 1) % n; }
-            if key_vk == 0x24 { next = 0; }
-            if key_vk == 0x23 { next = n - 1; }
+        if q.id == ctx.click_id { now = k; }
+        if q.id == ctx.focus_id {
+            if ctx.key_vk == 0x25 { next = (k + n - 1) % n; }
+            if ctx.key_vk == 0x27 { next = (k + 1) % n; }
+            if ctx.key_vk == 0x24 { next = 0; }
+            if ctx.key_vk == 0x23 { next = n - 1; }
         }
         k++;
     }
@@ -1813,7 +2249,7 @@ def tabs(at: long, names: [str], key = -1) -> long {
 
 def field(key: long, high: long, left: long) -> long {
     let i = tree.make(K_INPUT, key);
-    latest = i;
+    ctx.latest = i;
     let b = tree.box(i);
     flag(b, tree.CLICK | tree.FOCUS | tree.TYPING | tree.CLIP | tree.HOVER | tree.HOT_EDGE);
     b.role = access.TEXTBOX as u8;
@@ -1826,8 +2262,8 @@ def field(key: long, high: long, left: long) -> long {
     b.bgh = b.bg;
     b.bc = draw.ink(theme.edge) as u32;
     b.bw = hair(1) as u16;
-    b.size = (theme.size * zoom) as i32;
-    b.lh = type_set.line_height(theme.size * zoom) as u16;
+    b.size = (theme.size * ctx.zoom) as i32;
+    b.lh = type_set.line_height(theme.size * ctx.zoom) as u16;
     pad_box(b, left, 7, 11, 7);
     round_box(b, theme.radius);
     i
@@ -1838,33 +2274,33 @@ def edit_field(i: long, s: str, multi: bool, how: long) -> bool {
     let b = tree.box(i);
     let id = b.id;
     let k = slot_of(b);
-    let mine = focus_id == id;
-    let aimed = press_id == id && (down_now || mouse & ev.LEFT != 0);
+    let mine = ctx.focus_id == id;
+    let aimed = ctx.press_id == id && (ctx.down_now || ctx.mouse & ev.LEFT != 0);
     if !mine && !aimed { return false }
     if mine {
-        typing = true;
+        ctx.typing = true;
         sys.type_at(k.x as long >> 6, k.y as long >> 6, k.w as long >> 6, k.h as long >> 6);
     }
-    if !aimed && text_cp == 0 && !pasted && key_vk == 0 { return false }
+    if !aimed && ctx.text_cp == 0 && !ctx.pasted && ctx.key_vk == 0 { return false }
     if !edit.load(s) { return false }
     let room = k.w as long - b.pl as long - b.pr as long;
     let f = b.face == 255 ? font.REGULAR : b.face as long;
     edit.shape(f, b.size as long, room + 32, b.lh as long);
     if aimed {
-        let x = mx - k.x as long - b.pl as long;
+        let x = ctx.mx - k.x as long - b.pl as long;
         let to = 0;
-        if multi { to = edit.aim_lines(x, my - k.y as long - b.pt as long + k.sy as long); }
+        if multi { to = edit.aim_lines(x, ctx.my - k.y as long - b.pt as long + k.sy as long); }
         else { to = aim_line(s, how, f, b.size as long, x + k.sx as long); }
-        if down_now && clicks % 3 == 2 { edit.aim(k, to, false); edit.select_word(k); }
-        else if down_now && clicks % 3 == 0 { edit.select_all(k); }
-        else if down_now { edit.aim(k, to, mods & ev.SHIFT != 0); }
-        else if clicks % 3 == 1 { edit.aim(k, to, true); }
+        if ctx.down_now && ctx.clicks % 3 == 2 { edit.aim(k, to, false); edit.select_word(k); }
+        else if ctx.down_now && ctx.clicks % 3 == 0 { edit.select_all(k); }
+        else if ctx.down_now { edit.aim(k, to, ctx.mods & ev.SHIFT != 0); }
+        else if ctx.clicks % 3 == 1 { edit.aim(k, to, true); }
     }
     if mine {
         let acted = true;
-        if text_cp != 0 { if mods & (ev.CTRL | ev.ALT) != ev.CTRL { edit.type_point(k, text_cp, multi); } }
-        else if pasted { edit.paste(k, multi); }
-        else if key_vk != 0 { acted = edit.key(k, key_vk, key_mods, multi, how == draw.SECRET, max((k.h as long - b.pt as long - b.pb as long) / max(b.lh as long, 64) - 1, 1)); }
+        if ctx.text_cp != 0 { if ctx.mods & (ev.CTRL | ev.ALT) != ev.CTRL { edit.type_point(k, ctx.text_cp, multi); } }
+        else if ctx.pasted { edit.paste(k, multi); }
+        else if ctx.key_vk != 0 { acted = edit.key(k, ctx.key_vk, ctx.key_mods, multi, how == draw.SECRET, max((k.h as long - b.pt as long - b.pb as long) / max(b.lh as long, 64) - 1, 1)); }
         else { acted = aimed; }
         if acted && multi { edit.show_caret(k, k.h as long - b.pt as long - b.pb as long); }
     }
@@ -1921,7 +2357,7 @@ def input(s: str, hint = "", icon = "", secret = false, key = -1) -> str {
         tree.down(i);
         let k = tree.make(K_ICON, -1);
         let q = tree.box(k);
-        icon_box(q, k, icon, 16);
+        icon_box(q, k, font.icon_code(icon), 16);
         flag(q, tree.FLOAT | tree.NO_HIT);
         q.ax = px(10) as i32;
         q.ay = px(12) as i32;
@@ -1943,7 +2379,7 @@ def textarea(s: str, hint = "", rows = 4, mono = false, key = -1) -> str {
     let b = tree.box(i);
     flag(b, tree.WRAP | tree.SCROLL_Y);
     b.state = access.MULTILINE as u8;
-    if mono { b.face = font.MONO as u8; b.size = (13 * zoom) as i32; }
+    if mono { b.face = font.mono() as u8; b.size = (13 * ctx.zoom) as i32; }
     b.lh = (type_set.line_height(b.size as long) + 64) as u16;
     b.mh = tree.FIXED as u8;
     b.sh = (b.lh as long * rows + b.pt as long + b.pb as long) as i32;
@@ -1977,22 +2413,21 @@ def popup_box(key: long, anchor: long, place: long) -> long {
     i
 }
 
-let closing = false;
 /** Close the popup, menu or dialog whose content is being described. */
-def close() -> void { closing = true; }
-def closed() -> bool { let was = closing; closing = false; was }
+def close() -> void { ctx.closing = true; }
+def closed() -> bool { let was = ctx.closing; ctx.closing = false; was }
 
 // The user pressed outside of a popup and what opened it, or Escape.
 def dismissed(id: long, anchor: long) -> bool {
-    if escape { escape = false; key_vk = 0; return true }
-    down_now && !hovering(id) && (anchor < 0 || !hovering(tree.box(anchor).id))
+    if ctx.escape { ctx.escape = false; ctx.key_vk = 0; return true }
+    ctx.down_now && !hovering(id) && (anchor < 0 || !hovering(tree.box(anchor).id))
 }
 
 /** A panel that hangs from the element made last while `open`: takes and returns
 whether it is open. A press outside, Escape or `ui.close()` in its body closes it. */
 def popup(open: bool, body: () -> void, beside = false) -> bool {
     if !open { return false }
-    let anchor = latest;
+    let anchor = ctx.latest;
     let i = popup_box(tree.box(anchor).id & 0xffffffff, anchor, beside ? flow.SIDE : flow.BELOW);
     let b = tree.box(i);
     b.gap = px(8) as i32;
@@ -2000,7 +2435,7 @@ def popup(open: bool, body: () -> void, beside = false) -> bool {
     tree.down(i);
     body();
     tree.up();
-    latest = anchor;
+    ctx.latest = anchor;
     let done = closed();
     !dismissed(b.id, anchor) && !done
 }
@@ -2009,16 +2444,16 @@ def popup(open: bool, body: () -> void, beside = false) -> bool {
 def (e: El) menu(body: () -> void) -> El {
     let i = e as long;
     let s = slot_of(the(e));
-    let opening = e.clicked() || (e.focused() && key_vk == 0x28 && s.open == 0);
+    let opening = e.clicked() || (e.focused() && ctx.key_vk == 0x28 && s.open == 0);
     if opening { s.open = (1 - s.open) as i32; }
     if s.open == 1 {
         let l = menu_open(i, s, flow.BELOW);
         body();
         if opening {
-            let by_key = focus_ring;
+            let by_key = ctx.focus_ring;
             focus_menu(l, 1);
-            focus_ring = by_key;
-            key_vk = 0;
+            ctx.focus_ring = by_key;
+            ctx.key_vk = 0;
         }
         menu_shut(l, i, s, i);
     }
@@ -2029,7 +2464,7 @@ def (e: El) menu(body: () -> void) -> El {
 /** Open a menu of `item`s at the pointer on a right click. */
 def (e: El) context_menu(body: () -> void) -> El {
     let s = slot_of(the(e));
-    if e.right_clicked() { s.open = 2 as i32; s.tx = mx as i32; s.ty = my as i32; down_now = false; }
+    if e.right_clicked() { s.open = 2 as i32; s.tx = ctx.mx as i32; s.ty = ctx.my as i32; ctx.down_now = false; }
     if s.open == 2 {
         let l = menu_open(e as long, s, flow.POINT);
         body();
@@ -2057,8 +2492,8 @@ def focus_menu(i: long, by: long) -> void {
         let q = tree.box(child);
         if focusable(q) {
             if first == 0 { first = q.id; }
-            if q.id == focus_id { before = last_id; }
-            if last_id == focus_id { after = q.id; }
+            if q.id == ctx.focus_id { before = last_id; }
+            if last_id == ctx.focus_id { after = q.id; }
             last_id = q.id;
         }
         child = q.next as long;
@@ -2069,20 +2504,20 @@ def focus_menu(i: long, by: long) -> void {
 
 def menu_shut(i: long, from: long, s: tree.Slot, anchor: long) -> void {
     tree.up();
-    latest = from;
+    ctx.latest = from;
     let id = tree.box(i).id;
     let done = closed();
     let chosen = false;
     let inside = false;
     for j in i + 1..tree.count() {
         let q = tree.box(j);
-        if q.id == click_id { chosen = true; }
-        if q.id == focus_id { inside = true; }
+        if q.id == ctx.click_id { chosen = true; }
+        if q.id == ctx.focus_id { inside = true; }
     }
     if done || chosen || dismissed(id, anchor) {
         s.open = 0 as i32;
-        if inside || chosen { set_focus(tree.box(from).id, false, focus_ring); }
-    } else if inside && (key_vk == 0x26 || key_vk == 0x28) { focus_menu(i, key_vk == 0x26 ? -1 : 1); }
+        if inside || chosen { set_focus(tree.box(from).id, false, ctx.focus_ring); }
+    } else if inside && (ctx.key_vk == 0x26 || ctx.key_vk == 0x28) { focus_menu(i, ctx.key_vk == 0x26 ? -1 : 1); }
 }
 
 /** One of a list, from a menu: takes and returns the index of the choice. */
@@ -2106,7 +2541,7 @@ def select(at: long, options: [str], key = -1) -> long {
     t.sw = 1 as i32;
     t.lw = 0 as i32;
     let c = tree.make(K_ICON, -1);
-    icon_box(tree.box(c), c, "chevrons-up-down", 14);
+    icon_box(tree.box(c), c, font.icon_code("chevrons-up-down"), 14);
     let ink = draw.ink(theme.faint) as u32;
     let cb = tree.box(c);
     cb.fg = ink;
@@ -2114,16 +2549,16 @@ def select(at: long, options: [str], key = -1) -> long {
     let s = slot_of(b);
     if n == 0 { flag(b, tree.DISABLED); s.open = 0 as i32; return -1 }
     let now = at;
-    let go = b.id == click_id;
-    let mine = focus_id == b.id;
-    if mine && (key_vk == 0x24 || key_vk == 0x23) {
-        let edge = key_vk == 0x24 ? 0 : n - 1;
+    let go = b.id == ctx.click_id;
+    let mine = ctx.focus_id == b.id;
+    if mine && (ctx.key_vk == 0x24 || ctx.key_vk == 0x23) {
+        let edge = ctx.key_vk == 0x24 ? 0 : n - 1;
         if s.open == 1 { s.caret = edge as i32; } else { now = edge; }
     }
-    if mine && key_vk == 0x28 { if s.open == 1 { s.caret = min(s.caret as long + 1, n - 1) as i32; } else { now = min(at + 1, n - 1); } }
-    if mine && key_vk == 0x26 { if s.open == 1 { s.caret = max(s.caret as long - 1, 0) as i32; } else { now = max(at - 1, 0); } }
+    if mine && ctx.key_vk == 0x28 { if s.open == 1 { s.caret = min(s.caret as long + 1, n - 1) as i32; } else { now = min(at + 1, n - 1); } }
+    if mine && ctx.key_vk == 0x26 { if s.open == 1 { s.caret = max(s.caret as long - 1, 0) as i32; } else { now = max(at - 1, 0); } }
     if go {
-        if s.open == 1 && focus_ring { now = s.caret as long; }
+        if s.open == 1 && ctx.focus_ring { now = s.caret as long; }
         s.open = (1 - s.open) as i32;
         s.caret = min(max(at, 0), n - 1) as i32;
     }
@@ -2138,17 +2573,17 @@ def select(at: long, options: [str], key = -1) -> long {
         tree.down(l);
         for k in 0..n {
             let current = k == s.caret;
-            let e = item(options[k], active: focus_ring && current, key: k);
+            let e = item(options[k], active: ctx.focus_ring && current, key: k);
             let q = the(e);
             q.role = access.OPTION as u8;
             if current { q.state = access.SELECTED as u8; }
-            if focus_ring && current && key_vk != 0 { e.scroll_here(); }
+            if ctx.focus_ring && current && ctx.key_vk != 0 { e.scroll_here(); }
             if k == at { mark_choice(e as long); }
-            if q.id == click_id { now = k; s.open = 0 as i32; set_focus(b.id, false, focus_ring); }
+            if q.id == ctx.click_id { now = k; s.open = 0 as i32; set_focus(b.id, false, ctx.focus_ring); }
         }
         tree.up();
-        latest = i;
-        if s.open == 1 && (dismissed(p.id, i) || (!mine && press_id == 0)) { s.open = 0 as i32; }
+        ctx.latest = i;
+        if s.open == 1 && (dismissed(p.id, i) || (!mine && ctx.press_id == 0)) { s.open = 0 as i32; }
     }
     access.expanded(b, s.open == 1);
     now
@@ -2158,7 +2593,7 @@ def mark_choice(i: long) -> void {
     tree.down(i);
     let c = tree.make(K_ICON, 99);
     let q = tree.box(c);
-    icon_box(q, c, "check", 14);
+    icon_box(q, c, font.icon_code("check"), 14);
     q.fg = draw.ink(theme.accent) as u32;
     tree.up();
 }
@@ -2167,11 +2602,11 @@ def mark_choice(i: long) -> void {
 open. Escape, a press beside it or `ui.close()` in its body closes it. */
 def dialog(name: str, open: bool, body: () -> void, width = 420) -> bool {
     if !open { return false }
-    let keep = latest;
-    if modal_count == len(openers) { heap { openers += focus_id; } }
-    else if modal_count >= saved_openers { openers[modal_count] = focus_id; }
-    modal_count++;
-    saved_openers = max(saved_openers, modal_count);
+    let keep = ctx.latest;
+    if ctx.modal_count == len(ctx.openers) { heap { ctx.openers += ctx.focus_id; } }
+    else if ctx.modal_count >= ctx.saved_openers { ctx.openers[ctx.modal_count] = ctx.focus_id; }
+    ctx.modal_count++;
+    ctx.saved_openers = max(ctx.saved_openers, ctx.modal_count);
     let l = tree.layer(tree.FILL_OVER, -1, -1);
     let b = tree.box(l);
     b.place = flow.FILL as u8;
@@ -2200,35 +2635,34 @@ def dialog(name: str, open: bool, body: () -> void, width = 420) -> bool {
     body();
     tree.up();
     tree.up();
-    latest = keep;
+    ctx.latest = keep;
     if closed() { return false }
-    if escape { escape = false; key_vk = 0; return false }
-    click_id != b.id
+    if ctx.escape { ctx.escape = false; ctx.key_vk = 0; return false }
+    ctx.click_id != b.id
 }
 
 // ------------------------------------------------------------------ toasts ----
 
-let TOAST: [byte; 1024] = [0; 1024];    // four messages of up to 255 bytes
-let TOAST_len: [long; 4] = [0; 4];
-let TOAST_end: [long; 4] = [0; 4];
-let TOAST_look: [long; 4] = [0; 4];
-
 /** Say something in the corner of the window for a few seconds. */
 def toast(s: str, good = true) -> void {
     let k = 0;
-    for i in 1..4 { if TOAST_end[i] < TOAST_end[k] { k = i } }
+    for i in 1..4 { if ctx.message_end[i] < ctx.message_end[k] { k = i } }
     let n = min(len(s), 255);
     while n > 0 && n < len(s) && s[n] as long & 0xc0 == 0x80 { n--; }
-    for i in 0..n { TOAST[k * 256 + i] = s[i] }
-    TOAST_len[k] = n;
-    TOAST_end[k] = clock + 3600000;
-    TOAST_look[k] = good ? 1 : 0;
-    again = true;
+    for i in 0..n { ctx.messages[k * 256 + i] = s[i] }
+    ctx.message_len[k] = n;
+    ctx.message_end[k] = ctx.clock + 3600000;
+    // Resolve when posting, not in the unconditional end-of-frame pass:
+    // programs that never toast need neither Medium nor these icons.
+    ctx.message_face = font.medium() as u8;
+    ctx.message_icon[k] = font.icon_code(good ? "circle-check" : "alert-circle");
+    ctx.message_good[k] = good;
+    ctx.again = true;
 }
 
 def toasts() -> void {
     let any = 0;
-    for i in 0..4 { if TOAST_end[i] > clock { any++; wake(TOAST_end[i]); } }
+    for i in 0..4 { if ctx.message_end[i] > ctx.clock { any++; wake(ctx.message_end[i]); } }
     if any == 0 { return; }
     let l = tree.layer(K_TOAST, 1, -1);
     let b = tree.box(l);
@@ -2240,14 +2674,15 @@ def toasts() -> void {
     flag(b, tree.NO_HIT);
     tree.down(l);
     for i in 0..4 {
-        if TOAST_end[i] > clock {
+        if ctx.message_end[i] > ctx.clock {
             let r = open_box(K_ROW, tree.ROW, CENTER, i);
             let e = El(r).bg(theme.raised).border(theme.edge).round(theme.radius).shadow(2).pad(14, 11).max_w(360);
             flag(the(e), tree.NO_HIT);
-            icon(TOAST_look[i] == 1 ? "circle-check" : "alert-circle", 17).color(TOAST_look[i] == 1 ? theme.good : theme.bad);
-            let message = text(from_bytes(TOAST[i * 256:i * 256 + TOAST_len[i]])).size(13).medium();
+            icon_glyph(ctx.message_icon[i], 17).color(ctx.message_good[i] ? theme.good : theme.bad);
+            let message = text(from_bytes(ctx.messages[i * 256:i * 256 + ctx.message_len[i]])).size(13);
             let m = the(message);
-            m.role = (TOAST_look[i] == 1 ? access.STATUS : access.ALERT) as u8;
+            m.face = ctx.message_face;
+            m.role = (ctx.message_good[i] ? access.STATUS : access.ALERT) as u8;
             tree.up();
         }
     }
@@ -2269,18 +2704,18 @@ def alert(message: str, tone = 0, key = -1) -> El {
     icon(glyph, 18).color(tint);
     let m = the(text(message).grow());
     m.role = (tone == ERROR || tone == WARNING ? access.ALERT : access.STATUS) as u8;
-    shut(i).pad(14, 12).gap(10).border(contrast ? theme.border : opacity(tint, 55)).bg(opacity(tint, 8)).round(theme.radius)
+    shut(i).pad(14, 12).gap(10).border(ctx.contrast ? theme.border : opacity(tint, 55)).bg(opacity(tint, 8)).round(theme.radius)
 }
 
 /** A loading placeholder. No repaint is requested with reduced motion. */
 def skeleton(high = 18, key = -1) -> El {
     let i = tree.make(K_SPACE, key);
-    latest = i;
+    ctx.latest = i;
     let shade = 5;
-    if !still {
-        let phase = clock / 10000 % 160;
+    if !ctx.still {
+        let phase = ctx.clock / 10000 % 160;
         shade += (80 - abs(phase - 80)) / 12;
-        again = true;
+        ctx.again = true;
     }
     El(i).h(high).wide().round(theme.radius).bg(lerp(theme.surface, theme.text, shade))
 }
@@ -2308,7 +2743,7 @@ def chip(s: str, on: bool, key = -1) -> bool {
 def disclosure_header(name: str, open: bool) -> bool {
     let e = button(name, icon: open ? "chevron-down" : "chevron-right").ghost().wide().pack(START);
     let now = e.clicked() ? !open : open;
-    if e.focused() && (key_vk == 0x25 || key_vk == 0x27) { now = key_vk == 0x27; }
+    if e.focused() && (ctx.key_vk == 0x25 || ctx.key_vk == 0x27) { now = ctx.key_vk == 0x27; }
     access.expanded(the(e), now);
     now
 }
@@ -2387,15 +2822,15 @@ def search(query: str, hint = "Search", key = -1) -> str {
     let now = input(query, hint: hint, icon: "search");
     let field_el = last();
     if now != "" {
-        if (field_el.focused() && escape) || icon_button("x").accessible("Clear search").clicked() {
-            escape = false;
-            key_vk = 0;
+        if (field_el.focused() && ctx.escape) || icon_button("x").accessible("Clear search").clicked() {
+            ctx.escape = false;
+            ctx.key_vk = 0;
             now = "";
             field_el.focus();
         }
     }
     shut(i).gap(4);
-    latest = field_el as long;
+    ctx.latest = field_el as long;
     now
 }
 
@@ -2422,16 +2857,16 @@ def includes(s: str, query: str) -> bool {
 Enter accepts it, Escape keeps the typed value. Free text is allowed. */
 def autocomplete(value: str, options: [str], hint = "Search", limit = 8, key = -1) -> str {
     let now = input(value, hint: hint, icon: "search", key: key);
-    let i = latest;
+    let i = ctx.latest;
     let b = tree.box(i);
     let s = slot_of(b);
-    let mine = focus_id == b.id;
-    if mine && (now != value || (down_now && press_id == b.id)) { s.open = 1 as i32; s.v = 0; }
-    if mine && key_vk == 0x28 {
+    let mine = ctx.focus_id == b.id;
+    if mine && (now != value || (ctx.down_now && ctx.press_id == b.id)) { s.open = 1 as i32; s.v = 0; }
+    if mine && ctx.key_vk == 0x28 {
         if s.open != 0 { s.v++; }
         s.open = 1 as i32;
     }
-    if mine && key_vk == 0x26 { s.v = max(0, s.v - 1); }
+    if mine && ctx.key_vk == 0x26 { s.v = max(0, s.v - 1); }
     if s.open != 0 {
         let l = popup_box(b.id & 0xffffffff, i, flow.BELOW);
         let p = tree.box(l);
@@ -2447,14 +2882,14 @@ def autocomplete(value: str, options: [str], hint = "Search", limit = 8, key = -
             if !includes(options[j], now) { continue }
             let e = item(options[j], active: matches == s.v, key: j);
             the(e).role = access.OPTION as u8;
-            if key_vk != 0 && matches == s.v { e.scroll_here(); }
-            if e.clicked() || (matches == s.v && submit_id == b.id) {
+            if ctx.key_vk != 0 && matches == s.v { e.scroll_here(); }
+            if e.clicked() || (matches == s.v && ctx.submit_id == b.id) {
                 now = options[j];
-                submit_id = 0;
+                ctx.submit_id = 0;
                 s.open = 0 as i32;
                 s.caret = len(now) as i32;
                 s.mark = s.caret;
-                set_focus(b.id, true, focus_ring);
+                set_focus(b.id, true, ctx.focus_ring);
                 break
             }
             matches++;
@@ -2462,8 +2897,8 @@ def autocomplete(value: str, options: [str], hint = "Search", limit = 8, key = -
         if matches == 0 { caption("No matches").pad(10, 8); }
         if s.v >= matches && s.v > 0 { s.v = max(0, matches - 1); }
         tree.up();
-        if dismissed(p.id, i) || (!mine && press_id == 0) { s.open = 0 as i32; }
-        latest = i;
+        if dismissed(p.id, i) || (!mine && ctx.press_id == 0) { s.open = 0 as i32; }
+        ctx.latest = i;
     }
     access.expanded(b, s.open != 0);
     now
@@ -2500,8 +2935,8 @@ def table(headers: [str], count: long, cell: (long, long) -> str, selected = -1,
             the(c).role = access.CELL as u8;
         }
         if r.clicked() { now = j; }
-        if r.focused() && (key_vk == 0x26 || key_vk == 0x28 || key_vk == 0x24 || key_vk == 0x23) {
-            now = key_vk == 0x24 ? 0 : key_vk == 0x23 ? count - 1 : min(max(j + (key_vk == 0x26 ? -1 : 1), 0), count - 1);
+        if r.focused() && (ctx.key_vk == 0x26 || ctx.key_vk == 0x28 || ctx.key_vk == 0x24 || ctx.key_vk == 0x23) {
+            now = ctx.key_vk == 0x24 ? 0 : ctx.key_vk == 0x23 ? count - 1 : min(max(j + (ctx.key_vk == 0x26 ? -1 : 1), 0), count - 1);
             let viewport = slot_of(tree.box(list_id));
             let h = px(row_height);
             let y = min(viewport.sy as long, now * h);
@@ -2509,13 +2944,13 @@ def table(headers: [str], count: long, cell: (long, long) -> str, selected = -1,
             viewport.sy = viewport.ty;
             let state = slot_of(tree.box(i));
             state.open = 1 as i32;
-            key_vk = 0;
+            ctx.key_vk = 0;
         }
         let state = slot_of(tree.box(i));
         if state.open != 0 && now == j { set_focus(b.id, false, true); state.open = 0 as i32; }
         // Prefer focus, then the selection. If both are scrolled out of
         // the virtual window, Tab enters at the first rendered row.
-        if entry < 0 || b.id == focus_id || (j == now && tree.box(entry).id != focus_id) { entry = r as long; }
+        if entry < 0 || b.id == ctx.focus_id || (j == now && tree.box(entry).id != ctx.focus_id) { entry = r as long; }
     });
     if entry >= 0 { flag(tree.box(entry), tree.ROW_STOP); }
     if count == 0 { rows.h(0); empty_state("No rows"); }
@@ -2575,7 +3010,7 @@ def (a: App) view() -> void {
     if let some(render) = a.pages[a.current] {
         let i = open_box(K_PAGE, tree.COLUMN, STRETCH, widget_key(a.current));
         render();
-        shut(i).wide().grow().gap(page_gap);
+        shut(i).wide().grow().gap(ctx.page_gap);
     }
 }
 
@@ -2675,13 +3110,13 @@ there, or at `from`: `ui.smooth(1.0, from: 0.0)` is an entrance. */
 def smooth(to: float, ms = 200, from = -1.0e30, key = -1) -> float {
     let s = tree.slot(tree.cell(K_SMOOTH, key));
     let goal = (to * 65536.0) as long;
-    if still || ms <= 0 { s.v = goal; s.count = 1 as i32; return to }
+    if ctx.still || ms <= 0 { s.v = goal; s.count = 1 as i32; return to }
     if s.count == 0 { s.v = from < -1.0e29 ? goal : (from * 65536.0) as long; s.count = 1 as i32; }
     if s.v == goal { s.count = 1 as i32; return to }
-    let step = s.count == 2 ? min(clock - s.t, 40000) : 16000;
-    s.t = clock;
+    let step = s.count == 2 ? min(ctx.clock - s.t, 40000) : 16000;
+    s.t = ctx.clock;
     s.count = 2 as i32;
-    again = true;
+    ctx.again = true;
     if step == 0 { return s.v as float / 65536.0 }      // the same frame, described again
     let left = goal - s.v;
     let move = left * min(step * 3 / max(ms, 1), 1000) / 1000;
@@ -2689,7 +3124,7 @@ def smooth(to: float, ms = 200, from = -1.0e30, key = -1) -> float {
     s.v as float / 65536.0
 }
 /** The value being dragged, or -1: for showing where it can go. */
-def dragging() -> long { dropping ? -1 : carried }
+def dragging() -> long { ctx.dropping ? -1 : ctx.carried }
 
 /** A number (or an index, or a truth) that belongs to this place in the window, for a
 component that wants to remember something its caller need not know about. It starts
@@ -2701,9 +3136,9 @@ def state(first = 0, key = -1) -> Cell {
     Cell(i)
 }
 def (c: Cell) get() -> long { tree.slot(c as long).v }
-def (c: Cell) set(v: long) -> void { let s = tree.slot(c as long); if s.v != v { s.v = v; again = true; } }
+def (c: Cell) set(v: long) -> void { let s = tree.slot(c as long); if s.v != v { s.v = v; ctx.again = true; } }
 def (c: Cell) on() -> bool { tree.slot(c as long).v != 0 }
-def (c: Cell) flip() -> void { let s = tree.slot(c as long); s.v = s.v == 0 ? 1 : 0; again = true; }
+def (c: Cell) flip() -> void { let s = tree.slot(c as long); s.v = s.v == 0 ? 1 : 0; ctx.again = true; }
 
 // ------------------------------------------------------------------ canvas ----
 
@@ -2715,24 +3150,64 @@ def canvas(high: long, body: (Canvas) -> void, wide = 0) -> El {
     flag(b, tree.SIZED | tree.CLIP);
     if wide > 0 { El(i).w(wide); } else { b.mw = tree.GROW as u8; b.sw = 1 as i32; }
     if high > 0 { El(i).h(high); } else { b.mh = tree.GROW as u8; b.sh = 1 as i32; }
-    let s = slot_of(b);
-    cv_w = s.w as long;
-    cv_h = s.h as long;
-    b.cmd = draw.commands() as i32;
-    if cv_w > 0 && cv_h > 0 { body(Canvas(i)); }
-    paint_to(i);
-    latest = i;
+    record(i, body);
+    ctx.latest = i;
     El(i)
 }
 
-def pt(v: float) -> i32 { let k = v * zoom as float; (k < 0.0 ? k - 0.5 : k + 0.5) as long as i32 }
+/** Draw over the background of a row, column, stack or grid, before its children.
+Clips the drawing to the box without changing layout or hit testing. */
+def (e: El) backdrop(body: (Canvas) -> void) -> El {
+    // In a discarded growth pass the last slot may already have been
+    // reused by a child. Only inspect the kind on a complete pass.
+    if tree.crowded() { return e }
+    let b = the(e);
+    assert b.kind >= K_ROW && b.kind <= K_GRID, "backdrop requires a layout container";
+    flag(b, tree.SIZED | tree.BACKDROP);
+    record(e as long, body);
+    e
+}
 
-def (c: Canvas) width() -> float { slot_of(tree.box(c as long)).w as float / zoom as float }
-def (c: Canvas) height() -> float { slot_of(tree.box(c as long)).h as float / zoom as float }
+def record(i: long, body: (Canvas) -> void) -> void {
+    let b = tree.box(i);
+    let s = slot_of(b);
+    b.cmd = draw.commands() as i32;
+    if s.w > 0 && s.h > 0 { body(Canvas(i)); }
+    paint_to(i);
+}
+
+def pt(v: float) -> i32 { let k = v * ctx.zoom as float; (k < 0.0 ? k - 0.5 : k + 0.5) as long as i32 }
+
+def (c: Canvas) width() -> float { slot_of(tree.box(c as long)).w as float / ctx.zoom as float }
+def (c: Canvas) height() -> float { slot_of(tree.box(c as long)).h as float / ctx.zoom as float }
 /** The pointer's place on the canvas. */
-def (c: Canvas) pointer_x() -> float { (mx - slot_of(tree.box(c as long)).x as long) as float / zoom as float }
-def (c: Canvas) pointer_y() -> float { (my - slot_of(tree.box(c as long)).y as long) as float / zoom as float }
+def (c: Canvas) pointer_x() -> float { (ctx.mx - slot_of(tree.box(c as long)).x as long) as float / ctx.zoom as float }
+def (c: Canvas) pointer_y() -> float { (ctx.my - slot_of(tree.box(c as long)).y as long) as float / ctx.zoom as float }
 def (c: Canvas) hovered() -> bool { El(c as long).hovered() }
+
+/** Stamp a bitmap at its natural logical size. One atlas entry per source
+and version, shared across all placements. Bump version after editing pixels. */
+def (c: Canvas) blit(im: img.Image, x: float, y: float, version = 0) -> void {
+    let w = im.w;
+    let h = im.h;
+    if w <= 0 || h <= 0 || w > paint.IMAGES || h > paint.IMAGES || im.px.length < 4 * w * h { return; }
+    let data = ptr_addr(&im.px[0]);
+    let key = tree.mix_id(tree.mix_id(data, version + 1), (w << 38) | (h << 6));
+    ctx.images_used = true;
+    let slot = paint.image_find(key);
+    if slot < 0 { slot = paint.image_put(key, data, w, h, w, h); }
+    if slot < 0 { ctx.again = true; return; }
+    let q = draw.command(paint.IMAGE);
+    q.x = pt(x);
+    q.y = pt(y);
+    q.w = px(w) as i32;
+    q.h = px(h) as i32;
+    q.u = paint.image_x(slot) as u16;
+    q.v = paint.image_y(slot) as u16;
+    q.uw = w as u16;
+    q.uh = h as u16;
+    q.c0 = 0xffffffff as u32;
+}
 
 def (c: Canvas) line(x0: float, y0: float, x1: float, y1: float, color: long, width = 1.5) -> void {
     let q = draw.command(paint.LINE);
@@ -2793,7 +3268,7 @@ def (c: Canvas) text(s: str, x: float, y: float, color: long, size = 12, align =
     q.y = (pt(y) as long + 32 >> 6 << 6) as i32;
     q.p0 = at as i32;
     q.u = len(s) as u16;
-    q.p1 = (size * zoom) as i32;
+    q.p1 = (size * ctx.zoom) as i32;
     q.uw = font.REGULAR as u16;
     q.uh = align as u16;
     q.c0 = draw.ink(color) as u32;
@@ -2938,15 +3413,17 @@ def send_click(s: str) -> bool {
     send_release(at >> 32, at & 0xffffffff);
     true
 }
-def send_text(s: str) -> void {
+def send_text(s: str) -> void { queue_text(ctx.events, s); }
+def queue_text(q: ev.Queue, s: str) -> void {
     let t = s;
     let p: *long = ptr_from(ptr_addr(&t));
     let at = *p + 8;
     let end = at + len(t);
-    while at < end { at = type_set.step(at, end); ev.push(ev.TEXT, type_set.point(), 0); }
+    while at < end { at = type_set.step(at, end); ev.enqueue(q, ev.TEXT, type_set.point(), 0); }
 }
 /** Press and release a key, named as for `key`. */
-def send_key(combo: str) -> void {
+def send_key(combo: str) -> void { queue_key(ctx.events, combo); }
+def queue_key(q: ev.Queue, combo: str) -> void {
     let m = 0;
     let from = 0;
     for i in 0..len(combo) {
@@ -2958,14 +3435,15 @@ def send_key(combo: str) -> void {
     }
     let vk = key_code(combo, from);
     if vk == 0 { return; }
-    if vk < 0 { ev.push(ev.TEXT, -vk, m); return; }
-    ev.push(ev.KEY, vk, 1, m);
-    ev.push(ev.KEY, vk, 0, m);
+    if vk < 0 { ev.enqueue(q, ev.TEXT, -vk, m); return; }
+    ev.enqueue(q, ev.KEY, vk, 1, m);
+    ev.enqueue(q, ev.KEY, vk, 0, 0);    // release the entire synthetic chord
 }
-def send_wheel(dy: long) -> void { ev.push(ev.WHEEL, mx >> 6, my >> 6, 0, dy * 64); }
+def send_wheel(dy: long) -> void { ev.wheel(ctx.events, ctx.mx >> 6, ctx.my >> 6, dy); }
 
 /** Write what the window shows to a PNG file. */
 def screenshot(path: str) -> bool {
+    if ctx.offscreen { return false }
     let ok = false;
     region { ok = save_picture(path); }
     ok

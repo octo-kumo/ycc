@@ -1,7 +1,7 @@
 // su_pack.y -- `ycc --pack`: the self-decompressing output.
 //
-// --pack writes STUB || BODY || LEN8 || "YCCPACK2" (ycc.y's pack section,
-// src/y/packstub.y is the other half of the format). This suite pins: a
+// --pack writes STUB || [PE CRC32] || BODY || LEN8 || "YCCPACK2"
+// (ycc.y, packstub.y, pe_packstub.y, packstub_lz.y). This suite pins: a
 // packed program runs exactly like the plain one -- stdout, exit status,
 // argv and the environment -- and is smaller; every method (store, fixed,
 // lz, dynamic) decodes; cycc and ycc pack ordinary programs byte-identically;
@@ -13,6 +13,8 @@ import io;
 import yt;
 import yc;
 import zlib;
+import std.struct;
+import codec from "../../y/packstub_lz.y";
 
 // The source every case compiles: argc, argv[0], whether the environment
 // survived, then exit 7.
@@ -99,6 +101,76 @@ def methods_case() {
     fs.remove_all(d);
 };
 
+// Cross-check both PE entry paths and every codec on Linux. test/pe/pack.y
+// separately checks the launcher's process semantics on a Windows machine.
+def pe_case() {
+    let d = yt.tmp_dir("pack-pe");
+    defer fs.remove_all(d);
+    let y = ycc_bin();
+    let src = d + "/p.y";
+    let exe = d + "/plain.exe";
+    let out = d + "/packed.exe";
+    yt.write(src, SRC);
+    let plain = yc.compile(y, ["--target=win"], src, exe, 60);
+    if plain.code != 0 { yt.fail("plain PE", plain.out); return; }
+    let image = yt.bytes_of(exe);
+    let nt = struct.le32(image, 60);
+    for method in METHODS {
+        let flag = "--pack=" + method;
+        let a = yc.compile(y, ["--target=win", flag], src, out, 60);
+        let b = yc.compile(y, [flag], exe, d + "/wrapped.exe", 60);
+        if a.code != 0 || b.code != 0 {
+            yt.fail("PE " + flag, yt.clip(a.out + b.out, 180));
+            continue
+        }
+        yt.check("PE " + flag + " detects an existing image", yt.same_file(out, d + "/wrapped.exe"), "");
+        let packed = yt.bytes_of(out);
+        let end = len(packed) - 16;
+        let size = codec.frame_size(packed[end:]);
+        if size < 5 || size > end - 4 {
+            yt.fail("PE " + flag, "missing or invalid trailer");
+            continue
+        }
+        let body = packed[end - size:end];
+        let why = [""];
+        let decoded = codec.decode_body(body, why);
+        yt.check("PE " + flag + " round trip",
+            from_bytes(decoded) == from_bytes(image) && struct.le32(packed, end - size - 4) == zlib.crc32(image) &&
+            from_bytes(packed[:2]) == "MZ" && struct.le16(packed, struct.le32(packed, 60) + 92) == 3, why[0]);
+    }
+    let alias = yc.compile(y, ["--pack"], exe, d + "/./plain.exe", 60);
+    yt.check("PE --pack leaves the original executable alone",
+        alias.code != 0 && alias.out == "ycc: --pack input and output must be different files\n" &&
+        from_bytes(yt.bytes_of(exe)) == from_bytes(image), yt.clip(alias.out, 160));
+
+    fs.make_dir(d + "/blocked");
+    let count = len(yt.ls(d));
+    let failed = yc.compile(y, ["--pack"], exe, d + "/blocked", 60);
+    yt.check("PE --pack cleans up a failed publish",
+        failed.code != 0 && fs.is_dir(d + "/blocked") && len(yt.ls(d)) == count, yt.clip(failed.out, 160));
+
+    // The GUI subsystem belongs to the inner image, not the compiler host.
+    image[nt + 92] = 2;
+    fs.write(exe, image);
+    let gui = yc.compile(y, ["--pack"], exe, out, 60);
+    let wrapper = yt.bytes_of(out);
+    yt.check("PE --pack preserves GUI startup", gui.code == 0 &&
+        struct.le16(wrapper, struct.le32(wrapper, 60) + 92) == 2, yt.clip(gui.out, 160));
+
+    let dll = image[:];
+    dll[nt + 23] = (dll[nt + 23] | 0x20) as byte;
+    let foreign = image[:];
+    foreign[nt + 4] = 0;
+    for bad in [image[:2], image[:nt + 30], image[:len(image) / 2], dll, foreign] {
+        fs.write(exe, bad);
+        yt.write(out, "keep");
+        let r = yc.compile(y, ["--pack"], exe, out, 60);
+        yt.check("--pack rejects a truncated, DLL or foreign PE without writing",
+            r.code != 0 && r.out.contains("error: --pack needs a Windows x86-64 PE32+ executable") &&
+            yt.read(out) == "keep", yt.clip(r.out, 180));
+    }
+}
+
 // Ordinary payloads exercise both encoders. The bootstrap can preserve a
 // compressed std pack: packed compilers must work without a source checkout.
 def twin_case() {
@@ -173,14 +245,13 @@ def errors_case() {
     let e = yc.compile(y, ["--pack", "--emit=source"], d + "/p.y", d + "/x", 60);
     yt.check("--pack with --emit=source is refused",
         e.code != 0 && e.out == "ycc: --pack does not combine with --emit=source\n", yt.clip(e.out, 160));
+    let fix = yc.compile(y, ["--pack", "--warnings=fix"], d + "/p.y", d + "/x", 60);
+    yt.check("--pack with --warnings=fix is refused",
+        fix.code != 0 && fix.out == "ycc: --pack does not combine with --warnings=fix\n", yt.clip(fix.out, 160));
     let k = yc.compile(y, ["--pack", "--target=kernel"], d + "/p.y", d + "/x", 60);
     yt.check("--pack with --target=kernel is refused",
-        k.code != 0 && k.out == "ycc: --pack is Linux ELF only (--target=kernel is not packed)\n",
+        k.code != 0 && k.out == "ycc: --pack requires Linux ELF or Windows PE (--target=kernel is not packed)\n",
         yt.clip(k.out, 160));
-    let w = yc.compile(y, ["--pack", "--target=win"], d + "/p.y", d + "/x", 60);
-    yt.check("--pack with --target=win is refused",
-        w.code != 0 && w.out == "ycc: --pack is Linux ELF only (--target=win is not packed)\n",
-        yt.clip(w.out, 160));
     let r = yc.compile(y, ["--pack", "run"], d + "/p.y", d + "/x", 60);
     yt.check("--pack with run is refused",
         r.code != 0 && r.out == "ycc: --pack does not combine with run\n", yt.clip(r.out, 160));
@@ -289,6 +360,7 @@ def cases() -> [yt.Case] {
     // timing sensitive and a second CPU-heavy case beside it can tip it over
     [yt.case_of("pack", "run", run_case),
      yt.case_of("pack", "methods", methods_case),
+     yt.case_of("pack", "windows", pe_case),
      yt.case_excl("pack", "twin", twin_case),
      yt.case_excl("pack", "self", self_case),
      yt.case_of("pack", "errors", errors_case),

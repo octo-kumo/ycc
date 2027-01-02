@@ -1,6 +1,5 @@
 // Compare the hosted C subset with native Y, optionally driving a freshly
 // generated compiler through a successful build and rejection diagnostics.
-import cgen from "./cgen.y";
 import std.fs;
 import std.path;
 import std.process;
@@ -38,10 +37,14 @@ def run_fixtures(bootstrap: str) -> Result<void, str> {
     let dir = "tools/bootstrap/fixtures"
     let files = try fs.list_dir(dir) catch e => { fail dir + f": {e.operation} {e.code}" }
     for name in files { if name.ends_with(".y") { cases += dir + "/" + name } }
+    // capture starts reader threads. Run the single-threaded compiler
+    // in its own process so it can use scratch regions between passes.
+    let generator = work + "/generate"
+    try fixture_run(["./ynew", "-o", generator, "tools/bootstrap/generate.y"])
     let hosted = work + "/hosted"
     for source in cases {
         let generated = work + "/generated.c"
-        cgen.cg_generate(source, generated)
+        try fixture_run([generator, source, "-o", generated])
         try fixture_run(["gcc", "-std=gnu99", "-O0", "-Itools/bootstrap", "-Isrc/c", generated,
             "src/c/yv.c", "src/c/host.c", "-lm", "-o", hosted])
         try compare_fixture(work, source)
@@ -50,6 +53,13 @@ def run_fixtures(bootstrap: str) -> Result<void, str> {
     let hello = "test/y/examples/helloworld.y"
     try fixture_run([bootstrap, "--gc=auto", "-o", hosted, hello])
     try compare_fixture(work, hello)
+    // The packer publishes via create_new(..., 0o755) + rename. It must
+    // preserve the explicit mode in the hosted compiler as well.
+    try fixture_run([bootstrap, "--pack", "--gc=auto", "-o", hosted, hello])
+    try compare_fixture(work, hello)
+    let codec = "test/y/native/t1142_json_shared.y"
+    try fixture_run([bootstrap, "--gc=auto", "-o", hosted, codec])
+    try compare_fixture(work, codec)
     let fixtures = try fs.list_dir("test/y/native") catch e => { fail "test/y/native: " + f"{e.operation} {e.code}" }
     for name in fixtures {
         if !name.starts_with("e") || !("_bootstrap_" in name) || !name.ends_with(".y") { continue }

@@ -10,6 +10,9 @@ import wintgt from "./target.y";
 import lexer from "./lexer.y";
 import parser from "./parser.y";
 import nasm from "./asm.y";
+import pe from "./pe.y";
+import std.struct;
+import std.zlib;
 import nativelib from "./native.y";
 import dumper from "./dump.y";
 import optim from "./optimize.y";
@@ -160,8 +163,9 @@ def usage() -> void {
     print("                           the site in the current directory)\n");
     print("  -O, --optimize=speed|size  optimize for speed (default) or size\n");
     print("  -g, --debug              include symbols, DWARF and section headers\n");
-    print("  -p, --pack[=METHOD]      self-decompressing Linux ELF: dynamic (default),\n");
-    print("                           store, fixed or lz\n");
+    print("      --strip-assert-source  omit source locations and excerpts from native assertion failures\n");
+    print("  -p, --pack[=METHOD]      self-decompressing Linux ELF or Windows PE:\n");
+    print("                           dynamic (default), store, fixed or lz\n");
     print("      --target=OS          linux (default), win, kernel, web or macos\n");
     print("      --arch=ARCH          x64 or aarch64 (macos requires aarch64)\n");
     print("                           macos writes an Apple Silicon project; link on a Mac\n");
@@ -215,7 +219,7 @@ def usage() -> void {
     print("Value options accept --name=value or --name value.\n");
     print("Compile, run and build share code-generation options; build writes to DIR/build.\n");
     print("On --target=web, build writes DIR/build/web/NAME/ (the site),\n");
-    print("DIR/build/web/bin/NAME (a Node launcher) and, with [web] single = \"true\",\n");
+    print("DIR/build/web/bin/NAME (a Bun launcher) and, with [web] single = \"true\",\n");
     print("DIR/build/web/NAME.html.\n");
     print("Assembly and the wasm listing default to stdout; source output stops after\n");
     print("meta expansion. A single-file web compile writes a site, or one HTML file\n");
@@ -431,6 +435,8 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             if (out == "") { eprint("ycc: --output needs a path\n"); exit(1); };
         } else if (a == "--shared") {
             cli_shared = true;
+        } else if (a == "--strip-assert-source") {
+            nativelib.set_strip_assert_source(true);
         } else if (a.starts_with("--header=")) {
             cli_header = a[9:];
             if cli_header == "" { eprintln("ycc: --header needs a path"); exit(1) }
@@ -780,9 +786,12 @@ def parse_cli_args(argv: [str], project: bool = false) -> CliArgs {
             exit(1);
         };
         if (pack) {
-            eprint("ycc: --pack is Linux ELF only (--target=web writes a wasm module)\n");
+            eprint("ycc: --pack requires Linux ELF or Windows PE (--target=web writes a wasm module)\n");
             exit(1);
         };
+        if nativelib.strip_assert_source {
+            eprintln("ycc: --strip-assert-source requires a native target"); exit(1)
+        }
     };
     pick_hardening("");
     if cli_header != "" && !cli_shared { eprintln("ycc: --header requires --shared"); exit(1) }
@@ -892,7 +901,15 @@ def self_pack_read() -> str {
 // --std-pack FILE: every std unit, compiled from source, framed for
 // attaching (see self_pack).
 def write_std_pack(path: str) -> void {
+    // The base and target variants in a distributed standard library
+    // must be identical whichever host happened to build the pack.
+    let saved_target = res_target;
+    let saved_arch = res_arch;
+    res_target = "linux";
+    res_arch = "x64";
     let pack = nativelib.std_pack(nativelib.std_units(nativelib.std_unit_names(), "", none));
+    res_target = saved_target;
+    res_arch = saved_arch;
     let nd = len(pack) as str;
     while (len(nd) < 8) { nd = "0" + nd; };
     if (len(nd) > 8) {
@@ -1008,17 +1025,20 @@ def stub_source_path() -> str {
 // Compile the stub in this process, the way `ycc build` compiles package
 // after package: resolve, tokenize, parse, link the std units, emit, assemble.
 embed STUB_SOURCE from "packstub.y";
+embed PE_STUB_SOURCE from "pe_packstub.y";
+embed STUB_CODEC from "packstub_lz.y";
 def compile_stub(path: str) -> [byte] {
     let src = "";
-    if (hard.enabled(hard.NX | hard.PIE | hard.CET)) {
+    if (target_is_windows() || hard.enabled(hard.NX | hard.PIE | hard.CET)) {
         // A packed compiler can build a matching launcher without a source tree.
-        src = STUB_SOURCE.replace("import hostos from \"./host_linux.y\";", "")
-            .replace("hostos.is_arm()", target_is_aarch64() ? "true" : "false").replace("import zlib;", "import std.zlib;");
+        src = target_is_windows() ? PE_STUB_SOURCE : STUB_SOURCE.replace("import hostos from \"./host_linux.y\";", "")
+            .replace("hostos.is_arm()", target_is_aarch64() ? "true" : "false");
+        src = src.replace("import { frame_size, decode_body } from \"./packstub_lz.y\";", STUB_CODEC);
     } else { src = (match (fs.read_text(path)) { { value: v } => some(v), { error: _ } => none }) ?? ""; }
     if (len(src) == 0) { return []; }
     obf.suspend();
     let policy = hard.mask;
-    hard.select(policy & (hard.NX | hard.PIE | hard.CET));
+    hard.select(policy & (hard.NX | hard.PIE | hard.CET | hard.NO_SEH));
     nativelib.set_allow_raw(true);
     let saved_gc = nativelib.gc_mode;
     nativelib.set_gc_mode(2);
@@ -1046,6 +1066,7 @@ def compile_stub(path: str) -> [byte] {
 
 // The stub's bytes: the attached one, else compiled from source.
 def pack_stub() -> [byte] {
+    if (target_is_windows()) { return compile_stub("pe_packstub.y"); }
     if (hard.enabled(hard.NX | hard.PIE | hard.CET)) { return compile_stub("packstub.y"); }
     let s = self_stub();
     if (s[:8] == "YCCSTB2!") {
@@ -1089,11 +1110,61 @@ def pack_frame(method: str, raw: str) -> str {
     chr(method_code(method)) + pack_le32(n) + data
 };
 
-// The packed file: the stub, the body and the trailer. 493 = 0755.
+// Return the subsystem for an x64 PE32+ executable, not a DLL, object or
+// driver. Check section bounds and require a file-backed executable entry.
+def pack_pe_subsystem(b: [byte]) -> long {
+    if len(b) < 64 { return 0 }
+    let nt = struct.le32(b, 60);
+    if nt < 64 || nt + 24 > len(b) || struct.le32(b, nt) != 0x4550 ||
+        struct.le16(b, nt + 4) != 0x8664 || (struct.le16(b, nt + 22) & 0x2002) != 2 { return 0 }
+    let count = struct.le16(b, nt + 6);
+    let opt = nt + 24;
+    let sections = opt + struct.le16(b, nt + 20);
+    if sections < opt + 112 || sections + 40 * count > len(b) || struct.le16(b, opt) != 0x20b { return 0 }
+    let subsystem = struct.le16(b, opt + 68);
+    let entry = struct.le32(b, opt + 16);
+    if !(subsystem in [2, 3]) || !entry { return 0 }
+    let executable = false;
+    for i in 0..count {
+        let section = sections + 40 * i;
+        let start = struct.le32(b, section + 12);
+        let size = struct.le32(b, section + 16);
+        let offset = struct.le32(b, section + 20);
+        if size && (offset < sections + 40 * count || offset + size > len(b)) { return 0 }
+        if entry >= start && entry < start + size && (struct.le32(b, section + 36) & 0x20000000) {
+            executable = true
+        }
+    }
+    executable ? subsystem : 0
+}
+
+// Publish only the finished file. A partial write never truncates a previous
+// output (or follows an output symlink back into the input).
+def publish_packed(path: str, data: [byte]) -> bool {
+    let temp = path + ".tmp." + clock_us() as str;
+    let { value: f } = fs.create_new(temp, 0o755) else { return false };
+    let wrote = f.write_all(data) is Ok<long>;
+    let closed = f.close() is Ok<void>;
+    if wrote && closed && fs.rename(temp, path) is Ok<void> { return true }
+    fs.remove_file(temp);
+    false
+}
+
+// An existing executable selects its own launcher, regardless of host.
 def write_packed(payload: str, method: str, out_path: str) -> bool {
-    // An existing ELF chooses its own stub, even when the driver defaults to
-    // the other architecture. Never wrap a foreign payload with a host stub.
-    if (len(payload) < 32 || payload[4] != 2 || payload[5] != 1 || payload[19] != 0
+    let windows = payload.starts_with("MZ");
+    let subsystem = 0;
+    if windows {
+        subsystem = pack_pe_subsystem(bytes(payload));
+        if !subsystem {
+            eprintln("error: --pack needs a Windows x86-64 PE32+ executable");
+            return false
+        }
+        if len(payload) > 99999999 {
+            eprintln("error: --pack Windows payload exceeds 99999999 bytes");
+            return false
+        }
+    } else if (len(payload) < 32 || payload[4] != 2 || payload[5] != 1 || payload[19] != 0
         || payload[24:32] == "\x00\x00\x00\x00\x00\x00\x00\x00"
         || (payload[18] != 62 && payload[18] != 183)) {
         eprint("error: --pack needs a Linux x86-64 or AArch64 ELF64 executable\n");
@@ -1101,21 +1172,37 @@ def write_packed(payload: str, method: str, out_path: str) -> bool {
     };
     let saved_target = res_target;
     let saved_arch = res_arch;
-    res_target = "linux";
-    res_arch = if (payload[18] == 183) { "aarch64" } else { "x64" };
+    let saved_subsystem = res_subsystem;
+    let saved_goal = optim.goal();
+    res_target = windows ? "win" : "linux";
+    res_arch = !windows && payload[18] == 183 ? "aarch64" : "x64";
+    res_subsystem = subsystem;
+    if windows { optim.set_goal("size") }
     let stub = pack_stub();
+    optim.set_goal(saved_goal);
+    res_subsystem = saved_subsystem;
     res_target = saved_target;
     res_arch = saved_arch;
-    if (len(stub) == 0) {
-        eprint("error: --pack: this compiler carries no pack stub and src/y/packstub.y is not beside it\n");
-        exit(1);
-    };
-    let raw = pack_plain_if_ycc(payload);
+    if !len(stub) {
+        if windows {
+            eprintln("error: --pack: cannot build the Windows launcher");
+        } else {
+            eprint("error: --pack: this compiler carries no pack stub and src/y/packstub.y is not beside it\n");
+        }
+        exit(1)
+    }
+    // Preserve every PE byte, including overlays. The CRC precedes the
+    // standard body, so the length and all four codec formats stay unchanged.
+    let raw = windows ? payload : pack_plain_if_ycc(payload);
     let body = pack_frame(method, raw);
-    let outb: [byte] = [];
-    outb += stub;
-    outb += bytes(body + pad8(len(body)) + pack2_magic());
-    (match (fs.write(out_path, outb, 493)) { { value: _ } => true, { error: _ } => false })
+    if len(body) > 99999999 {
+        eprintln("error: --pack body exceeds the eight-digit trailer length");
+        return false
+    }
+    if windows { stub += struct.u32le(zlib.crc32(bytes(raw))) }
+    stub += bytes(body + pad8(len(body)) + pack2_magic());
+    if windows { pe.pe_seal(stub); }
+    publish_packed(out_path, stub)
 };
 
 // Whether `s` starts with the ELF magic: --pack treats such a file as the
@@ -1238,6 +1325,10 @@ def validate_obf(debug: bool, pack: bool, asm_only: bool, dump: bool,
         return;
     };
     // There is one obfuscation level: full, with every layer at its strongest.
+    // Lazy page touches in a cached object depend on the original literal size.
+    if nativelib.strip_assert_source {
+        eprintln("ycc: --strip-assert-source cannot combine with --ob"); exit(1)
+    }
     if (debug) {
         eprint("ycc: -g cannot combine with --ob (symbols and line tables expose the layout)\n");
         exit(1);
@@ -1465,6 +1556,7 @@ def entry_fingerprint(cid: str, nr: Resolved, ds: Defs, debug: bool, wlevel: lon
     let h = pkg.pk_hash_new();
     pkg.pk_hash_str(h, build_key(cid, "", 0, nr, [], ds, [], wlevel, pack));
     pkg.pk_hash_str(h, debug as str);
+    if nativelib.strip_assert_source { pkg.pk_hash_str(h, "strip-assert-source") }
     pkg.pk_hash_str(h, optim.goal());
     pkg.pk_hash_str(h, res_subsystem as str);
     pkg.pk_hash_str(h, join(std, ","));
@@ -1588,6 +1680,7 @@ def matrix_run_pairs(cmdline: [str]) -> void {
 // The flags a child needs to compile its package exactly as this run would.
 def build_child_flags(debug: bool, nowarn: bool, wlevel: long, defines: [Define]) -> str {
     let out = " --optimize=" + optim.goal();
+    if nativelib.strip_assert_source { out += " --strip-assert-source" }
     let gcm = if (nativelib.gc_stress) { "stress" }
         else if (nativelib.poison_enabled()) { "poison" }
         else if (nativelib.gc_mode == 0) { "auto" }
@@ -2066,7 +2159,7 @@ def build_project(dir: str, debug: bool, nowarn: bool, wlevel: long, std_src: bo
             pkg.pk_publish(slot + ".yi", nativelib.image_obj(ab.bytes, image_key, r.warnings, encoded));
         }
         if (target_is_web()) {
-            // D10: build/web/NAME/ is the site, build/web/bin/NAME the Node
+            // D10: build/web/NAME/ is the site, build/web/bin/NAME the Bun
             // launcher, and [web] single = "true" adds build/web/NAME.html.
             let site = outp;
             if (!write_web_page(site, bn.name, g.name, ab.bytes, web_cfg, dir)) { exit(1); };
@@ -2197,14 +2290,19 @@ def web_asset(name: str) -> str? {
     if (text == "") { none } else { some(text) }
 };
 
-def web_node_path() -> str {
-    if let some(node) = env.get("NODE") { return node; };
-    let cands = ["/usr/bin/node", "/usr/local/bin/node", "/bin/node"];
-    let i = 0;
-    while (i < len(cands)) {
-        if (fs.exists(cands[i])) { return cands[i]; };
-        i++;
-    };
+// execve needs a path. Bun is often installed in a per-user bin directory.
+def web_bun_path() -> str {
+    let name = env.get("BUN") ?? "bun";
+    if !len(name) { return "" }
+    let dirs = name.contains("/") ? [""] : (env.get("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":");
+    for dir in dirs {
+        let file = len(dir) ? dir + "/" + name : name;
+        if fs.is_file(file) {
+            if let { value: mode } = fs.mode(file) {
+                if mode & 0o111 { return file }
+            }
+        }
+    }
     ""
 };
 
@@ -2242,11 +2340,15 @@ def web_cstrs(items: [[byte]]) -> [long] {
 };
 
 // ycc run --target=web: write the module into a temporary directory and run
-// node on the host (D10); the child inherits our stdio and environment.
+// Bun on the host (D10); the child inherits our stdio and environment.
 def run_web_module(module: [byte], prog: [str]) -> long {
-    let node = web_node_path();
-    if (node == "" || web_asset("yhost.js") == none) {
-        eprint("ycc: running a web program needs node ≥ 22 (set NODE=/path/to/node)\n");
+    let bun = web_bun_path();
+    if bun == "" {
+        eprint("ycc: running a web program needs Bun (set BUN=/path/to/bun)\n");
+        return 1;
+    }
+    if web_asset("yhost.js") == none {
+        eprint("ycc: cannot find src/web/yhost.js to run the program\n");
         return 1;
     };
     let code = 0;
@@ -2260,10 +2362,10 @@ def run_web_module(module: [byte], prog: [str]) -> long {
         return 1;
     };
     let wpath = dir + "/prog.wasm";
-    // node reads its modules from files: the ones on disk, or the pack's
+    // Bun reads its modules from files: the ones on disk, or the pack's
     let host = web_asset_dir();
     let copied = host != "";
-    if (!copied) { host = dir + "/host"; copied = web_copy_node_host(host); };
+    if (!copied) { host = dir + "/host"; copied = web_copy_bun_host(host); };
     host += "/yhost.js";
     if (!copied || !(match (fs.write(wpath, module, 420)) { { value: _ } => true, { error: _ } => false })) {
         eprint("ycc: writing '" + dir + "' failed\n");
@@ -2272,7 +2374,7 @@ def run_web_module(module: [byte], prog: [str]) -> long {
     };
     region {
     let av: [[byte]] = [];
-    let args: [str] = [node, "--disable-wasm-trap-handler", host, "run", wpath];
+    let args: [str] = [bun, host, "run", wpath];
     args += prog;
     let i = 0;
     while (i < len(args)) {
@@ -2288,11 +2390,7 @@ def run_web_module(module: [byte], prog: [str]) -> long {
     if (pid2 == 0) {
         let ap = web_cstrs(av);
         let ep = web_cstrs(envs);
-        let nb: [byte] = [];
-        let nk = 0;
-        while (nk < len(node)) { nb += node[nk]; nk++; };
-        nb += 0;
-        syscall(hostos.nr(59), &nb[0], &ap[0], &ep[0]);
+        syscall(hostos.nr(59), &av[0][0], &ap[0], &ep[0]);
         exit(127);
     };
     let ws: [byte; 8] = [0; 8];
@@ -2671,10 +2769,10 @@ def web_inline_css(html: str) -> str {
     html[:s] + "<style>\n" + unwrap(css) + "\n</style>" + html[e + 1:]
 };
 
-// The Node launcher's host: yhost.js and the modules it imports, in one
+// The Bun launcher's host: yhost.js and the modules it imports, in one
 // private directory.  The browser site no longer needs them; they are here
 // only so build/web/bin/NAME is self-contained.
-def web_copy_node_host(dir: str) -> bool {
+def web_copy_bun_host(dir: str) -> bool {
     if ((fs.make_dirs(dir) is Err<io.Error>) && !fs.is_dir(dir)) { return false; };
     let ok = true;
     foreach (n in nativelib.web_asset_names()) {
@@ -2771,22 +2869,15 @@ def write_web_html(path: str, name: str, id: str, module: [byte], cfg: [str], ba
     true
 };
 
-// build/web/bin/NAME: W5's plain Node launcher for the site beside it.
+// build/web/bin/NAME: W5's Bun launcher for the site beside it.
 def write_web_launcher(path: str, name: str) -> bool {
     let d = pkg.pk_dir_of(path);
     if ((fs.make_dirs(d) is Err<io.Error>) && !fs.is_dir(d)) { return false; };
-    if (!web_copy_node_host(d + "/host")) { return false; };
-    let js = "#!/usr/bin/env -S node --disable-wasm-trap-handler\n" +
-        "import(\"node:path\").then(async (path) => {\n" +
-        "  const url = await import(\"node:url\");\n" +
-        "  const dir = path.dirname(process.argv[1]);\n" +
-        "  const host = await import(url.pathToFileURL(path.join(dir, \"host\", \"yhost.js\")).href);\n" +
-        "  const wasm = path.join(dir, \"../" + name + "/" + name + ".wasm\");\n" +
-        "  const args = process.argv.slice(2);\n" +
-        "  const status = host.runNode ? await host.runNode(wasm, args)\n" +
-        "    : await host.runFileAsync(wasm, { argv: [\"" + name + "\"].concat(args) });\n" +
-        "  process.exitCode = status & 255;\n" +
-        "});\n";
+    if (!web_copy_bun_host(d + "/host")) { return false; };
+    let js = "#!/usr/bin/env bun\n" +
+        "import { runBun } from './host/yhost.js';\n" +
+        "const wasm = import.meta.dir + '/../" + name + "/" + name + ".wasm';\n" +
+        "process.exitCode = (await runBun(wasm, Bun.argv.slice(2))) & 255;\n";
     (match (fs.write_text(path, js, 493)) { { value: _ } => true, { error: _ } => false })
 };
 
@@ -2918,9 +3009,10 @@ def main(cmdline: [str]) -> long {
         if (args.asm_only) { eprint("ycc: --pack does not combine with --emit=asm\n"); exit(1); };
         if (args.dump) { eprint("ycc: --pack does not combine with --emit=source\n"); exit(1); };
         if (args.run) { eprint("ycc: --pack does not combine with run\n"); exit(1); };
+        if (args.fix) { eprint("ycc: --pack does not combine with --warnings=fix\n"); exit(1); };
         if (len(args.std_pack) > 0) { eprint("ycc: --pack does not combine with --std-pack\n"); exit(1); };
-        if (target_is_windows() || target_is_kernel()) {
-            eprint("ycc: --pack is Linux ELF only (--target=" + res_target + " is not packed)\n");
+        if (target_is_kernel()) {
+            eprint("ycc: --pack requires Linux ELF or Windows PE (--target=kernel is not packed)\n");
             exit(1);
         };
     };
@@ -2969,15 +3061,18 @@ def main(cmdline: [str]) -> long {
             }
         }
         if (args.pack) {
-            // A file that starts with the ELF magic is the payload itself, not
-            // Y source: that is how `ycc --pack ./ycc` wraps an already-built
-            // executable (which for ycc carries the std pack this driver
-            // transcodes to plain). A source file cannot start with it.
+            // Accept an already-built executable as well as source. An MZ
+            // prefix alone can also be the start of a Y identifier.
+            let op = out == "" ? "a.out" : out;
+            if library_path(file) == library_path(op) {
+                eprintln("ycc: --pack input and output must be different files"); exit(1)
+            }
             let rb = (match (fs.read_text(file)) { { value: v } => some(v), { error: _ } => none });
-            if (rb != none && is_elf(unwrap(rb))) {
-                let op = out;
-                if (len(op) == 0) { op = "a.out"; };
-                if (!write_packed(unwrap(rb), args.pack_method, op)) {
+            if rb != none && (is_elf(rb!) || (rb!.starts_with("MZ") && (!file.ends_with(".y") || rb!.contains("\x00")))) {
+                if nativelib.strip_assert_source {
+                    eprintln("ycc: --strip-assert-source requires source input, not a linked executable"); exit(1)
+                }
+                if (!write_packed(rb!, args.pack_method, op)) {
                     eprint("error: writing '" + op + "' failed\n");
                     exit(1);
                 };
@@ -3056,7 +3151,10 @@ def main(cmdline: [str]) -> long {
                 exit(0);
             };
             parser.test_mode(test_events_path != "");
-            let ast = nativelib.parse_resolved(toks, nr);
+            let plan = parser.body_plan();
+            let ast = if args.dump_stage == "" && test_events_path == "" {
+                nativelib.parse_resolved(toks, nr, plan)
+            } else { nativelib.parse_resolved(toks, nr) };
             parser.test_mode(false);
             ph = nativelib.phase_end(dt, "parse", t0, h0);
             dt = ph.times; t0 = ph.t; h0 = ph.h;
@@ -3077,7 +3175,7 @@ def main(cmdline: [str]) -> long {
             if slot != "" { build = some({ slot, cid, name: file, plan: package_plan }) }
             foreign.configure(cli_shared, out);
             if test_events_path != "" { nativelib.enable_tests() }
-            let r = nativelib.emit_program(ast, nr, args.debug, args.wlevel, su, [], check_only, false, build);
+            let r = nativelib.emit_program(ast, nr, args.debug, args.wlevel, su, [], check_only, false, build, plan);
             // emit_program reports its own sub-phases (strip_ns, rename,
             // typecheck, lint, emit_fns, emit_start, asm_text); splice them in.
             r.times.foreach((se) => {
@@ -3258,6 +3356,6 @@ def main(cmdline: [str]) -> long {
     }
 };
 
-// One compilation owns the process arena, including the pass state kept in
-// globals. Exit ends that lifetime; no compiler state survives this command.
+// Shared pass state (including globals) lives until exit. Keep temporary
+// collections in shorter regions so later passes can reuse their memory.
 region { exit(main(argv())); }

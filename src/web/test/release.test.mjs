@@ -1,6 +1,6 @@
 // The browser release asset, used the way a page uses it: load the script,
 // start the compiler it carries, build every example, ask its language server.
-//   node --disable-wasm-trap-handler src/web/test/release.test.mjs DIR/ycc-web.js
+//   bun src/web/test/release.test.mjs DIR/ycc-web.js
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';

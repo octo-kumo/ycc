@@ -495,9 +495,13 @@ static Yv *cg_written(int ok, const Yv *data) {
     return cg_io_result("write",ok ? yv_long(yv_len(data)) : yv_none());
 }
 
-static Yv *cg_open(Yv *name, Yv *how) {
-    Yv *fd = fs_open_file(name,how);
+static Yv *cg_open_mode(Yv *name, Yv *how, ylong mode) {
+    Yv *fd = fs_open_file(name,how,mode);
     return cg_io_result("open",yv_l(fd) < 0 ? yv_none() : yr(1,"fd",fd));
+}
+
+static Yv *cg_open(Yv *name, Yv *how) {
+    return cg_open_mode(name,how,0644);
 }
 
 static Yv *cg_close(Yv *file) {
@@ -724,6 +728,18 @@ static Yv *cg_sort(Yv *array,Yv *callback,int copy) {
 static Yv *cg_pop(Yv *a) {
     if(yv_tag(a)!=Y_ARR || a->u.a.len==0){fputs("bootstrap: pop of empty array\n",stderr);exit(1);}
     Yv *v=ya_get(a,(ylong)a->u.a.len-1);--a->u.a.len;return v;
+}
+static Yv *cg_remove_span(Yv *a, ylong i, ylong count) {
+    if (yv_tag(a) != Y_ARR || i < 0 || count < 0 || i > yv_len(a) || count > yv_len(a) - i) {
+        fputs("bootstrap: remove range out of bounds\n", stderr);
+        exit(1);
+    }
+    Yv *removed = ya_slice(a, i, i + count);
+    if (count) {
+        for (ylong j = i + count; j < yv_len(a); ++j) ya_set(a, j - count, ya_get(a, j));
+        a->u.a.len -= (size_t)count;
+    }
+    return removed;
 }
 static Yv *cg_remove(Yv *a,Yv *idx) {
     if (yv_tag(a) == Y_REC) {

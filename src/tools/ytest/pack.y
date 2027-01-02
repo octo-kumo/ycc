@@ -16,7 +16,8 @@
 // and default expressions as separate runs of strs per function), init (one
 // netstring), bodies (strs), btext (strss), labels (strs), rodata (count of
 // strs), globals (strs), from pack 8 tys (strs) and from pack 12 fx (strs: the
-// region summaries, escape.y). pack_strs writes its count
+// region summaries, escape.y). From pack 18 readers (one netstring) follows.
+// pack_strs writes its count
 // as its OWN netstring and does not wrap the run: reading a run as one
 // netstring leaves the cursor inside it, and every later field reads garbage.
 // From pack 10 the frame ends with the arch runtime's block sets (`arch.<set>`):
@@ -149,7 +150,7 @@ def parse_fields(body: [byte], fields: [str], version: long) -> [long] {
     let got: [long] = [];
     foreach (f in fields) {
         let start = P;
-        if (f == "init") { nstr(body); }
+        if (f == "init" || f == "readers") { nstr(body); }
         else if (f == "iface") { iface(body, version); }
         else if (f == "btext" || f == "rodata") { run(body, true); }
         else { run(body, false); };
@@ -225,6 +226,7 @@ def stats(path: str, ok: [bool]) -> str {
     let fields = ["files", "iface", "init", "bodies", "btext", "labels", "rodata", "globals"];
     if (vnum >= 8) { fields += "tys"; };
     if (vnum >= 12) { fields += "fx"; };
+    if (vnum >= 18) { fields += "readers"; };
     let totals: [long] = [];
     foreach (f in fields) { totals += 0; };
     P = nl + 1;

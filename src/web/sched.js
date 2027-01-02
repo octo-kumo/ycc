@@ -183,7 +183,7 @@ export class Scheduler {
     return host.exitStatus & 255;
   }
 
-  // The synchronous loop (Node's default for tests and the plain CLI).
+  // The synchronous loop (Bun's default for tests and the plain CLI).
   run() {
     this.message = null;
     let status = null;
@@ -235,7 +235,7 @@ export class Scheduler {
   }
 
   // The event-loop loop: sleeps with setTimeout and gives the event loop a
-  // turn after every slice, so host promises and Node timers can progress.
+  // turn after every slice, so host promises and Bun timers can progress.
   async runAsync() {
     this.message = null;
     let status = null;
@@ -319,13 +319,12 @@ export class Scheduler {
         t.host.trapped = true;
         t.host.trapSignal = exc.signal;
         return statusForSignal(exc.signal);
-      } else if (exc instanceof WebAssembly.RuntimeError) {
-        this.message = `segmentation fault (wasm: ${exc.message})`;
-        t.host.trapped = true;
-        t.host.trapSignal = 11;
-        return STATUS.SIGSEGV;
-      } else if (isWasmStackOverflow(exc)) {
-        this.message = `segmentation fault (wasm: ${exc.message})`;
+      } else if (exc instanceof WebAssembly.RuntimeError || isWasmStackOverflow(exc)) {
+        // JavaScriptCore includes the host expression in its bounds trap.
+        // Keep the guest diagnostic identical in Bun and browser engines.
+        const detail = /^out of bounds memory access\b/i.test(exc.message)
+          ? 'memory access out of bounds' : exc.message;
+        this.message = `segmentation fault (wasm: ${detail})`;
         t.host.trapped = true;
         t.host.trapSignal = 11;
         return STATUS.SIGSEGV;

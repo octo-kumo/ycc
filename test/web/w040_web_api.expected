@@ -1,10 +1,10 @@
 available true
-platform node
+platform bun
 sym true
 nosym 0
 call0 0
-call_str node
-call node
+call_str bun
+call bun
 param none
 eval 2
 evalbody ab

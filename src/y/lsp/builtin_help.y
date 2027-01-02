@@ -69,6 +69,10 @@ const builtin_docs: {str => str} = {
     "atomic_min": "Atomically store min(items[index], value) and return the previous element value.",
     "atomic_max": "Atomically store max(items[index], value) and return the previous element value.",
     "gpu_kernel": "Pair a WorkItem compute entry point with CPU, SPIR-V and WGSL implementations.",
+    "gpu_raster": "Check a vertex and fragment function together and generate a raster program and vertex layout.",
+    "gpu_surface": "Compile a checked material function (Vec3, Vec2, f32, Surface) -> Surface for scene.Shader.",
+    "gpu_sky": "Compile a checked radiance function (Vec3, Vec3, Vec3, Vec3, f32) -> Vec3 for scene.Sky.",
+    "gpu_cloud": "Compile a checked cloud field (Vec2, f32, f32) -> f32 for scene.Clouds.",
     "gpu_map_kernel": "Compile a 1-arg compute function to a GPU map kernel descriptor.",
     "gpu_filter_kernel": "Compile a 1-arg compute predicate to a GPU filter kernel descriptor.",
     "gpu_reduce_kernel": "Compile a 2-arg associative compute function to a GPU reduction kernel descriptor.",
@@ -128,6 +132,10 @@ def builtin_help(name: str) -> BuiltinHelp {
     else if name == "atomic_add" || name == "atomic_min" || name == "atomic_max" { detail = "(items: [T], index: long, value: T) -> T" }
     else if name == "atomic_cas" { detail = "(items: [T], index: long, expected: T, desired: T) -> T" }
     else if name == "gpu_kernel" { detail = "(fn, lx?: long, ly?: long, lz?: long) -> gpu.Program" }
+    else if name == "gpu_raster" { detail = "(vertex, fragment) -> gfx.Program" }
+    else if name == "gpu_surface" { detail = "(shade[, \"compact\"]) -> str" }
+    else if name == "gpu_sky" { detail = "(sky[, \"compact\"]) -> str" }
+    else if name == "gpu_cloud" { detail = "(cover[, \"compact\"]) -> str" }
     else if name == "gpu_map_kernel" || name == "gpu_filter_kernel" || name == "gpu_reduce_kernel" { detail = "(fn) -> gpu.Program" }
     let doc = builtin_docs[name] ?? "";
     { signature: detail == "" ? "" : name + detail, doc: doc }

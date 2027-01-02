@@ -19,10 +19,8 @@ def fn_restore_types(s: FnScan, st: TcSt, row: str) -> TcSt {
     let cur = { s: row, p: 0 };
     for n in s.nodes {
         let id = n.eid;
-        st.cu.expr_type[id] = fn_read_type(s.cache, cur);
-        let flags = pack_num(cur);
-        st.cu.expr_alloc[id] = (flags & 1) != 0;
-        st.cu.expr_ctx[id] = flags >> 1;
+        facts.checked_set_type(st.cu, n, fn_read_type(s.cache, cur));
+        facts.set_flags_at(st.cu, id, pack_num(cur));
         if n.k == K.func { st.cu.inferred_ret[id] = fn_read_type(s.cache, cur) }
     }
     let depth = st.fdepth;
@@ -42,13 +40,13 @@ def fn_save_types(s: FnScan, st: TcSt, first: long, key: str, d: Decl) -> void {
     let cu = st.cu;
     for n in s.nodes {
         let id = n.eid;
-        let t = cu.expr_type[id];
-        if !fn_portable(t) || cu.method_target[id] != "" || cu.json_shape[id] >= 0 ||
+        let t = facts.checked_type(cu, n);
+        if !fn_portable(t) || id in cu.method_target || id in st.json.sites ||
             id in cu.catch_types || id in cu.inline_results || id in cu.group_scratch { return }
         pack_put(fields, tcode(t));
-        pack_put(fields, ((cu.expr_ctx[id] << 1) | (cu.expr_alloc[id] ? 1 : 0)) as str);
+        pack_put(fields, facts.flags_at(cu, id) as str);
         if n.k == K.func {
-            let ret = cu.inferred_ret[id];
+            let ret = facts.checked_ret(cu, n as Func);
             if !fn_portable(ret) { return }
             pack_put(fields, tcode(ret))
         }
@@ -60,7 +58,7 @@ def fn_save_types(s: FnScan, st: TcSt, first: long, key: str, d: Decl) -> void {
         if !(b.name in index) { return }
         // The one temporary pending binding is shadowed by the checked
         // signature before the next declaration can observe it.
-        let t = b.name == d.name ? cu.expr_type[d.v.eid] : b.typ;
+        let t = b.name == d.name ? facts.checked_type(cu, d.v) : b.typ;
         if !fn_portable(t) { return }
         pack_put(fields, index[b.name]! as str);
         pack_put(fields, tcode(t));
@@ -171,7 +169,7 @@ def fn_life(c: FunctionCache, st: LifeSt, d: Decl) -> void {
         for i in 0..pack_num(cur) {
             let call = s.nodes[pack_num(cur)] as Call;
             let name = (call.callee as Leaf).v;
-            st.calls += { name: name == "self" ? d.name : name, call }
+            lifetime.life_record_call(st, name == "self" ? d.name : name, call)
         }
         for id in pack_get_strs(cur) { st.values += c.spelling[id] ?? id }
         for id in pack_get_strs(cur) { st.given += c.spelling[id] ?? id }
@@ -203,7 +201,7 @@ def fn_life(c: FunctionCache, st: LifeSt, d: Decl) -> void {
         let index: {long => long} = {};
         for j, node in s.nodes { if node.k == K.call { index[node.eid] = j } }
         for i in calls..len(st.calls) {
-            let id = st.calls[i].call.eid;
+            let id = st.calls[i].eid;
             if !id || !(id in index) { return }
             pack_put(fields, index[id]! as str)
         }

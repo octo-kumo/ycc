@@ -39,10 +39,10 @@ type Cells = {long => bool};
 const ANY = -1;             // among drops: code this pass cannot see
 const CLASS = 1048576;      // a class's cell; a variable's is its index
 
-type OVar = { name: str, fn: long, top: bool, param: bool, loop: bool, isstr: bool, cls: long, odd: bool, defs: [Node], sets: [Node],
+type OVar = { name: str, fn: long, top: bool, param: bool, loop: bool, isstr: bool, cls: long, odd: bool, has_set: bool, defs: [Node], sets: [Node],
     open: bool, own: bool, reads: bool, loans: Cells, live: Cells, busy: bool };
 type OFn = { name: str, func: Func?, params: [long], rets: [Node], cls: long, value: bool, asm: bool, void_: bool, isstr: bool, visits: long,
-    drops: Cells, loans: Cells, ends: Cells, gives: [[long]], body: Node? };
+    drops: Cells, loans: Cells, ends: Cells, gives: [[long]] };
 type OSite = { from: long, to: long, loop: bool };
 type OClass = { up: long, name: str, drops: bool, shared: bool, bad: bool, made: [OMade], stop: bool };
 type OMade = { fn: long, loop: bool };
@@ -53,7 +53,7 @@ type Flow = { ids: {str => long}, given: {long => Given} };
 type Either = { a: long, b: long, when: long };
 let eithers: {long => Either} = {};
 
-let cu = facts.checked_new(0);
+let cu = facts.checked_empty();
 let vars: [OVar] = [];
 let var_ix: {str => long} = {};
 let fns: [OFn] = [];
@@ -197,8 +197,14 @@ def find_values(n: Node) -> void {
     cur = was
 }
 
-// A parameter no code grows, changes, keeps or returns. Optimistic: `calls`
-// notes the parameters it is passed on to, which must be such too.
+def fn_body(f: OFn) -> Node {
+    let func = f.func!;
+    facts.open_func(cu, func);
+    func.body
+}
+
+// A parameter no code grows, changes, keeps or returns. A parameter it
+// is passed on to must also be read-only.
 def reads_only() -> void {
     for f in fns { if !f.asm && !f.value { for p in f.params { if vars[p].cls >= 0 { vars[p].reads = true } } } }
     let again = true;
@@ -206,7 +212,7 @@ def reads_only() -> void {
         again = false;
         for f in fns {
             if f.asm || f.value || len(f.params) == 0 { continue }
-            only(f.body!, (p: long) => { if vars[p].reads { vars[p].reads = false; again = true } })
+            only(fn_body(f), (p: long) => { if vars[p].reads { vars[p].reads = false; again = true } })
         }
     }
 }
@@ -274,7 +280,7 @@ def var_new(name: str, t: Type, top: bool, param: bool) -> long {
     let i = len(vars);
     let arr = strs(t);
     vars += { name: name, fn: cur, top: top, param: param, loop: loops > 0 || inner > 0, isstr: types.unfold(t).k == K.tstr, cls: arr ? class_new(name) : -1,
-        odd: false, defs: [], sets: [], open: false, own: false, reads: false, loans: none_(), live: cell_set(ANY), busy: false };
+        odd: false, has_set: false, defs: [], sets: [], open: false, own: false, reads: false, loans: none_(), live: cell_set(ANY), busy: false };
     var_ix[name] = i;
     i
 }
@@ -284,7 +290,7 @@ def fn_new(name: str, func: Func, lambda: bool) -> long {
     if t.k == K.tnone || t.k == K.tinfer || t.k == K.tunk { t = types.unfold(facts.checked_ret(cu, func)) }
     let i = len(fns);
     fns += { name: name, func: some(func), params: [], rets: [], cls: strs(t) ? class_new("") : -1, value: lambda, asm: len(func.label) > 0,
-        void_: t.k == K.tvoid, isstr: t.k == K.tstr, visits: 0, drops: none_(), loans: none_(), ends: none_(), gives: [], body: some(func.body) };
+        void_: t.k == K.tvoid, isstr: t.k == K.tstr, visits: 0, drops: none_(), loans: none_(), ends: none_(), gives: [] };
     if name != "" { fn_ix[name] = i }
     i
 }
@@ -373,11 +379,38 @@ def look_stmt(n: Node) -> void {
     else { look(n) }
 }
 
+// Only the value paths used by immortal, holds and loans survive this
+// body. In particular a function's return is not its entire statement list.
+// Never retain a node from the reusable checked-body reader.
+def value_path(n: Node) -> Node {
+    if !len(cu.store.cold) { return n }
+    if n.k == K.block {
+        let xs = (n as Block).stmts;
+        let tail: [Node] = [];
+        if len(xs) { tail += value_path(xs[len(xs) - 1]) }
+        return { ...(n as Block), stmts: tail }
+    }
+    if n.k == K.id { return { ...(n as Leaf) } }
+    if n.k in [K.index, K.kw_if, K.assign, K.opassign, K.idxassign, K.cast, K.convert,
+            K.narrow, K.matchend, K.call, K.dot] {
+        return node_map_children(n, value_path)
+    }
+    // Other kinds contribute only their tag and checked type.
+    { k: n.k, line: n.line, col: n.col, eid: n.eid }
+}
+
+def definition(v: OVar, n: Node, set: bool) -> void {
+    if set { v.has_set = true }
+    if !v.isstr && !v.reads { return }
+    let path = value_path(n);
+    v.defs += path;
+    if set { v.sets += path }
+}
+
 def look_assign(a: Assign) -> void {
     let v = var_ix[a.name] ?? -1;
     if v < 0 { look(a.v); return }
-    vars[v].sets += a.v;
-    vars[v].defs += a.v;
+    definition(vars[v], a.v, true);
     if outside(v) { vars[v].odd = true }
     if vars[v].cls >= 0 {
         if is_strs(a.v) { flow(a.v, vars[v].cls) } else { unite(0, vars[v].cls); look(a.v) }
@@ -387,7 +420,7 @@ def look_assign(a: Assign) -> void {
 def look_decl(d: Decl, plain: bool) -> void {
     if is_def(d) { look_fn(fn_ix[d.name]!, d.v as Func); return }
     let v = var_ix[d.name]!;
-    vars[v].defs += d.v;
+    definition(vars[v], d.v, false);
     if !plain || d.kind == "callback" { vars[v].odd = true }
     if vars[v].cls >= 0 && is_strs(d.v) { flow(d.v, vars[v].cls) }
     else { if vars[v].cls >= 0 { unite(0, vars[v].cls) }; look(d.v) }
@@ -415,7 +448,7 @@ def look_fn(i: long, func: Func) -> void {
 }
 
 def look_ret(e: Node) -> void {
-    fns[cur].rets += e;
+    if fns[cur].isstr { fns[cur].rets += value_path(e) }
     if fns[cur].cls < 0 { look(e) } else if is_strs(e) { flow(e, fns[cur].cls) } else { unite(0, fns[cur].cls); look(e) }
 }
 
@@ -500,7 +533,7 @@ def look(n: Node) -> void {
         let f = n as Foreach;
         look_arr(f.iter);
         let e = vars[var_ix[f.name]!];
-        e.defs += f.iter;
+        definition(e, f.iter, false);
         // a row of an array of arrays
         if e.cls >= 0 { unite(0, e.cls) }
         look_loop([f.body])
@@ -538,8 +571,7 @@ def look_op(a: OpAssign) -> void {
     }
     if v >= 0 {
         let node: Node = a;
-        vars[v].sets += node;
-        vars[v].defs += node;
+        definition(vars[v], node, true);
         if a.op != "+" || outside(v) { vars[v].odd = true }
     } else { look(a.tgt) }
     look(a.v)
@@ -576,7 +608,7 @@ def look_call(c: Call) -> void {
             let e = c.args[i];
             if i >= len(ps) { look(e); continue }
             let p = vars[ps[i]];
-            p.defs += e;
+            definition(p, e, false);
             if p.reads { look_arr(e) } else if p.cls < 0 { look(e) }
             else if is_strs(e) { flow(e, p.cls) } else { unite(0, p.cls); look(e) }
         }
@@ -798,7 +830,7 @@ def summarize() -> void {
     for i in 0..len(fns) {
         named = [];
         cur = i;
-        if i > 0 && !fns[i].asm { fns[i].drops = drops(fns[i].body!) }
+        if i > 0 && !fns[i].asm { fns[i].drops = drops(fn_body(fns[i])) }
         uses += named
     }
     naming = false;
@@ -829,9 +861,12 @@ def way_out() -> void {
         let f = fns[i];
         cur = i;
         f.ends = none_();
-        if f.asm || f.body == none { continue }
-        for v in 0..len(vars) { if vars[v].fn == i && vars[v].own && !vars[v].top { f.ends[v] = true } }
-        deferred_in(f.body!, f.ends)
+        if f.asm || f.func == none { continue }
+        deferred_in(fn_body(f), f.ends)
+    }
+    for v in 0..len(vars) {
+        let item = vars[v];
+        if item.fn > 0 && item.own && !item.top { fns[item.fn].ends[v] = true }
     }
     cur = 0
 }
@@ -896,7 +931,7 @@ def read_owners() -> void {
     for i in 0..len(fns) {
         let out: Cells = {};
         named = [];
-        if i > 0 && !fns[i].asm { reads_walk(fns[i].body!, out) }
+        if i > 0 && !fns[i].asm { reads_walk(fn_body(fns[i]), out) }
         reads_of[i] = out;
         uses += named
     }
@@ -1090,7 +1125,7 @@ def param_gives() -> void {
         again = false;
         for i in some_str {
             cur = i;
-            stored(fns[i].body!, (e: Node, cell: long) => {
+            stored(fn_body(fns[i]), (e: Node, cell: long) => {
                 let v = var_of(e);
                 if v >= 0 && cell >= 0 && vars[v].param && vars[v].fn == i && !vars[v].own {
                     let at = index_in(fns[i].params, v);
@@ -1124,7 +1159,7 @@ def stored(n: Node, f: (Node, long) -> void) -> void {
 
 def eid(t: Type) -> long {
     let id = facts.fresh_eid(cu);
-    cu.expr_type[id] = t;
+    facts.set_type_at(cu, id, t);
     id
 }
 def mk_id(name: str, t: Type, at: Node) -> Node { { eid: eid(t), k: K.id, v: name, line: at.line, col: at.col } }
@@ -1146,8 +1181,7 @@ def mk_free(e: Node, at: Node) -> Node { own_call("str$free", [e], tvoid_(), at)
 // A copy for a borrower, in the memory of the iteration that borrows.
 def copy(n: Node) -> Node {
     let c = own_call("str$dup", [n], tstr_(), n);
-    cu.expr_alloc[c.eid] = cu.expr_alloc[n.eid];
-    cu.expr_ctx[c.eid] = cu.expr_ctx[n.eid];
+    facts.set_flags_at(cu, c.eid, facts.flags_at(cu, n.eid));
     c
 }
 
@@ -1252,7 +1286,7 @@ def runs(n: Node) -> bool {
 // the array `a` was, whatever `f` does.
 def fixed_arr(arr: Node, vs: [Node], out: [Node]) -> Node {
     let v = var_of(arr);
-    if len(vars[v].sets) == 0 || !vs.some(runs) { return arr }
+    if !vars[v].has_set || !vs.some(runs) { return arr }
     let name = tmp("a");
     out += mk_let(name, type_of(arr), arr, arr);
     mk_id(name, type_of(arr), arr)
@@ -1345,6 +1379,7 @@ def kept_arr(n: Node, c: long) -> Node {
 
 def rw_fn(i: long, func: Func) -> void {
     if len(func.label) > 0 { return }
+    facts.open_func(cu, func);
     let was = cur;
     let wb = body_eid;
     cur = i;
@@ -1355,6 +1390,7 @@ def rw_fn(i: long, func: Func) -> void {
         rw_block(func.body as Block, !fns[i].void_, fns[i].value || !fns[i].isstr, none_())
     } else { func.body = fns[i].value || !fns[i].isstr ? kept(func.body) : rw(func.body, true) }
     cur = was;
+    facts.save_body(cu, func);
     body_eid = wb
 }
 
@@ -1635,7 +1671,7 @@ def own_program(checked: CheckedUnit, origin: Origin, stmts: [Node]) -> [Diag] {
     own_origin = some(origin);
     vars = [];
     var_ix = {};
-    fns = [{ name: "", func: none, params: [], rets: [], cls: -1, value: false, asm: false, void_: true, isstr: false, visits: 1, drops: none_(), loans: none_(), ends: none_(), gives: [], body: none }];
+    fns = [{ name: "", func: none, params: [], rets: [], cls: -1, value: false, asm: false, void_: true, isstr: false, visits: 1, drops: none_(), loans: none_(), ends: none_(), gives: [] }];
     fn_ix = {};
     sites = [];
     classes = [];
@@ -1654,20 +1690,27 @@ def own_program(checked: CheckedUnit, origin: Origin, stmts: [Node]) -> [Diag] {
     lends = {};
     rewrote = false;
     let top: Block = { eid: 0, k: K.block, stmts: stmts, line: 1, col: 1 };
-    for s in stmts { declare(s, true) }
-    for s in stmts { find_values(s) }
+    for s in stmts { facts.open_stmt(cu, s); declare(s, true) }
+    for s in stmts { facts.open_stmt(cu, s); find_values(s) }
     reads_only();
-    look_block(top, len(stmts));
+    for s in stmts {
+        facts.open_stmt(cu, s);
+        if s.k == K.decl { look_decl(s as Decl, true) } else { look_stmt(s) }
+    }
     // Another thread may be reading what this one frees.
     if threads || strange { return [] }
     count_visits();
     choose();
     let again = true;
-    while again { summarize(); again = walks(top) }
+    while again {
+        summarize();
+        again = false;
+        for s in stmts { facts.open_stmt(cu, s); if walks(s) { again = true } }
+    }
     way_out();
     param_gives();
     read_owners();
-    for i in 1..len(fns) { if !fns[i].asm { cur = i; let st: Flow = { ids: {}, given: {} }; gives(st, fns[i].body!); left(st) } }
+    for i in 1..len(fns) { if !fns[i].asm { cur = i; let st: Flow = { ids: {}, given: {} }; gives(st, fn_body(fns[i])); left(st) } }
     cur = 0;
     gives({ ids: {}, given: {} }, top);
     if len(own_errs) > 0 { return own_errs }
@@ -1680,4 +1723,13 @@ def own_program(checked: CheckedUnit, origin: Origin, stmts: [Node]) -> [Diag] {
     []
 }
 
-export { own_program, owned, lends, rewrote };
+def own_finish_tree() -> void {
+    vars = [];
+    fns = [];
+    classes = [];
+    eithers = {};
+    cu = facts.checked_empty();
+    own_origin = none
+}
+
+export { own_finish_tree, own_program, owned, lends, rewrote };

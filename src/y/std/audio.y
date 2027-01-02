@@ -12,18 +12,22 @@
 // down to 16 bits. The decoders answer `none` for data that is damaged,
 // truncated (FLAC frames are checked against their CRC-16), or of a kind they
 // do not read, and never trap on hostile input.
-import math;
-import fs;
-import io;
-import path;
-import net;
-import env;
-import struct;
+import std.math;
+import std.fs;
+import std.io;
+import std.path;
+import std.net;
+import std.env;
+import std.struct;
+import std.spatial as sp;
+import std.syslib as dl;
 
 export {
     Error, Sound, MAX_BYTES, format, decode, load, save, encode_wav,
     from_pcm, create, tone,
     frames, seconds, sample, set_sample, to_mono, resample, gain, concat,
+    Mixer, Voice, Bus, Listener, voice, stop, stop_all, mix,
+    Output, open_stereo, pump,
     Stream, server_path, available, open_output, write, drain, close, play,
     auth_packet, create_packet, name_packet
 };
@@ -156,6 +160,198 @@ def (a: Sound) concat(b: Sound) -> Sound {
     if (a.rate != b.rate || a.channels != b.channels) { return a; };
     from_pcm(a.rate, a.channels, a.pcm + b.pcm)
 };
+
+// ── Device-independent stereo mix ───────────────────────────────────────
+
+/** A world-space pose. Positive listener weights are normalized per mix. */
+type Listener = { position: sp.Vec3, orientation: sp.Quat, weight: float }
+def new Listener(weight = 1.0, position?: sp.Vec3, orientation?: sp.Quat) {
+    { position: position ?? sp.vec3(0, 0, 0), orientation: orientation ?? sp.identity_quat(), weight }
+}
+
+/** Share a bus between voices to change their level together. */
+type Bus = { volume: float }
+def new Bus(volume = 1.0) { { volume: volume } }
+
+// Linearly interpolate controls over 5 ms, independent of block boundaries.
+// Start new voices at their requested levels, not at an arbitrary old pose.
+type Ramp = { goal: sp.Vec3, now: sp.Vec3, step: sp.Vec3, left: long }
+def ramp() -> Ramp {
+    let zero = sp.vec3(0, 0, 0)
+    { goal: zero, now: zero, step: zero, left: -1 }
+}
+
+def aim(r: Ramp, goal: sp.Vec3, rate: long) -> void {
+    if r.left < 0 {
+        r.left = 0
+        r.now = goal
+    } else if r.goal != goal {
+        r.left = max(1, rate / 200)
+        r.step = (goal - r.now) / fl(r.left)
+    }
+    r.goal = goal;
+}
+
+def advance(r: Ramp) -> void {
+    if r.left > 0 {
+        r.left--
+        r.now = r.left == 0 ? r.goal : r.now + r.step
+    }
+}
+
+/** A playing source. Mutate controls between blocks. The mixer owns the
+cursor, filter and ramp; the source PCM is borrowed, not copied. */
+type Voice = {
+    sound: Sound, bus: Bus, volume: float, looping: bool, playing: bool,
+    spatial: bool, position: sp.Vec3, direction: sp.Vec3, radius: float, occlusion: float,
+    phase: long, filtered: sp.Vec2, levels: Ramp
+}
+
+/** Stereo mixer. Set listener from the primary camera or an independent
+pose. A nonempty listeners list replaces it, never adds another copy. */
+type Mixer = {
+    rate: long, volume: float, room: float, listener: Listener, listeners: [Listener],
+    bus: Bus, voices: [Voice], accum: [float], delay: [float], tap: long, master: Ramp
+}
+def new Mixer(rate = 48000) {
+    assert rate > 0 && rate <= 384000
+    let delay: [float] = []
+    for i in 0..max(1, rate * 43 / 1000) { delay += 0.0; delay += 0.0 }
+    { rate, volume: 1.0, room: 0.0, listener: new Listener(), listeners: [],
+      bus: new Bus(), voices: [], accum: [], delay, tap: 0, master: ramp() }
+}
+
+/** Start a voice. Without a position, preserve stereo (duplicate mono).
+With a position, pan a point source in world space. */
+def (m: Mixer) voice(sound: Sound, position?: sp.Vec3, bus?: Bus) -> Voice {
+    let valid = sound.rate > 0 && sound.rate <= 384000 && sound.channels > 0 &&
+        sound.channels <= sound.pcm.length / 2
+    let v: Voice = {
+        sound: valid && sound.channels > 2 ? sound.to_mono() : sound, bus: bus ?? m.bus,
+        volume: 1.0, looping: false, playing: valid, spatial: position != none,
+        position: position ?? sp.vec3(0, 0, 0), direction: sp.vec3(0, 0, 0),
+        radius: 1.0, occlusion: 0.0, phase: 0, filtered: sp.vec2(0, 0), levels: ramp()
+    }
+    if valid { m.voices += v }
+    v
+}
+
+/** Stop now; the mixer drops its reference on the next block. */
+def (v: Voice) stop() -> void { v.playing = false; }
+
+/** Release all sources and clear reflections, including during scene teardown. */
+def (m: Mixer) stop_all() -> void {
+    for v in m.voices { v.stop() }
+    while m.voices.length { m.voices.pop() }
+    m.delay.fill(0.0)
+    m.master = ramp();
+}
+
+// x,y: weighted left/right gains; z: weight for normalization.
+def response(v: Voice, ear: Listener) -> sp.Vec3 {
+    let delta = v.position - ear.position
+    let distance = delta.length()
+    let ray = delta.unit()
+    let pan = clamp(ray.dot(ear.orientation.rotate(sp.vec3(1, 0, 0))), -1.0, 1.0)
+    let weight = max(0.0, ear.weight)
+    let gain = weight
+    if distance > 0 {
+        gain *= clamp(v.radius / distance, 0.0, 1.0)
+        if v.direction != sp.vec3(0, 0, 0) {
+            gain *= 0.5 * (1.0 - v.direction.unit().dot(ray))
+        }
+    }
+    sp.vec3(gain * min(1.0, 1.0 - pan), gain * min(1.0, 1.0 + pan), weight)
+}
+
+// No scene or geometry queries here. Callers update occlusion and room at
+// their own cadence. Occlusion both attenuates and rolls off high frequencies.
+def controls(m: Mixer, v: Voice) -> sp.Vec3 {
+    let blocked = clamp(v.occlusion, 0.0, 1.0)
+    let gain = max(0.0, v.volume) * max(0.0, v.bus.volume) * (1.0 - 0.8 * blocked)
+    let pole = 0.9 * blocked
+    if !v.spatial { return sp.vec3(gain, gain, pole) }
+    let sum = sp.vec3(0, 0, 0)
+    if m.listeners.length {
+        for ear in m.listeners { sum = sum + response(v, ear) }
+    } else {
+        sum = response(v, m.listener)
+    }
+    if sum.z <= 0 { return sp.vec3(0, 0, pole) }
+    sp.vec3(gain * sum.x / sum.z, gain * sum.y / sum.z, pole)
+}
+
+def pair(s: Sound, i: long) -> sp.Vec2 {
+    let a = fl(s.sample(i, 0))
+    sp.vec2(a, s.channels == 1 ? a : fl(s.sample(i, 1)))
+}
+
+def accumulate(m: Mixer, v: Voice, frames: long) -> void {
+    let s = v.sound
+    let n = s.frames()
+    // Integer source phase in units of 1 / output rate avoids drift when
+    // rendering a looping sound at a different rate over many short blocks.
+    let end = n * m.rate
+    let r = v.levels
+    aim(r, controls(m, v), m.rate)
+    for i in 0..frames {
+        let index = v.phase / m.rate
+        let sample = pair(s, index)
+        let frac = v.phase % m.rate
+        if frac {
+            let next = index + 1 < n ? index + 1 : (v.looping ? 0 : index)
+            sample = sample + (pair(s, next) - sample) * (fl(frac) / fl(m.rate))
+        }
+        if v.spatial && s.channels == 2 {
+            let mono = (sample.x + sample.y) * 0.5
+            sample = sp.vec2(mono, mono)
+        }
+        advance(r)
+        v.filtered = sample + (v.filtered - sample) * r.now.z
+        m.accum[i * 2] += v.filtered.x * r.now.x
+        m.accum[i * 2 + 1] += v.filtered.y * r.now.y
+        v.phase += s.rate
+        if v.phase >= end {
+            if !v.looping { v.stop(); break }
+            v.phase = v.phase % end
+        }
+    }
+}
+
+def render(m: Mixer, out: Sound, start: long, frames: long) -> void {
+    if frames <= 0 { return; }
+    while m.accum.length < frames * 2 { m.accum += 0.0 }
+    for i in 0..frames * 2 { m.accum[i] = 0.0 }
+    let kept = 0
+    for v in m.voices {
+        if v.playing { accumulate(m, v, frames) }
+        if v.playing { m.voices[kept++] = v }
+    }
+    while m.voices.length > kept { m.voices.pop() }
+    aim(m.master, sp.vec3(max(0.0, m.volume), clamp(m.room, 0.0, 1.0), 0), m.rate)
+    for i in 0..frames {
+        advance(m.master)
+        let volume = m.master.now.x
+        let wet = m.master.now.y
+        // Cross-fed, decaying reflections. Master volume also gates the tail.
+        let j = m.tap
+        let left = m.accum[2 * i] + m.delay[j + 1] * 0.45 * wet
+        let right = m.accum[2 * i + 1] + m.delay[j] * 0.45 * wet
+        m.delay[j] = left * wet
+        m.delay[j + 1] = right * wet
+        m.tap = (j + 2) % m.delay.length
+        out.set_sample(start + i, 0, clamp(left * volume, -32768.0, 32767.0) as long)
+        out.set_sample(start + i, 1, clamp(right * volume, -32768.0, 32767.0) as long)
+    }
+}
+
+/** Advance by `frames` and return fresh stereo PCM. No device or clock. */
+def (m: Mixer) mix(frames: long) -> Sound {
+    assert frames >= 0 && frames <= MAX_BYTES / 4
+    let out = create(m.rate, 2, frames)
+    render(m, out, 0, frames)
+    out
+}
 
 // ── WAV ─────────────────────────────────────────────────────────────────
 
@@ -689,6 +885,10 @@ def channel_map(p: [byte], ch: long) -> bool {
 6) channels, the server choosing buffer sizes; an empty array for any other
 channel count. */
 def create_packet(tag: long, rate: long, channels: long, name: str) -> [byte] {
+    playback_packet(tag, rate, channels, name, false)
+}
+
+def playback_packet(tag: long, rate: long, channels: long, name: str, interactive: bool) -> [byte] {
     let p: [byte] = [];
     t_u32(p, 3);
     t_u32(p, tag);
@@ -701,16 +901,20 @@ def create_packet(tag: long, rate: long, channels: long, name: str) -> [byte] {
     t_null(p);
     t_u32(p, 4294967295);
     t_bool(p, false);
+    // Ask for 80 ms of interactive buffering in 20 ms quanta. Server
+    // defaults for file playback can otherwise queue seconds of silence.
+    let quantum = max(1, rate / 50) * channels * 2
+    t_u32(p, interactive ? quantum * 4 : 4294967295);
     t_u32(p, 4294967295);
-    t_u32(p, 4294967295);
-    t_u32(p, 4294967295);
+    t_u32(p, interactive ? quantum : 4294967295);
     t_u32(p, 0);
     p += 118;
     p += channels as byte;
     let c = 0;
     while (c < channels) { s_u32(p, 65536); c = c + 1; };
     let k = 0;
-    while (k < 9) { t_bool(p, false); k = k + 1; };
+    while (k < 8) { t_bool(p, false); k = k + 1; };
+    t_bool(p, interactive); // adjust latency, including the device buffer
     p += 80;
     t_prop(p, "media.name", name);
     t_null(p);
@@ -772,16 +976,17 @@ def read_packet(socket: net.Socket) -> { chan: long, body: [byte] }? {
 
 /** Handles a command the server sent on its own; returns the reply's tag
 (or -1 if it was not a reply to a call). */
-def handle(s: Stream, body: [byte]) -> long {
-    if (body.length < 5 || body[0] != 76) { return -1; };
+def handle(s: Stream, body: [byte], size = -1) -> long {
+    let n = size < 0 ? body.length : size
+    if (n < 5 || body[0] != 76) { return -1; };
     let cmd = s_be32(body, 1);
     if (cmd == 2 || cmd == 0) {
-        if (body.length < 10) { return -1; };
+        if (n < 10) { return -1; };
         let tag = s_be32(body, 6);
         if (cmd == 0) { s.ok = false; };
         return tag;
     };
-    if (cmd == 61 && body.length >= 20) {
+    if (cmd == 61 && n >= 20 && s_be32(body, 11) == s.chan) {
         s.avail = s.avail + s_be32(body, 16);
         return -1;
     };
@@ -816,6 +1021,10 @@ def open_output(rate: long, channels: long, name: str = "y") -> Result<Stream, E
         if (h <= 0) { return { error: { message: "failed to open audio device" } }; };
         return { value: { socket: none, device: h, chan: -1, avail: 0, tag: 0, ok: true, rate: rate, channels: channels } };
     };
+    open_pulse(rate, channels, name, false)
+}
+
+def open_pulse(rate: long, channels: long, name: str, interactive: bool) -> Result<Stream, Error> {
     let path = server_path();
     if (path == "") { return { error: { message: "no audio server found" } }; };
     let result = net.connect_unix(path);
@@ -823,7 +1032,7 @@ def open_output(rate: long, channels: long, name: str = "y") -> Result<Stream, E
     if (c_opt == none) { return { error: { message: "failed to connect to audio server" } }; };
     let c = c_opt!;
     let s: Stream = { socket: some(c), device: 0, chan: 0, avail: 0, tag: 1, ok: true, rate: rate, channels: channels };
-    let cp = create_packet(2, rate, channels, name);
+    let cp = playback_packet(2, rate, channels, name, interactive);
     if (cp.length == 0 || call(s, auth_packet(snd_cookie()), 0) == none || call(s, name_packet(1, name), 1) == none) {
         c.close();
         return { error: { message: "audio server handshake failed" } };
@@ -838,6 +1047,224 @@ def open_output(rate: long, channels: long, name: str = "y") -> Result<Stream, E
     if (r!.length >= 25) { s.avail = s_be32(r!, 21); };
     { value: s }
 };
+
+/** Nonblocking stereo playback. After setup, only use pump and close. */
+type Output = PulseOutput | WaveOutput
+
+type PulseOutput = {
+    stream: Stream, src: io.Reader, dst: io.Writer,
+    input: [byte], have: long, body: long,
+    block: Sound, sent: long, pending: long
+}
+
+/** Open once, outside the frame loop. Setup is synchronous. Linux uses
+PulseAudio or PipeWire; Windows uses the default waveOut device (ignores name). */
+def open_stereo(rate = 48000, name = "y") -> Result<Output, Error> {
+    if rate <= 0 || rate > 384000 { fail { message: "invalid mixer rate" } }
+    if target.os == "windows" { open_wave(rate) }
+    else if target.os == "linux" { open_interactive_pulse(rate, name) }
+    else { fail { message: "nonblocking audio output requires Linux or Windows" } }
+}
+
+def open_interactive_pulse(rate: long, name: str) -> Result<Output, Error> {
+    let stream = try open_pulse(rate, 2, name, true)
+    let socket = stream.socket!
+    let on: [long; 1] = [1]
+    let rc = os_call("y_os_ioctl", socket.handle, 0x5421, &on[0]) // Linux FIONBIO
+    if rc < 0 {
+        stream.close()
+        fail { message: "nonblocking audio setup failed", io: some(io.error("FIONBIO", rc)) }
+    }
+    // Reserve the first five stereo frames for the 20-byte packet descriptor.
+    let block = create(rate, 2, 5 + 16384)
+    block.pcm[4:8] = struct.u32be(stream.chan)
+    let out: PulseOutput = { stream, src: socket.reader(), dst: socket.writer(), input: struct.zeros(65536),
+      have: 0, body: 0, block, sent: 0, pending: 0 }
+    out
+}
+
+def output_error(o: PulseOutput, op: str, code: long) -> Error {
+    o.stream.ok = false
+    { message: "audio server " + op + " failed", io: some(io.error(op, code)) }
+}
+
+// Nonblocking reads can split anywhere, even inside a packet descriptor.
+// Bound both the control packet size and work per frame.
+def requests(o: PulseOutput) -> Result<void, Error> {
+    for i in 0..32 {
+        let size = o.body == 0 ? 20 : o.body
+        let got = o.src.read(o.input, o.have, size - o.have)
+        if got == -11 { return; } // EAGAIN
+        if got <= 0 { fail output_error(o, "read", got == 0 ? io.CLOSED : got) }
+        o.have += got
+        if o.have < size { continue }
+        o.have = 0
+        if o.body == 0 {
+            o.body = s_be32(o.input, 0)
+            if o.body < 5 || o.body > o.input.length || s_be32(o.input, 4) != 4294967295 {
+                fail output_error(o, "control packet", io.MALFORMED)
+            }
+        } else {
+            handle(o.stream, o.input, o.body)
+            if !o.stream.ok { fail { message: "audio server ended playback" } }
+            o.body = 0
+        }
+    }
+}
+
+/** Service one frame without waiting. Returns frames newly mixed (possibly
+zero). A short write retains its unsent suffix, never replays a source. */
+def (o: Output) pump(m: Mixer) -> Result<long, Error> {
+    let s = o.stream
+    if !s.ok { fail { message: "audio output is closed" } }
+    if m.rate != s.rate { fail { message: "mixer and output rates differ" } }
+    if target.os == "windows" {
+        if o is WaveOutput { return pump_wave(o, m) }
+    } else if o is PulseOutput { return pump_pulse(o, m) }
+    fail { message: "invalid audio output" }
+}
+
+def pump_pulse(o: PulseOutput, m: Mixer) -> Result<long, Error> {
+    let s = o.stream
+    try requests(o)
+    let frames = 0
+    // At most one pending write and one new block, even if the server
+    // requests more. Charge credit once, at render time, not on retries.
+    for i in 0..2 {
+        if !o.pending {
+            frames = min(s.avail / 4, o.block.frames() - 5)
+            if !frames { break }
+            render(m, o.block, 5, frames)
+            o.block.pcm[0:4] = struct.u32be(frames * 4)
+            s.avail -= frames * 4
+            o.pending = 20 + frames * 4
+            o.sent = 0
+        }
+        let n = o.dst.write(o.block.pcm, o.sent, o.pending)
+        if n == -11 { break }
+        if n <= 0 { fail output_error(o, "write", n == 0 ? io.NO_PROGRESS : n) }
+        o.sent += n
+        o.pending -= n
+        if o.pending || frames { break }
+    }
+    frames
+}
+
+/** Discard pending data and disconnect without draining. */
+def (o: Output) close() -> Result<void, Error> {
+    if target.os == "windows" {
+        if o is WaveOutput { return close_wave(o) }
+        fail { message: "invalid audio output" }
+    } else { o.stream.close() }
+}
+
+// WinMM borrows both WAVEHDR and PCM until unprepare. Keep them in one
+// native allocation, never on a Y stack, in a region or on the GC heap.
+// Use four 20 ms slots like the interactive PulseAudio buffer above.
+const WAVE_SLOTS = 4
+const WAVE_HDR = 48 // Win64: lpData, length/recorded, user, flags/loops, next, reserved
+type WaveOutput = {
+    stream: Stream, scratch: Sound, base: long, stride: long,
+    prepared: long, next: long, primed: bool
+}
+
+let wave_alloc = 0
+let wave_free = 0
+let wave_prepare = 0
+let wave_write = 0
+let wave_reset = 0
+let wave_unprepare = 0
+let wave_close = 0
+
+def wave_ready() -> bool {
+    if wave_close { return true }
+    let load = dl.sym("kernel32.dll", "LoadLibraryExA")
+    let sym = dl.sym("kernel32.dll", "GetProcAddress")
+    if !load || !sym { return false }
+    let lib = dl.call3(load, dl.cstr("winmm.dll"), 0, 0x800) // LOAD_LIBRARY_SEARCH_SYSTEM32
+    if !lib { return false }
+    wave_alloc = dl.sym("kernel32.dll", "LocalAlloc")
+    wave_free = dl.sym("kernel32.dll", "LocalFree")
+    wave_prepare = dl.call2(sym, lib, dl.cstr("waveOutPrepareHeader"))
+    wave_write = dl.call2(sym, lib, dl.cstr("waveOutWrite"))
+    wave_reset = dl.call2(sym, lib, dl.cstr("waveOutReset"))
+    wave_unprepare = dl.call2(sym, lib, dl.cstr("waveOutUnprepareHeader"))
+    if !wave_alloc || !wave_free || !wave_prepare || !wave_write || !wave_reset || !wave_unprepare { return false }
+    wave_close = dl.call2(sym, lib, dl.cstr("waveOutClose"))
+    wave_close != 0
+}
+
+def close_wave(o: WaveOutput) -> Result<void, Error> {
+    let s = o.stream
+    s.ok = false
+    if s.device {
+        // Never free memory still borrowed by a driver, even on failure.
+        if dl.call1(wave_reset, s.device) & 0xffffffff { fail { message: "waveOutReset failed" } }
+        while o.prepared {
+            let header = o.base + (o.prepared - 1) * o.stride
+            if dl.call3(wave_unprepare, s.device, header, WAVE_HDR) & 0xffffffff {
+                fail { message: "waveOutUnprepareHeader failed" }
+            }
+            o.prepared--
+        }
+        if dl.call1(wave_close, s.device) & 0xffffffff { fail { message: "waveOutClose failed" } }
+        s.device = 0
+    }
+    if o.base {
+        if dl.call1(wave_free, o.base) { fail { message: "audio buffer release failed" } }
+        o.base = 0
+    }
+}
+
+def open_wave(rate: long) -> Result<Output, Error> {
+    if !wave_ready() { fail { message: "waveOut unavailable" } }
+    let device = os_call("y_os_audio_open", rate, 2)
+    if device <= 0 { fail { message: "failed to open audio device" } }
+    let stream: Stream = { socket: none, device, chan: -1, avail: 0, tag: 0, ok: true, rate, channels: 2 }
+    let scratch = create(rate, 2, max(1, rate / 50))
+    let stride = (WAVE_HDR + scratch.pcm.length + 7) & -8
+    let base = dl.call2(wave_alloc, 0x40, stride * WAVE_SLOTS) // fixed, zeroed
+    let out: WaveOutput = { stream, scratch, base, stride, prepared: 0, next: 0, primed: false }
+    if !base {
+        close_wave(out)
+        fail { message: "audio buffer allocation failed" }
+    }
+    for i in 0..WAVE_SLOTS {
+        let header = base + i * stride
+        let words: *long = ptr_from(header);
+        *words = header + WAVE_HDR;
+        *(words + 1) = scratch.pcm.length;
+        if dl.call3(wave_prepare, device, header, WAVE_HDR) & 0xffffffff {
+            close_wave(out)
+            fail { message: "waveOutPrepareHeader failed" }
+        }
+        out.prepared++
+    }
+    out
+}
+
+def pump_wave(o: WaveOutput, m: Mixer) -> Result<long, Error> {
+    let frames = o.scratch.frames()
+    let mixed = 0
+    for i in 0..WAVE_SLOTS {
+        let header = o.base + o.next * o.stride
+        let flags: *u32 = ptr_from(header + 24)
+        // After the first fill, only WHDR_DONE lets us reuse a slot.
+        if o.primed && !(*flags & 1) { break }
+        render(m, o.scratch, 0, frames)
+        let src: *u32 = ptr_from(ptr_addr(&o.scratch.pcm[0]))
+        let dst: *u32 = ptr_from(header + WAVE_HDR)
+        for j in 0..frames { *(dst + j) = *(src + j); }
+        if dl.call3(wave_write, o.stream.device, header, WAVE_HDR) & 0xffffffff {
+            o.stream.ok = false
+            fail { message: "waveOutWrite failed" }
+        }
+        mixed += frames
+        o.next = (o.next + 1) % WAVE_SLOTS
+    }
+    o.primed = true
+    mixed
+}
 
 /** Sends `pcm` (16-bit little-endian samples, channels interleaved), waiting
 whenever the server's buffer is full. */

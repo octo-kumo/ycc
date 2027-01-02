@@ -5,7 +5,7 @@
 // `open` answers false when there is no GPU, or only Windows' software one: our own
 // renderer beats an emulated GPU at this job.
 import ui_mem as mem;
-import ui_dl as dl;
+import std.syslib as dl;
 import ui_paint as paint;
 import ui_font as font;
 

@@ -19,7 +19,7 @@ false
 
 The first answer is true. The second is false. These are two arrays, and `==` tests their lengths and corresponding elements. It does not ask whether updates through one name will affect the other.
 
-## Compare records by identity
+## Compare ordinary records by identity
 
 ```y,runnable
 let first = { n: 1 }
@@ -35,6 +35,8 @@ true
 ```
 
 Each literal creates a record. They have the same fields and values but not the same identity. The binding `alias` names the original object. Compare `first.n == other.n` if the field is what matters. Two independent maps likewise compare unequal even when their entries agree.
+
+[Value records](05-records-and-maps.md) compare corresponding fields instead, recursively. This is not a comparison of raw bytes: floating-point `-0.0` and `0.0` compare equal, and NaN compares unequal even to itself.
 
 ## Follow equality down one level
 

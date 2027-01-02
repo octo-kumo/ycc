@@ -11,6 +11,7 @@
 import litt from "./literal_type.y";
 import tags from "./tags.y";
 import hostkern from "./gpu_host.y";
+import raster from "./gpu_raster.y";
 import facts from "./checked.y";
 import dispatch from "./check_dispatch.y";
 import ktgt from "./target.y";
@@ -68,21 +69,32 @@ def type_node(t: Type) -> Type { t };
 // canonical type descriptors and value layout. The renamer shares a resolved
 // node for each alias; the object reader restores this metadata on every
 // occurrence, including nested types in exported signatures.
-type DeclaredType = { typ: Type, name: str, line: long };
+type DeclaredType = { typ: Type, name: str, line: long, wire_digest: str };
 let declared_types: [[DeclaredType]] = [];
+// A large interface can decode the same nested declaration thousands of
+// times. Partition records by immutable arity; the final comparison is
+// still node identity, not structural equality. Negative keys are packs.
+let declared_records: {long => [DeclaredType]} = {};
+def record_bucket(t: Type) -> long {
+    t.k == K.trec ? len((t as TRec).fields) : -1 - len((t as TPack).fields)
+}
 // The identity in a package signature also carries opt-in qualifiers.
 // Keep the ordinary structural equality path independent of alias count.
 let qualified_types: [DeclaredType] = [];
-let anonymous_type: DeclaredType = { typ: { k: K.tnone }, name: "", line: 0 };
+let anonymous_type: DeclaredType = { typ: { k: K.tnone }, name: "", line: 0, wire_digest: "" };
 let method_unit = "";
 
 def method_unit_set(name: str) -> void { method_unit = name; };
 
-def note_identity(t: Type, name: str, line: long) -> void {
+def note_identity(t: Type, name: str, line: long, wire_digest: str = "") -> void {
     let u = unfold(t);
     while (len(declared_types) <= u.k) { declared_types += [[]]; };
-    let entry: DeclaredType = { typ: u, name: name, line: line };
-    declared_types[u.k] += entry;
+    let entry: DeclaredType = { typ: u, name, line, wire_digest };
+    if u.k == K.trec || u.k == K.tpack {
+        let key = record_bucket(u);
+        if let some(bucket) = declared_records[key] { bucket += entry }
+        else { declared_records[key] = [entry] }
+    } else { declared_types[u.k] += entry }
     if (name.starts_with("!") || name.starts_with("~")) { qualified_types += entry; };
 };
 
@@ -90,6 +102,10 @@ def identity_of(t: Type) -> DeclaredType {
     let u = unfold(t);
     if (u.k >= len(declared_types)) { return anonymous_type; };
     let bucket = declared_types[u.k];
+    if u.k == K.trec || u.k == K.tpack {
+        let some(records) = declared_records[record_bucket(u)] else { return anonymous_type }
+        bucket = records
+    }
     let i = len(bucket) - 1;
     while (i >= 0) {
         if (bucket[i].typ == u) { return bucket[i]; };
@@ -350,7 +366,7 @@ def view_rank(t: Type) -> long {
     // The inline error slot holds one word. If E is itself a view or
     // inline Result, use ordinary case records with embedded descriptors
     // on both paths, not an error pointer into the callee's frame.
-    if r.ok.k == K.tview && !self(r.err_payload) { return (r.ok as TFix).n }
+    if r.ok.k == K.tview && !self(r.err_payload) && !is_value_record(r.err_payload) { return (r.ok as TFix).n }
     0
 }
 
@@ -440,10 +456,13 @@ def rec_names(fields: [Field]) -> [str] { str_sorted(fields.map((f) => f.name))
 };
 
 def tcanon(t: Type) -> str {
-    let out: [str] = [];
-    let none: [str] = [];
-    out = tcanon_go(out, t, none);
-    join(out, "")
+    // Only the canonical string survives the recursive traversal.
+    let key = "";
+    region {
+        let pieces = tcanon_go([], t, []);
+        heap { key = join(pieces, ""); }
+    }
+    key
 };
 
 // A type's signature (native.y ty_desc's key): its canonical form with each
@@ -460,18 +479,21 @@ def tsig(t: Type) -> str {
 
 // tcanon with every record and union that one of `refs` stands for written as
 // that alias, which is how a declared type spells it.
-let tcanon_refs: [TRef] = [];
+// Suspend the shared alias list during structural comparisons without
+// storing a region-local array in the global.
+const no_tcanon_refs: [TRef] = [];
+let tcanon_refs = no_tcanon_refs;
 let tcanon_inside = false;
 def tcanon_shared(t: Type, refs: [TRef]) -> str {
     tcanon_refs = refs;
     let s = tcanon(t);
-    tcanon_refs = [];
+    tcanon_refs = no_tcanon_refs;
     s
 };
 def tcanon_ref(t: Type) -> Type {
     let refs = tcanon_refs;
     let found: Type = { k: K.tnone };
-    tcanon_refs = [];
+    tcanon_refs = no_tcanon_refs;
     foreach (r in refs) {
         if (r.to == t || (r.to.k == t.k && tcanon_size(r.to) == tcanon_size(t) && teq(t, r))) { found = r; break; };
     };
@@ -622,11 +644,12 @@ def tcanon_go(out: [str], t: Type, stack: [str]) -> [str] {
 // calls to this from its shape rows).
 def teq_fields(af: [Field], bf: [Field], start: long) -> bool {
     if (len(af) != len(bf)) { return false; };
-    af.all((f, i) => {
-        if (i < start) { return true; };
+    for i in start..len(af) {
+        let f = af[i];
         let j = field_pos(bf, f.name, i);
-        j >= 0 && teq(f.typ, bf[j].typ)
-    })
+        if j < 0 || !teq(f.typ, bf[j].typ) { return false }
+    }
+    true
 };
 
 // The index of the field named `name` in the field list fs, -1 when there
@@ -864,7 +887,7 @@ def tstr_shape(t: Type) -> str {
                 parts += pn + ": " + bi.w as str;
             } else { parts += pn + ": " + tstr_go(pt); };
         };
-        let head = "packed";
+        let head = pk.bk < 0 ? "value" : "packed";
         if (pk.bk > 0) { head = "bits u" + (pk.bk * 8) as str; };
         head + " { " + join(parts, ", ") + " }"
     }
@@ -1254,7 +1277,8 @@ def is_hash_key(t: Type) -> bool {
 // all -- an intrinsic, or a name the program links against from another unit.
 type Binding = { name: str, typ: Type, kind: str, fdepth: long, line: long, col: long };
 type Lookup = { typ: Type, kind: str, fdepth: long, line: long };
-type TcSt = { cu: CheckedUnit, kernels: [KernelSite], lower: {long => Node}, json: JsonSites, bindings: [Binding], errors: [Diag], ret: Type, self: Type, fdepth: long, loops: long, loop_fd: long };
+type RasterSite = { statement: long, eid: long, line: long, col: long, mode: str, vertex: str, fragment: str, compact: bool };
+type TcSt = { cu: CheckedUnit, kernels: [KernelSite], rasters: [RasterSite], statement: long, lower: {long => Node}, json: JsonSites, bindings: [Binding], errors: [Diag], ret: Type, self: Type, fdepth: long, loops: long, loop_fd: long };
 type TcRes = { typ: Type, st: TcSt };
 
 def tc_res(typ: Type, st: TcSt) -> TcRes {
@@ -1520,7 +1544,7 @@ def expect_value(st: TcSt, got: Type, want: Type, e: Node, what: str, line: long
 };
 
 def formattable(t: Type) -> bool {
-    is_boxable_type(t) || t.k == K.trec || t.k == K.topt || t.k == K.tunion || t.k == K.tunk
+    is_boxable_type(t) || is_value_record(t) || t.k == K.trec || t.k == K.topt || t.k == K.tunion || t.k == K.tunk
 };
 
 let tc_index: bool = false;
@@ -1727,7 +1751,7 @@ def typeof_case_name(st: TcSt, node: Call, original: Node, of: Node, t: Type) ->
         tests += typed(st, { eid: facts.fresh_eid(st.cu), k: K.rectest, e: cond_leaf(st, node, K.id, name, t), typ: parts[i], line: node.line, col: node.col }, type_node({ k: K.tbool }))
     }
     let made = typed_block(st, [bind, first_of(st, tests, names, last, str_t)], str_t);
-    cond_sources[made.eid] = original;
+    cond_sources[made.eid] = facts.keep_source(st.cu, original);
     lower_site(st, original, made);
     tc_res(str_t, st)
 }
@@ -1750,7 +1774,7 @@ def typeof_case_from(st: TcSt, node: Narrow, original: Node, w: Type) -> TcRes {
     }
     if len(tests) == 0 { return tc_res(out, fail(st, "no case of " + tstr(node.typ) + " can be written without fields", node.line, node.col)) }
     let made = typed_block(st, [bind, first_of(st, tests, picks, cond_leaf(st, node, K.id, "none", out), out)], out);
-    cond_sources[made.eid] = original;
+    cond_sources[made.eid] = facts.keep_source(st.cu, original);
     lower_site(st, original, made);
     tc_res(out, st)
 }
@@ -2265,7 +2289,7 @@ def typeof_cond(st: TcSt, n: Node, typ: Type, what: str, line: long, col: long) 
         }
     }
     if let some(test) = cond_test(st, n, t) {
-        cond_sources[test.eid] = n;
+        cond_sources[test.eid] = facts.keep_source(st.cu, n);
         return { node: test, st }
     }
     if t.k == K.tvoid || t.k == K.tnone { return { node: n, st: expect_type(st, typ, type_node({ k: K.tbool }), what, line, col) } }
@@ -2331,7 +2355,7 @@ def typeof_logic(st: TcSt, bin: Bin, lt: Type, rt: Type) -> TcRes {
     if (l == K.tunk && r != K.tbool) || (r == K.tunk && l != K.tbool) { return tc_res(t_unk(), st) }
     if let some(out) = bin.op == "||" ? or_type(lt, rt, bin.r) : and_type(lt, rt, bin.r) {
         let value = logic_value(st, bin, lt, out);
-        cond_sources[value.eid] = bin;
+        cond_sources[value.eid] = facts.keep_source(st.cu, bin);
         lower_site(st, bin, value);
         return tc_res(out, st)
     }
@@ -2342,8 +2366,14 @@ def typeof_logic(st: TcSt, bin: Bin, lt: Type, rt: Type) -> TcRes {
 // as read it. Require matching nested access unless the container itself
 // is viewed read-only.
 def view_mismatch(a: Type, b: Type) -> bool {
+    view_mismatch_go(a, b, false)
+};
+
+// Invariant positions require both directions. Check them in one walk:
+// branching on every mutable edge costs 2^depth on imported record shapes.
+def view_mismatch_go(a: Type, b: Type, invariant: bool) -> bool {
     if (a == b || b.k == K.tunk || a.k == K.tunk) { return false; };
-    if (is_readonly(b)) { return false; };
+    if (is_readonly(b)) { return invariant && !is_readonly(a); };
     if (is_readonly(a)) { return true; };
     // An inline Result copies its descriptor, not the backing array.
     // Narrowing to Ok, or passing the whole Result through a declared
@@ -2352,36 +2382,36 @@ def view_mismatch(a: Type, b: Type) -> bool {
        (b.k == K.tunion && a.k == K.trec && view_rank(b)) {
         let x = a.k == K.tunion ? try_parts(a).ok : trec_field_type(a, "value");
         let y = b.k == K.tunion ? try_parts(b).ok : trec_field_type(b, "value");
-        if x.k == K.tview && y.k == K.tview { return self(x, y) }
+        if x.k == K.tview && y.k == K.tview { return self(x, y, invariant) }
     }
     if (a.k != b.k || a.k == K.tref) { return false; };
     if a.k == K.tview || a.k == K.tarrfix {
         let x = (a as TFix).of;
         let y = (b as TFix).of;
-        return self(x, y) || self(y, x)
+        return self(x, y, true)
     }
     if (a.k == K.tarr || a.k == K.topt) {
         let x = (a as TOf).of;
         let y = (b as TOf).of;
-        return self(x, y) || (a.k == K.tarr && self(y, x));
+        return self(x, y, invariant || a.k == K.tarr);
     };
     if (a.k == K.tmap) {
         let x = (a as TMap).of;
         let y = (b as TMap).of;
-        return self(x, y) || self(y, x);
+        return self(x, y, true);
     };
     if (a.k == K.trec) {
         foreach (field in (a as TRec).fields) {
             let other = trec_field_type(b, field.name);
-            if (self(field.typ, other) || self(other, field.typ)) { return true; };
+            if (self(field.typ, other, true)) { return true; };
         };
     };
     if (a.k == K.tfunc) {
         let x = a as TFunc;
         let y = b as TFunc;
-        if (self(x.ret, y.ret)) { return true; };
+        if (self(x.ret, y.ret, invariant)) { return true; };
         if (len(x.args) == len(y.args)) {
-            for i in 0..len(x.args) { if (self(y.args[i], x.args[i])) { return true; }; };
+            for i in 0..len(x.args) { if (self(y.args[i], x.args[i], invariant)) { return true; }; };
         };
     };
     false
@@ -2582,10 +2612,10 @@ def expr_type(line: long, col: long) -> Type {
 
 // The JSON inference pass records only expressions that need lowering.
 // The ordinary checker sees the resulting calls, never a dynamic Y type.
-type JsonSites = { value: Type, sites: [long], shapes: [Type] };
+type JsonSites = { value: Type, sites: {long => long}, shapes: [Type], direct: bool };
 def json_site(st: TcSt, n: Node, shape: Type) -> void {
     if n.eid == 0 { return }
-    st.cu.json_shape[n.eid] = len(st.json.shapes);
+    st.json.sites[n.eid] = len(st.json.shapes);
     st.json.shapes += shape;
 };
 
@@ -2601,8 +2631,8 @@ def json_subscript(st: TcSt, index: Index) -> TcRes {
 
 def json_infer(tree: Block, ext: [Sym], value: Type, max_eid: long) -> JsonSites {
     let cu = facts.checked_new(max_eid);
-    let result: JsonSites = { value, sites: cu.json_shape, shapes: [] };
-    check_tree(tree, ext, cu, result, check_definition);
+    let result: JsonSites = { value, sites: {}, shapes: [], direct: false };
+    check_tree(tree, ext, cu, result, check_definition, true);
     result
 };
 
@@ -2810,6 +2840,8 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
                 } else if (got.kind == "func" || got.kind == "intrinsic") {
                     st = fail(st, "cannot take the address of function '" + id.v + "'", addr.line, addr.col);
                     tc_res(t_unk(), st)
+                } else if is_value_record(got.typ) {
+                    tc_res(t_unk(), fail(st, "cannot take the address of a value record", addr.line, addr.col))
                 } else if view_rank(got.typ) {
                     tc_res(t_unk(), fail(st, "cannot take the address of an inline view", addr.line, addr.col))
                 } else if (got.typ.k == K.tarr || got.typ.k == K.tarrfix) {
@@ -2836,6 +2868,8 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
                     tc_res(t_unk(), st)
                 } else if (is_readonly(got.typ)) {
                     tc_res(t_unk(), fail(st, "cannot take an element address through readonly view", addr.line, addr.col))
+                } else if type_is_array(got.typ) && is_value_record(arr_elem_of(got.typ)) {
+                    tc_res(t_unk(), fail(st, "cannot take the address of a value record", addr.line, addr.col))
                 } else if type_is_array(got.typ) && view_rank(arr_elem_of(got.typ)) > 0 {
                     tc_res(t_unk(), fail(st, "cannot take the address of an inline view", addr.line, addr.col))
                 } else if (got.typ.k == K.tarrfix || got.typ.k == K.tarr) {
@@ -2855,7 +2889,9 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
                 // address of any array expression.
                 let br = typeof_expr(st, arr);
                 st = br.st;
-                if type_is_array(br.typ) && view_rank(arr_elem_of(br.typ)) > 0 {
+                if type_is_array(br.typ) && is_value_record(arr_elem_of(br.typ)) {
+                    tc_res(t_unk(), fail(st, "cannot take the address of a value record", addr.line, addr.col))
+                } else if type_is_array(br.typ) && view_rank(arr_elem_of(br.typ)) > 0 {
                     tc_res(t_unk(), fail(st, "cannot take the address of an inline view", addr.line, addr.col))
                 } else if (br.typ.k == K.tarrfix || br.typ.k == K.tarr) {
                     let r = typeof_expr(st, ix);
@@ -3107,12 +3143,25 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         let t = typeof_expr(st, incdec.tgt);
         let pc = place_check(t.st, incdec.tgt, t.typ, incdec.op, incdec.line, incdec.col);
         st = const_check(pc.st, incdec.tgt, pc.typ, incdec.op, incdec.line, incdec.col);
-        incdec_check(st, incdec, pc.typ)
+        let checked = incdec_check(st, incdec, pc.typ);
+        if let some(p) = property_at(st, incdec.tgt) {
+            let one = made_leaf(st, node, K.num, "1");
+            return lower_property_store(checked.st, node, incdec.tgt as Dot, p, one, incdec.op == "++" ? "+" : "-", !incdec.pre)
+        }
+        if value_member(st, incdec.tgt) {
+            let one = made_leaf(st, node, K.num, "1");
+            return lower_value_store(checked.st, node, incdec.tgt as Dot, pc.typ, one, incdec.op == "++" ? "+" : "-", !incdec.pre)
+        }
+        checked
     } else if (k == K.opassign) {
         let assign = node as OpAssign;
         // `x op= e`: the rules live in opassign_check.
         let t = typeof_expr(st, assign.tgt);
         st = t.st;
+        if let some(p) = property_at(st, assign.tgt) {
+            st = const_check(st, assign.tgt, t.typ, assign.op + "=", assign.line, assign.col);
+            return lower_property_store(st, node, assign.tgt as Dot, p, assign.v, assign.op, false)
+        }
         // `arr += {...}` / `arr *= {...}`: a record literal is an element
         let tt: Type = t.typ;
         let vw: Type = type_node({ k: K.tnone });
@@ -3127,6 +3176,9 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
         let v = typeof_want(st, assign.v, vw);
         let pc = place_check(v.st, assign.tgt, t.typ, assign.op + "=", assign.line, assign.col);
         st = const_check(pc.st, assign.tgt, pc.typ, assign.op + "=", assign.line, assign.col);
+        if value_member(st, assign.tgt) {
+            return lower_value_store(st, node, assign.tgt as Dot, pc.typ, assign.v, assign.op, false)
+        }
         if let some(made) = typeof_operator_assign(st, assign, pc.typ, v.typ) { return made }
         opassign_check(st, assign, pc.typ, v.typ)
     } else if (k == K.store) {
@@ -3319,6 +3371,13 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             json_site(st, node, type_node({ k: K.tstr }));
             return tc_res(type_node({ k: K.topt, of: st.json.value }), r.st);
         };
+        if let some(p) = property_of(r.typ, dkey, dot.line) {
+            if p.getter == "" {
+                return tc_res(t_unk(), fail(r.st, "property '" + dkey + "' is write-only", dot.line, dot.col))
+            }
+            lower_site(r.st, dot, property_call(r.st, dot, p, dobj, []));
+            return tc_res(p.typ, r.st)
+        }
         typeof_field(r.st, r.typ, dkey, dot.line, dot.col)
     } else if (k == K.func) {
         let func = node as Func;
@@ -3461,6 +3520,12 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             let got = lookup(st.bindings, id.v);
             st = const_store_typed(st, assign.obj, got.typ, assign.line, assign.col);
             facts.checked_set_type(st.cu, id, got.typ);
+            // The assignment shares the receiver's start position. As for a
+            // general receiver expression, index the id before its member.
+            if tc_index { tci_note(id, unfold(got.typ)) }
+            if let some(p) = property_of(got.typ, assign.key, assign.line) {
+                return property_assign(st, assign, p)
+            }
             if (got.kind == "") {
                 st = fail(st, "undefined variable '" + id.v + "'", assign.line, assign.col);
                 tc_res(t_unk(), st)
@@ -3490,6 +3555,9 @@ def typeof_special_node(st: TcSt, node: Node) -> TcRes {
             // expression's static type must be a record with the field.
             let obr = typeof_expr(st, assign.obj);
             st = const_store_typed(obr.st, assign.obj, obr.typ, assign.line, assign.col);
+            if let some(p) = property_of(obr.typ, assign.key, assign.line) {
+                return property_assign(st, assign, p)
+            }
             if (obr.typ.k == K.trec) {
                 let ft = trec_field_type(obr.typ, assign.key);
                 if (ft.k == K.tnone) {
@@ -3841,9 +3909,19 @@ def pack_of(t: Type) -> Type {
     } else { u }
 };
 
+// A value record shares the field-layout machinery with packed records,
+// never their address semantics. A recursive reference is not a value.
+def is_value_record(t: Type) -> bool {
+    t.k == K.tpack && (t as TPack).bk < 0
+}
+
+def inline_value(t: Type) -> bool {
+    is_value_record(t) || view_rank(t) > 0
+}
+
 // A pack converts to a pointer to an identical pack: the same address.
 def pack_to_ptr_ok(got: Type, want: Type) -> bool {
-    if (want.k == K.tptr) {
+    if (want.k == K.tptr && !is_value_record(got)) {
         let wp = want as TPtr;
         teq(unfold(wp.to), got)
     } else { false }
@@ -3851,7 +3929,7 @@ def pack_to_ptr_ok(got: Type, want: Type) -> bool {
 
 // ... and a pointer to an identical pack converts back to the pack.
 def ptr_to_pack_ok(got: Type, want: Type) -> bool {
-    if (got.k == K.tptr) {
+    if (got.k == K.tptr && !is_value_record(want)) {
         let gp = got as TPtr;
         teq(unfold(gp.to), want)
     } else { false }
@@ -3878,6 +3956,16 @@ def pack_field_size(t: Type) -> long {
     else { pack_scalar_size(u) }
 };
 
+// Scalars are naturally aligned. Every value (including a nested one)
+// starts on a word boundary and occupies a whole number of words.
+def aligned_at(n: long, alignment: long) -> long {
+    (n + alignment - 1) & -alignment
+}
+
+def value_align(t: Type) -> long {
+    is_value_record(t) ? 8 : pack_scalar_size(t)
+}
+
 // Bytes of a packed record or bitmap; -1 when a field cannot live in one.
 def pack_size(t: Type) -> long {
     let pk = t as TPack;
@@ -3886,10 +3974,16 @@ def pack_size(t: Type) -> long {
         let n = 0;
         let ok = true;
         for i in 0..len(fs) {
-            let s = pack_field_size(fs[i].typ);
+            let ft = fs[i].typ;
+            if pk.bk < 0 {
+                let alignment = value_align(ft);
+                if ft.k == K.tref || alignment < 1 { return -1 }
+                n = aligned_at(n, alignment);
+            }
+            let s = pack_field_size(ft);
             if (s < 0) { ok = false; } else { n = n + s; };
         };
-        if (ok) { n } else { -1 }
+        if !ok { -1 } else if pk.bk < 0 { aligned_at(n, 8) } else { n }
     }
 };
 
@@ -3903,6 +3997,7 @@ def pack_offset(t: Type, key: str) -> long {
     for i in 0..len(fs) {
         let f = fs[i];
         let fname: str = f.name;
+        if pk.bk < 0 { at = aligned_at(at, value_align(f.typ)); }
         if (found < 0 && fname == key && key != "_") { found = at; };
         if (pk.bk > 0) { let bi = f.typ as TInt; at = at + bi.w; }
         else { at = at + pack_field_size(f.typ); };
@@ -3938,8 +4033,29 @@ def pack_value_type(t: Type, ft: Type) -> Type {
     }
 };
 
+// Check the graph before asking for offsets. In particular do not unfold
+// a back edge and then try to compute the size of the same record again.
+def value_bad(t: Type, path: str) -> str {
+    let fields = (t as TPack).fields;
+    if !len(fields) { return "value records require at least one field" }
+    for f in fields {
+        let key = path + f.name;
+        if f.name == "_" { return "value records do not support explicit padding" }
+        if f.typ.k == K.tref { return "recursive value layout at field '" + key + "'" }
+        if is_value_record(f.typ) {
+            let bad = value_bad(f.typ, key + ".");
+            if bad != "" { return bad }
+        } else if f.typ.k == K.tptr || pack_scalar_size(f.typ) <= 0 {
+            return "value field '" + key + "' cannot contain " + tstr(f.typ) + " (use a scalar or another value record)"
+        }
+    }
+    if pack_size(t) > 1024 { return "value record exceeds 1024 bytes" }
+    ""
+}
+
 // "" when every field fits in a packed record, else why not.
 def pack_bad(t: Type) -> str {
+    if is_value_record(t) { return value_bad(t, "") }
     let pk = t as TPack;
     let out = "";
     if (pk.bk == 0) {
@@ -3983,13 +4099,18 @@ def dotassign_pack(st: TcSt, pk: Type, assign: DotAssign) -> TcRes {
         tc_res(t_unk(), st)
     } else {
         let vt = pack_value_type(pk, ft);
-        if (vt.k == K.tpack || unfold(ft).k == K.tarrfix) {
+        if ((vt.k == K.tpack && !is_value_record(vt)) || unfold(ft).k == K.tarrfix) {
             st = fail(st, "cannot assign the whole of field '" + assign.key + "' (" + tstr(ft) + "): write its parts", assign.line, assign.col);
             tc_res(t_unk(), st)
         } else {
             let v = typeof_want(st, assign.v, vt);
             st = v.st;
             st = expect_value(st, v.typ, vt, assign.v, "packed field '" + assign.key + "'", assign.line, assign.col);
+            if is_value_record(pk) && assign.obj.k != K.id {
+                let place: Dot = { eid: facts.fresh_eid(st.cu), k: K.dot, obj: assign.obj, key: assign.key,
+                    line: assign.line, col: assign.col, nline: assign.nline, ncol: assign.ncol };
+                return lower_value_store(st, assign, place, vt, assign.v, "", false)
+            }
             tc_res(vt, st)
         }
     }
@@ -3999,6 +4120,7 @@ def dotassign_pack(st: TcSt, pk: Type, assign: DotAssign) -> TcRes {
 // order, the rest zero; a nested pack or bitmap is a literal in turn.
 def typeof_packlit(st: TcSt, node: Node, target: Type) -> TcRes {
     let lit = node as RecLit;
+    if is_value_record(target) { st.cu.inline_results[node.eid] = true }
     let bad = pack_bad(target);
     if (bad != "") {
         st = fail(st, "packed record: " + bad, lit.line, lit.col);
@@ -4019,7 +4141,7 @@ def typeof_packlit(st: TcSt, node: Node, target: Type) -> TcRes {
         } else if (bad == "") {
             seen += key;
             let vt = pack_value_type(target, ft);
-            if (vt.k == K.tpack) {
+            if (vt.k == K.tpack && !is_value_record(vt)) {
                 if (val.k == K.rec) {
                     let r = typeof_packlit(st, val, vt);
                     st = r.st;
@@ -4035,6 +4157,13 @@ def typeof_packlit(st: TcSt, node: Node, target: Type) -> TcRes {
             };
         };
     };
+    if is_value_record(target) {
+        for f in (target as TPack).fields {
+            if !(f.name in seen) {
+                st = fail(st, "missing value field '" + f.name + "'", lit.line, lit.col);
+            }
+        }
+    }
     tc_res(target, st)
 };
 
@@ -4228,6 +4357,9 @@ def map_key_is_str(t: Type) -> bool {
 };
 
 def typeof_prop(st: TcSt, t: Type, key: str, line: long, col: long) -> TcRes {
+    if key == "ptr" && type_is_array(t) && is_value_record(arr_elem_of(t)) {
+        return tc_res(t_unk(), fail(st, "cannot take the address of a value record", line, col))
+    }
     if key == "ptr" && type_is_array(t) && view_rank(arr_elem_of(t)) > 0 {
         return tc_res(t_unk(), fail(st, "cannot take the address of an inline view", line, col))
     }
@@ -4726,6 +4858,7 @@ def type_kind(u: Type) -> str {
     if (u.k == K.tfunc) { return "function"; }
     if (u.k == K.tmmio) { return "mmio"; }
     if (u.k == K.tptr) { return "pointer"; }
+    if is_value_record(u) { return "value" }
     if (u.k == K.tpack) { return "packed"; }
     tstr_shape(u)
 };
@@ -4845,7 +4978,10 @@ def overload_value(st: TcSt, node: Node, want: Type, names: [str]) -> TcRes {
     if ((parser.promise_expand(chosen_ft.eff) & required) != required) {
         facts.checked_add_promise(st.cu, found, required, id.line, id.col);
     };
-    if tc_index { tci_note(node, want) }
+    if tc_index {
+        tci_note(node, want)
+        note_method_alias(id, found)
+    }
     facts.checked_set_type(st.cu, node, want)
     let chosen: Node = { ...id, v: found };
     lower_site(st, node, chosen);
@@ -4901,6 +5037,23 @@ def overload_call(st: TcSt, call: Call, original: Node, names: [str]) -> TcRes {
     overload_select(st, call, original, names, actual)
 }
 
+// These calls bind *after* the renamed tree was numbered. A default still
+// belongs to the declaration (possibly numbered by the JSON prepass), not
+// this call: reusing its id can point a child at its parent's lowering.
+// Explicit arguments retain their ids and evaluation order.
+def bind_checked_call(st: TcSt, call: Call, name: str) -> Node {
+    let supplied = len(call.args);
+    let bound = argbind.bind_call(call, name);
+    if bound.k != K.call { return bound }
+    let c = bound as Call;
+    for i in supplied..len(c.args) {
+        let slot = len(c.order) ? c.order[i] : i;
+        let d = c.args[slot];
+        if d.k != K.err { c.args[slot] = default_node(st, d, d) }
+    }
+    bound
+}
+
 def overload_select(st: TcSt, call: Call, original: Node, names: [str], actual: [Type]) -> TcRes {
     let id = call.callee as Leaf;
     let best = -1;
@@ -4928,13 +5081,16 @@ def overload_select(st: TcSt, call: Call, original: Node, names: [str], actual: 
     }
     let target: Node = { ...id, v: chosen };
     let selected: Call = { ...call, callee: target, args: call.args[:] };
-    let bound = argbind.bind_call(selected, chosen);
+    let bound = bind_checked_call(st, selected, chosen);
     if bound.k == K.err { return typeof_expr(st, bound) }
     lower_site(st, original, bound);
     let final_call = bound as Call;
     facts.checked_set_type(st.cu, final_call.callee, ft);
     let func = ft as TFunc;
     if tc_index { tci_arguments(final_call, func.args) }
+    if parser.method_key(chosen) != "" && original.k == K.call && (original as Call).callee.k == K.dot {
+        note_method(st, original, (original as Call).callee as Dot, chosen);
+    } else if tc_index { note_method_alias(id, chosen) }
     for i in 0..len(func.args) {
         let arg = final_call.args[i];
         let want = func.args[i];
@@ -5548,6 +5704,113 @@ def typeof_work(st: TcSt, node: Call, dot: Dot) -> TcRes {
     tc_res(result, st)
 }
 
+// The pair is checked once all named functions are available. Its result is
+// ordinary data; there is no shader parser or source compiler at run time.
+def raster_type() -> Type {
+    let text: Type = { k: K.tstr };
+    let word: Type = { k: K.tlong };
+    { k: K.trec, fields: [
+        { name: "vertex", typ: text, opt: false }, { name: "fragment", typ: text, opt: false },
+        { name: "layout", typ: { k: K.tarr, of: word }, opt: false },
+        { name: "vectors", typ: word, opt: false }, { name: "samplers", typ: word, opt: false }
+    ] }
+}
+
+def typeof_raster(st: TcSt, node: Call, mode: str) -> TcRes {
+    let pair = mode == "gpu_raster";
+    let result = pair ? raster_type() : type_node({ k: K.tstr });
+    let count = pair ? 2 : 1;
+    let compact = !pair && len(node.args) == 2;
+    if compact {
+        let opt = node.args[1];
+        if opt.k != K.str || (opt as Leaf).v != "compact" {
+            return tc_res(result, fail(st, mode + " expects the literal \"compact\" as its second argument", opt.line, opt.col))
+        }
+        st = typeof_expr(st, opt).st;
+    }
+    if (!compact && len(node.args) != count) || node.args[0].k != K.id || (pair && node.args[1].k != K.id) {
+        let what = pair ? "two named stage functions (vertex, fragment)" : "a named shader function";
+        return tc_res(result, fail(st, mode + " expects " + what, node.line, node.col))
+    }
+    for i in 0..count {
+        let a = node.args[i];
+        let r = typeof_expr(st, a);
+        st = r.st;
+        if r.typ.k != K.tfunc && r.typ.k != K.tunk {
+            return tc_res(result, fail(st, mode + " expects a function, got " + tstr(r.typ), a.line, a.col))
+        }
+    }
+    st.rasters += { statement: st.statement, eid: node.eid, line: node.line, col: node.col, mode, compact,
+        vertex: pair ? (node.args[0] as Leaf).v : "", fragment: (node.args[pair ? 1 : 0] as Leaf).v };
+    tc_res(result, st)
+}
+
+def raster_literal(st: TcSt, site: RasterSite, p: raster.Program) -> Node {
+    let at: Node = { eid: site.eid, k: K.void, line: site.line, col: site.col };
+    let word: Type = { k: K.tlong };
+    let text: Type = { k: K.tstr };
+    let dims: [Node] = [];
+    for width in p.layout { dims += cond_leaf(st, at, K.num, width as str, word) }
+    let layout = typed(st, { eid: facts.fresh_eid(st.cu), k: K.array, elems: dims,
+        line: site.line, col: site.col }, type_node({ k: K.tarr, of: word }));
+    let vals: [Node] = [cond_leaf(st, at, K.str, p.vertex, text), cond_leaf(st, at, K.str, p.fragment, text),
+        layout, cond_leaf(st, at, K.num, p.vectors as str, word), cond_leaf(st, at, K.num, p.samplers as str, word)];
+    typed(st, { eid: site.eid, k: K.rec, keys: ["vertex", "fragment", "layout", "vectors", "samplers"],
+        vals, line: site.line, col: site.col }, raster_type())
+}
+
+def check_rasters(st: TcSt, ast: Block) -> TcSt {
+    let names: {str => Func} = {};
+    for s in ast.stmts {
+        if s.k == K.decl && (s as Decl).v.k == K.func { names[(s as Decl).name] = (s as Decl).v as Func }
+    }
+    let owners: {long => bool} = {};
+    for site in st.rasters {
+        if site.eid in st.lower { continue }
+        if site.mode != "gpu_raster" {
+            if !(site.fragment in names) {
+                st = fail(st, site.mode + " requires a top-level function in this compilation unit", site.line, site.col);
+                continue
+            }
+            match raster.compile_scene(st.cu, names, site.fragment, site.mode, site.compact) {
+                { error: e } => { st = fail(st, e.message, e.line, e.col) },
+                { value: source } => {
+                    st.lower[site.eid] = typed(st, { eid: site.eid, k: K.str, v: source,
+                        line: site.line, col: site.col }, type_node({ k: K.tstr }));
+                    owners[site.statement] = true
+                }
+            }
+            continue
+        }
+        if !(site.vertex in names) || !(site.fragment in names) {
+            st = fail(st, "gpu_raster requires two top-level functions in this compilation unit", site.line, site.col);
+            continue
+        }
+        let v = names[site.vertex]!;
+        let f = names[site.fragment]!;
+        facts.pin_body(st.cu, v);
+        facts.pin_body(st.cu, f);
+        match raster.compile_raster(st.cu, v, f) {
+            { error: e } => { st = fail(st, e.message, e.line, e.col) },
+            { value: p } => {
+                st.lower[site.eid] = raster_literal(st, site, p);
+                owners[site.statement] = true
+            }
+        }
+    }
+    // A large unit parks inactive function bodies. Re-open only the
+    // statements containing a pipeline, leaving the others on tape.
+    for i, s in ast.stmts {
+        if !(s.eid in owners) { continue }
+        facts.open_stmt(st.cu, s);
+        let n = lower_expr(st, s);
+        ast.stmts[i] = n;
+        if n.k == K.decl && (n as Decl).v.k == K.func { facts.save_body(st.cu, (n as Decl).v as Func) }
+    }
+    st.lower = {};
+    st
+}
+
 def typeof_program(st: TcSt, node: Call, mode: str) -> TcRes {
     let args = node.args;
     let dispatch = mode == "gpu_kernel";
@@ -5577,6 +5840,7 @@ def typeof_program(st: TcSt, node: Call, mode: str) -> TcRes {
     // A named function is looked up in the lowered module. Keep the
     // same lowered body for an inline kernel (notably shared sizes).
     let arg = args[0].k == K.func ? lower_expr(st, args[0]) : args[0];
+    if arg.k == K.id && len(st.cu.store.cold) { arg = { ...(arg as Leaf) } }
     st.kernels += { arg, mode, name, size };
     let raw = typed(st, { ...node, eid: facts.fresh_eid(st.cu) }, type_node({ k: K.tstr }));
     let group = cond_leaf(st, node, K.id, name, hostkern.group_type());
@@ -5620,6 +5884,7 @@ def check_host_kernels(st: TcSt, ast: Block) -> TcSt {
             continue
         }
         let f = source as Func;
+        facts.pin_body(st.cu, f);
         let ret = f.ret.k == K.tnone ? facts.checked_ret(st.cu, f) : f.ret;
         if site.mode == "gpu_kernel" {
             if ret.k != K.tvoid {
@@ -5717,9 +5982,11 @@ def lower_expr(st: TcSt, n: Node) -> Node {
     node_map_children(n, child => lower_expr(st, child))
 }
 
-type ReceiverMethod = { identity: str, key: str, name: str, module: str, line: long, own: bool };
+type ReceiverMethod = { identity: str, key: str, name: str, module: str, line: long, own: bool, args: [Type], alternatives: [str] };
 type ReceiverCtor = { identity: str, name: str, module: str, line: long };
 let tc_methods: [ReceiverMethod] = [];
+type ComputedProperty = { identity: str, key: str, module: str, line: long, typ: Type, getter: str, setter: str };
+let tc_properties: {str => [ComputedProperty]} = {};
 let tc_ctors: [ReceiverCtor] = [];
 let method_sites: { long => str } = {};
 
@@ -5740,6 +6007,50 @@ def register_ctor(name: str, ft: Type, line: long, col: long, errors: [Diag]) ->
     tc_ctors += { identity: identity, name: name, module: module, line: line };
 };
 
+// Keep property lookup separate from methods. In particular neither
+// accessor creates a free function or an overload with the property name.
+def property_of(t: Type, key: str, line: long) -> ComputedProperty? {
+    if !len(tc_properties) || !(key in tc_properties) { return none }
+    let id = type_identity(t);
+    if id.starts_with("~") { id = id[1:] }
+    for p in tc_properties[key]! {
+        if p.identity == id && !(p.line > 0 && mvis.private_member(mvis.import_file(p.line), key, line) != "") {
+            return some(p)
+        }
+    }
+    none
+}
+
+def register_property(m: ReceiverMethod, f: TFunc, access: str, col: long, errors: [Diag]) -> void {
+    let key = m.key;
+    let get = access == "get";
+    let why = "";
+    if m.line > 0 && !m.own { why = "must be declared with its receiver type" }
+    else if unfold(f.args[0]).k != K.trec && !is_value_record(f.args[0]) { why = "requires a record receiver" }
+    else if !get && is_value_record(f.args[0]) { why = "cannot write through a copied value receiver" }
+    else if receiver_reserved(f.args[0], key) { why = "conflicts with an existing field" }
+    else if get && (len(f.args) != 1 || f.ret.k in [K.tvoid, K.tnone, K.tinfer, K.tpend]) { why = "getter needs () and an explicit value result" }
+    else if !get && (len(f.args) != 2 || f.ret.k != K.tvoid) { why = "setter needs one argument and -> void" }
+    if why != "" {
+        errors += err_at("property '" + key + "' " + why, m.line, col);
+        return
+    }
+    let t = get ? f.ret : f.args[1];
+    if !(key in tc_properties) { tc_properties[key] = [] }
+    let group = tc_properties[key]!;
+    for p in group {
+        if p.identity != m.identity { continue }
+        if (get && p.getter != "") || (!get && p.setter != "") {
+            errors += err_at("duplicate " + access + " accessor for '" + key + "'", m.line, col);
+        } else if !teq(p.typ, t) {
+            errors += err_at("getter and setter types differ for '" + key + "': " + tstr(p.typ) + " and " + tstr(t), m.line, col);
+        } else if get { p.getter = m.name } else { p.setter = m.name }
+        return
+    }
+    group += { identity: m.identity, key, module: m.module, line: m.line, typ: t,
+        getter: get ? m.name : "", setter: get ? "" : m.name };
+}
+
 def register_method(name: str, ft: Type, line: long, col: long, errors: [Diag]) -> void {
     let key = parser.method_key(name);
     if (key == "") { return; };
@@ -5755,14 +6066,31 @@ def register_method(name: str, ft: Type, line: long, col: long, errors: [Diag]) 
     let module = mvis.import_module(line);
     if (line == 0) { module = name[:index_of(name, ".")]; };
     let own = type_owned(receiver, module, line);
+    let access = parser.accessor_kind(name);
+    if access == "" && property_of(receiver, key, line) != none {
+        errors += err_at("method '" + key + "' conflicts with an existing property", line, col);
+        return
+    }
+    // Overloads belong to a single declaration scope. Extensions from
+    // different modules must still be ambiguous, regardless of arity.
+    let alternatives: [str] = [];
     foreach (prev in tc_methods) {
         if (prev.identity == identity && prev.key == key && prev.module == module &&
             (module != "" || mvis.import_file(prev.line) == mvis.import_file(line))) {
-            errors += err_at("duplicate method '" + key + "' on " + identity, line, col);
-            return;
+            let same = len(f.args) == len(prev.args);
+            for i in 1..len(f.args) {
+                if !same || !teq(prev.args[i], f.args[i]) { same = false; break }
+            }
+            if same || access != "" {
+                errors += err_at("duplicate method '" + key + "' on " + identity, line, col);
+                return;
+            }
+            alternatives = prev.alternatives;
         };
     };
-    tc_methods += { identity: identity, key: key, name: name, module: module, line: line, own: own };
+    let method: ReceiverMethod = { identity, key, name, module, line, own, args: f.args, alternatives };
+    if access == "" { alternatives += name; tc_methods += method }
+    else { register_property(method, f, access, col, errors) }
 };
 
 // ── operators on declared types ─────────────────────────────────────────
@@ -5776,7 +6104,7 @@ def operand_name(t: Type) -> str {
     let u = unfold(t);
     let name = type_identity(u);
     if name.starts_with("~") { name = name[1:] }
-    u.k == K.trec || u.k == K.tunion || name.starts_with("!") ? name : ""
+    u.k == K.trec || u.k == K.tunion || is_value_record(u) || name.starts_with("!") ? name : ""
 }
 
 // A declared type by its name.
@@ -5898,6 +6226,146 @@ def typeof_operator(st: TcSt, node: Node, op: str, operands: [Node], types: [Typ
     some(tc_res(out, st))
 }
 
+def property_at(st: TcSt, n: Node) -> ComputedProperty? {
+    if n.k != K.dot || !len(tc_properties) { return none }
+    let d = n as Dot;
+    property_of(facts.checked_type(st.cu, d.obj), d.key, d.line)
+}
+
+// Accessor signatures are fixed at registration. Emit ordinary direct calls,
+// keeping the source member site available for navigation and diagnostics.
+def property_call(st: TcSt, d: Dot, p: ComputedProperty, obj: Node, values: [Node]) -> Node {
+    let name = len(values) == 0 ? p.getter : p.setter;
+    mvis.import_use(d.line, p.module, p.key, p.line);
+    st.cu.method_target[d.eid] = name;
+    if tc_index { method_sites[d.nline * 65536 + d.ncol] = name }
+    let callee = cond_leaf(st, d, K.id, name, lookup(st.bindings, name).typ);
+    let args: [Node] = [obj];
+    args += values;
+    typed(st, { eid: facts.fresh_eid(st.cu), k: K.call, callee, args, names: [], order: [], line: d.line, col: d.col },
+        len(values) == 0 ? p.typ : type_node({ k: K.tvoid }))
+}
+
+def property_assign(st: TcSt, a: DotAssign, p: ComputedProperty) -> TcRes {
+    let d: Dot = { eid: a.eid, k: K.dot, obj: a.obj, key: a.key, line: a.line, col: a.col, nline: a.nline, ncol: a.ncol };
+    lower_property_store(st, a, d, p, a.v, "", false)
+}
+
+// Keep evaluation order even for a receiver with side effects: receiver,
+// optional old value, RHS, setter. Return the value, not the setter result.
+def lower_property_store(st: TcSt, original: Node, d: Dot, p: ComputedProperty, rhs: Node, op: str, post: bool) -> TcRes {
+    if p.setter == "" {
+        return tc_res(t_unk(), fail(st, "property '" + d.key + "' is read-only", d.line, d.col))
+    }
+    if op != "" && p.getter == "" {
+        return tc_res(t_unk(), fail(st, "property '" + d.key + "' is write-only", d.line, d.col))
+    }
+    let rt = facts.checked_type(st.cu, d.obj);
+    let name = "$prop" + facts.fresh_eid(st.cu) as str;
+    let stmts = [let_of(st, name, d.obj, rt)];
+    let obj = cond_leaf(st, d, K.id, name, rt);
+    let val = rhs;
+    if op != "" {
+        stmts += let_of(st, name + "old", property_call(st, d, p, obj, []), p.typ);
+        let l = cond_leaf(st, d, K.id, name + "old", p.typ);
+        val = { eid: facts.fresh_eid(st.cu), k: K.bin, op, l, r: rhs, line: d.line, col: d.col };
+    }
+    let v = typeof_want(st, val, p.typ);
+    st = expect_value(v.st, v.typ, p.typ, val, "property '" + p.key + "'", d.line, d.col);
+    let decl = let_of(st, name + "v", val, p.typ) as Decl;
+    decl.typ = p.typ;
+    stmts += decl;
+    let value = cond_leaf(st, d, K.id, name + "v", p.typ);
+    stmts += property_call(st, d, p, obj, [value]);
+    stmts += post ? cond_leaf(st, d, K.id, name + "old", p.typ) : value;
+    lower_site(st, original, typed_block(st, stmts, p.typ));
+    tc_res(p.typ, st)
+}
+
+def value_member(st: TcSt, n: Node) -> bool {
+    n.k == K.dot && is_value_record(facts.checked_type(st.cu, (n as Dot).obj))
+}
+
+// An array read is a copy, not a borrow into a potentially moving buffer.
+// Keep the array and index, not an interior pointer, across the RHS. For
+// ordinary records just capture the reference. The remaining path consists
+// entirely of inline fields, so it is safe to reuse for the read and store.
+def lower_value_store(st: TcSt, original: Node, field: Dot, t: Type, rhs: Node, op: str, post: bool) -> TcRes {
+    let path: [Dot] = [];
+    let base = field.obj;
+    while value_member(st, base) && property_at(st, base) == none {
+        let d = base as Dot;
+        path += d;
+        base = d.obj;
+    }
+    let stmts: [Node] = [];
+    let name = "$place" + facts.fresh_eid(st.cu) as str;
+    let obj = base;
+    let writeback: Node = { eid: 0, k: K.void, line: field.line, col: field.col };
+    let bt = facts.checked_type(st.cu, base);
+    if base.k == K.index {
+        let ix = base as Index;
+        // Only an array or view subscript can have a value-record type.
+        // A map read is optional; unwrapping it produces a temporary.
+        let at = facts.checked_type(st.cu, ix.arr);
+        if is_readonly(at) {
+            return tc_res(t_unk(), fail(st, "cannot modify through readonly view", field.line, field.col))
+        }
+        let it = facts.checked_type(st.cu, ix.idx);
+        stmts += let_of(st, name + "a", ix.arr, at);
+        stmts += let_of(st, name + "i", ix.idx, it);
+        let arr = cond_leaf(st, field, K.id, name + "a", at);
+        let idx = cond_leaf(st, field, K.id, name + "i", it);
+        let read = typed(st, { ...ix, eid: facts.fresh_eid(st.cu), arr, idx }, bt);
+        stmts += let_of(st, name, read, bt);
+        obj = cond_leaf(st, field, K.id, name, bt);
+        writeback = typed(st, { eid: facts.fresh_eid(st.cu), k: K.idxassign, arr, idx, v: obj,
+            line: field.line, col: field.col }, bt);
+    } else if base.k == K.dot {
+        let d = base as Dot;
+        let rt = facts.checked_type(st.cu, d.obj);
+        if let some(p) = property_of(rt, d.key, d.line) {
+            if p.setter == "" {
+                return tc_res(t_unk(), fail(st, "property '" + d.key + "' is read-only", d.line, d.col))
+            }
+            stmts += let_of(st, name + "recv", d.obj, rt);
+            let recv = cond_leaf(st, d, K.id, name + "recv", rt);
+            stmts += let_of(st, name, property_call(st, d, p, recv, []), bt);
+            obj = cond_leaf(st, field, K.id, name, bt);
+            writeback = property_call(st, d, p, recv, [obj]);
+        } else {
+            if op == "" { return tc_res(t, st) }
+            stmts += let_of(st, name, d.obj, rt);
+            obj = typed(st, { ...d, eid: facts.fresh_eid(st.cu), obj: cond_leaf(st, d, K.id, name, rt) }, bt);
+        }
+    } else if base.k != K.id {
+        return tc_res(t_unk(), fail(st, "cannot modify a temporary value record", field.line, field.col))
+    } else if op == "" { return tc_res(t, st) }
+    for i in 0..len(path) {
+        let d = path[len(path) - 1 - i];
+        obj = typed(st, { ...d, eid: facts.fresh_eid(st.cu), obj }, facts.checked_type(st.cu, d));
+    }
+    let val = rhs;
+    if op != "" {
+        let left = typed(st, { ...field, eid: facts.fresh_eid(st.cu), obj }, t);
+        if post {
+            stmts += let_of(st, name + "old", left, t);
+            left = cond_leaf(st, field, K.id, name + "old", t);
+        }
+        val = { eid: facts.fresh_eid(st.cu), k: K.bin, op, l: left, r: rhs, line: field.line, col: field.col };
+        let sum = typeof_expr(st, val);
+        st = expect_value(sum.st, sum.typ, t, val, "update of '" + field.key + "'", field.line, field.col);
+    }
+    let store = typed(st, { eid: facts.fresh_eid(st.cu), k: K.dotassign, obj, key: field.key, v: val,
+        line: field.line, col: field.col, nline: field.nline, ncol: field.ncol }, t);
+    stmts += store;
+    if writeback.k != K.void { stmts += writeback }
+    if post { stmts += cond_leaf(st, field, K.id, name + "old", t) }
+    else if writeback.k != K.void { stmts += typed(st, { ...field, eid: facts.fresh_eid(st.cu), obj }, t) }
+    lower_site(st, original, typed_block(st, stmts, t));
+    tc_res(t, st)
+}
+
 // `a += b` on a declared type is `a = a + b`, with what `a` is a part of read
 // once.
 def typeof_operator_assign(st: TcSt, assign: OpAssign, t: Type, v: Type) -> TcRes? {
@@ -5933,6 +6401,7 @@ def typeof_operator_assign(st: TcSt, assign: OpAssign, t: Type, v: Type) -> TcRe
 // A field wins even when it is not callable. For builtins, preserve both
 // the existing implementation and its diagnostics on a wrong argument list.
 def receiver_reserved(t: Type, key: str) -> bool {
+    t = unfold(t);
     if (t.k == K.trec) { return trec_field_type(t, key).k != K.tnone; };
     if (t.k == K.tunion) { return members(t).all((m) => trec_field_type(m, key).k != K.tnone); };
     if (t.k == K.tstr) { return key == "length" || str_method(key).fn != ""; };
@@ -5958,7 +6427,7 @@ def method_index(t: Type, key: str, line: long) -> long {
             if (identity.starts_with("~")) { identity = identity[1:]; };
             if (identity == "" || receiver_reserved(t, key)) { return -1; };
         };
-        if (m.identity != identity) { continue; };
+        if (m.identity != identity || m.name != m.alternatives[0]) { continue; };
         if (m.line > 0 && mvis.private_member(mvis.import_file(m.line), key, line) != "") {
             if (found == -1) { found = -3; };
             continue;
@@ -5988,14 +6457,33 @@ def method_choices(t: Type, line: long) -> [Field] {
             if (ft.k == K.tfunc) { out += { name: m.key, opt: false, typ: method_signature(ft) }; };
         };
     };
+    for key in keys(tc_properties) {
+        if let some(p) = property_of(t, key, line) { out += { name: key, opt: false, typ: p.typ } }
+    }
     out
 };
+
+// Free-function spellings keep the full signature (including receiver).
+// Remember which declaration won even when used as a callback.
+def note_method_alias(id: Leaf, name: str) -> void {
+    if parser.method_key(name) != "" { method_sites[id.line * 65536 + id.col] = name }
+}
 
 def method_at(line: long, col: long) -> str {
     let site = line * 65536 + col;
     let hit = method_sites[site];
     if (hit != none) { hit! } else { "" }
 };
+
+def note_method(st: TcSt, original: Node, dot: Dot, name: str) -> void {
+    st.cu.method_target[original.eid] = name;
+    if tc_index {
+        let site = dot.nline * 65536 + dot.ncol;
+        method_sites[site] = name;
+        let ft = lookup(st.bindings, name).typ;
+        if ft.k == K.tfunc { tci_note_key(site, method_signature(ft)) }
+    }
+}
 
 def typeof_receiver(st: TcSt, node: Call, original: Node, dot: Dot, method: ReceiverMethod) -> TcRes {
     mvis.import_use(node.line, method.module, method.key, method.line);
@@ -6005,16 +6493,13 @@ def typeof_receiver(st: TcSt, node: Call, original: Node, dot: Dot, method: Rece
     if (len(node.names) > 0) { names += ""; names += node.names; };
     let callee: Node = { eid: facts.fresh_eid(st.cu), k: K.id, v: method.name, line: dot.nline, col: dot.ncol };
     let call: Call = { ...node, callee: callee, args: args, names: names };
-    let bound = argbind.bind_call(call, method.name);
+    if len(method.alternatives) > 1 {
+        return overload_call(st, call, original, method.alternatives)
+    }
+    let bound = bind_checked_call(st, call, method.name);
     if (bound.k == K.err) { return typeof_expr(st, bound); };
     lower_site(st, original, bound);
-    st.cu.method_target[original.eid] = method.name;
-    if (tc_index) {
-        let site = dot.nline * 65536 + dot.ncol;
-        method_sites[site] = method.name;
-        let ft = lookup(st.bindings, method.name).typ;
-        if (ft.k == K.tfunc) { tci_note_key(site, method_signature(ft)); };
-    };
+    note_method(st, original, dot, method.name);
     typeof_call_go(st, bound as Call, bound, true)
 };
 
@@ -6230,8 +6715,8 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
             if (len(choices) == 1) {
                 let target = choices[0];
                 let cid: Node = { ...id, v: target };
-                let call: Call = { ...node, callee: cid };
-                let bound = argbind.bind_call(call, target);
+                let call: Call = { ...node, callee: cid, args: node.args[:] };
+                let bound = bind_checked_call(st, call, target);
                 if (bound.k == K.err) { return typeof_expr(st, bound); };
                 lower_site(st, original, bound);
                 return typeof_call_go(st, bound as Call, bound, false);
@@ -6241,6 +6726,26 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
         let spec = builtin_spec(name);
         if (st.json.value.k != K.tnone && len(cargs) == 1 && name in ["json.encode", "json.stringify", "json.checked_stringify"]) {
             let arg = typeof_expr(st, cargs[0]);
+            // The primitive codec is just the corresponding constructor.
+            // Keep the checked argument (including any nested lowerings);
+            // structural codecs still require the normal generation pass.
+            if st.json.direct && name == "json.encode" {
+                let k = arg.typ.k;
+                let ctor = k == K.tstr ? "json.str" : k == K.tlong ? "json.num" : k == K.tbool ? "json.boolean" : "";
+                if ctor != "" {
+                    let fn = lookup(arg.st.bindings, ctor);
+                    if fn.typ.k == K.tfunc {
+                        let id = cond_leaf(st, callee, K.id, ctor, fn.typ);
+                        let call: Call = { ...node, callee: id };
+                        lower_site(arg.st, original, call);
+                        return tc_res(st.json.value, arg.st)
+                    }
+                }
+                if json_receiver(st, arg.typ) {
+                    lower_site(arg.st, original, arg.st.lower[cargs[0].eid] ?? cargs[0]);
+                    return arg
+                }
+            }
             if (name == "json.encode" || !json_receiver(st, arg.typ)) { json_site(st, node, arg.typ); };
             if (name == "json.encode") { return tc_res(st.json.value, arg.st); };
             let got = lookup(arg.st.bindings, name);
@@ -6553,7 +7058,7 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
             } else {
                 let r = typeof_expr(st, cargs[0]);
                 st = r.st;
-                if (r.typ.k == K.tptr || r.typ.k == K.tstr || r.typ.k == K.tunk || unfold(r.typ).k == K.tpack) {
+                if (r.typ.k == K.tptr || r.typ.k == K.tstr || r.typ.k == K.tunk || (unfold(r.typ).k == K.tpack && !is_value_record(r.typ))) {
                     tc_res(type_node({ k: K.tlong }), st)
                 } else {
                     st = fail(st, "ptr_addr needs a pointer, got " + tstr(r.typ), node.line, node.col);
@@ -6595,6 +7100,8 @@ def typeof_call_go(st: TcSt, node: Call, original: Node, receiver: bool = false)
             let rx = typeof_expr(st, cargs[0]);
             st = expect_value(rx.st, rx.typ, type_node({ k: K.tf32 }), cargs[0], "sqrtf argument", node.line, node.col);
             tc_res(type_node({ k: K.tf32 }), st)
+        } else if name in ["gpu_raster", "gpu_surface", "gpu_sky", "gpu_cloud"] {
+            return typeof_raster(st, node, name)
         } else if (name in ["gpu_kernel", "gpu_map_kernel", "gpu_filter_kernel", "gpu_reduce_kernel"]) {
             return typeof_program(st, node, name)
         } else if (name == "ptr_from") {
@@ -7134,13 +7641,20 @@ def flow_wrote(n: Node, depth: long) -> void { if n.k == K.id { flow_wrote_name(
 def flow_wrote_name(name: str, depth: long) -> void { flow_writes[name] = max(flow_writes[name] ?? 0, depth) }
 
 def flow_collect(n: Node, depth: long) -> void {
-    let k = n.k;
-    if k == K.func { depth++ }
-    else if k == K.assign { flow_wrote_name((n as Assign).name, depth) }
-    else if k == K.opassign { flow_wrote((n as OpAssign).tgt, depth) }
-    else if k == K.incdec { flow_wrote((n as IncDec).tgt, depth) }
-    else if k == K.addr { flow_wrote((n as Wrap).e, FLOW_ANYTIME) }
-    node_each_child(n, child => flow_collect(child, depth))
+    // Only a function boundary changes depth. Reuse one visitor over the
+    // rest of the subtree instead of capturing depth at every expression.
+    node_walk(n, child => {
+        let k = child.k;
+        if k == K.func {
+            node_each_child(child, inner => flow_collect(inner, depth + 1));
+            return false
+        }
+        if k == K.assign { flow_wrote_name((child as Assign).name, depth) }
+        else if k == K.opassign { flow_wrote((child as OpAssign).tgt, depth) }
+        else if k == K.incdec { flow_wrote((child as IncDec).tgt, depth) }
+        else if k == K.addr { flow_wrote((child as Wrap).e, FLOW_ANYTIME) }
+        true
+    })
 }
 
 def flow_writes_in(n: Node, name: str) -> bool {
@@ -7714,7 +8228,7 @@ def lit_elem_want_go(want: Type, depth: long) -> Type {
     if (et.k != K.tnone) {
         let u = unfold(et);
         let uk: long = u.k;
-        if (uk == K.trec || uk == K.tunion || is_num_kind(u)) { }
+        if (uk == K.trec || uk == K.tunion || is_value_record(u) || is_num_kind(u)) { }
         else if ((uk == K.tarr || uk == K.tarrfix) && depth < 8 && lit_elem_want_go(u, depth + 1).k != K.tnone) { }
         else { et = type_node({ k: K.tnone }); };
     };
@@ -8326,14 +8840,15 @@ def check_unit(ast: Block, ext: [Sym], max_eid: long) -> CheckedResult {
     check_with(ast, ext, max_eid, check_definition)
 }
 
-def check_with(ast: Block, ext: [Sym], max_eid: long, step: CheckStep) -> CheckedResult {
-    let cu = facts.checked_new(max_eid);
-    let json: JsonSites = { value: { k: K.tnone }, sites: [], shapes: [] };
-    let errors = check_tree(ast, ext, cu, json, step);
+def check_with(ast: Block, ext: [Sym], max_eid: long, step: CheckStep, probe?: JsonSites, indexed?: CheckedUnit) -> CheckedResult {
+    let cu = indexed ?? facts.checked_empty();
+    facts.checked_ensure(cu, max_eid);
+    let json: JsonSites = probe ?? { value: { k: K.tnone }, sites: {}, shapes: [], direct: false };
+    let errors = check_tree(ast, ext, cu, json, step, false);
     { errors, checked: cu }
 }
 
-def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: CheckStep) -> [Diag] {
+def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: CheckStep, infer_only: bool) -> [Diag] {
     builtin_decls = [];
     numeric_imports = {};
     if tc_index { tci_reset() }
@@ -8342,6 +8857,7 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: C
     tc_constants = constants;
     tc_esc = [];
     tc_methods = [];
+    tc_properties = {};
     tc_ctors = [];
     tc_operators = [];
     method_sites = {};
@@ -8352,6 +8868,11 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: C
     flow_alias = {};
     flow_ast = ast;
     flow_ready = false;
+    if len(cu.store.cold) {
+        flow_writes = {};
+        for s in ast.stmts { facts.open_stmt(cu, s); flow_collect(s, 1) }
+        flow_ready = true
+    }
     let method_errors: [Diag] = [];
     foreach (x in ext) {
         register_method(x.name, x.typ, 0, 0, method_errors);
@@ -8384,7 +8905,7 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: C
         }
     });
     // pass 2: check everything in order (depth 0 = top level)
-    let st: TcSt = { cu, json, kernels: [], lower: {}, bindings: [], errors: [], ret: type_node({ k: K.tnone }), self: type_node({ k: K.tnone }), fdepth: 0, loops: 0, loop_fd: -1 };
+    let st: TcSt = { cu, json, kernels: [], rasters: [], statement: 0, lower: {}, bindings: [], errors: [], ret: type_node({ k: K.tnone }), self: type_node({ k: K.tnone }), fdepth: 0, loops: 0, loop_fd: -1 };
     // top-level defs are visible at top level
     let print_type: Type = type_node({ k: K.tfunc, args: [type_node({ k: K.tlong })], ret: type_node({ k: K.tvoid }), eff: 0 });
     // The intrinsics and the externs below have no position: the first two are the
@@ -8445,7 +8966,7 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: C
             else { kept += s; };
         };
         // The JSON pre-pass may return this same tree for the real check.
-        if (st.json.value.k != K.tnone) { ast = { ...ast, stmts: kept }; }
+        if infer_only { ast = { ...ast, stmts: kept }; }
         else { ast.stmts = kept; };
     };
     if (len(tc_converters) > 1) { st = converter_conflicts(st); };
@@ -8453,24 +8974,32 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: C
     let candidates: {str => Candidate} = {};
     for i in 0..len(ast.stmts) {
         let stmt = ast.stmts[i];
+        st.statement = stmt.eid;
+        facts.open_stmt(cu, stmt);
         let trial = stmt.k == K.decl && (stmt as Decl).name.contains("$candidate");
         let saved = st.errors;
         if trial { st = st_errors(st, []) }
         if !trial && stmt.k == K.decl && (stmt as Decl).kind == "def" && !len(st.errors) {
             st = step(st, stmt as Decl)
         } else { st = typeof_expr(st, stmt).st }
+        // No later statement can make a structural codec unnecessary.
+        if json.direct && len(json.shapes) { return st.errors }
         st = check_let_pattern(st, ast.stmts, i);
         if (len(st.lower) > 0) {
-            if (st.json.value.k == K.tnone) { ast.stmts[i] = lower_expr(st, stmt); };
+            if !infer_only { ast.stmts[i] = lower_expr(st, stmt); };
             st.lower = {};
         };
+        if stmt.k == K.decl && (stmt as Decl).v.k == K.func {
+            facts.save_body(cu, (ast.stmts[i] as Decl).v as Func)
+        }
         if trial {
             candidates[(stmt as Decl).name] = { decl: ast.stmts[i], errors: st.errors, used: false };
             st = st_errors(st, saved)
         }
     };
-    if len(candidates) > 0 && st.json.value.k == K.tnone {
+    if len(candidates) > 0 && !infer_only {
         for stmt in ast.stmts {
+            facts.open_stmt(cu, stmt);
             if stmt.k != K.decl || !((stmt as Decl).name in candidates) { retain_candidates(stmt, candidates) }
         }
         let kept: [Node] = [];
@@ -8485,16 +9014,27 @@ def check_tree(ast: Block, ext: [Sym], cu: CheckedUnit, json: JsonSites, step: C
         }
         ast.stmts = kept
     }
-    if len(st.kernels) && st.json.value.k == K.tnone && !len(st.errors) {
+    if len(st.rasters) && !infer_only && !len(st.errors) {
+        st = check_rasters(st, ast);
+    }
+    if len(st.kernels) && !infer_only && !len(st.errors) {
         st = check_host_kernels(st, ast);
     }
-    if cu.saw_view_cases && st.json.value.k == K.tnone && !len(st.errors) {
-        check_view_cases(st, ast, {}, 0, false);
+    if cu.saw_view_cases && !infer_only && !len(st.errors) {
+        let names: {str => long} = {};
+        for s in ast.stmts { facts.open_stmt(cu, s); check_view_cases(st, s, names, 0, false) }
     }
     tc_final = st.bindings;
     for b in st.bindings { if b.name != "" { cu.fn_types[b.name] = b.typ } }
     st.errors
 };
+
+def finish_tree() -> void {
+    flow_ast = { eid: 0, k: K.void, line: 0, col: 0 };
+    cond_sources = {};
+    builtin_decls = [];
+    tc_final = []
+}
 
 def bind_at(name: str) -> long {
     let at = -1;
@@ -8536,15 +9076,16 @@ def def_sig(name: str, func: Func) -> Field {
 };
 
 export { note_generic, generic_text, case_list, enum_name, enum_named, of_enum, case_name, case_needs, bare_case, enum_case, case_default, is_unit, is_unit_lit, is_case_lit, builtin_definitions, cond_source, is_num_kind, nominal, fresh_shape, read_view, binary_result, type_numeric_result, numeric_arity, tcompat, ptr_math_kind, bind_type, bind_kind,
+    is_value_record, inline_value,
     pointee_value, int_width, unsigned_word, pack_of, pack_size, pack_offset, pack_ftype, mmio_align, mmio_base_at,
     pack_value_type, pack_scalar_size, pack_field_size, pack_bad, check_program, escaped, in_compares, filter_result,
     os_call_names, tstr, teq, leaf_of, field_pos, field_merge, narrow_type, pat_subject, union_member,
     unfold, members, union_parts, void_ok, is_void_ok, is_readonly, try_parts, view_rank, result_type, pat_members, lit_target, lit_elems_take, field_opt, opt_wraps, t_mutex,
     t_sem, tcanon, tcanon_shared, tsig, str_sorted, rec_names, type_names, member_fields,
     member_field_type, is_prim_type, is_boxable_type, box_field_name, str_method, fmt_spec, fmt_kind,
-    expr_type, type_index_on, type_index_off, check_unit, check_with, typeof_expr, lookup, st_bind, tc_constants, has_free,
-    output_alloc, alloc_conversion, Sym, method_unit_set, note_identity, type_identity, method_at,
-    method_choices, Diag, FmtSpec, JsonSites, StrMethod, TcSt, arr_elem_of, arr_plus_kind,
+    finish_tree, expr_type, type_index_on, type_index_off, check_unit, check_with, typeof_expr, lookup, st_bind, tc_constants, has_free,
+    output_alloc, alloc_conversion, Sym, method_unit_set, note_identity, type_identity, identity_of, DeclaredType, method_at,
+    method_choices, ComputedProperty, property_of, Diag, FmtSpec, JsonSites, StrMethod, TcSt, arr_elem_of, arr_plus_kind,
     converter_exports, disp, err_at, json_infer, sm_mk, t_unk, teq_fields, teq_list, teq_ordered,
     type_node, typeof_block, typeof_call, typeof_conversion, typeof_decl, typeof_matchend, typeof_narrow,
     typeof_rectest, typeof_sliceassign, typeof_special_node, num_is_f32, is_untyped_float_lit, numeric_operands, TcRes };

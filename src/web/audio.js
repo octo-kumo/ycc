@@ -2,9 +2,9 @@
 //
 // The Y side is src/y/arch/web.s: y_os_audio_devs/open/write/close issue the
 // private syscalls 22787-22790 (Appendix C), and core.js hands each one to the
-// Audio object this module installs on the host.  Nothing here imports node:;
-// the browser backend uses AudioContext and the Node backend writes a WAV
-// through the fs object yhost.js passes in.
+// Audio object this module installs on the host.  Nothing here imports a host
+// builtin; the browser backend uses AudioContext and the Bun backend writes a
+// WAV through the fs object yhost.js passes in.
 //
 // A stream is signed 16-bit little-endian, the channels interleaved, at the
 // rate and channel count the program declared (1, 2 or 6).  In the browser the
@@ -13,7 +13,7 @@
 // when addModule fails (a CSP without blob:) a ScriptProcessorNode takes over.
 // The worklet reports the frames it has consumed every 20 ms, and a write
 // blocks its green thread while more than 250 ms is queued, until less than
-// 150 ms is.  Under Node nothing blocks: the samples are appended to a WAV
+// 150 ms is.  Under Bun nothing blocks: the samples are appended to a WAV
 // whose header is patched when the process ends.
 
 export const EIO = -5;
@@ -126,7 +126,7 @@ registerProcessor('y-audio', YAudioProcessor);
 const WORKLET_NAME = 'y-audio';
 
 // ---------------------------------------------------------------------------
-// WAV: the Node sink.  One file, one declared rate/channel count; the header
+// WAV: the Bun sink.  One file, one declared rate/channel count; the header
 // is written once and patched at exit so the RIFF and data lengths are right
 // however the program ended.
 // ---------------------------------------------------------------------------
@@ -707,7 +707,7 @@ export class BrowserSink {
 }
 
 // ---------------------------------------------------------------------------
-// The null sink: no AudioContext (Node without --audio) and no WAV path.
+// The null sink: no AudioContext (Bun without --audio) and no WAV path.
 // ---------------------------------------------------------------------------
 
 export class NullSink {
@@ -846,8 +846,8 @@ export class Audio {
 }
 
 /**
- * Install the audio platform on a host.  opts.wav (Node) names the
- * WAV sink; opts.browser selects the AudioContext sink; opts.fs is the Node fs
+ * Install the audio platform on a host.  opts.wav (Bun) names the
+ * WAV sink; opts.browser selects the AudioContext sink; opts.fs is the Bun fs
  * used by the WAV sink.  With neither, devs answers 0 and open -ENOSYS, which
  * is exactly what snd probes for.
  */

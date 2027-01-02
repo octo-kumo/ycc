@@ -211,3 +211,4 @@ print names while the packed stream stays numeric.
 | 157 | `F_LOCK_XADDL_R_0` | `lock_xaddl` | `REG`, `MEM0` | `wwwwwwl` | rw,rw | fs | 0 |
 | 158 | `F_LOCK_CMPXCHG_R_0` | `lock_cmpxchg` | `REG`, `MEM0` | `wwwwwwl` | r,rw | fs | 1 |
 | 159 | `F_LOCK_CMPXCHGL_R_0` | `lock_cmpxchgl` | `REG`, `MEM0` | `wwwwwwl` | r,rw | fs | 1 |
+| 160 | `F_LEAVE` | `leave` |  | `` |  | fn | 32 |

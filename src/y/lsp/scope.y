@@ -20,6 +20,7 @@ const D_SELF = 7;
 const D_SELECTED = 8;
 const D_METHOD = 9;
 const D_TPARAM = 10;
+const D_PROPERTY = 11;
 
 type IdxDecl = {
     name: str,
@@ -298,9 +299,48 @@ def method_name_span(sps: [Span], src: str, i: long) -> long {
             j++;
         };
     };
-    if (j + 2 >= len(sps) || !is_char(sps[j], src, CH_RP) ||
-        !(sps[j + 1].kind == scan.K_ident || operator_span(sps, src, j + 1)) || !is_char(sps[j + 2], src, CH_LP)) { return -1; };
-    j + 1
+    if j >= len(sps) || !is_char(sps[j], src, CH_RP) { return -1 }
+    let name = scope_next_code(sps, j);
+    if name < len(sps) && sps[name].kind == scan.K_contextual {
+        let word = scan_word(src, sps[name]);
+        if word == "get" || word == "set" { name = scope_next_code(sps, name) }
+    }
+    if name >= len(sps) || !(sps[name].kind == scan.K_ident || operator_span(sps, src, name)) { return -1 }
+    let lp = scope_next_code(sps, name);
+    if lp < len(sps) && is_char(sps[lp], src, CH_LP) { name } else { -1 }
+}
+
+// The scanner keeps ordinary methods called get() and set() as identifiers.
+def scope_accessor(sps: [Span], src: str, name: long) -> str {
+    let prev = scope_prev_code(sps, name);
+    if prev < 0 || sps[prev].kind != scan.K_contextual { return "" }
+    let word = src[sps[prev].off:sps[prev].end];
+    if word == "get" || word == "set" { word } else { "" }
+}
+
+// Direct fields of a named value record. Unlike a binding, a field is
+// visible only through its owner, so never enter it in the lexical index.
+def value_fields(sps: [Span], src: str, name: long) -> [long] {
+    let out: [long] = [];
+    let eq = scope_next_code(sps, name);
+    if eq >= len(sps) || !is_char(sps[eq], src, '=') { return out }
+    let form = scope_next_code(sps, eq);
+    if form >= len(sps) || sps[form].kind != scan.K_contextual || scan_word(src, sps[form]) != "value" { return out }
+    let open = scope_next_code(sps, form);
+    if open >= len(sps) || !is_char(sps[open], src, '{') { return out }
+    let depth = 1;
+    for j in open + 1..len(sps) {
+        let s = sps[j];
+        if is_char(s, src, '{') { depth++ }
+        else if is_char(s, src, '}') {
+            depth--;
+            if !depth { break }
+        } else if depth == 1 && s.kind == scan.K_ident {
+            let colon = scope_next_code(sps, j);
+            if colon < len(sps) && is_char(sps[colon], src, ':') { out += j }
+        }
+    }
+    out
 }
 
 // `def (a: T) + (b: T)` and `def -(a: T)` name an operator (parser.y
@@ -494,7 +534,7 @@ def scope_body_brace(sps: [Span], src: str, i: long, paren_depth: long) -> bool 
     let pw = src[ps.off:ps.end];
     if ps.kind == scan.K_operator && pw in ["->", "|", "*", "="] { return false }
     if ps.kind == scan.K_punct && pw in [":", ",", "["] { return false }
-    if ps.kind == scan.K_contextual && pw in ["packed", "set", "json"] { return false }
+    if ps.kind == scan.K_contextual && pw in ["packed", "value", "set", "json"] { return false }
     if prev >= 1 && sps[prev - 1].kind == scan.K_contextual && src[sps[prev - 1].off:sps[prev - 1].end] == "bits" { return false }
     true
 }
@@ -665,13 +705,14 @@ def index_spans(src: str, path: str, sps: [Span]) -> FileIdx {
                     continue
                 }
                 let mi = method_name_span(sps, src, i);
-                let dd = if (mi >= 0) { decl_after(sps, src, mi - 1, path, D_METHOD, depth, opens, d) }
+                let kind = mi >= 0 && scope_accessor(sps, src, mi) != "" ? D_PROPERTY : D_METHOD;
+                let dd = if (mi >= 0) { decl_after(sps, src, mi - 1, path, kind, depth, opens, d) }
                     else { decl_after(sps, src, i, path, D_DEF, depth, opens, d) };
                 if (is_some(dd)) {
                     let one = dd !;
                     one.doc = doc_above(src, s.line - 1, d);
-                    if mi >= 0 && one.detail.starts_with("(") {
-                        let receiver = src[sps[i + 2].off:sps[mi - 1].off];
+                    if mi >= 0 && kind == D_METHOD && one.detail.starts_with("(") {
+                        let receiver = src[sps[i + 2].off:sps[scope_prev_code(sps, mi)].off];
                         let separator = one.detail.starts_with("()") ? "" : ", ";
                         one.detail = "(" + receiver + separator + one.detail[1:]
                     }
@@ -940,7 +981,7 @@ def decl_after(sps: [Span], src: str, i: long, path: str, kind: long, depth: lon
         let scope = -1;
         if (len(opens) > 0) { scope = opens[len(opens) - 1]; }
         let det = "";
-        if (kind == D_DEF || kind == D_METHOD) { det = header_text(sps, src, ni); }
+        if (kind == D_DEF || kind == D_METHOD || kind == D_PROPERTY) { det = header_text(sps, src, ni); }
         else if (kind == D_LET || kind == D_CONST) { det = annotation_text(sps, src, ni); }
         let one: IdxDecl = {
             name: nm, kind: kind, file: path,
@@ -1094,6 +1135,9 @@ def def_params_at(sps: [Span], src: str, k: long) -> bool {
     // the def's name
     if (j >= 0 && (sps[j].kind == scan.K_ident || operator_span(sps, src, j))) {
         j = scope_prev_code(sps, j);
+        if j >= 0 && sps[j].kind == scan.K_contextual && src[sps[j].off:sps[j].end] in ["get", "set"] {
+            j = scope_prev_code(sps, j)
+        }
         if (j >= 0 && is_char(sps[j], src, CH_RP)) {
             let pd = 1;
             let p = j - 1;
@@ -1145,8 +1189,9 @@ def in_params(sps: [Span], src: str, i: long) -> bool {
 }
 
 export {
-    D_DEF, D_LET, D_CONST, D_PARAM, D_TYPE, D_IMPORT, D_SELF, D_SELECTED, D_METHOD, D_TPARAM, method_name_span, operator_span, pattern_names, case_names,
+    D_DEF, D_LET, D_CONST, D_PARAM, D_TYPE, D_IMPORT, D_SELF, D_SELECTED, D_METHOD, D_TPARAM, D_PROPERTY,
+    method_name_span, scope_accessor, operator_span, pattern_names, case_names, value_fields,
     IdxDecl, FileIdx, index_src, index_spans, doc_above, trim_both, is_nameish,
     header_text, annotation_text, param_detail, colon_tail, scope_end, scope_end_map,
-    in_params, scan_word, pos_key
+    in_params, scan_word, pos_key, scope_prev_code
 };

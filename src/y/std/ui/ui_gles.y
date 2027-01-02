@@ -4,15 +4,16 @@
 // `open` answers false when there is no driver, or only a software one: our own
 // renderer beats an emulated GPU at this job.
 import ui_mem as mem;
-import ui_dl as dl;
+import std.syslib as dl;
 import ui_paint as paint;
 import ui_font as font;
 
-export { open, open_current, driver, frame, render, resize, close, read_pixels, forget };
+export { open, open_current, driver, frame, render, resize, close, read_pixels, forget,
+    current_context, window_context, render_to, release };
 
 embed SHADER from "shader.glsl";
 
-let F: [long; 48] = [0; 48];
+let F: [long; 56] = [0; 56];
 const Viewport = 0;
 const CreateShader = 1;
 const ShaderSource = 2;
@@ -49,7 +50,23 @@ const DrawArraysInstanced = 32;
 const GetString = 33;
 const ReadPixels = 34;
 const GetError = 35;
-const NAMES = "glViewport glCreateShader glShaderSource glCompileShader glGetShaderiv glCreateProgram glAttachShader glLinkProgram glGetProgramiv glUseProgram glGenBuffers glBindBuffer glBufferData glGenVertexArrays glBindVertexArray glEnableVertexAttribArray glVertexAttribPointer glVertexAttribIPointer glVertexAttribDivisor glGenTextures glBindTexture glActiveTexture glTexParameteri glTexStorage2D glTexSubImage2D glPixelStorei glGetUniformLocation glUniform1i glUniform2i glEnable glBlendFunc glClearBufferfv glDrawArraysInstanced glGetString glReadPixels glGetError";
+const Disable = 36;
+const ColorMask = 37;
+const BlendEquation = 38;
+const BindSampler = 39;
+const DeleteShader = 40;
+const DeleteProgram = 41;
+const DeleteTextures = 42;
+const DeleteBuffers = 43;
+const DeleteVertexArrays = 44;
+const IsTexture = 45;
+const GetIntegerv = 46;
+const GetFramebufferAttachmentParameteriv = 47;
+const IsProgram = 48;
+const IsVertexArray = 49;
+const BindFramebuffer = 50;
+const CheckFramebufferStatus = 51;
+const NAMES = "glViewport glCreateShader glShaderSource glCompileShader glGetShaderiv glCreateProgram glAttachShader glLinkProgram glGetProgramiv glUseProgram glGenBuffers glBindBuffer glBufferData glGenVertexArrays glBindVertexArray glEnableVertexAttribArray glVertexAttribPointer glVertexAttribIPointer glVertexAttribDivisor glGenTextures glBindTexture glActiveTexture glTexParameteri glTexStorage2D glTexSubImage2D glPixelStorei glGetUniformLocation glUniform1i glUniform2i glEnable glBlendFunc glClearBufferfv glDrawArraysInstanced glGetString glReadPixels glGetError glDisable glColorMask glBlendEquation glBindSampler glDeleteShader glDeleteProgram glDeleteTextures glDeleteBuffers glDeleteVertexArrays glIsTexture glGetIntegerv glGetFramebufferAttachmentParameteriv glIsProgram glIsVertexArray glBindFramebuffer glCheckFramebufferStatus";
 
 const EGL = "libEGL.so.1";
 let A: [long; 16] = [0; 16];
@@ -58,8 +75,24 @@ let dpy = 0;
 let surface = 0;
 let context = 0;
 let swap = 0;
-let u_size = 0;
-let images = 0;
+let egl_current = 0;
+let native_context = 0;
+let loaded = false;
+
+// GL names (including VAOs) and atlas upload progress belong to one context,
+// not to a UI surface. All surfaces using that context share this renderer.
+type Renderer = {
+    program: long, vao: long, buffer: long, glyphs: long, images: long,
+    size: long, target: long, glyph_revision: long, image_revision: long
+};
+def empty_renderer() -> Renderer {
+    { program: 0, vao: 0, buffer: 0, glyphs: 0, images: 0,
+        size: 0, target: 0, glyph_revision: -1, image_revision: -1 }
+}
+
+// Keep the legacy native loop allocation-free, including under --gc=never.
+let window_gpu = empty_renderer();
+let renderers: { long => Renderer } = {};
 let width = 0;
 let height = 0;
 
@@ -76,7 +109,19 @@ def gl(f: long, a = 0, b = 0, c = 0, d = 0, e = 0, g = 0) -> long {
 def ints(at: long) -> long { ptr_addr(&I[at]) }
 def int_at(at: long, i: long, v: long) -> void { mem.store32(ints(at) + i * 4, v); }
 
+def current_context() -> long {
+    if egl_current == 0 {
+        if dl.windows() || !dl.ready() { return 0 }
+        egl_current = dl.sym(EGL, "eglGetCurrentContext");
+        if egl_current == 0 { return 0 }
+    }
+    dl.call0(egl_current)
+}
+
+def window_context() -> long { native_context }
+
 def load_gl() -> bool {
+    if loaded { return true }
     let get = dl.sym(EGL, "eglGetProcAddress");
     let from = 0;
     let i = 0;
@@ -90,6 +135,7 @@ def load_gl() -> bool {
             from = k + 1;
         }
     }
+    loaded = true;
     true
 }
 
@@ -213,7 +259,8 @@ def compile(stage: long, define: str) -> long {
     gl(CompileShader, s);
     gl(GetShaderiv, s, 0x8b81, ints(28));
     if mem.load32(ints(28)) != 0 { return s }
-    if loud { explain(s); };
+    if loud { explain(s); }
+    gl(DeleteShader, s);
     0
 }
 
@@ -236,24 +283,7 @@ def attribute(i: long, count: long, kind: long, norm: long, off: long) -> void {
     gl(VertexAttribDivisor, i, 1);
 }
 
-def build() -> bool {
-    let vs = compile(0x8b31, "#define VERTEX\n");
-    let fs = compile(0x8b30, "#define FRAGMENT\n");
-    if vs == 0 || fs == 0 { return false }
-    let p = gl(CreateProgram);
-    gl(AttachShader, p, vs);
-    gl(AttachShader, p, fs);
-    gl(LinkProgram, p);
-    gl(GetProgramiv, p, 0x8b82, ints(28));
-    if mem.load32(ints(28)) == 0 { return false }
-    gl(UseProgram, p);
-    u_size = gl(GetUniformLocation, p, dl.cstr("u_size"));
-    gl(Uniform1i, gl(GetUniformLocation, p, dl.cstr("u_glyphs")), 0);
-    gl(Uniform1i, gl(GetUniformLocation, p, dl.cstr("u_images")), 1);
-    gl(GenVertexArrays, 1, ints(30));
-    gl(BindVertexArray, mem.load32(ints(30)));
-    gl(GenBuffers, 1, ints(30));
-    gl(BindBuffer, 0x8892, mem.load32(ints(30)));
+def pointers() -> void {
     attribute(0, 4, 0x1404, 0, 0);
     attribute(1, 4, 0x1402, 0, 16);
     attribute(2, 4, 0x1403, 0, 24);
@@ -265,12 +295,79 @@ def build() -> bool {
     gl(EnableVertexAttribArray, 8);
     gl(VertexAttribIPointer, 8, 2, 0x1404, paint.QUAD, 56);
     gl(VertexAttribDivisor, 8, 1);
-    gl(PixelStorei, 0xcf5, 1);
-    texture(0, 0x8229, font.ATLAS);
-    images = 0;
-    gl(Enable, 0xbe2);
-    gl(BlendFunc, 1, 0x303);
+}
+
+def build(r: Renderer) -> bool {
+    let vs = compile(0x8b31, "#define VERTEX\n");
+    if vs == 0 { return false }
+    let fs = compile(0x8b30, "#define FRAGMENT\n#define GLES_UI\n");
+    if fs == 0 { gl(DeleteShader, vs); return false }
+    let p = gl(CreateProgram);
+    r.program = p;
+    gl(AttachShader, p, vs);
+    gl(AttachShader, p, fs);
+    gl(LinkProgram, p);
+    gl(DeleteShader, vs);
+    gl(DeleteShader, fs);
+    gl(GetProgramiv, p, 0x8b82, ints(28));
+    if mem.load32(ints(28)) == 0 { return false }
+    gl(UseProgram, p);
+    r.size = gl(GetUniformLocation, p, dl.cstr("u_size"));
+    r.target = gl(GetUniformLocation, p, dl.cstr("u_target"));
+    gl(Uniform1i, gl(GetUniformLocation, p, dl.cstr("u_glyphs")), 0);
+    gl(Uniform1i, gl(GetUniformLocation, p, dl.cstr("u_images")), 1);
+    gl(Uniform1i, gl(GetUniformLocation, p, dl.cstr("u_external")), 2);
+    gl(GenVertexArrays, 1, ints(30));
+    r.vao = mem.load32(ints(30));
+    gl(BindVertexArray, r.vao);
+    gl(GenBuffers, 1, ints(30));
+    r.buffer = mem.load32(ints(30));
+    gl(BindBuffer, 0x8892, r.buffer);
+    pointers();
+    r.glyphs = texture(0, 0x8229, font.ATLAS);
     gl(GetError) == 0
+}
+
+def drop(op: long, name: long) -> void {
+    if name == 0 { return; }
+    int_at(30, 0, name);
+    gl(op, 1, ints(30));
+}
+
+def dispose(r: Renderer) -> void {
+    drop(DeleteTextures, r.glyphs);
+    drop(DeleteTextures, r.images);
+    drop(DeleteVertexArrays, r.vao);
+    drop(DeleteBuffers, r.buffer);
+    if r.program != 0 { gl(DeleteProgram, r.program); }
+    r.program = 0;
+    r.glyphs = 0;
+    r.images = 0;
+    r.buffer = 0;
+    r.vao = 0;
+}
+
+def prepare(key: long) -> bool {
+    if let some(r) = renderers[key] {
+        // A host can recreate its context at the same native address.
+        if gl(IsProgram, r.program) & 255 != 0 && gl(IsVertexArray, r.vao) & 255 != 0 { return true }
+        renderers.remove(key);
+    }
+    if !load_gl() { return false }
+    heap {
+        let r = empty_renderer();
+        if !build(r) { dispose(r); return false }
+        renderers[key] = r;
+    }
+    true
+}
+
+/** Release the render resources of the current EGL context only. */
+def release() -> void {
+    let key = current_context();
+    if key != 0 {
+        if let some(r) = renderers.remove(key) { dispose(r); }
+    }
 }
 
 /** Set up the GPU for X11 window `win`, or for an off-screen w x h picture when
@@ -288,7 +385,8 @@ def open_current(w: long, h: long, force: bool) -> bool {
     loud = force;
     if !load_gl() { return false }
     if !force && (driver("llvmpipe") || driver("softpipe") || driver("SwiftShader")) { return false }
-    if !build() { return false }
+    native_context = current_context();
+    if !build(window_gpu) { dispose(window_gpu); native_context = 0; return false }
     resize(w, h);
     forget();
     true
@@ -302,7 +400,7 @@ def driver(s: str) -> bool {
 def shut() -> void {
     if dpy == 0 { return; }
     let current = dl.sym(EGL, "eglMakeCurrent");
-    if current != 0 { dl.call4(current, dpy, 0, 0, 0); }
+    if current != 0 && context != 0 && current_context() == context { dl.call4(current, dpy, 0, 0, 0); }
     if surface != 0 { dl.call2(dl.sym(EGL, "eglDestroySurface"), dpy, surface); }
     if context != 0 { dl.call2(dl.sym(EGL, "eglDestroyContext"), dpy, context); }
     surface = 0;
@@ -310,13 +408,18 @@ def shut() -> void {
     dpy = 0;
 }
 
-def close() -> void { shut(); }
+def close() -> void {
+    if current_context() == native_context { dispose(window_gpu); }
+    native_context = 0;
+    shut();
+}
 
 def resize(w: long, h: long) -> void { width = w; height = h; }
 
-let fresh = true;
 /** Restore populated atlas rows next time, even after a context change. */
-def forget() -> void { fresh = true; }
+def forget() -> void {
+    forget_uploads(window_gpu);
+}
 
 // 0..255 as the bits of a float32 in 0..1
 def unit32(v: long) -> long {
@@ -329,34 +432,165 @@ def unit32(v: long) -> long {
 
 /** Draw the list over `bg` (0xRRGGBB) and show it, waiting for the display. */
 def frame(bg: long) -> void {
-    render(bg);
-    dl.call2(swap, dpy, surface);
+    if window_frame(bg) { dl.call2(swap, dpy, surface); }
 }
 
-def render(bg: long) -> void {
-    gl(Viewport, 0, 0, width, height);
+def render(bg: long) -> void { window_frame(bg); }
+
+// A user callback might have made a different device current. Only restore
+// contexts we created here: SDL owns its own make-current operation.
+def use_window() -> bool {
+    if current_context() == native_context { return true }
+    if dpy == 0 { return false }
+    let current = dl.sym(EGL, "eglMakeCurrent");
+    current != 0 && dl.call4(current, dpy, surface, surface, context) & 0xffffffff != 0
+}
+
+def window_frame(bg: long) -> bool {
+    if !use_window() { return false }
+    gl(BindFramebuffer, 0x8d40, 0);
+    if !valid_inputs() { return false }
+    draw(window_gpu, bg, width, height, width, height);
+    true
+}
+
+// Refuse feedback or a deleted texture before changing the destination. The
+// bridge uses a single RGBA attachment, not a multiple-render-target pass.
+def valid_inputs() -> bool {
+    if !paint.current().external { return true }
+    gl(GetIntegerv, 0x8ca6, ints(32)); // DRAW_FRAMEBUFFER_BINDING
+    let output = 0;
+    if mem.load32(ints(32)) != 0 {
+        gl(GetFramebufferAttachmentParameteriv, 0x8ca9, 0x8ce0, 0x8cd0, ints(32));
+        if mem.load32(ints(32)) == 0x1702 {
+            gl(GetFramebufferAttachmentParameteriv, 0x8ca9, 0x8ce0, 0x8cd1, ints(32));
+            output = mem.load32(ints(32));
+        }
+    }
+    for i in 0..paint.count() {
+        let q = paint.at(i);
+        if q.kind == paint.EXTERNAL {
+            let name = q.p0 as long & 0xffffffff;
+            if name == output || gl(IsTexture, name) & 255 == 0 { return false }
+        }
+    }
+    true
+}
+
+/** Borrow the current GLES3 context and draw framebuffer. Neither is swapped,
+read back, rebound or destroyed. The next renderer must bind its own state. */
+def render_to(bg: long, w: long, h: long, raster_w: long, raster_h: long, source: long) -> bool {
+    let key = current_context();
+    if key == 0 || (paint.current().external && key != source) || !load_gl() { return false }
+    if gl(CheckFramebufferStatus, 0x8ca9) != 0x8cd5 || !valid_inputs() { return false }
+    let r = window_gpu;
+    if key != native_context {
+        if !prepare(key) { return false }
+        r = renderers[key]!;
+    }
+    draw(r, bg, w, h, raster_w, raster_h);
+    if gl(GetError) != 0 { forget_uploads(r); return false }
+    true
+}
+
+def forget_uploads(r: Renderer) -> void {
+    r.glyph_revision = -1;
+    r.image_revision = -1;
+}
+
+// Do not rely on state left behind by an earlier draw or by another producer.
+def bind(r: Renderer) -> void {
+    gl(UseProgram, r.program);
+    gl(BindVertexArray, r.vao);
+    gl(BindBuffer, 0x8892, r.buffer);
+    gl(BindBuffer, 0x88ec, 0); // pixel unpack buffer
+    gl(PixelStorei, 0xcf5, 1);
+    gl(PixelStorei, 0xcf2, 0);
+    gl(PixelStorei, 0xcf3, 0);
+    gl(PixelStorei, 0xcf4, 0);
+    gl(Disable, 0xb71);  // depth
+    gl(Disable, 0xb90);  // stencil
+    gl(Disable, 0xb44);  // culling
+    gl(Disable, 0xc11);  // scissor
+    gl(Disable, 0x8c89); // rasterizer discard
+    gl(Disable, 0x809e); // sample alpha to coverage
+    gl(Disable, 0x80a0); // sample coverage
+    gl(ColorMask, 1, 1, 1, 1);
+    gl(Enable, 0xbe2);
+    gl(BlendEquation, 0x8006);
+    gl(BlendFunc, 1, 0x303);
+    for i in 0..3 {
+        gl(BindSampler, i, 0);
+        gl(ActiveTexture, 0x84c0 + i);
+        gl(BindTexture, 0xde1, i == 0 ? r.glyphs : i == 1 ? r.images : 0);
+    }
+}
+
+// If another context (or software) has already consumed the dirty range,
+// restore all used rows. A normal single-context frame uploads only new rows.
+def sync(r: Renderer) -> void {
+    if r.glyph_revision != font.atlas_revision() {
+        let full = r.glyph_revision != font.atlas_synced();
+        let y0 = full ? 0 : font.dirty_y0();
+        let y1 = full ? font.used_y1() : font.dirty_y1();
+        if y1 > y0 { upload(0, y0, y1, font.ATLAS, 0x1903, font.atlas_addr() + y0 * font.ATLAS); }
+        r.glyph_revision = font.atlas_revision();
+        font.atlas_clean();
+    }
+    if r.image_revision != paint.image_revision() {
+        let full = r.image_revision != paint.image_synced();
+        let y0 = full ? 0 : paint.image_y0();
+        let y1 = full ? paint.image_used_y1() : paint.image_y1();
+        if y1 > y0 {
+            if r.images == 0 { r.images = texture(1, 0x8058, paint.IMAGES); }
+            upload(1, y0, y1, paint.IMAGES, 0x1908, paint.image_addr() + y0 * paint.IMAGES * 4);
+        }
+        r.image_revision = paint.image_revision();
+        paint.image_clean();
+    }
+}
+
+def draw(r: Renderer, bg: long, w: long, h: long, raster_w: long, raster_h: long) -> void {
+    bind(r);
+    gl(Viewport, 0, 0, raster_w, raster_h);
     int_at(32, 0, unit32((bg >> 16) & 255));
     int_at(32, 1, unit32((bg >> 8) & 255));
     int_at(32, 2, unit32(bg & 255));
     int_at(32, 3, unit32(255));
     gl(ClearBufferfv, 0x1800, 0, ints(32));
-    gl(Uniform2i, u_size, width, height);
-    if (fresh && font.used_y1() > 0) || font.atlas_dirty() {
-        let y0 = fresh ? 0 : font.dirty_y0();
-        let y1 = fresh ? font.used_y1() : font.dirty_y1();
-        upload(0, y0, y1, font.ATLAS, 0x1903, font.atlas_addr() + y0 * font.ATLAS);
-        font.atlas_clean();
-    }
-    if (fresh && paint.image_used_y1() > 0) || paint.image_dirty() {
-        if images == 0 { images = texture(1, 0x8058, paint.IMAGES); }
-        let y0 = fresh ? 0 : paint.image_y0();
-        let y1 = fresh ? paint.image_used_y1() : paint.image_y1();
-        upload(1, y0, y1, paint.IMAGES, 0x1908, paint.image_addr() + y0 * paint.IMAGES * 4);
-        paint.image_clean();
-    }
-    fresh = false;
-    gl(BufferData, 0x8892, paint.count() * paint.QUAD, paint.list_addr(), 0x88e0);
-    gl(DrawArraysInstanced, 5, 0, 4, paint.count());
+    gl(Uniform2i, r.size, w, h);
+    gl(Uniform2i, r.target, raster_w, raster_h);
+    sync(r);
+    // Preserve z order. Runs of ordinary quads can use either neighbouring
+    // texture binding, so split only on a change of external texture.
+    let first = 0;
+    if paint.current().external {
+        gl(ActiveTexture, 0x84c2);
+        let bound = 0;
+        for i in 0..paint.count() {
+            let q = paint.at(i);
+            if q.kind == paint.EXTERNAL {
+                let name = q.p0 as long & 0xffffffff;
+                if bound != name {
+                    if bound != 0 { batch(first, i); first = i; }
+                    gl(BindTexture, 0xde1, name);
+                    bound = name;
+                }
+            }
+        }
+        batch(first, paint.count());
+        gl(BindTexture, 0xde1, 0);
+    } else { batch(0, paint.count()); }
+    gl(ActiveTexture, 0x84c0);
+    gl(BindVertexArray, 0);
+    gl(BindBuffer, 0x8892, 0);
+    gl(UseProgram, 0);
+}
+
+def batch(first: long, end: long) -> void {
+    if end <= first { return; }
+    gl(BufferData, 0x8892, (end - first) * paint.QUAD, paint.list_addr() + first * paint.QUAD, 0x88e0);
+    gl(DrawArraysInstanced, 5, 0, 4, end - first);
 }
 
 def upload(unit: long, y0: long, y1: long, side: long, format: long, p: long) -> void {
@@ -375,6 +609,13 @@ def upload(unit: long, y0: long, y1: long, side: long, format: long, p: long) ->
 
 /** Read the last frame back as R G B A rows, bottom row first (for tests). */
 def read_pixels(to: long) -> void {
+    if !use_window() { return; }
+    gl(BindFramebuffer, 0x8ca8, 0);
+    gl(BindBuffer, 0x88eb, 0);
+    gl(PixelStorei, 0xd05, 4);
+    gl(PixelStorei, 0xd02, 0);
+    gl(PixelStorei, 0xd03, 0);
+    gl(PixelStorei, 0xd04, 0);
     A[0] = 0;
     A[1] = 0;
     A[2] = width;

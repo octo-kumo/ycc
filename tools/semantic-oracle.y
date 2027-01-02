@@ -386,7 +386,7 @@ def main(av: [str]) -> long {
                 let run_args: [str] = if (target == "native") {
                     [output]
                 } else {
-                    ["node", "--disable-wasm-trap-handler", host, "run", output]
+                    ["bun", host, "run", output]
                 };
                 let answers: [str] = [];
                 match run_checked(run_args) {

@@ -103,7 +103,9 @@ ycc --optimize=size greet.y -o small
 
 `-g` includes symbols, debug information and section headers. `--time` reports compiler phase timing and heap use on standard error, not how fast the resulting program runs. Size mode chooses size-oriented target rewrites. Speed is the default.
 
-On Linux `--pack` produces a self-decompressing executable. Compare both disk size and start time before choosing it. This has nothing to do with the library pack carried by `ycc` itself.
+For a native release, `--strip-assert-source` omits generated file names, locations and condition excerpts from assertion diagnostics. Checks still run and report `assertion failed`, any explicit message and a nonzero exit status. This is a link option, not a way to scrub strings from an existing binary or from debug information. It does not combine with `--ob`.
+
+`--pack` produces a self-decompressing executable on Linux and Windows x64. Linux runs the image from memory. Windows starts a temporary copy as a child, so files beside the launcher are not beside the running image. Compare both disk size and start time before choosing it. This has nothing to do with the library pack carried by `ycc` itself.
 
 ## Measure an interval
 

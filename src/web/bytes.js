@@ -1,10 +1,10 @@
 // src/web/bytes.js — the byte array the browser host uses.
 //
-// Node has Buffer; the browser does not.  Every host module (vfs.js,
+// Bun has Buffer; the browser does not.  Every host module (vfs.js,
 // memfs.js, core.js) is written against this small Uint8Array subclass, so the
-// same code runs in both places.  Buffer is a Uint8Array too, so Node's fs
-// accepts these values directly and a Node callback can still pass a Buffer
-// in.  Only the handful of methods the host actually uses are provided.
+// same code runs in both places.  Buffer is a Uint8Array too, so Bun's fs
+// accepts these values directly and a callback can still pass a Buffer in.
+// Only the handful of methods the host actually uses are provided.
 
 export class U8 extends Uint8Array {
   static alloc(size, fill = 0) {

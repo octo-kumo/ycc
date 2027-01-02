@@ -82,7 +82,8 @@ def framing() {
         if (l.contains("=")) { nfields += 1; };
     };
     yt.check("the pack decodes and parses field by field (" + nfields as str + " field totals)",
-        ok[0] && st.contains("version ycc-std-pack 16") && st.contains(" units, 12 arch sets")
+        ok[0] && st.contains("version ycc-std-pack 19") && st.contains(" units, 12 arch sets")
+        && st.contains("\nwindow@win ") && st.contains("\ngfx@win ") && st.contains("\naudio@win ")
         && st.contains("arch.ffi ") && st.contains("generic.ffi ")
         && st.contains("\nui ") && st.contains("\nweb ") && st.contains("\ndraw ") && st.contains("\nprocess ") && st.contains("\njson "), yt.clip(st, 160));
 };
@@ -94,6 +95,17 @@ def same_both_ways(f: str, flags: [str]) {
     yt.check("pack == source: " + path.basename(f) + " " + join(flags, " "),
         a.code == 0 && b.code == 0 && yt.same_file(D + "/p" + yt.getpid() as str, D + "/s" + yt.getpid() as str),
         yt.clip(a.out + b.out, 200));
+};
+
+// A pack builds every std unit while --std=source only builds dependencies.
+// Neither order may leak the previous unit's source map into an assertion.
+def assertion_site(module: str, call: str, file: str, condition: str) {
+    let f = D + "/" + module + "_assert.y";
+    yt.write(f, "import std." + module + ";\nlet _ = " + call + ";\n");
+    same_both_ways(f, ["--no-cache"]);
+    let r = cc([ycc_bin(), "run", "--no-cache", f]);
+    yt.check("assertion originates in " + file, r.code == 1 && r.out.starts_with(file + ":")
+        && r.out.contains(": assertion failed\n  assert " + condition), yt.clip(r.out, 240));
 };
 
 // 4. a pack ycc cannot read, or none: the std units compile from source
@@ -227,6 +239,12 @@ def lone() {
     let a = in_dir(run, [bin + "/ycc", "m.y", "-o", "m"]);
     let o = if (a.code == 0) { in_dir(run, ["./m"]).out } else { a.out };
     yt.check("lone ycc: a std import resolves with no std/ on disk", o == "3.141593\n", yt.clip(o, 120));
+    // A large entry must be readable without falling back to the sources.
+    // Use the exported type so the resolver cannot discard the import.
+    yt.write(run + "/stage.y", "import std.viewport;\nlet stage: viewport.Stage? = none;\nprintln(stage != none);\n");
+    let stage = in_dir(run, [bin + "/ycc", "--no-cache", "stage.y", "-o", "stage"]);
+    let printed = if stage.code == 0 { in_dir(run, ["./stage"]).out } else { stage.out };
+    yt.check("lone ycc: the viewport interface loads from the pack", printed == "false\n", yt.clip(printed, 160));
     // a meta block's generator links the std from the compiler's own pack
     yt.write(run + "/mb.y", "let n = 6 * 7;\n#{ \"println(\\\"\" + n as str + \" from a block\\\");\\n\" }#\n");
     let b = in_dir(run, [bin + "/ycc", "mb.y", "-o", "mb"]);
@@ -273,6 +291,8 @@ def body() {
     yt.write(D + "/all.y", "import process;\nlet line = readline();\nregion { process.run(process.shell(\"echo hi\")); }\nlet s = \"a,b,c\";\nprint(s.upper() + \"\\n\");\n"
         + "println(len(s.split(\",\")));\nif (line == none) { print(\"eof\\n\"); } else { print(\"line\\n\"); };\n");
     framing();
+    assertion_site("game", "new game.Clock(0)", "std/game.y", "hz >= 1");
+    assertion_site("scene", "scene.sphere(segments: 1)", "std/scene/geometry.y", "segments >= 3");
     // programs that use a library module link it as a pack unit: math (no
     // imports), sort (math's importer), crypto (whose Hash type tls names)
     foreach (f in ["test/y/examples/helloworld.y", "test/y/native/t35_readline.y", "test/y/native/t38_exec.y",

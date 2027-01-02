@@ -11,7 +11,7 @@ Rows are `KIND[ KIND...]|BINDING: SHAPE|CALL`. The kind column names `tags.y` co
 |---|---|---|
 | `K.num` | `Leaf` as `lit` | `gen_lit(st, lit)` |
 | `K.bignum` | `Leaf` as `lit` | `gen_biglit(st, lit)` |
-| `K.str` | `Leaf` as `lit` | `gen_str_const(st, lit.v)` |
+| `K.str` | `Leaf` as `lit` | `gen_str_const(st, lit.v, lit.col == parser.ASSERT_SOURCE_COL)` |
 | `K.bstr` | `Leaf` as `lit` | `gen_bstr(st, lit)` |
 | `K.un` | `Un` as `un` | `gen_un(st, un)` |
 | `K.addr` | `Wrap` as `addr` | `gen_addr(st, addr)` |

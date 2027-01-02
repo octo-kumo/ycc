@@ -18,7 +18,7 @@ The same compiler builds:
   C exports and a [native loader for Y programs](docs/book/std-ffi.md),
 - **macOS** UI projects for Apple Silicon (`--target=macos`), linked on a Mac
   with the [Apple Command Line Tools](docs/TARGETS.md#apple-silicon-ui-projects---targetmacos),
-- **WebAssembly** modules for Node or a web page (`--target=web`), with a
+- **WebAssembly** modules for Bun or a web page (`--target=web`), with a
   JavaScript host that behaves like a small Linux kernel,
 - freestanding **kernel images** (`--target=kernel`), and with them **Y-OS**, a small
   Unix-like operating system written in Y (`os/`).
@@ -26,7 +26,7 @@ The same compiler builds:
 ## Quick start
 
 Requirements: Linux x86-64, GCC and the Boehm collector (`libgc.so.1`, e.g. the
-`gc` / `libgc1` package). QEMU, Node and Tectonic are only needed by
+`gc` / `libgc1` package). QEMU, Bun and Tectonic are only needed by
 some of the optional targets and test suites.
 
 ```console
@@ -287,6 +287,17 @@ while ui.frame() {
 
 [![The Pulse dashboard in the dark theme](docs/ui.png)](examples/ui/pulse.y)
 
+[Evening study](examples/scene/main.y) embeds a camera in the UI and a
+working UI on a monitor in the room. Click the monitor to change the lamp,
+then stand up the book to block it. This requires a [graphics device](docs/book/std-gfx.md#choose-a-device)
+on Linux x86-64. Use X11 for the interactive version, or capture a frame
+without a desktop:
+
+```console
+$ ./ycc run examples/scene/main.y
+$ ./ycc run examples/scene/main.y -- --capture study.png
+```
+
 [Paint](examples/paint/README.md) uses the image, drawing and window APIs
 without raw memory access. Its headless check exercises all six tools:
 
@@ -319,6 +330,7 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | `paint` | a desktop painting app with a 960x600 RGBA canvas and PNG output |
 | `perft` | chess move-tree counting over a pool of threads |
 | `raytracer` | a reflective ray tracer in a terminal framebuffer |
+| `scene` | an interactive 3D room with a physical UI, shadows and indirect light |
 | `toolkit-cli` | base64, CSV and JSON tools (`toolkit_cli.y`) |
 | `x11` | the X11 wire protocol over a raw socket, no Xlib |
 
@@ -339,6 +351,7 @@ $ ./ycc --no-raw --gc=never run examples/toolkit-cli/count_bytes.y -- README.md
 | `src/tools/bookgen.y`, `src/tools/book_api.y` | Handbook, formal reference and standard library API generator |
 | `os/` | Y-OS: kernel modules, userland, filesystem builder |
 | `docs/` | `book/` (Handbook Markdown), `src/` (Reference LaTeX), `web/` (unified site shell), `TARGETS.md`, and `compiler/` |
+| [`docs/scene/`](docs/scene/README.md) | `std.scene` design, working prototype, limits and acceptance criteria |
 | `examples/` | example programs |
 | `test/`, `bench/` | test corpora and benchmarks |
 | `tools/` | Y bootstrap generator, compiler probes, semantic oracle, web fuzzer and release tools |
@@ -373,14 +386,14 @@ The development targets use `./ynew run` to test current sources. See
 
 `make test` initializes `refs/ycc.ref` from `./ycc` only when the reference
 is missing. `make dev` does not need a reference. Some suites need
-extra tools (qemu for `kernel`/`os`/`aarch64`, Node for `web`, an X server or
+extra tools (qemu for `kernel`/`os`/`aarch64`, Bun for `web`, an X server or
 Xvfb for `gui`) and skip without them. Windows executables are tested on a
 real Windows machine ([PE gates and VM startup](docs/TARGETS.md#running-the-pe-gates-on-the-device-lab-vm)).
 
 Set `YMEM_KB` to opt into a per-command address-space limit in `ytest`.
 
 `make release-check` checks the pending tree, not just HEAD. It requires
-Git, tar, unzip, Node 22 and npm in addition to the build tools. A passing `master` push
+Git, tar, unzip and Bun in addition to the build tools. A passing `master` push
 publishes the tested binaries, browser compiler, extension and Handbook.
 See [PORTING.md](PORTING.md) for the seed, versions and local release checks.
 

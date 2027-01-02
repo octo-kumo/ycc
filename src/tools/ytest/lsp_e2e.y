@@ -1,7 +1,7 @@
 // lsp_e2e.y -- `ytest lsp-e2e`: the language server as a process.
 //
 // Exercise framing, process isolation and the document cache through the same
-// entry point that the extension starts. Optional Node tests cover the client.
+// entry point that the extension starts. Optional Bun tests cover the client.
 import fs;
 import json;
 import yt;
@@ -300,9 +300,9 @@ def main(av: [str]) -> long {
     // extension's own activate() against a stub of the vscode module (the one
     // check that catches a runtime dependency filed under devDependencies)
     let ext = yc.ROOT + "/src/tools/lsp/vscode-y-lang";
-    if (yt.have("node") && fs.is_dir(ext + "/node_modules")) {
-        foreach (argv in [["node", yc.ROOT + "/src/tools/lsp/test/client-check.js", BIN],
-                          ["node", yc.ROOT + "/src/tools/lsp/test/activation-check.js", ext, BIN]]) {
+    if (yt.have("bun") && fs.is_dir(ext + "/node_modules")) {
+        foreach (argv in [["bun", yc.ROOT + "/src/tools/lsp/test/client-check.js", BIN],
+                          ["bun", yc.ROOT + "/src/tools/lsp/test/activation-check.js", ext, BIN]]) {
             let c = yt.cmd(argv);
             c.merge = true;
             c.timeout = 300;
@@ -311,7 +311,7 @@ def main(av: [str]) -> long {
             if (r.code != 0) { NFAIL += 1; };
         };
     } else {
-        println("skipped: the two Node checks need 'npm install' in src/tools/lsp/vscode-y-lang");
+        println("skipped: the two Bun checks need 'bun install' in src/tools/lsp/vscode-y-lang");
     };
     if (NFAIL == 0) { 0 } else { 1 }
 };

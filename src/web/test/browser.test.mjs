@@ -1,6 +1,6 @@
 // End-to-end checks for the emitted browser host.
 //
-// Run: node src/web/test/browser.test.mjs
+// Run: bun src/web/test/browser.test.mjs
 //
 // It builds a site with the local compiler, serves it over HTTP, launches the
 // Playwright Chromium in headless mode (or $WEB_BROWSER) and drives it through
@@ -214,9 +214,14 @@ async function launchChrome(port, profile) {
     child.kill();
     throw new Error('Chromium did not start at ' + CHROME);
   }
-  const ws = new WebSocket(version.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-  return { child, cdp: new Cdp(child, ws) };
+  try {
+    const ws = new WebSocket(version.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    return { child, cdp: new Cdp(child, ws) };
+  } catch (err) {
+    child.kill();
+    throw err;
+  }
 }
 
 function decodeOut(state) {
@@ -381,9 +386,10 @@ async function main() {
   const { server, port } = await serve(site);
   const base = 'http://127.0.0.1:' + port + '/index.html';
   const dbgPort = 9600 + Math.floor(Math.random() * 300);
-  const { child, cdp } = await launchChrome(dbgPort, profile);
-  await cdp.open();
+  let child, cdp;
   try {
+    ({ child, cdp } = await launchChrome(dbgPort, profile));
+    await cdp.open();
     // 1. ?ytest=1, console output, stdin and stderr.
     writeScenario('w001.wasm', 'console test');
     await cdp.navigate(base + '?ytest=1&stdin=hello%0A');
@@ -543,8 +549,11 @@ async function main() {
     console.log('# browser: ' + (results.length - failed.length) + '/' + results.length + ' checks passed');
     return failed.length === 0 ? 0 : 1;
   } finally {
-    try { child.kill(); } catch (e) {}
     try { server.close(); } catch (e) {}
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      if (child.kill()) await exited;
+    }
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {}
   }
 }

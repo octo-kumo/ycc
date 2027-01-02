@@ -17,10 +17,11 @@ type Fx = { g: bool, p: long, r: long, a: bool, cp: long, why: str };
 // A def to summarise: its name, its function, its summary's index.
 type EDef = { name: str, func: Func, fx: long };
 type ESt = { mode: long, ix: NameIx, vs: [long], vc: [long], rd: [bool], again: bool, heap: long, lit: long, me: str, allp: long, fresh_write: bool,
-    g: bool, p: long, r: long, a: bool, cp: long, why: str, esc: bool, explicit: bool, errs: [Diag], pl: [bool], anon: long, rec: bool, try_ev: [long] };
+    g: bool, p: long, r: long, a: bool, cp: long, why: str, esc: bool, explicit: bool, errs: [Diag], pl: [bool], anon: long, rec: bool, try_ev: [long],
+    cells: {str => long}, pooled: bool };
 
 // The summaries by name: the defs of this unit and the externs it calls.
-let ex_cu = facts.checked_new(0);
+let ex_cu = facts.checked_empty();
 let ex_ix: NameIx = parser.nameix_new(2);
 let ex_fx: [Fx] = [];
 let ex_defs: [EDef] = [];
@@ -44,7 +45,6 @@ let ex_caps: {str => bool} = {};
 // A new binding may cease to denote its initializer, even across a loop
 // back edge or a write through a closure. Names are unique after renaming.
 let ex_rebound: {str => bool} = {};
-let ex_cell_ev: {str => long} = {};
 
 def pbit(i: long) -> long {
     if (i < 14) { 8 << i } else { E_GLOB }
@@ -67,9 +67,31 @@ def evc(v: long) -> long { v >>> 32 };
 
 def fx_new() -> Fx { { g: false, p: 0, r: 0, a: false, cp: 0, why: "" } };
 
+// A transfer never recursively solves another definition. Reuse the
+// binding table and bit vectors across SCC iterations and definitions.
+type EWork = { ix: NameIx, vs: [long], vc: [long], rd: [bool], pl: [bool] };
+def es_work() -> EWork {
+    { ix: parser.nameix_new(16), vs: [], vc: [], rd: [], pl: [] }
+}
+let ex_work = es_work();
+
 def es_new(mode: long) -> ESt {
-    { mode: mode, ix: parser.nameix_new(16), vs: [], vc: [], rd: [], again: false, heap: 0, lit: 0, me: "", allp: 0, fresh_write: false,
-        g: false, p: 0, r: 0, a: false, cp: 0, why: "", esc: false, explicit: false, errs: [], pl: [], anon: 0, rec: false, try_ev: [] }
+    let w = mode == 0 ? ex_work : es_work();
+    if w.ix.n {
+        // Don't make every tiny definition clear a huge predecessor's table.
+        if len(w.ix.keys) > 1024 { w.ix = parser.nameix_new(16) }
+        else {
+            for i in 0..len(w.ix.keys) { w.ix.hs[i] = -1; w.ix.keys[i] = "" }
+            w.ix.n = 0
+        }
+        while len(w.vs) {
+            let i = len(w.vs) - 1;
+            w.vs.remove(i); w.vc.remove(i); w.rd.remove(i); w.pl.remove(i)
+        }
+    }
+    { mode: mode, ix: w.ix, vs: w.vs, vc: w.vc, rd: w.rd, again: false, heap: 0, lit: 0, me: "", allp: 0, fresh_write: false,
+        g: false, p: 0, r: 0, a: false, cp: 0, why: "", esc: false, explicit: false, errs: [], pl: w.pl, anon: 0, rec: false, try_ev: [],
+        cells: {}, pooled: false }
 };
 
 // ── types: only "can a value of this type hold a reference" matters ──────
@@ -285,12 +307,16 @@ def edisp(name: str) -> str {
 // (that one is summarised, and its loops kept, on its own).
 def es_loop(es: ESt, loop: Node) -> void {
     if (es.mode == 0 && es.rec && es.lit == es.anon) {
-        ex_loops += loop;
+        if es.pooled {
+            let site: Node = { k: K.void, eid: loop.eid, line: loop.line, col: loop.col };
+            ex_loops += site
+        } else { ex_loops += loop }
         ex_lme += es.lit == 0 ? es.me : "";
     };
 };
 
 // ── the walk ─────────────────────────────────────────────────────────────
+
 
 def ev_list(es: ESt, xs: [Node]) -> [long] {
     let out: [long] = [];
@@ -518,7 +544,11 @@ def ev_node(es: ESt, node: Node) -> long {
         let a = ev(es, x.arr);
         ev(es, x.lo);
         ev(es, x.hi);
-        evp(es_alloc(es), evc(a))
+        // A copied scalar buffer has no reachable references, even if
+        // the source was read through a record containing other scratch.
+        let t = types.unfold(facts.checked_type(ex_cu, node));
+        let flat = t.k == K.tstr || (t.k == K.tarr && plain((t as TOf).of));
+        evp(es_alloc(es), flat ? 0 : evc(a))
     } else if (k == K.call) {
         let call = node as Call;
         ev_call(es, call)
@@ -973,6 +1003,10 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
     } else if (parser.output_name(n)) {
         foreach (arg in args) { if (types.output_alloc(n, facts.checked_type(ex_cu, arg))) { es_alloc(es); }; };
         ev0()
+    } else if ((n == "join" && len(args) == 2) || n == "from_bytes") {
+        // Both string builders copy the bytes. The one-argument thread
+        // join is unrelated and can return a reference.
+        evp(es_alloc(es), 0)
     } else if (n == "index_of" || n == "last_index_of") {
         es_alloc(es);
         ev0()
@@ -996,7 +1030,7 @@ def ev_intrinsic(es: ESt, n: str, args: [Node], avs: [long], call: Call) -> long
 def es_cell_ev(es: ESt, name: str) -> long {
     if (len(ex_caps) > 0 && name in ex_caps) {
         let ev = es_alloc(es);
-        ex_cell_ev[name] = ev;
+        es.cells[name] = ev;
         ev
     } else { 0 }
 }
@@ -1008,7 +1042,7 @@ def es_cap_prov_walk(es: ESt, n: Node, out: [long]) -> bool {
         let name = k == K.id ? (n as Leaf).v : (n as Assign).name;
         if (es_local(es, name) >= 0) {
             let v = es_name(es, name);
-            out[0] = out[0] | evs(v) | evc(v) | (ex_cell_ev[name] ?? 0);
+            out[0] = out[0] | evs(v) | evc(v) | (es.cells[name] ?? 0);
         };
         if (k == K.id) { return false; };
     };
@@ -1034,14 +1068,21 @@ def note_option(n: Node) -> void {
 
 // Fill ex_caps: names are unique, so a name bound in one function and read in
 // another is captured, unless the program's top level declares it.
-def find_caps(n: Node, fn: long, owner: {str => long}, options: {str => Index}) -> void {
+type OptionSite = { id: long, arr: long };
+def find_caps(n: Node, fn: long, owner: {str => long}, options: {str => OptionSite}) -> void {
+    // One visitor per function, not one closure per node. Nested functions
+    // get their own owner ID and must not be visited again by this walk.
+    parser.node_walk(n, child => capture_visit(child, fn, owner, options))
+}
+
+def capture_visit(n: Node, fn: long, owner: {str => long}, options: {str => OptionSite}) -> bool {
     let k = n.k;
     if k == K.id || k == K.assign {
         let name = k == K.id ? (n as Leaf).v : (n as Assign).name;
         if (owner[name] ?? fn) != fn { ex_caps[name] = true }
         if k == K.id {
             if len(options) > 0 && !direct_option(n) { options.remove(name) }
-            return
+            return false
         }
         ex_rebound[name] = true
     } else if k == K.call {
@@ -1057,17 +1098,17 @@ def find_caps(n: Node, fn: long, owner: {str => long}, options: {str => Index}) 
         ex_rebound[((n as Wrap).e as Leaf).v] = true
     } else if k == K.func {
         for p in (n as Func).params { owner[p] = n.eid }
-        self((n as Func).body, n.eid, owner, options);
-        return
+        find_caps((n as Func).body, n.eid, owner, options);
+        return false
     } else if k == K.decl {
         let d = n as Decl;
         if d.v.k != K.func { owner[d.name] = fn }
-        if d.v.k == K.index && d.v.eid != 0 { options[d.name] = d.v as Index }
+        if d.v.k == K.index && d.v.eid != 0 { options[d.name] = { id: d.v.eid, arr: (d.v as Index).arr.eid } }
     }
     else if k == K.kw_foreach { owner[(n as Foreach).name] = fn }
     else if k == K.forrange { owner[(n as ForRange).name] = fn }
     else if k == K.trycatch { owner[(n as TryCatch).name] = fn }
-    node_each_child(n, (c: Node) => find_caps(c, fn, owner, options))
+    true
 }
 
 // ── 1. summaries ─────────────────────────────────────────────────────────
@@ -1096,6 +1137,7 @@ def es_run(es: ESt, body: Node) -> long {
 
 def fx_of_def(d: EDef, rec: bool) -> Fx {
     let es = es_new(0);
+    es.pooled = d.func.eid in ex_cu.store.cold;
     es.rec = rec;
     let func = d.func;
     es.me = d.name;
@@ -1146,26 +1188,11 @@ def fx_same(a: Fx, b: Fx) -> bool {
     a.g == b.g && a.p == b.p && a.r == b.r && a.a == b.a && a.cp == b.cp
 };
 
-// Every child of a node, for the walks that look for something (what = 1:
-// check_regions, 2: auto_loops). Visited in place: a list of
-// children per node was most of what these walks allocated.
-def wk(node: Node, what: long) -> void {
-    if (what == 1) { check_regions(node); } else { auto_loops(node); };
-};
-
-def walk_kids(node: Node, what: long) -> void {
-    if (node.k == K.func) {
-        let func = node as Func;
-        wk(func.body, what);
-    } else {
-        node_each_child(node, (child: Node) => wk(child, what));
-    };
-};
-
 // Include named callbacks as well as direct calls. ev_apply may read the
 // summary of a function passed as a value, even through a recursive call.
-def ex_collect_callees(d: long, seen: [long]) -> [long] {
-    let todo: [Node] = [ex_defs[d].func.body];
+def ex_collect_callees(d: long, seen: [long], todo: [Node]) -> [long] {
+    facts.open_func(ex_cu, ex_defs[d].func);
+    todo += ex_defs[d].func.body;
     let edges: [long] = [];
     let push = (child: Node) => { todo += child; };
     while len(todo) > 0 {
@@ -1203,13 +1230,15 @@ def summarise(step: EscapeStep) -> void {
         first += true
         queued += false
     }
-    for d in 0..n { edges += ex_collect_callees(d, seen) }
+    let todo: [Node] = [];
+    for d in 0..n { edges += ex_collect_callees(d, seen, todo) }
     ex_rounds = 0;
     for group in graph.components(edges) {
         let root = group[0];
         if len(group) == 1 && !(root in edges[root]) {
             let item = ex_defs[root];
             if item.func.label == "" {
+                facts.open_func(ex_cu, item.func);
                 ex_fx[item.fx] = step(item, true, ex_loops, ex_lme)
                 ex_rounds++
             }
@@ -1236,6 +1265,7 @@ def summarise(step: EscapeStep) -> void {
             head++
             queued[d] = false
             let item = ex_defs[d];
+            facts.open_func(ex_cu, item.func);
             let f = step(item, first[d], ex_loops, ex_lme);
             first[d] = false
             ex_rounds++
@@ -1301,14 +1331,24 @@ def esc_process_region(node: Node) -> bool {
 };
 
 def check_regions(node: Node, top: bool = false) -> void {
+    parser.node_walk(node, child => region_visit(child, top && child == node))
+}
+
+def region_visit(node: Node, top: bool) -> bool {
+    if node.k == K.func {
+        // As for capture analysis, visit the body, not unexpanded defaults.
+        check_regions((node as Func).body);
+        return false
+    }
     if (node.k == K.decl) {
         let d = node as Decl;
         if (d.v.k == K.func && d.kind == "def") {
             let saved = ex_self;
             ex_self = d.name;
-            self(d.v, false);
+            check_regions((d.v as Func).body);
             ex_self = saved;
-        } else { self(d.v, false); };
+            return false
+        }
     } else if (node.k == K.call) {
         let c = node as Call;
         if (is_named(c.callee, "region$") && len(c.args) == 1) {
@@ -1317,10 +1357,8 @@ def check_regions(node: Node, top: bool = false) -> void {
                 ex_errs += es.errs;
             };
         };
-        walk_kids(node, 1);
-    } else {
-        walk_kids(node, 1);
-    };
+    }
+    true
 };
 
 // ── 3. automatic regions ─────────────────────────────────────────────────
@@ -1349,7 +1387,7 @@ def auto_is(body: Node) -> bool {
 // block's identity for a newly synthesized expression.
 def auto_id(t: Type) -> long {
     let id = facts.fresh_eid(ex_cu);
-    ex_cu.expr_type[id] = t;
+    facts.set_type_at(ex_cu, id, t);
     id
 }
 
@@ -1360,7 +1398,20 @@ def auto_void() -> long { auto_id({ k: K.tvoid }) }
 // store, and with it what the placements were proved from.
 type AutoUndo = { body: Block, was: [Node] };
 let ex_undo: [AutoUndo] = [];
+let ex_original: {long => BodyTape} = {};
+let ex_changes = 0;
+
+// Keep one pre-placement tape per changed body, never pointers into the
+// decoder. Undo restores the snapshot before ownership starts.
+def save_placements(f: Func, mark: long) -> void {
+    if mark == len(ex_undo) || !(f.eid in ex_cu.store.cold) { return }
+    let first = !(f.eid in ex_original);
+    if first { ex_original[f.eid] = ex_cu.store.cold[f.eid]! }
+    while len(ex_undo) > mark { ex_undo.remove(len(ex_undo) - 1) }
+    facts.save_body(ex_cu, f, first)
+}
 def auto_put(body: Block, stmts: [Node]) -> void {
+    ex_changes++;
     ex_undo += { body: body, was: body.stmts };
     body.stmts = stmts
 }
@@ -1370,6 +1421,9 @@ def esc_edits() -> {long => bool} {
     changed
 }
 def esc_undo() -> void {
+    facts.close_body(ex_cu.store);
+    for id, t in ex_original { ex_cu.store.cold[id] = t }
+    ex_original = {};
     while len(ex_undo) > 0 {
         let u = ex_undo[len(ex_undo) - 1];
         ex_undo.remove(len(ex_undo) - 1);
@@ -1684,7 +1738,7 @@ def auto_loops(node: Node) -> void {
         self(f.body);
         auto_loop(node);
     } else {
-        walk_kids(node, 2);
+        node_each_child(node, child => auto_loops(child));
     };
 };
 
@@ -1694,14 +1748,14 @@ def auto_loops(node: Node) -> void {
 // (fx_decode), `tops` the names of its top-level defs. Returns the errors of
 // its explicit regions; when `auto` is on, the loop bodies that qualify are
 // wrapped in place; esc_exports then gives the top-level defs' summaries.
-def esc_find_caps(stmts: [Node]) -> {str => Index} {
-    let options: {str => Index} = {};
+def esc_find_caps(stmts: [Node], checked?: CheckedUnit) -> {str => OptionSite} {
+    let options: {str => OptionSite} = {};
     ex_caps = {};
     ex_rebound = {};
     ex_direct = {};
-    ex_cell_ev = {};
     let owner: {str => long} = {};
     for s in stmts {
+        if let some(cu) = checked { facts.open_stmt(cu, s) }
         // a top-level `let` is a static cell, closure or not
         if s.k == K.decl { find_caps((s as Decl).v, 0, owner, options) } else { find_caps(s, 0, owner, options) }
     }
@@ -1713,6 +1767,7 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
     ex_fx = [];
     ex_defs = [];
     ex_cu = cu;
+    ex_work = es_work();
     cu.scalar_arrays = {};
     cu.local_options = {};
     ex_has_region = cu.saw_region;
@@ -1723,6 +1778,8 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
     ex_self = "";
     ex_wrapped = 0;
     ex_undo = [];
+    ex_changes = 0;
+    ex_original = {};
     let i = 0;
     while (i < len(xnames)) {
         parser.nameix_put(ex_ix, xnames[i], len(ex_fx));
@@ -1742,19 +1799,21 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
     // Collect candidates during the capture walk, including nested blocks
     // such as the temporary introduced by ??. Only tests and unwrap may
     // read a frame-backed option, and the payload must need no conversion.
-    let options = esc_find_caps(stmts);
-    for name, x in options {
-        if esc_captured(name) || esc_rebound(name) || facts.checked_alloc(cu, x) { continue }
-        let t = types.unfold(facts.checked_type(cu, x.arr));
+    let options = esc_find_caps(stmts, cu);
+    for name, site in options {
+        let id = site.id;
+        if esc_captured(name) || esc_rebound(name) || (facts.flags_at(cu, id) & 1) != 0 { continue }
+        let t = types.unfold(facts.checked_type_at(cu, site.arr));
         if t.k != K.tmap || types.unfold((t as TMap).of).k != K.tlong { continue }
         let bound = types.unfold(types.bind_type(name));
         if bound.k == K.topt && types.unfold((bound as TOf).of).k == K.tlong {
-            cu.local_options[x.eid] = true
+            cu.local_options[id] = true
         }
     }
     summarise(step);
     i = 0;
     while (ex_has_region && i < len(stmts)) {
+        facts.open_stmt(cu, stmts[i]);
         check_regions(stmts[i], true);
         i++;
     };
@@ -1763,8 +1822,20 @@ def esc_unit(stmts: [Node], dnames: [str], dfuncs: [Func], cu: CheckedUnit, xnam
         i = 0;
         while (i < len(ex_loops)) {
             ex_self = ex_lme[i];
-            auto_loop(ex_loops[i]);
-            i++;
+            if ex_loops[i].k != K.void { auto_loop(ex_loops[i]); i++; continue }
+            let f = ex_defs[ex_dof[parser.nameix_get(ex_ix, ex_self)]].func;
+            facts.open_func(cu, f);
+            let loops: {long => Node} = {};
+            node_walk(f.body, n => {
+                if n.k in [K.kw_for, K.kw_while, K.kw_foreach, K.forrange] { loops[n.eid] = n }
+                true
+            });
+            let mark = len(ex_undo);
+            while i < len(ex_loops) && ex_lme[i] == ex_self && ex_loops[i].k == K.void {
+                auto_loop(loops[ex_loops[i].eid]!);
+                i++
+            }
+            save_placements(f, mark)
         };
         ex_self = "";
         i = 0;
@@ -1789,6 +1860,15 @@ def esc_export(name: str) -> str {
 };
 
 def esc_wrapped() -> long { ex_wrapped };
+
+// No rollback or region placement after the emitter takes ownership.
+def esc_finish_tree() -> void {
+    ex_original = {};
+    ex_defs = [];
+    ex_loops = [];
+    ex_undo = [];
+    ex_cu = facts.checked_empty()
+}
 
 // Whether a call to the extern `name` may keep its argument `i`, or change
 // what it holds.
@@ -1832,11 +1912,14 @@ def esc_callback(func: Func) -> bool {
 // region per invocation. A helper that grows caller-owned memory may still
 // have smaller groups of temporaries that die before the growth.
 def esc_functions(eligible: NameIx) -> bool {
-    let before = len(ex_undo);
+    let before = ex_changes;
     foreach (d in ex_defs) {
         let f = ex_fx[d.fx];
+        if !f.a || len(d.func.label) > 0 || parser.nameix_get(eligible, d.name) < 0 { continue }
+        facts.open_func(ex_cu, d.func);
         let body = d.func.body;
-        if !f.a || body.k != K.block || len(d.func.label) > 0 || parser.nameix_get(eligible, d.name) < 0 { continue }
+        if body.k != K.block { continue }
+        let mark = len(ex_undo);
         let b = body as Block;
         if len(b.stmts) == 0 { continue }
         let rt = d.func.ret;
@@ -1848,8 +1931,9 @@ def esc_functions(eligible: NameIx) -> bool {
             auto_groups(b, rt.k == K.tvoid);
             ex_self = ""
         }
+        save_placements(d.func, mark)
     }
-    len(ex_undo) != before
+    ex_changes != before
 }
 
 // L6 includes writes through aliases and calls from recursive functions, L7
@@ -1957,5 +2041,5 @@ def frame_locals(body: Node, captured: [str]) -> {str => bool} {
     candidates
 }
 
-export { direct_option, esc_captured, esc_rebound, esc_find_caps, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_callback, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode,
+export { esc_finish_tree, direct_option, esc_captured, esc_rebound, esc_find_caps, esc_keeps, esc_owned, esc_undo, FX_VERSION, extend_slice, auto_is, no_jump, frame_locals, esc_unit, esc_export, esc_wrapped, esc_callback, esc_functions, esc_process_region, conversion_alloc, numeric_runtime, fx_encode, fx_decode,
     EscapeStep, EDef, Fx, fx_of_def, fx_fields, esc_edits };

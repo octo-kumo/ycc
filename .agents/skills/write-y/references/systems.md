@@ -15,7 +15,7 @@
 
 ## Modules and builds
 
-For compiler maintainers, `make release-check` requires Linux x86-64, GCC, libgc, Git, GNU make, tar, unzip, Node 22 and npm. It checks the pending tree in isolation. `make bootstrap-check` compares the generated C and source manifest; `make bootstrap-update` refreshes them. `RELEASE_FULL=1` adds the Linux/PE port audit without replacing the working checkout's comparison compiler.
+For compiler maintainers, `make release-check` requires Linux x86-64, GCC, libgc, Git, GNU make, tar, unzip and Bun on `PATH`. It checks the pending tree in isolation. `make bootstrap-check` compares the generated C and source manifest; `make bootstrap-update` refreshes them. `RELEASE_FULL=1` adds the Linux/PE port audit without replacing the working checkout's comparison compiler.
 
 In a compiler checkout, `make compare` compares `BASE` and `NEW`. Use `MATCH=hello` or `FILES="bench/y/hello.y"` to focus, `MODE=calibrate` for NEW against itself, `MODE=full` for warm builds, correctness and profiles (requires GNU time and Valgrind), and `MODE=history` for past complete runs. Positive deltas mean more time, work or bytes. Inspect the paired interval, not just the two column medians. Raw results live under `_check/compare/`.
 
@@ -34,11 +34,15 @@ demo = "main.y"
 - Optional under `[package]` — `lib = "lib.y"`, `src = ["src"]`, `gc = "auto"`. Under `[dependencies]` use `tools = { path = "../tools" }` for a package named tools with a lib, then `import tools;`. Package globals are read-only to importers. `ycc vendor` copies dependencies. `ycc build --locked --offline` requires pinned Git deps available locally.
 - `ycc build` caches package objects, entry IR and executable images under `build/obj`. Private dependency edits can reuse entry IR but still relink. `ycc clean [DIR]` clears project caches, not outputs. Standalone compilation and `ycc run` share images under `$XDG_CACHE_HOME/ycc/images` (default `~/.cache/ycc/images`); use `ycc cache stats` or `ycc cache prune`.
 - `--build-plan` shows cache decisions; `--no-cache` bypasses reads and writes. A `resolve hit` reuses imports after checking file contents, embeds and missing candidates such as target overlays. Units with meta blocks run their generators every time. Hits replay warnings. `--std=source` bypasses resolution, image, entry and per-function reuse; warning levels, consumed std interfaces and generic templates participate in package keys.
+- `functions skipped (large unit)` means the expanded unit exceeds 131,072 numbered nodes. It still uses whole-unit and image caches.
 - With bundled std, editing a package or local import can reuse work inside a rebuilt unit. `functions` reports hits/queries for emitted IR, types, escape and lifetime analysis. Counts can differ: some definitions need fresh checking and recursive groups can require multiple visits. On an image hit, `materialize skipped` means the compiler didn't unpack the link bodies. `already loaded` means it needed the objects earlier, for example to rebuild a missing summary.
 - `--optimize=speed` is the default. `--optimize=size` selects size-oriented rewrites for the output architecture at link time. Use `--dump=ir-opt` to inspect the result.
 - Optional `[build]` defaults in `y.toml`: `optimize`, `target`, `arch`, `debug` and `warnings`. `gc` and `harden` stay in `[package]`. Never put `[diagnostics]` or `[output]` preferences in a project.
 - `target` and `arch` accept a string or a nonempty array of distinct strings. `ycc config set build.target linux,win` and `ycc config set build.arch x64,aarch64` select three compatible pairs. `ycc build` puts them in `build/linux-x64/`, `build/linux-aarch64/` and `build/win-x64/`. `auto` follows each target, including wasm32 for web. A single platform keeps its normal output path.
 - Linux default, `--arch=aarch64` for Linux ARM, `--target=win` for PE, `--target=web --web=single=true -o demo.html` for a page. If web assets are missing from the pack, provide matching `src/y/arch/` and `src/web/` beside ycc.
+- `--strip-assert-source` omits generated locations and source excerpts at native link time, not explicit messages or checks. Use when compiling source, optionally with `-Osize` and `--pack`, not with `--ob`.
+- `--pack[=dynamic|fixed|lz|store]` wraps a single program or existing executable. On Linux the launcher uses a memory file. On Windows x64 it runs a temporary copy as a child, preserving the command line, environment, working directory and exit status. Use a separate output name and avoid dependencies on the executable directory.
+- `ycc run --target=web demo.y` finds Bun on `PATH` or via `BUN=/path/to/bun`. Generated web launchers use `bun` on `PATH`. `std.web.platform()` reports `"bun"` for the command-line host, `"browser"` for a page and `""` off the web.
 - `ycc --target=macos -o Demo demo.y` writes an Apple Silicon project, not a Linux executable. On macOS 12 or newer with Apple Command Line Tools: `make -C Demo -f ui_macos.mk` then `Demo/app`. This host is for single-threaded UI programs (AppKit, Metal or Core Graphics); it does not provide Linux raw syscalls, processes or networking. `target.os` and the overlay suffix are `macos`.
 - `target.os` and `target.arch` identify the build (e.g. "windows", "x64"). A sibling `mod.web.y` or `mod.win.y` can replace `mod.y` functions with matching headers. Use the target spelling: `win` even though `target.os` is `"windows"`, and `linux` on either Linux architecture. `import std.web;` exposes `web.available()`, `param(name)` → str?, `log(s)`, `fetch(url)` → [byte]?. Freestanding `--target=kernel` uses std.kernel, no hosted I/O.
 
@@ -86,7 +90,7 @@ for i in 0..3 {
 println(out) // [0, 0, 1, 1, 2, 2]
 ```
 
-- A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. Copy retained data there, including nested references. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains state until exit. Close OS resources in every mode.
+- A region includes allocations in callees. No escaping its data, growing outside collections, spawning, forking or unknown calls. `heap { ... }` inside allocates outside the region. String `join`, `from_bytes` and scalar array slices copy their data. A slice of `[str]` still shares its strings. For a bounded command `region { exit(main(argv())); }` as the sole action in a top-level region retains shared state until exit. Repeated helpers can still get shorter automatic regions. Close OS resources in every mode.
 - Mark functions with effect promises before `->` (or `{`): `noalloc` (`N`, zero heap allocation), `deterministic` (`D`, no I/O/clock/env/random), `pure` (`P`, implies `D` + no observable mutation), `compute` (`C`, implies `D` + `N` + GPU-kernel-safe types/ops), and `total` (`T`, no traps/panics/exit/OOB/div0/unwrap `!`, no `while`/C-style `for`/unbounded recursion; finite `for i in lo..hi` and `for x in xs` allowed). `ycc --dump=lifetime` shows inferred promises. The compiler can eliminate unused calls that are both pure and total. Option-returning array `pop`, `shift` and `peek` can allocate. In-place array writes (`a[i] = v`, 1-arg `remove`, `index`, `foreach`/`all`/`some`/`reduce`/`sort` with `noalloc` callbacks), traps and `exit` are allowed under `noalloc`.
 - `clock_us()` monotonic intervals, `time_us()` epoch, `sleep(ms)`. Measure `heap_used()` deltas, `memstat.report()` for details.
 
@@ -109,6 +113,26 @@ println(join t)
 - Pass a leading `w: WorkItem` to the compute entry only, not to dispatch. Use `w.global_x()`, `local_x()`, `group_x()`, `size_x()` (and y/z axes) on this receiver. x is fastest, so index as `grid[y][x]`. Guard **memory**, not barriers, in the rounded-up last group. Use `let tile = w.shared_f32(64)` (also i32/u32) at top level and `w.barrier()` between phases. Barriers must be unconditional or inside a uniform range loop. Never return or capture w.
 - `gpu.devices()`, `gpu.open(idx)`, `dev.upload_f32`/`i32`/`u32`, `dev.alloc_*`, `dev.batch()`, `bt.dispatch` / `dispatch_2d` / `dispatch_3d` (logical extents), `bt.barrier()` **between dispatches**, `bt.submit()`, `fence.wait()` / `poll()`, `buf.read_*()`, `buf.free()` and `dev.close()`. `copy_to`, dispatches and `wait` return `Result<void, gpu.Error>`. Pipelines take scalar compute functions **without** WorkItem: `buf.map_f32(try gpu.kernel(gpu_map_kernel(f)))`, `filter_f32`, `sort_f32()`, `reduce_f32`.
 - Without imports, `let a = try xs.view([rows, -1])` gives `View[long; 2]` for long elements and errors with `ShapeError`. Shapes are literals or fixed `[long; N]`. `a[0]` aliases row 0; `a[0][1]` reads or writes a single element. Use `a.at(y, x, pad)` or `a.clamped(y, x)` for boundaries. Reshape a subview with its own count. No resizing through a view or unchecked access after alias shrink.
+
+### Typed raster stages (`gpu_raster`, `std.gfx`)
+
+For [scene materials and skies](media.md) use `gpu_surface`, `gpu_sky` and `gpu_cloud` with `std.shader`. They check a single hook and its helper functions. The pair below supplies both stages of a standalone program instead.
+
+On Linux x86-64, `try gfx.open()` prefers hardware EGL/GLES 3 and tries Vulkan before accepting software GLES. Pin a backend with `GFX_BACKEND=gles` or `GFX_BACKEND=vulkan`; `try gfx.open(backend: "vulkan", adapter: 0)` pins an explicit Vulkan loader index. Vulkan needs the driver and `libshaderc_shared.so.1`. Use `require: "hardware"` to reject software. Inspect `d.backend` and `d.driver`.
+
+```y
+type Four = value { x: f32, y: f32, z: f32, w: f32 }
+type Vertex = value { position: Four, tint: Four }
+def place(v: Vertex) -> Vertex { v }
+def shade(v: Vertex) -> Four { v.tint }
+let p = gpu_raster(place, shade)
+assert p.layout == [4, 4] && p.vectors == 0 && p.samplers == 0
+```
+
+- `gpu_raster` generates GLSL ES 3.00 and binding metadata on native and web targets without a device. This is not a `compute` entry or a WebGPU draw call. Use two named top-level functions in the same compilation unit with explicit returns. Vertex attributes and links are nonempty `value` records with up to 16 fields each. Fields are `f32` or 2–4 component `f32` values named `x, y, z, w` in order, not `std.spatial` doubles.
+- Match vertex output and fragment input names, order and widths. `position: Four` writes clip position but reads window coordinates in the fragment. Other fields interpolate. Return RGBA as `Four`. Use locals, field access, value literals, scalar arithmetic, comparisons, `?:`, `abs`, `min`, `max`, `clamp`, `sqrtf` and a final result. No mutation, allocation, loops, captures or user helper calls.
+- Optional second argument: a uniform record of the same field kinds (up to 224 fields; record size limits still apply). Both stages must agree if both use it. Optional last fragment argument: `sample: (long, f32, f32) -> Four`. Call `sample(0, u, v)`; use literal slots 0–15 with no gaps.
+- On a [graphics device](media.md), use `try d.raster(p)` and `try d.mesh(vertices, indices, p.layout)` with tightly interleaved `f32` attributes. Pass exactly `4 * p.vectors` floats (one four-float slot per uniform field) and `p.samplers` textures in slot order to `try target.draw(pipeline, mesh, uniforms, textures)`. Never sample the current target.
 
 ## Shared libraries and native calls
 

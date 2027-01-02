@@ -129,12 +129,10 @@ def main_install(av: [str]) -> long {
         say("install-vscode: " + ext + " is missing -- run this from the repository");
         return 1;
     };
-    // npm builds the extension; the `code` CLI is optional (VS Code installs it
+    // bun builds the extension; the `code` CLI is optional (VS Code installs it
     // from the Command Palette and it is often absent), so its absence is a warning
-    let missing: [str] = [];
-    foreach (t in ["node", "npm"]) { if (yt.which(t, yt.env("PATH", "")) == "") { missing += t; }; };
-    if (missing.length > 0) {
-        say("install-vscode: missing " + join(missing, " ") + " -- both build the extension (npm ci && tsc).");
+    if !yt.have("bun") {
+        say("install-vscode: Bun is required to build the extension.");
         return 1;
     };
     let code = "";
@@ -153,7 +151,7 @@ def main_install(av: [str]) -> long {
         say("install-vscode: 'make ycc' failed");
         return 1;
     };
-    step("2/4  the extension (npm install, tsc, vsce package)");
+    step("2/4  the extension (bun install, bun run compile, vsce package)");
     if (!run(["make", "-C", root, "lsp-vsix"])) {
         say("install-vscode: 'make lsp-vsix' failed");
         return 1;

@@ -1649,8 +1649,9 @@ def parse_type_record(toks: [Tok], p: long, closer: str = "") -> PType {
     parse_type_tail(toks, rc.pos, rc.node)
 };
 
-// `packed { name: T, .. }` with p at the `{`: the fields in declaration order.
-def parse_pack_body(toks: [Tok], p: long) -> PType {
+// `packed` and `value` both preserve declaration order. TPack.bk is
+// negative for a plain value, zero for packed bytes, positive for bits.
+def parse_pack_body(toks: [Tok], p: long, plain: bool) -> PType {
     let fields: [Field] = [];
     let pos = p + 1;
     let bad: [Err] = [];
@@ -1670,7 +1671,8 @@ def parse_pack_body(toks: [Tok], p: long) -> PType {
             let dup = false;
             foreach (f in fields) { if (f.name == fname) { dup = true; }; };
             if (dup) {
-                bad += { eid: 0, k: K.terr, msg: "duplicate field '" + fname + "' in a packed record", line: tline(toks, pos), col: tcol(toks, pos) };
+                let kind = plain ? "value" : "packed";
+                bad += { eid: 0, k: K.terr, msg: "duplicate field '" + fname + "' in a " + kind + " record", line: tline(toks, pos), col: tcol(toks, pos) };
                 badpos = pos;
             } else {
                 fields += { name: fname, opt: false, typ: ft.node };
@@ -1682,7 +1684,7 @@ def parse_pack_body(toks: [Tok], p: long) -> PType {
     if (len(bad) > 0) {
         tres(bad[0], badpos)
     } else {
-        let pk: TPack = { k: K.tpack, fields: fields, bk: 0 };
+        let pk: TPack = { k: K.tpack, fields: fields, bk: plain ? -1 : 0 };
         tclose_res(toks, pos, "}", pk)
     }
 };
@@ -1812,7 +1814,7 @@ def parse_type_name(toks: [Tok], p: long, storage: bool) -> PType {
     else if (nm == "bigint") { tres({ k: K.tbigint }, p + 1) }
     else if (nm == "void") { tres({ k: K.tvoid }, p + 1) }
     else if (nm == "mutex" || nm == "sem") { tres(sync_type(nm), p + 1) }
-    else if (nm == "packed" && is_punct(toks, p + 1, "{")) { parse_pack_body(toks, p + 1) }
+    else if ((nm == "packed" || nm == "value") && is_punct(toks, p + 1, "{")) { parse_pack_body(toks, p + 1, nm == "value") }
     else if (nm == "bits" && tt(toks, p + 1) == K.id && is_punct(toks, p + 2, "{")
              && tv(toks, p + 1) in ["u8", "u16", "u32", "u64"]) {
         let bn = tv(toks, p + 1);
@@ -2105,7 +2107,10 @@ def method_start(toks: [Tok], p: long) -> bool {
             end++;
         };
     };
-    is_punct(toks, end, ")") && (tt(toks, end + 1) == K.id || operator_name(toks, end + 1)) && is_punct(toks, end + 2, "(")
+    if !is_punct(toks, end, ")") { return false }
+    let pos = end + 1;
+    if tv(toks, pos) in ["get", "set"] && tt(toks, pos + 1) == K.id { pos++; };
+    (tt(toks, pos) == K.id || operator_name(toks, pos)) && is_punct(toks, pos + 1, "(")
 };
 
 // The operators a program can define, each with the word for its label:
@@ -2132,6 +2137,14 @@ def method_key(name: str) -> str {
     rest[:index_of(rest, "#")]
 };
 
+// Accessors use the same function ABI, visibility and source key as
+// methods, but do not create free-function aliases.
+def accessor_kind(name: str) -> str {
+    if name.contains("##get#") { "get" }
+    else if name.contains("##set#") { "set" }
+    else { "" }
+}
+
 def ctor_key(name: str) -> str {
     let i = index_of(name, "#ctor#");
     if (i < 0) { return ""; };
@@ -2139,7 +2152,48 @@ def ctor_key(name: str) -> str {
     rest[:index_of(rest, "#")]
 };
 
-def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
+// The driver may consume a declaration index instead of a full syntax tree.
+// Spans refer to the specialized tokens, not byte offsets in the source.
+type BodySpan = { index: long, open: long, end: long };
+type BodyPlan = { program: GenProgram, spans: [BodySpan], source: str, first_method: long, retry: bool };
+
+def body_plan() -> BodyPlan {
+    { program: { toks: [], inserts: [] }, spans: [], source: "", first_method: 0, retry: false }
+}
+
+// Only defer balanced, ordinary definitions. Nested definitions can
+// allocate method numbers, which must stay in lexical order.
+def body_end(ts: [Tok], open: long) -> long {
+    if !is_punct(ts, open, "{") { return -1 }
+    let depth = 1;
+    for i in open + 1..len(ts) {
+        let t = ts[i];
+        if t.t == K.kw && (t.v == "def" || t.v == "ndef") { return -1 }
+        if t.t != K.punct { continue }
+        if t.v == "{" { depth++ }
+        else if t.v == "}" {
+            depth--;
+            if !depth { return i + 1 }
+        }
+    }
+    return -1
+}
+
+// Keep the original spelling for diagnostics even in a deferred body.
+let parse_source = "";
+
+def parse_body(plan: BodyPlan, span: BodySpan) -> Block {
+    let previous = parse_source;
+    parse_source = plan.source;
+    let r = parse_block(plan.program.toks, span.open);
+    // Recovery consumed a different range. Restart with normal statement
+    // recovery rather than diagnosing the rest against stale boundaries.
+    if r.pos != span.end { plan.retry = true }
+    parse_source = previous;
+    r.node as Block
+}
+
+def parse_func(toks: [Tok], p: long, isnat: bool, plan?: BodyPlan) -> Parsed {
     let ln = tline(toks, p);
     let cl = tcol(toks, p);
     let nln = ln;   // the name's position; an anonymous def has none of its own
@@ -2189,6 +2243,11 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         };
         pos = r.pos;
     };
+    let access = "";
+    if method && tv(toks, pos) in ["get", "set"] && tt(toks, pos + 1) == K.id {
+        access = tv(toks, pos);
+        pos++;
+    }
     let op = "";
     if !isnat && (method && tt(toks, pos) == K.op || prefix_operator(toks, p)) {
         op = tv(toks, pos);
@@ -2224,7 +2283,8 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     // passed -- rename.y fills both in)
     let defs: [Node] = [];
     if (method) {
-        fname = "#method#" + fname + "#" + next_method_id();
+        let marker = access == "" ? "" : "#" + access + "#";
+        fname = "#method#" + fname + "#" + marker + next_method_id();
         names += tv(toks, p + 2);
         ppos += tline(toks, p + 2) * 65536 + tcol(toks, p + 2);
         ptypes += receiver;
@@ -2304,6 +2364,9 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
     } else {
         if (!hbad) { derrs += expect_err(toks, pos, "',' or ')'"); }
     };
+    if access != "" && defs.some(d => d.k != K.void) {
+        derrs += { eid: 0, k: K.err, msg: "property parameters cannot have defaults", line: nln, col: ncl };
+    }
     if op != "" {
         if !method { fname = "#method#" + op + "#" + next_method_id() }
         let want = method ? 2 : 1;
@@ -2371,7 +2434,12 @@ def parse_func(toks: [Tok], p: long, isnat: bool) -> Parsed {
         let saved_loops = ploop_names;
         let no_loops: [str] = [];
         ploop_names = no_loops;
-        let body = parse_block(toks, pos);
+        let end = plan != none && !len(derrs) && fname != "" ? body_end(toks, pos) : -1;
+        let body = if end >= 0 {
+            plan!.spans += { index: -1, open: pos, end };
+            // Temporary handle, consumed before expression numbering.
+            res({ eid: -len(plan!.spans), k: K.block, stmts: [], line: tline(toks, pos), col: tcol(toks, pos) }, end)
+        } else { parse_block(toks, pos) };
         ploop_names = saved_loops;
         let bnode = body.node as Block;
         if (len(derrs) > 0) {
@@ -2512,9 +2580,6 @@ def parse_defer(toks: [Tok], p: long, clause: bool) -> Parsed {
     res({ eid: 0, k: K.un, op: "defer", e: checked, line: ln, col: cl }, body.pos)
 };
 
-// Keep the original spelling (including quotes and whitespace) for diagnostics.
-// Token-only callers such as editor probes can omit the source.
-let parse_source = "";
 
 // Only the worker's user unit is parsed in this mode. Generators, std units
 // and normal compilation keep the standalone, process-terminating assertion.
@@ -2566,6 +2631,12 @@ def parse_check_scope(toks: [Tok], p: long) -> Parsed {
 // not another executable copy of the literal.
 def assertion_literal(n: Node) -> str? {
     if n.k == K.num || n.k == K.str || n.k == K.bool || n.k == K.bignum { return some((n as Leaf).v) }
+    // The sign is a separate node. Extracting -1 into a temporary would
+    // give it type long before the comparison can supply float, i8, etc.
+    if n.k == K.un {
+        let u = n as Un;
+        if u.op == "-" && u.e.k in [K.num, K.bignum] { return some("-" + (u.e as Leaf).v) }
+    }
     if is_id_named(n, "none") { return some("none") }
     if n.k == K.array || n.k == K.rec {
         let items = n.k == K.array ? (n as ArrLit).elems : (n as RecLit).vals;
@@ -2613,6 +2684,10 @@ def worker_assert(cond: Node, args: [Node], ln: long, cl: long) -> Node {
     { eid: 0, k: K.block, stmts, line: ln, col: cl }
 }
 
+// No source token has this column. Only the generated diagnostic literal
+// carries it; the condition, optional message and report keep their sites.
+// This survives checked-body replay without reserving any user string.
+const ASSERT_SOURCE_COL = -1;
 def parse_assert(toks: [Tok], p: long) -> Parsed {
     let site = toks[p];
     let ln = site.line;
@@ -2625,7 +2700,7 @@ def parse_assert(toks: [Tok], p: long) -> Parsed {
     if site.off >= 0 && end > site.off && end <= len(parse_source) {
         text += "\n  " + parse_source[site.off:end]
     }
-    let args: [Node] = [{ eid: 0, k: K.str, v: text, line: ln, col: cl }];
+    let args: [Node] = [{ eid: 0, k: K.str, v: text, line: ln, col: parsing_tests ? cl : ASSERT_SOURCE_COL }];
     if is_punct(toks, pos, ",") {
         let msg = parse_expr(toks, pos + 1);
         if msg.node.k == K.err { return msg }
@@ -2644,7 +2719,7 @@ def parse_assert(toks: [Tok], p: long) -> Parsed {
     res({ eid: 0, k: K.kw_if, cond: cond.node, then: ok, els: bad, has_else: true, line: ln, col: cl }, pos)
 }
 
-def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
+def parse_stmt(toks: [Tok], p: long, clause: bool = false, plan?: BodyPlan) -> Parsed {
     if (parsing_tests || checking_tests) && tt(toks, p) == K.id && tv(toks, p) == "test" &&
         (is_punct(toks, p + 1, "{") || (tt(toks, p + 1) == K.id && is_punct(toks, p + 2, "{"))) {
         if parsing_tests { parse_scope(toks, p) } else { parse_check_scope(toks, p) }
@@ -2671,7 +2746,7 @@ def parse_stmt(toks: [Tok], p: long, clause: bool = false) -> Parsed {
         // Only a completed body ends a declaration. With a malformed header
         // the parser may have consumed no body: keep expression recovery so
         // a postfix chain is consumed before looking for a separator.
-        let decl = parse_func(toks, p, false);
+        let decl = if let some(b) = plan { parse_func(toks, p, false, b) } else { parse_func(toks, p, false) };
         if (is_punct(toks, decl.pos - 1, "}")) { decl }
         else { parse_postfix_tail(toks, decl.node, decl.pos) }
     }
@@ -3727,13 +3802,33 @@ def dynamic_init(n: Node) -> bool {
     dynamic
 }
 
-def parse_program(toks: [Tok], context?: GenericEnv, source: str = "") -> Block {
+def parse_program(toks: [Tok], context?: GenericEnv, source: str = "", plan?: BodyPlan) -> Block {
     let previous_source = parse_source;
     parse_source = source;
     let env: GenericEnv = { files: [], mods: [], flat: [], libs: [] };
     if (context != none) { env = context!; };
     let expanded = generics.specialize(toks, env);
-    toks = expanded.toks;
+    if parsing_tests || checking_tests { plan = none }
+    if let some(p) = plan {
+        p.program = expanded; p.source = source; p.spans = [];
+        p.first_method = method_seq; p.retry = false
+    }
+    let result = parse_expanded(expanded, plan);
+    parse_source = previous_source;
+    result
+}
+
+def replay_program(plan: BodyPlan) -> Block {
+    let previous = parse_source;
+    parse_source = plan.source;
+    method_seq = plan.first_method;
+    let result = parse_expanded(plan.program, none);
+    parse_source = previous;
+    result
+}
+
+def parse_expanded(expanded: GenProgram, plan: BodyPlan?) -> Block {
+    let toks = expanded.toks;
     let stmts: [Node] = [];
     let pos = 0;
     let gi = 0;
@@ -3751,8 +3846,14 @@ def parse_program(toks: [Tok], context?: GenericEnv, source: str = "") -> Block 
         let before = pos;
         let s = if tt(toks, pos) == K.id && tv(toks, pos) == "cabi" && tt(toks, pos + 1) == K.str {
             parse_cabi(toks, pos)
-        } else { parse_stmt(toks, pos) };
+        } else if let some(b) = plan { parse_stmt(toks, pos, false, b) }
+        else { parse_stmt(toks, pos) };
         take_before(stmts);
+        if let some(p) = plan {
+            if len(p.spans) && p.spans[len(p.spans) - 1].index < 0 {
+                p.spans[len(p.spans) - 1].index = len(stmts)
+            }
+        }
         stmts += s.node;
         pos = stmt_end(toks, before, s.pos, s.node, stmts);
         // safety: if a statement made no progress, bail to avoid infinite loop
@@ -3786,9 +3887,9 @@ def parse_program(toks: [Tok], context?: GenericEnv, source: str = "") -> Block 
     });
     let all: [Node] = [];
     all += clash;
+    if plan != none && len(clash) { for span in plan!.spans { span.index += len(clash) } }
     if parsing_tests { all += worker_program(cov.instrument_ast(stmts)) }
     else { all += stmts }
-    parse_source = previous_source;
     { eid: 0, k: K.block, stmts: all, line: 1, col: 1 }
 };
 
@@ -3895,6 +3996,7 @@ def nameix_get(m: NameIx, k: str) -> long {
     if (hs[s] < 0) { -1 } else { let vals = m.vals; vals[s] }
 };
 
-export { test_mode, test_check_mode, output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, result_type_names, max_view_rank, nameix_new, nameix_put, nameix_get,
-    method_key, ctor_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err,
+export { ASSERT_SOURCE_COL, test_mode, test_check_mode, output_name, another_parent, PType, ParsedArgs, parse_args, stmt_diverges, parse_program, parse_expr, parse_type_full, type_word_names, result_type_names, max_view_rank, nameix_new, nameix_put, nameix_get,
+    method_key, accessor_kind, ctor_key, operator_word, Field, NameIx, RetNote, is_op, is_punct, parse_stmt, tclamp, type_err,
+    BodyPlan, BodySpan, body_plan, parse_body, replay_program,
     P_NOALLOC, P_DETERMINISTIC, P_PURE, P_COMPUTE, P_TOTAL, promise_bit, promise_expand, promise_badges, promise_words, promise_desc };

@@ -28,7 +28,7 @@ Open `docs/build/handbook.html` directly. It includes the book, the reference an
 | Command | Output or check |
 |---|---|
 | `make book` | Lightweight `docs/build/site/` and `docs/build/handbook.tex` without generated illustrations. Run loads the latest release when needed, with an IndexedDB cache. |
-| `make book-web` | Site plus `docs/build/handbook.html` with illustrated drawing and window examples plus this checkout's matching compiler. Uses `make web-release` (Node 22). This is the build used for Pages. |
+| `make book-web` | Site plus `docs/build/handbook.html` with illustrated drawing and window examples plus this checkout's matching compiler. Uses `make web-release` (Bun). This is the build used for Pages. |
 | `make book-check` | Check the contents and public library coverage. Compile the examples in their declared modes, run local, multi-file and portable programs and compare supplied outputs. Type-check the linked project sources. |
 | `make book-pdf` | `docs/build/handbook.pdf`, with lessons, diagrams, window screenshots and API listings. Requires Tectonic. Does not replace a previously built site. |
 | `make docs` | `docs/build/manual.pdf`, the formal reference. Requires Tectonic. |

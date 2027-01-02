@@ -87,6 +87,10 @@ let import_paths: [str] = [];
 let import_numbers: [long] = [];
 
 def import_location(line: long) -> str {
+    // A single unspliced unit has a path but no line mapping.
+    if line > 0 && !len(import_numbers) && len(import_paths) == 1 && import_paths[0] != "" {
+        return import_paths[0] + ":" + line as str
+    }
     if (line < 1 || line > len(import_numbers)) { return "line " + line as str; };
     let fid = import_lines[line - 1];
     let num = import_numbers[line - 1];

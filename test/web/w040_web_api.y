@@ -1,4 +1,4 @@
-// W8/S10: std/web under the Node host. platform is "node"; param is none;
+// W8/S10: std/web under the Bun host. platform is "bun"; param is none;
 // eval runs the script in the host; fetch reads a file:// URL and a path
 // relative to the working directory; log goes to the program's stdout. The
 // native fixture t462_web_stub.y is the other half: off the web every one of

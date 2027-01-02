@@ -16,6 +16,7 @@ const CG_NATIVE = {
 const CG_METHODS = {
     "contains": "yv_bool(yv_tag($0)==Y_STR?ys_index_of($0,$1)>=0:yv_l(cg_find($0,$1))>=0)",
     "index": "cg_find($0,$1)", "pop": "cg_pop($0)", "remove": "cg_remove($0,$1)",
+    "peek": "yv_len($0)?ya_get($0,yv_len($0)-1):yv_none()",
     "some": "cg_iter($0,$1,1)", "all": "cg_iter($0,$1,2)", "map": "cg_iter($0,$1,3)",
     "filter": "cg_iter($0,$1,4)", "find": "cg_iter($0,$1,5)", "foreach": "cg_iter($0,$1,0)",
     "sort": "cg_sort($0,$1,0)", "sorted": "cg_sort($0,$1,1)", "reduce": "cg_reduce($0,$1,$2)",

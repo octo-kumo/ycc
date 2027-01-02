@@ -144,7 +144,13 @@ machine configured by `.pe-vm.conf`, through `make pe-test`.
 | Processes and threads | Native processes and threads | Native threads and process creation, with a fork runtime | Host-scheduled threads | Kernel scheduler and user-process services in Y-OS |
 | Network | Host sockets | Winsock | Page requests through `web` | Y-OS local IPC |
 | Terminal and GUI | Terminal, Wayland (x86-64 glibc), X11 or headless | Console and Win32 or headless GUI | Browser console and canvas | Serial console and Y-OS display services |
-| Audio | Host audio backend | waveOut | Browser AudioContext or Node WAV sink | Y-OS AC97 |
+| Audio | Host audio backend | waveOut | Browser AudioContext or Bun WAV sink | Y-OS AC97 |
+
+The [raster device](book/std-gfx.md#choose-a-device) for `std.scene` and
+`std.viewport` is separate from standalone UI presentation. It supports
+Linux **x86-64** offscreen and with X11, using EGL and OpenGL ES 3 or a
+Vulkan 1.1 loader and driver with `libshaderc_shared.so.1`. Other UI
+backends do not imply a working scene device.
 
 Linux and Windows expose target I/O status codes through the checked file
 reader. Web uses the host's virtual descriptor status. Kernel applications
@@ -209,6 +215,13 @@ without authorization. See `~/.local/share/winvm/README.md` for host setup.
 
 ### Windows runtime
 
+`--target=win --pack` wraps a program for distribution as one x64 executable.
+`--pack` also recognizes an existing PE32+ console or GUI executable and
+preserves its subsystem. The compiler embeds the Windows launcher source,
+independent of the two prebuilt Linux stubs. On startup it extracts the
+program to a new temporary directory and runs it as a child. See
+[packing](compiler/modes.md#--pack) for process and file semantics.
+
 **The kernel boundary.** Nothing in a std unit reaches the kernel except through
 `os_call("y_os_…")` (a raw `syscall` in a packed unit would bake the HOST's
 argument convention; a user program's own `syscall` is the host OS's numbering,
@@ -265,7 +278,10 @@ maps the system's `ld.so`, describes to it a program in memory that imports `dlo
 `dlsym`, and starts it on a stack of its own with `y_os_lib_start`; that program's entry
 point is the label `yll_back` in `prelude.s`, which returns to us. `y_os_lib_call` then calls
 C functions. It exchanges the `%fs` base around each one, because glibc and Y's threads both
-keep their state behind it, and counts as a system call to the collector. `y_os_map` is
+keep their state behind it, and counts as a system call to the collector. When the kernel's
+`AT_HWCAP2` advertises FSGSBASE the loaders pass a negated TLS base to request a user-mode
+exchange. A CPU feature bit alone isn't sufficient: older kernels use `arch_prctl`.
+Host-linked calls keep the host's TLS and do not use this exchange. `y_os_map` is
 `mmap`. AArch64, Windows and the web answer -ENOSYS to these, so an AArch64 window is drawn
 in software.
 
@@ -275,7 +291,7 @@ the generated files. Prefer an explicit temporary output when comparing data.
 
 | File | Arguments and prerequisites |
 |---|---|
-| `src/tools/ui/mkfonts.y` | `INTER_DIR MONO.ttf LUCIDE.ttf CODEPOINTS.json [OUT_DIR]`; see the file header for required TrueType tables and Inter faces |
+| `src/tools/ui/mkfonts.y` | `INTER_DIR MONO.ttf LUCIDE.ttf CODEPOINTS.json [OUT_DIR]` or `--text INPUT.ttf OUTPUT.ttf` for a standalone text face (e.g. Noto Serif SemiCondensed Bold 2.015 → `Serif-Bold.ttf`); see the file header for required TrueType tables |
 | `src/tools/ui/mkkeys.y` | `/usr/include/X11/keysymdef.h OUT`; ICU 77 for Unicode 16 normalization |
 | `tools/tui_unicode.y` | `[OUT]` or `-` for stdout; ICU 77 for Unicode 16 properties |
 | `os/tools/genfont.y` | `SourceCodePro-Regular.otf [OUT]`; FreeType 6, stdout by default |
@@ -344,7 +360,7 @@ register context and the descriptor table; the child is scheduled beside its
 parent, `wait4`, `kill` and `pipe` work between them, and a trap in a child
 ends only the child. There is no `execve`.
 
-Sound uses the four private audio numbers: the Node host records the
+Sound uses the four private audio numbers: the Bun host records the
 interleaved 16-bit samples to a WAV with `--audio=FILE.wav` (nothing blocks),
 and the browser host plays them through an inline `AudioWorklet` (a
 `ScriptProcessorNode` fallback when a CSP refuses the Blob URL); a browser
@@ -364,14 +380,14 @@ function that answers a string takes `(buf, cap)` as its last two arguments
 and returns the length, or `-(needed)` when it did not fit; `call_str` retries
 once with that size. A small negative is an error and becomes none, which is
 how `param` says "no such parameter" (-ENOENT) and `eval` says "it threw"
-(-EIO). `log` is one line: the page writes it with `console.log`, the Node
+(-EIO). `log` is one line: the page writes it with `console.log`, the Bun
 host appends one newline to the program's own stdout so the output keeps its
 order with `print`. `fetch` answers a handle into the host's table, `fetch_len`
 its length, `fetch_read` copies it into `(buf, cap)` and `fetch_free` releases
-it; the host's promise blocks the calling green thread. The Node host is platform
-"node" (no query string, `vm.runInThisContext` then a function body for eval,
+it; the host's promise blocks the calling green thread. The Bun host is platform
+"bun" (no query string, `vm.runInThisContext` then a function body for eval,
 a `file:` URL or a path relative to the working directory read from disk,
-otherwise Node's fetch, and `open_url` false); the page is "browser" (`param`
+otherwise Bun's fetch, and `open_url` false); the page is "browser" (`param`
 from `location.search`, eval as an expression then a function body, `fetch`
 with a non-2xx status or a network error as none, `open_url` a `window.open`).
 A page may register its own `app.*` functions and reach them through
@@ -400,7 +416,7 @@ that fits in fixed mode. A `[web] template` page keeps the four placeholders
 `TITLE`, `CONFIG`, `HOST` and `MODULE`.
 
 `ycc build --target=web` writes the same site under `build/web/NAME/`, a
-single file under `build/web/NAME.html` when `single = "true"`, and a Node
+single file under `build/web/NAME.html` when `single = "true"`, and a Bun
 launcher under `build/web/bin/NAME`. The launcher keeps its host in
 `build/web/bin/host/`.
 

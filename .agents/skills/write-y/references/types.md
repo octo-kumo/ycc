@@ -34,7 +34,7 @@ println(label(7))
 - `User` inherits one `id`. Matching fields merge, including through a diamond. Their types and optionality must agree. Parent cycles are errors. Methods still use the declared receiver.
 - The whole expression `{ city: str } extends Named, Tracked` is a type. Use it directly in a parameter or annotation. End an alias with `;` after the final parent. Parenthesize the expression before another bare named type in a list.
 - `T: Named` accepts any record with the required fields and preserves the actual type. A plain `x: Named` requires the exact shape. Constraints also work on generic aliases. Use `Integer` for integer types including bigint, `Number` to include floats, and `Ordered` for numbers and strings.
-- Repeat `def` in one scope with different parameter types. Overload selection prefers fewer implicit conversions, fewer defaults, then concrete over generic. Ties are errors. A return type alone cannot select a call. Use `self` to recurse on the current implementation.
+- Repeat `def` with different parameters, including methods declared on the same receiver. Y checks argument names, arity and types, then prefers fewer implicit conversions, fewer defaults, then concrete over generic. Ties are errors. A return type alone cannot select a call. Use `self` to recurse on the current implementation.
 - Use an exact function type to select a reference, e.g. `let lower: (float, float) -> float = min;`. A typed callback parameter can supply the signature. For `def identity<T>(x: T) { x }`, `numbers.map(identity)` infers T from the element type. A reducer gets its accumulator type from the seed. Use explicit type arguments if the inputs leave any generic parameter unknown.
 
 ## Choose a shape
@@ -51,7 +51,7 @@ let q = { ...p, y: 4 };
 println(q.label ?? "point", " ", (q.x, q.y))
 ```
 
-- Records require exact fields, order irrelevant. `{x, y}` abbreviates `{x: x, y: y}`. A lone `{x}` is a block. Spread is shallow, last value wins. `(long, str)` is a tuple with `t.0`, `t.1`. Records, tuples and maps compare by identity. Heap arrays and options compare contents using element equality.
+- Records require exact fields, order irrelevant. `{x, y}` abbreviates `{x: x, y: y}`. A lone `{x}` is a block. Spread is shallow, last value wins. `(long, str)` is a tuple with `t.0`, `t.1`. Ordinary records, tuples and maps compare by identity. Heap arrays and options compare contents using element equality.
 - Methods need a named receiver at module scope. Annotate a literal's binding or factory return for lookup. A direct alias shares methods, an equal shape alone doesn't. Import an extension module directly. Fields and builtins take precedence. Recurse via `self(p, dx)`.
 - A method also supplies a receiver-first function. With `import std.img;`, use `im.fill(c)`, `img.fill(im, c)` or pass `img.fill`. A selective import can rename the function while the dot spelling stays the same. Function values take every parameter by position. An explicit free binding wins for the bare name. Methods on several types can overload it.
 - Define operators for declared records, unions, enums and distinct types: `def (a: Vec) + (b: Vec) { ... }`, `def (a: Vec) * (k: float) -> Vec { ... }`, prefix `def -(a: Vec) { ... }`. Allowed: `+ - * / % & | ^ << >> >>> <` and prefix `- ~`. `+=` follows from `+`, and `>`, `<=`, `>=` from `<`. `==` always compares values. An operator beside its type needs no import of its own; one from another module needs that module imported whole.
@@ -81,6 +81,25 @@ def level(text: str) {
 }
 println(level("High"), " ", level("Low"), " ", level("Mid"))
 ```
+
+## Value records and computed properties
+
+```y
+type Size = value { w: long, h: long }
+type Box = { actual: Size }
+def (b: Box) get size() -> Size { b.actual }
+def (b: Box) set size(s: Size) -> void { b.actual = s }
+def (s: Size) get area() -> long { s.w * s.h }
+let initial: Size = { w: 4, h: 5 }
+let box: Box = { actual: initial }
+box.size.w += 2
+assert initial.area == 20 && box.size.area == 30
+```
+
+- `value` works on native and web targets. Give literals a target type. Use nonempty, nonrecursive records of scalar integers, `bool`, `float`, `f32` or other values, at most 1024 bytes including alignment. No references, pointers, explicit padding or address-taking. `packed` describes a byte layout instead.
+- Assignment, arguments, returns and element reads copy values. Equality compares fields recursively. `points[i].x++` updates the array element; a loop variable in `for p in points` is a copy. Return a changed value from a method rather than mutating its copied receiver.
+- `println`, `as str`, interpolation and failed comparison assertions show a value's fields, including nested values, just like an ordinary record.
+- Declare accessors with the record type, not in an extension. A getter needs `() -> T`, a setter `(v: T) -> void`. Omit either for one-way access. A value receiver allows getters only. Don't reuse a field or method name. Read `box.size`, not `box.size()`. Plain assignment calls the setter; a compound or nested value update evaluates the receiver once, reads once and writes the changed value back once. An ordinary temporary like `make_size().w` cannot be assigned.
 
 ## Absence, errors and cleanup
 

@@ -43,6 +43,7 @@ import su_treeshake;
 import su_std;
 import su_net;
 import su_gui;
+import su_scene;
 import su_pkg;
 import su_pack;
 import su_kernel;
@@ -80,14 +81,14 @@ let FAST = ["native", "lifetime", "native-examples", "examples", "audit", "ycc-u
 let SLOW = ["port", "pe-port", "comprehensive", "fixpoint", "link", "gc", "treeshake", "std-suites", "pkg", "pack", "kernel", "os", "lsp", "obf", "aarch64", "web"];
 let ALL = FAST + SLOW;
 // By-hand suites (like `make pe-test`): listed and runnable by name, never in `all`.
-let BY_HAND = ["web-browser"];
+let BY_HAND = ["web-browser", "scene"];
 
 // Only comparison and reference-driven suites require a blessed compiler.
 const NEEDS_REF = set{ "port", "pe-port", "aarch64", "native-examples", "examples", "audit",
     "ycc-units", "ycc", "gc", "lifetime", "stdin-eof", "treeshake", "std-suites", "net",
     "lsp", "loops", "comprehensive" };
 const NEEDS_YCC = set{ "native", "lifetime", "aarch64", "native-examples", "ycc", "fixpoint",
-    "debug", "ffi", "link", "pkg", "pack", "kernel", "os", "math", "obf", "web-smoke", "web", "web-browser" };
+    "debug", "ffi", "link", "pkg", "pack", "kernel", "os", "math", "obf", "web-smoke", "web", "web-browser", "scene" };
 
 def suite_cases(name: str) -> [yt.Case] {
     if (name == "port") { return su_port.port(); };
@@ -110,6 +111,7 @@ def suite_cases(name: str) -> [yt.Case] {
     if (name == "std-suites") { return su_std.cases(); };
     if (name == "net") { return su_net.cases(); };
     if (name == "gui") { return su_gui.cases(); };
+    if (name == "scene") { return su_scene.cases(); };
     if (name == "pkg") { return su_pkg.cases(); };
     if (name == "pack") { return su_pack.cases(); };
     if (name == "kernel") { return su_kernel.cases(); };
@@ -337,6 +339,7 @@ suites' tools:  deadcode pack-stats pack-bench pty-test check-refs check-names l
 math:           math-gen math-fit math-table math-exact math-float math-edges math-pairs math-repeats math-thresholds math-coverage math-unroll
 windows:        pe-gate pe-packinv pe-fixtures cycc-win w-sysno
 browser:        web-browser (make web-browser)
+graphics:       scene (make dev SUITES=scene)
 development:    check compare corpus-diff bench bench-run bench-project bench-ir profile fuzz fmt fmt-check
                 run-parity meta-identity mem gcov oom install-vscode
 environment:    CYCC YREF YCC (the compilers), YJOBS, YQUIET, YMEM_KB, YTIMEOUT_SCALE, NO_COLOR

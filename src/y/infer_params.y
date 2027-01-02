@@ -3,6 +3,7 @@
 // the checker. Body hints take precedence over literal call arguments.
 
 import tags from "./tags.y";
+import facts from "./checked.y";
 import node_schema from "./ast_nodes.y";
 import type_schema from "./type_nodes.y";
 import parser from "./parser.y";
@@ -154,13 +155,25 @@ def infer_calls(n: Node, ix: NameIx, defs: [InferFunc]) -> void {
 
 };
 
-def infer_program(ast: Block) -> Block {
+def infer_program(ast: Block, checked?: CheckedUnit) -> Block {
     let ix = parser.nameix_new(16);
     let defs: [InferFunc] = [];
-    node_walk(ast, (n: Node) => { infer_collect(n); true });
+    let collect = (n: Node) => { infer_collect(n); true };
+    for stmt in ast.stmts {
+        if let some(cu) = checked {
+            if stmt.k == K.decl && (stmt as Decl).v.k == K.func && infer_missing((stmt as Decl).v as Func) {
+                facts.open_stmt(cu, stmt)
+            }
+        }
+        node_walk(stmt, collect)
+    }
     node_walk(ast, (n: Node) => { infer_decl(n, ix, defs); true });
     if (len(defs) > 0) {
-        node_walk(ast, (n: Node) => { infer_calls(n, ix, defs); true });
+        let visit = (n: Node) => { infer_calls(n, ix, defs); true };
+        for stmt in ast.stmts {
+            if let some(cu) = checked { facts.open_stmt(cu, stmt) }
+            node_walk(stmt, visit)
+        }
         foreach (d in defs) { infer_apply(d.fn, d.hints); };
     };
     ast

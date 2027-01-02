@@ -29,7 +29,9 @@ const L_MAY_TRAP   = 8192; // violates T (strict total): traps, OOB, div0, unwra
 const L_EFFECT_ALL = 15872; // L_RAW_ALLOC | L_NONDET | L_MUT_ARG | L_NONCOMPUTE | L_MAY_TRAP
 const L_BAD = 60;
 type LifeFn = { name: str, bits: long, body: bool, params: [str], eff: long, line: long, col: long };
-type LifeCall = { name: str, call: Call };
+// Callback propagation runs after the last body walk. Keep the argument
+// identities, not a Call (which can retain an entire expression tree).
+type LifeCall = { name: str, eid: long, args: [str] };
 type LifeUse = { from: long, name: str, bits: long, repeat: bool, region: bool, heap: bool, process: bool, cb_eff: long, line: long, col: long, what: str, seen: long };
 // LifeUse.seen, for the callbacks an imported function calls: this call's arguments were
 // counted, or nobody saw what it was given.
@@ -37,7 +39,7 @@ const SEEN = 1;
 const UNSEEN = 2;
 // cur_locals contains every local binding, true only for fresh local storage.
 type LifeSt = { cu: CheckedUnit, fns: [LifeFn], literals: [Func], ix: NameIx, uses: [LifeUse], calls: [LifeCall], values: [str], aliases: {str => str}, given: [str], mut_globals: {str => bool}, cur_locals: {str => bool}, cur_range: {str => str}, iterated: [str], imports: long, cur: long, ret: Type, handler: Type, loops: long, regions: long, heap: bool, process: bool, closed: bool };
-let life_state: LifeSt = { cu: facts.checked_new(0), fns: [], literals: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, ret: {k: K.tnone}, handler: {k: K.tnone}, loops: 0, regions: 0, heap: false, process: false, closed: false };
+let life_state: LifeSt = { cu: facts.checked_empty(), fns: [], literals: [], ix: parser.nameix_new(2), uses: [], calls: [], values: [], aliases: {}, given: [], mut_globals: {}, cur_locals: {}, cur_range: {}, iterated: [], imports: 0, cur: 0, ret: {k: K.tnone}, handler: {k: K.tnone}, loops: 0, regions: 0, heap: false, process: false, closed: false };
 let life_init = 0;
 
 // Audited runtime assembly primitives. All other ndefs require a proof the
@@ -263,6 +265,14 @@ def life_fn(st: LifeSt, func: Func, name: str, walk: bool = true) -> long {
 
 let life_unboxed: {long => bool} = {};
 def life_lambda(node: Node) -> str { "$life$" + node.eid as str };
+
+def life_record_call(st: LifeSt, name: str, call: Call) -> void {
+    let args: [str] = [];
+    for a in call.args {
+        args += if a.k == K.func { life_lambda(a) } else if a.k == K.id { (a as Leaf).v } else { "" }
+    }
+    st.calls += { name, eid: call.eid, args }
+}
 
 // An indirect call has exactly the guarantees on its type. Keep an edge
 // for the reclamation proof when the callback may allocate; its actual
@@ -618,7 +628,7 @@ def life_call(st: LifeSt, c: Call) -> void {
         return;
     };
     if (len(name) > 0) {
-        st.calls += { name: if (name == "self") { st.fns[st.cur].name } else { name }, call: c };
+        life_record_call(st, name == "self" ? st.fns[st.cur].name : name, c);
     };
     let direct_cb = false;
     if (callee.k == K.dot && len(c.args) > 0) {
@@ -835,9 +845,7 @@ def life_bind_callbacks(st: LifeSt, at: Node) -> void {
                 if (len(ps[pi]) > 0) {
                     let p = parser.nameix_get(st.ix, ps[pi]);
                     st.cur = p;
-                    let a = if (pi < len(c.call.args)) { c.call.args[pi] } else { at };
-                    let name = if (pi >= len(c.call.args)) { "" } else if (a.k == K.func) { life_lambda(a) }
-                        else if (a.k == K.id) { let l = a as Leaf; l.v } else { "" };
+                    let name = pi < len(c.args) ? c.args[pi] : "";
                     life_use(st, at, name, if (len(name) == 0) { L_UNKNOWN | L_EFFECT_ALL } else { 0 }, "this callback argument");
                     supplied[p - nf] = true;
                 };
@@ -992,7 +1000,10 @@ def life_analyze_with(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [st
         parser.nameix_put(st.ix, names[i], len(st.fns));
         st.fns += { name: names[i], bits: life_decode(fx[i]), body: false, params: [], eff: 0, line: 0, col: 0 };
     };
-    for stmt in stmts { step(st, stmt) }
+    for stmt in stmts {
+        facts.open_stmt(cu, stmt);
+        step(st, stmt)
+    }
     for name in st.aliases {
         let target = st.aliases[name]!;
         if target == "" { continue }
@@ -1000,6 +1011,7 @@ def life_analyze_with(cu: CheckedUnit, origin: Origin, stmts: [Node], names: [st
         if fi >= 0 { parser.nameix_put(st.ix, name, fi) }
     }
     if (len(stmts) > 0) { life_bind_callbacks(st, stmts[0]); };
+    st.calls = [];
     foreach (name in st.given) {
         let fi = parser.nameix_get(st.ix, name);
         if fi >= 0 {
@@ -1234,8 +1246,18 @@ def life_fn_promises() -> [PromiseCheck] {
 // point. The linker can use the same proof as the checked build.
 def life_proven() -> bool { (life_init & L_BAD) == 0 }
 
+// A process region has no intermediate release point. Follow calls into
+// it as well, so repeatedly invoked helpers can release their own scratch.
+def life_process() -> bool {
+    let st = life_state;
+    for edge in life_graph!.edges[0] {
+        if st.uses[edge].process { return true }
+    }
+    false
+}
+
 // Only introduce call regions along paths that can actually repeat
-// outside a region. An exported function may also have unseen callers.
+// outside a short-lived region. An export can have unseen callers.
 def life_place() -> bool {
     let st = life_state;
     let graph = life_graph!;
@@ -1260,7 +1282,7 @@ def life_place() -> bool {
         for edge in graph.edges[i] {
             let t = graph.targets[edge];
             let u = st.uses[edge];
-            if t < 0 || u.region || visits[t] == 2 { continue }
+            if t < 0 || (u.region && !u.process) || visits[t] == 2 { continue }
             let count = u.repeat || graph.cyc[t] ? 2 : visits[i];
             if count > visits[t] { visits[t] = count; queue += t }
         }
@@ -1311,5 +1333,14 @@ def life_dump(origin: Origin) -> void {
     };
 };
 
-export { life_own, life_analyze, life_export, life_proven, life_place, life_dump, life_promises, life_fn_promises,
-    life_analyze_with, LifeSt, life_walk, life_fn, L_CALLS, L_EACH };
+// Entry units export no witnesses. Keep the solved effects for emission.
+def life_finish_tree() -> void {
+    life_state.calls = [];
+    life_state.literals = [];
+    life_state.uses = [];
+    life_state.cu = facts.checked_empty();
+    life_graph = none
+}
+
+export { life_finish_tree, life_own, life_analyze, life_export, life_proven, life_process, life_place, life_dump, life_promises, life_fn_promises,
+    life_analyze_with, LifeSt, life_walk, life_fn, life_record_call, L_CALLS, L_EACH };

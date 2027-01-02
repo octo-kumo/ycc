@@ -12,7 +12,7 @@
 // comes back. It needs no VS Code, no display and no extension host: it is the
 // protocol layer alone.
 //
-//   node src/tools/lsp/test/client-check.js ./ycc
+//   bun src/tools/lsp/test/client-check.js ./ycc
 //
 // Exit 0 iff every check passes.
 
@@ -874,7 +874,7 @@ function checkOnChangeOff() {
         proc.on('exit', () => resolve());
         // The `exit` notification below is fire-and-forget and this server quits
         // on reading it, so the pipe closes while the writer still holds the frame.
-        // That surfaces as an UNHANDLED ERR_STREAM_WRITE_AFTER_END which kills node
+        // That surfaces as an UNHANDLED ERR_STREAM_WRITE_AFTER_END which kills the driver
         // -- after every check has printed, so the run looks like a pass until the
         // exit code says otherwise. Swallowing it here is the fix; the write it
         // complains about is the `exit` the server has already acted on.
@@ -943,7 +943,7 @@ function checkOnChangeOff() {
             // `shutdown`, then kill. NOT `exit`: that notification is
             // fire-and-forget, the server quits on reading it, and the pipe closes
             // while the writer still holds the frame -- an unhandled
-            // ERR_STREAM_WRITE_AFTER_END inside vscode-jsonrpc that killed node
+            // ERR_STREAM_WRITE_AFTER_END inside vscode-jsonrpc that killed the driver
             // AFTER every check had printed, so the run looked like a pass and the
             // exit code disagreed. This session is not the graceful-shutdown test;
             // the outer one above is, and it ends the way its own comments say.

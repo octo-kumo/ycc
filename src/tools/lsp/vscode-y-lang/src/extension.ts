@@ -6,8 +6,8 @@
 // features the server advertises. What this file adds is the four things it
 // cannot:
 //
-//   1. FINDING ycc (client.ts) -- a Y program built by `make ycc`, not an
-//      npm dependency, so there is no node_modules path to resolve.
+//   1. FINDING ycc (client.ts) -- a Y program built by `make ycc`, not a
+//      JavaScript package dependency, so there is no node_modules path to resolve.
 //   2. STARTING it, with the workspace root.
 //   3. REPORTING its death. The server isolates compiler workers
 //      because the compiler calls exit(1) on ordinary input; but
@@ -110,7 +110,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     watcher = vscode.workspace.createFileSystemWatcher('**/{*.y,.ycontext,y.toml}');
     context.subscriptions.push(output, watcher);
     const ext = vscode.extensions.getExtension('yun.y-lang');
-    log(`activate: entry  ext ${vscode.version}  node ${process.versions.node}`
+    log(`activate: entry  ext ${vscode.version}  runtime ${process.release.name} ${process.version}`
         + `  activationKind ${ext?.isActive === true ? 'already' : 'onLanguage:y'}`
         + `  folders ${vscode.workspace.workspaceFolders?.length ?? 0}`);
 
@@ -170,7 +170,7 @@ async function start(context: vscode.ExtensionContext, why: string): Promise<voi
     // Entry, before anything can fail: "the extension did not activate" and "it
     // activated and then hung" look identical from outside, and only the first
     // line here tells them apart.
-    log(`start(${why})  ext ${vscode.version}  node ${process.versions.node}`);
+    log(`start(${why})  ext ${vscode.version}  runtime ${process.release.name} ${process.version}`);
     try {
         const cfg = config();
         const bin = findServer({

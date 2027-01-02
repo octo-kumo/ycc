@@ -8,13 +8,13 @@ disable-model-invocation: true
 
 Read only the reference you need. Packed `ycc` includes std. Each Y block runs independently.
 
-- [Types and functions](references/types.md) — records, extensions, overloads, generic constraints, methods, match, enums, conversions, Result inference, fail, catch, fold, defer
+- [Types and functions](references/types.md) — ordinary and value records, computed properties, extensions, overloads, generic constraints, methods, match, enums, conversions, Result inference, fail, catch, fold, defer
 - [Sequences and text](references/sequences.md) — arrays, fixed-shape views, maps, sets, strings, formatting, utf8, regex
 - [Data and algorithms](references/data.md) — json, sort, collections, algo, math, random, bigint, struct, zlib
 - [CLI and I/O](references/io.md) — args, env, path, fs, io, process, test
 - [Networking](references/network.md) — url, http, net, tls, crypto
-- [Graphics and sound](references/media.md) — ui (apps with buttons and text fields), img, draw, tui, audio
-- [Projects and systems](references/systems.md) — modules, builds, targets, web, regions, promises, threads, `std.par`, array views, `std.gpu` WorkItem, `cabi` shared libraries, `std.ffi`, pointers, MMIO, meta
+- [Graphics and sound](references/media.md) — ui, spatial, scene, shader, assets, viewport, window, input, gfx, game, anim, physics, img, draw, tui, audio
+- [Projects and systems](references/systems.md) — modules, builds, targets, web, regions, promises, threads, `std.par`, array views, `std.gpu` WorkItem, `gpu_raster` stages, `cabi` shared libraries, `std.ffi`, pointers, MMIO, meta
 
 ## Start small
 
@@ -38,7 +38,8 @@ for w, n in counts { println(w, " ", n) }
 - `long` (signed 64), `float` (binary64), `f32` (binary32, `2.0f` or contextual `2.0`), `bool`, `str`, `byte`, `[T]`, `T?`. Prefer `text to long` → `long?`, `if let some(n) = opt { ... }`, `opt ?? fallback`. Reserve `!` for proven presence. Use `as` for deliberate casts or formatting.
 - Define receiver-first operations once with `def (im: Image) fill(color: long) { ... }`. Call `im.fill(color)` or `fill(im, color)`. Pass `fill` as a callback that takes the image first.
 - Repeat `def` with distinct parameter types for overloads. Use `type User = { id: long } extends Named, Tracked;` to combine record fields. Use `T: Named` when a generic needs those fields and should accept extra ones. A callback such as `numbers.map(identity)` can infer generic arguments from the element type.
-- Arrays, records and maps alias. `xs += x` mutates, `xs + x` copies. `{name: "Y"}` is a record, `{"name": "Y"}` a map. Map reads `m[k]` yield options.
+- Arrays, ordinary records and maps alias. `xs += x` mutates, `xs + x` copies. `{name: "Y"}` is a record, `{"name": "Y"}` a map. Map reads `m[k]` yield options.
+- On native and web targets, `type Point = value { x: float, y: float }` copies and compares fields. A computed `get`/`set` pair supports `node.position.x += 1` with write-back; `let p = node.position` takes a value copy. Use `std.spatial` and `std.scene` for 3D, `std.viewport` to combine cameras and UI. See [graphics](references/media.md) for backend limits.
 - For normal absence use `T?`. For failure use `Result<T, E>`, including `Result<void, E>`. `try f()` propagates a Result, `fail e` exits with an error, `try f() catch e => fallback` handles it. Use `xs.view([h, w])` for a checked, aliasing N-D view.
 - `print(a, b)` concatenates values on stdout. `eprint(a, b)` uses stderr. `println` and `eprintln` append one LF, even with zero arguments. `readline()` → `str?`, `argv()[0]` is the program. Put each `import std.fs;` on its own line, then call `fs.read_text(...)`. Use `//`, `/* ... */`, `/** hover docs */`. Avoid reserved `y_` names. A program may name its own function after a builtin (`clamp`, `len`): modules it imports keep the builtin unless they import that function.
 

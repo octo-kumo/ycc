@@ -209,6 +209,7 @@ def describe(interp: str) -> void {
 const STACK = 0x800000;
 
 let entry_at = 0;                       // where on that stack AT_ENTRY's value goes
+let user_fs = false;                    // Linux AT_HWCAP2.FSGSBASE, not CPUID alone
 
 // The stack a kernel would have made for that program: argc, argv, the
 // environment, the auxiliary vector.
@@ -249,6 +250,7 @@ def build_stack(ldbase: long) -> long {
         else if tag == 5 { v = 5 }
         else if tag == 7 { v = ldbase }
         else if tag == 9 { entry_at = w + 8; }
+        else if tag == 26 { user_fs = (v & 2) != 0; }
         poke(w, tag);
         poke(w + 8, v);
         w += 16;
@@ -284,7 +286,8 @@ def boot() -> bool {
     let slot: *long = ptr_from(entry_at);
     let fs = os_call("y_os_lib_start", base + entry, sp, slot);
     if fs <= 0 { return false }
-    libc_fs = fs;
+    // A negative cookie requests the user-mode switch in y_os_lib_call.
+    libc_fs = user_fs ? -fs : fs;
     f_dlopen = peek(img + IMG_GOT);
     f_dlsym = peek(img + IMG_GOT + 8);
     f_dlopen != 0 && f_dlsym != 0
@@ -309,7 +312,7 @@ def windows() -> bool {
     if on_windows == 0 { on_windows = win_sym("kernel32.dll", "GetModuleHandleA") != 0 ? 1 : -1; }
     on_windows > 0
 }
-/** True in a program a JavaScript host runs: a browser page, or Node. */
+/** True in a program a JavaScript host runs: a browser page, or Bun. */
 def web() -> bool {
     if on_web == 0 {
         let name = "web.eval";
@@ -326,7 +329,10 @@ def ready() -> bool {
     state > 0
 }
 
-/** fn(args[0], .., args[n-1]); the block must hold at least six longs. */
+/** fn(args[0], .., args[n-1]); the block must hold at least six longs.
+The x64 bridges also mirror words 0 and 1 in XMM0 and XMM1 for fixed
+(float, float) functions such as glPolygonOffset. Pass raw f32 bits, one
+per word. This is not a general mixed-argument or variadic ABI. */
 def call(fn: long, args: *long, n: long) -> long {
     if libc_fs == 0 { return os_call("y_os_gui_call", fn, args, n) }
     os_call("y_os_lib_call", fn, args, n, libc_fs)

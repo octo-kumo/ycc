@@ -58,7 +58,7 @@ export function normalizePath(cwd, path) {
   return '/' + out.join('/');
 }
 
-// Node fs errors carry the negated errno; anything else is EIO.
+// Host fs errors carry the negated errno; anything else is EIO.
 export function nodeErrno(err) {
   if (err && typeof err.errno === 'number' && err.errno !== 0) {
     return err.errno < 0 ? err.errno : -err.errno;
@@ -1226,7 +1226,7 @@ export class Vfs {
       if (follow) this.fs.chmodSync(abs, mode & 0o7777);
       else if (typeof this.fs.lchmodSync === 'function') this.fs.lchmodSync(abs, mode & 0o7777);
       else {
-        // Linux Node has no lchmod; keep the mode in the shadow.
+        // Linux Bun has no lchmod; keep the mode in the shadow.
         this.modes.set(abs, mode & 0o7777);
         return 0;
       }

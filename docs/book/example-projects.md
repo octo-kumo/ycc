@@ -69,6 +69,12 @@ UI_SHOT=counter.png /path/to/ycc run /path/to/examples/ui/hello.y
 
 This captures the initial appearance. It does not prove the button responds to input. The headless event tests in [std.ui](std-ui.md) show how to verify a click separately.
 
+## Use a monitor inside a scene
+
+[Evening study](../../examples/scene/main.y) uses [std.viewport](std-viewport.md) in both directions. Follow the button in [studio.y](../../examples/scene/studio.y) to the lamp, then stand up the book. The book hides the button but leaves the slider usable. Why should a drag that began on the slider continue when you move off the monitor?
+
+On Linux with EGL/GLES 3, run `./ycc run examples/scene/main.y` on X11, or use `./ycc run examples/scene/main.y -- --capture study.png` for a single offscreen frame. The [room test](../../test/scene/room.y) sends window events and checks the light on the desk.
+
 ## Look below a widget
 
 - [examples/play/poster.y](../../examples/play/poster.y) draws and saves an image. Find the transition from [drawing operations](std-draw.md) to encoded bytes.

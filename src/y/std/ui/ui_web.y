@@ -4,7 +4,7 @@ import ui_mem as mem;
 import ui_event as ev;
 import ui_paint as paint;
 import ui_font as font;
-import ui_dl as dl;
+import std.syslib as dl;
 
 export { open, has_gpu, pump, wait, frame, present, set_title, set_cursor, set_dark, copy, paste, close, type_at, open_url,
     semantics, reduced_motion, high_contrast };

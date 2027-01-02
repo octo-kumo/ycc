@@ -467,6 +467,8 @@ def one_raw(ycc: str, bare: str, work: str, root: str, seed: long, count: long) 
     let tree = work + "/" + (seed as str);
     try copy_tree(root + "/src/y", tree + "/src/y");
     try copy_tree(root + "/src/web", tree + "/src/web");
+    // --std-pack also embeds the macOS host sources, even for a web run.
+    try copy_tree(root + "/src/c", tree + "/src/c");
     let gen = generate(seed, count);
     try append_text(tree + "/src/y/arch/math.s", gen.asm);
     try write_text(tree + "/fz.y", gen.program);
@@ -479,7 +481,7 @@ def one_raw(ycc: str, bare: str, work: str, root: str, seed: long, count: long) 
     try run_checked([tree + "/ycc", "-o", "n", "fz.y"], tree);
     let want_text = try run_checked([tree + "/n"], tree);
     let want = want_text.split("\n");
-    let host: [str] = ["node", "--disable-wasm-trap-handler", root + "/src/web/yhost.js", "run"];
+    let host: [str] = ["bun", root + "/src/web/yhost.js", "run"];
     let names: [str] = ["wasm", "wasm -g", "wasm, fuel 1"];
     let cflags: [[str]] = [[], ["-g"], []];
     let rflags: [[str]] = [[], [], ["--fuel=1"]];

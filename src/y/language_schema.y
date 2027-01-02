@@ -1,6 +1,6 @@
 // Shared compiler/editor vocabulary. Contextual words remain identifier tokens.
 const RESERVED_WORDS = ["let", "const", "def", "ndef", "if", "else", "while", "for", "foreach", "in", "return", "true", "false", "break", "continue", "defer", "try"];
-const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "deterministic", "noalloc", "pure", "compute", "total", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "cabi", "embed", "from", "region", "heap", "packed", "bits", "as", "to", "is", "convert", "new", "catch", "fail", "test", "assert", "extends", "set", "json"];
+const CONTEXTUAL_WORDS = ["match", "type", "distinct", "enum", "readonly", "deterministic", "noalloc", "pure", "compute", "total", "spawn", "fork", "lock", "try_lock", "join", "post", "wait", "mutex", "sem", "self", "none", "import", "export", "cabi", "embed", "from", "region", "heap", "packed", "value", "bits", "as", "to", "is", "convert", "new", "catch", "fail", "test", "assert", "extends", "get", "set", "json"];
 const PROMISE_WORDS = ["deterministic", "noalloc", "pure", "compute", "total"];
 
 const BUILTIN_TYPES: [str] = [
@@ -113,6 +113,7 @@ const KEYWORD_DOCS: {str => str} = {
     "region": "Scope temporary allocations to a region block.",
     "heap": "Allocate on the heap from inside a region block.",
     "packed": "Define a packed binary record layout.",
+    "value": "Define a plain record copied on assignment, argument passing and return.",
     "bits": "Define a bitfield layout over u8, u16, u32 or u64.",
     "as": "Cast or format a value to a target type.",
     "to": "Fallible conversion yielding an option (x to T -> T?).",
@@ -121,7 +122,8 @@ const KEYWORD_DOCS: {str => str} = {
     "new": "Invoke or define a type constructor (new T(...)).",
     "test": "Declare a test scope (test { ... } or test name { ... }).",
     "assert": "Fail fast when a condition is false (assert cond, \"message\").",
-    "set": "Set literal opener (set{a, b, c}).",
+    "get": "Declare the read accessor of a computed property.",
+    "set": "Declare the write accessor of a computed property, or open a set literal (set{a, b, c}).",
     "json": "JSON literal opener (json{\"k\": v} or json[1, 2]).",
 };
 
@@ -162,7 +164,7 @@ const INTRINSICS: [str] = ["print", "println", "eprint", "eprintln", "syscall", 
     "mutex", "sem", "lock", "try_lock", "post", "wait", "wait_for", "exit", "argv", "range", "typeof", "bytes",
     "from_bytes", "ptr_addr", "ptr_from", "os_call", "ffi$bind", "ffi$callback", "jmp_at", "self", "none", "#fmt", "#put", "#type_of",
     "atomic_add", "atomic_cas", "atomic_min", "atomic_max", "sqrtf",
-    "gpu_kernel", "gpu_map_kernel", "gpu_filter_kernel", "gpu_reduce_kernel"];
+    "gpu_kernel", "gpu_map_kernel", "gpu_filter_kernel", "gpu_reduce_kernel", "gpu_raster", "gpu_surface", "gpu_sky", "gpu_cloud"];
 
 export { INTRINSICS, RESERVED_WORDS, CONTEXTUAL_WORDS, PROMISE_WORDS, BUILTIN_TYPES, BUILTIN_GENERIC_TYPES,
     MemberSpec, ARRAY_METHOD_SPECS, MAP_METHOD_SPECS, SET_METHOD_SPECS, KEYWORD_DOCS, STRING_METHODS, StringMethodSpec };

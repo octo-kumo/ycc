@@ -54,3 +54,10 @@ for i in 0..3 {
     }
 }
 print(make(1).length + call_it((x: long) => x));
+
+// An array slice copies references, not the strings they point at.
+// expect-error: 62:12: error: a reference made in this region escapes to 'names', which outlives it
+region {
+    let parts = split("a,b", ",");
+    heap { names = parts[:]; }
+}

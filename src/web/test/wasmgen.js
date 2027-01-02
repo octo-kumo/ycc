@@ -1,4 +1,4 @@
-// src/web/test/wasmgen.js — hand-built wasm modules for testing the Node host.
+// src/web/test/wasmgen.js — hand-built wasm modules for testing the Bun host.
 //
 // The compiler's wasm backend is in flux, so the host's syscalls are tested
 // against modules generated here.  A module is a real ABI-1 web module: it

@@ -1,13 +1,13 @@
-// src/web/test/host.test.js — the Node host against hand-built wasm modules.
+// src/web/test/host.test.js — the Bun host against hand-built wasm modules.
 //
-// Run: node --disable-wasm-trap-handler --test src/web/test/host.test.js
+// Run: bun test ./src/web/test/host.test.js
 //
 // Every module is a real ABI-1 web module built by wasmgen.js; the host runs
 // it through the same resume/ctx_save/why path the compiler emits.  A test
 // asserts on stdout bytes (text and little-endian i64 results the fixture
 // emits) and on the process status.
 
-import test from 'node:test';
+import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

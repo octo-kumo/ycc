@@ -1,0 +1,55 @@
+#version 300 es
+precision highp float;
+out vec2 v1;
+out float v2;
+layout(location = 0) in vec3 a0;
+layout(location = 1) in vec2 a1;
+layout(location = 2) in float a2;
+uniform vec4 u_data[2];
+struct S0 {
+    vec3 f0;
+    vec2 f1;
+    float f2;
+};
+struct S1 {
+    vec2 f0;
+    vec4 f1;
+};
+struct S2 {
+    vec4 f0;
+    vec2 f1;
+    float f2;
+};
+void main() {
+    S0 arg0 = S0(a0, a1, a2);
+    S1 arg1 = S1(u_data[0].xy, u_data[1]);
+    vec3 local0 = arg0.f0;
+    vec4 local1 = vec4((local0.x + arg1.f0.x), (local0.y + arg1.f0.y), local0.z, 1.0);
+    S2 result = S2(local1, arg0.f1, clamp(arg0.f2, 0.0, 1.0));
+    gl_Position = result.f0;
+    v1 = result.f1;
+    v2 = result.f2;
+}
+#version 300 es
+precision highp float;
+in vec2 v1;
+in float v2;
+layout(location = 0) out vec4 color;
+uniform vec4 u_data[2];
+uniform highp sampler2D u_texture0;
+struct S0 {
+    vec4 f0;
+    vec2 f1;
+    float f2;
+};
+struct S1 {
+    vec2 f0;
+    vec4 f1;
+};
+void main() {
+    S0 arg0 = S0(gl_FragCoord, v1, v2);
+    S1 arg1 = S1(u_data[0].xy, u_data[1]);
+    vec4 local0 = texture(u_texture0, vec2(arg0.f1.x, arg0.f1.y));
+    vec4 result = vec4((local0.x * arg1.f1.x), (local0.y * arg1.f1.y), (local0.z * arg1.f1.z), (local0.w * arg0.f2));
+    color = result;
+}

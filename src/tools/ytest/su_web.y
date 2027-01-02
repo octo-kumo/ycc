@@ -1,4 +1,4 @@
-// su_web.y -- suite web-smoke: the W3 web skeleton under Node.
+// su_web.y -- suite web-smoke: the W3 web skeleton under Bun.
 import fs;
 import env;
 import io;
@@ -8,7 +8,7 @@ import yc;
 
 let DIR = "";
 let HOST = "";
-let NODE = "";
+let BUN = "";
 let INITED = false;
 
 def init() {
@@ -17,8 +17,8 @@ def init() {
     DIR = yc.ROOT + "/test/web";
     HOST = yc.ROOT + "/src/web/yhost.js";
     let path = yt.env("PATH", "/usr/bin:/bin");
-    NODE = yt.which(yt.env("NODE", "node"), path);
-    if (NODE == "") { NODE = "node"; };
+    BUN = yt.which(yt.env("BUN", "bun"), path);
+    if BUN == "" { BUN = "bun" }
 };
 
 def webcc() -> str { yt.env("YWEB", yc.YCC) };
@@ -47,9 +47,9 @@ def compile_page(flags: [str], src: str, out: str) -> yt.Res {
     yt.run(c)
 };
 
-def node_run(wasm: str, args: [str], env: [str]) -> yt.Res {
+def bun_run(wasm: str, args: [str], env: [str]) -> yt.Res {
     init();
-    let c = yt.cmd([NODE, "--disable-wasm-trap-handler", HOST, "run", wasm] + args);
+    let c = yt.cmd([BUN, HOST, "run", wasm] + args);
     c.cwd = yc.ROOT;
     c.merge = true;
     c.timeout = 120 * yt.SCALE;
@@ -60,7 +60,7 @@ def node_run(wasm: str, args: [str], env: [str]) -> yt.Res {
 
 def validate(wasm: str) -> yt.Res {
     init();
-    let c = yt.cmd([NODE, "--disable-wasm-trap-handler", HOST, "validate", wasm]);
+    let c = yt.cmd([BUN, HOST, "validate", wasm]);
     c.cwd = yc.ROOT;
     c.merge = true;
     c.timeout = 60 * yt.SCALE;
@@ -99,7 +99,7 @@ def driver_case() {
     yt.check("the yweb section is present", text.contains("yweb") && text.contains("abi=1"),
         "the module does not carry the yweb section");
     let v = validate(wasm);
-    yt.check("node yhost.js validate accepts the module", v.code == 0 && v.out.contains("ok abi=1"),
+    yt.check("bun yhost.js validate accepts the module", v.code == 0 && v.out.contains("ok abi=1"),
         "exit=" + v.code as str + " " + yt.clip(v.out, 300));
 };
 
@@ -110,7 +110,7 @@ def hello_case() {
         yt.fail("w001_hello runs", "compile exit " + c.code as str + ": " + yt.clip(c.out, 300));
         return;
     };
-    let r = node_run(wasm, [], []);
+    let r = bun_run(wasm, [], []);
     yt.check("w001_hello runs", r.code == 0 && r.out == expected("w001_hello"),
         "exit=" + r.code as str + " out='" + yt.clip(r.out, 200) + "' want='" + expected("w001_hello") + "'");
 };
@@ -122,7 +122,7 @@ def args_case() {
         yt.fail("w002 argv and env", "compile exit " + c.code as str + ": " + yt.clip(c.out, 300));
         return;
     };
-    let r = node_run(wasm, read_words("w002_args_env", ".args"), fixture_env("w002_args_env"));
+    let r = bun_run(wasm, read_words("w002_args_env", ".args"), fixture_env("w002_args_env"));
     yt.check("w002 argv and env", r.code == 0 && r.out == expected("w002_args_env"),
         "exit=" + r.code as str + " out='" + yt.clip(r.out, 200) + "'");
 };
@@ -134,7 +134,7 @@ def exit_case() {
         yt.fail("exit(7) is status 7", "compile exit " + c.code as str + ": " + yt.clip(c.out, 300));
         return;
     };
-    let r = node_run(wasm, [], []);
+    let r = bun_run(wasm, [], []);
     yt.check("exit(7) is status 7", r.code == 7 && r.out == expected("w003_exit"),
         "exit=" + r.code as str + " out='" + yt.clip(r.out, 200) + "'");
 };
@@ -153,7 +153,7 @@ def refuses(name: str, flags: [str], want: str) {
 
 def refusal_case() {
     refuses("--ob on web", ["--target=web", "--ob"], "--ob is not available for --target=web");
-    refuses("--pack on web", ["--target=web", "--pack"], "--pack is Linux ELF only");
+    refuses("--pack on web", ["--target=web", "--pack"], "--pack requires Linux ELF or Windows PE");
     refuses("conflicting targets", ["--target=web", "--target=kernel"], "conflicting --target values");
     refuses("--emit=wat on linux", ["--emit=wat"], "--emit=wat is only for --target=web");
     refuses("--emit=wasm on linux", ["--emit=wasm"], "--emit=wasm is only for --target=web");
@@ -193,7 +193,7 @@ def page_case() {
     };
     yt.check("a web compile writes the page and the module", ok,
         "exit=" + c.code as str + " " + why + yt.clip(c.out, 200));
-    let chk = yt.cmd([NODE, "--check", yc.ROOT + "/src/web/page.js"]);
+    let chk = yt.cmd([BUN, "build", "--target=browser", yc.ROOT + "/src/web/page.js", "--outfile", yt.tmp("page.js")]);
     chk.cwd = yc.ROOT;
     chk.merge = true;
     chk.timeout = 60 * yt.SCALE;
@@ -202,25 +202,33 @@ def page_case() {
 };
 
 // The environment-only failures around running and emitting a site: each
-// message is a diagnostic a user can meet (no node, no TMPDIR, no host file,
+// message is a diagnostic a user can meet (no Bun, no TMPDIR, no host file,
 // an unwritable page path), so each is checked with its exact text.
 def failure_case() {
     init();
     let base = [webcc(), "run", "--target=web", DIR + "/w001_hello.y"];
-    let no_node = yt.cmd(base);
-    no_node.cwd = yc.ROOT;
-    no_node.merge = true;
-    no_node.timeout = 60 * yt.SCALE;
-    no_node.env = ["NODE=", "PATH=/usr/bin:/bin"];
-    let r1 = yt.run(no_node);
-    yt.check("no node is a clear message",
-        r1.code == 1 && r1.out.contains("ycc: running a web program needs node ≥ 22 (set NODE=/path/to/node)"),
+    let run = yt.cmd(base);
+    run.cwd = yc.ROOT;
+    run.merge = true;
+    run.timeout = 60 * yt.SCALE;
+    run.env = ["BUN=" + BUN, "PATH=/nonexistent"];
+    let good = yt.run(run);
+    yt.check("BUN overrides PATH for web runs", good.code == 0 && good.out == "hello, web\n", yt.clip(good.out, 240));
+    run.env = ["BUN=bun", "PATH=/nonexistent"];
+    let r1 = yt.run(run);
+    yt.check("missing Bun is a clear message",
+        r1.code == 1 && r1.out.contains("ycc: running a web program needs Bun (set BUN=/path/to/bun)"),
         "exit=" + r1.code as str + ": " + yt.clip(r1.out, 240));
+    run.env = ["BUN=" + BUN, "YHOST="];
+    let missing = yt.run(run);
+    yt.check("a missing runtime host is distinct from a missing Bun executable",
+        missing.code == 1 && missing.out.contains("ycc: cannot find src/web/yhost.js to run the program"),
+        "exit=" + missing.code as str + ": " + yt.clip(missing.out, 240));
     let no_tmp = yt.cmd(base);
     no_tmp.cwd = yc.ROOT;
     no_tmp.merge = true;
     no_tmp.timeout = 60 * yt.SCALE;
-    no_tmp.env = ["TMPDIR=/nonexistent/yweb", "PATH=/usr/bin:/bin"];
+    no_tmp.env = ["TMPDIR=/nonexistent/yweb", "BUN=" + BUN];
     let r2 = yt.run(no_tmp);
     yt.check("a missing TMPDIR is a clear message",
         r2.code == 1 && r2.out.contains("ycc: cannot make a temporary directory for the web run"),
@@ -271,13 +279,13 @@ def pack_same_case() {
 
 def host_case() {
     init();
-    let c = yt.cmd([NODE, "--disable-wasm-trap-handler", HOST, "selftest"]);
+    let c = yt.cmd([BUN, HOST, "selftest"]);
     c.cwd = yc.ROOT;
     c.merge = true;
     c.timeout = 120 * yt.SCALE;
     c.mem_kb = yc.PROG_MEM_KB;
     let r = yt.run(c);
-    yt.check("node yhost.js selftest", r.code == 0 && r.out.contains("selftest: ok"),
+    yt.check("bun yhost.js selftest", r.code == 0 && r.out.contains("selftest: ok"),
         "exit=" + r.code as str + " " + yt.clip(r.out, 300));
 };
 
@@ -286,7 +294,7 @@ def options_case() {
     let c = compile(["--web=stack=1M"], DIR + "/w001_hello.y", wasm);
     let r = c;
     let out = "";
-    if (c.code == 0) { r = node_run(wasm, [], []); out = r.out; };
+    if (c.code == 0) { r = bun_run(wasm, [], []); out = r.out; };
     yt.check("--web=stack runs", c.code == 0 && r.code == 0 && out == expected("w001_hello"),
         "compile=" + c.code as str + " run=" + r.code as str + " out='" + yt.clip(out, 160) + "'");
     let text = "";
@@ -406,8 +414,8 @@ def census_case() {
     fs.remove_all(d);
 };
 
-// ── web: every native fixture through the Node host ─────────────────────
-// t*.y: compile for web, run under the Node host with a fixed fuel, compare
+// ── web: every native fixture through the Bun host ──────────────────────
+// t*.y: compile for web, run under the Bun host with a fixed fuel, compare
 // the exit status and stdout (NAME.expected.web overrides NAME.expected).
 // NAME.skip.web holds the reason a fixture cannot run there (a syscall the
 // host answers with ENOSYS, or an asm probe the S6 rule refuses).
@@ -446,7 +454,7 @@ def nfixture(file: str, base: str) -> void {
         return;
     };
     let stdin = NDIR + "/" + base + ".stdin";
-    let r = yt.cmd([NODE, "--disable-wasm-trap-handler", HOST, "run", "--fuel=200000", wasm]);
+    let r = yt.cmd([BUN, HOST, "run", "--fuel=200000", wasm]);
     r.cwd = if (scratch) { yt.tmp_dir("wnat") } else { yc.ROOT };
     r.merge = true;
     r.timeout = 60 * yt.SCALE;
@@ -503,7 +511,7 @@ def nreject(file: str, base: str) -> void {
     yt.pass(base + " (rejected)");
 };
 
-// W4: the private numbers in the runtime blocks, the Node ABI table and the
+// W4: the private numbers in the runtime blocks, the Bun ABI table and the
 // ABI chapter of docs/TARGETS.md are one table, not three copies that drift.
 def web_abi_case() {
     init();
@@ -523,7 +531,7 @@ def web_abi_case() {
 };
 
 // W4's end-to-end oracle: ycc compiled for web compiles a program under the
-// Node host, and the ELF is byte-identical to the native compiler's.
+// Bun host, and the ELF is byte-identical to the native compiler's.
 def compiler_case() {
     init();
     let d = yt.tmp_dir("oracle");
@@ -535,13 +543,13 @@ def compiler_case() {
     c.mem_kb = yc.PROG_MEM_KB;
     let cr = yt.run(c);
     if (cr.code != 0) {
-        yt.fail("the compiler under Node", "compile: " + yt.clip(cr.out, 300));
+        yt.fail("the compiler under Bun", "compile: " + yt.clip(cr.out, 300));
         fs.remove_all(d);
         return;
     };
     let q = chr(34);
     yt.write(d + "/hello.y", "print(" + q + "hello from wasm ycc" + chr(92) + "n" + q + ");" + chr(10));
-    let hr = yt.cmd([NODE, "--disable-wasm-trap-handler", HOST, "run", wasm, "--std=source", "-o", d + "/hello", d + "/hello.y"]);
+    let hr = yt.cmd([BUN, HOST, "run", wasm, "--std=source", "-o", d + "/hello", d + "/hello.y"]);
     hr.cwd = yc.ROOT;
     hr.merge = true;
     hr.timeout = 300 * yt.SCALE;
@@ -553,7 +561,7 @@ def compiler_case() {
     let nr = yt.run(n);
     let same = r.code == 0 && nr.code == 0 && fs.exists(d + "/hello") && yt.same_file(d + "/hello", d + "/hello.native");
     let out = if (same) { yc.run_bin(d + "/hello", [], "", 10).out } else { "" };
-    yt.check("the compiler under Node emits the native ELF byte for byte",
+    yt.check("the compiler under Bun emits the native ELF byte for byte",
         same && out == "hello from wasm ycc\n",
         "wasm=" + r.code as str + " native=" + nr.code as str + " same=" + same as str
             + " out='" + yt.clip(out, 120) + "' " + yt.clip(r.out + nr.out, 200));
@@ -573,7 +581,7 @@ def web_cases() -> [yt.Case] {
         };
     };
     cs += yt.case_of("web", "web-abi", web_abi_case);
-    cs += yt.case_of("web", "the compiler under Node", compiler_case);
+    cs += yt.case_of("web", "the compiler under Bun", compiler_case);
     cs
 };
 
@@ -605,7 +613,7 @@ def web_fixture(name: str) {
     let runflags = read_words(name, ".runflags");
     let args = read_words(name, ".args");
     let env = fixture_env(name);
-    let r = yt.cmd([NODE, "--disable-wasm-trap-handler", HOST, "run"] + runflags + [wasm] + args);
+    let r = yt.cmd([BUN, HOST, "run"] + runflags + [wasm] + args);
     r.cwd = yc.ROOT;
     r.merge = true;
     r.timeout = 120 * yt.SCALE;
@@ -630,7 +638,7 @@ def web_fixture_cases() -> [yt.Case] {
     foreach (f in yt.files(DIR, "w", ".y")) {
         let base = path.stem(f);
         if (base == "w001_hello" || base == "w002_args_env" || base == "w003_exit") { continue; };
-        // the browser fixtures are assertions of ?ytest=1, not Node stdout: the
+        // the browser fixtures are assertions of ?ytest=1, not Bun stdout: the
         // web-browser suite owns them (su_webb.y)
         if (base in ["w100_console", "w101_persist", "w102_feature_check", "w103_pause_hidden"]) { continue; };
         cs += yt.case_of("web-smoke", base, () => web_fixture(base));

@@ -1,5 +1,5 @@
 // src/web/gui.js -- the nine gui host functions, and the
-// two displays behind them: the page's canvas and Node's virtual display.
+// two displays behind them: the page's canvas and Bun's virtual display.
 //
 // Low-level canvas ABI. Resolve names through y_os_host_sym and pass i64
 // arguments to y_os_host_call. std.ui has its own display-list backend.
@@ -16,8 +16,9 @@
 //
 // The cap of gui.poll counts events, each five i64s: a tag and up to four payload words.
 //
-// This file has no node: import and touches no DOM at module scope, so both
-// hosts load it: page.js gives it a CanvasDisplay, yhost.js a VirtualDisplay.
+// This file has no host builtin import and touches no DOM at module scope, so
+// both hosts load it: page.js gives it a CanvasDisplay, yhost.js a
+// VirtualDisplay.
 
 export const EV_KEY = 1;
 export const EV_CHAR = 2;
@@ -776,7 +777,7 @@ export class CanvasDisplay {
   }
 }
 
-// -- Node's virtual display -------------------------------------------------
+// -- Bun's virtual display --------------------------------------------------
 
 function eventTarget(obj) {
   const id = obj.id !== undefined ? obj.id : obj.window !== undefined ? obj.window : obj.win;
@@ -908,7 +909,7 @@ export function parseVirtualEvents(text) {
   return out;
 }
 
-/** Node's --display=WxH: a frame buffer and time-driven events. */
+/** Bun's --display=WxH: a frame buffer and time-driven events. */
 export class VirtualDisplay {
   constructor(opts = {}) {
     this.mode = 'fixed';
@@ -959,8 +960,8 @@ export class VirtualDisplay {
     return next;
   }
 
-  // Synchronous: Node's green threads park, and the wall clock moves with
-  // performance.now() (Node has no pause_hidden freeze here).
+  // Synchronous: Bun's green threads park, and the wall clock moves with
+  // performance.now() (Bun has no pause_hidden freeze here).
   wait(win, ms, gui) {
     const deadline = gui.host.now() + ms;
     for (;;) {

@@ -39,5 +39,5 @@
             "\", implicit: " + spec[3] + ", wire: \"" + wire + "\"},\n";
     };
     out + widths + "1 };\n" +
-        "type IrForm = { id: long, mn: str, kinds: [long], offsets: [long], access: [str], flags: str, implicit: long, wire: str };\nlet ir_tab: [IrForm] = [];\nlet ir_ready = false;\ndef ir_init() -> void { ir_tab = [" + entries + "]; ir_ready = true; };\n"
+        "type IrForm = { id: long, mn: str, kinds: [long], offsets: [long], access: [str], flags: str, implicit: long, wire: str };\nlet ir_tab: [IrForm] = [];\nlet ir_ready = false;\ndef ir_init() -> void { heap { ir_tab = [" + entries + "]; } ir_ready = true; };\n"
 }#

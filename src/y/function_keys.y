@@ -15,7 +15,21 @@ type FnScan = {
 def fn_type_key(s: FnScan, t: Type) -> void {
     let h = s.h;
     pkg.pk_mix(h, t.k);
-    let identity = t.k == K.tref ? "#" + (t as TRef).tmp : types.type_identity(t);
+    let identity = "";
+    if t.k == K.tref { identity = "#" + (t as TRef).tmp }
+    else {
+        let d = types.identity_of(t);
+        if d.wire_digest != "" {
+            // Each exported signature can contain a separate decoded copy
+            // of the same large graph. Use its complete, stable encoding
+            // instead of repeatedly resolving every nested declaration.
+            s.portable = false;
+            pkg.pk_mix(h, 0xffffffff);
+            pkg.pk_hash_str(h, d.wire_digest);
+            return
+        }
+        identity = d.name
+    }
     if identity != "" {
         s.portable = false;
         pkg.pk_hash_str(h, identity);
@@ -114,15 +128,15 @@ def fn_node_key(s: FnScan, n: Node) -> void {
     if s.typed {
         let cu = s.cu;
         let id = n.eid;
-        fn_type_key(s, cu.expr_type[id]);
-        if n.k == K.func { fn_type_key(s, cu.inferred_ret[id]) }
-        if cu.method_target[id] != "" { fn_name_key(s, cu.method_target[id]) }
+        fn_type_key(s, facts.checked_type(cu, n));
+        if n.k == K.func { fn_type_key(s, facts.checked_ret(cu, n as Func)) }
+        if let some(target) = cu.method_target[id] { fn_name_key(s, target) }
         if let some(t) = cu.catch_types[id] { fn_type_key(s, t) }
-        let flags = (cu.expr_alloc[id] ? 1 : 0) | (id in cu.local_options ? 2 : 0) |
+        let flags = (facts.flags_at(cu, id) & 1) | (id in cu.local_options ? 2 : 0) |
             (id in cu.inline_results ? 4 : 0) | (id in cu.group_scratch ? 8 : 0) |
             (escape.direct_option(n) ? 16 : 0) | (id == 0 ? 32 : 0);
         pkg.pk_mix(h, flags);
-        pkg.pk_mix(h, cu.expr_ctx[id]);
+        pkg.pk_mix(h, facts.checked_ctx(cu, n));
     }
     fn_shape(s, n)
 }

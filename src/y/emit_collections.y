@@ -39,7 +39,7 @@ def gen_sliceassign(st: EmitSt, node: SliceAssign) -> EmitSt {
 // bool or float element cannot, and neither can a packed [byte], so the
 // collector may skip the data block's payload (y_alloc_pf's bit 2).
 def elem_pf(t: Type) -> bool {
-    t.k == K.tlong || t.k == K.tbool || t.k == K.tf32 || t.k == K.tfloat || t.k == K.tbyte || t.k == K.tint
+    t.k == K.tlong || t.k == K.tbool || t.k == K.tf32 || t.k == K.tfloat || t.k == K.tbyte || t.k == K.tint || types.is_value_record(t)
 };
 
 // The array header is in %rax: mark the block its data pointer names as
@@ -48,11 +48,15 @@ def elem_pf(t: Type) -> bool {
 // where y_gc_drain looks. Only for element types that cannot hold a reference.
 def mark_pf_arr(st: EmitSt, t: Type) -> EmitSt {
     if (elem_pf(t)) {
-        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, 16, -1, insn.R_RDX, 64);
-        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RDX, -1, 1, -8, -1, insn.R_RCX, 64);
-        st = emit_insn(st, insn.F_MOV_I_R, 4, insn.R_R8, 64, 0, 0, 0, 0);
-        st = emit_insn(st, insn.F_OR_R_R, insn.R_R8, 64, insn.R_RCX, 64, 0, 0, 0);
-        emit_insn(st, insn.F_MOV_R_D, insn.R_RCX, 64, insn.R_RDX, -1, 1, -8, -1)
+        // A nonzero front means data is an interior pointer. Its original
+        // allocation has already been marked; growth resets front to zero.
+        let skip = next_loc(st)
+        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, 24, -1, insn.R_RCX, 64)
+        st = emit_insn(st, insn.F_TEST_R_R, insn.R_RCX, 64, insn.R_RCX, 64, 0, 0, 0)
+        st = emit_insn(st, insn.F_JNZ_L, skip, 0, 0, 0, 0, 0, 0)
+        st = emit_insn(st, insn.F_MOV_D_R, insn.R_RAX, -1, 1, 16, -1, insn.R_RDX, 64)
+        st = emit_insn(st, insn.F_OR_I_D, 4, insn.R_RDX, -1, 1, -8, -1, 0)
+        emit_label(st, skip)
     } else {
         st
     }
@@ -576,7 +580,7 @@ def gen_arr_tostr_rax(st: EmitSt, elty: Type, path: [Type]) -> EmitSt {
 
 def elem_load(st: EmitSt, elem: Type, base: long, idx: long, dst: long) -> EmitSt {
     st = emit_insn(st, insn.F_MOV_D_R, base, -1, 1, 16, -1, dst, 64);
-    if types.view_rank(elem) {
+    if types.inline_value(elem) {
         // A view element is stored inline. Take a snapshot so replacing
         // this slot cannot redirect a previously read view.
         st = emit_insn(st, insn.F_MOV_I_R, elem_bytes(elem), insn.R_R8, 64, 0, 0, 0, 0);
@@ -772,7 +776,7 @@ def gen_array(st: EmitSt, node: ArrLit) -> EmitSt {
     gen_array_esz(st, node, gsz, store_elem_type(at, gsz))
 };
 
-def gen_array_esz(st: EmitSt, node: ArrLit, esz: long, ety: Type, local: bool = false) -> EmitSt {
+def gen_array_esz(st: EmitSt, node: ArrLit, esz: long, ety: Type, local: bool = false, append_done: long = -1) -> EmitSt {
     let elems: [Node] = node.elems;
     let ek = ety.k;
     let imms: [long] = [];
@@ -784,14 +788,22 @@ def gen_array_esz(st: EmitSt, node: ArrLit, esz: long, ety: Type, local: bool = 
             st = emit_insn(st, insn.F_PUSH_R, insn.R_RAX, 64, 0, 0, 0, 0, 0);
         };
     };
+    // All side effects have run and the destination is still rooted below
+    // the staged words. Only now is it safe to read its length and capacity.
+    if append_done >= 0 { st = append_in_place(st, esz, append_done, [], imms) }
     let n = len(elems);
     let dr = n > 0 ? insn.R_R11 : insn.R_RDX;
     let depth = st.slots;
     st = reserve_array(st, n, esz, dr, local);
-    st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_R10, 64, 0, 0, 0);
-    st = emit_insn(st, insn.F_MOV_I_0, n, insn.R_R10, -1, 1, -1, -1, 0);
-    st = emit_insn(st, insn.F_MOV_I_D, n, insn.R_R10, -1, 1, 8, -1, 0);
-    st = emit_insn(st, insn.F_MOV_R_D, dr, 64, insn.R_R10, -1, 1, 16, -1);
+    // elem_store consumes the staged elements without touching rax. Keep
+    // the header there. As for the front field, only a frame header needs
+    // explicit zeroes: y_alloc returns zeroed memory even on reuse.
+    let heap_header = depth == st.slots
+    if n != 0 || !heap_header {
+        st = emit_insn(st, insn.F_MOV_I_0, n, insn.R_RAX, -1, 1, -1, -1, 0);
+        st = emit_insn(st, insn.F_MOV_I_D, n, insn.R_RAX, -1, 1, 8, -1, 0);
+    }
+    st = emit_insn(st, insn.F_MOV_R_D, dr, 64, insn.R_RAX, -1, 1, 16, -1);
     let k = n - 1;
     while (k >= 0) {
         let im = imms[k];
@@ -805,8 +817,8 @@ def gen_array_esz(st: EmitSt, node: ArrLit, esz: long, ety: Type, local: bool = 
         k = k - 1;
     };
     // pointer-free data: the block's own header word, bit 2 (mark_pf_arr)
-    if (depth == st.slots && elem_pf(ety)) { st = emit_insn(st, insn.F_OR_I_D, 4, dr, -1, 1, -8, -1, 0); };
-    emit_insn(st, insn.F_MOV_R_R, insn.R_R10, 64, insn.R_RAX, 64, 0, 0, 0)
+    if (heap_header && elem_pf(ety)) { st = emit_insn(st, insn.F_OR_I_D, 4, dr, -1, 1, -8, -1, 0); };
+    st
 };
 
 def gen_len(st: EmitSt, node: Call) -> EmitSt {
@@ -840,7 +852,7 @@ def gen_push(st: EmitSt, node: Call) -> EmitSt {
     ptypes += type_node({ k: K.tnone });
     ptypes += store_elem_type(pat, pesz);
     st = gen_push_args_as(st, node, ptypes);
-    if pesz > 8 && ptypes[1].k == K.tunion {
+    if (pesz > 8 && ptypes[1].k == K.tunion) || (pesz == 8 && types.is_value_record(ptypes[1])) {
         st = view_pop(st, insn.R_RAX);
         st = view_push(view_pack(st, ptypes[1]), insn.R_RAX);
     }
@@ -889,20 +901,93 @@ def gen_extend_slice(st: EmitSt, dest: Node, s: Slice, stride: long) -> EmitSt {
     emit_insn(st, insn.F_POP_R, insn.R_RAX, 64, 0, 0, 0, 0, 0)
 }
 
+const APPEND_REGS = [insn.R_RDX, insn.R_RSI, insn.R_RDI, insn.R_R8]
+// A short run of plain frame loads needs neither a temporary array nor
+// stack staging. Captures, conversions and arbitrary expressions instead
+// use gen_array_esz's normal left-to-right evaluation.
+def append_slots(st: EmitSt, dest: Node, elems: [Node], elem: Type) -> [long] {
+    if dest.k != K.id { return [] }
+    let receiver = env_find(st, (dest as Leaf).v)
+    if !is_frame_slot(receiver) { return [] }
+    let offsets = [receiver.off]
+    for e in elems {
+        if e.k != K.id { return [] }
+        let slot = env_find(st, (e as Leaf).v)
+        if !is_frame_slot(slot) || slot.typ.k != elem.k || !types.teq(slot.typ, elem) { return [] }
+        offsets += slot.off
+    }
+    offsets
+}
+
+// Either the destination and inputs are all plain frame slots,
+// or the destination and all non-immediate values are on the stack. Leave
+// them intact on the growth edge for the usual y_arr_extend and GC marking.
+def append_in_place(st: EmitSt, stride: long, done: long, slots: [long], imms: [long]) -> EmitSt {
+    let grow = next_loc(st)
+    let n = len(slots) ? len(slots) - 1 : len(imms)
+    let staged = 0
+    for im in imms { if im < 0 { staged++ } }
+    st = emit_insn(st, insn.IR_SPEED, 0, 0, 0, 0, 0, 0, 0)
+    st = len(slots) ? view_load(st, insn.R_RBP, slots[0], insn.R_RAX)
+        : view_load(st, insn.R_RSP, staged * 8, insn.R_RAX)
+    st = view_load(st, insn.R_RAX, 0, insn.R_RCX)
+    st = emit_insn(st, insn.F_LEA_D_R, insn.R_RCX, -1, 1, n, -1, insn.R_R10, 64)
+    st = emit_insn(st, insn.F_CMP_M_R, insn.R_RAX, -1, 1, 8, -1, insn.R_R10, 64)
+    st = emit_insn(st, insn.F_JA_L, grow, 0, 0, 0, 0, 0, 0)
+    st = view_load(st, insn.R_RAX, 16, insn.R_R11)
+    // Load everything before the first store. A sized integer's unused
+    // high bits are discarded by the same-width store, as in gen_array_esz.
+    let regs = APPEND_REGS
+    for i in 0..n {
+        if len(slots) {
+            st = view_load(st, insn.R_RBP, slots[i + 1], regs[i])
+        } else {
+            let j = n - 1 - i
+            st = imms[j] < 0 ? view_pop(st, regs[j])
+                : emit_insn(st, insn.F_MOV_I_R, imms[j], regs[j], 64, 0, 0, 0, 0)
+        }
+    }
+    if len(imms) { st = view_pop(st, insn.R_RAX) }
+    for i in 0..n { st = elem_store(st, stride, insn.R_R11, insn.R_RCX, i * stride, regs[i]) }
+    st = view_store(st, insn.R_R10, insn.R_RAX, 0)
+    st = emit_insn(st, insn.F_JMP_L, done, 0, 0, 0, 0, 0, 0)
+    emit_label(st, grow)
+}
+
 // `arr += other` with one element type (gen_opassign_arr makes the call,
 // a name no program can write): y_arr_extend appends other's elements in
 // bulk.
 def gen_push_all(st: EmitSt, node: Call) -> EmitSt {
     let pargs: [Node] = node.args;
-    let pesz = arr_elem_bytes(infer(st, pargs[0]));
-    if pargs[1].k == K.slice {
+    let dest = infer(st, pargs[0])
+    let pesz = arr_elem_bytes(dest)
+    let elem = arr_elem_of(dest)
+    let done = -1
+    if pargs[1].k == K.slice && pesz <= 8 {
         st = gen_extend_slice(st, pargs[0], pargs[1] as Slice, pesz)
     } else {
-        st = gen_push_args_as(st, node, []);
+        // The extension consumes the literal synchronously; only its
+        // elements, not its header or backing store, can reach the caller.
+        if pargs[1].k == K.array && pesz <= 8 && fusion_scalar(elem) {
+            let lit = pargs[1] as ArrLit
+            let staged = -1
+            if len(lit.elems) > 0 && len(lit.elems) <= len(APPEND_REGS) {
+                done = next_loc(st)
+                let slots = append_slots(st, pargs[0], lit.elems, elem)
+                if len(slots) { st = append_in_place(st, pesz, done, slots, []) }
+                else { staged = done }
+            }
+            st = gen_push_value(st, pargs[0])
+            st = gen_array_esz(st, lit, pesz, store_elem_type(dest, pesz), true, staged)
+            st = view_push(st, insn.R_RAX)
+        } else {
+            st = gen_push_args_as(st, node, [])
+        }
         st = emit_push_imm(st, pesz);
         st = gen_runtime_call(st, "y_arr_extend", 24)
     }
-    mark_pf_arr(st, arr_elem_of(infer(st, pargs[0])))
+    st = mark_pf_arr(st, elem)
+    if done >= 0 { emit_label(st, done) } else { st }
 };
 
 def gen_trim(st: EmitSt, node: Call) -> EmitSt {
@@ -920,7 +1005,7 @@ def gen_prepend(st: EmitSt, node: Call) -> EmitSt {
     ptypes += type_node({ k: K.tnone });
     ptypes += store_elem_type(pat, pesz);
     st = gen_push_args_as(st, node, ptypes);
-    if pesz > 8 && ptypes[1].k == K.tunion {
+    if (pesz > 8 && ptypes[1].k == K.tunion) || (pesz == 8 && types.is_value_record(ptypes[1])) {
         st = view_pop(st, insn.R_RAX);
         st = view_push(view_pack(st, ptypes[1]), insn.R_RAX);
     }
@@ -976,7 +1061,7 @@ def gen_stack_join(st: EmitSt, parts: [Node], sep: Node, concat: bool) -> EmitSt
     // Evaluate the separator last. Push the borrowed {len, cap, data, front}
     // header below the frame, followed by the two arguments.
     st = gen(st, sep);
-    st = emit_insn(st, insn.F_LEA_D_R, insn.R_RBP, -1, 1, data, -1, insn.R_RCX, 64);
+    st = frame_address(st, data, n, insn.R_RCX);
     st = emit_insn(st, insn.F_PUSH_I, 0, 0, 0, 0, 0, 0, 0);
     st = emit_insn(st, insn.F_PUSH_R, insn.R_RCX, 64, 0, 0, 0, 0, 0);
     st = emit_insn(st, insn.F_PUSH_I, n, 0, 0, 0, 0, 0, 0);
@@ -1199,7 +1284,58 @@ def map_locate(st: EmitSt, marr: Node, t: str, sts: [Node], ln: long, cl: long) 
     sts
 };
 
+// The hash probe, optional box cache and tombstone compaction are the same
+// for every access of a given type. Keep the first inline (the common case
+// for a loop), then share the expansion within this function. Like closures,
+// these helpers travel with their caller in the relocatable function cache.
+// The ordinary lowering below remains the sole definition of the operation.
+type MapOp = { typ: Type, write: bool, label: long }
+
+def shared_map_op(st: EmitSt, mt: Type, write: bool) -> MapOp? {
+    if mt.k != K.tmap { return none }
+    let m = mt as TMap
+    if !map_hashed(m.key) || types.inline_value(m.of) { return none }
+    for op in st.fn.map_ops {
+        if op.write == write && types.teq(op.typ, mt) { return some(op) }
+    }
+    st.fn.map_ops += { typ: mt, write, label: -1 }
+    none
+}
+
+// Only the synthesized probe and update move into the helper. Evaluate
+// the receiver, key and converted value in the caller, once, left-to-right.
+def call_map_op(st: EmitSt, op: MapOp, arr: Node, key: Node, value: Node?) -> EmitSt {
+    st = gen_push_value(st, arr)
+    st = gen_push_value(st, key)
+    if let some(v) = value {
+        st = gen_as(st, v, (op.typ as TMap).of)
+        st = view_push(st, insn.R_RAX)
+    }
+    emit_insn(st, insn.F_CALL_L, op.label, 0, 0, 0, 0, 0, 0)
+}
+
+def emit_map_op(st: EmitSt, op: MapOp, t: str, body: [Node], ln: long, cl: long) -> EmitSt {
+    let m = op.typ as TMap
+    let params = [t + "m", t + "k"]
+    let ptypes = [op.typ, m.key]
+    let ret = type_node({ k: K.topt, of: m.of })
+    if op.write {
+        params += t + "v"
+        ptypes += m.of
+        ret = m.of
+    }
+    let uid = next_uid(st)
+    op.label = lbl_new(arch.arch_fn_label(uid.uid, op.write ? "map_set" : "map_get"))
+    let fn: EmitMain = { params, ptypes, ret, body: block_of(body, ln, cl), line: ln, col: cl }
+    emit_one_fn(uid.st, op.label, uid.uid, fn, false, false, [], "")
+}
+
 def gen_map_get(st: EmitSt, node: Index, mode: str) -> EmitSt {
+    let shared: MapOp? = none
+    if mode == "opt" { shared = shared_map_op(st, infer(st, node.arr), false) }
+    if let some(op) = shared {
+        if op.label >= 0 { return call_map_op(st, op, node.arr, node.idx, none) }
+    }
     let ln = node.line;
     let cl = node.col;
     let r = next_uid(st);
@@ -1209,8 +1345,10 @@ def gen_map_get(st: EmitSt, node: Index, mode: str) -> EmitSt {
     let i: Node = n_id(t + "i", ln, cl);
     let n: Node = n_id(t + "n", ln, cl);
     let sts: [Node] = [];
-    sts += n_decl(t + "m", node.arr, ln, cl);
-    sts += n_decl(t + "k", node.idx, ln, cl);
+    if shared == none {
+        sts += n_decl(t + "m", node.arr, ln, cl);
+        sts += n_decl(t + "k", node.idx, ln, cl);
+    }
     sts = map_locate(st, node.arr, t, sts, ln, cl);
     if (mode == "has") {
         sts += n_bin("<", i, n, ln, cl);
@@ -1258,6 +1396,10 @@ def gen_map_get(st: EmitSt, node: Index, mode: str) -> EmitSt {
         miss += n_id("none", ln, cl);
         sts += n_if(n_bin("<", i, n, ln, cl), block_of(hit, ln, cl), block_of(miss, ln, cl), ln, cl);
     };
+    if let some(op) = shared {
+        st = emit_map_op(st, op, t, sts, ln, cl)
+        return call_map_op(st, op, node.arr, node.idx, none)
+    }
     gen(st, block_of(sts, ln, cl))
 };
 
@@ -1272,6 +1414,14 @@ def n_trunc_arr(arr: Node, newlen: Node, ln: long, cl: long) -> Node {
 };
 
 def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
+    // Array initializers and closures have declaration-specific lowering.
+    let shared: MapOp? = none
+    if node.v.k != K.array && node.v.k != K.arrrep && node.v.k != K.func {
+        shared = shared_map_op(st, infer(st, node.arr), true)
+    }
+    if let some(op) = shared {
+        if op.label >= 0 { return call_map_op(st, op, node.arr, node.idx, some(node.v)) }
+    }
     let ln = node.line;
     let cl = node.col;
     let r = next_uid(st);
@@ -1286,9 +1436,11 @@ def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
     let vt: Type = type_node({ k: K.tunk });
     if (mt.k == K.tmap) { let mm = mt as TMap; vt = mm.of; };
     let sts: [Node] = [];
-    sts += n_decl(t + "m", node.arr, ln, cl);
-    sts += n_decl(t + "k", node.idx, ln, cl);
-    sts += n_decl_typ(t + "v", node.v, vt, ln, cl);
+    if shared == none {
+        sts += n_decl(t + "m", node.arr, ln, cl);
+        sts += n_decl(t + "k", node.idx, ln, cl);
+        sts += n_decl_typ(t + "v", node.v, vt, ln, cl);
+    }
     sts = map_locate(st, node.arr, t, sts, ln, cl);
     let hit: [Node] = [];
     hit += { eid: 0, k: K.idxassign, arr: map_field(m, "vals", ln, cl), idx: i, v: v, line: ln, col: cl };
@@ -1350,6 +1502,10 @@ def gen_map_set(st: EmitSt, node: IdxAssign) -> EmitSt {
     grow += n_num("0", ln, cl);
     sts += n_if(n_bin("<", i, n, ln, cl), block_of(hit, ln, cl), block_of(grow, ln, cl), ln, cl);
     sts += v;
+    if let some(op) = shared {
+        st = emit_map_op(st, op, t, sts, ln, cl)
+        return call_map_op(st, op, node.arr, node.idx, some(node.v))
+    }
     gen(st, block_of(sts, ln, cl))
 };
 

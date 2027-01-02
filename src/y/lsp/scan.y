@@ -190,6 +190,13 @@ def scan_contextual_ok(src: str, spans: [Span], toks: [Tok], i: long) -> bool {
     if w == "extends" {
         return p >= 0 && toks[p].t == K.punct && toks[p].v == "}" && n < len(toks) && toks[n].t == K.id
     }
+    if w == "get" || w == "set" {
+        if p >= 0 && toks[p].v == ")" && n < len(toks) && toks[n].t == K.id {
+            let next = scan_next_code(toks, n);
+            if next < len(toks) && toks[next].v == "(" { return true }
+        }
+        if w == "get" { return false }
+    }
     if w == "set" {
         return n < len(toks) && toks[n].t == K.punct && toks[n].v == "{" &&
             toks[n].line == tk.line && toks[n].col == tk.col + 3
@@ -197,6 +204,18 @@ def scan_contextual_ok(src: str, spans: [Span], toks: [Tok], i: long) -> bool {
     if w == "json" {
         return n < len(toks) && toks[n].t == K.punct && (toks[n].v == "{" || toks[n].v == "[") &&
             toks[n].line == tk.line && toks[n].col == tk.col + 4
+    }
+    if w == "value" {
+        if p < 0 || n >= len(toks) || toks[n].t != K.punct || toks[n].v != "{" { return false }
+        // `if let some(n) = value { ... }` ends an expression, not a type.
+        if toks[p].v == "=" {
+            let name = scan_prev_code(toks, p);
+            if name < 0 { return false }
+            if toks[name].t == K.op && toks[name].v.ends_with(">") { return true }
+            let kw = scan_prev_code(toks, name);
+            return kw >= 0 && toks[kw].v == "type"
+        }
+        return toks[p].v in [":", "->", "[", "<", ",", "(", "|", "readonly"]
     }
     if w == "region" || w == "heap" || w == "packed" {
         return n < len(toks) && toks[n].t == K.punct && toks[n].v == "{"

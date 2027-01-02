@@ -1,5 +1,6 @@
 // Check the published payload, including the reference and the standalone book.
 // The example check in check-book.sh only consumes the Handbook sources.
+// Run: bun tools/check-book-site.mjs PREVIEWS_DIR
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';

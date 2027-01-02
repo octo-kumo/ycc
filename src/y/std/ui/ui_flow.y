@@ -31,7 +31,7 @@ def clamp(v: long, lo: long, hi: long) -> long { v > hi ? max(hi, lo) : v < lo ?
 
 /** Lay out the frame's boxes in a window of w x h; layers stay `margin` away from
 its edges. */
-def run(w: long, h: long, margin: long) -> void {
+def run(w: long, h: long, margin: long, snap_scroll: bool) -> void {
     win_w = w;
     win_h = h;
     edge = margin;
@@ -42,7 +42,7 @@ def run(w: long, h: long, margin: long) -> void {
     for k in 0..n { widths_down(k) }
     i = n - 1;
     while i >= 0 { heights_up(box(i)); i--; }
-    for k in 0..n { place(k) }
+    for k in 0..n { place(k, snap_scroll) }
 }
 
 // ------------------------------------------------------------------ widths ----
@@ -318,7 +318,7 @@ def middle(room: long, size: long) -> long { max((room - size) / 2, 0) >> 6 << 6
 /** Keep a scroll offset inside its content. */
 def limit_scroll(v: long, content: long, view: long) -> long { clamp(v, 0, max(content - view, 0)) }
 
-def place(i: long) -> void {
+def place(i: long, snap_scroll: bool) -> void {
     let b = box(i);
     if i == 0 { b.x = 0 as i32; b.y = 0 as i32; b.h = win_h as i32; }
     else if b.flags & LAYER != 0 { place_layer(b); }
@@ -333,12 +333,12 @@ def place(i: long) -> void {
         s.ch = b.ch;
         if b.flags & SCROLL_X != 0 {
             s.tx = limit_scroll(s.tx as long, b.cw as long, b.w as long) as i32;
-            s.sx = limit_scroll(s.sx as long, b.cw as long, b.w as long) as i32;
+            s.sx = snap_scroll ? s.tx : limit_scroll(s.sx as long, b.cw as long, b.w as long) as i32;
             x -= s.sx as long >> 6 << 6;
         }
         if b.flags & SCROLL_Y != 0 {
             s.ty = limit_scroll(s.ty as long, b.ch as long, b.h as long) as i32;
-            s.sy = limit_scroll(s.sy as long, b.ch as long, b.h as long) as i32;
+            s.sy = snap_scroll ? s.ty : limit_scroll(s.sy as long, b.ch as long, b.h as long) as i32;
             y -= s.sy as long >> 6 << 6;
             room = max(room, b.ch as long - b.pt as long - b.pb as long);
         }

@@ -2,6 +2,8 @@
 import foreign from "./foreign.y";
 import bridge from "./call_bridge.y";
 import elf from "./elf.y";
+import xsize from "./x64_size.y";
+import outline from "./x64_outline.y";
 
 // The ordinary runtime (including packed copies) pays nothing for FFI.
 // Only an outbound link extends the conservative root walk. Calls from C
@@ -232,13 +234,14 @@ def directive_line_b(b: [byte], ls: long) -> bool {
 // with -- so the mnemonic decides, as it did.
 def ir_refs(ir: [long]) -> [str] {
     let out: [str] = [];
-    let at = 0;
+    let compact = compact_ir(ir);
+    let at = compact ? 1 : 0;
     while (at < len(ir)) {
         if (ir[at] < insn.IR_LABEL) {
             // a form: walk its operands by kind
             out = ir_refs_item(ir, at, out);
         };
-        at += insn.IR_W;
+        at += compact ? 1 + len(insn.ir_layout(ir[at])) : insn.IR_W;
     };
     out
 };
@@ -252,11 +255,19 @@ def ir_refs_item(ir: [long], at: long, out: [str]) -> [str] {
 };
 
 // ── dead global initializers ────────────────────────────────────────────
-def cell_reads(ir: [long], out: [str]) -> [str] {
-    let at = 0;
+// Collect reads and remember which bodies contain initializer ranges. Only
+// those bodies need another decode when the dead cells become known.
+def cell_reads(ir: [long], out: [str], pool: SizePool?) -> bool {
+    let marked = false;
+    let compact = compact_ir(ir);
+    let at = compact ? 1 : 0;
     while (at < len(ir)) {
         let f = ir[at];
-        if (f < insn.IR_LABEL) {
+        if f == insn.F_MOV_I_R {
+            if let some(p) = pool { xsize.count_word(p, ir, at) }
+        } else if f == insn.IR_LABEL && !marked {
+            marked = lname(ir[at + 1]).starts_with("ygiS_")
+        } else if (f < insn.IR_LABEL) {
             let form = insn.ir_form(f);
             let kinds = form.kinds;
             let wp = at + 1;
@@ -276,9 +287,9 @@ def cell_reads(ir: [long], out: [str]) -> [str] {
                 wp = wp + insn.ir_kind_words(k);
             };
         };
-        at += insn.IR_W;
+        at += compact ? 1 + len(insn.ir_layout(f)) : insn.IR_W;
     };
-    out
+    marked
 };
 
 // The cell an initializer mark names, or "" for a label that is not a mark.
@@ -369,44 +380,6 @@ def ir_drop_inits(ir: [long], dead: [str]) -> [long] {
 // dropped the pseudo-operands a non-label `lea` used to contribute.
 def ir_refs_push(out: [str], nm: str) -> [str] {
     if (len(nm) == 0) { out } else { out += nm }
-};
-
-// Point a body's `lea` at the label its literal's text ended up with (see
-// rodata_intern). Only the `lea <label>(%rip)` form can name a literal, so
-// that is the only field this rewrites -- the label of an O_MEM operand under
-// a `lea`.
-def ir_relabel(ir: [long], m: [AsmLabel], dup_new: [str]) -> [long] {
-    let at = 0;
-    while (at < len(ir)) {
-        let f = ir[at];
-        if (f < insn.IR_LABEL) {
-            let kinds = insn.ir_form(f).kinds;
-            let wp = at + 1;
-            for ki in 0..len(kinds) {
-                let k = kinds[ki];
-                if (k == insn.O_LBL) {
-                    ir[wp] = ir_relabel_one(ir[wp], m, dup_new);
-                } else if (k == insn.O_DIFF) {
-                    ir[wp] = ir_relabel_one(ir[wp], m, dup_new);
-                    ir[wp + 1] = ir_relabel_one(ir[wp + 1], m, dup_new);
-                } else if (k == insn.O_MEM || k == insn.O_MEM0) {
-                    if (insn.ir_form(f).mn == "lea") {
-                        ir[wp + 4] = ir_relabel_one(ir[wp + 4], m, dup_new);
-                    };
-                };
-                wp = wp + insn.ir_kind_words(k);
-            };
-        };
-        at += insn.IR_W;
-    };
-    ir
-};
-
-def ir_relabel_one(id: long, m: [AsmLabel], dup_new: [str]) -> long {
-    // The label's own length is what is cut out: the winner's label is what
-    // gets longer or shorter.
-    let g = asm.labmap_get(m, lname(id));
-    if (g.sec > 0) { lbl_new(dup_new[g.off]) } else { id }
 };
 
 // The label a line [lo, hi) defines, or "".
@@ -1022,6 +995,9 @@ def prune_bodies(index: [AsmLabel], refs: [[str]], roots: [str]) -> { refs: [str
     { refs: out, keep }
 }
 
+let strip_assert_source = false;
+def set_strip_assert_source(on: bool) -> void { strip_assert_source = on }
+
 const UNIT_FORM = "unit ";
 def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str], dup_old: [str], dup_new: [str] } {
     let m = asm.labmap_new(len(refs) * 2 + 64);
@@ -1029,6 +1005,7 @@ def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str
     let nall = len(allrod);
     // text -> the index of the winner in `win`, plus loser pairs
     let texts = asm.labmap_new(nall * 2 + 64);
+    let units: [str] = [];
     let win: [str] = [];
     let dup_old: [str] = [];
     let dup_new: [str] = [];
@@ -1040,7 +1017,10 @@ def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str
                 // the key is the escaped text: the 8-byte length is derived
                 // from it, so two blocks with one text are one block's worth
                 // of bytes
-                let text: str = pair[2];
+                // Strip before interning, including literals from the bundled
+                // std. A user string with identical bytes must remain intact.
+                let shorten = strip_assert_source && lbl.ends_with("_assert");
+                let text = shorten ? "assertion failed" : pair[2];
                 let seen = asm.labmap_get(texts, text);
                 if (seen.sec > 0) {
                     dup_old += lbl;
@@ -1048,7 +1028,8 @@ def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str
                 } else {
                     asm.labmap_put(texts, text, 1, len(win));
                     win += lbl;
-                    pieces += lbl + ":\n.quad " + pair[1] as str + "\n.string \"" + text + "\"\n";
+                    let size = shorten ? len(text) as str : pair[1];
+                    pieces += lbl + ":\n.quad " + size + "\n.string \"" + text + "\"\n";
                 };
             }
         } else {
@@ -1056,14 +1037,19 @@ def rodata_intern(pieces: [str], allrod: [[str]], refs: [str]) -> { pieces: [str
             let added = tyset_add(lbl, form);
             if (added < 0) { ty_collision(lbl, form); };
             if (added > 0 && asm.labmap_get(m, lbl).sec > 0) {
-                // A descriptor's address is its type's tag: one byte
-                // makes it an address of its own. Eight zero bytes come first
-                // where the type is an enum case without fields: the address
-                // after them is its value (native.y gen_unit), which has no tag.
-                pieces += lbl + ":\n.zero " + (form.starts_with(UNIT_FORM) ? "9" : "1") + "\n";
+                // A descriptor's address is its type's tag. Keep one distinct
+                // byte per label, and let obfuscation shuffle whole objects.
+                if !form.starts_with(UNIT_FORM) { pieces += lbl + ":\n.zero 1\n" }
+                else if obf.on() { pieces += lbl + ":\n.zero 9\n" }
+                else { units += lbl + ":\n.zero 1\n" }
             }
         };
     };
+    // A fieldless case's value is its descriptor + 8 (native.y gen_unit).
+    // The preceding eight bytes must read as a null tag even when testing
+    // against a payload case. Overlap these zero windows, keeping the last
+    // value inside the block and every value address unique.
+    if len(units) { pieces += join(units, "") + ".zero 8\n" }
     { pieces: pieces, dup_old: dup_old, dup_new: dup_new }
 };
 
@@ -1244,7 +1230,7 @@ def gc_recursive(labels: [str], refs: [[str]], keep: [bool], users: [str]) -> bo
 
 // auto (0): link the collector only when an allocation can repeat. always (1)
 // and never (2) say so outright.
-def gc_decide(mode: long, labels: [str], refs: [[str]], keep: [bool], all: [[long]], allblob: [str], ps: PShake, threads: bool, proven: bool) -> bool {
+def gc_decide(mode: long, labels: [str], refs: [[str]], keep: [bool], all: [[long]], allblob: [str], ps: PShake, threads: bool, proven: bool, scratch: [long]) -> bool {
     if (stress_enabled()) { true }
     else if (mode == 1) { true }
     else if (mode == 2) { false }
@@ -1259,8 +1245,7 @@ def gc_decide(mode: long, labels: [str], refs: [[str]], keep: [bool], all: [[lon
         let i = 0;
         while (i < len(labels) && !loops) {
             if (keep[i] && name_in(users, labels[i])) {
-                let bd: [long] = all[i];
-                if (len(bd) == 0) { bd = unpack_body(allblob[i]); };
+                let bd = read_body(all[i], allblob[i], scratch);
                 if (len(bd) > 0 && ir_has_loop(bd)) { loops = true; };
             };
             i++;
@@ -1460,13 +1445,32 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     let own = uses_own(body_refs);
     let pb = prelude_with(core_lines, thr, mth, rgn, own);
     let ps = shake_prelude(pb, body_refs);
+    // These optional sections belong only to this final x64 link. Leave
+    // whole-program obfuscation and mandatory-frame builds intact.
+    let policy = optim.policy_for(optim.opt_arch(), optim.goal());
+    let share = policy.arch == "x86-64" && policy.goal == "size" && !target_is_kernel()
+        && !obf.on() && !hard.enabled(hard.ALL_FRAMES | hard.ZERO)
+    let pool = xsize.new_pool(debug)
+    if share { policy.pool = some(pool) }
+    let seed = share && !hard.mask
+    let pairs = policy.arch == "x86-64" && policy.goal == "speed" && !foreign.active
+    // These scans retain only names and decisions. Reuse the same decode
+    // buffer for packed bodies during scanning and final output.
+    let scratch: [long] = [];
     let reads: [str] = [];
+    let initializers: [long] = [];
     all.foreach((e, ri) => {
         if (keep[ri]) {
-            let bd: [long] = e;
-            if (len(bd) == 0) { bd = unpack_body(allblob[ri]); };
+            // Forecast repeats and record small scalar leaves before any
+            // caller is emitted. Avoid expanding large bodies for the latter.
+            let bd = seed || !len(e) ? read_body(e, allblob[ri], scratch) : e
             if (len(bd) > 0) {
-                reads = cell_reads(bd, reads)
+                if cell_reads(bd, reads, policy.pool) { initializers += ri }
+                if seed { outline.outline_body(bd, pool.code, pool.leaves, true) }
+                if pairs && (compact_ir(bd) ? -bd[0] : len(bd)) <= 32 * insn.IR_W && labels[ri].starts_with("yfn_") {
+                    let leaf = compact_ir(bd) ? expand_body(bd, scratch) : bd
+                    if leaf[0] == insn.IR_LABEL && lname(leaf[1]) == labels[ri] { optim.record_leaf(leaf, policy) }
+                }
             } else {
                 // No blob: the refs are all that can be seen and they include
                 // the stores, so this body's cells look read. Conservative on
@@ -1505,19 +1509,15 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         });
     };
     if (len(dead_cells) > 0) {
-        all.foreach((_el, dj) => {
-            if (keep[dj]) {
-                let bd: [long] = all[dj];
-                if (len(bd) == 0) { bd = unpack_body(allblob[dj]); };
-                if (len(bd) > 0) {
-                    let ni = ir_drop_inits(bd, dead_cells);
-                    if (len(ni) != len(bd)) {
-                        all[dj] = ni;
-                        refs[dj] = ir_refs(ni);
-                    };
-                };
-            };
-        });
+        for dj in initializers {
+            let bd = read_body(all[dj], allblob[dj], scratch);
+            let ni = ir_drop_inits(bd, dead_cells);
+            if len(ni) != len(bd) {
+                // A changed body is an independent copy, not the scan buffer.
+                all[dj] = ni;
+                refs[dj] = ir_refs(ni);
+            }
+        }
         // The CELLS stay: a dead cell is one `.bss` slot, which costs no file
         // bytes, and keeping it is the conservative half of this pass.
         shaken = prune_bodies(bmap, refs, extra);
@@ -1551,7 +1551,7 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     // unreachable and shake out. The allocator and heap_used() are untouched.
     // A foreign call can re-enter Y independently of any Y loop.
     // --gc=never is allowed only for nonallocating exports (checked above).
-    if ((!foreign.active || gcmode == 2) && !gc_decide(gcmode, labels, refs, keep, all, allblob, ps, thr, proven)) {
+    if ((!foreign.active || gcmode == 2) && !gc_decide(gcmode, labels, refs, keep, all, allblob, ps, thr, proven, scratch)) {
         core_lines = arch_blocks_sub(core_lines, own && !poison_enabled() ? arch.arch_own_subs() : arch.arch_nogc_subs());
         pb = prelude_with(core_lines, thr, mth, rgn, own, true);
         ps = shake_prelude(pb, body_refs);
@@ -1655,18 +1655,27 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         targets["y_join_code"] = true;
         signatures["y_join_code"] = protect.cfi_entry("y_join_code", []);
     }
+    // Keep whole-layout transforms eager. Otherwise hand the assembler
+    // the original body or pack slice, not another program's worth of IR.
+    let stream: BodyStream? = none;
+    if !target_is_web() && !obf.on() && hard.mask == 0 && !foreign.active {
+        let loader: BodyStream = { scratch, out: [], jumps: [], policy, dupmap, replacements: interned.dup_new };
+        stream = some(loader)
+    }
     all.foreach((e, ab) => {
         if (keep[ab]) {
-            let kb: [long] = e;
-            if (len(kb) == 0) { kb = unpack_body(allblob[ab]); };
-            let kf = fno[ab];
+            let off = max(0, fno[ab]);
+            if stream != none {
+                let part: LinkPart = { ir: e, txt: alltxt[ab], text: "", blob: allblob[ab], fno: off, loc: debug, stream };
+                bparts += part;
+                return
+            }
+            let kb = read_body(e, allblob[ab], scratch);
             if (len(dup_old) > 0) {
                 kb = ir_relabel(kb, dupmap, interned.dup_new);
             };
-            let off = 0;
-            if (kf >= 0) { off = kf; };
             if foreign.active && labels[ab] == "_start" { kb = foreign_main(kb) }
-            let opt = optim.optimize_with(kb, optim.policy_for(optim.opt_arch(), optim.goal()));
+            let opt = optim.optimize_with(kb, policy);
             if (hard.enabled(hard.CFI)) {
                 protect.cfi_collect(opt, targets);
                 signatures[labels[ab]] = protect.cfi_entry(labels[ab], opt);
@@ -1702,6 +1711,9 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
         parts += bparts;
     };
     let body_end = len(parts);
+    // Streaming assembly and -S fill this buffer as they visit the body
+    // parts above. Direct-only leaves never enter the indirect-call table.
+    if share { parts += part_ir(pool.code, [], 0, false) }
     if (obf.on()) {
         let seqs = obf.junk_bodies();
         seqs.foreach((sq) => {
@@ -1725,6 +1737,7 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
     };
     // The rodata, then the .bss cells: text.
     parts += [part_text(arch.arch_rodata() + (shake_refs(arch.arch_consts(), const_refs)))];
+    if share { parts += part_ir(pool.data, pool.text, 0, false) }
     if foreign.active { parts += [part_text(bridge.bridge_rodata())] }
     if (hard.enabled(hard.CFI)) {
         let table = ["y_cfi_targets:\n"];
@@ -1806,9 +1819,10 @@ def link_units(debug: bool, std: [Unit], deps: [Unit], prog: Unit, gcmode: long,
 def link_text(parts: [LinkPart]) -> str {
     let pieces: [str] = [];
     parts.foreach((p) => {
-        if (len(p.ir) > 0) {
+        let ir = asm.part_body(p);
+        if (len(ir) > 0) {
             // the render has no newline of its own, so the line is closed here
-            pieces += insn.ir_render_all(p.ir, p.txt, p.loc, p.fno);
+            pieces += insn.ir_render_all(ir, p.txt, p.loc, p.fno);
             pieces += "\n";
         } else {
             // a text part already ends its lines (the arch text does; a body

@@ -100,6 +100,39 @@ println(a.concat(b).frames())
 
 This operation places the second sound **after** the first, not on top of it. The rate and number of channels must match. Otherwise `concat` returns the first sound unchanged. Convert or reject incompatible inputs first.
 
+## Mix voices without a device
+
+```y,runnable
+import std.audio;
+import std.spatial as s;
+let mix = new audio.Mixer(48000)
+let effects = new audio.Bus(0.5)
+let hit = audio.create(mix.rate, 1, 2)
+hit.set_sample(0, 0, 8000)
+let voice = mix.voice(hit, s.vec3(2, 0, 0), effects)
+voice.radius = 1.0
+let block = mix.mix(2)
+println(block.sample(0, 0), " ", block.sample(0, 1))
+println(voice.playing)
+```
+
+```output
+0 2000
+false
+```
+
+The source sits to the listener's right. Beyond `radius`, gain falls as `radius / distance`. Here both distance and the effects bus halve the level. A zero `voice.direction` radiates equally; a nonzero world-space vector gives a cardioid pattern, loudest along the vector and silent directly behind it.
+
+- `mix.voice(sound)` preserves stereo or duplicates mono. Supplying a position makes a point source and folds stereo to mono. More than two channels are downmixed when the voice starts. Keep borrowed PCM unchanged during playback. Source and mixer rates can differ (1–384000 Hz); the mixer interpolates samples and clips once after summing.
+- Update `voice.position`, `voice.volume` or the shared `effects.volume` between blocks. Set `voice.looping = true` to repeat. `voice.stop()` ends one voice; `mix.stop_all()` also clears reflections. `mix.volume = 0.0` fades to silence without pausing the playback clock.
+- Set `voice.occlusion` from an obstruction test and `mix.room` from the listener's zone, both from 0 to 1. Occlusion reduces level and high frequencies. Room adds a short decaying stereo echo. Compute geometry outside the mixer; control changes ramp over about 5 ms. This is stereo panning, not HRTF or acoustic ray tracing.
+
+## Listen once per scene
+
+Set `mix.listener.position` and `mix.listener.orientation` from the primary camera's world pose, or use an independent pose. The initial listener is at the origin facing −Z with +X to its right. Rendering an additional view never registers a listener.
+
+For split screen, assign `mix.listeners = [mix.listener, other]` where `other` is another `new audio.Listener()`. Positive `weight` values are normalized, so two identical listeners do not double the volume. With all weights zero only non-spatial voices remain audible after transitions and echoes. Clear the list to use the single listener again.
+
 ## Identify a container
 
 ```y,runnable
@@ -140,6 +173,28 @@ println(audio.available())
 ```
 
 The answer depends on the host. For an existing sound, `play` returns `Result<void, audio.Error>`. For a long stream, `open_output` returns a stream or an error. Write PCM matching its declared rate and channels, check `drain` when queued audio must finish and close the stream on every return path.
+
+## Pump interactive audio on Linux and Windows
+
+```y,check
+import std.audio;
+def run(mix: audio.Mixer, next_frame: () -> bool) -> Result<void, audio.Error> {
+    let out = try audio.open_stereo(mix.rate, "Game")
+    defer out.close()
+    while next_frame() {
+        let _ = try out.pump(mix)
+    }
+}
+```
+
+Open once **outside** the frame callback. Setup is synchronous. On Linux it contacts a local PulseAudio or PipeWire Pulse server. On Windows it opens the default waveOut device for 16-bit stereo at the mixer rate; the stream name is ignored. If output is optional, handle setup failure by continuing silently. A headless simulation can skip setup entirely.
+
+Pump once per update, even when silent, not once per camera. `pump` returns the number of newly mixed frames, not frames already heard. Zero is normal: the mixer does not advance while the queue is full. Don't also call `mix.mix` on the same timeline.
+
+- Linux mixes what the server requests, retaining partial writes for the next call without waiting for socket I/O.
+- Windows fills up to four free 20 ms blocks per call without waiting for playback. Queued blocks are reused only after the driver returns them.
+
+The 80 ms buffer target is not a latency guarantee: infrequent updates can cause gaps. Keep the mixer and output on one thread. Always close on failure or teardown to release device resources; closing discards queued sound rather than waiting for it to finish.
 
 ## Finish a stream
 

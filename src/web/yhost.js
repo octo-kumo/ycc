@@ -1,14 +1,14 @@
-// src/web/yhost.js — the Node CLI and Node platform for a Y web module.
+// src/web/yhost.js — the Bun CLI and Bun platform for a Y web module.
 //
-// Usage (Node 22; wasm trap handling off):
-//   node --disable-wasm-trap-handler src/web/yhost.js run [--fuel=N] [--trace] FILE.wasm [args...]
-//   node --disable-wasm-trap-handler src/web/yhost.js validate FILE.wasm
-//   node --disable-wasm-trap-handler src/web/yhost.js selftest
+// Usage (Bun):
+//   bun src/web/yhost.js run [--fuel=N] [--trace] FILE.wasm [args...]
+//   bun src/web/yhost.js validate FILE.wasm
+//   bun src/web/yhost.js selftest
 //
-// The kernel itself is core.js and has no node: import.  This file supplies
-// what Node adds: node:fs as the VFS backend, process.env/cwd, the real
-// descriptors for stdio, a synchronous sleep and the CLI.  The browser entry
-// point is page.js with memfs.js + store.js; both run the same core.
+// The kernel itself is core.js and has no host builtin import.  This file
+// supplies what Bun adds: node:fs as the VFS backend, process.env/cwd, the
+// real descriptors for stdio, a synchronous sleep and the CLI.  The browser
+// entry point is page.js with memfs.js + store.js; both run the same core.
 
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -28,9 +28,9 @@ import { VirtualDisplay, installGui } from './gui.js';
 import { installAudio } from './audio.js';
 import { installWeb } from './web.js';
 
-// The Node side of S9's pacing: block for a synchronous sleep, and give the
+// The Bun side of S9's pacing: block for a synchronous sleep, and give the
 // event loop a turn with setImmediate exactly as W4 did.
-const nodePlatform = {
+const bunPlatform = {
   sleepSync(ms) {
     sleepSync(ms);
   },
@@ -46,7 +46,7 @@ function writeFd(fd) {
   };
 }
 
-// --display=WxH: Node's virtual display for gui.  opts.display may also be a
+// --display=WxH: Bun's virtual display for gui.  opts.display may also be a
 // {width,height,eventsText} object (the tests use that), and 0/null means
 // "no display" so gui.open answers 0.
 export function parseDisplaySize(text) {
@@ -76,16 +76,16 @@ function makeDisplay(value) {
 
 // -- the web.* host functions (W8/S10) ---------------------------------------
 //
-// Node is platform "node": there is no query string, eval runs the script in
+// Bun is platform "bun": there is no query string, eval runs the script in
 // this context (and as a function body when the script wants a return), a
 // fetch reads a file: URL or a path relative to the working directory, and
-// window.open does not exist.  A remote URL goes to Node's own fetch, and a
+// window.open does not exist.  A remote URL goes to Bun's own fetch, and a
 // status outside 2xx or a network error is none in Y.
 
 const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
 /** The body a web.fetch asks for, or null (a missing file, non-2xx, error). */
-export function nodeFetchBytes(url) {
+export function bunFetchBytes(url) {
   const text = String(url);
   if (!URL_SCHEME.test(text) || text.startsWith('file:')) {
     let file;
@@ -107,7 +107,7 @@ export function nodeFetchBytes(url) {
 }
 
 /** web.eval: a script's value, or a function body's return, in this context. */
-export function nodeEval(js) {
+export function bunEval(js) {
   try {
     return vm.runInThisContext(js);
   } catch (e) {
@@ -124,28 +124,28 @@ export class Host extends CoreHost {
     if (o.stdout === undefined) o.stdout = writeFd(1);
     if (o.stderr === undefined) o.stderr = writeFd(2);
     if (o.fs === undefined) o.fs = fs;
-    if (o.platform === undefined) o.platform = nodePlatform;
+    if (o.platform === undefined) o.platform = bunPlatform;
     const display = makeDisplay(o.display);
     super(bytes, o);
     this.display = display;
     this.displayPath = o.displayDump || o.display_dump || '';
     this.gui = installGui(this, display);
-    // --audio=FILE.wav: the Node WAV sink (W7/S12).  Absent, devs answers 0
+    // --audio=FILE.wav: the Bun WAV sink (W7/S12).  Absent, devs answers 0
     // so snd stays silent and takes no other path.
     this.audio = installAudio(this, { wav: o.audio || '', fs: o.fs, browser: false });
-    // W8/S10: the nine web.* names. Node has no query string and no tabs;
+    // W8/S10: the nine web.* names. Bun has no query string and no tabs;
     // console.log goes through the program's stdout so the output keeps its
     // order with puts.
     this.web = installWeb(this, {
-      platform: 'node',
+      platform: 'bun',
       param: () => null,
-      eval: nodeEval,
+      eval: bunEval,
       log: (text) => {
         if (typeof this.stdout === 'function') this.stdout(utf8Encode(text + '\n'));
         else console.log(text);
       },
       openUrl: () => false,
-      fetchBytes: nodeFetchBytes,
+      fetchBytes: bunFetchBytes,
     });
   }
 
@@ -211,7 +211,7 @@ export function runFile(file, opts = {}) {
 
 // The site's build/web/bin/NAME launcher asks for this first.  The argv[0] is
 // the bin name, not the temporary .wasm path.
-export function runNode(file, args = []) {
+export function runBun(file, args = []) {
   const name = basename(file).replace(/\.wasm$/, '');
   return runFileAsync(file, { argv: [name].concat((args || []).map(String)) });
 }
@@ -611,12 +611,12 @@ export async function selftest() {
 // ---------------------------------------------------------------------------
 
 function usage() {
-  console.error('usage (Node 22; trap handling off):');
-  console.error('  node --disable-wasm-trap-handler src/web/yhost.js run [--fuel=N] [--trace]');
+  console.error('usage (Bun):');
+  console.error('  bun src/web/yhost.js run [--fuel=N] [--trace]');
   console.error('       [--display=WxH] [--events=FILE] [--display-dump=FILE]');
   console.error('       [--audio=FILE.wav] FILE.wasm [args...]');
-  console.error('  node --disable-wasm-trap-handler src/web/yhost.js validate FILE.wasm');
-  console.error('  node --disable-wasm-trap-handler src/web/yhost.js selftest');
+  console.error('  bun src/web/yhost.js validate FILE.wasm');
+  console.error('  bun src/web/yhost.js selftest');
 }
 
 async function main(argv) {
@@ -763,17 +763,7 @@ async function main(argv) {
   }
 }
 
-function invokedAsScript() {
-  const arg = process.argv[1];
-  if (!arg) return false;
-  try {
-    return pathToFileURL(fs.realpathSync(arg)).href === import.meta.url;
-  } catch (e) {
-    return false;
-  }
-}
-
-if (invokedAsScript()) {
+if (import.meta.main) {
   try {
     const code = await main(process.argv.slice(2));
     process.exitCode = code & 255;

@@ -1,7 +1,7 @@
 // src/web/memfs.js — the in-memory file system behind vfs.js in a browser.
 //
 // vfs.js is platform neutral: it asks its backend for the small synchronous
-// subset of Node's fs API (openSync/readSync/statSync/...).  Node passes
+// subset of a host fs API (openSync/readSync/statSync/...).  Bun passes
 // node:fs.  The browser passes this class, which keeps a tree in memory,
 // populates /app from files.bin and queues changes
 // under /home/web for store.js (IndexedDB).

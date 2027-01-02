@@ -4,6 +4,7 @@
 // Return storage is supplied by the caller, before the ordinary arguments.
 
 def view_bytes(t: Type) -> long {
+    if types.is_value_record(t) { return types.pack_size(t) }
     let rank = types.view_rank(t);
     if rank == 0 { 0 } else { 32 + 16 * rank + (t.k == K.tunion ? 16 : 0) }
 }
@@ -28,6 +29,15 @@ def view_pop(st: EmitSt, reg: long) -> EmitSt {
 // A Result's error may be propagated from another call, so copy only its
 // discriminant and payload on failure. Rebase the success pointer on copy.
 def view_copy(st: EmitSt, t: Type, packed_slot: bool = false) -> EmitSt {
+    // A plain record uses the same caller-owned storage protocol as
+    // descriptors, without any interior pointers to rebase.
+    if types.is_value_record(t) {
+        for i in 0..(view_bytes(t) / 8) {
+            st = view_load(st, insn.R_RAX, i * 8, insn.R_RCX);
+            st = view_store(st, insn.R_RCX, insn.R_RDX, i * 8);
+        }
+        return emit_insn(st, insn.F_MOV_R_R, insn.R_RDX, 64, insn.R_RAX, 64, 0, 0, 0)
+    }
     let rank = types.view_rank(t);
     let done = next_loc(st);
     if t.k == K.tunion {
@@ -69,14 +79,12 @@ def view_copy(st: EmitSt, t: Type, packed_slot: bool = false) -> EmitSt {
 // A declaration or assignment owns its metadata, not the previous
 // iteration's call/row temporary. Only the backing array is shared.
 def view_snapshot(st: EmitSt, t: Type, global: long, packed_slot: bool = false) -> EmitSt {
-    st = view_push(st, insn.R_RAX);
     if global >= 0 {
         st = emit_insn(st, insn.F_LEA_P_R, -1, -1, 1, 0, lbl_new("yb_" + lname(global)), insn.R_RDX, 64)
     } else {
-        st = inline_space(st, view_bytes(t));
-        st = emit_insn(st, insn.F_MOV_R_R, insn.R_RAX, 64, insn.R_RDX, 64, 0, 0, 0)
+        st = inline_space_reg(st, view_bytes(t), insn.R_RDX)
     }
-    view_copy(view_pop(st, insn.R_RAX), t, packed_slot)
+    view_copy(st, t, packed_slot)
 }
 
 // A parameter slot points at the caller's private copy. Keep that
@@ -91,6 +99,11 @@ def view_set_param(st: EmitSt, t: Type, off: long) -> EmitSt {
 
 // In an array, an inline Result starts at its tag, not its payload.
 def view_pack(st: EmitSt, t: Type) -> EmitSt {
+    // Array helpers accept one word by value and wider elements by address.
+    if types.is_value_record(t) {
+        if view_bytes(t) == 8 { return view_load(st, insn.R_RAX, 0, insn.R_RAX) }
+        return view_snapshot(st, t, -1)
+    }
     if t.k == K.tunion && types.view_rank(t) > 0 { view_snapshot(st, t, -1, true) } else { st }
 }
 
@@ -273,7 +286,7 @@ def inline_view_field(st: EmitSt, field: Type, slot: long, dest: long) -> EmitSt
 // gen_reclit keeps the base of the record in rcx between stores.
 def embed_literal_field(st: EmitSt, record: Type, slots: [str], key: str) -> EmitSt {
     let field = rec_field_type(record, key);
-    if !types.view_rank(field) { return st }
+    if !types.inline_value(field) { return st }
     let dest = 8 * len(slots) + 16;
     for i, name in slots {
         if name == key {

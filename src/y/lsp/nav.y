@@ -63,6 +63,8 @@ def ident_at(sps: [Span], src: str, off: long) -> Hit? {
 //   (that is what makes mutual recursion work), so a def may be used before it
 //   is written and must be offered there.
 def in_scope(idx: FileIdx, d: IdxDecl, line: long, ch: long) -> bool {
+    // Computed properties have declarations, but no receiver-first alias.
+    if d.kind == scope.D_PROPERTY { return false }
     let here = scope.pos_key(line, ch);
     let there = scope.pos_key(d.line, d.ch);
     let opened = true;
@@ -158,6 +160,7 @@ def find_decl_in(idx: FileIdx, cands: [IdxDecl], name: str, line: long, ch: long
     let i = 0;
     while (i < len(cands)) {
         let d = cands[i];
+        if d.name == name && (d.kind == scope.D_PROPERTY || d.kind == scope.D_METHOD) && d.line == line && d.ch == ch { return some(d) }
         if (d.name == name && in_scope(idx, d, line, ch)) {
             if (best == none) {
                 best = some(d);
@@ -219,7 +222,7 @@ def find_decl_named(idx: FileIdx, name: str) -> IdxDecl? {
     let i = 0;
     while (i < len(idx.decls)) {
         let d = idx.decls[i];
-        if (d.name == name && d.kind != scope.D_PARAM && d.kind != scope.D_TPARAM) {
+        if (d.name == name && d.kind != scope.D_PARAM && d.kind != scope.D_TPARAM && d.kind != scope.D_PROPERTY) {
             if (best == none) {
                 best = some(d);
             } else {

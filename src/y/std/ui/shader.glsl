@@ -7,8 +7,29 @@ precision highp float;
 precision highp int;
 #endif
 
+#ifdef GFX_UI
+uniform vec4 u_data[1];
+#define u_size (u_data[0].xy)
+#define u_target (u_data[0].zw)
+#define u_glyphs u_texture0
+#define u_images u_texture1
+#define u_external u_texture2
+#endif
+
 #ifdef VERTEX
 #if !defined(HLSL) && !defined(METAL)
+#ifdef GFX_UI
+layout(location = 0) in vec2 a_corner;
+layout(location = 1) in vec4 a_rect;
+layout(location = 2) in vec4 a_clip;
+layout(location = 3) in vec4 a_uv;
+layout(location = 4) in vec4 a_c0;
+layout(location = 5) in vec4 a_c1;
+layout(location = 6) in vec4 a_bc;
+layout(location = 7) in vec4 a_radii;
+layout(location = 8) in vec2 a_kind;
+layout(location = 9) in vec3 a_params;
+#else
 layout(location = 0) in vec4 a_rect;     // 26.6
 layout(location = 1) in vec4 a_clip;
 layout(location = 2) in vec4 a_uv;
@@ -19,6 +40,7 @@ layout(location = 6) in vec4 a_radii;    // 26.6
 layout(location = 7) in vec2 a_kind;     // border width 26.6, kind
 layout(location = 8) in ivec2 a_p;
 uniform ivec2 u_size;
+#endif
 flat out vec4 v_rect;
 flat out vec4 v_uv;
 flat out vec4 v_c0;
@@ -38,6 +60,9 @@ vertex Varying ui_vertex(uint gl_VertexID [[vertex_id]], uint instance [[instanc
 #else
 void main() {
 #endif
+#ifdef GFX_UI
+    ivec2 a_p = ivec2(int(a_params.x), int(uint(a_params.y) | (uint(a_params.z) << 16)));
+#endif
     vec4 r = a_rect / 64.0;
     vec2 lo = r.xy, hi = r.xy + r.zw;
     int kind = int(a_kind.y);
@@ -46,7 +71,11 @@ void main() {
     if (kind == 4) { vec2 a = min(lo, hi) - e * 0.5 - 1.0; hi = max(lo, hi) + e * 0.5 + 1.0; lo = a; }
     lo = max(floor(lo), a_clip.xy);
     hi = min(ceil(hi), a_clip.zw);
+#ifdef GFX_UI
+    vec2 at = a_corner;
+#else
     vec2 at = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+#endif
     vec2 p = mix(lo, max(lo, hi), at);
     gl_Position = vec4(p.x / float(u_size.x) * 2.0 - 1.0, 1.0 - p.y / float(u_size.y) * 2.0, 0.0, 1.0);
     v_rect = r;
@@ -75,9 +104,17 @@ flat in vec4 v_radii;
 flat in float v_bw;
 flat in int v_kind;
 flat in ivec2 v_p;
+#ifndef GFX_UI
 uniform ivec2 u_size;
+#endif
 uniform sampler2D u_glyphs;
 uniform sampler2D u_images;
+#ifdef GLES_UI
+#ifndef GFX_UI
+uniform ivec2 u_target;
+#endif
+uniform highp sampler2D u_external;
+#endif
 out vec4 color;
 #endif
 
@@ -99,13 +136,23 @@ fragment float4 ui_fragment(Varying vary [[stage_in]],
 #else
 void main() {
     // the pixel centre, y down
+#ifdef GLES_UI
+    vec2 at = vec2(gl_FragCoord.x, float(u_target.y) - gl_FragCoord.y) * (vec2(u_size) / vec2(u_target));
+#else
     vec2 at = vec2(gl_FragCoord.x, float(u_size.y) - gl_FragCoord.y);
+#endif
 #endif
     vec2 h = v_rect.zw * 0.5;
     vec2 p = at - v_rect.xy - h;
     if (v_kind == 2) {
         ivec2 t = ivec2(v_uv.xy) + ivec2(at - v_rect.xy);
+#ifdef GFX_UI
+        // Four consecutive coverage bytes per RGBA texel, top row first.
+        ivec2 uv = ivec2(t.x / 4, textureSize(u_glyphs, 0).y - 1 - t.y);
+        color = over(v_c0, texelFetch(u_glyphs, uv, 0)[t.x & 3]);
+#else
         color = over(v_c0, texelFetch(u_glyphs, t, 0).r);
+#endif
     } else if (v_kind == 0) {
         float r = p.y < 0.0 ? (p.x < 0.0 ? v_radii.x : v_radii.y) : (p.x < 0.0 ? v_radii.w : v_radii.z);
         float d = round_box(p, h, r);
@@ -121,8 +168,20 @@ void main() {
         color = over(v_c0, s * s);
     } else if (v_kind == 3) {
         vec2 q = floor((at - v_rect.xy) * v_uv.zw / v_rect.zw);
-        vec4 c = texelFetch(u_images, ivec2(v_uv.xy + q), 0);
+        ivec2 uv = ivec2(v_uv.xy + q);
+#ifdef GFX_UI
+        uv.y = textureSize(u_images, 0).y - 1 - uv.y;
+#endif
+        vec4 c = texelFetch(u_images, uv, 0);
         color = c * v_c0.a * (v_radii.x > 0.0 ? cover(round_box(p, h, v_radii.x)) : 1.0);
+#ifdef GLES_UI
+    } else if (v_kind == 7) {
+        vec2 uv = (at - v_rect.xy) / v_rect.zw;
+        if (v_p.y != 0) uv.y = 1.0 - uv.y;
+        float r = p.y < 0.0 ? (p.x < 0.0 ? v_radii.x : v_radii.y) : (p.x < 0.0 ? v_radii.w : v_radii.z);
+        float a = r > 0.0 ? cover(round_box(p, h, r)) : 1.0;
+        color = over(textureLod(u_external, uv, 0.0), v_c0.a * a);
+#endif
     } else if (v_kind == 4) {
         vec2 ab = v_rect.zw;
         vec2 ap = at - v_rect.xy;
@@ -155,6 +214,10 @@ void main() {
         float steep = sqrt(1.0 + slope * slope / (v_rect.z * v_rect.z));
         color = over(mix(v_c0, v_c1, clamp((at.y - v_rect.y) / v_rect.w, 0.0, 1.0)), cover((edge - at.y) / steep));
     }
+#ifdef GFX_UI
+    // gfx's source-over blend accepts straight input.
+    if (color.a > 0.0) color.rgb /= color.a;
+#endif
 #ifdef METAL
     return color;
 #endif

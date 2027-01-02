@@ -361,18 +361,18 @@ prevent a rewrite.
 \subsection{Self-decompressing binaries}
 
 \ic{ycc --pack[=METHOD] FILE} writes a binary that carries a small stub, a
-compressed image of \ic{FILE}, and a trailer. On start the stub decodes the
-image into a memory file and \ic{execveat}s it, so \ic{argv}, the environment,
-the descriptors, the pid and the exit status are the payload's own, and
-nothing is written to disk. \ic{FILE} may be \textsf{Y} source or an existing
-executable (\ic{ycc --pack ./ycc} wraps the compiler itself). The methods are
-\ic{store}, \ic{lz}, \ic{fixed} and \ic{dynamic} (the default: raw deflate
-with a dynamic Huffman tree per 64\,KiB block). The cost is startup --- the
-whole payload is decoded before every run, about 35\,ms for the compiler ---
-and a program smaller than the roughly 20\,KB stub does not shrink at all.
-The target is a Linux ELF; \ic{--target=win} and \ic{--target=kernel} are
-refused by name. \ic{make pack-bench} prints the size of every method, the
-external compressors' floor on the same payload, and the startup cost.
+compressed image of \ic{FILE}, and a trailer. \ic{FILE} may be \textsf{Y}
+source or an existing Linux ELF or Windows x64 PE executable. Use a separate
+output path. The methods are \ic{store}, \ic{lz}, \ic{fixed} and \ic{dynamic}
+(the default: raw deflate with a dynamic Huffman tree per 64\,KiB block).
+The whole payload is decoded before every run. Small programs may grow.
+On Linux, \ic{make pack-bench} compares sizes and startup costs.
+
+On Linux the stub runs the image from a memory file with \ic{execveat},
+keeping the same process and descriptors. On Windows it starts a temporary
+copy as a child, waits for it and removes the copy. The child has a different
+executable directory, which matters for adjacent DLLs and data files.
+Both preserve arguments, environment, working directory and exit status.
 
 \subsection{Building this document}
 

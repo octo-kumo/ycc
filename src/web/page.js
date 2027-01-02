@@ -1,7 +1,7 @@
 // src/web/page.js — the browser platform and page for a Y web module.
 //
 // It reads the page config, loads NAME.wasm and an optional files.bin, builds
-// memfs.js over store.js, and runs the same core.js host the Node CLI uses.
+// memfs.js over store.js, and runs the same core.js host the Bun CLI uses.
 // The page is the application: a program that opens a gui window gets the
 // whole viewport, and a program without one gets the console (stdin/stdout/
 // stderr); [web] console = "show" or "hide" overrides that.  ?ytest=1 turns

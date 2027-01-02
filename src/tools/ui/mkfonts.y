@@ -3,6 +3,8 @@
 // Usage:
 //   ./ycc run --gc=auto src/tools/ui/mkfonts.y -- \
 //       INTER_DIR JETBRAINS_MONO.ttf LUCIDE.ttf LUCIDE_CODEPOINTS.json [OUT_DIR]
+//   ./ycc run src/tools/ui/mkfonts.y -- --text NotoSerif-SemiCondensedBold.ttf \
+//       src/y/std/ui/assets/Serif-Bold.ttf
 //
 // INTER_DIR contains Inter-Regular.ttf, Inter-Medium.ttf and Inter-SemiBold.ttf.
 // Each font is cut to the characters below, loses its hinting and layout tables,
@@ -42,6 +44,7 @@ const TAG_GPOS = 0x47504f53;
 const TAG_KERN = 0x6b65726e;
 
 const USAGE = "Usage: ./ycc run --gc=auto src/tools/ui/mkfonts.y -- INTER_DIR JETBRAINS_MONO.ttf LUCIDE.ttf LUCIDE_CODEPOINTS.json [OUT_DIR]\n\n"
++ "       ./ycc run src/tools/ui/mkfonts.y -- --text INPUT.ttf OUTPUT.ttf\n\n"
 + "Build src/y/std/ui/assets from the upstream fonts (or write the same files to OUT_DIR).\n\n"
 + "Each font is cut to the characters below, loses its hinting and layout tables, and\n"
 + "gets its pair kerning (GPOS) flattened into an old-style `kern` table: ui_font.y\n"
@@ -1533,7 +1536,21 @@ def report_icons(name: str, count: long, size: long) -> void {
     println(name.pad_right(24), " ", (size as str).pad_left(7), " bytes ", count, " icons");
 };
 
+def text_face(file: str, codes: [long], pairs: [long]) -> Result<BuiltFont, str> {
+    let f = try load_face(file);
+    let entries = collect_entries(f, codes);
+    let kp = try flat_kerning(f, pairs);
+    build_font(f, entries, [0, 1, 2, 13, 14], kp)
+}
+
 def run(args: [str]) -> Result<void, str> {
+    if args[1] == "--text" {
+        if args.length != 4 { fail USAGE; }
+        let built = try text_face(args[2], text_codes(), kern_codes());
+        try write_bytes(args[3], built.data);
+        report_font(args[3], built);
+        return;
+    }
     let inter_dir = args[1];
     let mono_path = args[2];
     let lucide_path = args[3];
@@ -1545,10 +1562,7 @@ def run(args: [str]) -> Result<void, str> {
     let inter_fonts: [BuiltFile] = [];
     for weight in ["Regular", "Medium", "SemiBold"] {
         let filename = "Inter-" + weight + ".ttf";
-        let f = try load_face(path.join(inter_dir, filename));
-        let entries = collect_entries(f, text);
-        let kp = try flat_kerning(f, text_kern_codes);
-        let built = try build_font(f, entries, [0, 1, 2, 13, 14], kp);
+        let built = try text_face(path.join(inter_dir, filename), text, text_kern_codes);
         inter_fonts += { filename: filename, built: built };
     };
 
@@ -1582,7 +1596,7 @@ if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
     println(USAGE);
     exit(0);
 };
-if len(args) != 5 && len(args) != 6 {
+if len(args) != 5 && len(args) != 6 && !(len(args) == 4 && args[1] == "--text") {
     eprintln(USAGE);
     exit(1);
 };

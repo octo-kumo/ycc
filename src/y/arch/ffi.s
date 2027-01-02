@@ -177,6 +177,9 @@ yff_lib_regs:
     mov -168(%rbp), %rcx
     mov -160(%rbp), %r8
     mov -152(%rbp), %r9
+# Match the standalone y_os_lib_call bridge for fixed (float, float) calls.
+    movq %rdi, %xmm0
+    movq %rsi, %xmm1
     mov 40(%rbp), %r11
     xor %eax, %eax
     call *%r11

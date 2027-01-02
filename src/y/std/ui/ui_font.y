@@ -4,25 +4,32 @@
 // Sizes and positions are 26.6 fixed point in device pixels, so a layout is the
 // same on every platform. A glyph is rasterised once per (face, size, quarter
 // pixel, slant) by exact area coverage, and lives in an 8-bit atlas the renderers
-// upload. Five faces are built in (Inter in three weights, JetBrains Mono, the
-// Lucide icons); a character none of them has is looked for in the system's fonts.
+// upload. Seven faces are built in (Inter in three weights, JetBrains Mono, Noto
+// Serif, Nunito and Lucide icons); missing characters can fall back to system fonts.
 //
-// All memory is set up once: nothing here allocates while the program runs.
+// Storage is set up once per face; lookup and rasterisation do not allocate.
 import std.math;
 import ui_mem as mem;
-import ui_dl as dl;
+import ui_face;
+import std.syslib as dl;
 
-export { host_draw, host_pixels, HOST_FACE, REGULAR, MEDIUM, SEMIBOLD, MONO, ICONS, ATLAS, FONT_MAX,
-    init, face_glyph, advance, kern, ascent, descent, slot,
+export { host_draw, host_pixels, HOST_FACE, REGULAR, MONO, ICONS, ATLAS, FONT_MAX,
+    init, medium, semibold, mono, serif, rounded, face_glyph, advance, kern, ascent, descent, slot,
     slot_x, slot_y, slot_w, slot_h, slot_dx, slot_dy, slot_ds,
     atlas_addr, atlas_dirty, atlas_clean, atlas_reset, atlas_generation, dirty_y0, dirty_y1, used_y1,
+    atlas_revision, atlas_synced, atlas_rows,
     icon_code, mask_begin, mask_line, mask_end, set_system_glyph };
 
-embed INTER_REGULAR from "assets/Inter-Regular.ttf";
-embed INTER_MEDIUM from "assets/Inter-Medium.ttf";
-embed INTER_SEMIBOLD from "assets/Inter-SemiBold.ttf";
-embed MONO_REGULAR from "assets/Mono-Regular.ttf";
-embed LUCIDE from "assets/Lucide.ttf";
+// The UI_FACE_ prefix opts these private embeds into ui_font_data.y's
+// compact layout when compiled as std.ui. The ordinary sfnt works too.
+embed UI_FACE_REGULAR from "assets/Inter-Regular.ttf";
+embed UI_FACE_MEDIUM from "assets/Inter-Medium.ttf";
+embed UI_FACE_SEMIBOLD from "assets/Inter-SemiBold.ttf";
+embed UI_FACE_MONO_FALLBACK from "assets/Mono-Regular.ttf";
+embed UI_FACE_MONO_MORE from "assets/Mono-Regular.ttf";
+embed UI_FACE_SERIF from "assets/Serif-Bold.ttf";
+embed UI_FACE_ROUNDED from "assets/Rounded-ExtraBold.ttf";
+embed UI_FACE_ICONS from "assets/Lucide.ttf";
 embed ICON_NAMES from "assets/icons.txt";
 
 const REGULAR = 0;
@@ -30,7 +37,9 @@ const MEDIUM = 1;
 const SEMIBOLD = 2;
 const MONO = 3;
 const ICONS = 4;
-const FACES = 8;
+const SERIF = 6;                        // slot 5 is reserved for system fallback
+const ROUNDED = 7;
+const HOST_FACE = 8;                    // no tables; glyph = code point, drawn by the host
 const FONT_MAX = 20480;                 // 320 px, the largest glyph rasterised (26.6)
 
 /** The atlas is ATLAS x ATLAS bytes of coverage. */
@@ -41,6 +50,7 @@ let base: [long; 8] = [0; 8];
 let glyf: [long; 8] = [0; 8];
 let loca: [long; 8] = [0; 8];
 let loca32: [long; 8] = [0; 8];
+let compact: [bool; 8] = [false; 8];
 let hmtx: [long; 8] = [0; 8];
 let nhm: [long; 8] = [0; 8];
 let ngl: [long; 8] = [0; 8];
@@ -51,7 +61,6 @@ let upem: [long; 8] = [0; 8];
 let asc: [long; 8] = [0; 8];
 let desc: [long; 8] = [0; 8];
 let quick: [long; 4096] = [-1; 4096];   // glyph of characters 0..511, per face
-let ready = false;
 
 // ------------------------------------------------------------- reading a font ----
 
@@ -112,7 +121,14 @@ def add_face(f: long, file: long, at: long) -> bool {
     nhm[f] = be16(hhea + 34);
     cmap[f] = pick_cmap(cm);
     let k = find_table(file, font, 0x6b65726e);
-    if k != 0 && be16(k) == 0 && be16(k + 2) > 0 && be16(k + 8) >> 8 == 0 {
+    // Only private embeds have byte offsets and packed paths. YUI1 from
+    // earlier compilers has class kerning but otherwise ordinary sfnt data.
+    let magic = f == 5 ? 0 : be32(font);
+    compact[f] = magic == 0x59554932;
+    if k != 0 && (compact[f] || magic == 0x59554931) {
+        nkern[f] = -be16(k);            // negative stride instead of a pair count
+        kerns[f] = k;
+    } else if k != 0 && be16(k) == 0 && be16(k + 2) > 0 && be16(k + 8) >> 8 == 0 {
         nkern[f] = be16(k + 10);
         kerns[f] = k + 18;
     }
@@ -189,15 +205,56 @@ def hash_bytes(s: str, lo: long, hi: long) -> long {
     (h ^ (h >>> 29)) & 0x7fffffffffff
 }
 
-/** Set the built-in faces up. Calling it again does nothing. */
+// Keep the backing arrays alive alongside the table pointers. A selector
+// may first run inside a transient description region.
+let faces: [[byte]] = [b"", b"", b"", b"", b"", b"", b"", b""];
+
+def add_builtin(f: long, data: str) -> void {
+    let file = data_of(data);
+    if be32(file) == 0x59554933 {
+        let face = faces[f];
+        ui_face.unpack(data, face);
+        file = mem.addr(face);
+    }
+    add_face(f, file, 0);
+}
+
+// Regular and Mono are part of every string's fallback chain, including
+// Canvas text. The other faces are only reachable through their selectors.
+// Face tables live across atlas resets and are shared by all surfaces.
 def init() -> void {
-    if ready { return; }
-    ready = true;
-    add_face(REGULAR, data_of(INTER_REGULAR), 0);
-    add_face(MEDIUM, data_of(INTER_MEDIUM), 0);
-    add_face(SEMIBOLD, data_of(INTER_SEMIBOLD), 0);
-    add_face(MONO, data_of(MONO_REGULAR), 0);
-    add_face(ICONS, data_of(LUCIDE), 0);
+    if base[REGULAR] != 0 { return; }
+    add_builtin(REGULAR, UI_FACE_REGULAR);
+    add_builtin(MONO, UI_FACE_MONO_FALLBACK);
+}
+
+// The fallback already has the full cmap, metrics and glyph numbers.
+// Fill in the remaining outlines once, in place, even if the atlas has
+// cached fallback glyphs. Ordinary sfnt embeds already have every outline.
+let mono_ready = false;
+def mono() -> long {
+    if !mono_ready {
+        init();
+        if be32(data_of(UI_FACE_MONO_MORE)) == 0x5955492b {
+            ui_face.unpack(UI_FACE_MONO_MORE, faces[MONO]);
+        }
+        mono_ready = true;
+    }
+    MONO
+}
+
+def builtin(f: long, bytes: str) -> long {
+    if base[f] == 0 { add_builtin(f, bytes); }
+    f
+}
+
+def medium() -> long { builtin(MEDIUM, UI_FACE_MEDIUM) }
+def semibold() -> long { builtin(SEMIBOLD, UI_FACE_SEMIBOLD) }
+def serif() -> long { builtin(SERIF, UI_FACE_SERIF) }
+def rounded() -> long { builtin(ROUNDED, UI_FACE_ROUNDED) }
+
+def init_icons() -> void {
+    add_builtin(ICONS, UI_FACE_ICONS);
     let from = 0;
     let n = 0;
     for i in 0..len(ICON_NAMES) {
@@ -214,6 +271,7 @@ def init() -> void {
 
 /** The character of a Lucide icon by its name, or 0. */
 def icon_code(name: str) -> long {
+    if base[ICONS] == 0 { init_icons(); }
     let h = hash_bytes(name, 0, len(name));
     let k = h & 1023;
     while ICON_HASH[k] != 0 {
@@ -235,8 +293,6 @@ def glyph_in(f: long, cp: long) -> long {
     cmap_find(cmap[f], cp)
 }
 
-const HOST_FACE = 7;                    // glyph = code point, drawn by the host
-
 /** The face and glyph that draw a character: face << 32 | glyph. */
 def face_glyph(f: long, cp: long) -> long {
     let g = glyph_in(f, cp);
@@ -255,14 +311,15 @@ def face_glyph(f: long, cp: long) -> long {
         g = glyph_in(5, cp);
         if g != 0 { return (5 << 32) | g }
     };
-    (f << 32) | glyph_in(REGULAR, 0xfffd)
+    glyph_in(REGULAR, 0xfffd)
 }
 
 /** Advance width at `size`, both 26.6. */
 def advance(f: long, g: long, size: long) -> long {
     if f == HOST_FACE { return g >= 0x2e80 ? size : size * 5 / 8 }
     let i = g < nhm[f] ? g : nhm[f] - 1;
-    (be16(hmtx[f] + i * 4) * size + upem[f] / 2) / upem[f]
+    let stride = compact[f] ? 2 : 4;
+    (be16(hmtx[f] + i * stride) * size + upem[f] / 2) / upem[f]
 }
 
 // Cache font units, including missing pairs. Different sizes share the lookup.
@@ -270,14 +327,24 @@ let pairs: [long; 2048] = [0; 2048];
 
 /** The kerning between two glyphs of one face at `size`, 26.6. */
 def kern(f: long, a: long, b: long, size: long) -> long {
+    if f == HOST_FACE { return 0 }
     let n = nkern[f];
     if n == 0 { return 0 }
+    let t = kerns[f];
+    if n < 0 {
+        // Two class IDs select a cell; the cell indexes signed font units.
+        let count = ngl[f];
+        if a < 0 || a >= count || b < 0 || b >= count { return 0 }
+        let row = u8at(t + 4 + a);
+        let col = u8at(t + 4 + count + b);
+        let cell = u8at(t + 4 + count * 2 + row * (-n) + col);
+        return bes16(t + be16(t + 2) + cell * 2) * size / upem[f]
+    }
     let key = (a << 16) | b;
     let tag = ((f + 1) << 32) | key;
     let i = (tag * 0x9e3779b97f4a7c1) >>> 53;
     let hit = pairs[i];
     if hit >>> 16 == tag { return (hit as i16) as long * size / upem[f] }
-    let t = kerns[f];
     let lo = 0;
     let hi = n - 1;
     while lo <= hi {
@@ -453,10 +520,56 @@ def glyph_addr(f: long, g: long) -> long {
         a = be32(loca[f] + g * 4);
         b = be32(loca[f] + g * 4 + 4);
     } else {
-        a = be16(loca[f] + g * 2) * 2;
-        b = be16(loca[f] + g * 2 + 2) * 2;
+        let unit = compact[f] ? 1 : 2;
+        a = be16(loca[f] + g * 2) * unit;
+        b = be16(loca[f] + g * 2 + 2) * unit;
     }
     a == b ? 0 : glyf[f] + a
+}
+
+// YUI2 simple paths: a point count per contour, then signed deltas with
+// the on-curve flag in bit 0 (see ui_font_data.y). A shared tail returns
+// at contour end. Coordinates accumulate across contours just as in sfnt.
+def trace_paths(fc: long, q: long, nc: long, a: float, b: float, c: float, d: float, e: float, f: float) -> void {
+    let x = 0;
+    let y = 0;
+    for k in 0..nc {
+        let n = u8at(q);
+        q++;
+        let resume = 0;
+        for i in 0..n {
+            let w = be16(q);
+            if w >= 0xff00 {
+                resume = q + 3;
+                q = glyf[fc] + be16(q + 1);
+                w = be16(q);
+            }
+            if w < 0x8000 {
+                x += (w >> 8) - 64;
+                y += ((w >> 1) & 127) - 64;
+                q += 2;
+            } else if w < 0xc000 {
+                let v = ((w >> 2) & 4095) - 2048;
+                if w & 2 != 0 { y += v; } else { x += v; }
+                q += 2;
+            } else if w < 0xe000 {
+                w = (w << 8) | u8at(q + 2);
+                x += ((w >> 11) & 1023) - 512;
+                y += ((w >> 1) & 1023) - 512;
+                q += 3;
+            } else {
+                w = be32(q);
+                x += ((w >> 15) & 8191) - 4096;
+                y += ((w >> 1) & 16383) - 8192;
+                q += 4;
+            }
+            ON[i] = w;
+            PX[i] = a * (x as float) + c * (y as float) + e;
+            PY[i] = b * (x as float) + d * (y as float) + f;
+        }
+        if resume != 0 { q = resume; }
+        if n >= 2 { loop_of(0, n - 1); }
+    }
 }
 
 // Trace glyph `g` through the matrix (a b / c d) and offset (e f), in pixels.
@@ -500,6 +613,10 @@ def trace(fc: long, g: long, a: float, b: float, c: float, d: float, e: float, f
                 a * ox + c * oy + e, b * ox + d * oy + f, depth + 1);
             more = fl & 0x20 != 0;
         }
+        return;
+    }
+    if compact[fc] {
+        trace_paths(fc, p + 10, nc, a, b, c, d, e, f);
         return;
     }
     let ends = p + 10;
@@ -586,11 +703,16 @@ def loop_of(from: long, to: long) -> void {
 // -------------------------------------------------------------------- atlas ----
 
 def atlas_addr() -> long { ptr_addr(&PIX[0]) }
+def atlas_rows(first: long, end: long) -> [byte] { PIX[first * ATLAS:end * ATLAS] }
 /** True when texels changed since `atlas_clean`; rows dirty_y0()..dirty_y1(). */
 def atlas_dirty() -> bool { dy0 < dy1 }
 def dirty_y0() -> long { dy0 }
 def dirty_y1() -> long { dy1 }
-def atlas_clean() -> void { dy0 = ATLAS; dy1 = 0; }
+let revision = 0;
+let synced = 0;
+def atlas_revision() -> long { revision }
+def atlas_synced() -> long { synced }
+def atlas_clean() -> void { dy0 = ATLAS; dy1 = 0; synced = revision; }
 /** Counts resets: a slot from an older generation is gone. */
 def atlas_generation() -> long { generation }
 
@@ -626,6 +748,7 @@ def place(w: long, h: long) -> long {
         let n = min(w + 1, ATLAS - (at & 4095));
         while n > 0 { *q = 0 as byte; q += 1; n--; }
     }
+    revision++;
     dy0 = min(dy0, shelf_y);
     dy1 = max(dy1, shelf_y + h + 1);
     at
@@ -656,7 +779,8 @@ def floor_of(x: float) -> long { let i = x as long; (i as float) > x ? i - 1 : i
 /** The atlas slot of a glyph at `size` (26.6 px), `sub` quarter pixels right of
 the pixel grid, slanted when `italic`; -1 when it has no ink or no room. */
 def slot(f: long, g: long, size: long, sub: long, italic: bool) -> long {
-    let key = 1 | (f << 1) | (g << 4) | (size << 25) | (sub << 42) | ((italic ? 1 : 0) << 45);
+    // Four face bits, then 21 for a Unicode scalar on the host path.
+    let key = 1 | (f << 1) | (g << 5) | (size << 26) | (sub << 42) | ((italic ? 1 : 0) << 45);
     let k = (key * 0x9e3779b97f4a7c1 >>> 20) & (SLOTS - 1);
     while KEYS[k] != 0 {
         if KEYS[k] == key { return WHERE[k] >> 24 == 0 ? -1 : k }

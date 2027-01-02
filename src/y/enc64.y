@@ -277,7 +277,15 @@ def enc_err(at: long, msg: str) -> Encoded {
 
 // Encoded fixup lists are read-only. Most instructions have none.
 const no_fixups: [Fixup] = [];
-def enc_plain(at: long) -> Encoded { enc_ok(at, no_fixups) }
+// Plain results carry only an end offset. Share the immutable records for
+// the scratch buffer's offsets, including instructions shorter than 16 bytes.
+let plain_encodings: [Encoded] = [];
+def enc_plain(at: long) -> Encoded {
+    if !len(plain_encodings) {
+        for i in 0..17 { plain_encodings += enc_ok(i, no_fixups) }
+    }
+    if at >= 0 && at < len(plain_encodings) { plain_encodings[at] } else { enc_ok(at, no_fixups) }
+}
 
 def enc_ok(at: long, fx: [Fixup]) -> Encoded {
     { at: at, fix: fx, err: "", br: -1 }
@@ -355,6 +363,12 @@ def enc_mov(buf: [byte], at: long, dst: Operand, src: Operand) -> Encoded {
             }
         } else if (op_size(dst) == 32) {
             enc_plain(put_le32(buf, (put(buf, (put_rex(buf, at, rex(false, -1, -1, dst.n))), 184 + (dst.n % 8))), src.v))
+        } else if (op_size(dst) == 8) {
+            // B0+r ib. Even a bare REX is needed for spl/bpl/sil/dil:
+            // without it those numbers select ah/ch/dh/bh.
+            if (src.v < -128 || src.v > 255) { return enc_err(at, "mov imm8 range"); }
+            let prefix = dst.n < 4 ? -1 : (dst.n < 8 ? 64 : 65);
+            enc_plain(put2(buf, put_rex(buf, at, prefix), 176 + dst.n % 8, u8(src.v)))
         } else {
             enc_err(at, "mov imm size")
         }

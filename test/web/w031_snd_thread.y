@@ -1,5 +1,5 @@
 // W7: a spawned thread writes through the WAV sink while main keeps running.
-// Under Node nothing blocks in write, so this pins the program's own ordering
+// Under Bun nothing blocks in write, so this pins the program's own ordering
 // and counters rather than a stall; after join, main reads the file back and
 // checks the data length (complete), the declared rate/channels and that the
 // samples are not silent, then removes it.

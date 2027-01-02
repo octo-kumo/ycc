@@ -59,8 +59,9 @@ commands and settings. GitHub releases include the VSIX and its checksum.
 
 Use `make dev SUITES=lsp` for unit fixtures and `make lsp-ext lsp-e2e` for
 the packed compiler, JSON-RPC client and extension activation tests. The
-release workflow also exercises the extracted VSIX against the release binary.
-The activation check uses the real language client with a stub VS Code host.
+extension build and client checks need Bun. The release workflow also exercises
+the extracted VSIX against the release binary. The activation check uses the
+real language client with a stub VS Code host.
 
 `./ytest check-refs` checks compiler symbol references in this file. Cite
 symbols rather than line numbers. `./ytest check-names` checks top-level

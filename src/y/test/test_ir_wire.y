@@ -5,6 +5,8 @@ import wiretest from "../native.y";
 import wir from "../ir.y";
 import assembler from "../asm.y";
 import lab from "../labels.y";
+import optim from "../optimize.y";
+import stream from "../body_stream.y";
 
 def octets(xs: [long]) -> str {
     let data: [byte] = [];
@@ -40,6 +42,7 @@ let samples = [
     { ir: [wir.IR_LABEL, bar, 0, 0, 0, 0, 0, 0], tail: octets([1, 3]) + "bar", refs: [] },
     { ir: [wir.IR_LOC, 1, 126, 0, 0, 0, 0, 0], tail: octets([1, 126, 126, 0]), refs: [] },
     { ir: [wir.IR_TEXT, 125, 0, 0, 0, 0, 0, 0], tail: octets([125]), refs: [] },
+    { ir: [wir.IR_SPEED, 0, 0, 0, 0, 0, 0, 0], tail: "", refs: [] },
 ];
 test instruction_bytes {
     for s in samples {
@@ -67,8 +70,54 @@ test all_forms {
         for i in 0..(wir.IR_W - 1) { all += i < len(fields) ? fields[i] : 0 }
     }
     let packed = wiretest.pack_ir(all)
+    let short = stream.compact_body(all[:8], all[8:], [])
+    assert len(short) < len(all)
+    assert stream.expand_body(short, []) == all
+    assert wiretest.pack_ir(short) == packed
+    assert wiretest.ir_refs(short) == wiretest.ir_refs(all)
+    assert !len(stream.compact_body([], [], []))
     assert wiretest.unpack_body(packed) == all
     assert wiretest.blob_refs(packed) == wiretest.ir_refs(all)
+}
+
+test streamed_bodies {
+    let names = assembler.labmap_new(8)
+    assert assembler.labmap_put(names, "foo", 1, 0)
+    let call = samples[0].ir
+    let packed = wiretest.pack_ir(call)
+    let ret = [wir.F_RET, 0, 0, 0, 0, 0, 0, 0]
+    let imm = [wir.F_MOV_I_R, 42, wir.R_RAX, 64, 0, 0, 0, 0]
+    let large = call + imm + imm + ret
+    let original = large[:]
+    for mode in ["size", "speed"] {
+        let policy = optim.policy_for("x86-64", mode)
+        let s: BodyStream = { scratch: [], out: [], jumps: [], policy, dupmap: names, replacements: ["bar"] }
+        let expected = original[:]
+        expected[1] = bar
+        for _ in 0..3 {
+            assert stream.load_body(s, large, "") == optim.optimize_with(expected, policy)
+            assert stream.load_body(s, [], packed) == [wir.F_CALL_L, bar, 0, 0, 0, 0, 0, 0]
+            assert stream.load_body(s, ret, "") == ret
+            assert stream.load_body(s, [], "") == []
+            assert large == original, "relabel and optimization leave the unit untouched"
+        }
+    }
+}
+
+test optional_speed_path {
+    // Packed and compact bodies must select the path at link time.
+    let marker = [wir.IR_SPEED, 0, 0, 0, 0, 0, 0, 0]
+    let branch = [wir.F_JMP_L, foo, 0, 0, 0, 0, 0, 0]
+    let grow = [wir.IR_LABEL, bar, 0, 0, 0, 0, 0, 0]
+    let done = [wir.IR_LABEL, foo, 0, 0, 0, 0, 0, 0]
+    let fallback = [wir.F_MOV_I_R, 512, wir.R_RAX, 64, 0, 0, 0, 0] + done
+    let body = marker + branch + grow + fallback
+    let compact = stream.compact_body([], body, [])
+    let packed = wiretest.pack_ir(compact)
+    for input in [stream.expand_body(compact, []), wiretest.unpack_body(packed)] {
+        assert optim.optimize(input, "speed") == branch + grow + fallback
+        assert optim.optimize(input, "size") == fallback
+    }
 }
 
 test reused_operands {
@@ -109,12 +158,13 @@ test unit_fields {
     u.globals = ["cell"]
     u.tys = ["Alias"]
     u.fx = ["x"]
+    u.readers = "1"
     let iface = "1:13:foo3:foo1:l1:13:foo1:11:x1:12:n3"
     let call_blob = chr(wir.F_CALL_L) + samples[0].tail
     let unit_blob = "1:13:f.y" + iface + "4:init1:1" + len(call_blob) as str + ":" + call_blob +
-        "1:11:01:13:foo1:11:21:L1:71:14:cell1:15:Alias1:11:x"
+        "1:11:01:13:foo1:11:21:L1:71:14:cell1:15:Alias1:11:x1:1"
     assert wiretest.pack_unit_fields(u) == unit_blob
-    assert wiretest.unit_iface(u) == iface + "1:15:Alias1:11:x"
+    assert wiretest.unit_iface(u) == iface + "1:15:Alias1:11:x1:1"
     let cur: Cursor = { s: unit_blob, p: 0 }
     let decoded = wiretest.unit_read(cur, "probe", true)
     assert cur.p == len(unit_blob)
@@ -138,8 +188,37 @@ test unit_fields {
     assert decoded.globals == u.globals
     assert decoded.tys == u.tys
     assert decoded.fx == u.fx
+    assert decoded.readers == u.readers
     let unbound = wiretest.unit_read({ s: unit_blob, p: 0 }, "probe", false)
     assert unbound.exports[0].typ.k == K.tnone
+}
+
+test alias_graph {
+    // x -> y -> x, y again after its definition has finished, then
+    // a different view of x. An alias name or ID is not a node key.
+    let x: TRef = { k: K.tref, name: "X", tmp: "x", to: type_node({ k: K.tnone }) }
+    let y: TRef = { k: K.tref, name: "Y", tmp: "y", to: type_node({ k: K.topt, of: x }) }
+    x.to = type_node({ k: K.tarr, of: y })
+    let view: TRef = { ...x, to: type_node({ k: K.tstr }) }
+    let args: [Type] = [x, y, view]
+    let sig = type_node({ k: K.tfunc, args, ret: x, eff: 0 })
+    let u = wiretest.unit_empty("graph")
+    u.exports = [{ name: "f", label: "f", typ: sig }, { name: "g", label: "g", typ: sig }]
+    let data = join(wiretest.pack_exports([], u.exports), "")
+    let code = ">1:3Q1:X1:x[Q1:Y1:y?q1:0q1:1Q1:X1:xsq1:01:0"
+    assert data == "1:21:f1:f" + len(code) as str + ":" + code + "1:g1:g" + len(code) as str + ":" + code
+    let read = wiretest.pack_get_exports({ s: data, p: 0 }, true)
+    for item in read {
+        let f = item.typ as TFunc
+        let a = f.args[0] as TRef
+        let b = f.args[1] as TRef
+        let v = f.args[2] as TRef
+        assert (a.to as TOf).of == f.args[1] && (b.to as TOf).of == f.ret
+        assert f.ret == f.args[0] && a != v && a.tmp == v.tmp && v.to.k == K.tstr
+    }
+    let first = (read[0].typ as TFunc).ret as TRef
+    let second = (read[1].typ as TFunc).ret as TRef
+    assert first != second && first.tmp != second.tmp
 }
 
 test frame_unit_count {

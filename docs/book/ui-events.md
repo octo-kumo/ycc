@@ -25,6 +25,8 @@ Visible labels and input hints supply names. Use `ui.icon_button("plus").accessi
 
 `ui.high_contrast()` strengthens outlines and text. `ui.reduce_motion()` stops built-in animation, including blinking and smooth scrolling. For a custom animation, check `ui.reduced_motion()` before reading `ui.time()` or `ui.dt()`: both request another frame. The browser, Windows and macOS can supply system preferences at startup. On Linux set `UI_HIGH_CONTRAST=1` or `UI_REDUCE_MOTION=1`.
 
+For a decorative label over an interactive view, use `ui.text("Paused").at(12, 12).pass_through()`. The label still draws, but pointer input reaches what is behind it. On a container this includes its children. Use it for decoration, not for disabling a control: keyboard focus and separate popups are unaffected.
+
 ## Filter and disclose
 
 ```y,ui alt="A city search with a Favorites filter and a collapsed Details section."

@@ -17,10 +17,11 @@
         "globals:[str]|pack_strs(out, u.globals)|pack_get_strs(cur)|[]",
         "tys:[str]|pack_strs(out, u.tys)|pack_get_strs(cur)|[]",
         "fx:[str]|pack_strs(out, u.fx)|pack_get_strs(cur)|[]",
+        "readers:str|pack_put(out, u.readers)|pack_get(cur)|\"\"",
         "pending:PendingBody?||none|none",
         "iface:str||\"\"|\"\"",
     ];
-    let iface_fields = ["exports", "dfl", "fx", "tys"];
+    let iface_fields = ["exports", "dfl", "fx", "tys", "readers"];
     let decl = "";
     let values = "";
     let empty = "";

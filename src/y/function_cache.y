@@ -6,6 +6,10 @@ import fnkeys from "./function_keys.y";
 import fnfacts from "./function_facts.y";
 import fnir from "./function_ir.y";
 
+// Each pass retains query trees, fingerprints and serialized rows until
+// publication. Bound this optional work by the expanded tree, not by the
+// entry file's size (a small entry can import a very large program).
+const FN_CACHE_MAX_NODES = 131072;
 type FnBuild = { slot: str, cid: str, name: str, plan: bool };
 type ReuseCount = { hits: long, total: long };
 type ShapeDigest = { typ: Type, hash: PkHash };

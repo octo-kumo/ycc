@@ -13,10 +13,10 @@ With `trace.y` from the first compiler chapter:
 
 Read the first line of the listing. It describes a debugging view, **not** a round-trip text format. Look for the type, import, function, table, memory, export, code, data and custom sections. The emitted binary is what the host actually loads.
 
-To run that module from the checkout with a supported Node runtime:
+To run that module from the checkout with Bun:
 
 ```sh
-node --disable-wasm-trap-handler src/web/yhost.js run trace.wasm
+bun src/web/yhost.js run trace.wasm
 ```
 
 The answer should still be 6. If you can run a native program but not the web program, find out first whether the difference is compilation, module loading or execution.
@@ -59,7 +59,7 @@ A suspended thread needs more than its next instruction. `ctx_save` and `ctx_loa
 
 ## Locate external behavior
 
-The descriptor and filesystem layer in `src/web/vfs.js` serves both page and Node hosts. Node can reach real files through its backend. A page uses virtual files, bundled assets and configured persistent storage. Input, output, canvas and audio also depend on the host. If arithmetic agrees on both hosts but a file cannot be found, inspect the mount and working directory before changing code generation.
+The descriptor and filesystem layer in `src/web/vfs.js` serves both page and Bun hosts. Bun can reach real files through its backend. A page uses virtual files, bundled assets and configured persistent storage. Input, output, canvas and audio also depend on the host. If arithmetic agrees on both hosts but a file cannot be found, inspect the mount and working directory before changing code generation.
 
 ## Run a compiler in a page
 

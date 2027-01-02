@@ -1,16 +1,20 @@
 // Final-link optimizations; packed units and cached objects stay mode-neutral.
 import insn from "./ir.y";
 import hard from "./harden.y";
+import obf from "./obfuscate.y";
+import xfloat from "./x64_float.y";
+import xframe from "./x64_frame.y";
+import xsize from "./x64_size.y";
 
 type OptPolicy = {
     goal: str, arch: str, compact_small_imm: bool, zero_via_xor: bool,
-    omit_trivial_frame: bool, share_return_tail: bool
+    omit_trivial_frame: bool, share_return_tail: bool, pool?: SizePool, leaves: {long => [long]}
 };
 
 def policy_for(arch: str, mode: str) -> OptPolicy {
     let x64 = arch == "x86-64";
     { goal: mode, arch, compact_small_imm: x64 && mode == "size", zero_via_xor: x64,
-        omit_trivial_frame: mode == "size", share_return_tail: mode == "size" }
+        omit_trivial_frame: mode == "size", share_return_tail: mode == "size", leaves: {} }
 }
 
 def opt_arch() -> str {
@@ -39,12 +43,21 @@ def terminates(f: long) -> bool {
 
 // Branches to the next label and instructions following an unconditional
 // transfer do no work. Labels and raw assembly are conservative barriers.
-def cleanup(body: [long]) -> [long] {
+def cleanup(body: [long], size: bool) -> [long] {
     let wp = 0;
     let dead = false;
     let at = 0;
     while (at < len(body)) {
         let f = body[at];
+        // Omit the private fallback label as well in size mode, so that
+        // adjacent loads and pushes can still fold together.
+        if f == insn.IR_SPEED {
+            if size {
+                while at < len(body) && body[at] != insn.IR_LABEL { at += insn.IR_W }
+            }
+            at += insn.IR_W
+            continue
+        }
         if (f == insn.IR_LABEL || f == insn.IR_TEXT) { dead = false; };
         let drop = dead && f != insn.IR_LOC;
         if (f == insn.F_MOV_R_R && body[at + 2] == 64 && body[at + 4] == 64
@@ -65,21 +78,6 @@ def cleanup(body: [long]) -> [long] {
     };
     while (len(body) > wp) { body.remove(len(body) - 1); };
     body
-};
-
-// A generated function's shared return sequence, if it has one. Copying
-// this at early returns trades code bytes for one fewer taken branch.
-def return_tail(body: [long]) -> long {
-    let w = insn.IR_W;
-    let at = len(body) - 3 * w;
-    if (at >= w && body[at] == insn.F_MOV_R_R
-        && body[at + 1] == insn.R_RBP && body[at + 2] == 64
-        && body[at + 3] == insn.R_RSP && body[at + 4] == 64
-        && body[at + w] == insn.F_POP_R
-        && body[at + w + 1] == insn.R_RBP && body[at + w + 2] == 64
-        && (body[at + 2 * w] == insn.F_RET || body[at + 2 * w] == insn.F_RET_I)) {
-        at
-    } else { -1 }
 };
 
 // Nested expressions can put several end labels at the same return address.
@@ -135,7 +133,9 @@ def fuse(body: [long]) -> [long] {
         let b2 = next_code(body, at + w);
         let b3 = next_code(body, b2 + w);
         let fused = 0;
-        if (f == insn.F_MOV_D_R && b2 + w <= n
+        // Match push_fold's memory forms too: removing an optional path
+        // can expose a push of the final literal input or a global receiver.
+        if ((f == insn.F_MOV_D_R || f == insn.F_MOV_0_R || f == insn.F_MOV_P_R) && b2 + w <= n
             && body[at + 7] == 64 && body[at + 6] == insn.R_RAX
             && body[at + 1] != insn.R_RSP && body[at + 2] != insn.R_RSP
             && body[b2] == insn.F_PUSH_R
@@ -145,7 +145,7 @@ def fuse(body: [long]) -> [long] {
             let m0 = body[at + 1];
             let m1 = body[at + 2];
             let m2 = body[at + 3];
-            let m3 = body[at + 4];
+            let m3 = f == insn.F_MOV_0_R ? 0 : body[at + 4];
             let m4 = body[at + 5];
             wp = copy_locs(body, at + w, b2, wp);
             body[wp] = insn.F_PUSH_M;
@@ -221,14 +221,9 @@ def fuse(body: [long]) -> [long] {
 // neither the four-byte frame setup nor the four-byte teardown. Match
 // only a straight-line body with no stack operands, calls or raw text.
 def trivial_frame(body: [long], tail: long) -> long {
-    let w = insn.IR_W;
-    let start = 0;
-    while (start < tail && (body[start] == insn.IR_LABEL || body[start] == insn.IR_LOC)) { start += w; };
-    if (start + 2 * w > tail || body[start] != insn.F_PUSH_R
-        || body[start + 1] != insn.R_RBP || body[start + 2] != 64
-        || body[start + w] != insn.F_MOV_R_R || body[start + w + 1] != insn.R_RSP
-        || body[start + w + 2] != 64 || body[start + w + 3] != insn.R_RBP
-        || body[start + w + 4] != 64) { return -1; };
+    let w = insn.IR_W
+    let start = xframe.frame_start(body, tail)
+    if start < 0 { return -1 }
     let at = start + 2 * w;
     while (at < tail) {
         let f = body[at];
@@ -239,18 +234,118 @@ def trivial_frame(body: [long], tail: long) -> long {
     start
 };
 
+// Allow only register/immediate operands and reads from an argument word
+// as the first operand. In particular no branches, implicit stack use,
+// frame writes, address-taking or other references to either stack register.
+def leaf_op(body: [long], at: long, args: long) -> bool {
+    let f = body[at]
+    if f >= insn.IR_LABEL { return f == insn.IR_LABEL || f == insn.IR_LOC }
+    let form = insn.ir_form(f)
+    if form.implicit || form.flags == "fb" || !len(form.kinds) { return false }
+    for i in 0..len(form.kinds) {
+        let k = form.kinds[i]
+        let p = at + form.offsets[i]
+        if k == insn.O_REG {
+            if body[p + 1] != 128 && (body[p] == insn.R_RBP || body[p] == insn.R_RSP) { return false }
+        } else if k == insn.O_MEM {
+            let off = body[p + 3]
+            if i != 0 || form.access[i] != "r" || body[p] != insn.R_RBP || body[p + 1] != -1
+            || body[p + 2] != 1 || body[p + 4] != -1 || off < 16 || off - 8 > args || off % 8 { return false }
+        } else if k != insn.O_IMM { return false }
+    }
+    true
+}
+
+// Scalar folding can remove the last push/pop pair. Validate the whole
+// leaf before changing anything: without the saved rbp, the same incoming
+// words are eight bytes closer to rsp. Keep the original ret $args.
+def omit_leaf_frame(body: [long]) -> void {
+    let w = insn.IR_W
+    let tail = xframe.return_tail(body)
+    if tail < 0 || body[tail + 2 * w] != insn.F_RET_I { return }
+    let args = body[tail + 2 * w + 1]
+    let start = xframe.frame_start(body, tail)
+    if start < 0 || args <= 0 || args % 8 { return }
+    let at = start + 2 * w
+    while at < tail {
+        if !leaf_op(body, at, args) { return }
+        at += w
+    }
+    at = start + 2 * w
+    while at < tail {
+        if body[at] < insn.IR_LABEL && insn.ir_op_kind(body[at], 0) == insn.O_MEM {
+            body[at + 1] = insn.R_RSP
+            body[at + 4] -= 8
+        }
+        at += w
+    }
+    body.remove(tail, 2 * w)
+    body.remove(start, 2 * w)
+}
+
+// Speed mode only expands jumps. Grow the private, compacted buffer once
+// and move runs backwards so unread instructions are never overwritten.
+def expand_returns(body: [long], tail: long, jumps: [long]) -> void {
+    let end = len(body);
+    let extra = end - tail - insn.IR_W;
+    for _ in 0..len(jumps) * extra { body += 0 }
+    let dst = len(body);
+    let i = len(jumps);
+    while i > 0 {
+        i--;
+        let jump = jumps[i];
+        while end > jump + insn.IR_W {
+            end--; dst--;
+            body[dst] = body[end]
+        }
+        // The original tail has already moved to the very end.
+        for j in 0..extra + insn.IR_W {
+            dst--;
+            body[dst] = body[len(body) - 1 - j]
+        }
+        end = jump
+    }
+}
+
 def optimize(body: [long], mode: str) -> [long] {
     optimize_with(body, policy_for("x86-64", mode))
 }
 
 def optimize_with(body: [long], policy: OptPolicy) -> [long] {
-    // One private buffer for both compactions; units keep their original IR.
-    let clean = cleanup(body[:]);
-    if (len(clean) != len(body)) { clean = cleanup(clean); };
+    // The linker keeps the compact IR, not the workspace used to rewrite
+    // it. In particular a return expansion can double the scratch buffer.
+    let result: [long] = [];
+    region {
+        let optimized = rewrite_local(body[:], policy, [], []);
+        heap { result = optimized[:]; }
+    }
+    finish_body(result, policy)
+}
+
+def finish_body(result: [long], policy: OptPolicy) -> [long] {
+    if let some(pool) = policy.pool { xsize.shrink(result, pool) }
+    if policy.arch == "x86-64" {
+        xfloat.fold_scalar(result, policy.leaves)
+        if policy.goal == "speed" && !hard.mask && !obf.on() && !target_is_kernel() { omit_leaf_frame(result) }
+    }
+    result
+}
+
+// Consumes a private working copy. Both output buffers and the jump list
+// may be reused after the encoder has consumed this function.
+def rewrite_body(body: [long], policy: OptPolicy, out: [long], jumps: [long]) -> [long] {
+    finish_body(rewrite_local(body, policy, out, jumps), policy)
+}
+
+def rewrite_local(body: [long], policy: OptPolicy, out: [long], jumps: [long]) -> [long] {
+    while len(out) { out.remove(len(out) - 1) }
+    while len(jumps) { jumps.remove(len(jumps) - 1) }
+    let original = len(body);
+    let clean = cleanup(body, policy.goal == "size");
+    if (len(clean) != original) { clean = cleanup(clean, policy.goal == "size"); };
     clean = fuse(clean);
-    let tail = return_tail(clean);
+    let tail = xframe.return_tail(clean);
     let frame = if (policy.omit_trivial_frame && !hard.enabled(hard.ALL_FRAMES | hard.ZERO)) { trivial_frame(clean, tail) } else { -1 };
-    let out: [long] = [];
     // Keep unchanged runs in clean until a rewrite changes the length.
     // Many functions need no second output buffer at all.
     let start = 0;
@@ -300,15 +395,23 @@ def optimize_with(body: [long], policy: OptPolicy) -> [long] {
             out = insn.ir_push(out, insn.F_POP_R, clean[at + 2], 64, 0, 0, 0, 0, 0);
         } else if (!policy.share_return_tail && tail >= 0 && f == insn.F_JMP_L
             && returns_to(clean, tail, clean[at + 1])) {
-            for i in start..at { out += clean[i]; };
-            start = at + insn.IR_W;
-            for i in tail..len(clean) { out += clean[i]; };
+            jumps += at;
         };
         at += insn.IR_W;
     };
+    if len(jumps) > 0 { expand_returns(clean, tail, jumps) }
     if (start == 0) { return clean; };
     for i in start..len(clean) { out += clean[i]; };
     out
 };
 
-export { set_goal, goal, optimize, optimize_with, policy_for, opt_arch, OptPolicy };
+// Analyze a private copy with an empty leaf table. Eligibility must
+// not depend on whether the linker has already visited this body's callees.
+def record_leaf(body: [long], policy: OptPolicy) -> void {
+    let p = len(body) - insn.IR_W
+    if p < insn.IR_W || body[p] != insn.F_RET_I || body[p + 1] != 16
+        || policy.arch != "x86-64" || policy.goal != "speed" || hard.mask || obf.on() || target_is_kernel() { return }
+    xfloat.scalar_leaf(optimize(body, "speed"), policy.leaves)
+}
+
+export { set_goal, goal, optimize, optimize_with, rewrite_body, policy_for, opt_arch, OptPolicy, record_leaf };

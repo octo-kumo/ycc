@@ -1,6 +1,6 @@
 // W8/S10: std/web off the web. y_os_host_sym answers 0, so every function
 // says "not available" -- false, "", 0 or none -- and no host call is made.
-// (The Node host does have web.*: w040_web_api is that side, and this fixture
+// (The Bun host does have web.*: w040_web_api is that side, and this fixture
 // carries a .skip.web for the corpus run through it.)
 import web;
 

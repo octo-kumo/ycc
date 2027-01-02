@@ -3,14 +3,10 @@
 import std.env;
 import ui_mem as mem;
 import ui_event as ev;
-import ui_dl as dl;
+import std.syslib as dl;
+import ui_uri as uri;
 
-export { open, pump, wait, present, close, set_title, set_cursor, copy, paste, window_id, root_visual, alive };
-
-// the environment is read once, when the program starts
-let DISPLAY = env.get("DISPLAY") ?? "";
-let AUTH = env.get("XAUTHORITY") ?? (env.get("HOME") ?? "") + "/.Xauthority";
-let SCALE = env.get("UI_SCALE") ?? "";
+export { open, pump, wait, present, close, set_title, set_cursor, copy, paste, dropped_files, window_id, root_visual, alive };
 
 const TXMAX = 262144;
 const RXMAX = 1572864;
@@ -46,8 +42,34 @@ let at_clipboard = 0;
 let at_utf8 = 0;
 let at_targets = 0;
 let at_prop = 0;
+let at_drop = 0;
+let at_xdnd_aware = 0;
+let at_xdnd_enter = 0;
+let at_xdnd_position = 0;
+let at_xdnd_status = 0;
+let at_xdnd_leave = 0;
+let at_xdnd_drop = 0;
+let at_xdnd_finished = 0;
+let at_xdnd_selection = 0;
+let at_xdnd_action_copy = 0;
+let at_xdnd_typelist = 0;
+let at_uri_list = 0;
 let CLIP: [byte] = [];                  // what we own on the clipboard
 let clip_n = 0;
+let DROP: [byte] = [];                  // raw text/uri-list payloads waiting for dropped_files
+let drop_n = 0;
+let xdnd_src = 0;
+let xdnd_ok = false;
+let xdnd_probe = false;
+let xdnd_checking = false;
+let xdnd_pos = false;
+let xdnd_pending_drop = false;
+let xdnd_pending_src = 0;
+let xdnd_pending_time = 0;
+let drop_active = false;
+let drop_src = 0;
+let xdnd_notify = false;
+let xdnd_prop = 0;
 
 def alive() -> bool { !down }
 /** The window's X id, usable from any other connection to the same server. */
@@ -162,6 +184,19 @@ def property_text(prop: long, kind: long, s: str) -> void {
     t32(n);
     for i in 0..n { t8(s[i] as long) }
     tpad();
+    send();
+}
+
+def property_atom(prop: long, kind: long, value: long) -> void {
+    req(18, 0, 7);
+    t32(win);
+    t32(prop);
+    t32(kind);
+    t8(32);
+    t8(0);
+    t16(0);
+    t32(1);
+    t32(value);
     send();
 }
 
@@ -324,9 +359,25 @@ def dispatch() -> void {
             height = h;
             ev.push(ev.RESIZE, w, h, scale);
         }
-    } else if t == 33 { if r32(8) == at_protocols && r32(12) == at_delete { ev.push(ev.CLOSE); } }
-    else if t == 30 { give_selection(); }
-    else if t == 31 { pasted = r32(20) != 0; }
+    } else if t == 33 {
+        let msg = r32(8);
+        if msg == at_protocols {
+            if r32(12) == at_delete { ev.push(ev.CLOSE); }
+        } else if msg == at_xdnd_enter {
+            xdnd_enter(r32(12), r32(16), r32(20), r32(24), r32(28));
+        } else if msg == at_xdnd_position {
+            xdnd_position(r32(12));
+        } else if msg == at_xdnd_drop {
+            xdnd_drop(r32(12), r32(20));
+        } else if msg == at_xdnd_leave {
+            xdnd_leave(r32(12));
+        }
+    } else if t == 30 { give_selection(); }
+    else if t == 31 {
+        if r32(8) == win && r32(12) == at_xdnd_selection {
+            if drop_active { xdnd_prop = r32(20); xdnd_notify = true; }
+        } else { pasted = r32(20) != 0; }
+    }
     else if t == 34 { if r8(4) == 1 { remap = true; } }
 }
 
@@ -340,6 +391,8 @@ def pump() -> void {
         rp += need;
         if remap { read_keys(); }
         if pasted { take_selection(); }
+        if xdnd_probe { read_xdnd_types(); }
+        if xdnd_notify { take_drop(); }
         need = packet();
         if need == 0 { more(0); need = packet(); }
     }
@@ -443,12 +496,176 @@ def take_selection() -> void {
     rp += n;
 }
 
+// ------------------------------------------------------------------- drops ----
+//
+// X11 XDND v5 target for text/uri-list only. We advertise XdndAware on our
+// window, answer XdndPosition with accept/Copy, convert XdndSelection on drop,
+// and keep received URI-list bytes until dropped_files() hands out paths.
+
+const DROP_MAX = 4194304;
+
+def send_client_msg(dst: long, kind: long, d0: long, d1: long, d2: long, d3: long, d4: long) -> void {
+    req(25, 0, 11);
+    t32(dst);
+    t32(0);
+    t8(33);
+    t8(32);
+    t16(0);
+    t32(dst);
+    t32(kind);
+    t32(d0);
+    t32(d1);
+    t32(d2);
+    t32(d3);
+    t32(d4);
+    send();
+}
+
+def send_xdnd_status(src: long, ok: bool) -> void {
+    send_client_msg(src, at_xdnd_status, win, ok ? 3 : 0, 0, 0, ok ? at_xdnd_action_copy : 0);
+}
+
+def send_xdnd_finished(src: long, ok: bool) -> void {
+    send_client_msg(src, at_xdnd_finished, win, ok ? 1 : 0, ok ? at_xdnd_action_copy : 0, 0, 0);
+}
+
+def xdnd_enter(src: long, info: long, t0: long, t1: long, t2: long) -> void {
+    xdnd_src = src;
+    xdnd_ok = t0 == at_uri_list || t1 == at_uri_list || t2 == at_uri_list;
+    xdnd_pos = false;
+    xdnd_pending_drop = false;
+    xdnd_probe = !xdnd_ok && info & 1 != 0 && src != 0;
+}
+
+def xdnd_position(src: long) -> void {
+    if src == 0 || src != xdnd_src { return; }
+    if xdnd_probe || xdnd_checking { xdnd_pos = true; return; }
+    send_xdnd_status(src, xdnd_ok);
+}
+
+def xdnd_drop(src: long, time: long) -> void {
+    if src == 0 || src != xdnd_src { return; }
+    if xdnd_probe || xdnd_checking {
+        xdnd_pending_drop = true;
+        xdnd_pending_src = src;
+        xdnd_pending_time = time;
+        return;
+    }
+    if !xdnd_ok { send_xdnd_finished(src, false); return; }
+    start_drop(src, time);
+}
+
+def xdnd_leave(src: long) -> void {
+    if src != xdnd_src || drop_active || xdnd_pending_drop { return; }
+    xdnd_src = 0;
+    xdnd_ok = false;
+    xdnd_probe = false;
+    xdnd_pos = false;
+}
+
+def start_drop(src: long, time: long) -> void {
+    drop_active = true;
+    drop_src = src;
+    req(24, 0, 6);
+    t32(win);
+    t32(at_xdnd_selection);
+    t32(at_uri_list);
+    t32(at_drop);
+    t32(time);
+    send();
+}
+
+def read_xdnd_types() -> void {
+    if !xdnd_probe { return; }
+    xdnd_probe = false;
+    let src = xdnd_src;
+    if src == 0 { return; }
+    xdnd_checking = true;
+    req(20, 0, 6);
+    t32(src);
+    t32(at_xdnd_typelist);
+    t32(4);
+    t32(0);
+    t32(256);
+    send();
+    let n = reply();
+    if n != 0 {
+        if r8(1) == 32 && src == xdnd_src {
+            let count = min(r32(16), 256);
+            for i in 0..count { if r32(32 + i * 4) == at_uri_list { xdnd_ok = true; } }
+        }
+        rp += n;
+    }
+    xdnd_checking = false;
+    if xdnd_pending_drop {
+        let src = xdnd_pending_src;
+        let time = xdnd_pending_time;
+        xdnd_pending_drop = false;
+        if src == xdnd_src && xdnd_ok && !down { start_drop(src, time); }
+        else { send_xdnd_finished(src, false); }
+    } else if xdnd_pos && !xdnd_probe && xdnd_src != 0 {
+        xdnd_pos = false;
+        send_xdnd_status(xdnd_src, xdnd_ok);
+    }
+}
+
+def store_drop(n: long) -> bool {
+    if n <= 0 { return false; }
+    let at = drop_n;
+    let sep = at > 0 ? 1 : 0;
+    if at + sep + n > DROP_MAX { return false; }
+    mem.room(DROP, at + sep + n);
+    if sep > 0 { DROP[at] = 10 as byte; at++; }
+    for i in 0..n { DROP[at + i] = r8(32 + i) as byte; }
+    drop_n = at + n;
+    true
+}
+
+def take_drop() -> void {
+    xdnd_notify = false;
+    let prop = xdnd_prop;
+    xdnd_prop = 0;
+    if !drop_active { return; }
+    drop_active = false;
+    let src = drop_src;
+    if prop == 0 { send_xdnd_finished(src, false); return; }
+    req(20, 1, 6);
+    t32(win);
+    t32(prop);
+    t32(0);
+    t32(0);
+    t32(262144);
+    send();
+    let n = reply();
+    let took = false;
+    if n != 0 {
+        let bytes = r32(16);
+        // bytes_after > 0 means the server holds more than we asked for:
+        // reject the whole payload rather than store a clipped path.
+        if r8(1) == 8 && r32(12) == 0 && bytes > 0 && bytes <= n - 32 {
+            if store_drop(bytes) { took = true; }
+        }
+        rp += n;
+    }
+    send_xdnd_finished(src, took);
+    if took { ev.push(ev.DROP); }
+}
+
+/** Local paths from files dropped onto the window since the last call. */
+def dropped_files() -> [str] {
+    if drop_n == 0 { return []; }
+    let raw = DROP[0:drop_n];
+    drop_n = 0;
+    uri.parse_list(from_bytes(raw))
+}
+
 // ----------------------------------------------------------------- opening ----
 
 // MIT-MAGIC-COOKIE-1 for display `num`: 16 bytes appended to TX, or false. The
 // file is a list of (family, address, number, name, data), each length-prefixed.
 def put_cookie(num: long) -> bool {
-    let f = os_call("y_os_openat", -100, AUTH, len(AUTH), 524288, 0);
+    let auth = env.get("XAUTHORITY") ?? (env.get("HOME") ?? "") + "/.Xauthority";
+    let f = os_call("y_os_openat", -100, auth, len(auth), 524288, 0);
     if f < 0 { return false }
     let n = 0;
     while n < 65536 {
@@ -483,13 +700,14 @@ def put_cookie(num: long) -> bool {
 }
 
 def display_number() -> long {
+    let display = env.get("DISPLAY") ?? "";
     let colon = 0;
-    while colon < len(DISPLAY) && DISPLAY[colon] != ':' { colon++; }
+    while colon < len(display) && display[colon] != ':' { colon++; }
     // "host:0" is a TCP display; ":0" and "unix:0" are the local socket
-    if colon != 0 && (colon != 4 || DISPLAY[0] != 'u') { return -1 }
+    if colon != 0 && (colon != 4 || display[0] != 'u') { return -1 }
     let n = -1;
-    for i in colon + 1..len(DISPLAY) {
-        let c = DISPLAY[i] as long;
+    for i in colon + 1..len(display) {
+        let c = display[i] as long;
         if c < 48 || c > 57 { break }
         n = max(n, 0) * 10 + c - 48;
     }
@@ -514,7 +732,8 @@ def dial(num: long) -> bool {
 
 // The scale the desktop asks for: Xft.dpi in the root window's RESOURCE_MANAGER.
 def find_scale() -> long {
-    if len(SCALE) > 0 { if let some(f) = SCALE to float { return clamp((f * 64.0) as long, 32, 512) } }
+    let override = env.get("UI_SCALE") ?? "";
+    if len(override) > 0 { if let some(f) = override to float { return clamp((f * 64.0) as long, 32, 512) } }
     req(20, 0, 6);
     t32(root);
     t32(23);
@@ -605,6 +824,27 @@ def open(title: str, w: long, h: long) -> bool {
     at_utf8 = atom("UTF8_STRING");
     at_targets = atom("TARGETS");
     at_prop = atom("UI_PASTE");
+    at_drop = atom("UI_DROP");
+    at_xdnd_aware = atom("XdndAware");
+    at_xdnd_enter = atom("XdndEnter");
+    at_xdnd_position = atom("XdndPosition");
+    at_xdnd_status = atom("XdndStatus");
+    at_xdnd_leave = atom("XdndLeave");
+    at_xdnd_drop = atom("XdndDrop");
+    at_xdnd_finished = atom("XdndFinished");
+    at_xdnd_selection = atom("XdndSelection");
+    at_xdnd_action_copy = atom("XdndActionCopy");
+    at_xdnd_typelist = atom("XdndTypeList");
+    at_uri_list = atom("text/uri-list");
+    drop_n = 0;
+    xdnd_src = 0;
+    xdnd_probe = false;
+    xdnd_checking = false;
+    xdnd_pos = false;
+    xdnd_pending_drop = false;
+    drop_active = false;
+    xdnd_notify = false;
+    property_atom(at_xdnd_aware, 4, 5);
     req(18, 0, 7);
     t32(win);
     t32(at_protocols);

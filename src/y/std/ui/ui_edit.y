@@ -7,7 +7,7 @@ import ui_sys as sys;
 import ui_text as text;
 import { Slot } from "./ui_box.y";
 
-export { shape, load, value, changed, key, type_point, paste, aim, aim_lines, select_word, select_all, show_caret, MAX };
+export { History, create, current, activate, shape, load, value, changed, key, type_point, paste, aim, aim_lines, select_word, select_all, show_caret, MAX };
 
 const MAX = 1048576;
 let BUF: [byte] = [];
@@ -42,77 +42,80 @@ def hi(s: Slot) -> long { max(s.caret as long, s.mark as long) }
 // Snapshots of one field at a time, in a fixed arena: the oldest go first.
 
 const ROOM = 524288;
-let U: [byte] = [];
-let U_at: [long; 128] = [0; 128];
-let U_len: [long; 128] = [0; 128];
-let U_caret: [long; 128] = [0; 128];
-let owner = 0;
-let made = 0;                           // snapshots kept
-let here = 0;                           // the one the text is after
-let run = 0;                            // what kind of edit is going on, and since when
-let run_time = 0;
+type History = {
+    data: [byte], at: [long; 128], sizes: [long; 128], caret: [long; 128],
+    owner: long, made: long, here: long, run: long, run_time: long, column: long
+};
+def create() -> History {
+    { data: [], at: [0; 128], sizes: [0; 128], caret: [0; 128],
+        owner: 0, made: 0, here: 0, run: 0, run_time: 0, column: -1 }
+}
+
+let history = create();
+def current() -> History { history }
+def activate(h: History) -> void { history = h; }
 
 def snapshot(i: long, s: Slot) -> bool {
     if n > ROOM / 4 { return false }
-    let at = i == 0 ? 0 : U_at[i - 1] + U_len[i - 1];
+    let at = i == 0 ? 0 : history.at[i - 1] + history.sizes[i - 1];
     if i >= 127 || at + n > ROOM {
         // drop the older half
         let from = i / 2;
-        if from == 0 { made = 0; here = 0; return false }
-        let off = U_at[from];
-        let to = mem.addr(U);
+        if from == 0 { history.made = 0; history.here = 0; return false }
+        let off = history.at[from];
+        let to = mem.addr(history.data);
         for k in 0..at - off { mem.store8(to + k, mem.load8(to + off + k)); }
         for k in from..i {
-            U_at[k - from] = U_at[k] - off;
-            U_len[k - from] = U_len[k];
-            U_caret[k - from] = U_caret[k];
+            history.at[k - from] = history.at[k] - off;
+            history.sizes[k - from] = history.sizes[k];
+            history.caret[k - from] = history.caret[k];
         }
-        here -= from;
-        made = here;
+        history.here -= from;
+        history.made = history.here;
         return snapshot(i - from, s)
     }
-    mem.room(U, max(64, at + n));
-    let to = mem.addr(U) + at;
+    mem.room(history.data, max(64, at + n));
+    let to = mem.addr(history.data) + at;
     for k in 0..n { mem.store8(to + k, BUF[k] as long); }
-    U_at[i] = at;
-    U_len[i] = n;
-    U_caret[i] = s.caret as long;
+    history.at[i] = at;
+    history.sizes[i] = n;
+    history.caret[i] = s.caret as long;
     true
 }
 
 // Remember the text before an edit of `kind`; a run of the same kind is one step.
 def before(s: Slot, kind: long) -> void {
-    if owner != s.id { owner = s.id; made = 0; here = 0; run = 0; }
+    if history.owner != s.id { history.owner = s.id; history.made = 0; history.here = 0; history.run = 0; }
     let now = sys.now();
-    let same = kind == run && kind != 0 && now - run_time < 900000;
-    run = kind;
-    run_time = now;
-    if same && here > 0 { return; }
-    if snapshot(here, s) { here++; made = here; }
+    let same = kind == history.run && kind != 0 && now - history.run_time < 900000;
+    history.run = kind;
+    history.run_time = now;
+    if same && history.here > 0 { return; }
+    if snapshot(history.here, s) { history.here++; history.made = history.here; }
 }
 
 def recall(i: long, s: Slot) -> void {
-    let from = mem.addr(U) + U_at[i];
-    n = U_len[i];
+    let from = mem.addr(history.data) + history.at[i];
+    n = history.sizes[i];
     for k in 0..n { BUF[k] = mem.load8(from + k) as byte }
-    s.caret = U_caret[i] as i32;
+    s.caret = history.caret[i] as i32;
     s.mark = s.caret;
     dirty = true;
-    run = 0;
+    history.run = 0;
 }
 
 def undo(s: Slot) -> void {
-    if owner != s.id || here == 0 { return; }
+    if history.owner != s.id || history.here == 0 { return; }
     // the newest text is only in the buffer: keep it for redo
-    if here == made { if snapshot(here, s) { made = here + 1; } }
-    if here == 0 { return; }
-    here--;
-    recall(here, s);
+    if history.here == history.made { if snapshot(history.here, s) { history.made = history.here + 1; } }
+    if history.here == 0 { return; }
+    history.here--;
+    recall(history.here, s);
 }
 def redo(s: Slot) -> void {
-    if owner != s.id || here + 1 >= made { return; }
-    here++;
-    recall(here, s);
+    if history.owner != s.id || history.here + 1 >= history.made { return; }
+    history.here++;
+    recall(history.here, s);
 }
 
 // ------------------------------------------------------------------- edits ----
@@ -202,7 +205,6 @@ let f = 0;
 let size = 0;
 let room = 0;
 let lh = 0;
-let column = -1;                        // where up and down try to stay
 
 // The line of byte i in wrapped text: its number; its start and end are in L and R.
 let L = 0;
@@ -255,13 +257,13 @@ def key(s: Slot, vk: long, mods: long, multi: bool, secret: bool, page: long) ->
         if !multi { return false }
         let k = line_of(c);
         let x = text.width(base + L, c - L, f, size);
-        if column >= 0 { x = column; }
+        if history.column >= 0 { x = history.column; }
         let by = vk == 0x26 ? -1 : vk == 0x28 ? 1 : vk == 0x21 ? -page : page;
         let to = max(k + by, 0);
         while to > k && !line_at(to) { to--; }
         if to == k { go(s, by < 0 ? 0 : n, shift); }
         else if line_at(to) { go(s, L + text.byte_at(base + L, R - L, f, size, x), shift); }
-        column = x;
+        history.column = x;
         return true
     }
     match vk {
@@ -304,7 +306,7 @@ def key(s: Slot, vk: long, mods: long, multi: bool, secret: bool, page: long) ->
             }
         }
     }
-    column = -1;
+    history.column = -1;
     true
 }
 
@@ -313,8 +315,8 @@ def aim(s: Slot, i: long, keep: bool) -> void {
     limit(s);
     go(s, i, keep);
     s.t = sys.now();
-    column = -1;
-    run = 0;
+    history.column = -1;
+    history.run = 0;
 }
 
 /** The byte under x, y of wrapped text. */

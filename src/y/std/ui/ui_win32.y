@@ -5,7 +5,7 @@
 // composition/candidate placement, mouse capture/leave, and the clipboard.
 import ui_mem as mem;
 import ui_event as ev;
-import ui_dl as dl;
+import std.syslib as dl;
 
 export { open, pump, wait, present, close, set_title, set_cursor, copy, paste, alive, hwnd, set_dark, type_at, open_url, reduced_motion, high_contrast };
 

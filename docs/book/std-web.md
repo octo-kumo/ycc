@@ -13,7 +13,7 @@ if web.available() {
 }
 ```
 
-A local native run takes the second branch. Check capabilities before relying on them. A web target can run under Node as well as in a page; a web host does not necessarily imply a visible window.
+A local native run takes the second branch. Check capabilities before relying on them. A web target can run under Bun as well as in a page; `web.platform()` returns `"bun"` or `"browser"` respectively. A web host does not necessarily imply a visible window.
 
 ## Read a page parameter
 

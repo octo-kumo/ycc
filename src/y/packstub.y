@@ -1,6 +1,6 @@
-// packstub.y -- the self-decompressing stub `ycc --pack` puts in front of a
+// packstub.y -- Linux launcher for `ycc --pack`.
 import hostos from "./host_linux.y";
-import zlib;
+import { frame_size, decode_body } from "./packstub_lz.y";
 
 // ── syscalls ─────────────────────────────────────────────────────────────
 // Linux syscall identities, translated to the stub's own architecture.
@@ -18,10 +18,6 @@ let AT_EMPTY_PATH = 4096;
 let MFD_CLOEXEC = 1;
 let SEEK_END = 2;
 let ENOSYS = 38;
-
-def pack_magic() -> str {
-    "YCCPACK2"
-};
 
 // The environment block's slice at the bottom of the argv buffer (the buffer
 // itself is 256 KiB, the same order as meta.y's fabricated stack).
@@ -42,24 +38,6 @@ def die(msg: str) -> long {
     0
 };
 
-// Eight decimal digits at `at` of `b`, or -1 when they are not digits.
-def dec8(b: [byte], at: long) -> long {
-    let v = 0;
-    let i = 0;
-    while (i < 8) {
-        let c = b[at + i];
-        if (c < 48 || c > 57) { return -1; };
-        v = v * 10 + (c - 48);
-        i = i + 1;
-    };
-    v
-};
-
-// Four bytes at `at`, least significant first (ycc.y le32).
-def rd32(b: [byte], at: long) -> long {
-    b[at] + b[at + 1] * 256 + b[at + 2] * 65536 + b[at + 3] * 16777216
-};
-
 // `n` bytes of `fd` at `off`, or [] when the read did not finish.
 def read_at(fd: long, off: long, n: long) -> [byte] {
     let b: [byte] = [];
@@ -72,137 +50,32 @@ def read_at(fd: long, off: long, n: long) -> [byte] {
     let got = 0;
     while (got < n) {
         let k = syscall(SYS_READ, fd, ptr_addr(&b[got]), n - got);
-        if (k <= 0) { got = -1; } else { got += k; };
+        if (k <= 0) { return []; };
+        got += k;
     };
-    if (got < 0) { [] } else { b }
+    b
 };
 
-// ── method 3: native.y's LZ tokens ───────────────────────────────────────
-def lz_decode(b: [byte]) -> [byte] {
-    let out: [byte] = [];
-    let at = 0;
-    let n = b.length;
-    while (at < n) {
-        let t = b[at];
-        at += 1;
-        let ll = t >> 4;
-        let mh = t & 15;
-        if (ll == 15) {
-            let go = true;
-            while (go) {
-                if (at >= n) { return []; };
-                let x = b[at];
-                at += 1;
-                ll += x;
-                go = x == 255;
-            };
-        };
-        if (at + ll > n) { return []; };
-        out += b[at:at + ll];
-        at += ll;
-        if (at >= n) { return out; };
-        if (at + 2 > n) { return []; };
-        let moff = b[at] + b[at + 1] * 256;
-        at += 2;
-        let mlen = mh + 4;
-        if (mh == 15) {
-            let go = true;
-            while (go) {
-                if (at >= n) { return []; };
-                let x = b[at];
-                at += 1;
-                mlen += x;
-                go = x == 255;
-            };
-        };
-        if (moff == 0 || moff > out.length) { return []; };
-        let k = 0;
-        while (k < mlen) {
-            out += out[out.length - moff];
-            k = k + 1;
-        };
-    };
-    out
-};
-
-// ── the payload ──────────────────────────────────────────────────────────
-
-// The packed file's own bytes at `[off, off+16)`: the trailer.
-def read_trailer() -> [byte] {
-    let p = cbytes("/proc/self/exe");
-    let fd = syscall(SYS_OPENAT, AT_FDCWD, ptr_addr(&p[0]), 0, 0);
-    if (fd < 0) { return []; };
-    let size = syscall(SYS_LSEEK, fd, 0, SEEK_END);
-    let out: [byte] = [];
-    if (size >= 16) {
-        let tail = read_at(fd, size - 16, 16);
-        syscall(SYS_CLOSE, fd, 0, 0, 0, 0);
-        if (tail.length == 16) { out = tail; };
-    } else {
-        syscall(SYS_CLOSE, fd, 0, 0, 0, 0);
-    };
-    out
-};
-
-// The decoded payload image, or [] plus `why` set.
 def decode_payload(why: [str]) -> [byte] {
-    let trailer = read_trailer();
-    if (trailer.length != 16 || from_bytes(trailer[8:16]) != pack_magic()) {
-        why[0] = "not a packed binary (no " + pack_magic() + " trailer)";
-        return [];
-    };
-    let n = dec8(trailer, 0);
-    if (n <= 0) {
-        why[0] = "bad payload length in the trailer";
-        return [];
-    };
     let p = cbytes("/proc/self/exe");
     let fd = syscall(SYS_OPENAT, AT_FDCWD, ptr_addr(&p[0]), 0, 0);
     if (fd < 0) {
         why[0] = "cannot open /proc/self/exe";
         return [];
     };
+    defer syscall(SYS_CLOSE, fd);
     let size = syscall(SYS_LSEEK, fd, 0, SEEK_END);
-    if (n > size - 16) {
-        syscall(SYS_CLOSE, fd, 0, 0, 0, 0);
-        why[0] = "the payload runs past the end of the file";
+    let n = size < 16 ? -1 : frame_size(read_at(fd, size - 16, 16));
+    if (n <= 0 || n > size - 16) {
+        why[0] = "invalid YCCPACK2 trailer";
         return [];
     };
     let body = read_at(fd, size - 16 - n, n);
-    syscall(SYS_CLOSE, fd, 0, 0, 0, 0);
     if (body.length != n) {
         why[0] = "cannot read the payload";
         return [];
     };
-    let method = body[0];
-    if (body.length < 5) {
-        why[0] = "the payload frame is too short";
-        return [];
-    };
-    let raw_len = rd32(body, 1);
-    let data = body[5:body.length];
-    let img: [byte] = [];
-    if (method == 0) {
-        img = data;
-    } else if (method == 1 || method == 2) {
-        match zlib.inflate(data, raw_len) {
-            { value: raw } => { img = raw; },
-            { error: e } => {
-                why[0] = "inflate failed: " + e.message;
-                return [];
-            },
-        };
-    } else if (method == 3) {
-        img = lz_decode(data);
-    } else {
-        why[0] = "unknown method " + method as str;
-        return [];
-    };
-    if (img.length != raw_len) {
-        why[0] = "decoded " + img.length as str + " bytes, expected " + raw_len as str;
-        return [];
-    };
-    img
+    decode_body(body, why)
 };
 
 // ── running it ───────────────────────────────────────────────────────────
@@ -298,4 +171,4 @@ def main(av: [str]) -> long {
 
 // All decoder scratch is bounded by this payload's input/output. Nothing
 // survives exec (or process exit); the launcher itself needs no collector.
-region { main(argv()); }
+region { exit(main(argv())); }

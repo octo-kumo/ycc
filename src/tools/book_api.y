@@ -1,6 +1,7 @@
 // Read the same public declarations and hover comments as the reader's checkout.
 // Token offsets keep defaults, promises and generic constraints in source form.
 import std.fs;
+import std.path;
 import lexer from "../y/lexer.y";
 
 export { Entry, entries, modules };
@@ -58,12 +59,27 @@ def signature_end(ts: [lexer.Tok], start: long) -> long {
     len(ts) - 1
 }
 
-def declarations(file: str, generic: bool, out: [Entry]) -> void {
+// Resolve relative to the importing file. Normalize before checking `seen`
+// so repeated imports (including cycles through ./ or ../) are visited once.
+def splice_path(file: str, relative: str) -> str {
+    let parts: [str] = []
+    for part in path.join(path.dirname(file), relative).split("/") {
+        if part == "." { continue }
+        if part == ".." && parts.length && parts[parts.length - 1] != ".." {
+            parts.pop()
+        } else { parts += part }
+    }
+    "/".join(parts)
+}
+
+def collect(file: str, generic: bool, names: { str => bool }, seen: { str => bool }, out: [Entry]) -> void {
+    if file in seen { return }
+    let root = !seen.length
+    seen[file] = true
     let src = read(file)
     let ts = lexer.tokenize_lsp(src)
     let kinds = ["def", "ndef", "type", "distinct", "const", "let", "enum"]
-    let names: { str => bool } = {}
-    if !generic {
+    if root && !generic {
         for i in 0..len(ts) {
             if ts[i].col != 1 || ts[i].v != "export" { continue }
             for j in i + 2..len(ts) {
@@ -77,7 +93,15 @@ def declarations(file: str, generic: bool, out: [Entry]) -> void {
     }
     for i in 0..len(ts) {
         let t = ts[i]
-        if t.col != 1 || !(t.v in kinds) { continue }
+        if t.col != 1 { continue }
+        // Only `import name from "path"` splices definitions into the
+        // root's export scope. Named modules and selections stay separate.
+        if t.v == "import" && i + 3 < ts.length && ts[i + 1].t == K.id &&
+            ts[i + 2].v == "from" && ts[i + 3].t == K.str {
+            self(splice_path(file, ts[i + 3].v), generic, names, seen, out)
+            continue
+        }
+        if !(t.v in kinds) { continue }
         let j = i + 1
         let group = "Functions"
         if t.v == "type" || t.v == "distinct" || t.v == "enum" {
@@ -94,6 +118,8 @@ def declarations(file: str, generic: bool, out: [Entry]) -> void {
             if j + 1 >= ts.length { fail("missing receiver in " + file) }
             group = src[ts[receiver].off:ts[j].off].trim() + " methods"
             j++
+            // `get position()` is a property; `get()` is an ordinary method.
+            if (ts[j].v == "get" || ts[j].v == "set") && ts[j + 1].t == K.id { j++ }
         }
         let name = ts[j].v
         if !generic && !(name in names) { continue }
@@ -107,6 +133,11 @@ def declarations(file: str, generic: bool, out: [Entry]) -> void {
         }
         out += { name, group, signature, doc }
     }
+}
+
+def declarations(file: str, generic: bool, out: [Entry]) -> void {
+    let names: { str => bool } = {}
+    collect(file, generic, names, {}, out)
     for name, found in names {
         if !found { fail(file + ": no declaration for export " + name) }
     }

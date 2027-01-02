@@ -1,12 +1,12 @@
-// src/web/test/gui.test.js -- the nine gui host functions and Node's virtual
+// src/web/test/gui.test.js -- the nine gui host functions and Bun's virtual
 // display, without a browser.
 //
-// Run: node --disable-wasm-trap-handler --test src/web/test/gui.test.js
+// Run: bun test ./src/web/test/gui.test.js
 //
 // A hand-built ABI-1 module exercises HOST_SYM/HOST_CALL, including
 // argument order and event layout, independently of a client library.
 
-import test from 'node:test';
+import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

@@ -121,7 +121,7 @@ Yv *fs_is_dir(const Yv *p);
 ylong fs_path_mode_itself(const Yv *p);
 Yv *fs_is_file(const Yv *p);
 Yv *fs_remove_dir(const Yv *p);
-Yv *fs_open_file(const Yv *p, const Yv *how);
+Yv *fs_open_file(const Yv *p, const Yv *how, ylong mode);
 Yv *fs_rename(const Yv *p, const Yv *q);
 Yv *fs_read_some(ylong fd, ylong cap);
 ylong fs_read_into(ylong fd, Yv *a, ylong offset, ylong count);

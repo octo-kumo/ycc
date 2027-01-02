@@ -1,4 +1,4 @@
-// W7/S12: the Node WAV sink.  audio.play() opens 22050 Hz mono through
+// W7/S12: the Bun WAV sink.  audio.play() opens 22050 Hz mono through
 // y_os_audio_devs/open/write/close, and --audio=FILE.wav records it.  The
 // program reads its own recording back after close (the host patches the
 // header then) and checks the RIFF lengths, the declared rate and channel

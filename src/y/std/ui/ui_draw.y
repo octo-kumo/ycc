@@ -4,10 +4,10 @@ import ui_mem as mem;
 import ui_font as font;
 import ui_paint as paint;
 import ui_text as text;
-import { Box, Slot, box, slot, count, pass, layers, layer_at, text_at, LAYER, SCROLL_X, SCROLL_Y, CLIP, WRAP, DISABLED, TYPING, ELLIPSIS, NO_WRAP, SPIN, HOVER, ITALIC, UNDERLINE, STRIKE, NO_HIT, FOCUS, CENTER, END, FILL_OVER, HOT_EDGE, LINK, ACTIVE } from "./ui_box.y";
+import { Box, Slot, box, slot, count, pass, layers, layer_at, text_at, LAYER, SCROLL_X, SCROLL_Y, CLIP, WRAP, DISABLED, TYPING, ELLIPSIS, NO_WRAP, SPIN, HOVER, ITALIC, UNDERLINE, STRIKE, NO_HIT, FOCUS, CENTER, END, FILL_OVER, TEXTURE, HOT_EDGE, LINK, ACTIVE, BACKDROP } from "./ui_box.y";
 
 export { ink, mix, fade, inherit, tree, lift, moving, scrolling, look, colours, command, command_last, commands, commands_begin, commands_full, commands_grow, TEXT_CMD,
-    caret_index, shown_index, reduce_motion, BARE, HINT, SECRET };
+    caret_index, shown_index, reduce_motion, BARE, HINT, SECRET, Batch, create, current, activate };
 
 let still = false;
 def reduce_motion(on: bool) -> void { still = on; }
@@ -61,13 +61,19 @@ let c_select = 0;
 let is_dark = false;
 let win_w = 0;
 let win_h = 0;
-let animating = false;
-let gliding = false;
+type Batch = { data: [byte], n: long, over: bool, animating: bool, gliding: bool };
+def create(cap: long) -> Batch {
+    { data: mem.zeros(cap * paint.QUAD), n: 0, over: false, animating: false, gliding: false }
+}
+
+let batch = create(1024);
+def current() -> Batch { batch }
+def activate(b: Batch) -> void { batch = b; }
 
 /** True when something is still easing: draw again soon. */
-def moving() -> bool { animating }
+def moving() -> bool { batch.animating }
 /** True when a scroll offset is still changing. */
-def scrolling() -> bool { gliding }
+def scrolling() -> bool { batch.gliding }
 
 def look(scale: long, w: long, h: long, time: long, step: long, pressed: long, focused: long, ring: bool, bar: long) -> void {
     zoom = scale;
@@ -104,7 +110,7 @@ def inherit(size: long) -> void {
             if b.fg == 0 { b.fg = p.fg; }
             if b.face == 255 { b.face = p.face; }
             if b.size == 0 { b.size = p.size; }
-            if p.flags & DISABLED != 0 { b.flags = (b.flags | DISABLED) as u32; }
+            b.flags = (b.flags | (p.flags & (DISABLED | NO_HIT))) as u32;
         }
         if b.lh == 0 { b.lh = text.line_height(b.size as long) as u16; }
     }
@@ -117,16 +123,18 @@ def ease(v: long, on: bool, ms: long) -> long {
     let k = min(dt * 3 / ms, 1024);     // dt us over ms, in 1/1024, for three time constants
     let next = v + (to - v) * k / 1024 + (to > v ? 12 : -12);
     if on ? next >= 1012 : next <= 12 { return to }
-    animating = true;
+    batch.animating = true;
     next
 }
 
 def glide(v: long, to: long) -> long {
     if still || v == to { return to }
+    // The children have already been placed at v. Even the last step must
+    // schedule a layout before this surface can go idle.
+    batch.gliding = true;
     let next = v + (to - v) * min(dt * 3 / 110, 1024) / 1024;
     if abs(to - next) < 48 { return to }
-    animating = true;
-    gliding = true;
+    batch.animating = true;
     next == v ? v + (to > v ? 32 : -32) : next
 }
 
@@ -136,28 +144,21 @@ def glide(v: long, to: long) -> long {
 // place. TEXT_CMD is a run of text rather than a quad.
 
 const TEXT_CMD = 100;
-let C: [byte] = [];
-C = mem.zeros(1024 * paint.QUAD);
-let cn = 0;
-let c_over = false;
 
-def commands_begin() -> void { cn = 0; }
-def commands() -> long { cn }
-def commands_full() -> bool { c_over }
-def commands_grow() -> void { mem.room(C, len(C) * 2); c_over = false; }
-def command_at(i: long) -> paint.Quad { let q: *paint.Quad = ptr_from(mem.addr(C) + i * paint.QUAD); q }
+def commands_begin() -> void { batch.n = 0; }
+def commands() -> long { batch.n }
+def commands_full() -> bool { batch.over }
+def commands_grow() -> void { mem.room(batch.data, len(batch.data) * 2); batch.over = false; }
+def command_at(i: long) -> paint.Quad { let q: *paint.Quad = ptr_from(mem.addr(batch.data) + i * paint.QUAD); q }
 
 /** The command made last. */
-def command_last() -> paint.Quad { command_at(max(cn - 1, 0)) }
+def command_last() -> paint.Quad { command_at(max(batch.n - 1, 0)) }
 
 /** Room for one more canvas command, zeroed. */
 def command(kind: long) -> paint.Quad {
-    if (cn + 1) * paint.QUAD > len(C) { c_over = true; cn--; }
-    let z: *long = ptr_from(mem.addr(C) + cn * paint.QUAD);
-    for i in 0..paint.QUAD / 8 { *z = 0; z += 1; }
-    let q = command_at(cn);
-    q.kind = kind as u16;
-    cn++;
+    if (batch.n + 1) * paint.QUAD > len(batch.data) { batch.over = true; batch.n--; }
+    let q = paint.init(mem.addr(batch.data) + batch.n * paint.QUAD, kind);
+    batch.n++;
     q
 }
 
@@ -256,8 +257,8 @@ def unhand(i: long) -> void {
 /** Draw the page, then the layers over it. */
 def tree() -> void {
     lifted = -1;
-    animating = false;
-    gliding = false;
+    batch.animating = false;
+    batch.gliding = false;
     let w = (win_w + 63) >> 6;
     let h = (win_h + 63) >> 6;
     draw(0, 0, 0, w, h, 255, 0);
@@ -293,6 +294,7 @@ def draw(i: long, cx0: long, cy0: long, cx1: long, cy1: long, above: long, dy: l
     let y0 = max(y >> 6, cy0);
     let x1 = min((x + w + 63) >> 6, cx1);
     let y1 = min((y + h + 63) >> 6, cy1);
+    if b.kind == TEXTURE { b.ih = y as i32; }
     b.vx0 = x0 as i32;
     b.vy0 = y0 as i32;
     b.vx1 = x1 as i32;
@@ -354,19 +356,28 @@ def draw(i: long, cx0: long, cy0: long, cx1: long, cy1: long, above: long, dy: l
         let t = max(2 * zoom >> 6 << 6, 64);
         rect(x, y + h - t, w, t, fade(c_accent, op), 0, cx0, cy0, cx1, cy1);
     }
-    if b.image > 0 && seen {
-        let k = b.image as long - 1;
-        let q = paint.push(paint.IMAGE);
+    if b.image != 0 && seen {
+        let q = paint.push(b.image < 0 ? paint.EXTERNAL : paint.IMAGE);
         q.x = x as i32;
         q.y = y as i32;
         q.w = w as i32;
         q.h = h as i32;
-        q.u = paint.image_x(k) as u16;
-        q.v = paint.image_y(k) as u16;
-        q.uw = paint.image_w(k) as u16;
-        q.uh = paint.image_h(k) as u16;
+        let most = min(w, h) / 2;
+        if b.image < 0 {
+            q.p0 = (-b.image as long) as i32;
+            q.p1 = b.iw;
+            q.r1 = min(b.r1 as long, most) as u16;
+            q.r2 = min(b.r2 as long, most) as u16;
+            q.r3 = min(b.r3 as long, most) as u16;
+        } else {
+            let k = b.image as long - 1;
+            q.u = paint.image_x(k) as u16;
+            q.v = paint.image_y(k) as u16;
+            q.uw = paint.image_w(k) as u16;
+            q.uh = paint.image_h(k) as u16;
+        }
         q.c0 = (0xffffff | (op << 24)) as u32;
-        q.r0 = min(b.r0 as long, min(w, h) / 2) as u16;
+        q.r0 = min(b.r0 as long, most) as u16;
         clip(q, x0, y0, x1, y1);
     }
     let ink_in = clips ? 1 : 0;
@@ -376,9 +387,12 @@ def draw(i: long, cx0: long, cy0: long, cx1: long, cy1: long, above: long, dy: l
     let ky1 = ink_in == 1 ? y1 : cy1;
     if b.flags & TYPING != 0 { typing(b, s, y, op, x0, y0, x1, y1); }
     else if b.len > 0 { words(b, y, op, kx0, ky0, kx1, ky1); }
-    if b.cmds > 0 { picture(b, y, op, kx0, ky0, kx1, ky1); }
+    if b.cmds > 0 {
+        if b.flags & BACKDROP == 0 { picture(b, y, op, kx0, ky0, kx1, ky1); }
+        else if seen { picture(b, y, op, x0, y0, x1, y1); }
+    }
     if b.flags & SPIN != 0 {
-        if !still { animating = true; }
+        if !still { batch.animating = true; }
         let turn = still ? 0 : now / 13 & 0xffff;
         arc(x, y, w, max(w / 9, 96), 0, 0xfffe, fade((b.fg as long & 0xffffff) | 0x30000000, op), x0, y0, x1, y1);
         arc(x, y, w, max(w / 9, 96), turn, 0x4800, fade(b.fg as long, op), x0, y0, x1, y1);
@@ -578,15 +592,14 @@ def picture(b: Box, y: long, op: long, x0: long, y0: long, x1: long, y1: long) -
             let wide = c.uh > 0 ? text.width(at, n, f, size) : 0;
             text.draw(at, n, f, size, left - (c.uh == CENTER ? wide / 2 : wide), y + c.y as long, fade(c.c0 as long, op), false, false, x0, y0, x1, y1);
         } else {
-            let q = paint.push(c.kind as long);
-            let to: *long = ptr_from(paint.list_addr() + (paint.count() - 1) * paint.QUAD);
-            let from: *long = ptr_from(mem.addr(C) + k * paint.QUAD);
-            for j in 0..paint.QUAD / 8 { *to = *from; to += 1; from += 1; }
+            let q = paint.append(c);
             q.x = (q.x as long + x) as i32;
             q.y = (q.y as long + y) as i32;
-            q.c0 = fade(q.c0 as long, op) as u32;
-            q.c1 = fade(q.c1 as long, op) as u32;
-            q.bc = fade(q.bc as long, op) as u32;
+            if op < 255 {
+                q.c0 = fade(q.c0 as long, op) as u32;
+                q.c1 = fade(q.c1 as long, op) as u32;
+                q.bc = fade(q.bc as long, op) as u32;
+            }
             clip(q, x0, y0, x1, y1);
         }
     }

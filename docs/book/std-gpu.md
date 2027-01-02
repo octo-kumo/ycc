@@ -2,6 +2,8 @@
 
 There are three separate jobs: compile a computation, put data on a device, and submit work. Test those boundaries independently. An ordinary Y array is not a device buffer.
 
+Drawing triangles instead? The last two sections cover typed raster stages. Those use `gpu_raster` and `std.gfx`, not a `std.gpu` compute device. To customize just the material or background of a scene, use [std.shader](std-shader.md).
+
 ## Ask what is available
 
 ```y,native
@@ -448,3 +450,50 @@ match total() {
 ```
 
 The answer is 16, not 36. The seed contributes ten to the **final** total, not ten per input. Unlike the previous two operations this one returns a scalar, so there is no output buffer for the caller to free. With general floating-point values the grouping of additions can affect rounding.
+
+## Check a pair of raster stages
+
+A vertex function runs once per input vertex. It produces a clip-space `position` and values for the rasterizer to interpolate across the triangle. The fragment function uses those values to produce one RGBA color. Here the interpolated `uv` selects a texel and a uniform controls its opacity.
+
+```y,runnable
+type Pair = value { x: f32, y: f32 }
+type Four = value { x: f32, y: f32, z: f32, w: f32 }
+type Vertex = value { point: Pair, uv: Pair }
+type Link = value { position: Four, uv: Pair }
+type Paint = value { opacity: f32 }
+
+def place(v: Vertex) -> Link {
+    let clip: Four = { x: v.point.x, y: v.point.y, z: 0f, w: 1f }
+    { position: clip, uv: v.uv }
+}
+def shade(v: Link, paint: Paint, sample: (long, f32, f32) -> Four) -> Four {
+    let t = sample(0, v.uv.x, v.uv.y)
+    { x: t.x, y: t.y, z: t.z, w: t.w * paint.opacity }
+}
+
+let p = gpu_raster(place, shade)
+println(p.layout[0], " ", p.layout[1])
+println(p.vectors, " ", p.samplers)
+```
+
+```output
+2 2
+1 1
+```
+
+`gpu_raster` checks two named top-level functions in the same compilation unit and generates a `gfx.Program`. Give both explicit return types. They are not `compute` entries.
+
+[std.scene](std-scene.md) already supplies both stages. For that renderer use `new scene.Shader(gpu_surface(paint))`, `new scene.Sky(gpu_sky(background))` or `new scene.Clouds(gpu_cloud(bank))`. These builtins check one Y function and its reachable helpers and generate a fragment-stage function, not a standalone `gfx.Program`. [std.shader](std-shader.md) provides `f32` vectors, math and stage-specific queries for those hooks. The restrictions below apply to `gpu_raster` itself.
+
+On native and web targets you can inspect `p.vertex` and `p.fragment` (GLSL ES 3.00 source) and the binding counts above without a device. This does not draw anything or use WebGPU. Drawing requires a supported [std.gfx](std-gfx.md) backend.
+
+- Use nonempty [value records](05-records-and-maps.md) for attributes, stage links and uniforms. Each field is `f32` or a value vector of two to four `f32` components named `x`, `y`, `z`, `w` in order. The compiler allows up to 16 attributes, 16 link fields including `position`, and 224 uniform fields. Record size and device limits still apply.
+- The fragment input must match the vertex output by field name, order and width. `position` has four components. In the fragment it reads **window coordinates** (`gl_FragCoord`), not the original clip position. The fragment result is a four-component vector.
+- Either stage may take uniforms second. If both do, their layouts must match. Only a fragment may take a sampler, always last, with the signature above. Texture slots must be integer literals from 0 to 15, starting at 0 without gaps.
+- Use local bindings and a final expression or return. Use scalar `f32` arithmetic, comparisons, boolean logic, `?:`, field reads, value literals, `sqrtf`, `abs`, `min`, `max` and `clamp`. No captures, allocation, mutation, loops or calls to your own helpers. Pass changing data as uniforms.
+
+## Bind the reflected layout
+
+With a [graphics device](std-gfx.md), use `try device.raster(p, blend: true)` to link this pair with source-over blending. Build the indexed mesh with `try device.mesh(vertices, indices, p.layout)`. The two widths mean **four consecutive `f32` values per vertex**: x, y, u, v. Do not copy the host record's padding into the stream.
+
+For `try target.draw(pipeline, mesh, uniforms, [texture])`, supply one texture for slot zero. Each uniform field consumes a full four-float slot, even a scalar. For half opacity use `let uniforms: [f32] = [0.5, 0, 0, 0]`. Keep all resources on one device. The target cannot also be an input texture.

@@ -1,11 +1,11 @@
-// web-browser: emitted sites, project settings, Node host, and one run of
+// web-browser: emitted sites, project settings, Bun host, and one run of
 // the end-to-end browser driver. Only that last case needs a browser.
 import fs;
 import yt;
 import yc;
 
 let DIR = "";
-let NODE = "";
+let BUN = "";
 let DRIVER = "";
 let INITED = false;
 
@@ -15,8 +15,8 @@ def init() {
     DIR = yc.ROOT + "/test/web";
     DRIVER = yc.ROOT + "/src/web/test/browser.test.mjs";
     let path = yt.env("PATH", "/usr/bin:/bin");
-    NODE = yt.which(yt.env("NODE", "node"), path);
-    if (NODE == "") { NODE = "node"; };
+    BUN = yt.which(yt.env("BUN", "bun"), path);
+    if BUN == "" { BUN = "bun" }
 };
 
 def webcc() -> str { yt.env("YWEB", yc.YCC) };
@@ -24,7 +24,7 @@ def webcc() -> str { yt.env("YWEB", yc.YCC) };
 // The driver builds and tests every scenario in the same session. Its exit
 // status covers all assertions, including Firefox when available.
 def browser_case() {
-    let c = yt.cmd([NODE, DRIVER]);
+    let c = yt.cmd([BUN, DRIVER]);
     c.cwd = yc.ROOT;
     c.merge = true;
     c.timeout = 240 * yt.SCALE;
@@ -122,7 +122,7 @@ def build_case() {
         if (!fs.is_file(p + "/build/web/w150.html")) { ok = false; why = "missing the single file"; };
     };
     if (ok) {
-        // the launcher is a working Node entry: it runs the built module
+        // the launcher is a working Bun entry: it runs the built module
         let lr = yt.cmd([p + "/build/web/bin/w150"]);
         lr.cwd = p;
         lr.merge = true;
@@ -287,19 +287,19 @@ def coverage_case() {
     fs.remove_all(d);
 };
 
-// The Node host and the gui virtual display have their own node:test files.
+// The Bun host and the gui virtual display have their own bun:test files.
 // They need no browser, so they run in this suite too.
 def unit_case() {
     init();
     let bad = "";
     foreach (f in ["host.test.js", "gui.test.js"]) {
-        let c = yt.cmd([NODE, "--disable-wasm-trap-handler", "--test", yc.ROOT + "/src/web/test/" + f]);
+        let c = yt.cmd([BUN, "test", yc.ROOT + "/src/web/test/" + f]);
         c.cwd = yc.ROOT;
         c.merge = true;
         c.timeout = 120 * yt.SCALE;
         c.mem_kb = yc.PROG_MEM_KB;
         let r = yt.run(c);
-        if (r.code != 0 || !r.out.contains("# fail 0")) { bad += f + ": " + yt.clip(r.out, 200); };
+        if r.code != 0 { bad += f + ": " + yt.clip(r.out, 200) }
     };
     yt.check("host and gui unit tests", bad == "", bad);
 };

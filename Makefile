@@ -14,6 +14,8 @@ YCC_SRCS = $(wildcard src/y/*.y src/y/lsp/*.y) src/y/std/fs.y src/y/std/net.y sr
 # every packed binary. cycc and a bootstrap generation read them from disk.
 STD_SRCS  = $(wildcard src/y/std/*.y src/y/rt/*.y src/y/kernel/*.y) src/y/std/tui.unicode \
             $(wildcard src/y/std/ui/*.* src/y/std/ui/assets/* src/y/std/gpu/*.*) \
+            $(wildcard src/y/std/window/*.y src/y/std/gfx/*.y src/y/std/scene/*.* src/y/std/viewport/*.y) \
+            $(wildcard src/y/std/assets/*.y) \
             src/c/ui_macos.m src/c/ui_macos_arm64.s src/c/ui_macos.mk
 ARCH_SRCS = $(wildcard src/y/arch/*.s)
 # The JavaScript host: the pack carries each file (web_asset_names), so an edit
@@ -297,13 +299,13 @@ bench-ir: ytest $(BASE) $(NEW_DEP)
 bench-project: ytest $(NEW_DEP)
 	./ytest bench-project $(NEW) $(or $(ROUNDS),5)
 
-## web-release the browser release assets, built and checked (needs node):
+## web-release the browser release assets, built and checked (needs Bun):
 ##             WEB_OUT/ycc.wasm and WEB_OUT/ycc-web.js, named WEB_VERSION
 WEB_OUT     ?= _check/web-release
 WEB_VERSION ?= $(YCC_VERSION)
 web-release: ycc
 	./ycc run tools/web-release.y -- ./ycc "$(WEB_OUT)" "$(WEB_VERSION)" </dev/null
-	node --disable-wasm-trap-handler src/web/test/release.test.mjs "$(WEB_OUT)/ycc-web.js"
+	bun src/web/test/release.test.mjs "$(WEB_OUT)/ycc-web.js"
 .PHONY: web-release web-fuzz
 
 ## web-fuzz    compare native and wasm lowering (WEB_FUZZ_ARGS="-n 20 -j 2")
@@ -385,7 +387,7 @@ fmt: cycc ytest
 fmt-check: cycc ytest
 	./ytest fmt-check
 
-## lsp-ext / lsp-vsix / lsp-e2e   the VS Code extension (needs node), its
+## lsp-ext / lsp-vsix / lsp-e2e   the VS Code extension (needs bun), its
 ##             package, and the server driven as a process
 ## lsp-grammar / lsp-grammar-check  refresh or verify the editor vocabulary
 lsp-grammar lsp-grammar-check: ynew
@@ -393,11 +395,11 @@ lsp-grammar lsp-grammar-check: ynew
 .PHONY: lsp-grammar lsp-grammar-check compiler-docs compiler-docs-check
 
 lsp-ext: lsp-grammar
-	cd src/tools/lsp/vscode-y-lang && npm ci && npm run compile
+	cd src/tools/lsp/vscode-y-lang && bun install --frozen-lockfile && bun run compile
 VSIX_OUT ?=
 lsp-vsix: lsp-ext
 	cd src/tools/lsp/vscode-y-lang && \
-	  npx -y @vscode/vsce@4.1.1 package --no-git-tag-version --allow-missing-repository $(if $(VSIX_OUT),--out "$(abspath $(VSIX_OUT))")
+	  bunx --bun @vscode/vsce@4.1.1 package --no-dependencies --no-git-tag-version --allow-missing-repository $(if $(VSIX_OUT),--out "$(abspath $(VSIX_OUT))")
 lsp-e2e: ycc ytest
 	./ytest lsp-e2e
 
@@ -414,7 +416,7 @@ compiler-docs-check: ynew
 	    echo "compiler-docs-check: generated pages are stale; run 'make compiler-docs'"; exit 1; }
 
 ## book        build the unified Handbook + Reference web site (docs/build/site)
-## book-web    include this checkout's browser compiler and a self-contained HTML book (needs node)
+## book-web    include this checkout's browser compiler and a self-contained HTML book (needs Bun)
 ## book-check  verify Handbook examples and standard library coverage
 ## book-pdf    build docs/build/handbook.pdf from docs/book/*.md (needs tectonic)
 .PHONY: book book-web book-previews book-check book-pdf
@@ -429,7 +431,7 @@ book-previews: ycc
 
 book-web: book-previews web-release
 	$(BOOKGEN) --previews "$(BOOK_PREVIEWS)" --engine "$(WEB_OUT)/ycc-web.js" --standalone docs/build/handbook.html </dev/null
-	node tools/check-book-site.mjs "$(BOOK_PREVIEWS)"
+	bun tools/check-book-site.mjs "$(BOOK_PREVIEWS)"
 
 book-check: ycc
 	./tools/check-book.sh

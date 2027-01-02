@@ -1,6 +1,10 @@
 // Compression and decompression of byte strings for packed data.
 
 // ── the pack's LZ codec ─────────────────────────────────────────────────
+// Bound the allocation before decoding. Enforce the same limit at build
+// time: a pack that silently falls back to source only works in the checkout.
+// Keep room for units such as std.viewport with large scene/UI signatures.
+const PACK_ENTRY_LIMIT = 32 * 1024 * 1024;
 def pack_plain(raw: str) -> str {
     if (len(raw) == 0 || raw[0] >= 48) { raw } else if (raw[0] == 2) { lz_decode(raw) } else { "" }
 };
@@ -106,7 +110,7 @@ def lz_decode(s: str) -> str {
     let n = len(b);
     if (n < 5) { return ""; };
     let tot = b[1] + b[2] * 256 + b[3] * 65536 + b[4] * 16777216;
-    if (tot > 16777216) { return ""; };
+    if (tot > PACK_ENTRY_LIMIT) { return ""; };
     let out = zero_bytes(tot);
     let sp = b.ptr;
     let dp = out.ptr;
@@ -186,30 +190,12 @@ ndef y_copy_fwd(dst: *byte, src: *byte, n: long) -> long = "y_copy_fwd";
 // first. A plain pack starts with the version line's `y`, so the two cannot be
 // confused and an older reader sees a pack it does not know (and falls back).
 def pack_store(s: str) -> str {
+    if (len(s) > PACK_ENTRY_LIMIT) {
+        eprintln("error: std pack entry too large (", len(s), " bytes; limit ", PACK_ENTRY_LIMIT, ")");
+        exit(1);
+    };
     let z = lz_encode(s);
     if (len(z) + 5 < len(s)) { lz_method() + le32_str(len(s)) + z } else { s }
-};
-
-def pack_plain_frame(raw: str) -> str {
-    let ver = pack_version();
-    if (len(raw) <= len(ver) || raw[:len(ver)] != ver) { return ""; };
-    let cur: Cursor = { s: raw, p: len(ver) };
-    let n = pack_num(cur);
-    let out: [str] = [ver];
-    out = pack_put(out, n as str);
-    let i = 0;
-    let bad = false;
-    while (!bad && i < n) {
-        let nm = pack_get(cur);
-        let body = pack_get(cur);
-        let plain = pack_plain(body);
-        if (len(body) > 0 && len(plain) == 0) { bad = true; } else {
-            out = pack_put(out, nm);
-            out = pack_put(out, plain);
-        };
-        i = i + 1;
-    };
-    if (bad) { "" } else { join(out, "") }
 };
 
 // ── the pack's deflate encoders ─────────────────────────────────────────

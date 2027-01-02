@@ -34,6 +34,7 @@ def semantic_class(kind: long) -> long {
     if kind == scope.D_DEF { 1 }
     else if kind == scope.D_PARAM { 2 }
     else if kind == scope.D_TYPE { 3 }
+    else if kind == scope.D_PROPERTY { 4 }
     else if kind == scope.D_METHOD { 5 }
     else if kind == scope.D_IMPORT { 6 }
     else if kind == scope.D_TPARAM { 9 }
@@ -80,7 +81,7 @@ def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
     let last_line = 0;
     let last_ch = 0;
     let base_spans = serve.doc_spans(d);
-    let enum_decls: { long => bool } = {};
+    let member_decls: { long => long } = {};
     for decl in idx.decls {
         if decl.kind != scope.D_TYPE || decl.order <= 0 || decl.order >= len(base_spans) { continue }
         let prev_kw = feat_prev_code(base_spans, decl.order);
@@ -88,7 +89,12 @@ def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
             for ci in scope.case_names(base_spans, d.text, decl.order) {
                 let cs = base_spans[ci];
                 let cch = pos.doc_u16(src, cs.line, cs.col - 1);
-                enum_decls[scope.pos_key(cs.line - 1, cch)] = true
+                member_decls[scope.pos_key(cs.line - 1, cch)] = 8
+            }
+        } else {
+            for fi in scope.value_fields(base_spans, d.text, decl.order) {
+                let f = base_spans[fi];
+                member_decls[scope.pos_key(f.line - 1, pos.doc_u16(src, f.line, f.col - 1))] = 4
             }
         }
     }
@@ -142,8 +148,8 @@ def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
             else if prev_i >= 0 && spans[prev_i].kind == scan.K_contextual && d.text[spans[prev_i].off:spans[prev_i].end] == "test" {
                 kind = 1;
                 flags = 1
-            } else if key in enum_decls {
-                kind = 8;
+            } else if key in member_decls {
+                kind = member_decls[key]!;
                 flags = 1
             } else if decl != none {
                 kind = semantic_class(decl!.kind);
@@ -156,7 +162,7 @@ def semantic_tokens(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 if pr != none && obj_name != "" && enums.enum_cases(enums.enum_type(obj_name)).some(c => c.name == name) {
                     kind = 8
                 } else if sl > 0 && method_at(sl, s.col) != "" {
-                    kind = 5
+                    kind = parser.accessor_kind(method_at(sl, s.col)) == "" ? 5 : 4
                 } else if obj_name in idx.imports {
                     let mod_real = idx.imports[obj_name]!.name;
                     if pr != none && feat_unit_has_type(pr!, mod_real, name) { kind = 3 }

@@ -13,10 +13,11 @@ import std.math;
 import ui_mem as mem;
 
 export { Quad, QUAD, RECT, SHADOW, GLYPH, IMAGE, LINE, ARC, AREA,
-    begin, push, count, list_addr, overflow, grow, full,
+    begin, init, push, append, count, list_addr, overflow, grow, full, at, EXTERNAL,
+    Quads, create, current, activate, raster, image_generation, image_revision, image_synced,
     soft_size, soft_frame, soft_pixels, soft_forget, damage_count, damage_x0, damage_y0, damage_x1, damage_y1,
     image_addr, image_dirty, image_clean, image_y0, image_y1, image_used_y1, image_find, image_put, image_reset,
-    image_x, image_y, image_w, image_h, IMAGES };
+    image_x, image_y, image_w, image_h, image_rows, IMAGES };
 
 /** One primitive. See the constants below for what each kind reads. */
 type Quad = packed {
@@ -38,40 +39,66 @@ const LINE = 4;         // from x,y to x+w,y+h, width p0, round ends, c0
 const ARC = 5;          // ring inscribed in the square: width p0, p1 = start | sweep << 16
 // in 1/65536 turns from 12 o'clock; bw 1 = flat ends (a pie)
 const AREA = 6;         // under the slope from y+p0 (left) to y+p1 (right), c0 -> c1 down
+const EXTERNAL = 7;     // p0 = texture slot or raw GL name, flip Y when p1 != 0
 
 // ---------------------------------------------------------------- the list ----
 
-let LIST: [byte] = [];
-LIST = mem.zeros(4096 * QUAD);
-let cap = 4096;
-let n = 0;
-let over = false;
+type Quads = { data: [byte], cap: long, n: long, over: bool, external: bool };
+def create(cap: long) -> Quads { { data: mem.zeros(cap * QUAD), cap, n: 0, over: false, external: false } }
 
-def begin() -> void { n = 0; over = false; }
-def count() -> long { n }
-def list_addr() -> long { ptr_addr(&LIST[0]) }
+let quads = create(4096);
+def current() -> Quads { quads }
+def activate(q: Quads) -> void { quads = q; }
+
+def begin() -> void { quads.n = 0; quads.over = false; quads.external = false; }
+def count() -> long { quads.n }
+def list_addr() -> long { ptr_addr(&quads.data[0]) }
 /** True when quads were dropped for lack of room: grow, then build again. */
-def overflow() -> bool { over }
-def full() -> bool { n >= cap }
+def overflow() -> bool { quads.over }
+def full() -> bool { quads.n >= quads.cap }
 
 /** Double the room. Only between frames: quads move. */
 def grow() -> void {
-    mem.room(LIST, len(LIST) * 2);
-    cap = len(LIST) / QUAD;
-    over = false;
+    mem.room(quads.data, len(quads.data) * 2);
+    quads.cap = len(quads.data) / QUAD;
+    quads.over = false;
 }
 
-def at(i: long) -> Quad { let q: *Quad = ptr_from(ptr_addr(&LIST[0]) + i * QUAD); q }
+def at(i: long) -> Quad { let q: *Quad = ptr_from(ptr_addr(&quads.data[0]) + i * QUAD); q }
 
-/** Room for one more quad, zeroed. When the list is full it is a spare one. */
-def push(kind: long) -> Quad {
-    if n >= cap { over = true; n = cap - 1; }
-    let a = ptr_addr(&LIST[0]) + n * QUAD;
-    let z: *long = ptr_from(a);
-    for i in 0..8 { *z = 0; z += 1; }
-    n++;
-    let q: *Quad = ptr_from(a);
+// A canvas command and a paint entry are both one 64-byte Quad. Use
+// fixed offsets for these hot stores instead of walking a pointer per word.
+type QuadWords = packed { a: long, b: long, c: long, d: long, e: long, f: long, g: long, h: long };
+
+def init(addr: long, kind: long) -> Quad {
+    let z: *QuadWords = ptr_from(addr);
+    z.a = 0; z.b = 0; z.c = 0; z.d = 0;
+    z.e = 0; z.f = 0; z.g = 0; z.h = 0;
+    let q: *Quad = ptr_from(addr);
     q.kind = kind as u16;
+    q
+}
+
+// When the list is full reuse its last entry until the growth pass.
+def next_addr(kind: long) -> long {
+    if kind == EXTERNAL { quads.external = true; }
+    if quads.n >= quads.cap { quads.over = true; quads.n = quads.cap - 1; }
+    let a = ptr_addr(&quads.data[0]) + quads.n * QUAD;
+    quads.n++;
+    a
+}
+
+/** Room for one more quad, zeroed. */
+def push(kind: long) -> Quad { init(next_addr(kind), kind) }
+
+/** Replay a recorded command without first clearing the destination. */
+def append(c: Quad) -> Quad {
+    let a = next_addr(c.kind as long);
+    let dst: *QuadWords = ptr_from(a);
+    let src: *QuadWords = ptr_from(ptr_addr(c));
+    dst.a = src.a; dst.b = src.b; dst.c = src.c; dst.d = src.d;
+    dst.e = src.e; dst.f = src.f; dst.g = src.g; dst.h = src.h;
+    let q: *Quad = ptr_from(a);
     q
 }
 
@@ -92,13 +119,21 @@ let ih = 0;
 let iy0 = IMAGES;
 let iy1 = 0;
 let ifull = false;
+let generation = 0;
+let revision = 0;
+let synced = 0;
+
+def image_generation() -> long { generation }
+def image_revision() -> long { revision }
+def image_synced() -> long { synced }
 
 def image_addr() -> long { len(IMG) == 0 ? 0 : mem.addr(IMG) }
+def image_rows(first: long, end: long) -> [byte] { IMG[first * IMAGES * 4:end * IMAGES * 4] }
 def image_used_y1() -> long { iy + ih }
 def image_dirty() -> bool { iy0 < iy1 }
 def image_y0() -> long { iy0 }
 def image_y1() -> long { iy1 }
-def image_clean() -> void { iy0 = IMAGES; iy1 = 0; }
+def image_clean() -> void { iy0 = IMAGES; iy1 = 0; synced = revision; }
 def image_x(s: long) -> long { IW[s] & 4095 }
 def image_y(s: long) -> long { (IW[s] >> 12) & 4095 }
 def image_w(s: long) -> long { (IW[s] >> 24) & 4095 }
@@ -116,6 +151,7 @@ def image_find(key: long) -> long {
 /** Empty the image atlas when it overflowed; true when that happened. */
 def image_reset() -> bool {
     if !ifull { return false }
+    generation++;
     ifull = false;
     images = 0;
     ix = 0;
@@ -209,6 +245,7 @@ def image_put(key: long, src: long, sw: long, sh: long, w: long, h: long) -> lon
     IK[k] = key;
     IW[k] = ix | (iy << 12) | (w << 24) | (h << 36);
     images++;
+    revision++;
     ix += w;
     ih = max(ih, h);
     k
@@ -662,10 +699,10 @@ def hash_tiles(seed: long) -> void {
     cols = min((tw + TILE - 1) / TILE, 128);
     rows = min((th + TILE - 1) / TILE, 64);
     for i in 0..cols * rows { HASH[i] = seed }
-    for i in 0..n {
+    for i in 0..quads.n {
         let q = at(i);
         if extent(q) {
-            let p: *long = ptr_from(ptr_addr(&LIST[0]) + i * QUAD);
+            let p: *long = ptr_from(ptr_addr(&quads.data[0]) + i * QUAD);
             let h = 0;
             for k in 0..8 { h = (h ^ *p) * 0x100000001b3; h = h ^ (h >>> 31); p += 1; }
             for r in gy0 / TILE..min((gy1 - 1) / TILE + 1, rows) {
@@ -684,7 +721,7 @@ def draw_region(x0: long, y0: long, x1: long, y1: long, bg: long, atlas: long, s
     gx1 = x1;
     gy1 = y1;
     for y in y0..y1 { span(x0, x1, y, bg, 256) }
-    for i in 0..n {
+    for i in 0..quads.n {
         let q = at(i);
         if extent(q) {
             gx0 = max(gx0, x0);
@@ -703,6 +740,21 @@ def draw_region(x0: long, y0: long, x1: long, y1: long, bg: long, atlas: long, s
             }
         }
     }
+}
+
+// Software snapshot into a caller-owned BGRA buffer. Do not replace a window's
+// back buffer or update its damage hashes.
+def raster(dest: long, w: long, h: long, bg: long, atlas: long, stride: long) -> void {
+    let old_px = px;
+    let old_w = tw;
+    let old_h = th;
+    px = dest;
+    tw = w;
+    th = h;
+    draw_region(0, 0, w, h, bg, atlas, stride);
+    px = old_px;
+    tw = old_w;
+    th = old_h;
 }
 
 /** Draw the list. `bg` is 0xRRGGBB, `atlas` the glyph coverage, `epoch` changes

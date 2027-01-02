@@ -41,9 +41,9 @@ test code that intentionally uses wrapping. A failed canary check reports
 `stack smashing detected`. Integrity checks and checked overflow trap with
 `ud2` on x86-64 or `brk` on AArch64. These options do not sandbox a program.
 
-For Linux `--pack`, the compiler builds a matching launcher with the selected
-`nx`, `pie` and `cet` bits from an embedded launcher source. Packing an existing
-ELF preserves the inner executable as supplied. With `--ob` use `standard` or
+For `--pack`, the compiler builds a matching launcher with the selected
+`nx`, `pie` and `cet` bits (and `no-seh` on Windows) from embedded launcher
+source. With `--ob` use `standard` or
 `strict,-mdwe`. Transforms that would obscure required frame or call sequences
 are disabled. On Windows, `fork` requires fixed addresses and an unguarded
 heap. Use `standard,-pie` or start a separate program with `process.spawn`.
@@ -84,7 +84,9 @@ Whole-line `#` comments are dropped before the in-tree assembler sees them;
 
 **A built `ycc` is self-contained.** The pack stores compiled units, target
 variants and tokenized generic templates. Each entry is compressed separately
-so a compile decodes only the units it needs. A copy in an empty
+so a compile decodes only the units it needs. `--std-pack` checks the same
+32 MiB per-entry uncompressed limit as the decoder, including the exported
+types of modules such as `std.viewport`. A copy in an empty
 directory compiles `import fs`/`net`/`args`-style programs with no source
 anywhere. A lone `ycc --std=source` has nothing to compile from and says so.
 
@@ -157,7 +159,12 @@ Without a proof the linker still checks for potentially repeating allocations in
 the reachable code before it adds the collector; threads always get one.
 `--gc=always` and `--gc=stress` both force GC. Native compiler build
 recipes use `--gc=never`; its process-ending entry region owns shared pass state
-until exit, with temporary inner regions. Tool recipes still use `--gc=auto`.
+until exit. The call-region pass follows paths through the process entry even
+when the program already has a no-GC proof. Repeated helpers can therefore
+release scratch before returning to that long-lived caller. Source reads,
+canonical type strings and IR optimization use explicit inner regions: only
+the finished text or scalar buffer is copied out. `--time` counts bytes
+allocated, including released scratch, not peak RSS. Tool recipes still use `--gc=auto`.
 The legacy test corpus passes it too (`yt.cmd`, `yc.compile`); the `lifetime` suite
 tests `--gc=never` and, with `yt.raw_cmd`, the default. `--gc=stress` opts in and runs a
 cycle at *every* allocating slow path — the collector's own test (a missed root
@@ -267,14 +274,24 @@ bogus state.
 
 ## `--pack`
 
-`--pack[=METHOD]` writes a self-decompressing binary: a stub
-(`src/y/packstub.y`), the compressed program and a `YCCPACK2` trailer; the stub
-decodes the payload into a memfd and `execveat`s it, so argv, the environment,
-the descriptors, the pid and the exit status are the payload's own. FILE may be
-Y source or an existing executable (`ycc --pack ./ycc`); a payload that carries
-a std pack has it stored PLAIN first, so the codec sees the pack text. METHODS:
-`dynamic` (the default: 64 KiB blocks, lazy matching, a heap-built Huffman tree
-per block), `store`, `fixed`, `lz`. `make pack-bench` prints the sizes method by
-method, the external compressors' floor and the startup cost (the whole payload
-is decoded before every run: measured ~35 ms more per invocation on ycc). Linux
-ELF only.
+`--pack[=METHOD]` writes a self-decompressing executable. Pass a single Y
+source file or an existing Linux ELF64 (x86-64 or AArch64) or Windows PE32+
+(x86-64 console or GUI) executable. Use a different output path. An existing
+image selects its own launcher. The methods are `dynamic` (the default:
+64 KiB blocks, lazy matching, a Huffman tree per block), `store`, `fixed`
+and `lz`. Both launchers use `src/y/packstub_lz.y` to decode the body and
+`YCCPACK2` trailer. The whole image is decoded on every run; `make pack-bench`
+compares sizes and startup costs on Linux.
+
+- Linux (`src/y/packstub.y`) decodes into a memfd and uses `execveat`, keeping
+  the same pid and descriptors. For an ELF compiler carrying a std pack, the
+  driver stores that pack plain before compressing the image.
+- Windows (`src/y/pe_packstub.y`) verifies a CRC-32 stored just before the
+  body, writes the exact PE to a new temporary directory, starts it with
+  `CreateProcessW`, waits, then removes the file and directory. The child
+  inherits the original command line, environment and working directory;
+  the launcher returns its exit code. The child has its own pid and executable
+  path. Programs relying on DLLs or assets next to their executable should
+  use an unpacked distribution. The temporary directory must allow execution;
+  forcibly terminating the launcher can leave it behind. The PE and the
+  encoded body are each limited to 99,999,999 bytes.

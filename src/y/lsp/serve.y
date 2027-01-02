@@ -790,8 +790,26 @@ def do_definition(st: State, id: json.Val, p: { str => json.Val }) -> str {
             // answer can name a file the client does not have open.
             let at = request_position(p);
             let member = after_dot(u.text, w.off);
-            let found = resolve_name(st, d, w.name, member, at.line, w.ch,
-                member_object_name(d.text, doc_spans(d), w.off));
+            let spans = doc_spans(d);
+            let found: Where? = none;
+            if member {
+                let obj = types.unfold(type_of_object(st, d, w.line, object_col(d.text, spans, w.off), w.off));
+                if types.is_value_record(obj) && types.pack_offset(obj, w.name) >= 0 {
+                    if let some(pr) = xref_of(st, d) { found = serve_value_field(d, pr, obj, w.name) }
+                }
+            } else {
+                // A field declaration is not a use of a lexical namesake.
+                let owner = layouts.field_owner_name(u.text, spans, w.off);
+                if owner != "" {
+                    if let some(pr) = xref_of(st, d) {
+                        let obj = layouts.layout_named(owner);
+                        if types.is_value_record(obj) { found = serve_value_field(d, pr, obj, w.name) }
+                    }
+                }
+            }
+            if found == none {
+                found = resolve_name(st, d, w.name, member, at.line, w.ch, member_object_name(d.text, spans, w.off))
+            }
             if (is_some(found)) {
                 let wh: Where = found !;
                 let r = json.obj();
@@ -938,41 +956,138 @@ def file_uri(path: str) -> str { path_uri(path) }
 // telling "the answer is in this file" from "it is in another".
 type Where = { path: str, line: long, ch: long, dcl: IdxDecl, cross: bool };
 
-// Resolve the exact receiver declaration selected by the checker. A std
-// unit can supply its signature even if this installation has no sources.
-def method_where(d: Doc, own: FileIdx, pr: Prepared, key: str) -> Where? {
-    let name = method_key(key);
-    let target = pr.files[key];
-    let at = pr.methods[key];
-    if (target == none) {
-        let cut = index_of(key, ".");
-        if (cut < 0) { return none; };
-        let file = std_lib_path(key[:cut]);
-        if (file == "") { return none; };
-        target = some(file);
-    };
-    let file = target!;
-    let cross = source_path(file) != source_path(d.path);
-    let idx = own;
-    let text = d.text;
-    if (cross) {
-        let src = source_read(file);
-        if (src == none) { return none; };
-        text = src!;
-        idx = scope.index_src(text, file);
-    };
-    let out: Where? = none;
-    foreach (dc in idx.decls) {
-        if (dc.kind != scope.D_METHOD || dc.name != name) { continue; };
-        if (at != none) {
-            if (dc.line + 1 != at! / 65536 || pos.from_lsp(text, dc.line, dc.ch) != at! % 65536) { continue; };
-        };
-        if (out != none) { return none; };
-        // A dot call has already supplied the receiver.
-        let bound = { ...dc, detail: scope.header_text(cross ? scan.scan(text) : doc_spans(d), text, dc.order) };
-        out = some({ path: file, line: dc.line, ch: dc.ch, dcl: bound, cross: cross });
-    };
+def serve_type_name(t: Type) -> str {
+    let name = types.type_identity(t);
+    if name.starts_with("~") { name = name[1:] }
+    if name.starts_with("!") { name = name[1:] }
+    name
+}
+
+def serve_property_detail(p: ComputedProperty) -> str {
+    let name = serve_type_name(p.typ);
+    let access = p.getter == "" ? "set" : p.setter == "" ? "get" : "get, set";
+    (name == "" || name.contains("$") ? tstr(p.typ) : name) + "  [" + access + "]"
+}
+
+// A linked unit can be split across sibling files. Use the pack's list,
+// not a directory walk, and resolve it beside the installed entry point.
+def serve_unit_paths(pr: Prepared, modname: str) -> [str] {
+    let out: [str] = [];
+    let entry = std_lib_path(modname);
+    if entry == "" { return out }
+    out += source_path(entry);
+    for u in pr.units {
+        if u.name != modname { continue }
+        for i in 1..len(u.files) {
+            let part = u.files[i];
+            if dir_of_path(part) == dir_of_path(u.files[0]) {
+                out += source_path(dir_of_path(entry) + "/" + basename_of(part))
+            }
+        }
+    }
     out
+}
+
+// Exact declaration coordinates survive a splice. Linked std methods
+// instead carry the receiver type and parameter names of the chosen
+// overload. Don't jump if those still leave multiple candidates.
+def method_where(d: Doc, own: FileIdx, pr: Prepared, method: str, member: bool = true) -> Where? {
+    let key = xref.strip_uniq(method);
+    let name = method_key(key);
+    let access = parser.accessor_kind(key);
+    let at = pr.methods[key];
+    let files: [str] = [];
+    let receiver = "";
+    let params: [str] = [];
+    if let some(file) = pr.files[key] { files += file }
+    else {
+        let cut = index_of(key, ".");
+        if cut < 0 { return none }
+        let modname = key[:cut];
+        files = serve_unit_paths(pr, modname);
+        let ft = types.bind_type(method);
+        if ft.k == K.tfunc && len((ft as TFunc).args) > 0 {
+            let id = serve_type_name((ft as TFunc).args[0]);
+            receiver = id[last_index_of(id, ".") + 1:]
+        }
+        for u in pr.units {
+            if u.name != modname { continue }
+            for sig in u.dfl {
+                if sig.name == key[cut + 1:] { params = sig.params; break }
+            }
+        }
+    }
+    let out: Where? = none;
+    for file in files {
+        let cross = source_path(file) != source_path(d.path);
+        let text = cross ? source_read(file) ?? "" : d.text;
+        if cross && (!text.contains(name) || (receiver != "" && !text.contains(receiver))) { continue }
+        let spans = cross ? scan.scan(text) : doc_spans(d);
+        let idx = cross ? scope.index_spans(text, file, spans) : own;
+        for i in 0..len(idx.decls) {
+            let dc = idx.decls[i];
+            if dc.name != name || (dc.kind != scope.D_METHOD && dc.kind != scope.D_PROPERTY) { continue }
+            if scope.scope_accessor(spans, text, dc.order) != access { continue }
+            if at != none {
+                if dc.line + 1 != at! / 65536 || spans[dc.order].col != at! % 65536 { continue }
+            } else {
+                let rp = scope.scope_prev_code(spans, dc.order);
+                if access != "" { rp = scope.scope_prev_code(spans, rp) }
+                let ty = scope.scope_prev_code(spans, rp);
+                if receiver != "" && (ty < 0 || scope.scan_word(text, spans[ty]) != receiver) { continue }
+                // Receiver declarations enter the index immediately before
+                // their parameters (receiver first).
+                let matches = true;
+                for j in 0..len(params) {
+                    let next = i + 1 + j;
+                    if next >= len(idx.decls) || idx.decls[next].kind != scope.D_PARAM || idx.decls[next].name != params[j] {
+                        matches = false;
+                        break
+                    }
+                }
+                if !matches { continue }
+            }
+            if out != none { return none }
+            let bound = member ? { ...dc, detail: scope.header_text(spans, text, dc.order) } : dc;
+            out = some({ path: file, line: dc.line, ch: dc.ch, dcl: bound, cross })
+        }
+    }
+    out
+}
+
+// A value field has no standalone binding. Its type's declaration line
+// identifies the file, even in a flattened import with a local alias.
+def serve_value_field(d: Doc, pr: Prepared, receiver: Type, name: str) -> Where? {
+    let ident = types.identity_of(receiver);
+    let owner = xref.strip_uniq(serve_type_name(receiver));
+    let cut = last_index_of(owner, ".");
+    let files: [str] = [];
+    let line = -1;
+    if ident.line > 0 {
+        let loc = origin_position(pr.origin, ident.line);
+        files += loc.file;
+        line = loc.line - 1
+    } else if cut >= 0 { files = serve_unit_paths(pr, owner[:cut]) }
+    let local = owner[cut + 1:];
+    for file in files {
+        let cross = source_path(file) != source_path(d.path);
+        let text = cross ? source_read(file) ?? "" : d.text;
+        if cross && !text.contains(local) { continue }
+        let spans = cross ? scan.scan(text) : doc_spans(d);
+        let idx = cross ? scope.index_spans(text, file, spans) : doc_scope(d);
+        for dc in idx.decls {
+            if dc.kind != scope.D_TYPE || dc.name != local || (line >= 0 && dc.line != line) { continue }
+            for j in scope.value_fields(spans, text, dc.order) {
+                let field = spans[j];
+                if scope.scan_word(text, field) != name { continue }
+                let at = pos.to_lsp(text, field.line, field.col);
+                let decl = { ...dc, name, kind: scope.D_PROPERTY, line: at.line, ch: at.character,
+                    end_line: at.line, end_ch: at.character + len(name), order: j, doc: "" };
+                return some({ path: file, line: at.line, ch: at.character, dcl: decl, cross })
+            }
+        }
+    }
+    none
 }
 
 // `mod_of` is the name of the object when the cursor is on a member -- `bn` in
@@ -989,17 +1104,17 @@ def resolve_name(st: State, d: Doc, name: str, member: bool, line: long, ch: lon
     // one place go-to-definition must not go wrong. (That import binding is named
     // after the module, so it collides with every member lookup.)
     let own = doc_scope(d);
-    if (member) {
+    let here: IdxDecl? = none;
+    if (!member) { here = nav.find_decl(own, name, line, ch); };
+    if (member || (here != none && here!.kind == scope.D_METHOD)) {
         let indexed = xref_of(st, d);
         if (indexed != none) {
             let pr = indexed!;
             let sl = xref.indexed_line(pr.mine, line + 1);
             let method = method_at(sl, pos.from_lsp(d.text, line, ch));
-            if (method != "") { return method_where(d, own, pr, xref.strip_uniq(method)); };
+            if (method != "") { return method_where(d, own, pr, method, member); };
         };
     };
-    let here: IdxDecl? = none;
-    if (!member) { here = nav.find_decl(own, name, line, ch); };
     let selected = here != none && here!.kind == scope.D_SELECTED;
     if (selected || member) {
         let local = if (selected) { name } else { mod_of };
@@ -1220,10 +1335,12 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
                     if sp0.kind == scan.K_contextual && off0 >= sp0.off && off0 <= sp0.end {
                         let kw0 = d0.text[sp0.off:sp0.end];
                         let info0 = builtinhelp.builtin_help(kw0);
-                        if info0.signature != "" {
+                        let help = kw0 == "value" || kw0 == "get" || kw0 == "set" ? builtinhelp.keyword_doc(kw0) : info0.doc;
+                        if info0.signature != "" || help != "" {
                             let p0 = pos.to_lsp(d0.text, sp0.line, sp0.col);
                             let hw: Hit = { name: kw0, off: sp0.off, end: sp0.end, line: p0.line, ch: p0.character };
-                            return hover_msg(id, hw, "```y\n" + info0.signature + "\n```" + (info0.doc == "" ? "" : "\n\n" + info0.doc))
+                            let sig = info0.signature == "" ? kw0 : info0.signature;
+                            return hover_msg(id, hw, "```y\n" + sig + "\n```" + (help == "" ? "" : "\n\n" + help))
                         }
                         break
                     }
@@ -1249,6 +1366,20 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
         if after_dot(u.text, w.off) && gd != none {
             let spans = doc_spans(gd!);
             let receiver = type_of_object(st, gd!, w.line, object_col(u.text, spans, w.off), w.off);
+            if let some(pr) = xref_of(st, gd!) {
+                let sl = xref.indexed_line(pr.mine, w.line + 1);
+                let method = method_at(sl, pos.from_lsp(u.text, w.line, w.ch));
+                if parser.accessor_kind(method) != "" {
+                    let ft = types.bind_type(method);
+                    if ft.k == K.tfunc && len((ft as TFunc).args) > 0 { receiver = (ft as TFunc).args[0] }
+                }
+                if let some(prop) = types.property_of(receiver, w.name, sl) {
+                    let target = method != "" ? method : prop.getter != "" ? prop.getter : prop.setter;
+                    let wh = method_where(gd!, doc_scope(gd!), pr, target);
+                    let prose = wh == none || wh!.dcl.doc == "" ? "" : "\n\n" + wh!.dcl.doc;
+                    return hover_msg(id, w, "```y\n" + w.name + ": " + serve_property_detail(prop) + "\n```" + prose)
+                }
+            }
             if types.pack_of(receiver).k == K.tpack {
                 let hit = object_hit(u.text, spans, w.off);
                 let addr = receiver.k == K.tmmio && hit != none ? layout_base(st, gd!, hit!) : none;
@@ -1298,11 +1429,21 @@ def do_hover(st: State, id: json.Val, p: { str => json.Val }) -> str {
             let doc = gd!;
             let t = type_at(st, doc, w.line, w.ch);
             let key = "";
-            if found != none && found!.dcl.kind == scope.D_TYPE { t = layouts.layout_named(w.name) }
-            else if found == none && t.k == K.tunk {
-                t = layouts.field_owner(u.text, doc_spans(doc), w.off);
-                key = w.name
+            if found != none && found!.dcl.kind == scope.D_PROPERTY && t.k == K.tfunc && len((t as TFunc).args) > 0 {
+                let sl = xref.indexed_line(xref_of(st, doc)!.mine, w.line + 1);
+                if let some(prop) = types.property_of((t as TFunc).args[0], w.name, sl) {
+                    return hover_msg(id, w, hover_text({ ...found!.dcl, detail: ": " + serve_property_detail(prop) }))
+                }
             }
+            if t.k == K.tunk {
+                let owner = layouts.layout_named(layouts.field_owner_name(u.text, doc_spans(doc), w.off));
+                if types.pack_of(owner).k == K.tpack {
+                    t = owner;
+                    key = w.name;
+                    found = none
+                }
+            }
+            if found != none && found!.dcl.kind == scope.D_TYPE { t = layouts.layout_named(w.name) }
             if types.pack_of(t).k == K.tpack {
                 let addr = t.k == K.tmmio ? layout_base(st, doc, w) : none;
                 let layout = layouts.layout_description(t, key, addr);
@@ -1467,7 +1608,11 @@ def do_completion(st: State, id: json.Val, p: { str => json.Val }) -> str {
                 if (indexed != none) {
                     let sl = xref.indexed_line(indexed!.mine, at.line + 1);
                     foreach (m in method_choices(obj, sl)) {
-                        if (m.name.starts_with(prefix)) { items += method_item(m.name, tstr(m.typ)); };
+                        if m.name.starts_with(prefix) {
+                            if let some(prop) = types.property_of(obj, m.name, sl) {
+                                items += field_item(m.name, serve_property_detail(prop), 10)
+                            } else { items += method_item(m.name, tstr(m.typ)) }
+                        }
                     };
                 };
             };
@@ -1657,6 +1802,14 @@ def serve_type_of_object_go(st: State, d: Doc, line: long, ocol: long, off: long
                 let pcol = object_col(d.text, sps, hit!.off);
                 let parent = self(st, d, hit!.line, pcol, hit!.off, depth + 1);
                 out = serve_field_type(parent, hit!.name);
+                if out.k == K.tnone {
+                    if let some(pr) = xref_of(st, d) {
+                        let sl = xref.indexed_line(pr.mine, hit!.line + 1);
+                        if let some(prop) = types.property_of(parent, hit!.name, sl) {
+                            if prop.getter != "" { out = prop.typ }
+                        }
+                    }
+                }
             } else {
                 out = type_at_decl(st, d, off);
             }
@@ -1894,7 +2047,11 @@ def resolve_import_path(d: Doc, target: str) -> str {
 // members are already bare (`twice`, not `helper.twice`), and stripping a prefix
 // that is not there is a no-op.
 def module_label(nm: str, modname: str) -> str {
-    if (index_of(nm, "#") >= 0) { return method_key(nm); };
+    if index_of(nm, "#") >= 0 {
+        let key = method_key(nm);
+        if parser.accessor_kind(nm) != "" || parser.operator_word(key) != "" { return "" }
+        return key
+    }
     let out = nm;
     let cut = modname + ".";
     if (modname != "" && len(nm) > len(cut) && nm[:len(cut)] == cut) { out = nm[len(cut):len(nm)]; };
@@ -2243,11 +2400,11 @@ def sort_text(label: str) -> str { label }
 // A record field as a completion item: kind 5, Field. `detail` is the field's type
 // from the checker, so the list is readable without taking an item, and it is the
 // same answer a hover on the field would give (see inferred_at).
-def field_item(name: str, detail: str) -> json.Val {
+def field_item(name: str, detail: str, kind: long = 5) -> json.Val {
     let o = json.obj();
     o["label"] = json.str(name);
     o["sortText"] = json.str(sort_text(name));
-    o["kind"] = json.num(5);
+    o["kind"] = json.num(kind);
     o["detail"] = json.str(detail);
     let te = json.obj();
     te["newText"] = json.str(name);

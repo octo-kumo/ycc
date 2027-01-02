@@ -1,0 +1,12 @@
+M false 255
+true
+$.rows expected [Item]
+$.rows[1].counts.A expected byte
+$.named.key.tree.kids[0].n expected long
+$.named.key.counts.Other expected a key "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K" or 2 more
+$.spare.active expected bool
+$.spare.flag expected Flag
+$.spare expected Item
+$.right.B expected long
+$.second[1].a expected long
+$.last[0].h expected long

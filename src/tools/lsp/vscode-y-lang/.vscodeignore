@@ -1,7 +1,10 @@
-# Keep runtime dependencies: vsce prunes devDependencies itself.
+# Runtime dependencies are bundled into out/ by `bun build`.
 # Exclude maintained sources and build configuration from the package.
 src/**
+node_modules/**
 tsconfig.json
+bun.lock
+bun.lockb
 **/*.map
 **/*.ts
 .gitignore

@@ -1334,6 +1334,14 @@ def function_cache() -> void {
     edit(file, "Pair = { b:", "Pair = { a: long, b:");
     edit(file, "value({ b:", "value({ a: 3, b:");
     compare("named type layout invalidates field reads", "9", true);
+    mk(file, "type Pair = value { a: long, b: long }\ndef pick(p: Pair) -> long { p.a }\n"
+        + "def use(p: Pair) -> long { pick(p) + p.a }\ndef stable(n: long) -> long { n + 1 }\n"
+        + "println(stable(use({ a: 4, b: 7 })))\n");
+    compare("private value passed to reader", "9", false);
+    edit(file, "{ p.a }", "{ p = { a: 6, b: 0 }; p.a }");
+    compare("reassigning parameter restores caller snapshot", "11", true);
+    edit(file, "{ p = { a: 6, b: 0 }; p.a }", "{ p.b }");
+    compare("restoring reader removes caller snapshot", "12", true);
     mk(file, "def left(n: long) -> long { if n == 0 { 1 } else { right(n - 1) } }\n"
         + "def right(n: long) -> long { if n == 0 { 2 } else { left(n - 1) } }\nprintln(left(3));\n");
     compare("mutually recursive component", "2", false);
@@ -1343,6 +1351,71 @@ def function_cache() -> void {
     yt.write(cache, saved[:len(saved) - 1] + "!");
     edit(file, "left(3)", "left(4)");
     compare("invalid function checksum", "1", false)
+    // A large expanded tree skips the per-function index, not image reuse.
+    mk(file, "let xs = [" + "1,".repeat(131072) + "1]; println(len(xs));\n");
+    let large = yb(cc, app, ["--build-plan"]);
+    let again = yb(cc, app, ["--build-plan"]);
+    yt.check("large unit keeps the image cache", large.code == 0 && again.code == 0 &&
+        large.out.contains("functions skipped (large unit)") && again.out.contains("image hit"),
+        large.out + again.out);
+    if large.code == 0 { runs("large unit output", "131073", bin, []) }
+}
+
+// A large imported record is encoded once per occurrence, even in the
+// signatures of methods using the same receiver. Move a field in a nested
+// declaration without touching the entry source or its field count.
+def imported_shapes() -> void {
+    let cc = ycc_bin();
+    let app = D + "/app";
+    let file = D + "/dep/lib.y";
+    let bin = app + "/build/app";
+    mk(D + "/dep/y.toml", "[package]\nname = \"dep\"\nlib = \"lib.y\"\n");
+    let columns = "";
+    let values = "";
+    for i in 0..96 {
+        columns += "column" + i as str + ": long, ";
+        values += "column" + i as str + ": " + i as str + ", "
+    }
+    mk(file, "type Row = { " + columns + "a: long, b: long };\n"
+        + "type Link = { row: Row, next: Link? };\ntype Report = { first: Link, last: Row };\n"
+        + "def report() -> Report { let row: Row = { " + values + "a: 3, b: 11 }; "
+        + "return { first: { row, next: none }, last: row } }\n");
+    mk(app + "/y.toml", "[package]\nname = \"app\"\n[bin]\napp = \"main.y\"\n[dependencies]\ndep = { path = \"../dep\" }\n");
+    mk(app + "/main.y", "import dep;\ndef sum(r: dep.Report) -> long { r.first.row.a + r.last.a }\n"
+        + "def other(n: long) -> long { n + 2 }\nprintln(other(sum(dep.report())));\n");
+    let cold = yb(cc, app, ["--build-plan"]);
+    yt.check("large recursive signature", cold.code == 0, cold.out);
+    if cold.code != 0 { return }
+    runs("original nested fields", "8", bin, []);
+    edit(file, "a: long, b: long", "b: long, a: long");
+    let changed = yb(cc, app, ["--build-plan"]);
+    let bytes = yt.bytes_of(bin);
+    let clean = yb(cc, app, ["--no-cache"]);
+    yt.check("imported layout invalidates the right function", changed.code == 0 && clean.code == 0 &&
+        changed.out.contains("app functions ir 1/2") && bytes == yt.bytes_of(bin), changed.out + clean.out);
+    if changed.code == 0 && clean.code == 0 { runs("new nested fields", "8", bin, []) }
+
+    // An unchanged signature can still require new call-site copies.
+    // The private method must not shift the summary for either export.
+    mk(file, "export { Pair, pick, write };\ntype Pair = value { a: long, b: long }\n"
+        + "def internal(p: Pair) -> long { p.a }\ndef write(p: Pair) -> long { p.a++; p.a }\n"
+        + "def pick(p: Pair) -> long { p.b }\n");
+    mk(app + "/main.y", "import dep;\ndef use(p: dep.Pair) -> long { dep.write(p) + dep.pick(p) + p.a }\n"
+        + "def stable(x: long) -> long { x + 1 }\nprintln(stable(use({ a: 4, b: 7 })))\n");
+    def verify(label: str, want: str) -> void {
+        let check = in_dir(cc, app, ["check"]);
+        let inc = yb(cc, app, ["--build-plan"]);
+        let got = yt.bytes_of(bin);
+        let full = yb(cc, app, ["--no-cache"]);
+        yt.check(label, check.code == 0 && inc.code == 0 && full.code == 0 &&
+            got == yt.bytes_of(bin), check.out + inc.out + full.out);
+        if inc.code == 0 && full.code == 0 { runs(label + " output", want, bin, []) }
+    }
+    verify("borrow from imported reader", "17");
+    edit(file, "{ p.b }", "{ p.a = 10; p.a }");
+    verify("imported write restores snapshot", "20");
+    edit(file, "{ p.a = 10; p.a }", "{ p.a }");
+    verify("restored imported reader", "14");
 }
 
 def project_workflow() -> void {
@@ -1422,6 +1495,7 @@ def cases() -> [yt.Case] {
     let s = "pkg";
     [yt.case_of(s, "standalone cache", in_work(standalone_cache)), yt.case_of(s, "image cache", in_work(image_cache)),
      yt.case_of(s, "function cache", in_work(function_cache)),
+     yt.case_of(s, "imported shapes", in_work(imported_shapes)),
      yt.case_of(s, "project workflow", in_work(project_workflow)),
      yt.case_of(s, "platform sets", in_work(platform_sets)),
      yt.case_of(s, "std cache", in_work(std_cache)), yt.case_of(s, "diamond", in_work(diamond)), yt.case_of(s, "recursive", in_work(recursive)),

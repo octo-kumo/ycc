@@ -1289,7 +1289,11 @@ def wl_push(ctx: WCtx, it: WItem) -> void {
 };
 
 def wl_pop(ctx: WCtx, it: WItem) -> void {
-    let a = it.ops[0];
+    let leave = it.mn == "leave";
+    if leave {
+        wb_local_get(L_R0 + 5);
+        wb_local_set(L_R0 + 4);
+    }
     wl_chk_local(ctx, L_R0 + 4);
     wb_local_get(L_R0 + 4);
     wb_op("i32.wrap_i64");
@@ -1299,7 +1303,7 @@ def wl_pop(ctx: WCtx, it: WItem) -> void {
     wb_const_i64(8);
     wb_op("i64.add");
     wb_local_set(L_R0 + 4);
-    wl_put_reg(a, 64);
+    if leave { wb_local_set(L_R0 + 5); } else { wl_put_reg(it.ops[0], 64); }
 };
 
 def wl_lea(ctx: WCtx, it: WItem) -> void {
@@ -2032,7 +2036,7 @@ def wl_item(ctx: WCtx, ch: WChunk, items: [WItem], it: WItem) -> void {
     let jc = wl_jcc_cc(mn);
     let sc = wl_setcc_cc(mn);
     if (mn == "push") { wl_push(ctx, it); }
-    else if (mn == "pop") { wl_pop(ctx, it); }
+    else if (mn == "pop" || mn == "leave") { wl_pop(ctx, it); }
     else if (mn == "call") {
         if (it.ops[0].k == K.lbl) {
             wl_call_direct(ctx, it);

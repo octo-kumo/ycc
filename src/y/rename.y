@@ -39,7 +39,7 @@ let rn_aliases: [RnAlias] = [];
 def rn_set_unit(name: str) -> void { rn_unit = name; };
 
 let rn_ext: [Sym] = [];
-let rn_json: JsonSites = { value: { k: K.tnone }, sites: [], shapes: [] };
+let rn_json: JsonSites = { value: { k: K.tnone }, sites: {}, shapes: [], direct: false };
 let rn_json_used = false;
 
 def rn_types_seed_set(xs: [Field], ext: [Sym]) {
@@ -49,7 +49,7 @@ def rn_types_seed_set(xs: [Field], ext: [Sym]) {
 
 def rn_json_site(n: Node) -> long {
     if (len(rn_json.shapes) == 0) { return -1; };
-    if n.eid > 0 && n.eid < len(rn_json.sites) { rn_json.sites[n.eid] } else { -1 }
+    rn_json.sites[n.eid] ?? -1
 };
 
 def rn_types_out_get() -> [Field] {
@@ -690,6 +690,7 @@ def rn_reaches_any(st: RnSt, id: long) -> bool {
 // -1 for none). In a module's code (rn_mod) a bare name is the module's
 // own alias first.
 def rn_alias_index(st: RnSt, name: str) -> long {
+    if name.starts_with("#std#") { return rn_alias_index_go(st, name[5:]) }
     if (name.starts_with("#json.") || name == "#reflect.Type") { return rn_alias_index_go(st, name[1:]); };
     if (import_advanced && rn_line > 0) {
         let mapped = import_binding(rn_line, name);
@@ -706,6 +707,7 @@ def rn_alias_index(st: RnSt, name: str) -> long {
 // Alias definitions have already had their imports resolved at their
 // declaration site. Never re-interpret those names in the caller's scope.
 def rn_canonical_index(st: RnSt, name: str) -> long {
+    if name.starts_with("#std#") { return rn_alias_index_go(st, name[5:]) }
     if (rn_mod != "") {
         let own = rn_alias_index_go(st, rn_mod + "." + name);
         if (own >= 0) { return own; };
@@ -882,7 +884,7 @@ def rn_typedef_err(s: TypeDef, st: RnSt) -> Node {
 // ── unknown type names ───────────────────────────────────────────────────
 
 def rn_unknown_err(name: str, line: long, col: long) -> Node {
-    if (name.starts_with("equivalent union members") || name.starts_with("module does not export") || name.starts_with("void record field")) {
+    if (name.starts_with("equivalent union members") || name.starts_with("module does not export") || name.starts_with("void record field") || name.starts_with("invalid value record:")) {
         return { eid: 0, k: K.err, msg: name, line: line, col: col };
     };
     { eid: 0, k: K.err, msg: "unknown type '" + name + "'", line: line, col: col }
@@ -924,7 +926,12 @@ def rn_unknown_type(st: RnSt, t: Type) -> str {
     if (type_any_child(t, (child: Type) => {
         unknown = rn_unknown_type(st, child);
         unknown != ""
-    })) { unknown } else { "" }
+    })) { return unknown }
+    if types.is_value_record(t) {
+        let bad = types.pack_bad(rn_type(st, t));
+        if bad != "" { return "invalid value record: " + bad }
+    }
+    ""
 };
 
 // "" when `name` is an alias in scope, else the name itself.
@@ -1379,6 +1386,7 @@ def rn_qualified(st: RnSt, obj: Node, key: str, read: bool = true) -> str {
         let id = obj as Leaf;
         let m: str = id.v;
         if (m == "#json") { return "json." + key; };
+        if m.starts_with("#std#") { return m[5:] + "." + key }
         if (import_advanced) {
             let target = import_binding(id.line, m + "." + key);
             if (target != "" && (read || !(m in rn_flat_imports))) {
@@ -1600,6 +1608,11 @@ def rn_import_errors(stmts: [Node]) -> [Node] {
 // signature tables, then walks the whole tree with one scope stack.
 // Method binding also needs the signatures during type checking.
 def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> Block {
+    let empty: Node = ast;
+    rename_indexed(ast, dfl, ofile, fmods, imports, packages, none, _i => empty)
+}
+
+def rename_indexed(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str], probe: JsonSites?, load: (long) -> Node, index?: BodyIndex) -> Block {
     let seeds = rn_types_seed;
     rn_json_used = false;
     let errors = rn_import_errors(ast.stmts);
@@ -1611,20 +1624,23 @@ def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], import
         return {...ast, stmts: errors};
     };
     let limit = 0;
-    if "json" in packages {
+    if probe == none && "json" in packages {
         let raw = facts.assign_eids(ast);
         ast = raw.ast; limit = raw.max_eid
     }
-    let result = rn_program_pass(ast, dfl, ofile, fmods, imports, packages);
+    let result = rn_program_pass(ast, dfl, ofile, fmods, imports, packages, load, index);
     if (rn_json_used && "json" in packages) {
         foreach (seed in seeds) {
             if (seed.name == "json.Val") {
+                // A layered build can discover sites during the real check.
+                // Only programs requiring codec lowering need a replay.
+                if let some(p) = probe { p.value = seed.typ; break }
                 rn_json = types.json_infer(result, rn_ext, seed.typ, limit);
                 if (len(rn_json.shapes) > 0) {
                     rn_types_seed = seeds;
-                    result = rn_program_pass(ast, dfl, ofile, fmods, imports, packages);
+                    result = rn_program_pass(ast, dfl, ofile, fmods, imports, packages, load, none);
                 };
-                rn_json = { value: { k: K.tnone }, sites: [], shapes: [] };
+                rn_json = { value: { k: K.tnone }, sites: {}, shapes: [], direct: false };
                 break;
             };
         };
@@ -1634,7 +1650,7 @@ def rename_program_x(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], import
     result
 };
 
-def rn_program_pass(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> Block {
+def rn_program_pass(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str], load: (long) -> Node, index: BodyIndex?) -> Block {
     if rn_want_defs { rn_sites = []; rn_labels = []; rn_param_ids = {}; rn_enclosing = ""; }
     let noids: [long] = [];
     let nonodes: [TRef] = [];
@@ -1658,7 +1674,8 @@ def rn_program_pass(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports
     rn_mod = "";
     let nomt: [str] = [];
     rn_mod_types = nomt;
-    inf.infer_program(rename_program_go(ast.stmts, ast.line, ast.col, dfl))
+    let tree = rename_program_go(ast.stmts, ast.line, ast.col, dfl, load, index);
+    if let some(b) = index { inf.infer_program(tree, b.cu) } else { inf.infer_program(tree) }
 };
 
 def rn_source_file(line: long) -> long {
@@ -1702,7 +1719,7 @@ def rn_qualify(s: Node) -> Node {
 // separate from the individual bindings used by dot calls and self.
 def rn_method_alias(st: RnSt, target: str) -> RnSt {
     let key = parser.method_key(target);
-    if key == "" || parser.ctor_key(target) != "" || parser.operator_word(key) != "" { return st }
+    if key == "" || parser.ctor_key(target) != "" || parser.operator_word(key) != "" || parser.accessor_kind(target) != "" { return st }
     let name = target[:index_of(target, "#method#")] + key;
     let prev = rn_lookup_to(st, name, 1, true);
     if prev == "" {
@@ -1727,7 +1744,7 @@ def rn_method_alias(st: RnSt, target: str) -> RnSt {
 
 // The unit's top level: rn_block, with a module's names qualified and
 // each statement renamed in its own module's scope (rn_mod).
-def rn_top(stmts: [Node], st: RnSt) -> RnStmts {
+def rn_top(stmts: [Node], st: RnSt, load: (long) -> Node, index: BodyIndex?) -> RnStmts {
     let q: [Node] = [];
     if (len(rn_mods) > 0) {
         foreach (s in stmts) { q += rn_qualify(s); };
@@ -1760,9 +1777,22 @@ def rn_top(stmts: [Node], st: RnSt) -> RnStmts {
         if (len(rn_mods) > 0) { rn_mod = rn_stmt_mod(s); }
         rn_line = s.line;
         rn_template = len(rn_clash) > 0 && s.k == K.decl && (s as Decl).name.contains("$std");
+        // All signatures and defaults are bound. Materialize just this
+        // declaration; never attach the stripped body to the index.
+        if s.k == K.decl {
+            let d = s as Decl;
+            if d.kind == "def" && d.v.k == K.func {
+                let f = d.v as Func;
+                if f.body.eid < 0 {
+                    let loaded: Func = { ...f, body: load(-f.body.eid - 1) };
+                    let decl: Decl = { ...d, v: loaded };
+                    s = decl
+                }
+            }
+        }
         let r = rn_node(s, st);
         st = r.st;
-        out += r.node;
+        out += if let some(b) = index { facts.index_stmt(b, r.node) } else { r.node };
     };
     rn_mod = "";
     rn_line = 0;
@@ -1771,7 +1801,7 @@ def rn_top(stmts: [Node], st: RnSt) -> RnStmts {
     { st: st, stmts: out }
 };
 
-def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block {
+def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl], load: (long) -> Node, index: BodyIndex?) -> Block {
     argbind.arg_begin(dfl, rn_want_defs);
     let st: RnSt = { scopes: [[]], n: 1, tys: [] };
     // The aliases of the units this one was compiled against first: an alias is
@@ -1790,7 +1820,7 @@ def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block
     rn_types_seed = [];
     rn_ixn = 0;
     rn_graph_errors = [];
-    let top = rn_top(stmts, st);
+    let top = rn_top(stmts, st, load, index);
 
     let mine: [Field] = [];
     let mod0 = rn_mod;
@@ -1804,9 +1834,11 @@ def rename_program_go(stmts: [Node], line: long, col: long, dfl: [Dfl]) -> Block
         mi = mi + 1;
     };
     rn_mod = mod0;
-    top.stmts += rn_graph_errors;
+    for e in rn_graph_errors {
+        top.stmts += if let some(b) = index { facts.index_stmt(b, e) } else { e }
+    }
     rn_types_out = mine;
-    { eid: 0, k: K.block, stmts: top.stmts, line: line, col: col }
+    { eid: index == none ? 0 : 1, k: K.block, stmts: top.stmts, line: line, col: col }
 };
 
 def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], imports: [str], packages: [str]) -> { ast: Block, defs: NameIx } {
@@ -1818,7 +1850,7 @@ def rename_program_x2(ast: Block, dfl: [Dfl], ofile: [long], fmods: [str], impor
     { ast: block, defs: rn_defs }
 };
 
-export { BindingSite, rn_occurrences, rename_program, rename_program_x, rename_program_x2, rn_set_unit, rn_def_site, rn_def_line,
+export { rename_indexed, BindingSite, rn_occurrences, rename_program, rename_program_x, rename_program_x2, rn_set_unit, rn_def_site, rn_def_line,
     rn_def_col, RnSt, rn_assign, rn_call, rn_dot, rn_forrange, rn_id, rn_if, rn_node, rn_typed_e,
     rn_types_out_get, rn_types_seed_set, RnRes, rn_blocknode, rn_trycatch, rn_decl, rn_dotassign, rn_foreach, rn_list,
     rn_matchend, rn_func };

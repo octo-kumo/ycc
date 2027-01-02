@@ -102,6 +102,8 @@ while ui.frame() {
 
 Each method returns an element, so all four apply to the same text. Padding is the distance **inside** its border. A parent's `gap` is between separate children. Try taking away only the padding. Then replace `bold` with `muted` and compare.
 
+Try `ui.text("Dispatches").serif()` for a heading or `ui.text("Play").rounded()` for Nunito ExtraBold. `serif()`, `rounded()`, `mono()` and `bold()` select different faces; the last one wins. They aren't cumulative font styles.
+
 ## Keep local interface state
 
 ```y,ui alt="A More button with the details collapsed."
@@ -213,6 +215,70 @@ while ui.frame() {
 ```
 
 The image is made once outside the loop. The display dimensions need not match its stored dimensions. If you change pixels in the same image, pass an updated `version` number for the new contents. For reading a picture directly from a file, `image` takes a path instead.
+
+Use `c.blit(swatch, x, y)` inside a canvas to stamp the same image at its natural logical size. Stamps share the atlas entry. As with `bitmap`, change `version` when the pixels change.
+
+Attach `.backdrop(c => { ... })` to a row, column, stack or grid to draw inside its allocated rectangle. It paints **over** the background but **under** children. The callback takes the same local canvas as `ui.canvas`, does not add a child or hit target and may run more than once during layout.
+
+## Keep a UI without a window
+
+Use `ui.surface` when another loop owns the clock and input. Each surface keeps its own layout, focus, scroll positions and `ui.state` values. Here the same description runs twice, but a click reaches only the left counter.
+
+```y,native
+import std.ui;
+
+def counter() -> void {
+    let count = ui.state(0)
+    if ui.button("Add").clicked() { count.set(count.get() + 1) }
+    ui.text(f"Total: {count.get()}")
+}
+
+let left = ui.surface(counter, 180, 140)
+let right = ui.surface(counter, 180, 140)
+assert left.update() && right.update()
+assert left.send_click("Add")
+assert left.update()
+println(left.find("Total: 1") >= 0, " ", right.find("Total: 0") >= 0)
+left.close()
+right.close()
+```
+
+```output
+true true
+```
+
+Assigning `right = left` would share the surface, not copy it. Ordinary variables captured by a callback also remain shared. Keep one-time work out of the description: layout and event processing can call it more than once per update.
+
+- Call `update(elapsed_us)` on the UI thread to advance time, process input and record a frame if needed. It never waits. `wake_in()` returns microseconds until more work, zero for work now or `-1` when idle. Call `redraw()` after changing external state.
+- Send pointer events in local logical pixels. While `captured()` is true, keep sending moves and release even outside the surface. Use `send_focus(false)` on focus loss. `resize` preserves widget state; logical dimensions are clamped to 1–8192 by 1–4096.
+- `snapshot()` paints the last completed frame to a CPU image at logical size. It omits external GPU textures and can return an empty image if there is no current frame. Update before taking a snapshot.
+
+## Draw a surface on a graphics device
+
+For a camera in the UI, or a live panel on a mesh, [std.viewport](std-viewport.md) handles drawing and input. For manual composition keep a compositor per [gfx device](std-gfx.md), update the surface, then replay its completed frame at the target's pixel size.
+
+```y,check
+import std.ui;
+import std.gfx;
+
+def compose(d: gfx.Device, image: gfx.Texture, target: gfx.Texture) -> Result<void, gfx.Error> {
+    let paint = try ui.compositor(d)
+    defer paint.close()
+    let panel = ui.surface(() => {
+        ui.column(() => {
+            ui.text("Preview").serif()
+            ui.texture(image, 320, 180, key: 1)
+        })
+    }, 320, 224)
+    defer panel.close()
+    panel.update()
+    try panel.render_into(paint, target)
+}
+```
+
+Keep the compositor and surface across frames. `render_into` uses the device's GLES or Vulkan pipeline. It does not dispatch events, present or read pixels back. All textures must be live, from the same device. Never sample `target` while drawing it. `ui.texture` borrows its input; omit the input and give the slot a size and key to reserve space for a later frame.
+
+For raw EGL/GLES interop only, `ui.gles_texture` borrows a name in the current context. Update, bind the framebuffer and check `surface.render_gles(w, h)`. It changes GL state without swapping or reading back. Release raw interop resources with `ui.release_gles()` while that context is still current. Do not mix raw names with `ui.texture` in one surface.
 
 ## Test a layout headlessly
 

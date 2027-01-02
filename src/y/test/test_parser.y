@@ -22,6 +22,28 @@ test no_parameters {
     assert len((zero.v as Func).params) == 0
 }
 
+test indexed_bodies {
+    let src = "def a(n: long) -> long { if n { return b(n - 1) }; 1 }; "
+        + "def nested() { def inner() { 2 }; inner() }; "
+        + "def b(n: long) -> long { let brace = \"}\"; a(n) };"
+    let plan = parser.body_plan()
+    let tree = parser.parse_program(lexer.tokenize(src), source: src, plan: plan)
+    assert len(plan.spans) == 2
+    assert plan.spans[0].index == 0
+    assert plan.spans[1].index == 2
+    let first = (tree.stmts[0] as Decl).v as Func
+    assert first.params == ["n"]
+    assert !len((first.body as Block).stmts)
+    let nested = (tree.stmts[1] as Decl).v as Func
+    assert len((nested.body as Block).stmts) == 2
+    let last = parser.parse_body(plan, plan.spans[1])
+    assert ((last.stmts[0] as Decl).v as Leaf).v == "}"
+    assert !plan.retry
+    let replay = parser.replay_program(plan)
+    let full = (replay.stmts[0] as Decl).v as Func
+    assert len((full.body as Block).stmts) == len(parser.parse_body(plan, plan.spans[0]).stmts)
+}
+
 test calls {
     let src = "def add(a: long, b: long) { a + b }; print(add(3, 4 * 2));"
     let tree = parser.parse_program(lexer.tokenize(src))

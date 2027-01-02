@@ -52,7 +52,7 @@ def lint_fix(st: LintSt, rule: str, line: long, col: long, a: str, b: str) -> vo
 // checked), sorted by position; ofile and fmods say which lines are a
 // module's. `ogen` says which lines a meta block generated (see lint_meta_top);
 // it is empty when the unit has no blocks.
-def lint_unit(cu: CheckedUnit, ast: Block, ast3: Block, ofile: [long], fmods: [str], wlevel: long, ogen: [bool], unused: [Diag], escapes: [EscapeNote], heap: bool) -> [Diag] {
+def lint_unit(cu: CheckedUnit, ast: Block, ast3: Block, ofile: [long], fmods: [str], wlevel: long, ogen: [bool], unused: [Diag], escapes: [EscapeNote], heap: bool, summary?: LintTy) -> [Diag] {
     lint_ofile = ofile;
     lint_fmods = fmods;
     let warns: [Diag] = [];
@@ -64,9 +64,9 @@ def lint_unit(cu: CheckedUnit, ast: Block, ast3: Block, ofile: [long], fmods: [s
     lint_drops = [];
     let st: LintSt = { warns: warns, vars: vars, tops: parser.nameix_new(256), flags: flags, rets: rets, ridx: parser.nameix_new(64), self: "", wlevel: wlevel, loops: 0, logic: 0, chain: 0, voidfn: false, tailflow: false, reads: [], rline: [], rcol: [] };
     if (wlevel >= 1) {
-        lint_rets(st, ast3.stmts)
+        for s in ast3.stmts { facts.open_stmt(cu, s); lint_rets_node(st, s) }
     };
-    lint_stmts(st, ast3.stmts, false, true);
+    lint_stmts(st, ast3.stmts, false, true, cu);
     if (len(ogen) > 0) { lint_meta_top(st, ast3.stmts, ogen) };
     lint_vars(st);
     // Level 1: a bare import nothing uses (the resolver found it: it has the
@@ -77,7 +77,12 @@ def lint_unit(cu: CheckedUnit, ast: Block, ast3: Block, ofile: [long], fmods: [s
         };
     };
     for e in escapes { lint_warn(st, lint_escape(e.text), e.line, e.col) }
-    lint_types(st, ast.stmts);
+    // A failed ownership trial can run lint twice. Only the input roots
+    // are reusable; the alias index, occurrence list and memo are per run.
+    let ty = lint_summary(ofile, fmods);
+    if let some(s) = summary { ty.roots = s.roots }
+    else { lint_tw_list(ty, ast.stmts) }
+    lint_types(st, ty);
     let wv: [bool] = [];
     for vi in 0..len(st.rets) {
         let r = st.rets[vi];
@@ -410,13 +415,14 @@ def lint_note_param(st: LintSt, name: str, typ: Type, line: long, col: long) -> 
 // last statement's value is used, and only when the list's is. The first
 // statement after one that always returns never runs (a def there still
 // does: defs hoist).
-def lint_stmts(st: LintSt, stmts: [Node], used: bool, top: bool) -> void {
+def lint_stmts(st: LintSt, stmts: [Node], used: bool, top: bool, checked?: CheckedUnit) -> void {
     let n = len(stmts);
     let dead = false;
     let told = false;
     let wt = st.tailflow;
     for i in 0..n {
         let s = stmts[i];
+        if let some(cu) = checked { facts.open_stmt(cu, s) }
         if (dead && !told && lint_code(s)) {
             lint_warn_start(st, "unreachable code", s);
             told = true;
@@ -3883,7 +3889,9 @@ def lint_word(kind: str) -> str {
 
 // ── the parse tree: types ───────────────────────────────────────────────
 
-def lint_types(st: LintSt, stmts: [Node]) -> void {
+def lint_summary(ofile: [long], fmods: [str]) -> LintTy {
+    lint_ofile = ofile;
+    lint_fmods = fmods;
     let roots: [LintRoot] = [];
     let atyps: [Type] = [];
     let amemo: [str] = [];
@@ -3891,7 +3899,10 @@ def lint_types(st: LintSt, stmts: [Node]) -> void {
     let occs: [LintOcc] = [];
     let amods: [str] = [];
     let t = { roots: roots, atyps: atyps, amods: amods, amap: parser.nameix_new(64), amemo: amemo, abusy: abusy, occs: occs, line: 0, col: 0, mod: "" };
-    lint_tw_list(t, stmts);
+    t
+}
+
+def lint_types(st: LintSt, t: LintTy) -> void {
     // The aliases: a name declared again is the last declaration's.
     foreach (r in t.roots) {
         if (r.alias != "") {
@@ -3929,46 +3940,33 @@ def lint_types(st: LintSt, stmts: [Node]) -> void {
 };
 
 def lint_tw_list(t: LintTy, nodes: [Node]) -> void {
-    nodes.foreach((e) => {
-        lint_tw(t, e);
-    });
-};
+    let visit = (node: Node) => lint_tw(t, node);
+    for node in nodes { parser.node_walk(node, visit) }
+}
 
-def lint_tw(t: LintTy, node: Node) -> void {
-    if (node.k == K.decl) {
-        let decl = node as Decl;
-        lint_tw_decl(t, decl);
-    } else if (node.k == K.func) {
-        let func = node as Func;
-        lint_tw_func(t, func);
-    } else if (node.k == K.typedef) {
-        let decl = node as TypeDef;
-        lint_root(t, decl.typ, decl.line, decl.col, decl.name);
-    } else if (node.k == K.cast || node.k == K.convert || node.k == K.convdef) {
+def lint_tw(t: LintTy, node: Node) -> bool {
+    if node.k == K.decl {
+        let d = node as Decl;
+        if d.kind != "def" { lint_root(t, d.typ, d.line, d.col, "") }
+    } else if node.k == K.func {
+        let f = node as Func;
+        for p in f.ptypes { lint_root(t, p, f.line, f.col, "") }
+        lint_root(t, f.ret, f.line, f.col, "");
+        // Defaults aren't part of this walk.
+        parser.node_walk(f.body, child => lint_tw(t, child));
+        return false
+    } else if node.k == K.typedef {
+        let d = node as TypeDef;
+        lint_root(t, d.typ, d.line, d.col, d.name);
+    } else if node.k == K.cast || node.k == K.convert || node.k == K.convdef {
+        // Conversion types follow their operands in diagnostic order.
         let conv = node as Narrow;
-        lint_tw(t, conv.e);
+        parser.node_walk(conv.e, child => lint_tw(t, child));
         lint_root(t, conv.typ, conv.line, conv.col, "");
-    } else {
-        node_each_child(node, (child: Node) => lint_tw(t, child));
-    };
-};
-
-def lint_tw_decl(t: LintTy, node: Decl) -> void {
-    if (node.kind != "def") {
-        lint_root(t, node.typ, node.line, node.col, "");
-    };
-    lint_tw(t, node.v)
-};
-
-def lint_tw_func(t: LintTy, node: Func) -> void {
-    let line: long = node.line;
-    let col: long = node.col;
-    node.ptypes.foreach((e) => {
-        lint_root(t, e, line, col, "");
-    });
-    lint_root(t, node.ret, line, col, "");
-    lint_tw(t, node.body)
-};
+        return false
+    }
+    true
+}
 
 def lint_root(t: LintTy, typ: Type, line: long, col: long, alias: str) -> void {
     if (typ.k != K.tnone) {
@@ -4309,7 +4307,7 @@ type HeapSt = { cu: CheckedUnit, fns: [HeapFn], ix: NameIx, owner: NameIx, uses:
 def lint_heap(cu: CheckedUnit, st: LintSt, stmts: [Node]) -> void {
     let fns: [HeapFn] = [{ name: "", parent: -1, line: 0, col: 0, inloop: false, reg: false, caps: false, rep: false, why: "", placed: false, val: false }];
     let hs: HeapSt = { cu, fns: fns, ix: parser.nameix_new(256), owner: parser.nameix_new(1024), uses: [], sites: [], edges: [], cur: 0, loops: 0, regions: 0, reads: [], apps: [], capd: parser.nameix_new(64) };
-    heap_list(hs, stmts);
+    for stmt in stmts { facts.open_stmt(cu, stmt); heap_walk(hs, stmt) }
     // A captured string never appends in place.
     foreach (a in hs.apps) {
         if (!a.done && parser.nameix_get(hs.capd, a.name) >= 0) {
@@ -4694,6 +4692,6 @@ def heap_call_go(hs: HeapSt, call: Call) -> void {
     };
 };
 
-export { lint_unit, heap_sccs, LintSt, lint_assign, lint_bin, lint_decl, lint_fix_ids, lint_fix_text,
+export { lint_unit, lint_summary, lint_tw_list, LintTy, heap_sccs, LintSt, lint_assign, lint_bin, lint_decl, lint_fix_ids, lint_fix_text,
     lint_fixes_get, lint_for, lint_id, lint_if, lint_incdec, lint_opassign, lint_special_node,
     lint_stmts, lint_block, lint_two };

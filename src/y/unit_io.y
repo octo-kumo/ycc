@@ -4,12 +4,14 @@ import codec from "./type_codec.y";
 import unitwire from "./unit_codec.y";
 import pkg from "./pkg.y";
 
-// tcode's and tdecode's recursive aliases (trefs) being spelled out and
-// read back, and the count behind the unit ids tdecode gives them.
-let tcode_refs: [str] = [];
-let tdec_encs: [str] = [];
+// Number reference nodes in preorder within ONE signature. A back edge
+// or a second path to an already completed node costs one index, not
+// another traversal of the graph. Distinct nodes (notably readonly views)
+// can have the same declaration ID; preserve both shapes and that ID.
+let tcode_refs: [Type] = [];
 let tdec_refs: [TRef] = [];
 let tdec_n = 0;
+let tdec_ids: {str => str} = {};
 
 type DflCode = { name: str, params: [str], vals: [str] };
 
@@ -26,7 +28,7 @@ def pack_bodies(u: Unit) -> [str] {
 // ── the std pack and package objects ──────────────────────────────────
 
 def pack_version() -> str {
-    "ycc-std-pack 16\n"
+    "ycc-std-pack 19\n"
 };
 
 def pack_put(out: [str], s: str) -> [str] {
@@ -102,7 +104,8 @@ def pack_body(u: Unit, b: long) -> str {
 // Wire layouts come from the operand schema; unused IR fields remain zero.
 def pack_ir(ir: [long]) -> str {
     let out: [str] = [];
-    let at = 0;
+    let compact = compact_ir(ir);
+    let at = compact ? 1 : 0;
     while (at < len(ir)) {
         let f = ir[at];
         out += chr(f & 255);
@@ -111,72 +114,9 @@ def pack_ir(ir: [long]) -> str {
             let v = ir[at + 1 + w];
             out = wire[w] == 'l' ? pack_lbl(out, v) : pack_word(out, v);
         };
-        at += insn.IR_W;
+        at += compact ? len(wire) + 1 : insn.IR_W;
     };
     join(out, "")
-};
-
-type IrCursor = { data: [byte], at: long };
-
-def ir_read(cur: IrCursor, label: bool) -> long {
-    let at = cur.at;
-    cur.at += label ? lbl_w(cur.data, at) : word_w(cur.data, at);
-    label ? unpack_lbl(cur.data, at) : unpack_word(cur.data, at)
-};
-
-// Decode kept bodies only; the cursor owns the byte position for both field kinds.
-def unpack_body(blob: str) -> [long] {
-    let cur: IrCursor = { data: bytes(blob), at: 0 };
-    let ir: [long] = [];
-    while (cur.at < len(cur.data)) {
-        let f = cur.data[cur.at];
-        cur.at++;
-        ir += f;
-        let wire = insn.ir_layout(f);
-        for w in 0..insn.IR_W - 1 {
-            ir += w < len(wire) ? ir_read(cur, wire[w] == 'l') : 0;
-        };
-    };
-    ir
-};
-
-// How many bytes the word at `at` takes: its tag byte says (see pack_word).
-def word_w(b: [byte], at: long) -> long {
-    let t = b[at];
-    if (t < 126) { 1 } else if (t == 255) { 9 } else { 3 }
-};
-
-def unpack_word(b: [byte], at: long) -> long {
-    let t = b[at];
-    let v = 0;
-    if (t < 126) {
-        v = t;
-    } else if (t == 255) {
-        let sh = 0;
-        for i in 0..8 {
-            v += b[at + 1 + i] * (1 << sh);
-            sh += 8;
-        };
-    } else {
-        v = b[at + 1] + b[at + 2] * 256;
-        if (t == 127) { v -= 65536; };
-    };
-    v
-};
-
-// A label field: none (tag 0) or a name -- an id of this run, interned as the
-// text path interned `call y_alloc`'s operand.
-def unpack_lbl(b: [byte], at: long) -> long {
-    if (b[at] == 0) {
-        -1
-    } else {
-        lbl_new(from_bytes(b[at + 1 + word_w(b, at + 1):at + 1 + word_w(b, at + 1) + (unpack_word(b, at + 1))]))
-    }
-};
-
-// How many bytes the label field at `at` takes.
-def lbl_w(b: [byte], at: long) -> long {
-    if (b[at] == 0) { 1 } else { 1 + word_w(b, at + 1) + unpack_word(b, at + 1) }
 };
 
 def blob_refs(blob: str) -> [str] {
@@ -215,9 +155,9 @@ def blob_ref(blob: str, b: [byte], at: long, out: [str], keep: bool) -> long {
 // types.tstr it spells every type a unit may export (none, unknown and
 // the like too) and reads back exactly (tdecode).
 def tcode(t: Type) -> str {
-    tcode_refs = [];
     let out: [str] = [];
     out = tcode_go(out, t);
+    if len(tcode_refs) { tcode_refs = []; }
     join(out, "")
 };
 
@@ -231,22 +171,15 @@ def tcode_go(out: [str], t: Type) -> [str] {
     };
     if (tcode_simple(out, t)) { out }
     else if (k == K.tref) {
-        let ref = t as TRef;
-        // a recursive alias: spelled out where it is met first, "q" and
-        // its unit id inside (tcode_refs: the trefs being spelled out)
-        let tmp: str = ref.tmp;
-        if (name_in(tcode_refs, tmp)) {
-            out += "q";
-            pack_put(out, tmp)
-        } else {
-            out += "Q";
-            out = pack_put(out, ref.name);
-            out = pack_put(out, tmp);
-            tcode_refs += tmp;
-            out = tcode_go(out, ref.to);
-            tcode_refs.remove(len(tcode_refs) - 1);
-            out
+        for i, seen in tcode_refs {
+            if seen == t { out += "q"; return pack_put(out, i as str) }
         }
+        let ref = t as TRef;
+        tcode_refs += t;
+        out += "Q";
+        out = pack_put(out, ref.name);
+        out = pack_put(out, ref.tmp);
+        tcode_go(out, ref.to)
     }
     else if (k == K.trec) {
         let rec = t as TRec;
@@ -301,35 +234,38 @@ def tcode_list(out: [str], ts: [Type]) -> [str] {
 };
 
 def tdecode(s: str) -> Type {
-    tdecode_go({ s: s, p: 0 })
+    let result = tdecode_go({ s: s, p: 0 });
+    if len(tdec_refs) { tdec_refs = []; tdec_ids = {}; }
+    result
 };
 
 def tdecode_special(cur: Cursor, c: str) -> Type {
     if (c == "A") {
+        // A later sibling can now point back outside this slice. Hash
+        // the wire only if no earlier Q could supply such a reference.
+        let closed = !len(tdec_refs);
+        let start = cur.p - 1;
         let name = pack_get(cur);
         let t = tdecode_go(cur);
-        types.note_identity(t, name, 0);
+        let digest = closed && cur.p - start >= 1024 ? input_digest(some(cur.s[start:cur.p])) : "";
+        types.note_identity(t, name, 0, digest);
         return t;
     };
     if (c == "Q") {
-        // a tref (tcode): a fresh unit id, `to` read with the "q"s inside
-        // it pointing back at it (tdec_encs/tdec_refs)
+        // Install the placeholder before reading its possibly cyclic body.
         let name = pack_get(cur);
         let enc = pack_get(cur);
-        tdec_n++;
-        let tref: TRef = { k: K.tref, name: name, tmp: "~" + tdec_n as str, to: type_node({ k: K.tnone }) };
-        tdec_encs += enc;
+        if !(enc in tdec_ids) {
+            tdec_n++;
+            tdec_ids[enc] = "~" + tdec_n as str;
+        }
+        let tref: TRef = { k: K.tref, name: name, tmp: tdec_ids[enc]!, to: type_node({ k: K.tnone }) };
         tdec_refs += tref;
         tref.to = tdecode_go(cur);
-        tdec_encs.remove(len(tdec_encs) - 1);
-        tdec_refs.remove(len(tdec_refs) - 1);
         normtype(tref)
     }
     else if (c == "q") {
-        let enc = pack_get(cur);
-        let i = len(tdec_encs) - 1;
-        while (i > 0 && tdec_encs[i] != enc) { i = i - 1; };
-        normtype(tdec_refs[i])
+        normtype(tdec_refs[pack_num(cur)])
     }
     else if (c == "K") {
         let pbk = pack_num(cur);
@@ -411,7 +347,7 @@ def pack_get_defaults(cur: Cursor) -> [DflCode] {
 
 // A polymorphic std definition is compiled in the consuming unit. Store
 // its lexical tokens, not source text or a fixed list of instantiations.
-def std_generic_names() -> [str] { ["sort", "collections", "sync", "par", "ffi", "test"] };
+def std_generic_names() -> [str] { ["sort", "collections", "sync", "par", "ffi", "test", "input"] };
 
 def std_generic_pack(name: str) -> str {
     let ts = lexer.tokenize(std_unit_src(name + ".generic"));
@@ -425,6 +361,30 @@ def std_generic_pack(name: str) -> str {
         out = pack_put(out, t.v);
     };
     join(out, "")
+};
+
+// Keep pack framing here. Resource encoders can use pack_codec.y
+// without linking the native compiler's unit reader and symbol tables.
+def pack_plain_frame(raw: str) -> str {
+    let ver = pack_version();
+    if (len(raw) <= len(ver) || raw[:len(ver)] != ver) { return ""; };
+    let cur: Cursor = { s: raw, p: len(ver) };
+    let n = pack_num(cur);
+    let out: [str] = [ver];
+    out = pack_put(out, n as str);
+    let i = 0;
+    let bad = false;
+    while (!bad && i < n) {
+        let nm = pack_get(cur);
+        let body = pack_get(cur);
+        let plain = pack_plain(body);
+        if (len(body) > 0 && len(plain) == 0) { bad = true; } else {
+            out = pack_put(out, nm);
+            out = pack_put(out, plain);
+        };
+        i = i + 1;
+    };
+    if (bad) { "" } else { join(out, "") }
 };
 
 // Entry `name` of the pack, or "" when the pack is another version's or
@@ -811,7 +771,7 @@ def std_unpack(pack: str, names: [str], shelf: UnitShelf?) -> [Unit] {
 // fields, after a version line and the key it was compiled under (ycc.y
 // build_key) -- an object of another key, or a cut-off one, is no hit.
 def obj_version() -> str {
-    "ycc-unit 10\n"
+    "ycc-unit 13\n"
 };
 
 def pack_diags(out: [str], warnings: [Diag]) -> [str] {

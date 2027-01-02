@@ -185,8 +185,15 @@ def cg_call(g: Cg, n: Call) -> str {
         if obj.k == K.id && (obj as Leaf).v in modules { name = (obj as Leaf).v + "." + callee.key }
         else if let some(method) = CG_METHODS[callee.key] {
             let seq = cg_seq(g, cg_expr(g, obj) :: args)
+            if callee.key == "remove" && len(args) == 2 { method = "cg_remove_span($0,yv_l($1),yv_l($2))" }
             return seq.finish(cg_expand(method, seq.names))
         }
+    }
+    if name == "keys" {
+        let seq = cg_seq(g, args)
+        let source = seq.names[0]
+        let key = cg_item(cg_type(g, n.args[0]), source)
+        return seq.finish(f"Yv *out=yav(0);for(ylong i=0;i<yv_len({source});++i)ya_push(out,{key});out")
     }
     if name == "syscall" {
         let seq = cg_seq(g, args)
@@ -204,6 +211,8 @@ def cg_call(g: Cg, n: Call) -> str {
     if let some(pattern) = CG_DIRECT[name] {
         let seq = cg_seq(g, args)
         if name == "fs.open" && len(args) == 1 { pattern = "cg_open($0,ys(\"r\"))" }
+        if name == "fs.open" && len(args) == 3 { pattern = "cg_open_mode($0,$1,yv_l($2))" }
+        if name == "fs.create_new" && len(args) == 2 { pattern = "cg_open_mode($0,ys(\"x\"),yv_l($1))" }
         return seq.finish(cg_expand(pattern, seq.names))
     }
     let seq = cg_seq(g, cg_expr(g, callee) :: args)

@@ -26,18 +26,11 @@ patch=$(git tag -l "v$base.*" | awk -F. 'NF == 3 && $3 ~ /^[0-9]+$/ && $3 + 0 >=
 tag=v$base.$patch
 echo "release-check: building $tag from ${RELEASE_REF:-the working tree}"
 
-# Some systems put a Bun compatibility shim before the real Node executable.
-if [[ -z ${NODE:-} ]]; then
-    while IFS= read -r candidate; do
-        if [[ $("$candidate" --version) == v22.* ]]; then NODE=$candidate; break; fi
-    done < <(type -aP node)
-fi
-if [[ -z ${NODE:-} || $("$NODE" --version) != v22.* ]]; then
-    echo 'release-check: Node.js 22 is required (set NODE to its absolute path)' >&2
+if ! command -v bun >/dev/null; then
+    echo 'release-check: Bun is required on PATH' >&2
     exit 1
 fi
-PATH="$(dirname "$NODE"):$PATH"
-export NODE PATH XDG_CACHE_HOME="$work/cache"
+export BUN="$(command -v bun)" XDG_CACHE_HOME="$work/cache"
 export CYCC="$src/cycc" YCC="$src/ycc" YREF="$src/ynew" YSELF="$src/ynew" YPORT_SELF=0 YQUIET=1
 jobs=${YJOBS:-2}
 (
@@ -57,7 +50,7 @@ jobs=${YJOBS:-2}
     cat "$work/windows.pack" >> dist/ycc.exe
     YCC="$src/dist/ycc" ./ytest lsp-e2e
     unzip -q dist/y-lang.vsix -d "$work/vsix"
-    node src/tools/lsp/test/activation-check.js "$work/vsix/extension" dist/ycc
+    bun src/tools/lsp/test/activation-check.js "$work/vsix/extension" dist/ycc
     (cd dist && sha256sum ycc ycc-aarch64 ycc.exe ycc.wasm ycc-web.js y-lang.vsix > SHA256SUMS)
     touch docs/build/site/.nojekyll
     if [[ ${RELEASE_FULL:-0} == 1 ]]; then

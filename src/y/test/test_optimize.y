@@ -3,6 +3,7 @@ import tags from "../tags.y";
 import arch from "../arch_x64.y";
 import asm from "../asm.y";
 import optpass from "../optimize.y";
+import hard from "../harden.y";
 import wir from "../ir.y";
 
 let loc = [wir.IR_LOC, 1, 42, 0, 0, 0, 0, 0];
@@ -19,7 +20,8 @@ let raw = [wir.IR_TEXT, 0, 0, 0, 0, 0, 0, 0];
 let tail = [wir.F_MOV_R_R, wir.R_RBP, 64, wir.R_RSP, 64, 0, 0, 0,
     wir.F_POP_R, wir.R_RBP, 64, 0, 0, 0, 0, 0] + ret;
 let xor = [wir.F_XOR_R_R, wir.R_RAX, 32, wir.R_RAX, 32, 0, 0, 0]
-let small = optpass.optimize(imm + ret, "size")
+let small = [wir.F_PUSH_I, 42, 0, 0, 0, 0, 0, 0,
+    wir.F_POP_R, wir.R_RAX, 64, 0, 0, 0, 0, 0] + ret
 
 test local_rewrites {
     for mode in ["size", "speed"] {
@@ -41,10 +43,7 @@ test local_rewrites {
 
 test immediates {
     assert optpass.optimize(imm + ret, "speed") == imm + ret
-    assert small[0] == wir.F_PUSH_I
-    assert small[1] == 42
-    assert small[8] == wir.F_POP_R
-    assert small[9] == wir.R_RAX
+    assert optpass.optimize(imm + ret, "size") == small
     for value in [-129, -128, 127, 128, -2147483648, 4294967295] {
         let load = [wir.F_MOV_I_R, value, wir.R_R10, 64, 0, 0, 0, 0]
         let out = optpass.optimize(load + ret, "size")
@@ -149,6 +148,203 @@ test semantic_equivalence {
                 mode + " trial " + trial as str + ": " + body as str
         }
     }
+}
+
+let xin = [wir.F_MOVQ_R_R, wir.R_RAX, 64, wir.R_XMM0, 128, 0, 0, 0]
+let yin = [wir.F_MOVQ_R_R, wir.R_RAX, 64, wir.R_XMM1, 128, 0, 0, 0]
+let xout = [wir.F_MOVQ_R_R, wir.R_XMM0, 128, wir.R_RAX, 64, 0, 0, 0]
+let extend = [wir.F_MOVL_R_R, wir.R_RAX, 32, wir.R_RAX, 32, 0, 0, 0]
+let reload = [wir.F_POP_R, wir.R_RAX, 64, 0, 0, 0, 0, 0] + xin
+let yret = [wir.F_RET_I, 32, 0, 0, 0, 0, 0, 0]
+
+def scalar_frame(f: long, disp: long, x: long) -> [long] {
+    [f, wir.R_RBP, -1, 1, disp, -1, x, 128]
+}
+
+def scalar_pair(f: long, src: long, dst: long) -> [long] {
+    [f, src, 128, dst, 128, 0, 0, 0]
+}
+
+test argument_leaf_frame {
+    let frame = [wir.F_PUSH_R, wir.R_RBP, 64, 0, 0, 0, 0, 0,
+        wir.F_MOV_R_R, wir.R_RSP, 64, wir.R_RBP, 64, 0, 0, 0]
+    let end = label + tail[:16] + yret
+    let first = [wir.F_MOV_D_R, wir.R_RBP, -1, 1, 40, -1, wir.R_RAX, 64]
+    let last = scalar_frame(wir.F_MULSD_D_R, 16, wir.R_XMM0)
+    let code = loc + frame + first + xin + loc + last + xout + end
+    let read = [wir.F_MOVSD_D_R, wir.R_RSP, -1, 1, 32, -1, wir.R_XMM0, 128]
+    let mul = [wir.F_MULSD_D_R, wir.R_RSP, -1, 1, 8, -1, wir.R_XMM0, 128]
+    let expected = loc + read + loc + mul + xout + label + yret
+    assert optpass.optimize(code, "speed") == expected
+    assert optpass.rewrite_body(code[:], optpass.policy_for("x86-64", "speed"), [], []) == expected
+    assert code == loc + frame + first + xin + loc + last + xout + end
+    let plain = frame + first + end
+    for arch in ["aarch64", "wasm"] {
+        assert optpass.optimize_with(plain, optpass.policy_for(arch, "speed")) == plain
+    }
+    assert optpass.optimize(plain, "size") == plain
+    let previous = hard.mask
+    hard.select(hard.ALL_FRAMES)
+    let guarded = optpass.optimize(plain, "speed")
+    hard.select(previous)
+    assert guarded == plain
+    for barrier in [raw, jz + imm, save + restore, [wir.F_CALL_L, 4, 0, 0, 0, 0, 0, 0],
+        [wir.F_MOV_R_R, wir.R_RSP, 64, wir.R_RCX, 64, 0, 0, 0],
+        [wir.F_MOV_I_R, 8, wir.R_RBP, 64, 0, 0, 0, 0],
+        [wir.F_MOV_R_D, wir.R_RCX, 64, wir.R_RBP, -1, 1, 16, -1],
+        [wir.F_LEA_D_R, wir.R_RBP, -1, 1, 16, -1, wir.R_RCX, 64],
+        [wir.F_MOV_M_R, wir.R_RBP, wir.R_RAX, 8, 16, -1, wir.R_RAX, 64],
+        [wir.F_MOV_D_R, wir.R_RSP, -1, 1, 16, -1, wir.R_RAX, 64]] {
+        let source = frame + first + barrier + end
+        assert optpass.optimize(source, "speed") == source, barrier as str
+    }
+    for off in [-8, 0, 8, 17, 48] {
+        let source = frame + first + scalar_frame(wir.F_MOVSD_D_R, off, 0) + end
+        assert optpass.optimize(source, "speed") == source, "not an incoming word"
+    }
+}
+
+test scalar_loads {
+    let slot = [wir.F_MOV_D_R, wir.R_RBP, -1, 1, -8, -1, wir.R_RAX, 64]
+    let indexed = [wir.F_MOV_M_R, wir.R_RAX, wir.R_RCX, 8, 24, -1, wir.R_RAX, 64]
+    let cast = scalar_pair(wir.F_CVTSD2SS_R_R, 0, 0)
+    let tail = cast + xout + extend + jz + ret
+    for mode in ["speed", "size"] {
+        for load in [slot, indexed, [wir.F_MOV_P_R, -1, -1, 1, 0, 9, wir.R_RAX, 64],
+            [wir.F_MOV_0_R, wir.R_RAX, -1, 1, 0, -1, wir.R_RAX, 64]] {
+            let expected = load[:]
+            expected[0] = load[0] == wir.F_MOV_0_R ? wir.F_MOVSD_0_R : wir.F_MOVSD_D_R
+            expected[7] = 128
+            let source = cmp + load + xin + loc + tail
+            assert optpass.optimize(source, mode) == cmp + expected + loc + tail
+            assert source == cmp + load + xin + loc + tail
+            for arch in ["aarch64", "wasm"] {
+                assert optpass.optimize_with(source, optpass.policy_for(arch, mode)) == source
+            }
+        }
+        let packed = [wir.F_MOVL_M_R, wir.R_RAX, wir.R_RCX, 4, 0, -1, wir.R_RAX, 32]
+        assert optpass.optimize(packed + xin + tail, mode) == packed + xin + tail
+        for use in [raw, label, save, partial, indexed, [wir.F_CALL_L, 4, 0, 0, 0, 0, 0, 0],
+            [wir.F_MULSD_D_R, wir.R_RBP, wir.R_RAX, 8, 0, -1, wir.R_XMM0, 128],
+            [wir.F_CVTSI2SS_R_R, wir.R_RAX, 64, wir.R_XMM1, 128, 0, 0, 0]] {
+            let body = slot + xin + cast + use + xout + ret
+            assert optpass.optimize(body, mode) == body, "rax live or unknown"
+        }
+    }
+}
+
+test scalar_operands {
+    let left = [wir.F_PUSH_M, wir.R_RBP, -1, 1, 24, -1, 0, 0]
+    let right = [wir.F_MOV_D_R, wir.R_RBP, -1, 1, 16, -1, wir.R_RAX, 64]
+    let pair = left + right + yin + reload
+    let x = scalar_frame(wir.F_MOVSD_D_R, 24, 0)
+    let y = scalar_frame(wir.F_MOVSD_D_R, 16, 1)
+    let result = xout + extend + yret
+    let compare = scalar_pair(wir.F_UCOMISS_R_R, 1, 0)
+    let set = [wir.F_SETE_R, wir.R_RAX, 8, 0, 0, 0, 0, 0, wir.F_SETNP_R, wir.R_RCX, 8, 0, 0, 0, 0, 0]
+    let widen = [wir.F_MOVZBQ_R_R, wir.R_RAX, 8, wir.R_RAX, 64, 0, 0, 0]
+    for mode in ["speed", "size"] {
+        let ordered = compare + set + widen + ret
+        assert optpass.optimize(pair + ordered, mode) == x + y + ordered
+        let live = left + y + reload + compare + set + ret
+        assert optpass.optimize(live, mode) == live, "partial write of al leaves high bits live"
+        for f in [wir.F_ADDSS_R_R, wir.F_SUBSS_R_R, wir.F_MULSS_R_R, wir.F_DIVSS_R_R] {
+            let op = scalar_pair(f, 1, 0)
+            let term = [wir.F_MOV_I_R, 1065353216, wir.R_RAX, 64, 0, 0, 0, 0] + yin
+            let chain = pair + op + xout + extend + save + term + reload + op + result
+            assert optpass.optimize(chain, mode) == x + y + op + term + op + result
+            let full = xout + extend + xin + op + xout + yret
+            assert optpass.optimize(full, mode) == full, "single arithmetic preserves the rest of xmm0"
+            let stack = y[:]
+            stack[1] = wir.R_RSP
+            for rhs in [stack, y + raw, y + label, y + loc] {
+                let source = left + rhs + reload + op + result
+                assert optpass.optimize(source, mode) == source
+            }
+        }
+    }
+}
+
+test scalar_subtrees {
+    let x = scalar_frame(wir.F_MOVSD_D_R, 24, 0)
+    let y = scalar_frame(wir.F_MOVSD_D_R, 16, 1)
+    let copy = scalar_pair(wir.F_MOVSD_R_R, 0, 1)
+    let combine = scalar_pair(wir.F_SUBSS_R_R, 1, 0)
+    let term = xout + extend + save + x + y + scalar_pair(wir.F_DIVSS_R_R, 1, 0) + copy + reload
+    let rhs = scalar_frame(wir.F_MOVSD_D_R, 24, 1) + scalar_frame(wir.F_MOVSD_D_R, 16, 2)
+        + scalar_pair(wir.F_DIVSS_R_R, 2, 1)
+    let suffix = combine + xout + extend + label + yret
+    for mode in ["speed", "size"] {
+        assert optpass.optimize(term + suffix, mode) == rhs + suffix
+        for use in [raw, jz, [wir.F_CALL_L, 4, 0, 0, 0, 0, 0, 0], scalar_pair(wir.F_ADDSD_R_R, 2, 0)] {
+            let code = term + combine + xout + extend + use + yret
+            assert optpass.optimize(code, mode) == code
+        }
+        let wide = xout + save + x + scalar_pair(wir.F_CVTSS2SD_R_R, 0, 0)
+            + scalar_frame(wir.F_MULSD_D_R, 16, 0) + copy + reload
+        let product = scalar_frame(wir.F_MOVSD_D_R, 24, 1) + scalar_pair(wir.F_CVTSS2SD_R_R, 1, 1)
+            + scalar_frame(wir.F_MULSD_D_R, 16, 1)
+        let add = scalar_pair(wir.F_ADDSD_R_R, 1, 0) + xout + yret
+        assert optpass.optimize(wide + add, mode) == product + add
+    }
+}
+
+test scalar_leaf_calls {
+    let ret16 = [wir.F_RET_I, 16, 0, 0, 0, 0, 0, 0]
+    let call = [wir.F_CALL_L, 17, 0, 0, 0, 0, 0, 0]
+    let x = [wir.F_MOVSD_D_R, wir.R_RSP, -1, 1, 16, -1, 0, 128]
+    let y = [wir.F_MOVSD_D_R, wir.R_RSP, -1, 1, 8, -1, 1, 128]
+    let twice = [wir.F_ADDSD_D_R, wir.R_RSP, -1, 1, 16, -1, 0, 128]
+    let sub = scalar_pair(wir.F_SUBSD_R_R, 1, 0)
+    let leaf = label + x + twice + loc + y + sub + xout + ret16
+    let left = scalar_frame(wir.F_MOVSD_D_R, 24, 0)
+    let addr = [wir.F_MOV_D_R, wir.R_RBP, -1, 1, 16, -1, wir.R_RAX, 64]
+    let field = [wir.F_MOVSD_D_R, wir.R_RAX, -1, 1, 8, -1, 0, 128]
+    let right = loc + addr + field + scalar_frame(wir.F_DIVSD_D_R, -8, 0)
+    let push = xout + save
+    let caller = move + left + push + right + push + call + ret
+    let rhs = right[:]
+    rhs[2 * wir.IR_W + 6] = 1
+    rhs[3 * wir.IR_W + 6] = 1
+    let expected = left + rhs + scalar_pair(wir.F_ADDSD_R_R, 0, 0) + sub + xout + ret
+    let policy = optpass.policy_for("x86-64", "speed")
+    optpass.record_leaf(leaf, policy)
+    assert optpass.optimize_with(caller, policy) == expected
+    assert optpass.rewrite_body(caller[:], policy, [], []) == expected
+    assert caller == move + left + push + right + push + call + ret
+    let full = optpass.policy_for("x86-64", "speed")
+    let four = sub + sub + sub + sub
+    optpass.record_leaf(label + x + y + four + xout + ret16, full)
+    assert optpass.optimize_with(caller, full) == left + rhs + four + xout + ret
+
+    // No extra entry, effect, live-in rax, partial definition or rsp operand.
+    for bad in [label + left, raw + left, jz + left, call + left, field, partial + field, x,
+        scalar_frame(wir.F_SUBSD_D_R, 24, 0), scalar_pair(wir.F_MOVSD_R_R, 0, 1) + left,
+        [wir.F_MOV_R_D, wir.R_RCX, 64, wir.R_RBP, -1, 1, 16, -1] + left] {
+        let code = left + push + bad + push + call + ret
+        assert optpass.optimize_with(code, policy) == code, bad as str
+    }
+    // Reject re-reading a changed argument, an undefined register, a
+    // different clobber set, non-double operations or an oversized expansion.
+    for bad in [x + twice + twice + y + sub, x + sub + y, x + twice, x + y + raw + sub,
+        x + y + scalar_pair(wir.F_SUBSS_R_R, 1, 0), x + y + sub + sub + sub + sub + sub] {
+        let empty = optpass.policy_for("x86-64", "speed")
+        optpass.record_leaf(label + bad + xout + ret16, empty)
+        assert !len(empty.leaves), bad as str
+    }
+    for disabled in [optpass.policy_for("x86-64", "size"), optpass.policy_for("aarch64", "speed"),
+        optpass.policy_for("wasm", "speed")] {
+        optpass.record_leaf(leaf, disabled)
+        assert !len(disabled.leaves)
+    }
+    let guarded = optpass.policy_for("x86-64", "speed")
+    optpass.record_leaf(label + x + y + sub + xout + yret, guarded)
+    assert !len(guarded.leaves), "wrong callee cleanup"
+    let previous = hard.mask
+    hard.select(hard.ALL_FRAMES)
+    optpass.record_leaf(leaf, guarded)
+    hard.select(previous)
+    assert !len(guarded.leaves)
 }
 
 test target_policies {

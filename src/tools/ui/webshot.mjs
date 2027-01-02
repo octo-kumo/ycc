@@ -1,4 +1,5 @@
 // src/tools/ui/webshot.mjs SITE_DIR[?query] STEP...: run a web build in headless Chromium.
+// Run: bun src/tools/ui/webshot.mjs SITE_DIR[?query] STEP...
 // Steps: wait:MS  shot:FILE  move:X,Y  click:X,Y  wheel:X,Y,DY  type:TEXT  key:NAME  eval:JS
 //        size:W,H,SCALE  touch:X,Y,DY
 // CHROME names the browser; by default the newest one Playwright has downloaded.

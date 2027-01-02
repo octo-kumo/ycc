@@ -314,7 +314,7 @@ reason.
 | 11-os | The screen | A display boot draws the terminal and the desktop, F1/F12 switch views, and the screendumps match | `ytest/yos.y` |
 | 11-os | Building, running and testing | `make os` builds identical images with both compilers; scripted sessions are booted under qemu and compared with their transcripts | `ytest/yos.y`, `ytest/su_kernel.y` |
 | 11-os | Limits | What Y-OS deliberately does not do (no APIC, no signal handlers, filesystem in the kernel, no `-g` for a kernel image) | none: limits state what the target does not implement, so no fixture asserts their absence |
-| 12-web | The web target | `--target=web` writes a wasm32 module with the ABI-1 exports and the `yweb` section; the Node and browser hosts run it (syscalls, green threads, fuel, VFS, `/proc` and `/dev`); `gui` and `snd` work through host calls, `std/web` exposes the page API, and a single-file web compile and `ycc build --target=web` write a deployable site (the default output; `--web=single=true` writes one HTML file) | `ytest/su_web.y`, `ytest/su_webb.y` |
+| 12-web | The web target | `--target=web` writes a wasm32 module with the ABI-1 exports and the `yweb` section; the Bun and browser hosts run it (syscalls, green threads, fuel, VFS, `/proc` and `/dev`); `gui` and `snd` work through host calls, `std/web` exposes the page API, and a single-file web compile and `ycc build --target=web` write a deployable site (the default output; `--web=single=true` writes one HTML file) | `ytest/su_web.y`, `ytest/su_webb.y` |
 
 ## Untested diagnostics
 
@@ -350,6 +350,7 @@ so the list cannot rot.
 | `src/y/parser.y` | `if why != "" && len(derrs) == 0 { derrs +=` | The three messages about an operator's operands are chosen in the lines above. `native/e740_operators.y` checks each. |
 | `src/y/parser.y` | `k: K.err, msg: msg, line: ln, col: cl` | `json_err` builds the JSON literal parser's error node. `msg` is always built by the call site (a token description, usually), so the site has no constant text of its own; each JSON rejection message is assembled there. |
 | `src/y/types.y` | `fail(st, e.msg` | An f-string field whose spec argument is a parser error node (typeof_fmt): reported here, where the blind cast used to be; the parser's site is checked. |
+| `src/y/types.y` | `fail(st, e.message, e.line, e.col)` | Forwards the raster stage checker's diagnostic and original source position. `native/e1123_raster_link.y` and the other `e1123_raster_*` fixtures exercise the messages. |
 | `src/y/types.y` | `fail(st, fterr` | Reports the call-target error chosen just above; each `fterr = "..."` site is checked. |
 | `src/y/types.y` | `fail(st, spec.arity` | Reports a fixed builtin's arity message generated from `builtin_schema.y`; the native and driver fixtures check the messages, while this shared site has no literal diagnostic text. |
 | `src/y/types.y` | `internal: params/ptypes length mismatch` | An internal consistency check: the parser appends a parameter's name and its type in the same loop iteration, so the two lists always match. |

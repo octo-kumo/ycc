@@ -17,6 +17,21 @@ println(offsetof(Header, size))
 
 The record occupies five bytes. The size field begins at byte one, immediately after the tag. There is no padding for alignment. `be` describes big-endian storage, not a new arithmetic operation. Read and write the field as a number.
 
+## Allow for alignment in a value record
+
+```y,runnable
+type Sample = value { valid: bool, level: f32, time: long }
+println(offsetof(Sample, level), " ", offsetof(Sample, time))
+println(sizeof(Sample))
+```
+
+```output
+4 8
+16
+```
+
+[Value records](05-records-and-maps.md) preserve declaration order but align each scalar to its width. Three padding bytes separate `valid` from `level`. Nested values start on eight-byte boundaries and each value's size rounds up to a multiple of eight. You cannot insert explicit padding or take the address of a value record. Use `packed` for a prescribed byte layout, not for copy semantics.
+
 ## Bind a register block
 
 A native x64 program can bind a mapped address without copying, reading or initializing the block. This example uses aligned **ordinary RAM** as a stand-in, not a real device.

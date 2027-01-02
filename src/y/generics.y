@@ -3121,7 +3121,17 @@ def gen_parse_decl(st: GenState, d: GenTemplate, name: str, at: Tok, depth: long
         // and their declarations must belong to the same consuming module.
         for i in 0..len(ts) { ts[i] = {...ts[i], line: at.line, col: at.col}; };
         let local: [Tok] = [];
-        foreach (t in body) { local += {...t, line: at.line, col: at.col}; };
+        for i in 0..len(body) {
+            let t = body[i];
+            let v = t.v;
+            // A package qualifier inside a library body is lexical. Mark
+            // it before substituting any caller tokens. Bare recursive
+            // template references still resolve in d.scope as usual.
+            if t.t == K.id && v == d.scope && is_op(body, i + 1, ".") && (i == 0 || !is_op(body, i - 1, ".")) {
+                v = "#std#" + v
+            }
+            local += { ...t, v, line: at.line, col: at.col };
+        }
         body = local;
     };
     gen_expand(st, body, 0, len(body), d.scope, depth, check_only, ts);
@@ -3228,4 +3238,4 @@ def specialize(ts: [Tok], env: GenericEnv) -> GenProgram {
     { toks: out, inserts: inserts }
 };
 
-export { specialize, gen_named_type, GenLibrary, GenericEnv };
+export { specialize, gen_named_type, GenLibrary, GenericEnv, GenProgram };

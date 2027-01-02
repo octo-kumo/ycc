@@ -82,7 +82,7 @@ stage:
         |     wasm_lower.wl.lowering (IR forms -> wasm instructions)
         |     wasm_enc.we (module sections)
         v
-  WebAssembly module  ->  src/web/yhost.js (Node/browser host)
+  WebAssembly module  ->  src/web/yhost.js (Bun host) or src/web/page.js (browser)
 ```
 
 Two deliberate details that surprise new readers:
@@ -142,6 +142,13 @@ types, match arms and the desugarings for `?.`, `!`, arrow functions and
 `spawn { ... }`. The AST shape names (`Bin`, `Call`, `Decl`, `Func`, ...) come
 from the schema, not from a hand-written class hierarchy.
 
+For large native entries (over 131,072 tokens), `BodyPlan` indexes balanced
+named bodies in the specialized tokens. Renaming binds the headers and
+defaults first, then parses one body at a time. The loader records the
+original annotation roots for lint and strips namespaces in place. Nested
+definitions stay eager to preserve method numbering. Tests and dumps use
+the ordinary tree, as does a replay if error recovery changes a boundary.
+
 Read: [`parser.y`](../../src/y/parser.y), the node table in
 [`ast.md`](generated/ast.md), and `./ycc --dump=ast file.y`.
 
@@ -192,6 +199,16 @@ Two specializations of a generic can have the same source position. Each
 gets its own IDs, including separate occurrences of shared default arguments.
 Zero is reserved for unnumbered syntax. The JSON prepass has a separate
 numbering and publishes its shape choices to the second rename pass.
+Indexed entries instead probe during the ordinary declaration-by-declaration
+check. Primitive JSON encodes can lower directly; a structural codec or
+dynamic field access replays the original pipeline. On the indexed path,
+renaming numbers declarations in preorder and stores ordinary function
+bodies as [compact tapes](../../src/y/checked_bodies.y). Inference, checking,
+analysis and emission share one reusable decoded body at a time. Top-level
+code, nested functions and speculative candidates stay eager. Code needed
+while another function is open must be pinned separately. This bounds the
+ordinary decoded body workspace, not total memory: tapes, facts and summaries
+still scale with the program.
 
 [`types.check_unit`](../../src/y/types.y) is the static checker. It
 first collects top-level signatures so mutual recursion works, then checks the
@@ -201,6 +218,22 @@ narrowing, array homogeneity, record exactness, pointer rules and the
 their contexts, inferred returns, binding types, and receiver choices. Escape
 analysis, lifetime checks, lint and code generation all consume that unit.
 The editor can request a separate source-position index for hover.
+
+Three useful paths through [`types.y`](../../src/y/types.y):
+
+* `typeof_receiver` prepends the receiver before binding arguments or
+  ranking overloads. Computed properties have separate lookup. Reads lower
+  to getter calls; `lower_property_store` uses temporaries for read-modify-write
+  so the receiver is evaluated once and nested value edits reach the setter.
+* `is_value_record` distinguishes `TPack` with negative `bk` in the
+  [type schema](../../src/y/type_schema.y). Value records share layout
+  machinery with packed records, not their pointer semantics. Follow
+  `inline_results` and the value-copy and equality paths in
+  [`native.y`](../../src/y/native.y) for the shared lowering before target emission.
+* `typeof_raster` records stage references. `check_rasters` passes the
+  checked functions to [`gpu_raster.y`](../../src/y/gpu_raster.y) for interface
+  checks and GLSL ES generation. `raster_literal` replaces the call with
+  source strings and binding metadata, not a device operation.
 
 [`generics.y`](../../src/y/generics.y) proposes specializations for generic
 overloads. The checker ranks the candidates, binds the winning argument
@@ -240,6 +273,11 @@ the runtime calls it inserts.
 
 The [iterative SCC traversal](../../src/y/scc.y) shared with lint orders function summaries without consuming one stack frame per call edge.
 
+Opening another indexed function invalidates references into the previous
+body. Across SCC iterations, keep expression IDs, summaries and ownership
+value paths instead. Save rewrites before switching bodies; speculative
+region insertion keeps the original tape for rollback.
+
 The emitter also asks `escape.frame_locals` which literal bindings stay
 inside their declaring block. A direct element or field access and a direct
 closure call can use frame storage. Publishing the object, borrowing its
@@ -269,11 +307,21 @@ string helpers and dynamic maps. [`unit_io.y`](../../src/y/unit_io.y) reads
 and writes type descriptors, IR bodies, package objects and std packs.
 [`pack_codec.y`](../../src/y/pack_codec.y) handles LZ and Deflate byte streams.
 
-The package object version is `ycc-unit 10`. Each object stores diagnostics
+The standard library pack (`ycc-std-pack 19`) stores Windows variants
+alongside the base units when target-specific branches or overlays differ.
+Keep dependencies before users: the order also assigns unit numbers.
+A type signature numbers recursive alias nodes (`Q`) in preorder. `q`
+refers to an earlier index in that signature, including completed siblings.
+Two views of a declaration can have the same ID but distinct shapes.
+
+The package object version is `ycc-unit 13`. Each object stores diagnostics
 in its checksummed body. Both the parent and package worker compute the key
 from the package's inputs, including its warning level, dependency interfaces,
 transitive std interfaces and consumed generic templates. A cache hit replays
 warnings using the current origin map. Old or invalid objects rebuild.
+Public interfaces also include a read-only value-parameter bit per export.
+This permits snapshot elision across units and invalidates caller IR when
+the callee starts writing a parameter without changing its signature.
 
 For hosted builds with bundled std, `build/obj/units.ym` records interfaces,
 initializers and argument/environment requirements. Package entries require
@@ -291,6 +339,9 @@ edges. The graph solver, promise checks, region placement and lint still
 run on the current program. [`function_ir.y`](../../src/y/function_ir.y)
 relocates emitted groups, including closures, constants and debug locations.
 A caller that inlined another body depends on that body, not just its type.
+For units above 131,072 numbered nodes the compiler skips the `.yf` index
+to bound the memory spent on query trees and serialized rows. Whole-unit
+and image caching remain available.
 
 ### 8. Emission to machine IR
 
@@ -328,16 +379,45 @@ stacks, index bounds, boxing and append decisions. Nested functions borrow
 separate buffers. The unit retains each finished body and returns its scratch
 buffer to the pool for the next function.
 
+On the indexed path without function caching, the emitter schedules the last
+user of each 1,024-expression type/flag page after ownership rewrites. It
+detaches completed top-level bodies and drops pages at those boundaries.
+Named callbacks used for fusion or GPU emission stay available through
+startup emission. Dropping references permits collection; it does not free
+individual allocations in a `--gc=never` process arena.
+
 ### 9. Linking the units and optimizing
 
 **Input:** the program's `Unit`, the linked std/package units, and the target
 settings. **Output:** `[LinkPart]`, the final mixture of IR and raw text.
 
-[`link_units`](../../src/y/linker.y) computes the reachable bodies,
-relabels, applies [`optim.optimize_with`](../../src/y/optimize.y) to each body,
-optionally runs the obfuscation layer, and adds the architecture's prelude/text
-blocks. The std pack already contains compiled `Unit`s; the runtime assembly is
+[`link_units`](../../src/y/linker.y) computes reachability and identifies
+initializer ranges while scanning global reads. Ordinary native links keep
+each retained body's IR or packed bytes. Above 131,072 numbered nodes,
+non-dump builds omit unused operand slots in memory, retaining numeric
+label IDs. The on-disk encoding is unchanged. The assembler and `-S`
+request one body at a time from [`BodyStream`](../../src/y/body_stream.y).
+Decoding, relabeling and optimization share a workspace sized by the largest
+body, not the whole program. Consume the result before requesting another.
+`--time` counts this work under `a:encode` for native binaries. Web, foreign,
+hardened and obfuscated links still materialize their transformed bodies.
+The std pack already contains compiled `Unit`s; the runtime assembly is
 stored as IR/text blocks in `src/y/arch/*.s` and decoded by `arch_blocks`.
+
+`gpu_surface`, `gpu_sky` and `gpu_cloud` type-check and lower to scene
+hooks in [`gpu_raster.y`](../../src/y/gpu_raster.y). By default each result
+is the driver source. An explicit `"compact"` emits a lossless resource:
+[`shader_data.y`](../../src/y/shader_data.y) uses raw DEFLATE with a NUL
+and `YSH1` prefix only when smaller, for sources up to 1 MiB. Private
+`std.scene` templates opt in by name (`YSH_`); ordinary `embed` is unchanged.
+`stage_text` in `std.scene` expands these once before inspecting the
+shader or assembling variants. This is independent of executable packing.
+
+`--strip-assert-source` shortens only compiler-generated assertion prefixes.
+The parser marks their synthetic column and emission tags those labels with
+`_assert`. Link-time interning applies the policy **before** comparing bytes,
+so a matching user literal stays intact. Cached units, dependencies and std
+can serve both policies. The final image key distinguishes them.
 
 The linker and `--dump=ir-opt` derive the same `OptPolicy` from architecture
 and optimization goal. Small immediate push/pop pairs are x86-64 size folds.
@@ -511,6 +591,7 @@ to isolate a case. The `ycc-units` suite runs the same files in parallel.
 | you want to change... | start here |
 |---|---|
 | tokens, literals, comments | [`lexer.y`](../../src/y/lexer.y) |
+| contextual words, builtin names and signatures | [`language_schema.y`](../../src/y/language_schema.y) |
 | grammar or parse-time desugaring | [`parser.y`](../../src/y/parser.y) |
 | imports, overlays, source-origin maps | [`resolve.y`](../../src/y/resolve.y) |
 | an AST shape | [`ast_schema.y`](../../src/y/ast_schema.y), then regenerate/rebuild |

@@ -291,9 +291,11 @@ def symbols(d: SrcDoc) -> [SymEntry] {
                 if (nm != "") {
                     let bo = body_open(sps, src, i);
                     let detail = signature(sps, src, name_i, bo);
+                    let access = mi >= 0 ? scope.scope_accessor(sps, src, mi) : "";
+                    if access != "" { detail = access + " " + detail }
                     let a = pos.doc_to_lsp(d, sps[name_i].line, sps[name_i].col);
                     let sym: SymEntry = {
-                        name: nm, detail: detail, kind: if (mi >= 0) { 6 } else { K_FUNCTION },
+                        name: nm, detail: detail, kind: access != "" ? 7 : mi >= 0 ? 6 : K_FUNCTION,
                         line: a.line, ch: a.character,
                         end_line: a.line, end_ch: a.character,
                         sel_line: a.line, sel_ch: a.character,

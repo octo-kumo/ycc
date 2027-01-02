@@ -133,7 +133,7 @@ def is_punct_byte(c: byte) -> bool {
 };
 
 def lex_quoted(src: str, i: long, line: long, col: long, what: str) -> LitScan {
-    let q = src[i:i + 1];
+    let q = src[i];
     let n = len(src);
     i++;
     col++;
@@ -145,11 +145,11 @@ def lex_quoted(src: str, i: long, line: long, col: long, what: str) -> LitScan {
     let hasesc = false;
     while (open) {
         if (i < n) {
-            let ch = src[i:i + 1];
-            if (ch == "\\") { hasesc = true; i += 2; col += 2; }
+            let ch = src[i];
+            if (ch == '\\') { hasesc = true; i += 2; col += 2; }
             else if (ch == q) { open = false; closed = true; }
             else {
-                if (ch == "\n") { line++; col = 1; }
+                if (ch == '\n') { line++; col = 1; }
                 else { col++; };
                 i++;
             };
@@ -197,11 +197,11 @@ def lex_triple(src: str, i: long, line: long, col: long, what: str) -> LitScan {
         if (i + 3 > n) {
             open = false;
         } else {
-            let ch = src[i:i + 1];
-            if (ch == "\\") { hasesc = true; i += 2; col += 2; }
-            else if (src[i:i + 3] == "\"\"\"") { open = false; closed = true; }
+            let ch = src[i];
+            if (ch == '\\') { hasesc = true; i += 2; col += 2; }
+            else if (ch == '"' && src[i + 1] == '"' && src[i + 2] == '"') { open = false; closed = true; }
             else {
-                if (ch == "\n") { line++; col = 1; }
+                if (ch == '\n') { line++; col = 1; }
                 else { col++; };
                 i++;
             };

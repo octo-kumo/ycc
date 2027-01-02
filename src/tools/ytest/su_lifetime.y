@@ -230,6 +230,8 @@ def one(cc: str) -> void {
     for sample in [
         { name: "calls", src: cross },
         { name: "calls auto", src: cross },
+        { name: "process scratch", src: "let kept:[long]=[]; def save(i:long)->void { let a=[i;5000000]; kept+=a[4999999] }; "
+            + "def work()->long { for i in 0..3 { save(i) }; println(kept[0]+kept[1]+kept[2]); 0 }; region { exit(work()); }" },
         { name: "sum", src: "let s=0; for i in 0..3 { let a=[i;5000000]; s += a[4999999]; }; println(s);" },
         { name: "append", src: "let out:[long]=[]; for i in 0..3 { let a=[i;5000000]; out += a[4999999]; }; println(out[0]+out[1]+out[2]);" }
     ] {
@@ -323,8 +325,25 @@ def own_fuzz() -> void {
     yt.check("fuzz --own: 80 programs keep and free the right strings", fzown.main(["80", "1"]) == 0, "see _check/fuzz/own-*")
 }
 
+// Force the indexed parser, including a recursive edge in each direction
+// across the padding and a failed first proof requiring ownership replay.
+def indexed(cc: str) -> void {
+    let pad = "def padding() -> long { let xs = [" + "1,".repeat(66000) + "1]; xs[0] };\n";
+    let src = "def left(n:long)->long { if n>0 { right(n-1) } else { 5 } };\n"
+        + "def build(n:long)->str { let s=\"\"; for i in 0..n { s=s+i as str }; s };\n"
+        + pad
+        + "def right(n:long)->long { if n>0 { left(n-1) } else { 4 } };\n"
+        + "def go(n)->long { let a=[n]; a[0]+left(2) };\n"
+        + "println(build(4), go(3));\n";
+    probe(cc, "indexed recursive bodies and ownership replay", src, ["--no-cache"], "01238\n", true);
+    probe(cc, "indexed recursive escape", "let kept:[[long]]=[]; def make(i:long)->[long] { [i] };\n"
+        + pad + "def visit(n:long)->void { kept+=make(n); if n>0 { self(n-1) } }; visit(3);",
+        ["--no-cache"], "", false)
+}
+
 def cases() -> [yt.Case] {
     let cs = [yt.case_of("lifetime", "poison", () => poison(yc.YCC)), yt.case_excl("lifetime", "fuzz --own", own_fuzz)];
+    cs += yt.case_of("lifetime", "indexed bodies", () => indexed(yc.YCC));
     for cc in yc.CHECKERS { cs += yt.case_of("lifetime", yc.rel(cc), () => one(cc)); }
     cs
 };

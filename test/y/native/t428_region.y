@@ -57,3 +57,17 @@ def remember(i: long) {
 remember(0); remember(1); remember(2);
 println(kept);
 heap { println("outside any region"); }
+
+// Retain only independent copies, not the scratch records or buffers.
+let words = "";
+let text = "";
+let values: [long] = [];
+region {
+    let tmp = { nums: [4, 5], parts: "one two".split(" "), data: bytes("ok") };
+    heap {
+        words = join(tmp.parts, ":");
+        text = from_bytes(tmp.data);
+        values = tmp.nums[:];
+    }
+}
+println(words, " ", text, " ", values);

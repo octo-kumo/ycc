@@ -18,6 +18,33 @@ println(clicks.value)
 
 The receiver before the method name becomes `c` in the body. The caller sees the updated field because records alias. Declare methods at module scope. The explicit `Counter` annotation gives the literal a named receiver; an unrelated record with matching fields does not acquire its methods.
 
+## Compute a property
+
+A property looks like a field to its caller. The receiver can validate a write, count changes or compute a result without storing it.
+
+```y,runnable
+type Point = value { x: long, y: long }
+type Cursor = { at: Point, moves: long }
+def (c: Cursor) get position() -> Point { c.at }
+def (c: Cursor) set position(p: Point) -> void {
+    c.at = p
+    c.moves++
+}
+let origin: Point = { x: 0, y: 0 }
+let c: Cursor = { at: origin, moves: 0 }
+let saved = c.position
+c.position.x += 3
+println(saved.x, " ", c.position.x, " ", c.moves)
+```
+
+```output
+0 3 1
+```
+
+`saved` is a [value copy](05-records-and-maps.md). But the update through `c.position.x` reads the point, changes its `x` and passes the whole point back to the setter. Even with `cursors[i++].position.x += delta()`, Y evaluates the receiver once, calls the getter, evaluates `delta()` and calls the setter once. A simple `c.position = origin` only calls the setter.
+
+Declare accessors beside the record type. A getter takes no arguments and names its result type. A setter takes one value of that type and returns `void`. Omit one to make a read-only or write-only property. Value receivers can only have getters because the receiver is copied. A property cannot reuse a field or method name and does not create a free function.
+
 ## Call a method as a function
 
 ```y,runnable
@@ -82,6 +109,27 @@ Ada
 ```
 
 Y chooses from the argument types. A return type alone cannot disambiguate. Fewer implicit conversions win, then fewer defaults, then a concrete overload over a generic one. A tie needs clarification. When saving an overloaded function as a value, annotate the precise function type.
+
+## Choose a method on the same receiver
+
+```y,runnable
+type Basket = { total: long }
+def (b: Basket) add(price: long, count = 1) -> void { b.total += price * count }
+def (b: Basket) add(prices: [long]) -> void {
+    for price in prices { b.total += price }
+}
+let b: Basket = { total: 0 }
+b.add(5)
+b.add(count: 2, price: 3)
+b.add([1, 2])
+println(b.total)
+```
+
+```output
+14
+```
+
+Methods declared on the same receiver follow the same ranking as free functions. Y checks names, required arguments and types for each candidate. Only the first accepts `count:`; only the second accepts an array. `b.add(true)` matches neither. Overload selection happens at compile time, not by trying each implementation.
 
 ## Select an overload without calling it
 

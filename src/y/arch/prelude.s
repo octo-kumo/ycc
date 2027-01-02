@@ -4049,7 +4049,10 @@ y_os_lib_host:
 # Y's threads each keep their own state behind it, so no Y code may run in between.
 # The block holds at least six quadwords, so the register loads read inside it. Once
 # there are threads this counts as a system call (y_gc_syscall): waiting for the
-# display must not hold up a collection.
+# display must not hold up a collection. The standalone loaders negate
+# the base only if Linux advertised FSGSBASE in AT_HWCAP2. In that case
+# exchange bases in user mode instead of three arch_prctl calls per draw
+# command. Preserve the original safe-point and parking protocol.
 y_os_lib_call:
     push %rbp
     mov %rsp, %rbp
@@ -4063,10 +4066,18 @@ y_os_lib_call:
     mov 32(%rbp), %r13
     mov 24(%rbp), %r12
     mov 16(%rbp), %r15
+    test %r15, %r15
+    js yll_user_get
     mov %rsp, %rsi
     mov $4099, %rdi
     mov $158, %eax
     syscall
+    jmp yll_stack
+yll_user_get:
+# rdfsbase %rax
+    .byte 243,72,15,174,192
+    mov %rax, (%rsp)
+yll_stack:
     mov %r12, %rax
     add $1, %rax
     and $-2, %rax
@@ -4105,22 +4116,40 @@ yll_park:
     mov %rax, 96(%rbx)
 yll_go:
     mov %r15, %rsi
+    test %rsi, %rsi
+    js yll_user_set
     mov $4098, %rdi
     mov $158, %eax
     syscall
+    jmp yll_args
+yll_user_set:
+    neg %rsi
+# wrfsbase %rsi
+    .byte 243,72,15,174,214
+yll_args:
     mov (%r13), %rdi
     mov 8(%r13), %rsi
     mov 16(%r13), %rdx
     mov 24(%r13), %rcx
     mov 32(%r13), %r8
     mov 40(%r13), %r9
+# Mirror the first two words for fixed (float, float) calls, as in y_ffi_lib_call.
+    movq %rdi, %xmm0
+    movq %rsi, %xmm1
     xor %eax, %eax
     call *%r14
     mov %rax, %r12
     mov -48(%rbp), %rsi
+    test %r15, %r15
+    js yll_user_restore
     mov $4098, %rdi
     mov $158, %eax
     syscall
+    jmp yll_restored
+yll_user_restore:
+# wrfsbase %rsi
+    .byte 243,72,15,174,214
+yll_restored:
     test %rbx, %rbx
     jz yll_out
     xor %eax, %eax

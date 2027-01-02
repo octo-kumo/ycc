@@ -11,6 +11,9 @@ import kelf from "./kelf.y";
 import pe from "./pe.y";
 import dwarf from "./dwarf.y";
 import insn from "./ir.y";
+import bodies from "./body_stream.y";
+import optim from "./optimize.y";
+import small from "./x64_size.y";
 import lbl from "./labels.y";
 import seal from "./seal.y";
 import bs from "./build_stats.y";
@@ -31,10 +34,10 @@ type AsmLabel = { name: str, sec: long, off: long, at_item: long };
 type AsmItem = { sec: long, off: long, len: long, kind: str, bytes: [byte], fix: [Fixup], br: long };
 type AsmContent = { err: str, sec: long, offs: [long], item: AsmItem };
 type AsmSt = { sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err: str };
-type LinkPart = { ir: [long], txt: [str], text: str, fno: long, loc: bool };
-// A part after its text has been split into lines: exactly one of `lines` and
-// `ir` is set.
-type Seg = { lines: [str], ir: [long], txt: [str], fno: long, loc: bool };
+// A native stream lends one body at a time. Its result is valid only until
+// the next load; neither the encoder nor the listing may retain the array.
+type LinkPart = { ir: [long], txt: [str], text: str, fno: long, loc: bool, stream?: BodyStream, blob: str };
+type Seg = { lines: [str], part: LinkPart };
 // The state the IR path threads: asm_st widened with the line counter, which
 // is per part now.
 type IrSt = { sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err: str, lno: long };
@@ -548,13 +551,9 @@ def assemble_image(parts: [LinkPart], debug: bool, seal_key: long) -> AsmOutI {
     let pi = 0;
     while (pi < len(parts)) {
         let p = parts[pi];
-        if (len(p.text) > 0) {
-            segs += { lines: split(p.text, "\n"), ir: [], txt: [], fno: 0,
-                loc: false };
-        } else {
-            segs += { lines: [], ir: p.ir, txt: p.txt, fno: p.fno,
-                loc: p.loc };
-        };
+        let lines: [str] = [];
+        if len(p.text) { lines = split(p.text, "\n") }
+        segs += { lines, part: p };
         pi++;
     };
     let t1 = clock_us();
@@ -565,11 +564,15 @@ def assemble_image(parts: [LinkPart], debug: bool, seal_key: long) -> AsmOutI {
     let operands: [[Operand]] = [];
     for f in 0..insn.ir_nforms() { operands += ir_operands(f); };
     let buf = enc.scratch();
+    let low = optim.goal() == "size" && target_os() == "linux" && target_arch() == "x64"
+        && !hard.mask && !seal_key;
     for sg in segs {
         if st.err != "" { break }
-        if len(sg.ir) > 0 {
-            st = asm_ir_items(sg.ir, sg.txt, sg.fno, sg.loc, st.sec,
-                st.offs, st.items, st.labels, st.err, st.lno + 1, operands, buf)
+        let p = sg.part;
+        let ir = part_body(p);
+        if len(ir) > 0 {
+            st = asm_ir_items(ir, p.txt, p.fno, p.loc, st.sec,
+                st.offs, st.items, st.labels, st.err, st.lno + 1, operands, buf, low)
         } else {
             for li in 0..len(sg.lines) {
                 if st.err != "" { break }
@@ -593,6 +596,7 @@ def assemble_image(parts: [LinkPart], debug: bool, seal_key: long) -> AsmOutI {
             times: [ { name: "a:split", us: t1 - t0, heap: h1 - h0 },
                 { name: "a:encode", us: tr0 - t1, heap: hr0 - h1 } ] }
     } else {
+        if low { check_low_image(st) }
         asm_relax(items, labels, debug);
         let tr1 = clock_us();
         let hr1 = heap_used();
@@ -1253,6 +1257,19 @@ def ir_enc_item(ir: [long], at: long, sec: long, offs: [long], ops: [Operand], b
     // this call. Branches start short and grow during relaxation.
     let r = enc.enc_form(buf, 0, f, fo.mn, ops, false);
     if r.err != "" { return r.err + " in '" + fo.mn + "'" }
+    // A run of plain instructions needs only one layout entry. Never
+    // cross a label, location or raw directive, or share bytes with a
+    // relocation. PE unwind decoding still needs instruction boundaries.
+    if at > 0 && ir[at - insn.IR_W] < insn.IR_LABEL && sec == 0 &&
+        !target_is_windows() && !len(r.fix) && r.br < 0 {
+        let prev = items[len(items) - 1];
+        if !len(prev.fix) && prev.br < 0 {
+            for i in 0..r.at { prev.bytes += buf[i] }
+            prev.len += r.at;
+            offs[sec] += r.at;
+            return ""
+        }
+    }
     items += { sec, off: offs[sec], len: r.at, kind: "insn",
         bytes: buf[:r.at], fix: r.fix, br: r.br };
     offs[sec] += r.at;
@@ -1397,6 +1414,46 @@ def ir_same_as_line(item: [long], line: str) -> bool {
     }
 };
 
+// A fixed-base x64 ELF can materialize a small address in five bytes:
+// MOV r32 zero-extends, PUSH imm32 sign-extends. Keep RIP-relative LEAs
+// in shared IR and assembly listings; only the image writer knows its base.
+def low_address(ir: [long], at: long, offs: [long], items: [AsmItem]) -> long {
+    let reg = ir[at + 6];
+    if reg < 0 || reg > 7 || ir[at + 7] != 64 || ir[at + 1] != -1 || ir[at + 2] != -1
+        || ir[at + 4] || ir[at + 5] < 0 { return 0 }
+    let name = lbl.lname(ir[at + 5]);
+    let plus = index_of(name, "+");
+    if !len(name) || (plus >= 0 && name[plus:] != "+8") { return 0 }
+    let p = at + insn.IR_W;
+    let push = reg == insn.R_RAX && p < len(ir) && ir[p] == insn.F_PUSH_R && ir[p + 1] == reg
+        && ir[p + 2] == 64 && small.dead_rax(ir, p + insn.IR_W);
+    let bytes: [byte] = [(push ? 0x68 : 0xb8 + reg) as byte, 0, 0, 0, 0];
+    items += { sec: 0, off: offs[0], len: 5, kind: "insn", bytes,
+        fix: [fixup(1, "abs32", name, "")], br: -1 };
+    offs[0] += 5;
+    push ? 2 : 1
+}
+
+// A two-byte branch grows to at most six. Bound the end of BSS after
+// relaxation, including the +8 unit addend. Use MOVABS for large images;
+// restore RAX before a fused push, then rebase the short branch offsets.
+def check_low_image(st: IrSt) -> void {
+    let code = 3 * st.offs[0];
+    let end = asm_image_base(st.offs[2]) + code + asm_bss_shift(code, st.offs[1], st.offs[2]) + st.offs[2];
+    if end + 8 <= 2147483647 { return }
+    for it in st.items {
+        if !len(it.fix) || it.fix[0].kind != "abs32" { continue }
+        let push = it.bytes[0] == 0x68;
+        let bytes: [byte] = [0x48, push ? 0xb8 as byte : it.bytes[0]];
+        bytes += enc.le64(0);
+        if push { bytes += 0x50 as byte }
+        it.bytes = bytes;
+        it.len = len(bytes);
+        it.fix = [fixup(2, "abs64", it.fix[0].lbl, "")];
+    }
+    relax_place(st.items, st.labels, true)
+}
+
 // A label definition (IR_LABEL): the AsmLabel asm_labdef_go builds, with the
 // name from the label table rather than from the line.
 def asm_ir_label(id: long, sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel]) -> [AsmLabel] {
@@ -1417,7 +1474,7 @@ def asm_ir_loc(file: long, line: long, sec: long, offs: [long], fno: long) -> As
 // One part's items. `txt` holds the raw lines the IR_TEXT items index (the
 // emitter's comment lines), `lno` the assembly line counter, which an
 // IR_TEXT item's line error names as before.
-def asm_ir_items(ir: [long], txt: [str], fno: long, loc: bool, sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err: str, lno: long, operands: [[Operand]], buf: [byte]) -> IrSt {
+def asm_ir_items(ir: [long], txt: [str], fno: long, loc: bool, sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err: str, lno: long, operands: [[Operand]], buf: [byte], low: bool) -> IrSt {
     let at = 0;
     let n = 0;
     let cur = "";
@@ -1471,6 +1528,10 @@ def asm_ir_items(ir: [long], txt: [str], fno: long, loc: bool, sec: long, offs: 
             err = st.err;
             lno++;
         } else {
+            if low && f == insn.F_LEA_P_R && sec == 0 {
+                let used = low_address(ir, at, offs, items);
+                if used { at += used * insn.IR_W; n += used; continue }
+            }
             err = ir_enc_item(ir, at, sec, offs, operands[f], buf, items);
             if err != "" { err = ir_where(cur, n) + ": " + err }
         }
@@ -1481,12 +1542,16 @@ def asm_ir_items(ir: [long], txt: [str], fno: long, loc: bool, sec: long, offs: 
     { sec: sec, offs: offs, items: items, labels: labels, err: err, lno: lno }
 };
 
+def part_body(p: LinkPart) -> [long] {
+    if let some(stream) = p.stream { bodies.load_body(stream, p.ir, p.blob) } else { p.ir }
+}
+
 def part_ir(ir: [long], txt: [str], fno: long, loc: bool) -> LinkPart {
-    { ir: ir, txt: txt, text: "", fno: fno, loc: loc }
+    { ir, txt, text: "", fno, loc, blob: "" }
 };
 
 def part_text(text: str) -> LinkPart {
-    { ir: [], txt: [], text: text, fno: 0, loc: false }
+    { ir: [], txt: [], text, fno: 0, loc: false, blob: "" }
 };
 
 def asm_ir_st(sec: long, offs: [long], items: [AsmItem], labels: [AsmLabel], err: str, lno: long) -> IrSt {
@@ -2003,7 +2068,7 @@ def patch_fix(it: AsmItem, fx: Fixup, base: long, lmap: [AsmLabel], code_len: lo
     let kind = fx.kind;
     let at = fx.off;
     let bytes = it.bytes;
-    if kind == "abs64" && hard.enabled(hard.PIE) { return "absolute relocation in PIE: " + fx.lbl }
+    if (kind == "abs64" || kind == "abs32") && hard.enabled(hard.PIE) { return "absolute relocation in PIE: " + fx.lbl }
     let t = label_addr(lmap, code_len, pad, fx.lbl);
     if kind == "diff32" || kind == "diff64" {
         let other = label_addr(lmap, code_len, pad, fx.lbl2);
@@ -2029,6 +2094,11 @@ def patch_fix(it: AsmItem, fx: Fixup, base: long, lmap: [AsmLabel], code_len: lo
         bytes[at] = (d & 255) as byte
     }
     else if kind == "abs64" { patch64(bytes, at, v + image_base) }
+    else if kind == "abs32" {
+        let addr = v + image_base;
+        if addr < 0 || addr > 2147483647 { return "small address out of range: " + fx.lbl }
+        patch32(bytes, at, addr)
+    }
     else if kind == "imm32diff" { patch32(bytes, at, v) }
     else if kind == "a64branch" || kind == "a64adrp" || kind == "a64addr" || kind == "a64diff" {
         return patch_a64(fx, bytes, base, at, v)
@@ -2466,7 +2536,7 @@ def ycc_assemble(parts: [LinkPart], debug: bool, seal_key: long = 0) -> { ok: bo
 def asm_map_text() -> str { asm_obf_map };
 def asm_size_stats() -> str { asm_stats_text };
 
-export { a64_listing, asm_assemble, ycc_assemble, part_ir, part_text, LinkPart, ir_parse_line,
+export { a64_listing, asm_assemble, ycc_assemble, part_ir, part_text, part_body, LinkPart, ir_parse_line,
     asm_size_stats, asm_collect_stats,
     labmap_new, labmap_put, labmap_get, hash_str, asm_map_text, asm_map_enable, normalize_lock, split_ops, parse_operand,
     asm_directive, asm_strdata, asm_quad, asm_section, ir_operands, ir_decode, is_num_text, AsmLabel, AsmNum,

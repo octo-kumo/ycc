@@ -3,7 +3,7 @@
 
 \textsf{Y} compiles a second kind of executable beside the hosted ELF and
 the bootable kernel: \ic{--target=web} writes a WebAssembly module for
-\ic{wasm32}, and the same program runs under Node or in a page.  The target is
+\ic{wasm32}, and the same program runs under Bun or in a page.  The target is
 not an interpreter and not a bytecode: the compiler's own IR is lowered to
 wasm, the context and the token encoding are fixed, and a JavaScript host
 supplies the kernel calls the program makes.  ABI 1 names the module's
@@ -11,8 +11,8 @@ exports, its metadata section and the host calls; \ic{docs/TARGETS.md} is the
 reference table.
 
 \begin{lstlisting}
-$ ./ycc --target=web prog.y -o prog.wasm
-$ node --disable-wasm-trap-handler src/web/yhost.js run prog.wasm
+$ ./ycc --target=web --emit=wasm prog.y -o prog.wasm
+$ bun src/web/yhost.js run prog.wasm
 $ ./ycc --target=web -o site prog.y              # index.html + prog.wasm
 $ ./ycc --target=web --web=single=true -o prog.html prog.y  # one file
 $ ./ycc --target=web --emit=wasm -o prog.wasm prog.y        # the module alone
@@ -38,7 +38,7 @@ runs until it returns a token, and the host turns that into the next
 \paragraph{The host.} \ic{src/web/core.js} is platform-neutral: it loads and
 validates a module, owns the linear memory, the green-thread scheduler, the
 syscall table and the host-call table.  \ic{vfs.js} is one VFS for both hosts
-(descriptors, pipes, eventfd/timerfd, \ic{/proc}, \ic{/dev}); the Node backend
+(descriptors, pipes, eventfd/timerfd, \ic{/proc}, \ic{/dev}); the Bun backend
 is the real filesystem, the browser backend an in-memory tree with
 \ic{/app} from \ic{files.bin} and \ic{/home/web} in IndexedDB.  Threads are
 green threads with a fuel budget: a slice ends after its fuel, a blocking
@@ -69,7 +69,7 @@ Windows and the web (WebGL 2 or software canvas). \ic{std/gui} has been retired.
 Sound is the four \ic{y\_os\_audio\_*} calls (exposed through \ic{std/audio}):
 the browser plays through an inline
 \ic{AudioWorklet} (a \ic{ScriptProcessorNode} fallback when a CSP refuses the
-Blob URL) and parks a thread while more than 250 ms is queued; Node writes a
+Blob URL) and parks a thread while more than 250 ms is queued; Bun writes a
 WAV with \ic{--audio=FILE.wav}.  \ic{web.available()} is the feature test a
 program uses before it asks for a window or a speaker.
 
@@ -90,7 +90,7 @@ linked host are inline) and \ic{NAME.wasm}, plus \ic{files.bin} for
 inlines the module and the bundle too, so the output is one HTML file;
 \ic{--emit=wasm} writes the module alone.  \ic{ycc build --target=web} writes
 the same site under \ic{build/web/NAME/}, a single file under
-\ic{build/web/NAME.html}, and a Node launcher under \ic{build/web/bin/NAME}
+\ic{build/web/NAME.html}, and a Bun launcher under \ic{build/web/bin/NAME}
 with its private host copy.  A module is fetched as a sibling or as a data URL.
 \ic{?ytest=1} writes \ic{YDONE} into the title and \ic{<pre id="ytest">},
 which is how the browser suite drives a real page; \ic{?arg=} passes a program
@@ -99,7 +99,7 @@ deployment with a strict CSP must allow it (the module is still fetched, not
 eval'd).
 
 \paragraph{What runs.} The whole \ic{test/y/native} corpus runs through the
-Node host, and the fixtures that need a system the web does not have skip
+Bun host, and the fixtures that need a system the web does not have skip
 with a reason: \ic{execve} and obfuscation.  Threads, forked processes,
 sleep order, preemption, the collector, NaN and division flags, the token
 burst, big bodies, traps, checked builds, stdin, the page API, gui and sound

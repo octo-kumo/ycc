@@ -25,8 +25,14 @@ def invalid_test(file: str, t: Tok, message: str, discovery: bool) -> TestPlan {
 def may_have_tests(src: str) -> bool {
     let first = index_of(src, "test");
     if first < 0 { return false }
+    let boundaries = ['\n', '\r', ';', '{', '}', '/'];
     for i in first..len(src) - 4 {
         if src[i] != 't' || src[i+1] != 'e' || src[i+2] != 's' || src[i+3] != 't' { continue }
+        // Mirror test_plan's statement boundary. A preceding block comment
+        // may hide a newline, so leave that case to the lexer.
+        let before = i;
+        while before > 0 && (src[before-1] == ' ' || src[before-1] == '\t') { before-- }
+        if before > 0 && !(src[before-1] in boundaries) { continue }
         let j = i + 4;
         if lexer.is_ident_continue(src[j]) { continue }
         while j < len(src) && lexer.is_blank_byte(src[j]) { j++ }

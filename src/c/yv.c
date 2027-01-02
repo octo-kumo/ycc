@@ -912,7 +912,7 @@ Yv *fs_remove_dir(const Yv *p) {
     return yv_bool(path && rmdir(path) == 0);
 }
 
-Yv *fs_open_file(const Yv *p, const Yv *how) {
+Yv *fs_open_file(const Yv *p, const Yv *how, ylong mode) {
     const char *path = y_path(p);
     const char *m = (how && yv_tag(how) == Y_STR) ? how->u.s.p : "r";
     if (!path || !m[0] || (m[1] && (m[1] != '+' || m[2]))) return yv_long(-1);
@@ -928,7 +928,7 @@ Yv *fs_open_file(const Yv *p, const Yv *how) {
 #ifdef _WIN32
     flags |= O_BINARY;
 #endif
-    int fd = open(path, flags, 0644);
+    int fd = open(path, flags, (int)mode);
     return yv_long(fd < 0 ? -1 : fd);
 }
 

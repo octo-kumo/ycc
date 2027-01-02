@@ -57,7 +57,33 @@ println(original.degrees)
 23
 ```
 
-Updating the field changes the one object that both variables refer to. Records compare by identity, so two separate literals with identical fields are not equal.
+Updating the field changes the one object that both variables refer to. Ordinary records compare by identity, so two separate literals with identical fields are not equal.
+
+## Keep independent coordinates
+
+Declare a `value` record when assignment should copy the fields and equality should compare them. This works on both native and web targets. Give the literal a type so Y knows to construct a value rather than an ordinary record.
+
+```y,runnable
+type Point = value { x: long, y: long }
+def right(p: Point) -> Point { p.x++; p }
+let start: Point = { x: 2, y: 3 }
+let path = [start, right(start)]
+let saved = path[0]
+path[0].x++
+println(start.x, " ", saved.x, " ", path[0].x)
+println(path[0] == path[1])
+println(saved)
+```
+
+```output
+2 2 3
+true
+{x: 2, y: 3}
+```
+
+`right` changes its own parameter. Returning it, storing it in an array and reading an element into a local all copy the value, including nested value fields. `path[0].x++` instead updates the element in place. The array itself still aliases. To change every point, update by index; a `for p in path` loop gives you a copy.
+
+Use at least one field and at most 1024 bytes including alignment. Fields can hold scalar integers, `float`, `f32`, `bool` or other value records, not strings, pointers, containers or ordinary records. See [layout](layout.md) for offsets and [methods](methods.md) for writing a value back through a computed property.
 
 ## Copy and override
 

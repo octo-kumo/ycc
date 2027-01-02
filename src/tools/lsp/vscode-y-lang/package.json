@@ -100,8 +100,8 @@
         ]
     },
     "scripts": {
-        "compile": "tsc -p ./",
-        "watch": "tsc -watch -p ./"
+        "compile": "bunx --bun tsc -p ./ --noEmit && bun build src/extension.ts src/client.ts --target=node --format=cjs --external vscode --sourcemap=linked --outdir out",
+        "watch": "bun build src/extension.ts src/client.ts --target=node --format=cjs --external vscode --sourcemap=linked --outdir out --watch"
     },
     "devDependencies": {
         "@types/node": "^20.11.0",

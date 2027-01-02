@@ -1,4 +1,4 @@
-// src/web/test/mkfixture.js — a hand-built wasm module for the Node host.
+// src/web/test/mkfixture.js — a hand-built wasm module for the Bun host.
 //
 // It is not produced by the compiler; it exists so src/web can be tested
 // before src/y/wasm_* is ready (as W3 asks).  The module imports y.sys and
@@ -7,13 +7,12 @@
 // exits through exit_group(60).
 //
 // Usage:
-//   node src/web/test/mkfixture.js OUT.wasm [status] [--set-why|--trap=11|--oob]
+//   bun src/web/test/mkfixture.js OUT.wasm [status] [--set-why|--trap=11|--oob]
 //
 // buildSmokeWasm({ status, setWhy, trapSignal, oob, abi }) is exported for
 // yhost.js's selftest.
 
 import fs from 'node:fs';
-import { pathToFileURL } from 'node:url';
 
 const UTF8 = new TextEncoder();
 
@@ -213,20 +212,10 @@ export function buildSmokeWasm(opts = {}) {
   );
 }
 
-function invokedAsScript() {
-  const arg = process.argv[1];
-  if (!arg) return false;
-  try {
-    return pathToFileURL(fs.realpathSync(arg)).href === import.meta.url;
-  } catch (e) {
-    return false;
-  }
-}
-
-if (invokedAsScript()) {
+if (import.meta.main) {
   const out = process.argv[2];
   if (!out) {
-    console.error('usage: node src/web/test/mkfixture.js OUT.wasm [status] [--set-why|--trap=11|--oob]');
+    console.error('usage: bun src/web/test/mkfixture.js OUT.wasm [status] [--set-why|--trap=11|--oob]');
     process.exitCode = 2;
   } else {
     const opts = { status: 7 };

@@ -138,6 +138,7 @@ def describe(interp: str) -> void {
 
 const STACK = 0x800000;
 let entry_at = 0;
+let user_fs = false; // Linux AT_HWCAP2.FSGSBASE, not CPUID alone
 
 def build_stack(ldbase: long) -> long {
     let lo = map(0, STACK, 3, 0x4022, -1, 0);
@@ -170,7 +171,8 @@ def build_stack(ldbase: long) -> long {
         else if tag == 4 { v = 56; }
         else if tag == 5 { v = 5; }
         else if tag == 7 { v = ldbase; }
-        else if tag == 9 { entry_at = w + 8; };
+        else if tag == 9 { entry_at = w + 8; }
+        else if tag == 26 { user_fs = (v & 2) != 0; };
         poke(w, tag); poke(w + 8, v);
         w += 16; k += 16;
         if tag == 0 { break; };
@@ -202,7 +204,7 @@ def boot() -> bool {
     let slot: *long = ptr_from(entry_at);
     let fs = os_call("y_os_lib_start", base + entry, sp, slot);
     if fs <= 0 { return false; };
-    libc_fs = fs;
+    libc_fs = user_fs ? -fs : fs;
     f_dlopen = peek(img + IMG_GOT);
     f_dlsym = peek(img + IMG_GOT + 8);
     f_dlopen != 0 && f_dlsym != 0

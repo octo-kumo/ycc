@@ -42,6 +42,7 @@ yguis_out:
     ret
 
 # y_os_gui_call(fn, args, n) -> rax of the call: fn(args[0], .., args[n-1]).
+# Mirror the first two words for fixed (float, float) calls on both paths.
 #=== replace: y_os_gui_call ===
 y_os_gui_call:
     push %rbp
@@ -81,6 +82,8 @@ yguic_regs:
     mov 8(%r13), %rdx
     mov 16(%r13), %r8
     mov 24(%r13), %r9
+    movq %rcx, %xmm0
+    movq %rdx, %xmm1
     call *%r14
     jmp yguic_out
 yguic_threaded:
@@ -99,6 +102,8 @@ yguic_go:
     mov 8(%r13), %rdx
     mov 16(%r13), %r8
     mov 24(%r13), %r9
+    movq %rcx, %xmm0
+    movq %rdx, %xmm1
     call *%r14
     mov %rax, %rbx
     mov %gs:5752, %rcx

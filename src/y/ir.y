@@ -10,6 +10,9 @@ const IR_W = 8;
 const IR_LABEL = 200;  // 1: a label id -- `yfn_3_foo:`
 const IR_LOC = 201;    // 2: file, line -- `.loc 1 42` (-g)
 const IR_TEXT = 202;   // 1: index into the body's raw lines
+// Optional fast path through the next label, private to its fallback.
+// The linker chooses the goal, including for precompiled std bodies.
+const IR_SPEED = 203;
 
 // Constants and the runtime descriptors share a compile-time schema.
 import forms from "./ir_forms.y";
@@ -149,6 +152,8 @@ def ir_render(ir: [long], txt: [str], at: long, fno: long) -> str {
         // part's offset -- what asm_ir_loc does with it, so a `-g -S` listing
         // is the text the assembler consumed
         ".loc " + (ir[at + 1] + fno) as str + " " + ir[at + 2] as str
+    } else if (f == IR_SPEED) {
+        "    # speed path"
     } else if (f == IR_TEXT) {
         let i = ir[at + 1];
         if (i >= 0 && i < len(txt)) { txt[i] } else { "# INTERNAL: bad text item" }
@@ -168,11 +173,12 @@ def ir_render(ir: [long], txt: [str], at: long, fno: long) -> str {
     }
 };
 
-// Serialized fields for instructions and the three pseudo forms.
+// Serialized fields for instructions and pseudo forms.
 def ir_layout(f: long) -> str {
     if (f == IR_LABEL) { "l" }
     else if (f == IR_LOC) { "ww" }
     else if (f == IR_TEXT) { "w" }
+    else if (f == IR_SPEED) { "" }
     else { ir_form(f).wire }
 };
 

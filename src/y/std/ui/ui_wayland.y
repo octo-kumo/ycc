@@ -9,11 +9,11 @@
 import std.env;
 import ui_mem as mem;
 import ui_event as ev;
-import ui_dl as dl;
+import std.syslib as dl;
 import ui_gles as gles;
 import ui_paint as paint;
 
-export { open, alive, has_gpu, pump, wait, present, swap, close, set_title, set_cursor, type_at, copy, paste, open_url };
+export { open, alive, has_gpu, pump, wait, present, swap, close, set_title, set_cursor, type_at, copy, paste, dropped_files, open_url };
 
 const LIB = "libSDL2-2.0.so.0";
 
@@ -68,6 +68,13 @@ let DAMAGE: [long; 512] = [0; 512];     // up to 256 SDL_Rects from ui_paint
 let VER: [byte; 8] = [0; 8];
 let CURSORS: [long; 8] = [0; 8];
 let CLIP: [byte] = [];
+let DROP: [byte] = [];                  // received paths, each followed by NUL
+let drop_n = 0;
+let BATCH: [byte] = [];                 // paths between SDL_DROPBEGIN and SDL_DROPCOMPLETE
+let batch_n = 0;
+let batching = false;
+const DROP_MAX = 4194304;
+const DROP_PATH_MAX = 65536;
 
 let win = 0;                            // SDL_Window
 let ctx = 0;                            // SDL_GLContext
@@ -358,6 +365,9 @@ def open(title: str, w: long, h: long, prefer_gpu: bool, force_gpu: bool) -> boo
     wy = 0.0;
     text_valid = false;
     text_on = false;
+    drop_n = 0;
+    batch_n = 0;
+    batching = false;
     if F[StartTextInput] != 0 {
         dl.call0(F[StartTextInput]);
         text_on = true;
@@ -386,8 +396,95 @@ def close() -> void {
         CURSORS[i] = 0;
     }
     shape = -1;
+    drop_n = 0;
+    batch_n = 0;
+    batching = false;
     if F[Quit] != 0 { call(F[Quit]); }
     up = false;
+}
+
+// ---------------------------------------------------------------- drop ----
+
+def cstr_len(p: long, limit: long) -> long {
+    let i = 0;
+    while i < limit {
+        if mem.load8(p + i) == 0 { return i; }
+        i++;
+    }
+    return -1;
+}
+
+def add_path(buf: [byte], n: long, p: long, len: long) -> long {
+    if len <= 0 || n + len + 1 > DROP_MAX { return -1; }
+    mem.room(buf, n + len + 1);
+    let at = mem.addr(buf);
+    for i in 0..len { mem.store8(at + n + i, mem.load8(p + i)); }
+    mem.store8(at + n + len, 0);
+    return n + len + 1;
+}
+
+def add_block(buf: [byte], n: long, src: [byte], m: long) -> long {
+    if m <= 0 { return n; }
+    if n + m > DROP_MAX { return -1; }
+    mem.room(buf, n + m);
+    let to = mem.addr(buf);
+    let from = mem.addr(src);
+    for i in 0..m { mem.store8(to + n + i, mem.load8(from + i)); }
+    return n + m;
+}
+
+def drop_event(t: long, base: long) -> void {
+    let p = mem.peek(base + 8);
+    if t == 0x1002 {
+        // A new drag-and-drop set is beginning. Hold files until COMPLETE so a
+        // multi-file drop reaches dropped_files() as one batch.
+        batch_n = 0;
+        batching = true;
+    } else if t == 0x1003 {
+        if batching {
+            batching = false;
+            if batch_n > 0 {
+                let got = add_block(DROP, drop_n, BATCH, batch_n);
+                batch_n = 0;
+                if got >= 0 {
+                    drop_n = got;
+                    ev.push(ev.DROP);
+                }
+            }
+        }
+    } else if t == 0x1000 && p != 0 {
+        let len = cstr_len(p, DROP_PATH_MAX);
+        if len > 0 {
+            if batching {
+                let got = add_path(BATCH, batch_n, p, len);
+                if got >= 0 { batch_n = got; }
+            } else {
+                let got = add_path(DROP, drop_n, p, len);
+                if got >= 0 {
+                    drop_n = got;
+                    ev.push(ev.DROP);
+                }
+            }
+        }
+    }
+    if p != 0 && F[SDLFree] != 0 { call(F[SDLFree], p); }
+}
+
+/** Local paths from files dropped onto the window since the last call. */
+def dropped_files() -> [str] {
+    if drop_n == 0 { return []; }
+    let raw = DROP[0:drop_n];
+    drop_n = 0;
+    let out: [str] = [];
+    let i = 0;
+    let n = len(raw);
+    while i < n {
+        let start = i;
+        while i < n && raw[i] != 0 { i++; }
+        if i > start { out += from_bytes(raw[start:i]); }
+        i += 1;
+    };
+    out
 }
 
 // ---------------------------------------------------------------- picture ----
@@ -615,6 +712,7 @@ def dispatch_event() -> void {
     } else if t == 0x400 { motion_event(base); }
     else if t == 0x401 || t == 0x402 { button_event(base, t == 0x401); }
     else if t == 0x403 { wheel_event(base); }
+    else if t >= 0x1000 && t <= 0x1003 { drop_event(t, base); }
 }
 
 /** Move every waiting Wayland event into the ui event queue. */

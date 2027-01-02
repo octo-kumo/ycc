@@ -20,9 +20,10 @@
 // blocks until the host's own fetch settles, and the body is read out of the
 // handle table this module owns before fetch_free drops it.
 //
-// This file has no node: import and touches no DOM at module scope, so both
-// hosts load it: yhost.js supplies Node's fs/fetch, vm and stdout, page.js the
-// browser's fetch, window.open and console. Nothing here is platform policy.
+// This file has no host builtin import and touches no DOM at module scope, so
+// both hosts load it: yhost.js supplies Bun's fs/fetch, vm and stdout, page.js
+// the browser's fetch, window.open and console. Nothing here is platform
+// policy.
 
 import { encode as utf8Encode } from './vfs.js';
 
@@ -54,7 +55,7 @@ export function evalResultText(value) {
 export class Web {
   constructor(host, opts = {}) {
     this.host = host;
-    this.platform = String(opts.platform || 'node');
+    this.platform = String(opts.platform || 'bun');
     this.paramOf = typeof opts.param === 'function' ? opts.param : () => null;
     this.evalOf = typeof opts.eval === 'function' ? opts.eval : ((js) => new Function(js)());
     this.logOf = typeof opts.log === 'function' ? opts.log : ((s) => console.log(s));

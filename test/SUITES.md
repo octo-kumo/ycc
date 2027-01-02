@@ -7,7 +7,7 @@ run the fast group, slow group or both. `make test-fast` compares the seed
 with current native builds without creating or requiring `refs/`. Independent
 fixtures run once per distinct compiler path; explicit parity checks still run
 both sides. `./ytest list` lists current suites.
-`web-browser` runs separately. See [PORTING.md](../PORTING.md) for clean builds
+`web-browser` and `scene` run separately. See [PORTING.md](../PORTING.md) for clean builds
 and the release gate.
 
 ## Comparing compilers on Linux x86-64
@@ -77,9 +77,9 @@ belong in `src/y/test/support/`, outside automatic discovery.
 | Command | Coverage and extra dependencies |
 |---|---|
 | `make cli-streams` | Check stdout, stderr, JSON diagnostics and status separately. |
-| `make semantic-oracle` | Compare generated programs with a bigint model on native and web targets (Node 22). |
+| `make semantic-oracle` | Compare generated programs with a bigint model on native and web targets (Bun). |
 | `make audit-probes` | [Compiler regression probes](../docs/compiler/architecture-audit.md); `PROBES="cache stack"` selects a subset. |
-| `make web-fuzz` | Compare native and WebAssembly register and memory results (Node 22). Pass `SEEDS="11 12"` to replay. |
+| `make web-fuzz` | Compare native and WebAssembly register and memory results (Bun). Pass `SEEDS="11 12"` to replay. |
 | `make c-bootstrap-test` | Compare generated C with native Y on the bootstrap subset; `make c-bootstrap-smoke` also uses the generated compiler. |
 | `make harden-test` | Native build modes, project isolation, mappings, overflow and threaded GC on Linux x86-64. Requires binutils; GDB and QEMU add checks. |
 | `make pe-test pe-cycc` | Run on the Windows guest, not Wine. `YTIMEOUT_SCALE` scales the per-program compiler limits on both sides of `pe-cycc`. See [target notes](../docs/TARGETS.md). |
@@ -98,17 +98,18 @@ belong in `src/y/test/support/`, outside automatic discovery.
 | ycc-units, ycc | `src/y/test/` compiler units; IR equivalence and register liveness, target policies, 8,000-function chains in both orders on an 8 MiB stack, one-liners, warnings, driver failures; hosted examples including Paint's `--no-raw` build, headless input replay and rejection of a one-byte change to the decoded demo |
 | fixpoint | three self-compiles byte-identical; `src/y` and `src/y/std` warning-free |
 | debug, link, pkg | `-g` output; the std pack, `ycc build` and `vendor` over real projects, std interface and generic cache invalidation, warning replay |
-| pack | `ycc --pack`: a packed program runs like the plain one (stdout, exit, argv, environment); every method decodes; `cycc` and `ycc` pack ordinary programs byte-identically; each packs a compiler that compiles the same bytes from an empty directory (the seed can retain a compressed std pack); the refused flag combinations; the packed-size ratchet (`test/pack/sizes.txt`) |
+| pack | `ycc --pack`: a packed ELF runs like the plain one (stdout, exit, argv, environment); all codecs round-trip PE images, with Windows execution covered by `test/pe/pack.y`; `cycc` and `ycc` pack ordinary programs byte-identically; each packs a compiler that compiles the same bytes from an empty directory (the seed can retain a compressed std pack); rejected inputs and flag combinations; the packed-size ratchet (`test/pack/sizes.txt`) |
 | stdin-eof, net | stdin/EOF; loopback HTTP/TCP, DNS and TLS |
 | gui | `std.ui` window input, rendering parity, allocation and thread stress in `test/ui`, plus cross-target builds of `examples/ui`; `GUI_DISPLAY` reuses an X server and `GUI_WAYLAND_DISPLAY` enables native SDL2 software and GPU window tests on a test compositor socket |
+| scene (by hand) | `make dev SUITES=scene`: run [test/scene](scene), including vertex colors, pose baking, [PBR maps](scene/maps.y), [sky](scene/sky.y), [lens and atmosphere](scene/optics.y), shadows, bounce, blending and UI, and capture the [study](../examples/scene/main.y) on Linux x86-64. Use `GFX_BACKEND=auto` to compare both real [graphics backends](../docs/book/std-gfx.md) and test profile caching. Run with `GFX_BACKEND=gles` then `GFX_BACKEND=vulkan` to pin each backend without profiling; raw GLES interop always needs EGL/GLES 3. Uses `xvfb-run`, `xauth` and `xdotool` on private displays. Missing drivers and tools fail rather than skipping; geometry, camera, asset decoding and simulated input fixtures stay in `native`. |
 | aarch64 | Linux AArch64 fixtures, packed operation and compiler parity under `qemu-aarch64` |
 | lsp | the server's fixtures under both compilers, `ytest check-refs`, `ytest check-names`, formatter idempotence |
 | math | `test/math/ulp_table.txt` within 1 ulp, every answer in it correctly rounded (`ytest math-table`, against `mref.y`'s 320-bit references), the kernel tables the fit (`math-fit`), the assembly kernels what their generators write (`math-gen`), plus the threshold and repetition audits |
 | coverage | every diagnostic and manual section has a checked test (`test/COVERAGE.md`) |
 | obf | `--ob`: the one full level runs like the plain build; same seed is byte-identical, different seeds differ; the marker and fixed magic are absent from the file; a flipped image byte is refused; the key path is not plaintext; `--ob-map` is outside the binary; gdb cannot start a full build; threads and fork survive the lazy loader (t907/t908); the bytecode call bridge handles recursion and four stack arguments (t909); two calls in one expression drop their argument windows from the virtual stack (t911); setcc/movzbq stay in bytecode (t910); SSE arithmetic, float compares and integer division stay in bytecode (t912); a literal longer than two pages reads correctly through the lazy pages (t913); a sealed PE runs on the Windows machine (`test/pe/obfseal.y`, `pe-fixtures`); the bytecode is per-function xored; bytecode helpers match the plain build and `cycc`; the refusal matrix; `--ob-report` (`src/tools/ytest/su_obf.y`) |
-| web-smoke | Node host, emitted sites and modules, argv/environment, exit status, rejected flags, host self-test, web fixtures and compiler parity |
-| web | native corpus on the Node host (`.expected.web` and `.skip.web` overrides), web ABI, audio and compiler self-host checks |
-| web-browser (by hand) | `make web-browser`: site, manifest, launcher, bundled files and Node host tests. Browser scenarios exercise console, persistence, audio and page APIs in headless Chromium (`WEB_BROWSER`) and optionally Firefox (`FIREFOX`). |
+| web-smoke | Bun host, emitted sites and modules, argv/environment, exit status, rejected flags, host self-test, web fixtures and compiler parity |
+| web | native corpus on the Bun host (`.expected.web` and `.skip.web` overrides), web ABI, audio and compiler self-host checks |
+| web-browser (by hand) | `make web-browser`: site, manifest, launcher, bundled files and Bun host tests. Browser scenarios exercise console, persistence, audio and page APIs in headless Chromium (`WEB_BROWSER`) and optionally Firefox (`FIREFOX`). |
 | gc | large objects in automatic regions must fit in 96 MiB under GC stress, two threads of 300k allocations must run in 64 MiB (`test/y/native/t385_gc_threads_alloc.y`), checked `--gc=never` rejects that workload, and two threads of 20k run under `--gc=stress` (a cycle at every allocation, `test/y/native/t389_gc_stress_threads.y`) |
 | kernel | `test/kernel/`: each fixture built with both engines (`--target=kernel`), images compared, booted under qemu, serial output and exit status checked (`src/tools/ytest/su_kernel.y`; needs `qemu-system-x86_64`) |
 | os | `test/os/`: Y-OS (`make os`) built by both compilers (identical images), then scripted shell sessions booted under qemu and compared with their transcripts (`src/tools/ytest/yos.y`, `ytest os-session`); a session with a sibling `NAME.wav` also asserts the recorded audio is not silent. The kernel modules are `os/kernel/*.y` (yunix: directories, pipes, threads, tty, AC97, AF_UNIX;) |

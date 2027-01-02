@@ -155,6 +155,9 @@ def fn_emission_inputs(c: FunctionCache, st: EmitSt, d: FnDef, inline: bool, lab
             pkg.pk_mix(s.h, owner >= 0 ? 1 : 0);
             if owner >= 0 && !inline { labels += st.fns.syms[owner].label }
         }
+        // A callee edit can require value snapshots without changing its
+        // signature or promises. Hash the proof, not the whole body.
+        pkg.pk_mix(s.h, st.fns.ids[at] in st.unit.record_readers ? 1 : 0)
         fn_type_key(s, sym.typ);
         pkg.pk_mix(s.h, lifetime.life_promises(name))
     }

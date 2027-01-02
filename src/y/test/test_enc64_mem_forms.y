@@ -66,6 +66,15 @@ let rax_big = mem(0, -1, 1, 1048575);
 let sib = mem(0, 1, 4, 8);
 let rax_4k = mem(0, -1, 1, 4096);
 
+check("leave", enc("leave", []), "c9")
+check("mov $-128, %cl", enc("mov", [imm(-128), { ...reg(1), size: 8 }]), "b1 80")
+check("mov $255, %dl", enc("mov", [imm(255), { ...reg(2), size: 8 }]), "b2 ff")
+check("mov $1, %spl", enc("mov", [imm(1), { ...reg(4), size: 8 }]), "40 b4 01")
+check("mov $2, %r15b", enc("mov", [imm(2), { ...reg(15), size: 8 }]), "41 b7 02")
+for bad in [-129, 256] {
+    check("mov imm8 range", enc("mov", [imm(bad), { ...reg(2), size: 8 }]), "ERR mov imm8 range")
+}
+
 // The ALU group with an immediate: 83 /ext ib when the immediate fits in a
 // signed byte, 81 /ext id when it does not.
 check("add $1, -8(%rbp)", enc("add", [imm(1), rbp8]), "48 83 45 f8 01");

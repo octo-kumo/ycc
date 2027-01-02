@@ -3,8 +3,8 @@
 // This is the Linux kernel side of the web target:
 // it reads the yweb section, checks the ABI, builds the initial stack, owns
 // the context and the green-thread scheduler, and implements the syscalls and
-// host calls.  It imports nothing from Node: the file system is vfs.js over a
-// backend (Node fs in node mode, memfs.js in a browser), stdio and pacing come
+// host calls.  It imports no host builtin: the file system is vfs.js over a
+// backend (Bun fs in bun mode, memfs.js in a browser), stdio and pacing come
 // from opts/stdout, and the CLI lives in yhost.js.
 
 import {
@@ -19,7 +19,7 @@ import { Scheduler, YWhy, YTrap, sleepSync } from './sched.js';
 import { U8, randomBytes } from './bytes.js';
 
 // A slice of the event loop. MessageChannel is spelled the same in a browser
-// and in Node 22 and has no setTimeout clamp (S9's pacing).
+// and in Bun and has no setTimeout clamp (S9's pacing).
 let yieldChannel = null;
 let yieldQueue = [];
 function defaultYieldLoop() {
@@ -1137,7 +1137,7 @@ export class Host {
   }
 
   // S9's event-loop pacing: the async loop yields between slices so timers and
-  // host promises can settle (MessageChannel in the page, setImmediate in Node).
+  // host promises can settle (MessageChannel in the page, setImmediate in Bun).
   async runAsync() {
     this.asyncMode = true;
     let status;
@@ -1244,7 +1244,7 @@ export class Host {
     return -E.ENOSYS;
   }
 
-  // Every syscall S9 lists for Node is here.  Still refused, with the errno a
+  // Every syscall S9 lists for the host is here.  Still refused, with the errno a
   // program expects: exec (ENOSYS), sockets
   // (EAFNOSUPPORT/ENOTSOCK), epoll/inotify (ENOSYS), ptrace (EPERM), and every
   // number not in the Linux table (ENOSYS).

@@ -58,7 +58,7 @@ def args_of(args: [long]) -> [long] {
 /** True on the web: there is a host table (web.platform resolves). */
 def available() -> bool { sym("web.platform") != 0 };
 
-/** The host's platform: "browser" or "node"; "" off the web. */
+/** The host's platform: "browser" or "bun"; "" off the web. */
 def platform() -> str {
     let h = sym("web.platform");
     if (h == 0) { return ""; };
@@ -122,7 +122,7 @@ def eval(js: str) -> str? {
     call_str(h, [ptr_addr(&b[0]), b.length - 1])
 };
 
-/** Writes 's' to the host console: console.log in the page; the Node host
+/** Writes 's' to the host console: console.log in the page; the Bun host
 puts it on the program's stdout with one newline, so the order with print
 holds. Nothing off the web. */
 def log(s: str) -> void {
@@ -134,7 +134,7 @@ def log(s: str) -> void {
 };
 
 /** The URL query parameter 'name', or none when it is absent (browser) or
-the host has no query string (Node). */
+the host has no query string (Bun). */
 def param(name: str) -> str? {
     let h = sym("web.param");
     if (h == 0) { return none; };

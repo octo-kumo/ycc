@@ -8,7 +8,7 @@
 const NATIVE_DISPATCH = [
     "num|lit: Leaf|gen_lit(st, lit)",
     "bignum|lit: Leaf|gen_biglit(st, lit)",
-    "str|lit: Leaf|gen_str_const(st, lit.v)",
+    "str|lit: Leaf|gen_str_const(st, lit.v, lit.col == parser.ASSERT_SOURCE_COL)",
     "bstr|lit: Leaf|gen_bstr(st, lit)",
     "un|un: Un|gen_un(st, un)",
     "addr|addr: Wrap|gen_addr(st, addr)",
